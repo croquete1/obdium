@@ -446,113 +446,6 @@ pub fn listen_send_dtcs(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) -> E
     })
 }
 
-#[cfg(test)]
-mod dtc_scan_tests {
-    use super::collect_current_dtc_codes;
-
-    #[derive(Default)]
-    struct Session {
-        active: bool,
-        calls: Vec<&'static str>,
-    }
-
-    #[test]
-    fn inactive_session_does_not_start_either_read() {
-        let mut session = Session::default();
-        let result = collect_current_dtc_codes(
-            &mut session,
-            |session| session.active,
-            |session| {
-                session.calls.push("confirmed");
-                vec![1]
-            },
-            |session| {
-                session.calls.push("permanent");
-                vec![2]
-            },
-        );
-        assert_eq!(result, None);
-        assert!(session.calls.is_empty());
-    }
-
-    #[test]
-    fn session_loss_after_first_read_skips_permanent_read() {
-        let mut session = Session {
-            active: true,
-            ..Default::default()
-        };
-        let result = collect_current_dtc_codes(
-            &mut session,
-            |session| session.active,
-            |session| {
-                session.calls.push("confirmed");
-                session.active = false;
-                vec![1]
-            },
-            |session| {
-                session.calls.push("permanent");
-                vec![2]
-            },
-        );
-        assert_eq!(result, None);
-        assert_eq!(session.calls, ["confirmed"]);
-    }
-
-    #[test]
-    fn session_loss_during_permanent_read_discards_both_results() {
-        let mut session = Session {
-            active: true,
-            ..Default::default()
-        };
-        let result = collect_current_dtc_codes(
-            &mut session,
-            |session| session.active,
-            |session| {
-                session.calls.push("confirmed");
-                vec![1]
-            },
-            |session| {
-                session.calls.push("permanent");
-                session.active = false;
-                vec![2]
-            },
-        );
-        assert_eq!(result, None);
-        assert_eq!(session.calls, ["confirmed", "permanent"]);
-    }
-
-    #[test]
-    fn active_session_preserves_read_order_and_empty_unverified_result() {
-        let mut session = Session {
-            active: true,
-            ..Default::default()
-        };
-        let result = collect_current_dtc_codes(
-            &mut session,
-            |session| session.active,
-            |session| {
-                session.calls.push("confirmed");
-                vec![1]
-            },
-            |session| {
-                session.calls.push("permanent");
-                vec![2]
-            },
-        );
-        assert_eq!(result, Some(vec![1, 2]));
-        assert_eq!(session.calls, ["confirmed", "permanent"]);
-        assert_eq!(
-            collect_current_dtc_codes(
-                &mut session,
-                |session| session.active,
-                |_| Vec::<u8>::new(),
-                |_| Vec::new(),
-            ),
-            Some(Vec::new())
-        );
-    }
-}
-
 // Intentionally no clear-dtcs event handler until Mode 04 acknowledgement,
 // current-session authorization and reconciliation are implemented (F04.04).
 
@@ -716,4 +609,111 @@ pub fn do_send_connection_status(
 
     println!("connection status: {conn_status:?}");
     let _ = window.emit("connection-status", conn_status);
+}
+
+#[cfg(test)]
+mod dtc_scan_tests {
+    use super::collect_current_dtc_codes;
+
+    #[derive(Default)]
+    struct Session {
+        active: bool,
+        calls: Vec<&'static str>,
+    }
+
+    #[test]
+    fn inactive_session_does_not_start_either_read() {
+        let mut session = Session::default();
+        let result = collect_current_dtc_codes(
+            &mut session,
+            |session| session.active,
+            |session| {
+                session.calls.push("confirmed");
+                vec![1]
+            },
+            |session| {
+                session.calls.push("permanent");
+                vec![2]
+            },
+        );
+        assert_eq!(result, None);
+        assert!(session.calls.is_empty());
+    }
+
+    #[test]
+    fn session_loss_after_first_read_skips_permanent_read() {
+        let mut session = Session {
+            active: true,
+            ..Default::default()
+        };
+        let result = collect_current_dtc_codes(
+            &mut session,
+            |session| session.active,
+            |session| {
+                session.calls.push("confirmed");
+                session.active = false;
+                vec![1]
+            },
+            |session| {
+                session.calls.push("permanent");
+                vec![2]
+            },
+        );
+        assert_eq!(result, None);
+        assert_eq!(session.calls, ["confirmed"]);
+    }
+
+    #[test]
+    fn session_loss_during_permanent_read_discards_both_results() {
+        let mut session = Session {
+            active: true,
+            ..Default::default()
+        };
+        let result = collect_current_dtc_codes(
+            &mut session,
+            |session| session.active,
+            |session| {
+                session.calls.push("confirmed");
+                vec![1]
+            },
+            |session| {
+                session.calls.push("permanent");
+                session.active = false;
+                vec![2]
+            },
+        );
+        assert_eq!(result, None);
+        assert_eq!(session.calls, ["confirmed", "permanent"]);
+    }
+
+    #[test]
+    fn active_session_preserves_read_order_and_empty_unverified_result() {
+        let mut session = Session {
+            active: true,
+            ..Default::default()
+        };
+        let result = collect_current_dtc_codes(
+            &mut session,
+            |session| session.active,
+            |session| {
+                session.calls.push("confirmed");
+                vec![1]
+            },
+            |session| {
+                session.calls.push("permanent");
+                vec![2]
+            },
+        );
+        assert_eq!(result, Some(vec![1, 2]));
+        assert_eq!(session.calls, ["confirmed", "permanent"]);
+        assert_eq!(
+            collect_current_dtc_codes(
+                &mut session,
+                |session| session.active,
+                |_| Vec::<u8>::new(),
+                |_| Vec::new(),
+            ),
+            Some(Vec::new())
+        );
+    }
 }
