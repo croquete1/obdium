@@ -15,9 +15,18 @@ const terminalOutput = document.getElementById("terminal-output");
 
 // Tracks IPC dispatch only, not completion of an ECU scan.
 let dtcDispatch = null;
+let dtcResponseId = null;
 
 export function resetDtcScanDispatch() {
   dtcDispatch = null;
+  dtcResponseId = null;
+}
+
+// Consume only the latest request's response, at most once.
+export function acceptDtcScanResult(requestId) {
+  if (!window.connected || dtcResponseId === null || requestId !== dtcResponseId) return false;
+  dtcResponseId = null;
+  return true;
 }
 
 export async function requestDtcScan({ isCurrent = () => true } = {}) {
@@ -31,15 +40,23 @@ export async function requestDtcScan({ isCurrent = () => true } = {}) {
 
   const ticket = {};
   dtcDispatch = ticket;
+  dtcResponseId = null;
+  let requestId;
   try {
     // Old rows must not be exported as the result of a new request.
     document.getElementById("dtc-list").replaceChildren();
     document.getElementById("dtc-header").textContent = "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)";
-    await emit("get-dtcs");
+    requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+      (byte) => byte.toString(16).padStart(2, "0")).join("");
+    dtcResponseId = requestId;
+    await emit("get-dtcs", { request_id: requestId });
     // IPC acceptance is not a diagnostic result. Only update-dtcs renders results.
   } catch (error) {
-    if (dtcDispatch === ticket && window.connected && isCurrent()) {
-      addNotification("SCAN REQUEST FAILED", "Could not send the diagnostic trouble code request.");
+    if (dtcDispatch === ticket && (requestId === undefined || dtcResponseId === requestId)) {
+      dtcResponseId = null;
+      if (window.connected && isCurrent()) {
+        addNotification("SCAN REQUEST FAILED", "Could not send the diagnostic trouble code request.");
+      }
     }
     console.error("DTC scan request dispatch failed", error);
   } finally {

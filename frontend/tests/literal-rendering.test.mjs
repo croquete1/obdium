@@ -69,8 +69,9 @@ test("DTC fields are rendered literally", () => {
     dtcList: list, dtcHeader: node(),
     document: { createElement: node },
     window: { connected: true, autoSaveCodes: false },
+    acceptDtcScanResult: (id) => id === "current",
   });
-  handler({ payload: [{ category: literal, name: literal, location: literal, description: literal, permanant: true }] });
+  handler({ payload: { request_id: "current", codes: [{ category: literal, name: literal, location: literal, description: literal, permanant: true }] } });
   const row = list.children[0];
   assert.ok(!row.innerHTML.includes(literal));
   for (const field of ["category", "name", "location"]) {
@@ -126,31 +127,37 @@ test("malformed DTC snapshots are unavailable and never exported", () => {
     dtcList: list, dtcHeader: header,
     document: { createElement: node },
     window: connection,
+    acceptDtcScanResult: (id) => id === "current",
     exportDtcs() { exports++; },
   });
   const valid = { category: "P", name: "P0123", location: "Powertrain",
     description: "Synthetic fixture", permanant: false };
-  for (const event of [undefined, {}, { payload: null }, { payload: {} },
-    { payload: "NO DATA" }, { payload: [valid, null] },
-    { payload: [{ ...valid, permanant: "false" }] },
-    { payload: [{ ...valid, name: "" }] }]) {
+  for (const codes of [undefined, null, {}, "NO DATA", [valid, null],
+    [{ ...valid, permanant: "false" }], [{ ...valid, name: "" }]]) {
     list.appendChild(node());
-    handler(event);
+    handler({ payload: { request_id: "current", codes } });
     assert.equal(header.textContent, "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)");
     assert.equal(list.children.length, 0);
     assert.equal(exports, 0);
   }
-  handler({ payload: [valid] });
+  handler({ payload: { request_id: "current", codes: [valid] } });
   assert.equal(header.textContent, "DIAGNOSTIC TROUBLE CODES (1)");
   assert.equal(list.children[0].querySelector("#dtc-description").textContent,
     "Synthetic fixture [NON-PERMANENT CODE]");
   assert.equal(exports, 1);
-  handler({ payload: [] });
+  for (const event of [undefined, {}, { payload: null }, { payload: [valid] },
+    { payload: { request_id: "old", codes: [] } }]) {
+    handler(event);
+    assert.equal(header.textContent, "DIAGNOSTIC TROUBLE CODES (1)");
+    assert.equal(list.children.length, 1);
+    assert.equal(exports, 1);
+  }
+  handler({ payload: { request_id: "current", codes: [] } });
   assert.equal(header.textContent, "DIAGNOSTIC TROUBLE CODES (NONE RETURNED — UNVERIFIED)");
   assert.equal(list.children.length, 0);
   assert.equal(exports, 1);
   connection.connected = false;
-  handler({ payload: [valid] });
+  handler({ payload: { request_id: "current", codes: [valid] } });
   assert.equal(list.children.length, 0);
   assert.equal(exports, 1);
 });

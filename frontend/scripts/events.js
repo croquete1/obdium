@@ -3,6 +3,7 @@ import { replaceReadinessSnapshot, readinessLabels } from "./readiness-state.mjs
 import {
   exportDtcs,
   requestDtcScan,
+  acceptDtcScanResult,
   resetDtcScanDispatch,
   addGraphDropdownOption,
   appendTerminalOutput,
@@ -325,8 +326,8 @@ const dtcList = document.getElementById("dtc-list");
 const dtcHeader = document.getElementById("dtc-header");
 
 listen("update-dtcs", (event) => {
-  if (!window.connected) return;
-  const dtcs = event?.payload;
+  if (!window.connected || !acceptDtcScanResult(event?.payload?.request_id)) return;
+  const dtcs = event.payload.codes;
   // Reject malformed snapshots before changing the list or exporting it.
   if (!Array.isArray(dtcs) || dtcs.some((code) =>
     !code || typeof code.name !== "string" || !code.name.trim() ||

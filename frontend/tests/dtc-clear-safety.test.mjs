@@ -39,6 +39,8 @@ function scanFixture({ connected = true, emit = async () => {} } = {}) {
   let click;
   const notices = [];
   const events = [];
+  const requestIds = [];
+  let seed = 0;
   const errors = [];
   const rows = ["old diagnostic result"];
   const header = { textContent: "DIAGNOSTIC TROUBLE CODES (1)" };
@@ -56,8 +58,11 @@ function scanFixture({ connected = true, emit = async () => {} } = {}) {
   const context = {
     window: { connected },
     document: { getElementById: (id) => elements[id] },
-    emit: async (name) => {
+    crypto: { getRandomValues(bytes) { bytes.fill(++seed); return bytes; } },
+    emit: async (name, payload) => {
       events.push(name);
+      assert.match(payload.request_id, /^[0-9a-f]{32}$/);
+      requestIds.push(payload.request_id);
       await emit(name, rows, header);
     },
     addNotification: (...args) => notices.push(args),
@@ -65,11 +70,11 @@ function scanFixture({ connected = true, emit = async () => {} } = {}) {
   };
   runInNewContext(
     features.slice(helperStart, helperEnd).replaceAll("export ", "") +
-      "\n" + main.slice(start, end) + "\nthis.scan = requestDtcScan; this.reset = resetDtcScanDispatch;",
+      "\n" + main.slice(start, end) + "\nthis.scan = requestDtcScan; this.reset = resetDtcScanDispatch; this.accept = acceptDtcScanResult;",
     context,
   );
   assert.equal(typeof click, "function");
-  return { click, scan: context.scan, reset: context.reset, window: context.window, notices, events, errors, rows, header };
+  return { click, scan: context.scan, reset: context.reset, accept: context.accept, window: context.window, notices, events, requestIds, errors, rows, header };
 }
 
 test("manual DTC scan refuses disconnected requests without claiming success", async () => {
@@ -247,4 +252,37 @@ test("invalidated automatic request is silent even when disconnected", async () 
   await fixture.scan({ isCurrent: () => false });
   assert.deepEqual(fixture.events, []);
   assert.deepEqual(fixture.notices, []);
+});
+
+test("DTC responses consume only the latest request identity once", async () => {
+  const fixture = scanFixture();
+  assert.equal(fixture.accept(null), false);
+  await fixture.click();
+  const first = fixture.requestIds[0];
+  await fixture.scan();
+  const second = fixture.requestIds[1];
+  assert.notEqual(first, second);
+  assert.equal(fixture.accept(first), false);
+  assert.equal(fixture.accept(second), true);
+  assert.equal(fixture.accept(second), false);
+});
+
+test("DTC response identity is revoked across disconnect and reconnect", async () => {
+  const fixture = scanFixture();
+  await fixture.click();
+  const old = fixture.requestIds[0];
+  fixture.window.connected = false;
+  assert.equal(fixture.accept(old), false);
+  fixture.reset();
+  fixture.window.connected = true;
+  fixture.reset();
+  await fixture.click();
+  assert.equal(fixture.accept(old), false);
+  assert.equal(fixture.accept(fixture.requestIds[1]), true);
+});
+
+test("failed DTC dispatch revokes its response identity", async () => {
+  const fixture = scanFixture({ emit: async () => { throw new Error("IPC rejected"); } });
+  await fixture.click();
+  assert.equal(fixture.accept(fixture.requestIds[0]), false);
 });

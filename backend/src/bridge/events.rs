@@ -424,11 +424,42 @@ fn publish_current_dtc_result(
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DtcScanRequest {
+    request_id: String,
+}
+
+#[derive(serde::Serialize, Clone)]
+struct DtcScanResult {
+    request_id: String,
+    codes: Vec<Dtc>,
+}
+
+fn parse_dtc_scan_request(payload: &str) -> Option<DtcScanRequest> {
+    if payload.len() > 128 || !payload.trim_start().starts_with('{') {
+        return None;
+    }
+    let request: DtcScanRequest = serde_json::from_str(payload).ok()?;
+    if request.request_id.len() != 32
+        || !request
+            .request_id
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return None;
+    }
+    Some(request)
+}
+
 pub fn listen_send_dtcs(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) -> EventId {
     let obd_arc = Arc::clone(obd);
     let window_arc = Arc::clone(window);
     let scan_gate = Mutex::new(());
-    window.listen("get-dtcs", move |_| {
+    window.listen("get-dtcs", move |event| {
+        let Some(request) = parse_dtc_scan_request(event.payload()) else {
+            return;
+        };
         if !is_current_session(&obd_arc) {
             return;
         }
@@ -469,7 +500,11 @@ pub fn listen_send_dtcs(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) -> E
             &SESSION_TRANSITION,
             || is_current_session(&obd_arc) && obd.is_connected(),
             || {
-                let _ = window_arc.emit("update-dtcs", serialized);
+                let result = DtcScanResult {
+                    request_id: request.request_id,
+                    codes: serialized,
+                };
+                let _ = window_arc.emit("update-dtcs", result);
             },
         );
     })
@@ -642,7 +677,10 @@ pub fn do_send_connection_status(
 
 #[cfg(test)]
 mod dtc_scan_tests {
-    use super::{collect_current_dtc_codes, publish_current_dtc_result, try_begin_dtc_scan};
+    use super::{
+        collect_current_dtc_codes, parse_dtc_scan_request, publish_current_dtc_result,
+        try_begin_dtc_scan, DtcScanResult,
+    };
     use std::sync::Mutex;
 
     #[derive(Default)]
@@ -822,5 +860,37 @@ mod dtc_scan_tests {
         );
         assert!(published);
         assert!(transition.try_lock().is_ok());
+    }
+
+    #[test]
+    fn dtc_request_requires_bounded_lowercase_hex_identity() {
+        let valid = r#"{"request_id":"0123456789abcdef0123456789abcdef"}"#;
+        let request = parse_dtc_scan_request(valid).expect("valid request");
+        assert_eq!(request.request_id, "0123456789abcdef0123456789abcdef");
+        for invalid in [
+            "null",
+            "{}",
+            r#"["0123456789abcdef0123456789abcdef"]"#,
+            r#"{"request_id":"0123456789abcdef0123456789abcdeg"}"#,
+            r#"{"request_id":1}"#,
+            r#"{"request_id":"short"}"#,
+            r#"{"request_id":"0123456789ABCDEF0123456789ABCDEF"}"#,
+            r#"{"request_id":"0123456789abcdef0123456789abcdef","extra":true}"#,
+            r#"{"request_id":"0123456789abcdef0123456789abcdef","request_id":"0123456789abcdef0123456789abcdef"}"#,
+        ] {
+            assert!(parse_dtc_scan_request(invalid).is_none());
+        }
+        assert!(parse_dtc_scan_request(&" ".repeat(129)).is_none());
+    }
+
+    #[test]
+    fn dtc_result_serializes_request_identity_and_codes() {
+        let result = DtcScanResult {
+            request_id: "0123456789abcdef0123456789abcdef".into(),
+            codes: Vec::new(),
+        };
+        let value = serde_json::to_value(result).unwrap();
+        assert_eq!(value["request_id"], "0123456789abcdef0123456789abcdef");
+        assert_eq!(value["codes"], serde_json::json!([]));
     }
 }
