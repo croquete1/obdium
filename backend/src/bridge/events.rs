@@ -17,7 +17,7 @@ use obdium::scalar::UnitPreferences;
 use obdium::vin::VIN;
 use obdium::{Command, PAUSE_OBD_COUNT};
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tauri::{async_runtime::spawn, WebviewWindow};
 use tauri::{Emitter, EventId, Listener};
@@ -403,13 +403,23 @@ fn collect_current_dtc_codes<C, T>(
     Some(codes)
 }
 
+// Separate from the OBD mutex: overlapping DTC callbacks must not queue
+// behind a scan already in progress. Each session installs its own gate.
+fn try_begin_dtc_scan(gate: &Mutex<()>) -> Option<MutexGuard<'_, ()>> {
+    gate.try_lock().ok()
+}
+
 pub fn listen_send_dtcs(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) -> EventId {
     let obd_arc = Arc::clone(obd);
     let window_arc = Arc::clone(window);
+    let scan_gate = Mutex::new(());
     window.listen("get-dtcs", move |_| {
         if !is_current_session(&obd_arc) {
             return;
         }
+        let Some(_scan) = try_begin_dtc_scan(&scan_gate) else {
+            return;
+        };
         let Ok(mut obd) = obd_arc.lock() else {
             return;
         };
@@ -613,7 +623,8 @@ pub fn do_send_connection_status(
 
 #[cfg(test)]
 mod dtc_scan_tests {
-    use super::collect_current_dtc_codes;
+    use super::{collect_current_dtc_codes, try_begin_dtc_scan};
+    use std::sync::Mutex;
 
     #[derive(Default)]
     struct Session {
@@ -715,5 +726,41 @@ mod dtc_scan_tests {
             ),
             Some(Vec::new())
         );
+    }
+
+    #[test]
+    fn concurrent_dtc_callback_cannot_acquire_occupied_gate() {
+        let gate = Mutex::new(());
+        let scan = try_begin_dtc_scan(&gate).expect("first scan");
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                assert!(try_begin_dtc_scan(&gate).is_none());
+            });
+        });
+        drop(scan);
+        assert!(try_begin_dtc_scan(&gate).is_some());
+    }
+
+    #[test]
+    fn dtc_gate_releases_on_early_return() {
+        fn abandoned_scan(gate: &Mutex<()>) -> Option<()> {
+            let _scan = try_begin_dtc_scan(gate)?;
+            None
+        }
+        let gate = Mutex::new(());
+        assert_eq!(abandoned_scan(&gate), None);
+        assert!(try_begin_dtc_scan(&gate).is_some());
+    }
+
+    #[test]
+    fn replacement_session_has_independent_dtc_gate() {
+        let old_gate = Mutex::new(());
+        let replacement_gate = Mutex::new(());
+        let old = try_begin_dtc_scan(&old_gate).expect("old scan");
+        let current = try_begin_dtc_scan(&replacement_gate).expect("replacement scan");
+        drop(old);
+        assert!(try_begin_dtc_scan(&replacement_gate).is_none());
+        drop(current);
+        assert!(try_begin_dtc_scan(&replacement_gate).is_some());
     }
 }
