@@ -409,6 +409,21 @@ fn try_begin_dtc_scan(gate: &Mutex<()>) -> Option<MutexGuard<'_, ()>> {
     gate.try_lock().ok()
 }
 
+// Connection transitions may hold this gate while waiting for the OBD mutex.
+// Never block on it from a callback that already owns the OBD mutex.
+fn publish_current_dtc_result(
+    transition: &Mutex<()>,
+    is_current: impl FnOnce() -> bool,
+    publish: impl FnOnce(),
+) {
+    let Ok(_transition) = transition.try_lock() else {
+        return;
+    };
+    if is_current() {
+        publish();
+    }
+}
+
 pub fn listen_send_dtcs(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) -> EventId {
     let obd_arc = Arc::clone(obd);
     let window_arc = Arc::clone(window);
@@ -450,9 +465,13 @@ pub fn listen_send_dtcs(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) -> E
             })
             .collect();
 
-        if is_current_session(&obd_arc) && obd.is_connected() {
-            let _ = window_arc.emit("update-dtcs", serialized);
-        }
+        publish_current_dtc_result(
+            &SESSION_TRANSITION,
+            || is_current_session(&obd_arc) && obd.is_connected(),
+            || {
+                let _ = window_arc.emit("update-dtcs", serialized);
+            },
+        );
     })
 }
 
@@ -623,7 +642,7 @@ pub fn do_send_connection_status(
 
 #[cfg(test)]
 mod dtc_scan_tests {
-    use super::{collect_current_dtc_codes, try_begin_dtc_scan};
+    use super::{collect_current_dtc_codes, publish_current_dtc_result, try_begin_dtc_scan};
     use std::sync::Mutex;
 
     #[derive(Default)]
@@ -762,5 +781,46 @@ mod dtc_scan_tests {
         assert!(try_begin_dtc_scan(&replacement_gate).is_none());
         drop(current);
         assert!(try_begin_dtc_scan(&replacement_gate).is_some());
+    }
+
+    #[test]
+    fn dtc_publication_skips_busy_transition_without_waiting() {
+        let transition = Mutex::new(());
+        let _held = transition.lock().unwrap();
+        publish_current_dtc_result(
+            &transition,
+            || panic!("must not check session during transition"),
+            || panic!("must not publish during transition"),
+        );
+    }
+
+    #[test]
+    fn dtc_publication_rejects_stale_session_after_transition() {
+        let transition = Mutex::new(());
+        publish_current_dtc_result(
+            &transition,
+            || false,
+            || panic!("must not publish stale result"),
+        );
+        assert!(transition.try_lock().is_ok());
+    }
+
+    #[test]
+    fn dtc_publication_holds_transition_gate_until_emit_returns() {
+        let transition = Mutex::new(());
+        let mut published = false;
+        publish_current_dtc_result(
+            &transition,
+            || {
+                assert!(transition.try_lock().is_err());
+                true
+            },
+            || {
+                assert!(transition.try_lock().is_err());
+                published = true;
+            },
+        );
+        assert!(published);
+        assert!(transition.try_lock().is_ok());
     }
 }
