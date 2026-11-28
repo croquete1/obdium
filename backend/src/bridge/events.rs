@@ -382,20 +382,50 @@ pub fn listen_change_obd_settings(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<O
     })
 }
 
+// A partial scan must not become a complete-looking result after session loss.
+fn collect_current_dtc_codes<C, T>(
+    context: &mut C,
+    is_current: impl Fn(&C) -> bool,
+    read_confirmed: impl FnOnce(&mut C) -> Vec<T>,
+    read_permanent: impl FnOnce(&mut C) -> Vec<T>,
+) -> Option<Vec<T>> {
+    if !is_current(context) {
+        return None;
+    }
+    let mut codes = read_confirmed(context);
+    if !is_current(context) {
+        return None;
+    }
+    codes.extend(read_permanent(context));
+    if !is_current(context) {
+        return None;
+    }
+    Some(codes)
+}
+
 pub fn listen_send_dtcs(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) -> EventId {
     let obd_arc = Arc::clone(obd);
     let window_arc = Arc::clone(window);
     window.listen("get-dtcs", move |_| {
-        let mut obd = obd_arc.lock().unwrap();
+        if !is_current_session(&obd_arc) {
+            return;
+        }
+        let Ok(mut obd) = obd_arc.lock() else {
+            return;
+        };
         if !is_current_session(&obd_arc) || !obd.is_connected() {
             return;
         }
         std::thread::sleep(Duration::from_secs(1));
-        if !is_current_session(&obd_arc) {
-            return;
-        }
 
-        let codes = [obd.get_trouble_codes(), obd.get_permanant_trouble_codes()].concat();
+        let Some(codes) = collect_current_dtc_codes(
+            &mut *obd,
+            |current| is_current_session(&obd_arc) && current.is_connected(),
+            OBD::get_trouble_codes,
+            OBD::get_permanant_trouble_codes,
+        ) else {
+            return;
+        };
         println!("codes: {:?}", codes);
 
         // create serializable DTC struct from TroubleCode struct
@@ -410,10 +440,117 @@ pub fn listen_send_dtcs(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) -> E
             })
             .collect();
 
-        if is_current_session(&obd_arc) {
+        if is_current_session(&obd_arc) && obd.is_connected() {
             let _ = window_arc.emit("update-dtcs", serialized);
         }
     })
+}
+
+#[cfg(test)]
+mod dtc_scan_tests {
+    use super::collect_current_dtc_codes;
+
+    #[derive(Default)]
+    struct Session {
+        active: bool,
+        calls: Vec<&'static str>,
+    }
+
+    #[test]
+    fn inactive_session_does_not_start_either_read() {
+        let mut session = Session::default();
+        let result = collect_current_dtc_codes(
+            &mut session,
+            |session| session.active,
+            |session| {
+                session.calls.push("confirmed");
+                vec![1]
+            },
+            |session| {
+                session.calls.push("permanent");
+                vec![2]
+            },
+        );
+        assert_eq!(result, None);
+        assert!(session.calls.is_empty());
+    }
+
+    #[test]
+    fn session_loss_after_first_read_skips_permanent_read() {
+        let mut session = Session {
+            active: true,
+            ..Default::default()
+        };
+        let result = collect_current_dtc_codes(
+            &mut session,
+            |session| session.active,
+            |session| {
+                session.calls.push("confirmed");
+                session.active = false;
+                vec![1]
+            },
+            |session| {
+                session.calls.push("permanent");
+                vec![2]
+            },
+        );
+        assert_eq!(result, None);
+        assert_eq!(session.calls, ["confirmed"]);
+    }
+
+    #[test]
+    fn session_loss_during_permanent_read_discards_both_results() {
+        let mut session = Session {
+            active: true,
+            ..Default::default()
+        };
+        let result = collect_current_dtc_codes(
+            &mut session,
+            |session| session.active,
+            |session| {
+                session.calls.push("confirmed");
+                vec![1]
+            },
+            |session| {
+                session.calls.push("permanent");
+                session.active = false;
+                vec![2]
+            },
+        );
+        assert_eq!(result, None);
+        assert_eq!(session.calls, ["confirmed", "permanent"]);
+    }
+
+    #[test]
+    fn active_session_preserves_read_order_and_empty_unverified_result() {
+        let mut session = Session {
+            active: true,
+            ..Default::default()
+        };
+        let result = collect_current_dtc_codes(
+            &mut session,
+            |session| session.active,
+            |session| {
+                session.calls.push("confirmed");
+                vec![1]
+            },
+            |session| {
+                session.calls.push("permanent");
+                vec![2]
+            },
+        );
+        assert_eq!(result, Some(vec![1, 2]));
+        assert_eq!(session.calls, ["confirmed", "permanent"]);
+        assert_eq!(
+            collect_current_dtc_codes(
+                &mut session,
+                |session| session.active,
+                |_| Vec::<u8>::new(),
+                |_| Vec::new(),
+            ),
+            Some(Vec::new())
+        );
+    }
 }
 
 // Intentionally no clear-dtcs event handler until Mode 04 acknowledgement,
