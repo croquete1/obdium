@@ -50,7 +50,7 @@ function scanFixture({ connected = true, emit = async () => {} } = {}) {
     "dtc-list": { replaceChildren() { rows.length = 0; } },
     "dtc-header": header,
   };
-  const helperStart = features.indexOf("export async function requestDtcScan");
+  const helperStart = features.indexOf("let dtcDispatch = null;");
   const helperEnd = features.indexOf("export async function exportDtcs", helperStart);
   assert.ok(helperStart >= 0 && helperEnd > helperStart);
   const context = {
@@ -64,12 +64,12 @@ function scanFixture({ connected = true, emit = async () => {} } = {}) {
     console: { error: (...args) => errors.push(args) },
   };
   runInNewContext(
-    features.slice(helperStart, helperEnd).replace("export async function", "async function") +
-      "\n" + main.slice(start, end) + "\nthis.scan = requestDtcScan;",
+    features.slice(helperStart, helperEnd).replaceAll("export ", "") +
+      "\n" + main.slice(start, end) + "\nthis.scan = requestDtcScan; this.reset = resetDtcScanDispatch;",
     context,
   );
   assert.equal(typeof click, "function");
-  return { click, scan: context.scan, window: context.window, notices, events, errors, rows, header };
+  return { click, scan: context.scan, reset: context.reset, window: context.window, notices, events, errors, rows, header };
 }
 
 test("manual DTC scan refuses disconnected requests without claiming success", async () => {
@@ -169,4 +169,82 @@ test("late manual DTC dispatch rejection after disconnect does not notify", asyn
   await pending;
   assert.deepEqual(fixture.notices, []);
   assert.equal(fixture.errors.length, 1);
+});
+
+test("manual and automatic DTC requests share one pending IPC dispatch", async () => {
+  let resolveDispatch;
+  const fixture = scanFixture({
+    emit: () => new Promise((resolve) => { resolveDispatch = resolve; }),
+  });
+  const pending = fixture.click();
+  await fixture.scan();
+  await fixture.click();
+  assert.deepEqual(fixture.events, ["get-dtcs"]);
+  resolveDispatch();
+  await pending;
+  const next = fixture.click();
+  assert.deepEqual(fixture.events, ["get-dtcs", "get-dtcs"]);
+  resolveDispatch();
+  await next;
+  assert.deepEqual(fixture.notices, []);
+});
+
+test("failed DTC dispatch releases its own slot for retry", async () => {
+  let attempts = 0;
+  const fixture = scanFixture({
+    emit: async () => {
+      if (++attempts === 1) throw new Error("IPC rejected");
+    },
+  });
+  await fixture.click();
+  await fixture.scan();
+  assert.equal(attempts, 2);
+  assert.equal(fixture.notices.length, 1);
+  assert.equal(fixture.notices[0][0], "SCAN REQUEST FAILED");
+});
+
+test("late manual rejection after reconnect cannot notify or unlock the new dispatch", async () => {
+  const rejects = [];
+  const fixture = scanFixture({
+    emit: () => new Promise((_, reject) => rejects.push(reject)),
+  });
+  const old = fixture.click();
+  fixture.window.connected = false;
+  fixture.reset();
+  fixture.window.connected = true;
+  fixture.reset();
+  const current = fixture.click();
+  rejects[0](new Error("old session"));
+  await old;
+  assert.deepEqual(fixture.notices, []);
+  await fixture.scan();
+  assert.equal(fixture.events.length, 2);
+  rejects[1](new Error("current session"));
+  await current;
+  assert.equal(fixture.notices.length, 1);
+  assert.equal(fixture.errors.length, 2);
+});
+
+test("late accepted dispatch cannot unlock a new session's pending dispatch", async () => {
+  const resolves = [];
+  const fixture = scanFixture({
+    emit: () => new Promise((resolve) => resolves.push(resolve)),
+  });
+  const old = fixture.click();
+  fixture.reset();
+  const current = fixture.scan();
+  resolves[0]();
+  await old;
+  await fixture.click();
+  assert.equal(fixture.events.length, 2);
+  resolves[1]();
+  await current;
+  assert.deepEqual(fixture.notices, []);
+});
+
+test("invalidated automatic request is silent even when disconnected", async () => {
+  const fixture = scanFixture({ connected: false });
+  await fixture.scan({ isCurrent: () => false });
+  assert.deepEqual(fixture.events, []);
+  assert.deepEqual(fixture.notices, []);
 });

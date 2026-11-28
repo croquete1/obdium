@@ -13,26 +13,38 @@ const dtcList = document.getElementById("dtc-list");
 const obdGrid = document.getElementById("dashboard-cards");
 const terminalOutput = document.getElementById("terminal-output");
 
+// Tracks IPC dispatch only, not completion of an ECU scan.
+let dtcDispatch = null;
+
+export function resetDtcScanDispatch() {
+  dtcDispatch = null;
+}
+
 export async function requestDtcScan({ isCurrent = () => true } = {}) {
+  if (!isCurrent()) return;
   if (!window.connected) {
     addNotification("SCAN UNAVAILABLE", "Connect to the adapter before requesting diagnostic trouble codes.");
     return;
   }
 
-  if (!isCurrent()) return;
+  if (dtcDispatch !== null) return;
 
-  // Old rows must not be exported as the result of a new request.
-  document.getElementById("dtc-list").replaceChildren();
-  document.getElementById("dtc-header").textContent = "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)";
-
+  const ticket = {};
+  dtcDispatch = ticket;
   try {
+    // Old rows must not be exported as the result of a new request.
+    document.getElementById("dtc-list").replaceChildren();
+    document.getElementById("dtc-header").textContent = "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)";
     await emit("get-dtcs");
     // IPC acceptance is not a diagnostic result. Only update-dtcs renders results.
   } catch (error) {
-    if (window.connected && isCurrent()) {
+    if (dtcDispatch === ticket && window.connected && isCurrent()) {
       addNotification("SCAN REQUEST FAILED", "Could not send the diagnostic trouble code request.");
     }
     console.error("DTC scan request dispatch failed", error);
+  } finally {
+    // An old completion must never unlock a replacement session's dispatch.
+    if (dtcDispatch === ticket) dtcDispatch = null;
   }
 }
 

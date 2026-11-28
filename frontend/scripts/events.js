@@ -3,6 +3,7 @@ import { replaceReadinessSnapshot, readinessLabels } from "./readiness-state.mjs
 import {
   exportDtcs,
   requestDtcScan,
+  resetDtcScanDispatch,
   addGraphDropdownOption,
   appendTerminalOutput,
   addNotification,
@@ -158,6 +159,7 @@ listen("connection-status", async (event) => {
     document.getElementById("dtc-list").replaceChildren();
     document.getElementById("dtc-header").textContent = "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)";
     const generation = ++connectionGeneration;
+    resetDtcScanDispatch();
     resumeGraphTracking();
 
     // Features only accessible in real mode
@@ -225,6 +227,7 @@ listen("connection-status", async (event) => {
     document.getElementById("dtc-list").replaceChildren();
     document.getElementById("dtc-header").textContent = "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)";
     connectionGeneration++;
+    resetDtcScanDispatch();
     stopGraphTracking();
     recordResponses.disabled = true;
     replayResponses.disabled = true;

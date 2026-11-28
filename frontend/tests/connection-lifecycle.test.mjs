@@ -166,6 +166,7 @@ test("actual status handler re-enables connection controls after failed connecti
     const window = { connected };
     let stopped = 0;
     let snapshotsCleared = 0;
+    let dispatchResets = 0;
     const clearedLists = [];
     const dtcHeader = { textContent: "previous DTC count" };
     let handler;
@@ -178,6 +179,7 @@ test("actual status handler re-enables connection controls after failed connecti
         assert.equal(value.length, 0);
         snapshotsCleared++;
       },
+      resetDtcScanDispatch() { dispatchResets++; },
       stopGraphTracking() { stopped++; },
       addNotification: (...args) => notices.push(args),
       listen(name, callback) {
@@ -195,6 +197,7 @@ test("actual status handler re-enables connection controls after failed connecti
     assert.equal(demoStatus.style.display, "none");
     assert.equal(stopped, 1);
     assert.equal(snapshotsCleared, 1);
+    assert.equal(dispatchResets, 1);
     assert.deepEqual(clearedLists, ["readiness-tests-list", "dtc-list"]);
     assert.equal(dtcHeader.textContent, "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)");
     assert.deepEqual(notices, [[connected ? "DISCONNECTED FROM ELM" : "CONNECTION NOT ESTABLISHED", "Connection ended"]]);
