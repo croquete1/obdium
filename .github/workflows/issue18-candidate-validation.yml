@@ -1,0 +1,235 @@
+# Validation-only: never merge this workflow into production.
+name: Issue 18 candidate validation
+on:
+  pull_request:
+    branches: [fix/serial-prompt-integrity]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  candidate:
+    if: github.event.pull_request.head.ref == 'validation/issue-18-rustfmt'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Apply candidate only inside runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD:backend/src/obd.rs)" = "3019d7fe3ec00bcbd9a5726953896ec419547825"
+          cat > "$RUNNER_TEMP/issue18.patch" <<'PATCH'
+          diff --git a/backend/src/obd.rs b/backend/src/obd.rs
+          --- a/backend/src/obd.rs
+          +++ b/backend/src/obd.rs
+          @@ -34,4 +34,6 @@
+           #[derive(Debug, Error)]
+           pub enum Error {
+          +    #[error("Cannot send an empty or whitespace-only adapter command")]
+          +    EmptyCommand,
+               #[error("Failed to establish connection with adapter")]
+               ConnectionFailed,
+          @@ -482,20 +484,34 @@
+               pub fn read_from_user_input(&mut self) {
+                   let stdin = std::io::stdin();
+                   let mut stdout = std::io::stdout();
+          +        if let Err(error) = self.read_console_input(&mut stdin.lock(), &mut stdout) {
+          +            eprintln!("Console I/O failed: {error}");
+          +        }
+          +    }
+          +
+          +    fn read_console_input(
+          +        &mut self,
+          +        input: &mut impl std::io::BufRead,
+          +        output: &mut impl Write,
+          +    ) -> std::io::Result<()> {
+                   loop {
+          -            let mut input = String::new();
+          +            let mut line = String::new();
+          +            output.write_all(b"\n> ")?;
+          +            output.flush()?;
+          +            if input.read_line(&mut line)? == 0 {
+          +                break;
+          +            }
+           
+          -            let _ = stdout.write(b"\n> ");
+          -            let _ = stdout.flush();
+          -            let _ = stdin.read_line(&mut input);
+          -
+          -            let message = input.replace("\n", "").replace("\r", "");
+          +            let message = line.replace(['\n', '\r'], "");
+                       if message == "exit" {
+                           break;
+                       }
+          +            if message.bytes().all(|byte| byte.is_ascii_whitespace()) {
+          +                continue;
+          +            }
+           
+                       if self.send_command(&mut Command::new_arb(&message)).is_err() {
+          -                println!("< error sending message {message}");
+          +                writeln!(output, "< error sending message {message}")?;
+                           continue;
+                       }
+           
+          @@ -505,14 +521,20 @@
+                           }
+           
+                           let printable_raw = response.escape_default();
+          -                println!("< '{printable_raw}'");
+          +                writeln!(output, "< '{printable_raw}'")?;
+                       } else {
+          -                println!("< error receiving response for {message}");
+          +                writeln!(output, "< error receiving response for {message}")?;
+                       }
+                   }
+          +        Ok(())
+               }
+           
+               pub fn send_command(&mut self, req: &mut Command) -> Result<(), Error> {
+          +        let mut cmd = req.as_bytes();
+          +        if cmd.iter().all(u8::is_ascii_whitespace) {
+          +            return Err(Error::EmptyCommand);
+          +        }
+          +
+                   // We don't need to send a command since we already
+                   // know what the respond will be.
+                   if self.replay_requests {
+          @@ -524,9 +546,4 @@
+                       None => return Err(Error::NoConnection),
+                   };
+           
+          -        let mut cmd = req.as_bytes();
+          -        if cmd.is_empty() {
+          -            return Ok(());
+          -        }
+          -
+                   let setup = stream
+          @@ -1097,4 +1114,5 @@
+                   events: Vec<&'static str>,
+                   pending: VecDeque<u8>,
+                   written: Vec<u8>,
+          +        reads: usize,
+                   timeout: Duration,
+          @@ -1216,4 +1234,5 @@
+               impl Read for FixturePort {
+                   fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+                       let mut state = self.state.lock().unwrap();
+          +            state.reads += 1;
+                       if buffer.is_empty() {
+          @@ -1258,4 +1277,83 @@
+               }
+           
+               #[test]
+          +    fn empty_commands_do_not_touch_transport_or_replay() {
+          +        let (mut obd, state) = fixture_obd(FixtureState {
+          +            pending: VecDeque::from(*b"X"),
+          +            ..Default::default()
+          +        });
+          +        for replay in [false, true] {
+          +            obd.replay_requests = replay;
+          +            for mut command in [
+          +                Command::default(),
+          +                Command::new_arb(""),
+          +                Command::new_arb(" \t\r\n"),
+          +            ] {
+          +                assert!(matches!(
+          +                    obd.send_command(&mut command),
+          +                    Err(Error::EmptyCommand)
+          +                ));
+          +            }
+          +        }
+          +        obd.replay_requests = false;
+          +        assert!(obd.is_connected());
+          +        {
+          +            let state = state.lock().unwrap();
+          +            assert!(state.events.is_empty());
+          +            assert!(state.written.is_empty());
+          +            assert_eq!(state.reads, 0);
+          +            assert_eq!(state.pending, VecDeque::from(*b"X"));
+          +        }
+          +        obd.send_command(&mut Command::new_at(b"ATI")).unwrap();
+          +        assert!(obd.get_at_response().is_ok());
+          +        assert_eq!(state.lock().unwrap().written, b"ATI\r");
+          +    }
+          +
+          +    #[test]
+          +    fn console_blank_lines_and_eof_do_not_touch_transport() {
+          +        let (mut obd, state) = fixture_obd(FixtureState::default());
+          +        let mut output = Vec::new();
+          +        obd.read_console_input(&mut Cursor::new(b"\n \t\r\n"), &mut output)
+          +            .unwrap();
+          +        assert!(obd.is_connected());
+          +        let state = state.lock().unwrap();
+          +        assert!(state.events.is_empty());
+          +        assert!(state.written.is_empty());
+          +        assert_eq!(state.reads, 0);
+          +    }
+          +
+          +    #[test]
+          +    fn console_reads_only_the_valid_command_between_blank_lines() {
+          +        let (mut obd, state) = fixture_obd(FixtureState::default());
+          +        let mut output = Vec::new();
+          +        obd.read_console_input(&mut Cursor::new(b"\nATI\r\n\n"), &mut output)
+          +            .unwrap();
+          +        assert!(obd.is_connected());
+          +        let state = state.lock().unwrap();
+          +        assert_eq!(state.written, b"ATI\r");
+          +        assert_eq!(state.events, ["timeout", "clear", "write"]);
+          +        assert_eq!(state.reads, b"ELM327 v1.5\r>".len());
+          +    }
+          +
+          +    #[test]
+          +    fn console_input_error_terminates_without_adapter_io() {
+          +        struct BrokenInput;
+          +        impl Read for BrokenInput {
+          +            fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
+          +                Err(io::Error::new(io::ErrorKind::BrokenPipe, "fixture stdin"))
+          +            }
+          +        }
+          +        let (mut obd, state) = fixture_obd(FixtureState::default());
+          +        let mut input = io::BufReader::new(BrokenInput);
+          +        let mut output = Vec::new();
+          +        let error = obd.read_console_input(&mut input, &mut output).unwrap_err();
+          +        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+          +        assert!(obd.is_connected());
+          +        let state = state.lock().unwrap();
+          +        assert!(state.events.is_empty());
+          +        assert!(state.written.is_empty());
+          +        assert_eq!(state.reads, 0);
+          +    }
+          +
+          +    #[test]
+               fn transaction_keeps_reply_queued_during_write() {
+          PATCH
+          git apply --check "$RUNNER_TEMP/issue18.patch"
+          git apply "$RUNNER_TEMP/issue18.patch"
+      - name: Format and verify exact candidate
+        working-directory: backend
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal --component rustfmt --component clippy
+          rustup default 1.100.0
+          cargo fmt --all
+          cargo fmt --all -- --check
+          git diff --check
+          git diff --binary -- src/obd.rs > "$RUNNER_TEMP/issue18-formatted.patch"
+          test -s "$RUNNER_TEMP/issue18-formatted.patch"
+          git diff --exit-code -- Cargo.toml Cargo.lock
+      - name: Preserve official formatted patch
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: issue18-formatted-patch
+          path: ${{ runner.temp }}/issue18-formatted.patch
+          if-no-files-found: error
+          retention-days: 7
+      - name: Install Linux prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libudev-dev patchelf
+      - name: Strict candidate checks
+        working-directory: backend
+        run: |
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          git diff --exit-code -- Cargo.toml Cargo.lock
