@@ -30,6 +30,50 @@ function Find-Picker($process) {
     throw 'Native save window not found in fixture process'
 }
 
+# Some IFileSaveDialog controls are native child HWNDs not exposed as
+# UIA Button descendants. Restrict the fallback to the exact fixture dialog.
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class FixtureDialogControls {
+    private delegate bool EnumProc(IntPtr hwnd, IntPtr data);
+    [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr hwnd, EnumProc callback, IntPtr data);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, StringBuilder text, int max);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int max);
+    [DllImport("user32.dll")] private static extern int GetDlgCtrlID(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr hwnd);
+    [DllImport("user32.dll", SetLastError=true)] private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+    public static IntPtr[] Find(IntPtr dialog, uint expectedPid, int id, string label) {
+        uint pid;
+        GetWindowThreadProcessId(dialog, out pid);
+        if (dialog == IntPtr.Zero || pid != expectedPid) throw new InvalidOperationException("Fixture dialog ownership mismatch");
+        var result = new List<IntPtr>();
+        EnumChildWindows(dialog, delegate(IntPtr hwnd, IntPtr data) {
+            uint childPid;
+            GetWindowThreadProcessId(hwnd, out childPid);
+            var cls = new StringBuilder(128);
+            var text = new StringBuilder(256);
+            GetClassName(hwnd, cls, cls.Capacity);
+            GetWindowText(hwnd, text, text.Capacity);
+            if (childPid == expectedPid && cls.ToString() == "Button" &&
+                GetDlgCtrlID(hwnd) == id && IsWindowVisible(hwnd) && IsWindowEnabled(hwnd) &&
+                String.Equals(text.ToString().Replace("&", "").Trim(), label, StringComparison.OrdinalIgnoreCase))
+                result.Add(hwnd);
+            return true;
+        }, IntPtr.Zero);
+        return result.ToArray();
+    }
+    public static void Click(IntPtr hwnd) {
+        if (!PostMessage(hwnd, 0x00F5, IntPtr.Zero, IntPtr.Zero))
+            throw new InvalidOperationException("Native BM_CLICK dispatch failed");
+    }
+}
+'@
+
 function Invoke-PickerButton($window, [string]$id, [string]$name) {
     $buttonCondition = [System.Windows.Automation.PropertyCondition]::new(
         [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
@@ -60,6 +104,16 @@ function Invoke-PickerButton($window, [string]$id, [string]$name) {
             Write-Output "Invoking native button: $name (AutomationId=$($current.AutomationId))"
             $pattern = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
             $pattern.Invoke()
+            return
+        }
+        # UIA exposes the dialog but may omit its standard Win32 controls.
+        $native = [FixtureDialogControls]::Find(
+            [IntPtr]$window.Current.NativeWindowHandle,
+            [uint32]$window.Current.ProcessId, [int]$id, $name)
+        if ($native.Length -gt 1) { throw "Ambiguous native child button: $name" }
+        if ($native.Length -eq 1) {
+            Write-Output "Invoking exact Win32 child control: $name"
+            [FixtureDialogControls]::Click($native[0])
             return
         }
         Start-Sleep -Milliseconds 500
