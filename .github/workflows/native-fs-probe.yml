@@ -101,6 +101,11 @@ jobs:
           done
           git diff --exit-code -- backend/capabilities backend/Cargo.toml backend/Cargo.lock
           echo 'Native filesystem positive and negative controls passed'
+      - name: Exercise actual macOS native save and cancellation dialogs
+        if: runner.os == 'macOS'
+        shell: bash
+        timeout-minutes: 8
+        run: bash scripts/fixtures/native-fs-probe/test-macos-picker.sh
       - name: Exercise actual filesystem IPC and restart boundary (Windows)
         if: runner.os == 'Windows'
         timeout-minutes: 5
