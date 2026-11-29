@@ -1,0 +1,76 @@
+# Validation only. Never merge into production.
+name: Issue 19 vehicle protocol error candidates
+on:
+  pull_request:
+    branches: [feat/protocol-frame-layouts]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  candidate:
+    if: github.event.pull_request.head.ref == 'validation/issue-19-vehicle-unavailable'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pr: 4
+            ref: 39cce23be2050ce1c96f172324b08ca9149f7532
+            blob: 75f60806dc8fc7e1ac341410e01f2e60aff6cc88
+          - pr: 11
+            ref: da3b585890f94cb1df8ab32f0815999d23eb68cb
+            blob: 0bec785117604ecaf2309f2fa59965e05ad29efb
+          - pr: 12
+            ref: 3f9f8ab8ebd2b3dc2f94b8de7c25cb6b57997657
+            blob: 39bf188ced5bdb406a8a110551e483e7ab6244ce
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - name: Apply candidate on exact source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD:backend/src/obd.rs)" = "${{ matrix.blob }}"
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path('backend/src/obd.rs')
+          s = p.read_text()
+          candidates = {"4":[["    NoConnection,\n","    NoConnection,\n    #[error(\"Adapter could not establish a compatible vehicle protocol\")]\n    VehicleProtocolUnavailable,\n"],["        if response.contains(\"UNABLE TO CONNECT\") {\n            println!(\"unable to connect\");\n            Err(Error::NoConnection)","        if response.contains(\"UNABLE TO CONNECT\") {\n            // A complete prompt proves the adapter replied, not that the vehicle did.\n            // Keep the synchronized serial transport available for explicit follow-up.\n            Err(Error::VehicleProtocolUnavailable)"],["    #[test]\n    fn complete_no_data_reply_keeps_transport_synchronized()","    #[test]\n    fn vehicle_protocol_unavailable_is_not_a_serial_disconnect() {\n        let (mut obd, state) = fixture_obd(FixtureState {\n            reply_override: Some(b\"SEARCHING...\\rUNABLE TO CONNECT\\r>\".to_vec()),\n            ..Default::default()\n        });\n        obd.send_command(&mut Command::new_pid(b\"0100\")).unwrap();\n        assert!(matches!(\n            obd.get_pid_response(),\n            Err(Error::VehicleProtocolUnavailable)\n        ));\n        assert!(obd.is_connected());\n        {\n            let state = state.lock().unwrap();\n            assert_eq!(state.written, b\"0100\\r\");\n            assert!(state.pending.is_empty());\n        }\n        state.lock().unwrap().reply_override = None;\n        // Only an explicit, subsequent adapter request is performed.\n        obd.send_command(&mut Command::new_at(b\"ATI\")).unwrap();\n        assert_eq!(\n            obd.get_at_response().unwrap().formatted_response.as_deref(),\n            Some(\"ELM327 v1.5\")\n        );\n        assert!(obd.is_connected());\n        assert_eq!(state.lock().unwrap().written, b\"0100\\rATI\\r\");\n    }\n\n    #[test]\n    fn complete_no_data_reply_keeps_transport_synchronized()"]],"11":[["    NoConnection,\n","    NoConnection,\n    #[error(\"Adapter could not establish a compatible vehicle protocol\")]\n    VehicleProtocolUnavailable,\n"],["        if response.contains(\"UNABLE TO CONNECT\") {\n            println!(\"unable to connect\");\n            Err(Error::NoConnection)","        if response.contains(\"UNABLE TO CONNECT\") {\n            // A complete prompt proves the adapter replied, not that the vehicle did.\n            // Keep the synchronized serial transport available for explicit follow-up.\n            Err(Error::VehicleProtocolUnavailable)"],["    #[test]\n    fn complete_no_data_reply_keeps_transport_synchronized()","    #[test]\n    fn vehicle_protocol_unavailable_is_not_a_serial_disconnect() {\n        let (mut obd, state) = fixture_obd(FixtureState {\n            scripted_replies: VecDeque::from([\n                b\"SEARCHING...\\rUNABLE TO CONNECT\\r>\".to_vec(),\n                b\"ELM327 v1.5\\r>\".to_vec(),\n            ]),\n            ..Default::default()\n        });\n        obd.send_command(&mut Command::new_pid(b\"0100\")).unwrap();\n        assert!(matches!(\n            obd.get_pid_response(),\n            Err(Error::VehicleProtocolUnavailable)\n        ));\n        assert!(obd.is_connected());\n        {\n            let state = state.lock().unwrap();\n            assert_eq!(state.written, b\"0100\\r\");\n            assert!(state.pending.is_empty());\n        }\n        // Only an explicit, subsequent adapter request is performed.\n        obd.send_command(&mut Command::new_at(b\"ATI\")).unwrap();\n        assert_eq!(\n            obd.get_at_response().unwrap().formatted_response.as_deref(),\n            Some(\"ELM327 v1.5\")\n        );\n        assert!(obd.is_connected());\n        assert_eq!(state.lock().unwrap().written, b\"0100\\rATI\\r\");\n    }\n\n    #[test]\n    fn complete_no_data_reply_keeps_transport_synchronized()"]],"12":[["    NoConnection,\n","    NoConnection,\n    #[error(\"Adapter could not establish a compatible vehicle protocol\")]\n    VehicleProtocolUnavailable,\n"],["        if response.contains(\"UNABLE TO CONNECT\") {\n            println!(\"unable to connect\");\n            Err(Error::NoConnection)","        if response.contains(\"UNABLE TO CONNECT\") {\n            // A complete prompt proves the adapter replied, not that the vehicle did.\n            // Keep the synchronized serial transport available for explicit follow-up.\n            Err(Error::VehicleProtocolUnavailable)"],["    #[test]\n    fn complete_no_data_reply_keeps_transport_synchronized()","    #[test]\n    fn vehicle_protocol_unavailable_is_not_a_serial_disconnect() {\n        let (mut obd, state) = fixture_obd(FixtureState {\n            scripted_replies: VecDeque::from([\n                b\"SEARCHING...\\rUNABLE TO CONNECT\\r>\".to_vec(),\n                b\"ELM327 v1.5\\r>\".to_vec(),\n            ]),\n            ..Default::default()\n        });\n        obd.send_command(&mut Command::new_pid(b\"0100\")).unwrap();\n        assert!(matches!(\n            obd.get_pid_response(),\n            Err(Error::VehicleProtocolUnavailable)\n        ));\n        assert!(obd.is_connected());\n        {\n            let state = state.lock().unwrap();\n            assert_eq!(state.written, b\"0100\\r\");\n            assert!(state.pending.is_empty());\n        }\n        // Only an explicit, subsequent adapter request is performed.\n        obd.send_command(&mut Command::new_at(b\"ATI\")).unwrap();\n        assert_eq!(\n            obd.get_at_response().unwrap().formatted_response.as_deref(),\n            Some(\"ELM327 v1.5\")\n        );\n        assert!(obd.is_connected());\n        assert_eq!(state.lock().unwrap().written, b\"0100\\rATI\\r\");\n    }\n\n    #[test]\n    fn complete_no_data_reply_keeps_transport_synchronized()"]]}
+          replacements = candidates["${{ matrix.pr }}"]
+          for old, new in replacements:
+              assert s.count(old) == 1, old
+              s = s.replace(old, new, 1)
+          p.write_text(s)
+          PY
+      - name: Official formatter
+        working-directory: backend
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal --component rustfmt --component clippy
+          rustup default 1.100.0
+          cargo fmt --all
+          cargo fmt --all -- --check
+          git diff --check
+          git diff --binary -- src/obd.rs > "$RUNNER_TEMP/issue19-vehicle.patch"
+          test -s "$RUNNER_TEMP/issue19-vehicle.patch"
+          git diff --exit-code -- Cargo.toml Cargo.lock
+          git hash-object src/obd.rs
+      - name: Preserve formatted candidate
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: issue19-vehicle-pr-${{ matrix.pr }}
+          path: ${{ runner.temp }}/issue19-vehicle.patch
+          if-no-files-found: error
+          retention-days: 7
+      - name: Install Linux prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libudev-dev patchelf
+      - name: Strict candidate checks
+        working-directory: backend
+        run: |
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          git diff --exit-code -- Cargo.toml Cargo.lock
