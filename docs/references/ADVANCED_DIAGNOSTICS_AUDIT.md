@@ -1,5 +1,7 @@
 # Advanced diagnostics — preventive engineering audit
 
+**Split status (2026-11-29):** extracted technical notes from historical PR #13 at [a527632](https://github.com/croquete1/obdium/tree/a5276329e5d3e0a7bb524c83d600bae6147f854b). Only documentation is proposed here. The F14–F21 roadmap changes, staged data, fixtures, translations, manifest, licenses and offline implementation remain separate review work under #24; references to staged files describe that historical snapshot, not main. See #25/#26 for the planned native Slint migration. No imported data, runtime code or hardware support is added by this slice.
+
 2026-11-26. Pinned upstream 09a39795725b7e510041436cdde3b1d65609142c. Evidence: static source inspection, recent commit history, selected issues and tests; no physical tests or reproduction of reported defects. This is supplemental acceptance criteria for existing phases, not a new competing roadmap. IDs ADV-01–ADV-18 remain TODO until independently reproduced/validated in Rust. Priorities describe design/regression risk, not a finding that OBDium already exhibits the defect. Existing PRs #4–#12 retain ownership of overlapping transport/parser work. No Python dependencies, source modules or unsafe procedures imported.
 
 | ID / priority | Observed lesson / evidence | OBDium acceptance and phase |
@@ -35,4 +37,4 @@
 
 ## Coordination
 
-First integrate existing foundation PRs with exact-SHA CI and independent review. Map ADV-01–04,06–09 to F03/F06 and current #4/#6/#7/#11/#12 before creating PRs; map ADV-05/18 to F10/F15; ADV-10/11 to F14/F18/F20; ADV-12/13 to F17; ADV-14 to F11; ADV-15 to F06/F19; ADV-16 to F07/F08; ADV-17 to F02/F21. Issues are disabled; use stable IDs in PRs until available. Each acceptance criterion needs evidence before DONE.
+First integrate existing foundation PRs with exact-SHA CI and independent review. Map ADV-01–04,06–09 to F03/F06 and current #4/#6/#7/#11/#12 before creating PRs; map ADV-05/18 to F10/F15; ADV-10/11 to F14/F18/F20; ADV-12/13 to F17; ADV-14 to F11; ADV-15 to F06/F19; ADV-16 to F07/F08; ADV-17 to F02/F21. Track work using stable IDs and existing issues #19–#29. Each acceptance criterion needs evidence before DONE.

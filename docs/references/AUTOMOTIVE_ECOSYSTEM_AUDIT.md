@@ -1,5 +1,7 @@
 # Cross-project automotive engineering reference
 
+**Split status (2026-11-29):** extracted technical notes from historical PR #13 at [a527632](https://github.com/croquete1/obdium/tree/a5276329e5d3e0a7bb524c83d600bae6147f854b). Only documentation is proposed here. The F14–F21 roadmap changes, staged data, fixtures, translations, manifest, licenses and offline implementation remain separate review work under #24; references to staged files describe that historical snapshot, not main. See #25/#26 for the planned native Slint migration. No imported data, runtime code or hardware support is added by this slice.
+
 2026-11-26. Static comparison of selected source files and repository trees; not full audits or hardware validation. Native Rust only; do not import runtime dependencies, raw executable source, unlicensed data, active CAN replay or security bypass. Existing roadmap remains canonical. CROSS IDs are supplemental acceptance criteria, not evidence of implemented functionality.
 
 ## Reference baseline
@@ -42,4 +44,4 @@ Licenses are repo metadata, not legal clearance for copying. Original Rust imple
 
 ## Data staging follow-up
 
-Selected passive DBC, normalized read-only OBD metadata and UDS negative-response labels now reside in [backend/data/catalogs](../../backend/data/catalogs/README.md). This does not close CROSS criteria or establish hardware support. No Python or executable imports.
+Selected passive DBC, normalized read-only OBD metadata and UDS negative-response labels now reside in [historical staged catalog](https://github.com/croquete1/obdium/tree/a5276329e5d3e0a7bb524c83d600bae6147f854b/backend/data/catalogs). This does not close CROSS criteria or establish hardware support. No Python or executable imports.

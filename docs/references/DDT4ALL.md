@@ -1,5 +1,7 @@
 # DDT4All — technical integration reference for OBDium
 
+**Split status (2026-11-29):** extracted technical notes from historical PR #13 at [a527632](https://github.com/croquete1/obdium/tree/a5276329e5d3e0a7bb524c83d600bae6147f854b). Only documentation is proposed here. The F14–F21 roadmap changes, staged data, fixtures, translations, manifest, licenses and offline implementation remain separate review work under #24; references to staged files describe that historical snapshot, not main. See #25/#26 for the planned native Slint migration. No imported data, runtime code or hardware support is added by this slice.
+
 Date: 2026-11-26. Source: [cedricp/ddt4all](https://github.com/cedricp/ddt4all/tree/09a39795725b7e510041436cdde3b1d65609142c), commit `09a39795725b7e510041436cdde3b1d65609142c`, README v3.1.6, GPL-3.0-or-later. OBDium baseline: `314fa378b4de35cd9c44a6bc2df2aab9dddefa11`. Canonical status and acceptance: [ROADMAP.md](../ROADMAP.md). This is an original technical synthesis, not a vendored implementation, OEM database, or proof of physical compatibility. DDT4All primarily covers DDT/Renault-family definitions; general multibrand coverage needs independent evidence. Existing OBDium PRs #4–#12 are active; do not duplicate their parsers or change their branches.
 
 ## Native Rust implementation constraint
@@ -59,7 +61,7 @@ XML/JSON/ZIP: parse locally, reject DTD/external entities, absolute/traversal/sy
 | F operational validation | F11/F21: controlled procedures, safety review, HIL | A–E relevant scope; physical bench tests for active operations; fail closed |
 | G optional mobile | F13 | stable desktop and proven platform transport |
 
-Maximum three independent implementation fronts, no artificial PR count. Shared ROADMAP and critical transport/parser changes serialized per AGENTS.md. Claim roadmap ID, link PR, add regression before fix, independently review, check exact final SHA, preserve gates and record results. No automatic merge for this planning PR. If Issues disabled, use stable IDs and PR tracking until owner enables them.
+Maximum three independent implementation fronts, no artificial PR count. Shared ROADMAP and critical transport/parser changes serialized per AGENTS.md. Claim roadmap ID, link PR, add regression before fix, independently review, check exact final SHA, preserve gates and record results. No automatic merge for this planning PR. Track work using stable IDs and existing issues #19–#29.
 
 ## Feature acceptance notes
 
@@ -81,8 +83,8 @@ Planning and source mapping only; no runtime feature or physical verification is
 
 ## Vendored reference files
 
-Only the five synthetic XML/JSON fixtures, original GPL license and provenance manifest remain in [vendor/ddt4all](vendor/ddt4all/README.md). Previously copied Python modules were removed from the proposed tree at the maintainer's request; their original source remains accessible through the pinned links above. Actual OEM database and project catalog remain excluded pending data-specific rights verification; see manifest.
+Only the five synthetic XML/JSON fixtures, original GPL license and provenance manifest remain in [historical vendor/ddt4all](https://github.com/croquete1/obdium/tree/a5276329e5d3e0a7bb524c83d600bae6147f854b/docs/references/vendor/ddt4all). Previously copied Python modules were removed from the proposed tree at the maintainer's request; their original source remains accessible through the pinned links above. Actual OEM database and project catalog remain excluded pending data-specific rights verification; see manifest.
 
 ## Translation resources
 
-All 15 source PO catalogs and English POT template have been copied unmodified as offline data under [locales](vendor/ddt4all/locales). Use their translations as reference for OBDium's own stable message keys and UTF-8 JSON resources. No Python, Polib, gettext runtime/build tool, compiled MO catalogs, or dependency from the reference stack. English fallback and PT-PT linguistic review first; adapt other languages progressively. Never render imported markup directly or execute plural expressions; use validated typed placeholders, explicit plural rules, safe text rendering and tests for missing keys, interpolation, encoding, locale fallback and safety-sensitive messages. Keep original headers and attribution. These catalogs do not establish actual OBDium UI translation coverage.
+All 15 source PO catalogs and English POT template have been copied unmodified as offline data under [historical locales](https://github.com/croquete1/obdium/tree/a5276329e5d3e0a7bb524c83d600bae6147f854b/docs/references/vendor/ddt4all/locales). Use their translations as reference for OBDium's own stable message keys and UTF-8 JSON resources. No Python, Polib, gettext runtime/build tool, compiled MO catalogs, or dependency from the reference stack. English fallback and PT-PT linguistic review first; adapt other languages progressively. Never render imported markup directly or execute plural expressions; use validated typed placeholders, explicit plural rules, safe text rendering and tests for missing keys, interpolation, encoding, locale fallback and safety-sensitive messages. Keep original headers and attribution. These catalogs do not establish actual OBDium UI translation coverage.
