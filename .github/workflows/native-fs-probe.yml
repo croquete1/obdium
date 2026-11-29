@@ -127,3 +127,8 @@ jobs:
           git diff --exit-code -- backend/capabilities backend/Cargo.toml backend/Cargo.lock
           if ($LASTEXITCODE -ne 0) { throw 'Tracked dependency or ACL files changed' }
           Write-Output 'Native filesystem positive and negative controls passed'
+      - name: Exercise actual Windows native save and cancellation dialogs
+        if: runner.os == 'Windows'
+        shell: powershell
+        timeout-minutes: 8
+        run: powershell.exe -NoProfile -NonInteractive -STA -File scripts/fixtures/native-fs-probe/test-windows-picker.ps1
