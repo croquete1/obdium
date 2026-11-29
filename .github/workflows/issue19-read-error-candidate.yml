@@ -1,0 +1,102 @@
+# Validation-only; never merge this workflow.
+name: Issue 19 read error candidate
+on:
+  pull_request:
+    branches: [fix/serial-prompt-integrity]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  candidate:
+    if: github.event.pull_request.head.ref == 'validation/issue-19-read-errors'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Apply exact candidate inside runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD:backend/src/obd.rs)" = "961676c147346756e828fa0ee648c08488687174"
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path('backend/src/obd.rs')
+          s = p.read_text()
+          replacements = [
+            [
+              "    #[error(\"Adapter reply exceeded the total receive deadline\")]\n    ReplyDeadlineExceeded,",
+              "    #[error(\"Adapter reply exceeded the idle read timeout\")]\n    ReplyIdleTimeout,\n    #[error(\"Adapter reply exceeded the total receive deadline\")]\n    ReplyDeadlineExceeded,"
+            ],
+            [
+              "/// Read a complete prompt-terminated reply without clearing or discarding input.",
+              "fn map_read_error(error: std::io::Error) -> Error {\n    if error.kind() == std::io::ErrorKind::TimedOut {\n        Error::ReplyIdleTimeout\n    } else {\n        Error::AdapterReadWriteError(error.to_string())\n    }\n}\n\n/// Read a complete prompt-terminated reply without clearing or discarding input."
+            ],
+            [
+              "port.read(buffer)\n                .map_err(|error| Error::AdapterReadWriteError(error.to_string()))",
+              "port.read(buffer).map_err(map_read_error)"
+            ],
+            [
+              "reader\n                .read(buffer)\n                .map_err(|error| Error::AdapterReadWriteError(error.to_string()))",
+              "reader.read(buffer).map_err(map_read_error)"
+            ],
+            [
+              "self.get_at_response().unwrap_or(Response::no_data())",
+              "self.get_at_response()?"
+            ],
+            [
+              "        eof_when_empty: bool,\n    }",
+              "        eof_when_empty: bool,\n        reply_override: Option<Vec<u8>>,\n    }"
+            ],
+            [
+              "            state.pending.extend(b\"ELM327 v1.5\\r>\".iter().copied());",
+              "            let reply = state.reply_override.clone().unwrap_or_else(|| b\"ELM327 v1.5\\r>\".to_vec());\n            state.pending.extend(reply);"
+            ],
+            [
+              "            obd.get_at_response(),\n            Err(Error::AdapterReadWriteError(_))\n        ));\n        assert!(!obd.is_connected());",
+              "            obd.get_at_response(),\n            Err(Error::ReplyIdleTimeout)\n        ));\n        assert!(!obd.is_connected());"
+            ],
+            [
+              "            read_prompt(&mut reader, b'>'),\n            Err(Error::AdapterReadWriteError(_))\n        ));",
+              "            read_prompt(&mut reader, b'>'),\n            Err(Error::ReplyIdleTimeout)\n        ));"
+            ],
+            [
+              "    #[test]\n    fn immediate_reply_is_preserved_until_prompt() {",
+              "    #[test]\n    fn protocol_name_preserves_read_timeout_and_invalid_frame() {\n        for eof_when_empty in [false, true] {\n            let (mut obd, state) = fixture_obd(FixtureState {\n                reply_override: Some(b\"PARTIAL\".to_vec()),\n                eof_when_empty,\n                ..Default::default()\n            });\n            let error = obd.get_protocol_name().unwrap_err();\n            if eof_when_empty {\n                assert!(matches!(error, Error::InvalidResponse));\n            } else {\n                assert!(matches!(error, Error::ReplyIdleTimeout));\n            }\n            assert!(!obd.is_connected());\n            assert_eq!(state.lock().unwrap().written, b\"AT DP\\r\");\n            assert!(matches!(obd.get_protocol_name(), Err(Error::NoConnection)));\n        }\n    }\n\n    #[test]\n    fn protocol_name_returns_complete_reply_without_disconnect() {\n        let (mut obd, state) = fixture_obd(FixtureState {\n            reply_override: Some(b\"ISO 15765-4 CAN\\r>\".to_vec()),\n            ..Default::default()\n        });\n        assert_eq!(obd.get_protocol_name().unwrap(), \"ISO 15765-4 CAN\");\n        assert!(obd.is_connected());\n        assert_eq!(state.lock().unwrap().written, b\"AT DP\\r\");\n    }\n\n    #[test]\n    fn non_timeout_io_error_retains_generic_error() {\n        assert!(matches!(\n            map_read_error(io::Error::new(io::ErrorKind::BrokenPipe, \"fixture\")),\n            Error::AdapterReadWriteError(_)\n        ));\n    }\n\n    #[test]\n    fn immediate_reply_is_preserved_until_prompt() {"
+            ]
+          ]
+          for old, new in replacements:
+              assert s.count(old) == 1, old
+              s = s.replace(old, new, 1)
+          p.write_text(s)
+          PY
+      - name: Official formatter
+        working-directory: backend
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal --component rustfmt --component clippy
+          rustup default 1.100.0
+          cargo fmt --all
+          cargo fmt --all -- --check
+          git diff --check
+          git diff --binary -- src/obd.rs > "$RUNNER_TEMP/issue19-formatted.patch"
+          test -s "$RUNNER_TEMP/issue19-formatted.patch"
+          git diff --exit-code -- Cargo.toml Cargo.lock
+          git hash-object src/obd.rs
+      - name: Preserve formatted patch
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: issue19-formatted-patch
+          path: ${{ runner.temp }}/issue19-formatted.patch
+          if-no-files-found: error
+          retention-days: 7
+      - name: Install Linux prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libudev-dev patchelf
+      - name: Strict candidate checks
+        working-directory: backend
+        run: |
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          git diff --exit-code -- Cargo.toml Cargo.lock
