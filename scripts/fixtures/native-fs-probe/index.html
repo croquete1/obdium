@@ -69,6 +69,25 @@ try {
     if (paths.phase === "stale" && (written || !pickerResult)) {
       throw new Error("Stale snapshot was not blocked after a real selection");
     }
+    if (paths.phase !== "cancel") {
+      // Require the actual picker result to name the intended synthetic file.
+      // Windows separators and drive letter casing can differ; never resolve
+      // or normalize away path segments that could conceal a different file.
+      const canonicalSeparators = (path) => path.replaceAll("\\", "/")
+        .replace(/^[A-Z]:/, (drive) => drive.toLowerCase());
+      if (typeof pickerResult !== "string" ||
+          canonicalSeparators(pickerResult) !== canonicalSeparators(defaultPath)) {
+        throw new Error("Native picker did not select the intended fixture path");
+      }
+    }
+    if (paths.phase === "dialog") {
+      await denied("remove real picker selection", () => remove(paths.dialog_selected));
+      await denied("unrelated external path after real picker", () => writeTextFile(paths.unrelated, "forbidden"));
+      await denied("app-data sibling after real picker", () => writeTextFile("unselected.json", "forbidden", opts));
+    }
+    if (paths.phase === "cancel") {
+      await denied("cancelled picker target", () => writeTextFile(paths.dialog_cancelled, "forbidden"));
+    }
   }
   if (paths.phase === "dialog-restart") {
     await denied("real picker selection after restart",
