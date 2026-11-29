@@ -25,3 +25,7 @@ const MODE22_PIDS_DB_PATH: &str = "./data/model-pids.sqlite";
 /// Keeps track of how many threads want to pause obd
 /// If > 0, do not do low priority actions
 pub static PAUSE_OBD_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+// Temporary hosted Rustfmt negative control; never integrate this branch.
+#[cfg(test)]
+mod rustfmt_negative_control { #[test] fn fixture(){assert_eq!(2+2,4);} }
