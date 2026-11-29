@@ -316,3 +316,69 @@ test("actual VIN listener refuses a different VIN or missing result and renders 
   assert.equal(button.disabled, true);
   assert.equal(container.children.length, 0);
 });
+
+test("production connection listener invalidates a pending DTC export across reconnect", async () => {
+  const events = readFileSync(new URL("../scripts/events.js", import.meta.url), "utf8");
+  const features = readFileSync(new URL("../scripts/features.js", import.meta.url), "utf8");
+  const eventStart = events.indexOf("let connectionGeneration = 0;");
+  const eventEnd = events.indexOf('listen("update-pids"', eventStart);
+  const exportStart = features.indexOf("export async function exportDtcs(");
+  const exportEnd = features.indexOf("let connectionAttempt", exportStart);
+  assert.ok(eventStart >= 0 && eventEnd > eventStart);
+  assert.ok(exportStart >= 0 && exportEnd > exportStart);
+
+  const row = () => ({
+    nodeType: 1,
+    querySelector: (selector) => ({ textContent: selector === "#dtc-name" ? "P0123" : "fixture" }),
+  });
+  const dtcList = { childNodes: [], replaceChildren() { this.childNodes = []; } };
+  const nodes = new Map([["dtc-list", dtcList]]);
+  const handlers = new Map();
+  const writes = [];
+  let choosePath;
+  const context = {
+    dtcList,
+    window: { connected: false, __TAURI__: { path: { BaseDirectory: { AppData: 14 } } } },
+    document: { getElementById(id) {
+      if (!nodes.has(id)) nodes.set(id, {
+        textContent: "", dataset: {}, replaceChildren() {},
+        querySelector: () => ({ textContent: "Synthetic protocol" }),
+      });
+      return nodes.get(id);
+    } },
+    listen: (name, handler) => handlers.set(name, handler),
+    connectionLabel: {}, connectionIcon: {}, recordResponses: {}, replayResponses: {},
+    demoStatus: { style: { display: "none" } }, connectButton: {}, disconnectButton: {},
+    replaceReadinessSnapshot() {}, resumeGraphTracking() {}, stopGraphTracking() {},
+    addNotification() {}, saveConnectionConfig() {}, emit: async () => {},
+    runConnectionQueries: async () => {},
+    saveJsonExport,
+    save: () => new Promise((resolve) => { choosePath = resolve; }),
+    writeTextFile: async (...args) => writes.push(args),
+    console: { error: () => assert.fail("unexpected lifecycle error") },
+  };
+  runInNewContext(events.slice(eventStart, eventEnd) + "\n" +
+    features.slice(exportStart, exportEnd).replace("export async", "async") +
+    "\nthis.exportDtcs = exportDtcs;", context);
+  const status = handlers.get("connection-status");
+  assert.equal(typeof status, "function");
+  const connect = () => status({ payload: {
+    connected: true, serialPort: "DEMO MODE", baudRate: 0, protocol: 6, message: "fixture",
+  } });
+  await connect();
+  dtcList.childNodes = [row()];
+  const pending = context.exportDtcs(false);
+  await status({ payload: { connected: false, message: "fixture disconnect" } });
+  assert.equal(dtcList.childNodes.length, 0);
+  await connect();
+  // Identical diagnostic text in a different set of DOM rows is still a new snapshot.
+  dtcList.childNodes = [row()];
+  choosePath("/chosen/old-session.json");
+  await pending;
+  assert.equal(writes.length, 0);
+  const current = context.exportDtcs(false);
+  choosePath("/chosen/current-session.json");
+  await current;
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0][0], "/chosen/current-session.json");
+});
