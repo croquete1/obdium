@@ -30,19 +30,47 @@ function Find-Picker($process) {
     throw 'Native save window not found in fixture process'
 }
 
-function Invoke-PickerButton($window, [string]$id) {
-    $idCondition = New-Object System.Windows.Automation.PropertyCondition(
-        [System.Windows.Automation.AutomationElement]::AutomationIdProperty, $id)
-    $typeCondition = New-Object System.Windows.Automation.PropertyCondition(
+function Invoke-PickerButton($window, [string]$id, [string]$name) {
+    $buttonCondition = [System.Windows.Automation.PropertyCondition]::new(
         [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
         [System.Windows.Automation.ControlType]::Button)
-    $condition = New-Object System.Windows.Automation.AndCondition($idCondition, $typeCondition)
-    $buttons = $window.FindAll($tree, $condition)
-    if ($buttons.Count -ne 1 -or -not $buttons[0].Current.IsEnabled) {
-        throw "Expected one enabled native button: $id"
+    # Dialog creation can precede initialization of the native controls.
+    # A provider may expose an AutomationId other than Win32 IDOK/IDCANCEL.
+    # Match only a unique visible enabled button with the exact expected name
+    # or numeric ID; a conflicting candidate is an error, never a global click.
+    for ($i = 0; $i -lt 40; $i++) {
+        $buttons = @($window.FindAll($tree, $buttonCondition))
+        $matches = @($buttons | Where-Object {
+            $current = $_.Current
+            -not $current.IsOffscreen -and $current.IsEnabled -and
+                ($current.AutomationId -ceq $id -or
+                 (($current.Name -replace '&', '').Trim() -ieq $name))
+        })
+        if ($matches.Count -gt 1) {
+            throw "Ambiguous enabled native button: $name"
+        }
+        if ($matches.Count -eq 1) {
+            $button = $matches[0]
+            $current = $button.Current
+            # Even a matching numeric ID must not contradict an exposed label.
+            if (-not [string]::IsNullOrWhiteSpace($current.Name) -and
+                (($current.Name -replace '&', '').Trim() -ine $name)) {
+                throw "Unexpected native button label for $name"
+            }
+            Write-Output "Invoking native button: $name (AutomationId=$($current.AutomationId))"
+            $pattern = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+            $pattern.Invoke()
+            return
+        }
+        Start-Sleep -Milliseconds 500
     }
-    $pattern = $buttons[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-    $pattern.Invoke()
+    # Only describe controls of the identified synthetic dialog. Do not dump
+    # unrelated windows, user data, edit values or filesystem contents.
+    foreach ($button in $window.FindAll($tree, $buttonCondition)) {
+        $current = $button.Current
+        Write-Output "Picker button: name='$($current.Name)' id='$($current.AutomationId)' enabled=$($current.IsEnabled) offscreen=$($current.IsOffscreen)"
+    }
+    throw "No unique enabled native button: $name"
 }
 
 foreach ($phase in @('dialog', 'cancel', 'stale', 'dialog-restart')) {
@@ -54,12 +82,12 @@ foreach ($phase in @('dialog', 'cancel', 'stale', 'dialog-restart')) {
         if ($phase -ne 'dialog-restart') {
             $window = Find-Picker $process
             if ($phase -eq 'cancel') {
-                Invoke-PickerButton $window '2'
+                Invoke-PickerButton $window '2' 'Cancel'
             } else {
                 # IFileSaveDialog receives the exact default path from the real
                 # production helper. Independently assert disk content in Rust.
                 # Only invoke the identified native dialog's Save button.
-                Invoke-PickerButton $window '1'
+                Invoke-PickerButton $window '1' 'Save'
             }
         }
         if (-not $process.WaitForExit(90000)) { throw "Picker phase timed out: $phase" }
