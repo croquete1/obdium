@@ -6,12 +6,16 @@ use tauri_plugin_fs::FsExt;
 
 const AUTO_JSON: &str = "{\n  \"source\": \"synthetic — automático\"\n}";
 const SELECTED_JSON: &str = "{\n  \"source\": \"synthetic — manual\"\n}";
+const DIALOG_JSON: &str = "{\n  \"source\": \"synthetic — native dialog\"\n}";
 
 #[derive(Serialize)]
 struct Paths {
     selected: String,
     unrelated: String,
     phase: String,
+    dialog_selected: String,
+    dialog_cancelled: String,
+    dialog_stale: String,
 }
 
 fn root() -> Result<PathBuf, String> {
@@ -22,7 +26,10 @@ fn root() -> Result<PathBuf, String> {
 
 fn phase() -> Result<String, String> {
     let value = env::var("OBDIUM_PROBE_PHASE").map_err(|e| e.to_string())?;
-    if value == "initial" || value == "restart" {
+    if matches!(
+        value.as_str(),
+        "initial" | "restart" | "dialog" | "cancel" | "stale" | "dialog-restart"
+    ) {
         Ok(value)
     } else {
         Err("Invalid phase".into())
@@ -39,6 +46,9 @@ fn probe_paths() -> Result<Paths, String> {
         selected: selected()?.to_string_lossy().into_owned(),
         unrelated: root()?.join("external/unselected.json").to_string_lossy().into_owned(),
         phase: phase()?,
+        dialog_selected: root()?.join("external/dialog-selected.json").to_string_lossy().into_owned(),
+        dialog_cancelled: root()?.join("external/dialog-cancelled.json").to_string_lossy().into_owned(),
+        dialog_stale: root()?.join("external/dialog-stale.json").to_string_lossy().into_owned(),
     })
 }
 
@@ -62,6 +72,19 @@ fn verify_disk(app: &AppHandle) -> Result<(), String> {
     }
     if data.join("unselected.json").exists() || root()?.join("external/unselected.json").exists() {
         return Err("Unexpected unrelated file".into());
+    }
+    let phase = phase()?;
+    let external = root()?.join("external");
+    if matches!(phase.as_str(), "dialog" | "cancel" | "stale" | "dialog-restart")
+        && fs::read_to_string(external.join("dialog-selected.json"))
+            .map_err(|e| e.to_string())? != DIALOG_JSON
+    {
+        return Err("Native dialog content mismatch".into());
+    }
+    if external.join("dialog-cancelled.json").exists()
+        || external.join("dialog-stale.json").exists()
+    {
+        return Err("Unexpected cancelled or stale dialog file".into());
     }
     Ok(())
 }

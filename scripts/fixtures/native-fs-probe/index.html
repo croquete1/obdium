@@ -9,6 +9,7 @@ import { saveJsonExport } from "./json-export.mjs";
 const { invoke } = window.__TAURI__.core;
 const { writeTextFile, remove } = window.__TAURI__.fs;
 const { BaseDirectory } = window.__TAURI__.path;
+const { save } = window.__TAURI__.dialog;
 const opts = { baseDir: BaseDirectory.AppData };
 async function denied(label, action) {
   let rejected = false;
@@ -44,6 +45,34 @@ try {
     })) throw new Error("Dynamic scope export did not complete");
     await denied("remove granted synthetic file", () => remove(paths.selected));
     await denied("unselected external path after grant", () => writeTextFile(paths.unrelated, "forbidden"));
+  }
+  if (["dialog", "cancel", "stale"].includes(paths.phase)) {
+    // Real native picker: do not call the synthetic grant command.
+    const defaultPath = paths.phase === "dialog" ? paths.dialog_selected :
+      paths.phase === "cancel" ? paths.dialog_cancelled : paths.dialog_stale;
+    await denied("dialog target before picker", () => writeTextFile(defaultPath, "forbidden"));
+    let pickerResult;
+    const written = await saveJsonExport({
+      data: { source: "synthetic — native dialog" }, defaultPath, writeTextFile,
+      save: async (options) => {
+        pickerResult = await save(options);
+        return pickerResult;
+      },
+      isCurrent: () => paths.phase !== "stale",
+    });
+    if (paths.phase === "dialog" && (!written || !pickerResult)) {
+      throw new Error("Real native picker failed to authorize export");
+    }
+    if (paths.phase === "cancel" && (written || pickerResult !== null)) {
+      throw new Error("Real native cancellation failed");
+    }
+    if (paths.phase === "stale" && (written || !pickerResult)) {
+      throw new Error("Stale snapshot was not blocked after a real selection");
+    }
+  }
+  if (paths.phase === "dialog-restart") {
+    await denied("real picker selection after restart",
+      () => writeTextFile(paths.dialog_selected, "forbidden"));
   }
   await invoke("probe_finish", { passed: true, message: "" });
 } catch (error) {
