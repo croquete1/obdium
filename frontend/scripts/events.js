@@ -306,7 +306,12 @@ const dtcHeader = document.getElementById("dtc-header");
 listen("update-dtcs", (event) => {
   if (!window.connected) return;
   const dtcs = event?.payload;
-  if (!Array.isArray(dtcs)) {
+  // Validate the entire payload before rendering any rows or auto-saving.
+  if (!Array.isArray(dtcs) || !dtcs.every((code) =>
+    code && typeof code.permanant === "boolean" &&
+    ["category", "name", "location", "description"].every((key) =>
+      typeof code[key] === "string") && code.name.trim().length > 0
+  )) {
     dtcList.replaceChildren();
     dtcHeader.textContent = "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)";
     return;

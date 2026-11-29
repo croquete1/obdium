@@ -227,3 +227,92 @@ test("shared helper cancels stale manual and automatic exports", async () => {
     assert.equal(result, false);
   }
 });
+
+test("DTC listener rejects a partially malformed batch without showing or exporting earlier rows", () => {
+  const source = readFileSync(new URL("../scripts/events.js", import.meta.url), "utf8");
+  const start = source.indexOf('const dtcList = document.getElementById("dtc-list")');
+  const end = source.indexOf("const serialPortMenu", start);
+  assert.ok(start >= 0 && end > start);
+  const list = {
+    children: ["old"],
+    replaceChildren() { this.children = []; },
+    appendChild(row) { this.children.push(row); },
+  };
+  const header = { textContent: "old" };
+  const connection = { connected: true, autoSaveCodes: true };
+  let handler, exports = 0;
+  runInNewContext(source.slice(start, end), {
+    window: connection,
+    listen(name, callback) {
+      assert.equal(name, "update-dtcs");
+      handler = callback;
+    },
+    exportDtcs(auto) { assert.equal(auto, true); exports++; },
+    document: {
+      getElementById: (id) => id === "dtc-list" ? list : header,
+      createElement: () => {
+        const fields = new Map();
+        return { style: {}, innerHTML: "", querySelector(selector) {
+          if (!fields.has(selector)) fields.set(selector, { textContent: "" });
+          return fields.get(selector);
+        } };
+      },
+    },
+  });
+  const valid = { category: "P", name: "P0123", location: "fixture",
+    description: "<img src=x onerror=alert(1)>", permanant: false };
+  for (const malformed of [null, {}, { ...valid, name: "" }, { ...valid, permanant: "false" },
+    { ...valid, description: 123 }]) {
+    handler({ payload: [valid, malformed] });
+    assert.equal(list.children.length, 0);
+    assert.equal(header.textContent, "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)");
+    assert.equal(exports, 0);
+  }
+  handler({ payload: [valid] });
+  assert.equal(list.children.length, 1);
+  assert.equal(exports, 1);
+  assert.doesNotMatch(list.children[0].innerHTML, /onerror/);
+  assert.match(list.children[0].querySelector("#dtc-description").textContent, /onerror/);
+  handler({ payload: null });
+  assert.equal(list.children.length, 0);
+  assert.equal(exports, 1);
+  connection.connected = false;
+  handler({ payload: [valid] });
+  assert.equal(list.children.length, 0);
+  assert.equal(exports, 1);
+});
+
+test("actual VIN listener refuses a different VIN or missing result and renders current values literally", () => {
+  const source = readFileSync(new URL("../scripts/events.js", import.meta.url), "utf8");
+  const start = source.indexOf('const exportButton = document.getElementById("vin-export")');
+  const end = source.indexOf('listen("display-notification"', start);
+  assert.ok(start >= 0 && end > start);
+  const input = { value: "SYNTHETIC-A" };
+  const button = { disabled: false };
+  const container = { children: ["old"], replaceChildren() { this.children = []; },
+    appendChild(child) { this.children.push(child); } };
+  let handler;
+  runInNewContext(source.slice(start, end), {
+    listen(name, callback) { assert.equal(name, "decode-vin-result"); handler = callback; },
+    addNotification() {},
+    document: {
+      getElementById: (id) => id === "vin-export" ? button : container,
+      querySelector: () => input,
+      createElement: () => ({ children: [], style: {}, textContent: "",
+        appendChild(child) { this.children.push(child); } }),
+    },
+  });
+  handler({ payload: { vin: "SYNTHETIC-B", make: "Other" } });
+  assert.equal(button.disabled, true);
+  assert.equal(container.children.length, 0);
+  handler({ payload: null });
+  assert.equal(button.disabled, true);
+  handler({ payload: { vin: "SYNTHETIC-A", make: "<img src=x onerror=alert(1)>", model: "N/A", ignored: 42 } });
+  assert.equal(button.disabled, false);
+  assert.equal(container.children.length, 2);
+  assert.equal(container.children[1].children[1].textContent, "<IMG SRC=X ONERROR=ALERT(1)>");
+  input.value = "SYNTHETIC-B";
+  handler({ payload: { vin: "SYNTHETIC-A", make: "Old" } });
+  assert.equal(button.disabled, true);
+  assert.equal(container.children.length, 0);
+});
