@@ -1,0 +1,108 @@
+# Validation only. Never merge into production.
+name: Issue 19 VIN error candidates
+on:
+  pull_request:
+    branches: [feat/protocol-frame-layouts]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+jobs:
+  candidate:
+    if: github.event.pull_request.head.ref == 'validation/issue-19-vin-errors'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pr: 4
+            ref: c49e8e5cc1f8cae5e0dbaff8ddedcd1069ff69bf
+            blob: 30ab005d02f84ef857c41789a1a0ee8cb719e681
+          - pr: 11
+            ref: 89ea4e96b71ae45538b851a0e42310fd1a7dc946
+            blob: 912cc838bddc68a087af8d60786ad616edc18380
+          - pr: 12
+            ref: fe5cac5b66936cc3297b71909bed93fe16752997
+            blob: f9024b3cebc6892d080243fa63572eabbae5d7e3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - name: Apply exact candidate for PR 4
+        if: matrix.pr == 4
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD:backend/src/obd.rs)" = "${{ matrix.blob }}"
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path('backend/src/obd.rs')
+          s = p.read_text()
+          replacements = [["pub(crate) fn read_iso_tp_response(&mut self) -> Vec<String> {","pub(crate) fn read_iso_tp_response(&mut self) -> Result<Vec<String>, Error> {"],["        let mut response = self.read_until(b'>').unwrap_or_default();\n        response = response.replace(\"SEARCHING...\", \"\");","        let mut response = self.read_until(b'>')?;\n        response = response.replace(\"SEARCHING...\", \"\");\n        if response.trim() == \"NO DATA\" {\n            return Err(Error::NoData);\n        }"],["        println!(\"stack frames: {stack_frames:?}\");\n        println!();\n",""],["            println!(\"Frame: {frame:?}\");\n            println!(\"Clean: {clean}\");\n            println!(\"Bytes: {bytes:?}\");\n",""],["        payload\n    }\n\n    pub fn get_vin","        Ok(payload)\n    }\n\n    pub fn get_vin"],["    pub fn get_vin(&mut self) -> Option<VIN> {\n        match self.send_command(&mut Command::new_pid(b\"0902\")) {\n            Ok(()) => (),\n            Err(_) => return None,\n        }\n\n        // Convert hex payload to ASCII string\n        let mut vin = String::new();\n        for byte in self.read_iso_tp_response().iter().skip(1) {\n            vin.push(\n                u8::from_str_radix(byte, 16)\n                    .map(|s| s as char)\n                    .expect(\"call to u8::from_str_radix failed on str '{byte}'\"),\n            );\n        }\n\n        match VIN::new(&vin) {\n            Ok(vin) => Some(vin),\n            Err(err) => {\n                println!(\"error when getting vin {vin}. {err}\");\n                None\n            }\n        }\n    }\n\n","    /// Compatibility wrapper. Use get_vin_checked to distinguish diagnostic failures.\n    pub fn get_vin(&mut self) -> Option<VIN> {\n        self.get_vin_checked().ok()\n    }\n\n    /// Preserve transport errors and reject invalid VIN bytes without panicking.\n    /// Full per-ECU ISO-TP reassembly validation is tracked separately.\n    pub fn get_vin_checked(&mut self) -> Result<VIN, Error> {\n        self.send_command(&mut Command::new_pid(b\"0902\"))?;\n        let payload = self.read_iso_tp_response()?;\n\n        let mut vin = String::new();\n        for byte in payload.iter().skip(1) {\n            if byte.len() != 2 {\n                return Err(Error::InvalidResponse);\n            }\n            let value = u8::from_str_radix(byte, 16).map_err(|_| Error::InvalidResponse)?;\n            if !(value.is_ascii_digit()\n                || (value.is_ascii_uppercase() && !matches!(value, b'I' | b'O' | b'Q')))\n            {\n                return Err(Error::InvalidResponse);\n            }\n            vin.push(char::from(value));\n        }\n\n        VIN::new(vin).map_err(|_| Error::InvalidResponse)\n    }\n\n"],["    #[test]\n    fn protocol_name_preserves_read_timeout_and_invalid_frame()","    #[test]\n    fn checked_vin_preserves_transport_and_no_data_errors() {\n        let (mut obd, state) = fixture_obd(FixtureState {\n            reply_override: Some(b\"NO DATA\\r>\".to_vec()),\n            ..Default::default()\n        });\n        assert!(matches!(obd.get_vin_checked(), Err(Error::NoData)));\n        assert!(obd.is_connected());\n        state.lock().unwrap().reply_override = Some(b\"PARTIAL\".to_vec());\n        assert!(matches!(obd.get_vin_checked(), Err(Error::ReplyIdleTimeout)));\n        assert!(!obd.is_connected());\n        assert!(matches!(obd.get_vin_checked(), Err(Error::NoConnection)));\n        assert_eq!(state.lock().unwrap().written, b\"0902\\r0902\\r\");\n    }\n\n    #[test]\n    fn checked_vin_rejects_non_hex_payload_without_panic() {\n        let (mut obd, state) = fixture_obd(FixtureState {\n            reply_override: Some(b\"7E8 10 14 49 02 01 GG 42 43\\r>\".to_vec()),\n            ..Default::default()\n        });\n        assert!(matches!(obd.get_vin_checked(), Err(Error::InvalidResponse)));\n        assert!(obd.is_connected());\n        assert_eq!(state.lock().unwrap().written, b\"0902\\r\");\n    }\n\n    #[test]\n    fn checked_vin_accepts_complete_synthetic_ascii_payload() {\n        let reply = b\"7E8 10 14 49 02 01 41 42 43\\r7E8 21 44 45 46 47 48 4A 4B\\r7E8 22 4C 4D 4E 50 52 53 54\\r>\";\n        let (mut obd, state) = fixture_obd(FixtureState {\n            reply_override: Some(reply.to_vec()),\n            ..Default::default()\n        });\n        let vin = obd.get_vin_checked().unwrap();\n        assert_eq!(vin.get_vin(), \"ABCDEFGHJKLMNPRST\");\n        assert!(obd.is_connected());\n        assert_eq!(state.lock().unwrap().written, b\"0902\\r\");\n    }\n\n    #[test]\n    fn protocol_name_preserves_read_timeout_and_invalid_frame()"]]
+          for old, new in replacements:
+              assert s.count(old) == 1, old
+              s = s.replace(old, new, 1)
+          p.write_text(s)
+          PY
+      - name: Apply exact candidate for PR 11
+        if: matrix.pr == 11
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD:backend/src/obd.rs)" = "${{ matrix.blob }}"
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path('backend/src/obd.rs')
+          s = p.read_text()
+          replacements = [["pub(crate) fn read_iso_tp_response(&mut self) -> Vec<String> {","pub(crate) fn read_iso_tp_response(&mut self) -> Result<Vec<String>, Error> {"],["        let mut response = self.read_until(b'>').unwrap_or_default();\n        response = response.replace(\"SEARCHING...\", \"\");","        let mut response = self.read_until(b'>')?;\n        response = response.replace(\"SEARCHING...\", \"\");\n        if response.trim() == \"NO DATA\" {\n            return Err(Error::NoData);\n        }"],["        println!(\"stack frames: {stack_frames:?}\");\n        println!();\n",""],["            println!(\"Frame: {frame:?}\");\n            println!(\"Clean: {clean}\");\n            println!(\"Bytes: {bytes:?}\");\n",""],["        payload\n    }\n\n    pub fn get_vin","        Ok(payload)\n    }\n\n    pub fn get_vin"],["    pub fn get_vin(&mut self) -> Option<VIN> {\n        match self.send_command(&mut Command::new_pid(b\"0902\")) {\n            Ok(()) => (),\n            Err(_) => return None,\n        }\n\n        // Convert hex payload to ASCII string\n        let mut vin = String::new();\n        for byte in self.read_iso_tp_response().iter().skip(1) {\n            vin.push(\n                u8::from_str_radix(byte, 16)\n                    .map(|s| s as char)\n                    .expect(\"call to u8::from_str_radix failed on str '{byte}'\"),\n            );\n        }\n\n        match VIN::new(&vin) {\n            Ok(vin) => Some(vin),\n            Err(err) => {\n                println!(\"error when getting vin {vin}. {err}\");\n                None\n            }\n        }\n    }\n\n","    /// Compatibility wrapper. Use get_vin_checked to distinguish diagnostic failures.\n    pub fn get_vin(&mut self) -> Option<VIN> {\n        self.get_vin_checked().ok()\n    }\n\n    /// Preserve transport errors and reject invalid VIN bytes without panicking.\n    /// Full per-ECU ISO-TP reassembly validation is tracked separately.\n    pub fn get_vin_checked(&mut self) -> Result<VIN, Error> {\n        self.send_command(&mut Command::new_pid(b\"0902\"))?;\n        let payload = self.read_iso_tp_response()?;\n\n        let mut vin = String::new();\n        for byte in payload.iter().skip(1) {\n            if byte.len() != 2 {\n                return Err(Error::InvalidResponse);\n            }\n            let value = u8::from_str_radix(byte, 16).map_err(|_| Error::InvalidResponse)?;\n            if !(value.is_ascii_digit()\n                || (value.is_ascii_uppercase() && !matches!(value, b'I' | b'O' | b'Q')))\n            {\n                return Err(Error::InvalidResponse);\n            }\n            vin.push(char::from(value));\n        }\n\n        VIN::new(vin).map_err(|_| Error::InvalidResponse)\n    }\n\n"],["    #[test]\n    fn protocol_name_preserves_read_timeout_and_invalid_frame()","    #[test]\n    fn checked_vin_preserves_transport_and_no_data_errors() {\n        let (mut obd, state) = fixture_obd(FixtureState {\n            scripted_replies: VecDeque::from([b\"NO DATA\\r>\".to_vec()]),\n            ..Default::default()\n        });\n        assert!(matches!(obd.get_vin_checked(), Err(Error::NoData)));\n        assert!(obd.is_connected());\n        state.lock().unwrap().scripted_replies.push_back(b\"PARTIAL\".to_vec());\n        assert!(matches!(obd.get_vin_checked(), Err(Error::ReplyIdleTimeout)));\n        assert!(!obd.is_connected());\n        assert!(matches!(obd.get_vin_checked(), Err(Error::NoConnection)));\n        assert_eq!(state.lock().unwrap().written, b\"0902\\r0902\\r\");\n    }\n\n    #[test]\n    fn checked_vin_rejects_non_hex_payload_without_panic() {\n        let (mut obd, state) = fixture_obd(FixtureState {\n            scripted_replies: VecDeque::from([b\"7E8 10 14 49 02 01 GG 42 43\\r>\".to_vec()]),\n            ..Default::default()\n        });\n        assert!(matches!(obd.get_vin_checked(), Err(Error::InvalidResponse)));\n        assert!(obd.is_connected());\n        assert_eq!(state.lock().unwrap().written, b\"0902\\r\");\n    }\n\n    #[test]\n    fn checked_vin_accepts_complete_synthetic_ascii_payload() {\n        let reply = b\"7E8 10 14 49 02 01 41 42 43\\r7E8 21 44 45 46 47 48 4A 4B\\r7E8 22 4C 4D 4E 50 52 53 54\\r>\";\n        let (mut obd, state) = fixture_obd(FixtureState {\n            scripted_replies: VecDeque::from([reply.to_vec()]),\n            ..Default::default()\n        });\n        let vin = obd.get_vin_checked().unwrap();\n        assert_eq!(vin.get_vin(), \"ABCDEFGHJKLMNPRST\");\n        assert!(obd.is_connected());\n        assert_eq!(state.lock().unwrap().written, b\"0902\\r\");\n    }\n\n    #[test]\n    fn protocol_name_preserves_read_timeout_and_invalid_frame()"]]
+          for old, new in replacements:
+              assert s.count(old) == 1, old
+              s = s.replace(old, new, 1)
+          p.write_text(s)
+          PY
+      - name: Apply exact candidate for PR 12
+        if: matrix.pr == 12
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD:backend/src/obd.rs)" = "${{ matrix.blob }}"
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path('backend/src/obd.rs')
+          s = p.read_text()
+          replacements = [["pub(crate) fn read_iso_tp_response(&mut self) -> Vec<String> {","pub(crate) fn read_iso_tp_response(&mut self) -> Result<Vec<String>, Error> {"],["        let mut response = self.read_until(b'>').unwrap_or_default();\n        response = response.replace(\"SEARCHING...\", \"\");","        let mut response = self.read_until(b'>')?;\n        response = response.replace(\"SEARCHING...\", \"\");\n        if response.trim() == \"NO DATA\" {\n            return Err(Error::NoData);\n        }"],["        println!(\"stack frames: {stack_frames:?}\");\n        println!();\n",""],["            println!(\"Frame: {frame:?}\");\n            println!(\"Clean: {clean}\");\n            println!(\"Bytes: {bytes:?}\");\n",""],["        payload\n    }\n\n    pub fn get_vin","        Ok(payload)\n    }\n\n    pub fn get_vin"],["    pub fn get_vin(&mut self) -> Option<VIN> {\n        match self.send_command(&mut Command::new_pid(b\"0902\")) {\n            Ok(()) => (),\n            Err(_) => return None,\n        }\n\n        // Convert hex payload to ASCII string\n        let mut vin = String::new();\n        for byte in self.read_iso_tp_response().iter().skip(1) {\n            vin.push(\n                u8::from_str_radix(byte, 16)\n                    .map(|s| s as char)\n                    .expect(\"call to u8::from_str_radix failed on str '{byte}'\"),\n            );\n        }\n\n        match VIN::new(&vin) {\n            Ok(vin) => Some(vin),\n            Err(err) => {\n                println!(\"error when getting vin {vin}. {err}\");\n                None\n            }\n        }\n    }\n\n","    /// Compatibility wrapper. Use get_vin_checked to distinguish diagnostic failures.\n    pub fn get_vin(&mut self) -> Option<VIN> {\n        self.get_vin_checked().ok()\n    }\n\n    /// Preserve transport errors and reject invalid VIN bytes without panicking.\n    /// Full per-ECU ISO-TP reassembly validation is tracked separately.\n    pub fn get_vin_checked(&mut self) -> Result<VIN, Error> {\n        self.send_command(&mut Command::new_pid(b\"0902\"))?;\n        let payload = self.read_iso_tp_response()?;\n\n        let mut vin = String::new();\n        for byte in payload.iter().skip(1) {\n            if byte.len() != 2 {\n                return Err(Error::InvalidResponse);\n            }\n            let value = u8::from_str_radix(byte, 16).map_err(|_| Error::InvalidResponse)?;\n            if !(value.is_ascii_digit()\n                || (value.is_ascii_uppercase() && !matches!(value, b'I' | b'O' | b'Q')))\n            {\n                return Err(Error::InvalidResponse);\n            }\n            vin.push(char::from(value));\n        }\n\n        VIN::new(vin).map_err(|_| Error::InvalidResponse)\n    }\n\n"],["    #[test]\n    fn protocol_name_preserves_read_timeout_and_invalid_frame()","    #[test]\n    fn checked_vin_preserves_transport_and_no_data_errors() {\n        let (mut obd, state) = fixture_obd(FixtureState {\n            scripted_replies: VecDeque::from([b\"NO DATA\\r>\".to_vec()]),\n            ..Default::default()\n        });\n        assert!(matches!(obd.get_vin_checked(), Err(Error::NoData)));\n        assert!(obd.is_connected());\n        state.lock().unwrap().scripted_replies.push_back(b\"PARTIAL\".to_vec());\n        assert!(matches!(obd.get_vin_checked(), Err(Error::ReplyIdleTimeout)));\n        assert!(!obd.is_connected());\n        assert!(matches!(obd.get_vin_checked(), Err(Error::NoConnection)));\n        assert_eq!(state.lock().unwrap().written, b\"0902\\r0902\\r\");\n    }\n\n    #[test]\n    fn checked_vin_rejects_non_hex_payload_without_panic() {\n        let (mut obd, state) = fixture_obd(FixtureState {\n            scripted_replies: VecDeque::from([b\"7E8 10 14 49 02 01 GG 42 43\\r>\".to_vec()]),\n            ..Default::default()\n        });\n        assert!(matches!(obd.get_vin_checked(), Err(Error::InvalidResponse)));\n        assert!(obd.is_connected());\n        assert_eq!(state.lock().unwrap().written, b\"0902\\r\");\n    }\n\n    #[test]\n    fn checked_vin_accepts_complete_synthetic_ascii_payload() {\n        let reply = b\"7E8 10 14 49 02 01 41 42 43\\r7E8 21 44 45 46 47 48 4A 4B\\r7E8 22 4C 4D 4E 50 52 53 54\\r>\";\n        let (mut obd, state) = fixture_obd(FixtureState {\n            scripted_replies: VecDeque::from([reply.to_vec()]),\n            ..Default::default()\n        });\n        let vin = obd.get_vin_checked().unwrap();\n        assert_eq!(vin.get_vin(), \"ABCDEFGHJKLMNPRST\");\n        assert!(obd.is_connected());\n        assert_eq!(state.lock().unwrap().written, b\"0902\\r\");\n    }\n\n    #[test]\n    fn protocol_name_preserves_read_timeout_and_invalid_frame()"]]
+          for old, new in replacements:
+              assert s.count(old) == 1, old
+              s = s.replace(old, new, 1)
+          p.write_text(s)
+          PY
+      - name: Official formatter
+        working-directory: backend
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal --component rustfmt --component clippy
+          rustup default 1.100.0
+          cargo fmt --all
+          cargo fmt --all -- --check
+          git diff --check
+          git diff --binary -- src/obd.rs > "$RUNNER_TEMP/issue19-vin.patch"
+          test -s "$RUNNER_TEMP/issue19-vin.patch"
+          git diff --exit-code -- Cargo.toml Cargo.lock
+          git hash-object src/obd.rs
+      - name: Preserve formatted candidate
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: issue19-vin-pr-${{ matrix.pr }}
+          path: ${{ runner.temp }}/issue19-vin.patch
+          if-no-files-found: error
+          retention-days: 7
+      - name: Install Linux prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libudev-dev patchelf
+      - name: Strict candidate checks
+        working-directory: backend
+        run: |
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          git diff --exit-code -- Cargo.toml Cargo.lock
