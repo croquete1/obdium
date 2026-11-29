@@ -133,6 +133,11 @@ foreach ($phase in @('dialog', 'cancel', 'stale', 'dialog-restart')) {
     $env:OBDIUM_PROBE_PHASE = $phase
     $process = Start-Process -FilePath $exe -PassThru -NoNewWindow
     try {
+        # Windows PowerShell/.NET Framework may lose exit status if the
+        # Process object opens its handle only after the GUI process exits.
+        # Acquire and retain the handle before interacting with the picker.
+        $handle = $process.Handle
+        if ($handle -eq [IntPtr]::Zero) { throw 'Missing native process handle' }
         if ($phase -ne 'dialog-restart') {
             $window = Find-Picker $process
             if ($phase -eq 'cancel') {
@@ -145,7 +150,11 @@ foreach ($phase in @('dialog', 'cancel', 'stale', 'dialog-restart')) {
             }
         }
         if (-not $process.WaitForExit(90000)) { throw "Picker phase timed out: $phase" }
-        if ($process.ExitCode -ne 0) { throw "Picker phase failed: $phase" }
+        $process.WaitForExit()
+        $exitCode = $process.ExitCode
+        if ($null -eq $exitCode) { throw "Missing process exit status: $phase" }
+        Write-Output "Native picker process exit: $phase ($exitCode)"
+        if ($exitCode -ne 0) { throw "Picker phase failed: $phase ($exitCode)" }
         if ((Get-Content -LiteralPath $marker -Raw) -cne 'PASS') {
             throw "Native picker success marker missing: $phase"
         }
