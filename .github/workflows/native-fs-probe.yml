@@ -15,18 +15,25 @@ permissions:
   contents: read
 
 jobs:
-  linux:
-    name: Native filesystem / Linux WebKitGTK
-    runs-on: ubuntu-24.04
+  native:
+    name: Native filesystem / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Install pinned Rust and native prerequisites
+      - name: Install pinned Rust
         run: |
           rustup toolchain install 1.100.0 --profile minimal
           rustup default 1.100.0
+      - name: Install Linux native prerequisites
+        if: runner.os == 'Linux'
+        run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libudev-dev patchelf xvfb xauth dbus-x11
       - name: Prepare isolated native fixture (never distributed)
@@ -35,23 +42,32 @@ jobs:
           set -euo pipefail
           fixture="$(mktemp -d "$RUNNER_TEMP/obdium-native-fs.XXXXXX")"
           mkdir -p "$fixture/data" "$fixture/external" "$fixture/config" "$fixture/cache"
-          printf 'OBDIUM_PROBE_ROOT=%s\n' "$fixture" >> "$GITHUB_ENV"
-          printf 'XDG_DATA_HOME=%s/data\n' "$fixture" >> "$GITHUB_ENV"
-          printf 'XDG_CONFIG_HOME=%s/config\n' "$fixture" >> "$GITHUB_ENV"
-          printf 'XDG_CACHE_HOME=%s/cache\n' "$fixture" >> "$GITHUB_ENV"
-          printf 'WEBKIT_DISABLE_DMABUF_RENDERER=1\n' >> "$GITHUB_ENV"
+          # A unique synthetic application ID also isolates native app-data on
+          # macOS and Windows, where XDG variables are not used.
+          identifier="com.obdium.fsprobe.r${GITHUB_RUN_ID}.a${GITHUB_RUN_ATTEMPT}"
+          native_root="$fixture"
+          if [[ "$RUNNER_OS" == Windows ]]; then native_root="$(cygpath -w "$fixture")"; fi
+          printf 'OBDIUM_PROBE_ROOT=%s\n' "$native_root" >> "$GITHUB_ENV"
+          printf 'OBDIUM_PROBE_ID=%s\n' "$identifier" >> "$GITHUB_ENV"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            printf 'XDG_DATA_HOME=%s/data\n' "$fixture" >> "$GITHUB_ENV"
+            printf 'XDG_CONFIG_HOME=%s/config\n' "$fixture" >> "$GITHUB_ENV"
+            printf 'XDG_CACHE_HOME=%s/cache\n' "$fixture" >> "$GITHUB_ENV"
+            printf 'WEBKIT_DISABLE_DMABUF_RENDERER=1\n' >> "$GITHUB_ENV"
+          fi
           # Isolated ephemeral checkout: use the exact locked package and capability.
           cp scripts/fixtures/native-fs-probe/main.rs backend/src/main.rs
           mkdir -p backend/native-fs-fixture
           cp scripts/fixtures/native-fs-probe/index.html backend/native-fs-fixture/index.html
           cp frontend/scripts/json-export.mjs backend/native-fs-fixture/json-export.mjs
-          jq '.identifier = "com.obdium.fsprobe" | .build.frontendDist = "native-fs-fixture" | .bundle.active = false | .bundle.resources = []' backend/tauri.conf.json > "$fixture/config.json"
+          jq --arg identifier "$identifier" '.identifier = $identifier | .build.frontendDist = "native-fs-fixture" | .bundle.active = false | .bundle.resources = []' backend/tauri.conf.json > "$fixture/config.json"
           mv "$fixture/config.json" backend/tauri.conf.json
           git diff --exit-code -- backend/capabilities backend/Cargo.toml backend/Cargo.lock
       - name: Build locked synthetic native application
         working-directory: backend
         run: cargo build --release --locked
-      - name: Exercise actual filesystem IPC and restart boundary
+      - name: Exercise actual filesystem IPC and restart boundary (Linux)
+        if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
@@ -66,3 +82,43 @@ jobs:
           test "$(cat "$OBDIUM_PROBE_ROOT/result-restart")" = PASS
           git diff --exit-code -- backend/capabilities backend/Cargo.toml backend/Cargo.lock
           echo 'Native filesystem positive and negative controls passed'
+      - name: Exercise actual filesystem IPC and restart boundary (macOS)
+        if: runner.os == 'macOS'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'control' > "$OBDIUM_PROBE_ROOT/external/os-control"
+          rm "$OBDIUM_PROBE_ROOT/external/os-control"
+          for phase in initial restart; do
+            OBDIUM_PROBE_PHASE="$phase" backend/target/release/obdium
+            test "$(cat "$OBDIUM_PROBE_ROOT/result-$phase")" = PASS
+          done
+          git diff --exit-code -- backend/capabilities backend/Cargo.toml backend/Cargo.lock
+          echo 'Native filesystem positive and negative controls passed'
+      - name: Exercise actual filesystem IPC and restart boundary (Windows)
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $control = Join-Path $env:OBDIUM_PROBE_ROOT 'external/os-control'
+          Set-Content -LiteralPath $control -Value 'control'
+          Remove-Item -LiteralPath $control
+          $exe = (Resolve-Path 'backend/target/release/obdium.exe').Path
+          foreach ($phase in @('initial', 'restart')) {
+            $env:OBDIUM_PROBE_PHASE = $phase
+            $process = Start-Process -FilePath $exe -PassThru -NoNewWindow
+            if (-not $process.WaitForExit(90000)) {
+              $process.Kill()
+              throw "Native fixture timed out: $phase"
+            }
+            if ($process.ExitCode -ne 0) { throw "Native fixture failed: $phase" }
+            $marker = Join-Path $env:OBDIUM_PROBE_ROOT "result-$phase"
+            if ((Get-Content -LiteralPath $marker -Raw) -cne 'PASS') {
+              throw "Missing native success marker: $phase"
+            }
+          }
+          git diff --exit-code -- backend/capabilities backend/Cargo.toml backend/Cargo.lock
+          if ($LASTEXITCODE -ne 0) { throw 'Tracked dependency or ACL files changed' }
+          Write-Output 'Native filesystem positive and negative controls passed'

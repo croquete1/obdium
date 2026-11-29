@@ -23,6 +23,7 @@ async function denied(label, action) {
     }
   }
   if (!rejected) throw new Error(label + ": unexpected permission");
+  console.log("Permission rejection confirmed: " + label);
 }
 try {
   if (typeof writeTextFile !== "function" || typeof remove !== "function") {

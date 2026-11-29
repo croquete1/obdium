@@ -96,7 +96,18 @@ fn main() {
         .invoke_handler(tauri::generate_handler![probe_paths, grant_selected, probe_finish])
         .setup(|app| {
             let data = app.path().app_data_dir()?;
+            let expected_id = env::var("OBDIUM_PROBE_ID")?;
+            if !expected_id.starts_with("com.obdium.fsprobe.r")
+                || data.file_name().and_then(|name| name.to_str()) != Some(expected_id.as_str())
+            {
+                return Err(std::io::Error::other("Unexpected fixture app-data root").into());
+            }
             fs::create_dir_all(&data)?;
+            if env::var("OBDIUM_PROBE_PHASE")? == "initial"
+                && (data.join("dtc_log.json").exists() || data.join("unselected.json").exists())
+            {
+                return Err(std::io::Error::other("Fixture data is not fresh").into());
+            }
             // Confirm the app-data directory is writable via the OS independently.
             let control = data.join("os-control");
             fs::write(&control, "control")?;
