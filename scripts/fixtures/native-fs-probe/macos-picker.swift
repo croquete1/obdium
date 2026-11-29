@@ -74,7 +74,9 @@ while Date() < deadline {
         if text(window, kAXTitleAttribute) == "Save as JSON" {
             appendUnique(window, to: &panels)
         }
-        for sheet in children(window, kAXSheetsAttribute) where belongs(sheet) {
+        // The installed SDK does not expose kAXSheetsAttribute. Inspect
+        // direct AXChildren and accept only the actual sheet role.
+        for sheet in children(window, kAXChildrenAttribute) where belongs(sheet) {
             if text(sheet, kAXRoleAttribute) == kAXSheetRole {
                 appendUnique(sheet, to: &panels)
             }
