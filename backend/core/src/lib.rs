@@ -1,3 +1,4 @@
+pub mod adapter_connection;
 pub mod adapter_discovery;
 mod cmd;
 pub mod dicts;
