@@ -4,6 +4,10 @@ mod ports;
 use obdium::preview_services::{session, worker};
 use obdium::OBD;
 use obdium::adapter_discovery::SerialPortInventory;
+use obdium::adapter_connection::NativeReadError;
+use obdium::diagnostic_worker::{DiagnosticRequest, DiagnosticResult, DiagnosticWorker};
+use obdium::dtc_transaction::DtcService;
+use obdium::live_data::LivePid;
 use ports::{format_names, prepare_target, PortScan, ScanPoll};
 use session::{Permit, PreviewSession};
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
@@ -147,6 +151,10 @@ fn request_demo_sample(
 
 #[derive(Clone, Copy, Debug)]
 enum SmokePhase {
+    WorkerProbe(u64),
+    WorkerLive(u64),
+    WorkerDtcs(u64),
+    WorkerShutdown,
     Startup,
     FirstSample,
     RepeatSample,
@@ -182,11 +190,20 @@ fn smoke_stale(ui: &PreviewWindow) -> bool {
 }
 
 // Exercise the actual generated callbacks and worker using the real event loop.
-// This is synthetic-only and does not simulate physical keyboard/mouse input.
-fn start_window_smoke(ui: &PreviewWindow, timer: &Timer, passed: Rc<Cell<bool>>) {
+// No physical connection, port enumeration or keyboard/mouse input.
+fn start_window_smoke(
+    ui: &PreviewWindow,
+    timer: &Timer,
+    passed: Rc<Cell<bool>>,
+) -> std::io::Result<()> {
+    let mut native = DiagnosticWorker::spawn()?;
+    let sequence = native
+        .submit(DiagnosticRequest::Probe)
+        .map_err(|_| std::io::Error::other("offline probe submission failed"))?;
+    let native = RefCell::new(native);
     let weak = ui.as_weak();
     let deadline = Instant::now() + Duration::from_secs(15);
-    let phase = Cell::new(SmokePhase::Startup);
+    let phase = Cell::new(SmokePhase::WorkerProbe(sequence));
     timer.start(TimerMode::Repeated, Duration::from_millis(50), move || {
         let now = Instant::now();
         let current = phase.replace(SmokePhase::Startup);
@@ -197,6 +214,70 @@ fn start_window_smoke(ui: &PreviewWindow, timer: &Timer, passed: Rc<Cell<bool>>)
                 && ui.get_core_status().as_str() == "Core: initialized, disconnected"
         }) {
             match current {
+                SmokePhase::WorkerProbe(sequence) if smoke_idle(&ui) => {
+                    let mut native = native.borrow_mut();
+                    match native.poll() {
+                        Ok(None) => next = Some(current),
+                        Ok(Some(reply))
+                            if reply.sequence == sequence
+                                && matches!(
+                                    reply.result,
+                                    DiagnosticResult::Probe(Err(NativeReadError::Disconnected))
+                                ) =>
+                        {
+                            if let Ok(sequence) =
+                                native.submit(DiagnosticRequest::ReadLive(LivePid::EngineSpeed))
+                            {
+                                next = Some(SmokePhase::WorkerLive(sequence));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                SmokePhase::WorkerLive(sequence) if smoke_idle(&ui) => {
+                    let mut native = native.borrow_mut();
+                    match native.poll() {
+                        Ok(None) => next = Some(current),
+                        Ok(Some(reply))
+                            if reply.sequence == sequence
+                                && matches!(
+                                    reply.result,
+                                    DiagnosticResult::Live(Err(NativeReadError::Disconnected))
+                                ) =>
+                        {
+                            if let Ok(sequence) =
+                                native.submit(DiagnosticRequest::ReadDtcs(DtcService::Confirmed))
+                            {
+                                next = Some(SmokePhase::WorkerDtcs(sequence));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                SmokePhase::WorkerDtcs(sequence) if smoke_idle(&ui) => {
+                    let mut native = native.borrow_mut();
+                    match native.poll() {
+                        Ok(None) => next = Some(current),
+                        Ok(Some(reply))
+                            if reply.sequence == sequence
+                                && matches!(
+                                    reply.result,
+                                    DiagnosticResult::Dtcs(Err(NativeReadError::Disconnected))
+                                ) =>
+                        {
+                            native.begin_shutdown();
+                            next = Some(SmokePhase::WorkerShutdown);
+                        }
+                        _ => {}
+                    }
+                }
+                SmokePhase::WorkerShutdown if smoke_idle(&ui) => {
+                    match native.borrow_mut().poll_shutdown() {
+                        Ok(false) => next = Some(current),
+                        Ok(true) => next = Some(SmokePhase::Startup),
+                        Err(_) => {}
+                    }
+                }
                 SmokePhase::Startup if !ui.window().is_visible() => {
                     next = Some(SmokePhase::Startup);
                 }
@@ -272,6 +353,7 @@ fn start_window_smoke(ui: &PreviewWindow, timer: &Timer, passed: Rc<Cell<bool>>)
             eprintln!("Window smoke shutdown failed: {error}");
         }
     });
+    Ok(())
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -441,7 +523,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let smoke_timer = Timer::default();
     let smoke_passed = Rc::new(Cell::new(false));
     if smoke {
-        start_window_smoke(&ui, &smoke_timer, Rc::clone(&smoke_passed));
+        start_window_smoke(&ui, &smoke_timer, Rc::clone(&smoke_passed))?;
     }
     let result = ui.run();
     smoke_timer.stop();
@@ -458,7 +540,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err(std::io::Error::other("Native window smoke check failed").into());
         }
         println!(
-            "Native window smoke passed: startup, repeat, cancellation, restart, staleness and shutdown"
+            "Native window smoke passed: offline diagnostic worker, startup, repeat, cancellation, restart, staleness and shutdown"
         );
     }
     Ok(())
