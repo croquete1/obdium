@@ -9,7 +9,7 @@ use crate::adapter_connection::{AdapterConnectionError, DtcRead, NativeAdapter, 
 use crate::adapter_discovery::ConnectionTarget;
 use crate::dtc_transaction::DtcService;
 use crate::live_data::{LivePid, LiveRead};
-use crate::pid_support::{EcuSource, Pid00Inventory};
+use crate::pid_support::{EcuPid00, EcuSource, Pid00Inventory, PidSupport};
 use crate::protocol::ObdProtocol;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -55,14 +55,30 @@ struct Pending {
 #[derive(Debug)]
 pub struct CapabilitySnapshot {
     pub protocol: ObdProtocol,
-    pub sources: Vec<EcuSource>,
+    ecus: Vec<EcuPid00>,
+}
+
+impl CapabilitySnapshot {
+    pub fn sources(&self) -> impl Iterator<Item = EcuSource> + '_ {
+        self.ecus.iter().map(EcuPid00::source)
+    }
+
+    /// Reported PID support, not permission to dispatch or proof of liveness.
+    /// A legacy protocol can report support even though the native reader
+    /// currently accepts only classic CAN.
+    pub fn reported_support(&self, source: EcuSource, pid: LivePid) -> PidSupport {
+        self.ecus
+            .iter()
+            .find(|ecu| ecu.source() == source)
+            .map_or(PidSupport::Unknown, |ecu| ecu.support(pid.number()))
+    }
 }
 
 impl From<&Pid00Inventory> for CapabilitySnapshot {
     fn from(inventory: &Pid00Inventory) -> Self {
         Self {
             protocol: inventory.protocol(),
-            sources: inventory.ecus().iter().map(|ecu| ecu.source()).collect(),
+            ecus: inventory.ecus().to_vec(),
         }
     }
 }
@@ -323,6 +339,54 @@ mod tests {
             assert!(Instant::now() < deadline, "worker did not stop");
             thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    #[test]
+    fn detached_capabilities_preserve_each_ecu_and_unknown_sources() {
+        use crate::protocol::{confirm_automatic_probe, parse_reported_protocol};
+
+        let report = parse_reported_protocol("A6").unwrap();
+        let raw = "7E8 06 41 00 00 10 00 00\r7E9 06 41 00 00 08 00 00";
+        let inventory = Pid00Inventory::from_probe(confirm_automatic_probe(report, raw).unwrap());
+        let snapshot = CapabilitySnapshot::from(&inventory);
+        drop(inventory);
+
+        let first = EcuSource::Can11(0x7E8);
+        let second = EcuSource::Can11(0x7E9);
+        assert_eq!(snapshot.sources().collect::<Vec<_>>(), [first, second]);
+        for (source, pid, expected) in [
+            (first, LivePid::EngineSpeed, PidSupport::ReportedSupported),
+            (first, LivePid::VehicleSpeed, PidSupport::ReportedUnsupported),
+            (second, LivePid::EngineSpeed, PidSupport::ReportedUnsupported),
+            (second, LivePid::VehicleSpeed, PidSupport::ReportedSupported),
+            (EcuSource::Can11(0x7EA), LivePid::EngineSpeed, PidSupport::Unknown),
+        ] {
+            assert_eq!(snapshot.reported_support(source, pid), expected);
+        }
+    }
+
+    #[test]
+    fn legacy_capability_evidence_does_not_change_reported_protocol() {
+        use crate::protocol::{LegacyProbe, ProtocolEvidence};
+
+        let inventory = Pid00Inventory::from_probe(ProtocolEvidence::Legacy(
+            ObdProtocol::Iso9141,
+            vec![LegacyProbe {
+                source: 0x10,
+                bitmap: [0, 0x10, 0, 0],
+            }],
+        ));
+        let snapshot = CapabilitySnapshot::from(&inventory);
+        assert_eq!(snapshot.protocol, ObdProtocol::Iso9141);
+        assert!(snapshot.protocol.can_parameters().is_none());
+        assert_eq!(
+            snapshot.reported_support(EcuSource::Legacy(0x10), LivePid::EngineSpeed),
+            PidSupport::ReportedSupported
+        );
+        assert_eq!(
+            snapshot.reported_support(EcuSource::Can11(0x7E8), LivePid::EngineSpeed),
+            PidSupport::Unknown
+        );
     }
 
     #[test]
