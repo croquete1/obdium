@@ -114,9 +114,9 @@ impl DiagnosticWorker {
                 DiagnosticRequest::Connect(target) => {
                     DiagnosticResult::Connect(adapter.connect(&target))
                 }
-                DiagnosticRequest::Probe => {
-                    DiagnosticResult::Probe(adapter.probe_capabilities().map(CapabilitySnapshot::from))
-                }
+                DiagnosticRequest::Probe => DiagnosticResult::Probe(
+                    adapter.probe_capabilities().map(CapabilitySnapshot::from),
+                ),
                 DiagnosticRequest::ReadLive(pid) => {
                     DiagnosticResult::Live(adapter.read_can_live(pid))
                 }
@@ -331,7 +331,10 @@ mod tests {
                 result: DiagnosticResult::Disconnected,
             })
             .unwrap();
-        assert!(matches!(worker.poll_at(deadline), Err(SubmitError::TimedOut)));
+        assert!(matches!(
+            worker.poll_at(deadline),
+            Err(SubmitError::TimedOut)
+        ));
         assert!(worker.stopping.load(Ordering::Acquire));
         assert_eq!(
             worker.submit(DiagnosticRequest::Probe),
@@ -364,12 +367,18 @@ mod tests {
         release.send(()).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         while !worker.stopping.load(Ordering::Acquire) {
-            assert!(Instant::now() < deadline, "worker did not reject expired request");
+            assert!(
+                Instant::now() < deadline,
+                "worker did not reject expired request"
+            );
             thread::sleep(Duration::from_millis(1));
         }
         worker.begin_shutdown();
         wait_for_shutdown(&mut worker);
-        assert!(matches!(observed.try_recv(), Err(TryRecvError::Disconnected)));
+        assert!(matches!(
+            observed.try_recv(),
+            Err(TryRecvError::Disconnected)
+        ));
     }
 
     #[test]
@@ -388,7 +397,10 @@ mod tests {
         worker.begin_shutdown();
         release.send(()).unwrap();
         wait_for_shutdown(&mut worker);
-        assert!(matches!(observed.try_recv(), Err(TryRecvError::Disconnected)));
+        assert!(matches!(
+            observed.try_recv(),
+            Err(TryRecvError::Disconnected)
+        ));
         assert!(matches!(worker.poll(), Err(SubmitError::Unavailable)));
         assert_eq!(
             worker.submit(DiagnosticRequest::Probe),
@@ -547,6 +559,9 @@ mod tests {
             })
             .unwrap();
         assert!(matches!(worker.poll(), Err(SubmitError::Unavailable)));
-        assert_eq!(worker.submit(DiagnosticRequest::Probe), Err(SubmitError::Unavailable));
+        assert_eq!(
+            worker.submit(DiagnosticRequest::Probe),
+            Err(SubmitError::Unavailable)
+        );
     }
 }

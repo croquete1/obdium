@@ -1,13 +1,13 @@
 mod diagnostic_view;
 mod ports;
 
-use obdium::preview_services::{session, worker};
-use obdium::OBD;
-use obdium::adapter_discovery::SerialPortInventory;
 use obdium::adapter_connection::NativeReadError;
+use obdium::adapter_discovery::SerialPortInventory;
 use obdium::diagnostic_worker::{DiagnosticRequest, DiagnosticResult, DiagnosticWorker};
 use obdium::dtc_transaction::DtcService;
 use obdium::live_data::LivePid;
+use obdium::preview_services::{session, worker};
+use obdium::OBD;
 use ports::{format_names, prepare_target, PortScan, ScanPoll};
 use session::{Permit, PreviewSession};
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};

@@ -25,7 +25,10 @@ fn service_text(service: DtcService) -> &'static str {
 }
 
 fn format_dtc_read(read: &DtcRead) -> String {
-    let mut lines = vec![format!("{} DTCs — observed responses", service_text(read.service))];
+    let mut lines = vec![format!(
+        "{} DTCs — observed responses",
+        service_text(read.service)
+    )];
     if read.replies.is_empty() {
         lines.push("No validated ECU replies".into());
     }
@@ -108,7 +111,10 @@ fn synthetic_dtc_preview() -> String {
         replies,
         missing_sources: vec![EcuSource::Can11(0x7E9)],
     };
-    format!("SYNTHETIC EXAMPLE — not vehicle data\n{}", format_dtc_read(&read))
+    format!(
+        "SYNTHETIC EXAMPLE — not vehicle data\n{}",
+        format_dtc_read(&read)
+    )
 }
 
 #[cfg(test)]
@@ -130,7 +136,12 @@ mod tests {
             (LivePid::EngineLoad, Unit::Percent, 50.0, "50 %"),
             (LivePid::CoolantTemperature, Unit::Celsius, -40.0, "-40 °C"),
             (LivePid::EngineSpeed, Unit::RPM, 1726.0, "1726 RPM"),
-            (LivePid::VehicleSpeed, Unit::KilometersPerHour, 0.0, "0 km/h"),
+            (
+                LivePid::VehicleSpeed,
+                Unit::KilometersPerHour,
+                0.0,
+                "0 km/h",
+            ),
         ] {
             let read = LiveRead {
                 pid,

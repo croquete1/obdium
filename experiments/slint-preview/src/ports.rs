@@ -2,8 +2,8 @@
 
 use obdium::adapter_discovery::{ConnectionTarget, SerialPortInventory};
 use obdium::protocol::ProtocolSelection;
-use std::num::NonZeroU32;
 use std::io;
+use std::num::NonZeroU32;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 
@@ -122,10 +122,7 @@ mod tests {
         for number in 0..=9 {
             let (baud, protocol) = selection_parameters(2, number).unwrap();
             assert_eq!(baud.get(), 115_200);
-            assert_eq!(
-                protocol,
-                ProtocolSelection::try_from(number as u8).unwrap()
-            );
+            assert_eq!(protocol, ProtocolSelection::try_from(number as u8).unwrap());
         }
     }
 
@@ -153,7 +150,9 @@ mod tests {
         let (sender, result) = mpsc::sync_channel(1);
         let scan = PortScan { result };
         assert!(matches!(scan.poll(), ScanPoll::Pending));
-        sender.send(Err("Could not enumerate serial ports".into())).unwrap();
+        sender
+            .send(Err("Could not enumerate serial ports".into()))
+            .unwrap();
         assert!(matches!(
             scan.poll(),
             ScanPoll::Finished(Err(message)) if message == "Could not enumerate serial ports"

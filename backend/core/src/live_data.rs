@@ -119,9 +119,10 @@ pub(crate) fn decode_can_read(
                     code: *code,
                 });
             }
-            [0x41, number, bytes @ ..] if *number == pid.number() => pid
-                .decode_data(bytes, None)
-                .ok_or(LiveReadError::InvalidPayload(source))?,
+            [0x41, number, bytes @ ..] if *number == pid.number() => {
+                pid.decode_data(bytes, None)
+                    .ok_or(LiveReadError::InvalidPayload(source))?
+            }
             _ => return Err(LiveReadError::InvalidPayload(source)),
         };
         readings.push(EcuLiveReading {
@@ -154,9 +155,24 @@ mod tests {
     fn four_standard_measurements_preserve_scaling_and_units() {
         for (pid, raw, value, unit) in [
             (LivePid::EngineLoad, "7E8 03 41 04 FF", 100.0, Unit::Percent),
-            (LivePid::CoolantTemperature, "7E8 03 41 05 00", -40.0, Unit::Celsius),
-            (LivePid::EngineSpeed, "7E8 04 41 0C 1A F8", 1726.0, Unit::RPM),
-            (LivePid::VehicleSpeed, "7E8 03 41 0D 64", 100.0, Unit::KilometersPerHour),
+            (
+                LivePid::CoolantTemperature,
+                "7E8 03 41 05 00",
+                -40.0,
+                Unit::Celsius,
+            ),
+            (
+                LivePid::EngineSpeed,
+                "7E8 04 41 0C 1A F8",
+                1726.0,
+                Unit::RPM,
+            ),
+            (
+                LivePid::VehicleSpeed,
+                "7E8 03 41 0D 64",
+                100.0,
+                Unit::KilometersPerHour,
+            ),
         ] {
             let result = decode_can_read(raw, pid, &[ECU]).expect("reading");
             assert_eq!(result.pid, pid);
@@ -179,8 +195,7 @@ mod tests {
     #[test]
     fn zero_is_a_real_measurement_and_missing_ecus_are_explicit() {
         let result =
-            decode_can_read("7E8 04 41 0C 00 00", LivePid::EngineSpeed, &[ECU, OTHER])
-                .unwrap();
+            decode_can_read("7E8 04 41 0C 00 00", LivePid::EngineSpeed, &[ECU, OTHER]).unwrap();
         assert_eq!(result.readings[0].value.value, 0.0);
         assert_eq!(result.readings[0].payload, [0x41, 0x0C, 0, 0]);
         assert_eq!(result.missing_sources, [OTHER]);

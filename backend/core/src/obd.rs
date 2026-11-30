@@ -932,20 +932,16 @@ impl OBD {
 
         // The buffer is cleared before sending a command, never after it.
         // A fast adapter may already have returned the entire reply.
-        let response = match read_serial_prompt(
-            port.as_mut(),
-            until,
-            start,
-            self.shutdown.as_deref(),
-        ) {
-            Ok(response) => response,
-            Err(error) => {
-                // Without a validated prompt boundary, the next reply cannot be
-                // attributed safely. Require an explicit reconnect; never retry.
-                self.disconnect();
-                return Err(error);
-            }
-        };
+        let response =
+            match read_serial_prompt(port.as_mut(), until, start, self.shutdown.as_deref()) {
+                Ok(response) => response,
+                Err(error) => {
+                    // Without a validated prompt boundary, the next reply cannot be
+                    // attributed safely. Require an explicit reconnect; never retry.
+                    self.disconnect();
+                    return Err(error);
+                }
+            };
 
         self.ensure_active()?;
         if response.contains("UNABLE TO CONNECT") {

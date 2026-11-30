@@ -3,8 +3,8 @@ mod element_ids;
 mod parser;
 mod pattern;
 mod schema;
-mod wmi;
 mod vpic_install;
+mod wmi;
 
 pub use vpic_install::{prepare_vpic_database, VpicPreparation};
 

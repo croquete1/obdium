@@ -4,7 +4,9 @@
 //! a GUI callback. A configured adapter is not evidence of ECU communication.
 
 use crate::adapter_discovery::{ConnectionTarget, SerialPortInventory};
-use crate::dtc_transaction::{decode_elm_dtc_transaction, DtcService, DtcTransactionError, EcuDtcReply};
+use crate::dtc_transaction::{
+    decode_elm_dtc_transaction, DtcService, DtcTransactionError, EcuDtcReply,
+};
 use crate::isotp::CanId;
 use crate::live_data::{decode_can_read, expected_sources, LivePid, LiveRead, LiveReadError};
 use crate::pid_support::{EcuSource, Pid00Inventory};
@@ -375,9 +377,8 @@ mod tests {
         use crate::protocol::{confirm_automatic_probe, parse_reported_protocol};
         let report = parse_reported_protocol("A6").expect("protocol");
         let raw = "7E8 06 41 00 80 00 00 00\r7E9 06 41 00 00 00 00 00";
-        let inventory = Pid00Inventory::from_probe(
-            confirm_automatic_probe(report, raw).expect("probe"),
-        );
+        let inventory =
+            Pid00Inventory::from_probe(confirm_automatic_probe(report, raw).expect("probe"));
         assert_eq!(
             expected_can_sources(Some(&inventory)).expect("sources"),
             [EcuSource::Can11(0x7E8), EcuSource::Can11(0x7E9)]
@@ -486,7 +487,10 @@ mod tests {
             || panic!("must not enumerate"),
             |_, _, _| panic!("must not initialize"),
         );
-        assert!(matches!(result, Err(AdapterConnectionError::AlreadyConfigured)));
+        assert!(matches!(
+            result,
+            Err(AdapterConnectionError::AlreadyConfigured)
+        ));
     }
 
     #[test]
@@ -497,7 +501,10 @@ mod tests {
             || panic!("must not enumerate"),
             |_, _, _| panic!("must not initialize"),
         );
-        assert!(matches!(result, Err(AdapterConnectionError::SyntheticTarget)));
+        assert!(matches!(
+            result,
+            Err(AdapterConnectionError::SyntheticTarget)
+        ));
     }
 
     #[test]
@@ -509,11 +516,19 @@ mod tests {
             || Ok(inventory(&["COM4"])),
             |_, _, _| panic!("must not initialize"),
         );
-        assert!(matches!(missing, Err(AdapterConnectionError::PortUnavailable)));
+        assert!(matches!(
+            missing,
+            Err(AdapterConnectionError::PortUnavailable)
+        ));
         let failed = connect_selected(
             false,
             &target,
-            || Err(serialport::Error::new(serialport::ErrorKind::Unknown, "failed")),
+            || {
+                Err(serialport::Error::new(
+                    serialport::ErrorKind::Unknown,
+                    "failed",
+                ))
+            },
             |_, _, _| panic!("must not initialize"),
         );
         assert!(matches!(failed, Err(AdapterConnectionError::Discovery(_))));
@@ -546,7 +561,9 @@ mod tests {
         );
         assert!(matches!(
             result,
-            Err(AdapterConnectionError::Initialization(Error::ConnectionFailed))
+            Err(AdapterConnectionError::Initialization(
+                Error::ConnectionFailed
+            ))
         ));
     }
 }
