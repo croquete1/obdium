@@ -27,6 +27,9 @@ jobs:
         os: [ubuntu-24.04, windows-latest, macos-latest]
     env:
       CARGO_TERM_COLOR: never
+      # Retain source locations in CI backtraces without full debugger metadata.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     defaults:
       run:
         working-directory: backend
