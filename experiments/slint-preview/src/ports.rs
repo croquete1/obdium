@@ -1,6 +1,8 @@
 //! Explicit, passive OS port enumeration outside the Slint event loop.
 
-use obdium::adapter_discovery::SerialPortInventory;
+use obdium::adapter_discovery::{ConnectionTarget, SerialPortInventory};
+use obdium::protocol::ProtocolSelection;
+use std::num::NonZeroU32;
 use std::io;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
@@ -13,7 +15,7 @@ pub(crate) struct PortScan {
 
 pub(crate) enum ScanPoll {
     Pending,
-    Finished(String),
+    Finished(ScanResult),
 }
 
 impl PortScan {
@@ -34,11 +36,10 @@ impl PortScan {
 
     pub(crate) fn poll(&self) -> ScanPoll {
         match self.result.try_recv() {
-            Ok(Ok(inventory)) => ScanPoll::Finished(format_names(inventory.names())),
-            Ok(Err(message)) => ScanPoll::Finished(message),
+            Ok(result) => ScanPoll::Finished(result),
             Err(TryRecvError::Empty) => ScanPoll::Pending,
             Err(TryRecvError::Disconnected) => {
-                ScanPoll::Finished("Port discovery worker unavailable".into())
+                ScanPoll::Finished(Err("Port discovery worker unavailable".into()))
             }
         }
     }
@@ -46,7 +47,7 @@ impl PortScan {
 
 // A bounded summary only. Selection will use the exact inventory entry,
 // never this truncated presentation text.
-fn format_names(names: &[String]) -> String {
+pub(crate) fn format_names(names: &[String]) -> String {
     if names.is_empty() {
         return "No serial ports reported".into();
     }
@@ -75,9 +76,58 @@ fn format_names(names: &[String]) -> String {
     )
 }
 
+// Selection is deliberately based on exact inventory entries, not display text.
+const BAUD_RATES: [u32; 6] = [38_400, 9_600, 115_200, 57_600, 230_400, 4_800];
+
+pub(crate) fn selection_parameters(
+    baud_index: i32,
+    protocol_index: i32,
+) -> Option<(NonZeroU32, ProtocolSelection)> {
+    let baud = *BAUD_RATES.get(usize::try_from(baud_index).ok()?)?;
+    let protocol = ProtocolSelection::try_from(u8::try_from(protocol_index).ok()?).ok()?;
+    Some((NonZeroU32::new(baud)?, protocol))
+}
+
+pub(crate) fn prepare_target(
+    inventory: &SerialPortInventory,
+    port_index: i32,
+    baud_index: i32,
+    protocol_index: i32,
+) -> Option<ConnectionTarget> {
+    let port = inventory.names().get(usize::try_from(port_index).ok()?)?;
+    if port == "DEMO MODE" {
+        return None;
+    }
+    let (baud, protocol) = selection_parameters(baud_index, protocol_index)?;
+    inventory.select(port, baud, protocol)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selection_rejects_invalid_indices_and_empty_inventory() {
+        assert!(selection_parameters(-1, 0).is_none());
+        assert!(selection_parameters(6, 0).is_none());
+        assert!(selection_parameters(0, -1).is_none());
+        assert!(selection_parameters(0, 10).is_none());
+        assert!(selection_parameters(0, 256).is_none());
+        assert!(prepare_target(&SerialPortInventory::default(), 0, 0, 0).is_none());
+        assert!(prepare_target(&SerialPortInventory::default(), -1, 0, 0).is_none());
+    }
+
+    #[test]
+    fn protocol_and_host_baud_are_independent() {
+        for number in 0..=9 {
+            let (baud, protocol) = selection_parameters(2, number).unwrap();
+            assert_eq!(baud.get(), 115_200);
+            assert_eq!(
+                protocol,
+                ProtocolSelection::try_from(number as u8).unwrap()
+            );
+        }
+    }
 
     #[test]
     fn passive_results_never_claim_adapter_or_vehicle_connection() {
@@ -106,12 +156,12 @@ mod tests {
         sender.send(Err("Could not enumerate serial ports".into())).unwrap();
         assert!(matches!(
             scan.poll(),
-            ScanPoll::Finished(message) if message == "Could not enumerate serial ports"
+            ScanPoll::Finished(Err(message)) if message == "Could not enumerate serial ports"
         ));
         drop(sender);
         assert!(matches!(
             scan.poll(),
-            ScanPoll::Finished(message) if message == "Port discovery worker unavailable"
+            ScanPoll::Finished(Err(message)) if message == "Port discovery worker unavailable"
         ));
     }
 }

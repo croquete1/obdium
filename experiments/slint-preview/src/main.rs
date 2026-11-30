@@ -2,9 +2,10 @@ mod ports;
 
 use obdium::preview_services::{session, worker};
 use obdium::OBD;
-use ports::{PortScan, ScanPoll};
+use obdium::adapter_discovery::SerialPortInventory;
+use ports::{format_names, prepare_target, PortScan, ScanPoll};
 use session::{Permit, PreviewSession};
-use slint::{ComponentHandle, Timer, TimerMode};
+use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::mpsc::{TryRecvError, TrySendError};
@@ -280,10 +281,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     render_session(&ui, &state.borrow());
 
     let port_scan = Rc::new(RefCell::new(None::<PortScan>));
+    let port_inventory = Rc::new(RefCell::new(None::<SerialPortInventory>));
     // Automated window smoke must not access host hardware discovery.
     ui.set_port_scan_available(!smoke);
     let weak = ui.as_weak();
     let callback_scan = Rc::clone(&port_scan);
+    let callback_inventory = Rc::clone(&port_inventory);
     ui.on_scan_ports(move || {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -292,6 +295,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if smoke || pending.is_some() {
             return;
         }
+        // Revoke the old snapshot before a refresh, even if spawning fails.
+        callback_inventory.borrow_mut().take();
+        ui.set_port_index(-1);
+        ui.set_port_names(ModelRc::new(VecModel::<SharedString>::default()));
+        ui.set_selection_available(false);
+        ui.set_selection_status("No connection target selected".into());
         match PortScan::start() {
             Ok(scan) => {
                 *pending = Some(scan);
@@ -301,6 +310,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Err(_) => {
                 ui.set_port_status("Could not start port discovery".into());
             }
+        }
+    });
+
+    let weak = ui.as_weak();
+    let callback_inventory = Rc::clone(&port_inventory);
+    ui.on_prepare_connection(move |port, baud, protocol| {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        if smoke {
+            return;
+        }
+        let inventory = callback_inventory.borrow();
+        let target = inventory
+            .as_ref()
+            .and_then(|inventory| prepare_target(inventory, port, baud, protocol));
+        match target {
+            Some(target) => ui.set_selection_status(
+                format!(
+                    "Selected {} at {} baud; no connection opened",
+                    target.port(),
+                    target.baud_rate()
+                )
+                .into(),
+            ),
+            None => ui.set_selection_status("Invalid or unavailable selection".into()),
         }
     });
 
@@ -341,6 +376,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let timer_state = Rc::clone(&state);
     let timer_worker = Rc::clone(&worker);
     let timer_scan = Rc::clone(&port_scan);
+    let timer_inventory = Rc::clone(&port_inventory);
     timer.start(TimerMode::Repeated, Duration::from_millis(50), move || {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -348,9 +384,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         {
             let mut pending = timer_scan.borrow_mut();
             if let Some(scan) = pending.as_ref() {
-                if let ScanPoll::Finished(message) = scan.poll() {
+                if let ScanPoll::Finished(result) = scan.poll() {
                     pending.take();
-                    ui.set_port_status(message.into());
+                    match result {
+                        Ok(inventory) => {
+                            let names: Vec<SharedString> = inventory
+                                .names()
+                                .iter()
+                                .map(|name| SharedString::from(name.as_str()))
+                                .collect();
+                            ui.set_selection_available(!names.is_empty() && !smoke);
+                            ui.set_port_names(ModelRc::new(VecModel::from(names)));
+                            ui.set_port_index(-1);
+                            ui.set_port_status(format_names(inventory.names()).into());
+                            *timer_inventory.borrow_mut() = Some(inventory);
+                        }
+                        Err(message) => ui.set_port_status(message.into()),
+                    }
                     ui.set_port_scan_available(!smoke);
                 }
             }
