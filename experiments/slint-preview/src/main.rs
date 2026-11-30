@@ -410,7 +410,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ui.set_demo_available(true);
     let choices = diagnostic_view::synthetic_sensor_choices();
     let mut names = vec![SharedString::from("Select a recorded sensor")];
-    names.extend(choices.iter().map(|choice| SharedString::from(choice.label)));
+    names.extend(
+        choices
+            .iter()
+            .map(|choice| SharedString::from(choice.label)),
+    );
     ui.set_sensor_names(ModelRc::new(VecModel::from(names)));
     let weak = ui.as_weak();
     ui.on_inspect_sensor(move |index| {
