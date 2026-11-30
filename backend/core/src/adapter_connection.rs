@@ -36,6 +36,8 @@ pub enum NativeReadError {
     UnsupportedProtocol,
     #[error("Diagnostic transport failed: {0}")]
     Transport(#[source] Error),
+    #[error("Adapter explicitly reported no DTC data")]
+    NoDtcData,
     #[error("DTC response failed validation: {0}")]
     Dtc(#[from] DtcTransactionError),
     #[error("Live measurement failed validation: {0}")]
@@ -44,8 +46,17 @@ pub enum NativeReadError {
     UnexpectedSource(EcuSource),
 }
 
+/// A snapshot of observed DTC responses, not a complete vehicle health report.
+#[derive(Debug)]
+pub struct DtcRead {
+    pub service: DtcService,
+    pub replies: Vec<EcuDtcReply>,
+    /// Previously probed ECUs that did not respond to this DTC request.
+    pub missing_sources: Vec<EcuSource>,
+}
+
 /// Exclusive owner of the existing diagnostic engine. The raw engine is
-/// deliberately not exposed to callers of this connection-only API.
+/// deliberately not exposed to callers of this read-only service API.
 pub struct NativeAdapter {
     obd: OBD,
 }
@@ -96,10 +107,7 @@ impl NativeAdapter {
     /// The checkpoint is consumed by dispatch; no retries or automatic probe.
     /// Result covers observed responding ECUs only, not every ECU in the vehicle.
     /// The caller must enforce session identity, timing and publication rules.
-    pub fn read_can_dtcs(
-        &mut self,
-        service: DtcService,
-    ) -> Result<Vec<EcuDtcReply>, NativeReadError> {
+    pub fn read_can_dtcs(&mut self, service: DtcService) -> Result<DtcRead, NativeReadError> {
         if !self.is_adapter_configured() {
             return Err(NativeReadError::Disconnected);
         }
@@ -131,7 +139,8 @@ impl NativeAdapter {
         if expected.is_empty() {
             return Err(LiveReadError::NotReportedSupported.into());
         }
-        self.obd.send_command(&mut Command::new_pid(pid.command()))
+        self.obd
+            .send_command(&mut Command::new_pid(pid.command()))
             .map_err(NativeReadError::Transport)?;
         let raw = self
             .obd
@@ -164,7 +173,7 @@ fn read_dtcs(
     expected: &[EcuSource],
     service: DtcService,
     request: impl FnOnce(&[u8; 2]) -> Result<String, Error>,
-) -> Result<Vec<EcuDtcReply>, NativeReadError> {
+) -> Result<DtcRead, NativeReadError> {
     if expected.is_empty() {
         return Err(NativeReadError::ProbeRequired);
     }
@@ -174,7 +183,11 @@ fn read_dtcs(
         DtcService::Permanent => b"0A",
     };
     let raw = request(command).map_err(NativeReadError::Transport)?;
+    if matches!(raw.trim_ascii(), "NO DATA" | "NODATA") {
+        return Err(NativeReadError::NoDtcData);
+    }
     let replies = decode_elm_dtc_transaction(&raw, service)?;
+    let mut observed = Vec::with_capacity(replies.len());
     for reply in &replies {
         let source = match reply.ecu {
             CanId::Standard(id) => EcuSource::Can11(id),
@@ -183,8 +196,18 @@ fn read_dtcs(
         if !expected.contains(&source) {
             return Err(NativeReadError::UnexpectedSource(source));
         }
+        observed.push(source);
     }
-    Ok(replies)
+    let missing_sources = expected
+        .iter()
+        .copied()
+        .filter(|source| !observed.contains(source))
+        .collect();
+    Ok(DtcRead {
+        service,
+        replies,
+        missing_sources,
+    })
 }
 
 fn protocol_number(selection: ProtocolSelection) -> u8 {
@@ -320,8 +343,10 @@ mod tests {
                 Ok(raw.into())
             })
             .expect("read");
-            assert_eq!(replies.len(), 1);
-            assert!(replies[0].codes.is_empty());
+            assert_eq!(replies.service, service);
+            assert_eq!(replies.replies.len(), 1);
+            assert!(replies.replies[0].codes.is_empty());
+            assert!(replies.missing_sources.is_empty());
         }
     }
 
@@ -347,15 +372,31 @@ mod tests {
     }
 
     #[test]
+    fn explicit_no_data_and_partial_zero_count_remain_distinct() {
+        let expected = [EcuSource::Can11(0x7E8), EcuSource::Can11(0x7E9)];
+        assert!(matches!(
+            read_dtcs(&expected, DtcService::Confirmed, |_| Ok("NO DATA".into())),
+            Err(NativeReadError::NoDtcData)
+        ));
+        let result = read_dtcs(&expected, DtcService::Confirmed, |_| {
+            Ok("7E8 02 43 00".into())
+        })
+        .expect("observed zero count");
+        assert!(result.replies[0].codes.is_empty());
+        assert_eq!(result.missing_sources, [EcuSource::Can11(0x7E9)]);
+    }
+
+    #[test]
     fn observed_subset_does_not_manufacture_missing_ecu_results() {
         let expected = [EcuSource::Can11(0x7E8), EcuSource::Can11(0x7E9)];
         let replies = read_dtcs(&expected, DtcService::Confirmed, |_| {
             Ok("7E8 04 43 01 14 3C".into())
         })
         .expect("observed subset");
-        assert_eq!(replies.len(), 1);
-        assert_eq!(replies[0].ecu, CanId::Standard(0x7E8));
-        assert_eq!(replies[0].codes[0].code, "P143C");
+        assert_eq!(replies.replies.len(), 1);
+        assert_eq!(replies.replies[0].ecu, CanId::Standard(0x7E8));
+        assert_eq!(replies.replies[0].codes[0].code, "P143C");
+        assert_eq!(replies.missing_sources, [EcuSource::Can11(0x7E9)]);
     }
 
     #[test]

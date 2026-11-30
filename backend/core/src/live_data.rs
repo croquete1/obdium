@@ -74,7 +74,7 @@ pub enum LiveReadError {
     #[error("Adapter explicitly reported no data")]
     NoData,
     #[error(transparent)]
-    Transport(#[from] IsoTpError),
+    Framing(#[from] IsoTpError),
     #[error("Unexpected or unadvertised responding ECU: {0:?}")]
     UnexpectedSource(EcuSource),
     #[error("ECU {source_ecu:?} returned negative response {code:#04x}")]
