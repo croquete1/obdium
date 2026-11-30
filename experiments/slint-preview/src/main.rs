@@ -1,5 +1,8 @@
+mod ports;
+
 use obdium::preview_services::{session, worker};
 use obdium::OBD;
+use ports::{PortScan, ScanPoll};
 use session::{Permit, PreviewSession};
 use slint::{ComponentHandle, Timer, TimerMode};
 use std::cell::{Cell, RefCell};
@@ -276,6 +279,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ui.set_demo_available(true);
     render_session(&ui, &state.borrow());
 
+    let port_scan = Rc::new(RefCell::new(None::<PortScan>));
+    // Automated window smoke must not access host hardware discovery.
+    ui.set_port_scan_available(!smoke);
+    let weak = ui.as_weak();
+    let callback_scan = Rc::clone(&port_scan);
+    ui.on_scan_ports(move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        let mut pending = callback_scan.borrow_mut();
+        if smoke || pending.is_some() {
+            return;
+        }
+        match PortScan::start() {
+            Ok(scan) => {
+                *pending = Some(scan);
+                ui.set_port_scan_available(false);
+                ui.set_port_status("Enumerating serial ports…".into());
+            }
+            Err(_) => {
+                ui.set_port_status("Could not start port discovery".into());
+            }
+        }
+    });
+
     let weak = ui.as_weak();
     let callback_state = Rc::clone(&state);
     let callback_worker = Rc::clone(&worker);
@@ -312,10 +340,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let weak = ui.as_weak();
     let timer_state = Rc::clone(&state);
     let timer_worker = Rc::clone(&worker);
+    let timer_scan = Rc::clone(&port_scan);
     timer.start(TimerMode::Repeated, Duration::from_millis(50), move || {
         let Some(ui) = weak.upgrade() else {
             return;
         };
+        {
+            let mut pending = timer_scan.borrow_mut();
+            if let Some(scan) = pending.as_ref() {
+                if let ScanPoll::Finished(message) = scan.poll() {
+                    pending.take();
+                    ui.set_port_status(message.into());
+                    ui.set_port_scan_available(!smoke);
+                }
+            }
+        }
         let mut state = timer_state.borrow_mut();
         let mut changed = state.expire(Instant::now());
         let mut worker_slot = timer_worker.borrow_mut();
@@ -348,6 +387,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let result = ui.run();
     smoke_timer.stop();
     timer.stop();
+    port_scan.borrow_mut().take();
     state.borrow_mut().stop();
     drop(worker.borrow_mut().take());
     thread

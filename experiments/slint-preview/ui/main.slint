@@ -3,15 +3,18 @@ import { Button, VerticalBox } from "std-widgets.slint";
 export component PreviewWindow inherits Window {
     title: "OBDium | Slint preview";
     preferred-width: 720px;
-    preferred-height: 520px;
+    preferred-height: 680px;
     min-width: 360px;
-    min-height: 460px;
+    min-height: 620px;
     in property <bool> demo-active: false;
     in property <bool> demo-available: false;
     in property <bool> sample-available: false;
     in property <string> rpm-text: "Unavailable";
     in property <string> core-status: "Core: not initialized";
     in property <string> demo-status: "";
+    in property <bool> port-scan-available: false;
+    in property <string> port-status: "Serial ports not scanned";
+    callback scan-ports();
     callback toggle-demo();
     callback request-sample();
 
@@ -57,8 +60,17 @@ export component PreviewWindow inherits Window {
             enabled: root.demo-available && root.sample-available;
             clicked => { root.request-sample(); }
         }
+        Button {
+            text: "List serial ports";
+            enabled: root.port-scan-available;
+            clicked => { root.scan-ports(); }
+        }
         Text {
-            text: "Offline preview only. No adapter access, ECU commands or database writes.";
+            text: root.port-status;
+            wrap: word-wrap;
+        }
+        Text {
+            text: "Passive discovery only. No port opening, ECU commands or database writes.";
             wrap: word-wrap;
         }
     }
