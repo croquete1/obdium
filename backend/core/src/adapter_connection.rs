@@ -10,6 +10,8 @@ use crate::live_data::{decode_can_read, expected_sources, LivePid, LiveRead, Liv
 use crate::pid_support::{EcuSource, Pid00Inventory};
 use crate::protocol::ProtocolSelection;
 use crate::{Command, Error, OBD};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AdapterConnectionError {
@@ -70,6 +72,12 @@ impl Default for NativeAdapter {
 impl NativeAdapter {
     pub fn new() -> Self {
         Self { obd: OBD::new() }
+    }
+
+    pub(crate) fn with_shutdown(shutdown: Arc<AtomicBool>) -> Self {
+        Self {
+            obd: OBD::with_shutdown(shutdown),
+        }
     }
 
     /// Explicitly initialize the selected adapter using the existing core.

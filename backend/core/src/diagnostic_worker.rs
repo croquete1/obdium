@@ -83,8 +83,8 @@ impl DiagnosticWorker {
     /// The adapter exists only on this worker thread. Shutdown revokes queued
     /// work and suppresses late results; an in-flight OS call may still block.
     pub fn spawn() -> io::Result<Self> {
-        spawn_worker(|| {
-            let mut adapter = NativeAdapter::new();
+        spawn_worker(|shutdown| {
+            let mut adapter = NativeAdapter::with_shutdown(shutdown);
             move |request| match request {
                 DiagnosticRequest::Connect(target) => {
                     DiagnosticResult::Connect(adapter.connect(&target))
@@ -194,7 +194,7 @@ impl Drop for DiagnosticWorker {
 
 fn spawn_worker<F, H>(factory: F) -> io::Result<DiagnosticWorker>
 where
-    F: FnOnce() -> H + Send + 'static,
+    F: FnOnce(Arc<AtomicBool>) -> H + Send + 'static,
     H: FnMut(DiagnosticRequest) -> DiagnosticResult,
 {
     let (commands, requests) = mpsc::sync_channel::<(u64, DiagnosticRequest)>(1);
@@ -204,7 +204,7 @@ where
     let thread = thread::Builder::new()
         .name("obdium-diagnostic-worker".into())
         .spawn(move || {
-            let mut handle = factory();
+            let mut handle = factory(Arc::clone(&worker_stopping));
             while let Ok((sequence, request)) = requests.recv() {
                 if worker_stopping.load(Ordering::Acquire) {
                     break;
@@ -254,7 +254,7 @@ mod tests {
     fn shutdown_revokes_queued_request_before_worker_admission() {
         let (release, ready) = mpsc::channel();
         let (executed, observed) = mpsc::channel();
-        let mut worker = spawn_worker(move || {
+        let mut worker = spawn_worker(move |_| {
             ready.recv().unwrap();
             move |_| {
                 executed.send(()).unwrap();
@@ -278,7 +278,7 @@ mod tests {
     fn shutdown_suppresses_inflight_reply_but_waits_for_real_exit() {
         let (entered, admission) = mpsc::channel();
         let (release, finish) = mpsc::channel();
-        let mut worker = spawn_worker(move || {
+        let mut worker = spawn_worker(move |_| {
             move |_| {
                 entered.send(()).unwrap();
                 finish.recv().unwrap();
@@ -300,7 +300,7 @@ mod tests {
     #[test]
     fn worker_panic_remains_an_error_on_every_shutdown_poll() {
         let (entered, admission) = mpsc::channel();
-        let mut worker = spawn_worker(move || {
+        let mut worker = spawn_worker(move |_| {
             move |_| {
                 entered.send(()).unwrap();
                 panic!("synthetic worker failure");
@@ -326,7 +326,7 @@ mod tests {
 
     #[test]
     fn shutdown_requires_explicit_request_and_is_idempotent() {
-        let mut worker = spawn_worker(|| |_| DiagnosticResult::Disconnected).unwrap();
+        let mut worker = spawn_worker(|_| |_| DiagnosticResult::Disconnected).unwrap();
         assert!(worker.poll_shutdown().is_err());
         worker.begin_shutdown();
         worker.begin_shutdown();
@@ -336,7 +336,7 @@ mod tests {
 
     #[test]
     fn single_flight_rejects_second_request_until_completion_consumed() {
-        let mut worker = spawn_worker(|| |_| DiagnosticResult::Disconnected).unwrap();
+        let mut worker = spawn_worker(|_| |_| DiagnosticResult::Disconnected).unwrap();
         let first = worker.submit(DiagnosticRequest::Disconnect).unwrap();
         assert_eq!(
             worker.submit(DiagnosticRequest::Probe),
