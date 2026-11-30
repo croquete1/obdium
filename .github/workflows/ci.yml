@@ -45,6 +45,14 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libudev-dev patchelf
+      # Public crate archives only: never cache credentials, executables or target outputs.
+      - name: Restore Cargo registry archives
+        id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/registry/cache
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-1.100.0-archives-v1-${{ hashFiles('backend/Cargo.lock') }}
+        continue-on-error: true
       - name: Verify locked resolution
         id: metadata
         run: cargo metadata --locked --format-version 1 --no-deps
@@ -90,6 +98,15 @@ jobs:
       - name: Check tracked changes
         if: ${{ !cancelled() && steps.metadata.outcome == 'success' }}
         run: git diff --exit-code -- Cargo.lock Cargo.toml
+
+      # Only a successful trusted main push may populate the shared cache.
+      - name: Save Cargo registry archives
+        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-cache.outcome == 'success' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/registry/cache
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-1.100.0-archives-v1-${{ hashFiles('backend/Cargo.lock') }}
+        continue-on-error: true
 
   frontend:
     name: Frontend JavaScript syntax
