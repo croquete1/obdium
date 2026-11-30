@@ -8,8 +8,8 @@ use super::{
     ConnectPaylod, ConnectionStatus, Dtc, Setting, VehicleInfo, VehicleInfoExtended, ACTIVE_OBD,
 };
 use crate::bridge::{
-    install_snapshot_if_current, retire_if_current, unlisten_events, CustomPid, SessionSnapshot,
-    CUSTOM_PIDS_TRACKED, READINESS_TESTS_LISTENER, USER_COMMAND_LISTENER,
+    install_snapshot_if_current, read_active_session, retire_if_current, unlisten_events, CustomPid,
+    SessionSnapshot, CUSTOM_PIDS_TRACKED, READINESS_TESTS_LISTENER, USER_COMMAND_LISTENER,
 };
 use crate::{connect_obd, track_data, OBD};
 use obdium::dicts::{PidInfo, PID_INFOS};
@@ -222,6 +222,8 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>) {
         }
     });
 
+    listen_send_dtcs(window);
+
     window_clone.listen("connect-elm", move |event| {
         let payload = event.payload();
         let connect_payload: ConnectPaylod = match serde_json::from_str(payload) {
@@ -307,7 +309,6 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>) {
                 }
             }
             listen_send_readiness_test(&window_arc, &obd);
-            listen_send_dtcs(&window_arc, &obd);
 
             listen_run_user_command(&window_arc);
         }
@@ -375,29 +376,30 @@ pub fn listen_change_obd_settings(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<O
     });
 }
 
-pub fn listen_send_dtcs(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
-    let obd_arc = Arc::clone(obd);
+fn listen_send_dtcs(window: &Arc<WebviewWindow>) {
     let window_arc = Arc::clone(window);
     window.listen("get-dtcs", move |_| {
-        let mut obd = obd_arc.lock().unwrap();
-        std::thread::sleep(Duration::from_secs(1));
-
-        let codes = [obd.get_trouble_codes(), obd.get_permanant_trouble_codes()].concat();
-        println!("codes: {:?}", codes);
-
-        // create serializable DTC struct from TroubleCode struct
-        let serialized: Vec<Dtc> = codes
-            .into_iter()
-            .map(|dtc| Dtc {
-                name: dtc.dtc,
-                category: dtc.category.system_letter().to_string(),
-                description: dtc.description,
-                permanant: dtc.permanant,
-                location: dtc.category.as_str().to_string(),
-            })
-            .collect();
-
-        let _ = window_arc.emit("update-dtcs", serialized);
+        read_active_session(
+            &ACTIVE_OBD,
+            |obd| {
+                std::thread::sleep(Duration::from_secs(1));
+                let codes = [obd.get_trouble_codes(), obd.get_permanant_trouble_codes()].concat();
+                println!("codes: {:?}", codes);
+                codes
+                    .into_iter()
+                    .map(|dtc| Dtc {
+                        name: dtc.dtc,
+                        category: dtc.category.system_letter().to_string(),
+                        description: dtc.description,
+                        permanant: dtc.permanant,
+                        location: dtc.category.as_str().to_string(),
+                    })
+                    .collect::<Vec<_>>()
+            },
+            |serialized| {
+                let _ = window_arc.emit("update-dtcs", serialized);
+            },
+        );
     });
 }
 
