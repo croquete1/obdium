@@ -4,6 +4,9 @@ mod parser;
 mod pattern;
 mod schema;
 mod wmi;
+mod vpic_install;
+
+pub use vpic_install::{prepare_vpic_database, VpicPreparation};
 
 #[deprecated]
 pub const VPIC_DB_PATH: &str = "./data/vpic.sqlite";
