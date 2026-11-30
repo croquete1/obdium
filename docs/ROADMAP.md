@@ -302,6 +302,33 @@ Paridade Premium integral só pode ser declarada quando todas as linhas de refer
 
 A auditoria foi estática, sobre árvore do repositório, ficheiros selecionados, PRs, issues e runs; não foi uma revisão linha a linha integral nem uma análise de logs de jobs, compilação ou teste físico. O comparativo provém da documentação pública do fornecedor e não de ensaios lado a lado. As prioridades e arquitetura são propostas técnicas a validar. O fork `croquete1/obdium` foi criado pelo proprietário e confirmado com a main inicial no SHA auditado em 25/11/2026. Este documento inaugura o roadmap canónico em `docs/ROADMAP.md`; não implementa correções, não configura CI e não comprova testes físicos. Todos os IDs permanecem abertos até haver evidência.
 
+### Estado consolidado — 30/11/2026 (última observação)
+
+Main de referência: `ddc48a2be885b5cae9cb7c5cbe94d4807df8444a`. Todos os checks aplicáveis ao push desta revisão passaram. Esta atualização documental não altera IDs, regras, critérios de aceitação ou checkboxes. Os registos anteriores mantêm-se históricos; os estados abaixo prevalecem sobre observações anteriores de CI pendente.
+
+| IDs | Incremento integrado | SHA main após merge | Evidência do push aprovado |
+|---|---|---|---|
+| F03.03/F03.07 | [#62](https://github.com/croquete1/obdium/pull/62) publicação do catálogo | `fa59a35254a8e4f491d37b4df58e7a9d502d6f4d` | [CI 46392931920](https://github.com/croquete1/obdium/actions/runs/46392931920), núcleo 46392931835, House 46392931864, fmt 46392931931 |
+| F01.03 | [#65](https://github.com/croquete1/obdium/pull/65) evidência e lições | `303e6190aa480095d5d6ab465a9d315c4fa2735b` | [CI 46400749683](https://github.com/croquete1/obdium/actions/runs/46400749683), House 46400749803, fmt 46400749631 |
+| F01.03 | [#67](https://github.com/croquete1/obdium/pull/67) evitar builds repetidos na transição ready | `8e295dafdca21f729900c585cfb523fd8fd96f42` | [CI 46427242400](https://github.com/croquete1/obdium/actions/runs/46427242400), House 46427242403, fmt 46427242385 |
+| F03.03/F03.07/F07.06 | [#66](https://github.com/croquete1/obdium/pull/66) catálogo PID idempotente | `ddc48a2be885b5cae9cb7c5cbe94d4807df8444a` | [CI 46441823687](https://github.com/croquete1/obdium/actions/runs/46441823687), House 46441823841, fmt 46441823790 |
+
+**F01.03 IN_PROGRESS:** nas transições ready dos #67/#66 foram evitados dez jobs redundantes (seis Rust desktop, dois JS, dois fmt); o SHA sintético manteve-se e a evidência da main foi renovada. Nenhum gate removido; não extrapolar para minutos poupados. [#69](https://github.com/croquete1/obdium/pull/69) encerrado sem merge: CI experimental 46436783789 aprovado, mas tempos Release inalterados também variaram significativamente entre runners; benefício causal de reduzir debug info não demonstrado. Manter informação de depuração completa. Cache #64 continua arquivada. Não declarar matriz completa Intel+ARM, instalações, release ou auditoria de dependências concluídas.
+
+| Frente ativa (não integrada) | HEAD exato | Estado e evidência |
+|---|---|---|
+| [#68](https://github.com/croquete1/obdium/pull/68) isolamento DTC e ativação da sessão | `2053d4cd0cd4bdc3360f9d03ff44bcbbc3108917` | REVIEW parcial, draft: [CI 46452305618](https://github.com/croquete1/obdium/actions/runs/46452305618) aprovado, 164 testes Rust por SO e 49 JS; fmt/House/main evidence aprovados. [Núcleo 46452304995](https://github.com/croquete1/obdium/actions/runs/46452304995): Linux/Windows/fmt aprovados, macOS retry 141976865510 em fila. |
+| [#70](https://github.com/croquete1/obdium/pull/70) apresentação DTC segura | `33e11df7dce3693d08b0c155e858db3203482255` | BLOCKED no CI macOS: [46443915617](https://github.com/croquete1/obdium/actions/runs/46443915617), Linux/Windows e 51/51 JS aprovados; fmt/House/main evidence aprovados. |
+| [#72](https://github.com/croquete1/obdium/pull/72) limpar medições gráficas na desconexão | `bb75773b9e631a04509ef76b48ad128f7e4b7844` | BLOCKED no CI macOS: [46450266850](https://github.com/croquete1/obdium/actions/runs/46450266850), Linux/Windows e 49/49 JS aprovados; fmt/House/main evidence aprovados. |
+
+**F03.03/F03.07/F03.08/F07.06/F08 IN_PROGRESS:** manter três frentes ativas, integrar individualmente só após gates e revisão, validar main e sincronizar seguintes de forma atómica. O #68 reforçou o teste de publicação para exigir o resultado fora do callback, evitando aprovação por omissão de publicação. Ainda não prova entrega nativa nem correlação integral por sessão. Próximo incremento após integração #68: remover acumulação de listeners read-only de readiness e estado da ligação, conforme [#21](https://github.com/croquete1/obdium/issues/21). Operações com efeitos laterais exigem análise separada.
+
+**CI — BLOCKED parcial:** [incidente #71](https://github.com/croquete1/obdium/issues/71). macOS desktop #68 141965807068 executou 164 testes e release em macos-26-arm64; core 141965995895 cancelou após 900 s sem runner/steps. Disponibilidade intermitente, causa exata não confirmada. Uma repetição seletiva do core em curso; não repetir matrizes nem alterar gates/labels por suposição. Nenhum pedido formal de suporte submetido.
+
+**F02.05/F03.05.11–12/F06.04 IN_PROGRESS/BLOCKED (hardware):** matriz e procedimento de aceitação read-only registados em [#28](https://github.com/croquete1/obdium/issues/28). Nove protocolos têm formatos/fixtures trabalhados; 0/9 com validação física documentada neste projeto. Não confundir seleção/configuração do adaptador com confirmação ECU; resultados físicos dependem de bancada/veículo, adaptador e operador autorizado.
+
+**F22.01 BLOCKED (governação):** [#14](https://github.com/croquete1/obdium/pull/14) e [#15](https://github.com/croquete1/obdium/pull/15) continuam abertos e não integrados; Rust headless experimental não significa migração da aplicação para Slint. F01.06/#48 continua bloqueado por aceitação; não alterar regras nem expandir permissões. Nenhuma fase é declarada DONE com base apenas nestes incrementos.
+
 ### Estado consolidado — 29/11/2026
 
 Registo de progresso factual, sem alteração dos critérios, IDs ou regras de governação. Os incrementos abaixo foram integrados e validados após merge; **nenhuma fase completa é declarada DONE**. A revisão/autorizações e os resultados exatos de cada integração estão registados nos respetivos PRs.
