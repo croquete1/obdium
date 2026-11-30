@@ -1,3 +1,4 @@
+mod diagnostic_view;
 mod ports;
 
 use obdium::preview_services::{session, worker};
@@ -26,6 +27,12 @@ fn render_session(ui: &PreviewWindow, state: &PreviewSession) {
     ui.set_demo_active(state.is_active());
     ui.set_sample_available(state.can_request());
     ui.set_rpm_text(state.rpm_text().into());
+    let preview = if state.is_active() {
+        diagnostic_view::synthetic_dtc_preview()
+    } else {
+        String::new()
+    };
+    ui.set_diagnostic_preview(preview.into());
 }
 
 // Refresh even if a rejected reply changed the visible request state.

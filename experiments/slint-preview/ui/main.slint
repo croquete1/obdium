@@ -12,6 +12,7 @@ export component PreviewWindow inherits Window {
     in property <string> rpm-text: "Unavailable";
     in property <string> core-status: "Core: not initialized";
     in property <string> demo-status: "";
+    in property <string> diagnostic-preview: "";
     in property <bool> port-scan-available: false;
     in property <string> port-status: "Serial ports not scanned";
     in property <[string]> port-names;
@@ -53,6 +54,11 @@ export component PreviewWindow inherits Window {
         Text {
             text: root.rpm-text;
             font-size: 24px;
+            wrap: word-wrap;
+        }
+        Text {
+            visible: root.demo-active;
+            text: root.diagnostic-preview;
             wrap: word-wrap;
         }
         Button {
