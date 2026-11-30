@@ -100,7 +100,7 @@ jobs:
         run: |
           cargo tree --locked --prefix none --edges normal,build --format '{p}' > "$RUNNER_TEMP/slint-tree.txt"
           bash ../../scripts/tests/test-native-deps.sh
-          bash ../../scripts/check-native-deps.sh native "$RUNNER_TEMP/slint-tree.txt"
+          bash ../../scripts/check-native-deps.sh native "$RUNNER_TEMP/slint-tree.txt" Cargo.lock
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Tests

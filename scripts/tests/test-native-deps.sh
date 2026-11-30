@@ -38,4 +38,37 @@ reject core "$tree"
 reject native "$tree"
 reject core "$tmp/missing"
 reject native "$tmp/missing"
+# Lockfile check must catch forbidden packages even if the active tree is clean.
+lock="$tmp/Cargo.lock"
+printf '%s\n' 'obdium-core-probe v0.1.0' 'slint v1.19.1' > "$tree"
+printf '%s\n' 'version = 4' '[[package]]' 'name = "obdium-core-probe"' \
+    'version = "0.1.0"' '[[package]]' 'name = "slint"' 'version = "1.19.1"' > "$lock"
+bash "$check" native "$tree" "$lock"
+cp "$lock" "$tmp/clean.lock"
+for package in tauri tauri-build tauri-runtime-wry wry webkit2gtk-sys webview2-com-sys; do
+    cp "$tmp/clean.lock" "$lock"
+    printf '%s\n' '[[package]]' "name = \"$package\"" 'version = "1.0.0"' >> "$lock"
+    if bash "$check" native "$tree" "$lock" >/dev/null 2>&1; then
+        echo "Unexpectedly accepted lockfile package: $package" >&2
+        exit 1
+    fi
+done
+printf '%s\n' 'version = 4' '[[package]]' 'version = "1.0.0"' > "$lock"
+if bash "$check" native "$tree" "$lock" >/dev/null 2>&1; then
+    echo 'Unexpectedly accepted malformed lockfile' >&2
+    exit 1
+fi
+if bash "$check" native "$tree" "$tmp/missing.lock" >/dev/null 2>&1; then
+    echo 'Unexpectedly accepted missing lockfile' >&2
+    exit 1
+fi
+printf '%s\n' 'obdium-core-probe v0.1.0' > "$tree"
+printf '%s\n' 'version = 4' '[[package]]' 'name = "obdium-core-probe"' \
+    'version = "0.1.0"' > "$lock"
+bash "$check" core "$tree" "$lock"
+printf '%s\n' '[[package]]' 'name = "slint-build"' 'version = "1.19.1"' >> "$lock"
+if bash "$check" core "$tree" "$lock" >/dev/null 2>&1; then
+    echo 'Unexpectedly accepted GUI package in core lockfile' >&2
+    exit 1
+fi
 echo 'Native dependency boundary fixtures passed'
