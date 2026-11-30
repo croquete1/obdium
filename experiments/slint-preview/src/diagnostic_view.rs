@@ -2,10 +2,11 @@
 //! The preview only renders explicitly labelled synthetic fixtures.
 
 use obdium::adapter_connection::DtcRead;
+use obdium::diagnostic_worker::CapabilitySnapshot;
 use obdium::dtc_transaction::{decode_elm_dtc_transaction, DtcService};
 use obdium::isotp::CanId;
 use obdium::live_data::{EcuLiveReading, LivePid, LiveRead};
-use obdium::pid_support::EcuSource;
+use obdium::pid_support::{EcuSource, PidSupport};
 use obdium::scalar::{Scalar, Unit};
 
 fn source_text(source: EcuSource) -> String {
@@ -87,6 +88,42 @@ fn format_live_read(read: &LiveRead) -> String {
     lines.join("\n")
 }
 
+fn format_capabilities(snapshot: &CapabilitySnapshot) -> String {
+    let mut lines = vec![format!(
+        "Recorded PID 00 capabilities — protocol {}",
+        snapshot.protocol as u8
+    )];
+    if snapshot.protocol.can_parameters().is_none() {
+        lines.push("Native live reads not implemented for this protocol".into());
+    }
+    for source in snapshot.sources() {
+        let mut fields = Vec::new();
+        for (label, pid) in [
+            ("Load", LivePid::EngineLoad),
+            ("Coolant", LivePid::CoolantTemperature),
+            ("RPM", LivePid::EngineSpeed),
+            ("Speed", LivePid::VehicleSpeed),
+        ] {
+            let status = match snapshot.reported_support(source, pid) {
+                PidSupport::ReportedSupported => "yes",
+                PidSupport::ReportedUnsupported => "no",
+                PidSupport::Unknown => "unknown",
+            };
+            fields.push(format!("{label}={status}"));
+        }
+        lines.push(format!("{}: {}", source_text(source), fields.join(", ")));
+    }
+    lines.join("\n")
+}
+
+fn synthetic_capability_preview() -> String {
+    let raw = "7E8 06 41 00 00 18 00 00\r7E9 06 41 00 00 08 00 00";
+    match CapabilitySnapshot::from_offline_automatic_probe("A6", raw) {
+        Ok(snapshot) => format_capabilities(&snapshot),
+        Err(_) => "Synthetic capability fixture rejected".into(),
+    }
+}
+
 pub(crate) fn synthetic_diagnostic_preview() -> String {
     // Static fixture, not a sample from the demo worker or a physical ECU.
     let read = LiveRead {
@@ -98,7 +135,12 @@ pub(crate) fn synthetic_diagnostic_preview() -> String {
         }],
         missing_sources: vec![EcuSource::Can11(0x7E9)],
     };
-    format!("{}\n{}", synthetic_dtc_preview(), format_live_read(&read))
+    format!(
+        "SYNTHETIC EXAMPLES — not vehicle data\n{}\n{}\n{}",
+        synthetic_dtc_preview(),
+        format_live_read(&read),
+        synthetic_capability_preview()
+    )
 }
 
 fn synthetic_dtc_preview() -> String {
@@ -128,6 +170,24 @@ mod tests {
         assert!(text.contains("Vehicle speed"));
         assert!(text.contains("CAN 7E8: 0 km/h"));
         assert!(text.contains("CAN 7E9: no reply"));
+    }
+
+    #[test]
+    fn synthetic_capabilities_distinguish_ecus_without_claiming_liveness() {
+        let text = synthetic_capability_preview();
+        assert!(text.contains("Recorded PID 00 capabilities — protocol 6"));
+        assert!(text.contains("CAN 7E8: Load=no, Coolant=no, RPM=yes, Speed=yes"));
+        assert!(text.contains("CAN 7E9: Load=no, Coolant=no, RPM=no, Speed=yes"));
+        assert!(!text.contains("CAN 7EA"));
+        assert!(synthetic_diagnostic_preview().contains(&text));
+    }
+
+    #[test]
+    fn malformed_offline_probe_cannot_create_capability_evidence() {
+        let raw = "7E8 06 41 00 00 18 00 00";
+        assert!(CapabilitySnapshot::from_offline_automatic_probe("A0", raw).is_err());
+        assert!(CapabilitySnapshot::from_offline_automatic_probe("A7", raw).is_err());
+        assert!(CapabilitySnapshot::from_offline_automatic_probe("A6", "").is_err());
     }
 
     #[test]

@@ -181,6 +181,12 @@ fn smoke_sample(ui: &PreviewWindow) -> bool {
         && ui.get_sample_available()
         && ui.get_rpm_text().as_str() == "1726 rpm (synthetic)"
         && ui.get_diagnostic_preview().contains("CAN 7E8: 0 km/h")
+        && ui
+            .get_diagnostic_preview()
+            .contains("CAN 7E8: Load=no, Coolant=no, RPM=yes, Speed=yes")
+        && ui
+            .get_diagnostic_preview()
+            .contains("CAN 7E9: Load=no, Coolant=no, RPM=no, Speed=yes")
 }
 
 fn smoke_stale(ui: &PreviewWindow) -> bool {

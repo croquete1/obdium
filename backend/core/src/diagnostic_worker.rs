@@ -10,7 +10,7 @@ use crate::adapter_discovery::ConnectionTarget;
 use crate::dtc_transaction::DtcService;
 use crate::live_data::{LivePid, LiveRead};
 use crate::pid_support::{EcuPid00, EcuSource, Pid00Inventory, PidSupport};
-use crate::protocol::ObdProtocol;
+use crate::protocol::{confirm_automatic_probe, parse_reported_protocol, ObdProtocol, ProtocolError};
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
@@ -59,6 +59,18 @@ pub struct CapabilitySnapshot {
 }
 
 impl CapabilitySnapshot {
+    /// Decode recorded automatic-probe replies without opening any adapter.
+    /// This is detached evidence only, not a live checkpoint or authorization.
+    pub fn from_offline_automatic_probe(
+        protocol_reply: &str,
+        pid00_reply: &str,
+    ) -> Result<Self, ProtocolError> {
+        let report = parse_reported_protocol(protocol_reply)?;
+        let inventory =
+            Pid00Inventory::from_probe(confirm_automatic_probe(report, pid00_reply)?);
+        Ok(Self::from(&inventory))
+    }
+
     pub fn sources(&self) -> impl Iterator<Item = EcuSource> + '_ {
         self.ecus.iter().map(EcuPid00::source)
     }
