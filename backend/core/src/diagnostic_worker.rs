@@ -10,7 +10,9 @@ use crate::adapter_discovery::ConnectionTarget;
 use crate::dtc_transaction::DtcService;
 use crate::live_data::{LivePid, LiveRead};
 use crate::pid_support::{EcuPid00, EcuSource, Pid00Inventory, PidSupport};
-use crate::protocol::{confirm_automatic_probe, parse_reported_protocol, ObdProtocol, ProtocolError};
+use crate::protocol::{
+    confirm_automatic_probe, parse_reported_protocol, ObdProtocol, ProtocolError,
+};
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
@@ -66,8 +68,7 @@ impl CapabilitySnapshot {
         pid00_reply: &str,
     ) -> Result<Self, ProtocolError> {
         let report = parse_reported_protocol(protocol_reply)?;
-        let inventory =
-            Pid00Inventory::from_probe(confirm_automatic_probe(report, pid00_reply)?);
+        let inventory = Pid00Inventory::from_probe(confirm_automatic_probe(report, pid00_reply)?);
         Ok(Self::from(&inventory))
     }
 
@@ -368,10 +369,22 @@ mod tests {
         assert_eq!(snapshot.sources().collect::<Vec<_>>(), [first, second]);
         for (source, pid, expected) in [
             (first, LivePid::EngineSpeed, PidSupport::ReportedSupported),
-            (first, LivePid::VehicleSpeed, PidSupport::ReportedUnsupported),
-            (second, LivePid::EngineSpeed, PidSupport::ReportedUnsupported),
+            (
+                first,
+                LivePid::VehicleSpeed,
+                PidSupport::ReportedUnsupported,
+            ),
+            (
+                second,
+                LivePid::EngineSpeed,
+                PidSupport::ReportedUnsupported,
+            ),
             (second, LivePid::VehicleSpeed, PidSupport::ReportedSupported),
-            (EcuSource::Can11(0x7EA), LivePid::EngineSpeed, PidSupport::Unknown),
+            (
+                EcuSource::Can11(0x7EA),
+                LivePid::EngineSpeed,
+                PidSupport::Unknown,
+            ),
         ] {
             assert_eq!(snapshot.reported_support(source, pid), expected);
         }

@@ -107,9 +107,9 @@ fn sensor_choices(snapshot: &CapabilitySnapshot) -> Vec<SensorChoice> {
     SENSOR_OPTIONS
         .into_iter()
         .filter(|&(_, pid)| {
-            snapshot
-                .sources()
-                .any(|source| snapshot.reported_support(source, pid) == PidSupport::ReportedSupported)
+            snapshot.sources().any(|source| {
+                snapshot.reported_support(source, pid) == PidSupport::ReportedSupported
+            })
         })
         .map(|(label, pid)| {
             let sources: Vec<_> = snapshot
