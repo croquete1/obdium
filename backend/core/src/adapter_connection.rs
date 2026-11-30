@@ -4,8 +4,11 @@
 //! a GUI callback. A configured adapter is not evidence of ECU communication.
 
 use crate::adapter_discovery::{ConnectionTarget, SerialPortInventory};
+use crate::dtc_transaction::{decode_elm_dtc_transaction, DtcService, DtcTransactionError, EcuDtcReply};
+use crate::isotp::CanId;
+use crate::pid_support::{EcuSource, Pid00Inventory};
 use crate::protocol::ProtocolSelection;
-use crate::{Error, OBD};
+use crate::{Command, Error, OBD};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AdapterConnectionError {
@@ -19,6 +22,23 @@ pub enum AdapterConnectionError {
     PortUnavailable,
     #[error("Adapter initialization failed: {0}")]
     Initialization(#[source] Error),
+}
+
+/// Failures are distinct from successful empty diagnostic replies.
+#[derive(Debug, thiserror::Error)]
+pub enum NativeReadError {
+    #[error("No configured adapter")]
+    Disconnected,
+    #[error("Refresh the vehicle capability probe before this read")]
+    ProbeRequired,
+    #[error("This native read currently supports verified classic CAN only")]
+    UnsupportedProtocol,
+    #[error("Diagnostic transport failed: {0}")]
+    Transport(#[source] Error),
+    #[error("DTC response failed validation: {0}")]
+    Dtc(#[from] DtcTransactionError),
+    #[error("Unexpected responding ECU: {0:?}")]
+    UnexpectedSource(EcuSource),
 }
 
 /// Exclusive owner of the existing diagnostic engine. The raw engine is
@@ -58,9 +78,81 @@ impl NativeAdapter {
         self.obd.is_connected()
     }
 
+    /// Explicit initial read-only probe. The checkpoint belongs to this adapter,
+    /// is cleared on disconnect or another command, and is not a liveness promise.
+    pub fn probe_capabilities(&mut self) -> Result<&Pid00Inventory, NativeReadError> {
+        if !self.is_adapter_configured() {
+            return Err(NativeReadError::Disconnected);
+        }
+        self.obd
+            .refresh_current_pid00()
+            .map_err(NativeReadError::Transport)
+    }
+
+    /// Read one DTC status using a fresh checkpoint and existing CAN decoder.
+    /// The checkpoint is consumed by dispatch; no retries or automatic probe.
+    /// Result covers observed responding ECUs only, not every ECU in the vehicle.
+    /// The caller must enforce session identity, timing and publication rules.
+    pub fn read_can_dtcs(
+        &mut self,
+        service: DtcService,
+    ) -> Result<Vec<EcuDtcReply>, NativeReadError> {
+        if !self.is_adapter_configured() {
+            return Err(NativeReadError::Disconnected);
+        }
+        let expected = expected_can_sources(self.obd.current_pid00())?;
+        read_dtcs(&expected, service, |command| {
+            self.obd.send_command(&mut Command::new_svc(command))?;
+            self.obd
+                .get_at_response()?
+                .raw_response
+                .ok_or(Error::InvalidResponse)
+        })
+    }
+
     pub fn disconnect(&mut self) {
         self.obd.disconnect();
     }
+}
+
+fn expected_can_sources(
+    inventory: Option<&Pid00Inventory>,
+) -> Result<Vec<EcuSource>, NativeReadError> {
+    let inventory = inventory.ok_or(NativeReadError::ProbeRequired)?;
+    if inventory.protocol().can_parameters().is_none() {
+        return Err(NativeReadError::UnsupportedProtocol);
+    }
+    if inventory.ecus().is_empty() {
+        return Err(NativeReadError::ProbeRequired);
+    }
+    Ok(inventory.ecus().iter().map(|ecu| ecu.source()).collect())
+}
+
+fn read_dtcs(
+    expected: &[EcuSource],
+    service: DtcService,
+    request: impl FnOnce(&[u8; 2]) -> Result<String, Error>,
+) -> Result<Vec<EcuDtcReply>, NativeReadError> {
+    if expected.is_empty() {
+        return Err(NativeReadError::ProbeRequired);
+    }
+    let command = match service {
+        DtcService::Confirmed => b"03",
+        DtcService::Pending => b"07",
+        DtcService::Permanent => b"0A",
+    };
+    let raw = request(command).map_err(NativeReadError::Transport)?;
+    let replies = decode_elm_dtc_transaction(&raw, service)?;
+    for reply in &replies {
+        let source = match reply.ecu {
+            CanId::Standard(id) => EcuSource::Can11(id),
+            CanId::Extended(id) => EcuSource::Can29(id),
+        };
+        if !expected.contains(&source) {
+            return Err(NativeReadError::UnexpectedSource(source));
+        }
+    }
+    Ok(replies)
 }
 
 fn protocol_number(selection: ProtocolSelection) -> u8 {
@@ -122,6 +214,112 @@ mod tests {
                 ProtocolSelection::try_from(protocol).expect("protocol"),
             )
             .expect("target")
+    }
+
+    #[test]
+    fn disconnected_adapter_cannot_probe_or_read_dtcs() {
+        let mut adapter = NativeAdapter::new();
+        assert!(matches!(
+            adapter.probe_capabilities(),
+            Err(NativeReadError::Disconnected)
+        ));
+        assert!(matches!(
+            adapter.read_can_dtcs(DtcService::Confirmed),
+            Err(NativeReadError::Disconnected)
+        ));
+    }
+
+    #[test]
+    fn missing_checkpoint_never_dispatches() {
+        assert!(matches!(
+            expected_can_sources(None),
+            Err(NativeReadError::ProbeRequired)
+        ));
+        assert!(matches!(
+            read_dtcs(&[], DtcService::Confirmed, |_| panic!("must not dispatch")),
+            Err(NativeReadError::ProbeRequired)
+        ));
+    }
+
+    #[test]
+    fn capability_checkpoint_preserves_ecu_sources() {
+        use crate::protocol::{confirm_automatic_probe, parse_reported_protocol};
+        let report = parse_reported_protocol("A6").expect("protocol");
+        let raw = "7E8 06 41 00 80 00 00 00\r7E9 06 41 00 00 00 00 00";
+        let inventory = Pid00Inventory::from_probe(
+            confirm_automatic_probe(report, raw).expect("probe"),
+        );
+        assert_eq!(
+            expected_can_sources(Some(&inventory)).expect("sources"),
+            [EcuSource::Can11(0x7E8), EcuSource::Can11(0x7E9)]
+        );
+    }
+
+    #[test]
+    fn legacy_checkpoint_is_not_accepted_by_can_reader() {
+        use crate::protocol::{LegacyProbe, ObdProtocol, ProtocolEvidence};
+        let inventory = Pid00Inventory::from_probe(ProtocolEvidence::Legacy(
+            ObdProtocol::Iso9141,
+            vec![LegacyProbe {
+                source: 0x10,
+                bitmap: [0; 4],
+            }],
+        ));
+        assert!(matches!(
+            expected_can_sources(Some(&inventory)),
+            Err(NativeReadError::UnsupportedProtocol)
+        ));
+    }
+
+    #[test]
+    fn each_dtc_status_uses_only_its_read_command() {
+        let expected = [EcuSource::Can11(0x7E8)];
+        for (service, command, raw) in [
+            (DtcService::Confirmed, b"03", "7E8 02 43 00"),
+            (DtcService::Pending, b"07", "7E8 02 47 00"),
+            (DtcService::Permanent, b"0A", "7E8 02 4A 00"),
+        ] {
+            let replies = read_dtcs(&expected, service, |actual| {
+                assert_eq!(actual, command);
+                Ok(raw.into())
+            })
+            .expect("read");
+            assert_eq!(replies.len(), 1);
+            assert!(replies[0].codes.is_empty());
+        }
+    }
+
+    #[test]
+    fn missing_or_unexpected_response_is_not_an_empty_success() {
+        let expected = [EcuSource::Can11(0x7E8)];
+        assert!(matches!(
+            read_dtcs(&expected, DtcService::Confirmed, |_| Ok(String::new())),
+            Err(NativeReadError::Dtc(_))
+        ));
+        assert!(matches!(
+            read_dtcs(&expected, DtcService::Confirmed, |_| {
+                Ok("7E9 02 43 00".into())
+            }),
+            Err(NativeReadError::UnexpectedSource(EcuSource::Can11(0x7E9)))
+        ));
+        assert!(matches!(
+            read_dtcs(&expected, DtcService::Confirmed, |_| {
+                Err(Error::ReplyIdleTimeout)
+            }),
+            Err(NativeReadError::Transport(Error::ReplyIdleTimeout))
+        ));
+    }
+
+    #[test]
+    fn observed_subset_does_not_manufacture_missing_ecu_results() {
+        let expected = [EcuSource::Can11(0x7E8), EcuSource::Can11(0x7E9)];
+        let replies = read_dtcs(&expected, DtcService::Confirmed, |_| {
+            Ok("7E8 04 43 01 14 3C".into())
+        })
+        .expect("observed subset");
+        assert_eq!(replies.len(), 1);
+        assert_eq!(replies[0].ecu, CanId::Standard(0x7E8));
+        assert_eq!(replies[0].codes[0].code, "P143C");
     }
 
     #[test]
