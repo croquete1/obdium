@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Debug)]
 pub enum DiagnosticRequest {
@@ -25,6 +25,30 @@ pub enum DiagnosticRequest {
     ReadLive(LivePid),
     ReadDtcs(DtcService),
     Disconnect,
+}
+
+impl DiagnosticRequest {
+    // Conservative candidate budgets, not measured adapter performance.
+    fn budget(&self) -> Duration {
+        Duration::from_secs(match self {
+            Self::Connect(_) => 30,
+            Self::Probe => 12,
+            Self::ReadLive(_) | Self::ReadDtcs(_) => 6,
+            Self::Disconnect => 5,
+        })
+    }
+}
+
+struct RequestEnvelope {
+    sequence: u64,
+    deadline: Instant,
+    request: DiagnosticRequest,
+}
+
+#[derive(Clone, Copy)]
+struct Pending {
+    sequence: u64,
+    deadline: Instant,
 }
 
 /// Detached probe evidence, never a guarantee that the vehicle is still live.
@@ -66,16 +90,17 @@ pub enum SubmitError {
     Busy,
     Unavailable,
     Exhausted,
+    TimedOut,
 }
 
 pub struct DiagnosticWorker {
-    commands: Option<SyncSender<(u64, DiagnosticRequest)>>,
+    commands: Option<SyncSender<RequestEnvelope>>,
     stopping: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
     shutdown_panicked: bool,
     completions: Receiver<DiagnosticCompletion>,
     sequence: u64,
-    pending: Option<u64>,
+    pending: Option<Pending>,
     unavailable: bool,
 }
 
@@ -118,10 +143,17 @@ impl DiagnosticWorker {
         let Some(commands) = self.commands.as_ref() else {
             return Err(SubmitError::Unavailable);
         };
-        match commands.try_send((sequence, request)) {
+        let deadline = Instant::now()
+            .checked_add(request.budget())
+            .ok_or(SubmitError::Exhausted)?;
+        match commands.try_send(RequestEnvelope {
+            sequence,
+            deadline,
+            request,
+        }) {
             Ok(()) => {
                 self.sequence = sequence;
-                self.pending = Some(sequence);
+                self.pending = Some(Pending { sequence, deadline });
                 Ok(sequence)
             }
             Err(TrySendError::Full(_)) => Err(SubmitError::Busy),
@@ -134,11 +166,25 @@ impl DiagnosticWorker {
 
     /// Nonblocking. Any channel loss or mismatched sequence fails closed.
     pub fn poll(&mut self) -> Result<Option<DiagnosticCompletion>, SubmitError> {
+        self.poll_at(Instant::now())
+    }
+
+    fn poll_at(&mut self, now: Instant) -> Result<Option<DiagnosticCompletion>, SubmitError> {
         if self.unavailable {
             return Err(SubmitError::Unavailable);
         }
+        if self.pending.is_some_and(|pending| now >= pending.deadline) {
+            self.begin_shutdown();
+            return Err(SubmitError::TimedOut);
+        }
         match self.completions.try_recv() {
-            Ok(completion) if self.pending == Some(completion.sequence) => {
+            Ok(completion)
+                if self.pending.is_some_and(|pending| {
+                    pending.sequence == completion.sequence
+                        && completion.started <= completion.finished
+                        && completion.finished < pending.deadline
+                }) =>
+            {
                 self.pending = None;
                 Ok(Some(completion))
             }
@@ -197,7 +243,7 @@ where
     F: FnOnce(Arc<AtomicBool>) -> H + Send + 'static,
     H: FnMut(DiagnosticRequest) -> DiagnosticResult,
 {
-    let (commands, requests) = mpsc::sync_channel::<(u64, DiagnosticRequest)>(1);
+    let (commands, requests) = mpsc::sync_channel::<RequestEnvelope>(1);
     let (replies, completions) = mpsc::sync_channel(1);
     let stopping = Arc::new(AtomicBool::new(false));
     let worker_stopping = Arc::clone(&stopping);
@@ -205,19 +251,27 @@ where
         .name("obdium-diagnostic-worker".into())
         .spawn(move || {
             let mut handle = factory(Arc::clone(&worker_stopping));
-            while let Ok((sequence, request)) = requests.recv() {
-                if worker_stopping.load(Ordering::Acquire) {
+            while let Ok(envelope) = requests.recv() {
+                let RequestEnvelope {
+                    sequence,
+                    deadline,
+                    request,
+                } = envelope;
+                if worker_stopping.load(Ordering::Acquire) || Instant::now() >= deadline {
+                    worker_stopping.store(true, Ordering::Release);
                     break;
                 }
                 let started = Instant::now();
                 let result = handle(request);
-                if worker_stopping.load(Ordering::Acquire) {
+                let finished = Instant::now();
+                if worker_stopping.load(Ordering::Acquire) || finished >= deadline {
+                    worker_stopping.store(true, Ordering::Release);
                     break;
                 }
                 let completion = DiagnosticCompletion {
                     sequence,
                     started,
-                    finished: Instant::now(),
+                    finished,
                     result,
                 };
                 if replies.send(completion).is_err() {
@@ -248,6 +302,74 @@ mod tests {
             assert!(Instant::now() < deadline, "worker did not stop");
             thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    #[test]
+    fn expired_unread_result_revokes_session_without_publication() {
+        let (commands, _requests) = mpsc::sync_channel(1);
+        let (replies, completions) = mpsc::sync_channel(1);
+        let started = Instant::now();
+        let deadline = started + Duration::from_secs(5);
+        let mut worker = DiagnosticWorker {
+            commands: Some(commands),
+            stopping: Arc::new(AtomicBool::new(false)),
+            thread: None,
+            shutdown_panicked: false,
+            completions,
+            sequence: 1,
+            pending: Some(Pending {
+                sequence: 1,
+                deadline,
+            }),
+            unavailable: false,
+        };
+        replies
+            .send(DiagnosticCompletion {
+                sequence: 1,
+                started,
+                finished: started,
+                result: DiagnosticResult::Disconnected,
+            })
+            .unwrap();
+        assert!(matches!(worker.poll_at(deadline), Err(SubmitError::TimedOut)));
+        assert!(worker.stopping.load(Ordering::Acquire));
+        assert_eq!(
+            worker.submit(DiagnosticRequest::Probe),
+            Err(SubmitError::Unavailable)
+        );
+    }
+
+    #[test]
+    fn expired_envelope_never_reaches_handler() {
+        let (release, ready) = mpsc::channel();
+        let (executed, observed) = mpsc::channel();
+        let mut worker = spawn_worker(move |_| {
+            ready.recv().unwrap();
+            move |_| {
+                executed.send(()).unwrap();
+                DiagnosticResult::Disconnected
+            }
+        })
+        .unwrap();
+        worker
+            .commands
+            .as_ref()
+            .unwrap()
+            .send(RequestEnvelope {
+                sequence: 1,
+                deadline: Instant::now(),
+                request: DiagnosticRequest::Probe,
+            })
+            .unwrap();
+        release.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !worker.stopping.load(Ordering::Acquire) {
+            assert!(Instant::now() < deadline, "worker did not reject expired request");
+            thread::sleep(Duration::from_millis(1));
+        }
+        worker.begin_shutdown();
+        wait_for_shutdown(&mut worker);
+        assert!(matches!(observed.try_recv(), Err(TryRecvError::Disconnected)));
     }
 
     #[test]
@@ -409,7 +531,10 @@ mod tests {
             shutdown_panicked: false,
             completions,
             sequence: 1,
-            pending: Some(1),
+            pending: Some(Pending {
+                sequence: 1,
+                deadline: Instant::now() + Duration::from_secs(5),
+            }),
             unavailable: false,
         };
         let now = Instant::now();
