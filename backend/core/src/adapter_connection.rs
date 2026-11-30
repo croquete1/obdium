@@ -144,24 +144,30 @@ impl NativeAdapter {
             return Err(NativeReadError::UnsupportedProtocol);
         }
         let expected = expected_sources(inventory, pid);
-        if expected.is_empty() {
-            return Err(LiveReadError::NotReportedSupported.into());
-        }
-        self.obd
-            .send_command(&mut Command::new_pid(pid.command()))
-            .map_err(NativeReadError::Transport)?;
-        let raw = self
-            .obd
-            .get_at_response()
-            .map_err(NativeReadError::Transport)?
-            .raw_response
-            .ok_or(NativeReadError::Transport(Error::InvalidResponse))?;
-        Ok(decode_can_read(&raw, pid, &expected)?)
+        read_live(&expected, pid, |command| {
+            self.obd.send_command(&mut Command::new_pid(command))?;
+            self.obd
+                .get_at_response()?
+                .raw_response
+                .ok_or(Error::InvalidResponse)
+        })
     }
 
     pub fn disconnect(&mut self) {
         self.obd.disconnect();
     }
+}
+
+fn read_live(
+    expected: &[EcuSource],
+    pid: LivePid,
+    request: impl FnOnce(&[u8; 4]) -> Result<String, Error>,
+) -> Result<LiveRead, NativeReadError> {
+    if expected.is_empty() {
+        return Err(LiveReadError::NotReportedSupported.into());
+    }
+    let raw = request(pid.command()).map_err(NativeReadError::Transport)?;
+    Ok(decode_can_read(&raw, pid, expected)?)
 }
 
 fn expected_can_sources(
@@ -306,6 +312,62 @@ mod tests {
             read_dtcs(&[], DtcService::Confirmed, |_| panic!("must not dispatch")),
             Err(NativeReadError::ProbeRequired)
         ));
+    }
+
+    #[test]
+    fn unsupported_live_pid_never_dispatches() {
+        assert!(matches!(
+            read_live(&[], LivePid::EngineSpeed, |_| panic!("must not dispatch")),
+            Err(NativeReadError::Live(LiveReadError::NotReportedSupported))
+        ));
+    }
+
+    #[test]
+    fn live_reads_dispatch_only_the_requested_standard_pid() {
+        let expected = [EcuSource::Can11(0x7E8)];
+        for (pid, command, raw) in [
+            (LivePid::EngineLoad, b"0104", "7E8 03 41 04 FF"),
+            (LivePid::CoolantTemperature, b"0105", "7E8 03 41 05 40"),
+            (LivePid::EngineSpeed, b"010C", "7E8 04 41 0C 00 00"),
+            (LivePid::VehicleSpeed, b"010D", "7E8 03 41 0D 00"),
+        ] {
+            let result = read_live(&expected, pid, |actual| {
+                assert_eq!(actual, command);
+                Ok(raw.into())
+            })
+            .expect("live read");
+            assert_eq!(result.pid, pid);
+            assert_eq!(result.readings[0].source, expected[0]);
+            assert!(result.missing_sources.is_empty());
+        }
+    }
+
+    #[test]
+    fn live_transport_failure_is_distinct_from_no_data() {
+        let expected = [EcuSource::Can11(0x7E8)];
+        assert!(matches!(
+            read_live(&expected, LivePid::EngineSpeed, |_| {
+                Err(Error::ReplyIdleTimeout)
+            }),
+            Err(NativeReadError::Transport(Error::ReplyIdleTimeout))
+        ));
+        assert!(matches!(
+            read_live(&expected, LivePid::EngineSpeed, |_| Ok("NO DATA".into())),
+            Err(NativeReadError::Live(LiveReadError::NoData))
+        ));
+    }
+
+    #[test]
+    fn extended_can_live_read_keeps_source_and_missing_peer() {
+        let source = EcuSource::Can29(0x18DAF110);
+        let peer = EcuSource::Can29(0x18DAF111);
+        let result = read_live(&[source, peer], LivePid::VehicleSpeed, |_| {
+            Ok("18DAF110 03 41 0D 00".into())
+        })
+        .expect("observed reading");
+        assert_eq!(result.readings[0].source, source);
+        assert_eq!(result.readings[0].value.value, 0.0);
+        assert_eq!(result.missing_sources, [peer]);
     }
 
     #[test]
