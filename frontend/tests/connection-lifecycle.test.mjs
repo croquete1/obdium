@@ -166,10 +166,14 @@ test("actual status handler re-enables connection controls after failed connecti
     const window = { connected };
     let stopped = 0;
     let handler;
+    const dtcHeader = { textContent: "old codes" };
+    let dtcCleared = 0;
     runInNewContext(source.slice(start, end), {
       window, connectButton, disconnectButton, recordResponses, replayResponses,
       demoStatus, connectionLabel, connectionIcon,
-      document: { getElementById: () => ({ ...status, replaceChildren() {}, querySelectorAll: () => [] }) },
+      document: { getElementById: id => id === "dtc-header" ? dtcHeader :
+        id === "dtc-list" ? { replaceChildren() { dtcCleared++; } } :
+          ({ ...status, replaceChildren() {}, querySelectorAll: () => [] }) },
       replaceReadinessSnapshot() {},
       stopGraphTracking() { stopped++; },
       addNotification: (...args) => notices.push(args),
@@ -187,6 +191,8 @@ test("actual status handler re-enables connection controls after failed connecti
     assert.equal(replayResponses.disabled, true);
     assert.equal(demoStatus.style.display, "none");
     assert.equal(stopped, 1);
+    assert.equal(dtcCleared, 1);
+    assert.equal(dtcHeader.textContent, "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)");
     assert.deepEqual(notices, [[connected ? "DISCONNECTED FROM ELM" : "CONNECTION NOT ESTABLISHED", "Connection ended"]]);
   }
 });
@@ -487,4 +493,77 @@ test("actual connection status clears catalog on both transitions", () => {
   const source = readFileSync(new URL("../scripts/events.js", import.meta.url), "utf8");
   assert.match(source, /window\.connected = true;[\s\S]*?clearPidCatalog\(\);\s*const generation/);
   assert.match(source, /window\.connected = false;[\s\S]*?clearPidCatalog\(\);\s*connectionGeneration\+\+/);
+});
+
+test("DTC presentation rejects unavailable data, renders literal text and skips unverified autosave", () => {
+  const source = readFileSync(new URL("../scripts/events.js", import.meta.url), "utf8");
+  const helper = source.indexOf("function clearDtcDisplay()");
+  const helperEnd = source.indexOf('listen("connection-status"', helper);
+  const start = source.indexOf("const dtcList");
+  const end = source.indexOf("const serialPortMenu", start);
+  assert.ok(helper >= 0 && helperEnd > helper && start >= 0 && end > start);
+  const rows = [];
+  const header = { textContent: "" };
+  const list = {
+    replaceChildren() { rows.length = 0; },
+    appendChild(row) { rows.push(row); },
+  };
+  const window = { connected: true, autoSaveCodes: true };
+  const exports = [];
+  let handler;
+  const context = {
+    window,
+    document: {
+      getElementById: id => id === "dtc-list" ? list : header,
+      createElement() {
+        const fields = Object.fromEntries(["category", "name", "location", "description"]
+          .map(key => ["#dtc-" + key, { textContent: "" }]));
+        return { innerHTML: "", querySelector: key => fields[key] };
+      },
+    },
+    listen(name, callback) {
+      assert.equal(name, "update-dtcs");
+      handler = callback;
+    },
+    exportDtcs: auto => exports.push(auto),
+  };
+  runInNewContext(source.slice(helper, helperEnd) + "\n" +
+    source.slice(start, end) + "\nthis.clear = clearDtcDisplay;", context);
+  const code = {
+    name: "P0123", category: "P", location: "Powertrain",
+    description: "<img src=x onerror=alert(1)>", permanant: false,
+  };
+  handler({ payload: [code] });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].querySelector("#dtc-description").textContent,
+    code.description + " [NON-PERMANENT CODE]");
+  assert.doesNotMatch(rows[0].innerHTML, /onerror/);
+  assert.deepEqual(exports, [true]);
+  handler({ payload: [code, { ...code, permanant: "false" }] });
+  assert.equal(rows.length, 0);
+  assert.equal(header.textContent, "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)");
+  handler({ payload: [] });
+  assert.equal(header.textContent, "DIAGNOSTIC TROUBLE CODES (NONE RETURNED — UNVERIFIED)");
+  handler({ payload: null });
+  assert.equal(header.textContent, "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)");
+  assert.deepEqual(exports, [true]);
+  handler({ payload: [{ ...code, permanant: true }] });
+  assert.equal(rows[0].querySelector("#dtc-description").textContent,
+    code.description + " [PERMANENT CODE]");
+  context.clear();
+  window.connected = false;
+  handler({ payload: [code] });
+  assert.equal(rows.length, 0);
+  assert.equal(header.textContent, "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)");
+  assert.deepEqual(exports, [true, true]);
+  window.connected = true;
+  handler({ payload: [code] });
+  assert.equal(rows.length, 1);
+  assert.deepEqual(exports, [true, true, true]);
+});
+
+test("DTC display resets on both observed connection transitions", () => {
+  const source = readFileSync(new URL("../scripts/events.js", import.meta.url), "utf8");
+  assert.match(source, /window\.connected = true;[\s\S]*?clearDtcDisplay\(\);\s*clearPidCatalog\(\);/);
+  assert.match(source, /window\.connected = false;[\s\S]*?clearDtcDisplay\(\);\s*clearPidCatalog\(\);/);
 });

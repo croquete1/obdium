@@ -145,6 +145,11 @@ function clearPidCatalog() {
   document.getElementById("pid-list-header").textContent = "VIEW PIDS (UNAVAILABLE)";
 }
 
+function clearDtcDisplay() {
+  document.getElementById("dtc-list").replaceChildren();
+  document.getElementById("dtc-header").textContent = "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)";
+}
+
 listen("connection-status", async (event) => {
   const protocolDropdown = document.getElementById("protocol-menu");
   const protocolSelected = document.getElementById("protocol-selected");
@@ -165,6 +170,7 @@ listen("connection-status", async (event) => {
     window.connected = true;
     replaceReadinessSnapshot([]);
     document.getElementById("readiness-tests-list").replaceChildren();
+    clearDtcDisplay();
     clearPidCatalog();
     const generation = ++connectionGeneration;
     resumeGraphTracking();
@@ -229,6 +235,7 @@ listen("connection-status", async (event) => {
     window.connected = false;
     replaceReadinessSnapshot([]);
     document.getElementById("readiness-tests-list").replaceChildren();
+    clearDtcDisplay();
     clearPidCatalog();
     connectionGeneration++;
     stopGraphTracking();
@@ -339,33 +346,40 @@ const dtcList = document.getElementById("dtc-list");
 const dtcHeader = document.getElementById("dtc-header");
 
 listen("update-dtcs", (event) => {
-  const dtcs = event.payload;
-  if (!dtcs) {
-    dtcHeader.textContent = "DIAGNOSTIC TROUBLE CODES (0)";
+  if (!window.connected) return;
+  const dtcs = event?.payload;
+  clearDtcDisplay();
+  if (!Array.isArray(dtcs) || dtcs.some((code) =>
+    !code || typeof code.name !== "string" || !code.name.trim() ||
+    typeof code.category !== "string" ||
+    typeof code.description !== "string" ||
+    typeof code.location !== "string" ||
+    typeof code.permanant !== "boolean"
+  )) return;
+
+  // The legacy backend can return an empty array on acquisition failure.
+  if (dtcs.length === 0) {
+    dtcHeader.textContent = "DIAGNOSTIC TROUBLE CODES (NONE RETURNED — UNVERIFIED)";
     return;
   }
-
   dtcHeader.textContent = "DIAGNOSTIC TROUBLE CODES (" + dtcs.length + ")";
-
-  // clear dtc list
-  dtcList.innerHTML = ``;
 
   for (const troubleCode of dtcs) {
     const description = troubleCode.permanant
-      ? troubleCode.description + " [PERMANANT CODE]"
-      : troubleCode.description + " [PENDING CODE]";
+      ? troubleCode.description + " [PERMANENT CODE]"
+      : troubleCode.description + " [NON-PERMANENT CODE]";
 
     let dtcRow = document.createElement("div");
     dtcRow.className = "info-row";
     dtcRow.style = "height: 60px; position: relative;";
     dtcRow.innerHTML = `
           <div class="category" id="dtc-category" style="font-size: 40px; font-weight: 900; margin-left: 6px; min-width: 70px; text-align: center; display: inline-block;">
-              ${troubleCode.category}
+              
           </div>
           <div class="name" style="display: inline-block; vertical-align: top;">
-              <span class="name" id="dtc-name" style="font-size: 25px; font-weight: 700;">${troubleCode.name}</span>
+              <span class="name" id="dtc-name" style="font-size: 25px; font-weight: 700;"></span>
               <div class="name" id="dtc-location" style="color: #BDBDBD; font-size: 15px; margin-top: -5px; font-weight: 600;">
-              ${troubleCode.location}
+              
               </div>
           </div>
           
@@ -378,10 +392,14 @@ listen("update-dtcs", (event) => {
           
           <div class="name" id="dtc-description"
               style="position: absolute; color: #BDBDBD; left: 240px; top: 0; bottom: 0; max-width: 600px; overflow-wrap: break-word; display: flex; align-items: center; height: 100%;">
-              ${description}
+              
           </div>
           `;
 
+    dtcRow.querySelector("#dtc-category").textContent = troubleCode.category;
+    dtcRow.querySelector("#dtc-name").textContent = troubleCode.name;
+    dtcRow.querySelector("#dtc-location").textContent = troubleCode.location;
+    dtcRow.querySelector("#dtc-description").textContent = description;
     dtcList.appendChild(dtcRow);
   }
 
