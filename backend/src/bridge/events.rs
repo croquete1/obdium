@@ -8,8 +8,8 @@ use super::{
     ConnectPaylod, ConnectionStatus, Dtc, Setting, VehicleInfo, VehicleInfoExtended, ACTIVE_OBD,
 };
 use crate::bridge::{
-    install_snapshot_if_current, read_active_session, retire_if_current, unlisten_events,
-    CustomPid, SessionSnapshot, CUSTOM_PIDS_TRACKED, READINESS_TESTS_LISTENER,
+    activate_and_publish, install_snapshot_if_current, read_active_session, retire_if_current,
+    unlisten_events, CustomPid, SessionSnapshot, CUSTOM_PIDS_TRACKED, READINESS_TESTS_LISTENER,
     USER_COMMAND_LISTENER,
 };
 use crate::{connect_obd, track_data, OBD};
@@ -246,9 +246,20 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>) {
             let obd = Arc::new(Mutex::new(obd));
 
             {
+                // Match the watchdog's OBD -> active -> catalog lock order.
+                let transport = obd.lock().unwrap();
                 let mut active = ACTIVE_OBD.lock().unwrap();
-                *active = Some(Arc::clone(&obd));
                 *catalog.lock().unwrap() = None;
+                activate_and_publish(&mut active, &obd, || {
+                    let band = transport.serial_port_baud_rate().unwrap_or_default();
+                    let port = transport.serial_port_name().unwrap_or_default();
+                    do_send_connection_status(
+                        &window_arc,
+                        &transport,
+                        format!("Connected to port {port} on {band} baud"),
+                        true,
+                    );
+                });
             }
 
             // Usually called once

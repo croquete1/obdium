@@ -58,6 +58,17 @@ pub(super) fn install_snapshot_if_current<'a, T, V>(
     Some(&stored.insert(snapshot).value)
 }
 
+/// Install the new owner before notifying consumers that it is connected.
+/// The caller holds the active-slot lock through notification.
+pub(super) fn activate_and_publish<T>(
+    slot: &mut Option<Arc<T>>,
+    owner: &Arc<T>,
+    publish: impl FnOnce(),
+) {
+    *slot = Some(Arc::clone(owner));
+    publish();
+}
+
 /// Resolve the owner at request time and publish only while it is still active.
 /// Never hold the active slot during transport I/O; check ownership before and after.
 pub(super) fn read_active_session<T, V>(
@@ -248,7 +259,8 @@ struct Dtc {
 #[cfg(test)]
 mod session_ownership_tests {
     use super::{
-        install_snapshot_if_current, read_active_session, retire_if_current, SessionSnapshot,
+        activate_and_publish, install_snapshot_if_current, read_active_session, retire_if_current,
+        SessionSnapshot,
     };
     use std::sync::{Arc, Mutex};
 
@@ -325,6 +337,18 @@ mod session_ownership_tests {
         drop(first);
         assert!(weak.upgrade().is_none());
         assert_eq!(snapshot.for_active(&None), None);
+    }
+
+    #[test]
+    fn activation_replaces_owner_before_read_requests_are_served() {
+        let old = Arc::new(Mutex::new(1));
+        let current = Arc::new(Mutex::new(2));
+        let mut active = Some(old);
+        let mut announced = false;
+        activate_and_publish(&mut active, &current, || announced = true);
+        assert!(announced);
+        let slot = Mutex::new(active);
+        read_active_session(&slot, |value| *value, |value| assert_eq!(value, 2));
     }
 
     #[test]
