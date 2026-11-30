@@ -72,6 +72,7 @@ pub struct DiagnosticWorker {
     commands: Option<SyncSender<(u64, DiagnosticRequest)>>,
     stopping: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+    shutdown_panicked: bool,
     completions: Receiver<DiagnosticCompletion>,
     sequence: u64,
     pending: Option<u64>,
@@ -166,6 +167,9 @@ impl DiagnosticWorker {
         if !self.stopping.load(Ordering::Acquire) {
             return Err(io::Error::other("shutdown not requested"));
         }
+        if self.shutdown_panicked {
+            return Err(io::Error::other("diagnostic worker panicked"));
+        }
         let Some(thread) = self.thread.as_ref() else {
             return Ok(true);
         };
@@ -173,9 +177,10 @@ impl DiagnosticWorker {
             return Ok(false);
         }
         let thread = self.thread.take().expect("finished thread exists");
-        thread
-            .join()
-            .map_err(|_| io::Error::other("diagnostic worker panicked"))?;
+        if thread.join().is_err() {
+            self.shutdown_panicked = true;
+            return Err(io::Error::other("diagnostic worker panicked"));
+        }
         Ok(true)
     }
 }
@@ -224,6 +229,7 @@ where
         commands: Some(commands),
         stopping,
         thread: Some(thread),
+        shutdown_panicked: false,
         completions,
         sequence: 0,
         pending: None,
@@ -292,6 +298,33 @@ mod tests {
     }
 
     #[test]
+    fn worker_panic_remains_an_error_on_every_shutdown_poll() {
+        let (entered, admission) = mpsc::channel();
+        let mut worker = spawn_worker(move || {
+            move |_| {
+                entered.send(()).unwrap();
+                panic!("synthetic worker failure");
+            }
+        })
+        .unwrap();
+        worker.submit(DiagnosticRequest::Probe).unwrap();
+        admission.recv_timeout(Duration::from_secs(5)).unwrap();
+        worker.begin_shutdown();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match worker.poll_shutdown() {
+                Err(_) => break,
+                Ok(false) => {
+                    assert!(Instant::now() < deadline, "worker did not stop");
+                    thread::sleep(Duration::from_millis(1));
+                }
+                Ok(true) => panic!("panic must not be reported as success"),
+            }
+        }
+        assert!(worker.poll_shutdown().is_err());
+    }
+
+    #[test]
     fn shutdown_requires_explicit_request_and_is_idempotent() {
         let mut worker = spawn_worker(|| |_| DiagnosticResult::Disconnected).unwrap();
         assert!(worker.poll_shutdown().is_err());
@@ -350,6 +383,7 @@ mod tests {
             commands: Some(commands),
             stopping: Arc::new(AtomicBool::new(false)),
             thread: None,
+            shutdown_panicked: false,
             completions,
             sequence: 0,
             pending: None,
@@ -372,6 +406,7 @@ mod tests {
             commands: Some(commands),
             stopping: Arc::new(AtomicBool::new(false)),
             thread: None,
+            shutdown_panicked: false,
             completions,
             sequence: 1,
             pending: Some(1),
