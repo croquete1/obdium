@@ -28,7 +28,7 @@ fn render_session(ui: &PreviewWindow, state: &PreviewSession) {
     ui.set_sample_available(state.can_request());
     ui.set_rpm_text(state.rpm_text().into());
     let preview = if state.is_active() {
-        diagnostic_view::synthetic_dtc_preview()
+        diagnostic_view::synthetic_diagnostic_preview()
     } else {
         String::new()
     };
@@ -159,6 +159,7 @@ fn smoke_idle(ui: &PreviewWindow) -> bool {
     !ui.get_demo_active()
         && !ui.get_sample_available()
         && ui.get_rpm_text().as_str() == "Unavailable"
+        && ui.get_diagnostic_preview().is_empty()
 }
 
 fn smoke_pending(ui: &PreviewWindow) -> bool {
@@ -171,6 +172,7 @@ fn smoke_sample(ui: &PreviewWindow) -> bool {
     ui.get_demo_active()
         && ui.get_sample_available()
         && ui.get_rpm_text().as_str() == "1726 rpm (synthetic)"
+        && ui.get_diagnostic_preview().contains("CAN 7E8: 0 km/h")
 }
 
 fn smoke_stale(ui: &PreviewWindow) -> bool {

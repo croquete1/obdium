@@ -4,7 +4,9 @@
 use obdium::adapter_connection::DtcRead;
 use obdium::dtc_transaction::{decode_elm_dtc_transaction, DtcService};
 use obdium::isotp::CanId;
+use obdium::live_data::{EcuLiveReading, LivePid, LiveRead};
 use obdium::pid_support::EcuSource;
+use obdium::scalar::{Scalar, Unit};
 
 fn source_text(source: EcuSource) -> String {
     match source {
@@ -56,7 +58,47 @@ fn format_dtc_read(read: &DtcRead) -> String {
     lines.join("\n")
 }
 
-pub(crate) fn synthetic_dtc_preview() -> String {
+fn format_live_read(read: &LiveRead) -> String {
+    let (label, unit) = match read.pid {
+        LivePid::EngineLoad => ("Engine load", Unit::Percent),
+        LivePid::CoolantTemperature => ("Coolant temperature", Unit::Celsius),
+        LivePid::EngineSpeed => ("Engine speed", Unit::RPM),
+        LivePid::VehicleSpeed => ("Vehicle speed", Unit::KilometersPerHour),
+    };
+    let mut lines = vec![format!("{label} — observed responses")];
+    if read.readings.is_empty() {
+        lines.push("No validated ECU readings".into());
+    }
+    for reading in &read.readings {
+        let source = source_text(reading.source);
+        let value = &reading.value;
+        if value.unit == unit && value.value.is_finite() {
+            lines.push(format!("{source}: {} {}", value.value, unit.as_str()));
+        } else {
+            lines.push(format!("{source}: invalid measurement"));
+        }
+    }
+    for &source in &read.missing_sources {
+        lines.push(format!("{}: no reply", source_text(source)));
+    }
+    lines.join("\n")
+}
+
+pub(crate) fn synthetic_diagnostic_preview() -> String {
+    // Static fixture, not a sample from the demo worker or a physical ECU.
+    let read = LiveRead {
+        pid: LivePid::VehicleSpeed,
+        readings: vec![EcuLiveReading {
+            source: EcuSource::Can11(0x7E8),
+            value: Scalar::new(0.0, Unit::KilometersPerHour, None),
+            payload: vec![0x41, 0x0D, 0],
+        }],
+        missing_sources: vec![EcuSource::Can11(0x7E9)],
+    };
+    format!("{}\n{}", synthetic_dtc_preview(), format_live_read(&read))
+}
+
+fn synthetic_dtc_preview() -> String {
     let service = DtcService::Confirmed;
     let Ok(replies) = decode_elm_dtc_transaction("7E8 04 43 01 14 3C", service) else {
         return "Synthetic DTC fixture rejected".into();
@@ -72,6 +114,62 @@ pub(crate) fn synthetic_dtc_preview() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn synthetic_preview_preserves_zero_and_missing_sources() {
+        let text = synthetic_diagnostic_preview();
+        assert!(text.starts_with("SYNTHETIC EXAMPLE"));
+        assert!(text.contains("Vehicle speed"));
+        assert!(text.contains("CAN 7E8: 0 km/h"));
+        assert!(text.contains("CAN 7E9: no reply"));
+    }
+
+    #[test]
+    fn live_read_preserves_units_and_ecu_identity() {
+        for (pid, unit, value, expected) in [
+            (LivePid::EngineLoad, Unit::Percent, 50.0, "50 %"),
+            (LivePid::CoolantTemperature, Unit::Celsius, -40.0, "-40 °C"),
+            (LivePid::EngineSpeed, Unit::RPM, 1726.0, "1726 RPM"),
+            (LivePid::VehicleSpeed, Unit::KilometersPerHour, 0.0, "0 km/h"),
+        ] {
+            let read = LiveRead {
+                pid,
+                readings: vec![EcuLiveReading {
+                    source: EcuSource::Can29(0x18DAF110),
+                    value: Scalar::new(value, unit, None),
+                    payload: Vec::new(),
+                }],
+                missing_sources: Vec::new(),
+            };
+            assert!(format_live_read(&read).contains(&format!("CAN 18DAF110: {expected}")));
+        }
+    }
+
+    #[test]
+    fn empty_or_invalid_live_read_is_not_displayed_as_zero() {
+        let mut read = LiveRead {
+            pid: LivePid::EngineSpeed,
+            readings: Vec::new(),
+            missing_sources: vec![EcuSource::Can11(0x7E9)],
+        };
+        let text = format_live_read(&read);
+        assert!(text.contains("No validated ECU readings"));
+        assert!(text.contains("CAN 7E9: no reply"));
+        assert!(!text.contains("0 RPM"));
+        for value in [
+            Scalar::new(0.0, Unit::NoData, None),
+            Scalar::new(f32::NAN, Unit::RPM, None),
+        ] {
+            read.readings = vec![EcuLiveReading {
+                source: EcuSource::Can11(0x7E8),
+                value,
+                payload: Vec::new(),
+            }];
+            let text = format_live_read(&read);
+            assert!(text.contains("CAN 7E8: invalid measurement"));
+            assert!(!text.contains("0 RPM"));
+        }
+    }
 
     #[test]
     fn synthetic_preview_keeps_code_and_missing_ecu_separate() {
