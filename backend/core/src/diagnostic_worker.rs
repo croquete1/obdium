@@ -520,10 +520,7 @@ mod tests {
         let stopping = AtomicBool::new(false);
         let before = Instant::now();
         let deadline = before + Duration::from_secs(1);
-        assert_eq!(
-            admission_start(&stopping, deadline, before),
-            Some(before)
-        );
+        assert_eq!(admission_start(&stopping, deadline, before), Some(before));
         assert_eq!(admission_start(&stopping, deadline, deadline), None);
         assert_eq!(
             admission_start(&stopping, deadline, deadline + Duration::from_secs(1)),
