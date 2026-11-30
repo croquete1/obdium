@@ -18,7 +18,7 @@ export component PreviewWindow inherits Window {
     in property <[string]> port-names;
     in-out property <int> port-index: -1;
     in property <bool> selection-available: false;
-    in property <string> selection-status: "No connection target selected";
+    in-out property <string> selection-status: "No connection target selected";
     callback prepare-connection(int, int, int);
     callback scan-ports();
     callback toggle-demo();
@@ -84,14 +84,23 @@ export component PreviewWindow inherits Window {
             model: root.port-names;
             current-index <=> root.port-index;
             enabled: root.selection-available;
+            selected(value) => {
+                root.selection-status = "Selection changed; validate again";
+            }
         }
         baud-choice := ComboBox {
             model: ["38400", "9600", "115200", "57600", "230400", "4800"];
             enabled: root.selection-available;
+            selected(value) => {
+                root.selection-status = "Selection changed; validate again";
+            }
         }
         protocol-choice := ComboBox {
             model: ["Automatic", "J1850 PWM", "J1850 VPW", "ISO 9141-2", "KWP slow", "KWP fast", "CAN 11-bit 500k", "CAN 29-bit 500k", "CAN 11-bit 250k", "CAN 29-bit 250k"];
             enabled: root.selection-available;
+            selected(value) => {
+                root.selection-status = "Selection changed; validate again";
+            }
         }
         Button {
             text: "Validate connection selection";
