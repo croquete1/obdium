@@ -348,7 +348,9 @@ mod session_ownership_tests {
         activate_and_publish(&mut active, &current, || announced = true);
         assert!(announced);
         let slot = Mutex::new(active);
-        read_active_session(&slot, |value| *value, |value| assert_eq!(value, 2));
+        let mut published = None;
+        read_active_session(&slot, |value| *value, |value| published = Some(value));
+        assert_eq!(published, Some(2));
     }
 
     #[test]
