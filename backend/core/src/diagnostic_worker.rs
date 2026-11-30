@@ -288,6 +288,12 @@ impl Drop for DiagnosticWorker {
     }
 }
 
+// The same timestamp defines admission and the completion's start bound.
+// Scheduling after this point can still delay actual I/O.
+fn admission_start(stopping: &AtomicBool, deadline: Instant, now: Instant) -> Option<Instant> {
+    (!stopping.load(Ordering::Acquire) && now < deadline).then_some(now)
+}
+
 fn spawn_worker<F, H>(factory: F) -> io::Result<DiagnosticWorker>
 where
     F: FnOnce(Arc<AtomicBool>) -> H + Send + 'static,
@@ -307,11 +313,11 @@ where
                     deadline,
                     request,
                 } = envelope;
-                if worker_stopping.load(Ordering::Acquire) || Instant::now() >= deadline {
+                let Some(started) = admission_start(&worker_stopping, deadline, Instant::now())
+                else {
                     worker_stopping.store(true, Ordering::Release);
                     break;
-                }
-                let started = Instant::now();
+                };
                 let result = handle(request);
                 let finished = Instant::now();
                 if worker_stopping.load(Ordering::Acquire) || finished >= deadline {
@@ -507,6 +513,24 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn admission_uses_the_same_timestamp_as_the_recorded_start() {
+        let stopping = AtomicBool::new(false);
+        let before = Instant::now();
+        let deadline = before + Duration::from_secs(1);
+        assert_eq!(
+            admission_start(&stopping, deadline, before),
+            Some(before)
+        );
+        assert_eq!(admission_start(&stopping, deadline, deadline), None);
+        assert_eq!(
+            admission_start(&stopping, deadline, deadline + Duration::from_secs(1)),
+            None
+        );
+        stopping.store(true, Ordering::Release);
+        assert_eq!(admission_start(&stopping, deadline, before), None);
     }
 
     #[test]
