@@ -4,6 +4,7 @@ mod cmd;
 pub mod dicts;
 pub mod dtc_transaction;
 pub mod isotp;
+pub mod live_data;
 pub mod mid;
 pub mod obd;
 mod pid;

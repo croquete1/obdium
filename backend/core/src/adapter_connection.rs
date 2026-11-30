@@ -6,6 +6,7 @@
 use crate::adapter_discovery::{ConnectionTarget, SerialPortInventory};
 use crate::dtc_transaction::{decode_elm_dtc_transaction, DtcService, DtcTransactionError, EcuDtcReply};
 use crate::isotp::CanId;
+use crate::live_data::{decode_can_read, expected_sources, LivePid, LiveRead, LiveReadError};
 use crate::pid_support::{EcuSource, Pid00Inventory};
 use crate::protocol::ProtocolSelection;
 use crate::{Command, Error, OBD};
@@ -37,6 +38,8 @@ pub enum NativeReadError {
     Transport(#[source] Error),
     #[error("DTC response failed validation: {0}")]
     Dtc(#[from] DtcTransactionError),
+    #[error("Live measurement failed validation: {0}")]
+    Live(#[from] LiveReadError),
     #[error("Unexpected responding ECU: {0:?}")]
     UnexpectedSource(EcuSource),
 }
@@ -108,6 +111,35 @@ impl NativeAdapter {
                 .raw_response
                 .ok_or(Error::InvalidResponse)
         })
+    }
+
+    /// Read one supported standard measurement, preserving ECU provenance.
+    /// Like DTC reads, this consumes the checkpoint and requires a fresh probe
+    /// before a subsequent command. No automatic polling or retries.
+    pub fn read_can_live(&mut self, pid: LivePid) -> Result<LiveRead, NativeReadError> {
+        if !self.is_adapter_configured() {
+            return Err(NativeReadError::Disconnected);
+        }
+        let inventory = self
+            .obd
+            .current_pid00()
+            .ok_or(NativeReadError::ProbeRequired)?;
+        if inventory.protocol().can_parameters().is_none() {
+            return Err(NativeReadError::UnsupportedProtocol);
+        }
+        let expected = expected_sources(inventory, pid);
+        if expected.is_empty() {
+            return Err(LiveReadError::NotReportedSupported.into());
+        }
+        self.obd.send_command(&mut Command::new_pid(pid.command()))
+            .map_err(NativeReadError::Transport)?;
+        let raw = self
+            .obd
+            .get_at_response()
+            .map_err(NativeReadError::Transport)?
+            .raw_response
+            .ok_or(NativeReadError::Transport(Error::InvalidResponse))?;
+        Ok(decode_can_read(&raw, pid, &expected)?)
     }
 
     pub fn disconnect(&mut self) {
@@ -225,6 +257,10 @@ mod tests {
         ));
         assert!(matches!(
             adapter.read_can_dtcs(DtcService::Confirmed),
+            Err(NativeReadError::Disconnected)
+        ));
+        assert!(matches!(
+            adapter.read_can_live(LivePid::EngineSpeed),
             Err(NativeReadError::Disconnected)
         ));
     }
