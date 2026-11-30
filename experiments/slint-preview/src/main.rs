@@ -304,13 +304,16 @@ fn start_window_smoke(
                 }
                 SmokePhase::FirstSample if ui.window().is_visible() && smoke_sample(&ui) => {
                     ui.invoke_inspect_sensor(0);
-                    let rpm_ok = ui.get_sensor_detail().as_str()
-                        == "SYNTHETIC recorded RPM support: CAN 7E8=yes, CAN 7E9=no";
+                    let rpm_ok = ui.get_sensor_index() == 0
+                        && ui.get_sensor_detail().as_str()
+                            == "SYNTHETIC recorded RPM support: CAN 7E8=yes, CAN 7E9=no";
                     ui.invoke_inspect_sensor(-1);
-                    let invalid_clears = ui.get_sensor_detail().is_empty();
+                    let invalid_clears =
+                        ui.get_sensor_index() == -1 && ui.get_sensor_detail().is_empty();
                     ui.invoke_inspect_sensor(1);
-                    let speed_ok = ui.get_sensor_detail().as_str()
-                        == "SYNTHETIC recorded Speed support: CAN 7E8=yes, CAN 7E9=yes";
+                    let speed_ok = ui.get_sensor_index() == 1
+                        && ui.get_sensor_detail().as_str()
+                            == "SYNTHETIC recorded Speed support: CAN 7E8=yes, CAN 7E9=yes";
                     if rpm_ok && invalid_clears && speed_ok {
                         ui.invoke_request_sample();
                         if smoke_pending(&ui) {
@@ -370,6 +373,19 @@ fn start_window_smoke(
         }
         if !passed.get() {
             eprintln!("Native window smoke failed in phase {current:?}");
+            if let Some(ui) = weak.upgrade() {
+                eprintln!(
+                    "Smoke state: active={}, available={}, sample={}, rpm_unavailable={}, preview_empty={}, sensor_index={}, detail_empty={}, visible={}",
+                    ui.get_demo_active(),
+                    ui.get_demo_available(),
+                    ui.get_sample_available(),
+                    ui.get_rpm_text().as_str() == "Unavailable",
+                    ui.get_diagnostic_preview().is_empty(),
+                    ui.get_sensor_index(),
+                    ui.get_sensor_detail().is_empty(),
+                    ui.window().is_visible()
+                );
+            }
         }
         if let Err(error) = slint::quit_event_loop() {
             passed.set(false);
@@ -393,15 +409,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let worker = Rc::new(RefCell::new(Some(worker)));
     ui.set_demo_available(true);
     let choices = diagnostic_view::synthetic_sensor_choices();
-    let names: Vec<SharedString> = choices
-        .iter()
-        .map(|choice| SharedString::from(choice.label))
-        .collect();
+    let mut names = vec![SharedString::from("Select a recorded sensor")];
+    names.extend(
+        choices
+            .iter()
+            .map(|choice| SharedString::from(choice.label)),
+    );
     ui.set_sensor_names(ModelRc::new(VecModel::from(names)));
     let weak = ui.as_weak();
     ui.on_inspect_sensor(move |index| {
         if let Some(ui) = weak.upgrade() {
             let detail = diagnostic_view::sensor_detail(&choices, ui.get_demo_active(), index);
+            ui.set_sensor_index(if detail.is_empty() { -1 } else { index });
             ui.set_sensor_detail(detail.into());
         }
     });
