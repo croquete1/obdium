@@ -247,7 +247,9 @@ struct Dtc {
 
 #[cfg(test)]
 mod session_ownership_tests {
-    use super::{install_snapshot_if_current, read_active_session, retire_if_current, SessionSnapshot};
+    use super::{
+        install_snapshot_if_current, read_active_session, retire_if_current, SessionSnapshot,
+    };
     use std::sync::{Arc, Mutex};
 
     #[test]
@@ -343,9 +345,11 @@ mod session_ownership_tests {
         assert_eq!(*current.lock().unwrap(), 3);
         assert_eq!(published, vec![3]);
         *slot.lock().unwrap() = None;
-        read_active_session(&slot, |_| panic!("unexpected read"), |_: i32| {
-            panic!("unexpected publication")
-        });
+        read_active_session(
+            &slot,
+            |_| panic!("unexpected read"),
+            |_: i32| panic!("unexpected publication"),
+        );
     }
 
     #[test]

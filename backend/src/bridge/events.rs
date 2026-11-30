@@ -8,8 +8,9 @@ use super::{
     ConnectPaylod, ConnectionStatus, Dtc, Setting, VehicleInfo, VehicleInfoExtended, ACTIVE_OBD,
 };
 use crate::bridge::{
-    install_snapshot_if_current, read_active_session, retire_if_current, unlisten_events, CustomPid,
-    SessionSnapshot, CUSTOM_PIDS_TRACKED, READINESS_TESTS_LISTENER, USER_COMMAND_LISTENER,
+    install_snapshot_if_current, read_active_session, retire_if_current, unlisten_events,
+    CustomPid, SessionSnapshot, CUSTOM_PIDS_TRACKED, READINESS_TESTS_LISTENER,
+    USER_COMMAND_LISTENER,
 };
 use crate::{connect_obd, track_data, OBD};
 use obdium::dicts::{PidInfo, PID_INFOS};
