@@ -166,23 +166,44 @@ impl DiagnosticWorker {
 
     /// Nonblocking. Any channel loss or mismatched sequence fails closed.
     pub fn poll(&mut self) -> Result<Option<DiagnosticCompletion>, SubmitError> {
-        self.poll_at(Instant::now())
+        self.poll_with_clock(Instant::now)
     }
 
-    fn poll_at(&mut self, now: Instant) -> Result<Option<DiagnosticCompletion>, SubmitError> {
+    fn poll_with_clock(
+        &mut self,
+        mut clock: impl FnMut() -> Instant,
+    ) -> Result<Option<DiagnosticCompletion>, SubmitError> {
         if self.unavailable {
             return Err(SubmitError::Unavailable);
         }
-        if self.pending.is_some_and(|pending| now >= pending.deadline) {
+        let before = clock();
+        if self
+            .pending
+            .is_some_and(|pending| before >= pending.deadline)
+        {
             self.begin_shutdown();
             return Err(SubmitError::TimedOut);
         }
-        match self.completions.try_recv() {
+        let result = self.completions.try_recv();
+        // A preemption during receive must not allow expired data to publish.
+        let received = clock();
+        if received < before {
+            self.begin_shutdown();
+            return Err(SubmitError::Unavailable);
+        }
+        if self
+            .pending
+            .is_some_and(|pending| received >= pending.deadline)
+        {
+            self.begin_shutdown();
+            return Err(SubmitError::TimedOut);
+        }
+        match result {
             Ok(completion)
                 if self.pending.is_some_and(|pending| {
                     pending.sequence == completion.sequence
                         && completion.started <= completion.finished
-                        && completion.finished < pending.deadline
+                        && completion.finished <= received
                 }) =>
             {
                 self.pending = None;
@@ -332,7 +353,7 @@ mod tests {
             })
             .unwrap();
         assert!(matches!(
-            worker.poll_at(deadline),
+            worker.poll_with_clock(|| deadline),
             Err(SubmitError::TimedOut)
         ));
         assert!(worker.stopping.load(Ordering::Acquire));
@@ -340,6 +361,63 @@ mod tests {
             worker.submit(DiagnosticRequest::Probe),
             Err(SubmitError::Unavailable)
         );
+    }
+
+    #[test]
+    fn receipt_time_rechecks_deadline_and_rejects_future_completion() {
+        let started = Instant::now();
+        let deadline = started + Duration::from_secs(5);
+        let before = deadline - Duration::from_millis(2);
+        let timely = deadline - Duration::from_millis(1);
+        for (received, finished, expected) in [
+            (timely, before, None),
+            (deadline, before, Some(SubmitError::TimedOut)),
+            (timely, deadline, Some(SubmitError::Unavailable)),
+            (started, started, Some(SubmitError::Unavailable)),
+        ] {
+            let (commands, _requests) = mpsc::sync_channel(1);
+            let (replies, completions) = mpsc::sync_channel(1);
+            let mut worker = DiagnosticWorker {
+                commands: Some(commands),
+                stopping: Arc::new(AtomicBool::new(false)),
+                thread: None,
+                shutdown_panicked: false,
+                completions,
+                sequence: 1,
+                pending: Some(Pending {
+                    sequence: 1,
+                    deadline,
+                }),
+                unavailable: false,
+            };
+            replies
+                .send(DiagnosticCompletion {
+                    sequence: 1,
+                    started,
+                    finished,
+                    result: DiagnosticResult::Disconnected,
+                })
+                .unwrap();
+            let mut times = [before, received].into_iter();
+            let result = worker.poll_with_clock(|| times.next().unwrap());
+            assert!(times.next().is_none());
+            match expected {
+                None => {
+                    let completion = result.unwrap().expect("timely result");
+                    assert_eq!(completion.sequence, 1);
+                    assert!(!worker.stopping.load(Ordering::Acquire));
+                    assert!(worker.pending.is_none());
+                }
+                Some(error) => {
+                    assert_eq!(result.unwrap_err(), error);
+                    assert!(worker.stopping.load(Ordering::Acquire));
+                    assert_eq!(
+                        worker.submit(DiagnosticRequest::Probe),
+                        Err(SubmitError::Unavailable)
+                    );
+                }
+            }
+        }
     }
 
     #[test]
