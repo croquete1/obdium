@@ -88,6 +88,65 @@ fn format_live_read(read: &LiveRead) -> String {
     lines.join("\n")
 }
 
+const SENSOR_OPTIONS: [(&str, LivePid); 4] = [
+    ("Load", LivePid::EngineLoad),
+    ("Coolant", LivePid::CoolantTemperature),
+    ("RPM", LivePid::EngineSpeed),
+    ("Speed", LivePid::VehicleSpeed),
+];
+
+pub(crate) struct SensorChoice {
+    pub label: &'static str,
+    detail: String,
+}
+
+fn sensor_choices(snapshot: &CapabilitySnapshot) -> Vec<SensorChoice> {
+    if snapshot.protocol.can_parameters().is_none() {
+        return Vec::new();
+    }
+    SENSOR_OPTIONS
+        .into_iter()
+        .filter(|&(_, pid)| {
+            snapshot
+                .sources()
+                .any(|source| snapshot.reported_support(source, pid) == PidSupport::ReportedSupported)
+        })
+        .map(|(label, pid)| {
+            let sources: Vec<_> = snapshot
+                .sources()
+                .map(|source| {
+                    let status = match snapshot.reported_support(source, pid) {
+                        PidSupport::ReportedSupported => "yes",
+                        PidSupport::ReportedUnsupported => "no",
+                        PidSupport::Unknown => "unknown",
+                    };
+                    format!("{}={status}", source_text(source))
+                })
+                .collect();
+            SensorChoice {
+                label,
+                detail: format!("SYNTHETIC recorded {label} support: {}", sources.join(", ")),
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn synthetic_sensor_choices() -> Vec<SensorChoice> {
+    synthetic_capability_snapshot()
+        .map(|snapshot| sensor_choices(&snapshot))
+        .unwrap_or_default()
+}
+
+pub(crate) fn sensor_detail(choices: &[SensorChoice], active: bool, index: i32) -> &str {
+    if !active {
+        return "";
+    }
+    usize::try_from(index)
+        .ok()
+        .and_then(|index| choices.get(index))
+        .map_or("", |choice| choice.detail.as_str())
+}
+
 fn format_capabilities(snapshot: &CapabilitySnapshot) -> String {
     let mut lines = vec![format!(
         "Recorded PID 00 capabilities — protocol {}",
@@ -98,12 +157,7 @@ fn format_capabilities(snapshot: &CapabilitySnapshot) -> String {
     }
     for source in snapshot.sources() {
         let mut fields = Vec::new();
-        for (label, pid) in [
-            ("Load", LivePid::EngineLoad),
-            ("Coolant", LivePid::CoolantTemperature),
-            ("RPM", LivePid::EngineSpeed),
-            ("Speed", LivePid::VehicleSpeed),
-        ] {
+        for (label, pid) in SENSOR_OPTIONS {
             let status = match snapshot.reported_support(source, pid) {
                 PidSupport::ReportedSupported => "yes",
                 PidSupport::ReportedUnsupported => "no",
@@ -116,9 +170,13 @@ fn format_capabilities(snapshot: &CapabilitySnapshot) -> String {
     lines.join("\n")
 }
 
-fn synthetic_capability_preview() -> String {
+fn synthetic_capability_snapshot() -> Result<CapabilitySnapshot, obdium::protocol::ProtocolError> {
     let raw = "7E8 06 41 00 00 18 00 00\r7E9 06 41 00 00 08 00 00";
-    match CapabilitySnapshot::from_offline_automatic_probe("A6", raw) {
+    CapabilitySnapshot::from_offline_automatic_probe("A6", raw)
+}
+
+fn synthetic_capability_preview() -> String {
+    match synthetic_capability_snapshot() {
         Ok(snapshot) => format_capabilities(&snapshot),
         Err(_) => "Synthetic capability fixture rejected".into(),
     }
@@ -180,6 +238,33 @@ mod tests {
         assert!(text.contains("CAN 7E9: Load=no, Coolant=no, RPM=no, Speed=yes"));
         assert!(!text.contains("CAN 7EA"));
         assert!(synthetic_diagnostic_preview().contains(&text));
+    }
+
+    #[test]
+    fn selector_lists_only_reported_supported_native_measurements() {
+        let choices = synthetic_sensor_choices();
+        let labels: Vec<_> = choices.iter().map(|choice| choice.label).collect();
+        assert_eq!(labels, ["RPM", "Speed"]);
+        assert_eq!(
+            sensor_detail(&choices, true, 0),
+            "SYNTHETIC recorded RPM support: CAN 7E8=yes, CAN 7E9=no"
+        );
+        assert_eq!(
+            sensor_detail(&choices, true, 1),
+            "SYNTHETIC recorded Speed support: CAN 7E8=yes, CAN 7E9=yes"
+        );
+        for index in [-1, 2, i32::MAX] {
+            assert!(sensor_detail(&choices, true, index).is_empty());
+        }
+        assert!(sensor_detail(&choices, false, 0).is_empty());
+    }
+
+    #[test]
+    fn zero_bitmap_offers_no_sensor_choices() {
+        let snapshot =
+            CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 00 00 00")
+                .unwrap();
+        assert!(sensor_choices(&snapshot).is_empty());
     }
 
     #[test]

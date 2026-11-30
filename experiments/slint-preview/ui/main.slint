@@ -13,6 +13,10 @@ export component PreviewWindow inherits Window {
     in property <string> core-status: "Core: not initialized";
     in property <string> demo-status: "";
     in property <string> diagnostic-preview: "";
+    in property <[string]> sensor-names;
+    in-out property <int> sensor-index: -1;
+    in property <string> sensor-detail: "";
+    callback inspect-sensor(int);
     in property <bool> port-scan-available: false;
     in property <string> port-status: "Serial ports not scanned";
     in property <[string]> port-names;
@@ -59,6 +63,18 @@ export component PreviewWindow inherits Window {
         Text {
             visible: root.demo-active;
             text: root.diagnostic-preview;
+            wrap: word-wrap;
+        }
+        sensor-choice := ComboBox {
+            visible: root.demo-active;
+            enabled: root.demo-active;
+            model: root.sensor-names;
+            current-index <=> root.sensor-index;
+            selected(value) => { root.inspect-sensor(sensor-choice.current-index); }
+        }
+        Text {
+            visible: root.demo-active;
+            text: root.sensor-detail;
             wrap: word-wrap;
         }
         Button {
