@@ -12,8 +12,10 @@ use crate::live_data::{LivePid, LiveRead};
 use crate::pid_support::{EcuSource, Pid00Inventory};
 use crate::protocol::ObdProtocol;
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
-use std::thread;
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
 #[derive(Debug)]
@@ -67,7 +69,9 @@ pub enum SubmitError {
 }
 
 pub struct DiagnosticWorker {
-    commands: SyncSender<(u64, DiagnosticRequest)>,
+    commands: Option<SyncSender<(u64, DiagnosticRequest)>>,
+    stopping: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
     completions: Receiver<DiagnosticCompletion>,
     sequence: u64,
     pending: Option<u64>,
@@ -75,8 +79,8 @@ pub struct DiagnosticWorker {
 }
 
 impl DiagnosticWorker {
-    /// The adapter exists only on this worker thread. Dropping the last sender
-    /// ends its loop once any already-running operation returns.
+    /// The adapter exists only on this worker thread. Shutdown revokes queued
+    /// work and suppresses late results; an in-flight OS call may still block.
     pub fn spawn() -> io::Result<Self> {
         spawn_worker(|| {
             let mut adapter = NativeAdapter::new();
@@ -110,7 +114,10 @@ impl DiagnosticWorker {
             return Err(SubmitError::Busy);
         }
         let sequence = self.sequence.checked_add(1).ok_or(SubmitError::Exhausted)?;
-        match self.commands.try_send((sequence, request)) {
+        let Some(commands) = self.commands.as_ref() else {
+            return Err(SubmitError::Unavailable);
+        };
+        match commands.try_send((sequence, request)) {
             Ok(()) => {
                 self.sequence = sequence;
                 self.pending = Some(sequence);
@@ -118,7 +125,7 @@ impl DiagnosticWorker {
             }
             Err(TrySendError::Full(_)) => Err(SubmitError::Busy),
             Err(TrySendError::Disconnected(_)) => {
-                self.unavailable = true;
+                self.begin_shutdown();
                 Err(SubmitError::Unavailable)
             }
         }
@@ -135,12 +142,48 @@ impl DiagnosticWorker {
                 Ok(Some(completion))
             }
             Ok(_) | Err(TryRecvError::Disconnected) => {
-                self.unavailable = true;
-                self.pending = None;
+                self.begin_shutdown();
                 Err(SubmitError::Unavailable)
             }
             Err(TryRecvError::Empty) => Ok(None),
         }
+    }
+
+    /// Revoke this worker permanently. Queued commands not yet admitted by
+    /// the worker are skipped, and all unread results become inaccessible.
+    /// A command admitted concurrently is in flight, not forcibly cancelled.
+    /// Callers must wait for shutdown completion before replacing the worker.
+    pub fn begin_shutdown(&mut self) {
+        self.stopping.store(true, Ordering::Release);
+        self.unavailable = true;
+        self.pending = None;
+        self.commands.take();
+    }
+
+    /// Nonblocking confirmation of actual thread termination. A panic is an
+    /// error, not successful shutdown. The caller must initiate shutdown first.
+    pub fn poll_shutdown(&mut self) -> io::Result<bool> {
+        if !self.stopping.load(Ordering::Acquire) {
+            return Err(io::Error::other("shutdown not requested"));
+        }
+        let Some(thread) = self.thread.as_ref() else {
+            return Ok(true);
+        };
+        if !thread.is_finished() {
+            return Ok(false);
+        }
+        let thread = self.thread.take().expect("finished thread exists");
+        thread
+            .join()
+            .map_err(|_| io::Error::other("diagnostic worker panicked"))?;
+        Ok(true)
+    }
+}
+
+impl Drop for DiagnosticWorker {
+    fn drop(&mut self) {
+        // Never wait for a potentially blocked OS call in Drop.
+        self.begin_shutdown();
     }
 }
 
@@ -151,13 +194,21 @@ where
 {
     let (commands, requests) = mpsc::sync_channel::<(u64, DiagnosticRequest)>(1);
     let (replies, completions) = mpsc::sync_channel(1);
-    thread::Builder::new()
+    let stopping = Arc::new(AtomicBool::new(false));
+    let worker_stopping = Arc::clone(&stopping);
+    let thread = thread::Builder::new()
         .name("obdium-diagnostic-worker".into())
         .spawn(move || {
             let mut handle = factory();
             while let Ok((sequence, request)) = requests.recv() {
+                if worker_stopping.load(Ordering::Acquire) {
+                    break;
+                }
                 let started = Instant::now();
                 let result = handle(request);
+                if worker_stopping.load(Ordering::Acquire) {
+                    break;
+                }
                 let completion = DiagnosticCompletion {
                     sequence,
                     started,
@@ -170,7 +221,9 @@ where
             }
         })?;
     Ok(DiagnosticWorker {
-        commands,
+        commands: Some(commands),
+        stopping,
+        thread: Some(thread),
         completions,
         sequence: 0,
         pending: None,
@@ -182,6 +235,71 @@ where
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    fn wait_for_shutdown(worker: &mut DiagnosticWorker) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !worker.poll_shutdown().unwrap() {
+            assert!(Instant::now() < deadline, "worker did not stop");
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn shutdown_revokes_queued_request_before_worker_admission() {
+        let (release, ready) = mpsc::channel();
+        let (executed, observed) = mpsc::channel();
+        let mut worker = spawn_worker(move || {
+            ready.recv().unwrap();
+            move |_| {
+                executed.send(()).unwrap();
+                DiagnosticResult::Disconnected
+            }
+        })
+        .unwrap();
+        worker.submit(DiagnosticRequest::Disconnect).unwrap();
+        worker.begin_shutdown();
+        release.send(()).unwrap();
+        wait_for_shutdown(&mut worker);
+        assert!(matches!(observed.try_recv(), Err(TryRecvError::Disconnected)));
+        assert!(matches!(worker.poll(), Err(SubmitError::Unavailable)));
+        assert_eq!(
+            worker.submit(DiagnosticRequest::Probe),
+            Err(SubmitError::Unavailable)
+        );
+    }
+
+    #[test]
+    fn shutdown_suppresses_inflight_reply_but_waits_for_real_exit() {
+        let (entered, admission) = mpsc::channel();
+        let (release, finish) = mpsc::channel();
+        let mut worker = spawn_worker(move || {
+            move |_| {
+                entered.send(()).unwrap();
+                finish.recv().unwrap();
+                DiagnosticResult::Disconnected
+            }
+        })
+        .unwrap();
+        worker.submit(DiagnosticRequest::Disconnect).unwrap();
+        admission.recv_timeout(Duration::from_secs(5)).unwrap();
+        worker.begin_shutdown();
+        assert!(!worker.poll_shutdown().unwrap());
+        assert!(matches!(worker.poll(), Err(SubmitError::Unavailable)));
+        release.send(()).unwrap();
+        wait_for_shutdown(&mut worker);
+        assert!(worker.poll_shutdown().unwrap());
+        assert!(matches!(worker.poll(), Err(SubmitError::Unavailable)));
+    }
+
+    #[test]
+    fn shutdown_requires_explicit_request_and_is_idempotent() {
+        let mut worker = spawn_worker(|| |_| DiagnosticResult::Disconnected).unwrap();
+        assert!(worker.poll_shutdown().is_err());
+        worker.begin_shutdown();
+        worker.begin_shutdown();
+        wait_for_shutdown(&mut worker);
+        assert!(worker.poll_shutdown().unwrap());
+    }
 
     #[test]
     fn single_flight_rejects_second_request_until_completion_consumed() {
@@ -229,7 +347,9 @@ mod tests {
         let (commands, requests) = mpsc::sync_channel(1);
         let (replies, completions) = mpsc::sync_channel(1);
         let mut worker = DiagnosticWorker {
-            commands,
+            commands: Some(commands),
+            stopping: Arc::new(AtomicBool::new(false)),
+            thread: None,
             completions,
             sequence: 0,
             pending: None,
@@ -249,7 +369,9 @@ mod tests {
         let (commands, _requests) = mpsc::sync_channel(1);
         let (replies, completions) = mpsc::sync_channel(1);
         let mut worker = DiagnosticWorker {
-            commands,
+            commands: Some(commands),
+            stopping: Arc::new(AtomicBool::new(false)),
+            thread: None,
             completions,
             sequence: 1,
             pending: Some(1),
