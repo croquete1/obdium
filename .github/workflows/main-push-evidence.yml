@@ -94,6 +94,12 @@ jobs:
                      status: .run.status, conclusion: .run.conclusion})
             ' "$RUNNER_TEMP/main-runs.jsonl" > "$RUNNER_TEMP/main-evidence.json"
             cat "$RUNNER_TEMP/main-evidence.json"
+            # Inventory all exact push runs; additional applicable gates require review.
+            jq -s --arg sha "$BASE_SHA" '
+              [.[] | select(.head_sha == $sha and .head_branch == "main" and .event == "push")
+                | {path, id, attempt: .run_attempt, head_sha, event, status, conclusion}]
+              | group_by(.path) | map(sort_by(.id, .attempt) | last)
+            ' "$RUNNER_TEMP/main-runs.jsonl"
             if jq -e 'any(.[]; .status == "completed" and .conclusion != "success")' "$RUNNER_TEMP/main-evidence.json" > /dev/null; then
               echo "Required main push workflow finished without success" >&2
               exit 1
