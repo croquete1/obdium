@@ -51,6 +51,9 @@ jobs:
         run: |
           rustup toolchain install 1.100.0 --profile minimal
           cargo +1.100.0 install cargo-audit --version =0.23.0 --locked --no-default-features --root "$RUNNER_TEMP/rustsec-tool"
+      - name: Populate locked registry index for yanked checks
+        working-directory: ${{ runner.temp }}
+        run: cargo +1.100.0 fetch --locked --manifest-path "$GITHUB_WORKSPACE/experiments/slint-preview/Cargo.toml"
       - name: Fetch and identify advisory database
         working-directory: ${{ runner.temp }}
         run: |
@@ -65,9 +68,16 @@ jobs:
           sha256sum "$lock" > "$RUNNER_TEMP/native-lock.sha256"
           "$RUNNER_TEMP/rustsec-tool/bin/cargo-audit" audit --version > "$RUNNER_TEMP/cargo-audit-version.txt"
           status=0
-          "$RUNNER_TEMP/rustsec-tool/bin/cargo-audit" audit --db "$RUNNER_TEMP/rustsec-db" --no-fetch --file "$lock" --json --deny warnings > "$RUNNER_TEMP/native-rustsec.json" || status=$?
+          "$RUNNER_TEMP/rustsec-tool/bin/cargo-audit" audit --db "$RUNNER_TEMP/rustsec-db" --no-fetch --file "$lock" --json --deny warnings > "$RUNNER_TEMP/native-rustsec.json" 2> "$RUNNER_TEMP/native-rustsec.stderr" || status=$?
           printf '%s\n' "$status" > "$RUNNER_TEMP/native-rustsec-status.txt"
+          cat "$RUNNER_TEMP/native-rustsec.stderr"
           sha256sum --check "$RUNNER_TEMP/native-lock.sha256"
+          # cargo-audit 0.23.0 logs index lookup failures without necessarily
+          # reflecting them in the JSON report or advisory exit status.
+          if grep -Eq "couldn't (check if the package is yanked|open crates.io index|update crates.io index)" "$RUNNER_TEMP/native-rustsec.stderr"; then
+            echo "Incomplete yanked-package verification" >&2
+            exit 2
+          fi
           if [ "$status" -le 1 ]; then
             python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert isinstance(d["vulnerabilities"]["count"],int); print("RustSec vulnerability count:",d["vulnerabilities"]["count"]); print("Warning categories:",list(d.get("warnings",{})))' "$RUNNER_TEMP/native-rustsec.json"
           fi
@@ -80,6 +90,7 @@ jobs:
           path: |
             ${{ runner.temp }}/native-rustsec.json
             ${{ runner.temp }}/native-rustsec-status.txt
+            ${{ runner.temp }}/native-rustsec.stderr
             ${{ runner.temp }}/native-lock.sha256
             ${{ runner.temp }}/rustsec-db-revision.txt
             ${{ runner.temp }}/cargo-audit-version.txt
