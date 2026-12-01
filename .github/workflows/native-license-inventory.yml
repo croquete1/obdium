@@ -37,3 +37,51 @@ jobs:
           path: ${{ runner.temp }}/native-license-inventory.json
           if-no-files-found: error
           retention-days: 7
+
+  security:
+    name: Native dependency security / RustSec
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install pinned audit tool
+        working-directory: ${{ runner.temp }}
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal
+          cargo +1.100.0 install cargo-audit --version =0.23.0 --locked --no-default-features --root "$RUNNER_TEMP/rustsec-tool"
+      - name: Fetch and identify advisory database
+        working-directory: ${{ runner.temp }}
+        run: |
+          git clone --depth 1 https://github.com/RustSec/advisory-db.git "$RUNNER_TEMP/rustsec-db"
+          git -C "$RUNNER_TEMP/rustsec-db" rev-parse HEAD > "$RUNNER_TEMP/rustsec-db-revision.txt"
+      - name: Audit exact native lockfile
+        id: audit
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: |
+          lock="$GITHUB_WORKSPACE/experiments/slint-preview/Cargo.lock"
+          sha256sum "$lock" > "$RUNNER_TEMP/native-lock.sha256"
+          "$RUNNER_TEMP/rustsec-tool/bin/cargo-audit" audit --version > "$RUNNER_TEMP/cargo-audit-version.txt"
+          status=0
+          "$RUNNER_TEMP/rustsec-tool/bin/cargo-audit" audit --db "$RUNNER_TEMP/rustsec-db" --no-fetch --file "$lock" --json --deny warnings > "$RUNNER_TEMP/native-rustsec.json" || status=$?
+          printf '%s\n' "$status" > "$RUNNER_TEMP/native-rustsec-status.txt"
+          sha256sum --check "$RUNNER_TEMP/native-lock.sha256"
+          if [ "$status" -le 1 ]; then
+            python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert isinstance(d["vulnerabilities"]["count"],int); print("RustSec vulnerability count:",d["vulnerabilities"]["count"]); print("Warning categories:",list(d.get("warnings",{})))' "$RUNNER_TEMP/native-rustsec.json"
+          fi
+          exit "$status"
+      - name: Upload security evidence
+        if: always() && steps.audit.outcome != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-rustsec-audit
+          path: |
+            ${{ runner.temp }}/native-rustsec.json
+            ${{ runner.temp }}/native-rustsec-status.txt
+            ${{ runner.temp }}/native-lock.sha256
+            ${{ runner.temp }}/rustsec-db-revision.txt
+            ${{ runner.temp }}/cargo-audit-version.txt
+          if-no-files-found: error
+          retention-days: 7
