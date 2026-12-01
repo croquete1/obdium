@@ -415,7 +415,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     if smoke {
         ui.invoke_inspect_vin("1M8GDM9AXKP042788".into());
-        if ui.get_vin_status().as_str() != "WMI: 1M8 | Check digit matches (X)." {
+        if ui.get_vin_status().as_str()
+            != "WMI: 1M8 | VDS: GDM9AX | VIS: KP042788 | Check digit matches (X)."
+        {
             return Err(std::io::Error::other("Offline VIN callback check failed").into());
         }
         ui.invoke_inspect_vin("AAéAAAAAAAAAAAAA".into());

@@ -15,14 +15,24 @@ pub(super) fn inspect(input: &str) -> String {
         Err(_) => return INVALID_CHARACTERS.into(),
     };
 
-    match vin.checksum() {
-        Ok(digit) => format!("WMI: {} | Check digit matches ({digit}).", vin.get_wmi()),
-        Err(Error::InvalidCheckDigit { expected, found }) => format!(
-            "WMI: {} | Check digit mismatch (expected {expected}, found {found}).",
-            vin.get_wmi()
-        ),
-        Err(_) => INVALID_CHARACTERS.into(),
-    }
+    let check = match vin.checksum() {
+        Ok(digit) => format!("Check digit matches ({digit})."),
+        Err(Error::InvalidCheckDigit { expected, found }) => {
+            format!("Check digit mismatch (expected {expected}, found {found}).")
+        }
+        Err(_) => return INVALID_CHARACTERS.into(),
+    };
+
+    // The shared constructor verifies 17 ASCII bytes. Only display segments
+    // after checksum transliteration has also validated the character set.
+    let normalized = vin.get_vin();
+    let (Some(vds), Some(vis)) = (normalized.get(3..9), normalized.get(9..17)) else {
+        return INVALID_CHARACTERS.into();
+    };
+    format!(
+        "WMI: {} | VDS: {vds} | VIS: {vis} | {check}",
+        vin.get_wmi()
+    )
 }
 
 #[cfg(test)]
@@ -33,11 +43,19 @@ mod tests {
     fn reports_checksum_match_and_mismatch_separately() {
         assert_eq!(
             inspect(" 1m8gdm9axkp042788 "),
-            "WMI: 1M8 | Check digit matches (X)."
+            "WMI: 1M8 | VDS: GDM9AX | VIS: KP042788 | Check digit matches (X)."
         );
         assert_eq!(
             inspect("1M8GDM9A1KP042788"),
-            "WMI: 1M8 | Check digit mismatch (expected X, found 1)."
+            "WMI: 1M8 | VDS: GDM9A1 | VIS: KP042788 | Check digit mismatch (expected X, found 1)."
+        );
+    }
+
+    #[test]
+    fn preserves_extended_wmi_and_raw_vin_segments() {
+        assert_eq!(
+            inspect("AB9AAAAA1A1234567"),
+            "WMI: AB9234 | VDS: AAAAA1 | VIS: A1234567 | Check digit matches (1)."
         );
     }
 
