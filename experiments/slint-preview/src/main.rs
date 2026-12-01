@@ -190,10 +190,19 @@ fn render_native_session(
             .capabilities()
             .and_then(|snapshot| diagnostic_view::live_pid_at(snapshot, index))
     });
-    ui.set_live_chart_detail(
-        diagnostic_view::observed_live_chart_detail(session.live_history(), selected_pid, now)
-            .into(),
-    );
+    let chart = diagnostic_view::observed_live_chart(session.live_history(), selected_pid, now);
+    ui.set_live_chart_detail(chart.instruction.into());
+    ui.set_live_trends(ModelRc::new(VecModel::from(
+        chart
+            .series
+            .into_iter()
+            .map(|series| LiveTrend {
+                source: series.source.into(),
+                summary: series.summary.into(),
+                commands: series.commands.into(),
+            })
+            .collect::<Vec<_>>(),
+    )));
     ui.set_native_dtc_detail(
         with_observation_age(
             session
