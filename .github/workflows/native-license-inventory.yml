@@ -41,7 +41,9 @@ jobs:
             done
             for package in bincode@2.0.1 chrono@0.4.45 pin-utils@0.1.1 ttf-parser@0.25.1 zbus_names@4.3.5 zvariant@5.15.1 zvariant_derive@5.15.1; do
               name="${package%@*}"
-              if grep -Fqx "$name v${package#*@}" "$RUNNER_TEMP/native-target-graphs/$target-normal,build.txt"; then
+              # Cargo appends annotations such as (proc-macro) and (*).
+              # Match the complete name/version fields, not the entire line.
+              if awk -v name="$name" -v version="v${package#*@}" '$1 == name && $2 == version { found=1 } END { exit !found }' "$RUNNER_TEMP/native-target-graphs/$target-normal,build.txt"; then
                 cargo +1.100.0 tree --manifest-path "$manifest" --locked --target "$target" --edges normal,build --invert "$package" > "$RUNNER_TEMP/native-target-graphs/$target-inverse-$name.txt"
               fi
             done
