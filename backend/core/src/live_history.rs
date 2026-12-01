@@ -109,8 +109,12 @@ fn unit_for(pid: LivePid) -> Unit {
     match pid {
         LivePid::EngineLoad => Unit::Percent,
         LivePid::CoolantTemperature => Unit::Celsius,
+        LivePid::ManifoldAbsolutePressure => Unit::KiloPascal,
         LivePid::EngineSpeed => Unit::RPM,
         LivePid::VehicleSpeed => Unit::KilometersPerHour,
+        LivePid::IntakeAirTemperature => Unit::Celsius,
+        LivePid::MassAirFlow => Unit::GramsPerSecond,
+        LivePid::ThrottlePosition => Unit::Percent,
     }
 }
 
@@ -155,6 +159,49 @@ mod tests {
             series[1].samples().next().map(|sample| sample.value),
             Some(1200.0)
         );
+    }
+
+    #[test]
+    fn added_measurements_keep_their_units_in_bounded_chart_history() {
+        let source = EcuSource::Can11(0x7E8);
+        let observed_at = Instant::now();
+        let mut history = LiveHistory::default();
+
+        for (pid, value, unit) in [
+            (LivePid::ManifoldAbsolutePressure, 100.0, Unit::KiloPascal),
+            (LivePid::IntakeAirTemperature, 24.0, Unit::Celsius),
+            (LivePid::MassAirFlow, 50.0, Unit::GramsPerSecond),
+            (LivePid::ThrottlePosition, 50.0, Unit::Percent),
+        ] {
+            let read = LiveRead {
+                pid,
+                readings: vec![EcuLiveReading {
+                    source,
+                    value: Scalar::new(value, unit, None),
+                    payload: Vec::new(),
+                }],
+                missing_sources: Vec::new(),
+            };
+            history.record(&read, observed_at);
+
+            let series = history.series_for(pid).next().expect("matching series");
+            let sample = series.samples().next().expect("matching sample");
+            assert_eq!(sample.value, value);
+            assert_eq!(sample.unit, unit);
+
+            let mut wrong_unit = read;
+            wrong_unit.readings[0].value.unit = Unit::RPM;
+            history.record(&wrong_unit, observed_at + Duration::from_secs(1));
+            assert_eq!(
+                history
+                    .series_for(pid)
+                    .next()
+                    .expect("matching series")
+                    .samples()
+                    .count(),
+                1
+            );
+        }
     }
 
     #[test]

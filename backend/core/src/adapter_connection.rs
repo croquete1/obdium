@@ -427,8 +427,16 @@ mod tests {
         for (pid, command, raw) in [
             (LivePid::EngineLoad, b"0104", "7E8 03 41 04 FF"),
             (LivePid::CoolantTemperature, b"0105", "7E8 03 41 05 40"),
+            (
+                LivePid::ManifoldAbsolutePressure,
+                b"010B",
+                "7E8 03 41 0B 64",
+            ),
             (LivePid::EngineSpeed, b"010C", "7E8 04 41 0C 00 00"),
             (LivePid::VehicleSpeed, b"010D", "7E8 03 41 0D 00"),
+            (LivePid::IntakeAirTemperature, b"010F", "7E8 03 41 0F 40"),
+            (LivePid::MassAirFlow, b"0110", "7E8 04 41 10 13 88"),
+            (LivePid::ThrottlePosition, b"0111", "7E8 03 41 11 80"),
         ] {
             let result = read_live(&expected, pid, |actual| {
                 assert_eq!(actual, command);

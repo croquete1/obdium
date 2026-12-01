@@ -71,8 +71,14 @@ fn format_live_read(read: &LiveRead) -> String {
     let (label, unit) = match read.pid {
         LivePid::EngineLoad => ("Engine load", Unit::Percent),
         LivePid::CoolantTemperature => ("Coolant temperature", Unit::Celsius),
+        LivePid::ManifoldAbsolutePressure => {
+            ("Intake manifold absolute pressure", Unit::KiloPascal)
+        }
         LivePid::EngineSpeed => ("Engine speed", Unit::RPM),
         LivePid::VehicleSpeed => ("Vehicle speed", Unit::KilometersPerHour),
+        LivePid::IntakeAirTemperature => ("Intake air temperature", Unit::Celsius),
+        LivePid::MassAirFlow => ("Mass air flow", Unit::GramsPerSecond),
+        LivePid::ThrottlePosition => ("Throttle position", Unit::Percent),
     };
     let mut lines = vec![format!("{label} — observed responses")];
     if read.readings.is_empty() {
@@ -93,11 +99,18 @@ fn format_live_read(read: &LiveRead) -> String {
     lines.join("\n")
 }
 
-const SENSOR_OPTIONS: [(&str, LivePid); 4] = [
+const SENSOR_OPTIONS: [(&str, LivePid); 8] = [
     ("Load", LivePid::EngineLoad),
     ("Coolant", LivePid::CoolantTemperature),
     ("RPM", LivePid::EngineSpeed),
     ("Speed", LivePid::VehicleSpeed),
+    ("Intake air temperature", LivePid::IntakeAirTemperature),
+    (
+        "Intake manifold absolute pressure",
+        LivePid::ManifoldAbsolutePressure,
+    ),
+    ("Mass air flow", LivePid::MassAirFlow),
+    ("Throttle position", LivePid::ThrottlePosition),
 ];
 
 pub(crate) fn supported_live_pids(snapshot: &CapabilitySnapshot) -> Vec<LivePid> {
@@ -421,7 +434,7 @@ fn format_capabilities(snapshot: &CapabilitySnapshot, label: &str) -> String {
 }
 
 fn synthetic_capability_snapshot() -> Result<CapabilitySnapshot, obdium::protocol::ProtocolError> {
-    let raw = "7E8 06 41 00 00 18 00 00\r7E9 06 41 00 00 08 00 00";
+    let raw = "7E8 06 41 00 00 3B 80 00\r7E9 06 41 00 00 08 00 00";
     CapabilitySnapshot::from_offline_automatic_probe("A6", raw)
 }
 
@@ -514,7 +527,17 @@ mod tests {
     fn selector_lists_only_reported_supported_native_measurements() {
         let choices = synthetic_sensor_choices();
         let labels: Vec<_> = choices.iter().map(|choice| choice.label).collect();
-        assert_eq!(labels, ["RPM", "Speed"]);
+        assert_eq!(
+            labels,
+            [
+                "RPM",
+                "Speed",
+                "Intake air temperature",
+                "Intake manifold absolute pressure",
+                "Mass air flow",
+                "Throttle position",
+            ]
+        );
         assert_eq!(
             sensor_detail(&choices, true, 0),
             "SYNTHETIC recorded RPM support: CAN 7E8=yes, CAN 7E9=no"
@@ -523,7 +546,11 @@ mod tests {
             sensor_detail(&choices, true, 1),
             "SYNTHETIC recorded Speed support: CAN 7E8=yes, CAN 7E9=yes"
         );
-        for index in [-1, 2, i32::MAX] {
+        assert_eq!(
+            sensor_detail(&choices, true, 2),
+            "SYNTHETIC recorded Intake air temperature support: CAN 7E8=yes, CAN 7E9=no"
+        );
+        for index in [-1, 6, i32::MAX] {
             assert!(sensor_detail(&choices, true, index).is_empty());
         }
         assert!(sensor_detail(&choices, false, 0).is_empty());
@@ -534,14 +561,41 @@ mod tests {
         let snapshot = synthetic_capability_snapshot().unwrap();
         assert_eq!(
             supported_live_pids(&snapshot),
-            [LivePid::EngineSpeed, LivePid::VehicleSpeed]
+            [
+                LivePid::EngineSpeed,
+                LivePid::VehicleSpeed,
+                LivePid::IntakeAirTemperature,
+                LivePid::ManifoldAbsolutePressure,
+                LivePid::MassAirFlow,
+                LivePid::ThrottlePosition,
+            ]
         );
         assert_eq!(live_pid_at(&snapshot, 0), Some(LivePid::EngineSpeed));
         assert_eq!(live_pid_at(&snapshot, 1), Some(LivePid::VehicleSpeed));
-        for index in [-1, 2, i32::MAX] {
+        assert_eq!(
+            live_pid_at(&snapshot, 2),
+            Some(LivePid::IntakeAirTemperature)
+        );
+        for index in [-1, 6, i32::MAX] {
             assert_eq!(live_pid_at(&snapshot, index), None);
         }
         assert_eq!(live_pid_label(LivePid::EngineSpeed), "RPM");
+    }
+
+    #[test]
+    fn native_selector_requires_reported_support_for_each_added_pid() {
+        let snapshot =
+            CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 23 80 00")
+                .unwrap();
+        assert_eq!(
+            supported_live_pids(&snapshot),
+            [
+                LivePid::IntakeAirTemperature,
+                LivePid::ManifoldAbsolutePressure,
+                LivePid::MassAirFlow,
+                LivePid::ThrottlePosition,
+            ]
+        );
     }
 
     #[test]
@@ -640,6 +694,15 @@ mod tests {
                 0.0,
                 "0 km/h",
             ),
+            (
+                LivePid::ManifoldAbsolutePressure,
+                Unit::KiloPascal,
+                100.0,
+                "100 kPa",
+            ),
+            (LivePid::IntakeAirTemperature, Unit::Celsius, 24.0, "24 °C"),
+            (LivePid::MassAirFlow, Unit::GramsPerSecond, 50.0, "50 g/s"),
+            (LivePid::ThrottlePosition, Unit::Percent, 50.0, "50 %"),
         ] {
             let read = LiveRead {
                 pid,
