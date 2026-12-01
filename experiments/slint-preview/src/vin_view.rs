@@ -29,10 +29,7 @@ pub(super) fn inspect(input: &str) -> String {
     let (Some(vds), Some(vis)) = (normalized.get(3..9), normalized.get(9..17)) else {
         return INVALID_CHARACTERS.into();
     };
-    format!(
-        "WMI: {} | VDS: {vds} | VIS: {vis} | {check}",
-        vin.get_wmi()
-    )
+    format!("WMI: {} | VDS: {vds} | VIS: {vis} | {check}", vin.get_wmi())
 }
 
 #[cfg(test)]
