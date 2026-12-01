@@ -68,6 +68,19 @@ impl VIN {
     where
         T: Into<String> + std::fmt::Debug,
     {
+        let mut vin = Self::new_offline(vin)?;
+        if vin.connect_to_vpic_db().is_err() {
+            println!("Error connecting to VPIC database. Features are limited.");
+        }
+        Ok(vin)
+    }
+
+    /// Construct a VIN without opening SQLite or accessing vehicle hardware.
+    /// Length and ASCII are checked; use checksum() for the check digit.
+    pub fn new_offline<T>(vin: T) -> Result<Self, Error>
+    where
+        T: Into<String>,
+    {
         let vin_string = vin.into();
         if vin_string.len() != 17 {
             return Err(Error::InvalidVinLength);
@@ -84,21 +97,12 @@ impl VIN {
             }
         }
 
-        let mut _vin = Self::default();
-        match _vin.vin.set(vin_string) {
-            Ok(()) => (),
-            Err(err) => {
-                panic!("panic when creating new vin. call to OnceCell::set failed. error {err}");
-            }
-        }
-
-        _vin.get_wmi();
-
-        if _vin.connect_to_vpic_db().is_err() {
-            println!("Error connecting to VPIC database. Features are limited.");
-        }
-
-        Ok(_vin)
+        let vin = Self {
+            vin: OnceCell::from(vin_string),
+            ..Self::default()
+        };
+        vin.get_wmi();
+        Ok(vin)
     }
 
     pub fn get_vin(&self) -> &str {
@@ -268,6 +272,18 @@ mod tests {
                     if ch == expected_ch && pos == expected_pos
             ));
         }
+    }
+
+    #[test]
+    fn offline_constructor_does_not_open_database() {
+        let vin = VIN::new_offline("1M8GDM9AXKP042788").unwrap();
+        assert!(!vin.is_connected());
+        assert_eq!(vin.get_wmi(), "1M8");
+        assert_eq!(vin.checksum().unwrap(), 'X');
+        assert!(matches!(
+            VIN::new_offline("AAéAAAAAAAAAAAAA"),
+            Err(Error::InvalidCharacter { .. })
+        ));
     }
 
     #[test]
