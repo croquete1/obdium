@@ -8,6 +8,9 @@ use obdium::dtc_transaction::{decode_elm_dtc_transaction, DtcService};
 use obdium::isotp::CanId;
 use obdium::live_data::{EcuLiveReading, LivePid, LiveRead};
 use obdium::pid_support::{EcuSource, PidSupport};
+use obdium::readiness::{
+    MonitorAvailability, MonitorCompleteness, ReadinessRead, ReadinessReadStatus,
+};
 use obdium::scalar::{Scalar, Unit};
 
 fn source_text(source: EcuSource) -> String {
@@ -144,6 +147,62 @@ pub(crate) fn observed_dtc_detail(read: &DtcRead) -> String {
     )
 }
 
+fn availability_text(availability: MonitorAvailability) -> &'static str {
+    match availability {
+        MonitorAvailability::Supported => "supported",
+        MonitorAvailability::Unsupported => "unsupported",
+        MonitorAvailability::Unknown => "unknown",
+    }
+}
+
+fn completeness_text(completeness: MonitorCompleteness) -> &'static str {
+    match completeness {
+        MonitorCompleteness::Complete => "complete",
+        MonitorCompleteness::Incomplete => "incomplete",
+        MonitorCompleteness::NotApplicable => "not applicable",
+        MonitorCompleteness::Unknown => "unknown",
+    }
+}
+
+pub(crate) fn observed_readiness_detail(read: &ReadinessRead) -> String {
+    let title = match read.status {
+        ReadinessReadStatus::Observed => {
+            "OBSERVED MODE 01 PID 01 — per-ECU readiness, not a vehicle-wide guarantee"
+        }
+        ReadinessReadStatus::NoData => "NO DATA — the adapter returned no readiness response",
+        ReadinessReadStatus::Unsupported => {
+            "UNSUPPORTED — no probed ECU advertised PID 01; no request was sent"
+        }
+    };
+    let mut lines = vec![title.to_owned()];
+    if read.replies.is_empty() && read.status == ReadinessReadStatus::Observed {
+        lines.push("No validated ECU readiness replies".into());
+    }
+    for reply in &read.replies {
+        let mil = if reply.mil_on { "ON" } else { "OFF" };
+        lines.push(format!(
+            "{}: MIL {mil}; reported DTC count {}",
+            source_text(reply.source),
+            reply.reported_dtc_count
+        ));
+        for monitor in reply.monitors {
+            lines.push(format!(
+                "  {}: {}, {}",
+                monitor.name,
+                availability_text(monitor.availability),
+                completeness_text(monitor.completeness)
+            ));
+        }
+    }
+    for &source in &read.missing_sources {
+        lines.push(format!("{}: no reply", source_text(source)));
+    }
+    for &source in &read.unsupported_sources {
+        lines.push(format!("{}: PID 01 unsupported", source_text(source)));
+    }
+    lines.join("\n")
+}
+
 pub(crate) struct SensorChoice {
     pub label: &'static str,
     detail: String,
@@ -206,6 +265,11 @@ fn format_capabilities(snapshot: &CapabilitySnapshot, label: &str) -> String {
         lines.push("Native live reads not implemented for this protocol".into());
     }
     for source in snapshot.sources() {
+        let readiness = match snapshot.reported_pid_support(source, 0x01) {
+            PidSupport::ReportedSupported => "yes",
+            PidSupport::ReportedUnsupported => "no",
+            PidSupport::Unknown => "unknown",
+        };
         let mut fields = Vec::new();
         for (label, pid) in SENSOR_OPTIONS {
             let status = match snapshot.reported_support(source, pid) {
@@ -215,7 +279,11 @@ fn format_capabilities(snapshot: &CapabilitySnapshot, label: &str) -> String {
             };
             fields.push(format!("{label}={status}"));
         }
-        lines.push(format!("{}: {}", source_text(source), fields.join(", ")));
+        lines.push(format!(
+            "{}: {}, Readiness PID 01={readiness}",
+            source_text(source),
+            fields.join(", ")
+        ));
     }
     lines.join("\n")
 }
@@ -375,6 +443,41 @@ mod tests {
         assert!(dtc_detail.starts_with("OBSERVED RESPONSE"));
         assert!(dtc_detail.contains("CAN 7E9: Zero codes reported"));
         assert!(dtc_detail.contains("CAN 7E8: no reply"));
+    }
+
+    #[test]
+    fn readiness_detail_keeps_zero_mil_and_monitor_states_per_ecu() {
+        let read = ReadinessRead {
+            status: ReadinessReadStatus::Observed,
+            replies: obdium::readiness::decode_can_readiness_transaction(
+                "7E8 06 41 01 00 01 01 00",
+            )
+            .unwrap(),
+            missing_sources: vec![EcuSource::Can11(0x7E9)],
+            unsupported_sources: vec![EcuSource::Can11(0x7EA)],
+        };
+        let text = observed_readiness_detail(&read);
+        assert!(text.starts_with("OBSERVED MODE 01 PID 01"));
+        assert!(text.contains("CAN 7E8: MIL OFF; reported DTC count 0"));
+        assert!(text.contains("Misfire: supported, complete"));
+        assert!(text.contains("CAN 7E9: no reply"));
+        assert!(text.contains("CAN 7EA: PID 01 unsupported"));
+        assert!(!text.contains("MIL ON"));
+    }
+
+    #[test]
+    fn readiness_no_data_never_displays_zero_or_complete_state() {
+        let read = ReadinessRead {
+            status: ReadinessReadStatus::NoData,
+            replies: Vec::new(),
+            missing_sources: vec![EcuSource::Can11(0x7E8)],
+            unsupported_sources: Vec::new(),
+        };
+        let text = observed_readiness_detail(&read);
+        assert!(text.starts_with("NO DATA"));
+        assert!(text.contains("CAN 7E8: no reply"));
+        assert!(!text.contains("reported DTC count 0"));
+        assert!(!text.contains("complete"));
     }
 
     #[test]
