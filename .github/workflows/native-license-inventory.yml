@@ -6,7 +6,8 @@ on:
       - '.github/workflows/native-license-inventory.yml'
       - 'scripts/native_license_inventory.py'
       - 'scripts/tests/test_native_license_inventory.py'
-      - 'scripts/validate-native-calendar-remediation.sh'
+      - 'experiments/slint-preview/Cargo.lock'
+      - 'experiments/core-probe/Cargo.lock'
   workflow_dispatch:
 
 permissions:
@@ -123,48 +124,42 @@ jobs:
             ${{ runner.temp }}/cargo-audit-version.txt
           if-no-files-found: error
           retention-days: 7
-
-  calendar-remediation:
-    name: Native dependency remediation / UTC calendar candidate
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Install pinned toolchain and serial prerequisites
-        run: |
-          rustup toolchain install 1.100.0 --profile minimal --component rustfmt --component clippy
-          sudo apt-get update
-          sudo apt-get install -y libudev-dev pkg-config
-      - name: Generate and test actual replacement in disposable checkout
-        id: candidate
-        shell: bash
-        run: |
-          mkdir -p "$RUNNER_TEMP/calendar-evidence"
-          git worktree add --detach "$RUNNER_TEMP/calendar-candidate" HEAD
-          bash scripts/validate-native-calendar-remediation.sh "$RUNNER_TEMP/calendar-candidate" "$RUNNER_TEMP/calendar-evidence"
-      - name: Audit the new headless lock (no ignored warnings)
+      - name: Audit exact headless lockfile
+        id: core_audit
+        if: always() && !cancelled() && steps.audit.outcome != 'skipped'
         working-directory: ${{ runner.temp }}
         shell: bash
         run: |
-          cargo +1.100.0 install cargo-audit --version =0.23.0 --locked --no-default-features --root "$RUNNER_TEMP/calendar-audit-tool"
-          git clone --depth 1 https://github.com/RustSec/advisory-db.git "$RUNNER_TEMP/calendar-rustsec-db"
-          git -C "$RUNNER_TEMP/calendar-rustsec-db" rev-parse HEAD > "$RUNNER_TEMP/calendar-evidence/advisory-db-revision.txt"
-          cargo +1.100.0 fetch --locked --manifest-path "$RUNNER_TEMP/calendar-candidate/experiments/core-probe/Cargo.toml"
+          cargo +1.100.0 fetch --locked --manifest-path "$GITHUB_WORKSPACE/experiments/core-probe/Cargo.toml"
+          lock="$GITHUB_WORKSPACE/experiments/core-probe/Cargo.lock"
+          sha256sum "$lock" > "$RUNNER_TEMP/core-lock.sha256"
+          "$RUNNER_TEMP/rustsec-tool/bin/cargo-audit" audit --version > "$RUNNER_TEMP/cargo-audit-version.txt"
           status=0
-          "$RUNNER_TEMP/calendar-audit-tool/bin/cargo-audit" audit --db "$RUNNER_TEMP/calendar-rustsec-db" --no-fetch --file "$RUNNER_TEMP/calendar-evidence/core-Cargo.lock" --json --deny warnings > "$RUNNER_TEMP/calendar-evidence/core-rustsec.json" 2> "$RUNNER_TEMP/calendar-evidence/core-rustsec.stderr" || status=$?
-          cat "$RUNNER_TEMP/calendar-evidence/core-rustsec.stderr"
-          printf '%s\n' "$status" > "$RUNNER_TEMP/calendar-evidence/core-rustsec-status.txt"
-          if grep -Eq "couldn't (check if the package is yanked|open crates.io index|update crates.io index)" "$RUNNER_TEMP/calendar-evidence/core-rustsec.stderr"; then
+          "$RUNNER_TEMP/rustsec-tool/bin/cargo-audit" audit --db "$RUNNER_TEMP/rustsec-db" --no-fetch --file "$lock" --json --deny warnings > "$RUNNER_TEMP/core-rustsec.json" 2> "$RUNNER_TEMP/core-rustsec.stderr" || status=$?
+          printf '%s\n' "$status" > "$RUNNER_TEMP/core-rustsec-status.txt"
+          cat "$RUNNER_TEMP/core-rustsec.stderr"
+          sha256sum --check "$RUNNER_TEMP/core-lock.sha256"
+          # cargo-audit 0.23.0 logs index lookup failures without necessarily
+          # reflecting them in the JSON report or advisory exit status.
+          if grep -Eq "couldn't (check if the package is yanked|open crates.io index|update crates.io index)" "$RUNNER_TEMP/core-rustsec.stderr"; then
+            echo "Incomplete yanked-package verification" >&2
             exit 2
           fi
+          if [ "$status" -le 1 ]; then
+            python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert isinstance(d["vulnerabilities"]["count"],int); print("RustSec vulnerability count:",d["vulnerabilities"]["count"]); print("Warning categories:",list(d.get("warnings",{})))' "$RUNNER_TEMP/core-rustsec.json"
+          fi
           exit "$status"
-      - name: Upload generated source and lock patch with evidence
-        if: always() && steps.candidate.outcome != 'skipped'
+      - name: Upload headless security evidence
+        if: always() && steps.core_audit.outcome != 'skipped'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: calendar-remediation-candidate
-          path: ${{ runner.temp }}/calendar-evidence/
+          name: core-rustsec-audit
+          path: |
+            ${{ runner.temp }}/core-rustsec.json
+            ${{ runner.temp }}/core-rustsec-status.txt
+            ${{ runner.temp }}/core-rustsec.stderr
+            ${{ runner.temp }}/core-lock.sha256
+            ${{ runner.temp }}/rustsec-db-revision.txt
+            ${{ runner.temp }}/cargo-audit-version.txt
           if-no-files-found: error
           retention-days: 7
