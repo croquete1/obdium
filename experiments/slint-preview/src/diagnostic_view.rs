@@ -256,17 +256,16 @@ pub(crate) fn observed_live_chart(
             commands: chart_path(&samples),
         });
     }
-    let instruction = if chart_series.is_empty() {
+    let mut instruction = if chart_series.is_empty() {
         "No successful reads yet. Request the same value again to build a trend.".into()
     } else {
-        let mut instruction = String::from(
+        String::from(
             "Trend from explicit one-shot reads. Each ECU has its own vertical scale; points run oldest to newest.",
-        );
-        if history.capacity_reached() {
-            instruction.push_str(" History capacity reached; some ECU/PID series were omitted.");
-        }
-        instruction
+        )
     };
+    if history.capacity_reached() {
+        instruction.push_str(" History capacity reached; some ECU/PID series may be omitted.");
+    }
     LiveChartView {
         instruction,
         series: chart_series,
@@ -746,6 +745,43 @@ mod tests {
         assert!(!commands.contains("inf"));
         assert!(commands.starts_with("M "));
         assert!(commands.contains(" L "));
+    }
+
+    #[test]
+    fn live_chart_reports_capacity_when_the_selected_pid_has_no_series() {
+        let start = std::time::Instant::now();
+        let mut history = LiveHistory::default();
+        for id in 0x700..0x780 {
+            let read = LiveRead {
+                pid: LivePid::EngineSpeed,
+                readings: vec![EcuLiveReading {
+                    source: EcuSource::Can11(id),
+                    value: Scalar::new(1000.0, Unit::RPM, None),
+                    payload: Vec::new(),
+                }],
+                missing_sources: Vec::new(),
+            };
+            history.record(&read, start);
+        }
+        let overflow = LiveRead {
+            pid: LivePid::EngineLoad,
+            readings: vec![EcuLiveReading {
+                source: EcuSource::Can11(0x780),
+                value: Scalar::new(50.0, Unit::Percent, None),
+                payload: Vec::new(),
+            }],
+            missing_sources: Vec::new(),
+        };
+        history.record(&overflow, start + std::time::Duration::from_secs(1));
+
+        let chart = observed_live_chart(
+            &history,
+            Some(LivePid::EngineLoad),
+            start + std::time::Duration::from_secs(2),
+        );
+        assert!(chart.series.is_empty());
+        assert!(chart.instruction.contains("No successful reads yet"));
+        assert!(chart.instruction.contains("History capacity reached"));
     }
 
     #[test]
