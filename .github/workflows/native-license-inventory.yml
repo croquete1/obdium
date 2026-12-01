@@ -7,7 +7,9 @@ on:
       - 'scripts/native_license_inventory.py'
       - 'scripts/tests/test_native_license_inventory.py'
       - 'experiments/slint-preview/Cargo.lock'
+      - 'experiments/slint-preview/Cargo.toml'
       - 'experiments/core-probe/Cargo.lock'
+      - 'experiments/core-probe/Cargo.toml'
   workflow_dispatch:
 
 permissions:
@@ -32,6 +34,12 @@ jobs:
           python3 scripts/native_license_inventory.py "$RUNNER_TEMP/native-metadata.json" experiments/slint-preview/Cargo.lock > "$RUNNER_TEMP/native-license-inventory.json"
           python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d.pop("packages"); print(json.dumps(d,indent=2,sort_keys=True))' "$RUNNER_TEMP/native-license-inventory.json"
           git diff --exit-code -- experiments/slint-preview/Cargo.lock experiments/slint-preview/Cargo.toml
+      - name: Collect headless licence inventory (same lock reconciliation)
+        run: |
+          cargo +1.100.0 metadata --manifest-path experiments/core-probe/Cargo.toml --locked --format-version 1 > "$RUNNER_TEMP/core-metadata.json"
+          python3 scripts/native_license_inventory.py "$RUNNER_TEMP/core-metadata.json" experiments/core-probe/Cargo.lock > "$RUNNER_TEMP/core-license-inventory.json"
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d.pop("packages"); print(json.dumps(d,indent=2,sort_keys=True))' "$RUNNER_TEMP/core-license-inventory.json"
+          git diff --exit-code -- experiments/core-probe/Cargo.lock experiments/core-probe/Cargo.toml
       - name: Collect target-specific dependency graphs
         shell: bash
         run: |
@@ -41,7 +49,7 @@ jobs:
             for edges in normal normal,build; do
               cargo +1.100.0 tree --manifest-path "$manifest" --locked --target "$target" --edges "$edges" --prefix none --format '{p}' > "$RUNNER_TEMP/native-target-graphs/$target-$edges.txt"
             done
-            for package in bincode@2.0.1 chrono@0.4.45 pin-utils@0.1.1 ttf-parser@0.25.1 zbus_names@4.3.5 zvariant@5.15.1 zvariant_derive@5.15.1; do
+            for package in bincode@2.0.1 chrono@0.4.45 evalexpr@12.0.3 pin-utils@0.1.1 ttf-parser@0.25.1 zbus_names@4.3.5 zvariant@5.15.1 zvariant_derive@5.15.1; do
               name="${package%@*}"
               # Cargo appends annotations such as (proc-macro) and (*).
               # Match the complete name/version fields, not the entire line.
@@ -63,6 +71,14 @@ jobs:
         with:
           name: native-license-inventory
           path: ${{ runner.temp }}/native-license-inventory.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload headless licence inventory for review
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: core-license-inventory
+          path: ${{ runner.temp }}/core-license-inventory.json
           if-no-files-found: error
           retention-days: 7
 
