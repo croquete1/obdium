@@ -173,9 +173,16 @@ fn decode_narrowband_oxygen(response: &crate::Response, pid: u8) -> (Scalar, Sca
         // This sensor is not used in fuel-trim calculations.
         Scalar::no_data()
     } else {
-        Scalar::new(f32::from(trim) * (100.0 / 128.0) - 100.0, Unit::Percent, None)
+        Scalar::new(
+            f32::from(trim) * (100.0 / 128.0) - 100.0,
+            Unit::Percent,
+            None,
+        )
     };
-    (Scalar::new(f32::from(voltage) / 200.0, Unit::Volts, None), trim)
+    (
+        Scalar::new(f32::from(voltage) / 200.0, Unit::Volts, None),
+        trim,
+    )
 }
 
 #[cfg(test)]

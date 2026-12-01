@@ -263,10 +263,8 @@ mod evap_reading_tests {
     fn parsed_evap_reply_preserves_sign_after_unit_conversion() {
         let obd = OBD::new();
         let reply = obd.parse_pid_response("7E8 04 41 32 F0 60\r").unwrap();
-        let pressure = decode_evap_vapor_pressure(
-            &reply,
-            Some(crate::scalar::UnitPreferences::default()),
-        );
+        let pressure =
+            decode_evap_vapor_pressure(&reply, Some(crate::scalar::UnitPreferences::default()));
         assert_eq!(pressure.unit, Unit::KiloPascal);
         assert_eq!(pressure.value, -1.0);
     }
