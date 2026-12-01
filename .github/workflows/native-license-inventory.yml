@@ -6,6 +6,9 @@ on:
       - '.github/workflows/native-license-inventory.yml'
       - 'scripts/native_license_inventory.py'
       - 'scripts/tests/test_native_license_inventory.py'
+      - 'scripts/audit_formula_catalog.py'
+      - 'scripts/tests/test_formula_catalog.py'
+      - 'backend/data/model-pids.sqlite'
       - 'experiments/slint-preview/Cargo.lock'
       - 'experiments/slint-preview/Cargo.toml'
       - 'experiments/core-probe/Cargo.lock'
@@ -26,6 +29,18 @@ jobs:
           persist-credentials: false
       - name: Test inventory fixtures
         run: python3 scripts/tests/test_native_license_inventory.py -v
+      - name: Test and inventory bundled formula catalogue
+        run: |
+          python3 scripts/tests/test_formula_catalog.py -v
+          python3 scripts/audit_formula_catalog.py backend/data/model-pids.sqlite > "$RUNNER_TEMP/formula-catalog-inventory.json"
+          git diff --exit-code -- backend/data/model-pids.sqlite
+      - name: Upload aggregate formula inventory
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: formula-catalog-inventory
+          path: ${{ runner.temp }}/formula-catalog-inventory.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Install pinned Rust toolchain
         run: rustup toolchain install 1.100.0 --profile minimal
       - name: Collect full locked metadata (all targets)
