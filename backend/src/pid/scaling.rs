@@ -73,9 +73,7 @@ pub fn decode_configured_measurements(
             .iter()
             .map(|reply| match reply.payload.as_slice() {
                 [0x41, 0x50, a, 0, 0, 0] => Ok((reply.ecu, [*a, 0, 0, 0])),
-                [0x41, 0x50, _, _, _, _] => {
-                    Err(ScalingError::ReservedMafConfiguration(reply.ecu))
-                }
+                [0x41, 0x50, _, _, _, _] => Err(ScalingError::ReservedMafConfiguration(reply.ecu)),
                 _ => Err(ScalingError::InvalidMafConfiguration(reply.ecu)),
             })
             .collect::<Result<Vec<_>, _>>()?
@@ -95,8 +93,8 @@ pub fn decode_configured_measurements(
         if *actual != pid {
             return Err(ScalingError::InvalidMeasurement(reply.ecu));
         }
-        let value = scale(pid, data, config.1)
-            .ok_or(ScalingError::InvalidMeasurement(reply.ecu))?;
+        let value =
+            scale(pid, data, config.1).ok_or(ScalingError::InvalidMeasurement(reply.ecu))?;
         measurements.push(ConfiguredMeasurement {
             ecu: reply.ecu,
             pid,
@@ -176,12 +174,16 @@ mod tests {
     const MAP: &str = "7E8 03 41 0B 7F";
 
     fn close(actual: f64, expected: f64) {
-        assert!((actual - expected).abs() < 0.00001, "{actual} != {expected}");
+        assert!(
+            (actual - expected).abs() < 0.00001,
+            "{actual} != {expected}"
+        );
     }
 
     #[test]
     fn map_uses_reported_scale_and_retains_original_evidence() {
-        let records = decode_configured_measurements(0x0B, MAP, "7E8 06 41 4F 00 00 00 4D").unwrap();
+        let records =
+            decode_configured_measurements(0x0B, MAP, "7E8 06 41 4F 00 00 00 4D").unwrap();
         let reading = &records[0];
         let ConfiguredValue::MapKpa(value) = reading.value else {
             panic!("expected MAP");
@@ -191,7 +193,10 @@ mod tests {
         assert_eq!(reading.raw, [127]);
         assert_eq!(reading.configuration, [0, 0, 0, 77]);
         assert_eq!(reading.configuration_pid, 0x4F);
-        assert_eq!(decode_configured_measurements(0x0B, MAP, DEFAULT).unwrap()[0].value, ConfiguredValue::MapKpa(127.0));
+        assert_eq!(
+            decode_configured_measurements(0x0B, MAP, DEFAULT).unwrap()[0].value,
+            ConfiguredValue::MapKpa(127.0)
+        );
     }
 
     #[test]
@@ -204,7 +209,9 @@ mod tests {
         close(value, 885.0232700083925);
         let zero = decode_configured_measurements(0x10, "7E8 04 41 10 00 00", config).unwrap();
         assert_eq!(zero[0].value, ConfiguredValue::MafGramsPerSecond(0.0));
-        let default = decode_configured_measurements(0x10, "7E8 04 41 10 FF FF", "7E8 06 41 50 00 00 00 00").unwrap();
+        let default =
+            decode_configured_measurements(0x10, "7E8 04 41 10 FF FF", "7E8 06 41 50 00 00 00 00")
+                .unwrap();
         assert_eq!(default[0].value, ConfiguredValue::MafGramsPerSecond(655.35));
     }
 
@@ -218,13 +225,28 @@ mod tests {
         };
         close(ratio, 1.95315480277714);
         close(volts, 9.76577401388571);
-        assert_eq!(scale(0x44, &[0xFF, 0xFF], config), Some(ConfiguredValue::EquivalenceRatio(4.0)));
-        assert_eq!(scale(0x2B, &[0x80, 0, 0x20, 0], [0; 4]), Some(ConfiguredValue::OxygenVoltage { ratio: 1.0, volts: 1.0 }));
+        assert_eq!(
+            scale(0x44, &[0xFF, 0xFF], config),
+            Some(ConfiguredValue::EquivalenceRatio(4.0))
+        );
+        assert_eq!(
+            scale(0x2B, &[0x80, 0, 0x20, 0], [0; 4]),
+            Some(ConfiguredValue::OxygenVoltage {
+                ratio: 1.0,
+                volts: 1.0
+            })
+        );
     }
 
     #[test]
     fn oxygen_current_uses_offset_binary_and_correct_sign() {
-        for (raw, expected) in [(0x0000u16, -64.0), (0x5C40, -17.875), (0x8000, 0.0), (0x9C40, 14.125), (0xFFFF, 63.998046875)] {
+        for (raw, expected) in [
+            (0x0000u16, -64.0),
+            (0x5C40, -17.875),
+            (0x8000, 0.0),
+            (0x9C40, 14.125),
+            (0xFFFF, 63.998046875),
+        ] {
             let [hi, lo] = raw.to_be_bytes();
             let Some(ConfiguredValue::OxygenCurrent { ratio, milliamps }) =
                 scale(0x34, &[0x80, 0, hi, lo], [0, 0, 64, 0])
@@ -234,7 +256,13 @@ mod tests {
             assert_eq!(ratio, 1.0);
             close(milliamps, expected);
         }
-        assert_eq!(scale(0x3B, &[0x80, 0, 0, 0], [0; 4]), Some(ConfiguredValue::OxygenCurrent { ratio: 1.0, milliamps: -128.0 }));
+        assert_eq!(
+            scale(0x3B, &[0x80, 0, 0, 0], [0; 4]),
+            Some(ConfiguredValue::OxygenCurrent {
+                ratio: 1.0,
+                milliamps: -128.0
+            })
+        );
     }
 
     #[test]
@@ -250,20 +278,51 @@ mod tests {
 
     #[test]
     fn missing_extra_or_different_address_width_never_gets_a_default() {
-        assert_eq!(decode_configured_measurements(0x0B, MAP, ""), Err(ScalingError::Maxima(SensorMaximaError::Transport(IsoTpError::NoFrames))));
-        assert_eq!(decode_configured_measurements(0x0B, MAP, "7E9 06 41 4F 00 00 00 00"), Err(ScalingError::MissingConfiguration(A)));
+        assert_eq!(
+            decode_configured_measurements(0x0B, MAP, ""),
+            Err(ScalingError::Maxima(SensorMaximaError::Transport(
+                IsoTpError::NoFrames
+            )))
+        );
+        assert_eq!(
+            decode_configured_measurements(0x0B, MAP, "7E9 06 41 4F 00 00 00 00"),
+            Err(ScalingError::MissingConfiguration(A))
+        );
         let extra = format!("{DEFAULT}\r7E9 06 41 4F 00 00 00 00");
-        assert_eq!(decode_configured_measurements(0x0B, MAP, &extra), Err(ScalingError::UnexpectedConfiguration(B)));
-        assert_eq!(decode_configured_measurements(0x0B, MAP, "000007E8 06 41 4F 00 00 00 00"), Err(ScalingError::MissingConfiguration(A)));
+        assert_eq!(
+            decode_configured_measurements(0x0B, MAP, &extra),
+            Err(ScalingError::UnexpectedConfiguration(B))
+        );
+        assert_eq!(
+            decode_configured_measurements(0x0B, MAP, "000007E8 06 41 4F 00 00 00 00"),
+            Err(ScalingError::MissingConfiguration(A))
+        );
     }
 
     #[test]
     fn invalid_measurements_and_configuration_are_rejected() {
-        for raw in ["7E8 02 41 0B", "7E8 04 41 0B 7F 00", "7E8 03 41 0C 7F", "7E8 03 7F 01 11"] {
-            assert_eq!(decode_configured_measurements(0x0B, raw, DEFAULT), Err(ScalingError::InvalidMeasurement(A)));
+        for raw in [
+            "7E8 02 41 0B",
+            "7E8 04 41 0B 7F 00",
+            "7E8 03 41 0C 7F",
+            "7E8 03 7F 01 11",
+        ] {
+            assert_eq!(
+                decode_configured_measurements(0x0B, raw, DEFAULT),
+                Err(ScalingError::InvalidMeasurement(A))
+            );
         }
-        assert_eq!(decode_configured_measurements(0x10, "7E8 04 41 10 00 00", "7E8 06 41 50 64 01 00 00"), Err(ScalingError::ReservedMafConfiguration(A)));
-        assert_eq!(decode_configured_measurements(0x10, "7E8 04 41 10 00 00", DEFAULT), Err(ScalingError::InvalidMafConfiguration(A)));
-        assert_eq!(decode_configured_measurements(0x66, MAP, DEFAULT), Err(ScalingError::UnsupportedPid(0x66)));
+        assert_eq!(
+            decode_configured_measurements(0x10, "7E8 04 41 10 00 00", "7E8 06 41 50 64 01 00 00"),
+            Err(ScalingError::ReservedMafConfiguration(A))
+        );
+        assert_eq!(
+            decode_configured_measurements(0x10, "7E8 04 41 10 00 00", DEFAULT),
+            Err(ScalingError::InvalidMafConfiguration(A))
+        );
+        assert_eq!(
+            decode_configured_measurements(0x66, MAP, DEFAULT),
+            Err(ScalingError::UnsupportedPid(0x66))
+        );
     }
 }
