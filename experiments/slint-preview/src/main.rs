@@ -1,5 +1,6 @@
 mod diagnostic_view;
 mod ports;
+mod vin_view;
 
 use obdium::adapter_connection::NativeReadError;
 use obdium::adapter_discovery::SerialPortInventory;
@@ -400,6 +401,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .nth(1)
         .is_some_and(|arg| arg == "--smoke-test");
     let ui = PreviewWindow::new()?;
+    let weak = ui.as_weak();
+    ui.on_inspect_vin(move |input| {
+        if let Some(ui) = weak.upgrade() {
+            ui.set_vin_status(vin_view::inspect(input.as_str()).into());
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_vin_edited(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.set_vin_status(vin_view::EDITED.into());
+        }
+    });
+    if smoke {
+        ui.invoke_inspect_vin("1M8GDM9AXKP042788".into());
+        if ui.get_vin_status().as_str()
+            != "WMI: 1M8 | VDS: GDM9AX | VIS: KP042788 | Check digit matches (X)."
+        {
+            return Err(std::io::Error::other("Offline VIN callback check failed").into());
+        }
+        ui.invoke_inspect_vin("AAéAAAAAAAAAAAAA".into());
+        if ui.get_vin_status().as_str() != vin_view::INVALID_CHARACTERS {
+            return Err(std::io::Error::other("Offline VIN rejection check failed").into());
+        }
+        ui.invoke_vin_edited();
+        if ui.get_vin_status().as_str() != vin_view::EDITED {
+            return Err(std::io::Error::other("Offline VIN edit reset failed").into());
+        }
+    }
     let core = OBD::new();
     ui.set_core_status(core_status(&core).into());
     let state = Rc::new(RefCell::new(PreviewSession::default()));
