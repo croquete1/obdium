@@ -59,6 +59,18 @@ msgstr "Rotação do motor — respostas observadas"
 msgid "Vehicle speed — observed responses"
 msgstr "Velocidade do veículo — respostas observadas"
 
+msgid "Intake air temperature — observed responses"
+msgstr "Temperatura do ar de admissão — respostas observadas"
+
+msgid "Intake manifold absolute pressure — observed responses"
+msgstr "Pressão absoluta do coletor de admissão — respostas observadas"
+
+msgid "Mass air flow — observed responses"
+msgstr "Caudal mássico de ar — respostas observadas"
+
+msgid "Throttle position — observed responses"
+msgstr "Posição do acelerador — respostas observadas"
+
 msgid "No validated ECU readings"
 msgstr "Não foram validadas leituras da ECU"
 
@@ -67,6 +79,9 @@ msgstr "{}: {} {}"
 
 msgid "{}: invalid measurement"
 msgstr "{}: medição inválida"
+
+msgid "Measurement unavailable until its ECU-specific scale is verified"
+msgstr "Medição indisponível até ser verificada a escala específica da ECU"
 
 msgid "Select a reported-supported measurement to view its read history."
 msgstr "Selecione uma medição indicada como suportada para consultar o respetivo histórico."
@@ -337,6 +352,9 @@ msgstr "As leituras nativas suportam apenas CAN clássico"
 
 msgid "Measurement was not reported as supported"
 msgstr "A medição não foi indicada como suportada"
+
+msgid "Measurement is unavailable until its ECU-specific scale is verified"
+msgstr "A medição está indisponível até ser verificada a escala específica da ECU."
 
 msgid "No responding ECU reported readiness PID 01 as supported"
 msgstr "Nenhuma ECU respondente indicou o PID 01 de prontidão como suportado"

@@ -126,6 +126,13 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     {
         return Err(io::Error::other("PT-PT dynamic status smoke failed"));
     }
+    ui.set_native_status_key(UiStatus::NativeUnresolvedLiveScale);
+    if ui.get_native_status().as_str()
+        != "A medição está indisponível até ser verificada a escala específica da ECU."
+    {
+        return Err(io::Error::other("PT-PT scale status smoke failed"));
+    }
+    ui.set_native_status_key(UiStatus::NativeDisconnected);
 
     apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
     if ui.get_native_status().as_str()
@@ -138,6 +145,13 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     {
         return Err(io::Error::other("English dynamic status smoke failed"));
     }
+    ui.set_native_status_key(UiStatus::NativeUnresolvedLiveScale);
+    if ui.get_native_status().as_str()
+        != "Measurement is unavailable until its ECU-specific scale is verified"
+    {
+        return Err(io::Error::other("English scale status smoke failed"));
+    }
+
     ui.set_native_status_key(UiStatus::NativeDisconnected);
     ui.set_demo_status_key(UiStatus::None);
     ui.set_preferences_status_key(UiStatus::PreferencesStorageUnavailable);
@@ -182,6 +196,9 @@ fn slint_live_rows(read: &LiveRead, preferences: UnitPreferences) -> Vec<LiveRes
                     LiveResultKind::InvalidMeasurement
                 }
                 diagnostic_view::LiveDisplayKind::NoReply => LiveResultKind::NoReply,
+                diagnostic_view::LiveDisplayKind::UnverifiedScale => {
+                    LiveResultKind::UnverifiedScale
+                }
             },
         })
         .collect()
@@ -336,6 +353,13 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         ),
         (2, "Rotação do motor — respostas observadas"),
         (3, "Velocidade do veículo — respostas observadas"),
+        (4, "Temperatura do ar de admissão — respostas observadas"),
+        (
+            5,
+            "Pressão absoluta do coletor de admissão — respostas observadas",
+        ),
+        (6, "Caudal mássico de ar — respostas observadas"),
+        (7, "Posição do acelerador — respostas observadas"),
     ] {
         ui.set_live_result_pid_index(pid_index);
         if ui.get_live_result_heading().as_str() != expected {
@@ -385,6 +409,19 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
     {
         return Err(io::Error::other(
             "PT-PT invalid live reading translation smoke failed",
+        ));
+    }
+    ui.set_live_result_rows(ModelRc::new(VecModel::from(vec![LiveResultRow {
+        source: "".into(),
+        value: "".into(),
+        unit: "".into(),
+        kind: LiveResultKind::UnverifiedScale,
+    }])));
+    if ui.get_live_result_row_zero().as_str()
+        != "Medição indisponível até ser verificada a escala específica da ECU"
+    {
+        return Err(io::Error::other(
+            "PT-PT unverified live scale translation smoke failed",
         ));
     }
     ui.set_live_result_rows(ModelRc::new(VecModel::from(slint_live_rows(
@@ -468,6 +505,10 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         (1, "Coolant temperature — observed responses"),
         (2, "Engine speed — observed responses"),
         (3, "Vehicle speed — observed responses"),
+        (4, "Intake air temperature — observed responses"),
+        (5, "Intake manifold absolute pressure — observed responses"),
+        (6, "Mass air flow — observed responses"),
+        (7, "Throttle position — observed responses"),
     ] {
         ui.set_live_result_pid_index(pid_index);
         if ui.get_live_result_heading().as_str() != expected {
@@ -515,6 +556,19 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
     if ui.get_live_result_row_zero().as_str() != "CAN 7E8: invalid measurement" {
         return Err(io::Error::other(
             "English invalid live reading translation smoke failed",
+        ));
+    }
+    ui.set_live_result_rows(ModelRc::new(VecModel::from(vec![LiveResultRow {
+        source: "".into(),
+        value: "".into(),
+        unit: "".into(),
+        kind: LiveResultKind::UnverifiedScale,
+    }])));
+    if ui.get_live_result_row_zero().as_str()
+        != "Measurement unavailable until its ECU-specific scale is verified"
+    {
+        return Err(io::Error::other(
+            "English unverified live scale translation smoke failed",
         ));
     }
 
@@ -686,6 +740,10 @@ mod localization_tests {
                 UiStatus::NativeUnsupportedMeasurement,
             ),
             (
+                DiagnosticSessionError::UnresolvedLiveScale,
+                UiStatus::NativeUnresolvedLiveScale,
+            ),
+            (
                 DiagnosticSessionError::UnsupportedReadiness,
                 UiStatus::NativeUnsupportedReadiness,
             ),
@@ -817,6 +875,7 @@ fn session_error_status(error: DiagnosticSessionError) -> UiStatus {
         }
         DiagnosticSessionError::UnsupportedProtocol => UiStatus::NativeUnsupportedProtocol,
         DiagnosticSessionError::UnsupportedMeasurement => UiStatus::NativeUnsupportedMeasurement,
+        DiagnosticSessionError::UnresolvedLiveScale => UiStatus::NativeUnresolvedLiveScale,
         DiagnosticSessionError::UnsupportedReadiness => UiStatus::NativeUnsupportedReadiness,
     }
 }

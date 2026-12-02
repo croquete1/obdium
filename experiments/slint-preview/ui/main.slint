@@ -18,6 +18,7 @@ export enum LiveResultKind {
     value,
     invalid-measurement,
     no-reply,
+    unverified-scale,
 }
 
 struct LiveResultRow {
@@ -75,6 +76,7 @@ export enum UiStatus {
     native-missing-capability-snapshot,
     native-unsupported-protocol,
     native-unsupported-measurement,
+    native-unresolved-live-scale,
     native-unsupported-readiness,
     native-shutdown-retrying,
     native-shutdown-stopping,
@@ -272,6 +274,18 @@ export component PreviewWindow inherits Window {
         if (pid-index == 3) {
             return @tr("Vehicle speed — observed responses");
         }
+        if (pid-index == 4) {
+            return @tr("Intake air temperature — observed responses");
+        }
+        if (pid-index == 5) {
+            return @tr("Intake manifold absolute pressure — observed responses");
+        }
+        if (pid-index == 6) {
+            return @tr("Mass air flow — observed responses");
+        }
+        if (pid-index == 7) {
+            return @tr("Throttle position — observed responses");
+        }
         return "";
     }
 
@@ -287,6 +301,9 @@ export component PreviewWindow inherits Window {
         }
         if (row.kind == LiveResultKind.no-reply) {
             return @tr("{}: no reply", row.source);
+        }
+        if (row.kind == LiveResultKind.unverified-scale) {
+            return @tr("Measurement unavailable until its ECU-specific scale is verified");
         }
         return "";
     }
@@ -463,6 +480,9 @@ export component PreviewWindow inherits Window {
         }
         if (status == UiStatus.native-unsupported-measurement) {
             return @tr("Measurement was not reported as supported");
+        }
+        if (status == UiStatus.native-unresolved-live-scale) {
+            return @tr("Measurement is unavailable until its ECU-specific scale is verified");
         }
         if (status == UiStatus.native-unsupported-readiness) {
             return @tr("No responding ECU reported readiness PID 01 as supported");

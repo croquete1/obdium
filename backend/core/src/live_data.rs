@@ -9,8 +9,12 @@ use crate::scalar::{Scalar, Unit, UnitPreferences};
 pub enum LivePid {
     EngineLoad,
     CoolantTemperature,
+    ManifoldAbsolutePressure,
     EngineSpeed,
     VehicleSpeed,
+    IntakeAirTemperature,
+    MassAirFlow,
+    ThrottlePosition,
 }
 
 pub(crate) fn expected_sources(ecus: &[EcuPid00], pid: LivePid) -> Vec<EcuSource> {
@@ -25,8 +29,12 @@ impl LivePid {
         match self {
             Self::EngineLoad => 0x04,
             Self::CoolantTemperature => 0x05,
+            Self::ManifoldAbsolutePressure => 0x0B,
             Self::EngineSpeed => 0x0C,
             Self::VehicleSpeed => 0x0D,
+            Self::IntakeAirTemperature => 0x0F,
+            Self::MassAirFlow => 0x10,
+            Self::ThrottlePosition => 0x11,
         }
     }
 
@@ -34,9 +42,19 @@ impl LivePid {
         match self {
             Self::EngineLoad => b"0104",
             Self::CoolantTemperature => b"0105",
+            Self::ManifoldAbsolutePressure => b"010B",
             Self::EngineSpeed => b"010C",
             Self::VehicleSpeed => b"010D",
+            Self::IntakeAirTemperature => b"010F",
+            Self::MassAirFlow => b"0110",
+            Self::ThrottlePosition => b"0111",
         }
+    }
+
+    /// MAP and MAF require same-session, per-ECU configuration evidence that
+    /// the current native read path does not yet collect.
+    pub fn requires_verified_ecu_scale(self) -> bool {
+        matches!(self, Self::ManifoldAbsolutePressure | Self::MassAirFlow)
     }
 
     /// Shared scaling for validated data bytes; legacy callers retain their
@@ -49,10 +67,17 @@ impl LivePid {
         let (value, unit) = match (self, bytes) {
             (Self::EngineLoad, [a]) => (f32::from(*a) / 2.55, Unit::Percent),
             (Self::CoolantTemperature, [a]) => (f32::from(*a) - 40.0, Unit::Celsius),
+            (Self::ManifoldAbsolutePressure, [a]) => (f32::from(*a), Unit::KiloPascal),
             (Self::EngineSpeed, [a, b]) => {
                 (f32::from(u16::from_be_bytes([*a, *b])) / 4.0, Unit::RPM)
             }
             (Self::VehicleSpeed, [a]) => (f32::from(*a), Unit::KilometersPerHour),
+            (Self::IntakeAirTemperature, [a]) => (f32::from(*a) - 40.0, Unit::Celsius),
+            (Self::MassAirFlow, [a, b]) => (
+                f32::from(u16::from_be_bytes([*a, *b])) / 100.0,
+                Unit::GramsPerSecond,
+            ),
+            (Self::ThrottlePosition, [a]) => (f32::from(*a) * (100.0 / 255.0), Unit::Percent),
             _ => return None,
         };
         Some(Scalar::new(value, unit, preferences))
@@ -98,7 +123,7 @@ pub(crate) fn decode_can_read(
     if expected.is_empty() {
         return Err(LiveReadError::NotReportedSupported);
     }
-    if matches!(raw.trim_ascii(), "NO DATA" | "NODATA") {
+    if crate::response::is_explicit_no_data(raw) {
         return Err(LiveReadError::NoData);
     }
     let mut readings = Vec::new();
@@ -151,7 +176,7 @@ mod tests {
     const OTHER: EcuSource = EcuSource::Can11(0x7E9);
 
     #[test]
-    fn four_standard_measurements_preserve_scaling_and_units() {
+    fn eight_standard_measurements_preserve_scaling_and_units() {
         for (pid, raw, value, unit) in [
             (LivePid::EngineLoad, "7E8 03 41 04 FF", 100.0, Unit::Percent),
             (
@@ -172,6 +197,30 @@ mod tests {
                 100.0,
                 Unit::KilometersPerHour,
             ),
+            (
+                LivePid::ManifoldAbsolutePressure,
+                "7E8 03 41 0B 64",
+                100.0,
+                Unit::KiloPascal,
+            ),
+            (
+                LivePid::IntakeAirTemperature,
+                "7E8 03 41 0F 40",
+                24.0,
+                Unit::Celsius,
+            ),
+            (
+                LivePid::MassAirFlow,
+                "7E8 04 41 10 13 88",
+                50.0,
+                Unit::GramsPerSecond,
+            ),
+            (
+                LivePid::ThrottlePosition,
+                "7E8 03 41 11 FF",
+                100.0,
+                Unit::Percent,
+            ),
         ] {
             let result = decode_can_read(raw, pid, &[ECU]).expect("reading");
             assert_eq!(result.pid, pid);
@@ -180,6 +229,43 @@ mod tests {
             assert_eq!(result.readings[0].value.unit, unit);
             assert!(result.missing_sources.is_empty());
         }
+    }
+
+    #[test]
+    fn added_measurements_accept_real_zero_and_reject_wrong_payload_widths() {
+        for (pid, raw, unit) in [
+            (
+                LivePid::ManifoldAbsolutePressure,
+                "7E8 03 41 0B 00",
+                Unit::KiloPascal,
+            ),
+            (
+                LivePid::IntakeAirTemperature,
+                "7E8 03 41 0F 28",
+                Unit::Celsius,
+            ),
+            (
+                LivePid::MassAirFlow,
+                "7E8 04 41 10 00 00",
+                Unit::GramsPerSecond,
+            ),
+            (LivePid::ThrottlePosition, "7E8 03 41 11 00", Unit::Percent),
+        ] {
+            let result = decode_can_read(raw, pid, &[ECU]).expect("valid zero measurement");
+            assert_eq!(result.readings[0].value.value, 0.0);
+            assert_eq!(result.readings[0].value.unit, unit);
+        }
+
+        for pid in [
+            LivePid::ManifoldAbsolutePressure,
+            LivePid::IntakeAirTemperature,
+            LivePid::MassAirFlow,
+            LivePid::ThrottlePosition,
+        ] {
+            assert!(pid.decode_data(&[], None).is_none());
+            assert!(pid.decode_data(&[1, 2, 3], None).is_none());
+        }
+        assert!(LivePid::MassAirFlow.decode_data(&[1], None).is_none());
     }
 
     #[test]
@@ -192,6 +278,7 @@ mod tests {
             [ECU]
         );
         assert!(expected_sources(inventory.ecus(), LivePid::VehicleSpeed).is_empty());
+        assert!(expected_sources(inventory.ecus(), LivePid::ManifoldAbsolutePressure).is_empty());
     }
 
     #[test]
