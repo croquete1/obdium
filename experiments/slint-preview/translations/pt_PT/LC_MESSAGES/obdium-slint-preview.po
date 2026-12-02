@@ -68,6 +68,42 @@ msgstr "Permanente"
 msgid "DTC category"
 msgstr "Categoria de DTC"
 
+msgid "Confirmed DTCs — observed responses"
+msgstr "DTCs confirmados — respostas observadas"
+
+msgid "Pending DTCs — observed responses"
+msgstr "DTCs pendentes — respostas observadas"
+
+msgid "Permanent DTCs — observed responses"
+msgstr "DTCs permanentes — respostas observadas"
+
+msgid "No validated ECU replies"
+msgstr "Não foi validada nenhuma resposta de ECU"
+
+msgid "{}: Zero codes reported"
+msgstr "{}: Zero códigos comunicados"
+
+msgid "{}: {}"
+msgstr "{}: {}"
+
+msgid "{}: {} (+{} more)"
+msgstr "{}: {} (+{} adicionais)"
+
+msgid "{}: no reply"
+msgstr "{}: sem resposta"
+
+msgid "OBSERVED RESPONSE — not a complete vehicle health report"
+msgstr "RESPOSTA OBSERVADA — não constitui um relatório completo do estado do veículo"
+
+msgid "SYNTHETIC EXAMPLE — not vehicle data"
+msgstr "EXEMPLO SINTÉTICO — não são dados do veículo"
+
+msgid "Response batch completed {} second ago"
+msgstr "Conjunto de respostas concluído há {} segundo"
+
+msgid "Response batch completed {} seconds ago"
+msgstr "Conjunto de respostas concluído há {} segundos"
+
 msgid "Read selected DTC category once"
 msgstr "Ler uma vez a categoria de DTC selecionada"
 
