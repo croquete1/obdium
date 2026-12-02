@@ -9,12 +9,13 @@ use crate::dtc_transaction::{
 };
 use crate::isotp::CanId;
 use crate::live_data::{decode_can_read, expected_sources, LivePid, LiveRead, LiveReadError};
-use crate::pid_support::{EcuSource, Pid00Inventory};
-use crate::protocol::ProtocolSelection;
+use crate::pid_support::{EcuPid00, EcuSource, Pid00Inventory};
+use crate::protocol::{ObdProtocol, ProtocolSelection};
 use crate::readiness::{
     decode_can_readiness_transaction, ReadinessDecodeError, ReadinessRead, ReadinessReadStatus,
 };
 use crate::runtime_paths::RuntimePaths;
+use crate::vin_transaction::{decode_elm_vin_transaction, VinTransactionError};
 use crate::{Command, Error, OBD};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -52,6 +53,8 @@ pub enum NativeReadError {
     Live(#[from] LiveReadError),
     #[error("Readiness response failed validation: {0}")]
     Readiness(#[from] ReadinessDecodeError),
+    #[error("VIN response failed validation: {0}")]
+    Vin(#[from] VinTransactionError),
     #[error("Unexpected responding ECU: {0:?}")]
     UnexpectedSource(EcuSource),
 }
@@ -65,10 +68,38 @@ pub struct DtcRead {
     pub missing_sources: Vec<EcuSource>,
 }
 
+pub use crate::vin_transaction::VinRead;
+
 /// Exclusive owner of the existing diagnostic engine. The raw engine is
 /// deliberately not exposed to callers of this read-only service API.
 pub struct NativeAdapter {
     obd: OBD,
+    read_capabilities: Option<ReadCapabilities>,
+}
+
+#[derive(Clone)]
+struct ReadCapabilities {
+    protocol: ObdProtocol,
+    ecus: Vec<EcuPid00>,
+}
+
+impl ReadCapabilities {
+    fn from_inventory(inventory: &Pid00Inventory) -> Self {
+        Self {
+            protocol: inventory.protocol(),
+            ecus: inventory.ecus().to_vec(),
+        }
+    }
+
+    fn expected_can_sources(&self) -> Result<Vec<EcuSource>, NativeReadError> {
+        if self.protocol.can_parameters().is_none() {
+            return Err(NativeReadError::UnsupportedProtocol);
+        }
+        if self.ecus.is_empty() {
+            return Err(NativeReadError::ProbeRequired);
+        }
+        Ok(self.ecus.iter().map(EcuPid00::source).collect())
+    }
 }
 
 impl Default for NativeAdapter {
@@ -79,18 +110,23 @@ impl Default for NativeAdapter {
 
 impl NativeAdapter {
     pub fn new() -> Self {
-        Self { obd: OBD::new() }
+        Self {
+            obd: OBD::new(),
+            read_capabilities: None,
+        }
     }
 
     pub fn new_with_runtime_paths(runtime_paths: RuntimePaths) -> Self {
         Self {
             obd: OBD::new_with_runtime_paths(runtime_paths),
+            read_capabilities: None,
         }
     }
 
     pub(crate) fn with_shutdown(shutdown: Arc<AtomicBool>) -> Self {
         Self {
             obd: OBD::with_shutdown(shutdown),
+            read_capabilities: None,
         }
     }
 
@@ -100,6 +136,7 @@ impl NativeAdapter {
     ) -> Self {
         Self {
             obd: OBD::with_shutdown_and_runtime_paths(shutdown, runtime_paths),
+            read_capabilities: None,
         }
     }
 
@@ -123,26 +160,35 @@ impl NativeAdapter {
         self.obd.is_connected()
     }
 
-    /// Explicit initial read-only probe. The checkpoint belongs to this adapter,
-    /// is cleared on disconnect or another command, and is not a liveness promise.
+    /// Explicit read-only probe. Its source inventory is scoped to this adapter
+    /// and cleared on disconnect or a new probe; it does not promise liveness.
     pub fn probe_capabilities(&mut self) -> Result<&Pid00Inventory, NativeReadError> {
         if !self.is_adapter_configured() {
+            self.read_capabilities = None;
             return Err(NativeReadError::Disconnected);
         }
-        self.obd
+        self.read_capabilities = None;
+        let inventory = self
+            .obd
             .refresh_current_pid00()
-            .map_err(NativeReadError::Transport)
+            .map_err(NativeReadError::Transport)?;
+        self.read_capabilities = Some(ReadCapabilities::from_inventory(inventory));
+        Ok(inventory)
     }
 
-    /// Read one DTC status using a fresh checkpoint and existing CAN decoder.
-    /// The checkpoint is consumed by dispatch; no retries or automatic probe.
+    /// Read one DTC status using this adapter session's last explicit probe.
+    /// No retries or automatic probe; a failed response is not an empty result.
     /// Result covers observed responding ECUs only, not every ECU in the vehicle.
     /// The caller must enforce session identity, timing and publication rules.
     pub fn read_can_dtcs(&mut self, service: DtcService) -> Result<DtcRead, NativeReadError> {
         if !self.is_adapter_configured() {
             return Err(NativeReadError::Disconnected);
         }
-        let expected = expected_can_sources(self.obd.current_pid00())?;
+        let expected = self
+            .read_capabilities
+            .as_ref()
+            .ok_or(NativeReadError::ProbeRequired)?
+            .expected_can_sources()?;
         read_dtcs(&expected, service, |command| {
             self.obd.send_command(&mut Command::new_svc(command))?;
             self.obd
@@ -153,20 +199,19 @@ impl NativeAdapter {
     }
 
     /// Read one supported standard measurement, preserving ECU provenance.
-    /// Like DTC reads, this consumes the checkpoint and requires a fresh probe
-    /// before a subsequent command. No automatic polling or retries.
+    /// Uses the last explicit session probe; it does not auto-probe or retry.
     pub fn read_can_live(&mut self, pid: LivePid) -> Result<LiveRead, NativeReadError> {
         if !self.is_adapter_configured() {
             return Err(NativeReadError::Disconnected);
         }
-        let inventory = self
-            .obd
-            .current_pid00()
+        let capabilities = self
+            .read_capabilities
+            .as_ref()
             .ok_or(NativeReadError::ProbeRequired)?;
-        if inventory.protocol().can_parameters().is_none() {
+        if capabilities.protocol.can_parameters().is_none() {
             return Err(NativeReadError::UnsupportedProtocol);
         }
-        let expected = expected_sources(inventory, pid);
+        let expected = expected_sources(&capabilities.ecus, pid);
         read_live(&expected, pid, |command| {
             self.obd.send_command(&mut Command::new_pid(command))?;
             self.obd
@@ -182,20 +227,20 @@ impl NativeAdapter {
         if !self.is_adapter_configured() {
             return Err(NativeReadError::Disconnected);
         }
-        let inventory = self
-            .obd
-            .current_pid00()
+        let capabilities = self
+            .read_capabilities
+            .as_ref()
             .ok_or(NativeReadError::ProbeRequired)?;
-        if inventory.protocol().can_parameters().is_none() {
+        if capabilities.protocol.can_parameters().is_none() {
             return Err(NativeReadError::UnsupportedProtocol);
         }
-        if inventory.ecus().is_empty() {
+        if capabilities.ecus.is_empty() {
             return Err(NativeReadError::ProbeRequired);
         }
 
         let mut supported_sources = Vec::new();
         let mut unsupported_sources = Vec::new();
-        for ecu in inventory.ecus() {
+        for ecu in &capabilities.ecus {
             match ecu.support(0x01) {
                 crate::pid_support::PidSupport::ReportedSupported => {
                     supported_sources.push(ecu.source());
@@ -218,7 +263,27 @@ impl NativeAdapter {
         })
     }
 
+    /// Read Mode 09 PID 02 once and preserve each validated ECU reply.
+    /// Uses this adapter session's last explicit PID 00 probe; VIN values stay
+    /// in memory only.
+    pub fn read_can_vin(&mut self) -> Result<VinRead, NativeReadError> {
+        if !self.is_adapter_configured() {
+            return Err(NativeReadError::Disconnected);
+        }
+        let expected = self
+            .read_capabilities
+            .as_ref()
+            .ok_or(NativeReadError::ProbeRequired)?
+            .expected_can_sources()?;
+        read_vin(&expected, |command| {
+            self.obd.send_command(&mut Command::new_pid(command))?;
+            let response = self.obd.get_at_response()?;
+            response.raw_response.ok_or(Error::InvalidResponse)
+        })
+    }
+
     pub fn disconnect(&mut self) {
+        self.read_capabilities = None;
         self.obd.disconnect();
     }
 }
@@ -281,17 +346,30 @@ fn read_readiness(
     })
 }
 
-fn expected_can_sources(
-    inventory: Option<&Pid00Inventory>,
-) -> Result<Vec<EcuSource>, NativeReadError> {
-    let inventory = inventory.ok_or(NativeReadError::ProbeRequired)?;
-    if inventory.protocol().can_parameters().is_none() {
-        return Err(NativeReadError::UnsupportedProtocol);
-    }
-    if inventory.ecus().is_empty() {
+fn read_vin(
+    expected: &[EcuSource],
+    request: impl FnOnce(&[u8; 4]) -> Result<String, Error>,
+) -> Result<VinRead, NativeReadError> {
+    if expected.is_empty() {
         return Err(NativeReadError::ProbeRequired);
     }
-    Ok(inventory.ecus().iter().map(|ecu| ecu.source()).collect())
+    let raw = match request(b"0902") {
+        Ok(raw) => raw,
+        Err(Error::NoData) => return Ok(VinRead::no_data(expected)),
+        Err(error) => return Err(NativeReadError::Transport(error)),
+    };
+    let raw = strip_searching_status_lines(&raw);
+    if matches!(raw.trim_ascii(), "NO DATA" | "NODATA") {
+        return Ok(VinRead::no_data(expected));
+    }
+    Ok(decode_elm_vin_transaction(&raw, expected)?)
+}
+
+fn strip_searching_status_lines(raw: &str) -> String {
+    raw.split(['\r', '\n'])
+        .filter(|line| line.trim() != "SEARCHING...")
+        .collect::<Vec<_>>()
+        .join("\r")
 }
 
 fn read_dtcs(
@@ -371,6 +449,7 @@ fn connect_selected(
 mod tests {
     use super::*;
     use crate::adapter_discovery::discover_with;
+    use crate::vin_transaction::VinReadStatus;
     use std::num::NonZeroU32;
 
     fn inventory(names: &[&str]) -> SerialPortInventory {
@@ -415,14 +494,14 @@ mod tests {
             adapter.read_can_readiness(),
             Err(NativeReadError::Disconnected)
         ));
+        assert!(matches!(
+            adapter.read_can_vin(),
+            Err(NativeReadError::Disconnected)
+        ));
     }
 
     #[test]
     fn missing_checkpoint_never_dispatches() {
-        assert!(matches!(
-            expected_can_sources(None),
-            Err(NativeReadError::ProbeRequired)
-        ));
         assert!(matches!(
             read_dtcs(&[], DtcService::Confirmed, |_| panic!("must not dispatch")),
             Err(NativeReadError::ProbeRequired)
@@ -510,6 +589,69 @@ mod tests {
     }
 
     #[test]
+    fn vin_read_sends_only_mode_09_pid_02_and_preserves_every_ecu() {
+        let expected = [
+            EcuSource::Can11(0x7E8),
+            EcuSource::Can11(0x7E9),
+            EcuSource::Can11(0x7EA),
+        ];
+        let first = vin_reply("7E8", b'A');
+        let second = vin_reply("7E9", b'B');
+        let raw = [
+            "SEARCHING...",
+            first[0].as_str(),
+            second[0].as_str(),
+            first[1].as_str(),
+            second[1].as_str(),
+            first[2].as_str(),
+            second[2].as_str(),
+        ]
+        .join("\r");
+        let result = read_vin(&expected, |command| {
+            assert_eq!(command, b"0902");
+            Ok(raw)
+        })
+        .expect("validated synthetic VIN replies");
+
+        assert_eq!(result.status(), VinReadStatus::Observed);
+        assert_eq!(result.replies().len(), 2);
+        assert_eq!(result.replies()[0].source(), expected[0]);
+        assert_eq!(result.replies()[0].vin().as_str().as_bytes(), &[b'A'; 17]);
+        assert_eq!(result.replies()[1].source(), expected[1]);
+        assert_eq!(result.replies()[1].vin().as_str().as_bytes(), &[b'B'; 17]);
+        assert_eq!(result.missing_sources(), [expected[2]]);
+    }
+
+    #[test]
+    fn vin_no_data_and_transport_failure_remain_distinct() {
+        let expected = [EcuSource::Can11(0x7E8)];
+        let no_data = read_vin(&expected, |command| {
+            assert_eq!(command, b"0902");
+            Ok("SEARCHING...\rNO DATA".into())
+        })
+        .expect("explicit adapter no-data response");
+        assert_eq!(no_data.status(), VinReadStatus::NoData);
+        assert!(no_data.replies().is_empty());
+        assert_eq!(no_data.missing_sources(), expected);
+
+        assert!(matches!(
+            read_vin(&expected, |_| Err(Error::ReplyIdleTimeout)),
+            Err(NativeReadError::Transport(Error::ReplyIdleTimeout))
+        ));
+        let core_no_data =
+            read_vin(&expected, |_| Err(Error::NoData)).expect("core's explicit NO DATA result");
+        assert_eq!(core_no_data.status(), VinReadStatus::NoData);
+    }
+
+    #[test]
+    fn vin_read_without_a_probe_never_dispatches() {
+        assert!(matches!(
+            read_vin(&[], |_| panic!("VIN query must require a probe")),
+            Err(NativeReadError::ProbeRequired)
+        ));
+    }
+
+    #[test]
     fn extended_can_live_read_keeps_source_and_missing_peer() {
         let source = EcuSource::Can29(0x18DAF110);
         let peer = EcuSource::Can29(0x18DAF111);
@@ -529,8 +671,9 @@ mod tests {
         let raw = "7E8 06 41 00 80 00 00 00\r7E9 06 41 00 00 00 00 00";
         let inventory =
             Pid00Inventory::from_probe(confirm_automatic_probe(report, raw).expect("probe"));
+        let capabilities = ReadCapabilities::from_inventory(&inventory);
         assert_eq!(
-            expected_can_sources(Some(&inventory)).expect("sources"),
+            capabilities.expected_can_sources().expect("sources"),
             [EcuSource::Can11(0x7E8), EcuSource::Can11(0x7E9)]
         );
     }
@@ -545,10 +688,28 @@ mod tests {
                 bitmap: [0; 4],
             }],
         ));
+        let capabilities = ReadCapabilities::from_inventory(&inventory);
         assert!(matches!(
-            expected_can_sources(Some(&inventory)),
+            capabilities.expected_can_sources(),
             Err(NativeReadError::UnsupportedProtocol)
         ));
+    }
+
+    fn vin_reply(identifier: &str, value: u8) -> [String; 3] {
+        let mut payload = vec![0x49, 0x02, 0x01];
+        payload.extend([value; 17]);
+        let bytes = |values: &[u8]| {
+            values
+                .iter()
+                .map(|byte| format!("{byte:02X}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        [
+            format!("{identifier} 10 14 {}", bytes(&payload[..6])),
+            format!("{identifier} 21 {}", bytes(&payload[6..13])),
+            format!("{identifier} 22 {}", bytes(&payload[13..])),
+        ]
     }
 
     #[test]

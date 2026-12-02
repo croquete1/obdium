@@ -12,6 +12,7 @@ use obdium::dtc_transaction::DtcService;
 use obdium::live_data::LivePid;
 use obdium::preview_services::{session, worker};
 use obdium::scalar::UnitPreferences;
+use obdium::vin_transaction::VinReadStatus;
 use obdium::{RuntimePaths, OBD};
 use ports::{format_names, format_target, prepare_target, PortScan, ScanPoll};
 use preferences::{PreferencesError, PreferencesStore, UiLanguage};
@@ -440,6 +441,35 @@ fn render_native_session(
         )
         .into(),
     );
+    let vin_read = session.vin_read();
+    ui.set_vin_result_present(vin_read.is_some());
+    ui.set_vin_no_data(vin_read.is_some_and(|read| read.status() == VinReadStatus::NoData));
+    ui.set_vin_replies(ModelRc::new(VecModel::from(
+        vin_read
+            .into_iter()
+            .flat_map(|read| read.replies())
+            .map(|reply| EcuVinRow {
+                source: diagnostic_view::source_text(reply.source()).into(),
+                value: reply.vin().as_str().into(),
+            })
+            .collect::<Vec<_>>(),
+    )));
+    ui.set_vin_missing_sources(ModelRc::new(VecModel::from(
+        vin_read
+            .into_iter()
+            .flat_map(|read| read.missing_sources())
+            .copied()
+            .map(|source| SharedString::from(diagnostic_view::source_text(source)))
+            .collect::<Vec<_>>(),
+    )));
+    if let Some(observed_at) = session.vin_observed_at() {
+        let age_seconds = now.saturating_duration_since(observed_at).as_secs();
+        ui.set_vin_age_value(age_seconds.to_string().into());
+        ui.set_vin_age_singular(age_seconds == 1);
+    } else {
+        ui.set_vin_age_value("".into());
+        ui.set_vin_age_singular(false);
+    }
     ui.set_connection_ready(has_target && session.can_connect() && !demo_active);
     ui.set_probe_available(session.can_probe());
     ui.set_live_selection_available(
@@ -450,6 +480,7 @@ fn render_native_session(
     ui.set_live_read_available(selected_pid.is_some_and(|pid| session.can_read_live(pid)));
     ui.set_dtc_read_available(session.can_read_dtcs());
     ui.set_readiness_read_available(session.can_read_readiness());
+    ui.set_vin_read_available(session.can_read_vin());
     ui.set_disconnect_available(session.can_disconnect());
     ui.set_cancel_available(session.can_cancel());
     ui.set_selection_available(ports_available && session.can_connect());
@@ -571,6 +602,7 @@ enum SmokePhase {
     WorkerProbe(u64),
     WorkerLive(u64),
     WorkerDtcs(u64),
+    WorkerVin(u64),
     WorkerShutdown,
     Startup,
     FirstSample,
@@ -690,6 +722,24 @@ fn start_window_smoke(
                                 && matches!(
                                     reply.result,
                                     DiagnosticResult::Dtcs(Err(NativeReadError::Disconnected))
+                                ) =>
+                        {
+                            if let Ok(sequence) = native.submit(DiagnosticRequest::ReadVin) {
+                                next = Some(SmokePhase::WorkerVin(sequence));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                SmokePhase::WorkerVin(sequence) if smoke_idle(&ui) => {
+                    let mut native = native.borrow_mut();
+                    match native.poll() {
+                        Ok(None) => next = Some(current),
+                        Ok(Some(reply))
+                            if reply.sequence == sequence
+                                && matches!(
+                                    reply.result,
+                                    DiagnosticResult::Vin(Err(NativeReadError::Disconnected))
                                 ) =>
                         {
                             native.begin_shutdown();
@@ -1309,6 +1359,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let callback_inventory = Rc::clone(&port_inventory);
     let callback_scan = Rc::clone(&port_scan);
     let callback_unit_preferences = Rc::clone(&unit_preferences);
+    ui.on_read_vin(move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        let mut session = callback_session.borrow_mut();
+        let error = session.read_vin().err().map(session_error_status);
+        render_native_session(
+            &ui,
+            &session,
+            callback_prepared.borrow().is_some(),
+            ui.get_demo_active(),
+            native_view_options(
+                &callback_inventory.borrow(),
+                callback_scan.borrow().is_some(),
+                !smoke,
+            ),
+            callback_unit_preferences.get(),
+        );
+        if let Some(error) = error {
+            ui.set_native_status(error.into());
+        }
+    });
+
+    let weak = ui.as_weak();
+    let callback_session = Rc::clone(&native_session);
+    let callback_prepared = Rc::clone(&prepared_target);
+    let callback_inventory = Rc::clone(&port_inventory);
+    let callback_scan = Rc::clone(&port_scan);
+    let callback_unit_preferences = Rc::clone(&unit_preferences);
     ui.on_disconnect_adapter(move || {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -1528,7 +1607,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err(std::io::Error::other("Native window smoke check failed").into());
         }
         println!(
-            "Native window smoke passed: offline diagnostic worker, startup, repeat, cancellation, restart, staleness and shutdown"
+            "Native window smoke passed: disconnected probe/live/DTC/VIN guards, startup, repeat, cancellation, restart, staleness and shutdown"
         );
     }
     Ok(())

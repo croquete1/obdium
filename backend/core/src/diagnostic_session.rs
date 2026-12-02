@@ -6,7 +6,7 @@
 //! session until another probe, disconnect or failure clears it. Any failed
 //! request closes the session before another connection can be attempted.
 
-use crate::adapter_connection::DtcRead;
+use crate::adapter_connection::{DtcRead, VinRead};
 use crate::adapter_discovery::ConnectionTarget;
 use crate::diagnostic_worker::{
     CapabilitySnapshot, DiagnosticCompletion, DiagnosticRequest, DiagnosticResult,
@@ -30,6 +30,7 @@ pub enum DiagnosticSessionPhase {
     ReadingLive,
     ReadingDtcs,
     ReadingReadiness,
+    ReadingVin,
     Disconnecting,
     Stopping,
 }
@@ -103,6 +104,7 @@ enum Operation {
     Live(LivePid),
     Dtcs(DtcService),
     Readiness,
+    Vin,
     Disconnect(DisconnectKind),
 }
 
@@ -131,6 +133,8 @@ pub struct DiagnosticSession {
     dtc_observed_at: Option<Instant>,
     readiness_read: Option<ReadinessRead>,
     readiness_observed_at: Option<Instant>,
+    vin_read: Option<VinRead>,
+    vin_observed_at: Option<Instant>,
     after_shutdown: DiagnosticSessionNotice,
     closing: bool,
 }
@@ -169,6 +173,8 @@ impl DiagnosticSession {
             dtc_observed_at: None,
             readiness_read: None,
             readiness_observed_at: None,
+            vin_read: None,
+            vin_observed_at: None,
             after_shutdown: DiagnosticSessionNotice::Disconnected,
             closing: false,
         }
@@ -216,6 +222,14 @@ impl DiagnosticSession {
 
     pub fn readiness_observed_at(&self) -> Option<Instant> {
         self.readiness_observed_at
+    }
+
+    pub fn vin_read(&self) -> Option<&VinRead> {
+        self.vin_read.as_ref()
+    }
+
+    pub fn vin_observed_at(&self) -> Option<Instant> {
+        self.vin_observed_at
     }
 
     pub fn is_closing(&self) -> bool {
@@ -266,6 +280,15 @@ impl DiagnosticSession {
                     snapshot.reported_pid_support(source, 0x01) == PidSupport::ReportedSupported
                 })
         })
+    }
+
+    pub fn can_read_vin(&self) -> bool {
+        self.phase == DiagnosticSessionPhase::Connected
+            && self.pending.is_none()
+            && self
+                .capabilities
+                .as_ref()
+                .is_some_and(|snapshot| snapshot.protocol.can_parameters().is_some())
     }
 
     pub fn can_disconnect(&self) -> bool {
@@ -368,6 +391,23 @@ impl DiagnosticSession {
             DiagnosticRequest::ReadReadiness,
             Operation::Readiness,
             DiagnosticSessionPhase::ReadingReadiness,
+            DiagnosticSessionNotice::Reading,
+        )
+    }
+
+    pub fn read_vin(&mut self) -> Result<(), DiagnosticSessionError> {
+        self.require_phase(DiagnosticSessionPhase::Connected)?;
+        let Some(snapshot) = self.capabilities.as_ref() else {
+            return Err(DiagnosticSessionError::MissingCapabilitySnapshot);
+        };
+        if snapshot.protocol.can_parameters().is_none() {
+            return Err(DiagnosticSessionError::UnsupportedProtocol);
+        }
+        self.clear_read_results();
+        self.dispatch(
+            DiagnosticRequest::ReadVin,
+            Operation::Vin,
+            DiagnosticSessionPhase::ReadingVin,
             DiagnosticSessionNotice::Reading,
         )
     }
@@ -558,6 +598,13 @@ impl DiagnosticSession {
             (Operation::Readiness, DiagnosticResult::Readiness(Err(_))) => {
                 self.cleanup_failure();
             }
+            (Operation::Vin, DiagnosticResult::Vin(Ok(read))) => {
+                self.vin_read = Some(read);
+                self.vin_observed_at = Some(observed_at);
+                self.phase = DiagnosticSessionPhase::Connected;
+                self.notice = DiagnosticSessionNotice::ReadComplete;
+            }
+            (Operation::Vin, DiagnosticResult::Vin(Err(_))) => self.cleanup_failure(),
             (Operation::Disconnect(kind), DiagnosticResult::Disconnected) => {
                 self.clear_results();
                 self.phase = DiagnosticSessionPhase::Disconnected;
@@ -597,6 +644,8 @@ impl DiagnosticSession {
         self.dtc_observed_at = None;
         self.readiness_read = None;
         self.readiness_observed_at = None;
+        self.vin_read = None;
+        self.vin_observed_at = None;
     }
 
     fn start_shutdown(&mut self, after_shutdown: DiagnosticSessionNotice) {
@@ -774,6 +823,31 @@ mod tests {
             missing_sources: Vec::new(),
             unsupported_sources: Vec::new(),
         }
+    }
+
+    fn vin_read() -> VinRead {
+        let mut payload = vec![0x49, 0x02, 0x01];
+        payload.extend([b'A'; 17]);
+        let raw = format!(
+            "7E8 10 14 {}\r7E8 21 {}\r7E8 22 {}",
+            payload[..6]
+                .iter()
+                .map(|byte| format!("{byte:02X}"))
+                .collect::<Vec<_>>()
+                .join(" "),
+            payload[6..13]
+                .iter()
+                .map(|byte| format!("{byte:02X}"))
+                .collect::<Vec<_>>()
+                .join(" "),
+            payload[13..]
+                .iter()
+                .map(|byte| format!("{byte:02X}"))
+                .collect::<Vec<_>>()
+                .join(" "),
+        );
+        crate::vin_transaction::decode_elm_vin_transaction(&raw, &[EcuSource::Can11(0x7E8)])
+            .expect("synthetic VIN read")
     }
 
     fn rpm_read() -> LiveRead {
@@ -1007,6 +1081,68 @@ mod tests {
     }
 
     #[test]
+    fn vin_read_requires_probe_keeps_observation_then_clears_on_disconnect() {
+        let (mut session, state) = session_with_fake();
+        assert_eq!(
+            session.read_vin(),
+            Err(DiagnosticSessionError::InvalidState)
+        );
+        session.connect(target()).expect("connect request");
+        complete_connect(&mut session, &state);
+        assert!(!session.can_read_vin());
+        assert_eq!(
+            session.read_vin(),
+            Err(DiagnosticSessionError::MissingCapabilitySnapshot)
+        );
+
+        session.probe().expect("explicit capability probe");
+        complete_probe(&mut session, &state);
+        assert!(session.can_read_vin());
+        session.read_vin().expect("explicit Mode 09 request");
+        assert_eq!(session.phase(), DiagnosticSessionPhase::ReadingVin);
+        assert!(matches!(
+            &state.borrow().requests[2].1,
+            DiagnosticRequest::ReadVin
+        ));
+
+        let sequence = last_sequence(&state);
+        complete(&state, sequence, DiagnosticResult::Vin(Ok(vin_read())));
+        assert!(session.poll());
+        let read = session.vin_read().expect("observed VIN result");
+        assert_eq!(read.replies().len(), 1);
+        assert_eq!(read.replies()[0].source(), EcuSource::Can11(0x7E8));
+        assert!(session.vin_observed_at().is_some());
+
+        session.disconnect().expect("explicit disconnect");
+        assert!(session.vin_read().is_none());
+        assert!(session.vin_observed_at().is_none());
+        let sequence = last_sequence(&state);
+        complete(&state, sequence, DiagnosticResult::Disconnected);
+        assert!(session.poll());
+        assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
+    }
+
+    #[test]
+    fn cancelled_vin_read_cannot_publish_its_late_result() {
+        let (mut session, state) = session_with_fake();
+        session.connect(target()).expect("connect request");
+        complete_connect(&mut session, &state);
+        session.probe().expect("explicit capability probe");
+        complete_probe(&mut session, &state);
+        session.read_vin().expect("explicit VIN read");
+        let sequence = last_sequence(&state);
+
+        session.cancel().expect("cancel VIN read");
+        complete(&state, sequence, DiagnosticResult::Vin(Ok(vin_read())));
+        assert!(session.vin_read().is_none());
+        assert!(session.vin_observed_at().is_none());
+        assert!(!session.poll());
+        state.borrow_mut().shutdown_complete = true;
+        assert!(session.poll());
+        assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
+    }
+
+    #[test]
     fn failed_read_clears_evidence_and_disconnects_before_another_action() {
         let (mut session, state) = session_with_fake();
         session.connect(target()).expect("connect request");
@@ -1160,6 +1296,7 @@ mod tests {
                 | DiagnosticRequest::ReadLive(_)
                 | DiagnosticRequest::ReadDtcs(_)
                 | DiagnosticRequest::ReadReadiness
+                | DiagnosticRequest::ReadVin
                 | DiagnosticRequest::Disconnect
         )));
     }
