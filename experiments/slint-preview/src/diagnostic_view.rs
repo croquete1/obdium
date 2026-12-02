@@ -31,6 +31,10 @@ pub(crate) enum CapabilityPidName {
     CoolantTemperature,
     EngineSpeed,
     VehicleSpeed,
+    IntakeAirTemperature,
+    ManifoldAbsolutePressure,
+    MassAirFlow,
+    ThrottlePosition,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,8 +42,10 @@ pub(crate) enum CapabilitySupportStatus {
     Supported,
     Unsupported,
     Unknown,
+    ScaleUnverified,
 }
 
+#[derive(Clone)]
 pub(crate) struct CapabilityDetailRow {
     pub kind: CapabilityDetailKind,
     pub source: String,
@@ -175,8 +181,12 @@ fn canonical_live_unit(pid: LivePid) -> Unit {
     match pid {
         LivePid::EngineLoad => Unit::Percent,
         LivePid::CoolantTemperature => Unit::Celsius,
+        LivePid::ManifoldAbsolutePressure => Unit::KiloPascal,
         LivePid::EngineSpeed => Unit::RPM,
         LivePid::VehicleSpeed => Unit::KilometersPerHour,
+        LivePid::IntakeAirTemperature => Unit::Celsius,
+        LivePid::MassAirFlow => Unit::GramsPerSecond,
+        LivePid::ThrottlePosition => Unit::Percent,
     }
 }
 
@@ -194,6 +204,7 @@ pub(crate) enum LiveDisplayKind {
     Value,
     InvalidMeasurement,
     NoReply,
+    UnverifiedScale,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -210,6 +221,10 @@ pub(crate) fn live_pid_index(pid: LivePid) -> i32 {
         LivePid::CoolantTemperature => 1,
         LivePid::EngineSpeed => 2,
         LivePid::VehicleSpeed => 3,
+        LivePid::IntakeAirTemperature => 4,
+        LivePid::ManifoldAbsolutePressure => 5,
+        LivePid::MassAirFlow => 6,
+        LivePid::ThrottlePosition => 7,
     }
 }
 
@@ -217,6 +232,14 @@ pub(crate) fn live_display_rows(
     read: &LiveRead,
     preferences: UnitPreferences,
 ) -> Vec<LiveDisplayRow> {
+    if read.pid.requires_verified_ecu_scale() {
+        return vec![LiveDisplayRow {
+            source: String::new(),
+            value: String::new(),
+            unit: String::new(),
+            kind: LiveDisplayKind::UnverifiedScale,
+        }];
+    }
     let canonical_unit = canonical_live_unit(read.pid);
     let unit = preferred_live_unit(read.pid, preferences);
     let mut rows = Vec::new();
@@ -271,9 +294,16 @@ fn format_synthetic_live_read(read: &LiveRead, preferences: UnitPreferences) -> 
     let label = match read.pid {
         LivePid::EngineLoad => "Engine load",
         LivePid::CoolantTemperature => "Coolant temperature",
+        LivePid::ManifoldAbsolutePressure => "Intake manifold absolute pressure",
         LivePid::EngineSpeed => "Engine speed",
         LivePid::VehicleSpeed => "Vehicle speed",
+        LivePid::IntakeAirTemperature => "Intake air temperature",
+        LivePid::MassAirFlow => "Mass air flow",
+        LivePid::ThrottlePosition => "Throttle position",
     };
+    if read.pid.requires_verified_ecu_scale() {
+        return format!("{label} — unavailable: per-ECU scale has not been verified");
+    }
     let mut lines = vec![format!("{label} — observed responses")];
     for row in live_display_rows(read, preferences) {
         match row.kind {
@@ -287,16 +317,66 @@ fn format_synthetic_live_read(read: &LiveRead, preferences: UnitPreferences) -> 
                 lines.push(format!("{}: invalid measurement", row.source));
             }
             LiveDisplayKind::NoReply => lines.push(format!("{}: no reply", row.source)),
+            LiveDisplayKind::UnverifiedScale => {
+                lines.push(
+                    "Measurement unavailable until its ECU-specific scale is verified".into(),
+                );
+            }
         }
     }
     lines.join("\n")
 }
 
-const SENSOR_OPTIONS: [(&str, LivePid); 4] = [
+#[cfg(test)]
+fn format_live_read(read: &LiveRead, preferences: UnitPreferences) -> String {
+    let label = match read.pid {
+        LivePid::EngineLoad => "Engine load",
+        LivePid::CoolantTemperature => "Coolant temperature",
+        LivePid::ManifoldAbsolutePressure => "Intake manifold absolute pressure",
+        LivePid::EngineSpeed => "Engine speed",
+        LivePid::VehicleSpeed => "Vehicle speed",
+        LivePid::IntakeAirTemperature => "Intake air temperature",
+        LivePid::MassAirFlow => "Mass air flow",
+        LivePid::ThrottlePosition => "Throttle position",
+    };
+    if read.pid.requires_verified_ecu_scale() {
+        return format!("{label} — unavailable: per-ECU scale has not been verified");
+    }
+    let mut lines = vec![format!("{label} — observed responses")];
+    for row in live_display_rows(read, preferences) {
+        match row.kind {
+            LiveDisplayKind::NoValidatedReadings => {
+                lines.push("No validated ECU readings".into());
+            }
+            LiveDisplayKind::Value => {
+                lines.push(format!("{}: {} {}", row.source, row.value, row.unit));
+            }
+            LiveDisplayKind::InvalidMeasurement => {
+                lines.push(format!("{}: invalid measurement", row.source));
+            }
+            LiveDisplayKind::NoReply => lines.push(format!("{}: no reply", row.source)),
+            LiveDisplayKind::UnverifiedScale => {
+                lines.push(
+                    "Measurement unavailable until its ECU-specific scale is verified".into(),
+                );
+            }
+        }
+    }
+    lines.join("\n")
+}
+
+const SENSOR_OPTIONS: [(&str, LivePid); 8] = [
     ("Load", LivePid::EngineLoad),
     ("Coolant", LivePid::CoolantTemperature),
     ("RPM", LivePid::EngineSpeed),
     ("Speed", LivePid::VehicleSpeed),
+    ("Intake air temperature", LivePid::IntakeAirTemperature),
+    (
+        "Intake manifold absolute pressure",
+        LivePid::ManifoldAbsolutePressure,
+    ),
+    ("Mass air flow", LivePid::MassAirFlow),
+    ("Throttle position", LivePid::ThrottlePosition),
 ];
 
 pub(crate) fn supported_live_pids(snapshot: &CapabilitySnapshot) -> Vec<LivePid> {
@@ -305,6 +385,7 @@ pub(crate) fn supported_live_pids(snapshot: &CapabilitySnapshot) -> Vec<LivePid>
     }
     SENSOR_OPTIONS
         .into_iter()
+        .filter(|&(_, pid)| !pid.requires_verified_ecu_scale())
         .filter_map(|(_, pid)| {
             snapshot
                 .sources()
@@ -659,9 +740,10 @@ fn sensor_choices(snapshot: &CapabilitySnapshot) -> Vec<SensorChoice> {
     SENSOR_OPTIONS
         .into_iter()
         .filter(|&(_, pid)| {
-            snapshot.sources().any(|source| {
-                snapshot.reported_support(source, pid) == PidSupport::ReportedSupported
-            })
+            !pid.requires_verified_ecu_scale()
+                && snapshot.sources().any(|source| {
+                    snapshot.reported_support(source, pid) == PidSupport::ReportedSupported
+                })
         })
         .map(|(_, pid)| {
             let support_rows = snapshot
@@ -733,7 +815,7 @@ fn capability_detail_rows(
                 protocol_number: String::new(),
                 protocol_name: String::new(),
                 pid: capability_pid_name(pid),
-                status: support_status(snapshot.reported_support(source, pid)),
+                status: support_status_for_pid(pid, snapshot.reported_support(source, pid)),
             });
         }
     }
@@ -746,6 +828,10 @@ fn capability_pid_name(pid: LivePid) -> CapabilityPidName {
         LivePid::CoolantTemperature => CapabilityPidName::CoolantTemperature,
         LivePid::EngineSpeed => CapabilityPidName::EngineSpeed,
         LivePid::VehicleSpeed => CapabilityPidName::VehicleSpeed,
+        LivePid::IntakeAirTemperature => CapabilityPidName::IntakeAirTemperature,
+        LivePid::ManifoldAbsolutePressure => CapabilityPidName::ManifoldAbsolutePressure,
+        LivePid::MassAirFlow => CapabilityPidName::MassAirFlow,
+        LivePid::ThrottlePosition => CapabilityPidName::ThrottlePosition,
     }
 }
 
@@ -754,6 +840,13 @@ fn support_status(status: PidSupport) -> CapabilitySupportStatus {
         PidSupport::ReportedSupported => CapabilitySupportStatus::Supported,
         PidSupport::ReportedUnsupported => CapabilitySupportStatus::Unsupported,
         PidSupport::Unknown => CapabilitySupportStatus::Unknown,
+    }
+}
+
+fn support_status_for_pid(pid: LivePid, status: PidSupport) -> CapabilitySupportStatus {
+    match (pid.requires_verified_ecu_scale(), status) {
+        (true, PidSupport::ReportedSupported) => CapabilitySupportStatus::ScaleUnverified,
+        (_, status) => support_status(status),
     }
 }
 
@@ -772,7 +865,7 @@ pub(crate) fn synthetic_capability_rows() -> Vec<CapabilityDetailRow> {
 }
 
 fn synthetic_capability_snapshot() -> Result<CapabilitySnapshot, obdium::protocol::ProtocolError> {
-    let raw = "7E8 06 41 00 00 18 00 00\r7E9 06 41 00 00 08 00 00";
+    let raw = "7E8 06 41 00 00 3B 80 00\r7E9 06 41 00 00 08 00 00";
     CapabilitySnapshot::from_offline_automatic_probe("A6", raw)
 }
 
@@ -849,7 +942,7 @@ mod tests {
     #[test]
     fn synthetic_capabilities_distinguish_ecus_without_claiming_liveness() {
         let rows = synthetic_capability_rows();
-        assert_eq!(rows.len(), 12);
+        assert_eq!(rows.len(), 20);
         assert_eq!(rows[0].kind, CapabilityDetailKind::SyntheticHeading);
         assert_eq!(rows[1].kind, CapabilityDetailKind::Protocol);
         assert_eq!(rows[1].protocol_number, "6");
@@ -887,6 +980,21 @@ mod tests {
                 && row.pid == CapabilityPidName::VehicleSpeed
                 && row.status == CapabilitySupportStatus::Supported
         }));
+        let scale_probe =
+            CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 23 80 00")
+                .unwrap();
+        let scale_rows = observed_capability_rows(&scale_probe);
+        for pid in [
+            CapabilityPidName::ManifoldAbsolutePressure,
+            CapabilityPidName::MassAirFlow,
+        ] {
+            assert!(scale_rows.iter().any(|row| {
+                row.kind == CapabilityDetailKind::EcuSupport
+                    && row.source == "CAN 7E8"
+                    && row.pid == pid
+                    && row.status == CapabilitySupportStatus::ScaleUnverified
+            }));
+        }
         assert!(!rows.iter().any(|row| row.source == "CAN 7EA"));
     }
 
@@ -902,7 +1010,15 @@ mod tests {
     fn selector_lists_only_reported_supported_native_measurements() {
         let choices = synthetic_sensor_choices();
         let pids: Vec<_> = choices.iter().map(|choice| choice.pid).collect();
-        assert_eq!(pids, [LivePid::EngineSpeed, LivePid::VehicleSpeed]);
+        assert_eq!(
+            pids,
+            [
+                LivePid::EngineSpeed,
+                LivePid::VehicleSpeed,
+                LivePid::IntakeAirTemperature,
+                LivePid::ThrottlePosition,
+            ]
+        );
         assert_eq!(choices[0].support_rows.len(), 2);
         assert_eq!(choices[0].support_rows[0].source, "CAN 7E8");
         assert_eq!(
@@ -918,6 +1034,11 @@ mod tests {
             choices[1].support_rows[1].status,
             CapabilitySupportStatus::Supported
         );
+        let snapshot = synthetic_capability_snapshot().unwrap();
+        assert_eq!(
+            live_pid_at(&snapshot, 2),
+            Some(LivePid::IntakeAirTemperature)
+        );
     }
 
     #[test]
@@ -925,17 +1046,67 @@ mod tests {
         let snapshot = synthetic_capability_snapshot().unwrap();
         assert_eq!(
             supported_live_pids(&snapshot),
-            [LivePid::EngineSpeed, LivePid::VehicleSpeed]
+            [
+                LivePid::EngineSpeed,
+                LivePid::VehicleSpeed,
+                LivePid::IntakeAirTemperature,
+                LivePid::ThrottlePosition,
+            ]
         );
         assert_eq!(live_pid_at(&snapshot, 0), Some(LivePid::EngineSpeed));
         assert_eq!(live_pid_at(&snapshot, 1), Some(LivePid::VehicleSpeed));
-        for index in [-1, 2, i32::MAX] {
+        assert_eq!(
+            live_pid_at(&snapshot, 2),
+            Some(LivePid::IntakeAirTemperature)
+        );
+        for index in [-1, 4, i32::MAX] {
             assert_eq!(live_pid_at(&snapshot, index), None);
         }
         assert_eq!(
             capability_pid_name(LivePid::EngineSpeed),
             CapabilityPidName::EngineSpeed
         );
+    }
+
+    #[test]
+    fn native_selector_requires_reported_support_for_each_added_pid() {
+        let snapshot =
+            CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 23 80 00")
+                .unwrap();
+        assert_eq!(
+            supported_live_pids(&snapshot),
+            [LivePid::IntakeAirTemperature, LivePid::ThrottlePosition,]
+        );
+    }
+
+    #[test]
+    fn native_selector_hides_measurements_with_unresolved_ecu_scale() {
+        let snapshot =
+            CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 23 80 00")
+                .unwrap();
+
+        let choices = supported_live_pids(&snapshot);
+        assert!(!choices.contains(&LivePid::ManifoldAbsolutePressure));
+        assert!(!choices.contains(&LivePid::MassAirFlow));
+        assert!(choices.contains(&LivePid::IntakeAirTemperature));
+        assert!(choices.contains(&LivePid::ThrottlePosition));
+        let synthetic = sensor_choices(&snapshot);
+        assert_eq!(
+            synthetic
+                .iter()
+                .map(|choice| choice.pid)
+                .collect::<Vec<_>>(),
+            [LivePid::IntakeAirTemperature, LivePid::ThrottlePosition]
+        );
+        let detail_rows = observed_capability_rows(&snapshot);
+        for pid in [LivePid::ManifoldAbsolutePressure, LivePid::MassAirFlow] {
+            assert!(detail_rows.iter().any(|row| {
+                row.kind == CapabilityDetailKind::EcuSupport
+                    && row.source == "CAN 7E8"
+                    && row.pid == capability_pid_name(pid)
+                    && row.status == CapabilitySupportStatus::ScaleUnverified
+            }));
+        }
     }
 
     #[test]
@@ -1097,6 +1268,8 @@ mod tests {
                 0.0,
                 "0 km/h",
             ),
+            (LivePid::IntakeAirTemperature, Unit::Celsius, 24.0, "24 °C"),
+            (LivePid::ThrottlePosition, Unit::Percent, 50.0, "50 %"),
         ] {
             let read = LiveRead {
                 pid,
@@ -1229,6 +1402,56 @@ mod tests {
         assert_eq!(rows[0].kind, LiveDisplayKind::InvalidMeasurement);
         assert_eq!(rows[0].source, "CAN 7E8");
         assert!(rows[0].value.is_empty());
+    }
+
+    #[test]
+    fn live_reads_with_unverified_ecu_scale_never_publish_numeric_values() {
+        let mut preferences = UnitPreferences::default();
+        preferences.set_speed(Unit::MilesPerHour);
+        preferences.set_temp(Unit::Fahrenheit);
+        for (pid, value, unit) in [
+            (LivePid::ManifoldAbsolutePressure, 100.0, Unit::KiloPascal),
+            (LivePid::MassAirFlow, 50.0, Unit::GramsPerSecond),
+        ] {
+            let read = LiveRead {
+                pid,
+                readings: vec![EcuLiveReading {
+                    source: EcuSource::Can11(0x7E8),
+                    value: Scalar::new(value, unit, None),
+                    payload: Vec::new(),
+                }],
+                missing_sources: Vec::new(),
+            };
+            let rows = live_display_rows(&read, preferences);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].kind, LiveDisplayKind::UnverifiedScale);
+            assert!(rows[0].source.is_empty());
+            assert!(rows[0].value.is_empty());
+            assert!(rows[0].unit.is_empty());
+            let detail = format_live_read(&read, preferences);
+            assert!(detail.contains("unavailable: per-ECU scale has not been verified"));
+            assert!(!detail.contains("100 kPa"));
+            assert!(!detail.contains("50 g/s"));
+        }
+    }
+
+    #[test]
+    fn live_pid_indices_match_all_native_heading_translations() {
+        for (index, pid) in [
+            LivePid::EngineLoad,
+            LivePid::CoolantTemperature,
+            LivePid::EngineSpeed,
+            LivePid::VehicleSpeed,
+            LivePid::IntakeAirTemperature,
+            LivePid::ManifoldAbsolutePressure,
+            LivePid::MassAirFlow,
+            LivePid::ThrottlePosition,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(live_pid_index(pid), index as i32);
+        }
     }
 
     #[test]

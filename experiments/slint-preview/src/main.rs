@@ -92,6 +92,10 @@ fn localized_live_pid_name(ui: &PreviewWindow, pid: LivePid) -> SharedString {
         LivePid::CoolantTemperature => ui.get_coolant_temperature_label(),
         LivePid::EngineSpeed => ui.get_engine_speed_label(),
         LivePid::VehicleSpeed => ui.get_vehicle_speed_label(),
+        LivePid::IntakeAirTemperature => ui.get_intake_air_temperature_label(),
+        LivePid::ManifoldAbsolutePressure => ui.get_manifold_absolute_pressure_label(),
+        LivePid::MassAirFlow => ui.get_mass_air_flow_label(),
+        LivePid::ThrottlePosition => ui.get_throttle_position_label(),
     }
 }
 
@@ -153,6 +157,16 @@ fn slint_capability_detail_rows(
                 }
                 diagnostic_view::CapabilityPidName::EngineSpeed => CapabilityPidName::EngineSpeed,
                 diagnostic_view::CapabilityPidName::VehicleSpeed => CapabilityPidName::VehicleSpeed,
+                diagnostic_view::CapabilityPidName::IntakeAirTemperature => {
+                    CapabilityPidName::IntakeAirTemperature
+                }
+                diagnostic_view::CapabilityPidName::ManifoldAbsolutePressure => {
+                    CapabilityPidName::ManifoldAbsolutePressure
+                }
+                diagnostic_view::CapabilityPidName::MassAirFlow => CapabilityPidName::MassAirFlow,
+                diagnostic_view::CapabilityPidName::ThrottlePosition => {
+                    CapabilityPidName::ThrottlePosition
+                }
             },
             status: slint_capability_support_status(row.status),
         })
@@ -168,6 +182,9 @@ fn slint_capability_support_status(
             CapabilitySupportStatus::Unsupported
         }
         diagnostic_view::CapabilitySupportStatus::Unknown => CapabilitySupportStatus::Unknown,
+        diagnostic_view::CapabilitySupportStatus::ScaleUnverified => {
+            CapabilitySupportStatus::ScaleUnverified
+        }
     }
 }
 
@@ -188,6 +205,10 @@ fn slint_capability_pid_name(pid: LivePid) -> CapabilityPidName {
         LivePid::CoolantTemperature => CapabilityPidName::CoolantTemperature,
         LivePid::EngineSpeed => CapabilityPidName::EngineSpeed,
         LivePid::VehicleSpeed => CapabilityPidName::VehicleSpeed,
+        LivePid::IntakeAirTemperature => CapabilityPidName::IntakeAirTemperature,
+        LivePid::ManifoldAbsolutePressure => CapabilityPidName::ManifoldAbsolutePressure,
+        LivePid::MassAirFlow => CapabilityPidName::MassAirFlow,
+        LivePid::ThrottlePosition => CapabilityPidName::ThrottlePosition,
     }
 }
 
@@ -249,6 +270,13 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     {
         return Err(io::Error::other("PT-PT dynamic status smoke failed"));
     }
+    ui.set_native_status_key(UiStatus::NativeUnresolvedLiveScale);
+    if ui.get_native_status().as_str()
+        != "A medição está indisponível até ser verificada a escala específica da ECU."
+    {
+        return Err(io::Error::other("PT-PT scale status smoke failed"));
+    }
+    ui.set_native_status_key(UiStatus::NativeDisconnected);
 
     apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
     if ui.get_native_status().as_str()
@@ -270,6 +298,13 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     {
         return Err(io::Error::other("English dynamic status smoke failed"));
     }
+    ui.set_native_status_key(UiStatus::NativeUnresolvedLiveScale);
+    if ui.get_native_status().as_str()
+        != "Measurement is unavailable until its ECU-specific scale is verified"
+    {
+        return Err(io::Error::other("English scale status smoke failed"));
+    }
+
     ui.set_native_status_key(UiStatus::NativeDisconnected);
     ui.set_demo_status_key(UiStatus::None);
     ui.set_preferences_status_key(UiStatus::PreferencesStorageUnavailable);
@@ -306,8 +341,18 @@ fn verify_bundled_capability_translations(ui: &PreviewWindow) -> Result<(), io::
         pid: diagnostic_view::CapabilityPidName::VehicleSpeed,
         status: diagnostic_view::CapabilitySupportStatus::Unknown,
     });
+    let scale_status_row = || {
+        vec![diagnostic_view::CapabilityDetailRow {
+            kind: diagnostic_view::CapabilityDetailKind::EcuSupport,
+            source: "CAN 7E8".into(),
+            protocol_number: String::new(),
+            protocol_name: String::new(),
+            pid: diagnostic_view::CapabilityPidName::ManifoldAbsolutePressure,
+            status: diagnostic_view::CapabilitySupportStatus::ScaleUnverified,
+        }]
+    };
     ui.set_native_capability_rows(ModelRc::new(VecModel::from(slint_capability_detail_rows(
-        observed_rows,
+        observed_rows.clone(),
     ))));
     ui.set_native_capability_age_present(true);
     ui.set_native_capability_age_value("1".into());
@@ -327,11 +372,17 @@ fn verify_bundled_capability_translations(ui: &PreviewWindow) -> Result<(), io::
         &choice.support_rows,
     ))));
     refresh_demo_sensor_names(ui, &choices);
-    refresh_live_pid_names(ui, &[LivePid::EngineSpeed, LivePid::VehicleSpeed]);
+    let live_pids = [
+        LivePid::EngineSpeed,
+        LivePid::VehicleSpeed,
+        LivePid::IntakeAirTemperature,
+        LivePid::ThrottlePosition,
+    ];
+    refresh_live_pid_names(ui, &live_pids);
 
     apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
     refresh_demo_sensor_names(ui, &choices);
-    refresh_live_pid_names(ui, &[LivePid::EngineSpeed, LivePid::VehicleSpeed]);
+    refresh_live_pid_names(ui, &live_pids);
     if ui.get_native_capability_row_zero().as_str() != "Respostas de suporte do PID 00 observadas"
         || ui.get_native_capability_row_one().as_str()
             != "Protocolo 6: ISO 15765-4 CAN (11-bit ID, 500 kbit/s)"
@@ -351,6 +402,9 @@ fn verify_bundled_capability_translations(ui: &PreviewWindow) -> Result<(), io::
             != "Selecionar uma medição indicada como suportada"
         || ui.get_demo_sensor_select_label().as_str() != "Selecionar um sensor registado"
         || model_string_at(&ui.get_live_names(), 1).as_deref() != Some("Rotação do motor")
+        || model_string_at(&ui.get_live_names(), 3).as_deref()
+            != Some("Temperatura do ar de admissão")
+        || model_string_at(&ui.get_live_names(), 4).as_deref() != Some("Posição do acelerador")
         || model_string_at(&ui.get_sensor_names(), 2).as_deref() != Some("Velocidade do veículo")
     {
         return Err(io::Error::other(
@@ -358,9 +412,23 @@ fn verify_bundled_capability_translations(ui: &PreviewWindow) -> Result<(), io::
         ));
     }
 
+    ui.set_native_capability_rows(ModelRc::new(VecModel::from(slint_capability_detail_rows(
+        scale_status_row(),
+    ))));
+    if ui.get_native_capability_row_zero().as_str()
+        != "CAN 7E8: Pressão absoluta do coletor de admissão — suporte reportado; escala por ECU não verificada, medição indisponível"
+    {
+        return Err(io::Error::other(
+            "PT-PT unverified capability scale translation smoke failed",
+        ));
+    }
+    ui.set_native_capability_rows(ModelRc::new(VecModel::from(slint_capability_detail_rows(
+        observed_rows.clone(),
+    ))));
+
     apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
     refresh_demo_sensor_names(ui, &choices);
-    refresh_live_pid_names(ui, &[LivePid::EngineSpeed, LivePid::VehicleSpeed]);
+    refresh_live_pid_names(ui, &live_pids);
     if ui.get_native_capability_row_zero().as_str() != "Observed PID 00 capability responses"
         || ui.get_native_capability_row_one().as_str()
             != "Protocol 6: ISO 15765-4 CAN (11-bit ID, 500 kbit/s)"
@@ -377,10 +445,23 @@ fn verify_bundled_capability_translations(ui: &PreviewWindow) -> Result<(), io::
         || ui.get_live_pid_select_label().as_str() != "Select a reported-supported measurement"
         || ui.get_demo_sensor_select_label().as_str() != "Select a recorded sensor"
         || model_string_at(&ui.get_live_names(), 1).as_deref() != Some("Engine speed")
+        || model_string_at(&ui.get_live_names(), 3).as_deref() != Some("Intake air temperature")
+        || model_string_at(&ui.get_live_names(), 4).as_deref() != Some("Throttle position")
         || model_string_at(&ui.get_sensor_names(), 2).as_deref() != Some("Vehicle speed")
     {
         return Err(io::Error::other(
             "English capability localization smoke failed",
+        ));
+    }
+
+    ui.set_native_capability_rows(ModelRc::new(VecModel::from(slint_capability_detail_rows(
+        scale_status_row(),
+    ))));
+    if ui.get_native_capability_row_zero().as_str()
+        != "CAN 7E8: Intake manifold absolute pressure — reported supported; ECU-specific scale unverified; measurement unavailable"
+    {
+        return Err(io::Error::other(
+            "English unverified capability scale translation smoke failed",
         ));
     }
 
@@ -430,6 +511,9 @@ fn slint_live_rows(read: &LiveRead, preferences: UnitPreferences) -> Vec<LiveRes
                     LiveResultKind::InvalidMeasurement
                 }
                 diagnostic_view::LiveDisplayKind::NoReply => LiveResultKind::NoReply,
+                diagnostic_view::LiveDisplayKind::UnverifiedScale => {
+                    LiveResultKind::UnverifiedScale
+                }
             },
         })
         .collect()
@@ -813,6 +897,13 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         ),
         (2, "Rotação do motor — respostas observadas"),
         (3, "Velocidade do veículo — respostas observadas"),
+        (4, "Temperatura do ar de admissão — respostas observadas"),
+        (
+            5,
+            "Pressão absoluta do coletor de admissão — respostas observadas",
+        ),
+        (6, "Caudal mássico de ar — respostas observadas"),
+        (7, "Posição do acelerador — respostas observadas"),
     ] {
         ui.set_live_result_pid_index(pid_index);
         if ui.get_live_result_heading().as_str() != expected {
@@ -862,6 +953,19 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
     {
         return Err(io::Error::other(
             "PT-PT invalid live reading translation smoke failed",
+        ));
+    }
+    ui.set_live_result_rows(ModelRc::new(VecModel::from(vec![LiveResultRow {
+        source: "".into(),
+        value: "".into(),
+        unit: "".into(),
+        kind: LiveResultKind::UnverifiedScale,
+    }])));
+    if ui.get_live_result_row_zero().as_str()
+        != "Medição indisponível até ser verificada a escala específica da ECU"
+    {
+        return Err(io::Error::other(
+            "PT-PT unverified live scale translation smoke failed",
         ));
     }
     ui.set_live_result_rows(ModelRc::new(VecModel::from(slint_live_rows(
@@ -945,6 +1049,10 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         (1, "Coolant temperature — observed responses"),
         (2, "Engine speed — observed responses"),
         (3, "Vehicle speed — observed responses"),
+        (4, "Intake air temperature — observed responses"),
+        (5, "Intake manifold absolute pressure — observed responses"),
+        (6, "Mass air flow — observed responses"),
+        (7, "Throttle position — observed responses"),
     ] {
         ui.set_live_result_pid_index(pid_index);
         if ui.get_live_result_heading().as_str() != expected {
@@ -992,6 +1100,19 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
     if ui.get_live_result_row_zero().as_str() != "CAN 7E8: invalid measurement" {
         return Err(io::Error::other(
             "English invalid live reading translation smoke failed",
+        ));
+    }
+    ui.set_live_result_rows(ModelRc::new(VecModel::from(vec![LiveResultRow {
+        source: "".into(),
+        value: "".into(),
+        unit: "".into(),
+        kind: LiveResultKind::UnverifiedScale,
+    }])));
+    if ui.get_live_result_row_zero().as_str()
+        != "Measurement unavailable until its ECU-specific scale is verified"
+    {
+        return Err(io::Error::other(
+            "English unverified live scale translation smoke failed",
         ));
     }
 
@@ -1213,6 +1334,10 @@ mod localization_tests {
                 UiStatus::NativeUnsupportedMeasurement,
             ),
             (
+                DiagnosticSessionError::UnresolvedLiveScale,
+                UiStatus::NativeUnresolvedLiveScale,
+            ),
+            (
                 DiagnosticSessionError::UnsupportedReadiness,
                 UiStatus::NativeUnsupportedReadiness,
             ),
@@ -1355,6 +1480,7 @@ fn session_error_status(error: DiagnosticSessionError) -> UiStatus {
         }
         DiagnosticSessionError::UnsupportedProtocol => UiStatus::NativeUnsupportedProtocol,
         DiagnosticSessionError::UnsupportedMeasurement => UiStatus::NativeUnsupportedMeasurement,
+        DiagnosticSessionError::UnresolvedLiveScale => UiStatus::NativeUnresolvedLiveScale,
         DiagnosticSessionError::UnsupportedReadiness => UiStatus::NativeUnsupportedReadiness,
     }
 }
@@ -1792,12 +1918,12 @@ fn smoke_sample(ui: &PreviewWindow) -> bool {
         && ui.get_sample_available()
         && ui.get_rpm_text().as_str() == "1726 rpm (synthetic)"
         && ui.get_diagnostic_preview().contains("CAN 7E8: 0 km/h")
-        && ui.get_demo_capability_row_count() == 12
+        && ui.get_demo_capability_row_count() == 20
         && ui.get_demo_capability_row_zero().as_str()
             == "SYNTHETIC — recorded PID 00 capabilities; example only"
         && ui.get_demo_capability_row_two().as_str() == "CAN 7E8: Readiness PID 01 — unsupported"
         && ui.get_demo_capability_row_five().as_str() == "CAN 7E8: Engine speed — supported"
-        && ui.get_demo_capability_row_ten().as_str() == "CAN 7E9: Engine speed — unsupported"
+        && ui.get_demo_capability_row_fourteen().as_str() == "CAN 7E9: Engine speed — unsupported"
 }
 
 fn smoke_stale(ui: &PreviewWindow) -> bool {
