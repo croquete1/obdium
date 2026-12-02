@@ -1,0 +1,27 @@
+// OBDium workbench presentation tokens. Native widgets keep their Slint style.
+// Unknown schemes fall back to the native palette rather than guessing contrast.
+import { Palette } from "std-widgets.slint";
+
+export global WorkbenchTheme {
+    private property <bool> known-scheme: Palette.color-scheme != ColorScheme.unknown;
+    private property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    out property <brush> header: #173B46;
+    out property <brush> header-text: #F1F8FA;
+    out property <brush> header-secondary: #D1E6EB;
+    out property <brush> surface: known-scheme ? (dark ? #1B2227 : #F5F7F8) : Palette.background;
+    out property <brush> panel: known-scheme ? (dark ? #242E34 : #E7EEF0) : Palette.alternate-background;
+    out property <brush> border: known-scheme ? (dark ? #3B4B53 : #CAD6DB) : Palette.border;
+    out property <brush> accent: known-scheme ? (dark ? #79CAD2 : #166675) : Palette.foreground;
+    out property <brush> foreground: known-scheme ? (dark ? #E5EDF0 : #25323A) : Palette.foreground;
+    out property <brush> observed: known-scheme ? (dark ? #8DD4AB : #24613D) : Palette.foreground;
+    out property <brush> warning: known-scheme ? (dark ? #F2BF75 : #87551D) : Palette.foreground;
+    out property <brush> error: known-scheme ? (dark ? #F2A5A4 : #A43838) : Palette.foreground;
+    out property <brush> plot: known-scheme ? (dark ? #161D21 : #FFFFFF) : Palette.background;
+}
+
+export component WorkbenchHeading inherits Text {
+    color: WorkbenchTheme.accent;
+    font-size: 18px;
+    font-weight: 600;
+    wrap: word-wrap;
+}
