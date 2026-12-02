@@ -62,6 +62,7 @@ pub enum DiagnosticSessionError {
     MissingCapabilitySnapshot,
     UnsupportedProtocol,
     UnsupportedMeasurement,
+    UnresolvedLiveScale,
     UnsupportedReadiness,
 }
 
@@ -235,7 +236,10 @@ impl DiagnosticSession {
     }
 
     pub fn can_read_live(&self, pid: LivePid) -> bool {
-        if self.phase != DiagnosticSessionPhase::Connected || self.pending.is_some() {
+        if pid.requires_verified_ecu_scale()
+            || self.phase != DiagnosticSessionPhase::Connected
+            || self.pending.is_some()
+        {
             return false;
         }
         let Some(snapshot) = self.capabilities.as_ref() else {
@@ -317,6 +321,11 @@ impl DiagnosticSession {
         };
         if snapshot.protocol.can_parameters().is_none() {
             return Err(DiagnosticSessionError::UnsupportedProtocol);
+        }
+        if pid.requires_verified_ecu_scale() {
+            self.live_read = None;
+            self.live_observed_at = None;
+            return Err(DiagnosticSessionError::UnresolvedLiveScale);
         }
         if !snapshot
             .sources()
@@ -919,6 +928,118 @@ mod tests {
             0,
             "new capability evidence begins a fresh chart scope"
         );
+    }
+
+    #[test]
+    fn added_live_pids_are_capability_gated_through_session_worker_and_history() {
+        let (mut session, state) = session_with_fake();
+        session.connect(target()).expect("connect request");
+        complete_connect(&mut session, &state);
+        session.probe().expect("explicit capability probe");
+
+        let snapshot =
+            CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 23 80 00")
+                .expect("only the four added PIDs are advertised");
+        let sequence = last_sequence(&state);
+        complete(&state, sequence, DiagnosticResult::Probe(Ok(snapshot)));
+        assert!(session.poll());
+
+        assert!(!session.can_read_live(LivePid::EngineSpeed));
+        assert_eq!(
+            session.read_live(LivePid::EngineSpeed),
+            Err(DiagnosticSessionError::UnsupportedMeasurement)
+        );
+
+        for (pid, value, unit, payload) in [
+            (
+                LivePid::IntakeAirTemperature,
+                24.0,
+                Unit::Celsius,
+                vec![0x41, 0x0F, 0x40],
+            ),
+            (
+                LivePid::ThrottlePosition,
+                50.196_08,
+                Unit::Percent,
+                vec![0x41, 0x11, 0x80],
+            ),
+        ] {
+            assert!(session.can_read_live(pid));
+            session.read_live(pid).expect("supported read request");
+            assert!(matches!(
+                state.borrow().requests.last().map(|(_, request)| request),
+                Some(DiagnosticRequest::ReadLive(requested)) if *requested == pid
+            ));
+
+            let sequence = last_sequence(&state);
+            let read = LiveRead {
+                pid,
+                readings: vec![EcuLiveReading {
+                    source: EcuSource::Can11(0x7E8),
+                    value: Scalar::new(value, unit, None),
+                    payload,
+                }],
+                missing_sources: Vec::new(),
+            };
+            complete(&state, sequence, DiagnosticResult::Live(Ok(read)));
+            assert!(session.poll());
+            assert_eq!(session.live_read().map(|read| read.pid), Some(pid));
+            assert_eq!(
+                session
+                    .live_history()
+                    .series_for(pid)
+                    .next()
+                    .and_then(|series| series.samples().next())
+                    .map(|sample| sample.unit),
+                Some(unit)
+            );
+        }
+
+        let requests_before_unresolved_reads = state.borrow().requests.len();
+        for pid in [LivePid::ManifoldAbsolutePressure, LivePid::MassAirFlow] {
+            assert!(!session.can_read_live(pid));
+            assert_eq!(
+                session.read_live(pid),
+                Err(DiagnosticSessionError::UnresolvedLiveScale)
+            );
+            assert_eq!(
+                state.borrow().requests.len(),
+                requests_before_unresolved_reads,
+                "unresolved scale must not reach the worker"
+            );
+            assert!(session.live_read().is_none());
+            assert!(session.live_observed_at().is_none());
+            assert!(session.live_history().series_for(pid).next().is_none());
+        }
+    }
+
+    #[test]
+    fn live_pids_without_verified_ecu_scale_are_not_selectable() {
+        let (mut session, state) = session_with_fake();
+        session.connect(target()).expect("connect request");
+        complete_connect(&mut session, &state);
+        session.probe().expect("explicit capability probe");
+
+        let snapshot =
+            CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 23 80 00")
+                .expect("the ECU reports both readings, but no scale evidence");
+        let sequence = last_sequence(&state);
+        complete(&state, sequence, DiagnosticResult::Probe(Ok(snapshot)));
+        assert!(session.poll());
+
+        for pid in [LivePid::ManifoldAbsolutePressure, LivePid::MassAirFlow] {
+            assert!(!session.can_read_live(pid), "{pid:?} scale is unresolved");
+            assert_eq!(
+                session.read_live(pid),
+                Err(DiagnosticSessionError::UnresolvedLiveScale)
+            );
+            assert_eq!(
+                state.borrow().requests.len(),
+                2,
+                "no worker request is sent"
+            );
+            assert!(session.live_history().series_for(pid).next().is_none());
+        }
     }
 
     #[test]
