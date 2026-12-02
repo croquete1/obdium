@@ -661,3 +661,45 @@ msgstr "Erro de realimentação elétrica do adaptador. Sessão encerrada."
 
 msgid "Adapter operation interrupted. Session closed."
 msgstr "Operação do adaptador interrompida. Sessão encerrada."
+
+msgid "Connection"
+msgstr "Ligação"
+
+msgid "Live data"
+msgstr "Dados em tempo real"
+
+msgid "Diagnostics"
+msgstr "Diagnóstico"
+
+msgid "Vehicle and ECUs"
+msgstr "Veículo e ECUs"
+
+msgid "Synthetic demo"
+msgstr "Demonstração sintética"
+
+msgid "Offline recordings"
+msgstr "Gravações offline"
+
+msgid "Settings"
+msgstr "Definições"
+
+msgid "Show connection panel"
+msgstr "Mostrar painel de ligação"
+
+msgid "Hide connection panel"
+msgstr "Ocultar painel de ligação"
+
+msgid "Diagnostic workspace"
+msgstr "Bancada de diagnóstico"
+
+msgid "Appearance"
+msgstr "Aspeto"
+
+msgid "System"
+msgstr "Sistema"
+
+msgid "Light"
+msgstr "Claro"
+
+msgid "Dark"
+msgstr "Escuro"
