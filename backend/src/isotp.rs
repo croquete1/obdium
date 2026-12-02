@@ -450,10 +450,22 @@ mod tests {
     fn cvn_pending_policy_rejects_mismatches_and_duplicate_final_responses() {
         for (raw, expected) in [
             ("7E8 03 7F 01 78", IsoTpError::UnexpectedCvn(A)),
-            ("7E8 03 7F 09 78\r7E8 03 49 04 00", IsoTpError::UnexpectedCvn(A)),
-            ("7E8 03 7F 09 78\r7E8 10 0B 49 06 02 01 02 03", IsoTpError::Incomplete(A)),
-            ("7E8 03 49 06 00\r7E8 03 7F 09 78", IsoTpError::UnexpectedFrame(A)),
-            ("7E8 03 7F 09 78\r7E8 04 7F 09 78 00", IsoTpError::UnexpectedCvn(A)),
+            (
+                "7E8 03 7F 09 78\r7E8 03 49 04 00",
+                IsoTpError::UnexpectedCvn(A),
+            ),
+            (
+                "7E8 03 7F 09 78\r7E8 10 0B 49 06 02 01 02 03",
+                IsoTpError::Incomplete(A),
+            ),
+            (
+                "7E8 03 49 06 00\r7E8 03 7F 09 78",
+                IsoTpError::UnexpectedFrame(A),
+            ),
+            (
+                "7E8 03 7F 09 78\r7E8 04 7F 09 78 00",
+                IsoTpError::UnexpectedCvn(A),
+            ),
         ] {
             assert_eq!(
                 parse_elm_cvn_replies_after_pending(raw, ReceivePadding::Ignore),
