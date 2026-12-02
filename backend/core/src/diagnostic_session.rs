@@ -73,7 +73,9 @@ pub enum AdapterFailureKind {
 fn read_failure_notice(error: &NativeReadError) -> DiagnosticSessionNotice {
     let kind = match error {
         NativeReadError::Transport(AdapterError::AdapterReset(_)) => AdapterFailureKind::Reset,
-        NativeReadError::Transport(AdapterError::AdapterBufferFull) => AdapterFailureKind::BufferFull,
+        NativeReadError::Transport(AdapterError::AdapterBufferFull) => {
+            AdapterFailureKind::BufferFull
+        }
         NativeReadError::Transport(AdapterError::AdapterBusBusy) => AdapterFailureKind::BusBusy,
         NativeReadError::Transport(AdapterError::AdapterBusError) => AdapterFailureKind::BusError,
         NativeReadError::Transport(AdapterError::AdapterCanError) => AdapterFailureKind::CanError,
@@ -1238,14 +1240,26 @@ mod tests {
     #[test]
     fn typed_adapter_fault_survives_correlated_cleanup() {
         for (error, kind) in [
-            (AdapterError::AdapterReset("ERR94"), AdapterFailureKind::Reset),
-            (AdapterError::AdapterBufferFull, AdapterFailureKind::BufferFull),
+            (
+                AdapterError::AdapterReset("ERR94"),
+                AdapterFailureKind::Reset,
+            ),
+            (
+                AdapterError::AdapterBufferFull,
+                AdapterFailureKind::BufferFull,
+            ),
             (AdapterError::AdapterBusBusy, AdapterFailureKind::BusBusy),
             (AdapterError::AdapterBusError, AdapterFailureKind::BusError),
             (AdapterError::AdapterCanError, AdapterFailureKind::CanError),
-            (AdapterError::AdapterDataError, AdapterFailureKind::DataError),
+            (
+                AdapterError::AdapterDataError,
+                AdapterFailureKind::DataError,
+            ),
             (AdapterError::AdapterRxError, AdapterFailureKind::RxError),
-            (AdapterError::AdapterFeedbackError, AdapterFailureKind::FeedbackError),
+            (
+                AdapterError::AdapterFeedbackError,
+                AdapterFailureKind::FeedbackError,
+            ),
             (AdapterError::AdapterStopped, AdapterFailureKind::Stopped),
         ] {
             let (mut session, state) = session_with_fake();
@@ -1268,7 +1282,10 @@ mod tests {
             complete(&state, sequence, DiagnosticResult::Disconnected);
             assert!(session.poll());
             assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
-            assert_eq!(session.notice(), DiagnosticSessionNotice::AdapterFailure(kind));
+            assert_eq!(
+                session.notice(),
+                DiagnosticSessionNotice::AdapterFailure(kind)
+            );
             assert_eq!(state.borrow().requests.len(), 3);
             assert!(session.connect(target()).is_ok());
             assert_eq!(session.notice(), DiagnosticSessionNotice::Connecting);
