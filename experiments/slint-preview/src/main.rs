@@ -1108,13 +1108,28 @@ mod localization_tests {
 
         for (kind, expected) in [
             (AdapterFailureKind::Reset, UiStatus::NativeAdapterReset),
-            (AdapterFailureKind::BufferFull, UiStatus::NativeAdapterBufferFull),
+            (
+                AdapterFailureKind::BufferFull,
+                UiStatus::NativeAdapterBufferFull,
+            ),
             (AdapterFailureKind::BusBusy, UiStatus::NativeAdapterBusBusy),
-            (AdapterFailureKind::BusError, UiStatus::NativeAdapterBusError),
-            (AdapterFailureKind::CanError, UiStatus::NativeAdapterCanError),
-            (AdapterFailureKind::DataError, UiStatus::NativeAdapterDataError),
+            (
+                AdapterFailureKind::BusError,
+                UiStatus::NativeAdapterBusError,
+            ),
+            (
+                AdapterFailureKind::CanError,
+                UiStatus::NativeAdapterCanError,
+            ),
+            (
+                AdapterFailureKind::DataError,
+                UiStatus::NativeAdapterDataError,
+            ),
             (AdapterFailureKind::RxError, UiStatus::NativeAdapterRxError),
-            (AdapterFailureKind::FeedbackError, UiStatus::NativeAdapterFeedbackError),
+            (
+                AdapterFailureKind::FeedbackError,
+                UiStatus::NativeAdapterFeedbackError,
+            ),
             (AdapterFailureKind::Stopped, UiStatus::NativeAdapterStopped),
         ] {
             assert_eq!(
