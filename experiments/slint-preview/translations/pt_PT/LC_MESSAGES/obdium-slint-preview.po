@@ -287,6 +287,9 @@ msgstr "As leituras nativas suportam apenas CAN clássico"
 msgid "Measurement was not reported as supported"
 msgstr "A medição não foi indicada como suportada"
 
+msgid "Measurement is unavailable until its ECU-specific scale is verified"
+msgstr "A medição está indisponível até ser verificada a escala específica da ECU."
+
 msgid "No responding ECU reported readiness PID 01 as supported"
 msgstr "Nenhuma ECU respondente indicou o PID 01 de prontidão como suportado"
 
