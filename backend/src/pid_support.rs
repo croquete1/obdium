@@ -435,6 +435,23 @@ impl CanPidInventory {
     pub fn support(&self, source: EcuSource, pid: u8) -> PidSupport {
         self.0.support(source, pid)
     }
+
+    /// Exact CAN responders that reported support for this PID. The initial
+    /// inventory was validated as CAN; address width is preserved.
+    pub fn reported_can_sources(&self, pid: u8) -> Vec<CanId> {
+        self.0
+            .initial
+            .ecus()
+            .iter()
+            .map(EcuPid00::source)
+            .filter(|&source| self.support(source, pid) == PidSupport::ReportedSupported)
+            .filter_map(|source| match source {
+                EcuSource::Can11(id) => Some(CanId::Standard(id)),
+                EcuSource::Can29(id) => Some(CanId::Extended(id)),
+                EcuSource::Legacy(_) => None,
+            })
+            .collect()
+    }
 }
 
 #[cfg(test)]
