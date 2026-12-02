@@ -41,6 +41,8 @@ pub enum NativeReadError {
     ProbeRequired,
     #[error("This native read currently supports verified classic CAN only")]
     UnsupportedProtocol,
+    #[error("Measurement requires verified per-ECU scaling configuration")]
+    UnresolvedLiveScale,
     #[error("Diagnostic transport failed: {0}")]
     Transport(#[source] Error),
     #[error("Adapter explicitly reported no DTC data")]
@@ -214,6 +216,9 @@ fn read_live(
 ) -> Result<LiveRead, NativeReadError> {
     if expected.is_empty() {
         return Err(LiveReadError::NotReportedSupported.into());
+    }
+    if pid.requires_verified_ecu_scale() {
+        return Err(NativeReadError::UnresolvedLiveScale);
     }
     let raw = request(pid.command()).map_err(NativeReadError::Transport)?;
     Ok(decode_can_read(&raw, pid, expected)?)
@@ -422,6 +427,18 @@ mod tests {
     }
 
     #[test]
+    fn live_reads_with_unverified_ecu_scale_never_dispatch() {
+        for pid in [LivePid::ManifoldAbsolutePressure, LivePid::MassAirFlow] {
+            for source in [EcuSource::Can11(0x7E8), EcuSource::Can29(0x18DAF110)] {
+                assert!(matches!(
+                    read_live(&[source], pid, |_| panic!("must not dispatch")),
+                    Err(NativeReadError::UnresolvedLiveScale)
+                ));
+            }
+        }
+    }
+
+    #[test]
     fn live_reads_dispatch_only_the_requested_standard_pid() {
         let expected = [EcuSource::Can11(0x7E8)];
         for (pid, command, raw) in [
@@ -429,6 +446,8 @@ mod tests {
             (LivePid::CoolantTemperature, b"0105", "7E8 03 41 05 40"),
             (LivePid::EngineSpeed, b"010C", "7E8 04 41 0C 00 00"),
             (LivePid::VehicleSpeed, b"010D", "7E8 03 41 0D 00"),
+            (LivePid::IntakeAirTemperature, b"010F", "7E8 03 41 0F 40"),
+            (LivePid::ThrottlePosition, b"0111", "7E8 03 41 11 80"),
         ] {
             let result = read_live(&expected, pid, |actual| {
                 assert_eq!(actual, command);
