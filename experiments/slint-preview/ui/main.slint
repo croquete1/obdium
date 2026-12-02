@@ -34,6 +34,7 @@ export enum UiStatus {
     native-missing-capability-snapshot,
     native-unsupported-protocol,
     native-unsupported-measurement,
+    native-unresolved-live-scale,
     native-unsupported-readiness,
     native-shutdown-retrying,
     native-shutdown-stopping,
@@ -285,6 +286,9 @@ export component PreviewWindow inherits Window {
         }
         if (status == UiStatus.native-unsupported-measurement) {
             return @tr("Measurement was not reported as supported");
+        }
+        if (status == UiStatus.native-unresolved-live-scale) {
+            return @tr("Measurement is unavailable until its ECU-specific scale is verified");
         }
         if (status == UiStatus.native-unsupported-readiness) {
             return @tr("No responding ECU reported readiness PID 01 as supported");

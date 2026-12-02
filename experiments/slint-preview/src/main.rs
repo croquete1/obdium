@@ -126,6 +126,13 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     {
         return Err(io::Error::other("PT-PT dynamic status smoke failed"));
     }
+    ui.set_native_status_key(UiStatus::NativeUnresolvedLiveScale);
+    if ui.get_native_status().as_str()
+        != "A medição está indisponível até ser verificada a escala específica da ECU."
+    {
+        return Err(io::Error::other("PT-PT scale status smoke failed"));
+    }
+    ui.set_native_status_key(UiStatus::NativeDisconnected);
 
     apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
     if ui.get_native_status().as_str()
@@ -138,6 +145,13 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     {
         return Err(io::Error::other("English dynamic status smoke failed"));
     }
+    ui.set_native_status_key(UiStatus::NativeUnresolvedLiveScale);
+    if ui.get_native_status().as_str()
+        != "Measurement is unavailable until its ECU-specific scale is verified"
+    {
+        return Err(io::Error::other("English scale status smoke failed"));
+    }
+
     ui.set_native_status_key(UiStatus::NativeDisconnected);
     ui.set_demo_status_key(UiStatus::None);
     ui.set_preferences_status_key(UiStatus::PreferencesStorageUnavailable);
@@ -302,6 +316,10 @@ mod localization_tests {
                 UiStatus::NativeUnsupportedMeasurement,
             ),
             (
+                DiagnosticSessionError::UnresolvedLiveScale,
+                UiStatus::NativeUnresolvedLiveScale,
+            ),
+            (
                 DiagnosticSessionError::UnsupportedReadiness,
                 UiStatus::NativeUnsupportedReadiness,
             ),
@@ -433,6 +451,7 @@ fn session_error_status(error: DiagnosticSessionError) -> UiStatus {
         }
         DiagnosticSessionError::UnsupportedProtocol => UiStatus::NativeUnsupportedProtocol,
         DiagnosticSessionError::UnsupportedMeasurement => UiStatus::NativeUnsupportedMeasurement,
+        DiagnosticSessionError::UnresolvedLiveScale => UiStatus::NativeUnresolvedLiveScale,
         DiagnosticSessionError::UnsupportedReadiness => UiStatus::NativeUnsupportedReadiness,
     }
 }
