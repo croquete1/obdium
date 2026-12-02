@@ -44,6 +44,57 @@ msgstr "Parâmetro em tempo real"
 msgid "Read selected live value once"
 msgstr "Ler uma vez o valor selecionado"
 
+msgid "OBSERVED RESPONSE — not a liveness guarantee"
+msgstr "RESPOSTA OBSERVADA — não garante que o veículo continue ativo"
+
+msgid "Engine load — observed responses"
+msgstr "Carga do motor — respostas observadas"
+
+msgid "Coolant temperature — observed responses"
+msgstr "Temperatura do líquido de refrigeração — respostas observadas"
+
+msgid "Engine speed — observed responses"
+msgstr "Rotação do motor — respostas observadas"
+
+msgid "Vehicle speed — observed responses"
+msgstr "Velocidade do veículo — respostas observadas"
+
+msgid "No validated ECU readings"
+msgstr "Não foram validadas leituras da ECU"
+
+msgid "{}: {} {}"
+msgstr "{}: {} {}"
+
+msgid "{}: invalid measurement"
+msgstr "{}: medição inválida"
+
+msgid "Select a reported-supported measurement to view its read history."
+msgstr "Selecione uma medição indicada como suportada para consultar o respetivo histórico."
+
+msgid "No successful reads yet. Request the same value again to build a trend."
+msgstr "Ainda não existem leituras bem-sucedidas. Solicite novamente o mesmo valor para criar uma tendência."
+
+msgid "Trend from explicit one-shot reads. Each ECU has its own vertical scale; points run oldest to newest."
+msgstr "Tendência baseada em leituras explícitas, executadas uma vez. Cada ECU tem escala vertical própria; os pontos vão do mais antigo ao mais recente."
+
+msgid "History capacity reached; some ECU/PID series may be omitted."
+msgstr "Foi atingido o limite do histórico; algumas séries ECU/PID podem ter sido omitidas."
+
+msgid "A trend was omitted because its stored unit or converted value was invalid."
+msgstr "Uma tendência foi omitida porque a unidade guardada ou o valor convertido era inválido."
+
+msgid "{} second ago"
+msgstr "há {} segundo"
+
+msgid "{} seconds ago"
+msgstr "há {} segundos"
+
+msgid "1 sample; min {}; max {}; latest {} {} ({})"
+msgstr "1 amostra; mín. {}; máx. {}; mais recente {} {} ({})"
+
+msgid "{} samples; min {}; max {}; latest {} {} ({})"
+msgstr "{} amostras; mín. {}; máx. {}; mais recente {} {} ({})"
+
 msgid "Recent live trend"
 msgstr "Tendência recente"
 

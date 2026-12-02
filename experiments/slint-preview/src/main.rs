@@ -9,7 +9,7 @@ use obdium::diagnostic_session::{
 };
 use obdium::diagnostic_worker::{DiagnosticRequest, DiagnosticResult, DiagnosticWorker};
 use obdium::dtc_transaction::DtcService;
-use obdium::live_data::LivePid;
+use obdium::live_data::{LivePid, LiveRead};
 use obdium::preview_services::{session, worker};
 use obdium::scalar::UnitPreferences;
 use obdium::vin_transaction::VinReadStatus;
@@ -166,6 +166,27 @@ fn slint_dtc_rows(read: &DtcRead) -> Vec<DtcResultRow> {
         .collect()
 }
 
+fn slint_live_rows(read: &LiveRead, preferences: UnitPreferences) -> Vec<LiveResultRow> {
+    diagnostic_view::live_display_rows(read, preferences)
+        .into_iter()
+        .map(|row| LiveResultRow {
+            source: row.source.into(),
+            value: row.value.into(),
+            unit: row.unit.into(),
+            kind: match row.kind {
+                diagnostic_view::LiveDisplayKind::NoValidatedReadings => {
+                    LiveResultKind::NoValidatedReadings
+                }
+                diagnostic_view::LiveDisplayKind::Value => LiveResultKind::Value,
+                diagnostic_view::LiveDisplayKind::InvalidMeasurement => {
+                    LiveResultKind::InvalidMeasurement
+                }
+                diagnostic_view::LiveDisplayKind::NoReply => LiveResultKind::NoReply,
+            },
+        })
+        .collect()
+}
+
 fn set_synthetic_dtc_read(ui: &PreviewWindow, read: Option<DtcRead>) {
     let Some(read) = read else {
         ui.set_dtc_service_index(-1);
@@ -264,6 +285,249 @@ fn verify_bundled_dtc_translations(ui: &PreviewWindow) -> Result<(), io::Error> 
     ui.set_native_dtc_result_present(false);
     ui.set_native_dtc_service_index(-1);
     ui.set_native_dtc_rows(ModelRc::new(VecModel::from(Vec::new())));
+    Ok(())
+}
+
+fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error> {
+    let read = LiveRead {
+        pid: LivePid::VehicleSpeed,
+        readings: vec![obdium::live_data::EcuLiveReading {
+            source: obdium::pid_support::EcuSource::Can11(0x7E8),
+            value: obdium::scalar::Scalar::new(0.0, obdium::scalar::Unit::KilometersPerHour, None),
+            payload: vec![0x41, 0x0D, 0],
+        }],
+        missing_sources: vec![obdium::pid_support::EcuSource::Can11(0x7E9)],
+    };
+    ui.set_live_result_present(true);
+    ui.set_live_result_pid_index(diagnostic_view::live_pid_index(read.pid));
+    ui.set_live_result_rows(ModelRc::new(VecModel::from(slint_live_rows(
+        &read,
+        UnitPreferences::default(),
+    ))));
+    ui.set_live_age_present(true);
+    ui.set_live_age_value("1".into());
+    ui.set_live_age_singular(true);
+    ui.set_live_chart_instruction_key(LiveChartInstructionKind::SelectMeasurement);
+    ui.set_live_chart_capacity_reached(false);
+    ui.set_live_chart_conversion_failed(false);
+    ui.set_live_trends(ModelRc::new(VecModel::from(Vec::new())));
+
+    apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
+    if ui.get_live_result_safety_heading().as_str()
+        != "RESPOSTA OBSERVADA — não garante que o veículo continue ativo"
+        || ui.get_live_result_heading().as_str() != "Velocidade do veículo — respostas observadas"
+        || ui.get_live_result_row_count() != 2
+        || ui.get_live_result_row_zero().as_str() != "CAN 7E8: 0 km/h"
+        || ui.get_live_result_row_one().as_str() != "CAN 7E9: sem resposta"
+        || ui.get_live_age_description().as_str() != "Conjunto de respostas concluído há 1 segundo"
+        || ui.get_live_chart_instruction().as_str()
+            != "Selecione uma medição indicada como suportada para consultar o respetivo histórico."
+    {
+        return Err(io::Error::other(
+            "PT-PT live result translation smoke failed",
+        ));
+    }
+
+    for (pid_index, expected) in [
+        (0, "Carga do motor — respostas observadas"),
+        (
+            1,
+            "Temperatura do líquido de refrigeração — respostas observadas",
+        ),
+        (2, "Rotação do motor — respostas observadas"),
+        (3, "Velocidade do veículo — respostas observadas"),
+    ] {
+        ui.set_live_result_pid_index(pid_index);
+        if ui.get_live_result_heading().as_str() != expected {
+            return Err(io::Error::other(
+                "PT-PT live heading translation smoke failed",
+            ));
+        }
+    }
+    ui.set_live_result_pid_index(diagnostic_view::live_pid_index(read.pid));
+    ui.set_live_result_rows(ModelRc::new(VecModel::from(vec![
+        LiveResultRow {
+            source: "".into(),
+            value: "".into(),
+            unit: "".into(),
+            kind: LiveResultKind::NoValidatedReadings,
+        },
+        LiveResultRow {
+            source: "CAN 7E9".into(),
+            value: "".into(),
+            unit: "".into(),
+            kind: LiveResultKind::NoReply,
+        },
+    ])));
+    if ui.get_live_result_row_zero().as_str() != "Não foram validadas leituras da ECU"
+        || ui.get_live_result_row_one().as_str() != "CAN 7E9: sem resposta"
+    {
+        return Err(io::Error::other(
+            "PT-PT missing live reading translation smoke failed",
+        ));
+    }
+    ui.set_live_result_rows(ModelRc::new(VecModel::from(vec![
+        LiveResultRow {
+            source: "CAN 7E8".into(),
+            value: "".into(),
+            unit: "".into(),
+            kind: LiveResultKind::InvalidMeasurement,
+        },
+        LiveResultRow {
+            source: "CAN 7E9".into(),
+            value: "".into(),
+            unit: "".into(),
+            kind: LiveResultKind::NoReply,
+        },
+    ])));
+    if ui.get_live_result_row_zero().as_str() != "CAN 7E8: medição inválida"
+        || ui.get_live_result_row_one().as_str() != "CAN 7E9: sem resposta"
+    {
+        return Err(io::Error::other(
+            "PT-PT invalid live reading translation smoke failed",
+        ));
+    }
+    ui.set_live_result_rows(ModelRc::new(VecModel::from(slint_live_rows(
+        &read,
+        UnitPreferences::default(),
+    ))));
+    ui.set_live_chart_instruction_key(LiveChartInstructionKind::NoSuccessfulReads);
+    ui.set_live_chart_capacity_reached(true);
+    ui.set_live_chart_conversion_failed(true);
+    if ui.get_live_chart_instruction().as_str()
+        != "Ainda não existem leituras bem-sucedidas. Solicite novamente o mesmo valor para criar uma tendência."
+        || ui.get_live_chart_capacity_warning().as_str()
+            != "Foi atingido o limite do histórico; algumas séries ECU/PID podem ter sido omitidas."
+        || ui.get_live_chart_conversion_warning().as_str()
+            != "Uma tendência foi omitida porque a unidade guardada ou o valor convertido era inválido."
+    {
+        return Err(io::Error::other(
+            "PT-PT live chart warning translation smoke failed",
+        ));
+    }
+
+    ui.set_live_chart_instruction_key(LiveChartInstructionKind::TrendAvailable);
+    ui.set_live_chart_capacity_reached(false);
+    ui.set_live_chart_conversion_failed(false);
+    ui.set_live_trends(ModelRc::new(VecModel::from(vec![LiveTrend {
+        source: "CAN 7E8".into(),
+        sample_count: "2".into(),
+        sample_singular: false,
+        minimum: "0.0".into(),
+        maximum: "62.2".into(),
+        latest: "62.2".into(),
+        unit: "km/h".into(),
+        age_seconds: "8".into(),
+        age_singular: false,
+        commands: "M 2 50 L 98 50".into(),
+    }])));
+    if ui.get_live_chart_instruction().as_str()
+        != "Tendência baseada em leituras explícitas, executadas uma vez. Cada ECU tem escala vertical própria; os pontos vão do mais antigo ao mais recente."
+        || ui.get_live_trend_count() != 1
+        || ui.get_live_trend_zero().as_str()
+            != "2 amostras; mín. 0.0; máx. 62.2; mais recente 62.2 km/h (há 8 segundos)"
+    {
+        return Err(io::Error::other("PT-PT live trend translation smoke failed"));
+    }
+
+    ui.set_live_trends(ModelRc::new(VecModel::from(vec![LiveTrend {
+        source: "CAN 7E8".into(),
+        sample_count: "1".into(),
+        sample_singular: true,
+        minimum: "0.0".into(),
+        maximum: "0.0".into(),
+        latest: "0.0".into(),
+        unit: "RPM".into(),
+        age_seconds: "1".into(),
+        age_singular: true,
+        commands: "M 50 50".into(),
+    }])));
+    if ui.get_live_trend_zero().as_str()
+        != "1 amostra; mín. 0.0; máx. 0.0; mais recente 0.0 RPM (há 1 segundo)"
+    {
+        return Err(io::Error::other(
+            "PT-PT singular live trend translation smoke failed",
+        ));
+    }
+
+    apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
+    if ui.get_live_result_safety_heading().as_str()
+        != "OBSERVED RESPONSE — not a liveness guarantee"
+        || ui.get_live_result_heading().as_str() != "Vehicle speed — observed responses"
+        || ui.get_live_result_row_one().as_str() != "CAN 7E9: no reply"
+        || ui.get_live_age_description().as_str() != "Response batch completed 1 second ago"
+        || ui.get_live_chart_instruction().as_str()
+            != "Trend from explicit one-shot reads. Each ECU has its own vertical scale; points run oldest to newest."
+        || ui.get_live_trend_zero().as_str()
+            != "1 sample; min 0.0; max 0.0; latest 0.0 RPM (1 second ago)"
+    {
+        return Err(io::Error::other("English live result translation smoke failed"));
+    }
+    for (pid_index, expected) in [
+        (0, "Engine load — observed responses"),
+        (1, "Coolant temperature — observed responses"),
+        (2, "Engine speed — observed responses"),
+        (3, "Vehicle speed — observed responses"),
+    ] {
+        ui.set_live_result_pid_index(pid_index);
+        if ui.get_live_result_heading().as_str() != expected {
+            return Err(io::Error::other(
+                "English live heading translation smoke failed",
+            ));
+        }
+    }
+    ui.set_live_result_pid_index(diagnostic_view::live_pid_index(read.pid));
+    ui.set_live_result_rows(ModelRc::new(VecModel::from(vec![
+        LiveResultRow {
+            source: "".into(),
+            value: "".into(),
+            unit: "".into(),
+            kind: LiveResultKind::NoValidatedReadings,
+        },
+        LiveResultRow {
+            source: "CAN 7E9".into(),
+            value: "".into(),
+            unit: "".into(),
+            kind: LiveResultKind::NoReply,
+        },
+    ])));
+    if ui.get_live_result_row_zero().as_str() != "No validated ECU readings"
+        || ui.get_live_result_row_one().as_str() != "CAN 7E9: no reply"
+    {
+        return Err(io::Error::other(
+            "English missing live reading translation smoke failed",
+        ));
+    }
+    ui.set_live_result_rows(ModelRc::new(VecModel::from(vec![
+        LiveResultRow {
+            source: "CAN 7E8".into(),
+            value: "".into(),
+            unit: "".into(),
+            kind: LiveResultKind::InvalidMeasurement,
+        },
+        LiveResultRow {
+            source: "CAN 7E9".into(),
+            value: "".into(),
+            unit: "".into(),
+            kind: LiveResultKind::NoReply,
+        },
+    ])));
+    if ui.get_live_result_row_zero().as_str() != "CAN 7E8: invalid measurement" {
+        return Err(io::Error::other(
+            "English invalid live reading translation smoke failed",
+        ));
+    }
+
+    ui.set_live_result_present(false);
+    ui.set_live_result_pid_index(-1);
+    ui.set_live_result_rows(ModelRc::new(VecModel::from(Vec::new())));
+    ui.set_live_age_present(false);
+    ui.set_live_age_value("".into());
+    ui.set_live_age_singular(false);
+    ui.set_live_chart_instruction_key(LiveChartInstructionKind::SelectMeasurement);
+    ui.set_live_chart_capacity_reached(false);
+    ui.set_live_chart_conversion_failed(false);
+    ui.set_live_trends(ModelRc::new(VecModel::from(Vec::new())));
     Ok(())
 }
 
@@ -674,17 +938,28 @@ fn render_native_session(
         )
         .into(),
     );
-    ui.set_live_detail(
-        with_observation_age(
-            session
-                .live_read()
-                .map(|read| diagnostic_view::observed_live_detail(read, unit_preferences))
-                .unwrap_or_default(),
-            session.live_observed_at(),
-            now,
-        )
-        .into(),
-    );
+    let live_read = session.live_read();
+    ui.set_live_result_present(live_read.is_some());
+    if let Some(read) = live_read {
+        ui.set_live_result_pid_index(diagnostic_view::live_pid_index(read.pid));
+        ui.set_live_result_rows(ModelRc::new(VecModel::from(slint_live_rows(
+            read,
+            unit_preferences,
+        ))));
+    } else {
+        ui.set_live_result_pid_index(-1);
+        ui.set_live_result_rows(ModelRc::new(VecModel::from(Vec::new())));
+    }
+    if let Some(observed_at) = session.live_observed_at() {
+        let age_seconds = now.saturating_duration_since(observed_at).as_secs();
+        ui.set_live_age_present(true);
+        ui.set_live_age_value(age_seconds.to_string().into());
+        ui.set_live_age_singular(age_seconds == 1);
+    } else {
+        ui.set_live_age_present(false);
+        ui.set_live_age_value("".into());
+        ui.set_live_age_singular(false);
+    }
     let selected_pid = ui.get_live_index().checked_sub(1).and_then(|index| {
         session
             .capabilities()
@@ -696,14 +971,33 @@ fn render_native_session(
         now,
         unit_preferences,
     );
-    ui.set_live_chart_detail(chart.instruction.into());
+    ui.set_live_chart_instruction_key(match chart.instruction {
+        diagnostic_view::LiveChartInstruction::SelectMeasurement => {
+            LiveChartInstructionKind::SelectMeasurement
+        }
+        diagnostic_view::LiveChartInstruction::NoSuccessfulReads => {
+            LiveChartInstructionKind::NoSuccessfulReads
+        }
+        diagnostic_view::LiveChartInstruction::TrendAvailable => {
+            LiveChartInstructionKind::TrendAvailable
+        }
+    });
+    ui.set_live_chart_capacity_reached(chart.capacity_reached);
+    ui.set_live_chart_conversion_failed(chart.conversion_failed);
     ui.set_live_trends(ModelRc::new(VecModel::from(
         chart
             .series
             .into_iter()
             .map(|series| LiveTrend {
                 source: series.source.into(),
-                summary: series.summary.into(),
+                sample_count: series.sample_count.into(),
+                sample_singular: series.sample_singular,
+                minimum: series.minimum.into(),
+                maximum: series.maximum.into(),
+                latest: series.latest.into(),
+                unit: series.unit.into(),
+                age_seconds: series.age_seconds.into(),
+                age_singular: series.age_singular,
                 commands: series.commands.into(),
             })
             .collect::<Vec<_>>(),
@@ -1225,6 +1519,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )?;
         verify_bundled_status_translations(&ui)?;
         verify_bundled_dtc_translations(&ui)?;
+        verify_bundled_live_translations(&ui)?;
         verify_bundled_translation(&ui, UiLanguage::English, "Native desktop migration preview")?;
     }
     let (active_at_start, startup_status) = match apply_ui_language(&ui, initial_language) {

@@ -2,8 +2,35 @@ import { Button, CheckBox, ComboBox, HorizontalBox, ScrollView, VerticalBox } fr
 
 struct LiveTrend {
     source: string,
-    summary: string,
+    sample-count: string,
+    sample-singular: bool,
+    minimum: string,
+    maximum: string,
+    latest: string,
+    unit: string,
+    age-seconds: string,
+    age-singular: bool,
     commands: string,
+}
+
+export enum LiveResultKind {
+    no-validated-readings,
+    value,
+    invalid-measurement,
+    no-reply,
+}
+
+struct LiveResultRow {
+    source: string,
+    value: string,
+    unit: string,
+    kind: LiveResultKind,
+}
+
+export enum LiveChartInstructionKind {
+    select-measurement,
+    no-successful-reads,
+    trend-available,
 }
 
 struct EcuVinRow {
@@ -130,9 +157,27 @@ export component PreviewWindow inherits Window {
     in property <string> capability-detail: "";
     in property <[string]> live-names;
     in-out property <int> live-index: 0;
-    in property <string> live-detail: "";
-    in property <string> live-chart-detail: "";
+    in property <bool> live-result-present: false;
+    in property <int> live-result-pid-index: -1;
+    in property <[LiveResultRow]> live-result-rows;
+    out property <string> live-result-safety-heading: root.live-result-present ? @tr("OBSERVED RESPONSE — not a liveness guarantee") : "";
+    out property <string> live-result-heading: live-result-heading-text(root.live-result-pid-index);
+    out property <int> live-result-row-count: root.live-result-rows.length;
+    out property <string> live-result-row-zero: root.live-result-rows.length > 0 ? live-result-row-text(root.live-result-rows[0]) : "";
+    out property <string> live-result-row-one: root.live-result-rows.length > 1 ? live-result-row-text(root.live-result-rows[1]) : "";
+    in property <bool> live-age-present: false;
+    in property <string> live-age-value: "";
+    in property <bool> live-age-singular: false;
+    out property <string> live-age-description: live-age-text(root.live-age-present, root.live-age-value, root.live-age-singular);
+    in property <LiveChartInstructionKind> live-chart-instruction-key: LiveChartInstructionKind.select-measurement;
+    in property <bool> live-chart-capacity-reached: false;
+    in property <bool> live-chart-conversion-failed: false;
+    out property <string> live-chart-instruction: live-chart-instruction-text(root.live-chart-instruction-key);
+    out property <string> live-chart-capacity-warning: root.live-chart-capacity-reached ? @tr("History capacity reached; some ECU/PID series may be omitted.") : "";
+    out property <string> live-chart-conversion-warning: root.live-chart-conversion-failed ? @tr("A trend was omitted because its stored unit or converted value was invalid.") : "";
     in property <[LiveTrend]> live-trends;
+    out property <int> live-trend-count: root.live-trends.length;
+    out property <string> live-trend-zero: root.live-trends.length > 0 ? live-trend-summary(root.live-trends[0]) : "";
     in property <bool> native-dtc-result-present: false;
     in property <int> native-dtc-service-index: -1;
     in property <[DtcResultRow]> native-dtc-rows;
@@ -212,6 +257,75 @@ export component PreviewWindow inherits Window {
             return @tr("{}: no reply", row.source);
         }
         return "";
+    }
+
+    pure function live-result-heading-text(pid-index: int) -> string {
+        if (pid-index == 0) {
+            return @tr("Engine load — observed responses");
+        }
+        if (pid-index == 1) {
+            return @tr("Coolant temperature — observed responses");
+        }
+        if (pid-index == 2) {
+            return @tr("Engine speed — observed responses");
+        }
+        if (pid-index == 3) {
+            return @tr("Vehicle speed — observed responses");
+        }
+        return "";
+    }
+
+    pure function live-result-row-text(row: LiveResultRow) -> string {
+        if (row.kind == LiveResultKind.no-validated-readings) {
+            return @tr("No validated ECU readings");
+        }
+        if (row.kind == LiveResultKind.value) {
+            return @tr("{}: {} {}", row.source, row.value, row.unit);
+        }
+        if (row.kind == LiveResultKind.invalid-measurement) {
+            return @tr("{}: invalid measurement", row.source);
+        }
+        if (row.kind == LiveResultKind.no-reply) {
+            return @tr("{}: no reply", row.source);
+        }
+        return "";
+    }
+
+    pure function live-age-text(present: bool, value: string, singular: bool) -> string {
+        if (!present) {
+            return "";
+        }
+        if (singular) {
+            return @tr("Response batch completed {} second ago", value);
+        }
+        return @tr("Response batch completed {} seconds ago", value);
+    }
+
+    pure function live-chart-instruction-text(instruction: LiveChartInstructionKind) -> string {
+        if (instruction == LiveChartInstructionKind.select-measurement) {
+            return @tr("Select a reported-supported measurement to view its read history.");
+        }
+        if (instruction == LiveChartInstructionKind.no-successful-reads) {
+            return @tr("No successful reads yet. Request the same value again to build a trend.");
+        }
+        if (instruction == LiveChartInstructionKind.trend-available) {
+            return @tr("Trend from explicit one-shot reads. Each ECU has its own vertical scale; points run oldest to newest.");
+        }
+        return "";
+    }
+
+    pure function live-trend-age-text(trend: LiveTrend) -> string {
+        if (trend.age-singular) {
+            return @tr("{} second ago", trend.age-seconds);
+        }
+        return @tr("{} seconds ago", trend.age-seconds);
+    }
+
+    pure function live-trend-summary(trend: LiveTrend) -> string {
+        if (trend.sample-singular) {
+            return @tr("1 sample; min {}; max {}; latest {} {} ({})", trend.minimum, trend.maximum, trend.latest, trend.unit, live-trend-age-text(trend));
+        }
+        return @tr("{} samples; min {}; max {}; latest {} {} ({})", trend.sample-count, trend.minimum, trend.maximum, trend.latest, trend.unit, live-trend-age-text(trend));
     }
 
     pure function core-status-text(status: UiStatus) -> string {
@@ -517,9 +631,25 @@ export component PreviewWindow inherits Window {
                 accessible-label: self.text;
                 clicked => { root.read-live(root.live-index); }
             }
-            Text {
-                text: root.live-detail;
-                wrap: word-wrap;
+            if root.live-result-present : VerticalBox {
+                spacing: 4px;
+                Text {
+                    text: root.live-result-safety-heading;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: root.live-result-heading;
+                    font-size: 16px;
+                    wrap: word-wrap;
+                }
+                for row in root.live-result-rows: Text {
+                    text: root.live-result-row-text(row);
+                    wrap: word-wrap;
+                }
+                if root.live-age-present : Text {
+                    text: root.live-age-description;
+                    wrap: word-wrap;
+                }
             }
             if root.native-active : Text {
                 text: @tr("Recent live trend");
@@ -528,7 +658,15 @@ export component PreviewWindow inherits Window {
             if root.native-active : VerticalBox {
                 spacing: 8px;
                 Text {
-                    text: root.live-chart-detail;
+                    text: root.live-chart-instruction;
+                    wrap: word-wrap;
+                }
+                if root.live-chart-capacity-reached : Text {
+                    text: root.live-chart-capacity-warning;
+                    wrap: word-wrap;
+                }
+                if root.live-chart-conversion-failed : Text {
+                    text: root.live-chart-conversion-warning;
                     wrap: word-wrap;
                 }
                 for trend in root.live-trends: VerticalBox {
@@ -580,7 +718,7 @@ export component PreviewWindow inherits Window {
                         }
                     }
                     Text {
-                        text: trend.summary;
+                        text: root.live-trend-summary(trend);
                         wrap: word-wrap;
                     }
                 }
