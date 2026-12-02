@@ -40,3 +40,13 @@ CI hospedada de #128 aguarda conclusão no HEAD exato. Nenhum ensaio com adaptad
 ## Aceitação ainda aberta
 
 Esta entrega cobre uma fatia de F22.06, não paridade ou cutover. Ficam pendentes revisão independente, CI hospedada exata, acessibilidade por teclado/leitor de ecrã, inspeção visual autenticada, layout de recursos empacotados, migração de SQLite/histórico VIN/PIDs personalizados, instalação/upgrade e ensaio de rollback. Coordenar a stack com o `main` atual antes de qualquer promoção. Não remover Tauri nem marcar F22 como concluída.
+
+## Seguimento — checks hospedados e inspeção Windows (HEAD `9d93320`)
+
+Os checks hospedados terminaram com sucesso no HEAD exato `9d93320e2249377eb767ab97a84b49bcaea89acb`: CI `46880800009` (Windows, Linux e sintaxe JavaScript), Slint preview `46880564974` (Windows, Linux e formato), Governance contract `46880565251` e Rust format preflight `46880800182`. Estes resultados não incluem commits posteriores.
+
+Na janela real do preview Windows, a navegação por Tab chegou ao seletor de idioma e ao botão da demonstração sintética. Enter iniciou e parou apenas dados sintéticos; a sessão nativa permaneceu desligada. PT-PT e inglês alternaram e o inglês foi restaurado. O leitor de ecrã não foi testado. A amostra de rotação sem valor continuou a mostrar `Unavailable` neste HEAD.
+
+O seletor nativo de gravações abriu, mas não foi possível concluir a seleção/importação manual do ficheiro sintético. Portanto, o fluxo interativo do importador permanece por validar; a evidência continua limitada aos testes do parser e ao smoke release, que não abre o diálogo. A inspeção não abriu portas, não enviou pedidos ao veículo e não usou adaptador físico.
+
+O PR permanece draft. A stack ainda não foi reconciliada com `main`; revisão independente, migração de dados históricos, aceitação de leitor de ecrã, recursos empacotados, instalação/upgrade e rollback continuam pendentes.
