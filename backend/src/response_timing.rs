@@ -72,9 +72,7 @@ impl ResponseWait {
         }
         let pending_window = match (profile, enhanced) {
             (WaitProfile::KwpCvn, None) => Some(initial),
-            (WaitProfile::CanCvn | WaitProfile::UdsPhysical, Some(window))
-                if !window.is_zero() =>
-            {
+            (WaitProfile::CanCvn | WaitProfile::UdsPhysical, Some(window)) if !window.is_zero() => {
                 Some(window)
             }
             (
@@ -154,8 +152,7 @@ mod tests {
     #[test]
     fn repeated_pending_never_extends_absolute_limit() {
         let mut wait =
-            ResponseWait::new(WaitProfile::UdsPhysical, ms(100), Some(ms(500)), ms(1000))
-                .unwrap();
+            ResponseWait::new(WaitProfile::UdsPhysical, ms(100), Some(ms(500)), ms(1000)).unwrap();
         for elapsed in [90, 500] {
             assert_eq!(
                 wait.observe(ms(elapsed), ResponseEvent::Pending),
