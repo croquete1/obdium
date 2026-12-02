@@ -297,7 +297,9 @@ fn read_dtcs(
         DtcService::Permanent => b"0A",
     };
     let raw = request(command).map_err(NativeReadError::Transport)?;
-    if matches!(raw.trim_ascii(), "NO DATA" | "NODATA") {
+    let response_text = raw.trim_ascii();
+    if response_text.eq_ignore_ascii_case("NO DATA") || response_text.eq_ignore_ascii_case("NODATA")
+    {
         return Err(NativeReadError::NoDtcData);
     }
     let replies = decode_elm_dtc_transaction(&raw, service)?;
@@ -473,6 +475,68 @@ mod tests {
             read_live(&expected, LivePid::EngineSpeed, |_| Ok("NO DATA".into())),
             Err(NativeReadError::Live(LiveReadError::NoData))
         ));
+    }
+
+    #[test]
+    fn native_reads_classify_only_explicit_no_data_as_no_data() {
+        let expected = [EcuSource::Can11(0x7E8)];
+        for raw in ["NO DATA", "NODATA", "no data", "NoDaTa", " \rNo Data\t\n"] {
+            assert!(matches!(
+                read_live(&expected, LivePid::EngineSpeed, |_| Ok(raw.into())),
+                Err(NativeReadError::Live(LiveReadError::NoData))
+            ));
+            assert!(matches!(
+                read_dtcs(&expected, DtcService::Confirmed, |_| Ok(raw.into())),
+                Err(NativeReadError::NoDtcData)
+            ));
+            let readiness = read_readiness(&expected, &[], |_| Ok(raw.into())).unwrap();
+            assert_eq!(readiness.status, ReadinessReadStatus::NoData);
+            assert_eq!(readiness.missing_sources, expected);
+        }
+    }
+
+    #[test]
+    fn native_reads_reject_malformed_and_mixed_adapter_statuses() {
+        let expected = [EcuSource::Can11(0x7E8)];
+        for raw in [
+            "",
+            "NO DATA ERROR",
+            "NO  DATA",
+            "BUS BUSY",
+            "CAN ERROR",
+            "BUFFER FULL",
+        ] {
+            assert!(matches!(
+                read_live(&expected, LivePid::EngineSpeed, |_| Ok(raw.into())),
+                Err(NativeReadError::Live(LiveReadError::Framing(_)))
+            ));
+            assert!(matches!(
+                read_dtcs(&expected, DtcService::Confirmed, |_| Ok(raw.into())),
+                Err(NativeReadError::Dtc(_))
+            ));
+            assert!(matches!(
+                read_readiness(&expected, &[], |_| Ok(raw.into())),
+                Err(NativeReadError::Readiness(_))
+            ));
+        }
+
+        for status in ["NO DATA", "BUFFER FULL", "CAN ERROR"] {
+            let live = format!("7E8 04 41 0C 00 00\r{status}");
+            let dtc = format!("7E8 02 43 00\r{status}");
+            let readiness = format!("7E8 06 41 01 00 00 00 00\r{status}");
+            assert!(matches!(
+                read_live(&expected, LivePid::EngineSpeed, |_| Ok(live)),
+                Err(NativeReadError::Live(LiveReadError::Framing(_)))
+            ));
+            assert!(matches!(
+                read_dtcs(&expected, DtcService::Confirmed, |_| Ok(dtc)),
+                Err(NativeReadError::Dtc(_))
+            ));
+            assert!(matches!(
+                read_readiness(&expected, &[], |_| Ok(readiness)),
+                Err(NativeReadError::Readiness(_))
+            ));
+        }
     }
 
     #[test]
