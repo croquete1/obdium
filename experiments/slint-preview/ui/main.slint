@@ -7,7 +7,7 @@ struct LiveTrend {
 }
 
 export component PreviewWindow inherits Window {
-    title: "OBDium | Slint preview";
+    title: @tr("OBDium | Slint preview");
     preferred-width: 720px;
     preferred-height: 850px;
     min-width: 360px;
@@ -15,14 +15,14 @@ export component PreviewWindow inherits Window {
     in property <bool> demo-active: false;
     in property <bool> demo-available: false;
     in property <bool> sample-available: false;
-    in property <string> rpm-text: "Unavailable";
-    in property <string> core-status: "Core: not initialized";
+    in property <string> rpm-text: @tr("Unavailable");
+    in property <string> core-status: @tr("Core: not initialized");
     in property <string> demo-status: "";
     in property <bool> preferences-import-available: false;
     in property <bool> preferences-backup-available: false;
-    in property <string> preferences-status: "Preference migration is unavailable";
+    in property <string> preferences-status: @tr("Preference migration is unavailable");
     in-out property <bool> restore-preferences-confirmed: false;
-    in property <string> native-status: "Native session: disconnected";
+    in property <string> native-status: @tr("Native session: disconnected");
     in property <bool> native-active: false;
     in property <bool> connection-ready: false;
     in property <bool> probe-available: false;
@@ -48,11 +48,14 @@ export component PreviewWindow inherits Window {
     in property <string> dtc-detail: "";
     callback inspect-dtc(int);
     in property <bool> port-scan-available: false;
-    in property <string> port-status: "Serial ports not scanned";
+    in property <string> port-status: @tr("Serial ports not scanned");
     in property <[string]> port-names;
     in-out property <int> port-index: -1;
     in property <bool> selection-available: false;
-    in-out property <string> selection-status: "No connection target selected";
+    in-out property <string> selection-status: @tr("No connection target selected");
+    in-out property <int> language-index: 0;
+    in property <string> language-status: "";
+    out property <string> localization-probe: @tr("Native desktop migration preview");
     callback prepare-connection(int, int, int);
     callback invalidate-connection-selection();
     callback connect-adapter();
@@ -68,22 +71,35 @@ export component PreviewWindow inherits Window {
     callback request-sample();
     callback import-preferences();
     callback restore-preferences();
+    callback select-language(int);
 
     ScrollView {
         VerticalBox {
             padding: 24px;
             spacing: 16px;
+            Text { text: @tr("Language"); }
+            ComboBox {
+                model: ["English", "Português (Portugal)"];
+                current-index <=> root.language-index;
+                accessible-role: combobox;
+                accessible-label: @tr("Language");
+                selected(value) => { root.select-language(self.current-index); }
+            }
+            Text {
+                text: root.language-status;
+                wrap: word-wrap;
+            }
             Text {
                 text: "OBDium";
                 font-size: 28px;
             }
             Text {
-                text: "Native desktop migration preview";
+                text: root.localization-probe;
                 font-size: 18px;
                 wrap: word-wrap;
             }
             Text {
-                text: root.demo-active ? "SYNTHETIC DEMO — no vehicle connected" : "DISCONNECTED — no vehicle connected";
+                text: root.demo-active ? @tr("SYNTHETIC DEMO — no vehicle connected") : @tr("DISCONNECTED — no vehicle connected");
                 wrap: word-wrap;
             }
             Text {
@@ -103,11 +119,11 @@ export component PreviewWindow inherits Window {
                 current-index <=> root.live-index;
                 enabled: root.live-selection-available;
                 accessible-role: combobox;
-                accessible-label: "Live parameter";
+                accessible-label: @tr("Live parameter");
                 selected(value) => { root.select-live-pid(self.current-index); }
             }
             Button {
-                text: "Read selected live value once";
+                text: @tr("Read selected live value once");
                 enabled: root.live-read-available && root.live-index > 0;
                 accessible-role: button;
                 accessible-label: self.text;
@@ -118,7 +134,7 @@ export component PreviewWindow inherits Window {
                 wrap: word-wrap;
             }
             if root.native-active : Text {
-                text: "Recent live trend";
+                text: @tr("Recent live trend");
                 font-size: 18px;
             }
             if root.native-active : VerticalBox {
@@ -169,9 +185,9 @@ export component PreviewWindow inherits Window {
                         }
                     }
                     HorizontalBox {
-                        Text { text: "Oldest"; }
+                        Text { text: @tr("Oldest"); }
                         Text {
-                            text: "Newest";
+                            text: @tr("Newest");
                             horizontal-alignment: right;
                         }
                     }
@@ -182,14 +198,14 @@ export component PreviewWindow inherits Window {
                 }
             }
             dtc-choice := ComboBox {
-                model: ["Select DTC category", "Confirmed", "Pending", "Permanent"];
+                model: [@tr("Select DTC category"), @tr("Confirmed"), @tr("Pending"), @tr("Permanent")];
                 current-index: 0;
                 enabled: root.dtc-read-available;
                 accessible-role: combobox;
-                accessible-label: "DTC category";
+                accessible-label: @tr("DTC category");
             }
             Button {
-                text: "Read selected DTC category once";
+                text: @tr("Read selected DTC category once");
                 enabled: root.dtc-read-available && dtc-choice.current-index > 0;
                 accessible-role: button;
                 accessible-label: self.text;
@@ -200,7 +216,7 @@ export component PreviewWindow inherits Window {
                 wrap: word-wrap;
             }
             Button {
-                text: "Read readiness once";
+                text: @tr("Read readiness once");
                 enabled: root.readiness-read-available;
                 accessible-role: button;
                 accessible-label: self.text;
@@ -215,7 +231,7 @@ export component PreviewWindow inherits Window {
                 wrap: word-wrap;
             }
             Text {
-                text: "Engine speed";
+                text: @tr("Engine speed");
             }
             Text {
                 text: root.rpm-text;
@@ -231,7 +247,7 @@ export component PreviewWindow inherits Window {
                 model: root.sensor-names;
                 current-index: 0;
                 accessible-role: combobox;
-                accessible-label: "Demo sensor";
+                accessible-label: @tr("Demo sensor");
                 selected(value) => { root.inspect-sensor(self.current-index - 1); }
             }
             Text {
@@ -240,14 +256,14 @@ export component PreviewWindow inherits Window {
                 wrap: word-wrap;
             }
             if root.demo-active : Text {
-                text: "Recorded diagnostic trouble codes";
+                text: @tr("Recorded diagnostic trouble codes");
                 font-size: 18px;
             }
             if root.demo-active : ComboBox {
-                model: ["Select a DTC category", "Confirmed", "Pending", "Permanent"];
+                model: [@tr("Select a DTC category"), @tr("Confirmed"), @tr("Pending"), @tr("Permanent")];
                 current-index: 0;
                 accessible-role: combobox;
-                accessible-label: "Demo DTC category";
+                accessible-label: @tr("Demo DTC category");
                 selected(value) => { root.inspect-dtc(self.current-index - 1); }
             }
             if root.demo-active : Text {
@@ -255,21 +271,21 @@ export component PreviewWindow inherits Window {
                 wrap: word-wrap;
             }
             Button {
-                text: root.demo-active ? "End synthetic demo" : "Start synthetic demo";
+                text: root.demo-active ? @tr("End synthetic demo") : @tr("Start synthetic demo");
                 enabled: root.demo-available && !root.native-active;
                 accessible-role: button;
                 accessible-label: self.text;
                 clicked => { root.toggle-demo(); }
             }
             Button {
-                text: "Read synthetic sample again";
+                text: @tr("Read synthetic sample again");
                 enabled: root.demo-available && root.sample-available;
                 accessible-role: button;
                 accessible-label: self.text;
                 clicked => { root.request-sample(); }
             }
             Button {
-                text: "List serial ports";
+                text: @tr("List serial ports");
                 enabled: root.port-scan-available;
                 accessible-role: button;
                 accessible-label: self.text;
@@ -284,9 +300,9 @@ export component PreviewWindow inherits Window {
                 current-index <=> root.port-index;
                 enabled: root.selection-available;
                 accessible-role: combobox;
-                accessible-label: "Serial port";
+                accessible-label: @tr("Serial port");
                 selected(value) => {
-                    root.selection-status = "Selection changed; validate again";
+                    root.selection-status = @tr("Selection changed; validate again");
                     root.invalidate-connection-selection();
                 }
             }
@@ -294,24 +310,24 @@ export component PreviewWindow inherits Window {
                 model: ["38400", "9600", "115200", "57600", "230400", "4800"];
                 enabled: root.selection-available;
                 accessible-role: combobox;
-                accessible-label: "Serial baud rate";
+                accessible-label: @tr("Serial baud rate");
                 selected(value) => {
-                    root.selection-status = "Selection changed; validate again";
+                    root.selection-status = @tr("Selection changed; validate again");
                     root.invalidate-connection-selection();
                 }
             }
             protocol-choice := ComboBox {
-                model: ["Automatic", "J1850 PWM", "J1850 VPW", "ISO 9141-2", "KWP slow", "KWP fast", "CAN 11-bit 500k", "CAN 29-bit 500k", "CAN 11-bit 250k", "CAN 29-bit 250k"];
+                model: [@tr("Automatic"), "J1850 PWM", "J1850 VPW", "ISO 9141-2", @tr("KWP slow"), @tr("KWP fast"), "CAN 11-bit 500k", "CAN 29-bit 500k", "CAN 11-bit 250k", "CAN 29-bit 250k"];
                 enabled: root.selection-available;
                 accessible-role: combobox;
-                accessible-label: "Vehicle protocol";
+                accessible-label: @tr("Vehicle protocol");
                 selected(value) => {
-                    root.selection-status = "Selection changed; validate again";
+                    root.selection-status = @tr("Selection changed; validate again");
                     root.invalidate-connection-selection();
                 }
             }
             Button {
-                text: "Validate connection selection";
+                text: @tr("Validate connection selection");
                 enabled: root.selection-available && root.port-index >= 0;
                 accessible-role: button;
                 accessible-label: self.text;
@@ -322,28 +338,28 @@ export component PreviewWindow inherits Window {
                 wrap: word-wrap;
             }
             Text {
-                text: "Preference migration";
+                text: @tr("Preference migration");
                 font-size: 18px;
             }
             Text {
-                text: "Import a legacy settings export explicitly. Speed and temperature units apply to native readings and charts. Other legacy settings remain informational; Slint never auto-connects from imported preferences.";
+                text: @tr("Import a legacy settings export explicitly. Speed and temperature units apply to native readings and charts. Other legacy settings remain informational; Slint never auto-connects from imported preferences.");
                 wrap: word-wrap;
             }
             Button {
-                text: "Import legacy preferences…";
+                text: @tr("Import legacy preferences…");
                 enabled: root.preferences-import-available;
                 accessible-role: button;
                 accessible-label: self.text;
                 clicked => { root.import-preferences(); }
             }
             CheckBox {
-                text: "I understand that restoring replaces the current preference snapshot";
+                text: @tr("I understand that restoring replaces the current preference snapshot");
                 checked <=> root.restore-preferences-confirmed;
                 enabled: root.preferences-backup-available;
                 accessible-label: self.text;
             }
             Button {
-                text: "Restore previous preference snapshot";
+                text: @tr("Restore previous preference snapshot");
                 enabled: root.preferences-backup-available && root.restore-preferences-confirmed;
                 accessible-role: button;
                 accessible-label: self.text;
@@ -354,35 +370,35 @@ export component PreviewWindow inherits Window {
                 wrap: word-wrap;
             }
             Button {
-                text: "Connect selected adapter";
+                text: @tr("Connect selected adapter");
                 enabled: root.connection-ready && !root.demo-active;
                 accessible-role: button;
                 accessible-label: self.text;
                 clicked => { root.connect-adapter(); }
             }
             Button {
-                text: "Probe capabilities once";
+                text: @tr("Probe capabilities once");
                 enabled: root.probe-available;
                 accessible-role: button;
                 accessible-label: self.text;
                 clicked => { root.probe-adapter(); }
             }
             Button {
-                text: "Disconnect adapter";
+                text: @tr("Disconnect adapter");
                 enabled: root.disconnect-available;
                 accessible-role: button;
                 accessible-label: self.text;
                 clicked => { root.disconnect-adapter(); }
             }
             Button {
-                text: "Cancel operation and close session";
+                text: @tr("Cancel operation and close session");
                 enabled: root.cancel-available;
                 accessible-role: button;
                 accessible-label: self.text;
                 clicked => { root.cancel-operation(); }
             }
             Text {
-                text: "Vehicle access starts only after Connect. Reads are explicit and one-shot. No automatic polling, retry, ECU writes or database writes.";
+                text: @tr("Vehicle access starts only after Connect. Reads are explicit and one-shot. No automatic polling, retry, ECU writes or database writes.");
                 wrap: word-wrap;
             }
         }
