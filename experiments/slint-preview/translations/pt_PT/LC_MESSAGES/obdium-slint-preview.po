@@ -601,3 +601,30 @@ msgstr "Fixture sintética de capacidades rejeitada"
 
 msgid "SYNTHETIC recorded {} support"
 msgstr "SINTÉTICO — suporte registado de {}"
+
+msgid "The adapter reset. Reconnect before reading again."
+msgstr "O adaptador reiniciou. Volte a ligar antes de efetuar nova leitura."
+
+msgid "Adapter buffer full; incomplete response discarded. Session closed."
+msgstr "Buffer do adaptador cheio; resposta incompleta descartada. Sessão encerrada."
+
+msgid "Vehicle bus busy. Session closed."
+msgstr "Barramento do veículo ocupado. Sessão encerrada."
+
+msgid "Vehicle bus communication error. Session closed."
+msgstr "Erro de comunicação no barramento do veículo. Sessão encerrada."
+
+msgid "CAN communication error. Session closed."
+msgstr "Erro de comunicação CAN. Sessão encerrada."
+
+msgid "Invalid received data. Session closed."
+msgstr "Dados recebidos inválidos. Sessão encerrada."
+
+msgid "CAN receive error. Session closed."
+msgstr "Erro de receção CAN. Sessão encerrada."
+
+msgid "Adapter electrical feedback error. Session closed."
+msgstr "Erro de realimentação elétrica do adaptador. Sessão encerrada."
+
+msgid "Adapter operation interrupted. Session closed."
+msgstr "Operação do adaptador interrompida. Sessão encerrada."
