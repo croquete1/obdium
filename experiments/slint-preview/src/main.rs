@@ -1,5 +1,6 @@
 mod diagnostic_view;
 mod ports;
+mod preferences;
 
 use obdium::adapter_connection::NativeReadError;
 use obdium::adapter_discovery::{ConnectionTarget, SerialPortInventory};
@@ -12,6 +13,7 @@ use obdium::live_data::LivePid;
 use obdium::preview_services::{session, worker};
 use obdium::OBD;
 use ports::{format_names, format_target, prepare_target, PortScan, ScanPoll};
+use preferences::{PreferencesError, PreferencesStore};
 use session::{Permit, PreviewSession};
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
@@ -128,6 +130,31 @@ fn dtc_service_at(index: i32) -> Option<DtcService> {
         2 => Some(DtcService::Permanent),
         _ => None,
     }
+}
+
+fn render_preferences(ui: &PreviewWindow, store: Option<&PreferencesStore>, allow_import: bool) {
+    let Some(store) = store else {
+        ui.set_preferences_import_available(false);
+        ui.set_preferences_backup_available(false);
+        ui.set_preferences_status("Preference storage is unavailable".into());
+        return;
+    };
+
+    ui.set_preferences_import_available(allow_import);
+    ui.set_preferences_backup_available(store.backup_available().unwrap_or(false));
+    let status = match store.load() {
+        Ok(Some(preferences)) => preferences.summary(),
+        Ok(None) => "No imported preference snapshot is stored".to_owned(),
+        Err(PreferencesError::CorruptSavedState) => {
+            "Saved preferences are corrupt; existing files were preserved. Restore a valid backup if available.".to_owned()
+        }
+        Err(_) => "Could not read the saved preference snapshot".to_owned(),
+    };
+    ui.set_preferences_status(status.into());
+}
+
+fn preferences_error_status(error: PreferencesError) -> String {
+    format!("Preference operation failed: {error}")
 }
 
 fn render_native_session(
@@ -624,6 +651,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .nth(1)
         .is_some_and(|arg| arg == "--smoke-test");
     let ui = PreviewWindow::new()?;
+    let preferences_store = Rc::new(if smoke {
+        None
+    } else {
+        PreferencesStore::for_current_user().ok()
+    });
+    render_preferences(&ui, preferences_store.as_ref().as_ref(), !smoke);
     let core = OBD::new();
     ui.set_core_status(core_status(&core).into());
     let state = Rc::new(RefCell::new(PreviewSession::default()));
@@ -656,6 +689,54 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     render_session(&ui, &state.borrow());
+
+    let weak = ui.as_weak();
+    let callback_preferences_store = Rc::clone(&preferences_store);
+    ui.on_import_preferences(move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        if !ui.get_preferences_import_available() {
+            return;
+        }
+        let Some(store) = callback_preferences_store.as_ref() else {
+            ui.set_preferences_status("Preference storage is unavailable".into());
+            return;
+        };
+        let selected_file = rfd::FileDialog::new()
+            .add_filter("JSON preferences", &["json"])
+            .pick_file();
+        let Some(path) = selected_file else {
+            return;
+        };
+        match store.import_file(&path) {
+            Ok(_) => render_preferences(&ui, Some(store), true),
+            Err(error) => ui.set_preferences_status(preferences_error_status(error).into()),
+        }
+    });
+
+    let weak = ui.as_weak();
+    let callback_preferences_store = Rc::clone(&preferences_store);
+    ui.on_restore_preferences(move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        if !ui.get_restore_preferences_confirmed() || !ui.get_preferences_backup_available() {
+            return;
+        }
+        ui.set_restore_preferences_confirmed(false);
+        let Some(store) = callback_preferences_store.as_ref() else {
+            ui.set_preferences_status("Preference storage is unavailable".into());
+            return;
+        };
+        match store.restore_backup() {
+            Ok(_) => render_preferences(&ui, Some(store), true),
+            Err(error) => {
+                render_preferences(&ui, Some(store), true);
+                ui.set_preferences_status(preferences_error_status(error).into());
+            }
+        }
+    });
 
     let port_scan = Rc::new(RefCell::new(None::<PortScan>));
     let port_inventory = Rc::new(RefCell::new(None::<SerialPortInventory>));
