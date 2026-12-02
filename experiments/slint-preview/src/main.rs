@@ -18,7 +18,7 @@ use obdium::{RuntimePaths, OBD};
 use ports::{format_names, format_target, prepare_target, PortScan, PortScanError, ScanPoll};
 use preferences::{PreferencesError, PreferencesStore, UiLanguage};
 use session::{Permit, PreviewSession};
-use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
 use std::io;
 use std::path::PathBuf;
@@ -83,6 +83,111 @@ fn apply_ui_language(
     Ok(())
 }
 
+fn localized_live_pid_name(ui: &PreviewWindow, pid: LivePid) -> SharedString {
+    match pid {
+        LivePid::EngineLoad => ui.get_engine_load_label(),
+        LivePid::CoolantTemperature => ui.get_coolant_temperature_label(),
+        LivePid::EngineSpeed => ui.get_engine_speed_label(),
+        LivePid::VehicleSpeed => ui.get_vehicle_speed_label(),
+    }
+}
+
+fn refresh_demo_sensor_names(ui: &PreviewWindow, choices: &[diagnostic_view::SensorChoice]) {
+    let mut names = vec![ui.get_demo_sensor_select_label()];
+    names.extend(
+        choices
+            .iter()
+            .map(|choice| localized_live_pid_name(ui, choice.pid)),
+    );
+    ui.set_sensor_names(ModelRc::new(VecModel::from(names)));
+}
+
+fn refresh_live_pid_names(ui: &PreviewWindow, pids: &[LivePid]) {
+    let mut names = vec![ui.get_live_pid_select_label()];
+    names.extend(
+        pids.iter()
+            .copied()
+            .map(|pid| localized_live_pid_name(ui, pid)),
+    );
+    ui.set_live_names(ModelRc::new(VecModel::from(names)));
+}
+
+fn model_string_at(model: &ModelRc<SharedString>, index: usize) -> Option<String> {
+    model.row_data(index).map(|value| value.to_string())
+}
+
+fn slint_capability_detail_rows(
+    rows: Vec<diagnostic_view::CapabilityDetailRow>,
+) -> Vec<CapabilityDetailRow> {
+    rows.into_iter()
+        .map(|row| CapabilityDetailRow {
+            kind: match row.kind {
+                diagnostic_view::CapabilityDetailKind::ObservedHeading => {
+                    CapabilityDetailKind::ObservedHeading
+                }
+                diagnostic_view::CapabilityDetailKind::SyntheticHeading => {
+                    CapabilityDetailKind::SyntheticHeading
+                }
+                diagnostic_view::CapabilityDetailKind::Protocol => CapabilityDetailKind::Protocol,
+                diagnostic_view::CapabilityDetailKind::UnsupportedProtocol => {
+                    CapabilityDetailKind::UnsupportedProtocol
+                }
+                diagnostic_view::CapabilityDetailKind::EcuSupport => {
+                    CapabilityDetailKind::EcuSupport
+                }
+                diagnostic_view::CapabilityDetailKind::SyntheticFixtureError => {
+                    CapabilityDetailKind::SyntheticFixtureError
+                }
+            },
+            source: row.source.into(),
+            protocol_number: row.protocol_number.into(),
+            protocol_name: row.protocol_name.into(),
+            pid: match row.pid {
+                diagnostic_view::CapabilityPidName::Readiness => CapabilityPidName::Readiness,
+                diagnostic_view::CapabilityPidName::EngineLoad => CapabilityPidName::EngineLoad,
+                diagnostic_view::CapabilityPidName::CoolantTemperature => {
+                    CapabilityPidName::CoolantTemperature
+                }
+                diagnostic_view::CapabilityPidName::EngineSpeed => CapabilityPidName::EngineSpeed,
+                diagnostic_view::CapabilityPidName::VehicleSpeed => CapabilityPidName::VehicleSpeed,
+            },
+            status: slint_capability_support_status(row.status),
+        })
+        .collect()
+}
+
+fn slint_capability_support_status(
+    status: diagnostic_view::CapabilitySupportStatus,
+) -> CapabilitySupportStatus {
+    match status {
+        diagnostic_view::CapabilitySupportStatus::Supported => CapabilitySupportStatus::Supported,
+        diagnostic_view::CapabilitySupportStatus::Unsupported => {
+            CapabilitySupportStatus::Unsupported
+        }
+        diagnostic_view::CapabilitySupportStatus::Unknown => CapabilitySupportStatus::Unknown,
+    }
+}
+
+fn slint_sensor_support_rows(
+    rows: &[diagnostic_view::CapabilitySupportRow],
+) -> Vec<SensorSupportRow> {
+    rows.iter()
+        .map(|row| SensorSupportRow {
+            source: row.source.clone().into(),
+            status: slint_capability_support_status(row.status),
+        })
+        .collect()
+}
+
+fn slint_capability_pid_name(pid: LivePid) -> CapabilityPidName {
+    match pid {
+        LivePid::EngineLoad => CapabilityPidName::EngineLoad,
+        LivePid::CoolantTemperature => CapabilityPidName::CoolantTemperature,
+        LivePid::EngineSpeed => CapabilityPidName::EngineSpeed,
+        LivePid::VehicleSpeed => CapabilityPidName::VehicleSpeed,
+    }
+}
+
 fn language_load_status(error: PreferencesError) -> UiStatus {
     match error {
         PreferencesError::TooLarge
@@ -145,6 +250,117 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     ui.set_language_status_key(UiStatus::None);
     ui.set_port_count(0);
     ui.set_port_status_key(UiStatus::PortNotScanned);
+    Ok(())
+}
+
+fn verify_bundled_capability_translations(ui: &PreviewWindow) -> Result<(), io::Error> {
+    let mut observed_rows = diagnostic_view::synthetic_capability_rows();
+    let Some(heading) = observed_rows.first_mut() else {
+        return Err(io::Error::other("capability fixture has no heading"));
+    };
+    heading.kind = diagnostic_view::CapabilityDetailKind::ObservedHeading;
+    observed_rows.push(diagnostic_view::CapabilityDetailRow {
+        kind: diagnostic_view::CapabilityDetailKind::UnsupportedProtocol,
+        source: String::new(),
+        protocol_number: String::new(),
+        protocol_name: String::new(),
+        pid: diagnostic_view::CapabilityPidName::Readiness,
+        status: diagnostic_view::CapabilitySupportStatus::Unknown,
+    });
+    observed_rows.push(diagnostic_view::CapabilityDetailRow {
+        kind: diagnostic_view::CapabilityDetailKind::EcuSupport,
+        source: "CAN 7EA".into(),
+        protocol_number: String::new(),
+        protocol_name: String::new(),
+        pid: diagnostic_view::CapabilityPidName::VehicleSpeed,
+        status: diagnostic_view::CapabilitySupportStatus::Unknown,
+    });
+    ui.set_native_capability_rows(ModelRc::new(VecModel::from(slint_capability_detail_rows(
+        observed_rows,
+    ))));
+    ui.set_native_capability_age_present(true);
+    ui.set_native_capability_age_value("1".into());
+    ui.set_native_capability_age_singular(true);
+    ui.set_demo_capability_rows(ModelRc::new(VecModel::from(slint_capability_detail_rows(
+        diagnostic_view::synthetic_capability_rows(),
+    ))));
+    let choices = diagnostic_view::synthetic_sensor_choices();
+    let Some(choice) = choices.first() else {
+        return Err(io::Error::other(
+            "capability fixture has no supported sensor",
+        ));
+    };
+    ui.set_sensor_index(0);
+    ui.set_sensor_pid_name(slint_capability_pid_name(choice.pid));
+    ui.set_sensor_support_rows(ModelRc::new(VecModel::from(slint_sensor_support_rows(
+        &choice.support_rows,
+    ))));
+    refresh_demo_sensor_names(ui, &choices);
+    refresh_live_pid_names(ui, &[LivePid::EngineSpeed, LivePid::VehicleSpeed]);
+
+    apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
+    refresh_demo_sensor_names(ui, &choices);
+    refresh_live_pid_names(ui, &[LivePid::EngineSpeed, LivePid::VehicleSpeed]);
+    if ui.get_native_capability_row_zero().as_str() != "Respostas de suporte do PID 00 observadas"
+        || ui.get_native_capability_row_one().as_str()
+            != "Protocolo 6: ISO 15765-4 CAN (11-bit ID, 500 kbit/s)"
+        || ui.get_native_capability_row_last().as_str()
+            != "CAN 7EA: Velocidade do veículo — desconhecido"
+        || ui.get_native_capability_row_penultimate().as_str()
+            != "As leituras live nativas não estão implementadas para este protocolo"
+        || ui.get_native_capability_age_description().as_str()
+            != "Conjunto de respostas concluído há 1 segundo"
+        || ui.get_demo_capability_row_zero().as_str()
+            != "SINTÉTICO — capacidades do PID 00 registadas; apenas exemplo"
+        || ui.get_demo_capability_row_two().as_str() != "CAN 7E8: Prontidão PID 01 — não suportado"
+        || ui.get_sensor_detail_heading().as_str()
+            != "SINTÉTICO — suporte registado de Rotação do motor"
+        || ui.get_sensor_support_row_zero().as_str() != "CAN 7E8: suportado"
+        || ui.get_live_pid_select_label().as_str()
+            != "Selecionar uma medição indicada como suportada"
+        || ui.get_demo_sensor_select_label().as_str() != "Selecionar um sensor registado"
+        || model_string_at(&ui.get_live_names(), 1).as_deref() != Some("Rotação do motor")
+        || model_string_at(&ui.get_sensor_names(), 2).as_deref() != Some("Velocidade do veículo")
+    {
+        return Err(io::Error::other(
+            "PT-PT capability localization smoke failed",
+        ));
+    }
+
+    apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
+    refresh_demo_sensor_names(ui, &choices);
+    refresh_live_pid_names(ui, &[LivePid::EngineSpeed, LivePid::VehicleSpeed]);
+    if ui.get_native_capability_row_zero().as_str() != "Observed PID 00 capability responses"
+        || ui.get_native_capability_row_one().as_str()
+            != "Protocol 6: ISO 15765-4 CAN (11-bit ID, 500 kbit/s)"
+        || ui.get_native_capability_row_last().as_str() != "CAN 7EA: Vehicle speed — unknown"
+        || ui.get_native_capability_row_penultimate().as_str()
+            != "Native live reads are not implemented for this protocol"
+        || ui.get_native_capability_age_description().as_str()
+            != "Response batch completed 1 second ago"
+        || ui.get_demo_capability_row_zero().as_str()
+            != "SYNTHETIC — recorded PID 00 capabilities; example only"
+        || ui.get_demo_capability_row_two().as_str() != "CAN 7E8: Readiness PID 01 — unsupported"
+        || ui.get_sensor_detail_heading().as_str() != "SYNTHETIC recorded Engine speed support"
+        || ui.get_sensor_support_row_zero().as_str() != "CAN 7E8: supported"
+        || ui.get_live_pid_select_label().as_str() != "Select a reported-supported measurement"
+        || ui.get_demo_sensor_select_label().as_str() != "Select a recorded sensor"
+        || model_string_at(&ui.get_live_names(), 1).as_deref() != Some("Engine speed")
+        || model_string_at(&ui.get_sensor_names(), 2).as_deref() != Some("Vehicle speed")
+    {
+        return Err(io::Error::other(
+            "English capability localization smoke failed",
+        ));
+    }
+
+    ui.set_native_capability_rows(ModelRc::new(VecModel::from(Vec::new())));
+    ui.set_native_capability_age_present(false);
+    ui.set_native_capability_age_value("".into());
+    ui.set_native_capability_age_singular(false);
+    ui.set_demo_capability_rows(ModelRc::new(VecModel::from(Vec::new())));
+    ui.set_sensor_index(-1);
+    ui.set_sensor_pid_name(CapabilityPidName::None);
+    ui.set_sensor_support_rows(ModelRc::new(VecModel::from(Vec::new())));
     Ok(())
 }
 
@@ -974,7 +1190,8 @@ fn render_session(ui: &PreviewWindow, state: &PreviewSession) {
     ui.set_demo_active(state.is_active());
     if !state.is_active() {
         ui.set_sensor_index(-1);
-        ui.set_sensor_detail("".into());
+        ui.set_sensor_pid_name(CapabilityPidName::None);
+        ui.set_sensor_support_rows(ModelRc::new(VecModel::from(Vec::new())));
         set_synthetic_dtc_read(ui, None);
     }
     ui.set_sample_available(state.can_request());
@@ -985,6 +1202,14 @@ fn render_session(ui: &PreviewWindow, state: &PreviewSession) {
         String::new()
     };
     ui.set_diagnostic_preview(preview.into());
+    let capability_rows = if state.is_active() {
+        diagnostic_view::synthetic_capability_rows()
+    } else {
+        Vec::new()
+    };
+    ui.set_demo_capability_rows(ModelRc::new(VecModel::from(slint_capability_detail_rows(
+        capability_rows,
+    ))));
 }
 
 fn native_session_status(notice: DiagnosticSessionNotice) -> UiStatus {
@@ -1025,15 +1250,6 @@ fn native_view_options(
         scan_pending,
         scanning_enabled,
     }
-}
-
-fn with_observation_age(mut detail: String, observed_at: Option<Instant>, now: Instant) -> String {
-    if let Some(observed_at) = observed_at {
-        let seconds = now.saturating_duration_since(observed_at).as_secs();
-        let unit = if seconds == 1 { "second" } else { "seconds" };
-        detail.push_str(&format!("\nResponse batch completed {seconds} {unit} ago"));
-    }
-    detail
 }
 
 fn session_error_status(error: DiagnosticSessionError) -> UiStatus {
@@ -1140,15 +1356,7 @@ fn render_native_session(
         .capabilities()
         .map(diagnostic_view::supported_live_pids)
         .unwrap_or_default();
-    let mut names = vec![SharedString::from(
-        "Select a reported-supported measurement",
-    )];
-    names.extend(
-        supported
-            .iter()
-            .map(|&pid| SharedString::from(diagnostic_view::live_pid_label(pid))),
-    );
-    ui.set_live_names(ModelRc::new(VecModel::from(names)));
+    refresh_live_pid_names(ui, &supported);
     let selected_index = usize::try_from(ui.get_live_index()).ok();
     if session.capabilities().is_none()
         || selected_index.is_none_or(|index| index > supported.len())
@@ -1157,17 +1365,23 @@ fn render_native_session(
     }
     ui.set_native_active(active);
     ui.set_native_status_key(native_session_status(session.notice()));
-    ui.set_capability_detail(
-        with_observation_age(
-            session
-                .capabilities()
-                .map(diagnostic_view::observed_capability_detail)
-                .unwrap_or_default(),
-            session.capabilities_observed_at(),
-            now,
-        )
-        .into(),
-    );
+    let capability_rows = session
+        .capabilities()
+        .map(diagnostic_view::observed_capability_rows)
+        .unwrap_or_default();
+    ui.set_native_capability_rows(ModelRc::new(VecModel::from(slint_capability_detail_rows(
+        capability_rows,
+    ))));
+    if let Some(observed_at) = session.capabilities_observed_at() {
+        let age_seconds = now.saturating_duration_since(observed_at).as_secs();
+        ui.set_native_capability_age_present(true);
+        ui.set_native_capability_age_value(age_seconds.to_string().into());
+        ui.set_native_capability_age_singular(age_seconds == 1);
+    } else {
+        ui.set_native_capability_age_present(false);
+        ui.set_native_capability_age_value("".into());
+        ui.set_native_capability_age_singular(false);
+    }
     let live_read = session.live_read();
     ui.set_live_result_present(live_read.is_some());
     if let Some(read) = live_read {
@@ -1437,7 +1651,9 @@ fn smoke_idle(ui: &PreviewWindow) -> bool {
         && ui.get_rpm_text().as_str() == "Unavailable"
         && ui.get_diagnostic_preview().is_empty()
         && ui.get_sensor_index() == -1
-        && ui.get_sensor_detail().is_empty()
+        && ui.get_sensor_detail_heading().is_empty()
+        && ui.get_sensor_support_row_count() == 0
+        && ui.get_demo_capability_row_count() == 0
         && ui.get_dtc_service_index() == -1
         && ui.get_dtc_row_count() == 0
 }
@@ -1453,12 +1669,12 @@ fn smoke_sample(ui: &PreviewWindow) -> bool {
         && ui.get_sample_available()
         && ui.get_rpm_text().as_str() == "1726 rpm (synthetic)"
         && ui.get_diagnostic_preview().contains("CAN 7E8: 0 km/h")
-        && ui
-            .get_diagnostic_preview()
-            .contains("CAN 7E8: Load=no, Coolant=no, RPM=yes, Speed=yes")
-        && ui
-            .get_diagnostic_preview()
-            .contains("CAN 7E9: Load=no, Coolant=no, RPM=no, Speed=yes")
+        && ui.get_demo_capability_row_count() == 12
+        && ui.get_demo_capability_row_zero().as_str()
+            == "SYNTHETIC — recorded PID 00 capabilities; example only"
+        && ui.get_demo_capability_row_two().as_str() == "CAN 7E8: Readiness PID 01 — unsupported"
+        && ui.get_demo_capability_row_five().as_str() == "CAN 7E8: Engine speed — supported"
+        && ui.get_demo_capability_row_ten().as_str() == "CAN 7E9: Engine speed — unsupported"
 }
 
 fn smoke_stale(ui: &PreviewWindow) -> bool {
@@ -1590,15 +1806,23 @@ fn start_window_smoke(
                 SmokePhase::FirstSample if ui.window().is_visible() && smoke_sample(&ui) => {
                     ui.invoke_inspect_sensor(0);
                     let rpm_ok = ui.get_sensor_index() == 0
-                        && ui.get_sensor_detail().as_str()
-                            == "SYNTHETIC recorded RPM support: CAN 7E8=yes, CAN 7E9=no";
+                        && ui.get_sensor_detail_heading().as_str()
+                            == "SYNTHETIC recorded Engine speed support"
+                        && ui.get_sensor_support_row_count() == 2
+                        && ui.get_sensor_support_row_zero().as_str() == "CAN 7E8: supported"
+                        && ui.get_sensor_support_row_one().as_str() == "CAN 7E9: unsupported";
                     ui.invoke_inspect_sensor(-1);
                     let invalid_clears =
-                        ui.get_sensor_index() == -1 && ui.get_sensor_detail().is_empty();
+                        ui.get_sensor_index() == -1
+                            && ui.get_sensor_detail_heading().is_empty()
+                            && ui.get_sensor_support_row_count() == 0;
                     ui.invoke_inspect_sensor(1);
                     let speed_ok = ui.get_sensor_index() == 1
-                        && ui.get_sensor_detail().as_str()
-                            == "SYNTHETIC recorded Speed support: CAN 7E8=yes, CAN 7E9=yes";
+                        && ui.get_sensor_detail_heading().as_str()
+                            == "SYNTHETIC recorded Vehicle speed support"
+                        && ui.get_sensor_support_row_count() == 2
+                        && ui.get_sensor_support_row_zero().as_str() == "CAN 7E8: supported"
+                        && ui.get_sensor_support_row_one().as_str() == "CAN 7E9: supported";
                     ui.invoke_inspect_dtc(0);
                     let confirmed_ok = ui.get_dtc_heading().as_str()
                         == "Confirmed DTCs — observed responses"
@@ -1621,6 +1845,23 @@ fn start_window_smoke(
                         && ui.get_dtc_row_count() == 2
                         && ui.get_dtc_row_zero().as_str() == "CAN 7E9: Zero codes reported"
                         && ui.get_dtc_row_one().as_str() == "CAN 7E8: no reply";
+                    if !(rpm_ok
+                        && invalid_clears
+                        && speed_ok
+                        && confirmed_ok
+                        && pending_ok
+                        && dtc_invalid_clears
+                        && permanent_ok)
+                    {
+                        eprintln!(
+                            "Capability/DTC smoke flags: rpm={rpm_ok}, clear={invalid_clears}, speed={speed_ok}, confirmed={confirmed_ok}, pending={pending_ok}, invalid_dtc={dtc_invalid_clears}, permanent={permanent_ok}; selection={}, heading={:?}, support_rows={}, first={:?}, second={:?}",
+                            ui.get_sensor_index(),
+                            ui.get_sensor_detail_heading().as_str(),
+                            ui.get_sensor_support_row_count(),
+                            ui.get_sensor_support_row_zero().as_str(),
+                            ui.get_sensor_support_row_one().as_str(),
+                        );
+                    }
                     if rpm_ok
                         && invalid_clears
                         && speed_ok
@@ -1697,7 +1938,7 @@ fn start_window_smoke(
                     ui.get_rpm_text().as_str() == "Unavailable",
                     ui.get_diagnostic_preview().is_empty(),
                     ui.get_sensor_index(),
-                    ui.get_sensor_detail().is_empty(),
+                    ui.get_sensor_detail_heading().is_empty(),
                     ui.window().is_visible()
                 );
             }
@@ -1746,6 +1987,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         verify_bundled_dtc_translations(&ui)?;
         verify_bundled_live_translations(&ui)?;
         verify_bundled_readiness_translations(&ui)?;
+        verify_bundled_capability_translations(&ui)?;
         verify_bundled_translation(&ui, UiLanguage::English, "Native desktop migration preview")?;
     }
     let (active_at_start, startup_status) = match apply_ui_language(&ui, initial_language) {
@@ -1777,9 +2019,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // retains callback closures until component destruction.
     let worker = Rc::new(RefCell::new(Some(worker)));
     ui.set_demo_available(true);
+    let native_session = Rc::new(RefCell::new(DiagnosticSession::new_with_runtime_paths(
+        runtime_paths.clone(),
+    )));
+    let choices = diagnostic_view::synthetic_sensor_choices();
+    refresh_demo_sensor_names(&ui, &choices);
+    let language_choices = choices.clone();
     let weak = ui.as_weak();
     let callback_active_language = Rc::clone(&active_language);
     let callback_preferences_store = Rc::clone(&preferences_store);
+    let callback_session = Rc::clone(&native_session);
     ui.on_select_language(move |index| {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -1791,6 +2040,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         match apply_ui_language(&ui, language) {
             Ok(()) => {
                 callback_active_language.set(language);
+                refresh_demo_sensor_names(&ui, &language_choices);
+                let supported = callback_session
+                    .borrow()
+                    .capabilities()
+                    .map(diagnostic_view::supported_live_pids)
+                    .unwrap_or_default();
+                refresh_live_pid_names(&ui, &supported);
                 let saved = callback_preferences_store
                     .as_ref()
                     .as_ref()
@@ -1809,20 +2065,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     });
-    let choices = diagnostic_view::synthetic_sensor_choices();
-    let mut names = vec![SharedString::from("Select a recorded sensor")];
-    names.extend(
-        choices
-            .iter()
-            .map(|choice| SharedString::from(choice.label)),
-    );
-    ui.set_sensor_names(ModelRc::new(VecModel::from(names)));
     let weak = ui.as_weak();
     ui.on_inspect_sensor(move |index| {
         if let Some(ui) = weak.upgrade() {
-            let detail = diagnostic_view::sensor_detail(&choices, ui.get_demo_active(), index);
-            ui.set_sensor_index(if detail.is_empty() { -1 } else { index });
-            ui.set_sensor_detail(detail.into());
+            let choice = ui
+                .get_demo_active()
+                .then(|| usize::try_from(index).ok())
+                .flatten()
+                .and_then(|index| choices.get(index));
+            if let Some(choice) = choice {
+                ui.set_sensor_index(index);
+                ui.set_sensor_pid_name(slint_capability_pid_name(choice.pid));
+                ui.set_sensor_support_rows(ModelRc::new(VecModel::from(
+                    slint_sensor_support_rows(&choice.support_rows),
+                )));
+            } else {
+                ui.set_sensor_index(-1);
+                ui.set_sensor_pid_name(CapabilityPidName::None);
+                ui.set_sensor_support_rows(ModelRc::new(VecModel::from(Vec::new())));
+            }
         }
     });
     let weak = ui.as_weak();
@@ -1892,9 +2153,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let port_scan = Rc::new(RefCell::new(None::<PortScan>));
     let port_inventory = Rc::new(RefCell::new(None::<SerialPortInventory>));
     let prepared_target = Rc::new(RefCell::new(None::<ConnectionTarget>));
-    let native_session = Rc::new(RefCell::new(DiagnosticSession::new_with_runtime_paths(
-        runtime_paths.clone(),
-    )));
     // Automated window smoke must not access host hardware discovery.
     ui.set_port_scan_available(!smoke);
     let weak = ui.as_weak();
