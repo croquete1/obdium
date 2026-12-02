@@ -269,6 +269,39 @@ msgstr "Importe explicitamente uma exportação de definições legadas. As unid
 msgid "Import legacy preferences…"
 msgstr "Importar preferências legadas…"
 
+msgid "Offline recording summary"
+msgstr "Resumo da gravação offline"
+
+msgid "Imported recordings are offline evidence only. This preview does not replay them or send vehicle commands."
+msgstr "As gravações importadas são apenas evidência offline. Esta pré-visualização não as reproduz nem envia comandos ao veículo."
+
+msgid "Import request recording…"
+msgstr "Importar gravação de pedidos…"
+
+msgid "No recording imported"
+msgstr "Nenhuma gravação importada"
+
+msgid "Recording summary imported. Offline only; replay is disabled."
+msgstr "Resumo da gravação importado. Apenas offline; a reprodução está desativada."
+
+msgid "The recording exceeds the 16 MiB import limit"
+msgstr "A gravação excede o limite de importação de 16 MiB"
+
+msgid "The recording is invalid or uses an unsupported format"
+msgstr "A gravação é inválida ou usa um formato não suportado"
+
+msgid "The selected recording could not be read"
+msgstr "Não foi possível ler a gravação selecionada"
+
+msgid "Entries"
+msgstr "Registos"
+
+msgid "Entries with non-empty response"
+msgstr "Registos com resposta não vazia"
+
+msgid "Entries with empty response"
+msgstr "Registos com resposta vazia"
+
 msgid "I understand that restoring replaces the current preference snapshot"
 msgstr "Compreendo que o restauro substitui o instantâneo atual de preferências"
 
