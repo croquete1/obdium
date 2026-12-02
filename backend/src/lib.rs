@@ -10,6 +10,7 @@ pub mod pid_support;
 pub mod protocol;
 mod replay;
 mod response;
+pub mod response_timing;
 pub mod scalar;
 pub mod vin;
 
