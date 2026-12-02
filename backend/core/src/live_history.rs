@@ -51,6 +51,9 @@ impl LiveHistory {
     /// Add only finite decoder results with the expected unit from one completed
     /// explicit read. A sample with an older timestamp cannot rewrite history.
     pub fn record(&mut self, read: &LiveRead, observed_at: Instant) {
+        if read.pid.requires_verified_ecu_scale() {
+            return;
+        }
         let expected_unit = unit_for(read.pid);
         for reading in &read.readings {
             if !reading.value.value.is_finite() || reading.value.unit != expected_unit {
@@ -162,15 +165,13 @@ mod tests {
     }
 
     #[test]
-    fn added_measurements_keep_their_units_in_bounded_chart_history() {
+    fn scale_verified_added_measurements_keep_units_in_bounded_chart_history() {
         let source = EcuSource::Can11(0x7E8);
         let observed_at = Instant::now();
         let mut history = LiveHistory::default();
 
         for (pid, value, unit) in [
-            (LivePid::ManifoldAbsolutePressure, 100.0, Unit::KiloPascal),
             (LivePid::IntakeAirTemperature, 24.0, Unit::Celsius),
-            (LivePid::MassAirFlow, 50.0, Unit::GramsPerSecond),
             (LivePid::ThrottlePosition, 50.0, Unit::Percent),
         ] {
             let read = LiveRead {
@@ -201,6 +202,30 @@ mod tests {
                     .count(),
                 1
             );
+        }
+    }
+
+    #[test]
+    fn does_not_record_measurements_without_verified_ecu_scale() {
+        let source = EcuSource::Can11(0x7E8);
+        let observed_at = Instant::now();
+        let mut history = LiveHistory::default();
+
+        for (pid, value, unit) in [
+            (LivePid::ManifoldAbsolutePressure, 100.0, Unit::KiloPascal),
+            (LivePid::MassAirFlow, 50.0, Unit::GramsPerSecond),
+        ] {
+            let read = LiveRead {
+                pid,
+                readings: vec![EcuLiveReading {
+                    source,
+                    value: Scalar::new(value, unit, None),
+                    payload: Vec::new(),
+                }],
+                missing_sources: Vec::new(),
+            };
+            history.record(&read, observed_at);
+            assert_eq!(history.series_for(pid).count(), 0);
         }
     }
 

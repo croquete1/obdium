@@ -44,6 +44,12 @@ impl LivePid {
         }
     }
 
+    /// MAP and MAF require same-session, per-ECU configuration evidence that
+    /// the current native read path does not yet collect.
+    pub fn requires_verified_ecu_scale(self) -> bool {
+        matches!(self, Self::ManifoldAbsolutePressure | Self::MassAirFlow)
+    }
+
     /// Shared scaling for validated data bytes; legacy callers retain their
     /// unit preferences, while native results initially use canonical units.
     pub(crate) fn decode_data(
