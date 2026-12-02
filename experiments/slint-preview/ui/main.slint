@@ -53,6 +53,65 @@ struct DtcResultRow {
     kind: DtcResultKind,
 }
 
+export enum ReadinessDisplayStatus {
+    none,
+    observed,
+    no-data,
+    unsupported,
+}
+
+export enum ReadinessDisplayKind {
+    no-validated-replies,
+    ecu-summary,
+    monitor,
+    no-reply,
+    pid-unsupported,
+}
+
+export enum ReadinessMonitorName {
+    components,
+    fuel-system,
+    misfire,
+    egr-vvt-system,
+    oxygen-sensor-heater,
+    oxygen-sensor,
+    gasoline-particulate-filter,
+    secondary-air-system,
+    evaporative-system,
+    heated-catalyst,
+    catalyst,
+    particulate-matter-filter,
+    exhaust-gas-sensor,
+    reserved,
+    boost-pressure,
+    nox-scr-monitor,
+    nmhc-catalyst,
+    unknown,
+}
+
+export enum ReadinessMonitorAvailability {
+    supported,
+    unsupported,
+    unknown,
+}
+
+export enum ReadinessMonitorCompleteness {
+    complete,
+    incomplete,
+    not-applicable,
+    unknown,
+}
+
+struct ReadinessResultRow {
+    source: string,
+    dtc-count: string,
+    mil-on: bool,
+    monitor: ReadinessMonitorName,
+    availability: ReadinessMonitorAvailability,
+    completeness: ReadinessMonitorCompleteness,
+    kind: ReadinessDisplayKind,
+}
+
 export enum UiStatus {
     none,
     core-disconnected,
@@ -192,7 +251,17 @@ export component PreviewWindow inherits Window {
     out property <string> native-dtc-row-zero: root.native-dtc-rows.length > 0 ? dtc-row-text(root.native-dtc-rows[0]) : "";
     out property <string> native-dtc-row-one: root.native-dtc-rows.length > 1 ? dtc-row-text(root.native-dtc-rows[1]) : "";
     out property <string> native-dtc-row-two: root.native-dtc-rows.length > 2 ? dtc-row-text(root.native-dtc-rows[2]) : "";
-    in property <string> readiness-detail: "";
+    in property <ReadinessDisplayStatus> native-readiness-status-key: ReadinessDisplayStatus.none;
+    in property <[ReadinessResultRow]> native-readiness-rows;
+    in property <bool> native-readiness-age-present: false;
+    in property <string> native-readiness-age-value: "";
+    in property <bool> native-readiness-age-singular: false;
+    out property <string> native-readiness-heading: readiness-heading-text(root.native-readiness-status-key);
+    out property <int> native-readiness-row-count: root.native-readiness-rows.length;
+    out property <string> native-readiness-row-zero: root.native-readiness-rows.length > 0 ? readiness-row-text(root.native-readiness-rows[0]) : "";
+    out property <string> native-readiness-row-one: root.native-readiness-rows.length > 1 ? readiness-row-text(root.native-readiness-rows[1]) : "";
+    out property <string> native-readiness-row-three: root.native-readiness-rows.length > 3 ? readiness-row-text(root.native-readiness-rows[3]) : "";
+    out property <string> native-readiness-age-description: readiness-age-text(root.native-readiness-age-present, root.native-readiness-age-value, root.native-readiness-age-singular);
     in property <bool> vin-read-available: false;
     in property <bool> vin-result-present: false;
     in property <bool> vin-no-data: false;
@@ -259,6 +328,136 @@ export component PreviewWindow inherits Window {
             return @tr("{}: no reply", row.source);
         }
         return "";
+    }
+
+    pure function readiness-heading-text(status: ReadinessDisplayStatus) -> string {
+        if (status == ReadinessDisplayStatus.observed) {
+            return @tr("OBSERVED MODE 01 PID 01 — per-ECU readiness; not a vehicle-wide guarantee");
+        }
+        if (status == ReadinessDisplayStatus.no-data) {
+            return @tr("NO DATA — the adapter returned no readiness response");
+        }
+        if (status == ReadinessDisplayStatus.unsupported) {
+            return @tr("UNSUPPORTED — no probed ECU advertised PID 01; no request was sent");
+        }
+        return "";
+    }
+
+    pure function readiness-monitor-name-text(name: ReadinessMonitorName) -> string {
+        if (name == ReadinessMonitorName.components) {
+            return @tr("Components");
+        }
+        if (name == ReadinessMonitorName.fuel-system) {
+            return @tr("Fuel System");
+        }
+        if (name == ReadinessMonitorName.misfire) {
+            return @tr("Misfire");
+        }
+        if (name == ReadinessMonitorName.egr-vvt-system) {
+            return @tr("EGR and/or VVT System");
+        }
+        if (name == ReadinessMonitorName.oxygen-sensor-heater) {
+            return @tr("Oxygen Sensor Heater");
+        }
+        if (name == ReadinessMonitorName.oxygen-sensor) {
+            return @tr("Oxygen Sensor");
+        }
+        if (name == ReadinessMonitorName.gasoline-particulate-filter) {
+            return @tr("Gasoline Particulate Filter");
+        }
+        if (name == ReadinessMonitorName.secondary-air-system) {
+            return @tr("Secondary Air System");
+        }
+        if (name == ReadinessMonitorName.evaporative-system) {
+            return @tr("Evaporative System");
+        }
+        if (name == ReadinessMonitorName.heated-catalyst) {
+            return @tr("Heated Catalyst");
+        }
+        if (name == ReadinessMonitorName.catalyst) {
+            return @tr("Catalyst");
+        }
+        if (name == ReadinessMonitorName.particulate-matter-filter) {
+            return @tr("PM filter monitoring");
+        }
+        if (name == ReadinessMonitorName.exhaust-gas-sensor) {
+            return @tr("Exhaust Gas Sensor");
+        }
+        if (name == ReadinessMonitorName.reserved) {
+            return @tr("Reserved");
+        }
+        if (name == ReadinessMonitorName.boost-pressure) {
+            return @tr("Boost Pressure");
+        }
+        if (name == ReadinessMonitorName.nox-scr-monitor) {
+            return @tr("NOx/SCR Monitor");
+        }
+        if (name == ReadinessMonitorName.nmhc-catalyst) {
+            return @tr("NMHC Catalyst");
+        }
+        return @tr("Unknown");
+    }
+
+    pure function readiness-availability-text(availability: ReadinessMonitorAvailability) -> string {
+        if (availability == ReadinessMonitorAvailability.supported) {
+            return @tr("supported");
+        }
+        if (availability == ReadinessMonitorAvailability.unsupported) {
+            return @tr("unsupported");
+        }
+        return @tr("unknown");
+    }
+
+    pure function readiness-completeness-text(completeness: ReadinessMonitorCompleteness) -> string {
+        if (completeness == ReadinessMonitorCompleteness.complete) {
+            return @tr("complete");
+        }
+        if (completeness == ReadinessMonitorCompleteness.incomplete) {
+            return @tr("incomplete");
+        }
+        if (completeness == ReadinessMonitorCompleteness.not-applicable) {
+            return @tr("not applicable");
+        }
+        return @tr("unknown");
+    }
+
+    pure function readiness-row-text(row: ReadinessResultRow) -> string {
+        if (row.kind == ReadinessDisplayKind.no-validated-replies) {
+            return @tr("No validated ECU readiness replies");
+        }
+        if (row.kind == ReadinessDisplayKind.ecu-summary) {
+            return @tr(
+                "{}: MIL {}; reported DTC count {}",
+                row.source,
+                row.mil-on ? @tr("ON") : @tr("OFF"),
+                row.dtc-count
+            );
+        }
+        if (row.kind == ReadinessDisplayKind.monitor) {
+            return @tr(
+                "{}: {}, {}",
+                readiness-monitor-name-text(row.monitor),
+                readiness-availability-text(row.availability),
+                readiness-completeness-text(row.completeness)
+            );
+        }
+        if (row.kind == ReadinessDisplayKind.no-reply) {
+            return @tr("{}: no reply", row.source);
+        }
+        if (row.kind == ReadinessDisplayKind.pid-unsupported) {
+            return @tr("{}: PID 01 unsupported", row.source);
+        }
+        return "";
+    }
+
+    pure function readiness-age-text(present: bool, value: string, singular: bool) -> string {
+        if (!present) {
+            return "";
+        }
+        if (singular) {
+            return @tr("Response batch completed {} second ago", value);
+        }
+        return @tr("Response batch completed {} seconds ago", value);
     }
 
     pure function live-result-heading-text(pid-index: int) -> string {
@@ -784,9 +983,20 @@ export component PreviewWindow inherits Window {
                 accessible-label: self.text;
                 clicked => { root.read-readiness(); }
             }
-            Text {
-                text: root.readiness-detail;
-                wrap: word-wrap;
+            if root.native-readiness-status-key != ReadinessDisplayStatus.none : VerticalBox {
+                spacing: 4px;
+                Text {
+                    text: root.native-readiness-heading;
+                    wrap: word-wrap;
+                }
+                for row in root.native-readiness-rows : Text {
+                    text: root.readiness-row-text(row);
+                    wrap: word-wrap;
+                }
+                if root.native-readiness-age-present : Text {
+                    text: root.native-readiness-age-description;
+                    wrap: word-wrap;
+                }
             }
             Text {
                 text: @tr("Vehicle identification");
