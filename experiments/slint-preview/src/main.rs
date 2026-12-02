@@ -274,6 +274,9 @@ fn session_error_status(error: DiagnosticSessionError) -> &'static str {
         DiagnosticSessionError::UnsupportedMeasurement => {
             "Measurement was not reported as supported"
         }
+        DiagnosticSessionError::UnresolvedLiveScale => {
+            "Measurement is unavailable until its ECU-specific scale is verified"
+        }
         DiagnosticSessionError::UnsupportedReadiness => {
             "No responding ECU reported readiness PID 01 as supported"
         }
