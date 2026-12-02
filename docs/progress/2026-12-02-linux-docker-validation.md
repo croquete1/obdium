@@ -8,6 +8,7 @@ Foi preparado um ambiente local Ubuntu 24.04 com Rust 1.100.0 para executar os m
 
 ## Evidência
 
+- A implementação foi publicada no commit `7c2db1c268f1ec1e9a6cdc720051656dc0d71790`, no PR draft [#127](https://github.com/croquete1/obdium/pull/127), sobre `main` `b661da9930f1db7d139c3de1d0a53bee8aa0ff92`.
 - O branch `codex/docker-linux-dev-env` foi validado com Docker Desktop em modo Linux; o estado Git da worktree de origem permaneceu inalterado.
 - No candidato Slint #120 (`f880c863f55fa246f81d4b8e933244b234e48d58`), `backend/Cargo.toml` e `experiments/slint-preview/Cargo.toml` passaram metadata locked, Rustfmt, Clippy, testes e build release. Foram aprovados 277 testes da biblioteca backend, 9 testes bridge e 62 testes Slint. As verificações de fronteira de dependências e fonte canónica passaram.
 - O smoke da janela Slint passou sob X11/Xvfb, incluindo guards desconectados, repetição, cancelamento, restart, dados obsoletos e shutdown.
