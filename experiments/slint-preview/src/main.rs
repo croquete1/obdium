@@ -5,7 +5,8 @@ mod preferences;
 use obdium::adapter_connection::{DtcRead, NativeReadError};
 use obdium::adapter_discovery::{ConnectionTarget, SerialPortInventory};
 use obdium::diagnostic_session::{
-    DiagnosticSession, DiagnosticSessionError, DiagnosticSessionNotice, DiagnosticSessionPhase,
+    AdapterFailureKind, DiagnosticSession, DiagnosticSessionError, DiagnosticSessionNotice,
+    DiagnosticSessionPhase,
 };
 use obdium::diagnostic_worker::{DiagnosticRequest, DiagnosticResult, DiagnosticWorker};
 use obdium::dtc_transaction::DtcService;
@@ -1105,7 +1106,9 @@ mod localization_tests {
         session_error_status, UiLanguage, UiStatus,
     };
     use crate::preferences::PreferencesError;
-    use obdium::diagnostic_session::{DiagnosticSessionError, DiagnosticSessionNotice};
+    use obdium::diagnostic_session::{
+        AdapterFailureKind, DiagnosticSessionError, DiagnosticSessionNotice,
+    };
 
     #[test]
     fn language_selector_accepts_only_bundled_options() {
@@ -1224,6 +1227,38 @@ mod localization_tests {
         ];
         for (notice, expected) in notices {
             assert_eq!(native_session_status(notice), expected);
+        }
+
+        for (kind, expected) in [
+            (AdapterFailureKind::Reset, UiStatus::NativeAdapterReset),
+            (
+                AdapterFailureKind::BufferFull,
+                UiStatus::NativeAdapterBufferFull,
+            ),
+            (AdapterFailureKind::BusBusy, UiStatus::NativeAdapterBusBusy),
+            (
+                AdapterFailureKind::BusError,
+                UiStatus::NativeAdapterBusError,
+            ),
+            (
+                AdapterFailureKind::CanError,
+                UiStatus::NativeAdapterCanError,
+            ),
+            (
+                AdapterFailureKind::DataError,
+                UiStatus::NativeAdapterDataError,
+            ),
+            (AdapterFailureKind::RxError, UiStatus::NativeAdapterRxError),
+            (
+                AdapterFailureKind::FeedbackError,
+                UiStatus::NativeAdapterFeedbackError,
+            ),
+            (AdapterFailureKind::Stopped, UiStatus::NativeAdapterStopped),
+        ] {
+            assert_eq!(
+                native_session_status(DiagnosticSessionNotice::AdapterFailure(kind)),
+                expected
+            );
         }
 
         let errors = [
@@ -1353,6 +1388,17 @@ fn native_session_status(notice: DiagnosticSessionNotice) -> UiStatus {
             UiStatus::NativeDisconnecting
         }
         DiagnosticSessionNotice::OperationFailed => UiStatus::NativeOperationFailed,
+        DiagnosticSessionNotice::AdapterFailure(kind) => match kind {
+            AdapterFailureKind::Reset => UiStatus::NativeAdapterReset,
+            AdapterFailureKind::BufferFull => UiStatus::NativeAdapterBufferFull,
+            AdapterFailureKind::BusBusy => UiStatus::NativeAdapterBusBusy,
+            AdapterFailureKind::BusError => UiStatus::NativeAdapterBusError,
+            AdapterFailureKind::CanError => UiStatus::NativeAdapterCanError,
+            AdapterFailureKind::DataError => UiStatus::NativeAdapterDataError,
+            AdapterFailureKind::RxError => UiStatus::NativeAdapterRxError,
+            AdapterFailureKind::FeedbackError => UiStatus::NativeAdapterFeedbackError,
+            AdapterFailureKind::Stopped => UiStatus::NativeAdapterStopped,
+        },
         DiagnosticSessionNotice::Cancelling => UiStatus::NativeCancelling,
         DiagnosticSessionNotice::WaitingForShutdown => UiStatus::NativeWaitingForShutdown,
         DiagnosticSessionNotice::WorkerUnavailable => UiStatus::NativeWorkerUnavailable,
