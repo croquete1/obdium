@@ -1,0 +1,69 @@
+"""Ensure every statically translated Slint string has a PT-PT translation."""
+import ast
+import re
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+UI_PATH = ROOT / "experiments/slint-preview/ui/main.slint"
+CATALOG_PATH = (
+    ROOT
+    / "experiments/slint-preview/translations/pt_PT/LC_MESSAGES/obdium-slint-preview.po"
+)
+TRANSLATED_STRING = re.compile(r'@tr\("((?:[^"\\]|\\.)*)"\)')
+
+
+def quoted_value(value: str) -> str:
+    return ast.literal_eval(value)
+
+
+def read_catalog(path: Path) -> dict[str, str]:
+    entries: dict[str, str] = {}
+    message_id: str | None = None
+    message: str | None = None
+    field: str | None = None
+
+    def store_entry() -> None:
+        if message_id is not None and message is not None:
+            entries[message_id] = message
+
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("msgid "):
+            store_entry()
+            message_id = quoted_value(line.removeprefix("msgid "))
+            message = None
+            field = "msgid"
+        elif line.startswith("msgstr "):
+            message = quoted_value(line.removeprefix("msgstr "))
+            field = "msgstr"
+        elif line.startswith('"') and field == "msgid":
+            message_id = (message_id or "") + quoted_value(line)
+        elif line.startswith('"') and field == "msgstr":
+            message = (message or "") + quoted_value(line)
+        else:
+            field = None
+
+    store_entry()
+    return entries
+
+
+class SlintTranslationTests(unittest.TestCase):
+    def test_every_slint_translation_has_nonempty_pt_pt_text(self):
+        source = UI_PATH.read_text(encoding="utf-8")
+        keys = {
+            quoted_value(f'"{match}"')
+            for match in TRANSLATED_STRING.findall(source)
+        }
+        catalog = read_catalog(CATALOG_PATH)
+
+        self.assertTrue(keys)
+        self.assertFalse(keys - catalog.keys(), "missing PT-PT translation")
+        self.assertFalse(
+            [key for key in keys if not catalog[key].strip()],
+            "PT-PT translation must not be empty",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

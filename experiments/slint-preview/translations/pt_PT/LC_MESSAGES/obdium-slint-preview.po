@@ -1,0 +1,156 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: pt_PT\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "OBDium | Slint preview"
+msgstr "OBDium | pré-visualização Slint"
+
+msgid "Unavailable"
+msgstr "Indisponível"
+
+msgid "Core: not initialized"
+msgstr "Núcleo: não inicializado"
+
+msgid "Preference migration is unavailable"
+msgstr "Migração de preferências indisponível"
+
+msgid "Native session: disconnected"
+msgstr "Sessão nativa: desligada"
+
+msgid "Serial ports not scanned"
+msgstr "Portas série ainda não pesquisadas"
+
+msgid "No connection target selected"
+msgstr "Nenhum destino de ligação selecionado"
+
+msgid "Native desktop migration preview"
+msgstr "Pré-visualização da migração da aplicação desktop nativa"
+
+msgid "Language"
+msgstr "Idioma"
+
+msgid "SYNTHETIC DEMO — no vehicle connected"
+msgstr "DEMONSTRAÇÃO SINTÉTICA — sem veículo ligado"
+
+msgid "DISCONNECTED — no vehicle connected"
+msgstr "DESLIGADO — sem veículo ligado"
+
+msgid "Live parameter"
+msgstr "Parâmetro em tempo real"
+
+msgid "Read selected live value once"
+msgstr "Ler uma vez o valor selecionado"
+
+msgid "Recent live trend"
+msgstr "Tendência recente"
+
+msgid "Oldest"
+msgstr "Mais antigo"
+
+msgid "Newest"
+msgstr "Mais recente"
+
+msgid "Select DTC category"
+msgstr "Selecionar categoria de DTC"
+
+msgid "Confirmed"
+msgstr "Confirmado"
+
+msgid "Pending"
+msgstr "Pendente"
+
+msgid "Permanent"
+msgstr "Permanente"
+
+msgid "DTC category"
+msgstr "Categoria de DTC"
+
+msgid "Read selected DTC category once"
+msgstr "Ler uma vez a categoria de DTC selecionada"
+
+msgid "Read readiness once"
+msgstr "Ler o estado de prontidão uma vez"
+
+msgid "Engine speed"
+msgstr "Rotação do motor"
+
+msgid "Demo sensor"
+msgstr "Sensor da demonstração"
+
+msgid "Recorded diagnostic trouble codes"
+msgstr "Códigos de avaria de diagnóstico registados"
+
+msgid "Select a DTC category"
+msgstr "Selecionar uma categoria de DTC"
+
+msgid "Demo DTC category"
+msgstr "Categoria de DTC da demonstração"
+
+msgid "End synthetic demo"
+msgstr "Terminar demonstração sintética"
+
+msgid "Start synthetic demo"
+msgstr "Iniciar demonstração sintética"
+
+msgid "Read synthetic sample again"
+msgstr "Ler novamente a amostra sintética"
+
+msgid "List serial ports"
+msgstr "Listar portas série"
+
+msgid "Serial port"
+msgstr "Porta série"
+
+msgid "Selection changed; validate again"
+msgstr "Seleção alterada; valide novamente"
+
+msgid "Serial baud rate"
+msgstr "Velocidade da porta série (baud)"
+
+msgid "Automatic"
+msgstr "Automático"
+
+msgid "KWP slow"
+msgstr "KWP lento"
+
+msgid "KWP fast"
+msgstr "KWP rápido"
+
+msgid "Vehicle protocol"
+msgstr "Protocolo do veículo"
+
+msgid "Validate connection selection"
+msgstr "Validar seleção de ligação"
+
+msgid "Preference migration"
+msgstr "Migração de preferências"
+
+msgid "Import a legacy settings export explicitly. Speed and temperature units apply to native readings and charts. Other legacy settings remain informational; Slint never auto-connects from imported preferences."
+msgstr "Importe explicitamente uma exportação de definições legadas. As unidades de velocidade e temperatura aplicam-se às leituras nativas e aos gráficos. As restantes definições legadas são apenas informativas; o Slint nunca estabelece ligação automaticamente com base nas preferências importadas."
+
+msgid "Import legacy preferences…"
+msgstr "Importar preferências legadas…"
+
+msgid "I understand that restoring replaces the current preference snapshot"
+msgstr "Compreendo que o restauro substitui o instantâneo atual de preferências"
+
+msgid "Restore previous preference snapshot"
+msgstr "Restaurar o instantâneo de preferências anterior"
+
+msgid "Connect selected adapter"
+msgstr "Ligar ao adaptador selecionado"
+
+msgid "Probe capabilities once"
+msgstr "Consultar capacidades uma vez"
+
+msgid "Disconnect adapter"
+msgstr "Desligar adaptador"
+
+msgid "Cancel operation and close session"
+msgstr "Cancelar operação e terminar sessão"
+
+msgid "Vehicle access starts only after Connect. Reads are explicit and one-shot. No automatic polling, retry, ECU writes or database writes."
+msgstr "O acesso ao veículo só começa após selecionar Ligar. As leituras são explícitas e executadas uma vez. Sem consulta automática, tentativas repetidas, escritas na ECU ou na base de dados."

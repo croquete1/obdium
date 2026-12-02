@@ -14,7 +14,7 @@ use obdium::preview_services::{session, worker};
 use obdium::scalar::UnitPreferences;
 use obdium::{RuntimePaths, OBD};
 use ports::{format_names, format_target, prepare_target, PortScan, ScanPoll};
-use preferences::{PreferencesError, PreferencesStore};
+use preferences::{PreferencesError, PreferencesStore, UiLanguage};
 use session::{Permit, PreviewSession};
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
@@ -26,6 +26,111 @@ use std::time::{Duration, Instant};
 use worker::{Completion, DemoWorker};
 
 slint::include_modules!();
+
+impl UiLanguage {
+    fn from_index(index: i32) -> Option<Self> {
+        match index {
+            0 => Some(Self::English),
+            1 => Some(Self::PortuguesePortugal),
+            _ => None,
+        }
+    }
+
+    fn index(self) -> i32 {
+        match self {
+            Self::English => 0,
+            Self::PortuguesePortugal => 1,
+        }
+    }
+
+    fn locale(self) -> &'static str {
+        match self {
+            Self::English => "en",
+            Self::PortuguesePortugal => "pt_PT",
+        }
+    }
+
+    fn selected_status(self) -> &'static str {
+        match self {
+            Self::English => "Language saved: English.",
+            Self::PortuguesePortugal => "Idioma guardado: Português (Portugal).",
+        }
+    }
+
+    fn temporary_status(self) -> &'static str {
+        match self {
+            Self::English => "Language changed for this session; it could not be saved.",
+            Self::PortuguesePortugal => {
+                "Idioma alterado nesta sessão; não foi possível guardar a preferência."
+            }
+        }
+    }
+
+    fn failed_status(self) -> &'static str {
+        match self {
+            Self::English => "Language could not be changed; the previous language remains active.",
+            Self::PortuguesePortugal => {
+                "Não foi possível alterar o idioma; mantém-se o idioma anterior."
+            }
+        }
+    }
+}
+
+fn apply_ui_language(
+    ui: &PreviewWindow,
+    language: UiLanguage,
+) -> Result<(), slint::SelectBundledTranslationError> {
+    slint::select_bundled_translation(language.locale())?;
+    ui.set_language_index(language.index());
+    Ok(())
+}
+
+fn language_load_status(error: PreferencesError) -> &'static str {
+    match error {
+        PreferencesError::TooLarge
+        | PreferencesError::Malformed
+        | PreferencesError::UnsupportedVersion
+        | PreferencesError::InvalidValues
+        | PreferencesError::CorruptSavedState => {
+            "Saved language preference is invalid; its file was preserved. English is active."
+        }
+        PreferencesError::Read
+        | PreferencesError::StorageUnavailable
+        | PreferencesError::BackupUnavailable
+        | PreferencesError::Write => {
+            "Could not load the saved language. English is active until it can be recovered."
+        }
+    }
+}
+
+fn verify_bundled_translation(
+    ui: &PreviewWindow,
+    language: UiLanguage,
+    expected: &str,
+) -> Result<(), std::io::Error> {
+    apply_ui_language(ui, language).map_err(std::io::Error::other)?;
+    if ui.get_localization_probe().as_str() != expected {
+        return Err(std::io::Error::other("bundled translation smoke failed"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod localization_tests {
+    use super::UiLanguage;
+
+    #[test]
+    fn language_selector_accepts_only_bundled_options() {
+        assert_eq!(UiLanguage::from_index(0), Some(UiLanguage::English));
+        assert_eq!(
+            UiLanguage::from_index(1),
+            Some(UiLanguage::PortuguesePortugal)
+        );
+        for index in [-1, 2, i32::MAX] {
+            assert_eq!(UiLanguage::from_index(index), None);
+        }
+    }
+}
 
 fn core_status(core: &OBD) -> &'static str {
     if core.is_connected() {
@@ -744,6 +849,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         PreferencesStore::for_current_user().ok()
     });
+    let stored_language = if smoke {
+        Ok(None)
+    } else if let Some(store) = preferences_store.as_ref().as_ref() {
+        store.load_ui_language()
+    } else {
+        Err(PreferencesError::StorageUnavailable)
+    };
+    let (initial_language, initial_status) = match stored_language {
+        Ok(Some(language)) => (language, None),
+        Ok(None) => (UiLanguage::English, None),
+        Err(error) => (UiLanguage::English, Some(language_load_status(error))),
+    };
+    if smoke {
+        verify_bundled_translation(
+            &ui,
+            UiLanguage::PortuguesePortugal,
+            "Pré-visualização da migração da aplicação desktop nativa",
+        )?;
+        verify_bundled_translation(&ui, UiLanguage::English, "Native desktop migration preview")?;
+    }
+    let (active_at_start, startup_status) = match apply_ui_language(&ui, initial_language) {
+        Ok(()) => (initial_language, initial_status),
+        Err(error) if initial_language == UiLanguage::PortuguesePortugal && !smoke => {
+            apply_ui_language(&ui, UiLanguage::English)?;
+            eprintln!("Saved PT-PT translation unavailable; using English: {error}");
+            (
+                UiLanguage::English,
+                Some("Saved language is unavailable; English is active."),
+            )
+        }
+        Err(error) => return Err(Box::new(error)),
+    };
+    let active_language = Rc::new(Cell::new(active_at_start));
+    ui.set_language_status(startup_status.unwrap_or("").into());
     let unit_preferences = Rc::new(Cell::new(UnitPreferences::default()));
     render_preferences(
         &ui,
@@ -759,6 +898,41 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // retains callback closures until component destruction.
     let worker = Rc::new(RefCell::new(Some(worker)));
     ui.set_demo_available(true);
+    let weak = ui.as_weak();
+    let callback_active_language = Rc::clone(&active_language);
+    let callback_preferences_store = Rc::clone(&preferences_store);
+    ui.on_select_language(move |index| {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        let Some(language) = UiLanguage::from_index(index) else {
+            ui.set_language_index(callback_active_language.get().index());
+            return;
+        };
+        match apply_ui_language(&ui, language) {
+            Ok(()) => {
+                callback_active_language.set(language);
+                let saved = callback_preferences_store
+                    .as_ref()
+                    .as_ref()
+                    .is_some_and(|store| store.save_ui_language(language).is_ok());
+                ui.set_language_status(
+                    if saved {
+                        language.selected_status()
+                    } else {
+                        language.temporary_status()
+                    }
+                    .into(),
+                );
+            }
+            Err(error) => {
+                let active = callback_active_language.get();
+                ui.set_language_index(active.index());
+                ui.set_language_status(active.failed_status().into());
+                eprintln!("Slint translation selection failed: {error}");
+            }
+        }
+    });
     let choices = diagnostic_view::synthetic_sensor_choices();
     let mut names = vec![SharedString::from("Select a recorded sensor")];
     names.extend(
