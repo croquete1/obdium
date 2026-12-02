@@ -1,5 +1,6 @@
 use sqlite::Connection;
 use std::cell::OnceCell;
+use std::path::Path;
 use thiserror::Error;
 
 use crate::vin::{vpic_db_path, ElementId};
@@ -68,6 +69,22 @@ impl VIN {
     where
         T: Into<String> + std::fmt::Debug,
     {
+        let database_path = vpic_db_path();
+        Self::new_inner(vin, database_path.as_deref())
+    }
+
+    /// Create a VIN using an explicitly resolved, local VPIC database path.
+    pub fn new_with_database_path<T>(vin: T, database_path: impl AsRef<Path>) -> Result<Self, Error>
+    where
+        T: Into<String> + std::fmt::Debug,
+    {
+        Self::new_inner(vin, Some(database_path.as_ref()))
+    }
+
+    fn new_inner<T>(vin: T, database_path: Option<&Path>) -> Result<Self, Error>
+    where
+        T: Into<String> + std::fmt::Debug,
+    {
         let vin_string = vin.into();
         if vin_string.len() != 17 {
             return Err(Error::InvalidVinLength);
@@ -94,7 +111,7 @@ impl VIN {
 
         _vin.get_wmi();
 
-        if _vin.connect_to_vpic_db().is_err() {
+        if database_path.is_some_and(|path| _vin.connect_to_vpic_db_at(path).is_err()) {
             println!("Error connecting to VPIC database. Features are limited.");
         }
 
@@ -230,18 +247,22 @@ impl VIN {
         self.vpic_db_con.as_ref().ok_or(Error::VPICConnectFailed)
     }
 
-    pub(crate) fn connect_to_vpic_db(&mut self) -> Result<&Connection, Error> {
+    fn connect_to_vpic_db_at(&mut self, database_path: &Path) -> Result<&Connection, Error> {
         if self.vpic_db_con.is_none() {
-            if let Some(vpic_db_path) = vpic_db_path() {
-                match Connection::open(vpic_db_path) {
-                    Ok(con) => {
-                        self.vpic_db_con = Some(con);
-                        return self.vpic_connection();
-                    }
-                    Err(err) => {
-                        println!("error: {err}");
-                        return Err(Error::VPICConnectFailed);
-                    }
+            let metadata =
+                std::fs::symlink_metadata(database_path).map_err(|_| Error::VPICConnectFailed)?;
+            if !metadata.file_type().is_file() {
+                return Err(Error::VPICConnectFailed);
+            }
+
+            match Connection::open_with_flags(
+                database_path,
+                sqlite::OpenFlags::new().with_read_only(),
+            ) {
+                Ok(connection) => self.vpic_db_con = Some(connection),
+                Err(error) => {
+                    println!("error: {error}");
+                    return Err(Error::VPICConnectFailed);
                 }
             }
         }
@@ -253,6 +274,18 @@ impl VIN {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(0);
+
+    fn unique_temp_database_path() -> PathBuf {
+        let sequence = NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!(
+            "obdium-vpic-test-{}-{sequence}.sqlite",
+            std::process::id()
+        ))
+    }
 
     #[test]
     fn rejects_non_ascii_before_wmi_or_database_lookup() {
@@ -273,5 +306,27 @@ mod tests {
     #[test]
     fn incorrect_byte_length_retains_existing_error() {
         assert!(matches!(VIN::new("AAé"), Err(Error::InvalidVinLength)));
+    }
+
+    #[test]
+    fn explicit_missing_vpic_database_is_not_created() {
+        let path = unique_temp_database_path();
+        let vin = VIN::new_with_database_path("1M8GDM9AXKP042788", &path).unwrap();
+
+        assert!(!vin.is_connected());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn explicit_vpic_database_path_is_used_without_global_state() {
+        let path = unique_temp_database_path();
+        let connection = Connection::open(&path).unwrap();
+        drop(connection);
+
+        let vin = VIN::new_with_database_path("1M8GDM9AXKP042788", &path).unwrap();
+
+        assert!(vin.is_connected());
+        drop(vin);
+        std::fs::remove_file(path).unwrap();
     }
 }
