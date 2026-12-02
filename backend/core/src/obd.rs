@@ -1025,7 +1025,10 @@ impl OBD {
         }
         // Explicit adapter faults invalidate the entire diagnostic reply.
         // A consumed prompt permits a later explicit request, not a retry.
-        if let Some(error) = response.split(['\r', '\n']).find_map(adapter_communication_error) {
+        if let Some(error) = response
+            .split(['\r', '\n'])
+            .find_map(adapter_communication_error)
+        {
             return Err(error);
         }
         if response.contains("UNABLE TO CONNECT") {
