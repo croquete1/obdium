@@ -51,28 +51,24 @@ impl UiLanguage {
         }
     }
 
-    fn selected_status(self) -> &'static str {
+    fn selected_status(self) -> UiStatus {
         match self {
-            Self::English => "Language saved: English.",
-            Self::PortuguesePortugal => "Idioma guardado: Português (Portugal).",
+            Self::English => UiStatus::LanguageEnglishSaved,
+            Self::PortuguesePortugal => UiStatus::LanguagePortugueseSaved,
         }
     }
 
-    fn temporary_status(self) -> &'static str {
+    fn temporary_status(self) -> UiStatus {
         match self {
-            Self::English => "Language changed for this session; it could not be saved.",
-            Self::PortuguesePortugal => {
-                "Idioma alterado nesta sessão; não foi possível guardar a preferência."
-            }
+            Self::English => UiStatus::LanguageEnglishTemporary,
+            Self::PortuguesePortugal => UiStatus::LanguagePortugueseTemporary,
         }
     }
 
-    fn failed_status(self) -> &'static str {
+    fn failed_status(self) -> UiStatus {
         match self {
-            Self::English => "Language could not be changed; the previous language remains active.",
-            Self::PortuguesePortugal => {
-                "Não foi possível alterar o idioma; mantém-se o idioma anterior."
-            }
+            Self::English => UiStatus::LanguageEnglishChangeFailed,
+            Self::PortuguesePortugal => UiStatus::LanguagePortugueseChangeFailed,
         }
     }
 }
@@ -86,21 +82,17 @@ fn apply_ui_language(
     Ok(())
 }
 
-fn language_load_status(error: PreferencesError) -> &'static str {
+fn language_load_status(error: PreferencesError) -> UiStatus {
     match error {
         PreferencesError::TooLarge
         | PreferencesError::Malformed
         | PreferencesError::UnsupportedVersion
         | PreferencesError::InvalidValues
-        | PreferencesError::CorruptSavedState => {
-            "Saved language preference is invalid; its file was preserved. English is active."
-        }
+        | PreferencesError::CorruptSavedState => UiStatus::LanguageSavedPreferenceInvalid,
         PreferencesError::Read
         | PreferencesError::StorageUnavailable
         | PreferencesError::BackupUnavailable
-        | PreferencesError::Write => {
-            "Could not load the saved language. English is active until it can be recovered."
-        }
+        | PreferencesError::Write => UiStatus::LanguageSavedPreferenceUnavailable,
     }
 }
 
@@ -120,11 +112,15 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
     ui.set_native_status_key(UiStatus::NativeDisconnected);
     ui.set_demo_status_key(UiStatus::DemoStopped);
+    ui.set_preferences_status_key(UiStatus::PreferencesSnapshotLoaded);
+    ui.set_language_status_key(UiStatus::LanguagePortugueseSaved);
     ui.set_port_count(2);
     ui.set_port_status_key(UiStatus::PortScanComplete);
     if ui.get_native_status().as_str()
         != "Sessão nativa: desligada; não foi observada comunicação com o veículo"
         || ui.get_demo_status().as_str() != "Demonstração parada"
+        || ui.get_preferences_status().as_str() != "Conjunto de preferências carregado"
+        || ui.get_language_status().as_str() != "Idioma guardado: Português (Portugal)"
         || ui.get_port_status().as_str()
             != "Pesquisa de portas série concluída: 2 resultado(s); adaptador e veículo não verificados."
     {
@@ -135,6 +131,8 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     if ui.get_native_status().as_str()
         != "Native session: disconnected; no vehicle communication observed"
         || ui.get_demo_status().as_str() != "Demo stopped"
+        || ui.get_preferences_status().as_str() != "Preference snapshot loaded"
+        || ui.get_language_status().as_str() != "Language saved: Portuguese (Portugal)"
         || ui.get_port_status().as_str()
             != "Serial-port scan complete: 2 result(s); adapter and vehicle remain unverified."
     {
@@ -142,6 +140,8 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     }
     ui.set_native_status_key(UiStatus::NativeDisconnected);
     ui.set_demo_status_key(UiStatus::None);
+    ui.set_preferences_status_key(UiStatus::PreferencesStorageUnavailable);
+    ui.set_language_status_key(UiStatus::None);
     ui.set_port_count(0);
     ui.set_port_status_key(UiStatus::PortNotScanned);
     Ok(())
@@ -149,7 +149,11 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
 
 #[cfg(test)]
 mod localization_tests {
-    use super::{native_session_status, session_error_status, UiLanguage, UiStatus};
+    use super::{
+        language_load_status, native_session_status, preferences_error_status,
+        session_error_status, UiLanguage, UiStatus,
+    };
+    use crate::preferences::PreferencesError;
     use obdium::diagnostic_session::{DiagnosticSessionError, DiagnosticSessionNotice};
 
     #[test]
@@ -162,6 +166,54 @@ mod localization_tests {
         for index in [-1, 2, i32::MAX] {
             assert_eq!(UiLanguage::from_index(index), None);
         }
+    }
+
+    #[test]
+    fn preference_errors_map_to_generic_localizable_statuses() {
+        let cases = [
+            (
+                PreferencesError::TooLarge,
+                UiStatus::PreferencesFileTooLarge,
+            ),
+            (PreferencesError::Read, UiStatus::PreferencesReadFailed),
+            (PreferencesError::Malformed, UiStatus::PreferencesMalformed),
+            (
+                PreferencesError::UnsupportedVersion,
+                UiStatus::PreferencesVersionUnsupported,
+            ),
+            (
+                PreferencesError::InvalidValues,
+                UiStatus::PreferencesValuesInvalid,
+            ),
+            (
+                PreferencesError::CorruptSavedState,
+                UiStatus::PreferencesSnapshotCorrupt,
+            ),
+            (
+                PreferencesError::StorageUnavailable,
+                UiStatus::PreferencesStorageUnavailable,
+            ),
+            (
+                PreferencesError::BackupUnavailable,
+                UiStatus::PreferencesBackupUnavailable,
+            ),
+            (PreferencesError::Write, UiStatus::PreferencesWriteFailed),
+        ];
+        for (error, expected) in cases {
+            assert_eq!(preferences_error_status(error), expected);
+        }
+    }
+
+    #[test]
+    fn saved_language_errors_do_not_expose_storage_details() {
+        assert_eq!(
+            language_load_status(PreferencesError::CorruptSavedState),
+            UiStatus::LanguageSavedPreferenceInvalid
+        );
+        assert_eq!(
+            language_load_status(PreferencesError::Read),
+            UiStatus::LanguageSavedPreferenceUnavailable
+        );
     }
 
     #[test]
@@ -404,35 +456,47 @@ fn render_preferences(
         unit_preferences.set(UnitPreferences::default());
         ui.set_preferences_import_available(false);
         ui.set_preferences_backup_available(false);
-        ui.set_preferences_status("Preference storage is unavailable".into());
+        ui.set_preferences_status_key(UiStatus::PreferencesStorageUnavailable);
+        ui.set_preferences_detail("".into());
         return;
     };
 
     ui.set_preferences_import_available(allow_import);
     ui.set_preferences_backup_available(store.backup_available().unwrap_or(false));
-    let status = match store.load() {
+    let (status, detail) = match store.load() {
         Ok(Some(preferences)) => {
             unit_preferences.set(preferences.native_unit_preferences());
-            preferences.summary()
+            (UiStatus::PreferencesSnapshotLoaded, preferences.summary())
         }
         Ok(None) => {
             unit_preferences.set(UnitPreferences::default());
-            "No imported preference snapshot is stored".to_owned()
+            (UiStatus::PreferencesSnapshotMissing, String::new())
         }
         Err(PreferencesError::CorruptSavedState) => {
             unit_preferences.set(UnitPreferences::default());
-            "Saved preferences are corrupt; existing files were preserved. Restore a valid backup if available.".to_owned()
+            (UiStatus::PreferencesSnapshotCorrupt, String::new())
         }
         Err(_) => {
             unit_preferences.set(UnitPreferences::default());
-            "Could not read the saved preference snapshot".to_owned()
+            (UiStatus::PreferencesReadFailed, String::new())
         }
     };
-    ui.set_preferences_status(status.into());
+    ui.set_preferences_status_key(status);
+    ui.set_preferences_detail(detail.into());
 }
 
-fn preferences_error_status(error: PreferencesError) -> String {
-    format!("Preference operation failed: {error}")
+fn preferences_error_status(error: PreferencesError) -> UiStatus {
+    match error {
+        PreferencesError::TooLarge => UiStatus::PreferencesFileTooLarge,
+        PreferencesError::Read => UiStatus::PreferencesReadFailed,
+        PreferencesError::Malformed => UiStatus::PreferencesMalformed,
+        PreferencesError::UnsupportedVersion => UiStatus::PreferencesVersionUnsupported,
+        PreferencesError::InvalidValues => UiStatus::PreferencesValuesInvalid,
+        PreferencesError::CorruptSavedState => UiStatus::PreferencesSnapshotCorrupt,
+        PreferencesError::StorageUnavailable => UiStatus::PreferencesStorageUnavailable,
+        PreferencesError::BackupUnavailable => UiStatus::PreferencesBackupUnavailable,
+        PreferencesError::Write => UiStatus::PreferencesWriteFailed,
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1032,13 +1096,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             eprintln!("Saved PT-PT translation unavailable; using English: {error}");
             (
                 UiLanguage::English,
-                Some("Saved language is unavailable; English is active."),
+                Some(UiStatus::LanguageSavedLocaleUnavailable),
             )
         }
         Err(error) => return Err(Box::new(error)),
     };
     let active_language = Rc::new(Cell::new(active_at_start));
-    ui.set_language_status(startup_status.unwrap_or("").into());
+    ui.set_language_status_key(startup_status.unwrap_or(UiStatus::None));
     let unit_preferences = Rc::new(Cell::new(UnitPreferences::default()));
     render_preferences(
         &ui,
@@ -1072,19 +1136,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .as_ref()
                     .as_ref()
                     .is_some_and(|store| store.save_ui_language(language).is_ok());
-                ui.set_language_status(
-                    if saved {
-                        language.selected_status()
-                    } else {
-                        language.temporary_status()
-                    }
-                    .into(),
-                );
+                ui.set_language_status_key(if saved {
+                    language.selected_status()
+                } else {
+                    language.temporary_status()
+                });
             }
             Err(error) => {
                 let active = callback_active_language.get();
                 ui.set_language_index(active.index());
-                ui.set_language_status(active.failed_status().into());
+                ui.set_language_status_key(active.failed_status());
                 eprintln!("Slint translation selection failed: {error}");
             }
         }
@@ -1125,7 +1186,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return;
         }
         let Some(store) = callback_preferences_store.as_ref() else {
-            ui.set_preferences_status("Preference storage is unavailable".into());
+            ui.set_preferences_status_key(UiStatus::PreferencesStorageUnavailable);
+            ui.set_preferences_detail("".into());
             return;
         };
         let selected_file = rfd::FileDialog::new()
@@ -1136,7 +1198,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         match store.import_file(&path) {
             Ok(_) => render_preferences(&ui, Some(store), true, &callback_unit_preferences),
-            Err(error) => ui.set_preferences_status(preferences_error_status(error).into()),
+            Err(error) => {
+                ui.set_preferences_status_key(preferences_error_status(error));
+                ui.set_preferences_detail("".into());
+            }
         }
     });
 
@@ -1152,14 +1217,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         ui.set_restore_preferences_confirmed(false);
         let Some(store) = callback_preferences_store.as_ref() else {
-            ui.set_preferences_status("Preference storage is unavailable".into());
+            ui.set_preferences_status_key(UiStatus::PreferencesStorageUnavailable);
+            ui.set_preferences_detail("".into());
             return;
         };
         match store.restore_backup() {
             Ok(_) => render_preferences(&ui, Some(store), true, &callback_unit_preferences),
             Err(error) => {
                 render_preferences(&ui, Some(store), true, &callback_unit_preferences);
-                ui.set_preferences_status(preferences_error_status(error).into());
+                ui.set_preferences_status_key(preferences_error_status(error));
             }
         }
     });

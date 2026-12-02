@@ -59,6 +59,26 @@ export enum UiStatus {
     demo-stopped,
     demo-disconnect-first,
     demo-start-failed,
+    preferences-snapshot-loaded,
+    preferences-snapshot-missing,
+    preferences-storage-unavailable,
+    preferences-snapshot-corrupt,
+    preferences-read-failed,
+    preferences-file-too-large,
+    preferences-malformed,
+    preferences-version-unsupported,
+    preferences-values-invalid,
+    preferences-backup-unavailable,
+    preferences-write-failed,
+    language-english-saved,
+    language-portuguese-saved,
+    language-english-temporary,
+    language-portuguese-temporary,
+    language-english-change-failed,
+    language-portuguese-change-failed,
+    language-saved-preference-invalid,
+    language-saved-preference-unavailable,
+    language-saved-locale-unavailable,
 }
 
 export component PreviewWindow inherits Window {
@@ -78,7 +98,9 @@ export component PreviewWindow inherits Window {
     out property <string> demo-status: demo-status-text(root.demo-status-key);
     in property <bool> preferences-import-available: false;
     in property <bool> preferences-backup-available: false;
-    in property <string> preferences-status: @tr("Preference migration is unavailable");
+    in property <UiStatus> preferences-status-key: UiStatus.preferences-storage-unavailable;
+    out property <string> preferences-status: preferences-status-text(root.preferences-status-key);
+    in property <string> preferences-detail: "";
     in-out property <bool> restore-preferences-confirmed: false;
     in property <UiStatus> native-status-key: UiStatus.native-disconnected;
     out property <string> native-status: native-status-text(root.native-status-key);
@@ -124,7 +146,8 @@ export component PreviewWindow inherits Window {
     out property <string> selection-status: selection-status-text(root.selection-status-key);
     in-out property <string> selection-detail: "";
     in-out property <int> language-index: 0;
-    in property <string> language-status: "";
+    in property <UiStatus> language-status-key: UiStatus.none;
+    out property <string> language-status: language-status-text(root.language-status-key);
     out property <string> localization-probe: @tr("Native desktop migration preview");
 
     pure function core-status-text(status: UiStatus) -> string {
@@ -133,6 +156,74 @@ export component PreviewWindow inherits Window {
         }
         if (status == UiStatus.core-unexpected-connected) {
             return @tr("Core: unexpected connected state");
+        }
+        return "";
+    }
+
+    pure function preferences-status-text(status: UiStatus) -> string {
+        if (status == UiStatus.preferences-snapshot-loaded) {
+            return @tr("Preference snapshot loaded");
+        }
+        if (status == UiStatus.preferences-snapshot-missing) {
+            return @tr("No imported preference snapshot is stored");
+        }
+        if (status == UiStatus.preferences-storage-unavailable) {
+            return @tr("Preference storage is unavailable");
+        }
+        if (status == UiStatus.preferences-snapshot-corrupt) {
+            return @tr("Saved preferences are corrupt; existing files were preserved. Restore a valid backup if available.");
+        }
+        if (status == UiStatus.preferences-read-failed) {
+            return @tr("Could not read the saved preference snapshot");
+        }
+        if (status == UiStatus.preferences-file-too-large) {
+            return @tr("The preference file exceeds the allowed size limit");
+        }
+        if (status == UiStatus.preferences-malformed) {
+            return @tr("The preference file is not valid JSON");
+        }
+        if (status == UiStatus.preferences-version-unsupported) {
+            return @tr("The preference format or version is unsupported");
+        }
+        if (status == UiStatus.preferences-values-invalid) {
+            return @tr("The preference file contains invalid values");
+        }
+        if (status == UiStatus.preferences-backup-unavailable) {
+            return @tr("No valid preference backup is available");
+        }
+        if (status == UiStatus.preferences-write-failed) {
+            return @tr("Preferences could not be saved; the previous file was preserved");
+        }
+        return "";
+    }
+
+    pure function language-status-text(status: UiStatus) -> string {
+        if (status == UiStatus.language-english-saved) {
+            return @tr("Language saved: English");
+        }
+        if (status == UiStatus.language-portuguese-saved) {
+            return @tr("Language saved: Portuguese (Portugal)");
+        }
+        if (status == UiStatus.language-english-temporary) {
+            return @tr("Language changed for this session; it could not be saved");
+        }
+        if (status == UiStatus.language-portuguese-temporary) {
+            return @tr("Portuguese (Portugal) is active for this session; the preference could not be saved");
+        }
+        if (status == UiStatus.language-english-change-failed) {
+            return @tr("Language could not be changed; the previous language remains active");
+        }
+        if (status == UiStatus.language-portuguese-change-failed) {
+            return @tr("The language could not be changed; Portuguese (Portugal) remains active");
+        }
+        if (status == UiStatus.language-saved-preference-invalid) {
+            return @tr("Saved language preference is invalid; its file was preserved. English is active.");
+        }
+        if (status == UiStatus.language-saved-preference-unavailable) {
+            return @tr("Could not load the saved language. English is active until it can be recovered.");
+        }
+        if (status == UiStatus.language-saved-locale-unavailable) {
+            return @tr("Saved language is unavailable; English is active.");
         }
         return "";
     }
@@ -648,6 +739,11 @@ export component PreviewWindow inherits Window {
             }
             Text {
                 text: root.preferences-status;
+                wrap: word-wrap;
+            }
+            Text {
+                visible: root.preferences-detail != "";
+                text: root.preferences-detail;
                 wrap: word-wrap;
             }
             Button {

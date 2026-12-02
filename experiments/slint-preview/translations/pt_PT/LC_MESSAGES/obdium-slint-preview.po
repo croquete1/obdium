@@ -316,3 +316,63 @@ msgstr "Desligue o adaptador antes de iniciar a demonstração sintética"
 
 msgid "Could not start demo session"
 msgstr "Não foi possível iniciar a sessão de demonstração"
+
+msgid "Preference snapshot loaded"
+msgstr "Conjunto de preferências carregado"
+
+msgid "No imported preference snapshot is stored"
+msgstr "Não existe um conjunto importado de preferências guardado"
+
+msgid "Preference storage is unavailable"
+msgstr "O armazenamento de preferências não está disponível"
+
+msgid "Saved preferences are corrupt; existing files were preserved. Restore a valid backup if available."
+msgstr "As preferências guardadas estão corrompidas; os ficheiros existentes foram preservados. Restaure uma cópia de segurança válida, se disponível."
+
+msgid "Could not read the saved preference snapshot"
+msgstr "Não foi possível ler o conjunto de preferências guardado"
+
+msgid "The preference file exceeds the allowed size limit"
+msgstr "O ficheiro de preferências excede o limite de tamanho permitido"
+
+msgid "The preference file is not valid JSON"
+msgstr "O ficheiro de preferências não contém JSON válido"
+
+msgid "The preference format or version is unsupported"
+msgstr "O formato ou a versão das preferências não é suportado"
+
+msgid "The preference file contains invalid values"
+msgstr "O ficheiro de preferências contém valores inválidos"
+
+msgid "No valid preference backup is available"
+msgstr "Não existe uma cópia de segurança válida das preferências"
+
+msgid "Preferences could not be saved; the previous file was preserved"
+msgstr "Não foi possível guardar as preferências; o ficheiro anterior foi preservado"
+
+msgid "Language saved: English"
+msgstr "Idioma guardado: inglês"
+
+msgid "Language saved: Portuguese (Portugal)"
+msgstr "Idioma guardado: Português (Portugal)"
+
+msgid "Language changed for this session; it could not be saved"
+msgstr "Idioma alterado nesta sessão; não foi possível guardá-lo"
+
+msgid "Portuguese (Portugal) is active for this session; the preference could not be saved"
+msgstr "O Português (Portugal) está ativo nesta sessão; não foi possível guardar a preferência"
+
+msgid "Language could not be changed; the previous language remains active"
+msgstr "Não foi possível alterar o idioma; mantém-se o idioma anterior"
+
+msgid "The language could not be changed; Portuguese (Portugal) remains active"
+msgstr "Não foi possível alterar o idioma; mantém-se o Português (Portugal)"
+
+msgid "Saved language preference is invalid; its file was preserved. English is active."
+msgstr "A preferência de idioma guardada é inválida; o ficheiro foi preservado. Está ativo o inglês."
+
+msgid "Could not load the saved language. English is active until it can be recovered."
+msgstr "Não foi possível carregar o idioma guardado. O inglês continua ativo até ser possível recuperar a preferência."
+
+msgid "Saved language is unavailable; English is active."
+msgstr "O idioma guardado não está disponível; está ativo o inglês."
