@@ -21,3 +21,13 @@ Foi preparado um ambiente local Ubuntu 24.04 com Rust 1.100.0 para executar os m
 Esta validação local não é CI hospedada nem prova de paridade funcional. Abrange Linux/X11/Xvfb; não valida Wayland, acessibilidade, interação real de utilizador, instalação limpa, upgrade, rollback do produto, macOS, adaptador físico ou segurança/licença completa do conjunto de dependências. O smoke em Xvfb registou aviso de ausência de sessão D-Bus para definições de desktop; a aplicação concluiu o smoke nativo com sucesso. O manifest de `core-probe` reportou dependências não usadas (`once_cell`, `regex`, `tokio`, `xz2`); os avisos foram preservados e não fazem parte deste âmbito.
 
 A implementação Slint continua em draft e a aplicação Tauri permanece operacional. F22.08 e o cutover não estão concluídos. Ver [#26](https://github.com/croquete1/obdium/issues/26).
+
+## Seguimento — cache de artefactos nativos
+
+No candidato Slint #122, HEAD `2ff549ee61ea2bbdc40234729ae734a4620c327d`, a validação com o volume Cargo reutilizado falhou ao ligar a preview a uma versão anterior de `DiagnosticSessionNotice`. A mesma árvore passou num volume `target` novo. A repetição identificou dois perfis persistentes (`debug` e `release`); limpar apenas `debug` fez passar Clippy e os 76 testes Slint, mas o build release continuou a usar o artefacto antigo.
+
+O wrapper agora limpa, antes das verificações Slint, apenas os artefactos do pacote de caminho `obdium-core-probe` nos perfis debug e release. A correção está no commit `47e7c54cbe09f9a128dbff56cdfa1ddd32ff3f00`, publicado no PR draft #127. O volume mantém as caches do registo/git; a limpeza observada removeu 891 ficheiros/261,0 MiB no perfil debug e 20 ficheiros/32,3 MiB no perfil release.
+
+Após a correção, a validação completa com o volume partilhado passou no candidato #122: backend 305 testes + bridge 9, preview Slint 76, Rustfmt, Clippy estrito, builds release, fronteiras de dependências/fontes, smoke X11/Xvfb e 13 testes House Rules, além do checker estrutural. O smoke registou aviso de sessão D-Bus ausente no Xvfb e terminou com sucesso. `experiments/core-probe/Cargo.toml` estava ausente e foi corretamente ignorado. O snapshot continha 196 ficheiros e excluiu 3 entradas; o mount de origem ficou read-only e a worktree não mudou. A execução foi local, com fetch Cargo bloqueado seguido de validação offline, não CI hospedada.
+
+Não foi medida uma comparação de duração; não se afirma poupança de tempo quantificada. Continua pendente a validação hospedada do novo HEAD do #127, além de instalação, upgrade, Wayland, acessibilidade, rollback e cutover do produto.
