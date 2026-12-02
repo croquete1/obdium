@@ -1,0 +1,22 @@
+# F22.08 — Validação Linux com Docker
+
+Data: 02/12/2026. Estado: IN_PROGRESS, evidência parcial.
+
+## Âmbito
+
+Foi preparado um ambiente local Ubuntu 24.04 com Rust 1.100.0 para executar os manifests Cargo existentes a partir de worktrees Windows. Antes de iniciar Docker, o wrapper cria uma cópia temporária filtrada; só essa cópia fica montada em leitura. O contexto da imagem inclui apenas o Dockerfile e o entrypoint, sem enviar a worktree inteira ao daemon. A validação fica sem rede durante compilação, testes e smoke. A busca inicial transfere dependências Cargo bloqueadas pelos lockfiles versionados. O fluxo valida backend, core-probe, preview Slint, fronteiras de dependências/fontes e House Rules quando os respetivos ficheiros existem.
+
+## Evidência
+
+- O branch `codex/docker-linux-dev-env` foi validado com Docker Desktop em modo Linux; o estado Git da worktree de origem permaneceu inalterado.
+- No candidato Slint #120 (`f880c863f55fa246f81d4b8e933244b234e48d58`), `backend/Cargo.toml` e `experiments/slint-preview/Cargo.toml` passaram metadata locked, Rustfmt, Clippy, testes e build release. Foram aprovados 277 testes da biblioteca backend, 9 testes bridge e 62 testes Slint. As verificações de fronteira de dependências e fonte canónica passaram.
+- O smoke da janela Slint passou sob X11/Xvfb, incluindo guards desconectados, repetição, cancelamento, restart, dados obsoletos e shutdown.
+- House Rules passou no candidato #120. O checker reportou 10 testes Python aprovados.
+- No branch de trabalho sincronizado com `main` em `b661da9930f1db7d139c3de1d0a53bee8aa0ff92`, backend, core-probe, verificações de manifest/fonte e House Rules terminaram com código zero. Backend passou 166 testes de biblioteca e 7 bridge; core-probe passou os testes de biblioteca e headless. Este run foi local no Docker, não CI hospedada.
+- A repetição final, após trocar a montagem da worktree por uma cópia temporária filtrada, aprovou o teste PowerShell dos filtros e confirmou que o estado Git da worktree não mudou. No branch de infraestrutura passaram 166 testes backend, 7 bridge, 166 testes core-probe, 2 headless e 11 House Rules. No candidato #120 passaram 277 backend, 9 bridge, 62 Slint e 10 House Rules, além das fronteiras e do smoke X11/Xvfb.
+
+## Limites e trabalho pendente
+
+Esta validação local não é CI hospedada nem prova de paridade funcional. Abrange Linux/X11/Xvfb; não valida Wayland, acessibilidade, interação real de utilizador, instalação limpa, upgrade, rollback do produto, macOS, adaptador físico ou segurança/licença completa do conjunto de dependências. O smoke em Xvfb registou aviso de ausência de sessão D-Bus para definições de desktop; a aplicação concluiu o smoke nativo com sucesso. O manifest de `core-probe` reportou dependências não usadas (`once_cell`, `regex`, `tokio`, `xz2`); os avisos foram preservados e não fazem parte deste âmbito.
+
+A implementação Slint continua em draft e a aplicação Tauri permanece operacional. F22.08 e o cutover não estão concluídos. Ver [#26](https://github.com/croquete1/obdium/issues/26).

@@ -1,0 +1,39 @@
+# Docker Linux validation environment
+
+The pinned Ubuntu 24.04 image runs the repository's existing Linux checks from Windows worktrees through a Linux Docker engine, without installing Tauri and Slint system libraries on the host. It is development tooling only; the desktop app does not depend on Docker.
+
+The image pins the Ubuntu base digest, rustup package version and Rust 1.100.0 toolchain. Ubuntu development packages are resolved from Ubuntu's package repositories when the image is built. Update the digest, package pins or Rust version only with a reviewed change.
+
+## Windows PowerShell
+
+From any OBDium worktree:
+
+~~~powershell
+.\scripts\docker\validate-linux.ps1
+~~~
+
+To validate another worktree, including a Slint candidate:
+
+~~~powershell
+.\scripts\docker\validate-linux.ps1 -WorkspacePath C:\Users\andre\Documents\GitHub\obdium-slnt-capability-localization
+~~~
+
+The wrapper requires a Linux Docker engine and a Git worktree root. It first runs a PowerShell fixture test for the snapshot filters, then checks tracked Cargo lockfiles and staged and unstaged `git diff --check` on the host. Before starting Docker, it creates a filtered temporary copy of the selected worktree. Git metadata, build targets, local Codex state, `.env`, SSH, common credential directories, common key/certificate formats and reparse points are excluded; only that copy is mounted read-only. Files with custom names outside those filters are copied, so do not keep secrets in those paths. The image build receives a separate context containing only its Dockerfile and validation entrypoint. Locked Cargo dependencies are fetched into named caches, then checks run with the container network disabled. The wrapper confirms that the host worktree status is unchanged and removes its generated temporary directory.
+
+## Checks
+
+The validator detects manifests in the selected worktree and reports absent slices as SKIP; it never reports them as passed. For each present locked package it runs Cargo metadata, Rustfmt, strict Clippy, tests and a release build. It also runs the existing core dependency boundary and manifest parity scripts when their inputs are present, the Slint dependency/source boundary and X11/Xvfb smoke test when the preview exists, and the House Rules tests and structural checker.
+
+Windows validation remains provided by the existing Windows CI job. The container validates Linux in X11/Xvfb; it does not establish Wayland, accessibility, installer, upgrade, rollback, physical vehicle, or macOS acceptance.
+
+## Cache and access boundaries
+
+Cargo registry, Git source and target caches are named, versioned Docker volumes. They are separate from the host Cargo cache. The dependency fetch container has network access only to download locked Cargo sources; the validation container runs with --network none. Neither container mounts host home directories, receives host environment variables, serial devices or a Docker socket, runs privileged, or has vehicle-adapter access.
+
+To reclaim cache space, remove the named volumes when no validation is running:
+
+~~~powershell
+docker volume rm obdium-cargo-registry-ubuntu2404-rust1100-v1
+docker volume rm obdium-cargo-git-ubuntu2404-rust1100-v1
+docker volume rm obdium-cargo-target-ubuntu2404-rust1100-v1
+~~~
