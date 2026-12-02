@@ -2694,10 +2694,7 @@ mod serial_prompt_tests {
             b"NO DATA\rBUFFER FULL\r>",
         ] {
             let (mut obd, state) = fixture_obd(FixtureState {
-                scripted_replies: VecDeque::from([
-                    reply.to_vec(),
-                    b"ELM327 v1.4b\r>".to_vec(),
-                ]),
+                scripted_replies: VecDeque::from([reply.to_vec(), b"ELM327 v1.4b\r>".to_vec()]),
                 ..Default::default()
             });
             obd.send_command(&mut Command::new_pid(b"010C")).unwrap();
