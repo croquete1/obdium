@@ -320,9 +320,7 @@ fn read_readiness(
     }
 
     let raw = request(b"0101").map_err(NativeReadError::Transport)?;
-    let response_text = raw.trim_ascii();
-    if response_text.eq_ignore_ascii_case("NO DATA") || response_text.eq_ignore_ascii_case("NODATA")
-    {
+    if crate::response::is_explicit_no_data(&raw) {
         return Ok(ReadinessRead {
             status: ReadinessReadStatus::NoData,
             replies: Vec::new(),
@@ -364,7 +362,7 @@ fn read_vin(
         Err(error) => return Err(NativeReadError::Transport(error)),
     };
     let raw = strip_searching_status_lines(&raw);
-    if matches!(raw.trim_ascii(), "NO DATA" | "NODATA") {
+    if crate::response::is_explicit_no_data(&raw) {
         return Ok(VinRead::no_data(expected));
     }
     Ok(decode_elm_vin_transaction(&raw, expected)?)
@@ -391,9 +389,7 @@ fn read_dtcs(
         DtcService::Permanent => b"0A",
     };
     let raw = request(command).map_err(NativeReadError::Transport)?;
-    let response_text = raw.trim_ascii();
-    if response_text.eq_ignore_ascii_case("NO DATA") || response_text.eq_ignore_ascii_case("NODATA")
-    {
+    if crate::response::is_explicit_no_data(&raw) {
         return Err(NativeReadError::NoDtcData);
     }
     let replies = decode_elm_dtc_transaction(&raw, service)?;
@@ -708,14 +704,28 @@ mod tests {
     #[test]
     fn vin_no_data_and_transport_failure_remain_distinct() {
         let expected = [EcuSource::Can11(0x7E8)];
-        let no_data = read_vin(&expected, |command| {
-            assert_eq!(command, b"0902");
-            Ok("SEARCHING...\rNO DATA".into())
-        })
-        .expect("explicit adapter no-data response");
-        assert_eq!(no_data.status(), VinReadStatus::NoData);
-        assert!(no_data.replies().is_empty());
-        assert_eq!(no_data.missing_sources(), expected);
+        for raw in [
+            "SEARCHING...\rNO DATA",
+            "SEARCHING...\rNODATA",
+            "SEARCHING...\rno data",
+            "SEARCHING...\rNoDaTa",
+        ] {
+            let no_data = read_vin(&expected, |command| {
+                assert_eq!(command, b"0902");
+                Ok(raw.into())
+            })
+            .expect("explicit adapter no-data response");
+            assert_eq!(no_data.status(), VinReadStatus::NoData);
+            assert!(no_data.replies().is_empty());
+            assert_eq!(no_data.missing_sources(), expected);
+        }
+
+        for malformed in ["NO DATA ERROR", "BUS BUSY"] {
+            assert!(matches!(
+                read_vin(&expected, |_| Ok(malformed.into())),
+                Err(NativeReadError::Vin(_))
+            ));
+        }
 
         assert!(matches!(
             read_vin(&expected, |_| Err(Error::ReplyIdleTimeout)),
