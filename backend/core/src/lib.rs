@@ -21,6 +21,7 @@ mod response;
 pub mod runtime_paths;
 pub mod scalar;
 pub mod vin;
+pub mod vin_transaction;
 
 use std::sync::atomic::AtomicUsize;
 

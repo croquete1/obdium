@@ -5,7 +5,9 @@
 //! an in-flight OS operation is not interruptible by this API. No GUI wiring
 //! until bounded physical I/O and session acceptance have been validated.
 
-use crate::adapter_connection::{AdapterConnectionError, DtcRead, NativeAdapter, NativeReadError};
+use crate::adapter_connection::{
+    AdapterConnectionError, DtcRead, NativeAdapter, NativeReadError, VinRead,
+};
 use crate::adapter_discovery::ConnectionTarget;
 use crate::dtc_transaction::DtcService;
 use crate::live_data::{LivePid, LiveRead};
@@ -29,6 +31,7 @@ pub enum DiagnosticRequest {
     ReadLive(LivePid),
     ReadDtcs(DtcService),
     ReadReadiness,
+    ReadVin,
     Disconnect,
 }
 
@@ -38,7 +41,7 @@ impl DiagnosticRequest {
         Duration::from_secs(match self {
             Self::Connect(_) => 30,
             Self::Probe => 12,
-            Self::ReadLive(_) | Self::ReadDtcs(_) | Self::ReadReadiness => 6,
+            Self::ReadLive(_) | Self::ReadDtcs(_) | Self::ReadReadiness | Self::ReadVin => 6,
             Self::Disconnect => 5,
         })
     }
@@ -111,6 +114,7 @@ pub enum DiagnosticResult {
     Live(Result<LiveRead, NativeReadError>),
     Dtcs(Result<DtcRead, NativeReadError>),
     Readiness(Result<ReadinessRead, NativeReadError>),
+    Vin(Result<VinRead, NativeReadError>),
     Disconnected,
 }
 
@@ -175,6 +179,7 @@ impl DiagnosticWorker {
                 DiagnosticRequest::ReadReadiness => {
                     DiagnosticResult::Readiness(adapter.read_can_readiness())
                 }
+                DiagnosticRequest::ReadVin => DiagnosticResult::Vin(adapter.read_can_vin()),
                 DiagnosticRequest::Disconnect => {
                     adapter.disconnect();
                     DiagnosticResult::Disconnected

@@ -74,6 +74,39 @@ msgstr "Ler uma vez a categoria de DTC selecionada"
 msgid "Read readiness once"
 msgstr "Ler o estado de prontidão uma vez"
 
+msgid "Vehicle identification"
+msgstr "Identificação do veículo"
+
+msgid "VIN reads are explicit and remain only in this session."
+msgstr "A leitura do VIN é explícita e o resultado permanece apenas nesta sessão."
+
+msgid "Read VIN once"
+msgstr "Ler o VIN uma vez"
+
+msgid "No VIN data reported by the adapter"
+msgstr "O adaptador não comunicou dados de VIN"
+
+msgid "No VIN read in this session"
+msgstr "Ainda não foi lido qualquer VIN nesta sessão"
+
+msgid "ECU"
+msgstr "ECU"
+
+msgid "VIN"
+msgstr "VIN"
+
+msgid "No reply"
+msgstr "Sem resposta"
+
+msgid "Observation age"
+msgstr "Antiguidade da observação"
+
+msgid "second ago"
+msgstr "segundo atrás"
+
+msgid "seconds ago"
+msgstr "segundos atrás"
+
 msgid "Engine speed"
 msgstr "Rotação do motor"
 
