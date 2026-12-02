@@ -5,6 +5,7 @@
 - **Claim:** [issue #26](https://github.com/croquete1/obdium/issues/26#issuecomment-7344516825)
 - **Base empilhada:** PR #128, HEAD `196f8d5d03c86ff8b6be8708e31338df1b0a512d`
 - **Commit de código validado:** `541579b8a2a0048ae6a6d8e04e9a4264c230b3d9`
+- **Push da PR:** fast-forward para a branch remota `feat/slint-professional-workbench`; base confirmada `196f8d5d03c86ff8b6be8708e31338df1b0a512d`.
 - **Main observado:** `b661da9930f1db7d139c3de1d0a53bee8aa0ff92`, antecessor da stack.
 
 ## Alteração
@@ -39,7 +40,7 @@ O leitor de ecrã, variantes de tema, seleção de importação/restauro, DPI, W
 
 ## Pendências
 
-- Fazer push fast-forward da branch existente da PR #131 e aguardar CI Windows/Linux do HEAD exato.
+- `gh pr checks 131 --repo croquete1/obdium` reporta que não há checks para a branch. Não há CI hospedado que possa ser declarado aprovado; manter a PR draft.
 - Obter revisão independente das alterações funcionais.
 - Continuar paridade de diagnóstico e migração de dados existentes, incluindo histórico SQLite/VIN e PIDs personalizados.
 - Validar teclado/leitor de ecrã, recursos instalados, instalação limpa, upgrade e rollback em Windows e Linux.
