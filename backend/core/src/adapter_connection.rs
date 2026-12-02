@@ -43,6 +43,8 @@ pub enum NativeReadError {
     ProbeRequired,
     #[error("This native read currently supports verified classic CAN only")]
     UnsupportedProtocol,
+    #[error("Measurement requires verified per-ECU scaling configuration")]
+    UnresolvedLiveScale,
     #[error("Diagnostic transport failed: {0}")]
     Transport(#[source] Error),
     #[error("Adapter explicitly reported no DTC data")]
@@ -296,6 +298,9 @@ fn read_live(
     if expected.is_empty() {
         return Err(LiveReadError::NotReportedSupported.into());
     }
+    if pid.requires_verified_ecu_scale() {
+        return Err(NativeReadError::UnresolvedLiveScale);
+    }
     let raw = request(pid.command()).map_err(NativeReadError::Transport)?;
     Ok(decode_can_read(&raw, pid, expected)?)
 }
@@ -315,9 +320,7 @@ fn read_readiness(
     }
 
     let raw = request(b"0101").map_err(NativeReadError::Transport)?;
-    let response_text = raw.trim_ascii();
-    if response_text.eq_ignore_ascii_case("NO DATA") || response_text.eq_ignore_ascii_case("NODATA")
-    {
+    if crate::response::is_explicit_no_data(&raw) {
         return Ok(ReadinessRead {
             status: ReadinessReadStatus::NoData,
             replies: Vec::new(),
@@ -359,7 +362,7 @@ fn read_vin(
         Err(error) => return Err(NativeReadError::Transport(error)),
     };
     let raw = strip_searching_status_lines(&raw);
-    if matches!(raw.trim_ascii(), "NO DATA" | "NODATA") {
+    if crate::response::is_explicit_no_data(&raw) {
         return Ok(VinRead::no_data(expected));
     }
     Ok(decode_elm_vin_transaction(&raw, expected)?)
@@ -386,7 +389,7 @@ fn read_dtcs(
         DtcService::Permanent => b"0A",
     };
     let raw = request(command).map_err(NativeReadError::Transport)?;
-    if matches!(raw.trim_ascii(), "NO DATA" | "NODATA") {
+    if crate::response::is_explicit_no_data(&raw) {
         return Err(NativeReadError::NoDtcData);
     }
     let replies = decode_elm_dtc_transaction(&raw, service)?;
@@ -517,6 +520,18 @@ mod tests {
     }
 
     #[test]
+    fn live_reads_with_unverified_ecu_scale_never_dispatch() {
+        for pid in [LivePid::ManifoldAbsolutePressure, LivePid::MassAirFlow] {
+            for source in [EcuSource::Can11(0x7E8), EcuSource::Can29(0x18DAF110)] {
+                assert!(matches!(
+                    read_live(&[source], pid, |_| panic!("must not dispatch")),
+                    Err(NativeReadError::UnresolvedLiveScale)
+                ));
+            }
+        }
+    }
+
+    #[test]
     fn live_reads_dispatch_only_the_requested_standard_pid() {
         let expected = [EcuSource::Can11(0x7E8)];
         for (pid, command, raw) in [
@@ -524,6 +539,8 @@ mod tests {
             (LivePid::CoolantTemperature, b"0105", "7E8 03 41 05 40"),
             (LivePid::EngineSpeed, b"010C", "7E8 04 41 0C 00 00"),
             (LivePid::VehicleSpeed, b"010D", "7E8 03 41 0D 00"),
+            (LivePid::IntakeAirTemperature, b"010F", "7E8 03 41 0F 40"),
+            (LivePid::ThrottlePosition, b"0111", "7E8 03 41 11 80"),
         ] {
             let result = read_live(&expected, pid, |actual| {
                 assert_eq!(actual, command);
@@ -549,6 +566,68 @@ mod tests {
             read_live(&expected, LivePid::EngineSpeed, |_| Ok("NO DATA".into())),
             Err(NativeReadError::Live(LiveReadError::NoData))
         ));
+    }
+
+    #[test]
+    fn native_reads_classify_only_explicit_no_data_as_no_data() {
+        let expected = [EcuSource::Can11(0x7E8)];
+        for raw in ["NO DATA", "NODATA", "no data", "NoDaTa", " \rNo Data\t\n"] {
+            assert!(matches!(
+                read_live(&expected, LivePid::EngineSpeed, |_| Ok(raw.into())),
+                Err(NativeReadError::Live(LiveReadError::NoData))
+            ));
+            assert!(matches!(
+                read_dtcs(&expected, DtcService::Confirmed, |_| Ok(raw.into())),
+                Err(NativeReadError::NoDtcData)
+            ));
+            let readiness = read_readiness(&expected, &[], |_| Ok(raw.into())).unwrap();
+            assert_eq!(readiness.status, ReadinessReadStatus::NoData);
+            assert_eq!(readiness.missing_sources, expected);
+        }
+    }
+
+    #[test]
+    fn native_reads_reject_malformed_and_mixed_adapter_statuses() {
+        let expected = [EcuSource::Can11(0x7E8)];
+        for raw in [
+            "",
+            "NO DATA ERROR",
+            "NO  DATA",
+            "BUS BUSY",
+            "CAN ERROR",
+            "BUFFER FULL",
+        ] {
+            assert!(matches!(
+                read_live(&expected, LivePid::EngineSpeed, |_| Ok(raw.into())),
+                Err(NativeReadError::Live(LiveReadError::Framing(_)))
+            ));
+            assert!(matches!(
+                read_dtcs(&expected, DtcService::Confirmed, |_| Ok(raw.into())),
+                Err(NativeReadError::Dtc(_))
+            ));
+            assert!(matches!(
+                read_readiness(&expected, &[], |_| Ok(raw.into())),
+                Err(NativeReadError::Readiness(_))
+            ));
+        }
+
+        for status in ["NO DATA", "BUFFER FULL", "CAN ERROR"] {
+            let live = format!("7E8 04 41 0C 00 00\r{status}");
+            let dtc = format!("7E8 02 43 00\r{status}");
+            let readiness = format!("7E8 06 41 01 00 00 00 00\r{status}");
+            assert!(matches!(
+                read_live(&expected, LivePid::EngineSpeed, |_| Ok(live)),
+                Err(NativeReadError::Live(LiveReadError::Framing(_)))
+            ));
+            assert!(matches!(
+                read_dtcs(&expected, DtcService::Confirmed, |_| Ok(dtc)),
+                Err(NativeReadError::Dtc(_))
+            ));
+            assert!(matches!(
+                read_readiness(&expected, &[], |_| Ok(readiness)),
+                Err(NativeReadError::Readiness(_))
+            ));
+        }
     }
 
     #[test]
@@ -625,14 +704,28 @@ mod tests {
     #[test]
     fn vin_no_data_and_transport_failure_remain_distinct() {
         let expected = [EcuSource::Can11(0x7E8)];
-        let no_data = read_vin(&expected, |command| {
-            assert_eq!(command, b"0902");
-            Ok("SEARCHING...\rNO DATA".into())
-        })
-        .expect("explicit adapter no-data response");
-        assert_eq!(no_data.status(), VinReadStatus::NoData);
-        assert!(no_data.replies().is_empty());
-        assert_eq!(no_data.missing_sources(), expected);
+        for raw in [
+            "SEARCHING...\rNO DATA",
+            "SEARCHING...\rNODATA",
+            "SEARCHING...\rno data",
+            "SEARCHING...\rNoDaTa",
+        ] {
+            let no_data = read_vin(&expected, |command| {
+                assert_eq!(command, b"0902");
+                Ok(raw.into())
+            })
+            .expect("explicit adapter no-data response");
+            assert_eq!(no_data.status(), VinReadStatus::NoData);
+            assert!(no_data.replies().is_empty());
+            assert_eq!(no_data.missing_sources(), expected);
+        }
+
+        for malformed in ["NO DATA ERROR", "BUS BUSY"] {
+            assert!(matches!(
+                read_vin(&expected, |_| Ok(malformed.into())),
+                Err(NativeReadError::Vin(_))
+            ));
+        }
 
         assert!(matches!(
             read_vin(&expected, |_| Err(Error::ReplyIdleTimeout)),
