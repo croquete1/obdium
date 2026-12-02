@@ -148,6 +148,12 @@ for index in "${!manifests[@]}"; do
     fi
 
     printf '\n==> Validating %s\n' "$manifest"
+    if [[ "$manifest" == experiments/slint-preview/Cargo.toml && -f backend/core/Cargo.toml ]]; then
+        printf '\n==> Refreshing the Slint native-core package cache\n'
+        cargo clean --manifest-path backend/core/Cargo.toml --package obdium-core-probe
+        cargo clean --manifest-path backend/core/Cargo.toml --package obdium-core-probe --release
+    fi
+
     cargo metadata --manifest-path "$manifest" --locked --format-version 1 --no-deps > /dev/null
     cargo fmt --manifest-path "$manifest" --all -- --check
     cargo clippy --manifest-path "$manifest" --all-targets --locked -- -D warnings
