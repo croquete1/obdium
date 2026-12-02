@@ -18,6 +18,7 @@ export enum LiveResultKind {
     value,
     invalid-measurement,
     no-reply,
+    unverified-scale,
 }
 
 struct LiveResultRow {
@@ -127,12 +128,17 @@ export enum CapabilityPidName {
     coolant-temperature,
     engine-speed,
     vehicle-speed,
+    intake-air-temperature,
+    manifold-absolute-pressure,
+    mass-air-flow,
+    throttle-position,
 }
 
 export enum CapabilitySupportStatus {
     supported,
     unsupported,
     unknown,
+    scale-unverified,
 }
 
 struct CapabilityDetailRow {
@@ -181,6 +187,7 @@ export enum UiStatus {
     native-missing-capability-snapshot,
     native-unsupported-protocol,
     native-unsupported-measurement,
+    native-unresolved-live-scale,
     native-unsupported-readiness,
     native-shutdown-retrying,
     native-shutdown-stopping,
@@ -276,6 +283,7 @@ export component PreviewWindow inherits Window {
     out property <string> demo-capability-row-two: root.demo-capability-rows.length > 2 ? capability-detail-row-text(root.demo-capability-rows[2]) : "";
     out property <string> demo-capability-row-five: root.demo-capability-rows.length > 5 ? capability-detail-row-text(root.demo-capability-rows[5]) : "";
     out property <string> demo-capability-row-ten: root.demo-capability-rows.length > 10 ? capability-detail-row-text(root.demo-capability-rows[10]) : "";
+    out property <string> demo-capability-row-fourteen: root.demo-capability-rows.length > 14 ? capability-detail-row-text(root.demo-capability-rows[14]) : "";
     out property <string> synthetic-preview-heading: @tr("SYNTHETIC EXAMPLES — not vehicle data");
     out property <string> live-pid-select-label: @tr("Select a reported-supported measurement");
     out property <string> demo-sensor-select-label: @tr("Select a recorded sensor");
@@ -283,6 +291,10 @@ export component PreviewWindow inherits Window {
     out property <string> coolant-temperature-label: @tr("Coolant temperature");
     out property <string> engine-speed-label: @tr("Engine speed");
     out property <string> vehicle-speed-label: @tr("Vehicle speed");
+    out property <string> intake-air-temperature-label: @tr("Intake air temperature");
+    out property <string> manifold-absolute-pressure-label: @tr("Intake manifold absolute pressure");
+    out property <string> mass-air-flow-label: @tr("Mass air flow");
+    out property <string> throttle-position-label: @tr("Throttle position");
     in property <[string]> live-names;
     in-out property <int> live-index: 0;
     in property <bool> live-result-present: false;
@@ -548,6 +560,18 @@ export component PreviewWindow inherits Window {
         if (pid == CapabilityPidName.vehicle-speed) {
             return @tr("Vehicle speed");
         }
+        if (pid == CapabilityPidName.intake-air-temperature) {
+            return @tr("Intake air temperature");
+        }
+        if (pid == CapabilityPidName.manifold-absolute-pressure) {
+            return @tr("Intake manifold absolute pressure");
+        }
+        if (pid == CapabilityPidName.mass-air-flow) {
+            return @tr("Mass air flow");
+        }
+        if (pid == CapabilityPidName.throttle-position) {
+            return @tr("Throttle position");
+        }
         return "";
     }
 
@@ -557,6 +581,9 @@ export component PreviewWindow inherits Window {
         }
         if (status == CapabilitySupportStatus.unsupported) {
             return @tr("unsupported");
+        }
+        if (status == CapabilitySupportStatus.scale-unverified) {
+            return @tr("reported supported; ECU-specific scale unverified; measurement unavailable");
         }
         return @tr("unknown");
     }
@@ -600,6 +627,18 @@ export component PreviewWindow inherits Window {
         if (pid-index == 3) {
             return @tr("Vehicle speed — observed responses");
         }
+        if (pid-index == 4) {
+            return @tr("Intake air temperature — observed responses");
+        }
+        if (pid-index == 5) {
+            return @tr("Intake manifold absolute pressure — observed responses");
+        }
+        if (pid-index == 6) {
+            return @tr("Mass air flow — observed responses");
+        }
+        if (pid-index == 7) {
+            return @tr("Throttle position — observed responses");
+        }
         return "";
     }
 
@@ -615,6 +654,9 @@ export component PreviewWindow inherits Window {
         }
         if (row.kind == LiveResultKind.no-reply) {
             return @tr("{}: no reply", row.source);
+        }
+        if (row.kind == LiveResultKind.unverified-scale) {
+            return @tr("Measurement unavailable until its ECU-specific scale is verified");
         }
         return "";
     }
@@ -818,6 +860,9 @@ export component PreviewWindow inherits Window {
         }
         if (status == UiStatus.native-unsupported-measurement) {
             return @tr("Measurement was not reported as supported");
+        }
+        if (status == UiStatus.native-unresolved-live-scale) {
+            return @tr("Measurement is unavailable until its ECU-specific scale is verified");
         }
         if (status == UiStatus.native-unsupported-readiness) {
             return @tr("No responding ECU reported readiness PID 01 as supported");
