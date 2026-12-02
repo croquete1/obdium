@@ -14,6 +14,53 @@ use obdium::readiness::{
 };
 use obdium::scalar::{Scalar, Unit, UnitPreferences};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CapabilityDetailKind {
+    ObservedHeading,
+    SyntheticHeading,
+    Protocol,
+    UnsupportedProtocol,
+    EcuSupport,
+    SyntheticFixtureError,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CapabilityPidName {
+    Readiness,
+    EngineLoad,
+    CoolantTemperature,
+    EngineSpeed,
+    VehicleSpeed,
+    IntakeAirTemperature,
+    ManifoldAbsolutePressure,
+    MassAirFlow,
+    ThrottlePosition,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CapabilitySupportStatus {
+    Supported,
+    Unsupported,
+    Unknown,
+    ScaleUnverified,
+}
+
+#[derive(Clone)]
+pub(crate) struct CapabilityDetailRow {
+    pub kind: CapabilityDetailKind,
+    pub source: String,
+    pub protocol_number: String,
+    pub protocol_name: String,
+    pub pid: CapabilityPidName,
+    pub status: CapabilitySupportStatus,
+}
+
+#[derive(Clone)]
+pub(crate) struct CapabilitySupportRow {
+    pub source: String,
+    pub status: CapabilitySupportStatus,
+}
+
 pub(crate) fn source_text(source: EcuSource) -> String {
     match source {
         EcuSource::Can11(id) => format!("CAN {id:03X}"),
@@ -356,15 +403,8 @@ pub(crate) fn live_pid_at(snapshot: &CapabilitySnapshot, index: i32) -> Option<L
         .and_then(|index| supported_live_pids(snapshot).get(index).copied())
 }
 
-pub(crate) fn live_pid_label(pid: LivePid) -> &'static str {
-    SENSOR_OPTIONS
-        .iter()
-        .find_map(|(label, candidate)| (*candidate == pid).then_some(*label))
-        .unwrap_or("Unsupported measurement")
-}
-
-pub(crate) fn observed_capability_detail(snapshot: &CapabilitySnapshot) -> String {
-    format_capabilities(snapshot, "Observed PID 00 capability responses")
+pub(crate) fn observed_capability_rows(snapshot: &CapabilitySnapshot) -> Vec<CapabilityDetailRow> {
+    capability_detail_rows(snapshot, false)
 }
 
 fn chart_number(value: f32) -> String {
@@ -687,9 +727,10 @@ pub(crate) fn readiness_display(read: &ReadinessRead) -> ReadinessDisplay {
     ReadinessDisplay { status, rows }
 }
 
+#[derive(Clone)]
 pub(crate) struct SensorChoice {
-    pub label: &'static str,
-    detail: String,
+    pub pid: LivePid,
+    pub support_rows: Vec<CapabilitySupportRow>,
 }
 
 fn sensor_choices(snapshot: &CapabilitySnapshot) -> Vec<SensorChoice> {
@@ -704,22 +745,15 @@ fn sensor_choices(snapshot: &CapabilitySnapshot) -> Vec<SensorChoice> {
                     snapshot.reported_support(source, pid) == PidSupport::ReportedSupported
                 })
         })
-        .map(|(label, pid)| {
-            let sources: Vec<_> = snapshot
+        .map(|(_, pid)| {
+            let support_rows = snapshot
                 .sources()
-                .map(|source| {
-                    let status = match snapshot.reported_support(source, pid) {
-                        PidSupport::ReportedSupported => "yes",
-                        PidSupport::ReportedUnsupported => "no",
-                        PidSupport::Unknown => "unknown",
-                    };
-                    format!("{}={status}", source_text(source))
+                .map(|source| CapabilitySupportRow {
+                    source: source_text(source),
+                    status: support_status(snapshot.reported_support(source, pid)),
                 })
                 .collect();
-            SensorChoice {
-                label,
-                detail: format!("SYNTHETIC recorded {label} support: {}", sources.join(", ")),
-            }
+            SensorChoice { pid, support_rows }
         })
         .collect()
 }
@@ -730,62 +764,109 @@ pub(crate) fn synthetic_sensor_choices() -> Vec<SensorChoice> {
         .unwrap_or_default()
 }
 
-pub(crate) fn sensor_detail(choices: &[SensorChoice], active: bool, index: i32) -> &str {
-    if !active {
-        return "";
-    }
-    usize::try_from(index)
-        .ok()
-        .and_then(|index| choices.get(index))
-        .map_or("", |choice| choice.detail.as_str())
-}
-
-fn format_capabilities(snapshot: &CapabilitySnapshot, label: &str) -> String {
-    let mut lines = vec![format!(
-        "{label} — protocol {}: {}",
-        snapshot.protocol as u8,
-        protocol_label(snapshot.protocol)
-    )];
+fn capability_detail_rows(
+    snapshot: &CapabilitySnapshot,
+    synthetic: bool,
+) -> Vec<CapabilityDetailRow> {
+    let heading = if synthetic {
+        CapabilityDetailKind::SyntheticHeading
+    } else {
+        CapabilityDetailKind::ObservedHeading
+    };
+    let mut rows = vec![CapabilityDetailRow {
+        kind: heading,
+        source: String::new(),
+        protocol_number: String::new(),
+        protocol_name: String::new(),
+        pid: CapabilityPidName::Readiness,
+        status: CapabilitySupportStatus::Unknown,
+    }];
+    rows.push(CapabilityDetailRow {
+        kind: CapabilityDetailKind::Protocol,
+        source: String::new(),
+        protocol_number: (snapshot.protocol as u8).to_string(),
+        protocol_name: protocol_label(snapshot.protocol).to_owned(),
+        pid: CapabilityPidName::Readiness,
+        status: CapabilitySupportStatus::Unknown,
+    });
     if snapshot.protocol.can_parameters().is_none() {
-        lines.push("Native live reads not implemented for this protocol".into());
+        rows.push(CapabilityDetailRow {
+            kind: CapabilityDetailKind::UnsupportedProtocol,
+            source: String::new(),
+            protocol_number: String::new(),
+            protocol_name: String::new(),
+            pid: CapabilityPidName::Readiness,
+            status: CapabilitySupportStatus::Unknown,
+        });
     }
     for source in snapshot.sources() {
-        let readiness = match snapshot.reported_pid_support(source, 0x01) {
-            PidSupport::ReportedSupported => "yes",
-            PidSupport::ReportedUnsupported => "no",
-            PidSupport::Unknown => "unknown",
-        };
-        let mut fields = Vec::new();
-        for (label, pid) in SENSOR_OPTIONS {
-            let status = match snapshot.reported_support(source, pid) {
-                PidSupport::ReportedSupported if pid.requires_verified_ecu_scale() => {
-                    "yes (scale unresolved; unavailable)"
-                }
-                PidSupport::ReportedSupported => "yes",
-                PidSupport::ReportedUnsupported => "no",
-                PidSupport::Unknown => "unknown",
-            };
-            fields.push(format!("{label}={status}"));
+        rows.push(CapabilityDetailRow {
+            kind: CapabilityDetailKind::EcuSupport,
+            source: source_text(source),
+            protocol_number: String::new(),
+            protocol_name: String::new(),
+            pid: CapabilityPidName::Readiness,
+            status: support_status(snapshot.reported_pid_support(source, 0x01)),
+        });
+        for (_, pid) in SENSOR_OPTIONS {
+            rows.push(CapabilityDetailRow {
+                kind: CapabilityDetailKind::EcuSupport,
+                source: source_text(source),
+                protocol_number: String::new(),
+                protocol_name: String::new(),
+                pid: capability_pid_name(pid),
+                status: support_status_for_pid(pid, snapshot.reported_support(source, pid)),
+            });
         }
-        lines.push(format!(
-            "{}: {}, Readiness PID 01={readiness}",
-            source_text(source),
-            fields.join(", ")
-        ));
     }
-    lines.join("\n")
+    rows
+}
+
+fn capability_pid_name(pid: LivePid) -> CapabilityPidName {
+    match pid {
+        LivePid::EngineLoad => CapabilityPidName::EngineLoad,
+        LivePid::CoolantTemperature => CapabilityPidName::CoolantTemperature,
+        LivePid::EngineSpeed => CapabilityPidName::EngineSpeed,
+        LivePid::VehicleSpeed => CapabilityPidName::VehicleSpeed,
+        LivePid::IntakeAirTemperature => CapabilityPidName::IntakeAirTemperature,
+        LivePid::ManifoldAbsolutePressure => CapabilityPidName::ManifoldAbsolutePressure,
+        LivePid::MassAirFlow => CapabilityPidName::MassAirFlow,
+        LivePid::ThrottlePosition => CapabilityPidName::ThrottlePosition,
+    }
+}
+
+fn support_status(status: PidSupport) -> CapabilitySupportStatus {
+    match status {
+        PidSupport::ReportedSupported => CapabilitySupportStatus::Supported,
+        PidSupport::ReportedUnsupported => CapabilitySupportStatus::Unsupported,
+        PidSupport::Unknown => CapabilitySupportStatus::Unknown,
+    }
+}
+
+fn support_status_for_pid(pid: LivePid, status: PidSupport) -> CapabilitySupportStatus {
+    match (pid.requires_verified_ecu_scale(), status) {
+        (true, PidSupport::ReportedSupported) => CapabilitySupportStatus::ScaleUnverified,
+        (_, status) => support_status(status),
+    }
+}
+
+pub(crate) fn synthetic_capability_rows() -> Vec<CapabilityDetailRow> {
+    match synthetic_capability_snapshot() {
+        Ok(snapshot) => capability_detail_rows(&snapshot, true),
+        Err(_) => vec![CapabilityDetailRow {
+            kind: CapabilityDetailKind::SyntheticFixtureError,
+            source: String::new(),
+            protocol_number: String::new(),
+            protocol_name: String::new(),
+            pid: CapabilityPidName::Readiness,
+            status: CapabilitySupportStatus::Unknown,
+        }],
+    }
 }
 
 fn synthetic_capability_snapshot() -> Result<CapabilitySnapshot, obdium::protocol::ProtocolError> {
     let raw = "7E8 06 41 00 00 3B 80 00\r7E9 06 41 00 00 08 00 00";
     CapabilitySnapshot::from_offline_automatic_probe("A6", raw)
-}
-
-fn synthetic_capability_preview() -> String {
-    match synthetic_capability_snapshot() {
-        Ok(snapshot) => format_capabilities(&snapshot, "Recorded PID 00 capabilities"),
-        Err(_) => "Synthetic capability fixture rejected".into(),
-    }
 }
 
 pub(crate) fn synthetic_diagnostic_preview() -> String {
@@ -799,11 +880,7 @@ pub(crate) fn synthetic_diagnostic_preview() -> String {
         }],
         missing_sources: vec![EcuSource::Can11(0x7E9)],
     };
-    format!(
-        "SYNTHETIC EXAMPLES — not vehicle data\n{}\n{}",
-        format_synthetic_live_read(&read, UnitPreferences::default()),
-        synthetic_capability_preview()
-    )
+    format_synthetic_live_read(&read, UnitPreferences::default())
 }
 
 /// Explicit, static fixtures only. Selecting a category never dispatches a request.
@@ -857,7 +934,6 @@ mod tests {
     #[test]
     fn synthetic_preview_preserves_zero_and_missing_sources() {
         let text = synthetic_diagnostic_preview();
-        assert!(text.starts_with("SYNTHETIC EXAMPLE"));
         assert!(text.contains("Vehicle speed"));
         assert!(text.contains("CAN 7E8: 0 km/h"));
         assert!(text.contains("CAN 7E9: no reply"));
@@ -865,43 +941,104 @@ mod tests {
 
     #[test]
     fn synthetic_capabilities_distinguish_ecus_without_claiming_liveness() {
-        let text = synthetic_capability_preview();
-        assert!(text.contains("protocol 6: ISO 15765-4 CAN (11-bit ID, 500 kbit/s)"));
-        assert!(text.contains("CAN 7E8: Load=no, Coolant=no, RPM=yes, Speed=yes"));
-        assert!(text.contains("CAN 7E9: Load=no, Coolant=no, RPM=no, Speed=yes"));
-        assert!(!text.contains("CAN 7EA"));
-        assert!(synthetic_diagnostic_preview().contains(&text));
+        let rows = synthetic_capability_rows();
+        assert_eq!(rows.len(), 20);
+        assert_eq!(rows[0].kind, CapabilityDetailKind::SyntheticHeading);
+        assert_eq!(rows[1].kind, CapabilityDetailKind::Protocol);
+        assert_eq!(rows[1].protocol_number, "6");
+        assert_eq!(
+            rows[1].protocol_name,
+            "ISO 15765-4 CAN (11-bit ID, 500 kbit/s)"
+        );
+        assert!(rows.iter().any(|row| {
+            row.kind == CapabilityDetailKind::EcuSupport
+                && row.source == "CAN 7E8"
+                && row.pid == CapabilityPidName::EngineSpeed
+                && row.status == CapabilitySupportStatus::Supported
+        }));
+        assert!(rows.iter().any(|row| {
+            row.kind == CapabilityDetailKind::EcuSupport
+                && row.source == "CAN 7E8"
+                && row.pid == CapabilityPidName::EngineLoad
+                && row.status == CapabilitySupportStatus::Unsupported
+        }));
+        assert!(rows.iter().any(|row| {
+            row.kind == CapabilityDetailKind::EcuSupport
+                && row.source == "CAN 7E8"
+                && row.pid == CapabilityPidName::CoolantTemperature
+                && row.status == CapabilitySupportStatus::Unsupported
+        }));
+        assert!(rows.iter().any(|row| {
+            row.kind == CapabilityDetailKind::EcuSupport
+                && row.source == "CAN 7E9"
+                && row.pid == CapabilityPidName::EngineSpeed
+                && row.status == CapabilitySupportStatus::Unsupported
+        }));
+        assert!(rows.iter().any(|row| {
+            row.kind == CapabilityDetailKind::EcuSupport
+                && row.source == "CAN 7E9"
+                && row.pid == CapabilityPidName::VehicleSpeed
+                && row.status == CapabilitySupportStatus::Supported
+        }));
+        let scale_probe =
+            CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 23 80 00")
+                .unwrap();
+        let scale_rows = observed_capability_rows(&scale_probe);
+        for pid in [
+            CapabilityPidName::ManifoldAbsolutePressure,
+            CapabilityPidName::MassAirFlow,
+        ] {
+            assert!(scale_rows.iter().any(|row| {
+                row.kind == CapabilityDetailKind::EcuSupport
+                    && row.source == "CAN 7E8"
+                    && row.pid == pid
+                    && row.status == CapabilitySupportStatus::ScaleUnverified
+            }));
+        }
+        assert!(!rows.iter().any(|row| row.source == "CAN 7EA"));
+    }
+
+    #[test]
+    fn unknown_capability_evidence_stays_unknown() {
+        assert_eq!(
+            support_status(PidSupport::Unknown),
+            CapabilitySupportStatus::Unknown
+        );
     }
 
     #[test]
     fn selector_lists_only_reported_supported_native_measurements() {
         let choices = synthetic_sensor_choices();
-        let labels: Vec<_> = choices.iter().map(|choice| choice.label).collect();
+        let pids: Vec<_> = choices.iter().map(|choice| choice.pid).collect();
         assert_eq!(
-            labels,
+            pids,
             [
-                "RPM",
-                "Speed",
-                "Intake air temperature",
-                "Throttle position"
+                LivePid::EngineSpeed,
+                LivePid::VehicleSpeed,
+                LivePid::IntakeAirTemperature,
+                LivePid::ThrottlePosition,
             ]
         );
+        assert_eq!(choices[0].support_rows.len(), 2);
+        assert_eq!(choices[0].support_rows[0].source, "CAN 7E8");
         assert_eq!(
-            sensor_detail(&choices, true, 0),
-            "SYNTHETIC recorded RPM support: CAN 7E8=yes, CAN 7E9=no"
+            choices[0].support_rows[0].status,
+            CapabilitySupportStatus::Supported
+        );
+        assert_eq!(choices[0].support_rows[1].source, "CAN 7E9");
+        assert_eq!(
+            choices[0].support_rows[1].status,
+            CapabilitySupportStatus::Unsupported
         );
         assert_eq!(
-            sensor_detail(&choices, true, 1),
-            "SYNTHETIC recorded Speed support: CAN 7E8=yes, CAN 7E9=yes"
+            choices[1].support_rows[1].status,
+            CapabilitySupportStatus::Supported
         );
+        let snapshot = synthetic_capability_snapshot().unwrap();
         assert_eq!(
-            sensor_detail(&choices, true, 2),
-            "SYNTHETIC recorded Intake air temperature support: CAN 7E8=yes, CAN 7E9=no"
+            live_pid_at(&snapshot, 2),
+            Some(LivePid::IntakeAirTemperature)
         );
-        for index in [-1, 4, i32::MAX] {
-            assert!(sensor_detail(&choices, true, index).is_empty());
-        }
-        assert!(sensor_detail(&choices, false, 0).is_empty());
     }
 
     #[test]
@@ -925,7 +1062,10 @@ mod tests {
         for index in [-1, 4, i32::MAX] {
             assert_eq!(live_pid_at(&snapshot, index), None);
         }
-        assert_eq!(live_pid_label(LivePid::EngineSpeed), "RPM");
+        assert_eq!(
+            capability_pid_name(LivePid::EngineSpeed),
+            CapabilityPidName::EngineSpeed
+        );
     }
 
     #[test]
@@ -951,20 +1091,35 @@ mod tests {
         assert!(choices.contains(&LivePid::IntakeAirTemperature));
         assert!(choices.contains(&LivePid::ThrottlePosition));
         let synthetic = sensor_choices(&snapshot);
-        let labels: Vec<_> = synthetic.iter().map(|choice| choice.label).collect();
-        assert_eq!(labels, ["Intake air temperature", "Throttle position"]);
-        let detail = observed_capability_detail(&snapshot);
-        assert!(detail
-            .contains("Intake manifold absolute pressure=yes (scale unresolved; unavailable)"));
-        assert!(detail.contains("Mass air flow=yes (scale unresolved; unavailable)"));
+        assert_eq!(
+            synthetic
+                .iter()
+                .map(|choice| choice.pid)
+                .collect::<Vec<_>>(),
+            [LivePid::IntakeAirTemperature, LivePid::ThrottlePosition]
+        );
+        let detail_rows = observed_capability_rows(&snapshot);
+        for pid in [LivePid::ManifoldAbsolutePressure, LivePid::MassAirFlow] {
+            assert!(detail_rows.iter().any(|row| {
+                row.kind == CapabilityDetailKind::EcuSupport
+                    && row.source == "CAN 7E8"
+                    && row.pid == capability_pid_name(pid)
+                    && row.status == CapabilitySupportStatus::ScaleUnverified
+            }));
+        }
     }
 
     #[test]
     fn native_results_are_marked_as_observations_and_keep_missing_ecus() {
         let snapshot = synthetic_capability_snapshot().unwrap();
-        let capabilities = observed_capability_detail(&snapshot);
-        assert!(capabilities.starts_with("Observed PID 00 capability responses"));
-        assert!(capabilities.contains("CAN 7E8: Load=no, Coolant=no, RPM=yes, Speed=yes"));
+        let capabilities = observed_capability_rows(&snapshot);
+        assert_eq!(capabilities[0].kind, CapabilityDetailKind::ObservedHeading);
+        assert!(capabilities.iter().any(|row| {
+            row.kind == CapabilityDetailKind::EcuSupport
+                && row.source == "CAN 7E8"
+                && row.pid == CapabilityPidName::EngineSpeed
+                && row.status == CapabilitySupportStatus::Supported
+        }));
 
         let live = LiveRead {
             pid: LivePid::VehicleSpeed,
