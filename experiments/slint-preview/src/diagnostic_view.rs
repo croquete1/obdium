@@ -22,6 +22,7 @@ pub(crate) fn source_text(source: EcuSource) -> String {
     }
 }
 
+#[cfg(test)]
 fn service_text(service: DtcService) -> &'static str {
     match service {
         DtcService::Confirmed => "Confirmed",
@@ -30,39 +31,101 @@ fn service_text(service: DtcService) -> &'static str {
     }
 }
 
-fn format_dtc_read(read: &DtcRead) -> String {
-    let mut lines = vec![format!(
-        "{} DTCs — observed responses",
-        service_text(read.service)
-    )];
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DtcDisplayKind {
+    NoValidatedReplies,
+    ZeroCodes,
+    Codes,
+    NoReply,
+}
+
+pub(crate) struct DtcDisplayRow {
+    pub source: String,
+    pub codes: String,
+    pub omitted: String,
+    pub kind: DtcDisplayKind,
+}
+
+pub(crate) fn dtc_service_index(service: DtcService) -> i32 {
+    match service {
+        DtcService::Confirmed => 0,
+        DtcService::Pending => 1,
+        DtcService::Permanent => 2,
+    }
+}
+
+pub(crate) fn dtc_display_rows(read: &DtcRead) -> Vec<DtcDisplayRow> {
+    let mut rows = Vec::new();
     if read.replies.is_empty() {
-        lines.push("No validated ECU replies".into());
+        rows.push(DtcDisplayRow {
+            source: String::new(),
+            codes: String::new(),
+            omitted: String::new(),
+            kind: DtcDisplayKind::NoValidatedReplies,
+        });
     }
     for reply in &read.replies {
         let source = match reply.ecu {
             CanId::Standard(id) => EcuSource::Can11(id),
             CanId::Extended(id) => EcuSource::Can29(id),
         };
-        let detail = if reply.codes.is_empty() {
-            "Zero codes reported".to_owned()
-        } else {
-            let codes: Vec<_> = reply
-                .codes
-                .iter()
-                .take(4)
-                .map(|code| code.code.as_str())
-                .collect();
-            let omitted = reply.codes.len() - codes.len();
-            if omitted == 0 {
-                codes.join(", ")
+        if reply.codes.is_empty() {
+            rows.push(DtcDisplayRow {
+                source: source_text(source),
+                codes: String::new(),
+                omitted: String::new(),
+                kind: DtcDisplayKind::ZeroCodes,
+            });
+            continue;
+        }
+        let displayed_codes: Vec<_> = reply
+            .codes
+            .iter()
+            .take(4)
+            .map(|code| code.code.as_str())
+            .collect();
+        let omitted = reply.codes.len() - displayed_codes.len();
+        rows.push(DtcDisplayRow {
+            source: source_text(source),
+            codes: displayed_codes.join(", "),
+            omitted: if omitted > 0 {
+                omitted.to_string()
             } else {
-                format!("{} (+{omitted} more)", codes.join(", "))
-            }
-        };
-        lines.push(format!("{}: {detail}", source_text(source)));
+                String::new()
+            },
+            kind: DtcDisplayKind::Codes,
+        });
     }
-    for &source in &read.missing_sources {
-        lines.push(format!("{}: no reply", source_text(source)));
+    rows.extend(read.missing_sources.iter().map(|&source| DtcDisplayRow {
+        source: source_text(source),
+        codes: String::new(),
+        omitted: String::new(),
+        kind: DtcDisplayKind::NoReply,
+    }));
+    rows
+}
+
+#[cfg(test)]
+fn format_dtc_read(read: &DtcRead) -> String {
+    let mut lines = vec![format!(
+        "{} DTCs — observed responses",
+        service_text(read.service)
+    )];
+    for row in dtc_display_rows(read) {
+        match row.kind {
+            DtcDisplayKind::NoValidatedReplies => lines.push("No validated ECU replies".into()),
+            DtcDisplayKind::ZeroCodes => {
+                lines.push(format!("{}: Zero codes reported", row.source));
+            }
+            DtcDisplayKind::Codes if row.omitted.is_empty() => {
+                lines.push(format!("{}: {}", row.source, row.codes));
+            }
+            DtcDisplayKind::Codes => lines.push(format!(
+                "{}: {} (+{} more)",
+                row.source, row.codes, row.omitted
+            )),
+            DtcDisplayKind::NoReply => lines.push(format!("{}: no reply", row.source)),
+        }
     }
     lines.join("\n")
 }
@@ -339,6 +402,7 @@ pub(crate) fn observed_live_chart(
     }
 }
 
+#[cfg(test)]
 pub(crate) fn observed_dtc_detail(read: &DtcRead) -> String {
     format!(
         "OBSERVED RESPONSE — not a complete vehicle health report\n{}",
@@ -522,9 +586,9 @@ pub(crate) fn synthetic_diagnostic_preview() -> String {
 }
 
 /// Explicit, static fixtures only. Selecting a category never dispatches a request.
-pub(crate) fn synthetic_dtc_detail(active: bool, index: i32) -> String {
+pub(crate) fn synthetic_dtc_read(active: bool, index: i32) -> Option<DtcRead> {
     if !active {
-        return String::new();
+        return None;
     }
     let (service, raw, missing_sources) = match index {
         0 => (
@@ -542,25 +606,32 @@ pub(crate) fn synthetic_dtc_detail(active: bool, index: i32) -> String {
             "7E9 02 4A 00",
             vec![EcuSource::Can11(0x7E8)],
         ),
-        _ => return String::new(),
+        _ => return None,
     };
-    let Ok(replies) = decode_elm_dtc_transaction(raw, service) else {
-        return "Synthetic DTC fixture rejected".into();
-    };
-    let read = DtcRead {
+    let replies = decode_elm_dtc_transaction(raw, service).ok()?;
+    Some(DtcRead {
         service,
         replies,
         missing_sources,
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn synthetic_dtc_detail(active: bool, index: i32) -> String {
+    let Some(read) = synthetic_dtc_read(active, index) else {
+        return String::new();
     };
     format!(
         "SYNTHETIC EXAMPLE — not vehicle data\n{}",
-        format_dtc_read(&read)
+        format_dtc_read(&read),
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use obdium::diagnostics::decode_can_dtc_payload;
+    use obdium::dtc_transaction::EcuDtcReply;
 
     #[test]
     fn synthetic_preview_preserves_zero_and_missing_sources() {
@@ -1112,6 +1183,57 @@ mod tests {
         for index in [-1, 3, i32::MAX] {
             assert!(synthetic_dtc_detail(true, index).is_empty());
         }
+    }
+
+    #[test]
+    fn dtc_display_rows_preserve_source_codes_omitted_count_and_missing_reply() {
+        let payload = [
+            0x43, 0x05, 0x14, 0x3C, 0x00, 0x01, 0x00, 0x02, 0x00, 0x03, 0x00, 0x04,
+        ];
+        let read = DtcRead {
+            service: DtcService::Confirmed,
+            replies: vec![EcuDtcReply {
+                ecu: CanId::Standard(0x7E8),
+                codes: decode_can_dtc_payload(&payload).unwrap(),
+                payload: payload.into(),
+            }],
+            missing_sources: vec![EcuSource::Can11(0x7E9)],
+        };
+
+        let rows = dtc_display_rows(&read);
+        assert_eq!(dtc_service_index(read.service), 0);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].kind, DtcDisplayKind::Codes);
+        assert_eq!(rows[0].source, "CAN 7E8");
+        assert_eq!(rows[0].codes, "P143C, P0001, P0002, P0003");
+        assert_eq!(rows[0].omitted, "1");
+        assert_eq!(rows[1].kind, DtcDisplayKind::NoReply);
+        assert_eq!(rows[1].source, "CAN 7E9");
+        assert!(rows[1].codes.is_empty());
+    }
+
+    #[test]
+    fn dtc_display_rows_distinguish_zero_codes_from_no_validated_replies() {
+        let zero_codes = DtcRead {
+            service: DtcService::Pending,
+            replies: decode_elm_dtc_transaction("7E8 02 47 00", DtcService::Pending).unwrap(),
+            missing_sources: Vec::new(),
+        };
+        let zero_rows = dtc_display_rows(&zero_codes);
+        assert_eq!(zero_rows.len(), 1);
+        assert_eq!(zero_rows[0].kind, DtcDisplayKind::ZeroCodes);
+        assert_eq!(zero_rows[0].source, "CAN 7E8");
+
+        let no_replies = DtcRead {
+            service: DtcService::Permanent,
+            replies: Vec::new(),
+            missing_sources: vec![EcuSource::Can11(0x7E8)],
+        };
+        let missing_rows = dtc_display_rows(&no_replies);
+        assert_eq!(missing_rows.len(), 2);
+        assert_eq!(missing_rows[0].kind, DtcDisplayKind::NoValidatedReplies);
+        assert_eq!(missing_rows[1].kind, DtcDisplayKind::NoReply);
+        assert_eq!(missing_rows[1].source, "CAN 7E8");
     }
 
     #[test]
