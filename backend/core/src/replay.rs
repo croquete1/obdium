@@ -166,7 +166,7 @@ fn open_recording_file(path: &Path) -> io::Result<File> {
                 ));
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                match OpenOptions::new().append(true).create_new(true).open(path) {
+                match create_private_file(path) {
                     Ok(file) => return Ok(file),
                     Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
                     Err(error) => return Err(error),
@@ -194,11 +194,7 @@ fn write_file_atomically(path: &Path, contents: &[u8]) -> io::Result<()> {
             ".obdium-requests-{}-{sequence}.tmp",
             std::process::id()
         ));
-        let mut temporary_file = match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary_path)
-        {
+        let mut temporary_file = match create_private_file(&temporary_path) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(error),
@@ -224,6 +220,17 @@ fn write_file_atomically(path: &Path, contents: &[u8]) -> io::Result<()> {
         io::ErrorKind::AlreadyExists,
         "could not allocate a temporary request recording file",
     ))
+}
+
+fn create_private_file(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
 }
 
 #[cfg(test)]
@@ -314,6 +321,27 @@ mod tests {
 
         assert!(!obd.record_requests);
         assert!(!path.exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn new_and_replaced_recordings_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = unique_temp_dir();
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("requests.json");
+        let mut obd = OBD::new();
+        let command = Command::new_pid(b"0100");
+
+        obd.record_requests(true, path.to_string_lossy().into_owned());
+        let initial_mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        obd.record_request_if_enabled(&command, &Response::no_data());
+        let replaced_mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+
+        assert_eq!(initial_mode, 0o600);
+        assert_eq!(replaced_mode, 0o600);
         std::fs::remove_dir_all(root).unwrap();
     }
 }
