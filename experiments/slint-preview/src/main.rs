@@ -1650,6 +1650,8 @@ fn smoke_idle(ui: &PreviewWindow) -> bool {
         && !ui.get_sample_available()
         && ui.get_rpm_text().as_str() == "Unavailable"
         && ui.get_diagnostic_preview().is_empty()
+        && model_string_at(&ui.get_live_names(), 0).as_deref()
+            == Some("Select a reported-supported measurement")
         && ui.get_sensor_index() == -1
         && ui.get_sensor_detail_heading().is_empty()
         && ui.get_sensor_support_row_count() == 0
@@ -2024,6 +2026,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )));
     let choices = diagnostic_view::synthetic_sensor_choices();
     refresh_demo_sensor_names(&ui, &choices);
+    refresh_live_pid_names(&ui, &[]);
     let language_choices = choices.clone();
     let weak = ui.as_weak();
     let callback_active_language = Rc::clone(&active_language);
