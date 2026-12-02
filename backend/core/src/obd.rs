@@ -70,7 +70,6 @@ pub enum Error {
     #[error("Adapter reported an interrupted operation")]
     AdapterStopped,
 
-
     #[error("Failed to initialize connection via adapter sending command: {0}")]
     InitFailedSendingCommand(String),
     #[error("Could not initialize connection via adapter - Failed reading response")]
