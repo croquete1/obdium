@@ -6,7 +6,7 @@
 //! session until another probe, disconnect or failure clears it. Any failed
 //! request closes the session before another connection can be attempted.
 
-use crate::adapter_connection::{DtcRead, VinRead};
+use crate::adapter_connection::{DtcRead, NativeReadError, VinRead};
 use crate::adapter_discovery::ConnectionTarget;
 use crate::diagnostic_worker::{
     CapabilitySnapshot, DiagnosticCompletion, DiagnosticRequest, DiagnosticResult,
@@ -15,6 +15,7 @@ use crate::diagnostic_worker::{
 use crate::dtc_transaction::DtcService;
 use crate::live_data::{LivePid, LiveRead};
 use crate::live_history::LiveHistory;
+use crate::obd::Error as AdapterError;
 use crate::pid_support::PidSupport;
 use crate::readiness::ReadinessRead;
 use crate::runtime_paths::RuntimePaths;
@@ -49,9 +50,42 @@ pub enum DiagnosticSessionNotice {
     Disconnected,
     CleaningUp,
     OperationFailed,
+    AdapterFailure(AdapterFailureKind),
     Cancelling,
     WaitingForShutdown,
     WorkerUnavailable,
+}
+
+/// Sanitized transport fault categories safe to expose to presentation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AdapterFailureKind {
+    Reset,
+    BufferFull,
+    BusBusy,
+    BusError,
+    CanError,
+    DataError,
+    RxError,
+    FeedbackError,
+    Stopped,
+}
+
+fn read_failure_notice(error: &NativeReadError) -> DiagnosticSessionNotice {
+    let kind = match error {
+        NativeReadError::Transport(AdapterError::AdapterReset(_)) => AdapterFailureKind::Reset,
+        NativeReadError::Transport(AdapterError::AdapterBufferFull) => AdapterFailureKind::BufferFull,
+        NativeReadError::Transport(AdapterError::AdapterBusBusy) => AdapterFailureKind::BusBusy,
+        NativeReadError::Transport(AdapterError::AdapterBusError) => AdapterFailureKind::BusError,
+        NativeReadError::Transport(AdapterError::AdapterCanError) => AdapterFailureKind::CanError,
+        NativeReadError::Transport(AdapterError::AdapterDataError) => AdapterFailureKind::DataError,
+        NativeReadError::Transport(AdapterError::AdapterRxError) => AdapterFailureKind::RxError,
+        NativeReadError::Transport(AdapterError::AdapterFeedbackError) => {
+            AdapterFailureKind::FeedbackError
+        }
+        NativeReadError::Transport(AdapterError::AdapterStopped) => AdapterFailureKind::Stopped,
+        _ => return DiagnosticSessionNotice::OperationFailed,
+    };
+    DiagnosticSessionNotice::AdapterFailure(kind)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,7 +128,7 @@ impl DiagnosticWorkerClient for DiagnosticWorker {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DisconnectKind {
     User,
-    Cleanup,
+    Cleanup(DiagnosticSessionNotice),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -560,7 +594,9 @@ impl DiagnosticSession {
                 self.phase = DiagnosticSessionPhase::Connected;
                 self.notice = DiagnosticSessionNotice::ConnectedNeedsProbe;
             }
-            (Operation::Connect, DiagnosticResult::Connect(Err(_))) => self.cleanup_failure(),
+            (Operation::Connect, DiagnosticResult::Connect(Err(_))) => {
+                self.cleanup_failure(DiagnosticSessionNotice::OperationFailed);
+            }
             (Operation::Probe, DiagnosticResult::Probe(Ok(snapshot))) => {
                 if snapshot.protocol.can_parameters().is_none() {
                     self.notice = DiagnosticSessionNotice::ProtocolUnsupported;
@@ -571,7 +607,9 @@ impl DiagnosticSession {
                 self.capabilities_observed_at = Some(observed_at);
                 self.phase = DiagnosticSessionPhase::Connected;
             }
-            (Operation::Probe, DiagnosticResult::Probe(Err(_))) => self.cleanup_failure(),
+            (Operation::Probe, DiagnosticResult::Probe(Err(error))) => {
+                self.cleanup_failure(read_failure_notice(&error));
+            }
             (Operation::Live(pid), DiagnosticResult::Live(Ok(read))) if read.pid == pid => {
                 self.live_history.record(&read, observed_at);
                 self.live_read = Some(read);
@@ -579,7 +617,9 @@ impl DiagnosticSession {
                 self.phase = DiagnosticSessionPhase::Connected;
                 self.notice = DiagnosticSessionNotice::ReadComplete;
             }
-            (Operation::Live(_), DiagnosticResult::Live(Err(_))) => self.cleanup_failure(),
+            (Operation::Live(_), DiagnosticResult::Live(Err(error))) => {
+                self.cleanup_failure(read_failure_notice(&error));
+            }
             (Operation::Dtcs(service), DiagnosticResult::Dtcs(Ok(read)))
                 if read.service == service =>
             {
@@ -588,15 +628,17 @@ impl DiagnosticSession {
                 self.phase = DiagnosticSessionPhase::Connected;
                 self.notice = DiagnosticSessionNotice::ReadComplete;
             }
-            (Operation::Dtcs(_), DiagnosticResult::Dtcs(Err(_))) => self.cleanup_failure(),
+            (Operation::Dtcs(_), DiagnosticResult::Dtcs(Err(error))) => {
+                self.cleanup_failure(read_failure_notice(&error));
+            }
             (Operation::Readiness, DiagnosticResult::Readiness(Ok(read))) => {
                 self.readiness_read = Some(read);
                 self.readiness_observed_at = Some(observed_at);
                 self.phase = DiagnosticSessionPhase::Connected;
                 self.notice = DiagnosticSessionNotice::ReadComplete;
             }
-            (Operation::Readiness, DiagnosticResult::Readiness(Err(_))) => {
-                self.cleanup_failure();
+            (Operation::Readiness, DiagnosticResult::Readiness(Err(error))) => {
+                self.cleanup_failure(read_failure_notice(&error));
             }
             (Operation::Vin, DiagnosticResult::Vin(Ok(read))) => {
                 self.vin_read = Some(read);
@@ -604,29 +646,31 @@ impl DiagnosticSession {
                 self.phase = DiagnosticSessionPhase::Connected;
                 self.notice = DiagnosticSessionNotice::ReadComplete;
             }
-            (Operation::Vin, DiagnosticResult::Vin(Err(_))) => self.cleanup_failure(),
+            (Operation::Vin, DiagnosticResult::Vin(Err(error))) => {
+                self.cleanup_failure(read_failure_notice(&error));
+            }
             (Operation::Disconnect(kind), DiagnosticResult::Disconnected) => {
                 self.clear_results();
                 self.phase = DiagnosticSessionPhase::Disconnected;
                 self.notice = match kind {
                     DisconnectKind::User => DiagnosticSessionNotice::Disconnected,
-                    DisconnectKind::Cleanup => DiagnosticSessionNotice::OperationFailed,
+                    DisconnectKind::Cleanup(notice) => notice,
                 };
             }
             _ => self.start_shutdown(DiagnosticSessionNotice::WorkerUnavailable),
         }
     }
 
-    fn cleanup_failure(&mut self) {
+    fn cleanup_failure(&mut self, notice: DiagnosticSessionNotice) {
         self.clear_results();
         match self.dispatch(
             DiagnosticRequest::Disconnect,
-            Operation::Disconnect(DisconnectKind::Cleanup),
+            Operation::Disconnect(DisconnectKind::Cleanup(notice)),
             DiagnosticSessionPhase::Disconnecting,
             DiagnosticSessionNotice::CleaningUp,
         ) {
             Ok(()) => {}
-            Err(_) => self.start_shutdown(DiagnosticSessionNotice::OperationFailed),
+            Err(_) => self.start_shutdown(notice),
         }
     }
 
@@ -696,7 +740,6 @@ impl Default for DiagnosticSession {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::adapter_connection::NativeReadError;
     use crate::live_data::{EcuLiveReading, LiveRead};
     use crate::pid_support::EcuSource;
     use crate::protocol::ProtocolSelection;
@@ -1190,6 +1233,46 @@ mod tests {
         assert!(session.poll());
         assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
         assert_eq!(session.notice(), DiagnosticSessionNotice::OperationFailed);
+    }
+
+    #[test]
+    fn typed_adapter_fault_survives_correlated_cleanup() {
+        for (error, kind) in [
+            (AdapterError::AdapterReset("ERR94"), AdapterFailureKind::Reset),
+            (AdapterError::AdapterBufferFull, AdapterFailureKind::BufferFull),
+            (AdapterError::AdapterBusBusy, AdapterFailureKind::BusBusy),
+            (AdapterError::AdapterBusError, AdapterFailureKind::BusError),
+            (AdapterError::AdapterCanError, AdapterFailureKind::CanError),
+            (AdapterError::AdapterDataError, AdapterFailureKind::DataError),
+            (AdapterError::AdapterRxError, AdapterFailureKind::RxError),
+            (AdapterError::AdapterFeedbackError, AdapterFailureKind::FeedbackError),
+            (AdapterError::AdapterStopped, AdapterFailureKind::Stopped),
+        ] {
+            let (mut session, state) = session_with_fake();
+            session.connect(target()).unwrap();
+            complete_connect(&mut session, &state);
+            session.probe().unwrap();
+            let sequence = last_sequence(&state);
+            complete(
+                &state,
+                sequence,
+                DiagnosticResult::Probe(Err(NativeReadError::Transport(error))),
+            );
+            assert!(session.poll());
+            assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnecting);
+            assert_eq!(session.notice(), DiagnosticSessionNotice::CleaningUp);
+            assert!(session.capabilities().is_none());
+            assert!(session.live_read().is_none());
+            assert!(!session.can_connect());
+            let sequence = last_sequence(&state);
+            complete(&state, sequence, DiagnosticResult::Disconnected);
+            assert!(session.poll());
+            assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
+            assert_eq!(session.notice(), DiagnosticSessionNotice::AdapterFailure(kind));
+            assert_eq!(state.borrow().requests.len(), 3);
+            assert!(session.connect(target()).is_ok());
+            assert_eq!(session.notice(), DiagnosticSessionNotice::Connecting);
+        }
     }
 
     #[test]
