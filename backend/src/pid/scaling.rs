@@ -317,7 +317,10 @@ mod tests {
         let result = decode_map_maf_with_inventory(&inventory, 0x0B, raw, Some(config)).unwrap();
         assert_eq!(result[0].ecu, A);
         assert_eq!(result[0].value, ConfiguredValue::MapKpa(1000.0));
-        assert_eq!(result[0].evidence, ScaleEvidence::ExplicitConfiguration([0, 0, 0, 100]));
+        assert_eq!(
+            result[0].evidence,
+            ScaleEvidence::ExplicitConfiguration([0, 0, 0, 100])
+        );
         assert_eq!(result[1].ecu, B);
         assert_eq!(result[1].value, ConfiguredValue::MapKpa(255.0));
         assert_eq!(result[1].evidence, ScaleEvidence::ReportedUnsupported);
@@ -330,7 +333,10 @@ mod tests {
         let config = "7E8 06 41 50 00 00 00 00";
         let result = decode_map_maf_with_inventory(&inventory, 0x10, raw, Some(config)).unwrap();
         assert_eq!(result[0].value, ConfiguredValue::MafGramsPerSecond(0.0));
-        assert_eq!(result[0].evidence, ScaleEvidence::ExplicitConfiguration([0; 4]));
+        assert_eq!(
+            result[0].evidence,
+            ScaleEvidence::ExplicitConfiguration([0; 4])
+        );
         assert_eq!(result[1].value, ConfiguredValue::MafGramsPerSecond(655.35));
         assert_eq!(result[1].evidence, ScaleEvidence::ReportedUnsupported);
     }
