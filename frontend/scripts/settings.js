@@ -1,27 +1,8 @@
 import { connectElm } from "./features.js";
+import { createDefaultLegacySettings } from "./legacy-preferences-export.mjs";
 const { emit } = window.__TAURI__.event;
 
-const defaultUserSettings = {
-      saveDtcs: false,
-      autoCheckCodes: false,
-      autoConnect: false,
-      hideNotifications: false,
-      connectionConfig: {
-        protocol: 0,
-        baudRate: "0",
-        serialPort: "0",
-      },
-      showPartialVin: false,
-      deleteLogsOnExit: false,
-      unitPreferences: {
-        speed: "KilometersPerHour",
-        distance: "Kilometers",
-        temperature: "Celsius",
-        torque: "NewtonMeters",
-        pressure: "KiloPascal",
-        flowRate: "LitresPerHour",
-      },
-    };
+const defaultUserSettings = createDefaultLegacySettings();
 
 function importSettings() {
   let settings = JSON.parse(localStorage.getItem("userSettings"));

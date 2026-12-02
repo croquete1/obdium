@@ -1,0 +1,1774 @@
+//! Diagnostic presentation independent of serial access and Slint widgets.
+//! The preview only renders explicitly labelled synthetic fixtures.
+
+use crate::ports::protocol_label;
+use obdium::adapter_connection::DtcRead;
+use obdium::diagnostic_worker::CapabilitySnapshot;
+use obdium::dtc_transaction::{decode_elm_dtc_transaction, DtcService};
+use obdium::isotp::CanId;
+use obdium::live_data::{EcuLiveReading, LivePid, LiveRead};
+use obdium::live_history::{LiveHistory, LiveHistorySample};
+use obdium::pid_support::{EcuSource, PidSupport};
+use obdium::readiness::{
+    MonitorAvailability, MonitorCompleteness, ReadinessRead, ReadinessReadStatus,
+};
+use obdium::scalar::{Scalar, Unit, UnitPreferences};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CapabilityDetailKind {
+    ObservedHeading,
+    SyntheticHeading,
+    Protocol,
+    UnsupportedProtocol,
+    EcuSupport,
+    SyntheticFixtureError,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CapabilityPidName {
+    Readiness,
+    EngineLoad,
+    CoolantTemperature,
+    EngineSpeed,
+    VehicleSpeed,
+    IntakeAirTemperature,
+    ManifoldAbsolutePressure,
+    MassAirFlow,
+    ThrottlePosition,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CapabilitySupportStatus {
+    Supported,
+    Unsupported,
+    Unknown,
+    ScaleUnverified,
+}
+
+#[derive(Clone)]
+pub(crate) struct CapabilityDetailRow {
+    pub kind: CapabilityDetailKind,
+    pub source: String,
+    pub protocol_number: String,
+    pub protocol_name: String,
+    pub pid: CapabilityPidName,
+    pub status: CapabilitySupportStatus,
+}
+
+#[derive(Clone)]
+pub(crate) struct CapabilitySupportRow {
+    pub source: String,
+    pub status: CapabilitySupportStatus,
+}
+
+pub(crate) fn source_text(source: EcuSource) -> String {
+    match source {
+        EcuSource::Can11(id) => format!("CAN {id:03X}"),
+        EcuSource::Can29(id) => format!("CAN {id:08X}"),
+        EcuSource::Legacy(id) => format!("Legacy {id:02X}"),
+    }
+}
+
+#[cfg(test)]
+fn service_text(service: DtcService) -> &'static str {
+    match service {
+        DtcService::Confirmed => "Confirmed",
+        DtcService::Pending => "Pending",
+        DtcService::Permanent => "Permanent",
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DtcDisplayKind {
+    NoValidatedReplies,
+    ZeroCodes,
+    Codes,
+    NoReply,
+}
+
+pub(crate) struct DtcDisplayRow {
+    pub source: String,
+    pub codes: String,
+    pub omitted: String,
+    pub kind: DtcDisplayKind,
+}
+
+pub(crate) fn dtc_service_index(service: DtcService) -> i32 {
+    match service {
+        DtcService::Confirmed => 0,
+        DtcService::Pending => 1,
+        DtcService::Permanent => 2,
+    }
+}
+
+pub(crate) fn dtc_display_rows(read: &DtcRead) -> Vec<DtcDisplayRow> {
+    let mut rows = Vec::new();
+    if read.replies.is_empty() {
+        rows.push(DtcDisplayRow {
+            source: String::new(),
+            codes: String::new(),
+            omitted: String::new(),
+            kind: DtcDisplayKind::NoValidatedReplies,
+        });
+    }
+    for reply in &read.replies {
+        let source = match reply.ecu {
+            CanId::Standard(id) => EcuSource::Can11(id),
+            CanId::Extended(id) => EcuSource::Can29(id),
+        };
+        if reply.codes.is_empty() {
+            rows.push(DtcDisplayRow {
+                source: source_text(source),
+                codes: String::new(),
+                omitted: String::new(),
+                kind: DtcDisplayKind::ZeroCodes,
+            });
+            continue;
+        }
+        let displayed_codes: Vec<_> = reply
+            .codes
+            .iter()
+            .take(4)
+            .map(|code| code.code.as_str())
+            .collect();
+        let omitted = reply.codes.len() - displayed_codes.len();
+        rows.push(DtcDisplayRow {
+            source: source_text(source),
+            codes: displayed_codes.join(", "),
+            omitted: if omitted > 0 {
+                omitted.to_string()
+            } else {
+                String::new()
+            },
+            kind: DtcDisplayKind::Codes,
+        });
+    }
+    rows.extend(read.missing_sources.iter().map(|&source| DtcDisplayRow {
+        source: source_text(source),
+        codes: String::new(),
+        omitted: String::new(),
+        kind: DtcDisplayKind::NoReply,
+    }));
+    rows
+}
+
+#[cfg(test)]
+fn format_dtc_read(read: &DtcRead) -> String {
+    let mut lines = vec![format!(
+        "{} DTCs — observed responses",
+        service_text(read.service)
+    )];
+    for row in dtc_display_rows(read) {
+        match row.kind {
+            DtcDisplayKind::NoValidatedReplies => lines.push("No validated ECU replies".into()),
+            DtcDisplayKind::ZeroCodes => {
+                lines.push(format!("{}: Zero codes reported", row.source));
+            }
+            DtcDisplayKind::Codes if row.omitted.is_empty() => {
+                lines.push(format!("{}: {}", row.source, row.codes));
+            }
+            DtcDisplayKind::Codes => lines.push(format!(
+                "{}: {} (+{} more)",
+                row.source, row.codes, row.omitted
+            )),
+            DtcDisplayKind::NoReply => lines.push(format!("{}: no reply", row.source)),
+        }
+    }
+    lines.join("\n")
+}
+
+fn canonical_live_unit(pid: LivePid) -> Unit {
+    match pid {
+        LivePid::EngineLoad => Unit::Percent,
+        LivePid::CoolantTemperature => Unit::Celsius,
+        LivePid::ManifoldAbsolutePressure => Unit::KiloPascal,
+        LivePid::EngineSpeed => Unit::RPM,
+        LivePid::VehicleSpeed => Unit::KilometersPerHour,
+        LivePid::IntakeAirTemperature => Unit::Celsius,
+        LivePid::MassAirFlow => Unit::GramsPerSecond,
+        LivePid::ThrottlePosition => Unit::Percent,
+    }
+}
+
+fn preferred_live_unit(pid: LivePid, preferences: UnitPreferences) -> Unit {
+    match pid {
+        LivePid::CoolantTemperature => *preferences.temp(),
+        LivePid::VehicleSpeed => *preferences.speed(),
+        _ => canonical_live_unit(pid),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LiveDisplayKind {
+    NoValidatedReadings,
+    Value,
+    InvalidMeasurement,
+    NoReply,
+    UnverifiedScale,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LiveDisplayRow {
+    pub source: String,
+    pub value: String,
+    pub unit: String,
+    pub kind: LiveDisplayKind,
+}
+
+pub(crate) fn live_pid_index(pid: LivePid) -> i32 {
+    match pid {
+        LivePid::EngineLoad => 0,
+        LivePid::CoolantTemperature => 1,
+        LivePid::EngineSpeed => 2,
+        LivePid::VehicleSpeed => 3,
+        LivePid::IntakeAirTemperature => 4,
+        LivePid::ManifoldAbsolutePressure => 5,
+        LivePid::MassAirFlow => 6,
+        LivePid::ThrottlePosition => 7,
+    }
+}
+
+pub(crate) fn live_display_rows(
+    read: &LiveRead,
+    preferences: UnitPreferences,
+) -> Vec<LiveDisplayRow> {
+    if read.pid.requires_verified_ecu_scale() {
+        return vec![LiveDisplayRow {
+            source: String::new(),
+            value: String::new(),
+            unit: String::new(),
+            kind: LiveDisplayKind::UnverifiedScale,
+        }];
+    }
+    let canonical_unit = canonical_live_unit(read.pid);
+    let unit = preferred_live_unit(read.pid, preferences);
+    let mut rows = Vec::new();
+    if read.readings.is_empty() {
+        rows.push(LiveDisplayRow {
+            source: String::new(),
+            value: String::new(),
+            unit: String::new(),
+            kind: LiveDisplayKind::NoValidatedReadings,
+        });
+    }
+    for reading in &read.readings {
+        let source = source_text(reading.source);
+        if reading.value.unit != canonical_unit {
+            rows.push(LiveDisplayRow {
+                source,
+                value: String::new(),
+                unit: String::new(),
+                kind: LiveDisplayKind::InvalidMeasurement,
+            });
+            continue;
+        }
+        let value = Scalar::new(reading.value.value, reading.value.unit, Some(preferences));
+        if value.unit == unit && value.value.is_finite() {
+            rows.push(LiveDisplayRow {
+                source,
+                value: value.value.to_string(),
+                unit: unit.as_str().to_string(),
+                kind: LiveDisplayKind::Value,
+            });
+        } else {
+            rows.push(LiveDisplayRow {
+                source,
+                value: String::new(),
+                unit: String::new(),
+                kind: LiveDisplayKind::InvalidMeasurement,
+            });
+        }
+    }
+    for &source in &read.missing_sources {
+        rows.push(LiveDisplayRow {
+            source: source_text(source),
+            value: String::new(),
+            unit: String::new(),
+            kind: LiveDisplayKind::NoReply,
+        });
+    }
+    rows
+}
+
+fn format_synthetic_live_read(read: &LiveRead, preferences: UnitPreferences) -> String {
+    let label = match read.pid {
+        LivePid::EngineLoad => "Engine load",
+        LivePid::CoolantTemperature => "Coolant temperature",
+        LivePid::ManifoldAbsolutePressure => "Intake manifold absolute pressure",
+        LivePid::EngineSpeed => "Engine speed",
+        LivePid::VehicleSpeed => "Vehicle speed",
+        LivePid::IntakeAirTemperature => "Intake air temperature",
+        LivePid::MassAirFlow => "Mass air flow",
+        LivePid::ThrottlePosition => "Throttle position",
+    };
+    if read.pid.requires_verified_ecu_scale() {
+        return format!("{label} — unavailable: per-ECU scale has not been verified");
+    }
+    let mut lines = vec![format!("{label} — observed responses")];
+    for row in live_display_rows(read, preferences) {
+        match row.kind {
+            LiveDisplayKind::NoValidatedReadings => {
+                lines.push("No validated ECU readings".into());
+            }
+            LiveDisplayKind::Value => {
+                lines.push(format!("{}: {} {}", row.source, row.value, row.unit));
+            }
+            LiveDisplayKind::InvalidMeasurement => {
+                lines.push(format!("{}: invalid measurement", row.source));
+            }
+            LiveDisplayKind::NoReply => lines.push(format!("{}: no reply", row.source)),
+            LiveDisplayKind::UnverifiedScale => {
+                lines.push(
+                    "Measurement unavailable until its ECU-specific scale is verified".into(),
+                );
+            }
+        }
+    }
+    lines.join("\n")
+}
+
+#[cfg(test)]
+fn format_live_read(read: &LiveRead, preferences: UnitPreferences) -> String {
+    let label = match read.pid {
+        LivePid::EngineLoad => "Engine load",
+        LivePid::CoolantTemperature => "Coolant temperature",
+        LivePid::ManifoldAbsolutePressure => "Intake manifold absolute pressure",
+        LivePid::EngineSpeed => "Engine speed",
+        LivePid::VehicleSpeed => "Vehicle speed",
+        LivePid::IntakeAirTemperature => "Intake air temperature",
+        LivePid::MassAirFlow => "Mass air flow",
+        LivePid::ThrottlePosition => "Throttle position",
+    };
+    if read.pid.requires_verified_ecu_scale() {
+        return format!("{label} — unavailable: per-ECU scale has not been verified");
+    }
+    let mut lines = vec![format!("{label} — observed responses")];
+    for row in live_display_rows(read, preferences) {
+        match row.kind {
+            LiveDisplayKind::NoValidatedReadings => {
+                lines.push("No validated ECU readings".into());
+            }
+            LiveDisplayKind::Value => {
+                lines.push(format!("{}: {} {}", row.source, row.value, row.unit));
+            }
+            LiveDisplayKind::InvalidMeasurement => {
+                lines.push(format!("{}: invalid measurement", row.source));
+            }
+            LiveDisplayKind::NoReply => lines.push(format!("{}: no reply", row.source)),
+            LiveDisplayKind::UnverifiedScale => {
+                lines.push(
+                    "Measurement unavailable until its ECU-specific scale is verified".into(),
+                );
+            }
+        }
+    }
+    lines.join("\n")
+}
+
+const SENSOR_OPTIONS: [(&str, LivePid); 8] = [
+    ("Load", LivePid::EngineLoad),
+    ("Coolant", LivePid::CoolantTemperature),
+    ("RPM", LivePid::EngineSpeed),
+    ("Speed", LivePid::VehicleSpeed),
+    ("Intake air temperature", LivePid::IntakeAirTemperature),
+    (
+        "Intake manifold absolute pressure",
+        LivePid::ManifoldAbsolutePressure,
+    ),
+    ("Mass air flow", LivePid::MassAirFlow),
+    ("Throttle position", LivePid::ThrottlePosition),
+];
+
+pub(crate) fn supported_live_pids(snapshot: &CapabilitySnapshot) -> Vec<LivePid> {
+    if snapshot.protocol.can_parameters().is_none() {
+        return Vec::new();
+    }
+    SENSOR_OPTIONS
+        .into_iter()
+        .filter(|&(_, pid)| !pid.requires_verified_ecu_scale())
+        .filter_map(|(_, pid)| {
+            snapshot
+                .sources()
+                .any(|source| {
+                    snapshot.reported_support(source, pid) == PidSupport::ReportedSupported
+                })
+                .then_some(pid)
+        })
+        .collect()
+}
+
+pub(crate) fn live_pid_at(snapshot: &CapabilitySnapshot, index: i32) -> Option<LivePid> {
+    usize::try_from(index)
+        .ok()
+        .and_then(|index| supported_live_pids(snapshot).get(index).copied())
+}
+
+pub(crate) fn observed_capability_rows(snapshot: &CapabilitySnapshot) -> Vec<CapabilityDetailRow> {
+    capability_detail_rows(snapshot, false)
+}
+
+fn chart_number(value: f32) -> String {
+    format!("{value:.1}")
+}
+
+fn chart_path(samples: &[LiveHistorySample]) -> String {
+    let Some(first) = samples.first() else {
+        return String::new();
+    };
+    let (minimum, maximum) = samples.iter().fold(
+        (f64::from(first.value), f64::from(first.value)),
+        |(minimum, maximum), sample| {
+            (
+                minimum.min(f64::from(sample.value)),
+                maximum.max(f64::from(sample.value)),
+            )
+        },
+    );
+    let span = maximum - minimum;
+    let padding = if span == 0.0 {
+        (minimum.abs() * 0.05).max(0.1)
+    } else {
+        span * 0.05
+    };
+    let lower = minimum - padding;
+    let range = (maximum + padding) - lower;
+    let plot_width = 96.0;
+    let plot_height = 92.0;
+    let plot_left = 2.0;
+    let plot_bottom = 96.0;
+    let point = |index: usize, value: f32| {
+        let x = if samples.len() == 1 {
+            50.0
+        } else {
+            plot_left + (index as f64 / (samples.len() - 1) as f64) * plot_width
+        };
+        let y = plot_bottom - ((f64::from(value) - lower) / range) * plot_height;
+        (x, y)
+    };
+
+    if samples.len() == 1 {
+        let (x, y) = point(0, first.value);
+        return format!(
+            "M {:.2} {:.2} L {:.2} {:.2} M {:.2} {:.2} L {:.2} {:.2}",
+            x - 1.5,
+            y,
+            x + 1.5,
+            y,
+            x,
+            y - 1.5,
+            x,
+            y + 1.5
+        );
+    }
+
+    let mut commands = String::new();
+    for (index, sample) in samples.iter().enumerate() {
+        let (x, y) = point(index, sample.value);
+        if index == 0 {
+            commands.push_str(&format!("M {x:.2} {y:.2}"));
+        } else {
+            commands.push_str(&format!(" L {x:.2} {y:.2}"));
+        }
+    }
+    commands
+}
+
+pub(crate) struct LiveChartSeries {
+    pub source: String,
+    pub sample_count: String,
+    pub sample_singular: bool,
+    pub minimum: String,
+    pub maximum: String,
+    pub latest: String,
+    pub unit: String,
+    pub age_seconds: String,
+    pub age_singular: bool,
+    pub commands: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LiveChartInstruction {
+    SelectMeasurement,
+    NoSuccessfulReads,
+    TrendAvailable,
+}
+
+pub(crate) struct LiveChartView {
+    pub instruction: LiveChartInstruction,
+    pub capacity_reached: bool,
+    pub conversion_failed: bool,
+    pub series: Vec<LiveChartSeries>,
+}
+
+/// Builds independent, truthful line plots and accessible text for explicit reads.
+pub(crate) fn observed_live_chart(
+    history: &LiveHistory,
+    pid: Option<LivePid>,
+    now: std::time::Instant,
+    preferences: UnitPreferences,
+) -> LiveChartView {
+    let Some(pid) = pid else {
+        return LiveChartView {
+            instruction: LiveChartInstruction::SelectMeasurement,
+            capacity_reached: false,
+            conversion_failed: false,
+            series: Vec::new(),
+        };
+    };
+
+    let mut chart_series = Vec::new();
+    let mut conversion_failed = false;
+    for series in history.series_for(pid) {
+        let mut samples = Vec::new();
+        for sample in series.samples() {
+            if sample.unit != canonical_live_unit(pid) {
+                conversion_failed = true;
+                samples.clear();
+                break;
+            }
+            let value = Scalar::new(sample.value, sample.unit, Some(preferences));
+            if !value.value.is_finite() {
+                conversion_failed = true;
+                samples.clear();
+                break;
+            }
+            samples.push(LiveHistorySample {
+                observed_at: sample.observed_at,
+                value: value.value,
+                unit: value.unit,
+            });
+        }
+        let Some(latest) = samples.last() else {
+            continue;
+        };
+        let (minimum, maximum) = samples.iter().fold(
+            (latest.value, latest.value),
+            |(minimum, maximum), sample| (minimum.min(sample.value), maximum.max(sample.value)),
+        );
+        let age = now.saturating_duration_since(latest.observed_at).as_secs();
+        let unit = latest.unit.as_str();
+        let count = samples.len();
+        chart_series.push(LiveChartSeries {
+            source: source_text(series.source),
+            sample_count: count.to_string(),
+            sample_singular: count == 1,
+            minimum: chart_number(minimum),
+            maximum: chart_number(maximum),
+            latest: chart_number(latest.value),
+            unit: unit.to_string(),
+            age_seconds: age.to_string(),
+            age_singular: age == 1,
+            commands: chart_path(&samples),
+        });
+    }
+    let instruction = if chart_series.is_empty() {
+        LiveChartInstruction::NoSuccessfulReads
+    } else {
+        LiveChartInstruction::TrendAvailable
+    };
+    LiveChartView {
+        instruction,
+        capacity_reached: history.capacity_reached(),
+        conversion_failed,
+        series: chart_series,
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn observed_dtc_detail(read: &DtcRead) -> String {
+    format!(
+        "OBSERVED RESPONSE — not a complete vehicle health report\n{}",
+        format_dtc_read(read)
+    )
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReadinessDisplayStatus {
+    Observed,
+    NoData,
+    Unsupported,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReadinessDisplayKind {
+    NoValidatedReplies,
+    EcuSummary,
+    Monitor,
+    NoReply,
+    PidUnsupported,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReadinessMonitorName {
+    Components,
+    FuelSystem,
+    Misfire,
+    EgrVvtSystem,
+    OxygenSensorHeater,
+    OxygenSensor,
+    GasolineParticulateFilter,
+    SecondaryAirSystem,
+    EvaporativeSystem,
+    HeatedCatalyst,
+    Catalyst,
+    ParticulateMatterFilter,
+    ExhaustGasSensor,
+    Reserved,
+    BoostPressure,
+    NoxScrMonitor,
+    NmhcCatalyst,
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ReadinessDisplayRow {
+    pub source: String,
+    pub dtc_count: String,
+    pub mil_on: bool,
+    pub monitor: ReadinessMonitorName,
+    pub availability: MonitorAvailability,
+    pub completeness: MonitorCompleteness,
+    pub kind: ReadinessDisplayKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ReadinessDisplay {
+    pub status: ReadinessDisplayStatus,
+    pub rows: Vec<ReadinessDisplayRow>,
+}
+
+fn readiness_monitor_name(name: &str) -> ReadinessMonitorName {
+    match name {
+        "Components" => ReadinessMonitorName::Components,
+        "Fuel System" => ReadinessMonitorName::FuelSystem,
+        "Misfire" => ReadinessMonitorName::Misfire,
+        "EGR and/or VVT System" => ReadinessMonitorName::EgrVvtSystem,
+        "Oxygen Sensor Heater" => ReadinessMonitorName::OxygenSensorHeater,
+        "Oxygen Sensor" => ReadinessMonitorName::OxygenSensor,
+        "Gasoline Particulate Filter" => ReadinessMonitorName::GasolineParticulateFilter,
+        "Secondary Air System" => ReadinessMonitorName::SecondaryAirSystem,
+        "Evaporative System" => ReadinessMonitorName::EvaporativeSystem,
+        "Heated Catalyst" => ReadinessMonitorName::HeatedCatalyst,
+        "Catalyst" => ReadinessMonitorName::Catalyst,
+        "PM filter monitoring" => ReadinessMonitorName::ParticulateMatterFilter,
+        "Exhaust Gas Sensor" => ReadinessMonitorName::ExhaustGasSensor,
+        "Reserved" => ReadinessMonitorName::Reserved,
+        "Boost Pressure" => ReadinessMonitorName::BoostPressure,
+        "NOx/SCR Monitor" => ReadinessMonitorName::NoxScrMonitor,
+        "NMHC Catalyst" => ReadinessMonitorName::NmhcCatalyst,
+        _ => ReadinessMonitorName::Unknown,
+    }
+}
+
+pub(crate) fn readiness_display(read: &ReadinessRead) -> ReadinessDisplay {
+    let status = match read.status {
+        ReadinessReadStatus::Observed => ReadinessDisplayStatus::Observed,
+        ReadinessReadStatus::NoData => ReadinessDisplayStatus::NoData,
+        ReadinessReadStatus::Unsupported => ReadinessDisplayStatus::Unsupported,
+    };
+    let mut rows = Vec::new();
+    if read.replies.is_empty() && read.status == ReadinessReadStatus::Observed {
+        rows.push(ReadinessDisplayRow {
+            source: String::new(),
+            dtc_count: String::new(),
+            mil_on: false,
+            monitor: ReadinessMonitorName::Unknown,
+            availability: MonitorAvailability::Unknown,
+            completeness: MonitorCompleteness::Unknown,
+            kind: ReadinessDisplayKind::NoValidatedReplies,
+        });
+    }
+    for reply in &read.replies {
+        rows.push(ReadinessDisplayRow {
+            source: source_text(reply.source),
+            dtc_count: reply.reported_dtc_count.to_string(),
+            mil_on: reply.mil_on,
+            monitor: ReadinessMonitorName::Unknown,
+            availability: MonitorAvailability::Unknown,
+            completeness: MonitorCompleteness::Unknown,
+            kind: ReadinessDisplayKind::EcuSummary,
+        });
+        rows.extend(reply.monitors.iter().map(|monitor| ReadinessDisplayRow {
+            source: source_text(reply.source),
+            dtc_count: String::new(),
+            mil_on: false,
+            monitor: readiness_monitor_name(monitor.name),
+            availability: monitor.availability,
+            completeness: monitor.completeness,
+            kind: ReadinessDisplayKind::Monitor,
+        }));
+    }
+    rows.extend(
+        read.missing_sources
+            .iter()
+            .map(|&source| ReadinessDisplayRow {
+                source: source_text(source),
+                dtc_count: String::new(),
+                mil_on: false,
+                monitor: ReadinessMonitorName::Unknown,
+                availability: MonitorAvailability::Unknown,
+                completeness: MonitorCompleteness::Unknown,
+                kind: ReadinessDisplayKind::NoReply,
+            }),
+    );
+    rows.extend(
+        read.unsupported_sources
+            .iter()
+            .map(|&source| ReadinessDisplayRow {
+                source: source_text(source),
+                dtc_count: String::new(),
+                mil_on: false,
+                monitor: ReadinessMonitorName::Unknown,
+                availability: MonitorAvailability::Unknown,
+                completeness: MonitorCompleteness::Unknown,
+                kind: ReadinessDisplayKind::PidUnsupported,
+            }),
+    );
+    ReadinessDisplay { status, rows }
+}
+
+#[derive(Clone)]
+pub(crate) struct SensorChoice {
+    pub pid: LivePid,
+    pub support_rows: Vec<CapabilitySupportRow>,
+}
+
+fn sensor_choices(snapshot: &CapabilitySnapshot) -> Vec<SensorChoice> {
+    if snapshot.protocol.can_parameters().is_none() {
+        return Vec::new();
+    }
+    SENSOR_OPTIONS
+        .into_iter()
+        .filter(|&(_, pid)| {
+            !pid.requires_verified_ecu_scale()
+                && snapshot.sources().any(|source| {
+                    snapshot.reported_support(source, pid) == PidSupport::ReportedSupported
+                })
+        })
+        .map(|(_, pid)| {
+            let support_rows = snapshot
+                .sources()
+                .map(|source| CapabilitySupportRow {
+                    source: source_text(source),
+                    status: support_status(snapshot.reported_support(source, pid)),
+                })
+                .collect();
+            SensorChoice { pid, support_rows }
+        })
+        .collect()
+}
+
+pub(crate) fn synthetic_sensor_choices() -> Vec<SensorChoice> {
+    synthetic_capability_snapshot()
+        .map(|snapshot| sensor_choices(&snapshot))
+        .unwrap_or_default()
+}
+
+fn capability_detail_rows(
+    snapshot: &CapabilitySnapshot,
+    synthetic: bool,
+) -> Vec<CapabilityDetailRow> {
+    let heading = if synthetic {
+        CapabilityDetailKind::SyntheticHeading
+    } else {
+        CapabilityDetailKind::ObservedHeading
+    };
+    let mut rows = vec![CapabilityDetailRow {
+        kind: heading,
+        source: String::new(),
+        protocol_number: String::new(),
+        protocol_name: String::new(),
+        pid: CapabilityPidName::Readiness,
+        status: CapabilitySupportStatus::Unknown,
+    }];
+    rows.push(CapabilityDetailRow {
+        kind: CapabilityDetailKind::Protocol,
+        source: String::new(),
+        protocol_number: (snapshot.protocol as u8).to_string(),
+        protocol_name: protocol_label(snapshot.protocol).to_owned(),
+        pid: CapabilityPidName::Readiness,
+        status: CapabilitySupportStatus::Unknown,
+    });
+    if snapshot.protocol.can_parameters().is_none() {
+        rows.push(CapabilityDetailRow {
+            kind: CapabilityDetailKind::UnsupportedProtocol,
+            source: String::new(),
+            protocol_number: String::new(),
+            protocol_name: String::new(),
+            pid: CapabilityPidName::Readiness,
+            status: CapabilitySupportStatus::Unknown,
+        });
+    }
+    for source in snapshot.sources() {
+        rows.push(CapabilityDetailRow {
+            kind: CapabilityDetailKind::EcuSupport,
+            source: source_text(source),
+            protocol_number: String::new(),
+            protocol_name: String::new(),
+            pid: CapabilityPidName::Readiness,
+            status: support_status(snapshot.reported_pid_support(source, 0x01)),
+        });
+        for (_, pid) in SENSOR_OPTIONS {
+            rows.push(CapabilityDetailRow {
+                kind: CapabilityDetailKind::EcuSupport,
+                source: source_text(source),
+                protocol_number: String::new(),
+                protocol_name: String::new(),
+                pid: capability_pid_name(pid),
+                status: support_status_for_pid(pid, snapshot.reported_support(source, pid)),
+            });
+        }
+    }
+    rows
+}
+
+fn capability_pid_name(pid: LivePid) -> CapabilityPidName {
+    match pid {
+        LivePid::EngineLoad => CapabilityPidName::EngineLoad,
+        LivePid::CoolantTemperature => CapabilityPidName::CoolantTemperature,
+        LivePid::EngineSpeed => CapabilityPidName::EngineSpeed,
+        LivePid::VehicleSpeed => CapabilityPidName::VehicleSpeed,
+        LivePid::IntakeAirTemperature => CapabilityPidName::IntakeAirTemperature,
+        LivePid::ManifoldAbsolutePressure => CapabilityPidName::ManifoldAbsolutePressure,
+        LivePid::MassAirFlow => CapabilityPidName::MassAirFlow,
+        LivePid::ThrottlePosition => CapabilityPidName::ThrottlePosition,
+    }
+}
+
+fn support_status(status: PidSupport) -> CapabilitySupportStatus {
+    match status {
+        PidSupport::ReportedSupported => CapabilitySupportStatus::Supported,
+        PidSupport::ReportedUnsupported => CapabilitySupportStatus::Unsupported,
+        PidSupport::Unknown => CapabilitySupportStatus::Unknown,
+    }
+}
+
+fn support_status_for_pid(pid: LivePid, status: PidSupport) -> CapabilitySupportStatus {
+    match (pid.requires_verified_ecu_scale(), status) {
+        (true, PidSupport::ReportedSupported) => CapabilitySupportStatus::ScaleUnverified,
+        (_, status) => support_status(status),
+    }
+}
+
+pub(crate) fn synthetic_capability_rows() -> Vec<CapabilityDetailRow> {
+    match synthetic_capability_snapshot() {
+        Ok(snapshot) => capability_detail_rows(&snapshot, true),
+        Err(_) => vec![CapabilityDetailRow {
+            kind: CapabilityDetailKind::SyntheticFixtureError,
+            source: String::new(),
+            protocol_number: String::new(),
+            protocol_name: String::new(),
+            pid: CapabilityPidName::Readiness,
+            status: CapabilitySupportStatus::Unknown,
+        }],
+    }
+}
+
+fn synthetic_capability_snapshot() -> Result<CapabilitySnapshot, obdium::protocol::ProtocolError> {
+    let raw = "7E8 06 41 00 00 3B 80 00\r7E9 06 41 00 00 08 00 00";
+    CapabilitySnapshot::from_offline_automatic_probe("A6", raw)
+}
+
+pub(crate) fn synthetic_diagnostic_preview() -> String {
+    // Static fixture, not a sample from the demo worker or a physical ECU.
+    let read = LiveRead {
+        pid: LivePid::VehicleSpeed,
+        readings: vec![EcuLiveReading {
+            source: EcuSource::Can11(0x7E8),
+            value: Scalar::new(0.0, Unit::KilometersPerHour, None),
+            payload: vec![0x41, 0x0D, 0],
+        }],
+        missing_sources: vec![EcuSource::Can11(0x7E9)],
+    };
+    format_synthetic_live_read(&read, UnitPreferences::default())
+}
+
+/// Explicit, static fixtures only. Selecting a category never dispatches a request.
+pub(crate) fn synthetic_dtc_read(active: bool, index: i32) -> Option<DtcRead> {
+    if !active {
+        return None;
+    }
+    let (service, raw, missing_sources) = match index {
+        0 => (
+            DtcService::Confirmed,
+            "7E8 04 43 01 14 3C",
+            vec![EcuSource::Can11(0x7E9)],
+        ),
+        1 => (
+            DtcService::Pending,
+            "7E8 02 47 00\r7E9 04 47 01 14 3C",
+            Vec::new(),
+        ),
+        2 => (
+            DtcService::Permanent,
+            "7E9 02 4A 00",
+            vec![EcuSource::Can11(0x7E8)],
+        ),
+        _ => return None,
+    };
+    let replies = decode_elm_dtc_transaction(raw, service).ok()?;
+    Some(DtcRead {
+        service,
+        replies,
+        missing_sources,
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn synthetic_dtc_detail(active: bool, index: i32) -> String {
+    let Some(read) = synthetic_dtc_read(active, index) else {
+        return String::new();
+    };
+    format!(
+        "SYNTHETIC EXAMPLE — not vehicle data\n{}",
+        format_dtc_read(&read),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use obdium::diagnostics::decode_can_dtc_payload;
+    use obdium::dtc_transaction::EcuDtcReply;
+
+    #[test]
+    fn synthetic_preview_preserves_zero_and_missing_sources() {
+        let text = synthetic_diagnostic_preview();
+        assert!(text.contains("Vehicle speed"));
+        assert!(text.contains("CAN 7E8: 0 km/h"));
+        assert!(text.contains("CAN 7E9: no reply"));
+    }
+
+    #[test]
+    fn synthetic_capabilities_distinguish_ecus_without_claiming_liveness() {
+        let rows = synthetic_capability_rows();
+        assert_eq!(rows.len(), 20);
+        assert_eq!(rows[0].kind, CapabilityDetailKind::SyntheticHeading);
+        assert_eq!(rows[1].kind, CapabilityDetailKind::Protocol);
+        assert_eq!(rows[1].protocol_number, "6");
+        assert_eq!(
+            rows[1].protocol_name,
+            "ISO 15765-4 CAN (11-bit ID, 500 kbit/s)"
+        );
+        assert!(rows.iter().any(|row| {
+            row.kind == CapabilityDetailKind::EcuSupport
+                && row.source == "CAN 7E8"
+                && row.pid == CapabilityPidName::EngineSpeed
+                && row.status == CapabilitySupportStatus::Supported
+        }));
+        assert!(rows.iter().any(|row| {
+            row.kind == CapabilityDetailKind::EcuSupport
+                && row.source == "CAN 7E8"
+                && row.pid == CapabilityPidName::EngineLoad
+                && row.status == CapabilitySupportStatus::Unsupported
+        }));
+        assert!(rows.iter().any(|row| {
+            row.kind == CapabilityDetailKind::EcuSupport
+                && row.source == "CAN 7E8"
+                && row.pid == CapabilityPidName::CoolantTemperature
+                && row.status == CapabilitySupportStatus::Unsupported
+        }));
+        assert!(rows.iter().any(|row| {
+            row.kind == CapabilityDetailKind::EcuSupport
+                && row.source == "CAN 7E9"
+                && row.pid == CapabilityPidName::EngineSpeed
+                && row.status == CapabilitySupportStatus::Unsupported
+        }));
+        assert!(rows.iter().any(|row| {
+            row.kind == CapabilityDetailKind::EcuSupport
+                && row.source == "CAN 7E9"
+                && row.pid == CapabilityPidName::VehicleSpeed
+                && row.status == CapabilitySupportStatus::Supported
+        }));
+        let scale_probe =
+            CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 23 80 00")
+                .unwrap();
+        let scale_rows = observed_capability_rows(&scale_probe);
+        for pid in [
+            CapabilityPidName::ManifoldAbsolutePressure,
+            CapabilityPidName::MassAirFlow,
+        ] {
+            assert!(scale_rows.iter().any(|row| {
+                row.kind == CapabilityDetailKind::EcuSupport
+                    && row.source == "CAN 7E8"
+                    && row.pid == pid
+                    && row.status == CapabilitySupportStatus::ScaleUnverified
+            }));
+        }
+        assert!(!rows.iter().any(|row| row.source == "CAN 7EA"));
+    }
+
+    #[test]
+    fn unknown_capability_evidence_stays_unknown() {
+        assert_eq!(
+            support_status(PidSupport::Unknown),
+            CapabilitySupportStatus::Unknown
+        );
+    }
+
+    #[test]
+    fn selector_lists_only_reported_supported_native_measurements() {
+        let choices = synthetic_sensor_choices();
+        let pids: Vec<_> = choices.iter().map(|choice| choice.pid).collect();
+        assert_eq!(
+            pids,
+            [
+                LivePid::EngineSpeed,
+                LivePid::VehicleSpeed,
+                LivePid::IntakeAirTemperature,
+                LivePid::ThrottlePosition,
+            ]
+        );
+        assert_eq!(choices[0].support_rows.len(), 2);
+        assert_eq!(choices[0].support_rows[0].source, "CAN 7E8");
+        assert_eq!(
+            choices[0].support_rows[0].status,
+            CapabilitySupportStatus::Supported
+        );
+        assert_eq!(choices[0].support_rows[1].source, "CAN 7E9");
+        assert_eq!(
+            choices[0].support_rows[1].status,
+            CapabilitySupportStatus::Unsupported
+        );
+        assert_eq!(
+            choices[1].support_rows[1].status,
+            CapabilitySupportStatus::Supported
+        );
+        let snapshot = synthetic_capability_snapshot().unwrap();
+        assert_eq!(
+            live_pid_at(&snapshot, 2),
+            Some(LivePid::IntakeAirTemperature)
+        );
+    }
+
+    #[test]
+    fn native_selector_maps_only_reported_supported_can_measurements() {
+        let snapshot = synthetic_capability_snapshot().unwrap();
+        assert_eq!(
+            supported_live_pids(&snapshot),
+            [
+                LivePid::EngineSpeed,
+                LivePid::VehicleSpeed,
+                LivePid::IntakeAirTemperature,
+                LivePid::ThrottlePosition,
+            ]
+        );
+        assert_eq!(live_pid_at(&snapshot, 0), Some(LivePid::EngineSpeed));
+        assert_eq!(live_pid_at(&snapshot, 1), Some(LivePid::VehicleSpeed));
+        assert_eq!(
+            live_pid_at(&snapshot, 2),
+            Some(LivePid::IntakeAirTemperature)
+        );
+        for index in [-1, 4, i32::MAX] {
+            assert_eq!(live_pid_at(&snapshot, index), None);
+        }
+        assert_eq!(
+            capability_pid_name(LivePid::EngineSpeed),
+            CapabilityPidName::EngineSpeed
+        );
+    }
+
+    #[test]
+    fn native_selector_requires_reported_support_for_each_added_pid() {
+        let snapshot =
+            CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 23 80 00")
+                .unwrap();
+        assert_eq!(
+            supported_live_pids(&snapshot),
+            [LivePid::IntakeAirTemperature, LivePid::ThrottlePosition,]
+        );
+    }
+
+    #[test]
+    fn native_selector_hides_measurements_with_unresolved_ecu_scale() {
+        let snapshot =
+            CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 23 80 00")
+                .unwrap();
+
+        let choices = supported_live_pids(&snapshot);
+        assert!(!choices.contains(&LivePid::ManifoldAbsolutePressure));
+        assert!(!choices.contains(&LivePid::MassAirFlow));
+        assert!(choices.contains(&LivePid::IntakeAirTemperature));
+        assert!(choices.contains(&LivePid::ThrottlePosition));
+        let synthetic = sensor_choices(&snapshot);
+        assert_eq!(
+            synthetic
+                .iter()
+                .map(|choice| choice.pid)
+                .collect::<Vec<_>>(),
+            [LivePid::IntakeAirTemperature, LivePid::ThrottlePosition]
+        );
+        let detail_rows = observed_capability_rows(&snapshot);
+        for pid in [LivePid::ManifoldAbsolutePressure, LivePid::MassAirFlow] {
+            assert!(detail_rows.iter().any(|row| {
+                row.kind == CapabilityDetailKind::EcuSupport
+                    && row.source == "CAN 7E8"
+                    && row.pid == capability_pid_name(pid)
+                    && row.status == CapabilitySupportStatus::ScaleUnverified
+            }));
+        }
+    }
+
+    #[test]
+    fn native_results_are_marked_as_observations_and_keep_missing_ecus() {
+        let snapshot = synthetic_capability_snapshot().unwrap();
+        let capabilities = observed_capability_rows(&snapshot);
+        assert_eq!(capabilities[0].kind, CapabilityDetailKind::ObservedHeading);
+        assert!(capabilities.iter().any(|row| {
+            row.kind == CapabilityDetailKind::EcuSupport
+                && row.source == "CAN 7E8"
+                && row.pid == CapabilityPidName::EngineSpeed
+                && row.status == CapabilitySupportStatus::Supported
+        }));
+
+        let live = LiveRead {
+            pid: LivePid::VehicleSpeed,
+            readings: vec![EcuLiveReading {
+                source: EcuSource::Can11(0x7E8),
+                value: Scalar::new(0.0, Unit::KilometersPerHour, None),
+                payload: vec![0x41, 0x0D, 0],
+            }],
+            missing_sources: vec![EcuSource::Can11(0x7E9)],
+        };
+        let live_rows = live_display_rows(&live, UnitPreferences::default());
+        assert_eq!(live_pid_index(live.pid), 3);
+        assert_eq!(live_rows.len(), 2);
+        assert_eq!(live_rows[0].kind, LiveDisplayKind::Value);
+        assert_eq!(live_rows[0].source, "CAN 7E8");
+        assert_eq!(live_rows[0].value, "0");
+        assert_eq!(live_rows[0].unit, "km/h");
+        assert_eq!(live_rows[1].kind, LiveDisplayKind::NoReply);
+        assert_eq!(live_rows[1].source, "CAN 7E9");
+
+        let service = DtcService::Permanent;
+        let dtcs = DtcRead {
+            service,
+            replies: decode_elm_dtc_transaction("7E9 02 4A 00", service).unwrap(),
+            missing_sources: vec![EcuSource::Can11(0x7E8)],
+        };
+        let dtc_detail = observed_dtc_detail(&dtcs);
+        assert!(dtc_detail.starts_with("OBSERVED RESPONSE"));
+        assert!(dtc_detail.contains("CAN 7E9: Zero codes reported"));
+        assert!(dtc_detail.contains("CAN 7E8: no reply"));
+    }
+
+    #[test]
+    fn readiness_display_keeps_mil_dtc_and_monitor_states_per_ecu() {
+        let read = ReadinessRead {
+            status: ReadinessReadStatus::Observed,
+            replies: obdium::readiness::decode_can_readiness_transaction(
+                "7E8 06 41 01 00 01 01 00",
+            )
+            .unwrap(),
+            missing_sources: vec![EcuSource::Can11(0x7E9)],
+            unsupported_sources: vec![EcuSource::Can11(0x7EA)],
+        };
+        let display = readiness_display(&read);
+        assert_eq!(display.status, ReadinessDisplayStatus::Observed);
+        assert_eq!(display.rows.len(), 14);
+        assert_eq!(display.rows[0].kind, ReadinessDisplayKind::EcuSummary);
+        assert_eq!(display.rows[0].source, "CAN 7E8");
+        assert_eq!(display.rows[0].dtc_count, "0");
+        assert!(!display.rows[0].mil_on);
+        assert_eq!(display.rows[3].kind, ReadinessDisplayKind::Monitor);
+        assert_eq!(display.rows[3].monitor, ReadinessMonitorName::Misfire);
+        assert_eq!(display.rows[3].availability, MonitorAvailability::Supported);
+        assert_eq!(display.rows[3].completeness, MonitorCompleteness::Complete);
+        assert_eq!(display.rows[12].kind, ReadinessDisplayKind::NoReply);
+        assert_eq!(display.rows[12].source, "CAN 7E9");
+        assert_eq!(display.rows[13].kind, ReadinessDisplayKind::PidUnsupported);
+        assert_eq!(display.rows[13].source, "CAN 7EA");
+    }
+
+    #[test]
+    fn readiness_no_data_has_no_ecu_summary_or_monitor_states() {
+        let read = ReadinessRead {
+            status: ReadinessReadStatus::NoData,
+            replies: Vec::new(),
+            missing_sources: vec![EcuSource::Can11(0x7E8)],
+            unsupported_sources: Vec::new(),
+        };
+        let display = readiness_display(&read);
+        assert_eq!(display.status, ReadinessDisplayStatus::NoData);
+        assert_eq!(display.rows.len(), 1);
+        assert_eq!(display.rows[0].kind, ReadinessDisplayKind::NoReply);
+        assert_eq!(display.rows[0].source, "CAN 7E8");
+        assert_eq!(display.rows[0].dtc_count, "");
+        assert!(!display.rows[0].mil_on);
+        assert_eq!(display.rows[0].availability, MonitorAvailability::Unknown);
+        assert_eq!(display.rows[0].completeness, MonitorCompleteness::Unknown);
+    }
+
+    #[test]
+    fn readiness_monitor_names_map_to_localizable_variants() {
+        for (name, expected) in [
+            ("Components", ReadinessMonitorName::Components),
+            ("Fuel System", ReadinessMonitorName::FuelSystem),
+            ("Misfire", ReadinessMonitorName::Misfire),
+            ("EGR and/or VVT System", ReadinessMonitorName::EgrVvtSystem),
+            (
+                "Oxygen Sensor Heater",
+                ReadinessMonitorName::OxygenSensorHeater,
+            ),
+            ("Oxygen Sensor", ReadinessMonitorName::OxygenSensor),
+            (
+                "Gasoline Particulate Filter",
+                ReadinessMonitorName::GasolineParticulateFilter,
+            ),
+            (
+                "Secondary Air System",
+                ReadinessMonitorName::SecondaryAirSystem,
+            ),
+            (
+                "Evaporative System",
+                ReadinessMonitorName::EvaporativeSystem,
+            ),
+            ("Heated Catalyst", ReadinessMonitorName::HeatedCatalyst),
+            ("Catalyst", ReadinessMonitorName::Catalyst),
+            (
+                "PM filter monitoring",
+                ReadinessMonitorName::ParticulateMatterFilter,
+            ),
+            ("Exhaust Gas Sensor", ReadinessMonitorName::ExhaustGasSensor),
+            ("Reserved", ReadinessMonitorName::Reserved),
+            ("Boost Pressure", ReadinessMonitorName::BoostPressure),
+            ("NOx/SCR Monitor", ReadinessMonitorName::NoxScrMonitor),
+            ("NMHC Catalyst", ReadinessMonitorName::NmhcCatalyst),
+            ("Future monitor", ReadinessMonitorName::Unknown),
+        ] {
+            assert_eq!(readiness_monitor_name(name), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn zero_bitmap_offers_no_sensor_choices() {
+        let snapshot =
+            CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 00 00 00")
+                .unwrap();
+        assert!(sensor_choices(&snapshot).is_empty());
+    }
+
+    #[test]
+    fn malformed_offline_probe_cannot_create_capability_evidence() {
+        let raw = "7E8 06 41 00 00 18 00 00";
+        assert!(CapabilitySnapshot::from_offline_automatic_probe("A0", raw).is_err());
+        assert!(CapabilitySnapshot::from_offline_automatic_probe("A7", raw).is_err());
+        assert!(CapabilitySnapshot::from_offline_automatic_probe("A6", "").is_err());
+    }
+
+    #[test]
+    fn live_read_preserves_units_and_ecu_identity() {
+        for (pid, unit, value, expected) in [
+            (LivePid::EngineLoad, Unit::Percent, 50.0, "50 %"),
+            (LivePid::CoolantTemperature, Unit::Celsius, -40.0, "-40 °C"),
+            (LivePid::EngineSpeed, Unit::RPM, 1726.0, "1726 RPM"),
+            (
+                LivePid::VehicleSpeed,
+                Unit::KilometersPerHour,
+                0.0,
+                "0 km/h",
+            ),
+            (LivePid::IntakeAirTemperature, Unit::Celsius, 24.0, "24 °C"),
+            (LivePid::ThrottlePosition, Unit::Percent, 50.0, "50 %"),
+        ] {
+            let read = LiveRead {
+                pid,
+                readings: vec![EcuLiveReading {
+                    source: EcuSource::Can29(0x18DAF110),
+                    value: Scalar::new(value, unit, None),
+                    payload: Vec::new(),
+                }],
+                missing_sources: Vec::new(),
+            };
+            let rows = live_display_rows(&read, UnitPreferences::default());
+            let (expected_value, expected_unit) = expected.split_once(' ').unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].kind, LiveDisplayKind::Value);
+            assert_eq!(rows[0].source, "CAN 18DAF110");
+            assert_eq!(rows[0].value, expected_value);
+            assert_eq!(rows[0].unit, expected_unit);
+        }
+    }
+
+    #[test]
+    fn imported_units_apply_to_live_values_and_chart_history() {
+        let mut preferences = UnitPreferences::default();
+        preferences.set_speed(Unit::MilesPerHour);
+        preferences.set_temp(Unit::Fahrenheit);
+
+        let speed_read = LiveRead {
+            pid: LivePid::VehicleSpeed,
+            readings: vec![EcuLiveReading {
+                source: EcuSource::Can11(0x7E8),
+                value: Scalar::new(100.0, Unit::KilometersPerHour, None),
+                payload: Vec::new(),
+            }],
+            missing_sources: Vec::new(),
+        };
+        let speed_rows = live_display_rows(&speed_read, preferences);
+        assert!(speed_rows[0].value.starts_with("62."));
+        assert_eq!(speed_rows[0].unit, "mph");
+        assert_eq!(speed_read.readings[0].value.unit, Unit::KilometersPerHour);
+
+        let temperature_read = LiveRead {
+            pid: LivePid::CoolantTemperature,
+            readings: vec![EcuLiveReading {
+                source: EcuSource::Can11(0x7E8),
+                value: Scalar::new(0.0, Unit::Celsius, None),
+                payload: Vec::new(),
+            }],
+            missing_sources: Vec::new(),
+        };
+        let temperature_rows = live_display_rows(&temperature_read, preferences);
+        assert_eq!(temperature_rows[0].value, "32");
+        assert_eq!(temperature_rows[0].unit, "°F");
+
+        let start = std::time::Instant::now();
+        let mut history = LiveHistory::default();
+        let speed_sample = |value| LiveRead {
+            pid: LivePid::VehicleSpeed,
+            readings: vec![EcuLiveReading {
+                source: EcuSource::Can11(0x7E8),
+                value: Scalar::new(value, Unit::KilometersPerHour, None),
+                payload: Vec::new(),
+            }],
+            missing_sources: Vec::new(),
+        };
+        history.record(&speed_sample(0.0), start);
+        history.record(
+            &speed_sample(100.0),
+            start + std::time::Duration::from_secs(1),
+        );
+
+        let speed_chart = observed_live_chart(
+            &history,
+            Some(LivePid::VehicleSpeed),
+            start + std::time::Duration::from_secs(2),
+            preferences,
+        );
+        assert_eq!(speed_chart.series[0].minimum, "0.0");
+        assert_eq!(speed_chart.series[0].maximum, "62.2");
+        assert_eq!(speed_chart.series[0].latest, "62.2");
+        assert_eq!(speed_chart.series[0].unit, "mph");
+
+        let temperature_sample = |value| LiveRead {
+            pid: LivePid::CoolantTemperature,
+            readings: vec![EcuLiveReading {
+                source: EcuSource::Can11(0x7E8),
+                value: Scalar::new(value, Unit::Celsius, None),
+                payload: Vec::new(),
+            }],
+            missing_sources: Vec::new(),
+        };
+        history.record(
+            &temperature_sample(0.0),
+            start + std::time::Duration::from_secs(2),
+        );
+        history.record(
+            &temperature_sample(100.0),
+            start + std::time::Duration::from_secs(3),
+        );
+
+        let temperature_chart = observed_live_chart(
+            &history,
+            Some(LivePid::CoolantTemperature),
+            start + std::time::Duration::from_secs(4),
+            preferences,
+        );
+        assert_eq!(temperature_chart.series[0].minimum, "32.0");
+        assert_eq!(temperature_chart.series[0].maximum, "212.0");
+        assert_eq!(temperature_chart.series[0].latest, "212.0");
+        assert_eq!(temperature_chart.series[0].unit, "°F");
+    }
+
+    #[test]
+    fn imported_units_do_not_mask_wrong_canonical_measurement_units() {
+        let mut preferences = UnitPreferences::default();
+        preferences.set_speed(Unit::MilesPerHour);
+        preferences.set_temp(Unit::Fahrenheit);
+        let read = LiveRead {
+            pid: LivePid::CoolantTemperature,
+            readings: vec![EcuLiveReading {
+                source: EcuSource::Can11(0x7E8),
+                value: Scalar::new(32.0, Unit::Fahrenheit, None),
+                payload: Vec::new(),
+            }],
+            missing_sources: Vec::new(),
+        };
+
+        let rows = live_display_rows(&read, preferences);
+
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].kind, LiveDisplayKind::InvalidMeasurement);
+        assert_eq!(rows[0].source, "CAN 7E8");
+        assert!(rows[0].value.is_empty());
+    }
+
+    #[test]
+    fn live_reads_with_unverified_ecu_scale_never_publish_numeric_values() {
+        let mut preferences = UnitPreferences::default();
+        preferences.set_speed(Unit::MilesPerHour);
+        preferences.set_temp(Unit::Fahrenheit);
+        for (pid, value, unit) in [
+            (LivePid::ManifoldAbsolutePressure, 100.0, Unit::KiloPascal),
+            (LivePid::MassAirFlow, 50.0, Unit::GramsPerSecond),
+        ] {
+            let read = LiveRead {
+                pid,
+                readings: vec![EcuLiveReading {
+                    source: EcuSource::Can11(0x7E8),
+                    value: Scalar::new(value, unit, None),
+                    payload: Vec::new(),
+                }],
+                missing_sources: Vec::new(),
+            };
+            let rows = live_display_rows(&read, preferences);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].kind, LiveDisplayKind::UnverifiedScale);
+            assert!(rows[0].source.is_empty());
+            assert!(rows[0].value.is_empty());
+            assert!(rows[0].unit.is_empty());
+            let detail = format_live_read(&read, preferences);
+            assert!(detail.contains("unavailable: per-ECU scale has not been verified"));
+            assert!(!detail.contains("100 kPa"));
+            assert!(!detail.contains("50 g/s"));
+        }
+    }
+
+    #[test]
+    fn live_pid_indices_match_all_native_heading_translations() {
+        for (index, pid) in [
+            LivePid::EngineLoad,
+            LivePid::CoolantTemperature,
+            LivePid::EngineSpeed,
+            LivePid::VehicleSpeed,
+            LivePid::IntakeAirTemperature,
+            LivePid::ManifoldAbsolutePressure,
+            LivePid::MassAirFlow,
+            LivePid::ThrottlePosition,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(live_pid_index(pid), index as i32);
+        }
+    }
+
+    #[test]
+    fn live_chart_keeps_ecus_separate_and_labels_zero_and_age() {
+        let start = std::time::Instant::now();
+        let mut history = LiveHistory::default();
+        let make_read = |source, value| LiveRead {
+            pid: LivePid::EngineSpeed,
+            readings: vec![EcuLiveReading {
+                source,
+                value: Scalar::new(value, Unit::RPM, None),
+                payload: Vec::new(),
+            }],
+            missing_sources: Vec::new(),
+        };
+        history.record(&make_read(EcuSource::Can11(0x7E8), 0.0), start);
+        history.record(
+            &make_read(EcuSource::Can11(0x7E8), 1000.0),
+            start + std::time::Duration::from_secs(2),
+        );
+        history.record(
+            &make_read(EcuSource::Can11(0x7E9), 600.0),
+            start + std::time::Duration::from_secs(3),
+        );
+
+        let chart = observed_live_chart(
+            &history,
+            Some(LivePid::EngineSpeed),
+            start + std::time::Duration::from_secs(10),
+            UnitPreferences::default(),
+        );
+        assert_eq!(chart.instruction, LiveChartInstruction::TrendAvailable);
+        assert_eq!(chart.series.len(), 2);
+        assert_eq!(chart.series[0].source, "CAN 7E8");
+        assert_eq!(chart.series[0].sample_count, "2");
+        assert!(!chart.series[0].sample_singular);
+        assert_eq!(chart.series[0].minimum, "0.0");
+        assert_eq!(chart.series[0].maximum, "1000.0");
+        assert_eq!(chart.series[0].latest, "1000.0");
+        assert_eq!(chart.series[0].unit, "RPM");
+        assert_eq!(chart.series[0].age_seconds, "8");
+        assert!(!chart.series[0].age_singular);
+        assert!(chart.series[0].commands.starts_with("M "));
+        assert_eq!(chart.series[0].commands.matches("M ").count(), 1);
+        assert_eq!(chart.series[1].source, "CAN 7E9");
+        assert_eq!(chart.series[1].sample_count, "1");
+        assert!(chart.series[1].sample_singular);
+        assert_eq!(chart.series[1].age_seconds, "7");
+        assert!(chart.series[1].commands.contains("M "));
+        assert_eq!(chart.series[1].commands.matches("M ").count(), 2);
+    }
+
+    #[test]
+    fn live_chart_does_not_invent_zero_when_empty_or_unselected() {
+        let history = LiveHistory::default();
+        let empty = observed_live_chart(
+            &history,
+            Some(LivePid::EngineSpeed),
+            std::time::Instant::now(),
+            UnitPreferences::default(),
+        );
+        assert_eq!(empty.instruction, LiveChartInstruction::NoSuccessfulReads);
+        assert!(empty.series.is_empty());
+        assert_eq!(
+            observed_live_chart(
+                &history,
+                None,
+                std::time::Instant::now(),
+                UnitPreferences::default(),
+            )
+            .instruction,
+            LiveChartInstruction::SelectMeasurement
+        );
+    }
+
+    #[test]
+    fn live_chart_path_is_bounded_and_finite_for_constant_and_extreme_values() {
+        let start = std::time::Instant::now();
+        let make_read = |value| LiveRead {
+            pid: LivePid::EngineSpeed,
+            readings: vec![EcuLiveReading {
+                source: EcuSource::Can11(0x7E8),
+                value: Scalar::new(value, Unit::RPM, None),
+                payload: Vec::new(),
+            }],
+            missing_sources: Vec::new(),
+        };
+        let mut history = LiveHistory::default();
+        history.record(&make_read(f32::MAX), start);
+        history.record(
+            &make_read(f32::MAX),
+            start + std::time::Duration::from_secs(1),
+        );
+        let chart = observed_live_chart(
+            &history,
+            Some(LivePid::EngineSpeed),
+            start + std::time::Duration::from_secs(2),
+            UnitPreferences::default(),
+        );
+        let commands = &chart.series[0].commands;
+        assert!(commands.len() < 128);
+        assert!(!commands.contains("NaN"));
+        assert!(!commands.contains("inf"));
+        assert!(commands.starts_with("M "));
+        assert!(commands.contains(" L "));
+    }
+
+    #[test]
+    fn live_chart_reports_capacity_when_the_selected_pid_has_no_series() {
+        let start = std::time::Instant::now();
+        let mut history = LiveHistory::default();
+        for id in 0x700..0x780 {
+            let read = LiveRead {
+                pid: LivePid::EngineSpeed,
+                readings: vec![EcuLiveReading {
+                    source: EcuSource::Can11(id),
+                    value: Scalar::new(1000.0, Unit::RPM, None),
+                    payload: Vec::new(),
+                }],
+                missing_sources: Vec::new(),
+            };
+            history.record(&read, start);
+        }
+        let overflow = LiveRead {
+            pid: LivePid::EngineLoad,
+            readings: vec![EcuLiveReading {
+                source: EcuSource::Can11(0x780),
+                value: Scalar::new(50.0, Unit::Percent, None),
+                payload: Vec::new(),
+            }],
+            missing_sources: Vec::new(),
+        };
+        history.record(&overflow, start + std::time::Duration::from_secs(1));
+
+        let chart = observed_live_chart(
+            &history,
+            Some(LivePid::EngineLoad),
+            start + std::time::Duration::from_secs(2),
+            UnitPreferences::default(),
+        );
+        assert!(chart.series.is_empty());
+        assert_eq!(chart.instruction, LiveChartInstruction::NoSuccessfulReads);
+        assert!(chart.capacity_reached);
+        assert!(!chart.conversion_failed);
+    }
+
+    #[test]
+    fn empty_or_invalid_live_read_is_not_displayed_as_zero() {
+        let mut read = LiveRead {
+            pid: LivePid::EngineSpeed,
+            readings: Vec::new(),
+            missing_sources: vec![EcuSource::Can11(0x7E9)],
+        };
+        let rows = live_display_rows(&read, UnitPreferences::default());
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].kind, LiveDisplayKind::NoValidatedReadings);
+        assert_eq!(rows[1].kind, LiveDisplayKind::NoReply);
+        assert_eq!(rows[1].source, "CAN 7E9");
+        for value in [
+            Scalar::new(0.0, Unit::NoData, None),
+            Scalar::new(f32::NAN, Unit::RPM, None),
+        ] {
+            read.readings = vec![EcuLiveReading {
+                source: EcuSource::Can11(0x7E8),
+                value,
+                payload: Vec::new(),
+            }];
+            let rows = live_display_rows(&read, UnitPreferences::default());
+            assert_eq!(rows.len(), 2);
+            assert_eq!(rows[0].kind, LiveDisplayKind::InvalidMeasurement);
+            assert_eq!(rows[0].source, "CAN 7E8");
+            assert!(rows[0].value.is_empty());
+            assert_eq!(rows[1].kind, LiveDisplayKind::NoReply);
+            assert_eq!(rows[1].source, "CAN 7E9");
+        }
+    }
+
+    #[test]
+    fn live_chart_reports_failed_display_unit_conversion_without_values() {
+        let start = std::time::Instant::now();
+        let mut history = LiveHistory::default();
+        let read = LiveRead {
+            pid: LivePid::CoolantTemperature,
+            readings: vec![EcuLiveReading {
+                source: EcuSource::Can11(0x7E8),
+                value: Scalar::new(f32::MAX, Unit::Celsius, None),
+                payload: Vec::new(),
+            }],
+            missing_sources: Vec::new(),
+        };
+        history.record(&read, start);
+        let mut preferences = UnitPreferences::default();
+        preferences.set_temp(Unit::Fahrenheit);
+
+        let chart = observed_live_chart(
+            &history,
+            Some(LivePid::CoolantTemperature),
+            start + std::time::Duration::from_secs(1),
+            preferences,
+        );
+
+        assert!(chart.series.is_empty());
+        assert!(chart.conversion_failed);
+        assert_eq!(chart.instruction, LiveChartInstruction::NoSuccessfulReads);
+    }
+
+    #[test]
+    fn synthetic_preview_keeps_code_and_missing_ecu_separate() {
+        let text = synthetic_dtc_detail(true, 0);
+        assert!(text.starts_with("SYNTHETIC EXAMPLE"));
+        assert!(text.contains("CAN 7E8: P143C"));
+        assert!(text.contains("CAN 7E9: no reply"));
+    }
+
+    #[test]
+    fn dtc_category_selection_preserves_service_and_source_evidence() {
+        let pending = synthetic_dtc_detail(true, 1);
+        assert!(pending.starts_with("SYNTHETIC EXAMPLE"));
+        assert!(pending.contains("Pending DTCs"));
+        assert!(pending.contains("CAN 7E8: Zero codes reported"));
+        assert!(pending.contains("CAN 7E9: P143C"));
+        assert!(!pending.contains("no reply"));
+
+        let permanent = synthetic_dtc_detail(true, 2);
+        assert!(permanent.starts_with("SYNTHETIC EXAMPLE"));
+        assert!(permanent.contains("Permanent DTCs"));
+        assert!(permanent.contains("CAN 7E9: Zero codes reported"));
+        assert!(permanent.contains("CAN 7E8: no reply"));
+        assert!(!permanent.contains("P143C"));
+    }
+
+    #[test]
+    fn dtc_detail_is_empty_outside_demo_or_for_invalid_selection() {
+        for index in [-1, 0, 1, 2, 3, i32::MAX] {
+            assert!(synthetic_dtc_detail(false, index).is_empty());
+        }
+        for index in [-1, 3, i32::MAX] {
+            assert!(synthetic_dtc_detail(true, index).is_empty());
+        }
+    }
+
+    #[test]
+    fn dtc_display_rows_preserve_source_codes_omitted_count_and_missing_reply() {
+        let payload = [
+            0x43, 0x05, 0x14, 0x3C, 0x00, 0x01, 0x00, 0x02, 0x00, 0x03, 0x00, 0x04,
+        ];
+        let read = DtcRead {
+            service: DtcService::Confirmed,
+            replies: vec![EcuDtcReply {
+                ecu: CanId::Standard(0x7E8),
+                codes: decode_can_dtc_payload(&payload).unwrap(),
+                payload: payload.into(),
+            }],
+            missing_sources: vec![EcuSource::Can11(0x7E9)],
+        };
+
+        let rows = dtc_display_rows(&read);
+        assert_eq!(dtc_service_index(read.service), 0);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].kind, DtcDisplayKind::Codes);
+        assert_eq!(rows[0].source, "CAN 7E8");
+        assert_eq!(rows[0].codes, "P143C, P0001, P0002, P0003");
+        assert_eq!(rows[0].omitted, "1");
+        assert_eq!(rows[1].kind, DtcDisplayKind::NoReply);
+        assert_eq!(rows[1].source, "CAN 7E9");
+        assert!(rows[1].codes.is_empty());
+    }
+
+    #[test]
+    fn dtc_display_rows_distinguish_zero_codes_from_no_validated_replies() {
+        let zero_codes = DtcRead {
+            service: DtcService::Pending,
+            replies: decode_elm_dtc_transaction("7E8 02 47 00", DtcService::Pending).unwrap(),
+            missing_sources: Vec::new(),
+        };
+        let zero_rows = dtc_display_rows(&zero_codes);
+        assert_eq!(zero_rows.len(), 1);
+        assert_eq!(zero_rows[0].kind, DtcDisplayKind::ZeroCodes);
+        assert_eq!(zero_rows[0].source, "CAN 7E8");
+
+        let no_replies = DtcRead {
+            service: DtcService::Permanent,
+            replies: Vec::new(),
+            missing_sources: vec![EcuSource::Can11(0x7E8)],
+        };
+        let missing_rows = dtc_display_rows(&no_replies);
+        assert_eq!(missing_rows.len(), 2);
+        assert_eq!(missing_rows[0].kind, DtcDisplayKind::NoValidatedReplies);
+        assert_eq!(missing_rows[1].kind, DtcDisplayKind::NoReply);
+        assert_eq!(missing_rows[1].source, "CAN 7E8");
+    }
+
+    #[test]
+    fn zero_codes_does_not_imply_silent_ecu_is_clear() {
+        let service = DtcService::Pending;
+        let read = DtcRead {
+            service,
+            replies: decode_elm_dtc_transaction("7E8 02 47 00", service).unwrap(),
+            missing_sources: vec![EcuSource::Can11(0x7E9)],
+        };
+        let text = format_dtc_read(&read);
+        assert!(text.contains("Pending DTCs"));
+        assert!(text.contains("CAN 7E8: Zero codes reported"));
+        assert!(text.contains("CAN 7E9: no reply"));
+    }
+
+    #[test]
+    fn missing_all_replies_never_displays_zero_codes() {
+        let read = DtcRead {
+            service: DtcService::Permanent,
+            replies: Vec::new(),
+            missing_sources: vec![EcuSource::Can29(0x18DAF110)],
+        };
+        let text = format_dtc_read(&read);
+        assert!(text.contains("Permanent DTCs"));
+        assert!(text.contains("No validated ECU replies"));
+        assert!(text.contains("CAN 18DAF110: no reply"));
+        assert!(!text.contains("Zero codes"));
+    }
+}

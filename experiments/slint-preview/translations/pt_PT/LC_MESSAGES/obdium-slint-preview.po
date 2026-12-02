@@ -1,0 +1,663 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: pt_PT\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "OBDium | Slint preview"
+msgstr "OBDium | pré-visualização Slint"
+
+msgid "Unavailable"
+msgstr "Indisponível"
+
+msgid "Core: not initialized"
+msgstr "Núcleo: não inicializado"
+
+msgid "Preference migration is unavailable"
+msgstr "Migração de preferências indisponível"
+
+msgid "Native session: disconnected"
+msgstr "Sessão nativa: desligada"
+
+msgid "Serial ports not scanned"
+msgstr "Portas série ainda não pesquisadas"
+
+msgid "No connection target selected"
+msgstr "Nenhum destino de ligação selecionado"
+
+msgid "Native desktop migration preview"
+msgstr "Pré-visualização da migração da aplicação desktop nativa"
+
+msgid "Language"
+msgstr "Idioma"
+
+msgid "SYNTHETIC DEMO — no vehicle connected"
+msgstr "DEMONSTRAÇÃO SINTÉTICA — sem veículo ligado"
+
+msgid "DISCONNECTED — no vehicle connected"
+msgstr "DESLIGADO — sem veículo ligado"
+
+msgid "Live parameter"
+msgstr "Parâmetro em tempo real"
+
+msgid "Read selected live value once"
+msgstr "Ler uma vez o valor selecionado"
+
+msgid "OBSERVED RESPONSE — not a liveness guarantee"
+msgstr "RESPOSTA OBSERVADA — não garante que o veículo continue ativo"
+
+msgid "Engine load — observed responses"
+msgstr "Carga do motor — respostas observadas"
+
+msgid "Coolant temperature — observed responses"
+msgstr "Temperatura do líquido de refrigeração — respostas observadas"
+
+msgid "Engine speed — observed responses"
+msgstr "Rotação do motor — respostas observadas"
+
+msgid "Vehicle speed — observed responses"
+msgstr "Velocidade do veículo — respostas observadas"
+
+msgid "Intake air temperature — observed responses"
+msgstr "Temperatura do ar de admissão — respostas observadas"
+
+msgid "Intake manifold absolute pressure — observed responses"
+msgstr "Pressão absoluta do coletor de admissão — respostas observadas"
+
+msgid "Mass air flow — observed responses"
+msgstr "Caudal mássico de ar — respostas observadas"
+
+msgid "Throttle position — observed responses"
+msgstr "Posição do acelerador — respostas observadas"
+
+msgid "No validated ECU readings"
+msgstr "Não foram validadas leituras da ECU"
+
+msgid "{}: {} {}"
+msgstr "{}: {} {}"
+
+msgid "{}: invalid measurement"
+msgstr "{}: medição inválida"
+
+msgid "Measurement unavailable until its ECU-specific scale is verified"
+msgstr "Medição indisponível até ser verificada a escala específica da ECU"
+
+msgid "Select a reported-supported measurement to view its read history."
+msgstr "Selecione uma medição indicada como suportada para consultar o respetivo histórico."
+
+msgid "No successful reads yet. Request the same value again to build a trend."
+msgstr "Ainda não existem leituras bem-sucedidas. Solicite novamente o mesmo valor para criar uma tendência."
+
+msgid "Trend from explicit one-shot reads. Each ECU has its own vertical scale; points run oldest to newest."
+msgstr "Tendência baseada em leituras explícitas, executadas uma vez. Cada ECU tem escala vertical própria; os pontos vão do mais antigo ao mais recente."
+
+msgid "History capacity reached; some ECU/PID series may be omitted."
+msgstr "Foi atingido o limite do histórico; algumas séries ECU/PID podem ter sido omitidas."
+
+msgid "A trend was omitted because its stored unit or converted value was invalid."
+msgstr "Uma tendência foi omitida porque a unidade guardada ou o valor convertido era inválido."
+
+msgid "{} second ago"
+msgstr "há {} segundo"
+
+msgid "{} seconds ago"
+msgstr "há {} segundos"
+
+msgid "1 sample; min {}; max {}; latest {} {} ({})"
+msgstr "1 amostra; mín. {}; máx. {}; mais recente {} {} ({})"
+
+msgid "{} samples; min {}; max {}; latest {} {} ({})"
+msgstr "{} amostras; mín. {}; máx. {}; mais recente {} {} ({})"
+
+msgid "Recent live trend"
+msgstr "Tendência recente"
+
+msgid "Oldest"
+msgstr "Mais antigo"
+
+msgid "Newest"
+msgstr "Mais recente"
+
+msgid "Select DTC category"
+msgstr "Selecionar categoria de DTC"
+
+msgid "Confirmed"
+msgstr "Confirmado"
+
+msgid "Pending"
+msgstr "Pendente"
+
+msgid "Permanent"
+msgstr "Permanente"
+
+msgid "DTC category"
+msgstr "Categoria de DTC"
+
+msgid "Confirmed DTCs — observed responses"
+msgstr "DTCs confirmados — respostas observadas"
+
+msgid "Pending DTCs — observed responses"
+msgstr "DTCs pendentes — respostas observadas"
+
+msgid "Permanent DTCs — observed responses"
+msgstr "DTCs permanentes — respostas observadas"
+
+msgid "No validated ECU replies"
+msgstr "Não foi validada nenhuma resposta de ECU"
+
+msgid "{}: Zero codes reported"
+msgstr "{}: Zero códigos comunicados"
+
+msgid "{}: {}"
+msgstr "{}: {}"
+
+msgid "{}: {} (+{} more)"
+msgstr "{}: {} (+{} adicionais)"
+
+msgid "{}: no reply"
+msgstr "{}: sem resposta"
+
+msgid "OBSERVED RESPONSE — not a complete vehicle health report"
+msgstr "RESPOSTA OBSERVADA — não constitui um relatório completo do estado do veículo"
+
+msgid "SYNTHETIC EXAMPLE — not vehicle data"
+msgstr "EXEMPLO SINTÉTICO — não são dados do veículo"
+
+msgid "Response batch completed {} second ago"
+msgstr "Conjunto de respostas concluído há {} segundo"
+
+msgid "Response batch completed {} seconds ago"
+msgstr "Conjunto de respostas concluído há {} segundos"
+
+msgid "Read selected DTC category once"
+msgstr "Ler uma vez a categoria de DTC selecionada"
+
+msgid "Read readiness once"
+msgstr "Ler o estado de prontidão uma vez"
+
+msgid "Vehicle identification"
+msgstr "Identificação do veículo"
+
+msgid "VIN reads are explicit and remain only in this session."
+msgstr "A leitura do VIN é explícita e o resultado permanece apenas nesta sessão."
+
+msgid "Read VIN once"
+msgstr "Ler o VIN uma vez"
+
+msgid "No VIN data reported by the adapter"
+msgstr "O adaptador não comunicou dados de VIN"
+
+msgid "No VIN read in this session"
+msgstr "Ainda não foi lido qualquer VIN nesta sessão"
+
+msgid "ECU"
+msgstr "ECU"
+
+msgid "VIN"
+msgstr "VIN"
+
+msgid "No reply"
+msgstr "Sem resposta"
+
+msgid "Observation age"
+msgstr "Antiguidade da observação"
+
+msgid "second ago"
+msgstr "segundo atrás"
+
+msgid "seconds ago"
+msgstr "segundos atrás"
+
+msgid "Engine speed"
+msgstr "Rotação do motor"
+
+msgid "Demo sensor"
+msgstr "Sensor da demonstração"
+
+msgid "Recorded diagnostic trouble codes"
+msgstr "Códigos de avaria de diagnóstico registados"
+
+msgid "Select a DTC category"
+msgstr "Selecionar uma categoria de DTC"
+
+msgid "Demo DTC category"
+msgstr "Categoria de DTC da demonstração"
+
+msgid "End synthetic demo"
+msgstr "Terminar demonstração sintética"
+
+msgid "Start synthetic demo"
+msgstr "Iniciar demonstração sintética"
+
+msgid "Read synthetic sample again"
+msgstr "Ler novamente a amostra sintética"
+
+msgid "List serial ports"
+msgstr "Listar portas série"
+
+msgid "Serial port"
+msgstr "Porta série"
+
+msgid "Selection changed; validate again"
+msgstr "Seleção alterada; valide novamente"
+
+msgid "Serial baud rate"
+msgstr "Velocidade da porta série (baud)"
+
+msgid "Automatic"
+msgstr "Automático"
+
+msgid "KWP slow"
+msgstr "KWP lento"
+
+msgid "KWP fast"
+msgstr "KWP rápido"
+
+msgid "Vehicle protocol"
+msgstr "Protocolo do veículo"
+
+msgid "Validate connection selection"
+msgstr "Validar seleção de ligação"
+
+msgid "Preference migration"
+msgstr "Migração de preferências"
+
+msgid "Import a legacy settings export explicitly. Speed and temperature units apply to native readings and charts. Other legacy settings remain informational; Slint never auto-connects from imported preferences."
+msgstr "Importe explicitamente uma exportação de definições legadas. As unidades de velocidade e temperatura aplicam-se às leituras nativas e aos gráficos. As restantes definições legadas são apenas informativas; o Slint nunca estabelece ligação automaticamente com base nas preferências importadas."
+
+msgid "Import legacy preferences…"
+msgstr "Importar preferências legadas…"
+
+msgid "I understand that restoring replaces the current preference snapshot"
+msgstr "Compreendo que o restauro substitui o instantâneo atual de preferências"
+
+msgid "Restore previous preference snapshot"
+msgstr "Restaurar o instantâneo de preferências anterior"
+
+msgid "Connect selected adapter"
+msgstr "Ligar ao adaptador selecionado"
+
+msgid "Probe capabilities once"
+msgstr "Consultar capacidades uma vez"
+
+msgid "Disconnect adapter"
+msgstr "Desligar adaptador"
+
+msgid "Cancel operation and close session"
+msgstr "Cancelar operação e terminar sessão"
+
+msgid "Vehicle access starts only after Connect. Reads are explicit and one-shot. No automatic polling, retry, ECU writes or database writes."
+msgstr "O acesso ao veículo só começa após selecionar Ligar. As leituras são explícitas e executadas uma vez. Sem consulta automática, tentativas repetidas, escritas na ECU ou na base de dados."
+
+msgid "Core: initialized, disconnected"
+msgstr "Núcleo: inicializado, desligado"
+
+msgid "Core: unexpected connected state"
+msgstr "Núcleo: estado ligado inesperado"
+
+msgid "Native session: disconnected; no vehicle communication observed"
+msgstr "Sessão nativa: desligada; não foi observada comunicação com o veículo"
+
+msgid "Connecting to the selected adapter; ECU communication is not verified"
+msgstr "A ligar ao adaptador selecionado; a comunicação com a ECU não está verificada"
+
+msgid "Adapter configured; ECU communication is not verified. Probe explicitly."
+msgstr "Adaptador configurado; comunicação com a ECU não verificada. Faça uma sondagem explícita."
+
+msgid "Reading protocol and PID capabilities once…"
+msgstr "A ler uma vez o protocolo e as capacidades de PID…"
+
+msgid "Capability responses observed; this does not guarantee current vehicle liveness"
+msgstr "Foram observadas respostas de capacidade; isto não garante que o veículo continue ativo"
+
+msgid "Capability responses observed; native live reads support classic CAN only"
+msgstr "Foram observadas respostas de capacidade; as leituras nativas suportam apenas CAN clássico"
+
+msgid "Waiting for the requested read-only response…"
+msgstr "À espera da resposta de leitura solicitada…"
+
+msgid "Response observed; results below are not a complete vehicle health report"
+msgstr "Resposta observada; os resultados abaixo não constituem um relatório completo de estado do veículo"
+
+msgid "Closing adapter session and clearing observed results…"
+msgstr "A fechar a sessão do adaptador e a limpar os resultados observados…"
+
+msgid "Operation failed; results cleared and the adapter session is closed"
+msgstr "A operação falhou; os resultados foram limpos e a sessão do adaptador foi fechada"
+
+msgid "Cancelling the operation and closing the adapter session…"
+msgstr "A cancelar a operação e a fechar a sessão do adaptador…"
+
+msgid "Waiting for the native worker to stop before closing…"
+msgstr "À espera que o trabalhador nativo termine antes de fechar…"
+
+msgid "Native diagnostic worker unavailable; no result is current"
+msgstr "Trabalhador de diagnóstico nativo indisponível; nenhum resultado é atual"
+
+msgid "Request rejected in the current session state"
+msgstr "Pedido rejeitado no estado atual da sessão"
+
+msgid "Native diagnostic worker is busy"
+msgstr "Trabalhador de diagnóstico nativo ocupado"
+
+msgid "Session request limit reached; reconnect required"
+msgstr "Limite de pedidos da sessão atingido; é necessário voltar a ligar"
+
+msgid "Probe capabilities before reading"
+msgstr "Sonde as capacidades antes de ler"
+
+msgid "Native live reads support classic CAN only"
+msgstr "As leituras nativas suportam apenas CAN clássico"
+
+msgid "Measurement was not reported as supported"
+msgstr "A medição não foi indicada como suportada"
+
+msgid "Measurement is unavailable until its ECU-specific scale is verified"
+msgstr "A medição está indisponível até ser verificada a escala específica da ECU."
+
+msgid "No responding ECU reported readiness PID 01 as supported"
+msgstr "Nenhuma ECU respondente indicou o PID 01 de prontidão como suportado"
+
+msgid "Worker stopped; retrying desktop shutdown safely…"
+msgstr "O trabalhador parou; a encerrar a aplicação em segurança…"
+
+msgid "Stopping the native worker before closing; please wait…"
+msgstr "A parar o trabalhador nativo antes de fechar; aguarde…"
+
+msgid "Enumerating serial ports…"
+msgstr "A enumerar portas série…"
+
+msgid "Could not start port discovery"
+msgstr "Não foi possível iniciar a descoberta de portas"
+
+msgid "No serial ports reported"
+msgstr "Não foram detetadas portas série"
+
+msgid "Serial-port scan complete: {} result(s); adapter and vehicle remain unverified."
+msgstr "Pesquisa de portas série concluída: {} resultado(s); adaptador e veículo não verificados."
+
+msgid "Could not enumerate serial ports"
+msgstr "Não foi possível enumerar as portas série"
+
+msgid "Port discovery worker unavailable"
+msgstr "Trabalhador de descoberta de portas indisponível"
+
+msgid "Disconnect the active adapter before selecting another"
+msgstr "Desligue o adaptador ativo antes de selecionar outro"
+
+msgid "Invalid or unavailable selection"
+msgstr "Seleção inválida ou indisponível"
+
+msgid "Selection validated; no adapter connection has been opened."
+msgstr "Seleção validada; nenhuma ligação ao adaptador foi aberta."
+
+msgid "Stop the synthetic demo, then validate the selection again"
+msgstr "Pare a demonstração sintética e volte a validar a seleção"
+
+msgid "Validate the current port selection before connecting"
+msgstr "Valide a seleção atual da porta antes de ligar"
+
+msgid "Adapter connection requested; ECU communication is not verified"
+msgstr "Pedido de ligação ao adaptador enviado; a comunicação com a ECU não está verificada"
+
+msgid "Sample requested"
+msgstr "Amostra solicitada"
+
+msgid "Demo worker busy; request again"
+msgstr "Trabalhador da demonstração ocupado; volte a pedir"
+
+msgid "Demo worker unavailable"
+msgstr "Trabalhador da demonstração indisponível"
+
+msgid "Could not start sample request"
+msgstr "Não foi possível iniciar o pedido de amostra"
+
+msgid "Demo stopped"
+msgstr "Demonstração parada"
+
+msgid "Disconnect the adapter before starting synthetic demo"
+msgstr "Desligue o adaptador antes de iniciar a demonstração sintética"
+
+msgid "Could not start demo session"
+msgstr "Não foi possível iniciar a sessão de demonstração"
+
+msgid "Preference snapshot loaded"
+msgstr "Conjunto de preferências carregado"
+
+msgid "No imported preference snapshot is stored"
+msgstr "Não existe um conjunto importado de preferências guardado"
+
+msgid "Preference storage is unavailable"
+msgstr "O armazenamento de preferências não está disponível"
+
+msgid "Saved preferences are corrupt; existing files were preserved. Restore a valid backup if available."
+msgstr "As preferências guardadas estão corrompidas; os ficheiros existentes foram preservados. Restaure uma cópia de segurança válida, se disponível."
+
+msgid "Could not read the saved preference snapshot"
+msgstr "Não foi possível ler o conjunto de preferências guardado"
+
+msgid "The preference file exceeds the allowed size limit"
+msgstr "O ficheiro de preferências excede o limite de tamanho permitido"
+
+msgid "The preference file is not valid JSON"
+msgstr "O ficheiro de preferências não contém JSON válido"
+
+msgid "The preference format or version is unsupported"
+msgstr "O formato ou a versão das preferências não é suportado"
+
+msgid "The preference file contains invalid values"
+msgstr "O ficheiro de preferências contém valores inválidos"
+
+msgid "No valid preference backup is available"
+msgstr "Não existe uma cópia de segurança válida das preferências"
+
+msgid "Preferences could not be saved; the previous file was preserved"
+msgstr "Não foi possível guardar as preferências; o ficheiro anterior foi preservado"
+
+msgid "Language saved: English"
+msgstr "Idioma guardado: inglês"
+
+msgid "Language saved: Portuguese (Portugal)"
+msgstr "Idioma guardado: Português (Portugal)"
+
+msgid "Language changed for this session; it could not be saved"
+msgstr "Idioma alterado nesta sessão; não foi possível guardá-lo"
+
+msgid "Portuguese (Portugal) is active for this session; the preference could not be saved"
+msgstr "O Português (Portugal) está ativo nesta sessão; não foi possível guardar a preferência"
+
+msgid "Language could not be changed; the previous language remains active"
+msgstr "Não foi possível alterar o idioma; mantém-se o idioma anterior"
+
+msgid "The language could not be changed; Portuguese (Portugal) remains active"
+msgstr "Não foi possível alterar o idioma; mantém-se o Português (Portugal)"
+
+msgid "Saved language preference is invalid; its file was preserved. English is active."
+msgstr "A preferência de idioma guardada é inválida; o ficheiro foi preservado. Está ativo o inglês."
+
+msgid "Could not load the saved language. English is active until it can be recovered."
+msgstr "Não foi possível carregar o idioma guardado. O inglês continua ativo até ser possível recuperar a preferência."
+
+msgid "Saved language is unavailable; English is active."
+msgstr "O idioma guardado não está disponível; está ativo o inglês."
+
+msgid "OBSERVED MODE 01 PID 01 — per-ECU readiness; not a vehicle-wide guarantee"
+msgstr "OBSERVADO MODE 01 PID 01 — prontidão por ECU; não é uma garantia para todo o veículo"
+
+msgid "NO DATA — the adapter returned no readiness response"
+msgstr "SEM DADOS — o adaptador não devolveu resposta de prontidão"
+
+msgid "UNSUPPORTED — no probed ECU advertised PID 01; no request was sent"
+msgstr "NÃO SUPORTADO — nenhuma ECU sondada anunciou suporte para o PID 01; não foi enviado qualquer pedido"
+
+msgid "No validated ECU readiness replies"
+msgstr "Não foi validada nenhuma resposta de prontidão da ECU"
+
+msgid "{}: MIL {}; reported DTC count {}"
+msgstr "{}: MIL {}; número de DTC comunicados: {}"
+
+msgid "ON"
+msgstr "ATIVA"
+
+msgid "OFF"
+msgstr "INATIVA"
+
+msgid "Components"
+msgstr "Componentes"
+
+msgid "Fuel System"
+msgstr "Sistema de combustível"
+
+msgid "Misfire"
+msgstr "Falhas de combustão"
+
+msgid "EGR and/or VVT System"
+msgstr "Sistema EGR e/ou VVT"
+
+msgid "Oxygen Sensor Heater"
+msgstr "Aquecedor do sensor de oxigénio"
+
+msgid "Oxygen Sensor"
+msgstr "Sensor de oxigénio"
+
+msgid "Gasoline Particulate Filter"
+msgstr "Filtro de partículas a gasolina"
+
+msgid "Secondary Air System"
+msgstr "Sistema de ar secundário"
+
+msgid "Evaporative System"
+msgstr "Sistema de controlo de emissões evaporativas"
+
+msgid "Heated Catalyst"
+msgstr "Catalisador aquecido"
+
+msgid "Catalyst"
+msgstr "Catalisador"
+
+msgid "PM filter monitoring"
+msgstr "Monitorização do filtro de partículas"
+
+msgid "Exhaust Gas Sensor"
+msgstr "Sensor de gases de escape"
+
+msgid "Reserved"
+msgstr "Reservado"
+
+msgid "Boost Pressure"
+msgstr "Pressão de sobrealimentação"
+
+msgid "NOx/SCR Monitor"
+msgstr "Monitor NOx/SCR"
+
+msgid "NMHC Catalyst"
+msgstr "Catalisador NMHC"
+
+msgid "Unknown"
+msgstr "Desconhecido"
+
+msgid "supported"
+msgstr "suportado"
+
+msgid "unsupported"
+msgstr "não suportado"
+
+msgid "unknown"
+msgstr "desconhecido"
+
+msgid "reported supported; ECU-specific scale unverified; measurement unavailable"
+msgstr "suporte reportado; escala por ECU não verificada, medição indisponível"
+
+msgid "complete"
+msgstr "completo"
+
+msgid "incomplete"
+msgstr "incompleto"
+
+msgid "not applicable"
+msgstr "não aplicável"
+
+msgid "{}: PID 01 unsupported"
+msgstr "{}: PID 01 não suportado"
+
+msgid "SYNTHETIC EXAMPLES — not vehicle data"
+msgstr "EXEMPLOS SINTÉTICOS — não são dados do veículo"
+
+msgid "Select a reported-supported measurement"
+msgstr "Selecionar uma medição indicada como suportada"
+
+msgid "Select a recorded sensor"
+msgstr "Selecionar um sensor registado"
+
+msgid "Engine load"
+msgstr "Carga do motor"
+
+msgid "Coolant temperature"
+msgstr "Temperatura do líquido de refrigeração"
+
+msgid "Vehicle speed"
+msgstr "Velocidade do veículo"
+
+msgid "Intake air temperature"
+msgstr "Temperatura do ar de admissão"
+
+msgid "Intake manifold absolute pressure"
+msgstr "Pressão absoluta do coletor de admissão"
+
+msgid "Mass air flow"
+msgstr "Caudal mássico de ar"
+
+msgid "Throttle position"
+msgstr "Posição do acelerador"
+
+msgid "Readiness PID 01"
+msgstr "Prontidão PID 01"
+
+msgid "Observed PID 00 capability responses"
+msgstr "Respostas de suporte do PID 00 observadas"
+
+msgid "SYNTHETIC — recorded PID 00 capabilities; example only"
+msgstr "SINTÉTICO — capacidades do PID 00 registadas; apenas exemplo"
+
+msgid "Protocol {}: {}"
+msgstr "Protocolo {}: {}"
+
+msgid "Native live reads are not implemented for this protocol"
+msgstr "As leituras live nativas não estão implementadas para este protocolo"
+
+msgid "{}: {} — {}"
+msgstr "{}: {} — {}"
+
+msgid "Synthetic capability fixture rejected"
+msgstr "Fixture sintética de capacidades rejeitada"
+
+msgid "SYNTHETIC recorded {} support"
+msgstr "SINTÉTICO — suporte registado de {}"
+
+msgid "The adapter reset. Reconnect before reading again."
+msgstr "O adaptador reiniciou. Volte a ligar antes de efetuar nova leitura."
+
+msgid "Adapter buffer full; incomplete response discarded. Session closed."
+msgstr "Buffer do adaptador cheio; resposta incompleta descartada. Sessão encerrada."
+
+msgid "Vehicle bus busy. Session closed."
+msgstr "Barramento do veículo ocupado. Sessão encerrada."
+
+msgid "Vehicle bus communication error. Session closed."
+msgstr "Erro de comunicação no barramento do veículo. Sessão encerrada."
+
+msgid "CAN communication error. Session closed."
+msgstr "Erro de comunicação CAN. Sessão encerrada."
+
+msgid "Invalid received data. Session closed."
+msgstr "Dados recebidos inválidos. Sessão encerrada."
+
+msgid "CAN receive error. Session closed."
+msgstr "Erro de receção CAN. Sessão encerrada."
+
+msgid "Adapter electrical feedback error. Session closed."
+msgstr "Erro de realimentação elétrica do adaptador. Sessão encerrada."
+
+msgid "Adapter operation interrupted. Session closed."
+msgstr "Operação do adaptador interrompida. Sessão encerrada."

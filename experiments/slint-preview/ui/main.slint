@@ -1,0 +1,1448 @@
+import { Button, CheckBox, ComboBox, HorizontalBox, ScrollView, VerticalBox } from "std-widgets.slint";
+
+struct LiveTrend {
+    source: string,
+    sample-count: string,
+    sample-singular: bool,
+    minimum: string,
+    maximum: string,
+    latest: string,
+    unit: string,
+    age-seconds: string,
+    age-singular: bool,
+    commands: string,
+}
+
+export enum LiveResultKind {
+    no-validated-readings,
+    value,
+    invalid-measurement,
+    no-reply,
+    unverified-scale,
+}
+
+struct LiveResultRow {
+    source: string,
+    value: string,
+    unit: string,
+    kind: LiveResultKind,
+}
+
+export enum LiveChartInstructionKind {
+    select-measurement,
+    no-successful-reads,
+    trend-available,
+}
+
+struct EcuVinRow {
+    source: string,
+    value: string,
+}
+
+export enum DtcResultKind {
+    no-validated-replies,
+    zero-codes,
+    codes,
+    no-reply,
+}
+
+struct DtcResultRow {
+    source: string,
+    codes: string,
+    omitted: string,
+    kind: DtcResultKind,
+}
+
+export enum ReadinessDisplayStatus {
+    none,
+    observed,
+    no-data,
+    unsupported,
+}
+
+export enum ReadinessDisplayKind {
+    no-validated-replies,
+    ecu-summary,
+    monitor,
+    no-reply,
+    pid-unsupported,
+}
+
+export enum ReadinessMonitorName {
+    components,
+    fuel-system,
+    misfire,
+    egr-vvt-system,
+    oxygen-sensor-heater,
+    oxygen-sensor,
+    gasoline-particulate-filter,
+    secondary-air-system,
+    evaporative-system,
+    heated-catalyst,
+    catalyst,
+    particulate-matter-filter,
+    exhaust-gas-sensor,
+    reserved,
+    boost-pressure,
+    nox-scr-monitor,
+    nmhc-catalyst,
+    unknown,
+}
+
+export enum ReadinessMonitorAvailability {
+    supported,
+    unsupported,
+    unknown,
+}
+
+export enum ReadinessMonitorCompleteness {
+    complete,
+    incomplete,
+    not-applicable,
+    unknown,
+}
+
+struct ReadinessResultRow {
+    source: string,
+    dtc-count: string,
+    mil-on: bool,
+    monitor: ReadinessMonitorName,
+    availability: ReadinessMonitorAvailability,
+    completeness: ReadinessMonitorCompleteness,
+    kind: ReadinessDisplayKind,
+}
+
+export enum CapabilityDetailKind {
+    observed-heading,
+    synthetic-heading,
+    protocol,
+    unsupported-protocol,
+    ecu-support,
+    synthetic-fixture-error,
+}
+
+export enum CapabilityPidName {
+    none,
+    readiness,
+    engine-load,
+    coolant-temperature,
+    engine-speed,
+    vehicle-speed,
+    intake-air-temperature,
+    manifold-absolute-pressure,
+    mass-air-flow,
+    throttle-position,
+}
+
+export enum CapabilitySupportStatus {
+    supported,
+    unsupported,
+    unknown,
+    scale-unverified,
+}
+
+struct CapabilityDetailRow {
+    kind: CapabilityDetailKind,
+    source: string,
+    protocol-number: string,
+    protocol-name: string,
+    pid: CapabilityPidName,
+    status: CapabilitySupportStatus,
+}
+
+struct SensorSupportRow {
+    source: string,
+    status: CapabilitySupportStatus,
+}
+
+export enum UiStatus {
+    none,
+    core-disconnected,
+    core-unexpected-connected,
+    native-disconnected,
+    native-connecting,
+    native-connected-needs-probe,
+    native-probing,
+    native-probe-complete,
+    native-probe-unsupported-protocol,
+    native-reading,
+    native-read-complete,
+    native-disconnecting,
+    native-operation-failed,
+    native-adapter-reset,
+    native-adapter-buffer-full,
+    native-adapter-bus-busy,
+    native-adapter-bus-error,
+    native-adapter-can-error,
+    native-adapter-data-error,
+    native-adapter-rx-error,
+    native-adapter-feedback-error,
+    native-adapter-stopped,
+    native-cancelling,
+    native-waiting-for-shutdown,
+    native-worker-unavailable,
+    native-invalid-state,
+    native-busy,
+    native-sequence-exhausted,
+    native-missing-capability-snapshot,
+    native-unsupported-protocol,
+    native-unsupported-measurement,
+    native-unresolved-live-scale,
+    native-unsupported-readiness,
+    native-shutdown-retrying,
+    native-shutdown-stopping,
+    port-not-scanned,
+    port-scanning,
+    port-start-failed,
+    port-no-results,
+    port-scan-complete,
+    port-enumeration-failed,
+    port-worker-unavailable,
+    selection-none,
+    selection-changed,
+    selection-disconnect-before-select,
+    selection-invalid,
+    selection-validated,
+    selection-stop-demo-first,
+    selection-validate-before-connect,
+    selection-connection-requested,
+    demo-sample-requested,
+    demo-worker-busy,
+    demo-worker-unavailable,
+    demo-sample-failed,
+    demo-stopped,
+    demo-disconnect-first,
+    demo-start-failed,
+    preferences-snapshot-loaded,
+    preferences-snapshot-missing,
+    preferences-storage-unavailable,
+    preferences-snapshot-corrupt,
+    preferences-read-failed,
+    preferences-file-too-large,
+    preferences-malformed,
+    preferences-version-unsupported,
+    preferences-values-invalid,
+    preferences-backup-unavailable,
+    preferences-write-failed,
+    language-english-saved,
+    language-portuguese-saved,
+    language-english-temporary,
+    language-portuguese-temporary,
+    language-english-change-failed,
+    language-portuguese-change-failed,
+    language-saved-preference-invalid,
+    language-saved-preference-unavailable,
+    language-saved-locale-unavailable,
+}
+
+export component PreviewWindow inherits Window {
+    title: @tr("OBDium | Slint preview");
+    preferred-width: 720px;
+    preferred-height: 850px;
+    min-width: 360px;
+    min-height: 480px;
+    in property <bool> demo-active: false;
+    in property <bool> demo-available: false;
+    in property <bool> sample-available: false;
+    in property <string> rpm-text: @tr("Unavailable");
+    in property <int> port-count: 0;
+    in property <UiStatus> core-status-key: UiStatus.core-disconnected;
+    out property <string> core-status: core-status-text(root.core-status-key);
+    in property <UiStatus> demo-status-key: UiStatus.none;
+    out property <string> demo-status: demo-status-text(root.demo-status-key);
+    in property <bool> preferences-import-available: false;
+    in property <bool> preferences-backup-available: false;
+    in property <UiStatus> preferences-status-key: UiStatus.preferences-storage-unavailable;
+    out property <string> preferences-status: preferences-status-text(root.preferences-status-key);
+    in property <string> preferences-detail: "";
+    in-out property <bool> restore-preferences-confirmed: false;
+    in property <UiStatus> native-status-key: UiStatus.native-disconnected;
+    out property <string> native-status: native-status-text(root.native-status-key);
+    in property <bool> native-active: false;
+    in property <bool> connection-ready: false;
+    in property <bool> probe-available: false;
+    in property <bool> live-selection-available: false;
+    in property <bool> live-read-available: false;
+    in property <bool> dtc-read-available: false;
+    in property <bool> readiness-read-available: false;
+    in property <bool> disconnect-available: false;
+    in property <bool> cancel-available: false;
+    in property <[CapabilityDetailRow]> native-capability-rows;
+    out property <int> native-capability-row-count: root.native-capability-rows.length;
+    out property <string> native-capability-row-zero: root.native-capability-rows.length > 0 ? capability-detail-row-text(root.native-capability-rows[0]) : "";
+    out property <string> native-capability-row-one: root.native-capability-rows.length > 1 ? capability-detail-row-text(root.native-capability-rows[1]) : "";
+    out property <string> native-capability-row-last: root.native-capability-rows.length > 0 ? capability-detail-row-text(root.native-capability-rows[root.native-capability-rows.length - 1]) : "";
+    out property <string> native-capability-row-penultimate: root.native-capability-rows.length > 1 ? capability-detail-row-text(root.native-capability-rows[root.native-capability-rows.length - 2]) : "";
+    in property <bool> native-capability-age-present: false;
+    in property <string> native-capability-age-value: "";
+    in property <bool> native-capability-age-singular: false;
+    out property <string> native-capability-age-description: readiness-age-text(root.native-capability-age-present, root.native-capability-age-value, root.native-capability-age-singular);
+    in property <[CapabilityDetailRow]> demo-capability-rows;
+    out property <int> demo-capability-row-count: root.demo-capability-rows.length;
+    out property <string> demo-capability-row-zero: root.demo-capability-rows.length > 0 ? capability-detail-row-text(root.demo-capability-rows[0]) : "";
+    out property <string> demo-capability-row-two: root.demo-capability-rows.length > 2 ? capability-detail-row-text(root.demo-capability-rows[2]) : "";
+    out property <string> demo-capability-row-five: root.demo-capability-rows.length > 5 ? capability-detail-row-text(root.demo-capability-rows[5]) : "";
+    out property <string> demo-capability-row-ten: root.demo-capability-rows.length > 10 ? capability-detail-row-text(root.demo-capability-rows[10]) : "";
+    out property <string> demo-capability-row-fourteen: root.demo-capability-rows.length > 14 ? capability-detail-row-text(root.demo-capability-rows[14]) : "";
+    out property <string> synthetic-preview-heading: @tr("SYNTHETIC EXAMPLES — not vehicle data");
+    out property <string> live-pid-select-label: @tr("Select a reported-supported measurement");
+    out property <string> demo-sensor-select-label: @tr("Select a recorded sensor");
+    out property <string> engine-load-label: @tr("Engine load");
+    out property <string> coolant-temperature-label: @tr("Coolant temperature");
+    out property <string> engine-speed-label: @tr("Engine speed");
+    out property <string> vehicle-speed-label: @tr("Vehicle speed");
+    out property <string> intake-air-temperature-label: @tr("Intake air temperature");
+    out property <string> manifold-absolute-pressure-label: @tr("Intake manifold absolute pressure");
+    out property <string> mass-air-flow-label: @tr("Mass air flow");
+    out property <string> throttle-position-label: @tr("Throttle position");
+    in property <[string]> live-names;
+    in-out property <int> live-index: 0;
+    in property <bool> live-result-present: false;
+    in property <int> live-result-pid-index: -1;
+    in property <[LiveResultRow]> live-result-rows;
+    out property <string> live-result-safety-heading: root.live-result-present ? @tr("OBSERVED RESPONSE — not a liveness guarantee") : "";
+    out property <string> live-result-heading: live-result-heading-text(root.live-result-pid-index);
+    out property <int> live-result-row-count: root.live-result-rows.length;
+    out property <string> live-result-row-zero: root.live-result-rows.length > 0 ? live-result-row-text(root.live-result-rows[0]) : "";
+    out property <string> live-result-row-one: root.live-result-rows.length > 1 ? live-result-row-text(root.live-result-rows[1]) : "";
+    in property <bool> live-age-present: false;
+    in property <string> live-age-value: "";
+    in property <bool> live-age-singular: false;
+    out property <string> live-age-description: live-age-text(root.live-age-present, root.live-age-value, root.live-age-singular);
+    in property <LiveChartInstructionKind> live-chart-instruction-key: LiveChartInstructionKind.select-measurement;
+    in property <bool> live-chart-capacity-reached: false;
+    in property <bool> live-chart-conversion-failed: false;
+    out property <string> live-chart-instruction: live-chart-instruction-text(root.live-chart-instruction-key);
+    out property <string> live-chart-capacity-warning: root.live-chart-capacity-reached ? @tr("History capacity reached; some ECU/PID series may be omitted.") : "";
+    out property <string> live-chart-conversion-warning: root.live-chart-conversion-failed ? @tr("A trend was omitted because its stored unit or converted value was invalid.") : "";
+    in property <[LiveTrend]> live-trends;
+    out property <int> live-trend-count: root.live-trends.length;
+    out property <string> live-trend-zero: root.live-trends.length > 0 ? live-trend-summary(root.live-trends[0]) : "";
+    in property <bool> native-dtc-result-present: false;
+    in property <int> native-dtc-service-index: -1;
+    in property <[DtcResultRow]> native-dtc-rows;
+    in property <bool> native-dtc-age-present: false;
+    in property <string> native-dtc-age-value: "";
+    in property <bool> native-dtc-age-singular: false;
+    out property <string> native-dtc-safety-heading: root.native-dtc-result-present ? @tr("OBSERVED RESPONSE — not a complete vehicle health report") : "";
+    out property <string> native-dtc-heading: dtc-heading-text(root.native-dtc-service-index);
+    out property <int> native-dtc-row-count: root.native-dtc-rows.length;
+    out property <string> native-dtc-row-zero: root.native-dtc-rows.length > 0 ? dtc-row-text(root.native-dtc-rows[0]) : "";
+    out property <string> native-dtc-row-one: root.native-dtc-rows.length > 1 ? dtc-row-text(root.native-dtc-rows[1]) : "";
+    out property <string> native-dtc-row-two: root.native-dtc-rows.length > 2 ? dtc-row-text(root.native-dtc-rows[2]) : "";
+    in property <ReadinessDisplayStatus> native-readiness-status-key: ReadinessDisplayStatus.none;
+    in property <[ReadinessResultRow]> native-readiness-rows;
+    in property <bool> native-readiness-age-present: false;
+    in property <string> native-readiness-age-value: "";
+    in property <bool> native-readiness-age-singular: false;
+    out property <string> native-readiness-heading: readiness-heading-text(root.native-readiness-status-key);
+    out property <int> native-readiness-row-count: root.native-readiness-rows.length;
+    out property <string> native-readiness-row-zero: root.native-readiness-rows.length > 0 ? readiness-row-text(root.native-readiness-rows[0]) : "";
+    out property <string> native-readiness-row-one: root.native-readiness-rows.length > 1 ? readiness-row-text(root.native-readiness-rows[1]) : "";
+    out property <string> native-readiness-row-three: root.native-readiness-rows.length > 3 ? readiness-row-text(root.native-readiness-rows[3]) : "";
+    out property <string> native-readiness-age-description: readiness-age-text(root.native-readiness-age-present, root.native-readiness-age-value, root.native-readiness-age-singular);
+    in property <bool> vin-read-available: false;
+    in property <bool> vin-result-present: false;
+    in property <bool> vin-no-data: false;
+    in property <string> vin-age-value: "";
+    in property <bool> vin-age-singular: false;
+    in property <[EcuVinRow]> vin-replies;
+    in property <[string]> vin-missing-sources;
+    in property <string> diagnostic-preview: "";
+    in property <[string]> sensor-names;
+    in property <int> sensor-index: -1;
+    in property <CapabilityPidName> sensor-pid-name: CapabilityPidName.none;
+    in property <[SensorSupportRow]> sensor-support-rows;
+    out property <string> sensor-detail-heading: root.sensor-index >= 0 ? @tr("SYNTHETIC recorded {} support", capability-pid-name-text(root.sensor-pid-name)) : "";
+    out property <int> sensor-support-row-count: root.sensor-support-rows.length;
+    out property <string> sensor-support-row-zero: root.sensor-support-rows.length > 0 ? sensor-support-row-text(root.sensor-support-rows[0]) : "";
+    out property <string> sensor-support-row-one: root.sensor-support-rows.length > 1 ? sensor-support-row-text(root.sensor-support-rows[1]) : "";
+    callback inspect-sensor(int);
+    in property <int> dtc-service-index: -1;
+    in property <[DtcResultRow]> dtc-rows;
+    out property <string> dtc-example-heading: root.demo-active && root.dtc-service-index >= 0 ? @tr("SYNTHETIC EXAMPLE — not vehicle data") : "";
+    out property <string> dtc-heading: dtc-heading-text(root.dtc-service-index);
+    out property <int> dtc-row-count: root.dtc-rows.length;
+    out property <string> dtc-row-zero: root.dtc-rows.length > 0 ? dtc-row-text(root.dtc-rows[0]) : "";
+    out property <string> dtc-row-one: root.dtc-rows.length > 1 ? dtc-row-text(root.dtc-rows[1]) : "";
+    out property <string> dtc-row-two: root.dtc-rows.length > 2 ? dtc-row-text(root.dtc-rows[2]) : "";
+    callback inspect-dtc(int);
+    in property <bool> port-scan-available: false;
+    in property <UiStatus> port-status-key: UiStatus.port-not-scanned;
+    out property <string> port-status: port-status-text(root.port-status-key, root.port-count);
+    in property <string> port-detail: "";
+    in property <[string]> port-names;
+    in-out property <int> port-index: -1;
+    in property <bool> selection-available: false;
+    in-out property <UiStatus> selection-status-key: UiStatus.selection-none;
+    out property <string> selection-status: selection-status-text(root.selection-status-key);
+    in-out property <string> selection-detail: "";
+    in-out property <int> language-index: 0;
+    in property <UiStatus> language-status-key: UiStatus.none;
+    out property <string> language-status: language-status-text(root.language-status-key);
+    out property <string> localization-probe: @tr("Native desktop migration preview");
+
+    pure function dtc-heading-text(service-index: int) -> string {
+        if (service-index == 0) {
+            return @tr("Confirmed DTCs — observed responses");
+        }
+        if (service-index == 1) {
+            return @tr("Pending DTCs — observed responses");
+        }
+        if (service-index == 2) {
+            return @tr("Permanent DTCs — observed responses");
+        }
+        return "";
+    }
+
+    pure function dtc-row-text(row: DtcResultRow) -> string {
+        if (row.kind == DtcResultKind.no-validated-replies) {
+            return @tr("No validated ECU replies");
+        }
+        if (row.kind == DtcResultKind.zero-codes) {
+            return @tr("{}: Zero codes reported", row.source);
+        }
+        if (row.kind == DtcResultKind.codes) {
+            if (row.omitted == "") {
+                return @tr("{}: {}", row.source, row.codes);
+            }
+            return @tr("{}: {} (+{} more)", row.source, row.codes, row.omitted);
+        }
+        if (row.kind == DtcResultKind.no-reply) {
+            return @tr("{}: no reply", row.source);
+        }
+        return "";
+    }
+
+    pure function readiness-heading-text(status: ReadinessDisplayStatus) -> string {
+        if (status == ReadinessDisplayStatus.observed) {
+            return @tr("OBSERVED MODE 01 PID 01 — per-ECU readiness; not a vehicle-wide guarantee");
+        }
+        if (status == ReadinessDisplayStatus.no-data) {
+            return @tr("NO DATA — the adapter returned no readiness response");
+        }
+        if (status == ReadinessDisplayStatus.unsupported) {
+            return @tr("UNSUPPORTED — no probed ECU advertised PID 01; no request was sent");
+        }
+        return "";
+    }
+
+    pure function readiness-monitor-name-text(name: ReadinessMonitorName) -> string {
+        if (name == ReadinessMonitorName.components) {
+            return @tr("Components");
+        }
+        if (name == ReadinessMonitorName.fuel-system) {
+            return @tr("Fuel System");
+        }
+        if (name == ReadinessMonitorName.misfire) {
+            return @tr("Misfire");
+        }
+        if (name == ReadinessMonitorName.egr-vvt-system) {
+            return @tr("EGR and/or VVT System");
+        }
+        if (name == ReadinessMonitorName.oxygen-sensor-heater) {
+            return @tr("Oxygen Sensor Heater");
+        }
+        if (name == ReadinessMonitorName.oxygen-sensor) {
+            return @tr("Oxygen Sensor");
+        }
+        if (name == ReadinessMonitorName.gasoline-particulate-filter) {
+            return @tr("Gasoline Particulate Filter");
+        }
+        if (name == ReadinessMonitorName.secondary-air-system) {
+            return @tr("Secondary Air System");
+        }
+        if (name == ReadinessMonitorName.evaporative-system) {
+            return @tr("Evaporative System");
+        }
+        if (name == ReadinessMonitorName.heated-catalyst) {
+            return @tr("Heated Catalyst");
+        }
+        if (name == ReadinessMonitorName.catalyst) {
+            return @tr("Catalyst");
+        }
+        if (name == ReadinessMonitorName.particulate-matter-filter) {
+            return @tr("PM filter monitoring");
+        }
+        if (name == ReadinessMonitorName.exhaust-gas-sensor) {
+            return @tr("Exhaust Gas Sensor");
+        }
+        if (name == ReadinessMonitorName.reserved) {
+            return @tr("Reserved");
+        }
+        if (name == ReadinessMonitorName.boost-pressure) {
+            return @tr("Boost Pressure");
+        }
+        if (name == ReadinessMonitorName.nox-scr-monitor) {
+            return @tr("NOx/SCR Monitor");
+        }
+        if (name == ReadinessMonitorName.nmhc-catalyst) {
+            return @tr("NMHC Catalyst");
+        }
+        return @tr("Unknown");
+    }
+
+    pure function readiness-availability-text(availability: ReadinessMonitorAvailability) -> string {
+        if (availability == ReadinessMonitorAvailability.supported) {
+            return @tr("supported");
+        }
+        if (availability == ReadinessMonitorAvailability.unsupported) {
+            return @tr("unsupported");
+        }
+        return @tr("unknown");
+    }
+
+    pure function readiness-completeness-text(completeness: ReadinessMonitorCompleteness) -> string {
+        if (completeness == ReadinessMonitorCompleteness.complete) {
+            return @tr("complete");
+        }
+        if (completeness == ReadinessMonitorCompleteness.incomplete) {
+            return @tr("incomplete");
+        }
+        if (completeness == ReadinessMonitorCompleteness.not-applicable) {
+            return @tr("not applicable");
+        }
+        return @tr("unknown");
+    }
+
+    pure function readiness-row-text(row: ReadinessResultRow) -> string {
+        if (row.kind == ReadinessDisplayKind.no-validated-replies) {
+            return @tr("No validated ECU readiness replies");
+        }
+        if (row.kind == ReadinessDisplayKind.ecu-summary) {
+            return @tr(
+                "{}: MIL {}; reported DTC count {}",
+                row.source,
+                row.mil-on ? @tr("ON") : @tr("OFF"),
+                row.dtc-count
+            );
+        }
+        if (row.kind == ReadinessDisplayKind.monitor) {
+            return @tr(
+                "{}: {}, {}",
+                readiness-monitor-name-text(row.monitor),
+                readiness-availability-text(row.availability),
+                readiness-completeness-text(row.completeness)
+            );
+        }
+        if (row.kind == ReadinessDisplayKind.no-reply) {
+            return @tr("{}: no reply", row.source);
+        }
+        if (row.kind == ReadinessDisplayKind.pid-unsupported) {
+            return @tr("{}: PID 01 unsupported", row.source);
+        }
+        return "";
+    }
+
+    pure function readiness-age-text(present: bool, value: string, singular: bool) -> string {
+        if (!present) {
+            return "";
+        }
+        if (singular) {
+            return @tr("Response batch completed {} second ago", value);
+        }
+        return @tr("Response batch completed {} seconds ago", value);
+    }
+
+    pure function capability-pid-name-text(pid: CapabilityPidName) -> string {
+        if (pid == CapabilityPidName.readiness) {
+            return @tr("Readiness PID 01");
+        }
+        if (pid == CapabilityPidName.engine-load) {
+            return @tr("Engine load");
+        }
+        if (pid == CapabilityPidName.coolant-temperature) {
+            return @tr("Coolant temperature");
+        }
+        if (pid == CapabilityPidName.engine-speed) {
+            return @tr("Engine speed");
+        }
+        if (pid == CapabilityPidName.vehicle-speed) {
+            return @tr("Vehicle speed");
+        }
+        if (pid == CapabilityPidName.intake-air-temperature) {
+            return @tr("Intake air temperature");
+        }
+        if (pid == CapabilityPidName.manifold-absolute-pressure) {
+            return @tr("Intake manifold absolute pressure");
+        }
+        if (pid == CapabilityPidName.mass-air-flow) {
+            return @tr("Mass air flow");
+        }
+        if (pid == CapabilityPidName.throttle-position) {
+            return @tr("Throttle position");
+        }
+        return "";
+    }
+
+    pure function capability-support-text(status: CapabilitySupportStatus) -> string {
+        if (status == CapabilitySupportStatus.supported) {
+            return @tr("supported");
+        }
+        if (status == CapabilitySupportStatus.unsupported) {
+            return @tr("unsupported");
+        }
+        if (status == CapabilitySupportStatus.scale-unverified) {
+            return @tr("reported supported; ECU-specific scale unverified; measurement unavailable");
+        }
+        return @tr("unknown");
+    }
+
+    pure function capability-detail-row-text(row: CapabilityDetailRow) -> string {
+        if (row.kind == CapabilityDetailKind.observed-heading) {
+            return @tr("Observed PID 00 capability responses");
+        }
+        if (row.kind == CapabilityDetailKind.synthetic-heading) {
+            return @tr("SYNTHETIC — recorded PID 00 capabilities; example only");
+        }
+        if (row.kind == CapabilityDetailKind.protocol) {
+            return @tr("Protocol {}: {}", row.protocol-number, row.protocol-name);
+        }
+        if (row.kind == CapabilityDetailKind.unsupported-protocol) {
+            return @tr("Native live reads are not implemented for this protocol");
+        }
+        if (row.kind == CapabilityDetailKind.ecu-support) {
+            return @tr("{}: {} — {}", row.source, capability-pid-name-text(row.pid), capability-support-text(row.status));
+        }
+        if (row.kind == CapabilityDetailKind.synthetic-fixture-error) {
+            return @tr("Synthetic capability fixture rejected");
+        }
+        return "";
+    }
+
+    pure function sensor-support-row-text(row: SensorSupportRow) -> string {
+        return @tr("{}: {}", row.source, capability-support-text(row.status));
+    }
+
+    pure function live-result-heading-text(pid-index: int) -> string {
+        if (pid-index == 0) {
+            return @tr("Engine load — observed responses");
+        }
+        if (pid-index == 1) {
+            return @tr("Coolant temperature — observed responses");
+        }
+        if (pid-index == 2) {
+            return @tr("Engine speed — observed responses");
+        }
+        if (pid-index == 3) {
+            return @tr("Vehicle speed — observed responses");
+        }
+        if (pid-index == 4) {
+            return @tr("Intake air temperature — observed responses");
+        }
+        if (pid-index == 5) {
+            return @tr("Intake manifold absolute pressure — observed responses");
+        }
+        if (pid-index == 6) {
+            return @tr("Mass air flow — observed responses");
+        }
+        if (pid-index == 7) {
+            return @tr("Throttle position — observed responses");
+        }
+        return "";
+    }
+
+    pure function live-result-row-text(row: LiveResultRow) -> string {
+        if (row.kind == LiveResultKind.no-validated-readings) {
+            return @tr("No validated ECU readings");
+        }
+        if (row.kind == LiveResultKind.value) {
+            return @tr("{}: {} {}", row.source, row.value, row.unit);
+        }
+        if (row.kind == LiveResultKind.invalid-measurement) {
+            return @tr("{}: invalid measurement", row.source);
+        }
+        if (row.kind == LiveResultKind.no-reply) {
+            return @tr("{}: no reply", row.source);
+        }
+        if (row.kind == LiveResultKind.unverified-scale) {
+            return @tr("Measurement unavailable until its ECU-specific scale is verified");
+        }
+        return "";
+    }
+
+    pure function live-age-text(present: bool, value: string, singular: bool) -> string {
+        if (!present) {
+            return "";
+        }
+        if (singular) {
+            return @tr("Response batch completed {} second ago", value);
+        }
+        return @tr("Response batch completed {} seconds ago", value);
+    }
+
+    pure function live-chart-instruction-text(instruction: LiveChartInstructionKind) -> string {
+        if (instruction == LiveChartInstructionKind.select-measurement) {
+            return @tr("Select a reported-supported measurement to view its read history.");
+        }
+        if (instruction == LiveChartInstructionKind.no-successful-reads) {
+            return @tr("No successful reads yet. Request the same value again to build a trend.");
+        }
+        if (instruction == LiveChartInstructionKind.trend-available) {
+            return @tr("Trend from explicit one-shot reads. Each ECU has its own vertical scale; points run oldest to newest.");
+        }
+        return "";
+    }
+
+    pure function live-trend-age-text(trend: LiveTrend) -> string {
+        if (trend.age-singular) {
+            return @tr("{} second ago", trend.age-seconds);
+        }
+        return @tr("{} seconds ago", trend.age-seconds);
+    }
+
+    pure function live-trend-summary(trend: LiveTrend) -> string {
+        if (trend.sample-singular) {
+            return @tr("1 sample; min {}; max {}; latest {} {} ({})", trend.minimum, trend.maximum, trend.latest, trend.unit, live-trend-age-text(trend));
+        }
+        return @tr("{} samples; min {}; max {}; latest {} {} ({})", trend.sample-count, trend.minimum, trend.maximum, trend.latest, trend.unit, live-trend-age-text(trend));
+    }
+
+    pure function core-status-text(status: UiStatus) -> string {
+        if (status == UiStatus.core-disconnected) {
+            return @tr("Core: initialized, disconnected");
+        }
+        if (status == UiStatus.core-unexpected-connected) {
+            return @tr("Core: unexpected connected state");
+        }
+        return "";
+    }
+
+    pure function preferences-status-text(status: UiStatus) -> string {
+        if (status == UiStatus.preferences-snapshot-loaded) {
+            return @tr("Preference snapshot loaded");
+        }
+        if (status == UiStatus.preferences-snapshot-missing) {
+            return @tr("No imported preference snapshot is stored");
+        }
+        if (status == UiStatus.preferences-storage-unavailable) {
+            return @tr("Preference storage is unavailable");
+        }
+        if (status == UiStatus.preferences-snapshot-corrupt) {
+            return @tr("Saved preferences are corrupt; existing files were preserved. Restore a valid backup if available.");
+        }
+        if (status == UiStatus.preferences-read-failed) {
+            return @tr("Could not read the saved preference snapshot");
+        }
+        if (status == UiStatus.preferences-file-too-large) {
+            return @tr("The preference file exceeds the allowed size limit");
+        }
+        if (status == UiStatus.preferences-malformed) {
+            return @tr("The preference file is not valid JSON");
+        }
+        if (status == UiStatus.preferences-version-unsupported) {
+            return @tr("The preference format or version is unsupported");
+        }
+        if (status == UiStatus.preferences-values-invalid) {
+            return @tr("The preference file contains invalid values");
+        }
+        if (status == UiStatus.preferences-backup-unavailable) {
+            return @tr("No valid preference backup is available");
+        }
+        if (status == UiStatus.preferences-write-failed) {
+            return @tr("Preferences could not be saved; the previous file was preserved");
+        }
+        return "";
+    }
+
+    pure function language-status-text(status: UiStatus) -> string {
+        if (status == UiStatus.language-english-saved) {
+            return @tr("Language saved: English");
+        }
+        if (status == UiStatus.language-portuguese-saved) {
+            return @tr("Language saved: Portuguese (Portugal)");
+        }
+        if (status == UiStatus.language-english-temporary) {
+            return @tr("Language changed for this session; it could not be saved");
+        }
+        if (status == UiStatus.language-portuguese-temporary) {
+            return @tr("Portuguese (Portugal) is active for this session; the preference could not be saved");
+        }
+        if (status == UiStatus.language-english-change-failed) {
+            return @tr("Language could not be changed; the previous language remains active");
+        }
+        if (status == UiStatus.language-portuguese-change-failed) {
+            return @tr("The language could not be changed; Portuguese (Portugal) remains active");
+        }
+        if (status == UiStatus.language-saved-preference-invalid) {
+            return @tr("Saved language preference is invalid; its file was preserved. English is active.");
+        }
+        if (status == UiStatus.language-saved-preference-unavailable) {
+            return @tr("Could not load the saved language. English is active until it can be recovered.");
+        }
+        if (status == UiStatus.language-saved-locale-unavailable) {
+            return @tr("Saved language is unavailable; English is active.");
+        }
+        return "";
+    }
+
+    pure function native-status-text(status: UiStatus) -> string {
+        if (status == UiStatus.native-disconnected) {
+            return @tr("Native session: disconnected; no vehicle communication observed");
+        }
+        if (status == UiStatus.native-connecting) {
+            return @tr("Connecting to the selected adapter; ECU communication is not verified");
+        }
+        if (status == UiStatus.native-connected-needs-probe) {
+            return @tr("Adapter configured; ECU communication is not verified. Probe explicitly.");
+        }
+        if (status == UiStatus.native-probing) {
+            return @tr("Reading protocol and PID capabilities once…");
+        }
+        if (status == UiStatus.native-probe-complete) {
+            return @tr("Capability responses observed; this does not guarantee current vehicle liveness");
+        }
+        if (status == UiStatus.native-probe-unsupported-protocol) {
+            return @tr("Capability responses observed; native live reads support classic CAN only");
+        }
+        if (status == UiStatus.native-reading) {
+            return @tr("Waiting for the requested read-only response…");
+        }
+        if (status == UiStatus.native-read-complete) {
+            return @tr("Response observed; results below are not a complete vehicle health report");
+        }
+        if (status == UiStatus.native-disconnecting) {
+            return @tr("Closing adapter session and clearing observed results…");
+        }
+        if (status == UiStatus.native-operation-failed) {
+            return @tr("Operation failed; results cleared and the adapter session is closed");
+        }
+        if (status == UiStatus.native-adapter-reset) {
+            return @tr("The adapter reset. Reconnect before reading again.");
+        }
+        if (status == UiStatus.native-adapter-buffer-full) {
+            return @tr("Adapter buffer full; incomplete response discarded. Session closed.");
+        }
+        if (status == UiStatus.native-adapter-bus-busy) {
+            return @tr("Vehicle bus busy. Session closed.");
+        }
+        if (status == UiStatus.native-adapter-bus-error) {
+            return @tr("Vehicle bus communication error. Session closed.");
+        }
+        if (status == UiStatus.native-adapter-can-error) {
+            return @tr("CAN communication error. Session closed.");
+        }
+        if (status == UiStatus.native-adapter-data-error) {
+            return @tr("Invalid received data. Session closed.");
+        }
+        if (status == UiStatus.native-adapter-rx-error) {
+            return @tr("CAN receive error. Session closed.");
+        }
+        if (status == UiStatus.native-adapter-feedback-error) {
+            return @tr("Adapter electrical feedback error. Session closed.");
+        }
+        if (status == UiStatus.native-adapter-stopped) {
+            return @tr("Adapter operation interrupted. Session closed.");
+        }
+        if (status == UiStatus.native-cancelling) {
+            return @tr("Cancelling the operation and closing the adapter session…");
+        }
+        if (status == UiStatus.native-waiting-for-shutdown) {
+            return @tr("Waiting for the native worker to stop before closing…");
+        }
+        if (status == UiStatus.native-worker-unavailable) {
+            return @tr("Native diagnostic worker unavailable; no result is current");
+        }
+        if (status == UiStatus.native-invalid-state) {
+            return @tr("Request rejected in the current session state");
+        }
+        if (status == UiStatus.native-busy) {
+            return @tr("Native diagnostic worker is busy");
+        }
+        if (status == UiStatus.native-sequence-exhausted) {
+            return @tr("Session request limit reached; reconnect required");
+        }
+        if (status == UiStatus.native-missing-capability-snapshot) {
+            return @tr("Probe capabilities before reading");
+        }
+        if (status == UiStatus.native-unsupported-protocol) {
+            return @tr("Native live reads support classic CAN only");
+        }
+        if (status == UiStatus.native-unsupported-measurement) {
+            return @tr("Measurement was not reported as supported");
+        }
+        if (status == UiStatus.native-unresolved-live-scale) {
+            return @tr("Measurement is unavailable until its ECU-specific scale is verified");
+        }
+        if (status == UiStatus.native-unsupported-readiness) {
+            return @tr("No responding ECU reported readiness PID 01 as supported");
+        }
+        if (status == UiStatus.native-shutdown-retrying) {
+            return @tr("Worker stopped; retrying desktop shutdown safely…");
+        }
+        if (status == UiStatus.native-shutdown-stopping) {
+            return @tr("Stopping the native worker before closing; please wait…");
+        }
+        return "";
+    }
+
+    pure function port-status-text(status: UiStatus, port-count: int) -> string {
+        if (status == UiStatus.port-not-scanned) {
+            return @tr("Serial ports not scanned");
+        }
+        if (status == UiStatus.port-scanning) {
+            return @tr("Enumerating serial ports…");
+        }
+        if (status == UiStatus.port-start-failed) {
+            return @tr("Could not start port discovery");
+        }
+        if (status == UiStatus.port-no-results) {
+            return @tr("No serial ports reported");
+        }
+        if (status == UiStatus.port-scan-complete) {
+            return @tr("Serial-port scan complete: {} result(s); adapter and vehicle remain unverified.", port-count);
+        }
+        if (status == UiStatus.port-enumeration-failed) {
+            return @tr("Could not enumerate serial ports");
+        }
+        if (status == UiStatus.port-worker-unavailable) {
+            return @tr("Port discovery worker unavailable");
+        }
+        return "";
+    }
+
+    pure function selection-status-text(status: UiStatus) -> string {
+        if (status == UiStatus.selection-none) {
+            return @tr("No connection target selected");
+        }
+        if (status == UiStatus.selection-changed) {
+            return @tr("Selection changed; validate again");
+        }
+        if (status == UiStatus.selection-disconnect-before-select) {
+            return @tr("Disconnect the active adapter before selecting another");
+        }
+        if (status == UiStatus.selection-invalid) {
+            return @tr("Invalid or unavailable selection");
+        }
+        if (status == UiStatus.selection-validated) {
+            return @tr("Selection validated; no adapter connection has been opened.");
+        }
+        if (status == UiStatus.selection-stop-demo-first) {
+            return @tr("Stop the synthetic demo, then validate the selection again");
+        }
+        if (status == UiStatus.selection-validate-before-connect) {
+            return @tr("Validate the current port selection before connecting");
+        }
+        if (status == UiStatus.selection-connection-requested) {
+            return @tr("Adapter connection requested; ECU communication is not verified");
+        }
+        return "";
+    }
+
+    pure function demo-status-text(status: UiStatus) -> string {
+        if (status == UiStatus.none) {
+            return "";
+        }
+        if (status == UiStatus.demo-sample-requested) {
+            return @tr("Sample requested");
+        }
+        if (status == UiStatus.demo-worker-busy) {
+            return @tr("Demo worker busy; request again");
+        }
+        if (status == UiStatus.demo-worker-unavailable) {
+            return @tr("Demo worker unavailable");
+        }
+        if (status == UiStatus.demo-sample-failed) {
+            return @tr("Could not start sample request");
+        }
+        if (status == UiStatus.demo-stopped) {
+            return @tr("Demo stopped");
+        }
+        if (status == UiStatus.demo-disconnect-first) {
+            return @tr("Disconnect the adapter before starting synthetic demo");
+        }
+        if (status == UiStatus.demo-start-failed) {
+            return @tr("Could not start demo session");
+        }
+        return "";
+    }
+
+    callback prepare-connection(int, int, int);
+    callback invalidate-connection-selection();
+    callback connect-adapter();
+    callback probe-adapter();
+    callback select-live-pid(int);
+    callback read-live(int);
+    callback read-dtcs(int);
+    callback read-readiness();
+    callback read-vin();
+    callback disconnect-adapter();
+    callback cancel-operation();
+    callback scan-ports();
+    callback toggle-demo();
+    callback request-sample();
+    callback import-preferences();
+    callback restore-preferences();
+    callback select-language(int);
+
+    ScrollView {
+        VerticalBox {
+            padding: 24px;
+            spacing: 16px;
+            Text { text: @tr("Language"); }
+            ComboBox {
+                model: ["English", "Português (Portugal)"];
+                current-index <=> root.language-index;
+                accessible-role: combobox;
+                accessible-label: @tr("Language");
+                selected(value) => { root.select-language(self.current-index); }
+            }
+            Text {
+                text: root.language-status;
+                wrap: word-wrap;
+            }
+            Text {
+                text: "OBDium";
+                font-size: 28px;
+            }
+            Text {
+                text: root.localization-probe;
+                font-size: 18px;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.demo-active ? @tr("SYNTHETIC DEMO — no vehicle connected") : @tr("DISCONNECTED — no vehicle connected");
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.core-status;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.native-status;
+                wrap: word-wrap;
+            }
+            if root.native-capability-rows.length > 0 : VerticalBox {
+                spacing: 3px;
+                for row in root.native-capability-rows : Text {
+                    text: root.capability-detail-row-text(row);
+                    wrap: word-wrap;
+                }
+                if root.native-capability-age-present : Text {
+                    text: root.native-capability-age-description;
+                    wrap: word-wrap;
+                }
+            }
+            ComboBox {
+                model: root.live-names;
+                current-index <=> root.live-index;
+                enabled: root.live-selection-available;
+                accessible-role: combobox;
+                accessible-label: @tr("Live parameter");
+                selected(value) => { root.select-live-pid(self.current-index); }
+            }
+            Button {
+                text: @tr("Read selected live value once");
+                enabled: root.live-read-available && root.live-index > 0;
+                accessible-role: button;
+                accessible-label: self.text;
+                clicked => { root.read-live(root.live-index); }
+            }
+            if root.live-result-present : VerticalBox {
+                spacing: 4px;
+                Text {
+                    text: root.live-result-safety-heading;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: root.live-result-heading;
+                    font-size: 16px;
+                    wrap: word-wrap;
+                }
+                for row in root.live-result-rows: Text {
+                    text: root.live-result-row-text(row);
+                    wrap: word-wrap;
+                }
+                if root.live-age-present : Text {
+                    text: root.live-age-description;
+                    wrap: word-wrap;
+                }
+            }
+            if root.native-active : Text {
+                text: @tr("Recent live trend");
+                font-size: 18px;
+            }
+            if root.native-active : VerticalBox {
+                spacing: 8px;
+                Text {
+                    text: root.live-chart-instruction;
+                    wrap: word-wrap;
+                }
+                if root.live-chart-capacity-reached : Text {
+                    text: root.live-chart-capacity-warning;
+                    wrap: word-wrap;
+                }
+                if root.live-chart-conversion-failed : Text {
+                    text: root.live-chart-conversion-warning;
+                    wrap: word-wrap;
+                }
+                for trend in root.live-trends: VerticalBox {
+                    spacing: 4px;
+                    Text {
+                        text: trend.source;
+                        font-size: 15px;
+                    }
+                    Rectangle {
+                        width: 100%;
+                        height: 144px;
+                        background: #171a20;
+                        Path {
+                            x: 8px;
+                            y: 8px;
+                            width: parent.width - 16px;
+                            height: parent.height - 16px;
+                            fit: fill;
+                            viewbox-width: 100;
+                            viewbox-height: 100;
+                            clip: true;
+                            commands: "M 0 25 L 100 25 M 0 50 L 100 50 M 0 75 L 100 75";
+                            stroke: #444a55;
+                            stroke-width: 0.5px;
+                            fill: transparent;
+                        }
+                        Path {
+                            x: 8px;
+                            y: 8px;
+                            width: parent.width - 16px;
+                            height: parent.height - 16px;
+                            fit: fill;
+                            viewbox-width: 100;
+                            viewbox-height: 100;
+                            clip: true;
+                            commands: trend.commands;
+                            stroke: #69b7ff;
+                            stroke-width: 2px;
+                            stroke-line-cap: round;
+                            stroke-line-join: round;
+                            fill: transparent;
+                        }
+                    }
+                    HorizontalBox {
+                        Text { text: @tr("Oldest"); }
+                        Text {
+                            text: @tr("Newest");
+                            horizontal-alignment: right;
+                        }
+                    }
+                    Text {
+                        text: root.live-trend-summary(trend);
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            dtc-choice := ComboBox {
+                model: [@tr("Select DTC category"), @tr("Confirmed"), @tr("Pending"), @tr("Permanent")];
+                current-index: 0;
+                enabled: root.dtc-read-available;
+                accessible-role: combobox;
+                accessible-label: @tr("DTC category");
+            }
+            Button {
+                text: @tr("Read selected DTC category once");
+                enabled: root.dtc-read-available && dtc-choice.current-index > 0;
+                accessible-role: button;
+                accessible-label: self.text;
+                clicked => { root.read-dtcs(dtc-choice.current-index - 1); }
+            }
+            if root.native-dtc-result-present : VerticalBox {
+                spacing: 4px;
+                Text {
+                    text: root.native-dtc-safety-heading;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: root.native-dtc-heading;
+                    wrap: word-wrap;
+                }
+                for row in root.native-dtc-rows : Text {
+                    text: root.dtc-row-text(row);
+                    wrap: word-wrap;
+                }
+                if root.native-dtc-age-present : Text {
+                    text: root.native-dtc-age-singular
+                        ? @tr("Response batch completed {} second ago", root.native-dtc-age-value)
+                        : @tr("Response batch completed {} seconds ago", root.native-dtc-age-value);
+                }
+            }
+            Button {
+                text: @tr("Read readiness once");
+                enabled: root.readiness-read-available;
+                accessible-role: button;
+                accessible-label: self.text;
+                clicked => { root.read-readiness(); }
+            }
+            if root.native-readiness-status-key != ReadinessDisplayStatus.none : VerticalBox {
+                spacing: 4px;
+                Text {
+                    text: root.native-readiness-heading;
+                    wrap: word-wrap;
+                }
+                for row in root.native-readiness-rows : Text {
+                    text: root.readiness-row-text(row);
+                    wrap: word-wrap;
+                }
+                if root.native-readiness-age-present : Text {
+                    text: root.native-readiness-age-description;
+                    wrap: word-wrap;
+                }
+            }
+            Text {
+                text: @tr("Vehicle identification");
+                font-size: 18px;
+            }
+            Text {
+                text: @tr("VIN reads are explicit and remain only in this session.");
+                wrap: word-wrap;
+            }
+            Button {
+                text: @tr("Read VIN once");
+                enabled: root.vin-read-available;
+                accessible-role: button;
+                accessible-label: self.text;
+                clicked => { root.read-vin(); }
+            }
+            Text {
+                visible: root.vin-result-present && root.vin-no-data;
+                text: @tr("No VIN data reported by the adapter");
+                wrap: word-wrap;
+            }
+            Text {
+                visible: !root.vin-result-present;
+                text: @tr("No VIN read in this session");
+                wrap: word-wrap;
+            }
+            for reply in root.vin-replies: VerticalBox {
+                spacing: 4px;
+                Text { text: @tr("ECU") + " " + reply.source; }
+                Text { text: @tr("VIN") + ": " + reply.value; }
+            }
+            for source in root.vin-missing-sources: Text {
+                text: source + ": " + @tr("No reply");
+            }
+            Text {
+                visible: root.vin-result-present;
+                text: @tr("Observation age") + ": " + root.vin-age-value + " " + (root.vin-age-singular ? @tr("second ago") : @tr("seconds ago"));
+            }
+            Text {
+                text: root.demo-status;
+                wrap: word-wrap;
+            }
+            Text {
+                text: @tr("Engine speed");
+            }
+            Text {
+                text: root.rpm-text;
+                font-size: 24px;
+                wrap: word-wrap;
+            }
+            Text {
+                visible: root.demo-active;
+                text: root.synthetic-preview-heading;
+                wrap: word-wrap;
+            }
+            Text {
+                visible: root.demo-active;
+                text: root.diagnostic-preview;
+                wrap: word-wrap;
+            }
+            if root.demo-active : VerticalBox {
+                spacing: 3px;
+                for row in root.demo-capability-rows : Text {
+                    text: root.capability-detail-row-text(row);
+                    wrap: word-wrap;
+                }
+            }
+            if root.demo-active : ComboBox {
+                model: root.sensor-names;
+                current-index: 0;
+                accessible-role: combobox;
+                accessible-label: @tr("Demo sensor");
+                selected(value) => { root.inspect-sensor(self.current-index - 1); }
+            }
+            if root.demo-active && root.sensor-index >= 0 : VerticalBox {
+                spacing: 3px;
+                Text {
+                    text: root.sensor-detail-heading;
+                    wrap: word-wrap;
+                }
+                for row in root.sensor-support-rows : Text {
+                    text: root.sensor-support-row-text(row);
+                    wrap: word-wrap;
+                }
+            }
+            if root.demo-active : Text {
+                text: @tr("Recorded diagnostic trouble codes");
+                font-size: 18px;
+            }
+            if root.demo-active : ComboBox {
+                model: [@tr("Select a DTC category"), @tr("Confirmed"), @tr("Pending"), @tr("Permanent")];
+                current-index: 0;
+                accessible-role: combobox;
+                accessible-label: @tr("Demo DTC category");
+                selected(value) => { root.inspect-dtc(self.current-index - 1); }
+            }
+            if root.demo-active && root.dtc-service-index >= 0 : VerticalBox {
+                spacing: 4px;
+                Text {
+                    text: root.dtc-example-heading;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: root.dtc-heading;
+                    wrap: word-wrap;
+                }
+                for row in root.dtc-rows : Text {
+                    text: root.dtc-row-text(row);
+                    wrap: word-wrap;
+                }
+            }
+            Button {
+                text: root.demo-active ? @tr("End synthetic demo") : @tr("Start synthetic demo");
+                enabled: root.demo-available && !root.native-active;
+                accessible-role: button;
+                accessible-label: self.text;
+                clicked => { root.toggle-demo(); }
+            }
+            Button {
+                text: @tr("Read synthetic sample again");
+                enabled: root.demo-available && root.sample-available;
+                accessible-role: button;
+                accessible-label: self.text;
+                clicked => { root.request-sample(); }
+            }
+            Button {
+                text: @tr("List serial ports");
+                enabled: root.port-scan-available;
+                accessible-role: button;
+                accessible-label: self.text;
+                clicked => { root.scan-ports(); }
+            }
+            Text {
+                text: root.port-status;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.port-detail;
+                wrap: word-wrap;
+            }
+            ComboBox {
+                model: root.port-names;
+                current-index <=> root.port-index;
+                enabled: root.selection-available;
+                accessible-role: combobox;
+                accessible-label: @tr("Serial port");
+                selected(value) => {
+                    root.selection-status-key = UiStatus.selection-changed;
+                    root.selection-detail = "";
+                    root.invalidate-connection-selection();
+                }
+            }
+            baud-choice := ComboBox {
+                model: ["38400", "9600", "115200", "57600", "230400", "4800"];
+                enabled: root.selection-available;
+                accessible-role: combobox;
+                accessible-label: @tr("Serial baud rate");
+                selected(value) => {
+                    root.selection-status-key = UiStatus.selection-changed;
+                    root.selection-detail = "";
+                    root.invalidate-connection-selection();
+                }
+            }
+            protocol-choice := ComboBox {
+                model: [@tr("Automatic"), "J1850 PWM", "J1850 VPW", "ISO 9141-2", @tr("KWP slow"), @tr("KWP fast"), "CAN 11-bit 500k", "CAN 29-bit 500k", "CAN 11-bit 250k", "CAN 29-bit 250k"];
+                enabled: root.selection-available;
+                accessible-role: combobox;
+                accessible-label: @tr("Vehicle protocol");
+                selected(value) => {
+                    root.selection-status-key = UiStatus.selection-changed;
+                    root.selection-detail = "";
+                    root.invalidate-connection-selection();
+                }
+            }
+            Button {
+                text: @tr("Validate connection selection");
+                enabled: root.selection-available && root.port-index >= 0;
+                accessible-role: button;
+                accessible-label: self.text;
+                clicked => { root.prepare-connection(root.port-index, baud-choice.current-index, protocol-choice.current-index); }
+            }
+            Text {
+                text: root.selection-status;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.selection-detail;
+                wrap: word-wrap;
+            }
+            Text {
+                text: @tr("Preference migration");
+                font-size: 18px;
+            }
+            Text {
+                text: @tr("Import a legacy settings export explicitly. Speed and temperature units apply to native readings and charts. Other legacy settings remain informational; Slint never auto-connects from imported preferences.");
+                wrap: word-wrap;
+            }
+            Button {
+                text: @tr("Import legacy preferences…");
+                enabled: root.preferences-import-available;
+                accessible-role: button;
+                accessible-label: self.text;
+                clicked => { root.import-preferences(); }
+            }
+            CheckBox {
+                text: @tr("I understand that restoring replaces the current preference snapshot");
+                checked <=> root.restore-preferences-confirmed;
+                enabled: root.preferences-backup-available;
+                accessible-label: self.text;
+            }
+            Button {
+                text: @tr("Restore previous preference snapshot");
+                enabled: root.preferences-backup-available && root.restore-preferences-confirmed;
+                accessible-role: button;
+                accessible-label: self.text;
+                clicked => { root.restore-preferences(); }
+            }
+            Text {
+                text: root.preferences-status;
+                wrap: word-wrap;
+            }
+            Text {
+                visible: root.preferences-detail != "";
+                text: root.preferences-detail;
+                wrap: word-wrap;
+            }
+            Button {
+                text: @tr("Connect selected adapter");
+                enabled: root.connection-ready && !root.demo-active;
+                accessible-role: button;
+                accessible-label: self.text;
+                clicked => { root.connect-adapter(); }
+            }
+            Button {
+                text: @tr("Probe capabilities once");
+                enabled: root.probe-available;
+                accessible-role: button;
+                accessible-label: self.text;
+                clicked => { root.probe-adapter(); }
+            }
+            Button {
+                text: @tr("Disconnect adapter");
+                enabled: root.disconnect-available;
+                accessible-role: button;
+                accessible-label: self.text;
+                clicked => { root.disconnect-adapter(); }
+            }
+            Button {
+                text: @tr("Cancel operation and close session");
+                enabled: root.cancel-available;
+                accessible-role: button;
+                accessible-label: self.text;
+                clicked => { root.cancel-operation(); }
+            }
+            Text {
+                text: @tr("Vehicle access starts only after Connect. Reads are explicit and one-shot. No automatic polling, retry, ECU writes or database writes.");
+                wrap: word-wrap;
+            }
+        }
+    }
+}

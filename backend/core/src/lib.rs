@@ -1,17 +1,27 @@
+pub mod adapter_connection;
+pub mod adapter_discovery;
 mod cmd;
+pub mod diagnostic_session;
+pub mod diagnostic_worker;
 pub mod dicts;
 pub mod dtc_transaction;
 pub mod isotp;
+pub mod live_data;
+pub mod live_history;
 pub mod mid;
 pub mod obd;
 mod pid;
 pub mod pid_collection;
 pub mod pid_support;
+pub mod preview_services;
 pub mod protocol;
+pub mod readiness;
 mod replay;
 mod response;
+pub mod runtime_paths;
 pub mod scalar;
 pub mod vin;
+pub mod vin_transaction;
 
 use std::sync::atomic::AtomicUsize;
 
@@ -19,6 +29,7 @@ pub use cmd::*;
 pub use obd::*;
 pub use pid::*;
 pub use response::*;
+pub use runtime_paths::{RuntimePaths, RuntimePathsError};
 
 const CODE_DESC_DB_PATH: &str = "./data/code-descriptions.sqlite";
 const MODE22_PIDS_DB_PATH: &str = "./data/model-pids.sqlite";

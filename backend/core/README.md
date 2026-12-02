@@ -1,3 +1,13 @@
+# Diagnostic core extraction candidate — F22.03
+
+Canonical source location for the diagnostic library. This stage relocates the existing Rust modules without editing their contents. The legacy desktop library target points to these same sources, and the native Slint preview consumes this separate package without Tauri. The temporary package name `obdium-core-probe` is retained to preserve the previously generated lockfiles; changing the package identity or making the legacy binary a direct package consumer requires real Cargo resolution and a separately reviewed step. Legacy and core dependency declarations remain checked for parity during transition.
+
+Run `cargo test --locked` from this directory. Actual platform CI, resource lookup, production session ownership and installation acceptance remain required. No hardware or release validation is claimed. Historical feasibility evidence follows (paths refer to the old layout).
+
+## F22.04 — Native service boundary candidate
+
+Move the existing synthetic session and acquisition worker into `src/preview_services/`, independent of Slint and Tauri. The native window consumes the public session and worker API. All 32 existing service tests move with their implementations; 10 UI-boundary tests stay in the preview. This is a relocation with import and visibility adjustments only, not a change in timing, transport behavior or supported observations. The worker still acquires synthetic engine speed only; it does not connect to adapters or query vehicles. No lockfile or dependency changes. Validate the headless and native test suites and legacy compatibility on exact candidate revisions before integration.
+
 # F22.03 — Headless diagnostic core feasibility probe
 
 This non-shipping package references the real backend/src/lib.rs directly; Rust module resolution uses its existing sibling files. No copied parser, no Tauri dependency/build script, no Slint dependency, no edits to production Cargo.toml or shared source. The manifest temporarily mirrors the existing non-Tauri dependencies from main 4337a5b48005013f597a7029181ad0455642b3cc; it is not the final workspace layout. Historical patches #4–#13 have been integrated or decomposed into bounded follow-up PRs; unresolved parts still require separate acceptance before permanent extraction. A successful probe proves only the selected revision compiles and tested headless behavior, not full safe live diagnosis or native application integration.
@@ -27,3 +37,7 @@ Supersedes #39, whose base was the unapproved governance PR #14. This temporary 
 ## Manifest drift guard — 2026-11-29
 
 Run the headless gate on relevant main pushes and manifest/lock changes as well as source changes. Compare actual Cargo metadata normal dependencies for the temporary core and desktop, excluding only the four explicit desktop-only Tauri declarations. Version requirements, source/registry, aliases, target, optional/default-feature flags and feature sets must match. Path dependencies require explicit extraction review. Synthetic positive/negative controls run first. This is declaration parity only: separate lockfiles may still resolve different transitive versions, and build/dev dependencies and licences are not compared. No manifest or production source change. Hosted validation pending.
+
+## F22.05 — Passive adapter discovery candidate
+
+The new `adapter_discovery` module enumerates OS serial-port names through the existing serialport dependency without opening ports or sending AT/ECU commands. Enumeration errors are distinct from empty inventories; exact selection is typed with a nonzero host baud and the existing protocol enum. Four injected enumeration tests cover normalization, failure, snapshot membership and protocol/baud separation. The native UI is not yet wired to discovery; the existing active legacy scanner is unchanged. Physical adapter identification, connection revalidation, bounded I/O and worker lifecycle remain required. No dependency changes or hardware claims; hosted Rustfmt/Clippy/test/build still required.
