@@ -463,3 +463,99 @@ msgstr "Não foi possível carregar o idioma guardado. O inglês continua ativo 
 
 msgid "Saved language is unavailable; English is active."
 msgstr "O idioma guardado não está disponível; está ativo o inglês."
+
+msgid "OBSERVED MODE 01 PID 01 — per-ECU readiness; not a vehicle-wide guarantee"
+msgstr "OBSERVADO MODE 01 PID 01 — prontidão por ECU; não é uma garantia para todo o veículo"
+
+msgid "NO DATA — the adapter returned no readiness response"
+msgstr "SEM DADOS — o adaptador não devolveu resposta de prontidão"
+
+msgid "UNSUPPORTED — no probed ECU advertised PID 01; no request was sent"
+msgstr "NÃO SUPORTADO — nenhuma ECU sondada anunciou suporte para o PID 01; não foi enviado qualquer pedido"
+
+msgid "No validated ECU readiness replies"
+msgstr "Não foi validada nenhuma resposta de prontidão da ECU"
+
+msgid "{}: MIL {}; reported DTC count {}"
+msgstr "{}: MIL {}; número de DTC comunicados: {}"
+
+msgid "ON"
+msgstr "ATIVA"
+
+msgid "OFF"
+msgstr "INATIVA"
+
+msgid "Components"
+msgstr "Componentes"
+
+msgid "Fuel System"
+msgstr "Sistema de combustível"
+
+msgid "Misfire"
+msgstr "Falhas de combustão"
+
+msgid "EGR and/or VVT System"
+msgstr "Sistema EGR e/ou VVT"
+
+msgid "Oxygen Sensor Heater"
+msgstr "Aquecedor do sensor de oxigénio"
+
+msgid "Oxygen Sensor"
+msgstr "Sensor de oxigénio"
+
+msgid "Gasoline Particulate Filter"
+msgstr "Filtro de partículas a gasolina"
+
+msgid "Secondary Air System"
+msgstr "Sistema de ar secundário"
+
+msgid "Evaporative System"
+msgstr "Sistema de controlo de emissões evaporativas"
+
+msgid "Heated Catalyst"
+msgstr "Catalisador aquecido"
+
+msgid "Catalyst"
+msgstr "Catalisador"
+
+msgid "PM filter monitoring"
+msgstr "Monitorização do filtro de partículas"
+
+msgid "Exhaust Gas Sensor"
+msgstr "Sensor de gases de escape"
+
+msgid "Reserved"
+msgstr "Reservado"
+
+msgid "Boost Pressure"
+msgstr "Pressão de sobrealimentação"
+
+msgid "NOx/SCR Monitor"
+msgstr "Monitor NOx/SCR"
+
+msgid "NMHC Catalyst"
+msgstr "Catalisador NMHC"
+
+msgid "Unknown"
+msgstr "Desconhecido"
+
+msgid "supported"
+msgstr "suportado"
+
+msgid "unsupported"
+msgstr "não suportado"
+
+msgid "unknown"
+msgstr "desconhecido"
+
+msgid "complete"
+msgstr "completo"
+
+msgid "incomplete"
+msgstr "incompleto"
+
+msgid "not applicable"
+msgstr "não aplicável"
+
+msgid "{}: PID 01 unsupported"
+msgstr "{}: PID 01 não suportado"

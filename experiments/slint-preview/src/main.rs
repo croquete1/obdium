@@ -11,6 +11,7 @@ use obdium::diagnostic_worker::{DiagnosticRequest, DiagnosticResult, DiagnosticW
 use obdium::dtc_transaction::DtcService;
 use obdium::live_data::{LivePid, LiveRead};
 use obdium::preview_services::{session, worker};
+use obdium::readiness::{ReadinessRead, ReadinessReadStatus};
 use obdium::scalar::UnitPreferences;
 use obdium::vin_transaction::VinReadStatus;
 use obdium::{RuntimePaths, OBD};
@@ -185,6 +186,235 @@ fn slint_live_rows(read: &LiveRead, preferences: UnitPreferences) -> Vec<LiveRes
             },
         })
         .collect()
+}
+
+fn slint_readiness_status(
+    status: diagnostic_view::ReadinessDisplayStatus,
+) -> ReadinessDisplayStatus {
+    match status {
+        diagnostic_view::ReadinessDisplayStatus::Observed => ReadinessDisplayStatus::Observed,
+        diagnostic_view::ReadinessDisplayStatus::NoData => ReadinessDisplayStatus::NoData,
+        diagnostic_view::ReadinessDisplayStatus::Unsupported => ReadinessDisplayStatus::Unsupported,
+    }
+}
+
+fn slint_readiness_monitor_name(
+    name: diagnostic_view::ReadinessMonitorName,
+) -> ReadinessMonitorName {
+    match name {
+        diagnostic_view::ReadinessMonitorName::Components => ReadinessMonitorName::Components,
+        diagnostic_view::ReadinessMonitorName::FuelSystem => ReadinessMonitorName::FuelSystem,
+        diagnostic_view::ReadinessMonitorName::Misfire => ReadinessMonitorName::Misfire,
+        diagnostic_view::ReadinessMonitorName::EgrVvtSystem => ReadinessMonitorName::EgrVvtSystem,
+        diagnostic_view::ReadinessMonitorName::OxygenSensorHeater => {
+            ReadinessMonitorName::OxygenSensorHeater
+        }
+        diagnostic_view::ReadinessMonitorName::OxygenSensor => ReadinessMonitorName::OxygenSensor,
+        diagnostic_view::ReadinessMonitorName::GasolineParticulateFilter => {
+            ReadinessMonitorName::GasolineParticulateFilter
+        }
+        diagnostic_view::ReadinessMonitorName::SecondaryAirSystem => {
+            ReadinessMonitorName::SecondaryAirSystem
+        }
+        diagnostic_view::ReadinessMonitorName::EvaporativeSystem => {
+            ReadinessMonitorName::EvaporativeSystem
+        }
+        diagnostic_view::ReadinessMonitorName::HeatedCatalyst => {
+            ReadinessMonitorName::HeatedCatalyst
+        }
+        diagnostic_view::ReadinessMonitorName::Catalyst => ReadinessMonitorName::Catalyst,
+        diagnostic_view::ReadinessMonitorName::ParticulateMatterFilter => {
+            ReadinessMonitorName::ParticulateMatterFilter
+        }
+        diagnostic_view::ReadinessMonitorName::ExhaustGasSensor => {
+            ReadinessMonitorName::ExhaustGasSensor
+        }
+        diagnostic_view::ReadinessMonitorName::Reserved => ReadinessMonitorName::Reserved,
+        diagnostic_view::ReadinessMonitorName::BoostPressure => ReadinessMonitorName::BoostPressure,
+        diagnostic_view::ReadinessMonitorName::NoxScrMonitor => ReadinessMonitorName::NoxScrMonitor,
+        diagnostic_view::ReadinessMonitorName::NmhcCatalyst => ReadinessMonitorName::NmhcCatalyst,
+        diagnostic_view::ReadinessMonitorName::Unknown => ReadinessMonitorName::Unknown,
+    }
+}
+
+fn slint_readiness_row(row: diagnostic_view::ReadinessDisplayRow) -> ReadinessResultRow {
+    ReadinessResultRow {
+        source: row.source.into(),
+        dtc_count: row.dtc_count.into(),
+        mil_on: row.mil_on,
+        monitor: slint_readiness_monitor_name(row.monitor),
+        availability: match row.availability {
+            obdium::readiness::MonitorAvailability::Supported => {
+                ReadinessMonitorAvailability::Supported
+            }
+            obdium::readiness::MonitorAvailability::Unsupported => {
+                ReadinessMonitorAvailability::Unsupported
+            }
+            obdium::readiness::MonitorAvailability::Unknown => {
+                ReadinessMonitorAvailability::Unknown
+            }
+        },
+        completeness: match row.completeness {
+            obdium::readiness::MonitorCompleteness::Complete => {
+                ReadinessMonitorCompleteness::Complete
+            }
+            obdium::readiness::MonitorCompleteness::Incomplete => {
+                ReadinessMonitorCompleteness::Incomplete
+            }
+            obdium::readiness::MonitorCompleteness::NotApplicable => {
+                ReadinessMonitorCompleteness::NotApplicable
+            }
+            obdium::readiness::MonitorCompleteness::Unknown => {
+                ReadinessMonitorCompleteness::Unknown
+            }
+        },
+        kind: match row.kind {
+            diagnostic_view::ReadinessDisplayKind::NoValidatedReplies => {
+                ReadinessDisplayKind::NoValidatedReplies
+            }
+            diagnostic_view::ReadinessDisplayKind::EcuSummary => ReadinessDisplayKind::EcuSummary,
+            diagnostic_view::ReadinessDisplayKind::Monitor => ReadinessDisplayKind::Monitor,
+            diagnostic_view::ReadinessDisplayKind::NoReply => ReadinessDisplayKind::NoReply,
+            diagnostic_view::ReadinessDisplayKind::PidUnsupported => {
+                ReadinessDisplayKind::PidUnsupported
+            }
+        },
+    }
+}
+
+fn slint_readiness_rows(
+    rows: Vec<diagnostic_view::ReadinessDisplayRow>,
+) -> Vec<ReadinessResultRow> {
+    rows.into_iter().map(slint_readiness_row).collect()
+}
+
+fn set_native_readiness_read(
+    ui: &PreviewWindow,
+    read: Option<&ReadinessRead>,
+    observed_at: Option<Instant>,
+    now: Instant,
+) {
+    let Some(read) = read else {
+        ui.set_native_readiness_status_key(ReadinessDisplayStatus::None);
+        ui.set_native_readiness_rows(ModelRc::new(VecModel::from(Vec::new())));
+        ui.set_native_readiness_age_present(false);
+        ui.set_native_readiness_age_value("".into());
+        ui.set_native_readiness_age_singular(false);
+        return;
+    };
+
+    let display = diagnostic_view::readiness_display(read);
+    ui.set_native_readiness_status_key(slint_readiness_status(display.status));
+    ui.set_native_readiness_rows(ModelRc::new(VecModel::from(slint_readiness_rows(
+        display.rows,
+    ))));
+    if let Some(observed_at) = observed_at {
+        let age_seconds = now.saturating_duration_since(observed_at).as_secs();
+        ui.set_native_readiness_age_present(true);
+        ui.set_native_readiness_age_value(age_seconds.to_string().into());
+        ui.set_native_readiness_age_singular(age_seconds == 1);
+    } else {
+        ui.set_native_readiness_age_present(false);
+        ui.set_native_readiness_age_value("".into());
+        ui.set_native_readiness_age_singular(false);
+    }
+}
+
+fn verify_bundled_readiness_translations(ui: &PreviewWindow) -> Result<(), io::Error> {
+    let replies = obdium::readiness::decode_can_readiness_transaction("7E8 06 41 01 82 01 01 00")
+        .map_err(io::Error::other)?;
+    let observed = ReadinessRead {
+        status: ReadinessReadStatus::Observed,
+        replies,
+        missing_sources: vec![obdium::pid_support::EcuSource::Can11(0x7E9)],
+        unsupported_sources: vec![obdium::pid_support::EcuSource::Can11(0x7EA)],
+    };
+    let now = Instant::now();
+    set_native_readiness_read(ui, Some(&observed), Some(now - Duration::from_secs(1)), now);
+
+    apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
+    if ui.get_native_readiness_heading().as_str()
+        != "OBSERVADO MODE 01 PID 01 — prontidão por ECU; não é uma garantia para todo o veículo"
+        || ui.get_native_readiness_row_count() != 14
+        || ui.get_native_readiness_row_zero().as_str()
+            != "CAN 7E8: MIL ATIVA; número de DTC comunicados: 2"
+        || ui.get_native_readiness_row_one().as_str() != "Componentes: não suportado, não aplicável"
+        || ui.get_native_readiness_row_three().as_str()
+            != "Falhas de combustão: suportado, completo"
+        || ui.get_native_readiness_age_description().as_str()
+            != "Conjunto de respostas concluído há 1 segundo"
+    {
+        return Err(io::Error::other(
+            "PT-PT observed readiness translation smoke failed",
+        ));
+    }
+
+    let no_data = ReadinessRead {
+        status: ReadinessReadStatus::NoData,
+        replies: Vec::new(),
+        missing_sources: vec![obdium::pid_support::EcuSource::Can11(0x7E8)],
+        unsupported_sources: Vec::new(),
+    };
+    set_native_readiness_read(ui, Some(&no_data), None, now);
+    if ui.get_native_readiness_heading().as_str()
+        != "SEM DADOS — o adaptador não devolveu resposta de prontidão"
+        || ui.get_native_readiness_row_count() != 1
+        || ui.get_native_readiness_row_zero().as_str() != "CAN 7E8: sem resposta"
+    {
+        return Err(io::Error::other(
+            "PT-PT no-data readiness translation smoke failed",
+        ));
+    }
+
+    let unsupported = ReadinessRead {
+        status: ReadinessReadStatus::Unsupported,
+        replies: Vec::new(),
+        missing_sources: Vec::new(),
+        unsupported_sources: vec![obdium::pid_support::EcuSource::Can11(0x7EA)],
+    };
+    set_native_readiness_read(ui, Some(&unsupported), None, now);
+    if ui.get_native_readiness_heading().as_str()
+        != "NÃO SUPORTADO — nenhuma ECU sondada anunciou suporte para o PID 01; não foi enviado qualquer pedido"
+        || ui.get_native_readiness_row_count() != 1
+        || ui.get_native_readiness_row_zero().as_str() != "CAN 7EA: PID 01 não suportado"
+    {
+        return Err(io::Error::other(
+            "PT-PT unsupported readiness translation smoke failed",
+        ));
+    }
+
+    let no_validated_replies = ReadinessRead {
+        status: ReadinessReadStatus::Observed,
+        replies: Vec::new(),
+        missing_sources: Vec::new(),
+        unsupported_sources: Vec::new(),
+    };
+    set_native_readiness_read(ui, Some(&no_validated_replies), None, now);
+    if ui.get_native_readiness_row_count() != 1
+        || ui.get_native_readiness_row_zero().as_str()
+            != "Não foi validada nenhuma resposta de prontidão da ECU"
+    {
+        return Err(io::Error::other(
+            "PT-PT missing readiness reply translation smoke failed",
+        ));
+    }
+
+    apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
+    set_native_readiness_read(ui, Some(&observed), Some(now - Duration::from_secs(2)), now);
+    if ui.get_native_readiness_heading().as_str()
+        != "OBSERVED MODE 01 PID 01 — per-ECU readiness; not a vehicle-wide guarantee"
+        || ui.get_native_readiness_row_zero().as_str() != "CAN 7E8: MIL ON; reported DTC count 2"
+        || ui.get_native_readiness_row_three().as_str() != "Misfire: supported, complete"
+        || ui.get_native_readiness_age_description().as_str()
+            != "Response batch completed 2 seconds ago"
+    {
+        return Err(io::Error::other(
+            "English readiness translation smoke failed",
+        ));
+    }
+
+    set_native_readiness_read(ui, None, None, now);
+    Ok(())
 }
 
 fn set_synthetic_dtc_read(ui: &PreviewWindow, read: Option<DtcRead>) {
@@ -1024,16 +1254,11 @@ fn render_native_session(
         ui.set_native_dtc_age_value("".into());
         ui.set_native_dtc_age_singular(false);
     }
-    ui.set_readiness_detail(
-        with_observation_age(
-            session
-                .readiness_read()
-                .map(diagnostic_view::observed_readiness_detail)
-                .unwrap_or_default(),
-            session.readiness_observed_at(),
-            now,
-        )
-        .into(),
+    set_native_readiness_read(
+        ui,
+        session.readiness_read(),
+        session.readiness_observed_at(),
+        now,
     );
     let vin_read = session.vin_read();
     ui.set_vin_result_present(vin_read.is_some());
@@ -1520,6 +1745,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         verify_bundled_status_translations(&ui)?;
         verify_bundled_dtc_translations(&ui)?;
         verify_bundled_live_translations(&ui)?;
+        verify_bundled_readiness_translations(&ui)?;
         verify_bundled_translation(&ui, UiLanguage::English, "Native desktop migration preview")?;
     }
     let (active_at_start, startup_status) = match apply_ui_language(&ui, initial_language) {
