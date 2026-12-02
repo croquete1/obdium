@@ -2,6 +2,7 @@
 //!
 //! This module never connects an adapter or performs a diagnostic operation.
 
+use obdium::scalar::{Unit, UnitPreferences};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -169,11 +170,18 @@ impl ExportedPreferences {
         Ok(())
     }
 
+    pub(crate) fn native_unit_preferences(&self) -> UnitPreferences {
+        let mut preferences = UnitPreferences::default();
+        preferences.set_speed(self.settings.unit_preferences.speed.as_core_unit());
+        preferences.set_temp(self.settings.unit_preferences.temperature.as_core_unit());
+        preferences
+    }
+
     pub(crate) fn summary(&self) -> String {
         let settings = &self.settings;
         let units = &settings.unit_preferences;
         format!(
-            "Saved preference snapshot.\nDiagnostics: save DTCs {}; automatic code checks {}. Notifications hidden {}; partial VIN shown {}; delete logs on exit {}.\nUnits: speed {}; distance {}; temperature {}; torque {}; pressure {}; flow rate {}.\nLegacy auto-connect requested: {}; native auto-connect remains disabled. Connection settings are stored locally; the serial port is hidden. Imported settings are a snapshot and do not yet change native behavior.",
+            "Saved preference snapshot.\nDiagnostics: save DTCs {}; automatic code checks {}. Notifications hidden {}; partial VIN shown {}; delete logs on exit {}.\nUnits: speed {}; distance {}; temperature {}; torque {}; pressure {}; flow rate {}.\nSpeed and temperature units apply to native values and charts. Other imported settings remain informational. Legacy auto-connect requested: {}; native auto-connect remains disabled. Connection settings are stored locally; the serial port is hidden.",
             enabled_label(settings.save_dtcs),
             enabled_label(settings.auto_check_codes),
             enabled_label(settings.hide_notifications),
@@ -191,6 +199,13 @@ impl ExportedPreferences {
 }
 
 impl LegacySpeedUnit {
+    fn as_core_unit(self) -> Unit {
+        match self {
+            Self::KilometersPerHour => Unit::KilometersPerHour,
+            Self::MilesPerHour => Unit::MilesPerHour,
+        }
+    }
+
     fn label(self) -> &'static str {
         match self {
             Self::KilometersPerHour => "km/h",
@@ -211,6 +226,13 @@ impl LegacyDistanceUnit {
 }
 
 impl LegacyTemperatureUnit {
+    fn as_core_unit(self) -> Unit {
+        match self {
+            Self::Celsius => Unit::Celsius,
+            Self::Fahrenheit => Unit::Fahrenheit,
+        }
+    }
+
     fn label(self) -> &'static str {
         match self {
             Self::Celsius => "°C",
@@ -578,9 +600,22 @@ mod tests {
         let summary = preferences.summary();
         assert!(summary.contains("mph"));
         assert!(summary.contains("PSI"));
+        assert!(summary.contains("Speed and temperature units apply to native values and charts"));
         assert!(summary.contains("native auto-connect remains disabled"));
         assert!(summary.contains("automatic code checks off"));
         assert!(!summary.contains("COM4"));
+    }
+
+    #[test]
+    fn legacy_speed_and_temperature_units_map_to_native_preferences() {
+        let native = exported_settings().native_unit_preferences();
+        let speed = obdium::scalar::Scalar::new(100.0, Unit::KilometersPerHour, Some(native));
+        let temperature = obdium::scalar::Scalar::new(0.0, Unit::Celsius, Some(native));
+
+        assert_eq!(speed.unit, Unit::MilesPerHour);
+        assert!((speed.value - 62.1504).abs() < 0.001);
+        assert_eq!(temperature.unit, Unit::Fahrenheit);
+        assert!((temperature.value - 32.0).abs() < 0.001);
     }
 
     #[test]
