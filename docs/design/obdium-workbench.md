@@ -26,23 +26,22 @@ O seletor Aspeto em Definições permite Sistema/Claro/Escuro via Palette.color-
 - Desconectar e cancelar permanecem disponíveis na barra superior quando permitidos pela sessão, mesmo com painel recolhido.
 - Ligação: seleção explícita de porta, velocidade e protocolo, validação, ligar e sondar. O painel mantém os componentes instanciados quando oculto, preservando escolhas; os controlos ocultos recebem uma condição adicional de desativação.
 - Seis áreas: dados em tempo real, diagnóstico (DTC/readiness), veículo e ECUs (capacidades/VIN), demonstração sintética, gravações offline, definições (aparência/idioma/preferências). Gravações não ativam replay.
-- Janela preferencial 1440 × 850; mínimo candidato 1120 × 600 px. Não declarar aceitação em ecrãs pequenos ou DPI elevado sem teste real.
+- Janela preferencial 1440 × 850; mínimo candidato 1120 × 600 px. Inspeção manual em 1440 × 880 e 1120 × 600; não declarar aceitação noutros tamanhos ou DPI sem testes reais.
 
 ## Proveniência e segurança
 
-Base #128 `dd4aea3651bab05f85c5b5f297a00077b499c948`, que contém o trabalho do Codex em gravações offline e os erros tipificados de #126. Branch `feat/slint-professional-workbench`. Reorganização do próprio ficheiro Slint (não uma maquete HTML); sem alteração de Rust, dependências, callbacks, modelos públicos, transporte ou dados. Verificação estrutural: 14 âncoras de reorganização, 144 declarações de propriedades públicas idênticas, 20 callbacks idênticos, 30 invocações root preservadas, 23 widgets nas áreas/painel com condição adicional de visibilidade, 14 novas traduções e 229 chaves @tr com msgid correspondente. Esta verificação não prova compilação, foco, acessibilidade, tradução em execução nem comportamento físico.
+Base #128 `196f8d5d03c86ff8b6be8708e31338df1b0a512d`, que contém o trabalho em gravações offline e os erros tipificados de #126. A branch remota da PR é `feat/slint-professional-workbench`; a candidata local de sincronização é `codex/slint-professional-workbench-sync2`. Reorganização do próprio ficheiro Slint (não uma maquete HTML); sem alteração de Rust, dependências, callbacks, modelos públicos, transporte ou dados. Comparação estrutural de `main.slint` contra #128: 149 declarações de propriedades públicas, 20 callbacks e 30 invocações `root` preservadas sem diferenças. Foram adicionadas 14 traduções PT-PT. Isto não prova por si só compilação, acessibilidade nem comportamento em veículo.
 
-## Validação exigida antes de integração
+## Validação local e aceitação pendente
 
-Utilizar worktree isolado. O Codex pode reutilizar o ambiente Docker de #127, se disponível na base de tooling, e o Windows nativo. Com as versões fixadas pelo projeto:
+No commit de código `541579b8a2a0048ae6a6d8e04e9a4264c230b3d9`, Windows: 301 testes core + 9 bridge, 75 testes Slint, Clippy estrito backend/preview, Rustfmt, 13 testes Python, House Rules e smoke release nativo passaram. A validação Docker Linux do PR #127, sobre o mesmo snapshot de código, passou com 302 core + 9 bridge, 75 Slint, Clippy, Rustfmt, builds release, fronteiras de dependências, X11/Xvfb smoke e 13 testes Python/House Rules. `core-probe` ficou `SKIP` por manifest ausente; o aviso D-Bus do Xvfb não impediu o smoke. A janela foi inspecionada em 1440×880 e 1120×600; Tab mostrou foco visível e a troca para PT-PT atualizou a interface. Nenhuma operação de veículo foi iniciada.
 
-```powershell
-cargo fmt --manifest-path experiments/slint-preview/Cargo.toml --all -- --check
-cargo clippy --manifest-path experiments/slint-preview/Cargo.toml --locked --all-targets -- -D warnings
-cargo test --manifest-path experiments/slint-preview/Cargo.toml --locked
-cargo run --manifest-path experiments/slint-preview/Cargo.toml --locked
-```
+Antes de integração continuam necessários CI hospedado no HEAD exato após push e revisão independente. A inspeção/aceitação ainda deve cobrir:
 
-Além do CI exato, verificar os seis destinos, seleção de porta/baud/protocolo após recolher/expandir painel, foco Tab/Shift+Tab e menus popup, impossibilidade de ativar controlos ocultos, desconexão/cancelamento sempre visíveis, ausência de comandos automáticos, estado desconectado/erro/sintético, importação offline, PT-PT/inglês, temas claro/escuro/sistema, contraste real dos widgets, texto longo sem truncagem, DPI 100/125/150/200%, 1120×600 e 1440×850 e janelas maximizadas em Windows/Linux. Guardar capturas reais sem VINs/dados pessoais; não confundir capturas conceptuais com evidência. Aceitação com leitor de ecrã, Wayland e instalação/rollback segue F22.
+- seleção de porta/baud/protocolo após recolher e expandir o painel; sequência Tab/Shift+Tab e menus; controlos ocultos e desconexão/cancelamento durante sessão;
+- estados desconectado, erro e sintético; importação offline, preferências legadas e recuperação de dados;
+- tradução completa EN/PT-PT, temas claro/escuro/sistema, contraste de widgets e texto longo;
+- DPI 100/125/150/200%, janelas maximizadas, leitor de ecrã e Wayland;
+- instalação limpa, upgrade, preservação de dados e rollback em Windows/Linux.
 
-Sem testes físicos, sem compilador Slint/Cargo local no ambiente que publicou o candidato; CI e aceitação visual pendentes. Não alterar branches ativas do Codex nem integrar sem reconciliar a stack atual. Rollback: reverter os commits desta fatia de apresentação; Tauri continua operacional até paridade e aceitação da migração. Não introduzir dependências adicionais nem duplicar a interface final.
+Não houve testes físicos. A validação visual é parcial, não aprovação de acessibilidade nem aceitação global. Rollback: reverter os commits desta fatia de apresentação; Tauri continua operacional até paridade e aceitação completa da migração. Não introduzir dependências adicionais nem duplicar a interface final.
