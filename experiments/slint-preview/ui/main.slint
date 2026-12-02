@@ -11,6 +11,56 @@ struct EcuVinRow {
     value: string,
 }
 
+export enum UiStatus {
+    none,
+    core-disconnected,
+    core-unexpected-connected,
+    native-disconnected,
+    native-connecting,
+    native-connected-needs-probe,
+    native-probing,
+    native-probe-complete,
+    native-probe-unsupported-protocol,
+    native-reading,
+    native-read-complete,
+    native-disconnecting,
+    native-operation-failed,
+    native-cancelling,
+    native-waiting-for-shutdown,
+    native-worker-unavailable,
+    native-invalid-state,
+    native-busy,
+    native-sequence-exhausted,
+    native-missing-capability-snapshot,
+    native-unsupported-protocol,
+    native-unsupported-measurement,
+    native-unsupported-readiness,
+    native-shutdown-retrying,
+    native-shutdown-stopping,
+    port-not-scanned,
+    port-scanning,
+    port-start-failed,
+    port-no-results,
+    port-scan-complete,
+    port-enumeration-failed,
+    port-worker-unavailable,
+    selection-none,
+    selection-changed,
+    selection-disconnect-before-select,
+    selection-invalid,
+    selection-validated,
+    selection-stop-demo-first,
+    selection-validate-before-connect,
+    selection-connection-requested,
+    demo-sample-requested,
+    demo-worker-busy,
+    demo-worker-unavailable,
+    demo-sample-failed,
+    demo-stopped,
+    demo-disconnect-first,
+    demo-start-failed,
+}
+
 export component PreviewWindow inherits Window {
     title: @tr("OBDium | Slint preview");
     preferred-width: 720px;
@@ -21,13 +71,17 @@ export component PreviewWindow inherits Window {
     in property <bool> demo-available: false;
     in property <bool> sample-available: false;
     in property <string> rpm-text: @tr("Unavailable");
-    in property <string> core-status: @tr("Core: not initialized");
-    in property <string> demo-status: "";
+    in property <int> port-count: 0;
+    in property <UiStatus> core-status-key: UiStatus.core-disconnected;
+    out property <string> core-status: core-status-text(root.core-status-key);
+    in property <UiStatus> demo-status-key: UiStatus.none;
+    out property <string> demo-status: demo-status-text(root.demo-status-key);
     in property <bool> preferences-import-available: false;
     in property <bool> preferences-backup-available: false;
     in property <string> preferences-status: @tr("Preference migration is unavailable");
     in-out property <bool> restore-preferences-confirmed: false;
-    in property <string> native-status: @tr("Native session: disconnected");
+    in property <UiStatus> native-status-key: UiStatus.native-disconnected;
+    out property <string> native-status: native-status-text(root.native-status-key);
     in property <bool> native-active: false;
     in property <bool> connection-ready: false;
     in property <bool> probe-available: false;
@@ -60,14 +114,180 @@ export component PreviewWindow inherits Window {
     in property <string> dtc-detail: "";
     callback inspect-dtc(int);
     in property <bool> port-scan-available: false;
-    in property <string> port-status: @tr("Serial ports not scanned");
+    in property <UiStatus> port-status-key: UiStatus.port-not-scanned;
+    out property <string> port-status: port-status-text(root.port-status-key, root.port-count);
+    in property <string> port-detail: "";
     in property <[string]> port-names;
     in-out property <int> port-index: -1;
     in property <bool> selection-available: false;
-    in-out property <string> selection-status: @tr("No connection target selected");
+    in-out property <UiStatus> selection-status-key: UiStatus.selection-none;
+    out property <string> selection-status: selection-status-text(root.selection-status-key);
+    in-out property <string> selection-detail: "";
     in-out property <int> language-index: 0;
     in property <string> language-status: "";
     out property <string> localization-probe: @tr("Native desktop migration preview");
+
+    pure function core-status-text(status: UiStatus) -> string {
+        if (status == UiStatus.core-disconnected) {
+            return @tr("Core: initialized, disconnected");
+        }
+        if (status == UiStatus.core-unexpected-connected) {
+            return @tr("Core: unexpected connected state");
+        }
+        return "";
+    }
+
+    pure function native-status-text(status: UiStatus) -> string {
+        if (status == UiStatus.native-disconnected) {
+            return @tr("Native session: disconnected; no vehicle communication observed");
+        }
+        if (status == UiStatus.native-connecting) {
+            return @tr("Connecting to the selected adapter; ECU communication is not verified");
+        }
+        if (status == UiStatus.native-connected-needs-probe) {
+            return @tr("Adapter configured; ECU communication is not verified. Probe explicitly.");
+        }
+        if (status == UiStatus.native-probing) {
+            return @tr("Reading protocol and PID capabilities once…");
+        }
+        if (status == UiStatus.native-probe-complete) {
+            return @tr("Capability responses observed; this does not guarantee current vehicle liveness");
+        }
+        if (status == UiStatus.native-probe-unsupported-protocol) {
+            return @tr("Capability responses observed; native live reads support classic CAN only");
+        }
+        if (status == UiStatus.native-reading) {
+            return @tr("Waiting for the requested read-only response…");
+        }
+        if (status == UiStatus.native-read-complete) {
+            return @tr("Response observed; results below are not a complete vehicle health report");
+        }
+        if (status == UiStatus.native-disconnecting) {
+            return @tr("Closing adapter session and clearing observed results…");
+        }
+        if (status == UiStatus.native-operation-failed) {
+            return @tr("Operation failed; results cleared and the adapter session is closed");
+        }
+        if (status == UiStatus.native-cancelling) {
+            return @tr("Cancelling the operation and closing the adapter session…");
+        }
+        if (status == UiStatus.native-waiting-for-shutdown) {
+            return @tr("Waiting for the native worker to stop before closing…");
+        }
+        if (status == UiStatus.native-worker-unavailable) {
+            return @tr("Native diagnostic worker unavailable; no result is current");
+        }
+        if (status == UiStatus.native-invalid-state) {
+            return @tr("Request rejected in the current session state");
+        }
+        if (status == UiStatus.native-busy) {
+            return @tr("Native diagnostic worker is busy");
+        }
+        if (status == UiStatus.native-sequence-exhausted) {
+            return @tr("Session request limit reached; reconnect required");
+        }
+        if (status == UiStatus.native-missing-capability-snapshot) {
+            return @tr("Probe capabilities before reading");
+        }
+        if (status == UiStatus.native-unsupported-protocol) {
+            return @tr("Native live reads support classic CAN only");
+        }
+        if (status == UiStatus.native-unsupported-measurement) {
+            return @tr("Measurement was not reported as supported");
+        }
+        if (status == UiStatus.native-unsupported-readiness) {
+            return @tr("No responding ECU reported readiness PID 01 as supported");
+        }
+        if (status == UiStatus.native-shutdown-retrying) {
+            return @tr("Worker stopped; retrying desktop shutdown safely…");
+        }
+        if (status == UiStatus.native-shutdown-stopping) {
+            return @tr("Stopping the native worker before closing; please wait…");
+        }
+        return "";
+    }
+
+    pure function port-status-text(status: UiStatus, port-count: int) -> string {
+        if (status == UiStatus.port-not-scanned) {
+            return @tr("Serial ports not scanned");
+        }
+        if (status == UiStatus.port-scanning) {
+            return @tr("Enumerating serial ports…");
+        }
+        if (status == UiStatus.port-start-failed) {
+            return @tr("Could not start port discovery");
+        }
+        if (status == UiStatus.port-no-results) {
+            return @tr("No serial ports reported");
+        }
+        if (status == UiStatus.port-scan-complete) {
+            return @tr("Serial-port scan complete: {} result(s); adapter and vehicle remain unverified.", port-count);
+        }
+        if (status == UiStatus.port-enumeration-failed) {
+            return @tr("Could not enumerate serial ports");
+        }
+        if (status == UiStatus.port-worker-unavailable) {
+            return @tr("Port discovery worker unavailable");
+        }
+        return "";
+    }
+
+    pure function selection-status-text(status: UiStatus) -> string {
+        if (status == UiStatus.selection-none) {
+            return @tr("No connection target selected");
+        }
+        if (status == UiStatus.selection-changed) {
+            return @tr("Selection changed; validate again");
+        }
+        if (status == UiStatus.selection-disconnect-before-select) {
+            return @tr("Disconnect the active adapter before selecting another");
+        }
+        if (status == UiStatus.selection-invalid) {
+            return @tr("Invalid or unavailable selection");
+        }
+        if (status == UiStatus.selection-validated) {
+            return @tr("Selection validated; no adapter connection has been opened.");
+        }
+        if (status == UiStatus.selection-stop-demo-first) {
+            return @tr("Stop the synthetic demo, then validate the selection again");
+        }
+        if (status == UiStatus.selection-validate-before-connect) {
+            return @tr("Validate the current port selection before connecting");
+        }
+        if (status == UiStatus.selection-connection-requested) {
+            return @tr("Adapter connection requested; ECU communication is not verified");
+        }
+        return "";
+    }
+
+    pure function demo-status-text(status: UiStatus) -> string {
+        if (status == UiStatus.none) {
+            return "";
+        }
+        if (status == UiStatus.demo-sample-requested) {
+            return @tr("Sample requested");
+        }
+        if (status == UiStatus.demo-worker-busy) {
+            return @tr("Demo worker busy; request again");
+        }
+        if (status == UiStatus.demo-worker-unavailable) {
+            return @tr("Demo worker unavailable");
+        }
+        if (status == UiStatus.demo-sample-failed) {
+            return @tr("Could not start sample request");
+        }
+        if (status == UiStatus.demo-stopped) {
+            return @tr("Demo stopped");
+        }
+        if (status == UiStatus.demo-disconnect-first) {
+            return @tr("Disconnect the adapter before starting synthetic demo");
+        }
+        if (status == UiStatus.demo-start-failed) {
+            return @tr("Could not start demo session");
+        }
+        return "";
+    }
+
     callback prepare-connection(int, int, int);
     callback invalidate-connection-selection();
     callback connect-adapter();
@@ -345,6 +565,10 @@ export component PreviewWindow inherits Window {
                 text: root.port-status;
                 wrap: word-wrap;
             }
+            Text {
+                text: root.port-detail;
+                wrap: word-wrap;
+            }
             ComboBox {
                 model: root.port-names;
                 current-index <=> root.port-index;
@@ -352,7 +576,8 @@ export component PreviewWindow inherits Window {
                 accessible-role: combobox;
                 accessible-label: @tr("Serial port");
                 selected(value) => {
-                    root.selection-status = @tr("Selection changed; validate again");
+                    root.selection-status-key = UiStatus.selection-changed;
+                    root.selection-detail = "";
                     root.invalidate-connection-selection();
                 }
             }
@@ -362,7 +587,8 @@ export component PreviewWindow inherits Window {
                 accessible-role: combobox;
                 accessible-label: @tr("Serial baud rate");
                 selected(value) => {
-                    root.selection-status = @tr("Selection changed; validate again");
+                    root.selection-status-key = UiStatus.selection-changed;
+                    root.selection-detail = "";
                     root.invalidate-connection-selection();
                 }
             }
@@ -372,7 +598,8 @@ export component PreviewWindow inherits Window {
                 accessible-role: combobox;
                 accessible-label: @tr("Vehicle protocol");
                 selected(value) => {
-                    root.selection-status = @tr("Selection changed; validate again");
+                    root.selection-status-key = UiStatus.selection-changed;
+                    root.selection-detail = "";
                     root.invalidate-connection-selection();
                 }
             }
@@ -385,6 +612,10 @@ export component PreviewWindow inherits Window {
             }
             Text {
                 text: root.selection-status;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.selection-detail;
                 wrap: word-wrap;
             }
             Text {

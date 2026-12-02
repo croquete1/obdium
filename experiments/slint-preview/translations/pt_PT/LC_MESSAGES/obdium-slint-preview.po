@@ -187,3 +187,132 @@ msgstr "Cancelar operação e terminar sessão"
 
 msgid "Vehicle access starts only after Connect. Reads are explicit and one-shot. No automatic polling, retry, ECU writes or database writes."
 msgstr "O acesso ao veículo só começa após selecionar Ligar. As leituras são explícitas e executadas uma vez. Sem consulta automática, tentativas repetidas, escritas na ECU ou na base de dados."
+
+msgid "Core: initialized, disconnected"
+msgstr "Núcleo: inicializado, desligado"
+
+msgid "Core: unexpected connected state"
+msgstr "Núcleo: estado ligado inesperado"
+
+msgid "Native session: disconnected; no vehicle communication observed"
+msgstr "Sessão nativa: desligada; não foi observada comunicação com o veículo"
+
+msgid "Connecting to the selected adapter; ECU communication is not verified"
+msgstr "A ligar ao adaptador selecionado; a comunicação com a ECU não está verificada"
+
+msgid "Adapter configured; ECU communication is not verified. Probe explicitly."
+msgstr "Adaptador configurado; comunicação com a ECU não verificada. Faça uma sondagem explícita."
+
+msgid "Reading protocol and PID capabilities once…"
+msgstr "A ler uma vez o protocolo e as capacidades de PID…"
+
+msgid "Capability responses observed; this does not guarantee current vehicle liveness"
+msgstr "Foram observadas respostas de capacidade; isto não garante que o veículo continue ativo"
+
+msgid "Capability responses observed; native live reads support classic CAN only"
+msgstr "Foram observadas respostas de capacidade; as leituras nativas suportam apenas CAN clássico"
+
+msgid "Waiting for the requested read-only response…"
+msgstr "À espera da resposta de leitura solicitada…"
+
+msgid "Response observed; results below are not a complete vehicle health report"
+msgstr "Resposta observada; os resultados abaixo não constituem um relatório completo de estado do veículo"
+
+msgid "Closing adapter session and clearing observed results…"
+msgstr "A fechar a sessão do adaptador e a limpar os resultados observados…"
+
+msgid "Operation failed; results cleared and the adapter session is closed"
+msgstr "A operação falhou; os resultados foram limpos e a sessão do adaptador foi fechada"
+
+msgid "Cancelling the operation and closing the adapter session…"
+msgstr "A cancelar a operação e a fechar a sessão do adaptador…"
+
+msgid "Waiting for the native worker to stop before closing…"
+msgstr "À espera que o trabalhador nativo termine antes de fechar…"
+
+msgid "Native diagnostic worker unavailable; no result is current"
+msgstr "Trabalhador de diagnóstico nativo indisponível; nenhum resultado é atual"
+
+msgid "Request rejected in the current session state"
+msgstr "Pedido rejeitado no estado atual da sessão"
+
+msgid "Native diagnostic worker is busy"
+msgstr "Trabalhador de diagnóstico nativo ocupado"
+
+msgid "Session request limit reached; reconnect required"
+msgstr "Limite de pedidos da sessão atingido; é necessário voltar a ligar"
+
+msgid "Probe capabilities before reading"
+msgstr "Sonde as capacidades antes de ler"
+
+msgid "Native live reads support classic CAN only"
+msgstr "As leituras nativas suportam apenas CAN clássico"
+
+msgid "Measurement was not reported as supported"
+msgstr "A medição não foi indicada como suportada"
+
+msgid "No responding ECU reported readiness PID 01 as supported"
+msgstr "Nenhuma ECU respondente indicou o PID 01 de prontidão como suportado"
+
+msgid "Worker stopped; retrying desktop shutdown safely…"
+msgstr "O trabalhador parou; a encerrar a aplicação em segurança…"
+
+msgid "Stopping the native worker before closing; please wait…"
+msgstr "A parar o trabalhador nativo antes de fechar; aguarde…"
+
+msgid "Enumerating serial ports…"
+msgstr "A enumerar portas série…"
+
+msgid "Could not start port discovery"
+msgstr "Não foi possível iniciar a descoberta de portas"
+
+msgid "No serial ports reported"
+msgstr "Não foram detetadas portas série"
+
+msgid "Serial-port scan complete: {} result(s); adapter and vehicle remain unverified."
+msgstr "Pesquisa de portas série concluída: {} resultado(s); adaptador e veículo não verificados."
+
+msgid "Could not enumerate serial ports"
+msgstr "Não foi possível enumerar as portas série"
+
+msgid "Port discovery worker unavailable"
+msgstr "Trabalhador de descoberta de portas indisponível"
+
+msgid "Disconnect the active adapter before selecting another"
+msgstr "Desligue o adaptador ativo antes de selecionar outro"
+
+msgid "Invalid or unavailable selection"
+msgstr "Seleção inválida ou indisponível"
+
+msgid "Selection validated; no adapter connection has been opened."
+msgstr "Seleção validada; nenhuma ligação ao adaptador foi aberta."
+
+msgid "Stop the synthetic demo, then validate the selection again"
+msgstr "Pare a demonstração sintética e volte a validar a seleção"
+
+msgid "Validate the current port selection before connecting"
+msgstr "Valide a seleção atual da porta antes de ligar"
+
+msgid "Adapter connection requested; ECU communication is not verified"
+msgstr "Pedido de ligação ao adaptador enviado; a comunicação com a ECU não está verificada"
+
+msgid "Sample requested"
+msgstr "Amostra solicitada"
+
+msgid "Demo worker busy; request again"
+msgstr "Trabalhador da demonstração ocupado; volte a pedir"
+
+msgid "Demo worker unavailable"
+msgstr "Trabalhador da demonstração indisponível"
+
+msgid "Could not start sample request"
+msgstr "Não foi possível iniciar o pedido de amostra"
+
+msgid "Demo stopped"
+msgstr "Demonstração parada"
+
+msgid "Disconnect the adapter before starting synthetic demo"
+msgstr "Desligue o adaptador antes de iniciar a demonstração sintética"
+
+msgid "Could not start demo session"
+msgstr "Não foi possível iniciar a sessão de demonstração"
