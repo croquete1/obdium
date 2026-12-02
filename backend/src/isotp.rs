@@ -62,6 +62,10 @@ pub enum IsoTpError {
     PaddingLength(CanId),
     #[error("Incorrect classic CAN padding byte: {0:?}")]
     PaddingByte(CanId),
+    #[error("ECU {0:?} has not completed its pending CVN response")]
+    PendingCvn(CanId),
+    #[error("Unexpected diagnostic payload in CVN reply from {0:?}")]
+    UnexpectedCvn(CanId),
 }
 
 /// Receive policy for classic CAN normal addressing, chosen by a verified profile.
@@ -117,6 +121,25 @@ pub fn assemble_classic_can_replies_with_padding(
     frames: &[CanFrame<'_>],
     padding: ReceivePadding,
 ) -> Result<Vec<CanReply>, IsoTpError> {
+    assemble_replies(frames, padding, false)
+}
+
+/// Reassemble an already collected Mode 09 / InfoType 06 (CVN) response.
+/// Only opt in when the diagnostic profile permits NRC 78. The caller must
+/// establish timing and request correlation; no timestamps are inferred here.
+/// Repeated pending messages are not final replies and cannot clear another ECU.
+pub fn assemble_cvn_replies_after_pending(
+    frames: &[CanFrame<'_>],
+    padding: ReceivePadding,
+) -> Result<Vec<CanReply>, IsoTpError> {
+    assemble_replies(frames, padding, true)
+}
+
+fn assemble_replies(
+    frames: &[CanFrame<'_>],
+    padding: ReceivePadding,
+    allow_cvn_pending: bool,
+) -> Result<Vec<CanReply>, IsoTpError> {
     if frames.is_empty() {
         return Err(IsoTpError::NoFrames);
     }
@@ -137,10 +160,14 @@ pub fn assemble_classic_can_replies_with_padding(
         let pci = frame.data[0];
         match pci >> 4 {
             0 | 1 => {
-                if assemblies.contains_key(&ecu) {
-                    return Err(IsoTpError::UnexpectedFrame(ecu));
-                }
-                if assemblies.len() >= MAX_ECUS {
+                if let Some(previous) = assemblies.get(&ecu) {
+                    if !allow_cvn_pending
+                        || previous.length != previous.payload.len()
+                        || previous.payload.as_slice() != [0x7F, 0x09, 0x78]
+                    {
+                        return Err(IsoTpError::UnexpectedFrame(ecu));
+                    }
+                } else if assemblies.len() >= MAX_ECUS {
                     return Err(IsoTpError::TooManyEcus);
                 }
                 let (length, payload) = if pci >> 4 == 0 {
@@ -200,6 +227,13 @@ pub fn assemble_classic_can_replies_with_padding(
             if state.payload.len() != state.length {
                 return Err(IsoTpError::Incomplete(ecu));
             }
+            if allow_cvn_pending {
+                match state.payload.as_slice() {
+                    [0x7F, 0x09, 0x78] => return Err(IsoTpError::PendingCvn(ecu)),
+                    [0x7F, 0x09, _] | [0x49, 0x06, ..] => {}
+                    _ => return Err(IsoTpError::UnexpectedCvn(ecu)),
+                }
+            }
             Ok(CanReply {
                 ecu,
                 payload: state.payload,
@@ -224,6 +258,23 @@ pub fn parse_elm_classic_can_reply(raw: &str) -> Result<Vec<CanReply>, IsoTpErro
 pub fn parse_elm_classic_can_reply_with_padding(
     raw: &str,
     padding: ReceivePadding,
+) -> Result<Vec<CanReply>, IsoTpError> {
+    parse_elm_replies(raw, padding, false)
+}
+
+/// CVN-specific opt-in for a prompt-delimited, already collected transaction.
+/// No new request is sent, and a pending-only ECU prevents successful return.
+pub fn parse_elm_cvn_replies_after_pending(
+    raw: &str,
+    padding: ReceivePadding,
+) -> Result<Vec<CanReply>, IsoTpError> {
+    parse_elm_replies(raw, padding, true)
+}
+
+fn parse_elm_replies(
+    raw: &str,
+    padding: ReceivePadding,
+    allow_cvn_pending: bool,
 ) -> Result<Vec<CanReply>, IsoTpError> {
     if raw.len() > MAX_ELM_REPLY_BYTES {
         return Err(IsoTpError::ReplyTooLarge);
@@ -268,7 +319,7 @@ pub fn parse_elm_classic_can_reply_with_padding(
         .iter()
         .map(|(ecu, data)| CanFrame { ecu: *ecu, data })
         .collect();
-    assemble_classic_can_replies_with_padding(&borrowed, padding)
+    assemble_replies(&borrowed, padding, allow_cvn_pending)
 }
 
 #[cfg(test)]
@@ -347,6 +398,71 @@ mod tests {
             assemble_classic_can_replies(&[frame(A, &[1, 1]), frame(A, &[1, 2])]),
             Err(IsoTpError::UnexpectedFrame(A))
         );
+    }
+
+    #[test]
+    fn cvn_pending_can_be_followed_by_same_ecu_final_reply() {
+        let raw = "7E8 03 7F 09 78\r7E9 07 49 06 01 11 22 33 44\r7E8 03 7F 09 78\r7E8 07 49 06 01 AA BB CC DD";
+        assert_eq!(
+            parse_elm_classic_can_reply(raw),
+            Err(IsoTpError::UnexpectedFrame(A))
+        );
+        let replies = parse_elm_cvn_replies_after_pending(raw, ReceivePadding::Ignore).unwrap();
+        assert_eq!(replies.len(), 2);
+        assert_eq!(replies[0].ecu, A);
+        assert_eq!(replies[0].payload, [0x49, 6, 1, 0xAA, 0xBB, 0xCC, 0xDD]);
+        assert_eq!(replies[1].ecu, B);
+        assert_eq!(replies[1].payload, [0x49, 6, 1, 0x11, 0x22, 0x33, 0x44]);
+    }
+
+    #[test]
+    fn cvn_pending_preserves_multiframe_sequence_and_padding() {
+        let frames = [
+            frame(A, &[3, 0x7F, 9, 0x78, 0, 0, 0, 0]),
+            frame(A, &[0x10, 11, 0x49, 6, 2, 1, 2, 3]),
+            frame(A, &[0x21, 4, 5, 6, 7, 8, 0, 0]),
+        ];
+        let policy = ReceivePadding::FullLengthWithByte(0);
+        let replies = assemble_cvn_replies_after_pending(&frames, policy).unwrap();
+        assert_eq!(replies[0].payload, [0x49, 6, 2, 1, 2, 3, 4, 5, 6, 7, 8]);
+        let wrong = [frames[0], frames[1], frame(A, &[0x22, 4, 5, 6, 7, 8, 0, 0])];
+        assert_eq!(
+            assemble_cvn_replies_after_pending(&wrong, policy),
+            Err(IsoTpError::Sequence(A))
+        );
+        let bad_padding = [frames[0], frames[1], frame(A, &[0x21, 4, 5, 6, 7, 8, 0, 1])];
+        assert_eq!(
+            assemble_cvn_replies_after_pending(&bad_padding, policy),
+            Err(IsoTpError::PaddingByte(A))
+        );
+    }
+
+    #[test]
+    fn cvn_pending_only_cannot_be_cleared_by_another_address() {
+        let raw = "7E8 03 7F 09 78\r000007E8 07 49 06 01 11 22 33 44";
+        assert_eq!(
+            parse_elm_cvn_replies_after_pending(raw, ReceivePadding::Ignore),
+            Err(IsoTpError::PendingCvn(A))
+        );
+    }
+
+    #[test]
+    fn cvn_pending_policy_rejects_mismatches_and_duplicate_final_responses() {
+        for (raw, expected) in [
+            ("7E8 03 7F 01 78", IsoTpError::UnexpectedCvn(A)),
+            ("7E8 03 7F 09 78\r7E8 03 49 04 00", IsoTpError::UnexpectedCvn(A)),
+            ("7E8 03 7F 09 78\r7E8 10 0B 49 06 02 01 02 03", IsoTpError::Incomplete(A)),
+            ("7E8 03 49 06 00\r7E8 03 7F 09 78", IsoTpError::UnexpectedFrame(A)),
+            ("7E8 03 7F 09 78\r7E8 04 7F 09 78 00", IsoTpError::UnexpectedCvn(A)),
+        ] {
+            assert_eq!(
+                parse_elm_cvn_replies_after_pending(raw, ReceivePadding::Ignore),
+                Err(expected)
+            );
+        }
+        let raw = "7E8 03 7F 09 78\r7E8 03 7F 09 22";
+        let replies = parse_elm_cvn_replies_after_pending(raw, ReceivePadding::Ignore).unwrap();
+        assert_eq!(replies[0].payload, [0x7F, 9, 0x22]);
     }
 
     #[test]
