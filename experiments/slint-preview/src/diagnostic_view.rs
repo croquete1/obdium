@@ -893,6 +893,9 @@ mod tests {
 
     #[test]
     fn live_reads_with_unverified_ecu_scale_never_publish_numeric_values() {
+        let mut preferences = UnitPreferences::default();
+        preferences.set_speed(Unit::MilesPerHour);
+        preferences.set_temp(Unit::Fahrenheit);
         for (pid, value, unit) in [
             (LivePid::ManifoldAbsolutePressure, 100.0, Unit::KiloPascal),
             (LivePid::MassAirFlow, 50.0, Unit::GramsPerSecond),
@@ -906,7 +909,7 @@ mod tests {
                 }],
                 missing_sources: Vec::new(),
             };
-            let detail = format_live_read(&read, UnitPreferences::default());
+            let detail = format_live_read(&read, preferences);
             assert!(detail.contains("unavailable: per-ECU scale has not been verified"));
             assert!(!detail.contains("100 kPa"));
             assert!(!detail.contains("50 g/s"));
