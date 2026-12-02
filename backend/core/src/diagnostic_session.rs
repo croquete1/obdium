@@ -17,6 +17,7 @@ use crate::live_data::{LivePid, LiveRead};
 use crate::live_history::LiveHistory;
 use crate::pid_support::PidSupport;
 use crate::readiness::ReadinessRead;
+use crate::runtime_paths::RuntimePaths;
 use std::io;
 use std::time::Instant;
 
@@ -138,6 +139,13 @@ impl DiagnosticSession {
     pub fn new() -> Self {
         Self::with_factory(|| {
             let worker = DiagnosticWorker::spawn()?;
+            Ok(Box::new(worker))
+        })
+    }
+
+    pub fn new_with_runtime_paths(runtime_paths: RuntimePaths) -> Self {
+        Self::with_factory(move || {
+            let worker = DiagnosticWorker::spawn_with_runtime_paths(runtime_paths.clone())?;
             Ok(Box::new(worker))
         })
     }

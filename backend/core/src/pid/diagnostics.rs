@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use sqlite::State;
 use std::fmt;
+use std::path::Path;
 
 use crate::{
     readiness::{decode_can_readiness_transaction, MonitorAvailability, MonitorCompleteness},
@@ -206,6 +207,24 @@ pub struct TroubleCode {
 
 impl TroubleCode {
     pub fn new(category: TroubleCodeCategory, dtc: String, permanant: bool) -> Self {
+        Self::new_with_optional_database_path(category, dtc, permanant, None)
+    }
+
+    pub fn new_with_database_path(
+        category: TroubleCodeCategory,
+        dtc: String,
+        permanant: bool,
+        database_path: &Path,
+    ) -> Self {
+        Self::new_with_optional_database_path(category, dtc, permanant, Some(database_path))
+    }
+
+    fn new_with_optional_database_path(
+        category: TroubleCodeCategory,
+        dtc: String,
+        permanant: bool,
+        database_path: Option<&Path>,
+    ) -> Self {
         let mut code = Self {
             category,
             dtc,
@@ -213,15 +232,30 @@ impl TroubleCode {
             permanant,
         };
 
-        code.set_description();
+        if let Some(database_path) = database_path {
+            code.set_description_with_database_path(database_path);
+        } else {
+            code.set_description();
+        }
         code
     }
 
     pub fn set_description(&mut self) {
+        self.set_description_from_path(Path::new(CODE_DESC_DB_PATH));
+    }
+
+    pub fn set_description_with_database_path(&mut self, database_path: &Path) {
+        self.set_description_from_path(database_path);
+    }
+
+    fn set_description_from_path(&mut self, database_path: &Path) {
         self.description = "none".to_string(); // default
 
         // connect to trouble code data base
-        let con = match sqlite::Connection::open(CODE_DESC_DB_PATH) {
+        let con = match sqlite::Connection::open_with_flags(
+            database_path,
+            sqlite::OpenFlags::new().with_read_only(),
+        ) {
             Ok(con) => con,
             Err(err) => {
                 println!("when connecting to codes database: {err}");
@@ -323,7 +357,7 @@ impl OBD {
         }
 
         let mut raw_response = self.read_iso_tp_response().join("");
-        OBD::decode_trouble_codes(&mut raw_response)
+        self.decode_trouble_codes_for_runtime(&mut raw_response)
     }
 
     pub fn get_permanant_trouble_codes(&mut self) -> Vec<TroubleCode> {
@@ -333,7 +367,7 @@ impl OBD {
         }
 
         let mut raw_response = self.read_iso_tp_response().join("");
-        OBD::decode_trouble_codes(&mut raw_response)
+        self.decode_trouble_codes_for_runtime(&mut raw_response)
     }
 
     pub fn clear_trouble_codes(&mut self) -> Result<(), Error> {
@@ -365,9 +399,7 @@ impl OBD {
             }
         };
 
-        if self.record_requests {
-            self.save_request(&request, &response);
-        }
+        self.record_request_if_enabled(&request, &response);
 
         response
             .raw_response()
@@ -441,10 +473,25 @@ impl OBD {
         }
 
         let mut raw_response = self.read_iso_tp_response().join("");
-        OBD::decode_trouble_codes(&mut raw_response)
+        self.decode_trouble_codes_for_runtime(&mut raw_response)
     }
 
     pub fn decode_trouble_codes(response: &mut String) -> Vec<TroubleCode> {
+        Self::decode_trouble_codes_with_database_path(response, None)
+    }
+
+    fn decode_trouble_codes_for_runtime(&self, response: &mut String) -> Vec<TroubleCode> {
+        let database_path = self
+            .runtime_paths
+            .as_ref()
+            .map(|paths| paths.code_descriptions_database());
+        Self::decode_trouble_codes_with_database_path(response, database_path.as_deref())
+    }
+
+    fn decode_trouble_codes_with_database_path(
+        response: &mut String,
+        database_path: Option<&Path>,
+    ) -> Vec<TroubleCode> {
         println!(
             "==> Decoding trouble codes. Raw response: '{}'",
             response.escape_default()
@@ -544,7 +591,16 @@ impl OBD {
                 right
             );
 
-            codes.push(TroubleCode::new(category, dtc_code, permanant));
+            let code = match database_path {
+                Some(database_path) => TroubleCode::new_with_database_path(
+                    category,
+                    dtc_code,
+                    permanant,
+                    database_path,
+                ),
+                None => TroubleCode::new(category, dtc_code, permanant),
+            };
+            codes.push(code);
         }
 
         codes
@@ -757,5 +813,49 @@ mod readiness_reply_tests {
         ] {
             assert!(decode_readiness_reply(raw).is_none(), "{raw:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod runtime_path_tests {
+    use super::*;
+    use crate::RuntimePaths;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_TEMP_DIR: AtomicU64 = AtomicU64::new(0);
+
+    fn unique_temp_dir() -> PathBuf {
+        let sequence = NEXT_TEMP_DIR.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!("obdium-dtc-path-{}-{sequence}", std::process::id()))
+    }
+
+    #[test]
+    fn runtime_dtc_decode_reads_descriptions_from_the_resolved_resource_root() {
+        let root = unique_temp_dir();
+        let resource_root = root.join("resources");
+        let app_data_root = root.join("user-data");
+        std::fs::create_dir_all(&resource_root).unwrap();
+        let database_path = resource_root.join("code-descriptions.sqlite");
+        let connection = sqlite::Connection::open(&database_path).unwrap();
+        connection
+            .execute("CREATE TABLE codes (id TEXT, \"desc\" TEXT)")
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO codes (id, \"desc\") VALUES ('P0133', 'explicit resource database')",
+            )
+            .unwrap();
+        drop(connection);
+        let paths = RuntimePaths::new(&resource_root, &app_data_root).unwrap();
+        let obd = OBD::new_with_runtime_paths(paths);
+        let mut response = "43 01 33".to_string();
+
+        let codes = obd.decode_trouble_codes_for_runtime(&mut response);
+
+        assert_eq!(codes.len(), 1);
+        assert_eq!(codes[0].dtc, "P0133");
+        assert_eq!(codes[0].description, "explicit resource database");
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

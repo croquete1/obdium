@@ -14,6 +14,7 @@ use crate::protocol::{
     confirm_automatic_probe, parse_reported_protocol, ObdProtocol, ProtocolError,
 };
 use crate::readiness::ReadinessRead;
+use crate::runtime_paths::RuntimePaths;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
@@ -145,8 +146,19 @@ impl DiagnosticWorker {
     /// The adapter exists only on this worker thread. Shutdown revokes queued
     /// work and suppresses late results; an in-flight OS call may still block.
     pub fn spawn() -> io::Result<Self> {
-        spawn_worker(|shutdown| {
-            let mut adapter = NativeAdapter::with_shutdown(shutdown);
+        Self::spawn_with_optional_runtime_paths(None)
+    }
+
+    pub fn spawn_with_runtime_paths(runtime_paths: RuntimePaths) -> io::Result<Self> {
+        Self::spawn_with_optional_runtime_paths(Some(runtime_paths))
+    }
+
+    fn spawn_with_optional_runtime_paths(runtime_paths: Option<RuntimePaths>) -> io::Result<Self> {
+        spawn_worker(move |shutdown| {
+            let mut adapter = match runtime_paths {
+                Some(paths) => NativeAdapter::with_shutdown_and_runtime_paths(shutdown, paths),
+                None => NativeAdapter::with_shutdown(shutdown),
+            };
             move |request| match request {
                 DiagnosticRequest::Connect(target) => {
                     DiagnosticResult::Connect(adapter.connect(&target))

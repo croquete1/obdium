@@ -14,6 +14,7 @@ use crate::protocol::ProtocolSelection;
 use crate::readiness::{
     decode_can_readiness_transaction, ReadinessDecodeError, ReadinessRead, ReadinessReadStatus,
 };
+use crate::runtime_paths::RuntimePaths;
 use crate::{Command, Error, OBD};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -81,9 +82,24 @@ impl NativeAdapter {
         Self { obd: OBD::new() }
     }
 
+    pub fn new_with_runtime_paths(runtime_paths: RuntimePaths) -> Self {
+        Self {
+            obd: OBD::new_with_runtime_paths(runtime_paths),
+        }
+    }
+
     pub(crate) fn with_shutdown(shutdown: Arc<AtomicBool>) -> Self {
         Self {
             obd: OBD::with_shutdown(shutdown),
+        }
+    }
+
+    pub(crate) fn with_shutdown_and_runtime_paths(
+        shutdown: Arc<AtomicBool>,
+        runtime_paths: RuntimePaths,
+    ) -> Self {
+        Self {
+            obd: OBD::with_shutdown_and_runtime_paths(shutdown, runtime_paths),
         }
     }
 
