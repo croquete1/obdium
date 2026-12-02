@@ -985,7 +985,9 @@ mod localization_tests {
         session_error_status, UiLanguage, UiStatus,
     };
     use crate::preferences::PreferencesError;
-    use obdium::diagnostic_session::{DiagnosticSessionError, DiagnosticSessionNotice};
+    use obdium::diagnostic_session::{
+        AdapterFailureKind, DiagnosticSessionError, DiagnosticSessionNotice,
+    };
 
     #[test]
     fn language_selector_accepts_only_bundled_options() {
