@@ -169,6 +169,7 @@ export enum UiStatus {
     native-read-complete,
     native-disconnecting,
     native-operation-failed,
+    native-dtc-negative-response,
     native-adapter-reset,
     native-adapter-buffer-full,
     native-adapter-bus-busy,
@@ -258,6 +259,9 @@ export component PreviewWindow inherits Window {
     in-out property <bool> restore-preferences-confirmed: false;
     in property <UiStatus> native-status-key: UiStatus.native-disconnected;
     out property <string> native-status: native-status-text(root.native-status-key);
+    in property <string> native-dtc-negative-response-ecu: "";
+    in property <string> native-dtc-negative-response-service: "";
+    in property <string> native-dtc-negative-response-code: "";
     in property <bool> native-active: false;
     in property <bool> connection-ready: false;
     in property <bool> probe-available: false;
@@ -806,6 +810,14 @@ export component PreviewWindow inherits Window {
         }
         if (status == UiStatus.native-operation-failed) {
             return @tr("Operation failed; results cleared and the adapter session is closed");
+        }
+        if (status == UiStatus.native-dtc-negative-response) {
+            return @tr(
+                "ECU 0x{} returned a negative response for DTC service 0x{} (NRC 0x{}). No DTC result is current; session closed without retry.",
+                root.native-dtc-negative-response-ecu,
+                root.native-dtc-negative-response-service,
+                root.native-dtc-negative-response-code
+            );
         }
         if (status == UiStatus.native-adapter-reset) {
             return @tr("The adapter reset. Reconnect before reading again.");

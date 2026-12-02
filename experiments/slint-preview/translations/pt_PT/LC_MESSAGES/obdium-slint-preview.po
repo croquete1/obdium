@@ -326,6 +326,9 @@ msgstr "A fechar a sessão do adaptador e a limpar os resultados observados…"
 msgid "Operation failed; results cleared and the adapter session is closed"
 msgstr "A operação falhou; os resultados foram limpos e a sessão do adaptador foi fechada"
 
+msgid "ECU 0x{} returned a negative response for DTC service 0x{} (NRC 0x{}). No DTC result is current; session closed without retry."
+msgstr "O ECU 0x{} respondeu negativamente ao serviço DTC 0x{} (NRC 0x{}). Não há resultados DTC atuais; a sessão foi encerrada sem nova tentativa."
+
 msgid "Cancelling the operation and closing the adapter session…"
 msgstr "A cancelar a operação e a fechar a sessão do adaptador…"
 
