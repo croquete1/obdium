@@ -227,10 +227,18 @@ export enum UiStatus {
     preferences-backup-unavailable,
     preferences-write-failed,
     recording-not-imported,
+    recording-loading,
     recording-imported,
     recording-file-too-large,
     recording-invalid,
     recording-read-failed,
+    recording-replay-ready,
+    recording-replay-reading,
+    recording-replay-response,
+    recording-replay-stream-missing,
+    recording-replay-stream-ended,
+    recording-replay-response-invalid,
+    recording-replay-unavailable,
     language-english-saved,
     language-portuguese-saved,
     language-english-temporary,
@@ -266,11 +274,20 @@ export component PreviewWindow inherits Window {
     in property <bool> recording-import-available: false;
     in property <UiStatus> recording-status-key: UiStatus.recording-not-imported;
     out property <string> recording-status: recording-status-text(root.recording-status-key);
+    in property <bool> recording-replay-available: false;
+    in property <bool> recording-replay-pending: false;
+    in property <[string]> recording-replay-names;
+    in-out property <int> recording-replay-index: 0;
+    out property <string> recording-replay-pid-select-label: @tr("Select a recorded Mode 01 PID");
+    in property <UiStatus> recording-replay-status-key: UiStatus.none;
+    out property <string> recording-replay-status: recording-replay-status-text(root.recording-replay-status-key);
+    in property <string> recording-replay-response: "";
+    in property <string> recording-replay-response-pid: "";
     in property <bool> recording-summary-present: false;
     in property <string> recording-entry-count: "0";
     in property <string> recording-non-empty-response-count: "0";
     in property <string> recording-empty-response-count: "0";
-    out property <string> recording-safety-note: @tr("Imported recordings are offline evidence only. This preview does not replay them or send vehicle commands.");
+    out property <string> recording-safety-note: @tr("Replay is local and read-only. It does not open an adapter. Each PID advances independently; no global recording chronology is reconstructed.");
     out property <string> recording-entry-summary: @tr("Entries") + ": " + root.recording-entry-count;
     out property <string> recording-non-empty-response-summary: @tr("Entries with non-empty response") + ": " + root.recording-non-empty-response-count;
     out property <string> recording-empty-response-summary: @tr("Entries with empty response") + ": " + root.recording-empty-response-count;
@@ -770,8 +787,11 @@ export component PreviewWindow inherits Window {
         if (status == UiStatus.recording-not-imported) {
             return @tr("No recording imported");
         }
+        if (status == UiStatus.recording-loading) {
+            return @tr("Loading the selected recording offline");
+        }
         if (status == UiStatus.recording-imported) {
-            return @tr("Recording summary imported. Offline only; replay is disabled.");
+            return @tr("Recording loaded for offline replay");
         }
         if (status == UiStatus.recording-file-too-large) {
             return @tr("The recording exceeds the 16 MiB import limit");
@@ -781,6 +801,31 @@ export component PreviewWindow inherits Window {
         }
         if (status == UiStatus.recording-read-failed) {
             return @tr("The selected recording could not be read");
+        }
+        return "";
+    }
+
+    pure function recording-replay-status-text(status: UiStatus) -> string {
+        if (status == UiStatus.recording-replay-ready) {
+            return @tr("Offline replay ready. PID response streams advance independently.");
+        }
+        if (status == UiStatus.recording-replay-reading) {
+            return @tr("Reading the next recorded response");
+        }
+        if (status == UiStatus.recording-replay-response) {
+            return @tr("Recorded response available. The response came from the file; replay made no vehicle request.");
+        }
+        if (status == UiStatus.recording-replay-stream-missing) {
+            return @tr("No response is recorded for this PID");
+        }
+        if (status == UiStatus.recording-replay-stream-ended) {
+            return @tr("End of this PID response stream");
+        }
+        if (status == UiStatus.recording-replay-response-invalid) {
+            return @tr("The recorded response is invalid or too large to display");
+        }
+        if (status == UiStatus.recording-replay-unavailable) {
+            return @tr("Offline replay worker is unavailable");
         }
         return "";
     }
@@ -1021,6 +1066,7 @@ export component PreviewWindow inherits Window {
     callback request-sample();
     callback import-preferences();
     callback import-recording();
+    callback read-next-recorded-response(int);
     callback restore-preferences();
     callback select-language(int);
 
@@ -1685,6 +1731,30 @@ export component PreviewWindow inherits Window {
                             Text { text: root.recording-entry-summary; }
                             Text { text: root.recording-non-empty-response-summary; }
                             Text { text: root.recording-empty-response-summary; }
+                        }
+                        if root.recording-replay-available : VerticalBox {
+                            spacing: 8px;
+                            Text { text: @tr("Replay a recorded Mode 01 response"); font-size: 18px; }
+                            ComboBox {
+                                model: root.recording-replay-names;
+                                current-index <=> root.recording-replay-index;
+                                enabled: (root.workbench-page == 5) && root.recording-replay-available && !root.recording-replay-pending;
+                                accessible-role: combobox;
+                                accessible-label: @tr("Recorded live PID");
+                            }
+                            Button {
+                                text: @tr("Read next recorded response");
+                                enabled: (root.workbench-page == 5) && root.recording-replay-available && !root.recording-replay-pending && root.recording-replay-index > 0;
+                                accessible-role: button;
+                                accessible-label: self.text;
+                                clicked => { root.read-next-recorded-response(root.recording-replay-index); }
+                            }
+                            Text { text: root.recording-replay-status; wrap: word-wrap; }
+                            if root.recording-replay-response != "" : VerticalBox {
+                                spacing: 3px;
+                                Text { text: @tr("Recorded response for") + ": " + root.recording-replay-response-pid; }
+                                Text { text: root.recording-replay-response; wrap: word-wrap; }
+                            }
                         }
                     }
                 }

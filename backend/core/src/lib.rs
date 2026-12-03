@@ -28,6 +28,7 @@ use std::sync::atomic::AtomicUsize;
 pub use cmd::*;
 pub use obd::*;
 pub use pid::*;
+pub use replay::ReplaySummary;
 pub use response::*;
 pub use runtime_paths::{RuntimePaths, RuntimePathsError};
 
