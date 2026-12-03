@@ -17,7 +17,7 @@ class DockerManifestCoverageTests(unittest.TestCase):
         source = script.read_text(encoding="utf-8")
         cls.flow = "set -euo pipefail\nmode=\"$1\"\n" + source[source.index("manifests=("):]
 
-    def run_fixture(self, manifests, mode="validate", missing_lock=None, mutate=False):
+    def run_fixture(self, manifests, mode="validate", missing_lock=None, mutate=False, maintenance=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for manifest in manifests:
@@ -31,6 +31,18 @@ class DockerManifestCoverageTests(unittest.TestCase):
                 path = root / helper
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("exit 0\n", encoding="utf-8")
+            if maintenance is not None:
+                suite = root / "dev-maintenance"
+                suite.mkdir()
+                if maintenance != "partial":
+                    assertion = "True" if maintenance == "pass" else "False"
+                    (suite / "test_maintenance.py").write_text(
+                        "import unittest\n"
+                        "class MaintenanceFixture(unittest.TestCase):\n"
+                        "    def test_maintenance_fixture(self):\n"
+                        f"        self.assertTrue({assertion})\n",
+                        encoding="utf-8",
+                    )
             bin_dir = root / "bin"
             bin_dir.mkdir()
             cargo = bin_dir / "cargo"
@@ -49,6 +61,33 @@ if [[ "$1" == metadata ]]; then printf '{}\\n'; fi
             result = subprocess.run(["bash", "-c", self.flow, "fixture", mode], cwd=root,
                                     env=env, capture_output=True, text=True, timeout=15)
             return result, log.read_text(encoding="utf-8") if log.exists() else ""
+
+    def test_maintenance_suite_is_run_when_present(self):
+        result, _ = self.run_fixture(["backend/Cargo.toml"], maintenance="pass")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Running local development maintenance tests", result.stdout)
+        self.assertIn("test_maintenance_fixture", result.stderr)
+
+    def test_maintenance_failure_blocks_validation(self):
+        result, _ = self.run_fixture(["backend/Cargo.toml"], maintenance="fail")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("test_maintenance_fixture", result.stderr)
+        self.assertNotIn("Linux validation completed", result.stdout)
+
+    def test_partial_maintenance_suite_fails_closed(self):
+        result, _ = self.run_fixture(["backend/Cargo.toml"], maintenance="partial")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing test_maintenance.py", result.stderr)
+
+    def test_old_checkouts_skip_absent_maintenance_suite(self):
+        result, _ = self.run_fixture(["backend/Cargo.toml"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("SKIP: local development maintenance is absent", result.stdout)
+
+    def test_fetch_does_not_run_maintenance_suite(self):
+        result, _ = self.run_fixture(["backend/Cargo.toml"], "fetch", maintenance="fail")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("test_maintenance_fixture", result.stderr)
 
     def test_fetch_covers_extracted_core(self):
         result, calls = self.run_fixture(["backend/Cargo.toml", "backend/core/Cargo.toml"], "fetch")

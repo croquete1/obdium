@@ -211,6 +211,17 @@ else
     echo 'SKIP: House Rules checker is absent from this checkout'
 fi
 
+if [[ -d dev-maintenance ]]; then
+    if [[ ! -f dev-maintenance/test_maintenance.py ]]; then
+        echo 'ERROR: development maintenance suite is incomplete (missing test_maintenance.py)' >&2
+        exit 1
+    fi
+    printf '\n==> Running local development maintenance tests\n'
+    python3 -B -m unittest discover -s dev-maintenance -p 'test_*.py' -v
+else
+    echo 'SKIP: local development maintenance is absent from this checkout'
+fi
+
 after_manifests="$(manifest_snapshot)"
 if [[ "$before_manifests" != "$after_manifests" ]]; then
     echo 'Cargo manifest or lockfile changed during validation' >&2
