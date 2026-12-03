@@ -1,7 +1,7 @@
 mod diagnostic_view;
 mod ports;
 mod preferences;
-mod recording;
+mod replay_worker;
 
 use obdium::adapter_connection::{DtcRead, NativeReadError};
 use obdium::adapter_discovery::{ConnectionTarget, SerialPortInventory};
@@ -17,10 +17,10 @@ use obdium::preview_services::{session, worker};
 use obdium::readiness::{ReadinessRead, ReadinessReadStatus};
 use obdium::scalar::UnitPreferences;
 use obdium::vin_transaction::VinReadStatus;
-use obdium::{RuntimePaths, OBD};
+use obdium::{ReplayError, ReplaySummary, RuntimePaths, OBD};
 use ports::{format_names, format_target, prepare_target, PortScan, PortScanError, ScanPoll};
 use preferences::{PreferencesError, PreferencesStore, UiLanguage};
-use recording::{RecordingImportError, RecordingSummary};
+use replay_worker::{ReplayEvent, ReplaySubmitError, ReplayWorker};
 use session::{Permit, PreviewSession};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
@@ -30,6 +30,15 @@ use std::rc::Rc;
 use std::sync::mpsc::{TryRecvError, TrySendError};
 use std::time::{Duration, Instant};
 use worker::{Completion, DemoWorker};
+
+const REPLAY_LIVE_PIDS: [LivePid; 6] = [
+    LivePid::EngineLoad,
+    LivePid::CoolantTemperature,
+    LivePid::EngineSpeed,
+    LivePid::VehicleSpeed,
+    LivePid::IntakeAirTemperature,
+    LivePid::ThrottlePosition,
+];
 
 slint::include_modules!();
 
@@ -100,6 +109,20 @@ fn localized_live_pid_name(ui: &PreviewWindow, pid: LivePid) -> SharedString {
     }
 }
 
+fn recording_replay_response_live_pid(ui: &PreviewWindow) -> Option<LivePid> {
+    let response_name = ui.get_recording_replay_response_pid();
+    REPLAY_LIVE_PIDS
+        .iter()
+        .copied()
+        .find(|pid| localized_live_pid_name(ui, *pid).as_str() == response_name.as_str())
+}
+
+fn refresh_recording_replay_response_pid(ui: &PreviewWindow, pid: Option<LivePid>) {
+    if let Some(pid) = pid {
+        ui.set_recording_replay_response_pid(localized_live_pid_name(ui, pid));
+    }
+}
+
 fn refresh_demo_sensor_names(ui: &PreviewWindow, choices: &[diagnostic_view::SensorChoice]) {
     let mut names = vec![ui.get_demo_sensor_select_label()];
     names.extend(
@@ -118,6 +141,27 @@ fn refresh_live_pid_names(ui: &PreviewWindow, pids: &[LivePid]) {
             .map(|pid| localized_live_pid_name(ui, pid)),
     );
     ui.set_live_names(ModelRc::new(VecModel::from(names)));
+}
+
+fn refresh_recording_replay_names(ui: &PreviewWindow) {
+    let mut names = vec![ui.get_recording_replay_pid_select_label()];
+    names.extend(
+        REPLAY_LIVE_PIDS
+            .iter()
+            .copied()
+            .map(|pid| localized_live_pid_name(ui, pid)),
+    );
+    ui.set_recording_replay_names(ModelRc::new(VecModel::from(names)));
+    if !(0..=REPLAY_LIVE_PIDS.len() as i32).contains(&ui.get_recording_replay_index()) {
+        ui.set_recording_replay_index(0);
+    }
+}
+
+fn replay_live_pid(index: i32) -> Option<LivePid> {
+    usize::try_from(index)
+        .ok()
+        .and_then(|index| index.checked_sub(1))
+        .and_then(|index| REPLAY_LIVE_PIDS.get(index).copied())
 }
 
 fn model_string_at(model: &ModelRc<SharedString>, index: usize) -> Option<String> {
@@ -248,6 +292,10 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     ui.set_port_count(2);
     ui.set_port_status_key(UiStatus::PortScanComplete);
     ui.set_recording_status_key(UiStatus::RecordingImported);
+    ui.set_recording_replay_available(true);
+    ui.set_recording_replay_status_key(UiStatus::RecordingReplayReady);
+    ui.set_recording_replay_response_pid("Rotação do motor".into());
+    ui.set_recording_replay_response("41 0C 1A F8".into());
     ui.set_recording_summary_present(true);
     ui.set_recording_entry_count("2".into());
     ui.set_recording_non_empty_response_count("1".into());
@@ -260,9 +308,13 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
         || ui.get_port_status().as_str()
             != "Pesquisa de portas série concluída: 2 resultado(s); adaptador e veículo não verificados."
         || ui.get_recording_status().as_str()
-            != "Resumo da gravação importado. Apenas offline; a reprodução está desativada."
+            != "Gravação carregada para reprodução offline"
         || ui.get_recording_safety_note().as_str()
-            != "As gravações importadas são apenas evidência offline. Esta pré-visualização não as reproduz nem envia comandos ao veículo."
+            != "A reprodução é local e apenas de leitura. Não abre um adaptador. Cada PID avança de forma independente; não é reconstruída uma cronologia global da gravação."
+        || ui.get_recording_replay_status().as_str()
+            != "Reprodução offline pronta. Os fluxos de resposta PID avançam de forma independente."
+        || ui.get_recording_replay_response().as_str() != "41 0C 1A F8"
+        || ui.get_recording_replay_response_pid().as_str() != "Rotação do motor"
         || ui.get_recording_entry_summary().as_str() != "Registos: 2"
         || ui.get_recording_non_empty_response_summary().as_str()
             != "Registos com resposta não vazia: 1"
@@ -288,7 +340,10 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     }
     ui.set_native_status_key(UiStatus::NativeDisconnected);
 
+    let response_pid = recording_replay_response_live_pid(ui);
     apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
+    refresh_recording_replay_names(ui);
+    refresh_recording_replay_response_pid(ui, response_pid);
     if ui.get_native_status().as_str()
         != "Native session: disconnected; no vehicle communication observed"
         || ui.get_demo_status().as_str() != "Demo stopped"
@@ -296,10 +351,13 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
         || ui.get_language_status().as_str() != "Language saved: Portuguese (Portugal)"
         || ui.get_port_status().as_str()
             != "Serial-port scan complete: 2 result(s); adapter and vehicle remain unverified."
-        || ui.get_recording_status().as_str()
-            != "Recording summary imported. Offline only; replay is disabled."
+        || ui.get_recording_status().as_str() != "Recording loaded for offline replay"
         || ui.get_recording_safety_note().as_str()
-            != "Imported recordings are offline evidence only. This preview does not replay them or send vehicle commands."
+            != "Replay is local and read-only. It does not open an adapter. Each PID advances independently; no global recording chronology is reconstructed."
+        || ui.get_recording_replay_status().as_str()
+            != "Offline replay ready. PID response streams advance independently."
+        || ui.get_recording_replay_response().as_str() != "41 0C 1A F8"
+        || ui.get_recording_replay_response_pid().as_str() != "Engine speed"
         || ui.get_recording_entry_summary().as_str() != "Entries: 2"
         || ui.get_recording_non_empty_response_summary().as_str()
             != "Entries with non-empty response: 1"
@@ -1152,14 +1210,16 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
 mod localization_tests {
     use super::{
         format_can_id, language_load_status, native_session_status, preferences_error_status,
-        recording_error_status, session_error_status, UiLanguage, UiStatus,
+        recording_error_status, replay_error_status, replay_live_pid, session_error_status,
+        UiLanguage, UiStatus,
     };
     use crate::preferences::PreferencesError;
-    use crate::recording::RecordingImportError;
     use obdium::diagnostic_session::{
         AdapterFailureKind, DiagnosticSessionError, DiagnosticSessionNotice,
     };
     use obdium::isotp::CanId;
+    use obdium::live_data::LivePid;
+    use obdium::ReplayError;
 
     #[test]
     fn language_selector_accepts_only_bundled_options() {
@@ -1210,17 +1270,56 @@ mod localization_tests {
     }
 
     #[test]
-    fn recording_import_errors_map_to_generic_localizable_statuses() {
+    fn replay_errors_map_to_generic_localizable_statuses() {
         let cases = [
             (
-                RecordingImportError::TooLarge,
+                ReplayError::RecordingTooLarge,
                 UiStatus::RecordingFileTooLarge,
             ),
-            (RecordingImportError::Read, UiStatus::RecordingReadFailed),
-            (RecordingImportError::Invalid, UiStatus::RecordingInvalid),
+            (
+                ReplayError::RecordingIo(std::io::ErrorKind::PermissionDenied),
+                UiStatus::RecordingReadFailed,
+            ),
+            (ReplayError::InvalidRecording, UiStatus::RecordingInvalid),
+            (ReplayError::InvalidSchema, UiStatus::RecordingInvalid),
         ];
         for (error, expected) in cases {
             assert_eq!(recording_error_status(error), expected);
+        }
+
+        let replay_cases = [
+            (
+                ReplayError::RequestNotRecorded,
+                UiStatus::RecordingReplayStreamMissing,
+            ),
+            (
+                ReplayError::EndOfRequestStream,
+                UiStatus::RecordingReplayStreamEnded,
+            ),
+            (
+                ReplayError::InvalidResponse,
+                UiStatus::RecordingReplayResponseInvalid,
+            ),
+            (
+                ReplayError::ReplayNotActive,
+                UiStatus::RecordingReplayUnavailable,
+            ),
+        ];
+        for (error, expected) in replay_cases {
+            assert_eq!(replay_error_status(error), expected);
+        }
+    }
+
+    #[test]
+    fn replay_pid_selection_exposes_only_scale_known_live_pids() {
+        assert_eq!(replay_live_pid(1), Some(LivePid::EngineLoad));
+        assert_eq!(replay_live_pid(2), Some(LivePid::CoolantTemperature));
+        assert_eq!(replay_live_pid(3), Some(LivePid::EngineSpeed));
+        assert_eq!(replay_live_pid(4), Some(LivePid::VehicleSpeed));
+        assert_eq!(replay_live_pid(5), Some(LivePid::IntakeAirTemperature));
+        assert_eq!(replay_live_pid(6), Some(LivePid::ThrottlePosition));
+        for index in [-1, 0, 7, i32::MAX] {
+            assert_eq!(replay_live_pid(index), None);
         }
     }
 
@@ -1603,19 +1702,32 @@ fn preferences_error_status(error: PreferencesError) -> UiStatus {
     }
 }
 
-fn recording_error_status(error: RecordingImportError) -> UiStatus {
+fn recording_error_status(error: ReplayError) -> UiStatus {
     match error {
-        RecordingImportError::TooLarge => UiStatus::RecordingFileTooLarge,
-        RecordingImportError::Read => UiStatus::RecordingReadFailed,
-        RecordingImportError::Invalid => UiStatus::RecordingInvalid,
+        ReplayError::RecordingTooLarge => UiStatus::RecordingFileTooLarge,
+        ReplayError::RecordingIo(_) => UiStatus::RecordingReadFailed,
+        ReplayError::InvalidRecording | ReplayError::InvalidSchema => UiStatus::RecordingInvalid,
+        _ => UiStatus::RecordingReadFailed,
     }
 }
 
-fn render_recording_summary(
-    ui: &PreviewWindow,
-    summary: Option<RecordingSummary>,
-    status: UiStatus,
-) {
+fn replay_error_status(error: ReplayError) -> UiStatus {
+    match error {
+        ReplayError::RequestNotRecorded | ReplayError::CommandTypeMismatch => {
+            UiStatus::RecordingReplayStreamMissing
+        }
+        ReplayError::EndOfRequestStream => UiStatus::RecordingReplayStreamEnded,
+        ReplayError::InvalidResponse => UiStatus::RecordingReplayResponseInvalid,
+        ReplayError::RecordingIo(_)
+        | ReplayError::RecordingTooLarge
+        | ReplayError::InvalidRecording
+        | ReplayError::InvalidSchema
+        | ReplayError::SessionBusy
+        | ReplayError::ReplayNotActive => UiStatus::RecordingReplayUnavailable,
+    }
+}
+
+fn render_recording_summary(ui: &PreviewWindow, summary: Option<ReplaySummary>, status: UiStatus) {
     if let Some(summary) = summary {
         ui.set_recording_summary_present(true);
         ui.set_recording_entry_count(summary.entry_count.to_string().into());
@@ -1630,6 +1742,44 @@ fn render_recording_summary(
         ui.set_recording_empty_response_count("0".into());
     }
     ui.set_recording_status_key(status);
+}
+
+fn render_replay_event(ui: &PreviewWindow, event: ReplayEvent) {
+    match event {
+        ReplayEvent::Ready(Ok(summary)) => {
+            render_recording_summary(ui, Some(summary), UiStatus::RecordingImported);
+            ui.set_recording_replay_available(true);
+            ui.set_recording_replay_pending(false);
+            ui.set_recording_replay_status_key(UiStatus::RecordingReplayReady);
+        }
+        ReplayEvent::Ready(Err(error)) => {
+            render_recording_summary(ui, None, recording_error_status(error));
+            ui.set_recording_replay_available(false);
+            ui.set_recording_replay_pending(false);
+            ui.set_recording_replay_response("".into());
+            ui.set_recording_replay_response_pid("".into());
+            ui.set_recording_replay_status_key(UiStatus::None);
+        }
+        ReplayEvent::Response { pid, result } => {
+            ui.set_recording_replay_pending(false);
+            ui.set_recording_replay_response_pid(localized_live_pid_name(ui, pid));
+            match result {
+                Ok(response) => {
+                    ui.set_recording_replay_response(response.into());
+                    ui.set_recording_replay_status_key(UiStatus::RecordingReplayResponse);
+                }
+                Err(error) => {
+                    ui.set_recording_replay_response("".into());
+                    ui.set_recording_replay_status_key(replay_error_status(error));
+                }
+            }
+        }
+        ReplayEvent::Unavailable => {
+            ui.set_recording_replay_available(false);
+            ui.set_recording_replay_pending(false);
+            ui.set_recording_replay_status_key(UiStatus::RecordingReplayUnavailable);
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -2329,9 +2479,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let native_session = Rc::new(RefCell::new(DiagnosticSession::new_with_runtime_paths(
         runtime_paths.clone(),
     )));
+    let replay_worker = Rc::new(RefCell::new(None::<ReplayWorker>));
     let choices = diagnostic_view::synthetic_sensor_choices();
     refresh_demo_sensor_names(&ui, &choices);
     refresh_live_pid_names(&ui, &[]);
+    refresh_recording_replay_names(&ui);
     let language_choices = choices.clone();
     let weak = ui.as_weak();
     let callback_active_language = Rc::clone(&active_language);
@@ -2345,6 +2497,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ui.set_language_index(callback_active_language.get().index());
             return;
         };
+        let response_pid = recording_replay_response_live_pid(&ui);
         match apply_ui_language(&ui, language) {
             Ok(()) => {
                 callback_active_language.set(language);
@@ -2355,6 +2508,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .map(diagnostic_view::supported_live_pids)
                     .unwrap_or_default();
                 refresh_live_pid_names(&ui, &supported);
+                refresh_recording_replay_names(&ui);
+                refresh_recording_replay_response_pid(&ui, response_pid);
                 let saved = callback_preferences_store
                     .as_ref()
                     .as_ref()
@@ -2459,11 +2614,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let weak = ui.as_weak();
+    let callback_replay_worker = Rc::clone(&replay_worker);
     ui.on_import_recording(move || {
         let Some(ui) = weak.upgrade() else {
             return;
         };
-        if !ui.get_recording_import_available() {
+        if !ui.get_recording_import_available()
+            || callback_replay_worker
+                .borrow()
+                .as_ref()
+                .is_some_and(|worker| !worker.can_replace())
+        {
             return;
         }
         let Some(path) = rfd::FileDialog::new()
@@ -2473,11 +2634,64 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return;
         };
 
-        match recording::import_recording(&path) {
-            Ok(summary) => {
-                render_recording_summary(&ui, Some(summary), UiStatus::RecordingImported)
+        let mut replay_slot = callback_replay_worker.borrow_mut();
+        if replay_slot
+            .as_ref()
+            .is_some_and(|worker| !worker.can_replace())
+        {
+            return;
+        }
+        replay_slot.take();
+        ui.set_recording_import_available(false);
+        ui.set_recording_replay_available(false);
+        ui.set_recording_replay_pending(false);
+        ui.set_recording_replay_index(0);
+        ui.set_recording_replay_response("".into());
+        ui.set_recording_replay_response_pid("".into());
+        ui.set_recording_replay_status_key(UiStatus::None);
+        render_recording_summary(&ui, None, UiStatus::RecordingLoading);
+        match ReplayWorker::spawn(path) {
+            Ok(worker) => *replay_slot = Some(worker),
+            Err(_) => {
+                render_recording_summary(&ui, None, UiStatus::RecordingReadFailed);
+                ui.set_recording_replay_status_key(UiStatus::RecordingReplayUnavailable);
+                ui.set_recording_import_available(true);
             }
-            Err(error) => render_recording_summary(&ui, None, recording_error_status(error)),
+        }
+    });
+
+    let weak = ui.as_weak();
+    let callback_replay_worker = Rc::clone(&replay_worker);
+    ui.on_read_next_recorded_response(move |index| {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        if !ui.get_recording_replay_available() || ui.get_recording_replay_pending() {
+            return;
+        }
+        let Some(pid) = replay_live_pid(index) else {
+            ui.set_recording_replay_index(0);
+            return;
+        };
+
+        ui.set_recording_replay_pending(true);
+        ui.set_recording_replay_response("".into());
+        ui.set_recording_replay_response_pid(localized_live_pid_name(&ui, pid));
+        ui.set_recording_replay_status_key(UiStatus::RecordingReplayReading);
+        let result = callback_replay_worker
+            .borrow_mut()
+            .as_mut()
+            .map(|worker| worker.submit_next(pid));
+        match result {
+            Some(Ok(())) => {}
+            Some(Err(ReplaySubmitError::Busy)) => {
+                ui.set_recording_replay_status_key(UiStatus::RecordingReplayReading);
+            }
+            Some(Err(ReplaySubmitError::Unavailable)) | None => {
+                ui.set_recording_replay_available(false);
+                ui.set_recording_replay_pending(false);
+                ui.set_recording_replay_status_key(UiStatus::RecordingReplayUnavailable);
+            }
         }
     });
 
@@ -2904,6 +3118,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let timer_prepared = Rc::clone(&prepared_target);
     let timer_native = Rc::clone(&native_session);
     let timer_unit_preferences = Rc::clone(&unit_preferences);
+    let timer_replay = Rc::clone(&replay_worker);
     let mut last_age_refresh = Instant::now();
     timer.start(TimerMode::Repeated, Duration::from_millis(50), move || {
         let Some(ui) = weak.upgrade() else {
@@ -2947,6 +3162,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     ui.set_port_scan_available(!smoke);
                 }
+            }
+        }
+        {
+            let mut replay_slot = timer_replay.borrow_mut();
+            if let Some(replay) = replay_slot.as_mut() {
+                if let Some(event) = replay.poll() {
+                    render_replay_event(&ui, event);
+                }
+                ui.set_recording_import_available(!smoke && replay.can_replace());
+            } else {
+                ui.set_recording_import_available(!smoke);
             }
         }
         let mut state = timer_state.borrow_mut();
@@ -3002,8 +3228,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let close_session = Rc::clone(&native_session);
+    let close_replay = Rc::clone(&replay_worker);
     let close_weak = ui.as_weak();
     ui.window().on_close_requested(move || {
+        close_replay.borrow_mut().take();
         let mut session = close_session.borrow_mut();
         session.begin_shutdown();
         if session.close_ready() {
@@ -3026,6 +3254,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     timer.stop();
     port_scan.borrow_mut().take();
     state.borrow_mut().stop();
+    replay_worker.borrow_mut().take();
     drop(worker.borrow_mut().take());
     thread
         .join()

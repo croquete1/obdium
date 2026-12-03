@@ -272,8 +272,8 @@ msgstr "Importar preferências legadas…"
 msgid "Offline recording summary"
 msgstr "Resumo da gravação offline"
 
-msgid "Imported recordings are offline evidence only. This preview does not replay them or send vehicle commands."
-msgstr "As gravações importadas são apenas evidência offline. Esta pré-visualização não as reproduz nem envia comandos ao veículo."
+msgid "Replay is local and read-only. It does not open an adapter. Each PID advances independently; no global recording chronology is reconstructed."
+msgstr "A reprodução é local e apenas de leitura. Não abre um adaptador. Cada PID avança de forma independente; não é reconstruída uma cronologia global da gravação."
 
 msgid "Import request recording…"
 msgstr "Importar gravação de pedidos…"
@@ -281,8 +281,11 @@ msgstr "Importar gravação de pedidos…"
 msgid "No recording imported"
 msgstr "Nenhuma gravação importada"
 
-msgid "Recording summary imported. Offline only; replay is disabled."
-msgstr "Resumo da gravação importado. Apenas offline; a reprodução está desativada."
+msgid "Loading the selected recording offline"
+msgstr "A carregar a gravação selecionada em modo offline"
+
+msgid "Recording loaded for offline replay"
+msgstr "Gravação carregada para reprodução offline"
 
 msgid "The recording exceeds the 16 MiB import limit"
 msgstr "A gravação excede o limite de importação de 16 MiB"
@@ -292,6 +295,42 @@ msgstr "A gravação é inválida ou usa um formato não suportado"
 
 msgid "The selected recording could not be read"
 msgstr "Não foi possível ler a gravação selecionada"
+
+msgid "Select a recorded Mode 01 PID"
+msgstr "Selecionar um PID Mode 01 gravado"
+
+msgid "Replay a recorded Mode 01 response"
+msgstr "Reproduzir uma resposta gravada de Mode 01"
+
+msgid "Recorded live PID"
+msgstr "PID de leitura gravado"
+
+msgid "Read next recorded response"
+msgstr "Ler a resposta gravada seguinte"
+
+msgid "Recorded response for"
+msgstr "Resposta gravada para"
+
+msgid "Offline replay ready. PID response streams advance independently."
+msgstr "Reprodução offline pronta. Os fluxos de resposta PID avançam de forma independente."
+
+msgid "Reading the next recorded response"
+msgstr "A ler a resposta gravada seguinte"
+
+msgid "Recorded response available. The response came from the file; replay made no vehicle request."
+msgstr "Resposta gravada disponível. A resposta veio do ficheiro; a reprodução não enviou pedidos ao veículo."
+
+msgid "No response is recorded for this PID"
+msgstr "Não existe resposta gravada para este PID"
+
+msgid "End of this PID response stream"
+msgstr "Fim do fluxo de respostas deste PID"
+
+msgid "The recorded response is invalid or too large to display"
+msgstr "A resposta gravada é inválida ou demasiado grande para mostrar"
+
+msgid "Offline replay worker is unavailable"
+msgstr "Serviço de reprodução offline indisponível"
 
 msgid "Entries"
 msgstr "Registos"
