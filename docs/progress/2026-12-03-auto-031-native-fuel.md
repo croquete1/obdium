@@ -5,8 +5,9 @@ Branch `codex/slint-fuel-integrity`; base #143 HEAD
 `661b7d12a90de1a3baea60d7e81c6a683b0edbe1`.
 Functional commit `81ff40ecd082dfb0c469bfef17037df735409abb`.
 Draft PR: https://github.com/croquete1/obdium/pull/147. It was opened at
-`20af87750818f792c99ae6dd687296e807e4b5a9`; this link update is
-documentation-only and requires fresh hosted checks on its final HEAD.
+`20af87750818f792c99ae6dd687296e807e4b5a9`; the documentation-only link
+update passed hosted validation on exact HEAD
+`2d6ed52ed2574e49d19d0e1aeb7da1d2ac514933`.
 
 Carries the bounded decoding contract from legacy candidate #145 into
 `backend/core/src/pid/fuel.rs`: PIDs 06–09 accept the historical one- or
@@ -35,6 +36,10 @@ Windows local validation on this branch:
 - `git diff --check`: passed.
 - `python -B -m unittest discover -s scripts/tests -p 'test_*.py' -v`: 13 passed; `python -B scripts/check_house_rules.py`: passed.
 
-Hosted checks for the pushed PR HEAD, independent review, Slint UI integration,
-screen-reader validation, physical adapter testing, data migration and final
-cutover remain pending. Tauri stays operational. No merge or hardware test.
+Hosted checks passed on exact HEAD `2d6ed52ed2574e49d19d0e1aeb7da1d2ac514933`:
+CI `47099317501` (Rust Windows/Linux and frontend), Slint preview `47099317180`
+(Windows/Linux), headless core probe `47099317435` (Windows/Linux), Rust format
+preflight `47099317579`, and House Rules `47099317346`. Independent review,
+Slint UI dispatch, screen-reader validation, physical adapter testing, data
+migration and final cutover remain pending. Tauri stays operational. No merge
+or hardware test.
