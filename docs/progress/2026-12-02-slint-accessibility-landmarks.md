@@ -3,6 +3,8 @@
 - **Estado:** IN_PROGRESS (candidata F22.06)
 - **Claim:** [issue #26](https://github.com/croquete1/obdium/issues/26#issuecomment-7360554043)
 - **Branch:** `codex/slint-accessibility-landmarks`
+- **PR draft:** [#141](https://github.com/croquete1/obdium/pull/141)
+- **Commit funcional:** `af21f1d8654374c7f8f9115f1b0005a072de882e`
 - **Base empilhada:** PR #131, HEAD `e5b9c36ea24d518e5dae11b419f2ccf4ccc8dcfc`
 - **Main observado:** `b661da9930f1db7d139c3de1d0a53bee8aa0ff92`, antecessor da base
 
