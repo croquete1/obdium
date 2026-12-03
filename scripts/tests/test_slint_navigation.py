@@ -27,10 +27,10 @@ def assert_navigation(test, source):
                 r"accessible-role: button;\s*accessible-label: self\.text;\s*"
                 r"accessible-checkable: true;\s*"
                 rf"accessible-checked: root\.workbench-page == {index};\s*"
-                rf"clicked\s*=>\s*\{{\s*root\.workbench-page = {index};\s*"
-                rf"{button_id}\.focus\(\);\s*\}}\s*\}}"
+                rf"clicked\s*=>\s*\{{\s*root\.select-workbench-page\({index}\);\s*\}}\s*\}}"
             )
             test.assertRegex(source, pattern)
+            test.assertIn(f"(page == {index}) {{ {button_id}.focus(); }}", source)
     test.assertEqual(len(re.findall(r"\bnav-[a-z]+\.focus\(\);", source)), len(PAGES))
 
 

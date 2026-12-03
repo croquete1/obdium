@@ -784,3 +784,6 @@ msgstr "Uma única amostra observada; sem eixo temporal."
 
 msgid "Samples in read order (not elapsed time)."
 msgstr "Amostras por ordem de leitura (não por tempo decorrido)."
+
+msgid "Navigation shortcuts: Ctrl+1 to Ctrl+6"
+msgstr "Atalhos de navegação: Ctrl+1 a Ctrl+6"

@@ -24,7 +24,8 @@ class SlintWorkbenchLayoutTests(unittest.TestCase):
         self.assertEqual(len(re.findall(r"visible: root\.workbench-page == [1-6];", self.source)), 6)
 
     def test_navigation_rows_use_shared_preferred_height(self):
-        self.assertEqual(self.source.count("preferred-height: WorkbenchTheme.navigation-height;"), 6)
+        self.assertEqual(self.source.count("WorkbenchNavigation {"), 6)
+        self.assertIn("preferred-height: WorkbenchTheme.navigation-height;", self.theme)
         self.assertIn("navigation-height: 46px;", self.theme)
 
     def test_native_form_controls_use_shared_preferred_height(self):
@@ -45,7 +46,7 @@ class SlintWorkbenchLayoutTests(unittest.TestCase):
     def test_connection_fields_have_visible_localized_labels(self):
         for label in ("Serial port", "Serial baud rate", "Vehicle protocol"):
             with self.subTest(label=label):
-                self.assertIn(f'Text {{ text: @tr("{label}");', self.source)
+                self.assertRegex(self.source, rf'WorkbenchFormField \{{\s*label: @tr\("{re.escape(label)}"\);')
 
     def test_empty_results_never_look_like_observed_zero(self):
         for condition, label in (
@@ -55,7 +56,7 @@ class SlintWorkbenchLayoutTests(unittest.TestCase):
             ("root.native-capability-rows.length == 0", "No capability results in this session."),
         ):
             with self.subTest(label=label):
-                self.assertRegex(self.source, rf'if {re.escape(condition)} : Text \{{\s*text: @tr\("{re.escape(label)}"\);')
+                self.assertRegex(self.source, rf'if {re.escape(condition)} : WorkbenchEmptyState \{{\s*text: @tr\("{re.escape(label)}"\);')
         self.assertEqual(self.source.count('@tr("Vehicle reads require a connected diagnostic session.")'), 3)
 
 

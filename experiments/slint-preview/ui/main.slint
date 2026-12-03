@@ -1,5 +1,5 @@
 import { Palette, Button, CheckBox, ComboBox, HorizontalBox, ScrollView, VerticalBox } from "std-widgets.slint";
-import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard, WorkbenchAlert, WorkbenchEmptyState, WorkbenchFieldLabel } from "workbench-theme.slint";
+import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard, WorkbenchAlert, WorkbenchEmptyState, WorkbenchFormField, WorkbenchNavigation, WorkbenchToolbar, WorkbenchChart, WorkbenchShortcutScope } from "workbench-theme.slint";
 
 struct LiveTrend {
     source: string,
@@ -1017,6 +1017,21 @@ export component PreviewWindow inherits Window {
     private property <int> workbench-page: 1;
     private property <bool> workbench-connection-open: true;
     private property <bool> workbench-navigation-open: true;
+
+    // Both pointer activation and keyboard navigation use this single page state.
+    function select-workbench-page(page: int) {
+        if (page >= 1 && page <= 6) {
+            root.workbench-navigation-open = true;
+            root.workbench-page = page;
+            if (page == 1) { nav-live.focus(); }
+            else if (page == 2) { nav-diagnostics.focus(); }
+            else if (page == 3) { nav-vehicle.focus(); }
+            else if (page == 4) { nav-demo.focus(); }
+            else if (page == 5) { nav-recordings.focus(); }
+            else if (page == 6) { nav-settings.focus(); }
+        }
+    }
+    forward-focus: nav-live;
     private property <brush> workbench-status-color:
         (root.native-status-key == UiStatus.native-operation-failed || root.native-status-key == UiStatus.native-worker-unavailable || root.native-status-key == UiStatus.native-adapter-reset || root.native-status-key == UiStatus.native-adapter-buffer-full || root.native-status-key == UiStatus.native-adapter-bus-error || root.native-status-key == UiStatus.native-adapter-can-error || root.native-status-key == UiStatus.native-adapter-data-error || root.native-status-key == UiStatus.native-adapter-rx-error || root.native-status-key == UiStatus.native-adapter-feedback-error || root.native-status-key == UiStatus.native-adapter-stopped) ? WorkbenchTheme.error
         : (root.demo-active || (root.native-status-key == UiStatus.native-connecting || root.native-status-key == UiStatus.native-probing || root.native-status-key == UiStatus.native-reading || root.native-status-key == UiStatus.native-disconnecting || root.native-status-key == UiStatus.native-cancelling || root.native-status-key == UiStatus.native-waiting-for-shutdown || root.native-status-key == UiStatus.native-shutdown-retrying || root.native-status-key == UiStatus.native-shutdown-stopping || root.native-status-key == UiStatus.native-adapter-bus-busy)) ? WorkbenchTheme.warning
@@ -1024,9 +1039,10 @@ export component PreviewWindow inherits Window {
         : WorkbenchTheme.foreground;
     background: WorkbenchTheme.surface;
 
-    VerticalLayout {
-        padding: 0px;
-        spacing: 0px;
+    WorkbenchShortcutScope {
+        width: parent.width;
+        height: parent.height;
+        navigate(page) => { root.select-workbench-page(page); }
         Rectangle {
             background: WorkbenchTheme.header;
             vertical-stretch: 0;
@@ -1044,15 +1060,11 @@ export component PreviewWindow inherits Window {
             VerticalLayout {
                 padding: 8px;
                 spacing: 4px;
-                HorizontalLayout {
-                    padding: 0px;
-                    spacing: 8px;
+                WorkbenchToolbar {
                     Rectangle { width: 4px; background: root.workbench-status-color; }
                     Text { text: root.native-status; color: root.workbench-status-color; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
                 }
-                HorizontalLayout {
-                    padding: 0px;
-                    spacing: 8px;
+                WorkbenchToolbar {
                     navigation-toggle := Button {
                         preferred-height: WorkbenchTheme.toolbar-height;
                         text: root.workbench-navigation-open ? @tr("Hide navigation") : @tr("Show navigation");
@@ -1113,10 +1125,9 @@ export component PreviewWindow inherits Window {
                     WorkbenchColumn {
                         padding: 8px;
                         spacing: 6px;
-                        HorizontalLayout {
-                            preferred-height: WorkbenchTheme.navigation-height;
-                            spacing: 5px;
-                            Rectangle { width: 3px; background: root.workbench-page == 1 ? WorkbenchTheme.accent : transparent; }
+                        WorkbenchEmptyState { text: @tr("Navigation shortcuts: Ctrl+1 to Ctrl+6"); }
+                        WorkbenchNavigation {
+                            selected: root.workbench-page == 1;
                             nav-live := Button {
                                 text: @tr("Live data");
                                 primary: root.workbench-page == 1;
@@ -1125,13 +1136,11 @@ export component PreviewWindow inherits Window {
                                 accessible-label: self.text;
                                 accessible-checkable: true;
                                 accessible-checked: root.workbench-page == 1;
-                                clicked => { root.workbench-page = 1; nav-live.focus(); }
+                                clicked => { root.select-workbench-page(1); }
                             }
                         }
-                        HorizontalLayout {
-                            preferred-height: WorkbenchTheme.navigation-height;
-                            spacing: 5px;
-                            Rectangle { width: 3px; background: root.workbench-page == 2 ? WorkbenchTheme.accent : transparent; }
+                        WorkbenchNavigation {
+                            selected: root.workbench-page == 2;
                             nav-diagnostics := Button {
                                 text: @tr("Diagnostics");
                                 primary: root.workbench-page == 2;
@@ -1140,13 +1149,11 @@ export component PreviewWindow inherits Window {
                                 accessible-label: self.text;
                                 accessible-checkable: true;
                                 accessible-checked: root.workbench-page == 2;
-                                clicked => { root.workbench-page = 2; nav-diagnostics.focus(); }
+                                clicked => { root.select-workbench-page(2); }
                             }
                         }
-                        HorizontalLayout {
-                            preferred-height: WorkbenchTheme.navigation-height;
-                            spacing: 5px;
-                            Rectangle { width: 3px; background: root.workbench-page == 3 ? WorkbenchTheme.accent : transparent; }
+                        WorkbenchNavigation {
+                            selected: root.workbench-page == 3;
                             nav-vehicle := Button {
                                 text: @tr("Vehicle and ECUs");
                                 primary: root.workbench-page == 3;
@@ -1155,13 +1162,11 @@ export component PreviewWindow inherits Window {
                                 accessible-label: self.text;
                                 accessible-checkable: true;
                                 accessible-checked: root.workbench-page == 3;
-                                clicked => { root.workbench-page = 3; nav-vehicle.focus(); }
+                                clicked => { root.select-workbench-page(3); }
                             }
                         }
-                        HorizontalLayout {
-                            preferred-height: WorkbenchTheme.navigation-height;
-                            spacing: 5px;
-                            Rectangle { width: 3px; background: root.workbench-page == 4 ? WorkbenchTheme.accent : transparent; }
+                        WorkbenchNavigation {
+                            selected: root.workbench-page == 4;
                             nav-demo := Button {
                                 text: @tr("Synthetic demo");
                                 primary: root.workbench-page == 4;
@@ -1170,13 +1175,11 @@ export component PreviewWindow inherits Window {
                                 accessible-label: self.text;
                                 accessible-checkable: true;
                                 accessible-checked: root.workbench-page == 4;
-                                clicked => { root.workbench-page = 4; nav-demo.focus(); }
+                                clicked => { root.select-workbench-page(4); }
                             }
                         }
-                        HorizontalLayout {
-                            preferred-height: WorkbenchTheme.navigation-height;
-                            spacing: 5px;
-                            Rectangle { width: 3px; background: root.workbench-page == 5 ? WorkbenchTheme.accent : transparent; }
+                        WorkbenchNavigation {
+                            selected: root.workbench-page == 5;
                             nav-recordings := Button {
                                 text: @tr("Offline recordings");
                                 primary: root.workbench-page == 5;
@@ -1185,13 +1188,11 @@ export component PreviewWindow inherits Window {
                                 accessible-label: self.text;
                                 accessible-checkable: true;
                                 accessible-checked: root.workbench-page == 5;
-                                clicked => { root.workbench-page = 5; nav-recordings.focus(); }
+                                clicked => { root.select-workbench-page(5); }
                             }
                         }
-                        HorizontalLayout {
-                            preferred-height: WorkbenchTheme.navigation-height;
-                            spacing: 5px;
-                            Rectangle { width: 3px; background: root.workbench-page == 6 ? WorkbenchTheme.accent : transparent; }
+                        WorkbenchNavigation {
+                            selected: root.workbench-page == 6;
                             nav-settings := Button {
                                 text: @tr("Settings");
                                 primary: root.workbench-page == 6;
@@ -1200,7 +1201,7 @@ export component PreviewWindow inherits Window {
                                 accessible-label: self.text;
                                 accessible-checkable: true;
                                 accessible-checked: root.workbench-page == 6;
-                                clicked => { root.workbench-page = 6; nav-settings.focus(); }
+                                clicked => { root.select-workbench-page(6); }
                             }
                         }
                     }
@@ -1253,44 +1254,50 @@ export component PreviewWindow inherits Window {
                             text: root.port-detail;
                             wrap: word-wrap;
                         }
-                        Text { text: @tr("Serial port"); color: WorkbenchTheme.foreground; font-weight: 600; wrap: word-wrap; }
-                        ComboBox {
-                            preferred-height: WorkbenchTheme.control-height;
-                            model: root.port-names;
-                            current-index <=> root.port-index;
-                            enabled: (root.workbench-connection-open) && (root.selection-available);
-                            accessible-role: combobox;
-                            accessible-label: @tr("Serial port");
-                            selected(value) => {
-                                root.selection-status-key = UiStatus.selection-changed;
-                                root.selection-detail = "";
-                                root.invalidate-connection-selection();
+                        WorkbenchFormField {
+                            label: @tr("Serial port");
+                            ComboBox {
+                                preferred-height: WorkbenchTheme.control-height;
+                                model: root.port-names;
+                                current-index <=> root.port-index;
+                                enabled: (root.workbench-connection-open) && (root.selection-available);
+                                accessible-role: combobox;
+                                accessible-label: @tr("Serial port");
+                                selected(value) => {
+                                    root.selection-status-key = UiStatus.selection-changed;
+                                    root.selection-detail = "";
+                                    root.invalidate-connection-selection();
+                                }
                             }
                         }
-                        Text { text: @tr("Serial baud rate"); color: WorkbenchTheme.foreground; font-weight: 600; wrap: word-wrap; }
-                        baud-choice := ComboBox {
-                            preferred-height: WorkbenchTheme.control-height;
-                            model: ["38400", "9600", "115200", "57600", "230400", "4800"];
-                            enabled: (root.workbench-connection-open) && (root.selection-available);
-                            accessible-role: combobox;
-                            accessible-label: @tr("Serial baud rate");
-                            selected(value) => {
-                                root.selection-status-key = UiStatus.selection-changed;
-                                root.selection-detail = "";
-                                root.invalidate-connection-selection();
+                        WorkbenchFormField {
+                            label: @tr("Serial baud rate");
+                            baud-choice := ComboBox {
+                                preferred-height: WorkbenchTheme.control-height;
+                                model: ["38400", "9600", "115200", "57600", "230400", "4800"];
+                                enabled: (root.workbench-connection-open) && (root.selection-available);
+                                accessible-role: combobox;
+                                accessible-label: @tr("Serial baud rate");
+                                selected(value) => {
+                                    root.selection-status-key = UiStatus.selection-changed;
+                                    root.selection-detail = "";
+                                    root.invalidate-connection-selection();
+                                }
                             }
                         }
-                        Text { text: @tr("Vehicle protocol"); color: WorkbenchTheme.foreground; font-weight: 600; wrap: word-wrap; }
-                        protocol-choice := ComboBox {
-                            preferred-height: WorkbenchTheme.control-height;
-                            model: [@tr("Automatic"), "J1850 PWM", "J1850 VPW", "ISO 9141-2", @tr("KWP slow"), @tr("KWP fast"), "CAN 11-bit 500k", "CAN 29-bit 500k", "CAN 11-bit 250k", "CAN 29-bit 250k"];
-                            enabled: (root.workbench-connection-open) && (root.selection-available);
-                            accessible-role: combobox;
-                            accessible-label: @tr("Vehicle protocol");
-                            selected(value) => {
-                                root.selection-status-key = UiStatus.selection-changed;
-                                root.selection-detail = "";
-                                root.invalidate-connection-selection();
+                        WorkbenchFormField {
+                            label: @tr("Vehicle protocol");
+                            protocol-choice := ComboBox {
+                                preferred-height: WorkbenchTheme.control-height;
+                                model: [@tr("Automatic"), "J1850 PWM", "J1850 VPW", "ISO 9141-2", @tr("KWP slow"), @tr("KWP fast"), "CAN 11-bit 500k", "CAN 29-bit 500k", "CAN 11-bit 250k", "CAN 29-bit 250k"];
+                                enabled: (root.workbench-connection-open) && (root.selection-available);
+                                accessible-role: combobox;
+                                accessible-label: @tr("Vehicle protocol");
+                                selected(value) => {
+                                    root.selection-status-key = UiStatus.selection-changed;
+                                    root.selection-detail = "";
+                                    root.invalidate-connection-selection();
+                                }
                             }
                         }
                         Button {
@@ -1374,10 +1381,8 @@ export component PreviewWindow inherits Window {
                                 clicked => { root.read-live(root.live-index); }
                             }
                         }
-                        if !root.live-result-present : Text {
+                        if !root.live-result-present : WorkbenchEmptyState {
                             text: @tr("No live result in this session.");
-                            color: WorkbenchTheme.foreground;
-                            wrap: word-wrap;
                         }
                         if root.live-result-present : WorkbenchResultCard {
                             Text {
@@ -1437,44 +1442,8 @@ export component PreviewWindow inherits Window {
                                     text: @tr("Each ECU series uses its own automatic scale. Grid lines are visual guides, not value ticks.");
                                     wrap: word-wrap;
                                 }
-                                Rectangle {
-                                    width: 100%;
-                                    height: min(220px, max(144px, self.width * 0.4));
-                                    background: WorkbenchTheme.plot;
-                                    border-color: WorkbenchTheme.chart-grid;
-                                    border-width: 1px;
-                                    border-radius: 4px;
-                                    clip: true;
-                                    Path {
-                                        x: 8px;
-                                        y: 8px;
-                                        width: parent.width - 16px;
-                                        height: parent.height - 16px;
-                                        fit: fill;
-                                        viewbox-width: 100;
-                                        viewbox-height: 100;
-                                        clip: true;
-                                        commands: "M 0 25 L 100 25 M 0 50 L 100 50 M 0 75 L 100 75";
-                                        stroke: WorkbenchTheme.chart-grid;
-                                        stroke-width: 1px;
-                                        fill: transparent;
-                                    }
-                                    Path {
-                                        x: 8px;
-                                        y: 8px;
-                                        width: parent.width - 16px;
-                                        height: parent.height - 16px;
-                                        fit: fill;
-                                        viewbox-width: 100;
-                                        viewbox-height: 100;
-                                        clip: true;
-                                        commands: trend.commands;
-                                        stroke: WorkbenchTheme.accent;
-                                        stroke-width: 2px;
-                                        stroke-line-cap: round;
-                                        stroke-line-join: round;
-                                        fill: transparent;
-                                    }
+                                WorkbenchChart {
+                                    commands: trend.commands;
                                 }
                                 if !trend.sample-singular : HorizontalBox {
                                     Text { text: @tr("Oldest"); }
@@ -1533,10 +1502,8 @@ export component PreviewWindow inherits Window {
                                 clicked => { root.read-dtcs(dtc-choice.current-index - 1); }
                             }
                         }
-                        if !root.native-dtc-result-present : Text {
+                        if !root.native-dtc-result-present : WorkbenchEmptyState {
                             text: @tr("No DTC results in this session.");
-                            color: WorkbenchTheme.foreground;
-                            wrap: word-wrap;
                         }
                         if root.native-dtc-result-present : WorkbenchResultCard {
                             Text {
@@ -1570,10 +1537,8 @@ export component PreviewWindow inherits Window {
                             accessible-label: self.text;
                             clicked => { root.read-readiness(); }
                         }
-                        if root.native-readiness-status-key == ReadinessDisplayStatus.none : Text {
+                        if root.native-readiness-status-key == ReadinessDisplayStatus.none : WorkbenchEmptyState {
                             text: @tr("No readiness results in this session.");
-                            color: WorkbenchTheme.foreground;
-                            wrap: word-wrap;
                         }
                         if root.native-readiness-status-key != ReadinessDisplayStatus.none : WorkbenchResultCard {
                             Text {
@@ -1611,10 +1576,8 @@ export component PreviewWindow inherits Window {
                             wrap: word-wrap;
                         }
                         Text { text: @tr("ECU capabilities"); color: WorkbenchTheme.foreground; font-weight: 600; wrap: word-wrap; }
-                        if root.native-capability-rows.length == 0 : Text {
+                        if root.native-capability-rows.length == 0 : WorkbenchEmptyState {
                             text: @tr("No capability results in this session.");
-                            color: WorkbenchTheme.foreground;
-                            wrap: word-wrap;
                         }
                         if root.native-capability-rows.length > 0 : WorkbenchResultCard {
                             for row in root.native-capability-rows : Text {
@@ -1813,27 +1776,31 @@ export component PreviewWindow inherits Window {
                         spacing: 8px;
                         WorkbenchHeading { text: @tr("Settings"); }
                         Rectangle { height: 1px; background: WorkbenchTheme.border; }
-                        WorkbenchFieldLabel { text: @tr("Appearance"); }
-                        ComboBox {
-                            preferred-height: WorkbenchTheme.control-height;
-                            enabled: root.workbench-page == 6;
-                            model: [@tr("System"), @tr("Light"), @tr("Dark")];
-                            current-index: 0;
-                            accessible-role: combobox;
-                            accessible-label: @tr("Appearance");
-                            selected(value) => {
-                                Palette.color-scheme = self.current-index == 1 ? ColorScheme.light : self.current-index == 2 ? ColorScheme.dark : ColorScheme.unknown;
+                        WorkbenchFormField {
+                            label: @tr("Appearance");
+                            ComboBox {
+                                preferred-height: WorkbenchTheme.control-height;
+                                enabled: root.workbench-page == 6;
+                                model: [@tr("System"), @tr("Light"), @tr("Dark")];
+                                current-index: 0;
+                                accessible-role: combobox;
+                                accessible-label: @tr("Appearance");
+                                selected(value) => {
+                                    Palette.color-scheme = self.current-index == 1 ? ColorScheme.light : self.current-index == 2 ? ColorScheme.dark : ColorScheme.unknown;
+                                }
                             }
                         }
-                        WorkbenchFieldLabel { text: @tr("Language"); }
-                        ComboBox {
-                            preferred-height: WorkbenchTheme.control-height;
-                            enabled: root.workbench-page == 6;
-                            model: ["English", "Português (Portugal)"];
-                            current-index <=> root.language-index;
-                            accessible-role: combobox;
-                            accessible-label: @tr("Language");
-                            selected(value) => { root.select-language(self.current-index); }
+                        WorkbenchFormField {
+                            label: @tr("Language");
+                            ComboBox {
+                                preferred-height: WorkbenchTheme.control-height;
+                                enabled: root.workbench-page == 6;
+                                model: ["English", "Português (Portugal)"];
+                                current-index <=> root.language-index;
+                                accessible-role: combobox;
+                                accessible-label: @tr("Language");
+                                selected(value) => { root.select-language(self.current-index); }
+                            }
                         }
                         if root.language-status != "" : Text {
                             text: root.language-status;

@@ -44,7 +44,7 @@ class SlintDiagnosticPresentationTests(unittest.TestCase):
 
     def test_shared_form_labels_and_restore_gate(self):
         for label in ("Appearance", "Language"):
-            self.assertIn(f'WorkbenchFieldLabel {{ text: @tr("{label}"); }}', self.ui)
+            self.assertIn(f'label: @tr("{label}");', self.ui)
         self.assertIn("root.preferences-backup-available && root.restore-preferences-confirmed", self.ui)
         self.assertIn('accessible-label: @tr("I understand that restoring replaces the current preference snapshot");', self.ui)
 

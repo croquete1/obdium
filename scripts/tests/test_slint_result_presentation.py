@@ -36,10 +36,10 @@ class SlintResultPresentationTests(unittest.TestCase):
     def test_graph_guides_have_three_to_one_contrast(self):
         for grid, background in zip(theme_pair(self.theme, "chart-grid"), theme_pair(self.theme, "plot")):
             self.assertGreaterEqual(contrast(grid, background), 3.0)
-        self.assertIn("stroke: WorkbenchTheme.chart-grid;", self.ui)
-        self.assertIn("stroke-width: 1px;", self.ui)
+        self.assertIn("stroke: WorkbenchTheme.chart-grid;", self.theme)
+        self.assertIn("stroke-width: 1px;", self.theme)
         self.assertIn("commands: trend.commands;", self.ui)
-        self.assertIn("stroke-width: 2px;", self.ui)
+        self.assertIn("stroke-width: 2px;", self.theme)
 
     def test_explicit_text_colors_have_four_point_five_contrast(self):
         for token in ("foreground", "accent", "observed", "warning", "error"):
@@ -61,7 +61,7 @@ class SlintResultPresentationTests(unittest.TestCase):
         self.assertIn("@children", self.theme)
 
     def test_chart_is_bounded_and_preserves_summary(self):
-        self.assertIn("height: min(220px, max(144px, self.width * 0.4));", self.ui)
+        self.assertIn("height: min(220px, max(144px, self.width * 0.4));", self.theme)
         self.assertIn("text: root.live-trend-summary(trend);", self.ui)
         self.assertIn('text: @tr("Oldest");', self.ui)
         self.assertIn('text: @tr("Newest");', self.ui)
