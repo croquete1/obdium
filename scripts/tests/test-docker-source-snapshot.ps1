@@ -82,6 +82,53 @@ try {
         }
     }
 
+    $gitRoot = Join-Path $testRoot 'git-worktree'
+    [void][System.IO.Directory]::CreateDirectory($gitRoot)
+    $trackedPath = Join-Path $gitRoot 'tracked.txt'
+    [System.IO.File]::WriteAllText($trackedPath, 'baseline')
+    & git -C $gitRoot init --quiet
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Could not initialize the synthetic Git worktree.'
+    }
+    & git -C $gitRoot add -- tracked.txt
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Could not stage the synthetic Git worktree baseline.'
+    }
+    & git -C $gitRoot -c 'user.name=Snapshot Test' -c 'user.email=snapshot@example.invalid' commit --quiet -m baseline -- tracked.txt
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Could not commit the synthetic Git worktree baseline.'
+    }
+
+    [System.IO.File]::WriteAllText($trackedPath, 'first dirty version')
+    $statusBefore = Get-CheckedGitStatus -Root $gitRoot
+    if ($statusBefore -ne ' M tracked.txt') {
+        throw "Expected a tracked dirty file before fingerprint capture, found '$statusBefore'."
+    }
+    $fingerprintBefore = Get-SanitizedWorkspaceFingerprint -Root $gitRoot
+    [System.IO.File]::WriteAllText($trackedPath, 'second dirty version')
+    $statusAfter = Get-CheckedGitStatus -Root $gitRoot
+    $fingerprintAfter = Get-SanitizedWorkspaceFingerprint -Root $gitRoot
+    if ($statusAfter -ne $statusBefore) {
+        throw 'Changing an already-dirty file unexpectedly changed its Git status.'
+    }
+    if ($fingerprintAfter -eq $fingerprintBefore) {
+        throw 'The sanitized workspace fingerprint missed a content change to an already-dirty file.'
+    }
+
+    $fakeGitPath = Join-Path $testRoot 'git-failure.cmd'
+    $fakeGitScript = [string]::Join([System.Environment]::NewLine, @('@echo off', 'echo synthetic failure', 'exit /b 17', ''))
+    [System.IO.File]::WriteAllText($fakeGitPath, $fakeGitScript)
+    $gitFailureMessage = $null
+    try {
+        $null = Get-CheckedGitStatus -Root $gitRoot -GitExecutable $fakeGitPath
+    }
+    catch {
+        $gitFailureMessage = $_.Exception.Message
+    }
+    if ($gitFailureMessage -ne 'Unable to verify selected worktree Git status.') {
+        throw 'A nonzero native Git status exit was not rejected by the checked status helper.'
+    }
+
     Write-Output 'Docker source snapshot filter tests passed.'
 }
 finally {

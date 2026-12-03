@@ -7,6 +7,23 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'source-snapshot.ps1')
 $snapshotTestPath = Join-Path $PSScriptRoot '..\tests\test-docker-source-snapshot.ps1'
 & $snapshotTestPath
+
+function Get-CheckedGitRevision {
+    param([Parameter(Mandatory)][string]$Root)
+
+    $result = @(& git -C $Root rev-parse --verify HEAD)
+    $exitCode = $LASTEXITCODE
+    if ($exitCode -ne 0) {
+        throw 'Unable to verify selected worktree HEAD revision.'
+    }
+
+    $revision = ($result -join '').Trim()
+    if ($revision -notmatch '^(?:[0-9a-f]{40}|[0-9a-f]{64})$') {
+        throw 'Git returned an invalid selected worktree HEAD revision.'
+    }
+
+    return $revision
+}
 $repositoryRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
 $workspaceRoot = (Resolve-Path -LiteralPath $WorkspacePath).Path
 $expectedRoot = [System.IO.Path]::GetFullPath($workspaceRoot).TrimEnd('\', '/')
@@ -28,7 +45,9 @@ if ($engineOs.Trim() -ne 'linux') {
     throw "Expected a Linux Docker engine; found '$($engineOs.Trim())'."
 }
 
-$statusBefore = (& git -C $workspaceRoot status --porcelain=v1 --untracked-files=all) -join [System.Environment]::NewLine
+$revisionBefore = Get-CheckedGitRevision -Root $workspaceRoot
+$statusBefore = Get-CheckedGitStatus -Root $workspaceRoot
+$worktreeState = if ([string]::IsNullOrEmpty($statusBefore)) { 'clean' } else { 'dirty' }
 & git -C $workspaceRoot diff --check
 if ($LASTEXITCODE -ne 0) {
     throw 'git diff --check failed in the selected workspace.'
@@ -79,7 +98,9 @@ if (Test-Path -LiteralPath $validationTempRoot) {
 
 try {
     $copySummary = Copy-SanitizedWorkspace -SourceRoot $workspaceRoot -DestinationRoot $sourceSnapshot
+    $snapshotFingerprint = Get-SanitizedWorkspaceFingerprint -Root $sourceSnapshot
     Write-Host "Prepared filtered source snapshot ($($copySummary.CopiedFiles) files; $($copySummary.ExcludedEntries) excluded entries)."
+    Write-Host "Validation input: HEAD $revisionBefore; worktree $worktreeState; included source SHA-256 $snapshotFingerprint."
 
     [void][System.IO.Directory]::CreateDirectory($buildContext)
     foreach ($relativeBuildFile in @('Dockerfile', 'scripts/docker/validate-linux.sh')) {
@@ -129,12 +150,20 @@ try {
         throw 'Offline Linux validation failed.'
     }
 
-    $statusAfter = (& git -C $workspaceRoot status --porcelain=v1 --untracked-files=all) -join [System.Environment]::NewLine
+    $statusAfter = Get-CheckedGitStatus -Root $workspaceRoot
+    $revisionAfter = Get-CheckedGitRevision -Root $workspaceRoot
+    $fingerprintAfter = Get-SanitizedWorkspaceFingerprint -Root $workspaceRoot
+    if ($revisionAfter -ne $revisionBefore) {
+        throw 'The selected worktree HEAD revision changed during Docker validation.'
+    }
     if ($statusAfter -ne $statusBefore) {
-        throw 'The selected host worktree changed during Docker validation.'
+        throw 'The selected worktree Git status changed during Docker validation.'
+    }
+    if ($fingerprintAfter -ne $snapshotFingerprint) {
+        throw 'Included workspace file contents changed during Docker validation.'
     }
 
-    Write-Host 'Linux validation passed. Host worktree status is unchanged.'
+    Write-Host "Linux validation passed. HEAD, Git status and included file contents are unchanged ($worktreeState worktree)."
 }
 finally {
     $tempPathPrefix = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())

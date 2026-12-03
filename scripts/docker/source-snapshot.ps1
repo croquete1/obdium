@@ -43,6 +43,86 @@ function Test-ExcludedSnapshotPath {
     return $excludedSnapshotExtensions -contains [System.IO.Path]::GetExtension($fileName).ToLowerInvariant()
 }
 
+function Get-CheckedGitStatus {
+    param(
+        [Parameter(Mandatory)][string]$Root,
+        [ValidateNotNullOrEmpty()][string]$GitExecutable = 'git'
+    )
+
+    $result = @(& $GitExecutable -C $Root status --porcelain=v1 --untracked-files=all)
+    $exitCode = $LASTEXITCODE
+    if ($exitCode -ne 0) {
+        throw 'Unable to verify selected worktree Git status.'
+    }
+
+    return ($result -join [System.Environment]::NewLine)
+}
+
+function Get-SanitizedWorkspaceFingerprint {
+    param([Parameter(Mandatory)][string]$Root)
+
+    $Root = [System.IO.Path]::GetFullPath($Root).TrimEnd('\', '/')
+    $pendingDirectories = [System.Collections.Generic.Stack[string]]::new()
+    $pendingDirectories.Push($Root)
+    $filesByRelativePath = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::Ordinal)
+
+    while ($pendingDirectories.Count -gt 0) {
+        $currentSource = $pendingDirectories.Pop()
+        foreach ($sourceEntry in [System.IO.Directory]::EnumerateFileSystemEntries($currentSource)) {
+            $relativePath = $sourceEntry.Substring($Root.Length).TrimStart([char[]]@('\', '/'))
+            if (Test-ExcludedSnapshotPath -RelativePath $relativePath) {
+                continue
+            }
+
+            $attributes = [System.IO.File]::GetAttributes($sourceEntry)
+            if (($attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                throw "Workspace contains a reparse point at '$relativePath'; refusing to fingerprint it."
+            }
+            if (($attributes -band [System.IO.FileAttributes]::Directory) -ne 0) {
+                $pendingDirectories.Push($sourceEntry)
+                continue
+            }
+
+            $filesByRelativePath.Add($relativePath, $sourceEntry)
+        }
+    }
+
+    $relativePaths = [string[]]$filesByRelativePath.Keys
+    [System.Array]::Sort($relativePaths, [System.StringComparer]::Ordinal)
+    $manifestEntries = [System.Collections.Generic.List[string]]::new()
+    foreach ($relativePath in $relativePaths) {
+        $sourceEntry = $filesByRelativePath[$relativePath]
+        $stream = $null
+        $hasher = $null
+        try {
+            $stream = [System.IO.File]::OpenRead($sourceEntry)
+            $hasher = [System.Security.Cryptography.SHA256]::Create()
+            $length = $stream.Length
+            $fileHash = [System.BitConverter]::ToString($hasher.ComputeHash($stream)).Replace('-', '').ToLowerInvariant()
+        }
+        finally {
+            if ($null -ne $stream) {
+                $stream.Dispose()
+            }
+            if ($null -ne $hasher) {
+                $hasher.Dispose()
+            }
+        }
+
+        $encodedPath = [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($relativePath))
+        $manifestEntries.Add($encodedPath + ':' + $length + ':' + $fileHash)
+    }
+
+    $manifestBytes = [System.Text.Encoding]::UTF8.GetBytes([string]::Join([string][char]10, $manifestEntries.ToArray()))
+    $manifestHasher = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        return [System.BitConverter]::ToString($manifestHasher.ComputeHash($manifestBytes)).Replace('-', '').ToLowerInvariant()
+    }
+    finally {
+        $manifestHasher.Dispose()
+    }
+}
+
 function Copy-SanitizedWorkspace {
     param(
         [Parameter(Mandatory)][string]$SourceRoot,
