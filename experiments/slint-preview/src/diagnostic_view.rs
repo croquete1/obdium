@@ -1554,7 +1554,9 @@ mod tests {
             [0.0, f32::MIN_POSITIVE],
         ] {
             let plot = chart_plot(&values.map(sample)).expect("finite samples");
-            let ticks = plot.ticks.map(|label| label.parse::<f64>().expect("numeric tick"));
+            let ticks = plot
+                .ticks
+                .map(|label| label.parse::<f64>().expect("numeric tick"));
             assert!(ticks.iter().all(|value| value.is_finite()));
             assert!(ticks[0] > ticks[1] && ticks[1] > ticks[2]);
         }
