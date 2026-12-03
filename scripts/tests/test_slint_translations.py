@@ -64,6 +64,20 @@ class SlintTranslationTests(unittest.TestCase):
             "PT-PT translation must not be empty",
         )
 
+    def test_connection_panel_avoids_conflicting_width_bounds(self):
+        source = UI_PATH.read_text(encoding="utf-8")
+        panel_start = source.index(
+            "Rectangle {\n                visible: root.workbench-connection-open;"
+        )
+        panel_end = source.index("                clip: true;", panel_start)
+        panel_layout = source[panel_start:panel_end]
+
+        self.assertIn(
+            "width: root.workbench-connection-open ? (root.width < WorkbenchTheme.compact-breakpoint ? WorkbenchTheme.compact-connection-width : WorkbenchTheme.connection-width) : 0px;",
+            panel_layout,
+        )
+        self.assertNotRegex(panel_layout, r"(?m)^\s*(?:min-width|max-width):")
+
 
 if __name__ == "__main__":
     unittest.main()

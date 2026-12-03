@@ -694,3 +694,96 @@ msgstr "Erro de realimentação elétrica do adaptador. Sessão encerrada."
 
 msgid "Adapter operation interrupted. Session closed."
 msgstr "Operação do adaptador interrompida. Sessão encerrada."
+
+msgid "Connection"
+msgstr "Ligação"
+
+msgid "Live data"
+msgstr "Dados em tempo real"
+
+msgid "Diagnostics"
+msgstr "Diagnóstico"
+
+msgid "Vehicle and ECUs"
+msgstr "Veículo e ECUs"
+
+msgid "Synthetic demo"
+msgstr "Demonstração sintética"
+
+msgid "Offline recordings"
+msgstr "Gravações offline"
+
+msgid "Settings"
+msgstr "Definições"
+
+msgid "Show connection panel"
+msgstr "Mostrar painel de ligação"
+
+msgid "Hide connection panel"
+msgstr "Ocultar painel de ligação"
+
+msgid "Diagnostic workspace"
+msgstr "Bancada de diagnóstico"
+
+msgid "Appearance"
+msgstr "Aspeto"
+
+msgid "System"
+msgstr "Sistema"
+
+msgid "Light"
+msgstr "Claro"
+
+msgid "Dark"
+msgstr "Escuro"
+
+msgid "Vehicle reads require a connected diagnostic session."
+msgstr "As leituras do veículo requerem uma sessão de diagnóstico ligada."
+
+msgid "No live result in this session."
+msgstr "Ainda não existem resultados em tempo real nesta sessão."
+
+msgid "Diagnostic trouble codes"
+msgstr "Códigos de avaria"
+
+msgid "No DTC results in this session."
+msgstr "Ainda não existem resultados de códigos de avaria nesta sessão."
+
+msgid "Emissions readiness"
+msgstr "Estado de prontidão das emissões"
+
+msgid "No readiness results in this session."
+msgstr "Ainda não existem resultados de prontidão nesta sessão."
+
+msgid "ECU capabilities"
+msgstr "Capacidades das ECUs"
+
+msgid "No capability results in this session."
+msgstr "Ainda não existem resultados de capacidades nesta sessão."
+
+msgid "Hide navigation"
+msgstr "Ocultar menu"
+
+msgid "Show navigation"
+msgstr "Mostrar menu"
+
+msgid "Restoring replaces the current preference snapshot."
+msgstr "O restauro substitui o instantâneo atual de preferências."
+
+msgid "Confirm restore"
+msgstr "Confirmar restauro"
+
+msgid "Observed range: {} to {} {}"
+msgstr "Amplitude observada: {} a {} {}"
+
+msgid "Independent automatic vertical scale for each ECU ({}). Axis labels are rounded."
+msgstr "Escala vertical automática independente para cada ECU ({}). Os valores do eixo são arredondados."
+
+msgid "Single observed sample; no time axis."
+msgstr "Uma única amostra observada; sem eixo temporal."
+
+msgid "Samples in read order (not elapsed time)."
+msgstr "Amostras por ordem de leitura (não por tempo decorrido)."
+
+msgid "Navigation shortcuts: Ctrl+1 to Ctrl+6"
+msgstr "Atalhos de navegação: Ctrl+1 a Ctrl+6"

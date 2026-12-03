@@ -2,6 +2,7 @@ mod diagnostic_view;
 mod ports;
 mod preferences;
 mod recording;
+mod visual_evidence;
 
 use obdium::adapter_connection::{DtcRead, NativeReadError};
 use obdium::adapter_discovery::{ConnectionTarget, SerialPortInventory};
@@ -1001,6 +1002,9 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         age_seconds: "8".into(),
         age_singular: false,
         commands: "M 2 50 L 98 50".into(),
+        tick_top: "49.7".into(),
+        tick_middle: "31.1".into(),
+        tick_bottom: "12.5".into(),
     }])));
     if ui.get_live_chart_instruction().as_str()
         != "Tendência baseada em leituras explícitas, executadas uma vez. Cada ECU tem escala vertical própria; os pontos vão do mais antigo ao mais recente."
@@ -1022,6 +1026,9 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         age_seconds: "1".into(),
         age_singular: true,
         commands: "M 50 50".into(),
+        tick_top: "0.0543".into(),
+        tick_middle: "0.0000".into(),
+        tick_bottom: "-0.0543".into(),
     }])));
     if ui.get_live_trend_zero().as_str()
         != "1 amostra; mín. 0.0; máx. 0.0; mais recente 0.0 RPM (há 1 segundo)"
@@ -1679,17 +1686,23 @@ fn render_native_session(
         chart
             .series
             .into_iter()
-            .map(|series| LiveTrend {
-                source: series.source.into(),
-                sample_count: series.sample_count.into(),
-                sample_singular: series.sample_singular,
-                minimum: series.minimum.into(),
-                maximum: series.maximum.into(),
-                latest: series.latest.into(),
-                unit: series.unit.into(),
-                age_seconds: series.age_seconds.into(),
-                age_singular: series.age_singular,
-                commands: series.commands.into(),
+            .map(|series| {
+                let [tick_top, tick_middle, tick_bottom] = series.ticks;
+                LiveTrend {
+                    source: series.source.into(),
+                    sample_count: series.sample_count.into(),
+                    sample_singular: series.sample_singular,
+                    minimum: series.minimum.into(),
+                    maximum: series.maximum.into(),
+                    latest: series.latest.into(),
+                    unit: series.unit.into(),
+                    age_seconds: series.age_seconds.into(),
+                    age_singular: series.age_singular,
+                    commands: series.commands.into(),
+                    tick_top: tick_top.into(),
+                    tick_middle: tick_middle.into(),
+                    tick_bottom: tick_bottom.into(),
+                }
             })
             .collect::<Vec<_>>(),
     )));
@@ -2201,9 +2214,12 @@ fn start_window_smoke(
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let smoke = std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == "--smoke-test");
+    let mut args = std::env::args_os().skip(1);
+    let mode = args.next();
+    if mode.as_ref().is_some_and(|arg| arg == "--visual-evidence") {
+        return visual_evidence::run(args);
+    }
+    let smoke = mode.is_some_and(|arg| arg == "--smoke-test");
     let runtime_paths = RuntimePaths::for_current_user(resolve_resource_data_dir()?)?;
     if !smoke {
         runtime_paths.ensure_app_data_dir()?;
