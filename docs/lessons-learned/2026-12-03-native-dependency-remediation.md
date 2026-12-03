@@ -34,3 +34,13 @@ As checked on 2026-12-03, Slint 1.19.1 remains the published release. All seven 
 The separate evalexpr licence issue remains open; it is not one of these seven RustSec warnings.
 
 References: https://github.com/slint-ui/slint/releases ; https://docs.rs/crate/typed-index-collections/3.5.0/source/Cargo.toml ; https://docs.rs/crate/i-slint-core/1.19.1 ; https://docs.rs/crate/slint-build/1.19.1 ; https://github.com/croquete1/obdium/actions/runs/46660244814 .
+
+## Isolated bincode experiment
+
+Verified the Slint v1.19.1 workspace manifest (Git blob 2c6a55c093aa84c587ccaff420e37e8141690fbf) requires typed-index-collections version 3.2 with default features disabled. The v3.2.3 manifest (blob ed0445e2d959a0db23d4eef8c6621b90e0ee6be8) contains no bincode dependency; bincode support was introduced in 3.3.0. The v3.2.3 release declares Rust 1.81 and MIT OR Apache-2.0. Version compatibility is not proof of API or build compatibility.
+
+The validation-only security job now makes an isolated tracked-source snapshot and invokes Cargo 1.100.0 update --package typed-index-collections@3.5.0 --precise 3.2.3. The original manifest and lock remain unchanged. Candidate lock records must differ only in the collections package and removal of bincode/unty. Metadata, active-target feature and dependency graphs and an audit using the same RustSec database are captured as an artifact. Candidate validation rejects any new vulnerability, additional warning or unrelated lock change, and requires removal of exactly the bincode warning. The existing strict audit remains failing with the other warnings. Candidate experiment success does not imply a green audit.
+
+Six synthetic checks and Bash syntax passed locally; the historical audit plus a simulated removal produced six remaining warnings. Cargo resolution, actual candidate audit and compilation are not locally performed. If the hosted resolution experiment succeeds, Codex should review the generated lock diff, reproduce it on the current canonical Slint branch, and run all locked builds/tests and GUI acceptance before proposing integration. If it fails, inspect the captured failure and do not manually edit the lock or relax the gate.
+
+Sources: https://github.com/slint-ui/slint/blob/v1.19.1/Cargo.toml ; https://github.com/zheland/typed-index-collections/blob/v3.2.3/Cargo.toml ; https://docs.rs/crate/typed-index-collections/3.4.0/source/CHANGELOG.md .
