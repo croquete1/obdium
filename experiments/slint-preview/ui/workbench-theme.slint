@@ -5,6 +5,10 @@ import { Palette } from "std-widgets.slint";
 export global WorkbenchTheme {
     private property <bool> known-scheme: Palette.color-scheme != ColorScheme.unknown;
     private property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    out property <length> body-font-size: 13px;
+    out property <length> navigation-height: 46px;
+    out property <length> control-height: 36px;
+    out property <length> toolbar-height: 32px;
     out property <brush> header: #173B46;
     out property <brush> header-text: #F1F8FA;
     out property <brush> header-secondary: #D1E6EB;
@@ -21,7 +25,7 @@ export global WorkbenchTheme {
 
 export component WorkbenchHeading inherits Text {
     color: WorkbenchTheme.accent;
-    font-size: 18px;
+    font-size: 20px;
     font-weight: 600;
     wrap: word-wrap;
 }

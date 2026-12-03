@@ -736,3 +736,27 @@ msgstr "Claro"
 
 msgid "Dark"
 msgstr "Escuro"
+
+msgid "Vehicle reads require a connected diagnostic session."
+msgstr "As leituras do veículo requerem uma sessão de diagnóstico ligada."
+
+msgid "No live result in this session."
+msgstr "Ainda não existem resultados em tempo real nesta sessão."
+
+msgid "Diagnostic trouble codes"
+msgstr "Códigos de avaria"
+
+msgid "No DTC results in this session."
+msgstr "Ainda não existem resultados de códigos de avaria nesta sessão."
+
+msgid "Emissions readiness"
+msgstr "Estado de prontidão das emissões"
+
+msgid "No readiness results in this session."
+msgstr "Ainda não existem resultados de prontidão nesta sessão."
+
+msgid "ECU capabilities"
+msgstr "Capacidades das ECUs"
+
+msgid "No capability results in this session."
+msgstr "Ainda não existem resultados de capacidades nesta sessão."
