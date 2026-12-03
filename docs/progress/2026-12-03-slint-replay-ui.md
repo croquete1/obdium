@@ -25,8 +25,19 @@ Sem novos pedidos ao veículo, comandos brutos, dispatch de transporte, polling 
 - `python -m unittest discover -s scripts/tests -p 'test_*.py' -v`: 13 testes passaram; `python scripts/check_house_rules.py`: passou.
 - `git diff --check`: passou; o Git avisou que algumas linhas LF serão convertidas para CRLF no checkout Windows.
 
+## CI hospedada — revisão funcional
+
+No HEAD funcional exato `0199d6858edf22b0036d2be3d1c487f21b1548f5`, passaram todos os checks do PR #154:
+
+- [Headless core probe, run 47123647508](https://github.com/croquete1/obdium/actions/runs/47123647508): formato, Linux e Windows.
+- [CI, run 47123647512](https://github.com/croquete1/obdium/actions/runs/47123647512): formato, sintaxe JavaScript e Rust Linux/Windows.
+- [Slint preview, run 47123647525](https://github.com/croquete1/obdium/actions/runs/47123647525): formato, Linux e Windows; o Linux executou o smoke da janela X11.
+- [Rust format preflight, run 47123647531](https://github.com/croquete1/obdium/actions/runs/47123647531) e [House Rules, run 47123647819](https://github.com/croquete1/obdium/actions/runs/47123647819).
+
+A primeira execução, no HEAD `fd98c788837352d9000f765881558f10dfcf4c46` ([run 47120652442](https://github.com/croquete1/obdium/actions/runs/47120652442)), falhou no smoke X11 porque a expectativa inglesa ainda descrevia a UI antiga de resumo sem replay. O commit `0199d68` atualizou o smoke para os estados do replay e re-localiza o PID atualmente apresentado quando muda o idioma. A execução seguinte passou em Linux e Windows.
+
 ## Pendências e limites
 
-Não foi executado build/teste integral do alvo Tauri, smoke visual da janela, inspeção de foco/árvore de acessibilidade nem execução Linux para este candidato. Os checks hospedados deste HEAD final e revisão independente estão pendentes; abrir e manter o PR como draft. Não alegar paridade de UI, acessibilidade, migração de dados, instalação/rollback ou aceitação Windows/Linux completa.
+O PR #154 permanece draft: ainda falta revisão independente. Não houve smoke visual/manual, inspeção de teclado/árvore de acessibilidade, validação de leitor de ecrã nem execução Linux local. A CI Linux e Windows hospedada passou, mas isto não demonstra paridade global, migração de dados, instalação/rollback ou aceitação final F22.
 
 O replay é por PID e sem cronologia global, timestamp virtual ou seed; BUG-020 e F22.04/F22.05 permanecem parciais. Mode 02 permanece pendente porque não há fixtures SAE/ISO autorizadas. Não houve ligação a adaptador nem uso de veículo. Tauri continua operacional; sem cutover ou remoção do legado.
