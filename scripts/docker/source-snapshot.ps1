@@ -168,3 +168,20 @@ function Copy-SanitizedWorkspace {
         ExcludedEntries = $excludedEntries
     }
 }
+
+# Docker writes the identity of this build to a private per-run file. Never
+# resolve a shared tag again after building, even if another run retags it.
+function Read-ValidationImageId {
+    param([Parameter(Mandatory)][string]$Path)
+
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        throw 'Docker did not produce a validation image ID.'
+    }
+
+    $imageId = [System.IO.File]::ReadAllText($Path).Trim()
+    if ($imageId -cnotmatch '^sha256:[0-9a-f]{64}$') {
+        throw 'Docker produced an invalid validation image ID.'
+    }
+
+    return $imageId
+}

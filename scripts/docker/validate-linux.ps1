@@ -114,10 +114,15 @@ try {
         [System.IO.File]::Copy($sourceBuildFile, $destinationBuildFile)
     }
 
-    & docker build --file (Join-Path $buildContext 'Dockerfile') --tag $imageTag $buildContext
+    $imageIdPath = Join-Path $validationTempRoot 'image-id.txt'
+    $buildFingerprint = Get-SanitizedWorkspaceFingerprint -Root $buildContext
+    & docker build --file (Join-Path $buildContext 'Dockerfile') --tag $imageTag --iidfile $imageIdPath $buildContext
     if ($LASTEXITCODE -ne 0) {
         throw 'Docker image build failed.'
     }
+    $imageId = Read-ValidationImageId -Path $imageIdPath
+    Write-Host "Validation image: $imageId; build context SHA-256 $buildFingerprint."
+
     foreach ($volume in @($cargoVolume, $gitVolume, $targetVolume)) {
         & docker volume create $volume | Out-Null
         if ($LASTEXITCODE -ne 0) {
@@ -127,6 +132,7 @@ try {
 
     $runBase = @(
         '--rm',
+        '--pull=never',
         '--init',
         '--cap-drop=ALL',
         '--security-opt=no-new-privileges',
@@ -137,14 +143,14 @@ try {
     )
 
     Write-Host 'Fetching only locked Cargo dependencies with network access.'
-    $fetchArgs = $runBase + @('--network', 'bridge', $imageTag, 'fetch')
+    $fetchArgs = $runBase + @('--network', 'bridge', $imageId, 'fetch')
     & docker run @fetchArgs
     if ($LASTEXITCODE -ne 0) {
         throw 'Locked dependency fetch failed.'
     }
 
     Write-Host 'Running Linux checks offline in an isolated container.'
-    $validateArgs = $runBase + @('--network', 'none', $imageTag, 'validate')
+    $validateArgs = $runBase + @('--network', 'none', $imageId, 'validate')
     & docker run @validateArgs
     if ($LASTEXITCODE -ne 0) {
         throw 'Offline Linux validation failed.'

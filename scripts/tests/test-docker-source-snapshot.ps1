@@ -129,6 +129,45 @@ try {
         throw 'A nonzero native Git status exit was not rejected by the checked status helper.'
     }
 
+    $imageIdPath = Join-Path $testRoot 'image-id.txt'
+    $validImageId = 'sha256:' + ('a' * 64)
+    $missingRejected = $false
+    try {
+        $null = Read-ValidationImageId -Path $imageIdPath
+    }
+    catch {
+        $missingRejected = $_.Exception.Message -eq 'Docker did not produce a validation image ID.'
+    }
+    if (-not $missingRejected) {
+        throw 'A missing Docker image ID must fail validation.'
+    }
+
+    foreach ($invalidImageId in @('', 'latest', 'sha256:abc', ('sha256:' + ('G' * 64)), ($validImageId + [System.Environment]::NewLine + 'extra'))) {
+        [System.IO.File]::WriteAllText($imageIdPath, $invalidImageId)
+        $invalidRejected = $false
+        try {
+            $null = Read-ValidationImageId -Path $imageIdPath
+        }
+        catch {
+            $invalidRejected = $_.Exception.Message -eq 'Docker produced an invalid validation image ID.'
+        }
+        if (-not $invalidRejected) {
+            throw 'An invalid Docker image ID must fail validation.'
+        }
+    }
+
+    [System.IO.File]::WriteAllText($imageIdPath, $validImageId + [System.Environment]::NewLine)
+    if ((Read-ValidationImageId -Path $imageIdPath) -cne $validImageId) {
+        throw 'A valid Docker image ID was not preserved.'
+    }
+
+    $wrapperSource = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\docker\validate-linux.ps1'))
+    foreach ($requiredText in @('--iidfile $imageIdPath', '--pull=never', '''bridge'', $imageId, ''fetch''', '''none'', $imageId, ''validate''')) {
+        if (-not $wrapperSource.Contains($requiredText)) {
+            throw "Docker wrapper does not retain the required image identity guard: $requiredText"
+        }
+    }
+
     Write-Output 'Docker source snapshot filter tests passed.'
 }
 finally {
