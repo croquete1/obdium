@@ -382,3 +382,71 @@ test("production connection listener invalidates a pending DTC export across rec
   assert.equal(writes.length, 1);
   assert.equal(writes[0][0], "/chosen/current-session.json");
 });
+
+function deferredWrite() {
+  let resolve, reject;
+  const promise = new Promise((ok, fail) => { resolve = ok; reject = fail; });
+  return { promise, resolve, reject };
+}
+
+test("automatic exports serialize writes and keep only the latest pending snapshot", async () => {
+  const firstWrite = deferredWrite();
+  const latestStarted = deferredWrite();
+  const latestWrite = deferredWrite();
+  const started = [];
+  let persisted;
+  const writeTextFile = async (path, contents, options) => {
+    assert.equal(path, "dtc_log.json");
+    assert.deepEqual(options, { baseDir: 14 });
+    const snapshot = JSON.parse(contents)[0];
+    started.push(snapshot);
+    if (snapshot === "first") await firstWrite.promise;
+    if (snapshot === "latest") {
+      latestStarted.resolve();
+      await latestWrite.promise;
+    }
+    persisted = snapshot;
+  };
+  const submit = (snapshot) => saveJsonExport({
+    data: [snapshot], defaultPath: "dtc_log.json", automatic: true,
+    appDataBaseDir: 14, writeTextFile,
+  });
+  const first = submit("first");
+  const superseded = submit("superseded");
+  const latest = submit("latest");
+  assert.deepEqual(started, ["first"]);
+  assert.equal(await superseded, false);
+  firstWrite.resolve();
+  await latestStarted.promise;
+  assert.equal(await first, true);
+  assert.equal(persisted, "first");
+  assert.deepEqual(started, ["first", "latest"]);
+  latestWrite.resolve();
+  assert.equal(await latest, true);
+  assert.equal(persisted, "latest");
+});
+
+test("queued automatic export is revalidated and write failure does not block future exports", async () => {
+  const firstWrite = deferredWrite();
+  const started = [];
+  let current = true;
+  const writeTextFile = async (_path, contents) => {
+    const snapshot = JSON.parse(contents)[0];
+    started.push(snapshot);
+    if (snapshot === "first") await firstWrite.promise;
+  };
+  const submit = (snapshot, isCurrent = () => true) => saveJsonExport({
+    data: [snapshot], defaultPath: "dtc_log.json", automatic: true,
+    appDataBaseDir: 14, writeTextFile, isCurrent,
+  });
+  const first = submit("first");
+  const rejected = assert.rejects(first, /disk failure/);
+  const stale = submit("stale", () => current);
+  assert.deepEqual(started, ["first"]);
+  current = false;
+  firstWrite.reject(new Error("disk failure"));
+  await rejected;
+  assert.equal(await stale, false);
+  assert.equal(await submit("recovered"), true);
+  assert.deepEqual(started, ["first", "recovered"]);
+});

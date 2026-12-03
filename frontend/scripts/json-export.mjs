@@ -1,5 +1,37 @@
 // Tauri 2 JSON exports: explicit picker or one fixed app-data file.
 // The actual permission boundary is the Tauri filesystem scope, not this helper.
+// All automatic writes target one file. Keep one in-flight write and only the
+// latest pending snapshot so slow storage cannot create an unbounded queue.
+let automaticWriteRunning = false;
+let pendingAutomaticWrite;
+
+async function drainAutomaticWrites() {
+  automaticWriteRunning = true;
+  while (pendingAutomaticWrite) {
+    const job = pendingAutomaticWrite;
+    pendingAutomaticWrite = undefined;
+    try {
+      if (!job.isCurrent()) {
+        job.resolve(false);
+        continue;
+      }
+      await job.writeTextFile("dtc_log.json", job.contents, { baseDir: job.appDataBaseDir });
+      job.resolve(true);
+    } catch (error) {
+      job.reject(error);
+    }
+  }
+  automaticWriteRunning = false;
+}
+
+function queueAutomaticWrite(job) {
+  return new Promise((resolve, reject) => {
+    pendingAutomaticWrite?.resolve(false);
+    pendingAutomaticWrite = { ...job, resolve, reject };
+    if (!automaticWriteRunning) void drainAutomaticWrites();
+  });
+}
+
 export async function saveJsonExport({
   data, defaultPath, save, writeTextFile, automatic = false, appDataBaseDir,
   isCurrent = () => true,
@@ -10,8 +42,7 @@ export async function saveJsonExport({
       throw new Error("Unsupported automatic export destination");
     }
     if (!isCurrent()) return false;
-    await writeTextFile("dtc_log.json", contents, { baseDir: appDataBaseDir });
-    return true;
+    return queueAutomaticWrite({ contents, writeTextFile, appDataBaseDir, isCurrent });
   }
 
   const path = await save({
