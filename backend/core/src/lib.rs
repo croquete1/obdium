@@ -5,6 +5,7 @@ pub mod diagnostic_session;
 pub mod diagnostic_worker;
 pub mod dicts;
 pub mod dtc_transaction;
+pub mod exhaust_temperature;
 pub mod isotp;
 pub mod live_data;
 pub mod live_history;
