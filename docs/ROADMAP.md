@@ -364,3 +364,19 @@ Estado **REVIEW** para ADR-001; implementação **TODO**, até evidência indepe
 - 29/11/2026 — F22.03: prova experimental independente [#49](https://github.com/croquete1/obdium/pull/49) integrada na main `6c0ecbb472ee0c438c575404ed15cbc8761f5989`; CI headless 46292887086 aprovado em Linux, Windows e macOS (125 testes Rust em Linux); CI pós-merge 46295138664, Rustfmt 46295138589 e House Rules 46295138554 aprovados. A extração canónica, serviços de sessão e paridade nativa continuam por realizar. F22.01 permanece REVIEW, sem aprovação automática desta proposta.
 
 - 30/11/2026 — Prioridade confirmada pelo mantenedor: antecipar F22 e concluir a fundação F01 para a arquitetura nativa Rust/Slint, evitando novo investimento no empacotamento Tauri. Manter correções existentes e critérios de aceitação; não remover a aplicação legada até paridade e validação. F22.01 REVIEW; F22.02–09 não concluídas por esta decisão. PRs #68 (núcleo/isolamento), #70 (resultados DTC) e #72 (gráficos): transportar as invariantes e regressões aplicáveis para a nova arquitetura, sem tratar testes simulados como paridade nativa.
+
+
+### F23 — Motor de diagnóstico automático multimarca (P1; F01/F03/F22, OEM condicionado por F10)
+
+**Objetivo central:** uma ação «Ligar ao veículo» na aplicação nativa Rust/Slint deve conduzir automaticamente à identificação verificável, descoberta de capacidades, seleção de perfis compatíveis e apresentação adaptativa de diagnóstico de leitura. Sem perfil OEM validado, manter OBD-II/EOBD genérico quando disponível; nunca prometer cobertura universal. Issue [#161](https://github.com/croquete1/obdium/issues/161); especificação e critérios em [Motor de diagnóstico automático multimarca](automatic-multibrand-diagnostics.md). Estado inicial TODO; não é aprovação dos PRs existentes nem evidência de implementação.
+
+- [ ] F23.01 Orquestrador tipado, cancelável e limitado; reutilizar F03/F22.04.
+- [ ] F23.02 Identificação adaptador/protocolo/VIN/ECU e evidência de confiança.
+- [ ] F23.03 Inventário de capacidades normalizadas e leitura inicial por ECU.
+- [ ] F23.04 Registry OEM neutro e seleção única de perfil validado; origem/versão/hash/licença/identidade.
+- [ ] F23.05 Plano de leitura limitado e fallback explícito para diagnóstico genérico; operações OEM adicionais apenas quando verificadas e consentidas.
+- [ ] F23.06 Dashboard adaptativo Slint com estado, origem, qualidade, idade, progresso e cancelamento.
+- [ ] F23.07 Cache local opcional por veículo/ECU, revalidação em cada sessão, invalidação e privacidade.
+- [ ] F23.08 Aceitação de ponta a ponta com fake transport/replay, testes nativos Windows/Linux e matriz física autorizada.
+
+**Aceitação:** demonstrar o fluxo integrado desde a ligação, incluindo fallback e falhas parciais, ausência de comandos não autorizados, cache obsoleta e sessões substituídas; preservar todos os gates de AGENTS.md. Priorizar a base genérica e integração Slint; aproveitar F03/F04/F05/F07/F09/F10/F22 e F14–F21 quando os respetivos slices forem aceites (PR #13 continua congelada). Não duplicar parsers, orquestradores ou trabalho ativo. Operações sensíveis permanecem em F11/F22.07.
