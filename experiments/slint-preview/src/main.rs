@@ -6,6 +6,7 @@ mod visual_evidence;
 
 use obdium::adapter_connection::{DtcRead, NativeReadError};
 use obdium::adapter_discovery::{ConnectionTarget, SerialPortInventory};
+use obdium::custom_pid::{CustomPidDefinition, CustomPidDefinitionError};
 use obdium::diagnostic_session::{
     AdapterFailureKind, DiagnosticSession, DiagnosticSessionError, DiagnosticSessionNotice,
     DiagnosticSessionPhase,
@@ -1545,6 +1546,52 @@ fn session_error_status(error: DiagnosticSessionError) -> UiStatus {
         DiagnosticSessionError::UnsupportedMeasurement => UiStatus::NativeUnsupportedMeasurement,
         DiagnosticSessionError::UnresolvedLiveScale => UiStatus::NativeUnresolvedLiveScale,
         DiagnosticSessionError::UnsupportedReadiness => UiStatus::NativeUnsupportedReadiness,
+        DiagnosticSessionError::UnsupportedCustomPid => UiStatus::NativeUnsupportedMeasurement,
+    }
+}
+
+const CUSTOM_PID_UNITS: [&str; 26] = [
+    "RPM",
+    "°C",
+    "°F",
+    "km/h",
+    "mph",
+    "kPa",
+    "Pa",
+    "V",
+    "%",
+    "ratio",
+    "s",
+    "h",
+    "mins",
+    "km",
+    "m",
+    "mA",
+    "L/h",
+    "Nm",
+    "Kg/s",
+    "ppm",
+    "mg/stroke",
+    "PSI",
+    "mi",
+    "ft",
+    "gal/h",
+    "ft-lb",
+];
+
+fn custom_pid_unit_at(index: i32) -> Option<&'static str> {
+    let unit_index = usize::try_from(index).ok()?.checked_sub(1)?;
+    CUSTOM_PID_UNITS.get(unit_index).copied()
+}
+
+fn custom_pid_input_status(error: CustomPidDefinitionError) -> CustomPidInputStatus {
+    match error {
+        CustomPidDefinitionError::Name => CustomPidInputStatus::Name,
+        CustomPidDefinitionError::Did => CustomPidInputStatus::Did,
+        CustomPidDefinitionError::DataLength => CustomPidInputStatus::DataLength,
+        CustomPidDefinitionError::Formula => CustomPidInputStatus::Formula,
+        CustomPidDefinitionError::Unit => CustomPidInputStatus::Unit,
+        CustomPidDefinitionError::Source => CustomPidInputStatus::Source,
     }
 }
 
@@ -1792,6 +1839,63 @@ fn render_native_session(
         session.readiness_observed_at(),
         now,
     );
+    let custom_pid_read = session.custom_pid_read();
+    ui.set_custom_pid_result_present(custom_pid_read.is_some());
+    if let Some(read) = custom_pid_read {
+        ui.set_custom_pid_result_name(read.definition.name().into());
+        ui.set_custom_pid_result_did(format!("0x{:04X}", read.definition.did()).into());
+        ui.set_custom_pid_result_source(read.definition.source().into());
+        ui.set_custom_pid_result_formula(read.definition.equation().into());
+        ui.set_custom_pid_result_data_length(read.definition.data_length().to_string().into());
+        ui.set_custom_pid_display_status_key(match read.status {
+            obdium::custom_pid::CustomPidReadStatus::Observed => CustomPidDisplayStatus::Observed,
+            obdium::custom_pid::CustomPidReadStatus::AdapterNoData => {
+                CustomPidDisplayStatus::AdapterNoData
+            }
+            obdium::custom_pid::CustomPidReadStatus::NoEcuReply => {
+                CustomPidDisplayStatus::NoEcuReply
+            }
+        });
+        ui.set_custom_pid_result_rows(ModelRc::new(VecModel::from(
+            diagnostic_view::custom_pid_display_rows(read)
+                .into_iter()
+                .map(|row| CustomPidResultRow {
+                    source: row.source.into(),
+                    value: row.value.into(),
+                    unit: row.unit.into(),
+                    payload: row.payload.into(),
+                    negative_response: row.negative_response.into(),
+                    kind: match row.kind {
+                        diagnostic_view::CustomPidDisplayKind::Value => CustomPidResultKind::Value,
+                        diagnostic_view::CustomPidDisplayKind::NegativeResponse => {
+                            CustomPidResultKind::NegativeResponse
+                        }
+                        diagnostic_view::CustomPidDisplayKind::NoReply => {
+                            CustomPidResultKind::NoReply
+                        }
+                    },
+                })
+                .collect::<Vec<_>>(),
+        )));
+    } else {
+        ui.set_custom_pid_display_status_key(CustomPidDisplayStatus::None);
+        ui.set_custom_pid_result_name("".into());
+        ui.set_custom_pid_result_did("".into());
+        ui.set_custom_pid_result_source("".into());
+        ui.set_custom_pid_result_formula("".into());
+        ui.set_custom_pid_result_data_length("".into());
+        ui.set_custom_pid_result_rows(ModelRc::new(VecModel::from(Vec::new())));
+    }
+    if let Some(observed_at) = session.custom_pid_observed_at() {
+        let age_seconds = now.saturating_duration_since(observed_at).as_secs();
+        ui.set_custom_pid_age_present(true);
+        ui.set_custom_pid_age_value(age_seconds.to_string().into());
+        ui.set_custom_pid_age_singular(age_seconds == 1);
+    } else {
+        ui.set_custom_pid_age_present(false);
+        ui.set_custom_pid_age_value("".into());
+        ui.set_custom_pid_age_singular(false);
+    }
     let vin_read = session.vin_read();
     ui.set_vin_result_present(vin_read.is_some());
     ui.set_vin_no_data(vin_read.is_some_and(|read| read.status() == VinReadStatus::NoData));
@@ -1831,6 +1935,7 @@ fn render_native_session(
     ui.set_live_read_available(selected_pid.is_some_and(|pid| session.can_read_live(pid)));
     ui.set_dtc_read_available(session.can_read_dtcs());
     ui.set_readiness_read_available(session.can_read_readiness());
+    ui.set_custom_pid_read_available(session.can_read_custom_pid());
     ui.set_vin_read_available(session.can_read_vin());
     ui.set_disconnect_available(session.can_disconnect());
     ui.set_cancel_available(session.can_cancel());
@@ -2817,6 +2922,66 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ui.set_native_status_key(error);
         }
     });
+
+    let weak = ui.as_weak();
+    let callback_session = Rc::clone(&native_session);
+    let callback_prepared = Rc::clone(&prepared_target);
+    let callback_inventory = Rc::clone(&port_inventory);
+    let callback_scan = Rc::clone(&port_scan);
+    let callback_unit_preferences = Rc::clone(&unit_preferences);
+    ui.on_read_custom_pid(
+        move |name, did, data_length, equation, unit_index, source| {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            let definition = data_length
+                .as_str()
+                .parse::<u8>()
+                .map_err(|_| CustomPidDefinitionError::DataLength)
+                .and_then(|data_length| {
+                    let unit =
+                        custom_pid_unit_at(unit_index).ok_or(CustomPidDefinitionError::Unit)?;
+                    CustomPidDefinition::new(
+                        name.as_str(),
+                        did.as_str(),
+                        data_length,
+                        equation.as_str(),
+                        unit,
+                        source.as_str(),
+                    )
+                });
+
+            let mut session = callback_session.borrow_mut();
+            let error = match definition {
+                Ok(definition) => {
+                    ui.set_custom_pid_input_status_key(CustomPidInputStatus::None);
+                    session
+                        .read_custom_pid(definition)
+                        .err()
+                        .map(session_error_status)
+                }
+                Err(error) => {
+                    ui.set_custom_pid_input_status_key(custom_pid_input_status(error));
+                    None
+                }
+            };
+            render_native_session(
+                &ui,
+                &session,
+                callback_prepared.borrow().is_some(),
+                ui.get_demo_active(),
+                native_view_options(
+                    &callback_inventory.borrow(),
+                    callback_scan.borrow().is_some(),
+                    !smoke,
+                ),
+                callback_unit_preferences.get(),
+            );
+            if let Some(error) = error {
+                ui.set_native_status_key(error);
+            }
+        },
+    );
 
     let weak = ui.as_weak();
     let callback_session = Rc::clone(&native_session);
