@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::{
     cmd::{Command, CommandType},
-    obd::OBD,
+    obd::{ReplayMode, OBD},
     response::Response,
 };
 use rand::seq::IndexedRandom;
@@ -52,12 +52,28 @@ impl OBD {
     }
 
     pub fn replay_requests(&mut self, state: bool) {
+        self.set_replay_requests(state, ReplayMode::RandomDemo);
+    }
+
+    /// Replay recorded responses in their original order.
+    pub fn replay_requests_in_recorded_order(&mut self, state: bool) {
+        let mode = if state {
+            ReplayMode::Chronological
+        } else {
+            ReplayMode::RandomDemo
+        };
+        self.set_replay_requests(state, mode);
+    }
+
+    fn set_replay_requests(&mut self, state: bool, mode: ReplayMode) {
         // stop recording when replaying
         if state {
             self.record_requests = false;
         }
 
         self.replay_requests = state;
+        self.replay_cursor = 0;
+        self.replay_mode = mode;
         println!("Replaying requests: {state:?}");
     }
 
@@ -92,7 +108,7 @@ impl OBD {
         write_file_atomically(&self.requests_path, &serialized)
     }
 
-    pub(crate) fn get_recorded_response(&self, request: &Command) -> Response {
+    pub(crate) fn get_recorded_response(&mut self, request: &Command) -> Response {
         let contents_json = match read_request_entries(&self.requests_path) {
             Ok(entries) => entries,
             Err(_) => return Response::no_data(),
@@ -102,29 +118,53 @@ impl OBD {
             return Response::no_data();
         }
 
-        let mut related_requests = Vec::new();
-        for value in contents_json.iter() {
-            if value["request"] == request.as_string() {
-                related_requests.push(value);
+        let request_payload = request.as_string();
+        let request_type = json!(request.command_type());
+        let pid_command_type = json!(CommandType::PIDCommand);
+        let value = match self.replay_mode {
+            ReplayMode::RandomDemo => {
+                let matching_entries: Vec<&Value> = contents_json
+                    .iter()
+                    .filter(|value| matches_request(value, &request_payload, &request_type))
+                    .collect();
+                matching_entries.choose(&mut rand::rng()).copied()
             }
-        }
-
-        if related_requests.is_empty() {
+            ReplayMode::Chronological => {
+                let next_index = self.replay_cursor;
+                contents_json
+                    .iter()
+                    .enumerate()
+                    .skip(next_index)
+                    .find(|(_, value)| matches_request(value, &request_payload, &request_type))
+                    .map(|(index, value)| {
+                        self.replay_cursor = index.saturating_add(1);
+                        value
+                    })
+            }
+        };
+        let Some(value) = value else {
             return Response::no_data();
-        }
+        };
 
-        // Randomly select response to use from related_requests
-        if let Some(value) = related_requests.choose(&mut rand::rng()) {
-            let escaped_response = value["response"].as_str().unwrap_or_default();
-            if value["request_type"] == json!(CommandType::PIDCommand) {
-                return self
-                    .parse_pid_response(escaped_response)
-                    .unwrap_or(Response::no_data());
-            }
-            return Response::new(escaped_response.to_string(), escaped_response.to_string());
+        let Some(escaped_response) = value["response"].as_str() else {
+            return Response::no_data();
+        };
+        if value["request_type"] == pid_command_type {
+            return self
+                .parse_pid_response(escaped_response)
+                .unwrap_or(Response::no_data());
         }
-        Response::no_data()
+        Response::new(escaped_response.to_string(), escaped_response.to_string())
     }
+}
+
+fn matches_request(value: &Value, request_payload: &str, request_type: &Value) -> bool {
+    if value["request"].as_str() != Some(request_payload) {
+        return false;
+    }
+
+    let recorded_type = &value["request_type"];
+    recorded_type.is_null() || recorded_type == request_type
 }
 
 fn read_request_entries(path: &Path) -> io::Result<Vec<Value>> {
@@ -248,6 +288,175 @@ mod tests {
             "obdium-replay-path-{}-{sequence}",
             std::process::id()
         ))
+    }
+
+    fn replay_fixture(entries: Value) -> (PathBuf, OBD) {
+        let root = unique_temp_dir();
+        std::fs::create_dir_all(&root).expect("temporary replay directory");
+        let path = root.join("requests.json");
+        let contents = serde_json::to_vec(&entries).expect("serialize synthetic replay fixture");
+        std::fs::write(&path, contents).expect("write synthetic replay fixture");
+        let mut obd = OBD::new();
+        obd.requests_path = path;
+        obd.replay_requests_in_recorded_order(true);
+        (root, obd)
+    }
+
+    fn formatted_response(obd: &mut OBD, request: &Command) -> Option<String> {
+        obd.get_recorded_response(request).formatted_response
+    }
+
+    #[test]
+    fn repeated_requests_consume_responses_in_recording_order() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request": "ATI", "request_type": "ATCommand", "response": "first"},
+            {"request": "ATI", "request_type": "ATCommand", "response": "second"},
+            {"request": "ATI", "request_type": "ATCommand", "response": "third"}
+        ]));
+        let request = Command::new_at(b"ATI");
+
+        assert_eq!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("first")
+        );
+        assert_eq!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("second")
+        );
+        assert_eq!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("third")
+        );
+        assert_eq!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("NO DATA")
+        );
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn unmatched_requests_do_not_advance_the_replay_cursor() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request": "ATI", "request_type": "ATCommand", "response": "first"},
+            {"request": "ATDP", "request_type": "ATCommand", "response": "protocol"},
+            {"request": "ATI", "request_type": "ATCommand", "response": "second"}
+        ]));
+        let missing = Command::new_at(b"ATZ");
+        let request = Command::new_at(b"ATI");
+
+        assert_eq!(
+            formatted_response(&mut obd, &missing).as_deref(),
+            Some("NO DATA")
+        );
+        assert_eq!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("first")
+        );
+        assert_eq!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("second")
+        );
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn matching_payload_with_a_different_recorded_command_type_is_skipped() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request": "ATI", "request_type": "Arbitrary", "response": "wrong type"},
+            {"request": "ATI", "request_type": "ATCommand", "response": "correct type"}
+        ]));
+        let request = Command::new_at(b"ATI");
+
+        assert_eq!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("correct type")
+        );
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn restarting_replay_resets_the_ordered_cursor() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request": "ATI", "request_type": "ATCommand", "response": "first"},
+            {"request": "ATI", "request_type": "ATCommand", "response": "second"}
+        ]));
+        let request = Command::new_at(b"ATI");
+
+        assert_eq!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("first")
+        );
+        assert_eq!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("second")
+        );
+        obd.replay_requests_in_recorded_order(false);
+        obd.replay_requests_in_recorded_order(true);
+        assert_eq!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("first")
+        );
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn legacy_record_without_command_type_keeps_payload_matching() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request": "ATI", "response": "legacy response"}
+        ]));
+        let request = Command::new_at(b"ATI");
+
+        assert_eq!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("legacy response")
+        );
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn random_demo_keeps_using_matching_recorded_responses() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request": "ATI", "request_type": "ATCommand", "response": "first"},
+            {"request": "ATI", "request_type": "ATCommand", "response": "second"}
+        ]));
+        let request = Command::new_at(b"ATI");
+        obd.replay_requests(true);
+
+        assert!(matches!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("first" | "second")
+        ));
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn demo_connection_keeps_the_legacy_random_replay_mode() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request": "ATI", "request_type": "ATCommand", "response": "first"},
+            {"request": "ATI", "request_type": "ATCommand", "response": "second"}
+        ]));
+        let request = Command::new_at(b"ATI");
+
+        assert_eq!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("first")
+        );
+        obd.connect("DEMO MODE", 0, 0)
+            .expect("synthetic demo connection does not open a port");
+
+        assert_eq!(obd.replay_mode, ReplayMode::RandomDemo);
+        assert!(matches!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("first" | "second")
+        ));
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
     }
 
     #[test]

@@ -392,8 +392,17 @@ pub struct OBD {
     default_requests_path: PathBuf,
     pub(crate) record_requests: bool,
     pub(crate) replay_requests: bool,
+    pub(crate) replay_cursor: usize,
+    pub(crate) replay_mode: ReplayMode,
 
     pub(crate) unit_preferences: UnitPreferences,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ReplayMode {
+    #[default]
+    RandomDemo,
+    Chronological,
 }
 
 #[cfg(test)]
@@ -492,12 +501,16 @@ impl OBD {
         if port == "DEMO MODE" {
             // No connection required
             self.replay_requests = true;
+            self.replay_cursor = 0;
+            self.replay_mode = ReplayMode::RandomDemo;
             self.connection = Some(Box::new(DummySerialPort));
 
             return Ok(());
         }
 
         self.replay_requests = false;
+        self.replay_cursor = 0;
+        self.replay_mode = ReplayMode::RandomDemo;
         self.record_requests = false;
 
         let selection =
