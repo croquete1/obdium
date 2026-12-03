@@ -7,7 +7,7 @@
 use crate::isotp::{parse_elm_classic_can_reply, CanId, IsoTpError};
 use crate::pid_support::EcuSource;
 use crate::response::is_explicit_no_data;
-use crate::scalar::{Scalar, Unit};
+use crate::scalar::Unit;
 use std::str::FromStr;
 
 const MAX_NAME_BYTES: usize = 64;
@@ -54,13 +54,7 @@ impl CustomPidDefinition {
         if !(1..=5).contains(&data_length) {
             return Err(CustomPidDefinitionError::DataLength);
         }
-        let equation = validate_equation(equation)?;
-        if equation
-            .bytes()
-            .any(|byte| matches!(byte, b'A'..=b'E') && byte - b'A' + 1 > data_length)
-        {
-            return Err(CustomPidDefinitionError::Formula);
-        }
+        let equation = validate_equation(equation, data_length)?;
         let unit = Unit::from_str(unit).map_err(|_| CustomPidDefinitionError::Unit)?;
         if matches!(unit, Unit::Unknown | Unit::NoData) {
             return Err(CustomPidDefinitionError::Unit);
@@ -124,7 +118,9 @@ fn parse_did(value: &str) -> Result<u16, CustomPidDefinitionError> {
     u16::from_str_radix(value, 16).map_err(|_| CustomPidDefinitionError::Did)
 }
 
-fn validate_equation(value: &str) -> Result<String, CustomPidDefinitionError> {
+fn validate_equation(value: &str, data_length: u8) -> Result<String, CustomPidDefinitionError> {
+    use evalexpr::{DefaultNumericTypes, Operator, Value};
+
     let equation = value.trim();
     if equation.is_empty()
         || equation.len() > MAX_EQUATION_BYTES
@@ -139,9 +135,31 @@ fn validate_equation(value: &str) -> Result<String, CustomPidDefinitionError> {
     }
 
     let equation = equation.to_ascii_uppercase();
-    if !equation.bytes().any(|byte| matches!(byte, b'A'..=b'E'))
-        || evalexpr::build_operator_tree::<evalexpr::DefaultNumericTypes>(&equation).is_err()
-    {
+    let tree = evalexpr::build_operator_tree::<DefaultNumericTypes>(&equation)
+        .map_err(|_| CustomPidDefinitionError::Formula)?;
+    let mut has_variable = false;
+    for node in tree.iter() {
+        match node.operator() {
+            Operator::RootNode
+            | Operator::Add
+            | Operator::Sub
+            | Operator::Neg
+            | Operator::Mul
+            | Operator::Div => {}
+            Operator::Const { value: Value::Int(_) } => {}
+            Operator::Const { value: Value::Float(value) } if value.is_finite() => {}
+            Operator::VariableIdentifierRead { identifier } => {
+                match identifier.as_bytes() {
+                    [byte @ b'A'..=b'E'] if *byte - b'A' < data_length => {
+                        has_variable = true;
+                    }
+                    _ => return Err(CustomPidDefinitionError::Formula),
+                }
+            }
+            _ => return Err(CustomPidDefinitionError::Formula),
+        }
+    }
+    if !has_variable {
         return Err(CustomPidDefinitionError::Formula);
     }
 
@@ -155,9 +173,16 @@ pub enum CustomPidReadStatus {
     NoEcuReply,
 }
 
+/// User-defined measurement retains f64 independently of the legacy Scalar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CustomPidMeasurement {
+    pub value: f64,
+    pub unit: Unit,
+}
+
 #[derive(Debug)]
 pub enum CustomPidEcuStatus {
-    Value(Scalar),
+    Value(CustomPidMeasurement),
     NegativeResponse { code: u8 },
 }
 
@@ -284,7 +309,7 @@ fn evaluate_equation(
     equation: &str,
     unit: Unit,
     data: &[u8],
-) -> Result<Scalar, CustomPidReadError> {
+) -> Result<CustomPidMeasurement, CustomPidReadError> {
     use evalexpr::{
         eval_float_with_context, ContextWithMutableVariables, DefaultNumericTypes, HashMapContext,
         Value,
@@ -301,11 +326,11 @@ fn evaluate_equation(
     }
 
     let value = eval_float_with_context(equation, &context)
-        .map_err(|_| CustomPidReadError::InvalidPayload)? as f32;
+        .map_err(|_| CustomPidReadError::InvalidPayload)?;
     if !value.is_finite() {
         return Err(CustomPidReadError::InvalidPayload);
     }
-    Ok(Scalar::new(value, unit, None))
+    Ok(CustomPidMeasurement { value, unit })
 }
 
 #[cfg(test)]
@@ -367,6 +392,9 @@ mod tests {
     fn formula_rejects_functions_commands_and_unbounded_input() {
         for equation in [
             "A + B",
+            "AA + 1",
+            "AB + A",
+            "A(1)",
             "sqrt(A)",
             "A; 2201",
             "A^2",
@@ -531,7 +559,45 @@ mod tests {
     }
 
     #[test]
-    fn finite_f64_formula_result_cannot_overflow_the_scalar_storage_type() {
+    fn exact_variable_tokens_and_arithmetic_are_validated_at_definition_time() {
+        let valid = CustomPidDefinition::new(
+            "name", "F40D", 2, "(a + B) / 2.0", "RPM", "manual",
+        ).unwrap();
+        assert_eq!(valid.equation(), "(A + B) / 2.0");
+        for equation in ["AA", "AB + A", "A(1)", "A + C", "1E2"] {
+            assert!(matches!(
+                CustomPidDefinition::new("name", "F40D", 2, equation, "RPM", "manual"),
+                Err(CustomPidDefinitionError::Formula)
+            ), "{equation}");
+        }
+    }
+
+    #[test]
+    fn adjacent_large_integers_remain_distinct_in_reassembled_replies() {
+        let definition = CustomPidDefinition::new(
+            "Counter",
+            "F40D",
+            5,
+            "A*4294967296+B*16777216+C*65536+D*256+E",
+            "ratio",
+            "synthetic",
+        )
+        .unwrap();
+        let expected = [EcuSource::Can11(0x7E8)];
+        for (raw, value) in [
+            ("7E8 10 08 62 F4 0D 01 00 00\r7E8 21 00 00", 4_294_967_296.0),
+            ("7E8 10 08 62 F4 0D 01 00 00\r7E8 21 00 01", 4_294_967_297.0),
+        ] {
+            let read = decode_custom_pid_response(raw, &definition, &expected).unwrap();
+            assert!(matches!(
+                &read.replies[0].status,
+                CustomPidEcuStatus::Value(measurement) if measurement.value == value
+            ));
+        }
+    }
+
+    #[test]
+    fn large_finite_f64_result_is_preserved() {
         let definition = CustomPidDefinition::new(
             "name",
             "F40D",
@@ -540,15 +606,17 @@ mod tests {
             "RPM",
             "manual",
         )
-        .expect("bounded formula with a finite f64 result");
-
+        .unwrap();
+        let read = decode_custom_pid_response(
+            "7E8 04 62 F4 0D FF",
+            &definition,
+            &[EcuSource::Can11(0x7E8)],
+        )
+        .unwrap();
         assert!(matches!(
-            decode_custom_pid_response(
-                "7E8 04 62 F4 0D FF",
-                &definition,
-                &[EcuSource::Can11(0x7E8)]
-            ),
-            Err(CustomPidReadError::InvalidPayload)
+            &read.replies[0].status,
+            CustomPidEcuStatus::Value(measurement)
+                if measurement.value.is_finite() && measurement.value > f64::from(f32::MAX)
         ));
     }
 }
