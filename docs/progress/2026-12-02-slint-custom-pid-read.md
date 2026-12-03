@@ -58,3 +58,7 @@ PR draft [#156](https://github.com/croquete1/obdium/pull/156), código no HEAD `
 - Rust format preflight: [47133132084](https://github.com/croquete1/obdium/actions/runs/47133132084); House Rules: [47133132098](https://github.com/croquete1/obdium/actions/runs/47133132098).
 
 O PR permanece draft e sem revisão independente. A inspeção visual/teclado/leitor de ecrã, instaladores, upgrade/rollback e validação física não foram executados. F22.05 e a migração completa continuam em progresso; Tauri continua operativo, sem merge ou cutover.
+
+## Sincronização da bancada — 2026-12-03
+
+Candidato reconciliado com #122 `fb344ae8fd23ca629a9a3a40ce110bdb23398864`: sete ficheiros próprios do núcleo e README preservados byte a byte; os hunks Rust originais de apresentação e registo do callback foram reaplicados sem nova lógica. Os seis campos usam componentes comuns e disposição vertical, com aviso explícito e cartão de resultados; condição original de ativação e callback único preservados. Reutilizada tradução idêntica de ausência de resposta; verificação estática de todas as chaves PT-PT sem duplicados. Atualizado teste de inventário de cartões. Verificações estruturais em JavaScript sobre a fonte integral preservaram controlos e propriedades anteriores. Python, Rustfmt, compilação e testes nativos desta combinação não executados localmente. CI exato, revisão independente e aceitação física continuam pendentes; sem alterações a comandos, retry, persistência ou main.
