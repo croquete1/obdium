@@ -59,6 +59,7 @@ if ($LASTEXITCODE -ne 0) {
 
 $manifestLocks = @(
     @{ Manifest = 'backend/Cargo.toml'; Lock = 'backend/Cargo.lock' },
+    @{ Manifest = 'backend/core/Cargo.toml'; Lock = 'backend/core/Cargo.lock' },
     @{ Manifest = 'experiments/core-probe/Cargo.toml'; Lock = 'experiments/core-probe/Cargo.lock' },
     @{ Manifest = 'experiments/slint-preview/Cargo.toml'; Lock = 'experiments/slint-preview/Cargo.lock' }
 )

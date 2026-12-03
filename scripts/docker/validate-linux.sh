@@ -68,11 +68,13 @@ cd /workspace
 
 manifests=(
     backend/Cargo.toml
+    backend/core/Cargo.toml
     experiments/core-probe/Cargo.toml
     experiments/slint-preview/Cargo.toml
 )
 locks=(
     backend/Cargo.lock
+    backend/core/Cargo.lock
     experiments/core-probe/Cargo.lock
     experiments/slint-preview/Cargo.lock
 )
@@ -101,7 +103,7 @@ manifest_snapshot() {
     local file
     for file in \
         backend/Cargo.toml backend/Cargo.lock \
-        backend/core/Cargo.toml \
+        backend/core/Cargo.toml backend/core/Cargo.lock \
         experiments/core-probe/Cargo.toml experiments/core-probe/Cargo.lock \
         experiments/slint-preview/Cargo.toml experiments/slint-preview/Cargo.lock; do
         if [[ -f "$file" ]]; then
@@ -161,17 +163,20 @@ for index in "${!manifests[@]}"; do
     cargo build --manifest-path "$manifest" --release --locked
 done
 
-if [[ -f experiments/core-probe/Cargo.toml ]]; then
-    printf '\n==> Verifying headless core boundary\n'
+for core_manifest in backend/core/Cargo.toml experiments/core-probe/Cargo.toml; do
+    if [[ ! -f "$core_manifest" ]]; then
+        continue
+    fi
+    printf '\n==> Verifying headless core boundary: %s\n' "$core_manifest"
     desktop_metadata="$(mktemp)"
     core_metadata="$(mktemp)"
     run_metadata backend/Cargo.toml "$desktop_metadata"
-    run_metadata experiments/core-probe/Cargo.toml "$core_metadata"
+    run_metadata "$core_manifest" "$core_metadata"
     bash scripts/tests/test-core-manifest.sh
     bash scripts/check-core-manifest.sh "$desktop_metadata" "$core_metadata"
     rm -f "$desktop_metadata" "$core_metadata"
-    run_dependency_boundary core experiments/core-probe/Cargo.toml
-fi
+    run_dependency_boundary core "$core_manifest"
+done
 
 if [[ -f experiments/slint-preview/Cargo.toml ]]; then
     printf '\n==> Verifying Slint native dependency boundary\n'
