@@ -11,6 +11,9 @@ on:
       - 'scripts/check_bincode_candidate.py'
       - 'scripts/tests/test_check_bincode_candidate.py'
       - 'scripts/probe_bincode_candidate.sh'
+      - 'scripts/check_pin_project_candidate.py'
+      - 'scripts/tests/test_check_pin_project_candidate.py'
+      - 'scripts/probe_pin_project_candidate.sh'
       - 'scripts/audit_formula_catalog.py'
       - 'scripts/tests/test_formula_catalog.py'
       - 'backend/data/model-pids.sqlite'
@@ -38,6 +41,8 @@ jobs:
           python3 scripts/tests/test_summarize_rustsec.py -v
           python3 scripts/tests/test_check_bincode_candidate.py -v
           bash -n scripts/probe_bincode_candidate.sh
+          python3 scripts/tests/test_check_pin_project_candidate.py -v
+          bash -n scripts/probe_pin_project_candidate.sh
       - name: Test and inventory bundled formula catalogue
         run: |
           python3 scripts/tests/test_formula_catalog.py -v
@@ -215,5 +220,24 @@ jobs:
         with:
           name: bincode-resolution-experiment
           path: ${{ runner.temp }}/bincode-candidate-evidence/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Test independent pin-project-lite resolutions (not security acceptance)
+        id: pin_candidate
+        if: always() && !cancelled() && (steps.audit.outcome == 'failure' || steps.core_audit.outcome == 'failure')
+        shell: bash
+        run: |
+          status=0
+          for scope in core native backend; do
+            bash scripts/probe_pin_project_candidate.sh "$RUNNER_TEMP" "$scope" || status=1
+          done
+          exit "$status"
+      - name: Upload pin-project-lite candidate evidence
+        if: always() && steps.pin_candidate.outcome != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pin-project-resolution-experiment
+          path: ${{ runner.temp }}/pin-project-candidate-evidence/
           if-no-files-found: error
           retention-days: 7
