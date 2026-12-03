@@ -1,5 +1,5 @@
 import { Palette, Button, CheckBox, ComboBox, HorizontalBox, ScrollView, VerticalBox } from "std-widgets.slint";
-import { WorkbenchTheme, WorkbenchHeading } from "workbench-theme.slint";
+import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn } from "workbench-theme.slint";
 
 struct LiveTrend {
     source: string,
@@ -245,8 +245,8 @@ export component PreviewWindow inherits Window {
     title: @tr("OBDium | Slint preview");
     preferred-width: 1440px;
     preferred-height: 850px;
-    min-width: 1120px;
-    min-height: 600px;
+    min-width: 960px;
+    min-height: 540px;
     default-font-size: WorkbenchTheme.body-font-size;
     in property <bool> demo-active: false;
     in property <bool> demo-available: false;
@@ -1016,6 +1016,7 @@ export component PreviewWindow inherits Window {
     // Workbench navigation is presentation-only; native session gates remain authoritative.
     private property <int> workbench-page: 1;
     private property <bool> workbench-connection-open: true;
+    private property <bool> workbench-navigation-open: true;
     private property <brush> workbench-status-color:
         (root.native-status-key == UiStatus.native-operation-failed || root.native-status-key == UiStatus.native-worker-unavailable || root.native-status-key == UiStatus.native-adapter-reset || root.native-status-key == UiStatus.native-adapter-buffer-full || root.native-status-key == UiStatus.native-adapter-bus-error || root.native-status-key == UiStatus.native-adapter-can-error || root.native-status-key == UiStatus.native-adapter-data-error || root.native-status-key == UiStatus.native-adapter-rx-error || root.native-status-key == UiStatus.native-adapter-feedback-error || root.native-status-key == UiStatus.native-adapter-stopped) ? WorkbenchTheme.error
         : (root.demo-active || (root.native-status-key == UiStatus.native-connecting || root.native-status-key == UiStatus.native-probing || root.native-status-key == UiStatus.native-reading || root.native-status-key == UiStatus.native-disconnecting || root.native-status-key == UiStatus.native-cancelling || root.native-status-key == UiStatus.native-waiting-for-shutdown || root.native-status-key == UiStatus.native-shutdown-retrying || root.native-status-key == UiStatus.native-shutdown-stopping || root.native-status-key == UiStatus.native-adapter-bus-busy)) ? WorkbenchTheme.warning
@@ -1048,12 +1049,33 @@ export component PreviewWindow inherits Window {
                     spacing: 8px;
                     Rectangle { width: 4px; background: root.workbench-status-color; }
                     Text { text: root.native-status; color: root.workbench-status-color; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
-                    Button {
+                }
+                HorizontalLayout {
+                    padding: 0px;
+                    spacing: 8px;
+                    navigation-toggle := Button {
+                        preferred-height: WorkbenchTheme.toolbar-height;
+                        text: root.workbench-navigation-open ? @tr("Hide navigation") : @tr("Show navigation");
+                        accessible-role: button;
+                        accessible-label: self.text;
+                        accessible-expandable: true;
+                        accessible-expanded: root.workbench-navigation-open;
+                        clicked => {
+                            root.workbench-navigation-open = !root.workbench-navigation-open;
+                            navigation-toggle.focus();
+                        }
+                    }
+                    connection-toggle := Button {
                         preferred-height: WorkbenchTheme.toolbar-height;
                         text: root.workbench-connection-open ? @tr("Hide connection panel") : @tr("Show connection panel");
                         accessible-role: button;
                         accessible-label: self.text;
-                        clicked => { root.workbench-connection-open = !root.workbench-connection-open; }
+                        accessible-expandable: true;
+                        accessible-expanded: root.workbench-connection-open;
+                        clicked => {
+                            root.workbench-connection-open = !root.workbench-connection-open;
+                            connection-toggle.focus();
+                        }
                     }
                     Button {
                         preferred-height: WorkbenchTheme.toolbar-height;
@@ -1080,13 +1102,15 @@ export component PreviewWindow inherits Window {
             padding: 0px;
             spacing: 0px;
             Rectangle {
-                width: 196px;
+                visible: root.workbench-navigation-open;
+                width: root.workbench-navigation-open ? WorkbenchTheme.navigation-width : 0px;
+                clip: true;
                 background: WorkbenchTheme.panel;
                 ScrollView {
+                    enabled: root.workbench-navigation-open;
                     width: parent.width;
                     height: parent.height;
-                    VerticalBox {
-                        alignment: start;
+                    WorkbenchColumn {
                         padding: 8px;
                         spacing: 6px;
                         HorizontalLayout {
@@ -1096,8 +1120,11 @@ export component PreviewWindow inherits Window {
                             nav-live := Button {
                                 text: @tr("Live data");
                                 primary: root.workbench-page == 1;
+                                enabled: root.workbench-navigation-open;
                                 accessible-role: button;
                                 accessible-label: self.text;
+                                accessible-checkable: true;
+                                accessible-checked: root.workbench-page == 1;
                                 clicked => { root.workbench-page = 1; nav-live.focus(); }
                             }
                         }
@@ -1108,8 +1135,11 @@ export component PreviewWindow inherits Window {
                             nav-diagnostics := Button {
                                 text: @tr("Diagnostics");
                                 primary: root.workbench-page == 2;
+                                enabled: root.workbench-navigation-open;
                                 accessible-role: button;
                                 accessible-label: self.text;
+                                accessible-checkable: true;
+                                accessible-checked: root.workbench-page == 2;
                                 clicked => { root.workbench-page = 2; nav-diagnostics.focus(); }
                             }
                         }
@@ -1120,8 +1150,11 @@ export component PreviewWindow inherits Window {
                             nav-vehicle := Button {
                                 text: @tr("Vehicle and ECUs");
                                 primary: root.workbench-page == 3;
+                                enabled: root.workbench-navigation-open;
                                 accessible-role: button;
                                 accessible-label: self.text;
+                                accessible-checkable: true;
+                                accessible-checked: root.workbench-page == 3;
                                 clicked => { root.workbench-page = 3; nav-vehicle.focus(); }
                             }
                         }
@@ -1132,8 +1165,11 @@ export component PreviewWindow inherits Window {
                             nav-demo := Button {
                                 text: @tr("Synthetic demo");
                                 primary: root.workbench-page == 4;
+                                enabled: root.workbench-navigation-open;
                                 accessible-role: button;
                                 accessible-label: self.text;
+                                accessible-checkable: true;
+                                accessible-checked: root.workbench-page == 4;
                                 clicked => { root.workbench-page = 4; nav-demo.focus(); }
                             }
                         }
@@ -1144,8 +1180,11 @@ export component PreviewWindow inherits Window {
                             nav-recordings := Button {
                                 text: @tr("Offline recordings");
                                 primary: root.workbench-page == 5;
+                                enabled: root.workbench-navigation-open;
                                 accessible-role: button;
                                 accessible-label: self.text;
+                                accessible-checkable: true;
+                                accessible-checked: root.workbench-page == 5;
                                 clicked => { root.workbench-page = 5; nav-recordings.focus(); }
                             }
                         }
@@ -1156,18 +1195,21 @@ export component PreviewWindow inherits Window {
                             nav-settings := Button {
                                 text: @tr("Settings");
                                 primary: root.workbench-page == 6;
+                                enabled: root.workbench-navigation-open;
                                 accessible-role: button;
                                 accessible-label: self.text;
+                                accessible-checkable: true;
+                                accessible-checked: root.workbench-page == 6;
                                 clicked => { root.workbench-page = 6; nav-settings.focus(); }
                             }
                         }
                     }
                 }
             }
-            Rectangle { width: 1px; background: WorkbenchTheme.border; }
+            Rectangle { width: root.workbench-navigation-open ? 1px : 0px; background: WorkbenchTheme.border; }
             Rectangle {
                 visible: root.workbench-connection-open;
-                width: root.workbench-connection-open ? 310px : 0px;
+                width: root.workbench-connection-open ? (root.width < WorkbenchTheme.compact-breakpoint ? WorkbenchTheme.compact-connection-width : WorkbenchTheme.connection-width) : 0px;
                 clip: true;
                 background: WorkbenchTheme.panel;
                 ScrollView {
@@ -1176,8 +1218,7 @@ export component PreviewWindow inherits Window {
                     y: 0px;
                     width: parent.width;
                     height: parent.height;
-                    VerticalBox {
-                        alignment: start;
+                    WorkbenchColumn {
                         padding: 12px;
                         spacing: 8px;
                         WorkbenchHeading { text: @tr("Connection"); }
@@ -1300,8 +1341,7 @@ export component PreviewWindow inherits Window {
                     y: 0px;
                     width: parent.width;
                     height: parent.height;
-                    VerticalBox {
-                        alignment: start;
+                    WorkbenchColumn {
                         padding: 16px;
                         spacing: 8px;
                         WorkbenchHeading { text: @tr("Live data"); }
@@ -1311,7 +1351,8 @@ export component PreviewWindow inherits Window {
                             color: WorkbenchTheme.foreground;
                             wrap: word-wrap;
                         }
-                        HorizontalLayout {
+                        VerticalLayout {
+                            alignment: start;
                             padding: 0px;
                             spacing: 8px;
                             ComboBox {
@@ -1385,6 +1426,7 @@ export component PreviewWindow inherits Window {
                                 Text {
                                     text: trend.source;
                                     font-size: 15px;
+                                    wrap: char-wrap;
                                 }
                                 Rectangle {
                                     width: 100%;
@@ -1442,8 +1484,7 @@ export component PreviewWindow inherits Window {
                     y: 0px;
                     width: parent.width;
                     height: parent.height;
-                    VerticalBox {
-                        alignment: start;
+                    WorkbenchColumn {
                         padding: 16px;
                         spacing: 8px;
                         WorkbenchHeading { text: @tr("Diagnostics"); }
@@ -1454,7 +1495,8 @@ export component PreviewWindow inherits Window {
                             wrap: word-wrap;
                         }
                         Text { text: @tr("Diagnostic trouble codes"); color: WorkbenchTheme.foreground; font-weight: 600; wrap: word-wrap; }
-                        HorizontalLayout {
+                        VerticalLayout {
+                            alignment: start;
                             padding: 0px;
                             spacing: 8px;
                             dtc-choice := ComboBox {
@@ -1499,6 +1541,7 @@ export component PreviewWindow inherits Window {
                                 text: root.native-dtc-age-singular
                                     ? @tr("Response batch completed {} second ago", root.native-dtc-age-value)
                                     : @tr("Response batch completed {} seconds ago", root.native-dtc-age-value);
+                                wrap: word-wrap;
                             }
                         }
                         Text { text: @tr("Emissions readiness"); color: WorkbenchTheme.foreground; font-weight: 600; wrap: word-wrap; }
@@ -1540,8 +1583,7 @@ export component PreviewWindow inherits Window {
                     y: 0px;
                     width: parent.width;
                     height: parent.height;
-                    VerticalBox {
-                        alignment: start;
+                    WorkbenchColumn {
                         padding: 16px;
                         spacing: 8px;
                         WorkbenchHeading { text: @tr("Vehicle and ECUs"); }
@@ -1598,15 +1640,17 @@ export component PreviewWindow inherits Window {
                         for reply in root.vin-replies: VerticalBox {
                             alignment: start;
                             spacing: 4px;
-                            Text { text: @tr("ECU") + " " + reply.source; }
-                            Text { text: @tr("VIN") + ": " + reply.value; }
+                            Text { text: @tr("ECU") + " " + reply.source; wrap: char-wrap; }
+                            Text { text: @tr("VIN") + ": " + reply.value; wrap: char-wrap; }
                         }
                         for source in root.vin-missing-sources: Text {
                             text: source + ": " + @tr("No reply");
+                            wrap: char-wrap;
                         }
                         Text {
                             visible: root.vin-result-present;
                             text: @tr("Observation age") + ": " + root.vin-age-value + " " + (root.vin-age-singular ? @tr("second ago") : @tr("seconds ago"));
+                            wrap: word-wrap;
                         }
                     }
                 }
@@ -1616,8 +1660,7 @@ export component PreviewWindow inherits Window {
                     y: 0px;
                     width: parent.width;
                     height: parent.height;
-                    VerticalBox {
-                        alignment: start;
+                    WorkbenchColumn {
                         padding: 16px;
                         spacing: 8px;
                         WorkbenchHeading { text: @tr("Synthetic demo"); }
@@ -1726,8 +1769,7 @@ export component PreviewWindow inherits Window {
                     y: 0px;
                     width: parent.width;
                     height: parent.height;
-                    VerticalBox {
-                        alignment: start;
+                    WorkbenchColumn {
                         padding: 16px;
                         spacing: 8px;
                         WorkbenchHeading { text: @tr("Offline recordings"); }
@@ -1755,9 +1797,9 @@ export component PreviewWindow inherits Window {
                         if root.recording-summary-present : VerticalBox {
                             alignment: start;
                             spacing: 3px;
-                            Text { text: root.recording-entry-summary; }
-                            Text { text: root.recording-non-empty-response-summary; }
-                            Text { text: root.recording-empty-response-summary; }
+                            Text { text: root.recording-entry-summary; wrap: word-wrap; }
+                            Text { text: root.recording-non-empty-response-summary; wrap: word-wrap; }
+                            Text { text: root.recording-empty-response-summary; wrap: word-wrap; }
                         }
                     }
                 }
@@ -1767,8 +1809,7 @@ export component PreviewWindow inherits Window {
                     y: 0px;
                     width: parent.width;
                     height: parent.height;
-                    VerticalBox {
-                        alignment: start;
+                    WorkbenchColumn {
                         padding: 16px;
                         spacing: 8px;
                         WorkbenchHeading { text: @tr("Settings"); }
@@ -1815,11 +1856,16 @@ export component PreviewWindow inherits Window {
                             accessible-label: self.text;
                             clicked => { root.import-preferences(); }
                         }
+                        Text {
+                            text: @tr("Restoring replaces the current preference snapshot.");
+                            color: WorkbenchTheme.warning;
+                            wrap: word-wrap;
+                        }
                         CheckBox {
-                            text: @tr("I understand that restoring replaces the current preference snapshot");
+                            text: @tr("Confirm restore");
                             checked <=> root.restore-preferences-confirmed;
                             enabled: (root.workbench-page == 6) && (root.preferences-backup-available);
-                            accessible-label: self.text;
+                            accessible-label: @tr("I understand that restoring replaces the current preference snapshot");
                         }
                         Button {
                             preferred-height: WorkbenchTheme.control-height;

@@ -760,3 +760,15 @@ msgstr "Capacidades das ECUs"
 
 msgid "No capability results in this session."
 msgstr "Ainda não existem resultados de capacidades nesta sessão."
+
+msgid "Hide navigation"
+msgstr "Ocultar menu"
+
+msgid "Show navigation"
+msgstr "Mostrar menu"
+
+msgid "Restoring replaces the current preference snapshot."
+msgstr "O restauro substitui o instantâneo atual de preferências."
+
+msgid "Confirm restore"
+msgstr "Confirmar restauro"

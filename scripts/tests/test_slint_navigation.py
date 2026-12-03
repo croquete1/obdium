@@ -23,7 +23,10 @@ def assert_navigation(test, source):
                 rf"{button_id} := Button\s*\{{\s*"
                 rf'text: @tr\("{re.escape(label)}"\);\s*'
                 rf"primary: root\.workbench-page == {index};\s*"
+                r"enabled: root\.workbench-navigation-open;\s*"
                 r"accessible-role: button;\s*accessible-label: self\.text;\s*"
+                r"accessible-checkable: true;\s*"
+                rf"accessible-checked: root\.workbench-page == {index};\s*"
                 rf"clicked\s*=>\s*\{{\s*root\.workbench-page = {index};\s*"
                 rf"{button_id}\.focus\(\);\s*\}}\s*\}}"
             )

@@ -1,6 +1,6 @@
 // OBDium workbench presentation tokens. Native widgets keep their Slint style.
 // Unknown schemes fall back to the native palette rather than guessing contrast.
-import { Palette } from "std-widgets.slint";
+import { Palette, VerticalBox } from "std-widgets.slint";
 
 export global WorkbenchTheme {
     private property <bool> known-scheme: Palette.color-scheme != ColorScheme.unknown;
@@ -9,6 +9,10 @@ export global WorkbenchTheme {
     out property <length> navigation-height: 46px;
     out property <length> control-height: 36px;
     out property <length> toolbar-height: 32px;
+    out property <length> navigation-width: 196px;
+    out property <length> connection-width: 310px;
+    out property <length> compact-connection-width: 270px;
+    out property <length> compact-breakpoint: 1200px;
     out property <brush> header: #173B46;
     out property <brush> header-text: #F1F8FA;
     out property <brush> header-secondary: #D1E6EB;
@@ -28,4 +32,10 @@ export component WorkbenchHeading inherits Text {
     font-size: 20px;
     font-weight: 600;
     wrap: word-wrap;
+}
+
+// Shared scroll content: preferred child heights and room for native overlay scrollbars.
+export component WorkbenchColumn inherits VerticalBox {
+    alignment: start;
+    padding-right: self.padding + 14px;
 }

@@ -17,8 +17,10 @@ class SlintWorkbenchLayoutTests(unittest.TestCase):
     def test_all_scrollable_columns_use_preferred_child_heights(self):
         columns = re.findall(r"\bVerticalBox\s*\{", self.source)
         aligned = re.findall(r"\bVerticalBox\s*\{\s*alignment: start;", self.source)
-        self.assertGreaterEqual(len(columns), 8)
+        self.assertGreaterEqual(len(columns), 1)
         self.assertEqual(len(columns), len(aligned))
+        self.assertEqual(self.source.count("WorkbenchColumn {"), 8)
+        self.assertIn("export component WorkbenchColumn inherits VerticalBox {\n    alignment: start;", self.theme)
         self.assertEqual(len(re.findall(r"visible: root\.workbench-page == [1-6];", self.source)), 6)
 
     def test_navigation_rows_use_shared_preferred_height(self):
