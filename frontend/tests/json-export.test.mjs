@@ -332,7 +332,19 @@ test("production connection listener invalidates a pending DTC export across rec
     querySelector: (selector) => ({ textContent: selector === "#dtc-name" ? "P0123" : "fixture" }),
   });
   const dtcList = { childNodes: [], replaceChildren() { this.childNodes = []; } };
-  const nodes = new Map([["dtc-list", dtcList]]);
+  const catalogRows = [];
+  const addCatalogRow = () => {
+    const row = { remove() { catalogRows.splice(catalogRows.indexOf(row), 1); } };
+    catalogRows.push(row);
+  };
+  const pidList = {
+    querySelectorAll(selector) {
+      assert.equal(selector, "[data-obd-catalog]");
+      return [...catalogRows];
+    },
+  };
+  const pidHeader = { textContent: "VIEW PIDS (1)" };
+  const nodes = new Map([["dtc-list", dtcList], ["pid-list", pidList], ["pid-list-header", pidHeader]]);
   const handlers = new Map();
   const writes = [];
   let choosePath;
@@ -365,11 +377,18 @@ test("production connection listener invalidates a pending DTC export across rec
   const connect = () => status({ payload: {
     connected: true, serialPort: "DEMO MODE", baudRate: 0, protocol: 6, message: "fixture",
   } });
+  addCatalogRow();
   await connect();
+  assert.equal(catalogRows.length, 0);
+  assert.equal(pidHeader.textContent, "VIEW PIDS (UNAVAILABLE)");
   dtcList.childNodes = [row()];
+  addCatalogRow();
+  pidHeader.textContent = "VIEW PIDS (1)";
   const pending = context.exportDtcs(false);
   await status({ payload: { connected: false, message: "fixture disconnect" } });
   assert.equal(dtcList.childNodes.length, 0);
+  assert.equal(catalogRows.length, 0);
+  assert.equal(pidHeader.textContent, "VIEW PIDS (UNAVAILABLE)");
   await connect();
   // Identical diagnostic text in a different set of DOM rows is still a new snapshot.
   dtcList.childNodes = [row()];

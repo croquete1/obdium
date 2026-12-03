@@ -7,7 +7,7 @@
 
 ## 1. Princípios e limites
 
-- Manter Rust, Tauri 2, SQLite, suporte Windows/macOS/Linux, VIN offline, PIDs personalizados, modo demo e licença GPL-3.0. Preservar autoria e histórico do upstream; cumprir licenças de dependências e dados distribuídos.
+- Manter Rust, Tauri 2, SQLite, VIN offline, PIDs personalizados, modo demo e licença GPL-3.0. Plataformas ativas: Windows e Linux. Desde 01/12/2026, macOS Intel/ARM fica temporariamente **BLOCKED (âmbito suspenso)**; preservar código e evidência histórica, sem novos testes obrigatórios, desenvolvimento específico ou distribuição macOS. A retoma exige decisão revista e nova aceitação por plataforma. Preservar autoria e histórico do upstream; cumprir licenças de dependências e dados distribuídos.
 - Melhorar incrementalmente, sem reescrita total. TypeScript/Vite e React são propostas a validar por decisão arquitetural, não pré-requisitos para corrigir o motor.
 - Offline por defeito; sem conta, telemetria obrigatória, IA obrigatória ou subscrição. Dados pertencem ao utilizador. Sem ativação de serviços pagos sem autorização explícita.
 - Separar capacidades OBD genéricas de funções OEM/UDS. Disponibilidade depende do veículo, ECU, protocolo, adaptador e plataforma. Nunca apresentar um PID/ECU como suportado sem evidência.
@@ -67,8 +67,8 @@ Legenda: **E** = implementação identificada/documentada, sem certificação f�
 | BLE | N | Sim, conforme SO/adaptador | F06 |
 | Wi-Fi/TCP | N | Sim | F06 |
 | Windows | E/P | Sim | F01/F12 |
-| macOS Intel/ARM | E/P | Sim | F01/F12 |
-| Linux | E/P | Histórico; não listado nos requisitos atuais | F01/F12 |
+| macOS Intel/ARM | E/P | BLOCKED — suspenso temporariamente | F01/F12 |
+| Linux | E/P | Sim — plataforma ativa | F01/F12 |
 | Android/iOS | N | Sim (funcionalidades variam) | F13 |
 | PT-PT e internacionalização | N | Idiomas por confirmar | F07 |
 | VIN detalhado offline (vPIC) | E/P | ? | F09 |
@@ -142,7 +142,7 @@ Possível workspace Rust: `obd-core`, `obd-protocols`, `obd-transport`, `obd-dia
 Dependências: nenhuma. Erros 008,011–013,017,026,029.
 - [ ] F01.01 Registar upstream SHA, fork completo, remotes, licença e estratégia de sincronização; não reescrever histórico.
 - [ ] F01.02 Reproduzir build local e CI, diagnosticar os três runs falhados; corrigir dependências de sistema/GTK/WebKit e packaging com Tauri 2; toolchain Rust fixada e lockfile respeitado.
-- [ ] F01.03 CI para PR e push: fmt, clippy, cargo test --locked, build release; matriz Windows x64/macOS Intel+ARM/Linux x64 (Fedora/Ubuntu instalação); checks de frontend e lint Markdown.
+- [ ] F01.03 CI para PR e push: fmt, clippy, cargo test --locked, build release; matriz ativa Windows x64/Linux x64 (Fedora/Ubuntu instalação); macOS Intel+ARM BLOCKED até retoma do âmbito; checks de frontend e lint Markdown.
 - [ ] F01.04 Atualizar actions suportadas, permissões mínimas, pinning por SHA, secrets protegidos; proteger main e evitar execuções de código não confiável com tokens de escrita.
 - [ ] F01.05 Auditoria Rust/dependências e licenças (cargo audit/deny), dependabot ou equivalente, SBOM, checksums e pipeline de release com tags; sem assinatura fictícia.
 - [ ] F01.06 Corrigir CSP, IPC/HTML e capability scopes; validação de paths, importações, parâmetros e comandos.
@@ -201,7 +201,7 @@ Dependências: nenhuma. Erros 008,011–013,017,026,029.
 **Aceitação:** cada serviço tem fixtures positivas, negativas, não suportadas e truncadas; escalas validadas com especificações autorizadas e medições de referência; matriz de cobertura e comparação publicada.
 
 ### F06 — Adaptadores e transportes (P1; F03)
-- [ ] F06.01 USB/serial Windows COM, Linux tty/udev e macOS, seleção manual, baud rate, portas virtuais, permissões e diagnóstico (#19/#38/#45).
+- [ ] F06.01 USB/serial Windows COM e Linux tty/udev; macOS BLOCKED até retoma; seleção manual, baud rate, portas virtuais, permissões e diagnóstico (#19/#38/#45).
 - [ ] F06.02 Bluetooth Classic SPP nativo ou porta virtual, descoberta e emparelhamento orientado; BLE GATT com perfis específicos por adaptador e MTU/fragmentação.
 - [ ] F06.03 TCP/Wi-Fi com host/porta configuráveis, timeout e reconexão; descoberta opcional limitada, comunicação apenas com dispositivo escolhido.
 - [ ] F06.04 ELM327, STN/OBDLink EX/MX+/CX, Vgate/vLinker e clones testados individualmente; identificar firmware/capacidades sem prometer universalidade.
@@ -255,7 +255,7 @@ Dependências: nenhuma. Erros 008,011–013,017,026,029.
 ### F12 — Ecossistema, documentação e lançamento (P1/P2; F01–F11 conforme escopo)
 - [ ] F12.01 CLI read-only com saída JSON/CSV e simulação; API local opt-in autenticada e limitada se houver caso de uso. Plugins declarativos isolados sem acesso arbitrário a hardware/filesystem; ADR antes de SDK.
 - [ ] F12.02 Manual PT-PT/EN, instalação, adaptadores, resolução de problemas, segurança e compatibilidade; retomar documentação upstream #41; contribuição comunitária.
-- [ ] F12.03 Instaladores Windows MSI/NSIS, macOS DMG (Intel/ARM), Linux AppImage/deb/rpm conforme suporte, checksums/SBOM/licenças, estratégia de atualização e rollback; código assinado apenas se infraestrutura existir.
+- [ ] F12.03 Instaladores ativos Windows MSI/NSIS e Linux AppImage/deb/rpm conforme suporte; macOS DMG (Intel/ARM) BLOCKED até retoma, checksums/SBOM/licenças, estratégia de atualização e rollback; código assinado apenas se infraestrutura existir.
 - [ ] F12.04 Matriz HIL: USB ELM, STN, SPP, BLE, TCP, gasolina/diesel, CAN 11/29 bit e legados disponíveis; registar protocolo, firmware, veículo anonimizado, build e limitações; não testar escritas em circulação.
 - [ ] F12.05 Release gates: regressões P0 fechadas, CI verde, testes físicos mínimos e notas de release; beta antes de estável. Contribuir upstream apenas mudanças revisadas/compatíveis, mantendo fork independente.
 - [ ] F12.06 Preservação de projeto: mirror Git, cópia de releases/docs/issues quando necessário, plano de sincronização upstream, atribuição e atualização da matriz de paridade.
@@ -302,6 +302,38 @@ Paridade Premium integral só pode ser declarada quando todas as linhas de refer
 
 A auditoria foi estática, sobre árvore do repositório, ficheiros selecionados, PRs, issues e runs; não foi uma revisão linha a linha integral nem uma análise de logs de jobs, compilação ou teste físico. O comparativo provém da documentação pública do fornecedor e não de ensaios lado a lado. As prioridades e arquitetura são propostas técnicas a validar. O fork `croquete1/obdium` foi criado pelo proprietário e confirmado com a main inicial no SHA auditado em 25/11/2026. Este documento inaugura o roadmap canónico em `docs/ROADMAP.md`; não implementa correções, não configura CI e não comprova testes físicos. Todos os IDs permanecem abertos até haver evidência.
 
+### Estado consolidado — 29/11/2026
+
+Registo de progresso factual, sem alteração dos critérios, IDs ou regras de governação. Os incrementos abaixo foram integrados e validados após merge; **nenhuma fase completa é declarada DONE**. A revisão/autorizações e os resultados exatos de cada integração estão registados nos respetivos PRs.
+
+| IDs | Incremento integrado | SHA main após merge | CI pós-merge |
+|---|---|---|---|
+| F22.03 | [#49](https://github.com/croquete1/obdium/pull/49) — pacote experimental Rust headless, sem dependências GUI | `6c0ecbb472ee0c438c575404ed15cbc8761f5989` | [46295138664](https://github.com/croquete1/obdium/actions/runs/46295138664) |
+| F01.03 | [#50](https://github.com/croquete1/obdium/pull/50) — verificação da evidência de CI da base | `f88a446b0b085ee509503a702b5061144a1c41cd` | [46297364521](https://github.com/croquete1/obdium/actions/runs/46297364521) |
+| F03.03 | [#51](https://github.com/croquete1/obdium/pull/51) — proprietário do watchdog | `dcb4c89d9732b9c7c71f4705f3a69d6c59048f78` | [46303307019](https://github.com/croquete1/obdium/actions/runs/46303307019) |
+| F03.07 | [#52](https://github.com/croquete1/obdium/pull/52) — inventário inicial por ECU | `b4873cb952c46068a0ea6deb899177fcd530d01c` | [46307336013](https://github.com/croquete1/obdium/actions/runs/46307336013) |
+| F03.07 | [#53](https://github.com/croquete1/obdium/pull/53) — segundo intervalo CAN | `426f364398906e9b61bd4516e4d13c0c99cd1ae0` | [46309689397](https://github.com/croquete1/obdium/actions/runs/46309689397) |
+| F03.07 | [#54](https://github.com/croquete1/obdium/pull/54) — continuação CAN sequencial | `5567b18e064553d91759b2d46e8bf18449b37edb` | [46312274523](https://github.com/croquete1/obdium/actions/runs/46312274523) |
+| F03.07 | [#55](https://github.com/croquete1/obdium/pull/55) — continuação dos cinco protocolos legados | `b2659948f7cc6d7952044011064081319b084531` | [46315884154](https://github.com/croquete1/obdium/actions/runs/46315884154) |
+| F03.03/F03.07 | [#56](https://github.com/croquete1/obdium/pull/56) — checkpoint inicial associado à ligação | `71d3c033a2ab2f9db25c2870fe89c6de2aa952bf` | [46317845311](https://github.com/croquete1/obdium/actions/runs/46317845311) |
+| F03.07 | [#57](https://github.com/croquete1/obdium/pull/57) — aquisição explícita e limitada | `243ce54cba2f3c08a2ee21aaa603b77bfb345e86` | [46320582975](https://github.com/croquete1/obdium/actions/runs/46320582975) |
+
+F03.03/F03.07 **IN_PROGRESS**: descodificação dos formatos testados para nove protocolos, aquisição de leitura explícita e isolamento conservador do checkpoint inicial. Não existe ainda cache persistente por sessão, correlação completa de eventos, integração automática na UI ou validação física. O #57 inclui 151 testes de biblioteca e 3 bridge em Linux (CI pré-merge 46319082582), com matriz Windows/macOS e núcleo independente aprovada. F03.05.12 mantém-se aberto.
+
+F01.03/F22.03 **REVIEW (parcial)**: [#58](https://github.com/croquete1/obdium/pull/58) validou paridade das declarações reais Cargo e controlos positivos/negativos no SHA `affa0412be8cdca647dfa41011c635f52171e0f8`, [CI headless 46320625568](https://github.com/croquete1/obdium/actions/runs/46320625568); integrado na main `253eb1fe96aedd86ee37faf7698e203defe64e45` após aprovação de CI final 46321821953, Rustfmt 46321821955 e main evidence 46321821844. CI pós-merge pendente à data deste registo. Não comprova paridade de resolução transitiva ou licenças.
+
+F03.07/F03.05.10 **IN_PROGRESS**: [#59](https://github.com/croquete1/obdium/pull/59) prepara representação por ECU com três estados. No SHA inicial `8199f0db849dd2638bdc2c99ddd2c2c4baa02e5d`, 154 testes de biblioteca + 3 bridge passaram em Linux, mas Rustfmt falhou. No candidato corrigido `a169c6e1f51ccc2e132f3165e1871d3532e5f2c6`, Rustfmt 46322002397 e núcleo independente 46322002391 passaram (154+2 testes Linux), e Linux desktop 141533685584 passou 154+3 testes. Windows/macOS desktop ainda em execução na última observação; sincronização com #58 exige nova matriz. Não há ligação à UI nem aceitação física.
+
+F01.03/F22.03 **IN_PROGRESS (evidência atualizada)**: #58 integrado em `253eb1fe96aedd86ee37faf7698e203defe64e45`; push CI 46323173973, House 46323173963, Rustfmt 46323173976 e núcleo 46323173991 aprovados. [#63](https://github.com/croquete1/obdium/pull/63) integrou descoberta automática dos testes JavaScript em `b6bc3efaacad1d66fa709a0ccd9b27a2a61b23ef`; [push CI 46374901033](https://github.com/croquete1/obdium/actions/runs/46374901033), House 46374901004 e Rustfmt 46374901146 aprovados. 47/47 testes, quatro invocações para uma; duração TAP observada de 563 para 308 ms em execuções distintas, não benchmark global. [#64](https://github.com/croquete1/obdium/pull/64) **experiência encerrada sem merge**: matriz cold-cache 46384619234 aprovada, gravação ignorada nos PRs. Benefício líquido não demonstrado e quota/custos não verificáveis nesta sessão; preservar a branch e só reabrir com evidência de benefício e armazenamento gratuito. Não marcar F01.03 como DONE.
+
+F03.03/F03.07/F03.05.10/F07.06 **IN_PROGRESS**: [#59](https://github.com/croquete1/obdium/pull/59) integrado em `b2d033496483b44b27adcd412cfd5e42f9fe020b`; push CI 46326415024, núcleo 46326415003, House 46326414965 e Rustfmt 46326415032 aprovados. [#60](https://github.com/croquete1/obdium/pull/60) integrado em `c627228dfc9d7236daa6203a5c34ee5c7fd13d92`; push CI 46328815190, núcleo 46328815170, House 46328815200 e Rustfmt 46328815226 aprovados. [#61](https://github.com/croquete1/obdium/pull/61) integrado em `d96635230abc3323f0edd97da37619bd0a30b5a3`; [push CI 46384213126](https://github.com/croquete1/obdium/actions/runs/46384213126), House 46384213129 e Rustfmt 46384213138 aprovados. 49/49 regressões JS no candidato final; remoção de catálogo obsoleto, preservação de linhas personalizadas e renderização literal. [#62](https://github.com/croquete1/obdium/pull/62) integrado em `fa59a35254a8e4f491d37b4df58e7a9d502d6f4d`: publicação automática do catálogo; CI inicial 46384301635 e núcleo 46384301601 aprovados. Execução final [46387638514](https://github.com/croquete1/obdium/actions/runs/46387638514) inicialmente falhou por cancelamento do job macOS 141741879168 (sem logs disponíveis); repetição seletiva 141750283637 passou, 161 testes Rust macOS, zero falhas/ignorados, todos os quatro jobs aprovados. House 46384301629, Rustfmt 46387638364 e main evidence 46387638347 aprovados no HEAD final. Push CI 46392931920, núcleo 46392931835 e Rustfmt 46392931931 pendentes nesta observação; House 46392931864 aprovado. Causa do cancelamento desconhecida; não foi necessária alteração de código. Correlacionar eventos enfileirados por sessão, seleção de gráficos, entrega nativa e aceitação física continuam abertos.
+
+**Lições operacionais (30/11):** no #61 copiar ficheiros sem integrar a ancestralidade real da main provocou falha correta do gate 46375006074; a correção integrou a base com dois pais e validou o diff. No #62 a sincronização foi preparada numa única árvore, verificados os blobs e a ancestralidade antes de atualizar a branch uma vez. Em cancelamentos isolados, consultar os jobs e repetir apenas o job afetado, preservar os resultados bem-sucedidos e exigir o resultado final do mesmo HEAD; ausência de logs não comprova falha de infraestrutura nem de código. Não alterar código ou reduzir controlos para esconder cancelamentos.
+
+F01.06/BUG-017 **BLOCKED (aceitação)**: [#48](https://github.com/croquete1/obdium/pull/48) tem evidência real de seletores e controlos de permissões em Windows/Linux/macOS (matriz [46313587163](https://github.com/croquete1/obdium/actions/runs/46313587163)), bem como regressão simulada de reconexão ([46316055324](https://github.com/croquete1/obdium/actions/runs/46316055324)). Não confundir fixture nativa com ciclo de vida completo da aplicação ou proveniência de eventos do backend; ambos por validar. Não repetir CI por rotina numa branch bloqueada.
+
+F22.01 **BLOCKED (aprovação humana)**: proposta Slint [#14](https://github.com/croquete1/obdium/pull/14) e protótipo [#15](https://github.com/croquete1/obdium/pull/15) continuam separados da aplicação integrada. Sem alteração às regras de arquitetura vigentes. A extração canónica e a aceitação nativa são passos distintos.
+
 ### Progresso verificado — 26/11/2026
 
 - F01.02 / F01.05 — **REVIEW (parcial):** [PR #2](https://github.com/croquete1/obdium/pull/2) consolida o lockfile em `backend/`, atualiza os requisitos e incorpora a resolução real de 486 pacotes produzida por `cargo update` no [run 45792986407](https://github.com/croquete1/obdium/actions/runs/45792986407), artefacto 15103627090. `cargo metadata --locked` passou nesse run; blob Git do lockfile importado: `5d1dfd69726472311c68b0eb90f6f521cdad7753`. Tauri 2.12.7, serialport 4.10.1, SQLite 0.37.4, Tokio 1.54.1 e plugins atualizados. Dependabot semanal preparado, ainda não confirmado ativo. Faltam compilação/testes no HEAD final, auditoria de licenças/vulnerabilidades, revisão e migrações incompatíveis (Rand/Evalexpr), além de validação física quando aplicável.
@@ -324,3 +356,11 @@ A auditoria foi estática, sobre árvore do repositório, ficheiros selecionados
 - PR #3 integrada: main `d12f46336fbfb782fb78be873c77880f4bb123b6`, CI pré-merge [45890495779](https://github.com/croquete1/obdium/actions/runs/45890495779), preview 45890495686 e House Rules 45890495638 aprovados. CI pós-merge 45892953641 pendente à data deste registo.
 - PR #2: a primeira atualização de base (`47cd042`) aparentava não ter conflitos, mas a comparação com main revelou remoção dos workflows e reversões Rust da PR #3. Corrigida por construção a partir da árvore exata da main, preservando apenas os cinco caminhos próprios da PR #2, incluindo a remoção do lockfile de raiz obsoleto. Validar novamente o diff final e todos os workflows; não considerar mergeable=true prova de preservação de alterações.
 - Candidato integrado #9 `8365da146e0f389a9ad851cc0a4d7e3fede0af0f`: CI [45889596251](https://github.com/croquete1/obdium/actions/runs/45889596251), preview 45889596216 e House Rules 45889596213 aprovados. 68+3 Rust, 40 Node, 9 Python = 120 testes distintos. Validação conjunta, não merge. Ensaios físicos e WebView ainda pendentes.
+
+### F22 — Migração nativa Slint (proposta de governação)
+
+Estado **REVIEW** para ADR-001; implementação **TODO**, até evidência independente. Plano autorizado pelo mantenedor em 27/11/2026. Critérios detalhados em [ADR-001](decisions/ADR-001-slint-migration.md). F22.01 aprovação da arquitetura; F22.02 prova de compilação isolada; F22.03 separação do núcleo; F22.04 sessão tipada e worker; F22.05 paridade UI leitura/demo; F22.06 ficheiros, bases, i18n e acessibilidade; F22.07 ações sensíveis e evidência; F22.08 CI/instalação/rollback; F22.09 substituição e remoção do legado. Preservar F01–F21 (F14–F21 estão em PR #13, não em main) e coordenar os conflitos de roadmap com #11 e #13. A PR #9 de validação conjunta não pode ser merged. Nenhuma funcionalidade está concluída por efeito desta proposta.
+
+- 29/11/2026 — F22.03: prova experimental independente [#49](https://github.com/croquete1/obdium/pull/49) integrada na main `6c0ecbb472ee0c438c575404ed15cbc8761f5989`; CI headless 46292887086 aprovado em Linux, Windows e macOS (125 testes Rust em Linux); CI pós-merge 46295138664, Rustfmt 46295138589 e House Rules 46295138554 aprovados. A extração canónica, serviços de sessão e paridade nativa continuam por realizar. F22.01 permanece REVIEW, sem aprovação automática desta proposta.
+
+- 30/11/2026 — Prioridade confirmada pelo mantenedor: antecipar F22 e concluir a fundação F01 para a arquitetura nativa Rust/Slint, evitando novo investimento no empacotamento Tauri. Manter correções existentes e critérios de aceitação; não remover a aplicação legada até paridade e validação. F22.01 REVIEW; F22.02–09 não concluídas por esta decisão. PRs #68 (núcleo/isolamento), #70 (resultados DTC) e #72 (gráficos): transportar as invariantes e regressões aplicáveis para a nova arquitetura, sem tratar testes simulados como paridade nativa.
