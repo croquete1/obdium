@@ -1708,6 +1708,7 @@ export component PreviewWindow inherits Window {
                             WorkbenchFormField {
                                 label: @tr("Name");
                                 LineEdit {
+                                    preferred-height: WorkbenchTheme.control-height;
                                     text <=> root.custom-pid-name;
                                     accessible-role: text-input;
                                     accessible-label: @tr("Custom PID name");
@@ -1716,6 +1717,7 @@ export component PreviewWindow inherits Window {
                             WorkbenchFormField {
                                 label: @tr("DID (four hex digits)");
                                 LineEdit {
+                                    preferred-height: WorkbenchTheme.control-height;
                                     text <=> root.custom-pid-did;
                                     accessible-role: text-input;
                                     accessible-label: @tr("Mode 22 data identifier");
@@ -1724,6 +1726,7 @@ export component PreviewWindow inherits Window {
                             WorkbenchFormField {
                                 label: @tr("Data bytes (1–5)");
                                 LineEdit {
+                                    preferred-height: WorkbenchTheme.control-height;
                                     text <=> root.custom-pid-data-length;
                                     accessible-role: text-input;
                                     accessible-label: @tr("Expected response data byte count");
@@ -1737,6 +1740,7 @@ export component PreviewWindow inherits Window {
                             WorkbenchFormField {
                                 label: @tr("Formula using A-E");
                                 LineEdit {
+                                    preferred-height: WorkbenchTheme.control-height;
                                     text <=> root.custom-pid-formula;
                                     accessible-role: text-input;
                                     accessible-label: @tr("Formula using response bytes A to E");
@@ -1745,6 +1749,7 @@ export component PreviewWindow inherits Window {
                             WorkbenchFormField {
                                 label: @tr("Output unit");
                                 ComboBox {
+                                    preferred-height: WorkbenchTheme.control-height;
                                     model: [@tr("Select unit"), "RPM", "°C", "°F", "km/h", "mph", "kPa", "Pa", "V", "%", "ratio", "s", "h", "mins", "km", "m", "mA", "L/h", "Nm", "Kg/s", "ppm", "mg/stroke", "PSI", "mi", "ft", "gal/h", "ft-lb"];
                                     current-index <=> root.custom-pid-unit-index;
                                     accessible-role: combobox;
@@ -1755,6 +1760,7 @@ export component PreviewWindow inherits Window {
                         WorkbenchFormField {
                             label: @tr("Source or reference");
                             LineEdit {
+                                preferred-height: WorkbenchTheme.control-height;
                                 text <=> root.custom-pid-source;
                                 accessible-role: text-input;
                                 accessible-label: @tr("Definition source or reference");
