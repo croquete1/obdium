@@ -4,7 +4,7 @@
 
 F22.03/F22.05 continuam **IN_PROGRESS**. Esta branch transporta os descodificadores existentes de torque AUTO-029 para o core Rust partilhado durante a extração para Slint. Não acrescenta dispatch na UI, polling, tentativas automáticas, comandos, dependências ou alterações de transporte; também não calcula torque derivado nem afirma medir torque nas rodas. A aplicação Tauri continua a ser a aplicação em execução.
 
-A branch `codex/slint-engine-torque-read` está empilhada sobre a PR draft [#133](https://github.com/croquete1/obdium/pull/133), na base exata `e33eb55d4386abf57ce485c70feeb7e8f1809c67`. A implementação limita-se a `backend/core/src/pid/engine.rs`.
+A branch `codex/slint-engine-torque-read`, commit de código `1365b91136c3df2f3595b4041b8ae6426eff96d1`, está na PR draft [#143](https://github.com/croquete1/obdium/pull/143), empilhada sobre a PR draft [#133](https://github.com/croquete1/obdium/pull/133) na base exata `e33eb55d4386abf57ce485c70feeb7e8f1809c67`. A implementação limita-se a `backend/core/src/pid/engine.rs`.
 
 ## Contrato dos descodificadores
 
@@ -23,7 +23,7 @@ Os exemplos sintéticos vêm da discussão AUTO-029 na [issue #33](https://githu
 - `cargo fmt --manifest-path backend/Cargo.toml --all -- --check`: passou.
 - `python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v`: passaram 13 testes; `python3 scripts/check_house_rules.py` e `git diff --check` passaram.
 
-O teste/build completo do pacote Tauri e a execução Linux não foram feitos nesta branch. Não foi usado adaptador nem veículo físico. Os checks hospedados e a revisão independente desta candidata continuam pendentes. A base #133 no HEAD exato `e33eb55d4386abf57ce485c70feeb7e8f1809c67` passou os checks hospedados Windows/Linux, Slint, core probe, frontend, formato, preflight e governance; essa evidência da base não valida esta alteração.
+O teste/build completo do pacote Tauri e a execução Linux não foram feitos nesta branch. Não foi usado adaptador nem veículo físico. No commit de código `1365b91136c3df2f3595b4041b8ae6426eff96d1`, os checks hospedados Core probe/format (`47088374613`), CI Rust/frontend (`47088374605`), governance (`47088374521`), preflight (`47088374535`) e Slint preview (`47088374604`) estavam pendentes. O commit documental atualiza o HEAD da PR, pelo que são necessários checks frescos nesse HEAD. A revisão independente também permanece pendente. A base #133 no HEAD exato `e33eb55d4386abf57ce485c70feeb7e8f1809c67` passou os checks hospedados Windows/Linux, Slint, core probe, frontend, formato, preflight e governance; essa evidência da base não valida esta alteração.
 
 ## Trabalho restante
 
