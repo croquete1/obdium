@@ -25,6 +25,8 @@ export global WorkbenchTheme {
     out property <brush> warning: known-scheme ? (dark ? #F2BF75 : #87551D) : Palette.foreground;
     out property <brush> error: known-scheme ? (dark ? #F2A5A4 : #A43838) : Palette.foreground;
     out property <brush> plot: known-scheme ? (dark ? #161D21 : #FFFFFF) : Palette.background;
+    // Data guides need stronger contrast than decorative panel separators.
+    out property <brush> chart-grid: known-scheme ? (dark ? #61747D : #82939B) : Palette.foreground;
 }
 
 export component WorkbenchHeading inherits Text {
@@ -38,4 +40,23 @@ export component WorkbenchHeading inherits Text {
 export component WorkbenchColumn inherits VerticalBox {
     alignment: start;
     padding-right: self.padding + 14px;
+}
+
+// Result content keeps its original observation/source/age conditions.
+export component WorkbenchResultCard inherits Rectangle {
+    background: WorkbenchTheme.panel;
+    border-color: WorkbenchTheme.border;
+    border-width: 1px;
+    border-radius: 6px;
+    vertical-stretch: 0;
+    min-height: content-layout.min-height;
+    preferred-height: content-layout.preferred-height;
+    min-width: content-layout.min-width;
+    preferred-width: content-layout.preferred-width;
+    content-layout := VerticalLayout {
+        alignment: start;
+        padding: 12px;
+        spacing: 6px;
+        @children
+    }
 }
