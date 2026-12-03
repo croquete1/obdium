@@ -4,8 +4,14 @@ use crate::live_data::LivePid;
 
 use crate::{
     scalar::{Scalar, Unit},
-    Command, SensorNumber, Service, OBD,
+    Command, PidPayloadError, Response, SensorNumber, Service, OBD,
 };
+
+const MODE_01_POSITIVE_RESPONSE: u8 = 0x41;
+const PID_DRIVER_DEMAND_ENGINE_TORQUE: u8 = 0x61;
+const PID_ECU_CALCULATED_ENGINE_TORQUE: u8 = 0x62;
+const PID_REFERENCE_ENGINE_TORQUE: u8 = 0x63;
+const PID_ENGINE_TORQUE_POINTS: u8 = 0x64;
 
 #[derive(Clone, Copy, Debug)]
 pub enum CylinderNumber {
@@ -66,6 +72,59 @@ fn engine_type_from_response(response: &crate::Response) -> EngineType {
         Ok(_) => EngineType::SparkIgnition,
         Err(_) => EngineType::Unknown,
     }
+}
+
+/// Decode driver-demanded indicated torque as a percentage of reference torque.
+pub fn decode_driver_demand_engine_torque(
+    response: &Response,
+    preferences: crate::scalar::UnitPreferences,
+) -> Result<Scalar, PidPayloadError> {
+    decode_engine_torque_percent(response, PID_DRIVER_DEMAND_ENGINE_TORQUE, preferences)
+}
+
+/// Decode ECU-calculated indicated torque; this is not measured wheel torque.
+pub fn decode_ecu_calculated_engine_torque(
+    response: &Response,
+    preferences: crate::scalar::UnitPreferences,
+) -> Result<Scalar, PidPayloadError> {
+    decode_engine_torque_percent(response, PID_ECU_CALCULATED_ENGINE_TORQUE, preferences)
+}
+
+fn decode_engine_torque_percent(
+    response: &Response,
+    pid: u8,
+    preferences: crate::scalar::UnitPreferences,
+) -> Result<Scalar, PidPayloadError> {
+    let [value] = response.checked_pid_data::<1>(&[MODE_01_POSITIVE_RESPONSE, pid])?;
+    Ok(Scalar::new(
+        f32::from(value) - 125.0,
+        Unit::Percent,
+        Some(preferences),
+    ))
+}
+
+/// Decode the unsigned, big-endian reference engine torque in newton metres.
+pub fn decode_reference_engine_torque(
+    response: &Response,
+    preferences: crate::scalar::UnitPreferences,
+) -> Result<Scalar, PidPayloadError> {
+    let bytes = response
+        .checked_pid_data::<2>(&[MODE_01_POSITIVE_RESPONSE, PID_REFERENCE_ENGINE_TORQUE])?;
+    Ok(Scalar::new(
+        f32::from(u16::from_be_bytes(bytes)),
+        Unit::NewtonMeters,
+        Some(preferences),
+    ))
+}
+
+/// Decode idle plus four ordered engine-point percentages, not a time series.
+pub fn decode_engine_torque_points(
+    response: &Response,
+    preferences: crate::scalar::UnitPreferences,
+) -> Result<[Scalar; 5], PidPayloadError> {
+    let bytes =
+        response.checked_pid_data::<5>(&[MODE_01_POSITIVE_RESPONSE, PID_ENGINE_TORQUE_POINTS])?;
+    Ok(bytes.map(|value| Scalar::new(f32::from(value) - 125.0, Unit::Percent, Some(preferences))))
 }
 
 impl OBD {
@@ -219,34 +278,30 @@ impl OBD {
         })
     }
 
+    /// Driver-demanded indicated torque as a percentage of reference torque.
     pub fn drivers_demand_engine_torque(&mut self) -> Scalar {
-        self.query(Command::new_pid(b"0161")).map_no_data(|r| {
-            Scalar::new(
-                r.a_value() - 125.0,
-                Unit::Percent,
-                Some(self.unit_preferences),
-            )
-        })
+        let response = self.query(Command::new_pid(b"0161"));
+        match decode_driver_demand_engine_torque(&response, self.unit_preferences) {
+            Ok(value) => value,
+            Err(_) => Scalar::no_data(),
+        }
     }
 
+    /// ECU-calculated indicated torque; this is not measured wheel torque.
     pub fn actual_engine_torque(&mut self) -> Scalar {
-        self.query(Command::new_pid(b"0162")).map_no_data(|r| {
-            Scalar::new(
-                r.a_value() - 125.0,
-                Unit::Percent,
-                Some(self.unit_preferences),
-            )
-        })
+        let response = self.query(Command::new_pid(b"0162"));
+        match decode_ecu_calculated_engine_torque(&response, self.unit_preferences) {
+            Ok(value) => value,
+            Err(_) => Scalar::no_data(),
+        }
     }
 
     pub fn reference_engine_torque(&mut self) -> Scalar {
-        self.query(Command::new_pid(b"0163")).map_no_data(|r| {
-            Scalar::new(
-                (256.0 * r.a_value()) + r.b_value(),
-                Unit::NewtonMeters,
-                Some(self.unit_preferences),
-            )
-        })
+        let response = self.query(Command::new_pid(b"0163"));
+        match decode_reference_engine_torque(&response, self.unit_preferences) {
+            Ok(value) => value,
+            Err(_) => Scalar::no_data(),
+        }
     }
 
     pub fn engine_oil_life(&mut self) -> Scalar {
@@ -254,37 +309,15 @@ impl OBD {
             .map_no_data(|r| Scalar::new(r.a_value(), Unit::Percent, None))
     }
 
-    // Returns 5 values.
-    // idle - torque at idle
-    // engine_point_1 - torque at engine point 1
-    // engine_point_2 - torque at engine point 2
-    // engine_point_3 - torque at engine point 3
-    // engine_point_4 - torque at engine point 4
+    /// Returns idle and four engine-point percentages, not a time series.
     pub fn engine_percent_torque_data(&mut self) -> (Scalar, Scalar, Scalar, Scalar, Scalar) {
         let response = self.query(Command::new_pid(b"0164"));
-        if *response.get_payload_size() == 0 {
-            return (
-                Scalar::no_data(),
-                Scalar::no_data(),
-                Scalar::no_data(),
-                Scalar::no_data(),
-                Scalar::no_data(),
-            );
-        }
-
-        let idle = response.a_value() - 125.0;
-        let engine_point_1 = response.b_value() - 125.0;
-        let engine_point_2 = response.c_value() - 125.0;
-        let engine_point_3 = response.d_value() - 125.0;
-        let engine_point_4 = response.e_value() - 125.0;
-
-        (
-            Scalar::new(idle, Unit::Percent, Some(self.unit_preferences)),
-            Scalar::new(engine_point_1, Unit::Percent, Some(self.unit_preferences)),
-            Scalar::new(engine_point_2, Unit::Percent, Some(self.unit_preferences)),
-            Scalar::new(engine_point_3, Unit::Percent, Some(self.unit_preferences)),
-            Scalar::new(engine_point_4, Unit::Percent, Some(self.unit_preferences)),
-        )
+        let [idle, point1, point2, point3, point4] =
+            match decode_engine_torque_points(&response, self.unit_preferences) {
+                Ok(values) => values,
+                Err(_) => std::array::from_fn(|_| Scalar::no_data()),
+            };
+        (idle, point1, point2, point3, point4)
     }
 
     pub fn get_engine_type(&mut self) -> EngineType {
@@ -379,6 +412,120 @@ mod checked_rpm_tests {
         ] {
             let result = rpm_from_response(&fixture(payload), Default::default());
             assert_eq!(result.unit, Unit::NoData, "payload: {payload}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod torque_decoding_tests {
+    use super::*;
+    use crate::Response;
+
+    fn fixture(payload: &str) -> Response {
+        Response {
+            payload: Some(payload.into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn percent_torque_preserves_signed_values_and_encoded_endpoints() {
+        let preferences = Default::default();
+        for (raw, expected) in [
+            (0, -125.0),
+            (100, -25.0),
+            (125, 0.0),
+            (225, 100.0),
+            (255, 130.0),
+        ] {
+            let demand = decode_driver_demand_engine_torque(
+                &fixture(&format!("41 61 {raw:02X}")),
+                preferences,
+            )
+            .expect("valid driver-demand fixture");
+            let actual = decode_ecu_calculated_engine_torque(
+                &fixture(&format!("41 62 {raw:02X}")),
+                preferences,
+            )
+            .expect("valid ECU-calculated fixture");
+            assert_eq!(demand.unit, Unit::Percent);
+            assert_eq!(demand.value, expected);
+            assert_eq!(actual.unit, Unit::Percent);
+            assert_eq!(actual.value, expected);
+        }
+
+        assert!(matches!(
+            decode_driver_demand_engine_torque(&fixture("41 61 GG"), preferences),
+            Err(PidPayloadError::InvalidHex)
+        ));
+        assert!(matches!(
+            decode_ecu_calculated_engine_torque(&fixture("41 62 7D 00"), preferences),
+            Err(PidPayloadError::InvalidLength)
+        ));
+        assert!(matches!(
+            decode_driver_demand_engine_torque(&fixture("42 61 7D"), preferences),
+            Err(PidPayloadError::UnexpectedHeader)
+        ));
+        assert!(matches!(
+            decode_ecu_calculated_engine_torque(&Response::no_data(), preferences),
+            Err(PidPayloadError::Missing)
+        ));
+    }
+
+    #[test]
+    fn reference_torque_requires_both_bytes_and_preserves_zero() {
+        for (payload, expected) in [
+            ("41 63 00 00", 0.0),
+            ("41 63 01 2C", 300.0),
+            ("41 63 FF FF", 65535.0),
+        ] {
+            let torque = decode_reference_engine_torque(&fixture(payload), Default::default())
+                .expect("valid reference-torque fixture");
+            assert_eq!(torque.unit, Unit::NewtonMeters);
+            assert_eq!(torque.value, expected);
+        }
+
+        for payload in [
+            "41 63 01",
+            "41 63 01 GG",
+            "41 63 01 2C 00",
+            "41 64 01 2C",
+            "NO DATA",
+        ] {
+            let result = decode_reference_engine_torque(&fixture(payload), Default::default());
+            assert!(result.is_err(), "payload: {payload}");
+        }
+        assert!(matches!(
+            decode_reference_engine_torque(&fixture("41 63 01"), Default::default()),
+            Err(PidPayloadError::InvalidLength)
+        ));
+    }
+
+    #[test]
+    fn torque_points_preserve_order_and_reject_incomplete_sets() {
+        let points =
+            decode_engine_torque_points(&fixture("41 64 64 7D 96 E1 FF"), Default::default())
+                .expect("valid five-point torque fixture");
+        assert_eq!(
+            points.each_ref().map(|value| value.unit),
+            [Unit::Percent; 5]
+        );
+        assert_eq!(
+            points.map(|value| value.value),
+            [-25.0, 0.0, 25.0, 100.0, 130.0]
+        );
+
+        for payload in [
+            "41 64 64 7D 96 E1",
+            "41 64 64 7D 96 E1 FF 00",
+            "41 64 64 7D GG E1 FF",
+            "42 64 64 7D 96 E1 FF",
+            "NO DATA",
+        ] {
+            assert!(
+                decode_engine_torque_points(&fixture(payload), Default::default()).is_err(),
+                "payload: {payload}"
+            );
         }
     }
 }
