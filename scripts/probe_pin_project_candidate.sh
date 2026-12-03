@@ -56,7 +56,11 @@ else
     fi
 fi
 test "$(cat "$out/baseline-rustsec-status.txt")" = 1
-cargo +1.100.0 update --manifest-path "$manifest" --package pin-project-lite@0.2.18 --precise 0.2.17 2>&1 | tee "$out/cargo-update.log"
+# A precise Cargo update can select a yanked version; verify the live registry first.
+curl --fail --silent --show-error --max-time 30 --proto '=https' \
+    https://index.crates.io/pi/n-/pin-project-lite -o "$out/registry-index.jsonl"
+python3 "$root/scripts/check_pin_project_candidate.py" registry "$out/registry-index.jsonl" | tee "$out/registry-check.json"
+cargo +1.100.0 update --manifest-path "$manifest" --package pin-project-lite@0.2.18 --precise 0.2.19 2>&1 | tee "$out/cargo-update.log"
 cp "$lock" "$out/candidate-Cargo.lock"
 diff -u --label baseline-Cargo.lock --label candidate-Cargo.lock "$original" "$lock" > "$out/lock.patch" || test "$?" -eq 1
 python3 "$root/scripts/check_pin_project_candidate.py" lock "$original" "$lock" | tee "$out/lock-check.json"
@@ -64,7 +68,7 @@ python3 "$root/scripts/check_pin_project_candidate.py" lock "$original" "$lock" 
 cargo +1.100.0 metadata --manifest-path "$manifest" --locked --format-version 1 --no-deps > "$out/candidate-metadata.json"
 cargo +1.100.0 fetch --manifest-path "$manifest" --locked
 for target in x86_64-unknown-linux-gnu x86_64-pc-windows-msvc; do
-    cargo +1.100.0 tree --manifest-path "$manifest" --locked --target "$target" --edges normal,build --invert pin-project-lite@0.2.17 > "$out/$target-pin-project-inverse.txt"
+    cargo +1.100.0 tree --manifest-path "$manifest" --locked --target "$target" --edges normal,build --invert pin-project-lite@0.2.19 > "$out/$target-pin-project-inverse.txt"
 done
 audit_lock candidate "$lock"
 python3 "$root/scripts/check_pin_project_candidate.py" audit "$out/baseline-rustsec.json" "$out/candidate-rustsec.json" | tee "$out/audit-delta.json"
