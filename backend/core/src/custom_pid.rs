@@ -146,16 +146,18 @@ fn validate_equation(value: &str, data_length: u8) -> Result<String, CustomPidDe
             | Operator::Neg
             | Operator::Mul
             | Operator::Div => {}
-            Operator::Const { value: Value::Int(_) } => {}
-            Operator::Const { value: Value::Float(value) } if value.is_finite() => {}
-            Operator::VariableIdentifierRead { identifier } => {
-                match identifier.as_bytes() {
-                    [byte @ b'A'..=b'E'] if *byte - b'A' < data_length => {
-                        has_variable = true;
-                    }
-                    _ => return Err(CustomPidDefinitionError::Formula),
+            Operator::Const {
+                value: Value::Int(_),
+            } => {}
+            Operator::Const {
+                value: Value::Float(value),
+            } if value.is_finite() => {}
+            Operator::VariableIdentifierRead { identifier } => match identifier.as_bytes() {
+                [byte @ b'A'..=b'E'] if *byte - b'A' < data_length => {
+                    has_variable = true;
                 }
-            }
+                _ => return Err(CustomPidDefinitionError::Formula),
+            },
             _ => return Err(CustomPidDefinitionError::Formula),
         }
     }
@@ -560,15 +562,17 @@ mod tests {
 
     #[test]
     fn exact_variable_tokens_and_arithmetic_are_validated_at_definition_time() {
-        let valid = CustomPidDefinition::new(
-            "name", "F40D", 2, "(a + B) / 2.0", "RPM", "manual",
-        ).unwrap();
+        let valid =
+            CustomPidDefinition::new("name", "F40D", 2, "(a + B) / 2.0", "RPM", "manual").unwrap();
         assert_eq!(valid.equation(), "(A + B) / 2.0");
         for equation in ["AA", "AB + A", "A(1)", "A + C", "1E2"] {
-            assert!(matches!(
-                CustomPidDefinition::new("name", "F40D", 2, equation, "RPM", "manual"),
-                Err(CustomPidDefinitionError::Formula)
-            ), "{equation}");
+            assert!(
+                matches!(
+                    CustomPidDefinition::new("name", "F40D", 2, equation, "RPM", "manual"),
+                    Err(CustomPidDefinitionError::Formula)
+                ),
+                "{equation}"
+            );
         }
     }
 
