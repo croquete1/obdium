@@ -36,11 +36,31 @@ def check_locks(before, after):
     if any(key[0] in REMOVED for key in new):
         raise ValueError("Candidate still resolves bincode or unty")
     excluded = REMOVED | {COLLECTIONS}
-    if ({key: value for key, value in old.items() if key[0] not in excluded}
-            != {key: value for key, value in new.items() if key[0] not in excluded}):
+    # Cargo 1.100.0 reselected one already locked syn version for bindgen.
+    # Allow only the exact observed edge, with both syn records unchanged.
+    # bindgen 0.73.2 declares syn >=2, <4; no package/version/checksum drift.
+    bindgen = ("bindgen", "0.73.2", REGISTRY)
+    bindgen_changed = old.get(bindgen) != new.get(bindgen)
+    if bindgen_changed:
+        previous = old.get(bindgen, {})
+        deps = previous.get("dependencies", [])
+        syn_keys = [("syn", version, REGISTRY) for version in ("3.0.10", "2.0.119")]
+        if (deps.count("syn 3.0.10") != 1 or "syn 2.0.119" in deps
+                or any(key not in old or old[key] != new.get(key) for key in syn_keys)):
+            raise ValueError("Unexpected bindgen/syn resolution")
+        expected = dict(previous, dependencies=[
+            "syn 2.0.119" if dep == "syn 3.0.10" else dep for dep in deps])
+        if new.get(bindgen) != expected:
+            raise ValueError("Unexpected bindgen package change")
+    old_remaining = {key: value for key, value in old.items() if key[0] not in excluded}
+    new_remaining = {key: value for key, value in new.items() if key[0] not in excluded}
+    if bindgen_changed:
+        old_remaining[bindgen] = new[bindgen]
+    if old_remaining != new_remaining:
         raise ValueError("Unrelated package resolution or dependency records changed")
     return {"removed": sorted(REMOVED), "changed": COLLECTIONS,
-            "before_version": "3.5.0", "after_version": "3.2.3"}
+            "before_version": "3.5.0", "after_version": "3.2.3",
+            "bindgen_syn_edge_changed": bindgen_changed}
 
 
 def warnings(report):

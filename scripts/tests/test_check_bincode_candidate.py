@@ -47,6 +47,27 @@ class BincodeCandidateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_locks(self.before, self.after)
 
+    def test_observed_bindgen_syn_edge(self):
+        for lock in (self.before, self.after):
+            lock["package"].extend([package("syn", "3.0.10"), package("syn", "2.0.119")])
+        self.before["package"].append(package("bindgen", "0.73.2", checksum="fixture",
+                                              dependencies=["quote", "syn 3.0.10"]))
+        self.after["package"].append(package("bindgen", "0.73.2", checksum="fixture",
+                                             dependencies=["quote", "syn 2.0.119"]))
+        result = check_locks(self.before, self.after)
+        self.assertTrue(result["bindgen_syn_edge_changed"])
+        self.after["package"][-1]["dependencies"].append("unexpected")
+        with self.assertRaises(ValueError):
+            check_locks(self.before, self.after)
+        self.after["package"][-1]["dependencies"].pop()
+        self.after["package"][-1]["checksum"] = "different"
+        with self.assertRaises(ValueError):
+            check_locks(self.before, self.after)
+        self.after["package"][-1]["checksum"] = "fixture"
+        self.after["package"][-2]["checksum"] = "different"
+        with self.assertRaises(ValueError):
+            check_locks(self.before, self.after)
+
     def test_remove_exact_advisory_but_keep_audit_red(self):
         result = check_audits(self.audit_before, self.audit_after)
         self.assertEqual(result["remaining_warning_count"], 1)
