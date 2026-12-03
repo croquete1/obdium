@@ -1,9 +1,12 @@
 # AUTO-031 — Native fuel decoder carry-forward
 
-2026-12-03. IN_PROGRESS (PR draft). F22.03/F22.05, #26/#33.
+2026-12-03. IN_PROGRESS (PR draft #147). F22.03/F22.05, #26/#33.
 Branch `codex/slint-fuel-integrity`; base #143 HEAD
 `661b7d12a90de1a3baea60d7e81c6a683b0edbe1`.
 Functional commit `81ff40ecd082dfb0c469bfef17037df735409abb`.
+Draft PR: https://github.com/croquete1/obdium/pull/147. It was opened at
+`20af87750818f792c99ae6dd687296e807e4b5a9`; this link update is
+documentation-only and requires fresh hosted checks on its final HEAD.
 
 Carries the bounded decoding contract from legacy candidate #145 into
 `backend/core/src/pid/fuel.rs`: PIDs 06–09 accept the historical one- or
