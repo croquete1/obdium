@@ -1,5 +1,5 @@
 import { Palette, Button, CheckBox, ComboBox, HorizontalBox, ScrollView, VerticalBox } from "std-widgets.slint";
-import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard } from "workbench-theme.slint";
+import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard, WorkbenchAlert, WorkbenchEmptyState, WorkbenchFieldLabel } from "workbench-theme.slint";
 
 struct LiveTrend {
     source: string,
@@ -1412,13 +1412,13 @@ export component PreviewWindow inherits Window {
                                 text: root.live-chart-instruction;
                                 wrap: word-wrap;
                             }
-                            if root.live-chart-capacity-reached : Text {
+                            if root.live-chart-capacity-reached : WorkbenchAlert {
                                 text: root.live-chart-capacity-warning;
-                                wrap: word-wrap;
+                                error: false;
                             }
-                            if root.live-chart-conversion-failed : Text {
+                            if root.live-chart-conversion-failed : WorkbenchAlert {
                                 text: root.live-chart-conversion-warning;
-                                wrap: word-wrap;
+                                error: true;
                             }
                             for trend in root.live-trends: WorkbenchResultCard {
                                 Text {
@@ -1427,6 +1427,15 @@ export component PreviewWindow inherits Window {
                                     font-weight: 600;
                                     font-size: 15px;
                                     wrap: char-wrap;
+                                }
+                                Text {
+                                    text: @tr("Observed range: {} to {} {}", trend.minimum, trend.maximum, trend.unit);
+                                    color: WorkbenchTheme.foreground;
+                                    wrap: word-wrap;
+                                }
+                                Text {
+                                    text: @tr("Each ECU series uses its own automatic scale. Grid lines are visual guides, not value ticks.");
+                                    wrap: word-wrap;
                                 }
                                 Rectangle {
                                     width: 100%;
@@ -1467,12 +1476,16 @@ export component PreviewWindow inherits Window {
                                         fill: transparent;
                                     }
                                 }
-                                HorizontalBox {
+                                if !trend.sample-singular : HorizontalBox {
                                     Text { text: @tr("Oldest"); }
                                     Text {
                                         text: @tr("Newest");
                                         horizontal-alignment: right;
                                     }
+                                }
+                                Text {
+                                    text: trend.sample-singular ? @tr("Single observed sample; no time axis.") : @tr("Samples in read order (not elapsed time).");
+                                    wrap: word-wrap;
                                 }
                                 Text {
                                     text: root.live-trend-summary(trend);
@@ -1629,25 +1642,18 @@ export component PreviewWindow inherits Window {
                             accessible-label: self.text;
                             clicked => { root.read-vin(); }
                         }
-                        Text {
-                            visible: root.vin-result-present && root.vin-no-data;
+                        if root.vin-result-present && root.vin-no-data : WorkbenchAlert {
                             text: @tr("No VIN data reported by the adapter");
-                            wrap: word-wrap;
                         }
-                        Text {
-                            visible: !root.vin-result-present;
+                        if !root.vin-result-present : WorkbenchEmptyState {
                             text: @tr("No VIN read in this session");
-                            wrap: word-wrap;
                         }
-                        for reply in root.vin-replies: VerticalBox {
-                            alignment: start;
-                            spacing: 4px;
+                        for reply in root.vin-replies: WorkbenchResultCard {
                             Text { text: @tr("ECU") + " " + reply.source; wrap: char-wrap; }
                             Text { text: @tr("VIN") + ": " + reply.value; wrap: char-wrap; }
                         }
-                        for source in root.vin-missing-sources: Text {
+                        for source in root.vin-missing-sources: WorkbenchAlert {
                             text: source + ": " + @tr("No reply");
-                            wrap: char-wrap;
                         }
                         Text {
                             visible: root.vin-result-present;
@@ -1671,27 +1677,24 @@ export component PreviewWindow inherits Window {
                             text: root.demo-status;
                             wrap: word-wrap;
                         }
-                        Text {
-                            text: @tr("Engine speed");
-                        }
-                        Text {
-                            text: root.rpm-text;
-                            font-size: 24px;
-                            wrap: word-wrap;
-                        }
-                        Text {
-                            visible: root.demo-active;
+                        if root.demo-active : WorkbenchAlert {
                             text: root.synthetic-preview-heading;
-                            wrap: word-wrap;
                         }
-                        Text {
-                            visible: root.demo-active;
-                            text: root.diagnostic-preview;
-                            wrap: word-wrap;
+                        if root.demo-active : WorkbenchResultCard {
+                            Text {
+                                text: @tr("Engine speed");
+                            }
+                            Text {
+                                text: root.rpm-text;
+                                font-size: 24px;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: root.diagnostic-preview;
+                                wrap: word-wrap;
+                            }
                         }
-                        if root.demo-active : VerticalBox {
-                            alignment: start;
-                            spacing: 3px;
+                        if root.demo-active : WorkbenchResultCard {
                             for row in root.demo-capability-rows : Text {
                                 text: root.capability-detail-row-text(row);
                                 wrap: word-wrap;
@@ -1706,9 +1709,7 @@ export component PreviewWindow inherits Window {
                             accessible-label: @tr("Demo sensor");
                             selected(value) => { root.inspect-sensor(self.current-index - 1); }
                         }
-                        if root.demo-active && root.sensor-index >= 0 : VerticalBox {
-                            alignment: start;
-                            spacing: 3px;
+                        if root.demo-active && root.sensor-index >= 0 : WorkbenchResultCard {
                             Text {
                                 text: root.sensor-detail-heading;
                                 wrap: word-wrap;
@@ -1731,9 +1732,7 @@ export component PreviewWindow inherits Window {
                             accessible-label: @tr("Demo DTC category");
                             selected(value) => { root.inspect-dtc(self.current-index - 1); }
                         }
-                        if root.demo-active && root.dtc-service-index >= 0 : VerticalBox {
-                            alignment: start;
-                            spacing: 4px;
+                        if root.demo-active && root.dtc-service-index >= 0 : WorkbenchResultCard {
                             Text {
                                 text: root.dtc-example-heading;
                                 wrap: word-wrap;
@@ -1814,7 +1813,7 @@ export component PreviewWindow inherits Window {
                         spacing: 8px;
                         WorkbenchHeading { text: @tr("Settings"); }
                         Rectangle { height: 1px; background: WorkbenchTheme.border; }
-                        Text { text: @tr("Appearance"); }
+                        WorkbenchFieldLabel { text: @tr("Appearance"); }
                         ComboBox {
                             preferred-height: WorkbenchTheme.control-height;
                             enabled: root.workbench-page == 6;
@@ -1826,7 +1825,7 @@ export component PreviewWindow inherits Window {
                                 Palette.color-scheme = self.current-index == 1 ? ColorScheme.light : self.current-index == 2 ? ColorScheme.dark : ColorScheme.unknown;
                             }
                         }
-                        Text { text: @tr("Language"); }
+                        WorkbenchFieldLabel { text: @tr("Language"); }
                         ComboBox {
                             preferred-height: WorkbenchTheme.control-height;
                             enabled: root.workbench-page == 6;
@@ -1856,10 +1855,8 @@ export component PreviewWindow inherits Window {
                             accessible-label: self.text;
                             clicked => { root.import-preferences(); }
                         }
-                        Text {
+                        WorkbenchAlert {
                             text: @tr("Restoring replaces the current preference snapshot.");
-                            color: WorkbenchTheme.warning;
-                            wrap: word-wrap;
                         }
                         CheckBox {
                             text: @tr("Confirm restore");

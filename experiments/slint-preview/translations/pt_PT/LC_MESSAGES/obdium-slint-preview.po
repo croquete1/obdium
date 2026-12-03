@@ -772,3 +772,15 @@ msgstr "O restauro substitui o instantâneo atual de preferências."
 
 msgid "Confirm restore"
 msgstr "Confirmar restauro"
+
+msgid "Observed range: {} to {} {}"
+msgstr "Amplitude observada: {} a {} {}"
+
+msgid "Each ECU series uses its own automatic scale. Grid lines are visual guides, not value ticks."
+msgstr "Cada série de ECU utiliza a sua própria escala automática. As linhas da grelha são guias visuais, não marcas de valores."
+
+msgid "Single observed sample; no time axis."
+msgstr "Uma única amostra observada; sem eixo temporal."
+
+msgid "Samples in read order (not elapsed time)."
+msgstr "Amostras por ordem de leitura (não por tempo decorrido)."

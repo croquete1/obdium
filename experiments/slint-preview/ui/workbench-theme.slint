@@ -60,3 +60,22 @@ export component WorkbenchResultCard inherits Rectangle {
         @children
     }
 }
+
+// Keep alert severity separate from its localized, explicit message.
+export component WorkbenchAlert inherits Text {
+    in property <bool> error: false;
+    color: root.error ? WorkbenchTheme.error : WorkbenchTheme.warning;
+    font-weight: 600;
+    wrap: char-wrap;
+}
+
+export component WorkbenchEmptyState inherits Text {
+    color: WorkbenchTheme.foreground;
+    wrap: word-wrap;
+}
+
+export component WorkbenchFieldLabel inherits Text {
+    color: WorkbenchTheme.foreground;
+    font-weight: 600;
+    wrap: word-wrap;
+}
