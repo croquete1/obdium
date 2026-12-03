@@ -12,6 +12,7 @@ use obdium::diagnostic_session::{
 };
 use obdium::diagnostic_worker::{DiagnosticRequest, DiagnosticResult, DiagnosticWorker};
 use obdium::dtc_transaction::DtcService;
+use obdium::isotp::CanId;
 use obdium::live_data::{LivePid, LiveRead};
 use obdium::preview_services::{session, worker};
 use obdium::readiness::{ReadinessRead, ReadinessReadStatus};
@@ -277,6 +278,15 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     {
         return Err(io::Error::other("PT-PT scale status smoke failed"));
     }
+    ui.set_native_dtc_negative_response_ecu("7E8".into());
+    ui.set_native_dtc_negative_response_service("03".into());
+    ui.set_native_dtc_negative_response_code("78".into());
+    ui.set_native_status_key(UiStatus::NativeDtcNegativeResponse);
+    if ui.get_native_status().as_str()
+        != "O ECU 0x7E8 respondeu negativamente ao serviço DTC 0x03 (NRC 0x78). Não há resultados DTC atuais; a sessão foi encerrada sem nova tentativa."
+    {
+        return Err(io::Error::other("PT-PT DTC negative response smoke failed"));
+    }
     ui.set_native_status_key(UiStatus::NativeDisconnected);
 
     apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
@@ -305,8 +315,17 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     {
         return Err(io::Error::other("English scale status smoke failed"));
     }
+    ui.set_native_status_key(UiStatus::NativeDtcNegativeResponse);
+    if ui.get_native_status().as_str()
+        != "ECU 0x7E8 returned a negative response for DTC service 0x03 (NRC 0x78). No DTC result is current; session closed without retry."
+    {
+        return Err(io::Error::other("English DTC negative response smoke failed"));
+    }
 
     ui.set_native_status_key(UiStatus::NativeDisconnected);
+    ui.set_native_dtc_negative_response_ecu("".into());
+    ui.set_native_dtc_negative_response_service("".into());
+    ui.set_native_dtc_negative_response_code("".into());
     ui.set_demo_status_key(UiStatus::None);
     ui.set_preferences_status_key(UiStatus::PreferencesStorageUnavailable);
     ui.set_language_status_key(UiStatus::None);
@@ -1139,7 +1158,7 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
 #[cfg(test)]
 mod localization_tests {
     use super::{
-        language_load_status, native_session_status, preferences_error_status,
+        format_can_id, language_load_status, native_session_status, preferences_error_status,
         recording_error_status, session_error_status, UiLanguage, UiStatus,
     };
     use crate::preferences::PreferencesError;
@@ -1147,6 +1166,7 @@ mod localization_tests {
     use obdium::diagnostic_session::{
         AdapterFailureKind, DiagnosticSessionError, DiagnosticSessionNotice,
     };
+    use obdium::isotp::CanId;
 
     #[test]
     fn language_selector_accepts_only_bundled_options() {
@@ -1224,6 +1244,12 @@ mod localization_tests {
     }
 
     #[test]
+    fn can_id_format_keeps_standard_and_extended_widths() {
+        assert_eq!(format_can_id(CanId::Standard(0x7E8)), "7E8");
+        assert_eq!(format_can_id(CanId::Extended(0x18DAF110)), "18DAF110");
+    }
+
+    #[test]
     fn diagnostic_notices_and_errors_map_to_typed_ui_statuses() {
         let notices = [
             (DiagnosticSessionNotice::Idle, UiStatus::NativeDisconnected),
@@ -1264,6 +1290,14 @@ mod localization_tests {
             (
                 DiagnosticSessionNotice::OperationFailed,
                 UiStatus::NativeOperationFailed,
+            ),
+            (
+                DiagnosticSessionNotice::DtcNegativeResponse {
+                    ecu: CanId::Standard(0x7E8),
+                    service: 0x03,
+                    code: 0x78,
+                },
+                UiStatus::NativeDtcNegativeResponse,
             ),
             (
                 DiagnosticSessionNotice::Cancelling,
@@ -1441,6 +1475,7 @@ fn native_session_status(notice: DiagnosticSessionNotice) -> UiStatus {
             UiStatus::NativeDisconnecting
         }
         DiagnosticSessionNotice::OperationFailed => UiStatus::NativeOperationFailed,
+        DiagnosticSessionNotice::DtcNegativeResponse { .. } => UiStatus::NativeDtcNegativeResponse,
         DiagnosticSessionNotice::AdapterFailure(kind) => match kind {
             AdapterFailureKind::Reset => UiStatus::NativeAdapterReset,
             AdapterFailureKind::BufferFull => UiStatus::NativeAdapterBufferFull,
@@ -1456,6 +1491,27 @@ fn native_session_status(notice: DiagnosticSessionNotice) -> UiStatus {
         DiagnosticSessionNotice::WaitingForShutdown => UiStatus::NativeWaitingForShutdown,
         DiagnosticSessionNotice::WorkerUnavailable => UiStatus::NativeWorkerUnavailable,
     }
+}
+
+fn format_can_id(ecu: CanId) -> String {
+    match ecu {
+        CanId::Standard(id) => format!("{id:03X}"),
+        CanId::Extended(id) => format!("{id:08X}"),
+    }
+}
+
+fn set_native_dtc_negative_response(ui: &PreviewWindow, notice: DiagnosticSessionNotice) {
+    let (ecu, service, code) = match notice {
+        DiagnosticSessionNotice::DtcNegativeResponse { ecu, service, code } => (
+            format_can_id(ecu),
+            format!("{service:02X}"),
+            format!("{code:02X}"),
+        ),
+        _ => (String::new(), String::new(), String::new()),
+    };
+    ui.set_native_dtc_negative_response_ecu(ecu.into());
+    ui.set_native_dtc_negative_response_service(service.into());
+    ui.set_native_dtc_negative_response_code(code.into());
 }
 
 fn has_port_targets(inventory: &Option<SerialPortInventory>) -> bool {
@@ -1618,7 +1674,9 @@ fn render_native_session(
         ui.set_live_index(0);
     }
     ui.set_native_active(active);
-    ui.set_native_status_key(native_session_status(session.notice()));
+    let notice = session.notice();
+    ui.set_native_status_key(native_session_status(notice));
+    set_native_dtc_negative_response(ui, notice);
     let capability_rows = session
         .capabilities()
         .map(diagnostic_view::observed_capability_rows)

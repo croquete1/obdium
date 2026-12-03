@@ -12,7 +12,8 @@ use crate::diagnostic_worker::{
     CapabilitySnapshot, DiagnosticCompletion, DiagnosticRequest, DiagnosticResult,
     DiagnosticWorker, SubmitError,
 };
-use crate::dtc_transaction::DtcService;
+use crate::dtc_transaction::{DtcService, DtcTransactionError};
+use crate::isotp::CanId;
 use crate::live_data::{LivePid, LiveRead};
 use crate::live_history::LiveHistory;
 use crate::obd::Error as AdapterError;
@@ -50,6 +51,7 @@ pub enum DiagnosticSessionNotice {
     Disconnected,
     CleaningUp,
     OperationFailed,
+    DtcNegativeResponse { ecu: CanId, service: u8, code: u8 },
     AdapterFailure(AdapterFailureKind),
     Cancelling,
     WaitingForShutdown,
@@ -72,6 +74,13 @@ pub enum AdapterFailureKind {
 
 fn read_failure_notice(error: &NativeReadError) -> DiagnosticSessionNotice {
     let kind = match error {
+        NativeReadError::Dtc(DtcTransactionError::NegativeResponse { ecu, service, code }) => {
+            return DiagnosticSessionNotice::DtcNegativeResponse {
+                ecu: *ecu,
+                service: *service,
+                code: *code,
+            };
+        }
         NativeReadError::Transport(AdapterError::AdapterReset(_)) => AdapterFailureKind::Reset,
         NativeReadError::Transport(AdapterError::AdapterBufferFull) => {
             AdapterFailureKind::BufferFull
@@ -1193,6 +1202,49 @@ mod tests {
         assert!(session.dtc_observed_at().is_some());
         assert!(session.capabilities().is_some());
         assert!(session.capabilities_observed_at().is_some());
+    }
+
+    #[test]
+    fn dtc_negative_response_preserves_ecu_service_and_code_without_retry() {
+        let (mut session, state) = session_with_fake();
+        session.connect(target()).expect("connect request");
+        complete_connect(&mut session, &state);
+        session.probe().expect("explicit probe");
+        complete_probe(&mut session, &state);
+        session
+            .read_dtcs(DtcService::Confirmed)
+            .expect("explicit confirmed DTC request");
+
+        let failure = DiagnosticResult::Dtcs(Err(NativeReadError::Dtc(
+            DtcTransactionError::NegativeResponse {
+                ecu: CanId::Standard(0x7E8),
+                service: 0x03,
+                code: 0x78,
+            },
+        )));
+        complete(&state, last_sequence(&state), failure);
+        assert!(session.poll());
+        assert_eq!(session.notice(), DiagnosticSessionNotice::CleaningUp);
+        assert!(session.dtc_read().is_none());
+        assert!(matches!(
+            state.borrow().requests.last().map(|(_, request)| request),
+            Some(DiagnosticRequest::Disconnect)
+        ));
+        assert_eq!(state.borrow().requests.len(), 4);
+
+        let cleanup_sequence = last_sequence(&state);
+        complete(&state, cleanup_sequence, DiagnosticResult::Disconnected);
+        assert!(session.poll());
+        assert_eq!(
+            session.notice(),
+            DiagnosticSessionNotice::DtcNegativeResponse {
+                ecu: CanId::Standard(0x7E8),
+                service: 0x03,
+                code: 0x78,
+            }
+        );
+        assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
+        assert_eq!(state.borrow().requests.len(), 4);
     }
 
     #[test]
