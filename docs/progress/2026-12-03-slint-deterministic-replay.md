@@ -8,9 +8,24 @@
 
 ## Alteração
 
-get_recorded_response consumia aleatoriamente uma das respostas com o mesmo pedido. `replay_requests_in_recorded_order` acrescenta uma modalidade cronológica explícita que percorre o registo pela ordem gravada, correlaciona payload e tipo quando o tipo está presente, preserva compatibilidade com entradas antigas sem tipo e devolve NO DATA quando não há correspondência utilizável. O cursor reinicia ao ativar/desativar replay e em nova ligação. `replay_requests` e “DEMO MODE” mantêm a seleção aleatória existente. O formato limitado (16 MiB), as respostas por tipo e a dependência rand permanecem.
+`get_recorded_response` selecionava respostas aleatórias para pedidos repetidos. `replay_requests_per_request_in_recorded_order` acrescenta seleção opt-in pela ordem gravada de cada payload/tipo, com cursores independentes; não representa cronologia global nem tempo do veículo. `replay_requests` e “DEMO MODE” mantêm a seleção aleatória existente. O formato limitado (16 MiB) e a dependência `rand` permanecem.
 
-Sete regressões sintéticas cobrem sequência, pedidos sem correspondência, tipos diferentes, reinício, gravações antigas sem tipo e preservação do modo DEMO aleatório. Não foram usados dados de veículo nem comandos físicos.
+## Correções após a revisão de 345f496
+
+No commit de código `c2dddeed48accd1fce644c99616bdc937d41f669`, o core lê e valida um snapshot limitado a 16 MiB uma vez por geração de replay. Substituir o ficheiro não altera a sequência já carregada; ativar/desativar replay ou ligar de novo reinicia o snapshot. O índice por pedido reduz varreduras de entradas não relacionadas, mas não foi feito benchmark nem se alega ganho de tempo.
+
+A leitura distingue I/O, JSON inválido, esquema inválido, payload não gravado, tipo incompatível, fim da sequência e uma resposta real `NO DATA`. Entradas legadas sem `request_type` usam o tipo do pedido validado para selecionar o parser PID; tipos explícitos incompatíveis continuam rejeitados. A gravação é recusada durante replay, incluindo DEMO, para não alterar acidentalmente o registo em uso. A regra de descodificação legada AUTO-023 foi portada para o core nativo em coordenação com a correção main-side [#138](https://github.com/croquete1/obdium/pull/138); não foi alterada essa branch nem duplicada a alteração no backend Tauri.
+
+Vinte e uma regressões sintéticas cobrem snapshot/substituição, pedidos intercalados, fim/tipo/payload distintos, `NO DATA`, erros de ficheiro e JSON, PID legado por `OBD::rpm()` (1726 rpm), estado da gravação e modo DEMO. Sem dados de veículo nem comandos físicos.
+
+## Verificação local — commit de código `c2dddeed48accd1fce644c99616bdc937d41f669`
+
+- `cargo test --manifest-path backend/core/Cargo.toml --locked`: 321 testes da biblioteca + 2 headless, passou.
+- `cargo test --manifest-path experiments/slint-preview/Cargo.toml --locked`: 76 testes, passou.
+- `cargo clippy --manifest-path backend/core/Cargo.toml --all-targets --locked -- -D warnings`: passou; os avisos existentes de dependências não usadas (`once_cell`, `regex`, `tokio`) permaneceram visíveis.
+- `cargo fmt --manifest-path backend/Cargo.toml --all -- --check` e `git diff --check`: passaram.
+- `cargo test --manifest-path backend/Cargo.toml --locked` não foi repetido: C: tinha 1,88 GiB livres e a tentativa anterior, nesta worktree, terminou com erro 112 ao reconstruir Tauri. O gate integral fica pendente de CI hospedada no HEAD final.
+- CI hospedada deste novo HEAD e reavaliação independente continuam pendentes; PR #133 mantém-se draft, e os comentários da revisão anterior não foram resolvidos por nós.
 
 ## Verificação Windows — candidata inicial
 
@@ -44,4 +59,4 @@ No SHA funcional exato `b1c45092dcb82300a2e6fe4eb332e014e262cb6e`, todos os work
 
 ## Limites
 
-O replay cronológico é opt-in; o modo aleatório continua no DEMO MODE. Seed e relógio virtual ainda não existem, pelo que BUG-020 permanece parcial. O replay ainda não está integrado na UI Slint; isto não conclui F22.04/F22.05, não cobre por si só callbacks obsoletos e não altera o gate de paridade/cutover. Checks hospedados e revisão independente desta alteração ainda pendentes; Tauri continua operacional. Mode 02 continua pendente por falta de fixtures SAE/ISO autorizadas.
+O replay por pedido é opt-in e não reproduz cronologia global; seed e relógio virtual ainda não existem, pelo que BUG-020 permanece parcial. O replay ainda não está integrado na UI Slint; isto não conclui F22.04/F22.05, não cobre por si só callbacks obsoletos e não altera o gate de paridade/cutover. Checks hospedados no HEAD final e reavaliação da revisão independente estão pendentes; Tauri continua operacional. Mode 02 continua pendente por falta de fixtures SAE/ISO autorizadas.
