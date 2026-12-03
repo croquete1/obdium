@@ -1,10 +1,11 @@
 # Replay offline na UI Slint — F22.05 (03/12/2026)
 
-- **Estado:** IN_PROGRESS (candidata; PR draft por publicar).
+- **Estado:** IN_PROGRESS (PR draft #154).
 - **Claim:** [issue #26](https://github.com/croquete1/obdium/issues/26#issuecomment-7379658749).
 - **Branch:** `codex/slint-replay-ui`.
 - **Base:** PR #133, branch `codex/slint-deterministic-replay`, HEAD `e33eb55d4386abf57ce485c70feeb7e8f1809c67`; `origin/main` consultada em `b661da9930f1db7d139c3de1d0a53bee8aa0ff92` e antecessora da stack.
 - **Commit de código:** `28a940c184fd80d5983d34c73d6f7443980b0b77`.
+- **PR:** [#154](https://github.com/croquete1/obdium/pull/154), draft na branch dedicada, empilhado sobre #133; CI deste PR pendente.
 - **Âmbito:** replay offline por pedido, integrado na página Slint de gravações, sem alterar a UI Tauri.
 
 ## Implementação
