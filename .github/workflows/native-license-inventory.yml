@@ -6,6 +6,8 @@ on:
       - '.github/workflows/native-license-inventory.yml'
       - 'scripts/native_license_inventory.py'
       - 'scripts/tests/test_native_license_inventory.py'
+      - 'scripts/summarize_rustsec.py'
+      - 'scripts/tests/test_summarize_rustsec.py'
       - 'scripts/audit_formula_catalog.py'
       - 'scripts/tests/test_formula_catalog.py'
       - 'backend/data/model-pids.sqlite'
@@ -28,7 +30,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Test inventory fixtures
-        run: python3 scripts/tests/test_native_license_inventory.py -v
+        run: |
+          python3 scripts/tests/test_native_license_inventory.py -v
+          python3 scripts/tests/test_summarize_rustsec.py -v
       - name: Test and inventory bundled formula catalogue
         run: |
           python3 scripts/tests/test_formula_catalog.py -v
@@ -138,7 +142,7 @@ jobs:
             exit 2
           fi
           if [ "$status" -le 1 ]; then
-            python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert isinstance(d["vulnerabilities"]["count"],int); print("RustSec vulnerability count:",d["vulnerabilities"]["count"]); print("Warning categories:",list(d.get("warnings",{})))' "$RUNNER_TEMP/native-rustsec.json"
+            python3 "$GITHUB_WORKSPACE/scripts/summarize_rustsec.py" "$RUNNER_TEMP/native-rustsec.json"
           fi
           exit "$status"
       - name: Upload security evidence
@@ -177,7 +181,7 @@ jobs:
             exit 2
           fi
           if [ "$status" -le 1 ]; then
-            python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert isinstance(d["vulnerabilities"]["count"],int); print("RustSec vulnerability count:",d["vulnerabilities"]["count"]); print("Warning categories:",list(d.get("warnings",{})))' "$RUNNER_TEMP/core-rustsec.json"
+            python3 "$GITHUB_WORKSPACE/scripts/summarize_rustsec.py" "$RUNNER_TEMP/core-rustsec.json"
           fi
           exit "$status"
       - name: Upload headless security evidence
