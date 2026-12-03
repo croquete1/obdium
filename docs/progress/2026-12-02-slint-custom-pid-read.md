@@ -1,8 +1,9 @@
 # F22.05 — leitura Mode 22 definida pelo utilizador
 
-**Estado:** `IN_PROGRESS (candidata)`
+**Estado:** `IN_PROGRESS (PR draft #156)`
 **Branch:** `codex/slint-custom-pid-read`
-**Base/HEAD observado:** `c26724803bc8d517cc03ed9ac46956fe0597eac2`
+**Base #122:** `c26724803bc8d517cc03ed9ac46956fe0597eac2`
+**Commit de código:** `818eb18c37f2a0e64acda2f8f9766b2bc9d1c56f`
 **Plataforma validada localmente:** Windows
 
 ## Alterações
@@ -15,7 +16,7 @@
 
 O contrato de serviço foi comparado com a documentação pública de [Eclipse OpenBSW](https://eclipse-openbsw.github.io/openbsw/sphinx_docs/doc/dev/learning/uds/index.html), que exemplifica o pedido ReadDataByIdentifier `0x22`, o DID e a resposta positiva `0x62`; a [página oficial da ISO 14229-1:2026](https://committee.iso.org/cms/live/live/en/sites/isoorg/contents/data/standard/08/79/87962.html?browse=ics) identifica o âmbito UDS da camada de aplicação. Isto não valida nenhum DID, fórmula, comprimento ou escala OEM. A [SAE J1979 Digital Annex](https://saemobilus.sae.org/topics/electrical-electronics-and-avionics/on-board-diagnostics-obd) mantém o registo de dados OBD regulados; não foi usada para inventar definições OEM.
 
-## Verificação local
+## Verificação local inicial — 02/12/2026
 
 - `cargo test --manifest-path backend/Cargo.toml --locked` — 317 testes do core e 9 da bridge passaram.
 - `cargo test --manifest-path experiments/slint-preview/Cargo.toml --locked` — 77 testes passaram.
@@ -26,10 +27,10 @@ O contrato de serviço foi comparado com a documentação pública de [Eclipse O
 - `cargo run --manifest-path experiments/slint-preview/Cargo.toml --release --locked -- --smoke-test` — janela nativa iniciou, verificou estado offline e encerrou com sucesso.
 - Rustfmt do backend, core e preview, 13 testes Python, checker House Rules e `git diff --check` — passaram.
 
-## Limitações e próximos gates
+## Limitações no registo inicial — 02/12/2026
 
-- Não foram executados checks hospedados Linux/Windows neste HEAD, revisão independente, ensaio físico, inspeção por leitor de ecrã ou validação visual detalhada.
-- Não foi feito build release/instalador Tauri neste candidato; os testes e Clippy do pacote Tauri passaram.
+- À data deste registo inicial, não tinham sido executados checks hospedados Linux/Windows, revisão independente, ensaio físico, inspeção por leitor de ecrã ou validação visual detalhada.
+- Ainda não tinha sido feito build release/instalador Tauri; os testes e Clippy do pacote Tauri passaram.
 - Definições personalizadas não são migradas nem guardadas. Não há catálogo de DID OEM, cobertura universal ou garantia de suporte.
 - Mode 02 continua pendente até haver especificação SAE/ISO autorizada ou fixtures verificadas para número de frame e payload.
 - F22.05, F22.06, F22.08 e F22.09 continuam incompletas. Tauri permanece operativo; não houve merge, cutover, publicação ou acesso a veículo.
@@ -45,4 +46,15 @@ Na árvore de trabalho da branch `codex/slint-custom-pid-read`, sobre o HEAD bas
 - `cargo run --manifest-path experiments/slint-preview/Cargo.toml --release --locked -- --smoke-test` — passou; a janela nativa iniciou e encerrou no fluxo sintético offline.
 - `python -m unittest discover -s scripts/tests -p 'test_*.py' -v` — 13 passaram; `python scripts/check_house_rules.py` e `git diff --check` passaram.
 
-Estes resultados são locais em Windows. Continuam por executar CI Linux/Windows neste HEAD, revisão independente, inspeção visual/teclado/leitor de ecrã e aceitação por hardware. O smoke é sintético; não houve acesso a adaptador ou veículo. O build Tauri é de desenvolvimento, não é instalador nem prova de upgrade/rollback. Tauri permanece operativo; sem merge, cutover ou remoção do legado.
+Estes resultados são locais em Windows. À data dessa validação local, a CI hospedada do commit de código ainda não tinha terminado; os resultados Linux/Windows ficam registados na secção seguinte. Revisão independente, inspeção visual/teclado/leitor de ecrã e aceitação por hardware continuam pendentes. O smoke é sintético; não houve acesso a adaptador ou veículo. O build Tauri é de desenvolvimento, não é instalador nem prova de upgrade/rollback. Tauri permanece operativo; sem merge, cutover ou remoção do legado.
+
+## CI hospedada — 03/12/2026
+
+PR draft [#156](https://github.com/croquete1/obdium/pull/156), código no HEAD `818eb18c37f2a0e64acda2f8f9766b2bc9d1c56f`, base #122 `c26724803bc8d517cc03ed9ac46956fe0597eac2`. Todos os checks aplicáveis passaram nesse HEAD:
+
+- Rust Windows/Linux e frontend: [47133132042](https://github.com/croquete1/obdium/actions/runs/47133132042).
+- Core probe Windows/Linux: [47133132363](https://github.com/croquete1/obdium/actions/runs/47133132363).
+- Preview Slint Windows/Linux, incluindo smoke X11: [47133132555](https://github.com/croquete1/obdium/actions/runs/47133132555).
+- Rust format preflight: [47133132084](https://github.com/croquete1/obdium/actions/runs/47133132084); House Rules: [47133132098](https://github.com/croquete1/obdium/actions/runs/47133132098).
+
+O PR permanece draft e sem revisão independente. A inspeção visual/teclado/leitor de ecrã, instaladores, upgrade/rollback e validação física não foram executados. F22.05 e a migração completa continuam em progresso; Tauri continua operativo, sem merge ou cutover.
