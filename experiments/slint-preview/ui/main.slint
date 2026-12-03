@@ -1089,67 +1089,67 @@ export component PreviewWindow inherits Window {
                         HorizontalLayout {
                             spacing: 5px;
                             Rectangle { width: 3px; background: root.workbench-page == 1 ? WorkbenchTheme.accent : transparent; }
-                            Button {
+                            nav-live := Button {
                                 text: @tr("Live data");
                                 primary: root.workbench-page == 1;
                                 accessible-role: button;
                                 accessible-label: self.text;
-                                clicked => { root.workbench-page = 1; }
+                                clicked => { root.workbench-page = 1; nav-live.focus(); }
                             }
                         }
                         HorizontalLayout {
                             spacing: 5px;
                             Rectangle { width: 3px; background: root.workbench-page == 2 ? WorkbenchTheme.accent : transparent; }
-                            Button {
+                            nav-diagnostics := Button {
                                 text: @tr("Diagnostics");
                                 primary: root.workbench-page == 2;
                                 accessible-role: button;
                                 accessible-label: self.text;
-                                clicked => { root.workbench-page = 2; }
+                                clicked => { root.workbench-page = 2; nav-diagnostics.focus(); }
                             }
                         }
                         HorizontalLayout {
                             spacing: 5px;
                             Rectangle { width: 3px; background: root.workbench-page == 3 ? WorkbenchTheme.accent : transparent; }
-                            Button {
+                            nav-vehicle := Button {
                                 text: @tr("Vehicle and ECUs");
                                 primary: root.workbench-page == 3;
                                 accessible-role: button;
                                 accessible-label: self.text;
-                                clicked => { root.workbench-page = 3; }
+                                clicked => { root.workbench-page = 3; nav-vehicle.focus(); }
                             }
                         }
                         HorizontalLayout {
                             spacing: 5px;
                             Rectangle { width: 3px; background: root.workbench-page == 4 ? WorkbenchTheme.accent : transparent; }
-                            Button {
+                            nav-demo := Button {
                                 text: @tr("Synthetic demo");
                                 primary: root.workbench-page == 4;
                                 accessible-role: button;
                                 accessible-label: self.text;
-                                clicked => { root.workbench-page = 4; }
+                                clicked => { root.workbench-page = 4; nav-demo.focus(); }
                             }
                         }
                         HorizontalLayout {
                             spacing: 5px;
                             Rectangle { width: 3px; background: root.workbench-page == 5 ? WorkbenchTheme.accent : transparent; }
-                            Button {
+                            nav-recordings := Button {
                                 text: @tr("Offline recordings");
                                 primary: root.workbench-page == 5;
                                 accessible-role: button;
                                 accessible-label: self.text;
-                                clicked => { root.workbench-page = 5; }
+                                clicked => { root.workbench-page = 5; nav-recordings.focus(); }
                             }
                         }
                         HorizontalLayout {
                             spacing: 5px;
                             Rectangle { width: 3px; background: root.workbench-page == 6 ? WorkbenchTheme.accent : transparent; }
-                            Button {
+                            nav-settings := Button {
                                 text: @tr("Settings");
                                 primary: root.workbench-page == 6;
                                 accessible-role: button;
                                 accessible-label: self.text;
-                                clicked => { root.workbench-page = 6; }
+                                clicked => { root.workbench-page = 6; nav-settings.focus(); }
                             }
                         }
                     }
