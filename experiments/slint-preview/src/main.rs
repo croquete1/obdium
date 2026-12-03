@@ -109,6 +109,20 @@ fn localized_live_pid_name(ui: &PreviewWindow, pid: LivePid) -> SharedString {
     }
 }
 
+fn recording_replay_response_live_pid(ui: &PreviewWindow) -> Option<LivePid> {
+    let response_name = ui.get_recording_replay_response_pid();
+    REPLAY_LIVE_PIDS
+        .iter()
+        .copied()
+        .find(|pid| localized_live_pid_name(ui, *pid).as_str() == response_name.as_str())
+}
+
+fn refresh_recording_replay_response_pid(ui: &PreviewWindow, pid: Option<LivePid>) {
+    if let Some(pid) = pid {
+        ui.set_recording_replay_response_pid(localized_live_pid_name(ui, pid));
+    }
+}
+
 fn refresh_demo_sensor_names(ui: &PreviewWindow, choices: &[diagnostic_view::SensorChoice]) {
     let mut names = vec![ui.get_demo_sensor_select_label()];
     names.extend(
@@ -326,7 +340,10 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     }
     ui.set_native_status_key(UiStatus::NativeDisconnected);
 
+    let response_pid = recording_replay_response_live_pid(ui);
     apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
+    refresh_recording_replay_names(ui);
+    refresh_recording_replay_response_pid(ui, response_pid);
     if ui.get_native_status().as_str()
         != "Native session: disconnected; no vehicle communication observed"
         || ui.get_demo_status().as_str() != "Demo stopped"
@@ -334,10 +351,13 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
         || ui.get_language_status().as_str() != "Language saved: Portuguese (Portugal)"
         || ui.get_port_status().as_str()
             != "Serial-port scan complete: 2 result(s); adapter and vehicle remain unverified."
-        || ui.get_recording_status().as_str()
-            != "Recording summary imported. Offline only; replay is disabled."
+        || ui.get_recording_status().as_str() != "Recording loaded for offline replay"
         || ui.get_recording_safety_note().as_str()
-            != "Imported recordings are offline evidence only. This preview does not replay them or send vehicle commands."
+            != "Replay is local and read-only. It does not open an adapter. Each PID advances independently; no global recording chronology is reconstructed."
+        || ui.get_recording_replay_status().as_str()
+            != "Offline replay ready. PID response streams advance independently."
+        || ui.get_recording_replay_response().as_str() != "41 0C 1A F8"
+        || ui.get_recording_replay_response_pid().as_str() != "Engine speed"
         || ui.get_recording_entry_summary().as_str() != "Entries: 2"
         || ui.get_recording_non_empty_response_summary().as_str()
             != "Entries with non-empty response: 1"
@@ -2477,6 +2497,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ui.set_language_index(callback_active_language.get().index());
             return;
         };
+        let response_pid = recording_replay_response_live_pid(&ui);
         match apply_ui_language(&ui, language) {
             Ok(()) => {
                 callback_active_language.set(language);
@@ -2488,6 +2509,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .unwrap_or_default();
                 refresh_live_pid_names(&ui, &supported);
                 refresh_recording_replay_names(&ui);
+                refresh_recording_replay_response_pid(&ui, response_pid);
                 let saved = callback_preferences_store
                     .as_ref()
                     .as_ref()
