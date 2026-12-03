@@ -36,7 +36,7 @@ class SlintResponsiveWorkbenchTests(unittest.TestCase):
         self.assertIn("padding-right: self.padding + 14px;", self.theme)
 
     def test_status_and_safety_actions_have_separate_rows(self):
-        self.assertRegex(self.source, r'text: root\.native-status;[^\n]*\n\s*\}\n\s*WorkbenchToolbar \{')
+        self.assertRegex(self.source, r'text: root\.native-status;[^{}]*\}\s*\}\s*WorkbenchToolbar \{')
         self.assertEqual(self.source.count("root.disconnect-adapter();"), 1)
         self.assertEqual(self.source.count("root.cancel-operation();"), 1)
 

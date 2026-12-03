@@ -1077,7 +1077,16 @@ export component PreviewWindow inherits Window {
                 spacing: 4px;
                 WorkbenchToolbar {
                     Rectangle { width: 4px; background: root.workbench-status-color; }
-                    Text { text: root.native-status; color: root.workbench-status-color; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+                    Text {
+                        text: root.native-status;
+                        accessible-role: text;
+                        accessible-id: "native-session-status";
+                        accessible-live-region: polite;
+                        color: root.workbench-status-color;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
                 }
                 WorkbenchToolbar {
                     navigation-toggle := Button {
@@ -1133,6 +1142,9 @@ export component PreviewWindow inherits Window {
                 width: root.workbench-navigation-open ? WorkbenchTheme.navigation-width : 0px;
                 clip: true;
                 background: WorkbenchTheme.panel;
+                accessible-role: navigation;
+                accessible-label: @tr("Main navigation");
+                accessible-id: "workbench-navigation";
                 ScrollView {
                     enabled: root.workbench-navigation-open;
                     width: parent.width;
@@ -1357,6 +1369,9 @@ export component PreviewWindow inherits Window {
                 vertical-stretch: 1;
                 horizontal-stretch: 1;
                 clip: true;
+                accessible-role: main;
+                accessible-label: @tr("Main content");
+                accessible-id: "workbench-main";
                 ScrollView {
                     visible: root.workbench-page == 1;
                     x: 0px;
