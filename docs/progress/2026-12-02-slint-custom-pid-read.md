@@ -1,0 +1,48 @@
+# F22.05 — leitura Mode 22 definida pelo utilizador
+
+**Estado:** `IN_PROGRESS (candidata)`
+**Branch:** `codex/slint-custom-pid-read`
+**Base/HEAD observado:** `c26724803bc8d517cc03ed9ac46956fe0597eac2`
+**Plataforma validada localmente:** Windows
+
+## Alterações
+
+- A Slint permite preencher nome, DID, comprimento de 1–5 bytes, fórmula `A`–`E`, unidade allowlist e referência textual. A definição fica apenas na memória durante a leitura.
+- O core cria apenas um pedido tipado `0x22` com DID de 16 bits. A sessão exige sondagem classic CAN atual e pelo menos uma ECU observada; a leitura usa as fontes dessa mesma sessão.
+- O decoder valida framing ISO-TP/CAN, serviço `0x62`, DID, comprimento exato, código de resposta negativa `0x7F 0x22 NRC`, origem ECU e fórmulas limitadas a `+ - * /` e parênteses. Valores por ECU, zero, payload, NRC e ECUs sem resposta permanecem distintos.
+- Resposta vazia, `NO DATA`, resposta negativa e resposta pendente `0x78` não viram valores. O caminho não repete o pedido nem apresenta `0x78` como rejeição final.
+- O ecrã avisa que a definição e o suporte OEM não foram verificados, inclui rótulos PT-PT/inglês e nomes acessíveis para os controlos.
+
+O contrato de serviço foi comparado com a documentação pública de [Eclipse OpenBSW](https://eclipse-openbsw.github.io/openbsw/sphinx_docs/doc/dev/learning/uds/index.html), que exemplifica o pedido ReadDataByIdentifier `0x22`, o DID e a resposta positiva `0x62`; a [página oficial da ISO 14229-1:2026](https://committee.iso.org/cms/live/live/en/sites/isoorg/contents/data/standard/08/79/87962.html?browse=ics) identifica o âmbito UDS da camada de aplicação. Isto não valida nenhum DID, fórmula, comprimento ou escala OEM. A [SAE J1979 Digital Annex](https://saemobilus.sae.org/topics/electrical-electronics-and-avionics/on-board-diagnostics-obd) mantém o registo de dados OBD regulados; não foi usada para inventar definições OEM.
+
+## Verificação local
+
+- `cargo test --manifest-path backend/Cargo.toml --locked` — 317 testes do core e 9 da bridge passaram.
+- `cargo test --manifest-path experiments/slint-preview/Cargo.toml --locked` — 77 testes passaram.
+- Duas regressões adicionais confirmam o limite de conversão para o `Scalar` (`f32`) e a reassemblagem ISO-TP de uma resposta com cinco bytes de dados; a segunda verifica exatamente `62 F4 0D 01 02 03 04 05` e o resultado `54321` com fixture sintético.
+- `cargo clippy --manifest-path backend/Cargo.toml --all-targets --locked -- -D warnings` — passou.
+- `cargo clippy --manifest-path backend/core/Cargo.toml --all-targets --locked -- -D warnings` — passou; o manifesto do core continua a avisar sobre dependências preexistentes não usadas (`once_cell`, `regex`, `tokio`).
+- `cargo clippy --manifest-path experiments/slint-preview/Cargo.toml --all-targets --locked -- -D warnings` — passou.
+- `cargo run --manifest-path experiments/slint-preview/Cargo.toml --release --locked -- --smoke-test` — janela nativa iniciou, verificou estado offline e encerrou com sucesso.
+- Rustfmt do backend, core e preview, 13 testes Python, checker House Rules e `git diff --check` — passaram.
+
+## Limitações e próximos gates
+
+- Não foram executados checks hospedados Linux/Windows neste HEAD, revisão independente, ensaio físico, inspeção por leitor de ecrã ou validação visual detalhada.
+- Não foi feito build release/instalador Tauri neste candidato; os testes e Clippy do pacote Tauri passaram.
+- Definições personalizadas não são migradas nem guardadas. Não há catálogo de DID OEM, cobertura universal ou garantia de suporte.
+- Mode 02 continua pendente até haver especificação SAE/ISO autorizada ou fixtures verificadas para número de frame e payload.
+- F22.05, F22.06, F22.08 e F22.09 continuam incompletas. Tauri permanece operativo; não houve merge, cutover, publicação ou acesso a veículo.
+
+## Revalidação local — 03/12/2026
+
+Na árvore de trabalho da branch `codex/slint-custom-pid-read`, sobre o HEAD base `c26724803bc8d517cc03ed9ac46956fe0597eac2`, repetiram-se os gates Windows para o estado atual do código:
+
+- Rustfmt do backend, core e preview Slint — passou.
+- `cargo test --manifest-path backend/Cargo.toml --locked` — 317 core + 9 bridge passaram; `cargo test --manifest-path backend/core/Cargo.toml --locked` — 317 core + 2 headless passaram; `cargo test --manifest-path experiments/slint-preview/Cargo.toml --locked` — 77 passaram.
+- Clippy estrito (`--all-targets --locked -- -D warnings`) no backend, core e preview — passou. O manifesto do core continua a emitir os três avisos preexistentes de dependências não usadas (`once_cell`, `regex`, `tokio`).
+- `cargo build --manifest-path backend/Cargo.toml --release --locked` — passou, mantendo o host Tauri compilável.
+- `cargo run --manifest-path experiments/slint-preview/Cargo.toml --release --locked -- --smoke-test` — passou; a janela nativa iniciou e encerrou no fluxo sintético offline.
+- `python -m unittest discover -s scripts/tests -p 'test_*.py' -v` — 13 passaram; `python scripts/check_house_rules.py` e `git diff --check` passaram.
+
+Estes resultados são locais em Windows. Continuam por executar CI Linux/Windows neste HEAD, revisão independente, inspeção visual/teclado/leitor de ecrã e aceitação por hardware. O smoke é sintético; não houve acesso a adaptador ou veículo. O build Tauri é de desenvolvimento, não é instalador nem prova de upgrade/rollback. Tauri permanece operativo; sem merge, cutover ou remoção do legado.

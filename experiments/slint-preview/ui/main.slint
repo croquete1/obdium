@@ -1,4 +1,4 @@
-import { Palette, Button, CheckBox, ComboBox, HorizontalBox, ScrollView, VerticalBox } from "std-widgets.slint";
+import { Palette, Button, CheckBox, ComboBox, HorizontalBox, LineEdit, ScrollView, VerticalBox } from "std-widgets.slint";
 import { WorkbenchTheme, WorkbenchHeading } from "workbench-theme.slint";
 
 struct LiveTrend {
@@ -38,6 +38,38 @@ export enum LiveChartInstructionKind {
 struct EcuVinRow {
     source: string,
     value: string,
+}
+
+export enum CustomPidInputStatus {
+    none,
+    name,
+    did,
+    data-length,
+    formula,
+    unit,
+    source,
+}
+
+export enum CustomPidDisplayStatus {
+    none,
+    observed,
+    adapter-no-data,
+    no-ecu-reply,
+}
+
+export enum CustomPidResultKind {
+    value,
+    negative-response,
+    no-reply,
+}
+
+struct CustomPidResultRow {
+    source: string,
+    value: string,
+    unit: string,
+    payload: string,
+    negative-response: string,
+    kind: CustomPidResultKind,
 }
 
 export enum DtcResultKind {
@@ -369,6 +401,32 @@ export component PreviewWindow inherits Window {
     in property <bool> vin-age-singular: false;
     in property <[EcuVinRow]> vin-replies;
     in property <[string]> vin-missing-sources;
+    in-out property <string> custom-pid-name: "";
+    in-out property <string> custom-pid-did: "";
+    in-out property <string> custom-pid-data-length: "1";
+    in-out property <string> custom-pid-formula: "";
+    in-out property <int> custom-pid-unit-index: 0;
+    in-out property <string> custom-pid-source: "";
+    in property <CustomPidInputStatus> custom-pid-input-status-key: CustomPidInputStatus.none;
+    out property <string> custom-pid-input-status: custom-pid-input-status-text(root.custom-pid-input-status-key);
+    in property <bool> custom-pid-read-available: false;
+    in property <CustomPidDisplayStatus> custom-pid-display-status-key: CustomPidDisplayStatus.none;
+    out property <string> custom-pid-display-status: custom-pid-display-status-text(root.custom-pid-display-status-key);
+    in property <bool> custom-pid-result-present: false;
+    in property <string> custom-pid-result-name: "";
+    in property <string> custom-pid-result-did: "";
+    in property <string> custom-pid-result-source: "";
+    in property <string> custom-pid-result-formula: "";
+    in property <string> custom-pid-result-data-length: "";
+    in property <[CustomPidResultRow]> custom-pid-result-rows;
+    out property <int> custom-pid-result-row-count: root.custom-pid-result-rows.length;
+    out property <string> custom-pid-result-heading: @tr("User-defined: {} (Mode 22 DID {})", root.custom-pid-result-name, root.custom-pid-result-did);
+    out property <string> custom-pid-result-provenance: @tr("Source: {}", root.custom-pid-result-source);
+    out property <string> custom-pid-result-definition: @tr("Formula: {}; data bytes: {}", root.custom-pid-result-formula, root.custom-pid-result-data-length);
+    in property <bool> custom-pid-age-present: false;
+    in property <string> custom-pid-age-value: "";
+    in property <bool> custom-pid-age-singular: false;
+    out property <string> custom-pid-age-description: readiness-age-text(root.custom-pid-age-present, root.custom-pid-age-value, root.custom-pid-age-singular);
     in property <string> diagnostic-preview: "";
     in property <[string]> sensor-names;
     in property <int> sensor-index: -1;
@@ -553,6 +611,51 @@ export component PreviewWindow inherits Window {
             return @tr("{}: PID 01 unsupported", row.source);
         }
         return "";
+    }
+
+    pure function custom-pid-input-status-text(status: CustomPidInputStatus) -> string {
+        if (status == CustomPidInputStatus.name) {
+            return @tr("Enter a name of at most 64 characters.");
+        }
+        if (status == CustomPidInputStatus.did) {
+            return @tr("DID must be exactly four hexadecimal digits.");
+        }
+        if (status == CustomPidInputStatus.data-length) {
+            return @tr("Data byte count must be between 1 and 5.");
+        }
+        if (status == CustomPidInputStatus.formula) {
+            return @tr("Formula must use available bytes A-E and bounded arithmetic only.");
+        }
+        if (status == CustomPidInputStatus.unit) {
+            return @tr("Select a supported output unit.");
+        }
+        if (status == CustomPidInputStatus.source) {
+            return @tr("Enter the source or reference for this definition.");
+        }
+        return "";
+    }
+
+    pure function custom-pid-display-status-text(status: CustomPidDisplayStatus) -> string {
+        if (status == CustomPidDisplayStatus.observed) {
+            return @tr("ECU responses observed");
+        }
+        if (status == CustomPidDisplayStatus.adapter-no-data) {
+            return @tr("Adapter reported no data");
+        }
+        if (status == CustomPidDisplayStatus.no-ecu-reply) {
+            return @tr("No ECU replied");
+        }
+        return "";
+    }
+
+    pure function custom-pid-result-row-text(row: CustomPidResultRow) -> string {
+        if (row.kind == CustomPidResultKind.value) {
+            return @tr("{}: {} {} — raw: {}", row.source, row.value, row.unit, row.payload);
+        }
+        if (row.kind == CustomPidResultKind.negative-response) {
+            return @tr("{}: negative response NRC 0x{} — raw: {}", row.source, row.negative-response, row.payload);
+        }
+        return @tr("{}: no reply", row.source);
     }
 
     pure function readiness-age-text(present: bool, value: string, singular: bool) -> string {
@@ -1014,6 +1117,7 @@ export component PreviewWindow inherits Window {
     callback read-dtcs(int);
     callback read-readiness();
     callback read-vin();
+    callback read-custom-pid(string, string, string, string, int, string);
     callback disconnect-adapter();
     callback cancel-operation();
     callback scan-ports();
@@ -1482,6 +1586,134 @@ export component PreviewWindow inherits Window {
                             }
                             if root.native-readiness-age-present : Text {
                                 text: root.native-readiness-age-description;
+                                wrap: word-wrap;
+                            }
+                        }
+                        Rectangle { height: 1px; background: WorkbenchTheme.border; }
+                        Text {
+                            text: @tr("User-defined Mode 22 PID — unverified");
+                            font-size: 18px;
+                        }
+                        Text {
+                            text: @tr("A single read is sent only after you press the button. The app does not verify OEM support or the definition source.");
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: @tr("Definitions are used only for this read and are not saved.");
+                            color: WorkbenchTheme.foreground;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            padding: 0px;
+                            spacing: 8px;
+                            VerticalBox {
+                                horizontal-stretch: 2;
+                                spacing: 3px;
+                                Text { text: @tr("Name"); }
+                                LineEdit {
+                                    text <=> root.custom-pid-name;
+                                    accessible-role: text-input;
+                                    accessible-label: @tr("Custom PID name");
+                                }
+                            }
+                            VerticalBox {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                Text { text: @tr("DID (four hex digits)"); }
+                                LineEdit {
+                                    text <=> root.custom-pid-did;
+                                    accessible-role: text-input;
+                                    accessible-label: @tr("Mode 22 data identifier");
+                                }
+                            }
+                            VerticalBox {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                Text { text: @tr("Data bytes (1–5)"); }
+                                LineEdit {
+                                    text <=> root.custom-pid-data-length;
+                                    accessible-role: text-input;
+                                    accessible-label: @tr("Expected response data byte count");
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            padding: 0px;
+                            spacing: 8px;
+                            VerticalBox {
+                                horizontal-stretch: 2;
+                                spacing: 3px;
+                                Text { text: @tr("Formula using A-E"); }
+                                LineEdit {
+                                    text <=> root.custom-pid-formula;
+                                    accessible-role: text-input;
+                                    accessible-label: @tr("Formula using response bytes A to E");
+                                }
+                            }
+                            VerticalBox {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                Text { text: @tr("Output unit"); }
+                                ComboBox {
+                                    model: [@tr("Select unit"), "RPM", "°C", "°F", "km/h", "mph", "kPa", "Pa", "V", "%", "ratio", "s", "h", "mins", "km", "m", "mA", "L/h", "Nm", "Kg/s", "ppm", "mg/stroke", "PSI", "mi", "ft", "gal/h", "ft-lb"];
+                                    current-index <=> root.custom-pid-unit-index;
+                                    accessible-role: combobox;
+                                    accessible-label: @tr("Custom PID output unit");
+                                }
+                            }
+                        }
+                        VerticalBox {
+                            spacing: 3px;
+                            Text { text: @tr("Source or reference"); }
+                            LineEdit {
+                                text <=> root.custom-pid-source;
+                                accessible-role: text-input;
+                                accessible-label: @tr("Definition source or reference");
+                            }
+                        }
+                        Button {
+                            text: @tr("Read custom PID once");
+                            primary: true;
+                            enabled: (root.workbench-page == 2) && root.custom-pid-read-available;
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => {
+                                root.read-custom-pid(
+                                    root.custom-pid-name,
+                                    root.custom-pid-did,
+                                    root.custom-pid-data-length,
+                                    root.custom-pid-formula,
+                                    root.custom-pid-unit-index,
+                                    root.custom-pid-source
+                                );
+                            }
+                        }
+                        if root.custom-pid-input-status-key != CustomPidInputStatus.none : Text {
+                            text: root.custom-pid-input-status;
+                            color: WorkbenchTheme.error;
+                            wrap: word-wrap;
+                        }
+                        if root.custom-pid-result-present : VerticalBox {
+                            spacing: 4px;
+                            Text {
+                                text: root.custom-pid-result-heading;
+                                font-size: 16px;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: root.custom-pid-display-status;
+                                color: root.custom-pid-display-status-key == CustomPidDisplayStatus.observed ? WorkbenchTheme.foreground : WorkbenchTheme.warning;
+                                wrap: word-wrap;
+                            }
+                            Text { text: root.custom-pid-result-definition; wrap: word-wrap; }
+                            Text { text: root.custom-pid-result-provenance; wrap: word-wrap; }
+                            for row in root.custom-pid-result-rows : Text {
+                                text: root.custom-pid-result-row-text(row);
+                                color: row.kind == CustomPidResultKind.value ? WorkbenchTheme.foreground : WorkbenchTheme.warning;
+                                wrap: word-wrap;
+                            }
+                            if root.custom-pid-age-present : Text {
+                                text: root.custom-pid-age-description;
                                 wrap: word-wrap;
                             }
                         }

@@ -1,6 +1,7 @@
 pub mod adapter_connection;
 pub mod adapter_discovery;
 mod cmd;
+pub mod custom_pid;
 pub mod diagnostic_session;
 pub mod diagnostic_worker;
 pub mod dicts;
