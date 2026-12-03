@@ -1,7 +1,7 @@
 use serialport::SerialPort;
 use sqlite::State;
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::str::{self, FromStr};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,6 +17,7 @@ use crate::protocol::{
     parse_can_probes, parse_reported_protocol, validate_selection_ack, CanProbe, LegacyProbe,
     ObdProtocol, ProtocolEvidence, ProtocolSelection, ReportedProtocol,
 };
+use crate::replay::ReplaySnapshotState;
 use crate::response::Response;
 use crate::runtime_paths::RuntimePaths;
 use crate::scalar::{Scalar, Unit, UnitPreferences};
@@ -39,6 +40,24 @@ pub enum SensorNumber {
     Sensor6,
     Sensor7,
     Sensor8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum ReplayError {
+    #[error("Could not read the replay recording ({0:?})")]
+    RecordingIo(io::ErrorKind),
+    #[error("Replay recording is invalid or exceeds its size limit")]
+    InvalidRecording,
+    #[error("Replay recording contains an invalid entry")]
+    InvalidSchema,
+    #[error("No recorded entry has this request payload")]
+    RequestNotRecorded,
+    #[error("Recorded entries for this payload use a different command type")]
+    CommandTypeMismatch,
+    #[error("This request's recorded response sequence is exhausted")]
+    EndOfRequestStream,
+    #[error("Recorded PID response is invalid")]
+    InvalidResponse,
 }
 
 #[derive(Debug, Error)]
@@ -98,6 +117,8 @@ pub enum Error {
     ReplyDeadlineExceeded,
     #[error("Diagnostic session cancelled")]
     Cancelled,
+    #[error(transparent)]
+    Replay(#[from] ReplayError),
 }
 
 // Limit a single adapter reply to avoid unbounded allocation if its prompt is lost.
@@ -392,8 +413,8 @@ pub struct OBD {
     default_requests_path: PathBuf,
     pub(crate) record_requests: bool,
     pub(crate) replay_requests: bool,
-    pub(crate) replay_cursor: usize,
     pub(crate) replay_mode: ReplayMode,
+    pub(crate) replay_snapshot: ReplaySnapshotState,
 
     pub(crate) unit_preferences: UnitPreferences,
 }
@@ -402,7 +423,7 @@ pub struct OBD {
 pub(crate) enum ReplayMode {
     #[default]
     RandomDemo,
-    Chronological,
+    OrderedByRequest,
 }
 
 #[cfg(test)]
@@ -501,16 +522,17 @@ impl OBD {
         if port == "DEMO MODE" {
             // No connection required
             self.replay_requests = true;
-            self.replay_cursor = 0;
+            self.record_requests = false;
             self.replay_mode = ReplayMode::RandomDemo;
+            self.replay_snapshot = ReplaySnapshotState::Unloaded;
             self.connection = Some(Box::new(DummySerialPort));
 
             return Ok(());
         }
 
         self.replay_requests = false;
-        self.replay_cursor = 0;
         self.replay_mode = ReplayMode::RandomDemo;
+        self.replay_snapshot = ReplaySnapshotState::Unloaded;
         self.record_requests = false;
 
         let selection =
@@ -681,7 +703,7 @@ impl OBD {
             // Ensure the intiialization is 100% valid.
 
             let response = if self.replay_requests {
-                self.get_recorded_response(&command)
+                self.get_recorded_response(&command)?
             } else {
                 self.send_command(&mut command)
                     .map_err(|error| match error {
@@ -1259,7 +1281,13 @@ impl OBD {
         };
 
         let response = if self.replay_requests {
-            self.get_recorded_response(&request)
+            match self.get_recorded_response(&request) {
+                Ok(response) => response,
+                Err(error) => {
+                    eprintln!("Replay lookup failed: {error}");
+                    Response::with_replay_error(error)
+                }
+            }
         } else {
             self.get_pid_response().unwrap_or(Response::no_data())
         };
@@ -1278,7 +1306,7 @@ impl OBD {
         self.send_command(&mut request)?;
 
         let response = if self.replay_requests {
-            self.get_recorded_response(&request)
+            self.get_recorded_response(&request)?
         } else {
             self.get_at_response()?
         };

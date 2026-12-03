@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::Path;
@@ -5,8 +6,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::{
     cmd::{Command, CommandType},
-    obd::{ReplayMode, OBD},
-    response::Response,
+    obd::{ReplayError, ReplayMode, OBD},
+    response::{is_explicit_no_data, Response},
 };
 use rand::seq::IndexedRandom;
 use serde_json::{json, Value};
@@ -14,6 +15,28 @@ use serde_json::{json, Value};
 const MAX_REQUEST_RECORDING_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_TEMP_FILE_ATTEMPTS: usize = 8;
 static NEXT_TEMP_FILE_ID: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Debug)]
+pub(crate) struct ReplayEntry {
+    request: String,
+    request_type: Option<CommandType>,
+    response: String,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct ReplaySnapshot {
+    entries: Vec<ReplayEntry>,
+    indices_by_request: HashMap<String, Vec<usize>>,
+    next_by_request: HashMap<(String, CommandType), usize>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) enum ReplaySnapshotState {
+    #[default]
+    Unloaded,
+    Loaded(ReplaySnapshot),
+    Failed(ReplayError),
+}
 
 impl OBD {
     pub fn record_requests_to_default(&mut self, state: bool) {
@@ -36,6 +59,12 @@ impl OBD {
     }
 
     fn enable_request_recording(&mut self, path: std::path::PathBuf) {
+        if self.replay_requests {
+            self.record_requests = false;
+            eprintln!("Request recording cannot be enabled during replay");
+            return;
+        }
+
         self.record_requests = match open_recording_file(&path).and_then(|file| {
             drop(file);
             read_request_entries(&path).map(|_| ())
@@ -55,10 +84,11 @@ impl OBD {
         self.set_replay_requests(state, ReplayMode::RandomDemo);
     }
 
-    /// Replay recorded responses in their original order.
-    pub fn replay_requests_in_recorded_order(&mut self, state: bool) {
+    /// Replay each request's responses in their recorded order.
+    /// Different request types advance independently; this is not global chronology.
+    pub fn replay_requests_per_request_in_recorded_order(&mut self, state: bool) {
         let mode = if state {
-            ReplayMode::Chronological
+            ReplayMode::OrderedByRequest
         } else {
             ReplayMode::RandomDemo
         };
@@ -72,7 +102,7 @@ impl OBD {
         }
 
         self.replay_requests = state;
-        self.replay_cursor = 0;
+        self.replay_snapshot = ReplaySnapshotState::Unloaded;
         self.replay_mode = mode;
         println!("Replaying requests: {state:?}");
     }
@@ -108,89 +138,204 @@ impl OBD {
         write_file_atomically(&self.requests_path, &serialized)
     }
 
-    pub(crate) fn get_recorded_response(&mut self, request: &Command) -> Response {
-        let contents_json = match read_request_entries(&self.requests_path) {
-            Ok(entries) => entries,
-            Err(_) => return Response::no_data(),
+    pub(crate) fn get_recorded_response(
+        &mut self,
+        request: &Command,
+    ) -> Result<Response, ReplayError> {
+        self.ensure_replay_snapshot();
+        let snapshot = match &mut self.replay_snapshot {
+            ReplaySnapshotState::Loaded(snapshot) => snapshot,
+            ReplaySnapshotState::Failed(error) => return Err(*error),
+            ReplaySnapshotState::Unloaded => return Err(ReplayError::InvalidRecording),
         };
-
-        if contents_json.is_empty() {
-            return Response::no_data();
-        }
 
         let request_payload = request.as_string();
-        let request_type = json!(request.command_type());
-        let pid_command_type = json!(CommandType::PIDCommand);
-        let value = match self.replay_mode {
-            ReplayMode::RandomDemo => {
-                let matching_entries: Vec<&Value> = contents_json
-                    .iter()
-                    .filter(|value| matches_request(value, &request_payload, &request_type))
-                    .collect();
-                matching_entries.choose(&mut rand::rng()).copied()
-            }
-            ReplayMode::Chronological => {
-                let next_index = self.replay_cursor;
-                contents_json
+        let request_type = *request.command_type();
+        let candidate_indices = snapshot
+            .indices_by_request
+            .get(&request_payload)
+            .ok_or(ReplayError::RequestNotRecorded)?;
+        if !candidate_indices
+            .iter()
+            .any(|&index| matches_request(&snapshot.entries[index], &request_payload, request_type))
+        {
+            return Err(ReplayError::CommandTypeMismatch);
+        }
+
+        let selected_index = match self.replay_mode {
+            ReplayMode::RandomDemo => candidate_indices
+                .iter()
+                .copied()
+                .filter(|&index| {
+                    matches_request(&snapshot.entries[index], &request_payload, request_type)
+                })
+                .collect::<Vec<_>>()
+                .choose(&mut rand::rng())
+                .copied()
+                .ok_or(ReplayError::CommandTypeMismatch)?,
+            ReplayMode::OrderedByRequest => {
+                let key = (request_payload.clone(), request_type);
+                let start = snapshot
+                    .next_by_request
+                    .get(&key)
+                    .copied()
+                    .unwrap_or_default();
+                let (position, index) = candidate_indices
                     .iter()
                     .enumerate()
-                    .skip(next_index)
-                    .find(|(_, value)| matches_request(value, &request_payload, &request_type))
-                    .map(|(index, value)| {
-                        self.replay_cursor = index.saturating_add(1);
-                        value
+                    .skip(start)
+                    .find(|(_, &index)| {
+                        matches_request(&snapshot.entries[index], &request_payload, request_type)
                     })
+                    .map(|(position, &index)| (position, index))
+                    .ok_or(ReplayError::EndOfRequestStream)?;
+                snapshot
+                    .next_by_request
+                    .insert(key, position.saturating_add(1));
+                index
             }
         };
-        let Some(value) = value else {
-            return Response::no_data();
-        };
 
-        let Some(escaped_response) = value["response"].as_str() else {
-            return Response::no_data();
-        };
-        if value["request_type"] == pid_command_type {
-            return self
-                .parse_pid_response(escaped_response)
-                .unwrap_or(Response::no_data());
+        let recorded_type = snapshot.entries[selected_index].request_type;
+        let recorded_response = snapshot.entries[selected_index].response.clone();
+        if is_explicit_no_data(&recorded_response) {
+            return Ok(Response::no_data());
         }
-        Response::new(escaped_response.to_string(), escaped_response.to_string())
+
+        // Old recordings omit request_type. Their parser is selected from the
+        // validated command that matched the stored request payload.
+        if recorded_type.unwrap_or(request_type) == CommandType::PIDCommand {
+            return self
+                .parse_pid_response(&recorded_response)
+                .map_err(|_| ReplayError::InvalidResponse);
+        }
+
+        Ok(Response::new(recorded_response.clone(), recorded_response))
+    }
+
+    fn ensure_replay_snapshot(&mut self) {
+        if !matches!(self.replay_snapshot, ReplaySnapshotState::Unloaded) {
+            return;
+        }
+
+        self.replay_snapshot = match load_replay_snapshot(&self.requests_path) {
+            Ok(snapshot) => ReplaySnapshotState::Loaded(snapshot),
+            Err(error) => ReplaySnapshotState::Failed(error),
+        };
     }
 }
 
-fn matches_request(value: &Value, request_payload: &str, request_type: &Value) -> bool {
-    if value["request"].as_str() != Some(request_payload) {
-        return false;
+fn matches_request(entry: &ReplayEntry, request_payload: &str, request_type: CommandType) -> bool {
+    let command_type_matches = match entry.request_type {
+        Some(recorded_type) => recorded_type == request_type,
+        None => true,
+    };
+    entry.request == request_payload && command_type_matches
+}
+
+fn load_replay_snapshot(path: &Path) -> Result<ReplaySnapshot, ReplayError> {
+    let values = read_request_values(path)?;
+    let entries = values
+        .into_iter()
+        .map(parse_replay_entry)
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut indices_by_request: HashMap<String, Vec<usize>> = HashMap::new();
+    for (index, entry) in entries.iter().enumerate() {
+        indices_by_request
+            .entry(entry.request.clone())
+            .or_default()
+            .push(index);
+    }
+    Ok(ReplaySnapshot {
+        entries,
+        indices_by_request,
+        next_by_request: HashMap::new(),
+    })
+}
+
+fn parse_replay_entry(value: Value) -> Result<ReplayEntry, ReplayError> {
+    validate_replay_entry(&value)?;
+    let object = value.as_object().ok_or(ReplayError::InvalidSchema)?;
+    let request = object
+        .get("request")
+        .and_then(Value::as_str)
+        .ok_or(ReplayError::InvalidSchema)?
+        .to_owned();
+    let response = object
+        .get("response")
+        .and_then(Value::as_str)
+        .ok_or(ReplayError::InvalidSchema)?
+        .to_owned();
+    let request_type = match object.get("request_type") {
+        None | Some(Value::Null) => None,
+        Some(value) => {
+            Some(serde_json::from_value(value.clone()).map_err(|_| ReplayError::InvalidSchema)?)
+        }
+    };
+
+    Ok(ReplayEntry {
+        request,
+        request_type,
+        response,
+    })
+}
+
+fn validate_replay_entry(value: &Value) -> Result<(), ReplayError> {
+    let object = value.as_object().ok_or(ReplayError::InvalidSchema)?;
+    let request = object
+        .get("request")
+        .and_then(Value::as_str)
+        .ok_or(ReplayError::InvalidSchema)?;
+    if request.is_empty() || object.get("response").and_then(Value::as_str).is_none() {
+        return Err(ReplayError::InvalidSchema);
     }
 
-    let recorded_type = &value["request_type"];
-    recorded_type.is_null() || recorded_type == request_type
+    match object.get("request_type") {
+        None | Some(Value::Null) => Ok(()),
+        Some(value) => serde_json::from_value::<CommandType>(value.clone())
+            .map(|_| ())
+            .map_err(|_| ReplayError::InvalidSchema),
+    }
 }
 
 fn read_request_entries(path: &Path) -> io::Result<Vec<Value>> {
-    let file = File::open(path)?;
-    if file.metadata()?.len() > MAX_REQUEST_RECORDING_BYTES {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "request recording exceeds its size limit",
-        ));
+    let values = read_request_values(path).map_err(replay_error_to_io)?;
+    values
+        .iter()
+        .try_for_each(validate_replay_entry)
+        .map_err(replay_error_to_io)?;
+    Ok(values)
+}
+
+fn read_request_values(path: &Path) -> Result<Vec<Value>, ReplayError> {
+    let file = File::open(path).map_err(|error| ReplayError::RecordingIo(error.kind()))?;
+    let metadata = file
+        .metadata()
+        .map_err(|error| ReplayError::RecordingIo(error.kind()))?;
+    if metadata.len() > MAX_REQUEST_RECORDING_BYTES {
+        return Err(ReplayError::InvalidRecording);
     }
 
     let mut contents = Vec::new();
     file.take(MAX_REQUEST_RECORDING_BYTES + 1)
-        .read_to_end(&mut contents)?;
+        .read_to_end(&mut contents)
+        .map_err(|error| ReplayError::RecordingIo(error.kind()))?;
     if contents.len() as u64 > MAX_REQUEST_RECORDING_BYTES {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "request recording exceeds its size limit",
-        ));
+        return Err(ReplayError::InvalidRecording);
     }
     if contents.iter().all(u8::is_ascii_whitespace) {
         return Ok(Vec::new());
     }
 
-    serde_json::from_slice(&contents)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+    serde_json::from_slice(&contents).map_err(|_| ReplayError::InvalidRecording)
+}
+
+fn replay_error_to_io(error: ReplayError) -> io::Error {
+    let kind = match error {
+        ReplayError::RecordingIo(kind) => kind,
+        _ => io::ErrorKind::InvalidData,
+    };
+    io::Error::new(kind, error)
 }
 
 fn open_recording_file(path: &Path) -> io::Result<File> {
@@ -298,12 +443,14 @@ mod tests {
         std::fs::write(&path, contents).expect("write synthetic replay fixture");
         let mut obd = OBD::new();
         obd.requests_path = path;
-        obd.replay_requests_in_recorded_order(true);
+        obd.replay_requests_per_request_in_recorded_order(true);
         (root, obd)
     }
 
     fn formatted_response(obd: &mut OBD, request: &Command) -> Option<String> {
-        obd.get_recorded_response(request).formatted_response
+        obd.get_recorded_response(request)
+            .ok()
+            .and_then(|response| response.formatted_response)
     }
 
     #[test]
@@ -327,16 +474,16 @@ mod tests {
             formatted_response(&mut obd, &request).as_deref(),
             Some("third")
         );
-        assert_eq!(
-            formatted_response(&mut obd, &request).as_deref(),
-            Some("NO DATA")
-        );
+        assert!(matches!(
+            obd.get_recorded_response(&request),
+            Err(ReplayError::EndOfRequestStream)
+        ));
 
         std::fs::remove_dir_all(root).expect("remove temporary replay directory");
     }
 
     #[test]
-    fn unmatched_requests_do_not_advance_the_replay_cursor() {
+    fn unrecorded_request_does_not_consume_a_record() {
         let (root, mut obd) = replay_fixture(json!([
             {"request": "ATI", "request_type": "ATCommand", "response": "first"},
             {"request": "ATDP", "request_type": "ATCommand", "response": "protocol"},
@@ -345,10 +492,10 @@ mod tests {
         let missing = Command::new_at(b"ATZ");
         let request = Command::new_at(b"ATI");
 
-        assert_eq!(
-            formatted_response(&mut obd, &missing).as_deref(),
-            Some("NO DATA")
-        );
+        assert!(matches!(
+            obd.get_recorded_response(&missing),
+            Err(ReplayError::RequestNotRecorded)
+        ));
         assert_eq!(
             formatted_response(&mut obd, &request).as_deref(),
             Some("first")
@@ -364,7 +511,7 @@ mod tests {
     #[test]
     fn matching_payload_with_a_different_recorded_command_type_is_skipped() {
         let (root, mut obd) = replay_fixture(json!([
-            {"request": "ATI", "request_type": "Arbitrary", "response": "wrong type"},
+            {"request": "ATI", "request_type": "PIDCommand", "response": "wrong type"},
             {"request": "ATI", "request_type": "ATCommand", "response": "correct type"}
         ]));
         let request = Command::new_at(b"ATI");
@@ -378,7 +525,21 @@ mod tests {
     }
 
     #[test]
-    fn restarting_replay_resets_the_ordered_cursor() {
+    fn command_type_mismatch_is_distinct_from_missing_payload_and_end_of_stream() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request": "ATI", "request_type": "PIDCommand", "response": "wrong type"}
+        ]));
+
+        assert!(matches!(
+            obd.get_recorded_response(&Command::new_at(b"ATI")),
+            Err(ReplayError::CommandTypeMismatch)
+        ));
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn restarting_replay_resets_ordered_request_streams() {
         let (root, mut obd) = replay_fixture(json!([
             {"request": "ATI", "request_type": "ATCommand", "response": "first"},
             {"request": "ATI", "request_type": "ATCommand", "response": "second"}
@@ -393,8 +554,8 @@ mod tests {
             formatted_response(&mut obd, &request).as_deref(),
             Some("second")
         );
-        obd.replay_requests_in_recorded_order(false);
-        obd.replay_requests_in_recorded_order(true);
+        obd.replay_requests_per_request_in_recorded_order(false);
+        obd.replay_requests_per_request_in_recorded_order(true);
         assert_eq!(
             formatted_response(&mut obd, &request).as_deref(),
             Some("first")
@@ -414,6 +575,165 @@ mod tests {
             formatted_response(&mut obd, &request).as_deref(),
             Some("legacy response")
         );
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn legacy_pid_record_uses_the_requested_pid_parser() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request": "010C", "response": "7E8 04 41 0C 1A F8\r"}
+        ]));
+        obd.connect("DEMO MODE", 0, 0)
+            .expect("synthetic demo connection does not open a port");
+        obd.replay_requests_per_request_in_recorded_order(true);
+
+        let rpm = obd.rpm();
+        assert_eq!(rpm.value, 1726.0);
+        assert_eq!(rpm.unit, crate::scalar::Unit::RPM);
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn interleaved_request_types_keep_independent_recording_order() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request": "010C", "request_type": "PIDCommand", "response": "7E8 04 41 0C 1A F8\r"},
+            {"request": "010D", "request_type": "PIDCommand", "response": "7E8 03 41 0D 32\r"},
+            {"request": "010C", "request_type": "PIDCommand", "response": "7E8 04 41 0C 1B 00\r"}
+        ]));
+        let rpm = Command::new_pid(b"010C");
+        let speed = Command::new_pid(b"010D");
+
+        assert_eq!(
+            formatted_response(&mut obd, &rpm).as_deref(),
+            Some("41 0C 1A F8")
+        );
+        assert_eq!(
+            formatted_response(&mut obd, &rpm).as_deref(),
+            Some("41 0C 1B 00")
+        );
+        assert_eq!(
+            formatted_response(&mut obd, &speed).as_deref(),
+            Some("41 0D 32")
+        );
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn loaded_recording_snapshot_survives_path_replacement() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request": "ATI", "request_type": "ATCommand", "response": "first"},
+            {"request": "ATDP", "request_type": "ATCommand", "response": "protocol"},
+            {"request": "ATI", "request_type": "ATCommand", "response": "pinned second"}
+        ]));
+        let path = obd.requests_path.clone();
+        let replacement_path = root.join("replacement.json");
+        let replacement = serde_json::to_vec(&json!([
+            {"request": "ATI", "request_type": "ATCommand", "response": "replacement first"},
+            {"request": "ATI", "request_type": "ATCommand", "response": "replacement second"}
+        ]))
+        .expect("serialize replacement replay fixture");
+        let request = Command::new_at(b"ATI");
+
+        assert_eq!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("first")
+        );
+        std::fs::write(&replacement_path, replacement).expect("write replacement recording");
+        std::fs::remove_file(&path).expect("remove original recording path");
+        std::fs::rename(&replacement_path, &path).expect("replace recording path");
+
+        assert_eq!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("pinned second")
+        );
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn recorded_no_data_and_missing_response_are_distinct() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request": "010C", "request_type": "PIDCommand", "response": "NO DATA\r"}
+        ]));
+        let request = Command::new_pid(b"010C");
+
+        let response = obd
+            .get_recorded_response(&request)
+            .expect("recorded NO DATA is an observed response");
+        assert_eq!(response.formatted_response.as_deref(), Some("NO DATA"));
+        assert_eq!(response.replay_error(), None);
+        assert!(matches!(
+            obd.get_recorded_response(&request),
+            Err(ReplayError::EndOfRequestStream)
+        ));
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn malformed_schema_is_not_reported_as_missing_vehicle_data() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request": "ATI", "request_type": "unknown", "response": "response"}
+        ]));
+        let request = Command::new_at(b"ATI");
+
+        assert!(matches!(
+            obd.get_recorded_response(&request),
+            Err(ReplayError::InvalidSchema)
+        ));
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn malformed_json_is_a_recording_error() {
+        let root = unique_temp_dir();
+        std::fs::create_dir_all(&root).expect("temporary replay directory");
+        let path = root.join("requests.json");
+        std::fs::write(&path, b"not json").expect("write malformed recording");
+        let mut obd = OBD::new();
+        obd.requests_path = path;
+        obd.replay_requests_per_request_in_recorded_order(true);
+
+        assert!(matches!(
+            obd.get_recorded_response(&Command::new_at(b"ATI")),
+            Err(ReplayError::InvalidRecording)
+        ));
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn query_preserves_the_typed_replay_lookup_error() {
+        let (root, mut obd) = replay_fixture(json!([]));
+        obd.connect("DEMO MODE", 0, 0)
+            .expect("synthetic demo connection does not open a port");
+        obd.replay_requests_per_request_in_recorded_order(true);
+
+        let response = obd.query(Command::new_pid(b"010C"));
+        assert_eq!(
+            response.replay_error(),
+            Some(ReplayError::RequestNotRecorded)
+        );
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn replay_io_failure_has_a_distinct_typed_error() {
+        let root = unique_temp_dir();
+        std::fs::create_dir_all(&root).expect("temporary replay directory");
+        let mut obd = OBD::new();
+        obd.requests_path = root.join("missing.json");
+        obd.replay_requests_per_request_in_recorded_order(true);
+
+        assert!(matches!(
+            obd.get_recorded_response(&Command::new_at(b"ATI")),
+            Err(ReplayError::RecordingIo(io::ErrorKind::NotFound))
+        ));
 
         std::fs::remove_dir_all(root).expect("remove temporary replay directory");
     }
@@ -447,14 +767,25 @@ mod tests {
             formatted_response(&mut obd, &request).as_deref(),
             Some("first")
         );
+        let recording_path = obd.requests_path.clone();
+        let original_recording = std::fs::read(&recording_path).expect("read original recording");
+        obd.replay_requests_per_request_in_recorded_order(false);
+        obd.record_requests(true, recording_path.to_string_lossy().into_owned());
+        assert!(obd.record_requests);
         obd.connect("DEMO MODE", 0, 0)
             .expect("synthetic demo connection does not open a port");
 
         assert_eq!(obd.replay_mode, ReplayMode::RandomDemo);
+        assert!(!obd.record_requests);
         assert!(matches!(
             formatted_response(&mut obd, &request).as_deref(),
             Some("first" | "second")
         ));
+        let _ = obd.rpm();
+        assert_eq!(
+            std::fs::read(&recording_path).expect("read recording after demo query"),
+            original_recording
+        );
 
         std::fs::remove_dir_all(root).expect("remove temporary replay directory");
     }
@@ -552,5 +883,21 @@ mod tests {
         assert_eq!(initial_mode, 0o600);
         assert_eq!(replaced_mode, 0o600);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recording_cannot_be_enabled_while_replay_is_active() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request": "ATI", "request_type": "ATCommand", "response": "recorded"}
+        ]));
+        let path = obd.requests_path.clone();
+        let original = std::fs::read(&path).expect("read original recording");
+
+        obd.record_requests(true, path.to_string_lossy().into_owned());
+
+        assert!(!obd.record_requests);
+        assert_eq!(std::fs::read(&path).expect("read recording"), original);
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
     }
 }
