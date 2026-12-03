@@ -2,6 +2,7 @@ mod diagnostic_view;
 mod ports;
 mod preferences;
 mod recording;
+mod visual_evidence;
 
 use obdium::adapter_connection::{DtcRead, NativeReadError};
 use obdium::adapter_discovery::{ConnectionTarget, SerialPortInventory};
@@ -2213,9 +2214,12 @@ fn start_window_smoke(
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let smoke = std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == "--smoke-test");
+    let mut args = std::env::args_os().skip(1);
+    let mode = args.next();
+    if mode.as_ref().is_some_and(|arg| arg == "--visual-evidence") {
+        return visual_evidence::run(args);
+    }
+    let smoke = mode.is_some_and(|arg| arg == "--smoke-test");
     let runtime_paths = RuntimePaths::for_current_user(resolve_resource_data_dir()?)?;
     if !smoke {
         runtime_paths.ensure_app_data_dir()?;

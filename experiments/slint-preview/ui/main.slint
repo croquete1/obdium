@@ -1020,6 +1020,7 @@ export component PreviewWindow inherits Window {
     private property <int> workbench-page: 1;
     private property <bool> workbench-connection-open: true;
     private property <bool> workbench-navigation-open: true;
+    private property <bool> visual-evidence-chart: false;
 
     // Both pointer activation and keyboard navigation use this single page state.
     function select-workbench-page(page: int) {
@@ -1035,6 +1036,17 @@ export component PreviewWindow inherits Window {
         }
     }
     forward-focus: nav-live;
+
+    // Presentation-only entry point for the isolated visual evidence harness.
+    public function prepare-visual-evidence(page: int, appearance: int, connection-open: bool, navigation-open: bool, chart-fixture: bool) {
+        root.visual-evidence-chart = chart-fixture;
+        root.select-workbench-page(page);
+        root.workbench-connection-open = connection-open;
+        root.workbench-navigation-open = navigation-open;
+        if !navigation-open { navigation-toggle.focus(); }
+        appearance-choice.current-index = appearance;
+        Palette.color-scheme = appearance == 1 ? ColorScheme.light : appearance == 2 ? ColorScheme.dark : ColorScheme.unknown;
+    }
     private property <brush> workbench-status-color:
         (root.native-status-key == UiStatus.native-operation-failed || root.native-status-key == UiStatus.native-worker-unavailable || root.native-status-key == UiStatus.native-adapter-reset || root.native-status-key == UiStatus.native-adapter-buffer-full || root.native-status-key == UiStatus.native-adapter-bus-error || root.native-status-key == UiStatus.native-adapter-can-error || root.native-status-key == UiStatus.native-adapter-data-error || root.native-status-key == UiStatus.native-adapter-rx-error || root.native-status-key == UiStatus.native-adapter-feedback-error || root.native-status-key == UiStatus.native-adapter-stopped) ? WorkbenchTheme.error
         : (root.demo-active || (root.native-status-key == UiStatus.native-connecting || root.native-status-key == UiStatus.native-probing || root.native-status-key == UiStatus.native-reading || root.native-status-key == UiStatus.native-disconnecting || root.native-status-key == UiStatus.native-cancelling || root.native-status-key == UiStatus.native-waiting-for-shutdown || root.native-status-key == UiStatus.native-shutdown-retrying || root.native-status-key == UiStatus.native-shutdown-stopping || root.native-status-key == UiStatus.native-adapter-bus-busy)) ? WorkbenchTheme.warning
@@ -1054,7 +1066,7 @@ export component PreviewWindow inherits Window {
                 padding: 8px;
                 spacing: 10px;
                 Text { text: "OBDium"; color: WorkbenchTheme.header-text; font-size: 21px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
-                Text { text: root.demo-active ? root.synthetic-preview-heading : @tr("Diagnostic workspace"); color: WorkbenchTheme.header-secondary; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 2; }
+                Text { text: root.demo-active || root.visual-evidence-chart ? root.synthetic-preview-heading : @tr("Diagnostic workspace"); color: WorkbenchTheme.header-secondary; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 2; }
             }
         }
         Rectangle {
@@ -1409,11 +1421,11 @@ export component PreviewWindow inherits Window {
                                 wrap: word-wrap;
                             }
                         }
-                        if root.native-active : Text {
+                        if root.native-active || root.visual-evidence-chart : Text {
                             text: @tr("Recent live trend");
                             font-size: 18px;
                         }
-                        if root.native-active : VerticalBox {
+                        if root.native-active || root.visual-evidence-chart : VerticalBox {
                             alignment: start;
                             spacing: 8px;
                             Text {
@@ -1784,7 +1796,7 @@ export component PreviewWindow inherits Window {
                         Rectangle { height: 1px; background: WorkbenchTheme.border; }
                         WorkbenchFormField {
                             label: @tr("Appearance");
-                            ComboBox {
+                            appearance-choice := ComboBox {
                                 preferred-height: WorkbenchTheme.control-height;
                                 enabled: root.workbench-page == 6;
                                 model: [@tr("System"), @tr("Light"), @tr("Dark")];
