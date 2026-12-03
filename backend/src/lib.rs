@@ -1,5 +1,6 @@
 mod cmd;
 pub mod dicts;
+pub mod doip;
 pub mod dtc_transaction;
 pub mod isotp;
 pub mod mid;

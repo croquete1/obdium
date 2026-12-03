@@ -1,0 +1,523 @@
+//! Read-only ISO 13400-2 (DoIP) client over an injected link.
+//! Only UDS ReadDataByIdentifier can be sent. Nothing connects automatically.
+
+use std::io::{self, Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::time::{Duration, Instant};
+
+pub const DOIP_PORT: u16 = 13400;
+
+const HEADER_BYTES: usize = 8;
+const MAX_PAYLOAD_BYTES: usize = 4 + 4095;
+const MAX_IGNORED_MESSAGES: usize = 32;
+
+const GENERIC_NACK: u16 = 0x0000;
+const VEHICLE_ANNOUNCEMENT: u16 = 0x0004;
+const ROUTING_REQUEST: u16 = 0x0005;
+const ROUTING_RESPONSE: u16 = 0x0006;
+const ALIVE_REQUEST: u16 = 0x0007;
+const ALIVE_RESPONSE: u16 = 0x0008;
+const DIAGNOSTIC: u16 = 0x8001;
+const DIAGNOSTIC_ACK: u16 = 0x8002;
+const DIAGNOSTIC_NACK: u16 = 0x8003;
+
+#[derive(Debug, thiserror::Error)]
+pub enum DoipError {
+    #[error("DoIP link failure: {0}")]
+    Io(#[from] io::Error),
+    #[error("DoIP deadline exceeded")]
+    Timeout,
+    #[error("Malformed or unsupported DoIP message")]
+    Malformed,
+    #[error("DoIP address is not a single physical ECU or tester")]
+    InvalidAddress,
+    #[error("Gateway rejected the message header: {0:#04x}")]
+    HeaderRejected(u8),
+    #[error("Routing activation refused: {0:#04x}")]
+    RoutingRefused(u8),
+    #[error("Gateway rejected the diagnostic message: {0:#04x}")]
+    DiagnosticRejected(u8),
+    #[error("ECU negative response: {0:#04x}")]
+    NegativeResponse(u8),
+    #[error("Response does not belong to the requested identifier")]
+    UnexpectedResponse,
+    #[error("Session is closed after an earlier failure")]
+    Closed,
+}
+
+/// Byte link with an absolute deadline for every operation.
+pub trait DoipLink {
+    fn send(&mut self, bytes: &[u8], deadline: Instant) -> Result<(), DoipError>;
+    fn receive(&mut self, buffer: &mut [u8], deadline: Instant) -> Result<(), DoipError>;
+}
+
+fn remaining(deadline: Instant) -> Result<Duration, DoipError> {
+    deadline
+        .checked_duration_since(Instant::now())
+        .filter(|left| !left.is_zero())
+        .ok_or(DoipError::Timeout)
+}
+
+fn io_error(error: io::Error) -> DoipError {
+    match error.kind() {
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => DoipError::Timeout,
+        _ => DoipError::Io(error),
+    }
+}
+
+impl DoipLink for TcpStream {
+    fn send(&mut self, bytes: &[u8], deadline: Instant) -> Result<(), DoipError> {
+        self.set_write_timeout(Some(remaining(deadline)?))?;
+        self.write_all(bytes).map_err(io_error)
+    }
+
+    fn receive(&mut self, buffer: &mut [u8], deadline: Instant) -> Result<(), DoipError> {
+        let mut filled = 0;
+        while filled < buffer.len() {
+            // Renew per read, so a slow peer cannot extend the total deadline.
+            self.set_read_timeout(Some(remaining(deadline)?))?;
+            match self.read(&mut buffer[filled..]) {
+                Ok(0) => return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into()),
+                Ok(count) => filled += count,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(io_error(error)),
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Protocol generation, sent in every header and required in every reply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DoipVersion {
+    Iso2012,
+    Iso2019,
+}
+
+impl DoipVersion {
+    fn byte(self) -> u8 {
+        match self {
+            Self::Iso2012 => 0x02,
+            Self::Iso2019 => 0x03,
+        }
+    }
+}
+
+/// Identity reported by a gateway, not proof of its diagnostic capability.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VehicleAnnouncement {
+    /// `None` when the gateway has no valid VIN to report.
+    pub vin: Option<String>,
+    pub logical_address: u16,
+    pub entity_id: [u8; 6],
+}
+
+impl VehicleAnnouncement {
+    /// Parse one complete UDP vehicle identification response.
+    pub fn parse(version: DoipVersion, datagram: &[u8]) -> Result<Self, DoipError> {
+        let (header, payload) = datagram
+            .split_first_chunk::<HEADER_BYTES>()
+            .ok_or(DoipError::Malformed)?;
+        let (kind, length) = parse_header(version, header)?;
+        // Optional trailing byte: VIN/GID synchronization status.
+        if kind != VEHICLE_ANNOUNCEMENT
+            || length != payload.len()
+            || !matches!(payload.len(), 32 | 33)
+        {
+            return Err(DoipError::Malformed);
+        }
+        let vin = std::str::from_utf8(&payload[..17])
+            .ok()
+            .filter(|vin| vin.bytes().all(|byte| byte.is_ascii_alphanumeric()))
+            .map(str::to_owned);
+        let mut entity_id = [0; 6];
+        entity_id.copy_from_slice(&payload[19..25]);
+        Ok(Self {
+            vin,
+            logical_address: word(payload, 17),
+            entity_id,
+        })
+    }
+}
+
+fn word(bytes: &[u8], at: usize) -> u16 {
+    u16::from_be_bytes([bytes[at], bytes[at + 1]])
+}
+
+fn parse_header(
+    version: DoipVersion,
+    header: &[u8; HEADER_BYTES],
+) -> Result<(u16, usize), DoipError> {
+    let length = u32::from_be_bytes([header[4], header[5], header[6], header[7]]);
+    let length = usize::try_from(length).map_err(|_| DoipError::Malformed)?;
+    if header[0] != version.byte() || header[1] != !header[0] || length > MAX_PAYLOAD_BYTES {
+        return Err(DoipError::Malformed);
+    }
+    Ok((word(header, 2), length))
+}
+
+fn is_tester(address: u16) -> bool {
+    (0x0e00..=0x0fff).contains(&address)
+}
+
+fn is_ecu(address: u16) -> bool {
+    // E000..=E3FF are functional groups, never a single ECU.
+    (0x0001..=0x0dff).contains(&address) || (0x1000..=0x7fff).contains(&address)
+}
+
+/// One activated tester session. Any ambiguous failure closes it, so a late
+/// reply can never be attributed to a newer request.
+pub struct DoipClient<L: DoipLink> {
+    link: L,
+    version: DoipVersion,
+    tester: u16,
+    timeout: Duration,
+    open: bool,
+}
+
+impl DoipClient<TcpStream> {
+    /// Connect to an address the operator explicitly selected.
+    pub fn connect(
+        address: SocketAddr,
+        version: DoipVersion,
+        tester: u16,
+        timeout: Duration,
+    ) -> Result<Self, DoipError> {
+        let stream = TcpStream::connect_timeout(&address, timeout).map_err(io_error)?;
+        Self::activate(stream, version, tester, timeout)
+    }
+}
+
+impl<L: DoipLink> DoipClient<L> {
+    /// Request default routing activation. Activation that needs authentication
+    /// or in-vehicle confirmation is refused, never bypassed.
+    pub fn activate(
+        link: L,
+        version: DoipVersion,
+        tester: u16,
+        timeout: Duration,
+    ) -> Result<Self, DoipError> {
+        if !is_tester(tester) {
+            return Err(DoipError::InvalidAddress);
+        }
+        let mut client = Self {
+            link,
+            version,
+            tester,
+            timeout,
+            open: true,
+        };
+        let deadline = client.deadline()?;
+        let [high, low] = tester.to_be_bytes();
+        client.send(ROUTING_REQUEST, &[high, low, 0, 0, 0, 0, 0], deadline)?;
+        let payload = client.expect(ROUTING_RESPONSE, deadline)?;
+        if !matches!(payload.len(), 9 | 13) || word(&payload, 0) != tester {
+            return Err(DoipError::Malformed);
+        }
+        match payload[4] {
+            0x10 => Ok(client),
+            code => Err(DoipError::RoutingRefused(code)),
+        }
+    }
+
+    /// Read one identifier and return the complete positive UDS response.
+    pub fn read_data(&mut self, ecu: u16, did: u16) -> Result<Vec<u8>, DoipError> {
+        if !is_ecu(ecu) {
+            return Err(DoipError::InvalidAddress);
+        }
+        if !self.open {
+            return Err(DoipError::Closed);
+        }
+        let result = self.exchange(ecu, did);
+        // A final refusal completes the exchange; anything else leaves it open.
+        self.open = matches!(
+            result,
+            Ok(_) | Err(DoipError::NegativeResponse(_) | DoipError::DiagnosticRejected(_))
+        );
+        result
+    }
+
+    fn exchange(&mut self, ecu: u16, did: u16) -> Result<Vec<u8>, DoipError> {
+        let deadline = self.deadline()?;
+        let [did_high, did_low] = did.to_be_bytes();
+        let mut request = Vec::with_capacity(7);
+        request.extend(self.tester.to_be_bytes());
+        request.extend(ecu.to_be_bytes());
+        request.extend([0x22, did_high, did_low]);
+        self.send(DIAGNOSTIC, &request, deadline)?;
+
+        let mut acknowledged = false;
+        for _ in 0..MAX_IGNORED_MESSAGES {
+            let (kind, payload) = self.receive(deadline)?;
+            if !matches!(kind, DIAGNOSTIC | DIAGNOSTIC_ACK | DIAGNOSTIC_NACK)
+                || payload.len() < 5
+                || word(&payload, 0) != ecu
+                || word(&payload, 2) != self.tester
+            {
+                return Err(DoipError::UnexpectedResponse);
+            }
+            match (kind, &payload[4..]) {
+                (DIAGNOSTIC_ACK, [0, ..]) if !acknowledged => acknowledged = true,
+                (DIAGNOSTIC_NACK, [code, ..]) if !acknowledged => {
+                    return Err(DoipError::DiagnosticRejected(*code));
+                }
+                // The ECU is still working: keep the original deadline.
+                (DIAGNOSTIC, [0x7f, 0x22, 0x78]) if acknowledged => {}
+                (DIAGNOSTIC, [0x7f, 0x22, code]) if acknowledged => {
+                    return Err(DoipError::NegativeResponse(*code));
+                }
+                (DIAGNOSTIC, [0x62, high, low, _, ..])
+                    if acknowledged && [*high, *low] == [did_high, did_low] =>
+                {
+                    return Ok(payload[4..].to_vec());
+                }
+                _ => return Err(DoipError::UnexpectedResponse),
+            }
+        }
+        Err(DoipError::UnexpectedResponse)
+    }
+
+    fn deadline(&self) -> Result<Instant, DoipError> {
+        Instant::now()
+            .checked_add(self.timeout)
+            .ok_or(DoipError::Timeout)
+    }
+
+    fn send(&mut self, kind: u16, payload: &[u8], deadline: Instant) -> Result<(), DoipError> {
+        let length = u32::try_from(payload.len()).map_err(|_| DoipError::Malformed)?;
+        let version = self.version.byte();
+        let mut message = Vec::with_capacity(HEADER_BYTES + payload.len());
+        message.extend([version, !version]);
+        message.extend(kind.to_be_bytes());
+        message.extend(length.to_be_bytes());
+        message.extend(payload);
+        self.link.send(&message, deadline)
+    }
+
+    fn expect(&mut self, expected: u16, deadline: Instant) -> Result<Vec<u8>, DoipError> {
+        match self.receive(deadline)? {
+            (kind, payload) if kind == expected => Ok(payload),
+            _ => Err(DoipError::UnexpectedResponse),
+        }
+    }
+
+    /// Next message, answering alive checks so the gateway keeps the session.
+    fn receive(&mut self, deadline: Instant) -> Result<(u16, Vec<u8>), DoipError> {
+        for _ in 0..MAX_IGNORED_MESSAGES {
+            let mut header = [0; HEADER_BYTES];
+            self.link.receive(&mut header, deadline)?;
+            let (kind, length) = parse_header(self.version, &header)?;
+            let mut payload = vec![0; length];
+            self.link.receive(&mut payload, deadline)?;
+            match (kind, payload.as_slice()) {
+                (GENERIC_NACK, [code]) => return Err(DoipError::HeaderRejected(*code)),
+                (GENERIC_NACK, _) => return Err(DoipError::Malformed),
+                (ALIVE_REQUEST, []) => {
+                    let tester = self.tester.to_be_bytes();
+                    self.send(ALIVE_RESPONSE, &tester, deadline)?;
+                }
+                _ => return Ok((kind, payload)),
+            }
+        }
+        Err(DoipError::UnexpectedResponse)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+
+    const TESTER: u16 = 0x0e80;
+    const ECU: u16 = 0x1001;
+    const ACTIVE: [u8; 9] = [0x0e, 0x80, 0x10, 0x00, 0x10, 0, 0, 0, 0];
+
+    #[derive(Default)]
+    struct FakeLink {
+        incoming: VecDeque<u8>,
+        sent: Vec<Vec<u8>>,
+    }
+
+    impl DoipLink for FakeLink {
+        fn send(&mut self, bytes: &[u8], _deadline: Instant) -> Result<(), DoipError> {
+            self.sent.push(bytes.to_vec());
+            Ok(())
+        }
+
+        fn receive(&mut self, buffer: &mut [u8], _deadline: Instant) -> Result<(), DoipError> {
+            for byte in buffer {
+                *byte = self.incoming.pop_front().ok_or(DoipError::Timeout)?;
+            }
+            Ok(())
+        }
+    }
+
+    fn message(kind: u16, payload: &[u8]) -> Vec<u8> {
+        let mut bytes = vec![0x02, 0xfd];
+        bytes.extend(kind.to_be_bytes());
+        bytes.extend((payload.len() as u32).to_be_bytes());
+        bytes.extend(payload);
+        bytes
+    }
+
+    fn from_ecu(kind: u16, data: &[u8]) -> Vec<u8> {
+        let mut payload = vec![0x10, 0x01, 0x0e, 0x80];
+        payload.extend(data);
+        message(kind, &payload)
+    }
+
+    fn activate(messages: &[Vec<u8>]) -> Result<DoipClient<FakeLink>, DoipError> {
+        let link = FakeLink {
+            incoming: messages.concat().into(),
+            sent: Vec::new(),
+        };
+        DoipClient::activate(link, DoipVersion::Iso2012, TESTER, Duration::from_secs(5))
+    }
+
+    fn client(messages: &[Vec<u8>]) -> DoipClient<FakeLink> {
+        let mut all = vec![message(ROUTING_RESPONSE, &ACTIVE)];
+        all.extend_from_slice(messages);
+        activate(&all).unwrap()
+    }
+
+    #[test]
+    fn reads_one_identifier_with_exact_request_bytes() {
+        let mut c = client(&[
+            from_ecu(DIAGNOSTIC_ACK, &[0]),
+            from_ecu(DIAGNOSTIC, &[0x7f, 0x22, 0x78]),
+            message(ALIVE_REQUEST, &[]),
+            from_ecu(DIAGNOSTIC, &[0x62, 0x12, 0x34, 0x00]),
+        ]);
+        assert_eq!(c.read_data(ECU, 0x1234).unwrap(), [0x62, 0x12, 0x34, 0x00]);
+        let expected = [
+            message(ROUTING_REQUEST, &[0x0e, 0x80, 0, 0, 0, 0, 0]),
+            message(DIAGNOSTIC, &[0x0e, 0x80, 0x10, 0x01, 0x22, 0x12, 0x34]),
+            message(ALIVE_RESPONSE, &[0x0e, 0x80]),
+        ];
+        assert_eq!(c.link.sent, expected);
+    }
+
+    #[test]
+    fn activation_requiring_confirmation_or_refused_is_not_usable() {
+        for code in [0x00, 0x04, 0x11] {
+            let mut payload = ACTIVE;
+            payload[4] = code;
+            assert!(matches!(
+                activate(&[message(ROUTING_RESPONSE, &payload)]),
+                Err(DoipError::RoutingRefused(found)) if found == code
+            ));
+        }
+    }
+
+    #[test]
+    fn final_refusals_are_distinct_and_keep_the_session() {
+        let mut c = client(&[
+            from_ecu(DIAGNOSTIC_ACK, &[0]),
+            from_ecu(DIAGNOSTIC, &[0x7f, 0x22, 0x31]),
+            from_ecu(DIAGNOSTIC_NACK, &[0x06]),
+        ]);
+        assert!(matches!(
+            c.read_data(ECU, 0x1234),
+            Err(DoipError::NegativeResponse(0x31))
+        ));
+        assert!(matches!(
+            c.read_data(ECU, 0x1234),
+            Err(DoipError::DiagnosticRejected(0x06))
+        ));
+    }
+
+    #[test]
+    fn timeout_closes_the_session_before_a_late_reply_can_be_reused() {
+        let mut c = client(&[from_ecu(DIAGNOSTIC_ACK, &[0])]);
+        assert!(matches!(c.read_data(ECU, 0x1234), Err(DoipError::Timeout)));
+        c.link.incoming = [
+            from_ecu(DIAGNOSTIC_ACK, &[0]),
+            from_ecu(DIAGNOSTIC, &[0x62, 0x12, 0x34, 1]),
+        ]
+        .concat()
+        .into();
+        assert!(matches!(c.read_data(ECU, 0x1234), Err(DoipError::Closed)));
+        assert_eq!(c.link.sent.len(), 2);
+    }
+
+    #[test]
+    fn replies_from_another_ecu_or_identifier_are_rejected() {
+        let other_ecu = message(DIAGNOSTIC_ACK, &[0x10, 0x02, 0x0e, 0x80, 0]);
+        let mut c = client(&[other_ecu]);
+        assert!(matches!(
+            c.read_data(ECU, 0x1234),
+            Err(DoipError::UnexpectedResponse)
+        ));
+        let mut c = client(&[
+            from_ecu(DIAGNOSTIC_ACK, &[0]),
+            from_ecu(DIAGNOSTIC, &[0x62, 0x12, 0x35, 1]),
+        ]);
+        assert!(matches!(
+            c.read_data(ECU, 0x1234),
+            Err(DoipError::UnexpectedResponse)
+        ));
+    }
+
+    #[test]
+    fn functional_and_tester_addresses_are_never_sent() {
+        let mut c = client(&[]);
+        for address in [0x0000, TESTER, 0xe000, 0xffff] {
+            assert!(matches!(
+                c.read_data(address, 0x1234),
+                Err(DoipError::InvalidAddress)
+            ));
+        }
+        assert_eq!(c.link.sent.len(), 1);
+    }
+
+    #[test]
+    fn hostile_headers_are_rejected_before_allocation() {
+        let mut oversized = message(ROUTING_RESPONSE, &[]);
+        oversized[4..8].copy_from_slice(&u32::MAX.to_be_bytes());
+        let mut inverse = message(ROUTING_RESPONSE, &ACTIVE);
+        inverse[1] = 0x02;
+        let mut version = message(ROUTING_RESPONSE, &ACTIVE);
+        version[..2].copy_from_slice(&[0x03, 0xfc]);
+        for hostile in [oversized, inverse, version] {
+            assert!(matches!(activate(&[hostile]), Err(DoipError::Malformed)));
+        }
+    }
+
+    #[test]
+    fn announcement_distinguishes_missing_vin() {
+        let mut payload = b"TESTVEHICLE000001".to_vec();
+        payload.extend([0x10, 0x01, 1, 2, 3, 4, 5, 6, 0, 0, 0, 0, 0, 0, 0]);
+        let parse = |payload: &[u8]| {
+            VehicleAnnouncement::parse(
+                DoipVersion::Iso2012,
+                &message(VEHICLE_ANNOUNCEMENT, payload),
+            )
+        };
+        let found = parse(&payload).unwrap();
+        assert_eq!(found.vin.as_deref(), Some("TESTVEHICLE000001"));
+        assert_eq!(found.logical_address, ECU);
+        assert_eq!(found.entity_id, [1, 2, 3, 4, 5, 6]);
+        payload[..17].fill(0xff);
+        assert_eq!(parse(&payload).unwrap().vin, None);
+        assert!(parse(&payload[..31]).is_err());
+    }
+
+    #[test]
+    fn tcp_link_activates_over_loopback() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let gateway = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 15];
+            stream.read_exact(&mut request).unwrap();
+            let reply = message(ROUTING_RESPONSE, &ACTIVE);
+            stream.write_all(&reply).unwrap();
+            request
+        });
+        let timeout = Duration::from_secs(10);
+        let client = DoipClient::connect(address, DoipVersion::Iso2012, TESTER, timeout);
+        assert!(client.is_ok());
+        let expected = message(ROUTING_REQUEST, &[0x0e, 0x80, 0, 0, 0, 0, 0]);
+        assert_eq!(gateway.join().unwrap().to_vec(), expected);
+    }
+}
