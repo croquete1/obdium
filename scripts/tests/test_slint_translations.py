@@ -73,10 +73,11 @@ class SlintTranslationTests(unittest.TestCase):
         panel_layout = source[panel_start:panel_end]
 
         self.assertIn(
-            "width: root.workbench-connection-open ? 310px : 0px;",
+            "width: root.workbench-connection-open ? (root.width < WorkbenchTheme.compact-breakpoint ? WorkbenchTheme.compact-connection-width : WorkbenchTheme.connection-width) : 0px;",
             panel_layout,
         )
         self.assertNotRegex(panel_layout, r"(?m)^\s*(?:min-width|max-width):")
+
 
     def test_workbench_landmarks_have_localized_names_and_stable_ids(self):
         source = UI_PATH.read_text(encoding="utf-8")

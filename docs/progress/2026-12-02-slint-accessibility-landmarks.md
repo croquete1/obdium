@@ -31,3 +31,7 @@ A bancada Slint expõe landmarks nomeados para navegação e conteúdo principal
 ## Limites e rollback
 
 A inspeção foi feita em Windows sem Narrador ou outro leitor de ecrã. Não prova anúncio falado, validação Linux, CI hospedada, revisão independente ou aceitação total F22.06. A implementação não ligou adaptador nem fez alterações aos dados do utilizador. O rollback é reverter a alteração de apresentação, catálogo, regressão e registo de progresso; Tauri permanece operativo.
+
+## Sincronização da bancada — 2026-12-03
+
+Reconciliada a apresentação sobre #131 `9446666c31c3fcc9acfef98ff4685f8bbc62cab6`, preservando a navegação recolhível, foco, atalhos, escalas, capturas e controlos existentes. Mantidos os dois landmarks localizados e a região viva `polite`, bem como as duas regressões originais; adaptado o teste da separação das barras à estrutura multiline. Verificação estrutural em JavaScript sobre o código integral: os três novos identificadores e a região viva presentes, catálogo completo para as chaves estáticas, condições e callbacks existentes inalterados. Python e compilação nativa deste merge ainda não executados localmente; CI exato, leitor de ecrã e aceitação da nova árvore continuam pendentes. Sem merge na main.
