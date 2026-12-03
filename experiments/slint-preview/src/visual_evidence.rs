@@ -1,5 +1,5 @@
 //! Isolated, opt-in window capture: no runtime paths, services or vehicle access.
-use super::{PreviewWindow, UiLanguage, apply_ui_language};
+use super::{apply_ui_language, PreviewWindow, UiLanguage};
 use obdium::live_data::{EcuLiveReading, LivePid, LiveRead};
 use obdium::live_history::LiveHistory;
 use obdium::pid_support::EcuSource;
@@ -34,7 +34,9 @@ fn capture(ui: &PreviewWindow, path: &Path) -> io::Result<()> {
         .map_err(|error| io::Error::other(error.to_string()))?;
     let size = ui.window().size();
     if pixels.width() != size.width || pixels.height() != size.height {
-        return Err(io::Error::other("snapshot size differs from actual window size"));
+        return Err(io::Error::other(
+            "snapshot size differs from actual window size",
+        ));
     }
     let file = std::fs::OpenOptions::new()
         .create_new(true)
@@ -103,7 +105,9 @@ fn populate_chart(ui: &PreviewWindow) {
     ui.set_live_trends(ModelRc::new(VecModel::from(series)));
 }
 
-pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn std::error::Error>> {
+pub(super) fn run(
+    mut args: impl Iterator<Item = OsString>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let path = PathBuf::from(
         args.next()
             .ok_or_else(|| io::Error::other("missing visual evidence output path"))?,
