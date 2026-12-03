@@ -725,6 +725,12 @@ msgstr "Ocultar painel de ligação"
 msgid "Diagnostic workspace"
 msgstr "Bancada de diagnóstico"
 
+msgid "Main navigation"
+msgstr "Navegação principal"
+
+msgid "Main content"
+msgstr "Conteúdo principal"
+
 msgid "Appearance"
 msgstr "Aspeto"
 

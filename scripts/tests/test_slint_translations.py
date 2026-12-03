@@ -78,6 +78,32 @@ class SlintTranslationTests(unittest.TestCase):
         )
         self.assertNotRegex(panel_layout, r"(?m)^\s*(?:min-width|max-width):")
 
+    def test_workbench_landmarks_have_localized_names_and_stable_ids(self):
+        source = UI_PATH.read_text(encoding="utf-8")
+
+        self.assertIn(
+            'accessible-role: navigation;\n'
+            '                accessible-label: @tr("Main navigation");\n'
+            '                accessible-id: "workbench-navigation";',
+            source,
+        )
+        self.assertIn(
+            'accessible-role: main;\n'
+            '                accessible-label: @tr("Main content");\n'
+            '                accessible-id: "workbench-main";',
+            source,
+        )
+
+    def test_native_session_status_is_a_polite_live_region(self):
+        source = UI_PATH.read_text(encoding="utf-8")
+        status_start = source.index('text: root.native-status;')
+        status_end = source.index("                    }", status_start)
+        status = source[status_start:status_end]
+
+        self.assertIn("accessible-role: text;", status)
+        self.assertIn('accessible-id: "native-session-status";', status)
+        self.assertIn("accessible-live-region: polite;", status)
+
 
 if __name__ == "__main__":
     unittest.main()

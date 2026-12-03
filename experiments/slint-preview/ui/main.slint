@@ -1044,7 +1044,16 @@ export component PreviewWindow inherits Window {
                     padding: 0px;
                     spacing: 8px;
                     Rectangle { width: 4px; background: root.workbench-status-color; }
-                    Text { text: root.native-status; color: root.workbench-status-color; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+                    Text {
+                        text: root.native-status;
+                        accessible-role: text;
+                        accessible-id: "native-session-status";
+                        accessible-live-region: polite;
+                        color: root.workbench-status-color;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
                     Button {
                         text: root.workbench-connection-open ? @tr("Hide connection panel") : @tr("Show connection panel");
                         accessible-role: button;
@@ -1080,6 +1089,9 @@ export component PreviewWindow inherits Window {
             Rectangle {
                 width: 196px;
                 background: WorkbenchTheme.panel;
+                accessible-role: navigation;
+                accessible-label: @tr("Main navigation");
+                accessible-id: "workbench-navigation";
                 ScrollView {
                     width: parent.width;
                     height: parent.height;
@@ -1274,6 +1286,9 @@ export component PreviewWindow inherits Window {
                 vertical-stretch: 1;
                 horizontal-stretch: 1;
                 clip: true;
+                accessible-role: main;
+                accessible-label: @tr("Main content");
+                accessible-id: "workbench-main";
                 ScrollView {
                     visible: root.workbench-page == 1;
                     x: 0px;
