@@ -1,5 +1,6 @@
 pub mod adapter_connection;
 pub mod adapter_discovery;
+pub mod aftertreatment;
 mod cmd;
 pub mod diagnostic_session;
 pub mod diagnostic_worker;
