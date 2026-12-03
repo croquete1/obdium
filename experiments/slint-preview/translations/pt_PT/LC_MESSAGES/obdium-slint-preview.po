@@ -776,8 +776,8 @@ msgstr "Confirmar restauro"
 msgid "Observed range: {} to {} {}"
 msgstr "Amplitude observada: {} a {} {}"
 
-msgid "Each ECU series uses its own automatic scale. Grid lines are visual guides, not value ticks."
-msgstr "Cada série de ECU utiliza a sua própria escala automática. As linhas da grelha são guias visuais, não marcas de valores."
+msgid "Independent automatic vertical scale for each ECU ({}). Axis labels are rounded."
+msgstr "Escala vertical automática independente para cada ECU ({}). Os valores do eixo são arredondados."
 
 msgid "Single observed sample; no time axis."
 msgstr "Uma única amostra observada; sem eixo temporal."

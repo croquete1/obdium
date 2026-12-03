@@ -12,6 +12,9 @@ struct LiveTrend {
     age-seconds: string,
     age-singular: bool,
     commands: string,
+    tick-top: string,
+    tick-middle: string,
+    tick-bottom: string,
 }
 
 export enum LiveResultKind {
@@ -1439,11 +1442,14 @@ export component PreviewWindow inherits Window {
                                     wrap: word-wrap;
                                 }
                                 Text {
-                                    text: @tr("Each ECU series uses its own automatic scale. Grid lines are visual guides, not value ticks.");
+                                    text: @tr("Independent automatic vertical scale for each ECU ({}). Axis labels are rounded.", trend.unit);
                                     wrap: word-wrap;
                                 }
                                 WorkbenchChart {
                                     commands: trend.commands;
+                                    tick-top: trend.tick-top;
+                                    tick-middle: trend.tick-middle;
+                                    tick-bottom: trend.tick-bottom;
                                 }
                                 if !trend.sample-singular : HorizontalBox {
                                     Text { text: @tr("Oldest"); }

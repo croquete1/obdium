@@ -142,6 +142,12 @@ export component WorkbenchShortcutScope inherits FocusScope {
 // Geometry and paths are unchanged; values still come from the Rust model.
 export component WorkbenchChart inherits Rectangle {
     in property <string> commands;
+    in property <string> tick-top;
+    in property <string> tick-middle;
+    in property <string> tick-bottom;
+    // Labels and paths share the same 8px vertical inset and normalized y coordinates.
+    private property <length> tick-gutter: max(64px, max(top-label.preferred-width, max(middle-label.preferred-width, bottom-label.preferred-width)) + 12px);
+    min-width: root.tick-gutter + 80px;
     width: 100%;
     height: min(220px, max(144px, self.width * 0.4));
     background: WorkbenchTheme.plot;
@@ -149,10 +155,43 @@ export component WorkbenchChart inherits Rectangle {
     border-width: 1px;
     border-radius: 4px;
     clip: true;
+    top-label := Text {
+        text: root.tick-top;
+        color: WorkbenchTheme.foreground;
+        font-size: 12px;
+        x: 4px;
+        y: 8px + (parent.height - 16px) * 0.25 - self.height / 2;
+        width: root.tick-gutter - 12px;
+        height: 24px;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+    middle-label := Text {
+        text: root.tick-middle;
+        color: WorkbenchTheme.foreground;
+        font-size: 12px;
+        x: 4px;
+        y: 8px + (parent.height - 16px) * 0.5 - self.height / 2;
+        width: root.tick-gutter - 12px;
+        height: 24px;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+    bottom-label := Text {
+        text: root.tick-bottom;
+        color: WorkbenchTheme.foreground;
+        font-size: 12px;
+        x: 4px;
+        y: 8px + (parent.height - 16px) * 0.75 - self.height / 2;
+        width: root.tick-gutter - 12px;
+        height: 24px;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
     Path {
-        x: 8px;
+        x: root.tick-gutter;
         y: 8px;
-        width: parent.width - 16px;
+        width: parent.width - root.tick-gutter - 8px;
         height: parent.height - 16px;
         fit: fill;
         viewbox-width: 100;
@@ -164,9 +203,9 @@ export component WorkbenchChart inherits Rectangle {
         fill: transparent;
     }
     Path {
-        x: 8px;
+        x: root.tick-gutter;
         y: 8px;
-        width: parent.width - 16px;
+        width: parent.width - root.tick-gutter - 8px;
         height: parent.height - 16px;
         fit: fill;
         viewbox-width: 100;
