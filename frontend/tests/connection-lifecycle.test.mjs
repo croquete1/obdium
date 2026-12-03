@@ -505,7 +505,7 @@ test("DTC presentation rejects unavailable data, renders literal text and skips 
   const rows = [];
   const header = { textContent: "" };
   const list = {
-    replaceChildren() { rows.length = 0; },
+    replaceChildren(...next) { rows.splice(0, rows.length, ...next); },
     appendChild(row) { rows.push(row); },
   };
   const window = { connected: true, autoSaveCodes: true };
@@ -566,4 +566,52 @@ test("DTC display resets on both observed connection transitions", () => {
   const source = readFileSync(new URL("../scripts/events.js", import.meta.url), "utf8");
   assert.match(source, /window\.connected = true;[\s\S]*?clearDtcDisplay\(\);\s*clearPidCatalog\(\);/);
   assert.match(source, /window\.connected = false;[\s\S]*?clearDtcDisplay\(\);\s*clearPidCatalog\(\);/);
+});
+
+test("DTC rendering failure leaves no partial batch and permits recovery", () => {
+  const source = readFileSync(new URL("../scripts/events.js", import.meta.url), "utf8");
+  const helper = source.indexOf("function clearDtcDisplay()");
+  const helperEnd = source.indexOf('listen("connection-status"', helper);
+  const start = source.indexOf("const dtcList");
+  const end = source.indexOf("const serialPortMenu", start);
+  assert.ok(helper >= 0 && helperEnd > helper && start >= 0 && end > start);
+  const rows = [];
+  const header = { textContent: "" };
+  const list = {
+    replaceChildren(...next) { rows.splice(0, rows.length, ...next); },
+    appendChild(row) { rows.push(row); },
+  };
+  const exports = [];
+  const errors = [];
+  const failure = new Error("synthetic row construction failure");
+  let created = 0;
+  let failAt = 2;
+  let handler;
+  runInNewContext(source.slice(helper, helperEnd) + source.slice(start, end), {
+    window: { connected: true, autoSaveCodes: true },
+    document: {
+      getElementById: id => id === "dtc-list" ? list : header,
+      createElement() {
+        if (++created === failAt) throw failure;
+        return { innerHTML: "", querySelector: () => ({ textContent: "" }) };
+      },
+    },
+    listen: (_name, callback) => { handler = callback; },
+    exportDtcs: auto => exports.push(auto),
+    console: { error: (...args) => errors.push(args) },
+  });
+  const code = { name: "P0123", category: "P", location: "Powertrain",
+    description: "fixture", permanant: false };
+  const payload = [code, { ...code, name: "P0124" }];
+  assert.doesNotThrow(() => handler({ payload }));
+  assert.equal(rows.length, 0);
+  assert.equal(header.textContent, "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)");
+  assert.deepEqual(exports, []);
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0][1], failure);
+  failAt = -1;
+  handler({ payload });
+  assert.equal(rows.length, 2);
+  assert.equal(header.textContent, "DIAGNOSTIC TROUBLE CODES (2)");
+  assert.deepEqual(exports, [true]);
 });

@@ -345,6 +345,45 @@ listen("update-pids", (event) => {
 const dtcList = document.getElementById("dtc-list");
 const dtcHeader = document.getElementById("dtc-header");
 
+function createDtcRow(troubleCode) {
+  const description = troubleCode.permanant
+    ? troubleCode.description + " [PERMANENT CODE]"
+    : troubleCode.description + " [NON-PERMANENT CODE]";
+
+  let dtcRow = document.createElement("div");
+  dtcRow.className = "info-row";
+  dtcRow.style = "height: 60px; position: relative;";
+  dtcRow.innerHTML = `
+        <div class="category" id="dtc-category" style="font-size: 40px; font-weight: 900; margin-left: 6px; min-width: 70px; text-align: center; display: inline-block;">
+            
+        </div>
+        <div class="name" style="display: inline-block; vertical-align: top;">
+            <span class="name" id="dtc-name" style="font-size: 25px; font-weight: 700;"></span>
+            <div class="name" id="dtc-location" style="color: #BDBDBD; font-size: 15px; margin-top: -5px; font-weight: 600;">
+            
+            </div>
+        </div>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" width="40" height="30" viewBox="0 0 24 24" fill="none"
+            stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"
+            style="margin-left: 190px; position: absolute; top: 50%; transform: translateY(-50%);">
+            <path d="M5 12h14" />
+            <path d="m12 5 7 7-7 7" />
+        </svg>
+        
+        <div class="name" id="dtc-description"
+            style="position: absolute; color: #BDBDBD; left: 240px; top: 0; bottom: 0; max-width: 600px; overflow-wrap: break-word; display: flex; align-items: center; height: 100%;">
+            
+        </div>
+        `;
+
+  dtcRow.querySelector("#dtc-category").textContent = troubleCode.category;
+  dtcRow.querySelector("#dtc-name").textContent = troubleCode.name;
+  dtcRow.querySelector("#dtc-location").textContent = troubleCode.location;
+  dtcRow.querySelector("#dtc-description").textContent = description;
+  return dtcRow;
+}
+
 listen("update-dtcs", (event) => {
   if (!window.connected) return;
   const dtcs = event?.payload;
@@ -362,45 +401,15 @@ listen("update-dtcs", (event) => {
     dtcHeader.textContent = "DIAGNOSTIC TROUBLE CODES (NONE RETURNED — UNVERIFIED)";
     return;
   }
-  dtcHeader.textContent = "DIAGNOSTIC TROUBLE CODES (" + dtcs.length + ")";
-
-  for (const troubleCode of dtcs) {
-    const description = troubleCode.permanant
-      ? troubleCode.description + " [PERMANENT CODE]"
-      : troubleCode.description + " [NON-PERMANENT CODE]";
-
-    let dtcRow = document.createElement("div");
-    dtcRow.className = "info-row";
-    dtcRow.style = "height: 60px; position: relative;";
-    dtcRow.innerHTML = `
-          <div class="category" id="dtc-category" style="font-size: 40px; font-weight: 900; margin-left: 6px; min-width: 70px; text-align: center; display: inline-block;">
-              
-          </div>
-          <div class="name" style="display: inline-block; vertical-align: top;">
-              <span class="name" id="dtc-name" style="font-size: 25px; font-weight: 700;"></span>
-              <div class="name" id="dtc-location" style="color: #BDBDBD; font-size: 15px; margin-top: -5px; font-weight: 600;">
-              
-              </div>
-          </div>
-          
-          <svg xmlns="http://www.w3.org/2000/svg" width="40" height="30" viewBox="0 0 24 24" fill="none"
-              stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"
-              style="margin-left: 190px; position: absolute; top: 50%; transform: translateY(-50%);">
-              <path d="M5 12h14" />
-              <path d="m12 5 7 7-7 7" />
-          </svg>
-          
-          <div class="name" id="dtc-description"
-              style="position: absolute; color: #BDBDBD; left: 240px; top: 0; bottom: 0; max-width: 600px; overflow-wrap: break-word; display: flex; align-items: center; height: 100%;">
-              
-          </div>
-          `;
-
-    dtcRow.querySelector("#dtc-category").textContent = troubleCode.category;
-    dtcRow.querySelector("#dtc-name").textContent = troubleCode.name;
-    dtcRow.querySelector("#dtc-location").textContent = troubleCode.location;
-    dtcRow.querySelector("#dtc-description").textContent = description;
-    dtcList.appendChild(dtcRow);
+  try {
+    // Build the complete batch before exposing any rows or count to export.
+    const rows = dtcs.map(createDtcRow);
+    dtcList.replaceChildren(...rows);
+    dtcHeader.textContent = "DIAGNOSTIC TROUBLE CODES (" + rows.length + ")";
+  } catch (error) {
+    clearDtcDisplay();
+    console.error("DTC display failed", error);
+    return;
   }
 
   if (window.autoSaveCodes) {
