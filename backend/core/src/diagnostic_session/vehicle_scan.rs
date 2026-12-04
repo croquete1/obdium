@@ -36,9 +36,22 @@ pub enum ScanState {
 #[derive(Clone, Copy, Debug)]
 enum Step {
     Probe,
+    /// Fresh capability evidence, for sessions that allow one read per probe.
+    Reprobe,
     Vin,
     Readiness,
     Live(LivePid),
+}
+
+impl Step {
+    fn is_available(self, session: &DiagnosticSession) -> bool {
+        match self {
+            Self::Probe | Self::Reprobe => session.can_probe(),
+            Self::Vin => session.can_read_vin(),
+            Self::Readiness => session.can_read_readiness(),
+            Self::Live(pid) => session.can_read_live(pid),
+        }
+    }
 }
 
 /// Evidence from one scan. It is never a complete vehicle health report.
@@ -157,16 +170,31 @@ impl VehicleScan {
             }
             Some(Step::Readiness) => self.report.readiness = session.readiness_read().cloned(),
             Some(Step::Live(_)) => self.report.live.extend(session.live_read().cloned()),
+            Some(Step::Reprobe) => {
+                // Never probe twice for the same read.
+                let readable = |step: &Step| step.is_available(session);
+                if !self.queue.front().is_some_and(readable) {
+                    self.queue.pop_front();
+                }
+            }
             None => {}
         }
         self.report.updated_at = Some(now);
     }
 
     fn next(&mut self, session: &mut DiagnosticSession) -> Result<bool, DiagnosticSessionError> {
+        let Some(step) = self.queue.front().copied() else {
+            return Ok(false);
+        };
+        if !step.is_available(session) {
+            self.current = Some(Step::Reprobe);
+            session.probe()?;
+            return Ok(true);
+        }
         self.current = self.queue.pop_front();
         match self.current {
             None => return Ok(false),
-            Some(Step::Probe) => session.probe()?,
+            Some(Step::Probe | Step::Reprobe) => session.probe()?,
             Some(Step::Vin) => session.read_vin()?,
             Some(Step::Readiness) => session.read_readiness()?,
             Some(Step::Live(pid)) => session.read_live(pid)?,
@@ -315,6 +343,27 @@ mod tests {
         assert_eq!(*requests.borrow(), ["probe", "vin"]);
         assert_eq!(scan.report().ecus, [ECU]);
         assert_eq!(scan.report().vin(), None);
+    }
+
+    #[test]
+    fn lost_capability_evidence_is_probed_once_before_the_next_read() {
+        let (mut session, requests) = connected(false);
+        let mut scan = VehicleScan::default();
+        let now = Instant::now();
+        scan.start(&mut session, now).unwrap();
+        for _ in 0..10 {
+            session.poll();
+            if requests.borrow().len() == 2 {
+                session.capabilities = None;
+            }
+            scan.advance(&mut session, now);
+        }
+        assert_eq!(scan.state(), ScanState::Complete);
+        assert_eq!(
+            *requests.borrow(),
+            ["probe", "vin", "probe", "readiness", "live", "live"]
+        );
+        assert!(scan.report().vin().is_some());
     }
 
     #[test]
