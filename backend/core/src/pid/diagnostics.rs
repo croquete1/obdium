@@ -391,7 +391,13 @@ impl OBD {
         }
 
         let response = if self.replay_requests {
-            self.get_recorded_response(&request)
+            match self.get_recorded_response(&request) {
+                Ok(response) => response,
+                Err(error) => {
+                    eprintln!("Replay lookup failed: {error}");
+                    return [Test::no_data(); 11];
+                }
+            }
         } else {
             match self.get_at_response() {
                 Ok(response) => response,
