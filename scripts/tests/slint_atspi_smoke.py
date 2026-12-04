@@ -34,8 +34,8 @@ REQUIRED_TEXT_NAMES = {
     "Core: initialized, disconnected",
     "Unavailable",
 }
-REQUIRED_INITIAL_COMBO_NAMES = {
-    "Serial port",
+REQUIRED_INITIAL_COMBO_NAMES = {"Serial port"}
+REQUIRED_BOTTOM_COMBO_NAMES = {
     "Host serial baud rate",
     "Vehicle-side OBD protocol",
 }
@@ -43,6 +43,7 @@ REQUIRED_ACTIVE_COMBO_NAMES = {
     "Recorded sensor",
     "Recorded DTC category",
 }
+SCROLL_STEP_COUNT = 24
 
 
 def children_of(node: object) -> Iterator[object]:
@@ -103,6 +104,20 @@ def require_combo_labels(application: object, required: set[str]) -> None:
             "AT-SPI combo boxes are missing labels: "
             f"{sorted(missing)}; observed combo labels: {observed_labels}"
         )
+
+
+def wait_for_combo_labels(
+    application: object,
+    required: set[str],
+    deadline: float,
+) -> None:
+    while time.monotonic() < deadline:
+        try:
+            require_combo_labels(application, required)
+            return
+        except AssertionError:
+            time.sleep(0.05)
+    require_combo_labels(application, required)
 
 
 def wait_for_name(application: object, name: str, deadline: float) -> None:
@@ -198,6 +213,35 @@ def send_tab_key() -> None:
         )
     except (OSError, subprocess.SubprocessError) as error:
         raise RuntimeError("could not send Tab to the focused Slint preview") from error
+
+
+def scroll_view(window_id: str, *, down: bool) -> None:
+    button = "5" if down else "4"
+    try:
+        subprocess.run(
+            ["xdotool", "mousemove", "--window", window_id, "700", "400"],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        subprocess.run(
+            [
+                "xdotool",
+                "click",
+                "--repeat",
+                str(SCROLL_STEP_COUNT),
+                "--delay",
+                "25",
+                button,
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RuntimeError("could not scroll the Slint preview") from error
 
 
 def stop_process(process: subprocess.Popen[bytes]) -> None:
@@ -317,9 +361,17 @@ def run(executable: Path) -> int:
         if sample[0].get_state_set().contains(Atspi.StateType.ENABLED):
             raise AssertionError("Read synthetic sample again must start disabled")
 
-        require_combo_labels(application, REQUIRED_INITIAL_COMBO_NAMES)
         require_keyboard_focusable(start[0], START_DEMO_NAME)
+        require_combo_labels(application, REQUIRED_INITIAL_COMBO_NAMES)
         focus_window(window_id)
+        scroll_view(window_id, down=True)
+        wait_for_combo_labels(
+            application,
+            REQUIRED_BOTTOM_COMBO_NAMES,
+            deadline,
+        )
+        scroll_view(window_id, down=False)
+        wait_for_combo_labels(application, REQUIRED_INITIAL_COMBO_NAMES, deadline)
         send_tab_key()
         send_space_key()
         wait_for_name(application, ACTIVE_DEMO_NAME, deadline)
