@@ -2,6 +2,7 @@
 //! read definition file. A match is never permission to contact an ECU.
 
 use crate::ddt_field::Measurement;
+use crate::ddt_import::{DdtDocument, ImportError};
 use crate::isotp::CanId;
 use crate::obdb_import::{
     select_reads, EcuAddress, ObdbError, ObdbMeasurement, ObdbRead, ObdbSelection, YearFilter,
@@ -9,7 +10,7 @@ use crate::obdb_import::{
 use crate::odx_import::{pdx_documents, OdxDocument, OdxError, OdxSelection};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_REGISTRY_BYTES: usize = 4 * 1024 * 1024;
 const MAX_PROFILES: usize = 10_000;
@@ -38,6 +39,20 @@ pub enum RegistryError {
     Definition(#[from] ObdbError),
     #[error("ODX definition file: {0}")]
     Odx(#[from] OdxError),
+    #[error("DDT definition file: {0}")]
+    Ddt(#[from] ImportError),
+    #[error("Response length is not the registered one, or is not registered")]
+    ResponseLength,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "lowercase", deny_unknown_fields)]
+enum Format {
+    #[default]
+    Obdb,
+    Ddt,
+    /// Reads of one named diagnostic layer in an ODX or PDX file.
+    Odx { layer: String },
 }
 
 #[derive(Deserialize)]
@@ -58,9 +73,11 @@ struct RawProfile {
     vins: Vec<String>,
     #[serde(default)]
     model_years: Option<YearFilter>,
-    /// Diagnostic layer name. Present only for ODX and PDX files.
     #[serde(default)]
-    odx_layer: Option<String>,
+    format: Format,
+    /// Verified length of the complete response, by hexadecimal identifier.
+    #[serde(default)]
+    response_bytes: BTreeMap<String, usize>,
     ecus: Vec<RawEcu>,
 }
 
@@ -73,8 +90,7 @@ struct RawEcu {
     /// Required when the response does not use a legislated OBD identifier.
     #[serde(default)]
     response: Option<String>,
-    /// Empty means every software version of this ECU.
-    #[serde(default)]
+    /// Exact versions, or only `*` when the source covers every version.
     software: Vec<String>,
 }
 
@@ -82,7 +98,8 @@ struct RawEcu {
 struct EcuRule {
     request: EcuAddress,
     response: Option<CanId>,
-    software: Vec<String>,
+    /// `None` is an explicit declaration that every version is covered.
+    software: Option<Vec<String>>,
 }
 
 #[derive(Debug)]
@@ -94,7 +111,8 @@ pub struct OemProfile {
     sha256: String,
     vins: Vec<String>,
     model_years: Option<YearFilter>,
-    odx_layer: Option<String>,
+    format: Format,
+    response_bytes: BTreeMap<u16, usize>,
     ecus: Vec<EcuRule>,
 }
 
@@ -106,14 +124,25 @@ pub struct OemValue {
     pub value: Option<f64>,
 }
 
-/// Reads for one ECU from any supported definition format.
-#[derive(Debug)]
-pub enum OemReads {
+enum Reads {
     Obdb(ObdbSelection),
     Odx(OdxSelection),
+    Ddt(Box<DdtDocument>),
+}
+
+/// Reads for one ECU from any supported definition format.
+pub struct OemReads {
+    reads: Reads,
+    response_bytes: BTreeMap<u16, usize>,
 }
 
 impl OemReads {
+    /// Whether the source or the registry fixes the complete response length.
+    /// Otherwise the definition only bounds it from below.
+    pub fn length_verified(&self, did: u16) -> bool {
+        matches!(self.reads, Reads::Odx(_)) || self.response_bytes.contains_key(&did)
+    }
+
     /// `None` means the definition has no read for this data identifier.
     pub fn decode(
         &self,
@@ -121,32 +150,50 @@ impl OemReads {
         response: CanId,
         payload: &[u8],
     ) -> Option<Result<Vec<OemValue>, RegistryError>> {
-        match self {
-            Self::Obdb(selection) => {
+        let expected = self.response_bytes.get(&did).copied();
+        let negative = payload.first() == Some(&0x7f);
+        if expected.is_some_and(|length| !negative && length != payload.len()) {
+            return Some(Err(RegistryError::ResponseLength));
+        }
+        match &self.reads {
+            Reads::Obdb(selection) => {
                 if let Some(read) = selection.reads.iter().find(|read| read.did == did) {
                     return Some(decode_obdb(read, response, payload));
                 }
                 selection.rejected.iter().find(|(id, _)| *id == did)?;
                 Some(Err(RegistryError::Definition(ObdbError::Unsupported)))
             }
-            Self::Odx(selection) => {
+            Reads::Odx(selection) => {
                 let mut reads = selection.reads.iter().filter(|read| read.did == did);
                 let read = reads.next()?;
                 if reads.next().is_some() {
                     return Some(Err(RegistryError::Ambiguous));
                 }
-                let values = read.decode(payload).map(|values| {
-                    let value = |value: Measurement<'_>| OemValue {
-                        name: value.name.to_owned(),
-                        unit: value.unit.to_owned(),
-                        value: Some(value.value),
-                    };
-                    values.into_iter().map(value).collect()
-                });
+                let values = read.decode(payload).map(owned_values);
                 Some(values.map_err(RegistryError::Odx))
+            }
+            Reads::Ddt(document) => {
+                // DDT declares only a minimum, so the length must be registered.
+                let read = document.read(did, expected.unwrap_or(payload.len()))?;
+                if expected.is_none() {
+                    return Some(Err(RegistryError::ResponseLength));
+                }
+                Some(read.map_err(RegistryError::Ddt).and_then(|read| {
+                    let values = read.profile.decode(payload).map(owned_values);
+                    values.map_err(|error| RegistryError::Ddt(error.into()))
+                }))
             }
         }
     }
+}
+
+fn owned_values(values: Vec<Measurement<'_>>) -> Vec<OemValue> {
+    let value = |value: Measurement<'_>| OemValue {
+        name: value.name.to_owned(),
+        unit: value.unit.to_owned(),
+        value: Some(value.value),
+    };
+    values.into_iter().map(value).collect()
 }
 
 fn decode_obdb(
@@ -251,9 +298,17 @@ impl RawProfile {
             || !(1..=MAX_ITEMS).contains(&self.vins.len())
             || !self.vins.iter().all(|pattern| valid_vin_pattern(pattern))
             || !(1..=MAX_ITEMS).contains(&self.ecus.len())
-            || !self.odx_layer.as_deref().is_none_or(valid_text)
+            || matches!(&self.format, Format::Odx { layer } if !valid_text(layer))
         {
             return None;
+        }
+        let mut response_bytes = BTreeMap::new();
+        for (did, length) in &self.response_bytes {
+            let valid = did.len() == 4 && did.bytes().all(|byte| byte.is_ascii_hexdigit());
+            let did = u16::from_str_radix(did, 16).ok().filter(|_| valid)?;
+            if !(4..=4095).contains(length) || response_bytes.insert(did, *length).is_some() {
+                return None;
+            }
         }
         let mut ecus = Vec::with_capacity(self.ecus.len());
         for ecu in self.ecus {
@@ -268,15 +323,19 @@ impl RawProfile {
             };
             // Two rules for one ECU could hide a software restriction.
             if ecus.iter().any(|rule: &EcuRule| rule.request == request)
-                || ecu.software.len() > MAX_ITEMS
+                || !(1..=MAX_ITEMS).contains(&ecu.software.len())
                 || !ecu.software.iter().all(|version| valid_text(version))
             {
+                return None;
+            }
+            let any = ecu.software.iter().any(|version| version == "*");
+            if any && ecu.software.len() != 1 {
                 return None;
             }
             ecus.push(EcuRule {
                 request,
                 response,
-                software: ecu.software,
+                software: (!any).then_some(ecu.software),
             });
         }
         Some(OemProfile {
@@ -287,7 +346,8 @@ impl RawProfile {
             sha256: hash,
             vins: self.vins,
             model_years: self.model_years,
-            odx_layer: self.odx_layer,
+            format: self.format,
+            response_bytes,
             ecus,
         })
     }
@@ -306,12 +366,11 @@ impl OemProfile {
             None => Some(true),
             Some(years) => evidence.model_year.map(|year| years.contains(year)),
         };
-        let software = if rule.software.is_empty() {
-            Some(true)
-        } else {
-            evidence
+        let software = match &rule.software {
+            None => Some(true),
+            Some(versions) => evidence
                 .software
-                .map(|found| rule.software.iter().any(|version| version == found))
+                .map(|found| versions.iter().any(|version| version == found)),
         };
         match (year, software) {
             (Some(false), _) | (_, Some(false)) => Some(false),
@@ -336,29 +395,35 @@ impl OemProfile {
         if sha256_hex(file) != self.sha256 {
             return Err(RegistryError::IntegrityMismatch);
         }
-        let Some(layer) = &self.odx_layer else {
-            let selection = select_reads(file, evidence.ecu, evidence.model_year)?;
-            return Ok(OemReads::Obdb(selection));
+        let reads = match &self.format {
+            Format::Obdb => Reads::Obdb(select_reads(file, evidence.ecu, evidence.model_year)?),
+            Format::Ddt => Reads::Ddt(Box::new(DdtDocument::parse(file)?)),
+            Format::Odx { layer } => Reads::Odx(odx_reads(file, layer)?),
         };
-        let documents = if file.starts_with(b"PK") {
-            pdx_documents(file)?
-        } else {
-            let xml = std::str::from_utf8(file).map_err(|_| OdxError::InvalidXml)?;
-            vec![(String::new(), xml.to_owned())]
-        };
-        let mut found = None;
-        for (_, xml) in &documents {
-            let document = OdxDocument::parse(xml)?;
-            if document.layer_names().contains(layer)
-                && found.replace(document.reads(layer)?).is_some()
-            {
-                return Err(RegistryError::Ambiguous);
-            }
-        }
-        found
-            .map(OemReads::Odx)
-            .ok_or(RegistryError::Odx(OdxError::LayerNotFound))
+        Ok(OemReads {
+            reads,
+            response_bytes: self.response_bytes.clone(),
+        })
     }
+}
+
+fn odx_reads(file: &[u8], layer: &str) -> Result<OdxSelection, RegistryError> {
+    let documents = if file.starts_with(b"PK") {
+        pdx_documents(file)?
+    } else {
+        let xml = std::str::from_utf8(file).map_err(|_| OdxError::InvalidXml)?;
+        vec![(String::new(), xml.to_owned())]
+    };
+    let mut found = None;
+    for (_, xml) in &documents {
+        let document = OdxDocument::parse(xml)?;
+        if document.layer_names().iter().any(|name| name == layer)
+            && found.replace(document.reads(layer)?).is_some()
+        {
+            return Err(RegistryError::Ambiguous);
+        }
+    }
+    found.ok_or(RegistryError::Odx(OdxError::LayerNotFound))
 }
 
 impl OemRegistry {
@@ -469,7 +534,7 @@ mod tests {
     fn profile(id: &str) -> Value {
         json!({
             "id": id, "source": "synthetic", "revision": "1", "license": "GPL-3.0",
-            "sha256": sha256_hex(&signalset()), "vins": ["TSTZZZAB?????????"], "ecus": [{"request": "700"}]
+            "sha256": sha256_hex(&signalset()), "vins": ["TSTZZZAB?????????"], "ecus": [{"request": "700", "software": ["*"]}]
         })
     }
 
@@ -496,17 +561,16 @@ mod tests {
     fn vin_and_ecu_select_reads_from_the_registered_file() {
         let registry = registry(vec![profile("a")]).unwrap();
         let profile = registry.find(&evidence()).unwrap();
-        let reads = profile.definitions(&signalset(), &evidence()).unwrap();
-        let OemReads::Obdb(selection) = reads else {
-            panic!("expected OBDb reads");
-        };
-        assert_eq!(selection.reads.len(), 1);
-        assert_eq!(selection.reads[0].did, 0x1234);
+        let reads = profile.definitions(&signalset(), &evidence()).ok().unwrap();
+        let response = CanId::Standard(0x708);
+        let values = reads.decode(0x1234, response, &[0x62, 0x12, 0x34, 7]);
+        assert_eq!(values.unwrap().unwrap()[0].value, Some(7.0));
+        assert!(!reads.length_verified(0x1234));
         let mut changed = signalset();
         changed.push(b' ');
         assert_eq!(
-            profile.definitions(&changed, &evidence()).unwrap_err(),
-            RegistryError::IntegrityMismatch
+            profile.definitions(&changed, &evidence()).err(),
+            Some(RegistryError::IntegrityMismatch)
         );
     }
 
@@ -569,7 +633,7 @@ mod tests {
         let mut explicit = profile("a");
         explicit["ecus"][0]["response"] = json!("77A");
         let mut legislated = profile("b");
-        legislated["ecus"] = json!([{"request": "18DA10F1"}]);
+        legislated["ecus"] = json!([{"request": "18DA10F1", "software": ["*"]}]);
         let registry = registry(vec![explicit, legislated]).unwrap();
         for (response, expected) in [
             (CanId::Standard(0x77a), Some("a")),
@@ -586,17 +650,70 @@ mod tests {
         let document = crate::odx_import::SYNTHETIC_DOCUMENT;
         let mut odx = profile("odx");
         odx["sha256"] = json!(sha256_hex(document.as_bytes()));
-        odx["odx_layer"] = json!("Synthetic");
+        odx["format"] = json!({"odx": {"layer": "Synthetic"}});
         let registry = registry(vec![odx]).unwrap();
         let profile = registry.find(&evidence()).unwrap();
         let reads = profile
             .definitions(document.as_bytes(), &evidence())
+            .ok()
             .unwrap();
         let response = CanId::Standard(0x708);
         let payload = [0x62, 0x12, 0x34, 0x02, 0x58];
         let values = reads.decode(0x1234, response, &payload).unwrap().unwrap();
         assert_eq!(values[0].value, Some(20.0));
         assert!(reads.decode(0x9999, response, &payload).is_none());
+    }
+
+    #[test]
+    fn registered_length_rejects_another_response_layout() {
+        let mut exact = profile("a");
+        exact["response_bytes"] = json!({"1234": 4});
+        let registry = registry(vec![exact]).unwrap();
+        let profile = registry.find(&evidence()).unwrap();
+        let reads = profile.definitions(&signalset(), &evidence()).ok().unwrap();
+        let decode = |payload: &[u8]| reads.decode(0x1234, CanId::Standard(0x708), payload);
+        assert!(reads.length_verified(0x1234));
+        assert!(decode(&[0x62, 0x12, 0x34, 7]).unwrap().is_ok());
+        assert_eq!(
+            decode(&[0x62, 0x12, 0x34, 7, 0]),
+            Some(Err(RegistryError::ResponseLength))
+        );
+        assert!(matches!(
+            decode(&[0x7f, 0x22, 0x31]),
+            Some(Err(RegistryError::Definition(_)))
+        ));
+    }
+
+    #[test]
+    fn ddt_profile_needs_a_registered_response_length() {
+        let document = serde_json::to_vec(&json!({
+            "ecuname": "Synthetic", "endian": "Big",
+            "obd": {"protocol": "CAN"}, "devices": [], "autoidents": [],
+            "data": {"measurement": {
+                "bitscount": 16, "bytescount": 2, "scaled": true,
+                "step": 2, "offset": 10, "divideby": 5, "unit": "g"
+            }},
+            "requests": [{
+                "name": "Read synthetic", "sentbytes": "221234",
+                "replybytes": "621234", "minbytes": 3,
+                "receivebyte_dataitems": {"measurement": {"firstbyte": 4}}
+            }]
+        }))
+        .unwrap();
+        let payload = [0x62, 0x12, 0x34, 0, 100];
+        for (lengths, expected) in [(json!({"1234": 5}), Some(42.0)), (json!({}), None)] {
+            let mut ddt = profile("ddt");
+            ddt["sha256"] = json!(sha256_hex(&document));
+            ddt["format"] = json!("ddt");
+            ddt["response_bytes"] = lengths;
+            let registry = registry(vec![ddt]).unwrap();
+            let profile = registry.find(&evidence()).unwrap();
+            let reads = profile.definitions(&document, &evidence()).ok().unwrap();
+            let response = CanId::Standard(0x708);
+            let values = reads.decode(0x1234, response, &payload).unwrap();
+            assert_eq!(values.ok().and_then(|values| values[0].value), expected);
+            assert!(reads.decode(0x9999, response, &payload).is_none());
+        }
     }
 
     #[test]
@@ -615,8 +732,18 @@ mod tests {
             ("vins", json!(["TST??????????????"])),
             ("vins", json!(["TSTZZZ???????????"])),
             ("vins", json!([])),
-            ("ecus", json!([{"request": "7000"}])),
-            ("ecus", json!([{"request": "700"}, {"request": "700"}])),
+            ("response_bytes", json!({"123": 5})),
+            ("format", json!({"odx": {"layer": " "}})),
+            ("ecus", json!([{"request": "7000", "software": ["*"]}])),
+            ("ecus", json!([{"request": "700", "software": []}])),
+            ("ecus", json!([{"request": "700", "software": ["*", "1"]}])),
+            (
+                "ecus",
+                json!([
+                    {"request": "700", "software": ["*"]},
+                    {"request": "700", "software": ["1"]}
+                ]),
+            ),
         ] {
             let mut invalid = profile("a");
             invalid[key] = value;

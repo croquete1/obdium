@@ -934,3 +934,6 @@ msgstr "Respostas gravadas ilegíveis"
 
 msgid "More results are not shown"
 msgstr "Há mais resultados que não são mostrados"
+
+msgid "Response length not verified"
+msgstr "Comprimento da resposta não verificado"

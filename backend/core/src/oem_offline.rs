@@ -34,6 +34,8 @@ pub enum OfflineError {
 #[derive(Debug, PartialEq)]
 pub struct OemReading {
     pub did: u16,
+    /// False when the definition only bounds the response length from below.
+    pub length_verified: bool,
     pub result: Result<Vec<OemValue>, RegistryError>,
 }
 
@@ -87,12 +89,30 @@ fn software_version(payload: &[u8]) -> Option<String> {
     (!text.is_empty() && !text.chars().any(char::is_control)).then(|| text.to_owned())
 }
 
+/// Check digit of position 9. Exported vehicles may use another value there.
+fn check_digit_matches(vin: &[u8]) -> bool {
+    const WEIGHTS: [u32; 17] = [8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2];
+    let value = |byte: u8| match byte {
+        b'0'..=b'9' => u32::from(byte - b'0'),
+        b'A'..=b'H' => u32::from(byte - b'A') + 1,
+        b'J'..=b'R' => u32::from(byte - b'J') + 1,
+        _ => u32::from(byte.saturating_sub(b'S')) + 2,
+    };
+    let sum: u32 = vin.iter().zip(WEIGHTS).map(|(byte, w)| value(*byte) * w).sum();
+    let expected = match sum % 11 {
+        10 => u32::from(b'X'),
+        digit => u32::from(b'0') + digit,
+    };
+    vin.len() == 17 && u32::from(vin[8]) == expected
+}
+
 /// Position 10 is a regulated model year only for North American VINs, where
-/// position 7 separates the two 30-year cycles of light vehicles.
+/// position 7 separates the two 30-year cycles of light vehicles. The check
+/// digit shows that the VIN follows those rules.
 fn model_year(vin: &str) -> Option<u16> {
     const CODES: &[u8] = b"ABCDEFGHJKLMNPRSTVWXY123456789";
     let bytes = vin.as_bytes();
-    if !matches!(bytes.first()?, b'1'..=b'5') {
+    if !matches!(bytes.first()?, b'1'..=b'5') || !check_digit_matches(bytes) {
         return None;
     }
     let code = bytes.get(9)?;
@@ -212,7 +232,11 @@ impl OemPackage {
             .iter()
             .filter_map(|(did, payload)| {
                 let result = reads.decode(*did, response, payload)?;
-                Some(OemReading { did: *did, result })
+                Some(OemReading {
+                    did: *did,
+                    length_verified: reads.length_verified(*did),
+                    result,
+                })
             })
             .collect();
         Ok((profile.id.clone(), readings))
@@ -358,7 +382,8 @@ mod tests {
     #[test]
     fn model_year_is_only_read_from_north_american_vins() {
         assert_eq!(model_year("TSTZZZAB1CD000001"), None);
-        assert_eq!(model_year("1TSTST1B1YD000001"), Some(2000));
-        assert_eq!(model_year("1TSTSTAB1CD000001"), Some(2012));
+        assert_eq!(model_year("1TSTST1B3YD000001"), Some(2000));
+        assert_eq!(model_year("1TSTSTAB2CD000001"), Some(2012));
+        assert_eq!(model_year("1TSTSTAB0CD000001"), None);
     }
 }

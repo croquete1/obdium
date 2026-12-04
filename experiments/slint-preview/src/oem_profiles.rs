@@ -71,11 +71,16 @@ fn row(kind: OemRowKind, label: &str, value: &str) -> OemRow {
     }
 }
 
-fn value_row(value: &OemValue) -> OemRow {
+fn value_row(value: &OemValue, length_verified: bool) -> OemRow {
     match value.value {
         Some(number) => {
             let text = format!("{number} {}", value.unit);
-            row(OemRowKind::Value, &value.name, &text)
+            let kind = if length_verified {
+                OemRowKind::Value
+            } else {
+                OemRowKind::UnverifiedValue
+            };
+            row(kind, &value.name, &text)
         }
         None => row(OemRowKind::NoValue, &value.name, ""),
     }
@@ -95,7 +100,11 @@ pub(crate) fn rows(report: &OfflineReport) -> Vec<OemRow> {
         rows.push(row(kind, &source, profile));
         for reading in &ecu.readings {
             match &reading.result {
-                Ok(values) => rows.extend(values.iter().map(value_row)),
+                Ok(values) => rows.extend(
+                    values
+                        .iter()
+                        .map(|value| value_row(value, reading.length_verified)),
+                ),
                 Err(_) => {
                     let did = format!("DID {:04X}", reading.did);
                     rows.push(row(OemRowKind::NotDecoded, &did, ""));
@@ -135,10 +144,12 @@ mod tests {
                     readings: vec![
                         OemReading {
                             did: 0x1234,
+                            length_verified: true,
                             result: Ok(vec![value("Zero", Some(0.0)), value("Empty", None)]),
                         },
                         OemReading {
                             did: 0x5678,
+                            length_verified: false,
                             result: Err(RegistryError::NotFound),
                         },
                     ],

@@ -18,7 +18,7 @@ fn package(model: &Value) -> OemPackage {
     let registry = json!({"version": 1, "profiles": [{
         "id": "recorded", "source": model["source"], "revision": model["revision"],
         "license": "CC-BY-SA-4.0", "sha256": hash,
-        "vins": ["TSTZZZAB?????????"], "ecus": [{"request": "7E0"}]
+        "vins": ["TSTZZZAB?????????"], "ecus": [{"request": "7E0", "software": ["*"]}]
     }]});
     OemPackage::new(&serde_json::to_vec(&registry).unwrap(), vec![signalset]).unwrap()
 }

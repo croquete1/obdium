@@ -208,6 +208,7 @@ export enum OemRowKind {
     ambiguous,
     definition-unavailable,
     value,
+    unverified-value,
     no-value,
     not-decoded,
     unreadable,
@@ -960,6 +961,9 @@ export component PreviewWindow inherits Window {
         }
         if (row.kind == OemRowKind.definition-unavailable) {
             return row.label + " | " + @tr("The definition file is missing, changed or unsupported");
+        }
+        if (row.kind == OemRowKind.unverified-value) {
+            return row.label + ": " + row.value + " | " + @tr("Response length not verified");
         }
         if (row.kind == OemRowKind.no-value) {
             return row.label + ": " + @tr("No value reported");
