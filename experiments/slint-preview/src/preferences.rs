@@ -745,7 +745,7 @@ mod tests {
         let temperature = obdium::scalar::Scalar::new(0.0, Unit::Celsius, Some(native));
 
         assert_eq!(speed.unit, Unit::MilesPerHour);
-        assert!((speed.value - 62.1504).abs() < 0.001);
+        assert!((speed.value - 62.13712).abs() < 0.001);
         assert_eq!(temperature.unit, Unit::Fahrenheit);
         assert!((temperature.value - 32.0).abs() < 0.001);
     }
