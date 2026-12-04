@@ -1,7 +1,7 @@
 //! Bounded, read-only summaries for user-selected request recordings.
 //!
-//! This module never replays requests, connects an adapter, or returns raw
-//! request/response data to the presentation layer.
+//! This module never replays requests or connects an adapter. Recorded entries
+//! are only returned for offline decoding, never for display as raw data.
 
 use serde::de::{Deserialize, Deserializer, SeqAccess, Visitor};
 use std::fmt;
@@ -27,6 +27,20 @@ pub(crate) enum RecordingImportError {
 }
 
 pub(crate) fn import_recording(path: &Path) -> Result<RecordingSummary, RecordingImportError> {
+    summarize_bytes(&read_recording(path)?)
+}
+
+/// Entries for in-process offline decoding. Never shown as raw text.
+pub(crate) fn read_entries(path: &Path) -> Result<Vec<RecordingEntry>, RecordingImportError> {
+    let contents = read_recording(path)?;
+    // Apply the entry limit before allocating the entries.
+    if summarize_bytes(&contents)?.entry_count == 0 {
+        return Ok(Vec::new());
+    }
+    serde_json::from_slice(&contents).map_err(|_| RecordingImportError::Invalid)
+}
+
+fn read_recording(path: &Path) -> Result<Vec<u8>, RecordingImportError> {
     let file = File::open(path).map_err(|_| RecordingImportError::Read)?;
     let metadata = file.metadata().map_err(|_| RecordingImportError::Read)?;
     if !metadata.file_type().is_file() {
@@ -44,7 +58,7 @@ pub(crate) fn import_recording(path: &Path) -> Result<RecordingSummary, Recordin
         return Err(RecordingImportError::TooLarge);
     }
 
-    summarize_bytes(&contents)
+    Ok(contents)
 }
 
 fn summarize_bytes(contents: &[u8]) -> Result<RecordingSummary, RecordingImportError> {
@@ -66,10 +80,10 @@ fn summarize_bytes(contents: &[u8]) -> Result<RecordingSummary, RecordingImportE
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RecordingEntry {
-    request: String,
+pub(crate) struct RecordingEntry {
+    pub(crate) request: String,
     request_type: RecordedCommandType,
-    response: String,
+    pub(crate) response: String,
 }
 
 #[derive(serde::Deserialize)]

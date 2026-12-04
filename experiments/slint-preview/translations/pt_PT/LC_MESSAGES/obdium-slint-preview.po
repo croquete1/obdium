@@ -883,3 +883,57 @@ msgstr "Amostras por ordem de leitura (não por tempo decorrido)."
 
 msgid "Navigation shortcuts: Ctrl+1 to Ctrl+6"
 msgstr "Atalhos de navegação: Ctrl+1 a Ctrl+6"
+
+msgid "Offline OEM profiles"
+msgstr "Perfis OEM offline"
+
+msgid "Select a folder with definition files. A registry.json there replaces the built-in registry. Profiles only decode this recording; no vehicle request is sent."
+msgstr "Selecione uma pasta com ficheiros de definição. Um registry.json nessa pasta substitui o registo incluído. Os perfis só descodificam esta gravação; não é enviado nenhum pedido ao veículo."
+
+msgid "Apply OEM profiles…"
+msgstr "Aplicar perfis OEM…"
+
+msgid "Profiles evaluated from recorded evidence only. Not validated on a vehicle."
+msgstr "Perfis avaliados apenas com evidência gravada. Não validados num veículo."
+
+msgid "The profile folder or one of its files could not be read"
+msgstr "Não foi possível ler a pasta de perfis ou um dos seus ficheiros"
+
+msgid "The profile registry is invalid"
+msgstr "O registo de perfis é inválido"
+
+msgid "The recording has no valid VIN reply, so no profile was selected"
+msgstr "A gravação não tem uma resposta VIN válida, por isso nenhum perfil foi selecionado"
+
+msgid "The recording contains different VINs, so no profile was selected"
+msgstr "A gravação contém VIN diferentes, por isso nenhum perfil foi selecionado"
+
+msgid "Selected profile"
+msgstr "Perfil selecionado"
+
+msgid "No profile matches this ECU"
+msgstr "Nenhum perfil corresponde a esta ECU"
+
+msgid "Model year or software version is missing"
+msgstr "Falta o ano do modelo ou a versão de software"
+
+msgid "More than one profile matches"
+msgstr "Mais do que um perfil corresponde"
+
+msgid "The definition file is missing, changed or unsupported"
+msgstr "O ficheiro de definição está em falta, foi alterado ou não é suportado"
+
+msgid "No value reported"
+msgstr "Nenhum valor comunicado"
+
+msgid "Reply could not be decoded"
+msgstr "Não foi possível descodificar a resposta"
+
+msgid "Unreadable recorded replies"
+msgstr "Respostas gravadas ilegíveis"
+
+msgid "More results are not shown"
+msgstr "Há mais resultados que não são mostrados"
+
+msgid "Response length not verified"
+msgstr "Comprimento da resposta não verificado"

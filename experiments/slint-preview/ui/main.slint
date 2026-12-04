@@ -191,6 +191,36 @@ struct SensorSupportRow {
     status: CapabilitySupportStatus,
 }
 
+export enum OemStatus {
+    none,
+    evaluated,
+    recording-unreadable,
+    folder-unreadable,
+    registry-invalid,
+    no-vin,
+    conflicting-vin,
+}
+
+export enum OemRowKind {
+    selected,
+    not-found,
+    incomplete-evidence,
+    ambiguous,
+    definition-unavailable,
+    value,
+    unverified-value,
+    no-value,
+    not-decoded,
+    unreadable,
+    truncated,
+}
+
+export struct OemRow {
+    kind: OemRowKind,
+    label: string,
+    value: string,
+}
+
 export enum UiStatus {
     none,
     core-disconnected,
@@ -303,6 +333,8 @@ export component PreviewWindow inherits Window {
     in property <UiStatus> recording-status-key: UiStatus.recording-not-imported;
     out property <string> recording-status: recording-status-text(root.recording-status-key);
     in property <bool> recording-summary-present: false;
+    in property <OemStatus> oem-status-key: OemStatus.none;
+    in property <[OemRow]> oem-rows: [];
     in property <string> recording-entry-count: "0";
     in property <string> recording-non-empty-response-count: "0";
     in property <string> recording-empty-response-count: "0";
@@ -892,6 +924,62 @@ export component PreviewWindow inherits Window {
         return "";
     }
 
+    pure function oem-status-text(status: OemStatus) -> string {
+        if (status == OemStatus.evaluated) {
+            return @tr("Profiles evaluated from recorded evidence only. Not validated on a vehicle.");
+        }
+        if (status == OemStatus.recording-unreadable) {
+            return @tr("The selected recording could not be read");
+        }
+        if (status == OemStatus.folder-unreadable) {
+            return @tr("The profile folder or one of its files could not be read");
+        }
+        if (status == OemStatus.registry-invalid) {
+            return @tr("The profile registry is invalid");
+        }
+        if (status == OemStatus.no-vin) {
+            return @tr("The recording has no valid VIN reply, so no profile was selected");
+        }
+        if (status == OemStatus.conflicting-vin) {
+            return @tr("The recording contains different VINs, so no profile was selected");
+        }
+        return "";
+    }
+
+    pure function oem-row-text(row: OemRow) -> string {
+        if (row.kind == OemRowKind.selected) {
+            return row.label + " | " + @tr("Selected profile") + ": " + row.value;
+        }
+        if (row.kind == OemRowKind.not-found) {
+            return row.label + " | " + @tr("No profile matches this ECU");
+        }
+        if (row.kind == OemRowKind.incomplete-evidence) {
+            return row.label + " | " + @tr("Model year or software version is missing");
+        }
+        if (row.kind == OemRowKind.ambiguous) {
+            return row.label + " | " + @tr("More than one profile matches");
+        }
+        if (row.kind == OemRowKind.definition-unavailable) {
+            return row.label + " | " + @tr("The definition file is missing, changed or unsupported");
+        }
+        if (row.kind == OemRowKind.unverified-value) {
+            return row.label + ": " + row.value + " | " + @tr("Response length not verified");
+        }
+        if (row.kind == OemRowKind.no-value) {
+            return row.label + ": " + @tr("No value reported");
+        }
+        if (row.kind == OemRowKind.not-decoded) {
+            return row.label + ": " + @tr("Reply could not be decoded");
+        }
+        if (row.kind == OemRowKind.unreadable) {
+            return @tr("Unreadable recorded replies") + ": " + row.value;
+        }
+        if (row.kind == OemRowKind.truncated) {
+            return @tr("More results are not shown");
+        }
+        return row.label + ": " + row.value;
+    }
+
     pure function language-status-text(status: UiStatus) -> string {
         if (status == UiStatus.language-english-saved) {
             return @tr("Language saved: English");
@@ -1129,6 +1217,7 @@ export component PreviewWindow inherits Window {
     callback request-sample();
     callback import-preferences();
     callback import-recording();
+    callback apply-oem-profiles();
     callback restore-preferences();
     callback select-language(int);
 
@@ -2016,6 +2105,30 @@ export component PreviewWindow inherits Window {
                             Text { text: root.recording-entry-summary; wrap: word-wrap; }
                             Text { text: root.recording-non-empty-response-summary; wrap: word-wrap; }
                             Text { text: root.recording-empty-response-summary; wrap: word-wrap; }
+                        }
+                        Text {
+                            text: @tr("Offline OEM profiles");
+                            font-size: 18px;
+                        }
+                        Text {
+                            text: @tr("Select a folder with definition files. A registry.json there replaces the built-in registry. Profiles only decode this recording; no vehicle request is sent.");
+                            wrap: word-wrap;
+                        }
+                        Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("Apply OEM profiles…");
+                            enabled: (root.workbench-page == 5) && root.recording-import-available && root.recording-summary-present;
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.apply-oem-profiles(); }
+                        }
+                        Text {
+                            text: root.oem-status-text(root.oem-status-key);
+                            wrap: word-wrap;
+                        }
+                        for row in root.oem-rows : Text {
+                            text: root.oem-row-text(row);
+                            wrap: word-wrap;
                         }
                     }
                 }
