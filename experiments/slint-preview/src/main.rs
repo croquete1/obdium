@@ -183,6 +183,9 @@ fn session_error_status(error: DiagnosticSessionError) -> &'static str {
             "Session request limit reached; reconnect required"
         }
         DiagnosticSessionError::MissingCapabilitySnapshot => "Probe capabilities before reading",
+        DiagnosticSessionError::CapabilityProbeRequired => {
+            "Probe capabilities again before another read"
+        }
         DiagnosticSessionError::UnsupportedProtocol => "Native live reads support classic CAN only",
         DiagnosticSessionError::UnsupportedMeasurement => {
             "Measurement was not reported as supported"

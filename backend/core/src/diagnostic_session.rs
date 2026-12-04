@@ -57,6 +57,7 @@ pub enum DiagnosticSessionError {
     WorkerUnavailable,
     SequenceExhausted,
     MissingCapabilitySnapshot,
+    CapabilityProbeRequired,
     UnsupportedProtocol,
     UnsupportedMeasurement,
 }
@@ -319,7 +320,7 @@ impl DiagnosticSession {
             return Err(DiagnosticSessionError::MissingCapabilitySnapshot);
         };
         if !self.capability_checkpoint_available {
-            return Err(DiagnosticSessionError::MissingCapabilitySnapshot);
+            return Err(DiagnosticSessionError::CapabilityProbeRequired);
         }
         if snapshot.protocol.can_parameters().is_none() {
             return Err(DiagnosticSessionError::UnsupportedProtocol);
@@ -350,7 +351,7 @@ impl DiagnosticSession {
             return Err(DiagnosticSessionError::MissingCapabilitySnapshot);
         };
         if !self.capability_checkpoint_available {
-            return Err(DiagnosticSessionError::MissingCapabilitySnapshot);
+            return Err(DiagnosticSessionError::CapabilityProbeRequired);
         }
         if snapshot.protocol.can_parameters().is_none() {
             return Err(DiagnosticSessionError::UnsupportedProtocol);
@@ -685,7 +686,7 @@ fn read_failure(error: NativeReadError) -> DiagnosticSessionFailure {
             DiagnosticSessionFailure::UnexpectedSource(source)
         }
         NativeReadError::Dtc(error) => match error {
-            DtcTransactionError::Transport(_) => DiagnosticSessionFailure::InvalidResponse,
+            DtcTransactionError::Transport(_) => DiagnosticSessionFailure::TransportFailure,
             DtcTransactionError::UnexpectedService {
                 ecu,
                 expected,
@@ -935,7 +936,7 @@ mod tests {
         assert!(!session.can_read_dtcs());
         assert_eq!(
             session.read_live(LivePid::VehicleSpeed),
-            Err(DiagnosticSessionError::MissingCapabilitySnapshot)
+            Err(DiagnosticSessionError::CapabilityProbeRequired)
         );
         session.probe().expect("fresh explicit capability probe");
         complete_probe(&mut session, &state);
@@ -993,7 +994,7 @@ mod tests {
         assert!(!session.can_read_dtcs());
         assert_eq!(
             session.read_dtcs(DtcService::Confirmed),
-            Err(DiagnosticSessionError::MissingCapabilitySnapshot)
+            Err(DiagnosticSessionError::CapabilityProbeRequired)
         );
     }
 
@@ -1003,6 +1004,12 @@ mod tests {
         assert_eq!(
             read_failure(NativeReadError::NoDtcData),
             DiagnosticSessionFailure::NoData
+        );
+        assert_eq!(
+            read_failure(NativeReadError::Dtc(DtcTransactionError::Transport(
+                crate::isotp::IsoTpError::NoFrames,
+            ))),
+            DiagnosticSessionFailure::TransportFailure
         );
         assert_eq!(
             read_failure(NativeReadError::Live(LiveReadError::NoData)),
