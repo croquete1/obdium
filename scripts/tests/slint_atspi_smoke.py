@@ -156,49 +156,6 @@ def wait_for_button(
     )
 
 
-def wait_for_demo_sample(application: object, deadline: float) -> object:
-    last_sample_enabled: bool | None = None
-    last_relevant_names: list[str] = []
-
-    while time.monotonic() < deadline:
-        named = named_nodes(application)
-        names = {name for name, _ in named if name}
-        sample_buttons = [
-            node
-            for name, node in named
-            if name == READ_SAMPLE_NAME and node.get_role() == Atspi.Role.PUSH_BUTTON
-        ]
-        if len(sample_buttons) > 1:
-            raise AssertionError("AT-SPI exposed duplicate synthetic sample buttons")
-
-        last_sample_enabled = (
-            sample_buttons[0]
-            .get_state_set()
-            .contains(Atspi.StateType.ENABLED)
-            if sample_buttons
-            else None
-        )
-        last_relevant_names = sorted(
-            name
-            for name in names
-            if name == "Unavailable"
-            or name == "Engine speed"
-            or "rpm" in name.lower()
-            or "sample" in name.lower()
-            or "waiting" in name.lower()
-        )
-        if sample_buttons and SYNTHETIC_RPM_NAME in names and last_sample_enabled:
-            return sample_buttons[0]
-        time.sleep(0.05)
-
-    raise TimeoutError(
-        "AT-SPI demo result did not reach its ready state: "
-        f"synthetic RPM visible={SYNTHETIC_RPM_NAME in last_relevant_names}, "
-        f"sample button enabled={last_sample_enabled}, "
-        f"observed values={last_relevant_names}"
-    )
-
-
 def require_keyboard_focusable(button: object, name: str) -> None:
     states = button.get_state_set()
     if not states.contains(Atspi.StateType.FOCUSABLE):
@@ -428,11 +385,15 @@ def run(executable: Path) -> int:
         )
         require_keyboard_focusable(end_demo, END_DEMO_NAME)
         require_combo_labels(application, REQUIRED_ACTIVE_COMBO_NAMES)
+        sample_deadline = time.monotonic() + SAMPLE_RESPONSE_TIMEOUT_SECONDS
+        wait_for_name(application, SYNTHETIC_RPM_NAME, sample_deadline)
         # The active demo inserts several rows before this button in the scroll view.
         scroll_view(window_id, down=True)
-        sample_button = wait_for_demo_sample(
+        sample_button = wait_for_button(
             application,
-            time.monotonic() + SAMPLE_RESPONSE_TIMEOUT_SECONDS,
+            READ_SAMPLE_NAME,
+            sample_deadline,
+            enabled=True,
         )
         require_keyboard_focusable(sample_button, READ_SAMPLE_NAME)
 
