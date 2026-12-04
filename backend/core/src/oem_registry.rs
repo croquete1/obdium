@@ -64,6 +64,34 @@ struct RawRegistry {
     profiles: Vec<RawProfile>,
 }
 
+/// VIN patterns that identify the model, in the given years if restricted.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VinRule {
+    patterns: Vec<String>,
+    #[serde(default)]
+    model_years: Option<YearFilter>,
+}
+
+impl VinRule {
+    fn is_valid(&self) -> bool {
+        (1..=MAX_ITEMS).contains(&self.patterns.len())
+            && self.patterns.iter().all(|pattern| valid_vin_pattern(pattern))
+    }
+
+    /// `None` means the model year is needed to decide.
+    fn matches(&self, evidence: &VehicleEvidence<'_>) -> Option<bool> {
+        let patterns = &self.patterns;
+        if !patterns.iter().any(|vin| vin_matches(vin, evidence.vin)) {
+            return Some(false);
+        }
+        match &self.model_years {
+            None => Some(true),
+            Some(years) => evidence.model_year.map(|year| years.contains(year)),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawProfile {
@@ -72,9 +100,7 @@ struct RawProfile {
     revision: String,
     license: String,
     sha256: String,
-    vins: Vec<String>,
-    #[serde(default)]
-    model_years: Option<YearFilter>,
+    vins: Vec<VinRule>,
     #[serde(default)]
     format: Format,
     /// Verified length of the complete response, by hexadecimal identifier.
@@ -111,8 +137,7 @@ pub struct OemProfile {
     pub revision: String,
     pub license: String,
     sha256: String,
-    vins: Vec<String>,
-    model_years: Option<YearFilter>,
+    vins: Vec<VinRule>,
     format: Format,
     response_bytes: BTreeMap<u16, usize>,
     ecus: Vec<EcuRule>,
@@ -298,7 +323,7 @@ impl RawProfile {
             || hash.len() != 64
             || !hash.bytes().all(|byte| byte.is_ascii_hexdigit())
             || !(1..=MAX_ITEMS).contains(&self.vins.len())
-            || !self.vins.iter().all(|pattern| valid_vin_pattern(pattern))
+            || !self.vins.iter().all(VinRule::is_valid)
             || !(1..=MAX_ITEMS).contains(&self.ecus.len())
             || matches!(&self.format, Format::Odx { layer } if !valid_text(layer))
         {
@@ -347,7 +372,6 @@ impl RawProfile {
             license: self.license,
             sha256: hash,
             vins: self.vins,
-            model_years: self.model_years,
             format: self.format,
             response_bytes,
             ecus,
@@ -361,20 +385,24 @@ impl OemProfile {
         let Some(rule) = self.ecus.iter().find(|rule| rule.request == evidence.ecu) else {
             return Some(false);
         };
-        if !self.vins.iter().any(|vin| vin_matches(vin, evidence.vin)) {
-            return Some(false);
+        let mut vehicle = Some(false);
+        for rule in &self.vins {
+            match rule.matches(evidence) {
+                Some(true) => {
+                    vehicle = Some(true);
+                    break;
+                }
+                Some(false) => {}
+                None => vehicle = None,
+            }
         }
-        let year = match &self.model_years {
-            None => Some(true),
-            Some(years) => evidence.model_year.map(|year| years.contains(year)),
-        };
         let software = match &rule.software {
             None => Some(true),
             Some(versions) => evidence
                 .software
                 .map(|found| versions.iter().any(|version| version == found)),
         };
-        match (year, software) {
+        match (vehicle, software) {
             (Some(false), _) | (_, Some(false)) => Some(false),
             (Some(true), Some(true)) => Some(true),
             _ => None,
@@ -536,7 +564,7 @@ mod tests {
     fn profile(id: &str) -> Value {
         json!({
             "id": id, "source": "synthetic", "revision": "1", "license": "GPL-3.0",
-            "sha256": sha256_hex(&signalset()), "vins": ["TSTZZZAB?????????"], "ecus": [{"request": "700", "software": ["*"]}]
+            "sha256": sha256_hex(&signalset()), "vins": [{"patterns": ["TSTZZZAB?????????"]}], "ecus": [{"request": "700", "software": ["*"]}]
         })
     }
 
@@ -618,7 +646,7 @@ mod tests {
     #[test]
     fn model_year_is_required_only_by_profiles_that_restrict_it() {
         let mut restricted = profile("a");
-        restricted["model_years"] = json!({"from": 2018, "to": 2020});
+        restricted["vins"][0]["model_years"] = json!({"from": 2018, "to": 2020});
         for (year, expected) in [
             (Some(2019), Ok("a".to_owned())),
             (Some(2021), Err(RegistryError::NotFound)),
@@ -731,8 +759,8 @@ mod tests {
         for (key, value) in [
             ("license", json!("")),
             ("sha256", json!("00")),
-            ("vins", json!(["TST??????????????"])),
-            ("vins", json!(["TSTZZZ???????????"])),
+            ("vins", json!([{"patterns": ["TST??????????????"]}])),
+            ("vins", json!([{"patterns": ["TSTZZZ???????????"]}])),
             ("vins", json!([])),
             ("response_bytes", json!({"123": 5})),
             ("format", json!({"odx": {"layer": " "}})),

@@ -1,7 +1,8 @@
 //! Independent third-party inputs. See `fixtures/README.md` for their licences.
 
 use obdium::odx_import::{pdx_documents, OdxDocument};
-use obdium::oem_offline::{OemPackage, RecordedReply};
+use obdium::oem_offline::{OemPackage, RecordedReply, BUILT_IN_REGISTRY};
+use obdium::pid_support::EcuSource;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -18,9 +19,22 @@ fn package(model: &Value) -> OemPackage {
     let registry = json!({"version": 1, "profiles": [{
         "id": "recorded", "source": model["source"], "revision": model["revision"],
         "license": "CC-BY-SA-4.0", "sha256": hash,
-        "vins": ["TSTZZZAB?????????"], "ecus": [{"request": "7E0", "software": ["*"]}]
+        "vins": [{"patterns": ["TSTZZZAB?????????"]}], "ecus": [{"request": "7E0", "software": ["*"]}]
     }]});
     OemPackage::new(&serde_json::to_vec(&registry).unwrap(), vec![signalset]).unwrap()
+}
+
+#[test]
+fn built_in_registry_selects_one_profile_per_synthetic_vin() {
+    let package = OemPackage::new(BUILT_IN_REGISTRY, Vec::new()).unwrap();
+    for (vin, response, expected) in [
+        ("1FT6F1A19R0000000", 0x7e8, "Ford-F-150"),
+        ("1G1F76S08P0000000", 0x7e8, "Chevrolet-Bolt-EV"),
+        ("7YAK14A19S0000000", 0x738, "Hyundai-IONIQ-5"),
+    ] {
+        let source = EcuSource::Can11(response);
+        assert_eq!(package.select(vin, source, None), Ok(expected));
+    }
 }
 
 #[test]
