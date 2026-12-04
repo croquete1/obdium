@@ -203,13 +203,8 @@ impl OBD {
     }
 
     pub fn evap_system_vapor_pressure(&mut self) -> Scalar {
-        self.query(Command::new_pid(b"0132")).map_no_data(|r| {
-            Scalar::new(
-                ((256.0 * r.a_value()) + r.b_value()) / 4.0,
-                Unit::Pascal,
-                Some(self.unit_preferences),
-            )
-        })
+        let response = self.query(Command::new_pid(b"0132"));
+        decode_evap_vapor_pressure(&response, Some(self.unit_preferences))
     }
 
     pub fn cylinder_fuel_rate(&mut self) -> Scalar {
@@ -220,5 +215,72 @@ impl OBD {
                 Some(self.unit_preferences),
             )
         })
+    }
+}
+
+fn decode_evap_vapor_pressure(
+    response: &crate::Response,
+    preferences: Option<crate::scalar::UnitPreferences>,
+) -> Scalar {
+    response.map_checked_pid_data::<2>(&[0x41, 0x32], |bytes| {
+        Scalar::new(
+            f32::from(i16::from_be_bytes(bytes)) / 4.0,
+            Unit::Pascal,
+            preferences,
+        )
+    })
+}
+
+#[cfg(test)]
+mod evap_reading_tests {
+    use super::*;
+    use crate::Response;
+
+    fn fixture(payload: &str) -> Response {
+        Response {
+            payload: Some(payload.into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn signed_evap_pressure_preserves_negative_zero_and_positive_boundaries() {
+        for (payload, expected) in [
+            ("41 32 80 00", -8192.0),
+            ("41 32 FF FC", -1.0),
+            ("41 32 FF FF", -0.25),
+            ("41 32 00 00", 0.0),
+            ("41 32 00 04", 1.0),
+            ("41 32 7F FF", 8191.75),
+        ] {
+            let pressure = decode_evap_vapor_pressure(&fixture(payload), None);
+            assert_eq!(pressure.unit, Unit::Pascal);
+            assert_eq!(pressure.value, expected);
+        }
+    }
+
+    #[test]
+    fn parsed_evap_reply_preserves_sign_after_unit_conversion() {
+        let obd = OBD::new();
+        let reply = obd.parse_pid_response("7E8 04 41 32 F0 60\r").unwrap();
+        let pressure =
+            decode_evap_vapor_pressure(&reply, Some(crate::scalar::UnitPreferences::default()));
+        assert_eq!(pressure.unit, Unit::KiloPascal);
+        assert_eq!(pressure.value, -1.0);
+    }
+
+    #[test]
+    fn invalid_evap_pressure_is_not_a_measurement() {
+        for payload in [
+            "NO DATA",
+            "41 32 FF",
+            "41 32 GG 00",
+            "41 33 00 00",
+            "42 32 00 00",
+            "41 32 00 00 00",
+        ] {
+            let pressure = decode_evap_vapor_pressure(&fixture(payload), None);
+            assert_eq!(pressure.unit, Unit::NoData);
+        }
     }
 }
