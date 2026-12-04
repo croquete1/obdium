@@ -1,6 +1,6 @@
 # F23 — Motor de diagnóstico automático multimarca
 
-**Estado:** TODO (especificação para revisão, não implementação). **Issue:** [#161](https://github.com/croquete1/obdium/issues/161).
+**Estado:** IN_PROGRESS (parcial); evidência por item no [roadmap](ROADMAP.md). **Issue:** [#161](https://github.com/croquete1/obdium/issues/161).
 **Plataformas:** Windows e Linux. **Arquitetura:** núcleo Rust, interface Slint e armazenamento SQLite local; respeitar ADR-001 e critérios de cutover F22.
 
 ## Experiência do utilizador
