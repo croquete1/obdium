@@ -22,6 +22,7 @@ MAX_TREE_DEPTH = 16
 START_DEMO_NAME = "Start synthetic demo"
 END_DEMO_NAME = "End synthetic demo"
 READ_SAMPLE_NAME = "Read synthetic sample again"
+SYNTHETIC_RPM_NAME = "1726 rpm (synthetic)"
 ACTIVE_DEMO_NAME = "SYNTHETIC DEMO — no vehicle connected"
 PRIVATE_ATSPI_BUS_ENV = "OBDIUM_PRIVATE_ATSPI_BUS"
 WINDOW_ID_PATTERN = re.compile(
@@ -152,6 +153,49 @@ def wait_for_button(
         time.sleep(0.05)
     raise TimeoutError(
         f"AT-SPI button {name!r} did not reach its expected enabled state"
+    )
+
+
+def wait_for_demo_sample(application: object, deadline: float) -> object:
+    last_sample_enabled: bool | None = None
+    last_relevant_names: list[str] = []
+
+    while time.monotonic() < deadline:
+        named = named_nodes(application)
+        names = {name for name, _ in named if name}
+        sample_buttons = [
+            node
+            for name, node in named
+            if name == READ_SAMPLE_NAME and node.get_role() == Atspi.Role.PUSH_BUTTON
+        ]
+        if len(sample_buttons) > 1:
+            raise AssertionError("AT-SPI exposed duplicate synthetic sample buttons")
+
+        last_sample_enabled = (
+            sample_buttons[0]
+            .get_state_set()
+            .contains(Atspi.StateType.ENABLED)
+            if sample_buttons
+            else None
+        )
+        last_relevant_names = sorted(
+            name
+            for name in names
+            if name == "Unavailable"
+            or name == "Engine speed"
+            or "rpm" in name.lower()
+            or "sample" in name.lower()
+            or "waiting" in name.lower()
+        )
+        if sample_buttons and SYNTHETIC_RPM_NAME in names and last_sample_enabled:
+            return sample_buttons[0]
+        time.sleep(0.05)
+
+    raise TimeoutError(
+        "AT-SPI demo result did not reach its ready state: "
+        f"synthetic RPM visible={SYNTHETIC_RPM_NAME in last_relevant_names}, "
+        f"sample button enabled={last_sample_enabled}, "
+        f"observed values={last_relevant_names}"
     )
 
 
@@ -384,11 +428,9 @@ def run(executable: Path) -> int:
         )
         require_keyboard_focusable(end_demo, END_DEMO_NAME)
         require_combo_labels(application, REQUIRED_ACTIVE_COMBO_NAMES)
-        sample_button = wait_for_button(
+        sample_button = wait_for_demo_sample(
             application,
-            READ_SAMPLE_NAME,
             time.monotonic() + SAMPLE_RESPONSE_TIMEOUT_SECONDS,
-            enabled=True,
         )
         require_keyboard_focusable(sample_button, READ_SAMPLE_NAME)
 
