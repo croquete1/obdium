@@ -197,20 +197,20 @@ export component PreviewWindow inherits Window {
                 }
             }
             baud-choice := ComboBox {
-                accessible-label: "Host serial baud rate";
                 model: ["38400", "9600", "115200", "57600", "230400", "4800"];
                 enabled: root.selection-available;
                 accessible-role: combobox;
+                accessible-label: "Host serial baud rate";
                 selected(value) => {
                     root.selection-status = "Selection changed; validate again";
                     root.invalidate-connection-selection();
                 }
             }
             protocol-choice := ComboBox {
-                accessible-label: "Vehicle-side OBD protocol";
                 model: ["Automatic", "J1850 PWM", "J1850 VPW", "ISO 9141-2", "KWP slow", "KWP fast", "CAN 11-bit 500k", "CAN 29-bit 500k", "CAN 11-bit 250k", "CAN 29-bit 250k"];
                 enabled: root.selection-available;
                 accessible-role: combobox;
+                accessible-label: "Vehicle-side OBD protocol";
                 selected(value) => {
                     root.selection-status = "Selection changed; validate again";
                     root.invalidate-connection-selection();

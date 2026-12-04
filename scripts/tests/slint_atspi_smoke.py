@@ -92,14 +92,17 @@ def named_nodes(application: object) -> list[tuple[str, object]]:
 
 
 def require_combo_labels(application: object, required: set[str]) -> None:
-    labels = {
+    observed_labels = sorted(
         name
         for name, node in named_nodes(application)
         if name and node.get_role() == Atspi.Role.COMBO_BOX
-    }
-    missing = required - labels
+    )
+    missing = required - set(observed_labels)
     if missing:
-        raise AssertionError(f"AT-SPI combo boxes are missing labels: {sorted(missing)}")
+        raise AssertionError(
+            "AT-SPI combo boxes are missing labels: "
+            f"{sorted(missing)}; observed combo labels: {observed_labels}"
+        )
 
 
 def wait_for_name(application: object, name: str, deadline: float) -> None:
