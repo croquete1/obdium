@@ -428,6 +428,8 @@ def run(executable: Path) -> int:
         )
         require_keyboard_focusable(end_demo, END_DEMO_NAME)
         require_combo_labels(application, REQUIRED_ACTIVE_COMBO_NAMES)
+        # The active demo inserts several rows before this button in the scroll view.
+        scroll_view(window_id, down=True)
         sample_button = wait_for_demo_sample(
             application,
             time.monotonic() + SAMPLE_RESPONSE_TIMEOUT_SECONDS,
