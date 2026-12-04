@@ -106,7 +106,11 @@ fn check_digit_matches(vin: &[u8]) -> bool {
         b'J'..=b'R' => u32::from(byte - b'J') + 1,
         _ => u32::from(byte.saturating_sub(b'S')) + 2,
     };
-    let sum: u32 = vin.iter().zip(WEIGHTS).map(|(byte, w)| value(*byte) * w).sum();
+    let sum: u32 = vin
+        .iter()
+        .zip(WEIGHTS)
+        .map(|(byte, w)| value(*byte) * w)
+        .sum();
     let expected = match sum % 11 {
         10 => u32::from(b'X'),
         digit => u32::from(b'0') + digit,
