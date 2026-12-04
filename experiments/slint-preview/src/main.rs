@@ -1,5 +1,6 @@
 mod diagnostic_view;
 mod ports;
+mod preferences;
 
 use obdium::adapter_connection::NativeReadError;
 use obdium::adapter_discovery::{ConnectionTarget, SerialPortInventory};
@@ -10,8 +11,10 @@ use obdium::diagnostic_worker::{DiagnosticRequest, DiagnosticResult, DiagnosticW
 use obdium::dtc_transaction::DtcService;
 use obdium::live_data::LivePid;
 use obdium::preview_services::{session, worker};
+use obdium::scalar::UnitPreferences;
 use obdium::OBD;
 use ports::{format_names, format_target, prepare_target, PortScan, ScanPoll};
+use preferences::{PreferencesError, PreferencesStore};
 use session::{Permit, PreviewSession};
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
@@ -93,6 +96,18 @@ fn has_port_targets(inventory: &Option<SerialPortInventory>) -> bool {
         .is_some_and(|inventory| !inventory.names().is_empty())
 }
 
+fn native_view_options(
+    inventory: &Option<SerialPortInventory>,
+    scan_pending: bool,
+    scanning_enabled: bool,
+) -> NativeViewOptions {
+    NativeViewOptions {
+        ports_available: has_port_targets(inventory),
+        scan_pending,
+        scanning_enabled,
+    }
+}
+
 fn with_observation_age(mut detail: String, observed_at: Option<Instant>, now: Instant) -> String {
     if let Some(observed_at) = observed_at {
         let seconds = now.saturating_duration_since(observed_at).as_secs();
@@ -133,15 +148,67 @@ fn dtc_service_at(index: i32) -> Option<DtcService> {
     }
 }
 
+fn render_preferences(
+    ui: &PreviewWindow,
+    store: Option<&PreferencesStore>,
+    allow_import: bool,
+    unit_preferences: &Cell<UnitPreferences>,
+) {
+    let Some(store) = store else {
+        unit_preferences.set(UnitPreferences::default());
+        ui.set_preferences_import_available(false);
+        ui.set_preferences_backup_available(false);
+        ui.set_preferences_status("Preference storage is unavailable".into());
+        return;
+    };
+
+    ui.set_preferences_import_available(allow_import);
+    ui.set_preferences_backup_available(store.backup_available().unwrap_or(false));
+    let status = match store.load() {
+        Ok(Some(preferences)) => {
+            unit_preferences.set(preferences.native_unit_preferences());
+            preferences.summary()
+        }
+        Ok(None) => {
+            unit_preferences.set(UnitPreferences::default());
+            "No imported preference snapshot is stored".to_owned()
+        }
+        Err(PreferencesError::CorruptSavedState) => {
+            unit_preferences.set(UnitPreferences::default());
+            "Saved preferences are corrupt; existing files were preserved. Restore a valid backup if available.".to_owned()
+        }
+        Err(_) => {
+            unit_preferences.set(UnitPreferences::default());
+            "Could not read the saved preference snapshot".to_owned()
+        }
+    };
+    ui.set_preferences_status(status.into());
+}
+
+fn preferences_error_status(error: PreferencesError) -> String {
+    format!("Preference operation failed: {error}")
+}
+
+#[derive(Clone, Copy)]
+struct NativeViewOptions {
+    ports_available: bool,
+    scan_pending: bool,
+    scanning_enabled: bool,
+}
+
 fn render_native_session(
     ui: &PreviewWindow,
     session: &DiagnosticSession,
     has_target: bool,
     demo_active: bool,
-    ports_available: bool,
-    scan_pending: bool,
-    scanning_enabled: bool,
+    options: NativeViewOptions,
+    unit_preferences: UnitPreferences,
 ) {
+    let NativeViewOptions {
+        ports_available,
+        scan_pending,
+        scanning_enabled,
+    } = options;
     let now = Instant::now();
     let phase = session.phase();
     let active = phase != DiagnosticSessionPhase::Disconnected || session.is_closing();
@@ -181,7 +248,7 @@ fn render_native_session(
         with_observation_age(
             session
                 .live_read()
-                .map(diagnostic_view::observed_live_detail)
+                .map(|read| diagnostic_view::observed_live_detail(read, unit_preferences))
                 .unwrap_or_default(),
             session.live_observed_at(),
             now,
@@ -193,7 +260,12 @@ fn render_native_session(
             .capabilities()
             .and_then(|snapshot| diagnostic_view::live_pid_at(snapshot, index))
     });
-    let chart = diagnostic_view::observed_live_chart(session.live_history(), selected_pid, now);
+    let chart = diagnostic_view::observed_live_chart(
+        session.live_history(),
+        selected_pid,
+        now,
+        unit_preferences,
+    );
     ui.set_live_chart_detail(chart.instruction.into());
     ui.set_live_trends(ModelRc::new(VecModel::from(
         chart
@@ -627,6 +699,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .nth(1)
         .is_some_and(|arg| arg == "--smoke-test");
     let ui = PreviewWindow::new()?;
+    let preferences_store = Rc::new(if smoke {
+        None
+    } else {
+        PreferencesStore::for_current_user().ok()
+    });
+    let unit_preferences = Rc::new(Cell::new(UnitPreferences::default()));
+    render_preferences(
+        &ui,
+        preferences_store.as_ref().as_ref(),
+        !smoke,
+        &unit_preferences,
+    );
     let core = OBD::new();
     ui.set_core_status(core_status(&core).into());
     let state = Rc::new(RefCell::new(PreviewSession::default()));
@@ -659,6 +743,56 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     render_session(&ui, &state.borrow());
+
+    let weak = ui.as_weak();
+    let callback_preferences_store = Rc::clone(&preferences_store);
+    let callback_unit_preferences = Rc::clone(&unit_preferences);
+    ui.on_import_preferences(move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        if !ui.get_preferences_import_available() {
+            return;
+        }
+        let Some(store) = callback_preferences_store.as_ref() else {
+            ui.set_preferences_status("Preference storage is unavailable".into());
+            return;
+        };
+        let selected_file = rfd::FileDialog::new()
+            .add_filter("JSON preferences", &["json"])
+            .pick_file();
+        let Some(path) = selected_file else {
+            return;
+        };
+        match store.import_file(&path) {
+            Ok(_) => render_preferences(&ui, Some(store), true, &callback_unit_preferences),
+            Err(error) => ui.set_preferences_status(preferences_error_status(error).into()),
+        }
+    });
+
+    let weak = ui.as_weak();
+    let callback_preferences_store = Rc::clone(&preferences_store);
+    let callback_unit_preferences = Rc::clone(&unit_preferences);
+    ui.on_restore_preferences(move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        if !ui.get_restore_preferences_confirmed() || !ui.get_preferences_backup_available() {
+            return;
+        }
+        ui.set_restore_preferences_confirmed(false);
+        let Some(store) = callback_preferences_store.as_ref() else {
+            ui.set_preferences_status("Preference storage is unavailable".into());
+            return;
+        };
+        match store.restore_backup() {
+            Ok(_) => render_preferences(&ui, Some(store), true, &callback_unit_preferences),
+            Err(error) => {
+                render_preferences(&ui, Some(store), true, &callback_unit_preferences);
+                ui.set_preferences_status(preferences_error_status(error).into());
+            }
+        }
+    });
 
     let port_scan = Rc::new(RefCell::new(None::<PortScan>));
     let port_inventory = Rc::new(RefCell::new(None::<SerialPortInventory>));
@@ -753,6 +887,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let callback_session = Rc::clone(&native_session);
     let callback_inventory = Rc::clone(&port_inventory);
     let callback_scan = Rc::clone(&port_scan);
+    let callback_unit_preferences = Rc::clone(&unit_preferences);
     ui.on_connect_adapter(move || {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -787,9 +922,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &session,
             callback_prepared.borrow().is_some(),
             ui.get_demo_active(),
-            has_port_targets(&callback_inventory.borrow()),
-            callback_scan.borrow().is_some(),
-            !smoke,
+            native_view_options(
+                &callback_inventory.borrow(),
+                callback_scan.borrow().is_some(),
+                !smoke,
+            ),
+            callback_unit_preferences.get(),
         );
         if let Some(error) = error {
             ui.set_native_status(error.into());
@@ -801,6 +939,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let callback_prepared = Rc::clone(&prepared_target);
     let callback_inventory = Rc::clone(&port_inventory);
     let callback_scan = Rc::clone(&port_scan);
+    let callback_unit_preferences = Rc::clone(&unit_preferences);
     ui.on_select_live_pid(move |_| {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -811,9 +950,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &session,
             callback_prepared.borrow().is_some(),
             ui.get_demo_active(),
-            has_port_targets(&callback_inventory.borrow()),
-            callback_scan.borrow().is_some(),
-            !smoke,
+            native_view_options(
+                &callback_inventory.borrow(),
+                callback_scan.borrow().is_some(),
+                !smoke,
+            ),
+            callback_unit_preferences.get(),
         );
     });
 
@@ -822,6 +964,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let callback_prepared = Rc::clone(&prepared_target);
     let callback_inventory = Rc::clone(&port_inventory);
     let callback_scan = Rc::clone(&port_scan);
+    let callback_unit_preferences = Rc::clone(&unit_preferences);
     ui.on_probe_adapter(move || {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -833,9 +976,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &session,
             callback_prepared.borrow().is_some(),
             ui.get_demo_active(),
-            has_port_targets(&callback_inventory.borrow()),
-            callback_scan.borrow().is_some(),
-            !smoke,
+            native_view_options(
+                &callback_inventory.borrow(),
+                callback_scan.borrow().is_some(),
+                !smoke,
+            ),
+            callback_unit_preferences.get(),
         );
         if let Some(error) = error {
             ui.set_native_status(error.into());
@@ -847,6 +993,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let callback_prepared = Rc::clone(&prepared_target);
     let callback_inventory = Rc::clone(&port_inventory);
     let callback_scan = Rc::clone(&port_scan);
+    let callback_unit_preferences = Rc::clone(&unit_preferences);
     ui.on_read_live(move |index| {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -866,9 +1013,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &session,
             callback_prepared.borrow().is_some(),
             ui.get_demo_active(),
-            has_port_targets(&callback_inventory.borrow()),
-            callback_scan.borrow().is_some(),
-            !smoke,
+            native_view_options(
+                &callback_inventory.borrow(),
+                callback_scan.borrow().is_some(),
+                !smoke,
+            ),
+            callback_unit_preferences.get(),
         );
         if let Some(error) = error {
             ui.set_native_status(error.into());
@@ -880,6 +1030,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let callback_prepared = Rc::clone(&prepared_target);
     let callback_inventory = Rc::clone(&port_inventory);
     let callback_scan = Rc::clone(&port_scan);
+    let callback_unit_preferences = Rc::clone(&unit_preferences);
     ui.on_read_dtcs(move |index| {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -895,9 +1046,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &session,
             callback_prepared.borrow().is_some(),
             ui.get_demo_active(),
-            has_port_targets(&callback_inventory.borrow()),
-            callback_scan.borrow().is_some(),
-            !smoke,
+            native_view_options(
+                &callback_inventory.borrow(),
+                callback_scan.borrow().is_some(),
+                !smoke,
+            ),
+            callback_unit_preferences.get(),
         );
         if let Some(error) = error {
             ui.set_native_status(error.into());
@@ -909,6 +1063,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let callback_prepared = Rc::clone(&prepared_target);
     let callback_inventory = Rc::clone(&port_inventory);
     let callback_scan = Rc::clone(&port_scan);
+    let callback_unit_preferences = Rc::clone(&unit_preferences);
     ui.on_read_readiness(move || {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -920,9 +1075,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &session,
             callback_prepared.borrow().is_some(),
             ui.get_demo_active(),
-            has_port_targets(&callback_inventory.borrow()),
-            callback_scan.borrow().is_some(),
-            !smoke,
+            native_view_options(
+                &callback_inventory.borrow(),
+                callback_scan.borrow().is_some(),
+                !smoke,
+            ),
+            callback_unit_preferences.get(),
         );
         if let Some(error) = error {
             ui.set_native_status(error.into());
@@ -934,6 +1092,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let callback_prepared = Rc::clone(&prepared_target);
     let callback_inventory = Rc::clone(&port_inventory);
     let callback_scan = Rc::clone(&port_scan);
+    let callback_unit_preferences = Rc::clone(&unit_preferences);
     ui.on_disconnect_adapter(move || {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -945,9 +1104,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &session,
             callback_prepared.borrow().is_some(),
             ui.get_demo_active(),
-            has_port_targets(&callback_inventory.borrow()),
-            callback_scan.borrow().is_some(),
-            !smoke,
+            native_view_options(
+                &callback_inventory.borrow(),
+                callback_scan.borrow().is_some(),
+                !smoke,
+            ),
+            callback_unit_preferences.get(),
         );
         if let Some(error) = error {
             ui.set_native_status(error.into());
@@ -959,6 +1121,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let callback_prepared = Rc::clone(&prepared_target);
     let callback_inventory = Rc::clone(&port_inventory);
     let callback_scan = Rc::clone(&port_scan);
+    let callback_unit_preferences = Rc::clone(&unit_preferences);
     ui.on_cancel_operation(move || {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -970,9 +1133,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &session,
             callback_prepared.borrow().is_some(),
             ui.get_demo_active(),
-            has_port_targets(&callback_inventory.borrow()),
-            callback_scan.borrow().is_some(),
-            !smoke,
+            native_view_options(
+                &callback_inventory.borrow(),
+                callback_scan.borrow().is_some(),
+                !smoke,
+            ),
+            callback_unit_preferences.get(),
         );
         if let Some(error) = error {
             ui.set_native_status(error.into());
@@ -1022,6 +1188,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let timer_inventory = Rc::clone(&port_inventory);
     let timer_prepared = Rc::clone(&prepared_target);
     let timer_native = Rc::clone(&native_session);
+    let timer_unit_preferences = Rc::clone(&unit_preferences);
     let mut last_age_refresh = Instant::now();
     timer.start(TimerMode::Repeated, Duration::from_millis(50), move || {
         let Some(ui) = weak.upgrade() else {
@@ -1098,11 +1265,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 &session,
                 timer_prepared.borrow().is_some(),
                 ui.get_demo_active(),
-                inventory
-                    .as_ref()
-                    .is_some_and(|inventory| !inventory.names().is_empty()),
-                timer_scan.borrow().is_some(),
-                !smoke,
+                native_view_options(&inventory, timer_scan.borrow().is_some(), !smoke),
+                timer_unit_preferences.get(),
             );
             last_age_refresh = now;
         }

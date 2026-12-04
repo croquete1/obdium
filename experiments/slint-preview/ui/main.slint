@@ -1,4 +1,4 @@
-import { Button, ComboBox, HorizontalBox, ScrollView, VerticalBox } from "std-widgets.slint";
+import { Button, CheckBox, ComboBox, HorizontalBox, ScrollView, VerticalBox } from "std-widgets.slint";
 
 struct LiveTrend {
     source: string,
@@ -18,6 +18,10 @@ export component PreviewWindow inherits Window {
     in property <string> rpm-text: "Unavailable";
     in property <string> core-status: "Core: not initialized";
     in property <string> demo-status: "";
+    in property <bool> preferences-import-available: false;
+    in property <bool> preferences-backup-available: false;
+    in property <string> preferences-status: "Preference migration is unavailable";
+    in-out property <bool> restore-preferences-confirmed: false;
     in property <string> native-status: "Native session: disconnected";
     in property <bool> native-active: false;
     in property <bool> connection-ready: false;
@@ -62,6 +66,8 @@ export component PreviewWindow inherits Window {
     callback scan-ports();
     callback toggle-demo();
     callback request-sample();
+    callback import-preferences();
+    callback restore-preferences();
 
     ScrollView {
         VerticalBox {
@@ -313,6 +319,38 @@ export component PreviewWindow inherits Window {
             }
             Text {
                 text: root.selection-status;
+                wrap: word-wrap;
+            }
+            Text {
+                text: "Preference migration";
+                font-size: 18px;
+            }
+            Text {
+                text: "Import a legacy settings export explicitly. Speed and temperature units apply to native readings and charts. Other legacy settings remain informational; Slint never auto-connects from imported preferences.";
+                wrap: word-wrap;
+            }
+            Button {
+                text: "Import legacy preferences…";
+                enabled: root.preferences-import-available;
+                accessible-role: button;
+                accessible-label: self.text;
+                clicked => { root.import-preferences(); }
+            }
+            CheckBox {
+                text: "I understand that restoring replaces the current preference snapshot";
+                checked <=> root.restore-preferences-confirmed;
+                enabled: root.preferences-backup-available;
+                accessible-label: self.text;
+            }
+            Button {
+                text: "Restore previous preference snapshot";
+                enabled: root.preferences-backup-available && root.restore-preferences-confirmed;
+                accessible-role: button;
+                accessible-label: self.text;
+                clicked => { root.restore-preferences(); }
+            }
+            Text {
+                text: root.preferences-status;
                 wrap: word-wrap;
             }
             Button {
