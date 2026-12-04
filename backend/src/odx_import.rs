@@ -381,12 +381,16 @@ impl OdxRead {
                 }
                 Some("MATCHING-REQUEST-PARAM") => {
                     let length: usize = param.number("BYTE-LENGTH").ok_or(OdxError::Unsupported)?;
-                    let start: usize = param.number("REQUEST-BYTE-POS").ok_or(OdxError::Unsupported)?;
+                    let start: usize = param
+                        .number("REQUEST-BYTE-POS")
+                        .ok_or(OdxError::Unsupported)?;
                     if bit != 0 || length == 0 {
                         return Err(OdxError::Unsupported);
                     }
                     let end = start.checked_add(length).ok_or(OdxError::Unsupported)?;
-                    let bytes = request_header.get(start..end).ok_or(OdxError::Unsupported)?;
+                    let bytes = request_header
+                        .get(start..end)
+                        .ok_or(OdxError::Unsupported)?;
                     check_echo(position, bytes, &expected, &mut covered)?
                 }
                 Some("RESERVED") if position >= 3 && bit <= 7 => {
@@ -431,7 +435,9 @@ fn check_echo(
     expected: &[u8; 3],
     covered: &mut [bool; 3],
 ) -> Result<usize, OdxError> {
-    let end = position.checked_add(bytes.len()).ok_or(OdxError::Unsupported)?;
+    let end = position
+        .checked_add(bytes.len())
+        .ok_or(OdxError::Unsupported)?;
     if bytes.is_empty() || expected.get(position..end) != Some(bytes) {
         return Err(OdxError::Unsupported);
     }
@@ -575,7 +581,10 @@ pub fn pdx_documents(bytes: &[u8]) -> Result<Vec<(String, String)>, OdxError> {
     if bytes.len() > MAX_ARCHIVE_BYTES {
         return Err(OdxError::TooLarge);
     }
-    let last = bytes.len().checked_sub(22).ok_or(OdxError::InvalidArchive)?;
+    let last = bytes
+        .len()
+        .checked_sub(22)
+        .ok_or(OdxError::InvalidArchive)?;
     let end = (last.saturating_sub(0xffff)..=last)
         .rev()
         .find(|at| {
@@ -594,7 +603,9 @@ pub fn pdx_documents(bytes: &[u8]) -> Result<Vec<(String, String)>, OdxError> {
     {
         return Err(OdxError::InvalidArchive);
     }
-    let central = bytes.get(central_start..end).ok_or(OdxError::InvalidArchive)?;
+    let central = bytes
+        .get(central_start..end)
+        .ok_or(OdxError::InvalidArchive)?;
     let local_area = &bytes[..central_start];
     let mut at = 0;
     let mut budget = MAX_DOCUMENT_BYTES;
@@ -615,15 +626,18 @@ pub fn pdx_documents(bytes: &[u8]) -> Result<Vec<(String, String)>, OdxError> {
         if name.is_empty()
             || name.contains(['\\', ':'])
             || name.chars().any(char::is_control)
-            || name.trim_end_matches('/').split('/').any(|part| {
-                part.is_empty() || matches!(part, "." | "..")
-            })
+            || name
+                .trim_end_matches('/')
+                .split('/')
+                .any(|part| part.is_empty() || matches!(part, "." | ".."))
             || !names.insert(lower.clone())
         {
             return Err(OdxError::InvalidArchive);
         }
         let record_size = 46 + name_length + little(header, 30, 2)? + little(header, 32, 2)?;
-        at = at.checked_add(record_size).ok_or(OdxError::InvalidArchive)?;
+        at = at
+            .checked_add(record_size)
+            .ok_or(OdxError::InvalidArchive)?;
         if at > central.len() {
             return Err(OdxError::InvalidArchive);
         }
@@ -635,8 +649,10 @@ pub fn pdx_documents(bytes: &[u8]) -> Result<Vec<(String, String)>, OdxError> {
         let size = little(header, 24, 4)?;
         let local = little(header, 42, 4)?;
         // No encryption, data descriptors, ZIP64 or unsupported flag semantics.
-        if flags & !0x0800 != 0 || !matches!(method, 0 | 8)
-            || compressed == 0xffff_ffff || size == 0xffff_ffff
+        if flags & !0x0800 != 0
+            || !matches!(method, 0 | 8)
+            || compressed == 0xffff_ffff
+            || size == 0xffff_ffff
             || (method == 0 && compressed != size)
         {
             return Err(OdxError::InvalidArchive);
@@ -654,9 +670,16 @@ pub fn pdx_documents(bytes: &[u8]) -> Result<Vec<(String, String)>, OdxError> {
             return Err(OdxError::InvalidArchive);
         }
         let start = 30 + name_length + little(local_header, 28, 2)?;
-        let finish = start.checked_add(compressed).ok_or(OdxError::InvalidArchive)?;
-        let data = local_header.get(start..finish).ok_or(OdxError::InvalidArchive)?;
-        spans.push((local, local.checked_add(finish).ok_or(OdxError::InvalidArchive)?));
+        let finish = start
+            .checked_add(compressed)
+            .ok_or(OdxError::InvalidArchive)?;
+        let data = local_header
+            .get(start..finish)
+            .ok_or(OdxError::InvalidArchive)?;
+        spans.push((
+            local,
+            local.checked_add(finish).ok_or(OdxError::InvalidArchive)?,
+        ));
         if lower.ends_with(".odx-d") || lower.ends_with(".odx") {
             let content = extract(data, method, checksum, size, budget)?;
             budget -= content.len();
@@ -801,11 +824,23 @@ mod tests {
     #[test]
     fn inconsistent_positive_header_is_rejected() {
         for (from, to) in [
-            ("<CODED-VALUE>98</CODED-VALUE>", "<CODED-VALUE>99</CODED-VALUE>"),
-            ("<REQUEST-BYTE-POS>1</REQUEST-BYTE-POS>", "<REQUEST-BYTE-POS>0</REQUEST-BYTE-POS>"),
+            (
+                "<CODED-VALUE>98</CODED-VALUE>",
+                "<CODED-VALUE>99</CODED-VALUE>",
+            ),
+            (
+                "<REQUEST-BYTE-POS>1</REQUEST-BYTE-POS>",
+                "<REQUEST-BYTE-POS>0</REQUEST-BYTE-POS>",
+            ),
             ("<REQUEST-BYTE-POS>1</REQUEST-BYTE-POS>", ""),
-            ("<BYTE-LENGTH>2</BYTE-LENGTH>", "<BYTE-LENGTH>1</BYTE-LENGTH>"),
-            ("<REQUEST-BYTE-POS>1</REQUEST-BYTE-POS>", "<BIT-POSITION>1</BIT-POSITION><REQUEST-BYTE-POS>1</REQUEST-BYTE-POS>"),
+            (
+                "<BYTE-LENGTH>2</BYTE-LENGTH>",
+                "<BYTE-LENGTH>1</BYTE-LENGTH>",
+            ),
+            (
+                "<REQUEST-BYTE-POS>1</REQUEST-BYTE-POS>",
+                "<BIT-POSITION>1</BIT-POSITION><REQUEST-BYTE-POS>1</REQUEST-BYTE-POS>",
+            ),
         ] {
             let selection = select(&changed(from, to));
             assert!(selection.reads.is_empty(), "{to}");
