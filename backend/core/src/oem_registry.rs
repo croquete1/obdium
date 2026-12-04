@@ -23,6 +23,8 @@ pub enum RegistryError {
     TooLarge,
     #[error("Invalid registry JSON")]
     InvalidJson,
+    #[error("Invalid registry profile identifier")]
+    InvalidProfileId,
     #[error("Invalid registry profile: {0}")]
     InvalidProfile(String),
     #[error("No profile matches this vehicle and ECU")]
@@ -277,6 +279,10 @@ fn is_vin_byte(byte: u8) -> bool {
     matches!(byte, b'0'..=b'9' | b'A'..=b'Z') && !matches!(byte, b'I' | b'O' | b'Q')
 }
 
+fn is_complete_vin(vin: &str) -> bool {
+    vin.len() == 17 && vin.bytes().all(is_vin_byte)
+}
+
 /// 17 characters, `?` for any. The manufacturer alone never identifies a model.
 fn valid_vin_pattern(pattern: &str) -> bool {
     let bytes = pattern.as_bytes();
@@ -422,6 +428,9 @@ impl OemProfile {
         file: &[u8],
         evidence: &VehicleEvidence<'_>,
     ) -> Result<OemReads, RegistryError> {
+        if !is_complete_vin(evidence.vin) {
+            return Err(RegistryError::IncompleteEvidence);
+        }
         if self.matches(evidence) != Some(true) {
             return Err(RegistryError::NotFound);
         }
@@ -475,6 +484,9 @@ impl OemRegistry {
         let mut ids = BTreeSet::new();
         let mut profiles = Vec::with_capacity(raw.profiles.len());
         for profile in raw.profiles {
+            if !valid_text(&profile.id) {
+                return Err(RegistryError::InvalidProfileId);
+            }
             let id = profile.id.clone();
             if !ids.insert(id.clone()) {
                 return Err(RegistryError::InvalidProfile(id));
@@ -489,7 +501,7 @@ impl OemRegistry {
 
     /// Exactly one profile must match. Never choose by order or similarity.
     pub fn find(&self, evidence: &VehicleEvidence<'_>) -> Result<&OemProfile, RegistryError> {
-        if evidence.vin.len() != 17 || !evidence.vin.bytes().all(is_vin_byte) {
+        if !is_complete_vin(evidence.vin) {
             return Err(RegistryError::IncompleteEvidence);
         }
         let mut found = None;
@@ -746,6 +758,29 @@ mod tests {
             let values = reads.decode(0x1234, response, &payload).unwrap();
             assert_eq!(values.ok().and_then(|values| values[0].value), expected);
             assert!(reads.decode(0x9999, response, &payload).is_none());
+        }
+    }
+
+    #[test]
+    fn invalid_profile_ids_are_not_echoed() {
+        for id in ["x".repeat(MAX_TEXT_BYTES + 1), "bad
+[31m".to_owned()] {
+            let error = registry(vec![profile(&id)]).unwrap_err();
+            assert_eq!(error, RegistryError::InvalidProfileId);
+        }
+    }
+
+    #[test]
+    fn definitions_need_a_complete_vin() {
+        let registry = registry(vec![profile("a")]).unwrap();
+        let profile = registry.find(&evidence()).unwrap();
+        for vin in ["TST", "", "TSTZZZAB1CD00000Q"] {
+            let mut invalid = evidence();
+            invalid.vin = vin;
+            assert_eq!(
+                profile.definitions(&signalset(), &invalid).err(),
+                Some(RegistryError::IncompleteEvidence)
+            );
         }
     }
 
