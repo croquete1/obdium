@@ -52,7 +52,9 @@ enum Format {
     Obdb,
     Ddt,
     /// Reads of one named diagnostic layer in an ODX or PDX file.
-    Odx { layer: String },
+    Odx {
+        layer: String,
+    },
 }
 
 #[derive(Deserialize)]
