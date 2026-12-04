@@ -1,0 +1,471 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+import { saveJsonExport } from "../scripts/json-export.mjs";
+
+test("manual export writes UTF-8 JSON to the selected path with Tauri 2 arguments", async () => {
+  const writes = [];
+  const data = [{ description: "Pressão — válida" }];
+  const result = await saveJsonExport({
+    data, defaultPath: "vin_details.json",
+    save: async (options) => {
+      assert.equal(options.defaultPath, "vin_details.json");
+      return "/chosen/vin.json";
+    },
+    writeTextFile: async (...args) => { writes.push(args); },
+  });
+  assert.equal(result, true);
+  assert.deepEqual(writes, [["/chosen/vin.json", JSON.stringify(data, null, 2)]]);
+});
+
+test("cancelled picker does not write", async () => {
+  assert.equal(await saveJsonExport({
+    data: [], defaultPath: "readiness_tests.json",
+    save: async () => null,
+    writeTextFile: async () => assert.fail("unexpected write"),
+  }), false);
+});
+
+test("automatic DTC export uses fixed application data destination", async () => {
+  const writes = [];
+  await saveJsonExport({
+    data: [], defaultPath: "dtc_log.json", automatic: true, appDataBaseDir: 14,
+    save: async () => assert.fail("unexpected picker"),
+    writeTextFile: async (...args) => { writes.push(args); },
+  });
+  assert.deepEqual(writes, [["dtc_log.json", "[]", { baseDir: 14 }]]);
+});
+
+test("automatic export cannot choose another destination or omit its base directory", async () => {
+  for (const [defaultPath, appDataBaseDir] of [["other.json", 14], ["dtc_log.json", undefined]]) {
+    await assert.rejects(saveJsonExport({
+      data: [], defaultPath, appDataBaseDir, automatic: true,
+      writeTextFile: async () => assert.fail("unexpected write"),
+    }), /Unsupported automatic export destination/);
+  }
+});
+
+test("write failure is propagated instead of reporting success", async () => {
+  await assert.rejects(saveJsonExport({
+    data: [], defaultPath: "dtc_log.json",
+    save: async () => "/chosen/dtc.json",
+    writeTextFile: async () => { throw new Error("permission denied"); },
+  }), /permission denied/);
+});
+
+test("filesystem capability is limited to text writes and fixed automatic log scope", () => {
+  const config = JSON.parse(readFileSync(new URL("../../backend/capabilities/migrated.json", import.meta.url), "utf8"));
+  const fsPermissions = config.permissions.filter((p) => typeof p === "string" ? p.startsWith("fs:") : p.identifier.startsWith("fs:"));
+  assert.deepEqual(fsPermissions, [
+    { identifier: "fs:allow-write-text-file", allow: [{ path: "$APPDATA/dtc_log.json" }] },
+  ]);
+  assert.deepEqual(config.windows, ["main"]);
+  assert.equal(config.local, true);
+});
+
+test("all three production exports use the shared helper and no v1 write call", () => {
+  const main = readFileSync(new URL("../scripts/main.js", import.meta.url), "utf8");
+  const features = readFileSync(new URL("../scripts/features.js", import.meta.url), "utf8");
+  assert.equal((main.match(/await saveJsonExport\(/g) || []).length, 2);
+  assert.equal((features.match(/await saveJsonExport\(/g) || []).length, 1);
+  assert.doesNotMatch(main + features, /\b(?:writeFile|removeFile)\s*\(/);
+});
+
+test("production DTC export refuses disconnected and empty snapshots", async () => {
+  const source = readFileSync(new URL("../scripts/features.js", import.meta.url), "utf8");
+  const start = source.indexOf("export async function exportDtcs(");
+  const end = source.indexOf("let connectionAttempt", start);
+  assert.ok(start >= 0 && end > start);
+  const notices = [];
+  const writes = [];
+  const list = { childNodes: [] };
+  const context = {
+    dtcList: list,
+    window: { connected: true, __TAURI__: { path: { BaseDirectory: { AppData: 14 } } } },
+    addNotification: (...args) => notices.push(args),
+    save: async () => "/chosen/dtc.json",
+    writeTextFile: async (...args) => writes.push(args),
+    saveJsonExport,
+    console: { error: () => assert.fail("unexpected export failure") },
+  };
+  runInNewContext(source.slice(start, end).replace("export async", "async") +
+    "\nthis.exportDtcs = exportDtcs;", context);
+  await context.exportDtcs(false);
+  await context.exportDtcs(true);
+  assert.equal(writes.length, 0);
+  assert.equal(notices.length, 1);
+  list.childNodes.push({
+    nodeType: 1,
+    querySelector: (selector) => ({ textContent: selector === "#dtc-name" ? "P0123" : "fixture" }),
+  });
+  context.window.connected = false;
+  await context.exportDtcs(false);
+  await context.exportDtcs(true);
+  assert.equal(writes.length, 0);
+  assert.equal(notices.length, 2);
+  context.window.connected = true;
+  await context.exportDtcs(false);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0][0], "/chosen/dtc.json");
+  assert.equal(JSON.parse(writes[0][1])[0].name, "P0123");
+});
+
+test("connection boundaries invalidate the DTC display", () => {
+  const source = readFileSync(new URL("../scripts/events.js", import.meta.url), "utf8");
+  for (const connected of [true, false]) {
+    const anchor = "window.connected = " + connected + ";";
+    const start = source.indexOf(anchor);
+    assert.ok(start >= 0);
+    const end = source.indexOf("DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)", start);
+    assert.ok(end > start);
+    const block = source.slice(start, source.indexOf(";", end) + 1);
+    const list = { children: ["old code"], replaceChildren() { this.children = []; } };
+    const header = { textContent: "old count" };
+    runInNewContext(block, {
+      window: {},
+      replaceReadinessSnapshot() {},
+      document: { getElementById: (id) => id === "dtc-list" ? list :
+        id === "readiness-tests-list" ? { replaceChildren() {} } : header },
+    });
+    assert.equal(list.children.length, 0);
+    assert.equal(header.textContent, "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)");
+  }
+});
+
+test("pending DTC picker cannot export replaced or disconnected rows", async () => {
+  const source = readFileSync(new URL("../scripts/features.js", import.meta.url), "utf8");
+  const start = source.indexOf("export async function exportDtcs(");
+  const end = source.indexOf("let connectionAttempt", start);
+  assert.ok(start >= 0 && end > start);
+  const row = () => ({
+    nodeType: 1,
+    querySelector: () => ({ textContent: "fixture" }),
+  });
+  const list = { childNodes: [row()] };
+  const writes = [];
+  let choosePath;
+  const context = {
+    dtcList: list,
+    window: { connected: true, __TAURI__: { path: { BaseDirectory: { AppData: 14 } } } },
+    addNotification() {},
+    save: () => new Promise((resolve) => { choosePath = resolve; }),
+    writeTextFile: async (...args) => writes.push(args),
+    saveJsonExport,
+    console: { error: () => assert.fail("unexpected export failure") },
+  };
+  runInNewContext(source.slice(start, end).replace("export async", "async") +
+    "\nthis.exportDtcs = exportDtcs;", context);
+  let pending = context.exportDtcs(false);
+  list.childNodes = [row()];
+  choosePath("/chosen/stale.json");
+  await pending;
+  assert.equal(writes.length, 0);
+  pending = context.exportDtcs(false);
+  context.window.connected = false;
+  choosePath("/chosen/disconnected.json");
+  await pending;
+  assert.equal(writes.length, 0);
+  context.window.connected = true;
+  pending = context.exportDtcs(false);
+  choosePath("/chosen/current.json");
+  await pending;
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0][0], "/chosen/current.json");
+});
+
+test("VIN export stays offline and refuses invalidated rows after the picker", async () => {
+  const source = readFileSync(new URL("../scripts/main.js", import.meta.url), "utf8");
+  const start = source.indexOf('vinExportButton.addEventListener("click"');
+  const end = source.indexOf("const input =", start);
+  assert.ok(start >= 0 && end > start);
+  const row = () => ({ nodeType: 1, querySelector: (selector) => ({
+    textContent: selector === "h3" ? "VIN" : "SYNTHETIC-FIXTURE",
+  }) });
+  const list = { childNodes: [] };
+  const writes = [];
+  let handler;
+  let choosePath;
+  const button = { disabled: true, addEventListener(name, callback) { handler = callback; } };
+  runInNewContext(source.slice(start, end), {
+    vinExportButton: button, vinDetails: list, saveJsonExport,
+    save: () => new Promise((resolve) => { choosePath = resolve; }),
+    writeTextFile: async (...args) => writes.push(args),
+    addNotification() {},
+    console: { error: () => assert.fail("unexpected export failure") },
+  });
+  await handler();
+  assert.equal(writes.length, 0);
+  list.childNodes = [row()];
+  button.disabled = false;
+  let pending = handler();
+  list.childNodes = [row()];
+  choosePath("/chosen/replaced.json");
+  await pending;
+  assert.equal(writes.length, 0);
+  pending = handler();
+  button.disabled = true;
+  choosePath("/chosen/invalidated.json");
+  await pending;
+  assert.equal(writes.length, 0);
+  button.disabled = false;
+  pending = handler();
+  choosePath("/chosen/current.json");
+  await pending;
+  assert.equal(writes.length, 1);
+  assert.equal(JSON.parse(writes[0][1]).vin, "SYNTHETIC-FIXTURE");
+});
+
+test("shared helper cancels stale manual and automatic exports", async () => {
+  for (const automatic of [false, true]) {
+    const result = await saveJsonExport({
+      data: [], defaultPath: "dtc_log.json", automatic, appDataBaseDir: 14,
+      save: async () => "/chosen/dtc.json",
+      isCurrent: () => false,
+      writeTextFile: async () => assert.fail("unexpected write"),
+    });
+    assert.equal(result, false);
+  }
+});
+
+test("DTC listener rejects a partially malformed batch without showing or exporting earlier rows", () => {
+  const source = readFileSync(new URL("../scripts/events.js", import.meta.url), "utf8");
+  const start = source.indexOf('const dtcList = document.getElementById("dtc-list")');
+  const end = source.indexOf("const serialPortMenu", start);
+  assert.ok(start >= 0 && end > start);
+  const list = {
+    children: ["old"],
+    replaceChildren() { this.children = []; },
+    appendChild(row) { this.children.push(row); },
+  };
+  const header = { textContent: "old" };
+  const connection = { connected: true, autoSaveCodes: true };
+  let handler, exports = 0;
+  runInNewContext(source.slice(start, end), {
+    window: connection,
+    listen(name, callback) {
+      assert.equal(name, "update-dtcs");
+      handler = callback;
+    },
+    exportDtcs(auto) { assert.equal(auto, true); exports++; },
+    document: {
+      getElementById: (id) => id === "dtc-list" ? list : header,
+      createElement: () => {
+        const fields = new Map();
+        return { style: {}, innerHTML: "", querySelector(selector) {
+          if (!fields.has(selector)) fields.set(selector, { textContent: "" });
+          return fields.get(selector);
+        } };
+      },
+    },
+  });
+  const valid = { category: "P", name: "P0123", location: "fixture",
+    description: "<img src=x onerror=alert(1)>", permanant: false };
+  for (const malformed of [null, {}, { ...valid, name: "" }, { ...valid, permanant: "false" },
+    { ...valid, description: 123 }]) {
+    handler({ payload: [valid, malformed] });
+    assert.equal(list.children.length, 0);
+    assert.equal(header.textContent, "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)");
+    assert.equal(exports, 0);
+  }
+  handler({ payload: [valid] });
+  assert.equal(list.children.length, 1);
+  assert.equal(exports, 1);
+  assert.doesNotMatch(list.children[0].innerHTML, /onerror/);
+  assert.match(list.children[0].querySelector("#dtc-description").textContent, /onerror/);
+  handler({ payload: null });
+  assert.equal(list.children.length, 0);
+  assert.equal(exports, 1);
+  connection.connected = false;
+  handler({ payload: [valid] });
+  assert.equal(list.children.length, 0);
+  assert.equal(exports, 1);
+});
+
+test("actual VIN listener refuses a different VIN or missing result and renders current values literally", () => {
+  const source = readFileSync(new URL("../scripts/events.js", import.meta.url), "utf8");
+  const start = source.indexOf('const exportButton = document.getElementById("vin-export")');
+  const end = source.indexOf('listen("display-notification"', start);
+  assert.ok(start >= 0 && end > start);
+  const input = { value: "SYNTHETIC-A" };
+  const button = { disabled: false };
+  const container = { children: ["old"], replaceChildren() { this.children = []; },
+    appendChild(child) { this.children.push(child); } };
+  let handler;
+  runInNewContext(source.slice(start, end), {
+    listen(name, callback) { assert.equal(name, "decode-vin-result"); handler = callback; },
+    addNotification() {},
+    document: {
+      getElementById: (id) => id === "vin-export" ? button : container,
+      querySelector: () => input,
+      createElement: () => ({ children: [], style: {}, textContent: "",
+        appendChild(child) { this.children.push(child); } }),
+    },
+  });
+  handler({ payload: { vin: "SYNTHETIC-B", make: "Other" } });
+  assert.equal(button.disabled, true);
+  assert.equal(container.children.length, 0);
+  handler({ payload: null });
+  assert.equal(button.disabled, true);
+  handler({ payload: { vin: "SYNTHETIC-A", make: "<img src=x onerror=alert(1)>", model: "N/A", ignored: 42 } });
+  assert.equal(button.disabled, false);
+  assert.equal(container.children.length, 2);
+  assert.equal(container.children[1].children[1].textContent, "<IMG SRC=X ONERROR=ALERT(1)>");
+  input.value = "SYNTHETIC-B";
+  handler({ payload: { vin: "SYNTHETIC-A", make: "Old" } });
+  assert.equal(button.disabled, true);
+  assert.equal(container.children.length, 0);
+});
+
+test("production connection listener invalidates a pending DTC export across reconnect", async () => {
+  const events = readFileSync(new URL("../scripts/events.js", import.meta.url), "utf8");
+  const features = readFileSync(new URL("../scripts/features.js", import.meta.url), "utf8");
+  const eventStart = events.indexOf("let connectionGeneration = 0;");
+  const eventEnd = events.indexOf('listen("update-pids"', eventStart);
+  const exportStart = features.indexOf("export async function exportDtcs(");
+  const exportEnd = features.indexOf("let connectionAttempt", exportStart);
+  assert.ok(eventStart >= 0 && eventEnd > eventStart);
+  assert.ok(exportStart >= 0 && exportEnd > exportStart);
+
+  const row = () => ({
+    nodeType: 1,
+    querySelector: (selector) => ({ textContent: selector === "#dtc-name" ? "P0123" : "fixture" }),
+  });
+  const dtcList = { childNodes: [], replaceChildren() { this.childNodes = []; } };
+  const catalogRows = [];
+  const addCatalogRow = () => {
+    const row = { remove() { catalogRows.splice(catalogRows.indexOf(row), 1); } };
+    catalogRows.push(row);
+  };
+  const pidList = {
+    querySelectorAll(selector) {
+      assert.equal(selector, "[data-obd-catalog]");
+      return [...catalogRows];
+    },
+  };
+  const pidHeader = { textContent: "VIEW PIDS (1)" };
+  const nodes = new Map([["dtc-list", dtcList], ["pid-list", pidList], ["pid-list-header", pidHeader]]);
+  const handlers = new Map();
+  const writes = [];
+  let choosePath;
+  const context = {
+    dtcList,
+    window: { connected: false, __TAURI__: { path: { BaseDirectory: { AppData: 14 } } } },
+    document: { getElementById(id) {
+      if (!nodes.has(id)) nodes.set(id, {
+        textContent: "", dataset: {}, replaceChildren() {},
+        querySelector: () => ({ textContent: "Synthetic protocol" }),
+      });
+      return nodes.get(id);
+    } },
+    listen: (name, handler) => handlers.set(name, handler),
+    connectionLabel: {}, connectionIcon: {}, recordResponses: {}, replayResponses: {},
+    demoStatus: { style: { display: "none" } }, connectButton: {}, disconnectButton: {},
+    replaceReadinessSnapshot() {}, resumeGraphTracking() {}, stopGraphTracking() {},
+    addNotification() {}, saveConnectionConfig() {}, emit: async () => {},
+    runConnectionQueries: async () => {},
+    saveJsonExport,
+    save: () => new Promise((resolve) => { choosePath = resolve; }),
+    writeTextFile: async (...args) => writes.push(args),
+    console: { error: () => assert.fail("unexpected lifecycle error") },
+  };
+  runInNewContext(events.slice(eventStart, eventEnd) + "\n" +
+    features.slice(exportStart, exportEnd).replace("export async", "async") +
+    "\nthis.exportDtcs = exportDtcs;", context);
+  const status = handlers.get("connection-status");
+  assert.equal(typeof status, "function");
+  const connect = () => status({ payload: {
+    connected: true, serialPort: "DEMO MODE", baudRate: 0, protocol: 6, message: "fixture",
+  } });
+  addCatalogRow();
+  await connect();
+  assert.equal(catalogRows.length, 0);
+  assert.equal(pidHeader.textContent, "VIEW PIDS (UNAVAILABLE)");
+  dtcList.childNodes = [row()];
+  addCatalogRow();
+  pidHeader.textContent = "VIEW PIDS (1)";
+  const pending = context.exportDtcs(false);
+  await status({ payload: { connected: false, message: "fixture disconnect" } });
+  assert.equal(dtcList.childNodes.length, 0);
+  assert.equal(catalogRows.length, 0);
+  assert.equal(pidHeader.textContent, "VIEW PIDS (UNAVAILABLE)");
+  await connect();
+  // Identical diagnostic text in a different set of DOM rows is still a new snapshot.
+  dtcList.childNodes = [row()];
+  choosePath("/chosen/old-session.json");
+  await pending;
+  assert.equal(writes.length, 0);
+  const current = context.exportDtcs(false);
+  choosePath("/chosen/current-session.json");
+  await current;
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0][0], "/chosen/current-session.json");
+});
+
+function deferredWrite() {
+  let resolve, reject;
+  const promise = new Promise((ok, fail) => { resolve = ok; reject = fail; });
+  return { promise, resolve, reject };
+}
+
+test("automatic exports serialize writes and keep only the latest pending snapshot", async () => {
+  const firstWrite = deferredWrite();
+  const latestStarted = deferredWrite();
+  const latestWrite = deferredWrite();
+  const started = [];
+  let persisted;
+  const writeTextFile = async (path, contents, options) => {
+    assert.equal(path, "dtc_log.json");
+    assert.deepEqual(options, { baseDir: 14 });
+    const snapshot = JSON.parse(contents)[0];
+    started.push(snapshot);
+    if (snapshot === "first") await firstWrite.promise;
+    if (snapshot === "latest") {
+      latestStarted.resolve();
+      await latestWrite.promise;
+    }
+    persisted = snapshot;
+  };
+  const submit = (snapshot) => saveJsonExport({
+    data: [snapshot], defaultPath: "dtc_log.json", automatic: true,
+    appDataBaseDir: 14, writeTextFile,
+  });
+  const first = submit("first");
+  const superseded = submit("superseded");
+  const latest = submit("latest");
+  assert.deepEqual(started, ["first"]);
+  assert.equal(await superseded, false);
+  firstWrite.resolve();
+  await latestStarted.promise;
+  assert.equal(await first, true);
+  assert.equal(persisted, "first");
+  assert.deepEqual(started, ["first", "latest"]);
+  latestWrite.resolve();
+  assert.equal(await latest, true);
+  assert.equal(persisted, "latest");
+});
+
+test("queued automatic export is revalidated and write failure does not block future exports", async () => {
+  const firstWrite = deferredWrite();
+  const started = [];
+  let current = true;
+  const writeTextFile = async (_path, contents) => {
+    const snapshot = JSON.parse(contents)[0];
+    started.push(snapshot);
+    if (snapshot === "first") await firstWrite.promise;
+  };
+  const submit = (snapshot, isCurrent = () => true) => saveJsonExport({
+    data: [snapshot], defaultPath: "dtc_log.json", automatic: true,
+    appDataBaseDir: 14, writeTextFile, isCurrent,
+  });
+  const first = submit("first");
+  const rejected = assert.rejects(first, /disk failure/);
+  const stale = submit("stale", () => current);
+  assert.deepEqual(started, ["first"]);
+  current = false;
+  firstWrite.reject(new Error("disk failure"));
+  await rejected;
+  assert.equal(await stale, false);
+  assert.equal(await submit("recovered"), true);
+  assert.deepEqual(started, ["first", "recovered"]);
+});
