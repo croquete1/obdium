@@ -128,7 +128,13 @@ fn check_digit_matches(vin: &[u8]) -> bool {
 fn model_year(vin: &str) -> Option<u16> {
     const CODES: &[u8] = b"ABCDEFGHJKLMNPRSTVWXY123456789";
     let bytes = vin.as_bytes();
-    if !matches!(bytes.first()?, b'1'..=b'5') || !check_digit_matches(bytes) {
+    let north_american = match bytes {
+        [b'1'..=b'5', ..] => true,
+        // 7A to 7E belong to New Zealand, the rest to the United States.
+        [b'7', second, ..] => !matches!(second, b'A'..=b'E'),
+        _ => false,
+    };
+    if !north_american || !check_digit_matches(bytes) {
         return None;
     }
     let code = bytes.get(9)?;
@@ -414,6 +420,7 @@ mod tests {
     #[test]
     fn model_year_is_only_read_from_north_american_vins() {
         assert_eq!(model_year("TSTZZZAB1CD000001"), None);
+        assert_eq!(model_year("7YAK14A19S0000000"), Some(2025));
         assert_eq!(model_year("1TSTST1B3YD000001"), Some(2000));
         assert_eq!(model_year("1TSTSTAB2CD000001"), Some(2012));
         assert_eq!(model_year("1TSTSTAB0CD000001"), None);
