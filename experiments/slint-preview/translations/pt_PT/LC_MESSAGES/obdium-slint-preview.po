@@ -887,8 +887,8 @@ msgstr "Atalhos de navegação: Ctrl+1 a Ctrl+6"
 msgid "Offline OEM profiles"
 msgstr "Perfis OEM offline"
 
-msgid "Select a folder with registry.json and its definition files. Profiles only decode this recording; no vehicle request is sent."
-msgstr "Selecione uma pasta com registry.json e os respetivos ficheiros de definição. Os perfis só descodificam esta gravação; não é enviado nenhum pedido ao veículo."
+msgid "Select a folder with definition files. A registry.json there replaces the built-in registry. Profiles only decode this recording; no vehicle request is sent."
+msgstr "Selecione uma pasta com ficheiros de definição. Um registry.json nessa pasta substitui o registo incluído. Os perfis só descodificam esta gravação; não é enviado nenhum pedido ao veículo."
 
 msgid "Apply OEM profiles…"
 msgstr "Aplicar perfis OEM…"

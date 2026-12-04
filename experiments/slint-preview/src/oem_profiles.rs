@@ -4,7 +4,9 @@
 use crate::diagnostic_view::source_text;
 use crate::recording::RecordingEntry;
 use crate::{OemRow, OemRowKind, OemStatus};
-use obdium::oem_offline::{OemPackage, OfflineError, OfflineReport, RecordedReply};
+use obdium::oem_offline::{
+    OemPackage, OfflineError, OfflineReport, RecordedReply, BUILT_IN_REGISTRY,
+};
 use obdium::oem_registry::{OemValue, RegistryError};
 use obdium::pid_support::EcuSource;
 use std::fs::{self, File};
@@ -35,7 +37,12 @@ pub(crate) fn evaluate(
 
 pub(crate) fn load(folder: &Path) -> Result<OemPackage, OemStatus> {
     let mut budget = MAX_FOLDER_BYTES;
-    let registry = read_bounded(&folder.join(REGISTRY_FILE), &mut budget)?;
+    let path = folder.join(REGISTRY_FILE);
+    let registry = match path.try_exists() {
+        Ok(true) => read_bounded(&path, &mut budget)?,
+        Ok(false) => BUILT_IN_REGISTRY.to_vec(),
+        Err(_) => return Err(OemStatus::FolderUnreadable),
+    };
     let mut definitions = Vec::new();
     for entry in fs::read_dir(folder).map_err(|_| OemStatus::FolderUnreadable)? {
         let entry = entry.map_err(|_| OemStatus::FolderUnreadable)?;

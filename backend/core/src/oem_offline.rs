@@ -11,6 +11,10 @@ use std::collections::{BTreeMap, BTreeSet};
 /// ISO 14229-1 vehicleManufacturerECUSoftwareVersionNumber.
 const SOFTWARE_DID: u16 = 0xf189;
 
+/// References to OBDb definitions. Their content is not distributed: the user
+/// supplies the files. Built by `scripts/build_oem_registry.mjs`.
+pub const BUILT_IN_REGISTRY: &[u8] = include_bytes!("../data/oem-registry.json");
+
 /// A registry and its definition files, indexed by their content hash.
 pub struct OemPackage {
     registry: OemRegistry,
@@ -288,7 +292,7 @@ mod tests {
     fn profile(id: &str, software: &str) -> Value {
         json!({
             "id": id, "source": "synthetic", "revision": "1", "license": "GPL-3.0",
-            "sha256": sha256_hex(&signalset()), "vins": ["TSTZZZAB?????????"],
+            "sha256": sha256_hex(&signalset()), "vins": [{"patterns": ["TSTZZZAB?????????"]}],
             "ecus": [{"request": "7E0", "software": [software]}]
         })
     }
