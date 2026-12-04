@@ -937,3 +937,30 @@ msgstr "Há mais resultados que não são mostrados"
 
 msgid "Response length not verified"
 msgstr "Comprimento da resposta não verificado"
+
+msgid "Identify vehicle"
+msgstr "Identificar veículo"
+
+msgid "Reads once the VIN, readiness and the standard values this vehicle supports. OEM profiles are only identified; their requests are not sent."
+msgstr "Lê uma vez o VIN, a prontidão e os valores normalizados que este veículo suporta. Os perfis OEM são apenas identificados; os seus pedidos não são enviados."
+
+msgid "Identifying the vehicle…"
+msgstr "A identificar o veículo…"
+
+msgid "Identification complete. This is not a complete vehicle health report."
+msgstr "Identificação concluída. Não é um relatório completo do estado do veículo."
+
+msgid "The session ended first. Values below were read before that."
+msgstr "A sessão terminou antes do fim. Os valores abaixo foram lidos antes disso."
+
+msgid "Identification took too long and was cancelled"
+msgstr "A identificação demorou demasiado e foi cancelada"
+
+msgid "ECUs reported different VINs"
+msgstr "As ECUs comunicaram VIN diferentes"
+
+msgid "Warning lamp on; trouble codes reported"
+msgstr "Luz de avaria ligada; códigos de avaria comunicados"
+
+msgid "Warning lamp off; trouble codes reported"
+msgstr "Luz de avaria desligada; códigos de avaria comunicados"

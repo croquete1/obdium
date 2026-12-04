@@ -6,6 +6,7 @@ use crate::recording::RecordingEntry;
 use crate::{OemRow, OemRowKind, OemStatus};
 use obdium::oem_offline::{OemPackage, OfflineError, OfflineReport, RecordedReply};
 use obdium::oem_registry::{OemValue, RegistryError};
+use obdium::pid_support::EcuSource;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::Path;
@@ -15,11 +16,10 @@ const MAX_FILES: usize = 256;
 const MAX_FOLDER_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_ROWS: usize = 1000;
 
-pub(crate) fn evaluate_folder(
-    folder: &Path,
+pub(crate) fn evaluate(
+    package: &OemPackage,
     recording: &[RecordingEntry],
 ) -> Result<OfflineReport, OemStatus> {
-    let package = load(folder)?;
     let replies: Vec<_> = recording
         .iter()
         .map(|entry| RecordedReply {
@@ -33,7 +33,7 @@ pub(crate) fn evaluate_folder(
     })
 }
 
-fn load(folder: &Path) -> Result<OemPackage, OemStatus> {
+pub(crate) fn load(folder: &Path) -> Result<OemPackage, OemStatus> {
     let mut budget = MAX_FOLDER_BYTES;
     let registry = read_bounded(&folder.join(REGISTRY_FILE), &mut budget)?;
     let mut definitions = Vec::new();
@@ -63,7 +63,7 @@ fn read_bounded(path: &Path, budget: &mut u64) -> Result<Vec<u8>, OemStatus> {
     Ok(contents)
 }
 
-fn row(kind: OemRowKind, label: &str, value: &str) -> OemRow {
+pub(crate) fn row(kind: OemRowKind, label: &str, value: &str) -> OemRow {
     OemRow {
         kind,
         label: label.into(),
@@ -86,18 +86,22 @@ fn value_row(value: &OemValue, length_verified: bool) -> OemRow {
     }
 }
 
+pub(crate) fn profile_row(source: EcuSource, profile: Result<&str, &RegistryError>) -> OemRow {
+    let (kind, profile) = match profile {
+        Ok(profile) => (OemRowKind::Selected, profile),
+        Err(RegistryError::NotFound) => (OemRowKind::NotFound, ""),
+        Err(RegistryError::IncompleteEvidence) => (OemRowKind::IncompleteEvidence, ""),
+        Err(RegistryError::Ambiguous) => (OemRowKind::Ambiguous, ""),
+        Err(_) => (OemRowKind::DefinitionUnavailable, ""),
+    };
+    row(kind, &source_text(source), profile)
+}
+
 pub(crate) fn rows(report: &OfflineReport) -> Vec<OemRow> {
     let mut rows = Vec::new();
     for ecu in &report.ecus {
-        let source = source_text(ecu.source);
-        let (kind, profile) = match &ecu.profile {
-            Ok(profile) => (OemRowKind::Selected, profile.as_str()),
-            Err(RegistryError::NotFound) => (OemRowKind::NotFound, ""),
-            Err(RegistryError::IncompleteEvidence) => (OemRowKind::IncompleteEvidence, ""),
-            Err(RegistryError::Ambiguous) => (OemRowKind::Ambiguous, ""),
-            Err(_) => (OemRowKind::DefinitionUnavailable, ""),
-        };
-        rows.push(row(kind, &source, profile));
+        let profile = ecu.profile.as_ref().map(String::as_str);
+        rows.push(profile_row(ecu.source, profile));
         for reading in &ecu.readings {
             match &reading.result {
                 Ok(values) => rows.extend(
@@ -127,7 +131,6 @@ pub(crate) fn rows(report: &OfflineReport) -> Vec<OemRow> {
 mod tests {
     use super::*;
     use obdium::oem_offline::{EcuReport, OemReading};
-    use obdium::pid_support::EcuSource;
 
     #[test]
     fn rows_keep_zero_missing_and_failed_values_distinct() {
@@ -180,9 +183,6 @@ mod tests {
     #[test]
     fn folder_without_a_registry_is_unreadable() {
         let missing = Path::new("synthetic-missing-profile-folder");
-        assert_eq!(
-            evaluate_folder(missing, &[]),
-            Err(OemStatus::FolderUnreadable)
-        );
+        assert_eq!(load(missing).err(), Some(OemStatus::FolderUnreadable));
     }
 }

@@ -1,0 +1,332 @@
+//! One bounded pass over the standard reads that the current vehicle supports.
+//! It only calls the session's existing read operations: no OEM request, no
+//! retry and no repeated polling.
+
+use super::{DiagnosticSession, DiagnosticSessionError, DiagnosticSessionPhase};
+use crate::live_data::{LivePid, LiveRead};
+use crate::pid_support::EcuSource;
+use crate::readiness::ReadinessRead;
+use crate::vin_transaction::VinValue;
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
+const SCAN_TIMEOUT: Duration = Duration::from_secs(90);
+const LIVE_PIDS: [LivePid; 8] = [
+    LivePid::EngineSpeed,
+    LivePid::VehicleSpeed,
+    LivePid::EngineLoad,
+    LivePid::CoolantTemperature,
+    LivePid::IntakeAirTemperature,
+    LivePid::ManifoldAbsolutePressure,
+    LivePid::MassAirFlow,
+    LivePid::ThrottlePosition,
+];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScanState {
+    #[default]
+    Idle,
+    Running,
+    Complete,
+    /// The session ended first. The report keeps what was read before that.
+    Interrupted,
+    TimedOut,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Step {
+    Probe,
+    Vin,
+    Readiness,
+    Live(LivePid),
+}
+
+/// Evidence from one scan. It is never a complete vehicle health report.
+#[derive(Debug, Default)]
+pub struct ScanReport {
+    pub ecus: Vec<EcuSource>,
+    pub vins: Vec<(EcuSource, VinValue)>,
+    pub readiness: Option<ReadinessRead>,
+    pub live: Vec<LiveRead>,
+    pub updated_at: Option<Instant>,
+}
+
+impl ScanReport {
+    /// `None` when no ECU reported a VIN or when ECUs disagree.
+    pub fn vin(&self) -> Option<&str> {
+        let (_, first) = self.vins.first()?;
+        let same = self.vins.iter().all(|(_, vin)| vin == first);
+        same.then(|| first.as_str())
+    }
+}
+
+#[derive(Default)]
+pub struct VehicleScan {
+    state: ScanState,
+    current: Option<Step>,
+    queue: VecDeque<Step>,
+    deadline: Option<Instant>,
+    report: ScanReport,
+}
+
+impl VehicleScan {
+    pub fn state(&self) -> ScanState {
+        self.state
+    }
+
+    pub fn report(&self) -> &ScanReport {
+        &self.report
+    }
+
+    /// Start from a connected session, after one explicit user action.
+    pub fn start(
+        &mut self,
+        session: &mut DiagnosticSession,
+        now: Instant,
+    ) -> Result<(), DiagnosticSessionError> {
+        session.probe()?;
+        *self = Self {
+            state: ScanState::Running,
+            current: Some(Step::Probe),
+            deadline: now.checked_add(SCAN_TIMEOUT),
+            ..Self::default()
+        };
+        Ok(())
+    }
+
+    /// Call after every session poll. Returns whether the scan changed.
+    pub fn advance(&mut self, session: &mut DiagnosticSession, now: Instant) -> bool {
+        if self.state != ScanState::Running {
+            return false;
+        }
+        match session.phase() {
+            DiagnosticSessionPhase::Connected => {
+                self.collect(session, now);
+                self.state = match self.next(session) {
+                    Ok(true) => ScanState::Running,
+                    Ok(false) => ScanState::Complete,
+                    Err(_) => ScanState::Interrupted,
+                };
+                true
+            }
+            DiagnosticSessionPhase::Probing
+            | DiagnosticSessionPhase::ReadingVin
+            | DiagnosticSessionPhase::ReadingReadiness
+            | DiagnosticSessionPhase::ReadingLive => {
+                if self.deadline.is_some_and(|deadline| now < deadline) {
+                    return false;
+                }
+                // Cancelling also suppresses the late result.
+                self.state = match session.cancel() {
+                    Ok(()) => ScanState::TimedOut,
+                    Err(_) => ScanState::Interrupted,
+                };
+                true
+            }
+            _ => {
+                self.state = ScanState::Interrupted;
+                true
+            }
+        }
+    }
+
+    fn collect(&mut self, session: &DiagnosticSession, now: Instant) {
+        match self.current.take() {
+            Some(Step::Probe) => {
+                if let Some(snapshot) = session.capabilities() {
+                    self.report.ecus = snapshot.sources().collect();
+                }
+                if session.can_read_vin() {
+                    self.queue.push_back(Step::Vin);
+                }
+                if session.can_read_readiness() {
+                    self.queue.push_back(Step::Readiness);
+                }
+                let supported = LIVE_PIDS
+                    .into_iter()
+                    .filter(|pid| session.can_read_live(*pid));
+                self.queue.extend(supported.map(Step::Live));
+            }
+            Some(Step::Vin) => {
+                if let Some(read) = session.vin_read() {
+                    let replies = read.replies().iter();
+                    self.report.vins = replies
+                        .map(|reply| (reply.source(), reply.vin().clone()))
+                        .collect();
+                }
+            }
+            Some(Step::Readiness) => self.report.readiness = session.readiness_read().cloned(),
+            Some(Step::Live(_)) => self.report.live.extend(session.live_read().cloned()),
+            None => {}
+        }
+        self.report.updated_at = Some(now);
+    }
+
+    fn next(&mut self, session: &mut DiagnosticSession) -> Result<bool, DiagnosticSessionError> {
+        self.current = self.queue.pop_front();
+        match self.current {
+            None => return Ok(false),
+            Some(Step::Probe) => session.probe()?,
+            Some(Step::Vin) => session.read_vin()?,
+            Some(Step::Readiness) => session.read_readiness()?,
+            Some(Step::Live(pid)) => session.read_live(pid)?,
+        }
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{
+        CapabilitySnapshot, DiagnosticCompletion, DiagnosticRequest, DiagnosticResult,
+        DiagnosticWorkerClient, SubmitError,
+    };
+    use super::*;
+    use crate::live_data::EcuLiveReading;
+    use crate::readiness::{decode_can_readiness_transaction, ReadinessReadStatus};
+    use crate::scalar::{Scalar, Unit};
+    use crate::vin_transaction::decode_elm_vin_transaction;
+    use std::cell::RefCell;
+    use std::io;
+    use std::rc::Rc;
+
+    const ECU: EcuSource = EcuSource::Can11(0x7e8);
+    const VIN_REPLY: &str = "7E8 10 14 49 02 01 54 53 54\r\
+        7E8 21 5A 5A 5A 41 42 31 43\r7E8 22 44 30 30 30 30 30 31";
+
+    /// Simulated vehicle: answers each typed request, or never answers.
+    struct Vehicle {
+        requests: Rc<RefCell<Vec<&'static str>>>,
+        pending: Option<DiagnosticResult>,
+        silent_vin: bool,
+        sequence: u64,
+    }
+
+    impl DiagnosticWorkerClient for Vehicle {
+        fn submit(&mut self, request: DiagnosticRequest) -> Result<u64, SubmitError> {
+            let (name, result) = match request {
+                DiagnosticRequest::Probe => {
+                    let snapshot = CapabilitySnapshot::from_offline_automatic_probe(
+                        "A6",
+                        "7E8 06 41 00 80 18 00 00",
+                    );
+                    ("probe", DiagnosticResult::Probe(Ok(snapshot.unwrap())))
+                }
+                DiagnosticRequest::ReadVin => {
+                    let read = decode_elm_vin_transaction(VIN_REPLY, &[ECU]).unwrap();
+                    ("vin", DiagnosticResult::Vin(Ok(read)))
+                }
+                DiagnosticRequest::ReadReadiness => {
+                    let raw = "7E8 06 41 01 00 01 01 00";
+                    let read = ReadinessRead {
+                        status: ReadinessReadStatus::Observed,
+                        replies: decode_can_readiness_transaction(raw).unwrap(),
+                        missing_sources: Vec::new(),
+                        unsupported_sources: Vec::new(),
+                    };
+                    ("readiness", DiagnosticResult::Readiness(Ok(read)))
+                }
+                DiagnosticRequest::ReadLive(pid) => {
+                    let read = LiveRead {
+                        pid,
+                        readings: vec![EcuLiveReading {
+                            source: ECU,
+                            value: Scalar::new(0.0, Unit::RPM, None),
+                            payload: Vec::new(),
+                        }],
+                        missing_sources: Vec::new(),
+                    };
+                    ("live", DiagnosticResult::Live(Ok(read)))
+                }
+                other => panic!("unplanned request: {other:?}"),
+            };
+            self.requests.borrow_mut().push(name);
+            self.pending = (name != "vin" || !self.silent_vin).then_some(result);
+            self.sequence += 1;
+            Ok(self.sequence)
+        }
+
+        fn poll(&mut self) -> Result<Option<DiagnosticCompletion>, SubmitError> {
+            let now = Instant::now();
+            Ok(self.pending.take().map(|result| DiagnosticCompletion {
+                sequence: self.sequence,
+                started: now,
+                finished: now,
+                result,
+            }))
+        }
+
+        fn begin_shutdown(&mut self) {}
+
+        fn poll_shutdown(&mut self) -> io::Result<bool> {
+            Ok(true)
+        }
+    }
+
+    fn connected(silent_vin: bool) -> (DiagnosticSession, Rc<RefCell<Vec<&'static str>>>) {
+        let requests = Rc::new(RefCell::new(Vec::new()));
+        let mut session = DiagnosticSession::new();
+        session.worker = Some(Box::new(Vehicle {
+            requests: Rc::clone(&requests),
+            pending: None,
+            silent_vin,
+            sequence: 0,
+        }));
+        session.phase = DiagnosticSessionPhase::Connected;
+        (session, requests)
+    }
+
+    #[test]
+    fn one_action_reads_only_what_the_vehicle_supports() {
+        let (mut session, requests) = connected(false);
+        let mut scan = VehicleScan::default();
+        let now = Instant::now();
+        scan.start(&mut session, now).unwrap();
+        for _ in 0..10 {
+            session.poll();
+            scan.advance(&mut session, now);
+        }
+        assert_eq!(scan.state(), ScanState::Complete);
+        // The simulated ECU supports only PIDs 01, 0C and 0D.
+        assert_eq!(
+            *requests.borrow(),
+            ["probe", "vin", "readiness", "live", "live"]
+        );
+        let report = scan.report();
+        assert_eq!(report.ecus, [ECU]);
+        assert_eq!(report.vin(), Some("TSTZZZAB1CD000001"));
+        assert!(report.readiness.is_some());
+        assert_eq!(report.live.len(), 2);
+        assert_eq!(report.live[0].readings[0].value.value, 0.0);
+    }
+
+    #[test]
+    fn deadline_cancels_the_scan_and_keeps_earlier_evidence() {
+        let (mut session, requests) = connected(true);
+        let mut scan = VehicleScan::default();
+        let now = Instant::now();
+        scan.start(&mut session, now).unwrap();
+        session.poll();
+        assert!(scan.advance(&mut session, now));
+        assert!(!scan.advance(&mut session, now));
+        assert!(scan.advance(&mut session, now + SCAN_TIMEOUT));
+        assert_eq!(scan.state(), ScanState::TimedOut);
+        assert_eq!(session.phase(), DiagnosticSessionPhase::Stopping);
+        assert_eq!(*requests.borrow(), ["probe", "vin"]);
+        assert_eq!(scan.report().ecus, [ECU]);
+        assert_eq!(scan.report().vin(), None);
+    }
+
+    #[test]
+    fn user_cancellation_interrupts_the_scan() {
+        let (mut session, requests) = connected(false);
+        let mut scan = VehicleScan::default();
+        let now = Instant::now();
+        assert!(scan.start(&mut session, now).is_ok());
+        session.cancel().unwrap();
+        assert!(scan.advance(&mut session, now));
+        assert_eq!(scan.state(), ScanState::Interrupted);
+        assert_eq!(*requests.borrow(), ["probe"]);
+        assert!(scan.start(&mut session, now).is_err());
+    }
+}

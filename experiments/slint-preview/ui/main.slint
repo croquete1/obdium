@@ -191,6 +191,14 @@ struct SensorSupportRow {
     status: CapabilitySupportStatus,
 }
 
+export enum VehicleScanStatus {
+    none,
+    running,
+    complete,
+    interrupted,
+    timed-out,
+}
+
 export enum OemStatus {
     none,
     evaluated,
@@ -213,6 +221,11 @@ export enum OemRowKind {
     not-decoded,
     unreadable,
     truncated,
+    vin,
+    conflicting-vin,
+    warning-lamp-on,
+    warning-lamp-off,
+    no-reply,
 }
 
 export struct OemRow {
@@ -335,6 +348,10 @@ export component PreviewWindow inherits Window {
     in property <bool> recording-summary-present: false;
     in property <OemStatus> oem-status-key: OemStatus.none;
     in property <[OemRow]> oem-rows: [];
+    in property <VehicleScanStatus> vehicle-scan-status-key: VehicleScanStatus.none;
+    in property <bool> vehicle-scan-age-present: false;
+    in property <string> vehicle-scan-age-value: "";
+    in property <[OemRow]> vehicle-scan-rows: [];
     in property <string> recording-entry-count: "0";
     in property <string> recording-non-empty-response-count: "0";
     in property <string> recording-empty-response-count: "0";
@@ -946,7 +963,38 @@ export component PreviewWindow inherits Window {
         return "";
     }
 
+    pure function vehicle-scan-status-text(status: VehicleScanStatus) -> string {
+        if (status == VehicleScanStatus.running) {
+            return @tr("Identifying the vehicle…");
+        }
+        if (status == VehicleScanStatus.complete) {
+            return @tr("Identification complete. This is not a complete vehicle health report.");
+        }
+        if (status == VehicleScanStatus.interrupted) {
+            return @tr("The session ended first. Values below were read before that.");
+        }
+        if (status == VehicleScanStatus.timed-out) {
+            return @tr("Identification took too long and was cancelled");
+        }
+        return "";
+    }
+
     pure function oem-row-text(row: OemRow) -> string {
+        if (row.kind == OemRowKind.vin) {
+            return row.label + " | " + @tr("VIN") + ": " + row.value;
+        }
+        if (row.kind == OemRowKind.conflicting-vin) {
+            return @tr("ECUs reported different VINs");
+        }
+        if (row.kind == OemRowKind.warning-lamp-on) {
+            return row.label + " | " + @tr("Warning lamp on; trouble codes reported") + ": " + row.value;
+        }
+        if (row.kind == OemRowKind.warning-lamp-off) {
+            return row.label + " | " + @tr("Warning lamp off; trouble codes reported") + ": " + row.value;
+        }
+        if (row.kind == OemRowKind.no-reply) {
+            return row.label + ": " + @tr("No reply");
+        }
         if (row.kind == OemRowKind.selected) {
             return row.label + " | " + @tr("Selected profile") + ": " + row.value;
         }
@@ -1218,6 +1266,7 @@ export component PreviewWindow inherits Window {
     callback import-preferences();
     callback import-recording();
     callback apply-oem-profiles();
+    callback scan-vehicle();
     callback restore-preferences();
     callback select-language(int);
 
@@ -1916,6 +1965,30 @@ export component PreviewWindow inherits Window {
                         if !root.native-active : Text {
                             text: @tr("Vehicle reads require a connected diagnostic session.");
                             color: WorkbenchTheme.foreground;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: @tr("Reads once the VIN, readiness and the standard values this vehicle supports. OEM profiles are only identified; their requests are not sent.");
+                            wrap: word-wrap;
+                        }
+                        Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("Identify vehicle");
+                            enabled: (root.workbench-page == 3) && root.probe-available;
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.scan-vehicle(); }
+                        }
+                        Text {
+                            text: root.vehicle-scan-status-text(root.vehicle-scan-status-key);
+                            wrap: word-wrap;
+                        }
+                        for row in root.vehicle-scan-rows : Text {
+                            text: root.oem-row-text(row);
+                            wrap: word-wrap;
+                        }
+                        if root.vehicle-scan-age-present : Text {
+                            text: @tr("Observation age") + ": " + root.vehicle-scan-age-value + " " + (root.vehicle-scan-age-value == "1" ? @tr("second ago") : @tr("seconds ago"));
                             wrap: word-wrap;
                         }
                         Text { text: @tr("ECU capabilities"); color: WorkbenchTheme.foreground; font-weight: 600; wrap: word-wrap; }

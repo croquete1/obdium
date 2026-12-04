@@ -82,6 +82,14 @@ fn source(reply: &CanReply) -> EcuSource {
     }
 }
 
+fn response_id(source: EcuSource) -> Result<CanId, RegistryError> {
+    match source {
+        EcuSource::Can11(id) => Ok(CanId::Standard(id)),
+        EcuSource::Can29(id) => Ok(CanId::Extended(id)),
+        EcuSource::Legacy(_) => Err(RegistryError::NotFound),
+    }
+}
+
 fn software_version(payload: &[u8]) -> Option<String> {
     let text = payload.strip_prefix(&[0x62, 0xf1, 0x89])?;
     let text = std::str::from_utf8(text).ok()?;
@@ -134,6 +142,21 @@ impl OemPackage {
                 .map(|bytes| (sha256_hex(&bytes), bytes))
                 .collect(),
         })
+    }
+
+    /// Select the profile of one ECU from session evidence. Selecting a profile
+    /// is never permission to send its requests.
+    pub fn select(
+        &self,
+        vin: &str,
+        source: EcuSource,
+        software: Option<&str>,
+    ) -> Result<&str, RegistryError> {
+        let response = response_id(source)?;
+        let (profile, _) =
+            self.registry
+                .find_responder(vin, model_year(vin), response, software)?;
+        Ok(&profile.id)
     }
 
     /// Identify the vehicle and each ECU from the recording, select one exact
@@ -209,11 +232,7 @@ impl OemPackage {
         source: EcuSource,
         evidence: &EcuEvidence,
     ) -> Result<(String, Vec<OemReading>), RegistryError> {
-        let response = match source {
-            EcuSource::Can11(id) => CanId::Standard(id),
-            EcuSource::Can29(id) => CanId::Extended(id),
-            EcuSource::Legacy(_) => return Err(RegistryError::NotFound),
-        };
+        let response = response_id(source)?;
         // Two versions in one recording do not identify the ECU.
         let software = match evidence.software.len() {
             1 => evidence.software.first().map(String::as_str),
@@ -303,6 +322,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(report.unreadable, 0);
+        let source = EcuSource::Can11(0x7e8);
+        let package = package(Vec::new());
+        let select = |software| package.select("TSTZZZAB1CD000001", source, software);
+        assert_eq!(select(Some("0100")), Ok("old"));
+        assert_eq!(select(None), Err(RegistryError::IncompleteEvidence));
         let [ecu] = &report.ecus[..] else {
             panic!("expected one ECU");
         };
