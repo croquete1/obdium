@@ -4,7 +4,8 @@ mod ports;
 use obdium::adapter_connection::NativeReadError;
 use obdium::adapter_discovery::{ConnectionTarget, SerialPortInventory};
 use obdium::diagnostic_session::{
-    DiagnosticSession, DiagnosticSessionError, DiagnosticSessionNotice, DiagnosticSessionPhase,
+    DiagnosticSession, DiagnosticSessionError, DiagnosticSessionFailure, DiagnosticSessionNotice,
+    DiagnosticSessionPhase,
 };
 use obdium::diagnostic_worker::{DiagnosticRequest, DiagnosticResult, DiagnosticWorker};
 use obdium::dtc_transaction::DtcService;
@@ -47,42 +48,113 @@ fn render_session(ui: &PreviewWindow, state: &PreviewSession) {
     ui.set_diagnostic_preview(preview.into());
 }
 
-fn native_session_status(notice: DiagnosticSessionNotice) -> &'static str {
-    match notice {
+fn native_session_status(session: &DiagnosticSession) -> String {
+    if let Some(failure) = session.failure() {
+        return match failure {
+            DiagnosticSessionFailure::ConnectionFailed => {
+                "Adapter connection failed; ECU communication was not established.".into()
+            }
+            DiagnosticSessionFailure::InvalidConnection => {
+                "Adapter connection request was rejected; validate the selection again.".into()
+            }
+            DiagnosticSessionFailure::AdapterUnavailable => {
+                "Selected adapter is no longer available.".into()
+            }
+            DiagnosticSessionFailure::Disconnected => {
+                "Adapter is disconnected; probe capabilities before reading.".into()
+            }
+            DiagnosticSessionFailure::ProbeRequired => {
+                "Capability probe required; no diagnostic result was accepted.".into()
+            }
+            DiagnosticSessionFailure::UnsupportedProtocol => {
+                "Native reads support classic CAN only.".into()
+            }
+            DiagnosticSessionFailure::UnsupportedMeasurement => {
+                "This ECU did not report the measurement as supported.".into()
+            }
+            DiagnosticSessionFailure::NoData => {
+                "Adapter or ECU reported NO DATA; no zero value was recorded.".into()
+            }
+            DiagnosticSessionFailure::TransportFailure => {
+                "Diagnostic transport failed; the result was discarded and the session closed."
+                    .into()
+            }
+            DiagnosticSessionFailure::NegativeResponse { source, code } => format!(
+                "{} returned a negative response (code 0x{code:02X}); result discarded.",
+                diagnostic_view::source_text(source)
+            ),
+            DiagnosticSessionFailure::UnexpectedSource(source) => format!(
+                "Unexpected ECU {}; response rejected.",
+                diagnostic_view::source_text(source)
+            ),
+            DiagnosticSessionFailure::UnexpectedService {
+                source,
+                expected,
+                actual,
+            } => format!(
+                "{} returned service 0x{actual:02X}; expected 0x{expected:02X}. Response rejected.",
+                diagnostic_view::source_text(source)
+            ),
+            DiagnosticSessionFailure::InvalidPayload(source) => format!(
+                "{} response payload failed validation; result discarded.",
+                diagnostic_view::source_text(source)
+            ),
+            DiagnosticSessionFailure::InvalidResponse => {
+                "Diagnostic response could not be validated; result discarded.".into()
+            }
+            DiagnosticSessionFailure::TimedOut => {
+                "Diagnostic operation timed out; result discarded and session closed.".into()
+            }
+            DiagnosticSessionFailure::WorkerUnavailable => {
+                "Native diagnostic worker unavailable; no result is current.".into()
+            }
+            DiagnosticSessionFailure::WorkerBusy => {
+                "Native diagnostic worker was busy; session closed.".into()
+            }
+            DiagnosticSessionFailure::RequestLimitReached => {
+                "Diagnostic request limit reached; reconnect required.".into()
+            }
+            DiagnosticSessionFailure::StaleResponse => {
+                "Late or mismatched response discarded; session closed.".into()
+            }
+        };
+    }
+
+    match session.notice() {
         DiagnosticSessionNotice::Idle | DiagnosticSessionNotice::Disconnected => {
-            "Native session: disconnected; no vehicle communication observed"
+            "Native session: disconnected; no vehicle communication observed".into()
         }
         DiagnosticSessionNotice::Connecting => {
-            "Connecting to the selected adapter; ECU communication is not verified"
+            "Connecting to the selected adapter; ECU communication is not verified".into()
         }
         DiagnosticSessionNotice::ConnectedNeedsProbe => {
-            "Adapter configured; ECU communication is not verified. Probe explicitly."
+            "Adapter configured; ECU communication is not verified. Probe explicitly.".into()
         }
-        DiagnosticSessionNotice::Probing => "Reading protocol and PID capabilities once…",
+        DiagnosticSessionNotice::Probing => "Reading protocol and PID capabilities once…".into(),
         DiagnosticSessionNotice::ProbeComplete => {
-            "Capability responses observed; this does not guarantee current vehicle liveness"
+            "Capability responses observed; this does not guarantee current vehicle liveness".into()
         }
         DiagnosticSessionNotice::ProtocolUnsupported => {
-            "Capability responses observed; native live reads support classic CAN only"
+            "Capability responses observed; native live reads support classic CAN only".into()
         }
-        DiagnosticSessionNotice::Reading => "Waiting for the requested read-only response…",
+        DiagnosticSessionNotice::Reading => "Waiting for the requested read-only response…".into(),
         DiagnosticSessionNotice::ReadComplete => {
-            "Response observed; results below are not a complete vehicle health report"
+            "Response observed; probe again before another read. This is not a complete vehicle health report".into()
         }
         DiagnosticSessionNotice::Disconnecting | DiagnosticSessionNotice::CleaningUp => {
-            "Closing adapter session and clearing observed results…"
+            "Closing adapter session and clearing observed results…".into()
         }
         DiagnosticSessionNotice::OperationFailed => {
-            "Operation failed; results cleared and the adapter session is closed"
+            "Operation failed; results cleared and the adapter session is closed".into()
         }
         DiagnosticSessionNotice::Cancelling => {
-            "Cancelling the operation and closing the adapter session…"
+            "Cancelling the operation and closing the adapter session…".into()
         }
         DiagnosticSessionNotice::WaitingForShutdown => {
-            "Waiting for the native worker to stop before closing…"
+            "Waiting for the native worker to stop before closing…".into()
         }
         DiagnosticSessionNotice::WorkerUnavailable => {
-            "Native diagnostic worker unavailable; no result is current"
+            "Native diagnostic worker unavailable; no result is current".into()
         }
     }
 }
@@ -159,7 +231,7 @@ fn render_native_session(
         ui.set_live_index(0);
     }
     ui.set_native_active(active);
-    ui.set_native_status(native_session_status(session.notice()).into());
+    ui.set_native_status(native_session_status(session).into());
     ui.set_capability_detail(
         with_observation_age(
             session
