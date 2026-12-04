@@ -8,11 +8,11 @@ mod visual_evidence;
 use obdium::adapter_connection::{DtcRead, NativeReadError};
 use obdium::adapter_discovery::{ConnectionTarget, SerialPortInventory};
 use obdium::custom_pid::{CustomPidDefinition, CustomPidDefinitionError};
+use obdium::diagnostic_session::vehicle_scan::{ScanState, VehicleScan};
 use obdium::diagnostic_session::{
     AdapterFailureKind, DiagnosticSession, DiagnosticSessionError, DiagnosticSessionNotice,
     DiagnosticSessionPhase,
 };
-use obdium::diagnostic_session::vehicle_scan::{ScanState, VehicleScan};
 use obdium::diagnostic_worker::{DiagnosticRequest, DiagnosticResult, DiagnosticWorker};
 use obdium::dtc_transaction::DtcService;
 use obdium::isotp::CanId;
