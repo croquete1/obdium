@@ -138,7 +138,6 @@ export component PreviewWindow inherits Window {
                 model: root.sensor-names;
                 current-index: 0;
                 accessible-role: combobox;
-                accessible-label: "Demo sensor";
                 selected(value) => { root.inspect-sensor(self.current-index - 1); }
             }
             Text {
@@ -155,7 +154,6 @@ export component PreviewWindow inherits Window {
                 model: ["Select a DTC category", "Confirmed", "Pending", "Permanent"];
                 current-index: 0;
                 accessible-role: combobox;
-                accessible-label: "Demo DTC category";
                 selected(value) => { root.inspect-dtc(self.current-index - 1); }
             }
             if root.demo-active : Text {
@@ -193,7 +191,6 @@ export component PreviewWindow inherits Window {
                 current-index <=> root.port-index;
                 enabled: root.selection-available;
                 accessible-role: combobox;
-                accessible-label: "Serial port";
                 selected(value) => {
                     root.selection-status = "Selection changed; validate again";
                     root.invalidate-connection-selection();
@@ -204,7 +201,6 @@ export component PreviewWindow inherits Window {
                 model: ["38400", "9600", "115200", "57600", "230400", "4800"];
                 enabled: root.selection-available;
                 accessible-role: combobox;
-                accessible-label: "Serial baud rate";
                 selected(value) => {
                     root.selection-status = "Selection changed; validate again";
                     root.invalidate-connection-selection();
@@ -215,7 +211,6 @@ export component PreviewWindow inherits Window {
                 model: ["Automatic", "J1850 PWM", "J1850 VPW", "ISO 9141-2", "KWP slow", "KWP fast", "CAN 11-bit 500k", "CAN 29-bit 500k", "CAN 11-bit 250k", "CAN 29-bit 250k"];
                 enabled: root.selection-available;
                 accessible-role: combobox;
-                accessible-label: "Vehicle protocol";
                 selected(value) => {
                     root.selection-status = "Selection changed; validate again";
                     root.invalidate-connection-selection();
