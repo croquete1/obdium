@@ -118,10 +118,7 @@ impl OemPackage {
 
     /// Identify the vehicle and each ECU from the recording, select one exact
     /// profile per ECU and decode the replies that this profile defines.
-    pub fn evaluate(
-        &self,
-        recording: &[RecordedReply<'_>],
-    ) -> Result<OfflineReport, OfflineError> {
+    pub fn evaluate(&self, recording: &[RecordedReply<'_>]) -> Result<OfflineReport, OfflineError> {
         let mut vins = BTreeSet::new();
         let mut ecus: BTreeMap<EcuSource, EcuEvidence> = BTreeMap::new();
         let mut unreadable = 0;

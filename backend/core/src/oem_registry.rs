@@ -1,8 +1,8 @@
 //! Offline registry that matches verified vehicle and ECU identity to one
 //! read definition file. A match is never permission to contact an ECU.
 
-use crate::isotp::CanId;
 use crate::ddt_field::Measurement;
+use crate::isotp::CanId;
 use crate::obdb_import::{
     select_reads, EcuAddress, ObdbError, ObdbMeasurement, ObdbRead, ObdbSelection, YearFilter,
 };

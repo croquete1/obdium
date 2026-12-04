@@ -6,7 +6,7 @@ State: IN_PROGRESS (partial). Issue: #161. Stacked on #160; carries #152, #153, 
 | --- | --- |
 | Implementation | OBDb, ODX and PDX definitions behind one registry; selection per VIN, ECU response address and software version (DID F189) |
 | Integration | Slint "Offline recordings" page: the user selects a folder with `registry.json` and its definition files |
-| Simulated validation | Synthetic recordings, registry and ODX document in unit tests. No real ECU recording yet |
+| Simulated validation | Synthetic recordings, plus 16 values from ECU replies recorded by OBDb contributors (Ford, Volkswagen, Chevrolet) and one third-party PDX archive. Fixture sources and licences: `backend/core/tests/fixtures/README.md` |
 | Physical validation | None. BLOCKED on #28 |
 
 - The evaluator has no transport. No OEM request is sent to a vehicle, and live reads through these profiles do not exist.
