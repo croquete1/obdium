@@ -366,3 +366,33 @@ Estado **REVIEW** para ADR-001; implementação **TODO**, até evidência indepe
 - 30/11/2026 — Prioridade confirmada pelo mantenedor: antecipar F22 e concluir a fundação F01 para a arquitetura nativa Rust/Slint, evitando novo investimento no empacotamento Tauri. Manter correções existentes e critérios de aceitação; não remover a aplicação legada até paridade e validação. F22.01 REVIEW; F22.02–09 não concluídas por esta decisão. PRs #68 (núcleo/isolamento), #70 (resultados DTC) e #72 (gráficos): transportar as invariantes e regressões aplicáveis para a nova arquitetura, sem tratar testes simulados como paridade nativa.
 
 - 04/12/2026 — F02.04/F03.06 **IN_PROGRESS (AUTO-015 / PR #97, parcial; integração pendente)**: no head `045d599d711a38d45171b0a7fd026f9c47856bc8` sobre main `4489f69c9051211abc8ff0541d4acbbe14d1cdc3`, [PR #97](https://github.com/croquete1/obdium/pull/97) acrescenta política explícita de receive-padding para ISO-TP clássico com addressing normal, mantendo `Ignore` como default e sem seleção automática. Seis regressões sintéticas cobrem comprimento/conteúdo, frames finais, múltiplas ECUs e payload truncado. Passaram no head os workflows [CI 47269013406](https://github.com/croquete1/obdium/actions/runs/47269013406), [headless core 47221949023](https://github.com/croquete1/obdium/actions/runs/47221949023), [House Rules 47221949000](https://github.com/croquete1/obdium/actions/runs/47221949000), [formato Rust 47269013433](https://github.com/croquete1/obdium/actions/runs/47269013433) e [evidência da main 47221948992](https://github.com/croquete1/obdium/actions/runs/47221948992). Perfil validado, seleção da política pela aplicação e hardware continuam por validar; não declara conformidade ISO geral nem conclui F02.04/F03.06.
+
+### F23 — Motor de diagnóstico automático multimarca (P1; F01/F03/F22, OEM condicionado por F10)
+
+**Objetivo central:** uma ação «Ligar ao veículo» na aplicação nativa Rust/Slint deve conduzir automaticamente à identificação verificável, descoberta de capacidades, seleção de perfis compatíveis e apresentação adaptativa de diagnóstico de leitura. Sem perfil OEM validado, manter OBD-II/EOBD genérico quando disponível; nunca prometer cobertura universal. Issue [#161](https://github.com/croquete1/obdium/issues/161); especificação e critérios em [Motor de diagnóstico automático multimarca](automatic-multibrand-diagnostics.md). Estado IN_PROGRESS (parcial); não é aprovação dos PRs existentes nem evidência de implementação.
+
+- [ ] F23.01 Orquestrador tipado, cancelável e limitado; reutilizar F03/F22.04.
+- [ ] F23.02 Identificação adaptador/protocolo/VIN/ECU e evidência de confiança.
+- [ ] F23.03 Inventário de capacidades normalizadas e leitura inicial por ECU.
+- [ ] F23.04 Registry OEM neutro e seleção única de perfil validado; origem/versão/hash/licença/identidade.
+- [ ] F23.05 Plano de leitura limitado e fallback explícito para diagnóstico genérico; operações OEM adicionais apenas quando verificadas e consentidas.
+- [ ] F23.06 Dashboard adaptativo Slint com estado, origem, qualidade, idade, progresso e cancelamento.
+- [ ] F23.07 Cache local opcional por veículo/ECU, revalidação em cada sessão, invalidação e privacidade.
+- [ ] F23.08 Aceitação de ponta a ponta com fake transport/replay, testes nativos Windows/Linux e matriz física autorizada.
+
+**Aceitação:** demonstrar o fluxo integrado desde a ligação, incluindo fallback e falhas parciais, ausência de comandos não autorizados, cache obsoleta e sessões substituídas; preservar todos os gates de AGENTS.md. Priorizar a base genérica e integração Slint; aproveitar F03/F04/F05/F07/F09/F10/F22 e F14–F21 quando os respetivos slices forem aceites (PR #13 continua congelada). Não duplicar parsers, orquestradores ou trabalho ativo. Operações sensíveis permanecem em F11/F22.07.
+
+**Evidência em 04/12/2026 (estado IN_PROGRESS, parcial; nenhum item concluído):** CI aprovado não equivale a aceitação. Os PRs abaixo são rascunhos sem revisão independente e não estão na main, salvo indicação.
+
+| Item | Implementação | Integração | Validação simulada | Validação física |
+| --- | --- | --- | --- | --- |
+| F23.01 | Uma ação percorre sondagem, VIN, prontidão e leituras normalizadas suportadas, com prazo e cancelamento ([#168](https://github.com/croquete1/obdium/pull/168)) | Sessão Slint existente; sem pedidos OEM | Veículo simulado; CI de #168 por confirmar | Nenhuma |
+| F23.02 | VIN e endereço da ECU em sessão e em gravações; versão de software (DID F189) só em gravações ([#167](https://github.com/croquete1/obdium/pull/167)) | Slint | Testes sintéticos | Nenhuma |
+| F23.03 | Capacidades por ECU e valores normalizados suportados (#168) | Slint | Veículo simulado; CI de #168 por confirmar | Nenhuma |
+| F23.04 | Registo comum para OBDb ([#163](https://github.com/croquete1/obdium/pull/163)), DDT ([#155](https://github.com/croquete1/obdium/pull/155), [#159](https://github.com/croquete1/obdium/pull/159); base #152 e #153 já na main), ODX e PDX ([#166](https://github.com/croquete1/obdium/pull/166)), com SHA-256, regra de software explícita e comprimento exato | Núcleo partilhado (#167). Registo incluído com referências a 22 modelos de 15 marcas, 12 elétricos ou híbridos; as definições não são distribuídas | 16 valores de respostas reais publicadas pela OBDb e um PDX de terceiros | Nenhuma |
+| F23.06 | Linhas apresentadas conforme o que o veículo comunica, com idade e estado (#168) | Página «Vehicle and ECUs» | Teste das linhas OEM | Nenhuma |
+| DoIP (F23.02) | Cliente só de leitura com prazo por fase e total ([#165](https://github.com/croquete1/obdium/pull/165)) | Nenhuma | Ligação simulada; formatos comparados com python-doipclient (MIT), não com o texto da norma ISO 13400-2 | Nenhuma |
+
+F23.05, F23.07 e F23.08: TODO. Dependências: pilha Slint (#26), com #99 em alteração e #102 em conflito com a nova base; revisão independente; matriz física (#28). As leituras OEM em veículos através destes perfis não existem e continuam bloqueadas.
+
+Limitações do registo: os padrões de VIN vêm da vPIC (NHTSA) e exigem um ano de modelo norte-americano, por isso a maioria dos VIN europeus ainda não seleciona perfil. Faltam endereçamento estendido (BMW), CAN de 29 bits (Honda) e padrões de VIN para Renault, Dacia, Peugeot e Citroën. Faltam definições ODX/PDX de fabricantes com direitos de utilização. A OBDb pede contacto prévio antes de lançar um produto com os seus dados.
