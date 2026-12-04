@@ -76,7 +76,10 @@ struct VinRule {
 impl VinRule {
     fn is_valid(&self) -> bool {
         (1..=MAX_ITEMS).contains(&self.patterns.len())
-            && self.patterns.iter().all(|pattern| valid_vin_pattern(pattern))
+            && self
+                .patterns
+                .iter()
+                .all(|pattern| valid_vin_pattern(pattern))
     }
 
     /// `None` means the model year is needed to decide.
