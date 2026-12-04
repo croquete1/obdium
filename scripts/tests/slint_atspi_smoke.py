@@ -44,6 +44,7 @@ REQUIRED_ACTIVE_COMBO_NAMES = {
     "Recorded DTC category",
 }
 SCROLL_STEP_COUNT = 24
+SAMPLE_RESPONSE_TIMEOUT_SECONDS = 5
 
 
 def children_of(node: object) -> Iterator[object]:
@@ -386,7 +387,7 @@ def run(executable: Path) -> int:
         sample_button = wait_for_button(
             application,
             READ_SAMPLE_NAME,
-            deadline,
+            time.monotonic() + SAMPLE_RESPONSE_TIMEOUT_SECONDS,
             enabled=True,
         )
         require_keyboard_focusable(sample_button, READ_SAMPLE_NAME)
