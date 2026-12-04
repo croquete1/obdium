@@ -6,7 +6,7 @@ use crate::ddt_field::{DecodeError, Measurement, ReadProfile};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
 use serde_json::json;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::str::FromStr;
 
@@ -363,6 +363,10 @@ impl OdxRead {
         let mut fields = Vec::new();
         let mut limits = Vec::new();
         let mut response_bytes = 3;
+        let [high, low] = did.to_be_bytes();
+        let expected = [0x62, high, low];
+        let request_header = [0x22, high, low];
+        let mut covered = [false; 3];
         for param in params(response) {
             let position: usize = param.number("BYTE-POSITION").ok_or(OdxError::Unsupported)?;
             let bit: usize = param.number_or("BIT-POSITION", 0)?;
@@ -370,14 +374,25 @@ impl OdxRead {
                 // Service and identifier echo, checked by ReadProfile.
                 Some("CODED-CONST") => {
                     let (_, bytes) = constant(param).ok_or(OdxError::Unsupported)?;
-                    echo_bits(position, bytes.len())?
+                    if bit != 0 {
+                        return Err(OdxError::Unsupported);
+                    }
+                    check_echo(position, &bytes, &expected, &mut covered)?
                 }
                 Some("MATCHING-REQUEST-PARAM") => {
-                    let length = param.number("BYTE-LENGTH").ok_or(OdxError::Unsupported)?;
-                    echo_bits(position, length)?
+                    let length: usize = param.number("BYTE-LENGTH").ok_or(OdxError::Unsupported)?;
+                    let start: usize = param.number("REQUEST-BYTE-POS").ok_or(OdxError::Unsupported)?;
+                    if bit != 0 || length == 0 {
+                        return Err(OdxError::Unsupported);
+                    }
+                    let end = start.checked_add(length).ok_or(OdxError::Unsupported)?;
+                    let bytes = request_header.get(start..end).ok_or(OdxError::Unsupported)?;
+                    check_echo(position, bytes, &expected, &mut covered)?
                 }
-                Some("RESERVED") => param.number("BIT-LENGTH").ok_or(OdxError::Unsupported)?,
-                Some("VALUE") => {
+                Some("RESERVED") if position >= 3 && bit <= 7 => {
+                    param.number("BIT-LENGTH").ok_or(OdxError::Unsupported)?
+                }
+                Some("VALUE") if position >= 3 => {
                     let dop = param.child("DOP-REF").ok_or(OdxError::Unsupported)?;
                     let dop = follow(index, dop, "DATA-OBJECT-PROP")?;
                     let (field, bits, field_limits) = field(param, dop, position, bit, index)?;
@@ -393,6 +408,9 @@ impl OdxRead {
                 .ok_or(OdxError::Unsupported)?;
             response_bytes = response_bytes.max(end);
         }
+        if !covered.iter().all(|byte| *byte) {
+            return Err(OdxError::Unsupported);
+        }
         let normalized = json!({
             "did": did, "response_bytes": response_bytes, "fields": fields
         });
@@ -407,12 +425,23 @@ impl OdxRead {
     }
 }
 
-fn echo_bits(position: usize, bytes: usize) -> Result<usize, OdxError> {
-    // Constants after the identifier would be unchecked response variants.
-    match position.checked_add(bytes) {
-        Some(end) if end <= 3 => Ok(bytes * 8),
-        _ => Err(OdxError::Unsupported),
+fn check_echo(
+    position: usize,
+    bytes: &[u8],
+    expected: &[u8; 3],
+    covered: &mut [bool; 3],
+) -> Result<usize, OdxError> {
+    let end = position.checked_add(bytes.len()).ok_or(OdxError::Unsupported)?;
+    if bytes.is_empty() || expected.get(position..end) != Some(bytes) {
+        return Err(OdxError::Unsupported);
     }
+    for slot in &mut covered[position..end] {
+        if *slot {
+            return Err(OdxError::Unsupported);
+        }
+        *slot = true;
+    }
+    Ok(bytes.len() * 8)
 }
 
 fn short_name(node: &Node) -> String {
@@ -541,71 +570,130 @@ fn little(bytes: &[u8], at: usize, width: usize) -> Result<usize, OdxError> {
         .fold(0, |value, byte| (value << 8) | usize::from(*byte)))
 }
 
-/// ODX-D documents in a PDX archive, held in memory. Nothing is written to disk.
+/// Restricted single-disk PDX subset. Nothing is written to disk.
 pub fn pdx_documents(bytes: &[u8]) -> Result<Vec<(String, String)>, OdxError> {
     if bytes.len() > MAX_ARCHIVE_BYTES {
         return Err(OdxError::TooLarge);
     }
-    let last = bytes
-        .len()
-        .checked_sub(22)
-        .ok_or(OdxError::InvalidArchive)?;
+    let last = bytes.len().checked_sub(22).ok_or(OdxError::InvalidArchive)?;
     let end = (last.saturating_sub(0xffff)..=last)
         .rev()
-        .find(|at| bytes[*at..].starts_with(b"PK\x05\x06"))
+        .find(|at| {
+            bytes[*at..].starts_with(b"PK\x05\x06")
+                && little(bytes, *at + 20, 2).ok() == Some(last - *at)
+        })
         .ok_or(OdxError::InvalidArchive)?;
     let entries = little(bytes, end + 10, 2)?;
-    let mut at = little(bytes, end + 16, 4)?;
+    let central_size = little(bytes, end + 12, 4)?;
+    let central_start = little(bytes, end + 16, 4)?;
+    if little(bytes, end + 4, 2)? != 0
+        || little(bytes, end + 6, 2)? != 0
+        || little(bytes, end + 8, 2)? != entries
+        || entries == 0xffff
+        || central_start.checked_add(central_size) != Some(end)
+    {
+        return Err(OdxError::InvalidArchive);
+    }
+    let central = bytes.get(central_start..end).ok_or(OdxError::InvalidArchive)?;
+    let local_area = &bytes[..central_start];
+    let mut at = 0;
     let mut budget = MAX_DOCUMENT_BYTES;
     let mut documents = Vec::new();
+    let mut names = BTreeSet::new();
+    let mut spans = Vec::new();
     for _ in 0..entries {
-        if little(bytes, at, 4)? != 0x0201_4b50 {
+        let header = central.get(at..).ok_or(OdxError::InvalidArchive)?;
+        if little(header, 0, 4)? != 0x0201_4b50 || little(header, 34, 2)? != 0 {
             return Err(OdxError::InvalidArchive);
         }
-        let name_length = little(bytes, at + 28, 2)?;
-        let name = bytes
-            .get(at + 46..at + 46 + name_length)
+        let name_length = little(header, 28, 2)?;
+        let name = header
+            .get(46..46 + name_length)
             .and_then(|name| std::str::from_utf8(name).ok())
             .ok_or(OdxError::InvalidArchive)?;
         let lower = name.to_ascii_lowercase();
+        if name.is_empty()
+            || name.contains(['\\', ':'])
+            || name.chars().any(char::is_control)
+            || name.trim_end_matches('/').split('/').any(|part| {
+                part.is_empty() || matches!(part, "." | "..")
+            })
+            || !names.insert(lower.clone())
+        {
+            return Err(OdxError::InvalidArchive);
+        }
+        let record_size = 46 + name_length + little(header, 30, 2)? + little(header, 32, 2)?;
+        at = at.checked_add(record_size).ok_or(OdxError::InvalidArchive)?;
+        if at > central.len() {
+            return Err(OdxError::InvalidArchive);
+        }
+
+        let flags = little(header, 8, 2)?;
+        let method = little(header, 10, 2)?;
+        let checksum = little(header, 16, 4)?;
+        let compressed = little(header, 20, 4)?;
+        let size = little(header, 24, 4)?;
+        let local = little(header, 42, 4)?;
+        // No encryption, data descriptors, ZIP64 or unsupported flag semantics.
+        if flags & !0x0800 != 0 || !matches!(method, 0 | 8)
+            || compressed == 0xffff_ffff || size == 0xffff_ffff
+            || (method == 0 && compressed != size)
+        {
+            return Err(OdxError::InvalidArchive);
+        }
+        let local_header = local_area.get(local..).ok_or(OdxError::InvalidArchive)?;
+        if little(local_header, 0, 4)? != 0x0403_4b50
+            || little(local_header, 6, 2)? != flags
+            || little(local_header, 8, 2)? != method
+            || little(local_header, 14, 4)? != checksum
+            || little(local_header, 18, 4)? != compressed
+            || little(local_header, 22, 4)? != size
+            || little(local_header, 26, 2)? != name_length
+            || local_header.get(30..30 + name_length) != Some(name.as_bytes())
+        {
+            return Err(OdxError::InvalidArchive);
+        }
+        let start = 30 + name_length + little(local_header, 28, 2)?;
+        let finish = start.checked_add(compressed).ok_or(OdxError::InvalidArchive)?;
+        let data = local_header.get(start..finish).ok_or(OdxError::InvalidArchive)?;
+        spans.push((local, local.checked_add(finish).ok_or(OdxError::InvalidArchive)?));
         if lower.ends_with(".odx-d") || lower.ends_with(".odx") {
-            let content = extract(bytes, at, budget)?;
+            let content = extract(data, method, checksum, size, budget)?;
             budget -= content.len();
             let text = String::from_utf8(content).map_err(|_| OdxError::InvalidXml)?;
             documents.push((name.to_owned(), text));
         }
-        at += 46 + name_length + little(bytes, at + 30, 2)? + little(bytes, at + 32, 2)?;
+    }
+    spans.sort_unstable();
+    if at != central.len() || spans.windows(2).any(|pair| pair[0].1 > pair[1].0) {
+        return Err(OdxError::InvalidArchive);
     }
     Ok(documents)
 }
 
-fn extract(bytes: &[u8], central: usize, budget: usize) -> Result<Vec<u8>, OdxError> {
-    let encrypted = little(bytes, central + 8, 2)? & 1 != 0;
-    let method = little(bytes, central + 10, 2)?;
-    let checksum = little(bytes, central + 16, 4)?;
-    let compressed = little(bytes, central + 20, 4)?;
-    let size = little(bytes, central + 24, 4)?;
-    let local = little(bytes, central + 42, 4)?;
-    if encrypted || little(bytes, local, 4)? != 0x0403_4b50 {
-        return Err(OdxError::InvalidArchive);
-    }
+fn extract(
+    data: &[u8],
+    method: usize,
+    checksum: usize,
+    size: usize,
+    budget: usize,
+) -> Result<Vec<u8>, OdxError> {
     if size > budget {
         return Err(OdxError::TooLarge);
     }
-    let start = local + 30 + little(bytes, local + 26, 2)? + little(bytes, local + 28, 2)?;
-    let data = bytes
-        .get(start..start + compressed)
-        .ok_or(OdxError::InvalidArchive)?;
     let mut content = Vec::new();
     match method {
-        0 => content.extend_from_slice(data),
+        0 if data.len() == size => content.extend_from_slice(data),
         8 => {
-            // One byte past the declared size is enough to detect a false size.
             let limit = u64::try_from(size).map_err(|_| OdxError::TooLarge)? + 1;
-            flate2::read::DeflateDecoder::new(data)
+            let mut decoder = flate2::read::DeflateDecoder::new(data);
+            (&mut decoder)
                 .take(limit)
                 .read_to_end(&mut content)
                 .map_err(|_| OdxError::InvalidArchive)?;
+            if decoder.total_in() != data.len() as u64 {
+                return Err(OdxError::InvalidArchive);
+            }
         }
         _ => return Err(OdxError::InvalidArchive),
     }
@@ -647,7 +735,7 @@ mod tests {
 <POS-RESPONSES><POS-RESPONSE ID="PR"><PARAMS>
 <PARAM xsi:type="CODED-CONST"><BYTE-POSITION>0</BYTE-POSITION><CODED-VALUE>98</CODED-VALUE>
 <DIAG-CODED-TYPE><BIT-LENGTH>8</BIT-LENGTH></DIAG-CODED-TYPE></PARAM>
-<PARAM xsi:type="MATCHING-REQUEST-PARAM"><BYTE-POSITION>1</BYTE-POSITION><BYTE-LENGTH>2</BYTE-LENGTH></PARAM>
+<PARAM xsi:type="MATCHING-REQUEST-PARAM"><BYTE-POSITION>1</BYTE-POSITION><REQUEST-BYTE-POS>1</REQUEST-BYTE-POS><BYTE-LENGTH>2</BYTE-LENGTH></PARAM>
 <PARAM xsi:type="VALUE"><SHORT-NAME>Temperature</SHORT-NAME><BYTE-POSITION>3</BYTE-POSITION><DOP-REF ID-REF="DOP"/></PARAM>
 </PARAMS></POS-RESPONSE></POS-RESPONSES>
 </BASE-VARIANT></BASE-VARIANTS></DIAG-LAYER-CONTAINER></ODX>"#;
@@ -708,6 +796,26 @@ mod tests {
             let expected = ("Read_Temperature".to_owned(), OdxError::Unsupported);
             assert_eq!(selection.rejected, [expected], "{to}");
         }
+    }
+
+    #[test]
+    fn inconsistent_positive_header_is_rejected() {
+        for (from, to) in [
+            ("<CODED-VALUE>98</CODED-VALUE>", "<CODED-VALUE>99</CODED-VALUE>"),
+            ("<REQUEST-BYTE-POS>1</REQUEST-BYTE-POS>", "<REQUEST-BYTE-POS>0</REQUEST-BYTE-POS>"),
+            ("<REQUEST-BYTE-POS>1</REQUEST-BYTE-POS>", ""),
+            ("<BYTE-LENGTH>2</BYTE-LENGTH>", "<BYTE-LENGTH>1</BYTE-LENGTH>"),
+            ("<REQUEST-BYTE-POS>1</REQUEST-BYTE-POS>", "<BIT-POSITION>1</BIT-POSITION><REQUEST-BYTE-POS>1</REQUEST-BYTE-POS>"),
+        ] {
+            let selection = select(&changed(from, to));
+            assert!(selection.reads.is_empty(), "{to}");
+            assert_eq!(selection.rejected[0].1, OdxError::Unsupported);
+        }
+        let constant = changed(
+            "<PARAM xsi:type=\"MATCHING-REQUEST-PARAM\"><BYTE-POSITION>1</BYTE-POSITION><REQUEST-BYTE-POS>1</REQUEST-BYTE-POS><BYTE-LENGTH>2</BYTE-LENGTH></PARAM>",
+            "<PARAM xsi:type=\"CODED-CONST\"><BYTE-POSITION>1</BYTE-POSITION><CODED-VALUE>4661</CODED-VALUE><DIAG-CODED-TYPE><BIT-LENGTH>16</BIT-LENGTH></DIAG-CODED-TYPE></PARAM>",
+        );
+        assert!(select(&constant).reads.is_empty());
     }
 
     #[test]
@@ -779,6 +887,29 @@ mod tests {
         assert_eq!(documents.len(), 1);
         assert_eq!(documents[0].0, "synthetic.odx-d");
         assert_eq!(select(&documents[0].1).reads.len(), 1);
+    }
+
+    #[test]
+    fn inconsistent_archive_headers_are_rejected() {
+        let archive = pdx(DOCUMENT.len());
+        let end = archive.len() - 22;
+        let central = little(&archive, end + 16, 4).unwrap();
+        for (at, value) in [
+            (end + 4, 1),
+            (end + 8, 2),
+            (end + 12, 0),
+            (central + 34, 1),
+            (14, archive[14] ^ 1),
+            (30, b'x'),
+        ] {
+            let mut changed = archive.clone();
+            changed[at] = value;
+            assert_eq!(pdx_documents(&changed), Err(OdxError::InvalidArchive));
+        }
+        let mut stored = archive.clone();
+        stored[8] = 0;
+        stored[central + 10] = 0;
+        assert_eq!(pdx_documents(&stored), Err(OdxError::InvalidArchive));
     }
 
     #[test]
