@@ -1,9 +1,11 @@
 mod cmd;
+pub mod ddt_catalog;
 pub mod dicts;
 pub mod doip;
 pub mod dtc_transaction;
 pub mod isotp;
 pub mod mid;
+pub mod mode09;
 pub mod obd;
 mod pid;
 pub mod pid_collection;
