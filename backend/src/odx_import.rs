@@ -364,9 +364,7 @@ impl OdxRead {
         let mut limits = Vec::new();
         let mut response_bytes = 3;
         for param in params(response) {
-            let position: usize = param
-                .number("BYTE-POSITION")
-                .ok_or(OdxError::Unsupported)?;
+            let position: usize = param.number("BYTE-POSITION").ok_or(OdxError::Unsupported)?;
             let bit: usize = param.number_or("BIT-POSITION", 0)?;
             let bits = match param.attribute("type") {
                 // Service and identifier echo, checked by ReadProfile.
@@ -548,7 +546,10 @@ pub fn pdx_documents(bytes: &[u8]) -> Result<Vec<(String, String)>, OdxError> {
     if bytes.len() > MAX_ARCHIVE_BYTES {
         return Err(OdxError::TooLarge);
     }
-    let last = bytes.len().checked_sub(22).ok_or(OdxError::InvalidArchive)?;
+    let last = bytes
+        .len()
+        .checked_sub(22)
+        .ok_or(OdxError::InvalidArchive)?;
     let end = (last.saturating_sub(0xffff)..=last)
         .rev()
         .find(|at| bytes[*at..].starts_with(b"PK\x05\x06"))
