@@ -1,4 +1,5 @@
 mod diagnostic_view;
+mod oem_profiles;
 mod ports;
 mod preferences;
 mod recording;
@@ -1665,6 +1666,11 @@ fn recording_error_status(error: RecordingImportError) -> UiStatus {
     }
 }
 
+fn render_oem_report(ui: &PreviewWindow, status: OemStatus, rows: Vec<OemRow>) {
+    ui.set_oem_status_key(status);
+    ui.set_oem_rows(ModelRc::new(VecModel::from(rows)));
+}
+
 fn render_recording_summary(
     ui: &PreviewWindow,
     summary: Option<RecordingSummary>,
@@ -2579,7 +2585,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
+    let recording_path = Rc::new(RefCell::new(None::<PathBuf>));
     let weak = ui.as_weak();
+    let callback_recording_path = Rc::clone(&recording_path);
     ui.on_import_recording(move || {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -2594,11 +2602,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return;
         };
 
+        render_oem_report(&ui, OemStatus::None, Vec::new());
         match recording::import_recording(&path) {
             Ok(summary) => {
-                render_recording_summary(&ui, Some(summary), UiStatus::RecordingImported)
+                render_recording_summary(&ui, Some(summary), UiStatus::RecordingImported);
+                *callback_recording_path.borrow_mut() = Some(path);
             }
-            Err(error) => render_recording_summary(&ui, None, recording_error_status(error)),
+            Err(error) => {
+                render_recording_summary(&ui, None, recording_error_status(error));
+                *callback_recording_path.borrow_mut() = None;
+            }
+        }
+    });
+
+    let weak = ui.as_weak();
+    ui.on_apply_oem_profiles(move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        let Some(path) = recording_path.borrow().clone() else {
+            return;
+        };
+        let Some(folder) = rfd::FileDialog::new().pick_folder() else {
+            return;
+        };
+        let report = recording::read_entries(&path)
+            .map_err(|_| OemStatus::RecordingUnreadable)
+            .and_then(|entries| oem_profiles::evaluate_folder(&folder, &entries));
+        match report {
+            Ok(report) => {
+                render_oem_report(&ui, OemStatus::Evaluated, oem_profiles::rows(&report));
+            }
+            Err(status) => render_oem_report(&ui, status, Vec::new()),
         }
     });
 
