@@ -39,10 +39,8 @@ REQUIRED_BOTTOM_COMBO_NAMES = {
     "Host serial baud rate",
     "Vehicle-side OBD protocol",
 }
-REQUIRED_ACTIVE_COMBO_NAMES = {
-    "Recorded sensor",
-    "Recorded DTC category",
-}
+REQUIRED_ACTIVE_TOP_COMBO_NAMES = {"Recorded sensor"}
+REQUIRED_ACTIVE_BOTTOM_COMBO_NAMES = {"Recorded DTC category"}
 SCROLL_STEP_COUNT = 24
 MAX_ACCESSIBLE_NAME_SCROLL_STEPS = 12
 SAMPLE_RESPONSE_TIMEOUT_SECONDS = 5
@@ -94,17 +92,21 @@ def named_nodes(application: object) -> list[tuple[str, object]]:
     ]
 
 
-def require_combo_labels(application: object, required: set[str]) -> None:
-    observed_labels = sorted(
+def combo_labels(application: object) -> set[str]:
+    return {
         name
         for name, node in named_nodes(application)
         if name and node.get_role() == Atspi.Role.COMBO_BOX
-    )
-    missing = required - set(observed_labels)
+    }
+
+
+def require_combo_labels(application: object, required: set[str]) -> None:
+    observed_labels = combo_labels(application)
+    missing = required - observed_labels
     if missing:
         raise AssertionError(
             "AT-SPI combo boxes are missing labels: "
-            f"{sorted(missing)}; observed combo labels: {observed_labels}"
+            f"{sorted(missing)}; observed combo labels: {sorted(observed_labels)}"
         )
 
 
@@ -120,6 +122,31 @@ def wait_for_combo_labels(
         except AssertionError:
             time.sleep(0.05)
     require_combo_labels(application, required)
+
+
+def wait_for_combo_labels_in_view(
+    application: object,
+    window_id: str,
+    required: set[str],
+    deadline: float,
+    *,
+    down: bool,
+) -> None:
+    observed_labels: set[str] = set()
+    for step in range(MAX_ACCESSIBLE_NAME_SCROLL_STEPS + 1):
+        if time.monotonic() >= deadline:
+            break
+        observed_labels = combo_labels(application)
+        if required <= observed_labels:
+            return
+        if step < MAX_ACCESSIBLE_NAME_SCROLL_STEPS:
+            scroll_view(window_id, down=down, steps=1)
+            time.sleep(0.05)
+    raise TimeoutError(
+        "AT-SPI combo boxes did not appear after bounded scrolling; "
+        f"missing: {sorted(required - observed_labels)}; "
+        f"observed: {sorted(observed_labels)}"
+    )
 
 
 def wait_for_visible_name(
@@ -476,14 +503,22 @@ def run(executable: Path) -> int:
             enabled=True,
         )
         require_keyboard_focusable(end_demo, END_DEMO_NAME)
-        require_combo_labels(application, REQUIRED_ACTIVE_COMBO_NAMES)
+        require_combo_labels(application, REQUIRED_ACTIVE_TOP_COMBO_NAMES)
+        active_controls_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS
+        wait_for_combo_labels_in_view(
+            application,
+            window_id,
+            REQUIRED_ACTIVE_BOTTOM_COMBO_NAMES,
+            active_controls_deadline,
+            down=True,
+        )
         sample_deadline = time.monotonic() + SAMPLE_RESPONSE_TIMEOUT_SECONDS
         wait_for_visible_name(
             application,
             window_id,
             SYNTHETIC_RPM_NAME,
             sample_deadline,
-            down=True,
+            down=False,
         )
         # The active demo inserts several rows before this button in the scroll view.
         scroll_view(window_id, down=True)
