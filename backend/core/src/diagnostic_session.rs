@@ -1214,7 +1214,11 @@ mod tests {
                     "7E8 06 41 00 00 23 80 00",
                 )
                 .unwrap();
-                complete(&state, last_sequence(&state), DiagnosticResult::Probe(Ok(snapshot)));
+                complete(
+                    &state,
+                    last_sequence(&state),
+                    DiagnosticResult::Probe(Ok(snapshot)),
+                );
                 assert!(session.poll());
             }
             assert!(session.can_read_live(pid));
@@ -1252,7 +1256,11 @@ mod tests {
         let snapshot =
             CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 23 80 00")
                 .unwrap();
-        complete(&state, last_sequence(&state), DiagnosticResult::Probe(Ok(snapshot)));
+        complete(
+            &state,
+            last_sequence(&state),
+            DiagnosticResult::Probe(Ok(snapshot)),
+        );
         assert!(session.poll());
         let requests_before_unresolved_reads = state.borrow().requests.len();
         for pid in [LivePid::ManifoldAbsolutePressure, LivePid::MassAirFlow] {
