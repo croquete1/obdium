@@ -22,6 +22,7 @@ MAX_TREE_DEPTH = 16
 START_DEMO_NAME = "Start synthetic demo"
 END_DEMO_NAME = "End synthetic demo"
 READ_SAMPLE_NAME = "Read synthetic sample again"
+READINESS_BUTTON_NAME = "Read readiness once"
 SYNTHETIC_RPM_NAME = "1726 rpm (synthetic)"
 ACTIVE_DEMO_NAME = "SYNTHETIC DEMO — no vehicle connected"
 PRIVATE_ATSPI_BUS_ENV = "OBDIUM_PRIVATE_ATSPI_BUS"
@@ -543,6 +544,29 @@ def run(executable: Path) -> int:
             REQUIRED_BOTTOM_COMBO_NAMES,
             deadline,
         )
+        stage = "verify readiness control is accessible and gated while disconnected"
+        readiness_nodes = wait_for_visible_name(
+            application,
+            window_id,
+            READINESS_BUTTON_NAME,
+            deadline,
+            down=True,
+        )
+        readiness_buttons = [
+            node
+            for node in readiness_nodes
+            if _role_for_named_node(node, READINESS_BUTTON_NAME)
+            == Atspi.Role.PUSH_BUTTON
+        ]
+        if len(readiness_buttons) != 1:
+            raise AssertionError(
+                "AT-SPI must expose one Read readiness once button; "
+                f"found {len(readiness_buttons)}"
+            )
+        if readiness_buttons[0].get_state_set().contains(Atspi.StateType.ENABLED):
+            raise AssertionError(
+                "Read readiness once must stay disabled while disconnected"
+            )
         stage = "restore top viewport"
         scroll_view(window_id, down=False)
         wait_for_combo_labels(application, REQUIRED_TOP_COMBO_NAMES, deadline)
@@ -627,8 +651,8 @@ def run(executable: Path) -> int:
         )
 
         print(
-            "AT-SPI smoke passed: labelled controls, keyboard focus, "
-            "and Space/Enter activation "
+            "AT-SPI smoke passed: labelled controls, disconnected readiness "
+            "gate, keyboard focus, and Space/Enter activation "
             f"({len(named)} accessible nodes)"
         )
         return 0
