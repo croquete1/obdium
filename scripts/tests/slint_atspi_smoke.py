@@ -189,16 +189,16 @@ def wait_for_visible_name(
     deadline: float,
     *,
     down: bool,
-) -> None:
+) -> list[object]:
     observed_names: set[str] = set()
     for step in range(MAX_ACCESSIBLE_NAME_SCROLL_STEPS + 1):
         if time.monotonic() >= deadline:
             break
-        observed_names = {
-            current for current, _ in named_nodes(application) if current
-        }
-        if name in observed_names:
-            return
+        named = named_nodes(application)
+        matches = [node for current, node in named if current == name]
+        if matches:
+            return matches
+        observed_names = {current for current, _ in named if current}
         if step < MAX_ACCESSIBLE_NAME_SCROLL_STEPS and time.monotonic() < deadline:
             scroll_view(window_id, down=down, steps=1)
     raise TimeoutError(
@@ -568,7 +568,7 @@ def run(executable: Path) -> int:
         active_controls_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS
         for name in sorted(REQUIRED_ACTIVE_BOTTOM_COMBO_NAMES):
             stage = f"find active lower combo box name {name!r}"
-            wait_for_visible_name(
+            visible_nodes = wait_for_visible_name(
                 application,
                 window_id,
                 name,
@@ -576,7 +576,13 @@ def run(executable: Path) -> int:
                 down=True,
             )
             stage = f"verify active lower combo box role {name!r}"
-            require_combo_labels(application, {name})
+            if not any(
+                _role_for_named_node(node, name) == Atspi.Role.COMBO_BOX
+                for node in visible_nodes
+            ):
+                raise AssertionError(
+                    f"AT-SPI nodes named {name!r} are not combo boxes"
+                )
         sample_deadline = time.monotonic() + SAMPLE_RESPONSE_TIMEOUT_SECONDS
         stage = "find synthetic RPM"
         wait_for_visible_name(
