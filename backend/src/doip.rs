@@ -45,7 +45,8 @@ pub enum DoipError {
     Closed,
 }
 
-/// Byte link with an absolute deadline for every operation.
+/// Owned byte link with an absolute deadline for every operation.
+/// Implementations must release their transport when dropped.
 pub trait DoipLink {
     fn send(&mut self, bytes: &[u8], deadline: Instant) -> Result<(), DoipError>;
     fn receive(&mut self, buffer: &mut [u8], deadline: Instant) -> Result<(), DoipError>;
@@ -212,11 +213,10 @@ fn is_ecu(address: u16) -> bool {
 /// One activated tester session. Any ambiguous failure closes it, so a late
 /// reply can never be attributed to a newer request.
 pub struct DoipClient<L: DoipLink> {
-    link: L,
+    link: Option<L>,
     version: DoipVersion,
     tester: u16,
     timeouts: DoipTimeouts,
-    open: bool,
 }
 
 impl DoipClient<TcpStream> {
@@ -261,11 +261,10 @@ impl<L: DoipLink> DoipClient<L> {
             return Err(DoipError::InvalidAddress);
         }
         let mut client = Self {
-            link,
+            link: Some(link),
             version,
             tester,
             timeouts,
-            open: true,
         };
         let [high, low] = tester.to_be_bytes();
         client.send(ROUTING_REQUEST, &[high, low, 0, 0, 0, 0, 0], deadline)?;
@@ -284,15 +283,18 @@ impl<L: DoipLink> DoipClient<L> {
         if !is_ecu(ecu) {
             return Err(DoipError::InvalidAddress);
         }
-        if !self.open {
+        if self.link.is_none() {
             return Err(DoipError::Closed);
         }
         let result = self.exchange(ecu, did);
-        // A final refusal completes the exchange; anything else leaves it open.
-        self.open = matches!(
+        // Only a completed exchange permits reuse. Drop the owned transport on
+        // ambiguous failure, preserving the original error without retransmission.
+        if !matches!(
             result,
             Ok(_) | Err(DoipError::NegativeResponse(_) | DoipError::DiagnosticRejected(_))
-        );
+        ) {
+            drop(self.link.take());
+        }
         result
     }
 
@@ -349,7 +351,10 @@ impl<L: DoipLink> DoipClient<L> {
         message.extend(kind.to_be_bytes());
         message.extend(length.to_be_bytes());
         message.extend(payload);
-        self.link.send(&message, deadline)
+        self.link
+            .as_mut()
+            .ok_or(DoipError::Closed)?
+            .send(&message, deadline)
     }
 
     fn expect(&mut self, expected: u16, deadline: Instant) -> Result<Vec<u8>, DoipError> {
@@ -363,10 +368,11 @@ impl<L: DoipLink> DoipClient<L> {
     fn receive(&mut self, deadline: Instant) -> Result<(u16, Vec<u8>), DoipError> {
         for _ in 0..MAX_IGNORED_MESSAGES {
             let mut header = [0; HEADER_BYTES];
-            self.link.receive(&mut header, deadline)?;
+            let link = self.link.as_mut().ok_or(DoipError::Closed)?;
+            link.receive(&mut header, deadline)?;
             let (kind, length) = parse_header(self.version, &header)?;
             let mut payload = vec![0; length];
-            self.link.receive(&mut payload, deadline)?;
+            link.receive(&mut payload, deadline)?;
             match (kind, payload.as_slice()) {
                 (GENERIC_NACK, [code]) => return Err(DoipError::HeaderRejected(*code)),
                 (GENERIC_NACK, _) => return Err(DoipError::Malformed),
@@ -384,29 +390,44 @@ impl<L: DoipLink> DoipClient<L> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
     use std::collections::VecDeque;
+    use std::rc::Rc;
 
     const TESTER: u16 = 0x0e80;
     const ECU: u16 = 0x1001;
     const ACTIVE: [u8; 9] = [0x0e, 0x80, 0x10, 0x00, 0x10, 0, 0, 0, 0];
 
     #[derive(Default)]
-    struct FakeLink {
+    struct FakeLinkState {
         incoming: VecDeque<u8>,
         sent: Vec<Vec<u8>>,
         deadlines: Vec<Instant>,
+        dropped: bool,
+    }
+
+    #[derive(Default)]
+    struct FakeLink {
+        state: Rc<RefCell<FakeLinkState>>,
+    }
+
+    impl Drop for FakeLink {
+        fn drop(&mut self) {
+            self.state.borrow_mut().dropped = true;
+        }
     }
 
     impl DoipLink for FakeLink {
         fn send(&mut self, bytes: &[u8], _deadline: Instant) -> Result<(), DoipError> {
-            self.sent.push(bytes.to_vec());
+            self.state.borrow_mut().sent.push(bytes.to_vec());
             Ok(())
         }
 
         fn receive(&mut self, buffer: &mut [u8], deadline: Instant) -> Result<(), DoipError> {
-            self.deadlines.push(deadline);
+            let mut state = self.state.borrow_mut();
+            state.deadlines.push(deadline);
             for byte in buffer {
-                *byte = self.incoming.pop_front().ok_or(DoipError::Timeout)?;
+                *byte = state.incoming.pop_front().ok_or(DoipError::Timeout)?;
             }
             Ok(())
         }
@@ -427,10 +448,8 @@ mod tests {
     }
 
     fn activate(messages: &[Vec<u8>]) -> Result<DoipClient<FakeLink>, DoipError> {
-        let link = FakeLink {
-            incoming: messages.concat().into(),
-            ..FakeLink::default()
-        };
+        let link = FakeLink::default();
+        link.state.borrow_mut().incoming = messages.concat().into();
         let timeouts = DoipTimeouts::default();
         DoipClient::activate(link, DoipVersion::Iso2012, TESTER, timeouts)
     }
@@ -455,7 +474,7 @@ mod tests {
             message(DIAGNOSTIC, &[0x0e, 0x80, 0x10, 0x01, 0x22, 0x12, 0x34]),
             message(ALIVE_RESPONSE, &[0x0e, 0x80]),
         ];
-        assert_eq!(c.link.sent, expected);
+        assert_eq!(c.link.as_ref().unwrap().state.borrow().sent, expected);
     }
 
     #[test]
@@ -490,15 +509,18 @@ mod tests {
     #[test]
     fn timeout_closes_the_session_before_a_late_reply_can_be_reused() {
         let mut c = client(&[from_ecu(DIAGNOSTIC_ACK, &[0])]);
+        let state = Rc::clone(&c.link.as_ref().unwrap().state);
         assert!(matches!(c.read_data(ECU, 0x1234), Err(DoipError::Timeout)));
-        c.link.incoming = [
+        assert!(c.link.is_none());
+        assert!(state.borrow().dropped);
+        state.borrow_mut().incoming = [
             from_ecu(DIAGNOSTIC_ACK, &[0]),
             from_ecu(DIAGNOSTIC, &[0x62, 0x12, 0x34, 1]),
         ]
         .concat()
         .into();
         assert!(matches!(c.read_data(ECU, 0x1234), Err(DoipError::Closed)));
-        assert_eq!(c.link.sent.len(), 2);
+        assert_eq!(state.borrow().sent.len(), 2);
     }
 
     #[test]
@@ -506,13 +528,16 @@ mod tests {
         let pending = from_ecu(DIAGNOSTIC, &[0x7f, 0x22, 0x78]);
         let mut c = client(&[from_ecu(DIAGNOSTIC_ACK, &[0]), pending]);
         c.timeouts.pending = c.timeouts.total * 2;
-        c.link.deadlines.clear();
+        let state = Rc::clone(&c.link.as_ref().unwrap().state);
+        state.borrow_mut().deadlines.clear();
         let start = Instant::now();
         assert!(matches!(c.read_data(ECU, 0x1234), Err(DoipError::Timeout)));
         let end = Instant::now();
         // Header and payload of the acknowledgement and the pending reply,
         // then the header that never arrives.
-        let deadlines = &c.link.deadlines;
+        let trace = state.borrow();
+        assert!(trace.dropped);
+        let deadlines = &trace.deadlines;
         assert_eq!(deadlines.len(), 5);
         for (at, limit) in [
             (0, c.timeouts.control),
@@ -550,7 +575,7 @@ mod tests {
                 Err(DoipError::InvalidAddress)
             ));
         }
-        assert_eq!(c.link.sent.len(), 1);
+        assert_eq!(c.link.as_ref().unwrap().state.borrow().sent.len(), 1);
     }
 
     #[test]
@@ -612,6 +637,37 @@ mod tests {
             DoipClient::connect(address, DoipVersion::Iso2012, ECU, timeouts),
             Err(DoipError::InvalidAddress)
         ));
+    }
+
+    #[test]
+    fn ambiguous_failure_releases_tcp_before_client_drop() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let gateway = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            stream.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut request = [0; 15];
+            stream.read_exact(&mut request).unwrap();
+            stream.write_all(&message(ROUTING_RESPONSE, &ACTIVE)).unwrap();
+            stream.read_exact(&mut request).unwrap();
+            let unexpected = from_ecu(DIAGNOSTIC_ACK, &[1]);
+            stream.write_all(&unexpected).unwrap();
+            let mut next = [0; 1];
+            stream.read(&mut next).unwrap()
+        });
+        let timeouts = DoipTimeouts {
+            control: Duration::from_secs(10),
+            ..DoipTimeouts::default()
+        };
+        let mut client =
+            DoipClient::connect(address, DoipVersion::Iso2012, TESTER, timeouts).unwrap();
+        assert!(matches!(
+            client.read_data(ECU, 0x1234),
+            Err(DoipError::UnexpectedResponse)
+        ));
+        assert_eq!(gateway.join().unwrap(), 0);
+        assert!(matches!(client.read_data(ECU, 0x1234), Err(DoipError::Closed)));
     }
 
     #[test]
