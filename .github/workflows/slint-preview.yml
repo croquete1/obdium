@@ -9,6 +9,7 @@ on:
       - '.github/workflows/slint-preview.yml'
       - 'scripts/check-native-deps.sh'
       - 'scripts/tests/test-native-deps.sh'
+      - 'scripts/tests/slint_atspi_smoke.py'
       - 'backend/Cargo.*'
       - 'scripts/check-core-source.sh'
       - 'scripts/tests/test-core-source.sh'
@@ -94,24 +95,64 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libx11-xcb-dev xinput libxcursor-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libwayland-dev libfontconfig1-dev libudev-dev pkg-config xvfb xauth
+          sudo apt-get install -y \
+            libx11-xcb-dev xinput libxcursor-dev libxkbcommon-dev \
+            libxkbcommon-x11-dev libx11-dev libwayland-dev libfontconfig1-dev \
+            libudev-dev pkg-config xvfb xauth x11-utils at-spi2-core dbus-daemon \
+            gir1.2-atspi-2.0 python3-gi xdotool
       - name: Verify native dependency boundary
         shell: bash
         run: |
           cargo tree --locked --prefix none --edges normal,build --format '{p}' > "$RUNNER_TEMP/slint-tree.txt"
           bash ../../scripts/tests/test-native-deps.sh
-          bash ../../scripts/check-native-deps.sh native "$RUNNER_TEMP/slint-tree.txt"
+          bash ../../scripts/check-native-deps.sh native "$RUNNER_TEMP/slint-tree.txt" Cargo.lock
+          if grep -qE '^pin-utils v' "$RUNNER_TEMP/slint-tree.txt"; then
+            echo 'Unmaintained pin-utils reintroduced into the Slint preview dependency graph' >&2
+            exit 1
+          fi
+          cargo tree --locked --target x86_64-unknown-linux-gnu --prefix none --edges normal,build --format '{p}' > "$RUNNER_TEMP/slint-linux-tree.txt"
+          bash ../../scripts/check-native-deps.sh native "$RUNNER_TEMP/slint-linux-tree.txt"
+          if grep -qE '^ttf-parser v' "$RUNNER_TEMP/slint-linux-tree.txt"; then
+            echo 'Unmaintained ttf-parser reintroduced into the Slint Linux Wayland dependency graph' >&2
+            exit 1
+          fi
+          if ! grep -qE '^crossfont v0\.9\.0$' "$RUNNER_TEMP/slint-linux-tree.txt"; then
+            echo 'Expected the reviewed crossfont 0.9.0 Wayland decoration backend' >&2
+            exit 1
+          fi
+          if ! grep -qE '^yeslogic-fontconfig-sys v6\.' "$RUNNER_TEMP/slint-linux-tree.txt" || grep -qE '^yeslogic-fontconfig-sys v5\.' "$RUNNER_TEMP/slint-linux-tree.txt"; then
+            echo 'Slint Linux graph must use one fontconfig linker version (yeslogic 6)' >&2
+            exit 1
+          fi
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Tests
         run: cargo test --locked
       - name: Release build (no publishing)
         run: cargo build --release --locked
+      - name: Smoke test actual native window (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $smoke = Start-Process -FilePath ".\target\release\obdium-slint-preview.exe" -ArgumentList "--smoke-test" -NoNewWindow -PassThru
+          if (-not $smoke.WaitForExit(30000)) {
+            $smoke.Kill()
+            [void]$smoke.WaitForExit(5000)
+            throw "Windows native window smoke exceeded 30 seconds"
+          }
+          if ($smoke.ExitCode -ne 0) {
+            throw "Windows native window smoke failed with exit code $($smoke.ExitCode)"
+          }
+      - name: Smoke test Linux AT-SPI tree
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          xvfb-run -a timeout --kill-after=5s 30s dbus-run-session -- env OBDIUM_PRIVATE_ATSPI_BUS=1 /usr/bin/python3 ../../scripts/tests/slint_atspi_smoke.py ./target/release/obdium-slint-preview
       - name: Smoke test actual native window (Linux X11)
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          xvfb-run -a timeout --kill-after=5s 25s env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET ./target/release/obdium-slint-preview --smoke-test
+          xvfb-run -a timeout --kill-after=5s 30s env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET ./target/release/obdium-slint-preview --smoke-test
       - name: Verify tracked sources and manifests unchanged
         working-directory: .
         run: git diff --exit-code -- experiments/slint-preview backend/core backend/src
