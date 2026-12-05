@@ -48,11 +48,24 @@ SCROLL_SEARCH_BATCH = 4
 SAMPLE_RESPONSE_TIMEOUT_SECONDS = 5
 
 
+class DefunctDescendantError(RuntimeError):
+    """A removed descendant invalidated a non-atomic tree enumeration."""
+
+
 def atspi_failure(operation: str, path: str, error: Exception) -> RuntimeError:
     detail = str(error).replace("\r", " ").replace("\n", " ")[:160]
-    return RuntimeError(
-        f"AT-SPI {operation} failed at {path}: {type(error).__name__}: {detail}"
-    )
+    message = f"AT-SPI {operation} failed at {path}: {type(error).__name__}: {detail}"
+    # libatspi's RemoveAccessible disposes the proxy and clears its app
+    # pointer. APPLICATION_GONE (0) can therefore refer to a removed child.
+    if (
+        operation == "get_child_count"
+        and path.startswith("application/0/")
+        and isinstance(error, GLib.Error)
+        and error.domain == "atspi_error"
+        and error.code == 0
+    ):
+        return DefunctDescendantError(message)
+    return RuntimeError(message)
 
 
 def children_of(node: object, path: str) -> Iterator[tuple[int, object]]:
@@ -218,13 +231,37 @@ def wait_for_accepted_sample(
     sequence: int,
     deadline: float,
     *,
+    desktop: object,
+    process: subprocess.Popen[bytes],
     down: bool,
 ) -> None:
     required = {SYNTHETIC_RPM_NAME, f"Synthetic sample #{sequence}"}
     observed_names: set[str] = set()
     remaining_steps = SCROLL_STEP_COUNT
+    restarted_snapshot = False
     while time.monotonic() < deadline:
-        observed_names = {name for name, _ in named_nodes(application) if name}
+        try:
+            observed_names = {name for name, _ in named_nodes(application) if name}
+        except DefunctDescendantError as error:
+            # Scroll/layout changes can remove accessible descendants while
+            # libatspi is traversing them. Never accept a partial snapshot.
+            # Only one fresh enumeration is allowed, and only for the same
+            # still-running registered process within the original deadline.
+            if restarted_snapshot or process.poll() is not None:
+                raise
+            fresh_application = find_application(desktop, process.pid)
+            if (
+                fresh_application is None
+                or process.poll() is not None
+                or time.monotonic() >= deadline
+            ):
+                raise
+            if fresh_application.get_child_count() < 1:
+                raise
+            print(f"AT-SPI discarded invalidated sample snapshot: {error}", file=sys.stderr)
+            application = fresh_application
+            restarted_snapshot = True
+            continue
         if sequence == 1 and "Synthetic sample #2" in observed_names:
             raise AssertionError("Second sample appeared before keyboard activation")
         if required <= observed_names:
@@ -649,6 +686,8 @@ def run(executable: Path) -> int:
             window_id,
             1,
             sample_deadline,
+            desktop=desktop,
+            process=process,
             down=False,
         )
         # The active demo inserts several rows before this button in the scroll view.
@@ -687,6 +726,8 @@ def run(executable: Path) -> int:
             window_id,
             2,
             sample_interaction_deadline,
+            desktop=desktop,
+            process=process,
             down=False,
         )
         stage = "final process liveness"
