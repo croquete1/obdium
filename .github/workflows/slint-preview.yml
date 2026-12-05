@@ -9,6 +9,7 @@ on:
       - '.github/workflows/slint-preview.yml'
       - 'scripts/check-native-deps.sh'
       - 'scripts/tests/test-native-deps.sh'
+      - 'scripts/tests/slint_atspi_smoke.py'
       - 'backend/Cargo.*'
       - 'scripts/check-core-source.sh'
       - 'scripts/tests/test-core-source.sh'
