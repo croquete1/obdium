@@ -33,8 +33,9 @@ REQUIRED_TEXT_NAMES = {
     "Core: initialized, disconnected",
     "Unavailable",
 }
-REQUIRED_INITIAL_COMBO_NAMES = {"Serial port"}
+REQUIRED_TOP_COMBO_NAMES = {"DTC category", "Live parameter"}
 REQUIRED_BOTTOM_COMBO_NAMES = {
+    "Serial port",
     "Host serial baud rate",
     "Vehicle-side OBD protocol",
 }
@@ -446,7 +447,7 @@ def run(executable: Path) -> int:
         if sample[0].get_state_set().contains(Atspi.StateType.ENABLED):
             raise AssertionError("Read synthetic sample again must start disabled")
 
-        require_combo_labels(application, REQUIRED_INITIAL_COMBO_NAMES)
+        require_combo_labels(application, REQUIRED_TOP_COMBO_NAMES)
         require_keyboard_focusable(start[0], START_DEMO_NAME)
         focus_window(window_id)
         scroll_view(window_id, down=True)
@@ -456,7 +457,7 @@ def run(executable: Path) -> int:
             deadline,
         )
         scroll_view(window_id, down=False)
-        wait_for_combo_labels(application, REQUIRED_INITIAL_COMBO_NAMES, deadline)
+        wait_for_combo_labels(application, REQUIRED_TOP_COMBO_NAMES, deadline)
         interaction_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS
         send_tab_key()
         wait_for_button_state(
