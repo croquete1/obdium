@@ -735,6 +735,71 @@ mod tests {
         assert!(store.import_file(&input).is_ok());
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn import_rejects_fifo_without_blocking_or_changing_saved_state() {
+        use std::process::Command;
+        use std::time::{Duration, Instant};
+
+        const FIFO_ENV: &str = "OBDIUM_TEST_PREFERENCES_FIFO";
+
+        // The child runs the potentially blocking operation. A marker prevents
+        // a misconfigured test filter from passing without executing it.
+        if let Some(path) = std::env::var_os(FIFO_ENV) {
+            let fifo = PathBuf::from(path);
+            let directory = fifo.parent().expect("FIFO test directory");
+            let store = PreferencesStore::new(directory.to_path_buf());
+            assert_eq!(store.import_file(&fifo), Err(PreferencesError::Read));
+            fs::write(directory.join("fifo-rejected"), b"ok").unwrap();
+            return;
+        }
+
+        let directory = TestDirectory::new();
+        let store = store(&directory);
+        let first = exported_settings();
+        store.store(&first).unwrap();
+        let mut second = first;
+        second.settings.auto_connect = false;
+        store.store(&second).unwrap();
+        let current = directory.0.join(PREFERENCES_FILE);
+        let backup = directory.0.join(BACKUP_FILE);
+        let previous_current = fs::read(&current).unwrap();
+        let previous_backup = fs::read(&backup).unwrap();
+
+        let fifo = directory.0.join("input.json");
+        assert!(Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("create FIFO")
+            .success());
+
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "preferences::tests::import_rejects_fifo_without_blocking_or_changing_saved_state",
+                "--nocapture",
+            ])
+            .env(FIFO_ENV, &fifo)
+            .spawn()
+            .expect("start isolated FIFO regression");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let status = loop {
+            if let Some(status) = child.try_wait().expect("poll FIFO regression") {
+                break status;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                child.wait().expect("reap blocked FIFO regression");
+                panic!("preference import blocked on a FIFO without a writer");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert!(status.success());
+        assert_eq!(fs::read(directory.0.join("fifo-rejected")).unwrap(), b"ok");
+        assert_eq!(fs::read(current).unwrap(), previous_current);
+        assert_eq!(fs::read(backup).unwrap(), previous_backup);
+    }
+
     #[test]
     fn importing_a_file_persists_only_a_valid_bounded_snapshot() {
         let directory = TestDirectory::new();
