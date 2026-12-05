@@ -22,6 +22,7 @@ MAX_TREE_DEPTH = 16
 START_DEMO_NAME = "Start synthetic demo"
 END_DEMO_NAME = "End synthetic demo"
 READ_SAMPLE_NAME = "Read synthetic sample again"
+READINESS_BUTTON_NAME = "Read readiness once"
 SYNTHETIC_RPM_NAME = "1726 rpm (synthetic)"
 ACTIVE_DEMO_NAME = "SYNTHETIC DEMO — no vehicle connected"
 PRIVATE_ATSPI_BUS_ENV = "OBDIUM_PRIVATE_ATSPI_BUS"
@@ -33,32 +34,47 @@ REQUIRED_TEXT_NAMES = {
     "Core: initialized, disconnected",
     "Unavailable",
 }
-REQUIRED_INITIAL_COMBO_NAMES = {"Serial port"}
+REQUIRED_TOP_COMBO_NAMES = {"DTC category", "Live parameter"}
 REQUIRED_BOTTOM_COMBO_NAMES = {
+    "Serial port",
     "Host serial baud rate",
     "Vehicle-side OBD protocol",
 }
-REQUIRED_ACTIVE_COMBO_NAMES = {
-    "Recorded sensor",
-    "Recorded DTC category",
-}
+REQUIRED_ACTIVE_TOP_COMBO_NAMES = {"Recorded sensor"}
+REQUIRED_ACTIVE_BOTTOM_COMBO_NAMES = {"Recorded DTC category"}
 SCROLL_STEP_COUNT = 24
-MAX_ACCESSIBLE_NAME_SCROLL_STEPS = 12
 SAMPLE_RESPONSE_TIMEOUT_SECONDS = 5
 
 
-def children_of(node: object) -> Iterator[object]:
-    count = node.get_child_count()
+def atspi_failure(operation: str, path: str, error: Exception) -> RuntimeError:
+    detail = str(error).replace("\r", " ").replace("\n", " ")[:160]
+    return RuntimeError(
+        f"AT-SPI {operation} failed at {path}: {type(error).__name__}: {detail}"
+    )
+
+
+def children_of(node: object, path: str) -> Iterator[tuple[int, object]]:
+    try:
+        count = node.get_child_count()
+    except GLib.Error as error:
+        raise atspi_failure("get_child_count", path, error) from error
     if count < 0 or count > MAX_TREE_NODES:
         raise RuntimeError(f"AT-SPI child count outside limit: {count}")
     for index in range(count):
-        child = node.get_child_at_index(index)
+        try:
+            child = node.get_child_at_index(index)
+        except GLib.Error as error:
+            raise atspi_failure(
+                "get_child_at_index",
+                f"{path}/{index}",
+                error,
+            ) from error
         if child is not None:
-            yield child
+            yield index, child
 
 
 def find_application(desktop: object, process_id: int) -> object | None:
-    for application in children_of(desktop):
+    for _, application in children_of(desktop, "desktop"):
         try:
             if application.get_process_id() == process_id:
                 return application
@@ -67,44 +83,89 @@ def find_application(desktop: object, process_id: int) -> object | None:
     return None
 
 
+def accessible_registration_status(
+    desktop: object,
+    process_id: int,
+    application: object | None,
+) -> str:
+    def describe(candidate: object | None) -> str:
+        if candidate is None:
+            return "missing"
+        try:
+            candidate_pid = candidate.get_process_id()
+            child_count = candidate.get_child_count()
+        except Exception as error:
+            detail = str(error).replace("\r", " ").replace("\n", " ")[:160]
+            return f"unqueryable ({type(error).__name__}: {detail})"
+        return f"present (pid={candidate_pid}, children={child_count})"
+
+    original = describe(application)
+    try:
+        rediscovered = describe(find_application(desktop, process_id))
+    except Exception as error:
+        detail = str(error).replace("\r", " ").replace("\n", " ")[:160]
+        rediscovered = f"lookup failed ({type(error).__name__}: {detail})"
+    return f"original={original}; rediscovered={rediscovered}"
+
+
 def accessible_tree(application: object) -> list[object]:
-    pending = deque([(application, 0)])
+    pending = deque([(application, 0, "application")])
     result: list[object] = []
 
     while pending:
         if len(result) + len(pending) > MAX_TREE_NODES:
             raise RuntimeError("AT-SPI tree exceeded the 256-node smoke-test limit")
-        node, depth = pending.popleft()
+        node, depth, path = pending.popleft()
         result.append(node)
         if depth < MAX_TREE_DEPTH:
-            for child in children_of(node):
+            for index, child in children_of(node, path):
                 if len(result) + len(pending) >= MAX_TREE_NODES:
                     raise RuntimeError("AT-SPI tree exceeded the 256-node smoke-test limit")
-                pending.append((child, depth + 1))
+                pending.append((child, depth + 1, f"{path}/{index}"))
 
     return result
 
 
 def named_nodes(application: object) -> list[tuple[str, object]]:
-    application.clear_cache()
-    return [
-        (node.get_name() or "", node)
-        for node in accessible_tree(application)
-    ]
+    try:
+        application.clear_cache()
+    except GLib.Error as error:
+        raise atspi_failure("clear_cache", "application", error) from error
+
+    named: list[tuple[str, object]] = []
+    for index, node in enumerate(accessible_tree(application)):
+        try:
+            name = node.get_name() or ""
+        except GLib.Error as error:
+            raise atspi_failure("get_name", f"tree index {index}", error) from error
+        named.append((name, node))
+    return named
 
 
 def require_combo_labels(application: object, required: set[str]) -> None:
-    observed_labels = sorted(
+    named = named_nodes(application)
+    visible_names = {name for name, _ in named if name}
+    observed_labels = {
         name
-        for name, node in named_nodes(application)
-        if name and node.get_role() == Atspi.Role.COMBO_BOX
-    )
-    missing = required - set(observed_labels)
+        for name, node in named
+        if (
+            name in required
+            and _role_for_named_node(node, name) == Atspi.Role.COMBO_BOX
+        )
+    }
+    missing = required - observed_labels
     if missing:
         raise AssertionError(
             "AT-SPI combo boxes are missing labels: "
-            f"{sorted(missing)}; observed combo labels: {observed_labels}"
+            f"{sorted(missing)}; visible names: {sorted(visible_names)}"
         )
+
+
+def _role_for_named_node(node: object, name: str) -> Atspi.Role:
+    try:
+        return node.get_role()
+    except GLib.Error as error:
+        raise atspi_failure("get_role", f"name {name!r}", error) from error
 
 
 def wait_for_combo_labels(
@@ -128,18 +189,22 @@ def wait_for_visible_name(
     deadline: float,
     *,
     down: bool,
-) -> None:
-    observed_names: set[str] = set()
-    for step in range(MAX_ACCESSIBLE_NAME_SCROLL_STEPS + 1):
-        if time.monotonic() >= deadline:
-            break
-        observed_names = {
-            current for current, _ in named_nodes(application) if current
-        }
-        if name in observed_names:
-            return
-        if step < MAX_ACCESSIBLE_NAME_SCROLL_STEPS and time.monotonic() < deadline:
-            scroll_view(window_id, down=down, steps=1)
+) -> list[object]:
+    named = named_nodes(application)
+    matches = [node for current, node in named if current == name]
+    if matches:
+        return matches
+
+    observed_names = {current for current, _ in named if current}
+    if time.monotonic() < deadline:
+        scroll_view(window_id, down=down)
+        if time.monotonic() < deadline:
+            named = named_nodes(application)
+            matches = [node for current, node in named if current == name]
+            if matches:
+                return matches
+            observed_names.update(current for current, _ in named if current)
+
     raise TimeoutError(
         f"AT-SPI name {name!r} did not appear after bounded scrolling; "
         f"visible names: {sorted(observed_names)}"
@@ -314,6 +379,22 @@ def wait_for_window(process: subprocess.Popen[bytes], deadline: float) -> str:
     raise TimeoutError("Slint preview window did not appear")
 
 
+def window_status(window_id: str | None) -> str:
+    if window_id is None:
+        return "not-found"
+    try:
+        result = subprocess.run(
+            ["xwininfo", "-id", window_id],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=1,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        return f"unknown ({type(error).__name__})"
+    return "present" if result.returncode == 0 else "missing"
+
+
 def run_xdotool(*arguments: str) -> None:
     try:
         subprocess.run(
@@ -403,13 +484,18 @@ def run(executable: Path) -> int:
     desktop = Atspi.get_desktop(0)
     process = subprocess.Popen([str(executable)], env=environment)
     deadline = time.monotonic() + 20
+    stage = "find native window"
+    window_id: str | None = None
+    application: object | None = None
 
     try:
         # Let Slint initialize its native adapter before enabling AT-SPI.
+        stage = "wait for native window"
         window_id = wait_for_window(process, deadline)
+        stage = "enable AT-SPI"
         enable_atspi_for_smoke()
 
-        application = None
+        stage = "register application"
         while time.monotonic() < deadline:
             if process.poll() is not None:
                 raise RuntimeError(
@@ -423,6 +509,7 @@ def run(executable: Path) -> int:
         if application is None:
             raise TimeoutError("Slint preview did not register on the AT-SPI bus")
 
+        stage = "read initial accessibility tree"
         named = named_nodes(application)
         names = {name for name, _ in named if name}
         missing_names = REQUIRED_TEXT_NAMES - names
@@ -446,8 +533,10 @@ def run(executable: Path) -> int:
         if sample[0].get_state_set().contains(Atspi.StateType.ENABLED):
             raise AssertionError("Read synthetic sample again must start disabled")
 
-        require_combo_labels(application, REQUIRED_INITIAL_COMBO_NAMES)
+        stage = "verify top combo boxes"
+        require_combo_labels(application, REQUIRED_TOP_COMBO_NAMES)
         require_keyboard_focusable(start[0], START_DEMO_NAME)
+        stage = "verify connection combo boxes"
         focus_window(window_id)
         scroll_view(window_id, down=True)
         wait_for_combo_labels(
@@ -455,9 +544,34 @@ def run(executable: Path) -> int:
             REQUIRED_BOTTOM_COMBO_NAMES,
             deadline,
         )
+        stage = "verify readiness control is accessible and gated while disconnected"
+        readiness_nodes = wait_for_visible_name(
+            application,
+            window_id,
+            READINESS_BUTTON_NAME,
+            deadline,
+            down=True,
+        )
+        readiness_buttons = [
+            node
+            for node in readiness_nodes
+            if _role_for_named_node(node, READINESS_BUTTON_NAME)
+            == Atspi.Role.PUSH_BUTTON
+        ]
+        if len(readiness_buttons) != 1:
+            raise AssertionError(
+                "AT-SPI must expose one Read readiness once button; "
+                f"found {len(readiness_buttons)}"
+            )
+        if readiness_buttons[0].get_state_set().contains(Atspi.StateType.ENABLED):
+            raise AssertionError(
+                "Read readiness once must stay disabled while disconnected"
+            )
+        stage = "restore top viewport"
         scroll_view(window_id, down=False)
-        wait_for_combo_labels(application, REQUIRED_INITIAL_COMBO_NAMES, deadline)
+        wait_for_combo_labels(application, REQUIRED_TOP_COMBO_NAMES, deadline)
         interaction_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS
+        stage = "focus synthetic demo button"
         send_tab_key()
         wait_for_button_state(
             application,
@@ -466,6 +580,7 @@ def run(executable: Path) -> int:
             "keyboard focus",
             interaction_deadline,
         )
+        stage = "activate synthetic demo"
         send_space_key()
         wait_for_accessible_name(application, ACTIVE_DEMO_NAME, interaction_deadline)
         end_demo = wait_for_button(
@@ -475,16 +590,37 @@ def run(executable: Path) -> int:
             enabled=True,
         )
         require_keyboard_focusable(end_demo, END_DEMO_NAME)
-        require_combo_labels(application, REQUIRED_ACTIVE_COMBO_NAMES)
+        stage = "verify active top combo box"
+        require_combo_labels(application, REQUIRED_ACTIVE_TOP_COMBO_NAMES)
+        active_controls_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS
+        for name in sorted(REQUIRED_ACTIVE_BOTTOM_COMBO_NAMES):
+            stage = f"find active lower combo box name {name!r}"
+            visible_nodes = wait_for_visible_name(
+                application,
+                window_id,
+                name,
+                active_controls_deadline,
+                down=True,
+            )
+            stage = f"verify active lower combo box role {name!r}"
+            if not any(
+                _role_for_named_node(node, name) == Atspi.Role.COMBO_BOX
+                for node in visible_nodes
+            ):
+                raise AssertionError(
+                    f"AT-SPI nodes named {name!r} are not combo boxes"
+                )
         sample_deadline = time.monotonic() + SAMPLE_RESPONSE_TIMEOUT_SECONDS
+        stage = "find synthetic RPM"
         wait_for_visible_name(
             application,
             window_id,
             SYNTHETIC_RPM_NAME,
             sample_deadline,
-            down=True,
+            down=False,
         )
         # The active demo inserts several rows before this button in the scroll view.
+        stage = "find active sample button"
         scroll_view(window_id, down=True)
         sample_button = wait_for_button(
             application,
@@ -494,6 +630,7 @@ def run(executable: Path) -> int:
         )
         require_keyboard_focusable(sample_button, READ_SAMPLE_NAME)
         sample_interaction_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS
+        stage = "activate sample with keyboard"
         send_tab_key()
         focused_sample = wait_for_button_state(
             application,
@@ -514,11 +651,26 @@ def run(executable: Path) -> int:
         )
 
         print(
-            "AT-SPI smoke passed: labelled controls, keyboard focus, "
-            "and Space/Enter activation "
+            "AT-SPI smoke passed: labelled controls, disconnected readiness "
+            "gate, keyboard focus, and Space/Enter activation "
             f"({len(named)} accessible nodes)"
         )
         return 0
+    except Exception:
+        process_state = process.poll()
+        process_status = "running" if process_state is None else f"exited ({process_state})"
+        registration_status = accessible_registration_status(
+            desktop,
+            process.pid,
+            application,
+        )
+        print(
+            "AT-SPI diagnostics: "
+            f"stage={stage}; process={process_status}; window={window_status(window_id)}; "
+            f"registration={registration_status}",
+            file=sys.stderr,
+        )
+        raise
     finally:
         stop_process(process)
 

@@ -13,6 +13,7 @@ use crate::pid_support::{EcuPid00, EcuSource, Pid00Inventory, PidSupport};
 use crate::protocol::{
     confirm_automatic_probe, parse_reported_protocol, ObdProtocol, ProtocolError,
 };
+use crate::readiness::ReadinessRead;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
@@ -26,6 +27,7 @@ pub enum DiagnosticRequest {
     Probe,
     ReadLive(LivePid),
     ReadDtcs(DtcService),
+    ReadReadiness,
     Disconnect,
 }
 
@@ -35,7 +37,7 @@ impl DiagnosticRequest {
         Duration::from_secs(match self {
             Self::Connect(_) => 30,
             Self::Probe => 12,
-            Self::ReadLive(_) | Self::ReadDtcs(_) => 6,
+            Self::ReadLive(_) | Self::ReadDtcs(_) | Self::ReadReadiness => 6,
             Self::Disconnect => 5,
         })
     }
@@ -80,10 +82,15 @@ impl CapabilitySnapshot {
     /// A legacy protocol can report support even though the native reader
     /// currently accepts only classic CAN.
     pub fn reported_support(&self, source: EcuSource, pid: LivePid) -> PidSupport {
+        self.reported_pid_support(source, pid.number())
+    }
+
+    /// Reported support for a Mode 01 PID, not permission to dispatch it.
+    pub fn reported_pid_support(&self, source: EcuSource, pid: u8) -> PidSupport {
         self.ecus
             .iter()
             .find(|ecu| ecu.source() == source)
-            .map_or(PidSupport::Unknown, |ecu| ecu.support(pid.number()))
+            .map_or(PidSupport::Unknown, |ecu| ecu.support(pid))
     }
 }
 
@@ -102,6 +109,7 @@ pub enum DiagnosticResult {
     Probe(Result<CapabilitySnapshot, NativeReadError>),
     Live(Result<LiveRead, NativeReadError>),
     Dtcs(Result<DtcRead, NativeReadError>),
+    Readiness(Result<ReadinessRead, NativeReadError>),
     Disconnected,
 }
 
@@ -151,6 +159,9 @@ impl DiagnosticWorker {
                 }
                 DiagnosticRequest::ReadDtcs(service) => {
                     DiagnosticResult::Dtcs(adapter.read_can_dtcs(service))
+                }
+                DiagnosticRequest::ReadReadiness => {
+                    DiagnosticResult::Readiness(adapter.read_can_readiness())
                 }
                 DiagnosticRequest::Disconnect => {
                     adapter.disconnect();
