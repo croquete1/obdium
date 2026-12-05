@@ -645,11 +645,17 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let gateway = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-            stream.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            stream
+                .set_write_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
             let mut request = [0; 15];
             stream.read_exact(&mut request).unwrap();
-            stream.write_all(&message(ROUTING_RESPONSE, &ACTIVE)).unwrap();
+            stream
+                .write_all(&message(ROUTING_RESPONSE, &ACTIVE))
+                .unwrap();
             stream.read_exact(&mut request).unwrap();
             let unexpected = from_ecu(DIAGNOSTIC_ACK, &[1]);
             stream.write_all(&unexpected).unwrap();
@@ -667,7 +673,10 @@ mod tests {
             Err(DoipError::UnexpectedResponse)
         ));
         assert_eq!(gateway.join().unwrap(), 0);
-        assert!(matches!(client.read_data(ECU, 0x1234), Err(DoipError::Closed)));
+        assert!(matches!(
+            client.read_data(ECU, 0x1234),
+            Err(DoipError::Closed)
+        ));
     }
 
     #[test]
