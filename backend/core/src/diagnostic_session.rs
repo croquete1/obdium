@@ -492,7 +492,7 @@ impl DiagnosticSession {
             }
             Ok(None) => false,
             Err(error) => {
-                self.failure = Some(submit_failure(error));
+                self.failure.get_or_insert_with(|| submit_failure(error));
                 self.clear_results();
                 self.start_shutdown(DiagnosticSessionNotice::WorkerUnavailable);
                 true
@@ -534,7 +534,8 @@ impl DiagnosticSession {
         notice: DiagnosticSessionNotice,
     ) -> Result<(), DiagnosticSessionError> {
         let Some(worker) = self.worker.as_mut() else {
-            self.failure = Some(DiagnosticSessionFailure::WorkerUnavailable);
+            self.failure
+                .get_or_insert(DiagnosticSessionFailure::WorkerUnavailable);
             self.start_shutdown(DiagnosticSessionNotice::WorkerUnavailable);
             return Err(DiagnosticSessionError::WorkerUnavailable);
         };
@@ -550,17 +551,19 @@ impl DiagnosticSession {
                 Ok(())
             }
             Err(SubmitError::Busy) => {
-                self.failure = Some(DiagnosticSessionFailure::WorkerBusy);
+                self.failure
+                    .get_or_insert(DiagnosticSessionFailure::WorkerBusy);
                 self.start_shutdown(DiagnosticSessionNotice::OperationFailed);
                 Err(DiagnosticSessionError::Busy)
             }
             Err(error @ (SubmitError::Unavailable | SubmitError::TimedOut)) => {
-                self.failure = Some(submit_failure(error));
+                self.failure.get_or_insert_with(|| submit_failure(error));
                 self.start_shutdown(DiagnosticSessionNotice::WorkerUnavailable);
                 Err(DiagnosticSessionError::WorkerUnavailable)
             }
             Err(SubmitError::Exhausted) => {
-                self.failure = Some(DiagnosticSessionFailure::RequestLimitReached);
+                self.failure
+                    .get_or_insert(DiagnosticSessionFailure::RequestLimitReached);
                 self.start_shutdown(DiagnosticSessionNotice::WorkerUnavailable);
                 Err(DiagnosticSessionError::SequenceExhausted)
             }
@@ -569,7 +572,8 @@ impl DiagnosticSession {
 
     fn accept_completion(&mut self, completion: DiagnosticCompletion) {
         let Some(pending) = self.pending.take() else {
-            self.failure = Some(DiagnosticSessionFailure::WorkerUnavailable);
+            self.failure
+                .get_or_insert(DiagnosticSessionFailure::WorkerUnavailable);
             self.start_shutdown(DiagnosticSessionNotice::WorkerUnavailable);
             return;
         };
@@ -578,7 +582,8 @@ impl DiagnosticSession {
             || completion.started > completion.finished
             || completion.finished > Instant::now()
         {
-            self.failure = Some(DiagnosticSessionFailure::StaleResponse);
+            self.failure
+                .get_or_insert(DiagnosticSessionFailure::StaleResponse);
             self.start_shutdown(DiagnosticSessionNotice::WorkerUnavailable);
             return;
         }
@@ -658,7 +663,8 @@ impl DiagnosticSession {
                 };
             }
             _ => {
-                self.failure = Some(DiagnosticSessionFailure::InvalidResponse);
+                self.failure
+                    .get_or_insert(DiagnosticSessionFailure::InvalidResponse);
                 self.start_shutdown(DiagnosticSessionNotice::WorkerUnavailable);
             }
         }
@@ -666,15 +672,14 @@ impl DiagnosticSession {
 
     fn cleanup_failure(&mut self) {
         self.clear_results();
-        match self.dispatch(
+        // Dispatch already starts fail-closed shutdown on failure. Preserve
+        // both the primary diagnostic cause and its shutdown notice.
+        let _ = self.dispatch(
             DiagnosticRequest::Disconnect,
             Operation::Disconnect(DisconnectKind::Cleanup),
             DiagnosticSessionPhase::Disconnecting,
             DiagnosticSessionNotice::CleaningUp,
-        ) {
-            Ok(()) => {}
-            Err(_) => self.start_shutdown(DiagnosticSessionNotice::OperationFailed),
-        }
+        );
     }
 
     fn clear_results(&mut self) {
@@ -860,6 +865,8 @@ mod tests {
         completions: VecDeque<DiagnosticCompletion>,
         shutdown_requested: bool,
         shutdown_complete: bool,
+        next_submit_error: Option<SubmitError>,
+        next_poll_error: Option<SubmitError>,
     }
 
     struct FakeWorker(Rc<RefCell<FakeState>>);
@@ -867,6 +874,9 @@ mod tests {
     impl DiagnosticWorkerClient for FakeWorker {
         fn submit(&mut self, request: DiagnosticRequest) -> Result<u64, SubmitError> {
             let mut state = self.0.borrow_mut();
+            if let Some(error) = state.next_submit_error.take() {
+                return Err(error);
+            }
             if state.pending.is_some() {
                 return Err(SubmitError::Busy);
             }
@@ -882,6 +892,9 @@ mod tests {
 
         fn poll(&mut self) -> Result<Option<DiagnosticCompletion>, SubmitError> {
             let mut state = self.0.borrow_mut();
+            if let Some(error) = state.next_poll_error.take() {
+                return Err(error);
+            }
             let completion = state.completions.pop_front();
             if completion.is_some() {
                 state.pending = None;
@@ -1193,6 +1206,109 @@ mod tests {
             session.failure(),
             Some(DiagnosticSessionFailure::NegativeResponse { source, code: 0x11 })
         );
+    }
+
+    #[test]
+    fn primary_negative_response_survives_cleanup_submit_failure() {
+        for error in [
+            SubmitError::Busy,
+            SubmitError::Unavailable,
+            SubmitError::TimedOut,
+            SubmitError::Exhausted,
+        ] {
+            let (mut session, state) = session_with_fake();
+            session.connect(target()).unwrap();
+            complete_connect(&mut session, &state);
+            session.probe().unwrap();
+            complete_probe(&mut session, &state);
+            session.read_live(LivePid::EngineSpeed).unwrap();
+            let source = EcuSource::Can11(0x7E8);
+            complete(
+                &state,
+                last_sequence(&state),
+                DiagnosticResult::Live(Err(NativeReadError::Live(
+                    LiveReadError::NegativeResponse {
+                        source_ecu: source,
+                        code: 0x11,
+                    },
+                ))),
+            );
+            state.borrow_mut().next_submit_error = Some(error);
+            assert!(session.poll());
+            assert_eq!(session.phase(), DiagnosticSessionPhase::Stopping);
+            assert!(!session.can_connect());
+            assert_eq!(
+                session.failure(),
+                Some(DiagnosticSessionFailure::NegativeResponse { source, code: 0x11 })
+            );
+            assert!(session.capabilities().is_none());
+            assert!(session.live_read().is_none());
+            assert!(session.dtc_read().is_none());
+            assert_eq!(state.borrow().requests.len(), 3);
+            assert!(state.borrow().shutdown_requested);
+            assert!(!session.poll());
+            state.borrow_mut().shutdown_complete = true;
+            assert!(session.poll());
+            assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
+            assert_eq!(
+                session.failure(),
+                Some(DiagnosticSessionFailure::NegativeResponse { source, code: 0x11 })
+            );
+        }
+    }
+
+    #[test]
+    fn primary_negative_response_survives_cleanup_poll_or_mismatch() {
+        for poll_error in [true, false] {
+            let (mut session, state) = session_with_fake();
+            session.connect(target()).unwrap();
+            complete_connect(&mut session, &state);
+            session.probe().unwrap();
+            complete_probe(&mut session, &state);
+            session.read_live(LivePid::EngineSpeed).unwrap();
+            let source = EcuSource::Can11(0x7E8);
+            complete(
+                &state,
+                last_sequence(&state),
+                DiagnosticResult::Live(Err(NativeReadError::Live(
+                    LiveReadError::NegativeResponse {
+                        source_ecu: source,
+                        code: 0x11,
+                    },
+                ))),
+            );
+            assert!(session.poll());
+            assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnecting);
+            if poll_error {
+                state.borrow_mut().next_poll_error = Some(SubmitError::Unavailable);
+            } else {
+                complete(
+                    &state,
+                    last_sequence(&state),
+                    DiagnosticResult::Live(Ok(rpm_read())),
+                );
+            }
+            assert!(session.poll());
+            assert_eq!(session.phase(), DiagnosticSessionPhase::Stopping);
+            assert!(!session.can_connect());
+            assert_eq!(
+                session.failure(),
+                Some(DiagnosticSessionFailure::NegativeResponse { source, code: 0x11 })
+            );
+            assert!(session.capabilities().is_none());
+            assert!(session.live_read().is_none());
+            assert!(session.dtc_read().is_none());
+            assert_eq!(state.borrow().requests.len(), 4);
+            assert!(state.borrow().shutdown_requested);
+            assert!(!session.poll());
+            state.borrow_mut().shutdown_complete = true;
+            assert!(session.poll());
+            assert_eq!(session.notice(), DiagnosticSessionNotice::WorkerUnavailable);
+            assert_eq!(
+                session.failure(),
+                Some(DiagnosticSessionFailure::NegativeResponse { source, code: 0x11 })
+            );
+        }
     }
 
     #[test]

@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import time
+import traceback
 from collections import deque
 from pathlib import Path
 from typing import Iterator
@@ -207,6 +208,34 @@ def wait_for_visible_name(
 
     raise TimeoutError(
         f"AT-SPI name {name!r} did not appear after bounded scrolling; "
+        f"visible names: {sorted(observed_names)}"
+    )
+
+
+def wait_for_accepted_sample(
+    application: object,
+    window_id: str,
+    sequence: int,
+    deadline: float,
+    *,
+    down: bool,
+) -> None:
+    required = {SYNTHETIC_RPM_NAME, f"Synthetic sample #{sequence}"}
+    observed_names: set[str] = set()
+    scrolled = False
+    while time.monotonic() < deadline:
+        observed_names = {name for name, _ in named_nodes(application) if name}
+        if sequence == 1 and "Synthetic sample #2" in observed_names:
+            raise AssertionError("Second sample appeared before keyboard activation")
+        if required <= observed_names:
+            return
+        if not scrolled:
+            scroll_view(window_id, down=down)
+            scrolled = True
+        else:
+            time.sleep(0.05)
+    raise TimeoutError(
+        f"AT-SPI did not expose a newly accepted sample {sequence}; "
         f"visible names: {sorted(observed_names)}"
     )
 
@@ -611,11 +640,11 @@ def run(executable: Path) -> int:
                     f"AT-SPI nodes named {name!r} are not combo boxes"
                 )
         sample_deadline = time.monotonic() + SAMPLE_RESPONSE_TIMEOUT_SECONDS
-        stage = "find synthetic RPM"
-        wait_for_visible_name(
+        stage = "find first accepted synthetic sample"
+        wait_for_accepted_sample(
             application,
             window_id,
-            SYNTHETIC_RPM_NAME,
+            1,
             sample_deadline,
             down=False,
         )
@@ -642,13 +671,17 @@ def run(executable: Path) -> int:
         if not focused_sample.get_state_set().contains(Atspi.StateType.ENABLED):
             raise AssertionError("focused synthetic sample button is not enabled")
         run_xdotool("key", "--clearmodifiers", "Return")
-        wait_for_visible_name(
+        stage = "find second accepted synthetic sample"
+        wait_for_accepted_sample(
             application,
             window_id,
-            SYNTHETIC_RPM_NAME,
+            2,
             sample_interaction_deadline,
             down=False,
         )
+        stage = "final process liveness"
+        if process.poll() is not None:
+            raise RuntimeError(f"Slint preview exited during smoke: {process.returncode}")
 
         print(
             "AT-SPI smoke passed: labelled controls, disconnected readiness "
@@ -669,7 +702,9 @@ def run(executable: Path) -> int:
             f"stage={stage}; process={process_status}; window={window_status(window_id)}; "
             f"registration={registration_status}",
             file=sys.stderr,
+            flush=True,
         )
+        traceback.print_exc()
         raise
     finally:
         stop_process(process)
