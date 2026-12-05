@@ -39,23 +39,17 @@ fn format_dtc_read(read: &DtcRead) -> String {
             CanId::Standard(id) => EcuSource::Can11(id),
             CanId::Extended(id) => EcuSource::Can29(id),
         };
-        let detail = if reply.codes.is_empty() {
-            "Zero codes reported".to_owned()
+        let source = source_text(source);
+        if reply.codes.is_empty() {
+            lines.push(format!("{source}: Zero codes reported"));
         } else {
-            let codes: Vec<_> = reply
-                .codes
-                .iter()
-                .take(4)
-                .map(|code| code.code.as_str())
-                .collect();
-            let omitted = reply.codes.len() - codes.len();
-            if omitted == 0 {
-                codes.join(", ")
-            } else {
-                format!("{} (+{omitted} more)", codes.join(", "))
+            // Keep each validated code accessible, with bounded line width
+            // and its ECU identity repeated on continuation lines.
+            for chunk in reply.codes.chunks(4) {
+                let codes: Vec<_> = chunk.iter().map(|code| code.code.as_str()).collect();
+                lines.push(format!("{source}: {}", codes.join(", ")));
             }
-        };
-        lines.push(format!("{}: {detail}", source_text(source)));
+        }
     }
     for &source in &read.missing_sources {
         lines.push(format!("{}: no reply", source_text(source)));
@@ -396,6 +390,23 @@ mod tests {
         assert!(text.contains("Pending DTCs"));
         assert!(text.contains("CAN 7E8: Zero codes reported"));
         assert!(text.contains("CAN 7E9: no reply"));
+    }
+
+    #[test]
+    fn dtc_detail_preserves_every_code_from_multiframe_reply() {
+        let service = DtcService::Confirmed;
+        let raw = "7E8 10 0C 43 05 14 3C 03 00\r7E8 21 43 4A 03 01 03 02";
+        let replies = decode_elm_dtc_transaction(raw, service).unwrap();
+        assert_eq!(replies[0].codes.len(), 5);
+        let read = DtcRead {
+            service,
+            replies,
+            missing_sources: vec![EcuSource::Can11(0x7E9)],
+        };
+        assert_eq!(
+            format_dtc_read(&read),
+            "Confirmed DTCs — observed responses\nCAN 7E8: P143C, P0300, C034A, P0301\nCAN 7E8: P0302\nCAN 7E9: no reply"
+        );
     }
 
     #[test]
