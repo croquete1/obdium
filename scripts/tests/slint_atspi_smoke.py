@@ -126,6 +126,8 @@ def wait_for_visible_name(
     window_id: str,
     name: str,
     deadline: float,
+    *,
+    down: bool,
 ) -> None:
     observed_names: set[str] = set()
     for step in range(MAX_ACCESSIBLE_NAME_SCROLL_STEPS + 1):
@@ -137,7 +139,7 @@ def wait_for_visible_name(
         if name in observed_names:
             return
         if step < MAX_ACCESSIBLE_NAME_SCROLL_STEPS and time.monotonic() < deadline:
-            scroll_view(window_id, down=True, steps=1)
+            scroll_view(window_id, down=down, steps=1)
     raise TimeoutError(
         f"AT-SPI name {name!r} did not appear after bounded scrolling; "
         f"visible names: {sorted(observed_names)}"
@@ -476,7 +478,11 @@ def run(executable: Path) -> int:
         require_combo_labels(application, REQUIRED_ACTIVE_COMBO_NAMES)
         sample_deadline = time.monotonic() + SAMPLE_RESPONSE_TIMEOUT_SECONDS
         wait_for_visible_name(
-            application, window_id, SYNTHETIC_RPM_NAME, sample_deadline
+            application,
+            window_id,
+            SYNTHETIC_RPM_NAME,
+            sample_deadline,
+            down=True,
         )
         # The active demo inserts several rows before this button in the scroll view.
         scroll_view(window_id, down=True)
@@ -499,10 +505,12 @@ def run(executable: Path) -> int:
         if not focused_sample.get_state_set().contains(Atspi.StateType.ENABLED):
             raise AssertionError("focused synthetic sample button is not enabled")
         run_xdotool("key", "--clearmodifiers", "Return")
-        wait_for_accessible_name(
+        wait_for_visible_name(
             application,
-            "1726 rpm (synthetic)",
+            window_id,
+            SYNTHETIC_RPM_NAME,
             sample_interaction_deadline,
+            down=False,
         )
 
         print(
