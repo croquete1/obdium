@@ -10,6 +10,7 @@ pub mod dicts;
 pub mod dtc_transaction;
 pub mod isotp;
 pub mod live_data;
+pub mod live_history;
 pub mod mid;
 pub mod mode09;
 pub mod obd;
