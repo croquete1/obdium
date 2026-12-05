@@ -44,14 +44,28 @@ REQUIRED_BOTTOM_COMBO_NAMES = {
 REQUIRED_ACTIVE_TOP_COMBO_NAMES = {"Recorded sensor"}
 REQUIRED_ACTIVE_BOTTOM_COMBO_NAMES = {"Recorded DTC category"}
 SCROLL_STEP_COUNT = 24
+SCROLL_SEARCH_BATCH = 4
 SAMPLE_RESPONSE_TIMEOUT_SECONDS = 5
+
+
+class DefunctDescendantError(RuntimeError):
+    """A removed descendant invalidated a non-atomic tree enumeration."""
 
 
 def atspi_failure(operation: str, path: str, error: Exception) -> RuntimeError:
     detail = str(error).replace("\r", " ").replace("\n", " ")[:160]
-    return RuntimeError(
-        f"AT-SPI {operation} failed at {path}: {type(error).__name__}: {detail}"
-    )
+    message = f"AT-SPI {operation} failed at {path}: {type(error).__name__}: {detail}"
+    # libatspi's RemoveAccessible disposes the proxy and clears its app
+    # pointer. APPLICATION_GONE (0) can therefore refer to a removed child.
+    if (
+        operation in {"get_child_count", "get_name"}
+        and path.startswith("application/0/")
+        and isinstance(error, GLib.Error)
+        and error.domain == "atspi_error"
+        and error.code == 0
+    ):
+        return DefunctDescendantError(message)
+    return RuntimeError(message)
 
 
 def children_of(node: object, path: str) -> Iterator[tuple[int, object]]:
@@ -109,37 +123,30 @@ def accessible_registration_status(
     return f"original={original}; rediscovered={rediscovered}"
 
 
-def accessible_tree(application: object) -> list[object]:
-    pending = deque([(application, 0, "application")])
-    result: list[object] = []
-
-    while pending:
-        if len(result) + len(pending) > MAX_TREE_NODES:
-            raise RuntimeError("AT-SPI tree exceeded the 256-node smoke-test limit")
-        node, depth, path = pending.popleft()
-        result.append(node)
-        if depth < MAX_TREE_DEPTH:
-            for index, child in children_of(node, path):
-                if len(result) + len(pending) >= MAX_TREE_NODES:
-                    raise RuntimeError("AT-SPI tree exceeded the 256-node smoke-test limit")
-                pending.append((child, depth + 1, f"{path}/{index}"))
-
-    return result
-
-
 def named_nodes(application: object) -> list[tuple[str, object]]:
     try:
         application.clear_cache()
     except GLib.Error as error:
         raise atspi_failure("clear_cache", "application", error) from error
 
+    # Read each name during traversal, rather than retaining a complete tree
+    # of proxies and querying them in a second pass after layout may change.
+    pending = deque([(application, 0, "application")])
     named: list[tuple[str, object]] = []
-    for index, node in enumerate(accessible_tree(application)):
+    while pending:
+        if len(named) + len(pending) > MAX_TREE_NODES:
+            raise RuntimeError("AT-SPI tree exceeded the 256-node smoke-test limit")
+        node, depth, path = pending.popleft()
         try:
             name = node.get_name() or ""
         except GLib.Error as error:
-            raise atspi_failure("get_name", f"tree index {index}", error) from error
+            raise atspi_failure("get_name", path, error) from error
         named.append((name, node))
+        if depth < MAX_TREE_DEPTH:
+            for index, child in children_of(node, path):
+                if len(named) + len(pending) >= MAX_TREE_NODES:
+                    raise RuntimeError("AT-SPI tree exceeded the 256-node smoke-test limit")
+                pending.append((child, depth + 1, f"{path}/{index}"))
     return named
 
 
@@ -191,20 +198,19 @@ def wait_for_visible_name(
     *,
     down: bool,
 ) -> list[object]:
-    named = named_nodes(application)
-    matches = [node for current, node in named if current == name]
-    if matches:
-        return matches
-
-    observed_names = {current for current, _ in named if current}
-    if time.monotonic() < deadline:
-        scroll_view(window_id, down=down)
-        if time.monotonic() < deadline:
-            named = named_nodes(application)
-            matches = [node for current, node in named if current == name]
-            if matches:
-                return matches
-            observed_names.update(current for current, _ in named if current)
+    observed_names: set[str] = set()
+    remaining_steps = SCROLL_STEP_COUNT
+    while time.monotonic() < deadline:
+        named = named_nodes(application)
+        matches = [node for current, node in named if current == name]
+        if matches:
+            return matches
+        observed_names.update(current for current, _ in named if current)
+        if remaining_steps == 0:
+            break
+        steps = min(SCROLL_SEARCH_BATCH, remaining_steps)
+        scroll_view(window_id, down=down, steps=steps)
+        remaining_steps -= steps
 
     raise TimeoutError(
         f"AT-SPI name {name!r} did not appear after bounded scrolling; "
@@ -218,20 +224,45 @@ def wait_for_accepted_sample(
     sequence: int,
     deadline: float,
     *,
+    desktop: object,
+    process: subprocess.Popen[bytes],
     down: bool,
 ) -> None:
     required = {SYNTHETIC_RPM_NAME, f"Synthetic sample #{sequence}"}
     observed_names: set[str] = set()
-    scrolled = False
+    remaining_steps = SCROLL_STEP_COUNT
+    restarted_snapshot = False
     while time.monotonic() < deadline:
-        observed_names = {name for name, _ in named_nodes(application) if name}
+        try:
+            observed_names = {name for name, _ in named_nodes(application) if name}
+        except DefunctDescendantError as error:
+            # Scroll/layout changes can remove accessible descendants while
+            # libatspi is traversing them. Never accept a partial snapshot.
+            # Only one fresh enumeration is allowed, and only for the same
+            # still-running registered process within the original deadline.
+            if restarted_snapshot or process.poll() is not None:
+                raise
+            fresh_application = find_application(desktop, process.pid)
+            if (
+                fresh_application is None
+                or process.poll() is not None
+                or time.monotonic() >= deadline
+            ):
+                raise
+            if fresh_application.get_child_count() < 1:
+                raise
+            print(f"AT-SPI discarded invalidated sample snapshot: {error}", file=sys.stderr)
+            application = fresh_application
+            restarted_snapshot = True
+            continue
         if sequence == 1 and "Synthetic sample #2" in observed_names:
             raise AssertionError("Second sample appeared before keyboard activation")
         if required <= observed_names:
             return
-        if not scrolled:
-            scroll_view(window_id, down=down)
-            scrolled = True
+        if remaining_steps:
+            steps = min(SCROLL_SEARCH_BATCH, remaining_steps)
+            scroll_view(window_id, down=down, steps=steps)
+            remaining_steps -= steps
         else:
             time.sleep(0.05)
     raise TimeoutError(
@@ -449,11 +480,10 @@ def wait_for_button_state(
     deadline: float,
 ) -> object:
     while time.monotonic() < deadline:
-        application.clear_cache()
         matches = [
             node
-            for node in accessible_tree(application)
-            if node.get_role() == Atspi.Role.PUSH_BUTTON and node.get_name() == name
+            for current, node in named_nodes(application)
+            if current == name and node.get_role() == Atspi.Role.PUSH_BUTTON
         ]
         if len(matches) != 1:
             raise AssertionError(
@@ -467,8 +497,7 @@ def wait_for_button_state(
 
 def wait_for_accessible_name(application: object, name: str, deadline: float) -> None:
     while time.monotonic() < deadline:
-        application.clear_cache()
-        names = {node.get_name() or "" for node in accessible_tree(application)}
+        names = {current for current, _ in named_nodes(application)}
         if name in names:
             return
         time.sleep(0.05)
@@ -565,14 +594,9 @@ def run(executable: Path) -> int:
         stage = "verify top combo boxes"
         require_combo_labels(application, REQUIRED_TOP_COMBO_NAMES)
         require_keyboard_focusable(start[0], START_DEMO_NAME)
-        stage = "verify connection combo boxes"
         focus_window(window_id)
-        scroll_view(window_id, down=True)
-        wait_for_combo_labels(
-            application,
-            REQUIRED_BOTTOM_COMBO_NAMES,
-            deadline,
-        )
+        # Readiness precedes the adapter and preferences sections. Checking it
+        # after scrolling to the bottom can skip its entire visible viewport.
         stage = "verify readiness control is accessible and gated while disconnected"
         readiness_nodes = wait_for_visible_name(
             application,
@@ -596,6 +620,13 @@ def run(executable: Path) -> int:
             raise AssertionError(
                 "Read readiness once must stay disabled while disconnected"
             )
+        stage = "verify connection combo boxes"
+        scroll_view(window_id, down=True)
+        wait_for_combo_labels(
+            application,
+            REQUIRED_BOTTOM_COMBO_NAMES,
+            deadline,
+        )
         stage = "restore top viewport"
         scroll_view(window_id, down=False)
         wait_for_combo_labels(application, REQUIRED_TOP_COMBO_NAMES, deadline)
@@ -646,11 +677,20 @@ def run(executable: Path) -> int:
             window_id,
             1,
             sample_deadline,
+            desktop=desktop,
+            process=process,
             down=False,
         )
         # The active demo inserts several rows before this button in the scroll view.
+        # Search intermediate viewports instead of jumping past the button.
         stage = "find active sample button"
-        scroll_view(window_id, down=True)
+        wait_for_visible_name(
+            application,
+            window_id,
+            READ_SAMPLE_NAME,
+            sample_deadline,
+            down=True,
+        )
         sample_button = wait_for_button(
             application,
             READ_SAMPLE_NAME,
@@ -677,6 +717,8 @@ def run(executable: Path) -> int:
             window_id,
             2,
             sample_interaction_deadline,
+            desktop=desktop,
+            process=process,
             down=False,
         )
         stage = "final process liveness"
