@@ -78,6 +78,9 @@ fn native_session_status(session: &DiagnosticSession) -> String {
             DiagnosticSessionFailure::UnsupportedMeasurement => {
                 "This ECU did not report the measurement as supported.".into()
             }
+            DiagnosticSessionFailure::UnresolvedLiveScale => {
+                "Measurement is unavailable until its ECU-specific scale is verified.".into()
+            }
             DiagnosticSessionFailure::NoData => {
                 "Adapter or ECU reported NO DATA; no zero value was recorded.".into()
             }

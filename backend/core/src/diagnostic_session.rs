@@ -76,6 +76,7 @@ pub enum DiagnosticSessionFailure {
     ProbeRequired,
     UnsupportedProtocol,
     UnsupportedMeasurement,
+    UnresolvedLiveScale,
     NoData,
     TransportFailure,
     NegativeResponse {
@@ -776,6 +777,7 @@ fn read_failure(error: NativeReadError) -> DiagnosticSessionFailure {
         NativeReadError::Disconnected => DiagnosticSessionFailure::Disconnected,
         NativeReadError::ProbeRequired => DiagnosticSessionFailure::ProbeRequired,
         NativeReadError::UnsupportedProtocol => DiagnosticSessionFailure::UnsupportedProtocol,
+        NativeReadError::UnresolvedLiveScale => DiagnosticSessionFailure::UnresolvedLiveScale,
         NativeReadError::Transport(_) => DiagnosticSessionFailure::TransportFailure,
         NativeReadError::NoDtcData => DiagnosticSessionFailure::NoData,
         NativeReadError::UnexpectedSource(source) => {
@@ -1205,6 +1207,16 @@ mod tests {
                 vec![0x41, 0x11, 0x80],
             ),
         ] {
+            if !session.can_read_live(pid) {
+                session.probe().expect("explicit refreshed probe");
+                let snapshot = CapabilitySnapshot::from_offline_automatic_probe(
+                    "A6",
+                    "7E8 06 41 00 00 23 80 00",
+                )
+                .unwrap();
+                complete(&state, last_sequence(&state), DiagnosticResult::Probe(Ok(snapshot)));
+                assert!(session.poll());
+            }
             assert!(session.can_read_live(pid));
             session.read_live(pid).expect("supported read request");
             assert!(matches!(
@@ -1236,6 +1248,12 @@ mod tests {
             );
         }
 
+        session.probe().expect("explicit refreshed probe");
+        let snapshot =
+            CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 23 80 00")
+                .unwrap();
+        complete(&state, last_sequence(&state), DiagnosticResult::Probe(Ok(snapshot)));
+        assert!(session.poll());
         let requests_before_unresolved_reads = state.borrow().requests.len();
         for pid in [LivePid::ManifoldAbsolutePressure, LivePid::MassAirFlow] {
             assert!(!session.can_read_live(pid));
@@ -1329,6 +1347,10 @@ mod tests {
         assert_eq!(
             read_failure(NativeReadError::NoDtcData),
             DiagnosticSessionFailure::NoData
+        );
+        assert_eq!(
+            read_failure(NativeReadError::UnresolvedLiveScale),
+            DiagnosticSessionFailure::UnresolvedLiveScale
         );
         assert_eq!(
             read_failure(NativeReadError::Dtc(DtcTransactionError::Transport(
