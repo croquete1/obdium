@@ -328,6 +328,22 @@ def wait_for_window(process: subprocess.Popen[bytes], deadline: float) -> str:
     raise TimeoutError("Slint preview window did not appear")
 
 
+def window_status(window_id: str | None) -> str:
+    if window_id is None:
+        return "not-found"
+    try:
+        result = subprocess.run(
+            ["xwininfo", "-id", window_id],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=1,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        return f"unknown ({type(error).__name__})"
+    return "present" if result.returncode == 0 else "missing"
+
+
 def run_xdotool(*arguments: str) -> None:
     try:
         subprocess.run(
@@ -417,12 +433,17 @@ def run(executable: Path) -> int:
     desktop = Atspi.get_desktop(0)
     process = subprocess.Popen([str(executable)], env=environment)
     deadline = time.monotonic() + 20
+    stage = "find native window"
+    window_id: str | None = None
 
     try:
         # Let Slint initialize its native adapter before enabling AT-SPI.
+        stage = "wait for native window"
         window_id = wait_for_window(process, deadline)
+        stage = "enable AT-SPI"
         enable_atspi_for_smoke()
 
+        stage = "register application"
         application = None
         while time.monotonic() < deadline:
             if process.poll() is not None:
@@ -437,6 +458,7 @@ def run(executable: Path) -> int:
         if application is None:
             raise TimeoutError("Slint preview did not register on the AT-SPI bus")
 
+        stage = "read initial accessibility tree"
         named = named_nodes(application)
         names = {name for name, _ in named if name}
         missing_names = REQUIRED_TEXT_NAMES - names
@@ -460,8 +482,10 @@ def run(executable: Path) -> int:
         if sample[0].get_state_set().contains(Atspi.StateType.ENABLED):
             raise AssertionError("Read synthetic sample again must start disabled")
 
+        stage = "verify top combo boxes"
         require_combo_labels(application, REQUIRED_TOP_COMBO_NAMES)
         require_keyboard_focusable(start[0], START_DEMO_NAME)
+        stage = "verify connection combo boxes"
         focus_window(window_id)
         scroll_view(window_id, down=True)
         wait_for_combo_labels(
@@ -469,9 +493,11 @@ def run(executable: Path) -> int:
             REQUIRED_BOTTOM_COMBO_NAMES,
             deadline,
         )
+        stage = "restore top viewport"
         scroll_view(window_id, down=False)
         wait_for_combo_labels(application, REQUIRED_TOP_COMBO_NAMES, deadline)
         interaction_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS
+        stage = "focus synthetic demo button"
         send_tab_key()
         wait_for_button_state(
             application,
@@ -480,6 +506,7 @@ def run(executable: Path) -> int:
             "keyboard focus",
             interaction_deadline,
         )
+        stage = "activate synthetic demo"
         send_space_key()
         wait_for_accessible_name(application, ACTIVE_DEMO_NAME, interaction_deadline)
         end_demo = wait_for_button(
@@ -489,8 +516,10 @@ def run(executable: Path) -> int:
             enabled=True,
         )
         require_keyboard_focusable(end_demo, END_DEMO_NAME)
+        stage = "verify active top combo box"
         require_combo_labels(application, REQUIRED_ACTIVE_TOP_COMBO_NAMES)
         active_controls_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS
+        stage = "find active lower combo box"
         wait_for_combo_labels_in_view(
             application,
             window_id,
@@ -499,6 +528,7 @@ def run(executable: Path) -> int:
             down=True,
         )
         sample_deadline = time.monotonic() + SAMPLE_RESPONSE_TIMEOUT_SECONDS
+        stage = "find synthetic RPM"
         wait_for_visible_name(
             application,
             window_id,
@@ -507,6 +537,7 @@ def run(executable: Path) -> int:
             down=False,
         )
         # The active demo inserts several rows before this button in the scroll view.
+        stage = "find active sample button"
         scroll_view(window_id, down=True)
         sample_button = wait_for_button(
             application,
@@ -516,6 +547,7 @@ def run(executable: Path) -> int:
         )
         require_keyboard_focusable(sample_button, READ_SAMPLE_NAME)
         sample_interaction_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS
+        stage = "activate sample with keyboard"
         send_tab_key()
         focused_sample = wait_for_button_state(
             application,
@@ -541,6 +573,15 @@ def run(executable: Path) -> int:
             f"({len(named)} accessible nodes)"
         )
         return 0
+    except Exception:
+        process_state = process.poll()
+        process_status = "running" if process_state is None else f"exited ({process_state})"
+        print(
+            "AT-SPI diagnostics: "
+            f"stage={stage}; process={process_status}; window={window_status(window_id)}",
+            file=sys.stderr,
+        )
+        raise
     finally:
         stop_process(process)
 
