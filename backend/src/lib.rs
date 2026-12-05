@@ -3,6 +3,7 @@ pub mod ddt_catalog;
 pub mod ddt_field;
 pub mod ddt_import;
 pub mod dicts;
+pub mod doip;
 pub mod dtc_transaction;
 pub mod isotp;
 pub mod mid;
