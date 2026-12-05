@@ -700,10 +700,7 @@ mod tests {
             .set_len(MAX_PREFERENCES_BYTES + 1)
             .unwrap();
 
-        assert_eq!(
-            store.import_file(&directory.0),
-            Err(PreferencesError::Read)
-        );
+        assert_eq!(store.import_file(&directory.0), Err(PreferencesError::Read));
         assert_eq!(
             store.import_file(&oversized),
             Err(PreferencesError::TooLarge)
