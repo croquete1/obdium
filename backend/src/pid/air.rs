@@ -76,38 +76,21 @@ impl OBD {
         })
     }
 
-    // Returns 2 values
-    // Voltage being given to the sensor
-    // Short term fuel trim
+    /// Conventional oxygen sensor voltage and short-term fuel trim.
+    /// Sensor numbers refer to PID slots, not inferred bank assignments.
     pub fn read_oxygen_sensor(&mut self, sensor: &SensorNumber) -> (Scalar, Scalar) {
-        let command = match sensor {
-            SensorNumber::Sensor1 => Command::new_pid(b"0114"),
-            SensorNumber::Sensor2 => Command::new_pid(b"0115"),
-            SensorNumber::Sensor3 => Command::new_pid(b"0116"),
-            SensorNumber::Sensor4 => Command::new_pid(b"0117"),
-            SensorNumber::Sensor5 => Command::new_pid(b"0118"),
-            SensorNumber::Sensor6 => Command::new_pid(b"0119"),
-            SensorNumber::Sensor7 => Command::new_pid(b"011A"),
-            SensorNumber::Sensor8 => Command::new_pid(b"011B"),
+        let (pid, command) = match sensor {
+            SensorNumber::Sensor1 => (0x14, b"0114"),
+            SensorNumber::Sensor2 => (0x15, b"0115"),
+            SensorNumber::Sensor3 => (0x16, b"0116"),
+            SensorNumber::Sensor4 => (0x17, b"0117"),
+            SensorNumber::Sensor5 => (0x18, b"0118"),
+            SensorNumber::Sensor6 => (0x19, b"0119"),
+            SensorNumber::Sensor7 => (0x1A, b"011A"),
+            SensorNumber::Sensor8 => (0x1B, b"011B"),
         };
-
-        let response = self.query(command);
-        if *response.get_payload_size() == 0 {
-            return (Scalar::no_data(), Scalar::no_data());
-        }
-
-        (
-            Scalar::new(
-                response.a_value() / 200.0,
-                Unit::Volts,
-                Some(self.unit_preferences),
-            ),
-            Scalar::new(
-                ((100.0 / 128.0) * response.b_value()) - 100.0,
-                Unit::Percent,
-                Some(self.unit_preferences),
-            ),
-        )
+        let response = self.query(Command::new_pid(command));
+        decode_narrowband_oxygen(&response, pid)
     }
 
     // Returns 2 values
@@ -179,5 +162,91 @@ impl OBD {
             .map_checked_pid_data::<1>(&[0x41, 0x33], |[a]| {
                 Scalar::new(f32::from(a), Unit::KiloPascal, Some(self.unit_preferences))
             })
+    }
+}
+
+fn decode_narrowband_oxygen(response: &crate::Response, pid: u8) -> (Scalar, Scalar) {
+    let Ok([voltage, trim]) = response.checked_pid_data::<2>(&[0x41, pid]) else {
+        return (Scalar::no_data(), Scalar::no_data());
+    };
+    let trim = if trim == 0xFF {
+        // This sensor is not used in fuel-trim calculations.
+        Scalar::no_data()
+    } else {
+        Scalar::new(
+            f32::from(trim) * (100.0 / 128.0) - 100.0,
+            Unit::Percent,
+            None,
+        )
+    };
+    (
+        Scalar::new(f32::from(voltage) / 200.0, Unit::Volts, None),
+        trim,
+    )
+}
+
+#[cfg(test)]
+mod oxygen_reading_tests {
+    use super::*;
+    use crate::Response;
+
+    fn fixture(payload: &str) -> Response {
+        Response {
+            payload: Some(payload.into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn unused_trim_does_not_discard_valid_voltage() {
+        let obd = OBD::new();
+        let reply = obd.parse_pid_response("7E8 04 41 14 64 FF\r").unwrap();
+        let (voltage, trim) = decode_narrowband_oxygen(&reply, 0x14);
+        assert_eq!(voltage.unit, Unit::Volts);
+        assert_eq!(voltage.value, 0.5);
+        assert_eq!(trim.unit, Unit::NoData);
+    }
+
+    #[test]
+    fn actual_trim_zero_and_boundaries_remain_measurements() {
+        for (payload, expected) in [
+            ("41 14 00 00", -100.0),
+            ("41 14 00 80", 0.0),
+            ("41 14 00 FE", 98.4375),
+        ] {
+            let (voltage, trim) = decode_narrowband_oxygen(&fixture(payload), 0x14);
+            assert_eq!(voltage.unit, Unit::Volts);
+            assert_eq!(voltage.value, 0.0);
+            assert_eq!(trim.unit, Unit::Percent);
+            assert_eq!(trim.value, expected);
+        }
+    }
+
+    #[test]
+    fn rejects_wrong_pid_service_and_malformed_or_partial_data() {
+        for payload in [
+            "NO DATA",
+            "41 15 64 80",
+            "42 14 64 80",
+            "41 14 64",
+            "41 14 64 GG",
+            "41 14 64 80 00",
+        ] {
+            let (voltage, trim) = decode_narrowband_oxygen(&fixture(payload), 0x14);
+            assert_eq!(voltage.unit, Unit::NoData);
+            assert_eq!(trim.unit, Unit::NoData);
+        }
+    }
+
+    #[test]
+    fn every_narrowband_slot_requires_its_own_pid() {
+        for pid in 0x14..=0x1B {
+            let reply = fixture(&format!("41 {pid:02X} 64 80"));
+            let (voltage, trim) = decode_narrowband_oxygen(&reply, pid);
+            assert_eq!(voltage.value, 0.5);
+            assert_eq!(voltage.unit, Unit::Volts);
+            assert_eq!(trim.value, 0.0);
+            assert_eq!(trim.unit, Unit::Percent);
+        }
     }
 }
