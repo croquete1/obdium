@@ -1,4 +1,10 @@
-import { Button, ComboBox, ScrollView, VerticalBox } from "std-widgets.slint";
+import { Button, ComboBox, HorizontalBox, ScrollView, VerticalBox } from "std-widgets.slint";
+
+struct LiveTrend {
+    source: string,
+    summary: string,
+    commands: string,
+}
 
 export component PreviewWindow inherits Window {
     title: "OBDium | Slint preview";
@@ -26,6 +32,8 @@ export component PreviewWindow inherits Window {
     in property <[string]> live-names;
     in-out property <int> live-index: 0;
     in property <string> live-detail: "";
+    in property <string> live-chart-detail: "";
+    in property <[LiveTrend]> live-trends;
     in property <string> native-dtc-detail: "";
     in property <string> readiness-detail: "";
     in property <string> diagnostic-preview: "";
@@ -45,6 +53,7 @@ export component PreviewWindow inherits Window {
     callback invalidate-connection-selection();
     callback connect-adapter();
     callback probe-adapter();
+    callback select-live-pid(int);
     callback read-live(int);
     callback read-dtcs(int);
     callback read-readiness();
@@ -89,6 +98,7 @@ export component PreviewWindow inherits Window {
                 enabled: root.live-selection-available;
                 accessible-role: combobox;
                 accessible-label: "Live parameter";
+                selected(value) => { root.select-live-pid(self.current-index); }
             }
             Button {
                 text: "Read selected live value once";
@@ -100,6 +110,70 @@ export component PreviewWindow inherits Window {
             Text {
                 text: root.live-detail;
                 wrap: word-wrap;
+            }
+            if root.native-active : Text {
+                text: "Recent live trend";
+                font-size: 18px;
+            }
+            if root.native-active : VerticalBox {
+                spacing: 8px;
+                Text {
+                    text: root.live-chart-detail;
+                    wrap: word-wrap;
+                }
+                for trend in root.live-trends: VerticalBox {
+                    spacing: 4px;
+                    Text {
+                        text: trend.source;
+                        font-size: 15px;
+                    }
+                    Rectangle {
+                        width: 100%;
+                        height: 144px;
+                        background: #171a20;
+                        Path {
+                            x: 8px;
+                            y: 8px;
+                            width: parent.width - 16px;
+                            height: parent.height - 16px;
+                            fit: fill;
+                            viewbox-width: 100;
+                            viewbox-height: 100;
+                            clip: true;
+                            commands: "M 0 25 L 100 25 M 0 50 L 100 50 M 0 75 L 100 75";
+                            stroke: #444a55;
+                            stroke-width: 0.5px;
+                            fill: transparent;
+                        }
+                        Path {
+                            x: 8px;
+                            y: 8px;
+                            width: parent.width - 16px;
+                            height: parent.height - 16px;
+                            fit: fill;
+                            viewbox-width: 100;
+                            viewbox-height: 100;
+                            clip: true;
+                            commands: trend.commands;
+                            stroke: #69b7ff;
+                            stroke-width: 2px;
+                            stroke-line-cap: round;
+                            stroke-line-join: round;
+                            fill: transparent;
+                        }
+                    }
+                    HorizontalBox {
+                        Text { text: "Oldest"; }
+                        Text {
+                            text: "Newest";
+                            horizontal-alignment: right;
+                        }
+                    }
+                    Text {
+                        text: trend.summary;
+                        wrap: word-wrap;
+                    }
+                }
             }
             dtc-choice := ComboBox {
                 model: ["Select DTC category", "Confirmed", "Pending", "Permanent"];
