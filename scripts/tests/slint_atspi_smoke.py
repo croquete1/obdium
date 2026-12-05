@@ -92,21 +92,19 @@ def named_nodes(application: object) -> list[tuple[str, object]]:
     ]
 
 
-def combo_labels(application: object) -> set[str]:
-    return {
-        name
-        for name, node in named_nodes(application)
-        if name and node.get_role() == Atspi.Role.COMBO_BOX
-    }
-
-
 def require_combo_labels(application: object, required: set[str]) -> None:
-    observed_labels = combo_labels(application)
+    named = named_nodes(application)
+    visible_names = {name for name, _ in named if name}
+    observed_labels = {
+        name
+        for name, node in named
+        if name in required and node.get_role() == Atspi.Role.COMBO_BOX
+    }
     missing = required - observed_labels
     if missing:
         raise AssertionError(
             "AT-SPI combo boxes are missing labels: "
-            f"{sorted(missing)}; observed combo labels: {sorted(observed_labels)}"
+            f"{sorted(missing)}; visible names: {sorted(visible_names)}"
         )
 
 
@@ -122,31 +120,6 @@ def wait_for_combo_labels(
         except AssertionError:
             time.sleep(0.05)
     require_combo_labels(application, required)
-
-
-def wait_for_combo_labels_in_view(
-    application: object,
-    window_id: str,
-    required: set[str],
-    deadline: float,
-    *,
-    down: bool,
-) -> None:
-    observed_labels: set[str] = set()
-    for step in range(MAX_ACCESSIBLE_NAME_SCROLL_STEPS + 1):
-        if time.monotonic() >= deadline:
-            break
-        observed_labels = combo_labels(application)
-        if required <= observed_labels:
-            return
-        if step < MAX_ACCESSIBLE_NAME_SCROLL_STEPS:
-            scroll_view(window_id, down=down, steps=1)
-            time.sleep(0.05)
-    raise TimeoutError(
-        "AT-SPI combo boxes did not appear after bounded scrolling; "
-        f"missing: {sorted(required - observed_labels)}; "
-        f"observed: {sorted(observed_labels)}"
-    )
 
 
 def wait_for_visible_name(
@@ -172,6 +145,19 @@ def wait_for_visible_name(
         f"AT-SPI name {name!r} did not appear after bounded scrolling; "
         f"visible names: {sorted(observed_names)}"
     )
+
+
+def wait_for_combo_labels_in_view(
+    application: object,
+    window_id: str,
+    required: set[str],
+    deadline: float,
+    *,
+    down: bool,
+) -> None:
+    for name in sorted(required):
+        wait_for_visible_name(application, window_id, name, deadline, down=down)
+        require_combo_labels(application, {name})
 
 
 def wait_for_button(
