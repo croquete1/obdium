@@ -542,7 +542,24 @@ fn read_optional_regular_file(path: &Path) -> Result<Option<Vec<u8>>, Preference
 }
 
 fn read_bounded_file(path: &Path) -> Result<Vec<u8>, PreferencesError> {
+    // Reject stable special files (including FIFOs) before opening them.
+    // The byte cap alone cannot bound the time spent opening a special file.
+    let metadata = fs::symlink_metadata(path).map_err(|_| PreferencesError::Read)?;
+    if !metadata.file_type().is_file() {
+        return Err(PreferencesError::Read);
+    }
+    if metadata.len() > MAX_PREFERENCES_BYTES {
+        return Err(PreferencesError::TooLarge);
+    }
+
     let file = File::open(path).map_err(|_| PreferencesError::Read)?;
+    let metadata = file.metadata().map_err(|_| PreferencesError::Read)?;
+    if !metadata.is_file() {
+        return Err(PreferencesError::Read);
+    }
+    if metadata.len() > MAX_PREFERENCES_BYTES {
+        return Err(PreferencesError::TooLarge);
+    }
     let limit = MAX_PREFERENCES_BYTES + 1;
     let mut bytes = Vec::new();
     file.take(limit)
@@ -803,6 +820,113 @@ mod tests {
                 .label(),
             "kPa"
         );
+    }
+
+    #[test]
+    fn import_rejects_non_regular_and_oversized_files_without_saving() {
+        let directory = TestDirectory::new();
+        let store = store(&directory);
+        let oversized = directory.0.join("oversized.json");
+        File::create(&oversized)
+            .unwrap()
+            .set_len(MAX_PREFERENCES_BYTES + 1)
+            .unwrap();
+
+        assert_eq!(store.import_file(&directory.0), Err(PreferencesError::Read));
+        assert_eq!(
+            store.import_file(&oversized),
+            Err(PreferencesError::TooLarge)
+        );
+        assert_eq!(store.load(), Ok(None));
+        assert!(!store.backup_available().unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn import_rejects_symlink_and_socket_without_saving() {
+        use std::os::unix::fs::symlink;
+        use std::os::unix::net::UnixListener;
+
+        let directory = TestDirectory::new();
+        let store = store(&directory);
+        let input = directory.0.join("input.json");
+        let link = directory.0.join("link.json");
+        let socket = directory.0.join("socket.json");
+        fs::write(&input, serde_json::to_vec(&exported_settings()).unwrap()).unwrap();
+        symlink(&input, &link).unwrap();
+        let _listener = UnixListener::bind(&socket).unwrap();
+
+        assert_eq!(store.import_file(&link), Err(PreferencesError::Read));
+        assert_eq!(store.import_file(&socket), Err(PreferencesError::Read));
+        assert_eq!(store.load(), Ok(None));
+        assert!(!store.backup_available().unwrap());
+
+        assert!(store.import_file(&input).is_ok());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn import_rejects_fifo_without_blocking_or_changing_saved_state() {
+        use std::process::Command;
+        use std::time::{Duration, Instant};
+
+        const FIFO_ENV: &str = "OBDIUM_TEST_PREFERENCES_FIFO";
+
+        // The child runs the potentially blocking operation. A marker prevents
+        // a misconfigured test filter from passing without executing it.
+        if let Some(path) = std::env::var_os(FIFO_ENV) {
+            let fifo = PathBuf::from(path);
+            let directory = fifo.parent().expect("FIFO test directory");
+            let store = PreferencesStore::new(directory.to_path_buf());
+            assert_eq!(store.import_file(&fifo), Err(PreferencesError::Read));
+            fs::write(directory.join("fifo-rejected"), b"ok").unwrap();
+            return;
+        }
+
+        let directory = TestDirectory::new();
+        let store = store(&directory);
+        let first = exported_settings();
+        store.store(&first).unwrap();
+        let mut second = first;
+        second.settings.auto_connect = false;
+        store.store(&second).unwrap();
+        let current = directory.0.join(PREFERENCES_FILE);
+        let backup = directory.0.join(BACKUP_FILE);
+        let previous_current = fs::read(&current).unwrap();
+        let previous_backup = fs::read(&backup).unwrap();
+
+        let fifo = directory.0.join("input.json");
+        assert!(Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("create FIFO")
+            .success());
+
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "preferences::tests::import_rejects_fifo_without_blocking_or_changing_saved_state",
+                "--nocapture",
+            ])
+            .env(FIFO_ENV, &fifo)
+            .spawn()
+            .expect("start isolated FIFO regression");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let status = loop {
+            if let Some(status) = child.try_wait().expect("poll FIFO regression") {
+                break status;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                child.wait().expect("reap blocked FIFO regression");
+                panic!("preference import blocked on a FIFO without a writer");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert!(status.success());
+        assert_eq!(fs::read(directory.0.join("fifo-rejected")).unwrap(), b"ok");
+        assert_eq!(fs::read(current).unwrap(), previous_current);
+        assert_eq!(fs::read(backup).unwrap(), previous_backup);
     }
 
     #[test]

@@ -14,7 +14,7 @@ use obdium::readiness::{
 };
 use obdium::scalar::{Scalar, Unit, UnitPreferences};
 
-fn source_text(source: EcuSource) -> String {
+pub(crate) fn source_text(source: EcuSource) -> String {
     match source {
         EcuSource::Can11(id) => format!("CAN {id:03X}"),
         EcuSource::Can29(id) => format!("CAN {id:08X}"),

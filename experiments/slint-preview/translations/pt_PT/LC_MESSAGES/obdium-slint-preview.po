@@ -77,8 +77,8 @@ msgstr "Ler o estado de prontidão uma vez"
 msgid "Engine speed"
 msgstr "Rotação do motor"
 
-msgid "Demo sensor"
-msgstr "Sensor da demonstração"
+msgid "Recorded sensor"
+msgstr "Sensor registado"
 
 msgid "Recorded diagnostic trouble codes"
 msgstr "Códigos de avaria de diagnóstico registados"
@@ -86,8 +86,8 @@ msgstr "Códigos de avaria de diagnóstico registados"
 msgid "Select a DTC category"
 msgstr "Selecionar uma categoria de DTC"
 
-msgid "Demo DTC category"
-msgstr "Categoria de DTC da demonstração"
+msgid "Recorded DTC category"
+msgstr "Categoria de DTC registada"
 
 msgid "End synthetic demo"
 msgstr "Terminar demonstração sintética"
@@ -107,8 +107,8 @@ msgstr "Porta série"
 msgid "Selection changed; validate again"
 msgstr "Seleção alterada; valide novamente"
 
-msgid "Serial baud rate"
-msgstr "Velocidade da porta série (baud)"
+msgid "Host serial baud rate"
+msgstr "Velocidade da porta série do computador (baud)"
 
 msgid "Automatic"
 msgstr "Automático"
@@ -119,8 +119,8 @@ msgstr "KWP lento"
 msgid "KWP fast"
 msgstr "KWP rápido"
 
-msgid "Vehicle protocol"
-msgstr "Protocolo do veículo"
+msgid "Vehicle-side OBD protocol"
+msgstr "Protocolo OBD do veículo"
 
 msgid "Validate connection selection"
 msgstr "Validar seleção de ligação"
