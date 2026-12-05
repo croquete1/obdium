@@ -592,12 +592,8 @@ mod tests {
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
         listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
-        let result = DoipClient::connect(
-            address,
-            DoipVersion::Iso2012,
-            ECU,
-            DoipTimeouts::default(),
-        );
+        let result =
+            DoipClient::connect(address, DoipVersion::Iso2012, ECU, DoipTimeouts::default());
         assert!(matches!(result, Err(DoipError::InvalidAddress)));
         assert!(matches!(
             listener.accept(),
