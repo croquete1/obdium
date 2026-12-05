@@ -121,27 +121,28 @@ def wait_for_combo_labels(
     require_combo_labels(application, required)
 
 
-def wait_for_visible_name(
+def wait_for_accepted_sample(
     application: object,
     window_id: str,
-    name: str,
+    sequence: int,
     deadline: float,
     *,
     down: bool,
 ) -> None:
+    required = {SYNTHETIC_RPM_NAME, f"Synthetic sample #{sequence}"}
     observed_names: set[str] = set()
-    for step in range(MAX_ACCESSIBLE_NAME_SCROLL_STEPS + 1):
-        if time.monotonic() >= deadline:
-            break
-        observed_names = {
-            current for current, _ in named_nodes(application) if current
-        }
-        if name in observed_names:
+    steps = 0
+    while time.monotonic() < deadline:
+        observed_names = {current for current, _ in named_nodes(application) if current}
+        if required <= observed_names:
             return
-        if step < MAX_ACCESSIBLE_NAME_SCROLL_STEPS and time.monotonic() < deadline:
+        if steps < MAX_ACCESSIBLE_NAME_SCROLL_STEPS:
             scroll_view(window_id, down=down, steps=1)
+            steps += 1
+        else:
+            time.sleep(0.05)
     raise TimeoutError(
-        f"AT-SPI name {name!r} did not appear after bounded scrolling; "
+        f"AT-SPI did not expose a newly accepted sample {sequence}; "
         f"visible names: {sorted(observed_names)}"
     )
 
@@ -477,13 +478,15 @@ def run(executable: Path) -> int:
         require_keyboard_focusable(end_demo, END_DEMO_NAME)
         require_combo_labels(application, REQUIRED_ACTIVE_COMBO_NAMES)
         sample_deadline = time.monotonic() + SAMPLE_RESPONSE_TIMEOUT_SECONDS
-        wait_for_visible_name(
+        wait_for_accepted_sample(
             application,
             window_id,
-            SYNTHETIC_RPM_NAME,
+            1,
             sample_deadline,
             down=True,
         )
+        if any(name == "Synthetic sample #2" for name, _ in named_nodes(application)):
+            raise AssertionError("Second sample appeared before keyboard activation")
         # The active demo inserts several rows before this button in the scroll view.
         scroll_view(window_id, down=True)
         sample_button = wait_for_button(
@@ -505,10 +508,10 @@ def run(executable: Path) -> int:
         if not focused_sample.get_state_set().contains(Atspi.StateType.ENABLED):
             raise AssertionError("focused synthetic sample button is not enabled")
         run_xdotool("key", "--clearmodifiers", "Return")
-        wait_for_visible_name(
+        wait_for_accepted_sample(
             application,
             window_id,
-            SYNTHETIC_RPM_NAME,
+            2,
             sample_interaction_deadline,
             down=False,
         )
