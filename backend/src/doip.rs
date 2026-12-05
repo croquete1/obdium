@@ -227,6 +227,9 @@ impl DoipClient<TcpStream> {
         tester: u16,
         timeouts: DoipTimeouts,
     ) -> Result<Self, DoipError> {
+        if !is_tester(tester) {
+            return Err(DoipError::InvalidAddress);
+        }
         let deadline = after(timeouts.control)?;
         let stream =
             TcpStream::connect_timeout(&address, remaining(deadline)?).map_err(io_error)?;
@@ -582,6 +585,37 @@ mod tests {
             assert_eq!(parse(&payload).unwrap().vin, None);
         }
         assert!(parse(&payload[..31]).is_err());
+    }
+
+    #[test]
+    fn invalid_tester_is_rejected_before_tcp_connection() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let result = DoipClient::connect(
+            address,
+            DoipVersion::Iso2012,
+            ECU,
+            DoipTimeouts::default(),
+        );
+        assert!(matches!(result, Err(DoipError::InvalidAddress)));
+        assert!(matches!(
+            listener.accept(),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock
+        ));
+    }
+
+    #[test]
+    fn invalid_tester_is_rejected_before_deadline_calculation() {
+        let address = SocketAddr::from(([127, 0, 0, 1], 0));
+        let timeouts = DoipTimeouts {
+            control: Duration::ZERO,
+            ..DoipTimeouts::default()
+        };
+        assert!(matches!(
+            DoipClient::connect(address, DoipVersion::Iso2012, ECU, timeouts),
+            Err(DoipError::InvalidAddress)
+        ));
     }
 
     #[test]
