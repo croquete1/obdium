@@ -42,7 +42,6 @@ REQUIRED_BOTTOM_COMBO_NAMES = {
 REQUIRED_ACTIVE_TOP_COMBO_NAMES = {"Recorded sensor"}
 REQUIRED_ACTIVE_BOTTOM_COMBO_NAMES = {"Recorded DTC category"}
 SCROLL_STEP_COUNT = 24
-MAX_ACCESSIBLE_NAME_SCROLL_STEPS = 12
 SAMPLE_RESPONSE_TIMEOUT_SECONDS = 5
 
 
@@ -128,9 +127,9 @@ def accessible_tree(application: object) -> list[object]:
 
 def named_nodes(application: object) -> list[tuple[str, object]]:
     try:
-        application.clear_cache_single()
+        application.clear_cache()
     except GLib.Error as error:
-        raise atspi_failure("clear_cache_single", "application", error) from error
+        raise atspi_failure("clear_cache", "application", error) from error
 
     named: list[tuple[str, object]] = []
     for index, node in enumerate(accessible_tree(application)):
@@ -190,17 +189,21 @@ def wait_for_visible_name(
     *,
     down: bool,
 ) -> list[object]:
-    observed_names: set[str] = set()
-    for step in range(MAX_ACCESSIBLE_NAME_SCROLL_STEPS + 1):
-        if time.monotonic() >= deadline:
-            break
-        named = named_nodes(application)
-        matches = [node for current, node in named if current == name]
-        if matches:
-            return matches
-        observed_names = {current for current, _ in named if current}
-        if step < MAX_ACCESSIBLE_NAME_SCROLL_STEPS and time.monotonic() < deadline:
-            scroll_view(window_id, down=down, steps=1)
+    named = named_nodes(application)
+    matches = [node for current, node in named if current == name]
+    if matches:
+        return matches
+
+    observed_names = {current for current, _ in named if current}
+    if time.monotonic() < deadline:
+        scroll_view(window_id, down=down)
+        if time.monotonic() < deadline:
+            named = named_nodes(application)
+            matches = [node for current, node in named if current == name]
+            if matches:
+                return matches
+            observed_names.update(current for current, _ in named if current)
+
     raise TimeoutError(
         f"AT-SPI name {name!r} did not appear after bounded scrolling; "
         f"visible names: {sorted(observed_names)}"
