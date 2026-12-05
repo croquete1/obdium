@@ -46,18 +46,35 @@ MAX_ACCESSIBLE_NAME_SCROLL_STEPS = 12
 SAMPLE_RESPONSE_TIMEOUT_SECONDS = 5
 
 
-def children_of(node: object) -> Iterator[object]:
-    count = node.get_child_count()
+def atspi_failure(operation: str, path: str, error: Exception) -> RuntimeError:
+    detail = str(error).replace("\r", " ").replace("\n", " ")[:160]
+    return RuntimeError(
+        f"AT-SPI {operation} failed at {path}: {type(error).__name__}: {detail}"
+    )
+
+
+def children_of(node: object, path: str) -> Iterator[tuple[int, object]]:
+    try:
+        count = node.get_child_count()
+    except GLib.Error as error:
+        raise atspi_failure("get_child_count", path, error) from error
     if count < 0 or count > MAX_TREE_NODES:
         raise RuntimeError(f"AT-SPI child count outside limit: {count}")
     for index in range(count):
-        child = node.get_child_at_index(index)
+        try:
+            child = node.get_child_at_index(index)
+        except GLib.Error as error:
+            raise atspi_failure(
+                "get_child_at_index",
+                f"{path}/{index}",
+                error,
+            ) from error
         if child is not None:
-            yield child
+            yield index, child
 
 
 def find_application(desktop: object, process_id: int) -> object | None:
-    for application in children_of(desktop):
+    for _, application in children_of(desktop, "desktop"):
         try:
             if application.get_process_id() == process_id:
                 return application
@@ -92,29 +109,37 @@ def accessible_registration_status(
 
 
 def accessible_tree(application: object) -> list[object]:
-    pending = deque([(application, 0)])
+    pending = deque([(application, 0, "application")])
     result: list[object] = []
 
     while pending:
         if len(result) + len(pending) > MAX_TREE_NODES:
             raise RuntimeError("AT-SPI tree exceeded the 256-node smoke-test limit")
-        node, depth = pending.popleft()
+        node, depth, path = pending.popleft()
         result.append(node)
         if depth < MAX_TREE_DEPTH:
-            for child in children_of(node):
+            for index, child in children_of(node, path):
                 if len(result) + len(pending) >= MAX_TREE_NODES:
                     raise RuntimeError("AT-SPI tree exceeded the 256-node smoke-test limit")
-                pending.append((child, depth + 1))
+                pending.append((child, depth + 1, f"{path}/{index}"))
 
     return result
 
 
 def named_nodes(application: object) -> list[tuple[str, object]]:
-    application.clear_cache()
-    return [
-        (node.get_name() or "", node)
-        for node in accessible_tree(application)
-    ]
+    try:
+        application.clear_cache()
+    except GLib.Error as error:
+        raise atspi_failure("clear_cache", "application", error) from error
+
+    named: list[tuple[str, object]] = []
+    for index, node in enumerate(accessible_tree(application)):
+        try:
+            name = node.get_name() or ""
+        except GLib.Error as error:
+            raise atspi_failure("get_name", f"tree index {index}", error) from error
+        named.append((name, node))
+    return named
 
 
 def require_combo_labels(application: object, required: set[str]) -> None:
@@ -123,7 +148,10 @@ def require_combo_labels(application: object, required: set[str]) -> None:
     observed_labels = {
         name
         for name, node in named
-        if name in required and node.get_role() == Atspi.Role.COMBO_BOX
+        if (
+            name in required
+            and _role_for_named_node(node, name) == Atspi.Role.COMBO_BOX
+        )
     }
     missing = required - observed_labels
     if missing:
@@ -131,6 +159,13 @@ def require_combo_labels(application: object, required: set[str]) -> None:
             "AT-SPI combo boxes are missing labels: "
             f"{sorted(missing)}; visible names: {sorted(visible_names)}"
         )
+
+
+def _role_for_named_node(node: object, name: str) -> Atspi.Role:
+    try:
+        return node.get_role()
+    except GLib.Error as error:
+        raise atspi_failure("get_role", f"name {name!r}", error) from error
 
 
 def wait_for_combo_labels(
@@ -170,19 +205,6 @@ def wait_for_visible_name(
         f"AT-SPI name {name!r} did not appear after bounded scrolling; "
         f"visible names: {sorted(observed_names)}"
     )
-
-
-def wait_for_combo_labels_in_view(
-    application: object,
-    window_id: str,
-    required: set[str],
-    deadline: float,
-    *,
-    down: bool,
-) -> None:
-    for name in sorted(required):
-        wait_for_visible_name(application, window_id, name, deadline, down=down)
-        require_combo_labels(application, {name})
 
 
 def wait_for_button(
@@ -544,14 +566,17 @@ def run(executable: Path) -> int:
         stage = "verify active top combo box"
         require_combo_labels(application, REQUIRED_ACTIVE_TOP_COMBO_NAMES)
         active_controls_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS
-        stage = "find active lower combo box"
-        wait_for_combo_labels_in_view(
-            application,
-            window_id,
-            REQUIRED_ACTIVE_BOTTOM_COMBO_NAMES,
-            active_controls_deadline,
-            down=True,
-        )
+        for name in sorted(REQUIRED_ACTIVE_BOTTOM_COMBO_NAMES):
+            stage = f"find active lower combo box name {name!r}"
+            wait_for_visible_name(
+                application,
+                window_id,
+                name,
+                active_controls_deadline,
+                down=True,
+            )
+            stage = f"verify active lower combo box role {name!r}"
+            require_combo_labels(application, {name})
         sample_deadline = time.monotonic() + SAMPLE_RESPONSE_TIMEOUT_SECONDS
         stage = "find synthetic RPM"
         wait_for_visible_name(
