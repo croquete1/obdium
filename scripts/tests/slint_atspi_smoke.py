@@ -58,7 +58,7 @@ def atspi_failure(operation: str, path: str, error: Exception) -> RuntimeError:
     # libatspi's RemoveAccessible disposes the proxy and clears its app
     # pointer. APPLICATION_GONE (0) can therefore refer to a removed child.
     if (
-        operation == "get_child_count"
+        operation in {"get_child_count", "get_name"}
         and path.startswith("application/0/")
         and isinstance(error, GLib.Error)
         and error.domain == "atspi_error"
@@ -123,37 +123,30 @@ def accessible_registration_status(
     return f"original={original}; rediscovered={rediscovered}"
 
 
-def accessible_tree(application: object) -> list[object]:
-    pending = deque([(application, 0, "application")])
-    result: list[object] = []
-
-    while pending:
-        if len(result) + len(pending) > MAX_TREE_NODES:
-            raise RuntimeError("AT-SPI tree exceeded the 256-node smoke-test limit")
-        node, depth, path = pending.popleft()
-        result.append(node)
-        if depth < MAX_TREE_DEPTH:
-            for index, child in children_of(node, path):
-                if len(result) + len(pending) >= MAX_TREE_NODES:
-                    raise RuntimeError("AT-SPI tree exceeded the 256-node smoke-test limit")
-                pending.append((child, depth + 1, f"{path}/{index}"))
-
-    return result
-
-
 def named_nodes(application: object) -> list[tuple[str, object]]:
     try:
         application.clear_cache()
     except GLib.Error as error:
         raise atspi_failure("clear_cache", "application", error) from error
 
+    # Read each name during traversal, rather than retaining a complete tree
+    # of proxies and querying them in a second pass after layout may change.
+    pending = deque([(application, 0, "application")])
     named: list[tuple[str, object]] = []
-    for index, node in enumerate(accessible_tree(application)):
+    while pending:
+        if len(named) + len(pending) > MAX_TREE_NODES:
+            raise RuntimeError("AT-SPI tree exceeded the 256-node smoke-test limit")
+        node, depth, path = pending.popleft()
         try:
             name = node.get_name() or ""
         except GLib.Error as error:
-            raise atspi_failure("get_name", f"tree index {index}", error) from error
+            raise atspi_failure("get_name", path, error) from error
         named.append((name, node))
+        if depth < MAX_TREE_DEPTH:
+            for index, child in children_of(node, path):
+                if len(named) + len(pending) >= MAX_TREE_NODES:
+                    raise RuntimeError("AT-SPI tree exceeded the 256-node smoke-test limit")
+                pending.append((child, depth + 1, f"{path}/{index}"))
     return named
 
 
@@ -487,11 +480,10 @@ def wait_for_button_state(
     deadline: float,
 ) -> object:
     while time.monotonic() < deadline:
-        application.clear_cache()
         matches = [
             node
-            for node in accessible_tree(application)
-            if node.get_role() == Atspi.Role.PUSH_BUTTON and node.get_name() == name
+            for current, node in named_nodes(application)
+            if current == name and node.get_role() == Atspi.Role.PUSH_BUTTON
         ]
         if len(matches) != 1:
             raise AssertionError(
@@ -505,8 +497,7 @@ def wait_for_button_state(
 
 def wait_for_accessible_name(application: object, name: str, deadline: float) -> None:
     while time.monotonic() < deadline:
-        application.clear_cache()
-        names = {node.get_name() or "" for node in accessible_tree(application)}
+        names = {current for current, _ in named_nodes(application)}
         if name in names:
             return
         time.sleep(0.05)
