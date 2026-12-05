@@ -43,6 +43,7 @@ REQUIRED_ACTIVE_COMBO_NAMES = {
     "Recorded DTC category",
 }
 SCROLL_STEP_COUNT = 24
+MAX_ACCESSIBLE_NAME_SCROLL_STEPS = 12
 SAMPLE_RESPONSE_TIMEOUT_SECONDS = 5
 
 
@@ -120,12 +121,27 @@ def wait_for_combo_labels(
     require_combo_labels(application, required)
 
 
-def wait_for_name(application: object, name: str, deadline: float) -> None:
-    while time.monotonic() < deadline:
-        if any(current == name for current, _ in named_nodes(application)):
+def wait_for_visible_name(
+    application: object,
+    window_id: str,
+    name: str,
+    deadline: float,
+) -> None:
+    observed_names: set[str] = set()
+    for step in range(MAX_ACCESSIBLE_NAME_SCROLL_STEPS + 1):
+        if time.monotonic() >= deadline:
+            break
+        observed_names = {
+            current for current, _ in named_nodes(application) if current
+        }
+        if name in observed_names:
             return
-        time.sleep(0.05)
-    raise TimeoutError(f"AT-SPI name did not appear: {name}")
+        if step < MAX_ACCESSIBLE_NAME_SCROLL_STEPS and time.monotonic() < deadline:
+            scroll_view(window_id, down=True, steps=1)
+    raise TimeoutError(
+        f"AT-SPI name {name!r} did not appear after bounded scrolling; "
+        f"visible names: {sorted(observed_names)}"
+    )
 
 
 def wait_for_button(
@@ -216,7 +232,14 @@ def send_tab_key() -> None:
         raise RuntimeError("could not send Tab to the focused Slint preview") from error
 
 
-def scroll_view(window_id: str, *, down: bool) -> None:
+def scroll_view(
+    window_id: str,
+    *,
+    down: bool,
+    steps: int = SCROLL_STEP_COUNT,
+) -> None:
+    if not 1 <= steps <= SCROLL_STEP_COUNT:
+        raise ValueError("scroll step count is outside the configured limit")
     button = "5" if down else "4"
     try:
         subprocess.run(
@@ -231,7 +254,7 @@ def scroll_view(window_id: str, *, down: bool) -> None:
                 "xdotool",
                 "click",
                 "--repeat",
-                str(SCROLL_STEP_COUNT),
+                str(steps),
                 "--delay",
                 "25",
                 button,
@@ -452,7 +475,9 @@ def run(executable: Path) -> int:
         require_keyboard_focusable(end_demo, END_DEMO_NAME)
         require_combo_labels(application, REQUIRED_ACTIVE_COMBO_NAMES)
         sample_deadline = time.monotonic() + SAMPLE_RESPONSE_TIMEOUT_SECONDS
-        wait_for_name(application, SYNTHETIC_RPM_NAME, sample_deadline)
+        wait_for_visible_name(
+            application, window_id, SYNTHETIC_RPM_NAME, sample_deadline
+        )
         # The active demo inserts several rows before this button in the scroll view.
         scroll_view(window_id, down=True)
         sample_button = wait_for_button(
