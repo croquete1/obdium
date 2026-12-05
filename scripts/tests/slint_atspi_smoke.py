@@ -44,6 +44,7 @@ REQUIRED_BOTTOM_COMBO_NAMES = {
 REQUIRED_ACTIVE_TOP_COMBO_NAMES = {"Recorded sensor"}
 REQUIRED_ACTIVE_BOTTOM_COMBO_NAMES = {"Recorded DTC category"}
 SCROLL_STEP_COUNT = 24
+SCROLL_SEARCH_BATCH = 4
 SAMPLE_RESPONSE_TIMEOUT_SECONDS = 5
 
 
@@ -191,20 +192,19 @@ def wait_for_visible_name(
     *,
     down: bool,
 ) -> list[object]:
-    named = named_nodes(application)
-    matches = [node for current, node in named if current == name]
-    if matches:
-        return matches
-
-    observed_names = {current for current, _ in named if current}
-    if time.monotonic() < deadline:
-        scroll_view(window_id, down=down)
-        if time.monotonic() < deadline:
-            named = named_nodes(application)
-            matches = [node for current, node in named if current == name]
-            if matches:
-                return matches
-            observed_names.update(current for current, _ in named if current)
+    observed_names: set[str] = set()
+    remaining_steps = SCROLL_STEP_COUNT
+    while time.monotonic() < deadline:
+        named = named_nodes(application)
+        matches = [node for current, node in named if current == name]
+        if matches:
+            return matches
+        observed_names.update(current for current, _ in named if current)
+        if remaining_steps == 0:
+            break
+        steps = min(SCROLL_SEARCH_BATCH, remaining_steps)
+        scroll_view(window_id, down=down, steps=steps)
+        remaining_steps -= steps
 
     raise TimeoutError(
         f"AT-SPI name {name!r} did not appear after bounded scrolling; "
@@ -222,16 +222,17 @@ def wait_for_accepted_sample(
 ) -> None:
     required = {SYNTHETIC_RPM_NAME, f"Synthetic sample #{sequence}"}
     observed_names: set[str] = set()
-    scrolled = False
+    remaining_steps = SCROLL_STEP_COUNT
     while time.monotonic() < deadline:
         observed_names = {name for name, _ in named_nodes(application) if name}
         if sequence == 1 and "Synthetic sample #2" in observed_names:
             raise AssertionError("Second sample appeared before keyboard activation")
         if required <= observed_names:
             return
-        if not scrolled:
-            scroll_view(window_id, down=down)
-            scrolled = True
+        if remaining_steps:
+            steps = min(SCROLL_SEARCH_BATCH, remaining_steps)
+            scroll_view(window_id, down=down, steps=steps)
+            remaining_steps -= steps
         else:
             time.sleep(0.05)
     raise TimeoutError(
@@ -565,14 +566,9 @@ def run(executable: Path) -> int:
         stage = "verify top combo boxes"
         require_combo_labels(application, REQUIRED_TOP_COMBO_NAMES)
         require_keyboard_focusable(start[0], START_DEMO_NAME)
-        stage = "verify connection combo boxes"
         focus_window(window_id)
-        scroll_view(window_id, down=True)
-        wait_for_combo_labels(
-            application,
-            REQUIRED_BOTTOM_COMBO_NAMES,
-            deadline,
-        )
+        # Readiness precedes the adapter and preferences sections. Checking it
+        # after scrolling to the bottom can skip its entire visible viewport.
         stage = "verify readiness control is accessible and gated while disconnected"
         readiness_nodes = wait_for_visible_name(
             application,
@@ -596,6 +592,13 @@ def run(executable: Path) -> int:
             raise AssertionError(
                 "Read readiness once must stay disabled while disconnected"
             )
+        stage = "verify connection combo boxes"
+        scroll_view(window_id, down=True)
+        wait_for_combo_labels(
+            application,
+            REQUIRED_BOTTOM_COMBO_NAMES,
+            deadline,
+        )
         stage = "restore top viewport"
         scroll_view(window_id, down=False)
         wait_for_combo_labels(application, REQUIRED_TOP_COMBO_NAMES, deadline)
@@ -649,8 +652,15 @@ def run(executable: Path) -> int:
             down=False,
         )
         # The active demo inserts several rows before this button in the scroll view.
+        # Search intermediate viewports instead of jumping past the button.
         stage = "find active sample button"
-        scroll_view(window_id, down=True)
+        wait_for_visible_name(
+            application,
+            window_id,
+            READ_SAMPLE_NAME,
+            sample_deadline,
+            down=True,
+        )
         sample_button = wait_for_button(
             application,
             READ_SAMPLE_NAME,
