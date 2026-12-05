@@ -490,7 +490,8 @@ impl DiagnosticSession {
                 Ok(())
             }
             Err(SubmitError::Busy) => {
-                self.failure.get_or_insert(DiagnosticSessionFailure::WorkerBusy);
+                self.failure
+                    .get_or_insert(DiagnosticSessionFailure::WorkerBusy);
                 self.start_shutdown(DiagnosticSessionNotice::OperationFailed);
                 Err(DiagnosticSessionError::Busy)
             }
@@ -520,7 +521,8 @@ impl DiagnosticSession {
             || completion.started > completion.finished
             || completion.finished > Instant::now()
         {
-            self.failure.get_or_insert(DiagnosticSessionFailure::StaleResponse);
+            self.failure
+                .get_or_insert(DiagnosticSessionFailure::StaleResponse);
             self.start_shutdown(DiagnosticSessionNotice::WorkerUnavailable);
             return;
         }
