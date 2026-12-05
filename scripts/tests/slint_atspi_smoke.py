@@ -128,9 +128,9 @@ def accessible_tree(application: object) -> list[object]:
 
 def named_nodes(application: object) -> list[tuple[str, object]]:
     try:
-        application.clear_cache()
+        application.clear_cache_single()
     except GLib.Error as error:
-        raise atspi_failure("clear_cache", "application", error) from error
+        raise atspi_failure("clear_cache_single", "application", error) from error
 
     named: list[tuple[str, object]] = []
     for index, node in enumerate(accessible_tree(application)):
