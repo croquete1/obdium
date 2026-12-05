@@ -66,6 +66,31 @@ def find_application(desktop: object, process_id: int) -> object | None:
     return None
 
 
+def accessible_registration_status(
+    desktop: object,
+    process_id: int,
+    application: object | None,
+) -> str:
+    def describe(candidate: object | None) -> str:
+        if candidate is None:
+            return "missing"
+        try:
+            candidate_pid = candidate.get_process_id()
+            child_count = candidate.get_child_count()
+        except Exception as error:
+            detail = str(error).replace("\r", " ").replace("\n", " ")[:160]
+            return f"unqueryable ({type(error).__name__}: {detail})"
+        return f"present (pid={candidate_pid}, children={child_count})"
+
+    original = describe(application)
+    try:
+        rediscovered = describe(find_application(desktop, process_id))
+    except Exception as error:
+        detail = str(error).replace("\r", " ").replace("\n", " ")[:160]
+        rediscovered = f"lookup failed ({type(error).__name__}: {detail})"
+    return f"original={original}; rediscovered={rediscovered}"
+
+
 def accessible_tree(application: object) -> list[object]:
     pending = deque([(application, 0)])
     result: list[object] = []
@@ -435,6 +460,7 @@ def run(executable: Path) -> int:
     deadline = time.monotonic() + 20
     stage = "find native window"
     window_id: str | None = None
+    application: object | None = None
 
     try:
         # Let Slint initialize its native adapter before enabling AT-SPI.
@@ -444,7 +470,6 @@ def run(executable: Path) -> int:
         enable_atspi_for_smoke()
 
         stage = "register application"
-        application = None
         while time.monotonic() < deadline:
             if process.poll() is not None:
                 raise RuntimeError(
@@ -576,9 +601,15 @@ def run(executable: Path) -> int:
     except Exception:
         process_state = process.poll()
         process_status = "running" if process_state is None else f"exited ({process_state})"
+        registration_status = accessible_registration_status(
+            desktop,
+            process.pid,
+            application,
+        )
         print(
             "AT-SPI diagnostics: "
-            f"stage={stage}; process={process_status}; window={window_status(window_id)}",
+            f"stage={stage}; process={process_status}; window={window_status(window_id)}; "
+            f"registration={registration_status}",
             file=sys.stderr,
         )
         raise
