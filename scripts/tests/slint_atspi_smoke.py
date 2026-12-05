@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import time
+import traceback
 from collections import deque
 from pathlib import Path
 from typing import Iterator
@@ -405,9 +406,11 @@ def run(executable: Path) -> int:
     process = subprocess.Popen([str(executable)], env=environment)
     deadline = time.monotonic() + 20
 
+    stage = "window discovery"
     try:
         # Let Slint initialize its native adapter before enabling AT-SPI.
         window_id = wait_for_window(process, deadline)
+        stage = "AT-SPI registration"
         enable_atspi_for_smoke()
 
         application = None
@@ -424,6 +427,7 @@ def run(executable: Path) -> int:
         if application is None:
             raise TimeoutError("Slint preview did not register on the AT-SPI bus")
 
+        stage = "initial accessible tree and controls"
         named = named_nodes(application)
         names = {name for name, _ in named if name}
         missing_names = REQUIRED_TEXT_NAMES - names
@@ -449,6 +453,7 @@ def run(executable: Path) -> int:
 
         require_combo_labels(application, REQUIRED_INITIAL_COMBO_NAMES)
         require_keyboard_focusable(start[0], START_DEMO_NAME)
+        stage = "scroll to adapter controls"
         focus_window(window_id)
         scroll_view(window_id, down=True)
         wait_for_combo_labels(
@@ -456,8 +461,10 @@ def run(executable: Path) -> int:
             REQUIRED_BOTTOM_COMBO_NAMES,
             deadline,
         )
+        stage = "scroll back to initial controls"
         scroll_view(window_id, down=False)
         wait_for_combo_labels(application, REQUIRED_INITIAL_COMBO_NAMES, deadline)
+        stage = "keyboard focus and demo activation"
         interaction_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS
         send_tab_key()
         wait_for_button_state(
@@ -468,6 +475,7 @@ def run(executable: Path) -> int:
             interaction_deadline,
         )
         send_space_key()
+        stage = "active demo accessible tree"
         wait_for_accessible_name(application, ACTIVE_DEMO_NAME, interaction_deadline)
         end_demo = wait_for_button(
             application,
@@ -477,6 +485,7 @@ def run(executable: Path) -> int:
         )
         require_keyboard_focusable(end_demo, END_DEMO_NAME)
         require_combo_labels(application, REQUIRED_ACTIVE_COMBO_NAMES)
+        stage = "first synthetic sample"
         sample_deadline = time.monotonic() + SAMPLE_RESPONSE_TIMEOUT_SECONDS
         wait_for_accepted_sample(
             application,
@@ -487,6 +496,7 @@ def run(executable: Path) -> int:
         )
         if any(name == "Synthetic sample #2" for name, _ in named_nodes(application)):
             raise AssertionError("Second sample appeared before keyboard activation")
+        stage = "scroll to repeat-sample control"
         # The active demo inserts several rows before this button in the scroll view.
         scroll_view(window_id, down=True)
         sample_button = wait_for_button(
@@ -496,6 +506,7 @@ def run(executable: Path) -> int:
             enabled=True,
         )
         require_keyboard_focusable(sample_button, READ_SAMPLE_NAME)
+        stage = "repeat-sample keyboard focus"
         sample_interaction_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS
         send_tab_key()
         focused_sample = wait_for_button_state(
@@ -508,6 +519,7 @@ def run(executable: Path) -> int:
         if not focused_sample.get_state_set().contains(Atspi.StateType.ENABLED):
             raise AssertionError("focused synthetic sample button is not enabled")
         run_xdotool("key", "--clearmodifiers", "Return")
+        stage = "second synthetic sample"
         wait_for_accepted_sample(
             application,
             window_id,
@@ -516,12 +528,28 @@ def run(executable: Path) -> int:
             down=False,
         )
 
+        stage = "final process liveness"
+        if process.poll() is not None:
+            raise RuntimeError(f"Slint preview exited during smoke: {process.returncode}")
+
         print(
             "AT-SPI smoke passed: labelled controls, keyboard focus, "
             "and Space/Enter activation "
             f"({len(named)} accessible nodes)"
         )
         return 0
+    except (AssertionError, OSError, RuntimeError, GLib.Error):
+        # Observe the child before teardown, which would otherwise obscure
+        # whether the application exited or only its accessible tree vanished.
+        returncode = process.poll()
+        print(
+            f"AT-SPI failure stage: {stage}; child pid={process.pid}; "
+            f"returncode={returncode!r} (None means still running)",
+            file=sys.stderr,
+            flush=True,
+        )
+        traceback.print_exc()
+        raise
     finally:
         stop_process(process)
 
