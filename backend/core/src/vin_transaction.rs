@@ -280,11 +280,7 @@ mod tests {
     #[test]
     fn negative_response_must_match_source_service_and_exact_length() {
         let source = EcuSource::Can11(0x7E8);
-        for raw in [
-            "7E8 03 7F 01 11",
-            "7E8 02 7F 09",
-            "7E8 04 7F 09 11 00",
-        ] {
+        for raw in ["7E8 03 7F 01 11", "7E8 02 7F 09", "7E8 04 7F 09 11 00"] {
             assert!(matches!(
                 decode_elm_vin_transaction(raw, &[source]),
                 Err(VinTransactionError::InvalidLength { .. })
