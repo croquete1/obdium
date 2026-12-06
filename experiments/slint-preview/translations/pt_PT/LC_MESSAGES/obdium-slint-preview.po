@@ -640,3 +640,60 @@ msgstr "não aplicável"
 
 msgid "{}: PID 01 unsupported"
 msgstr "{}: PID 01 não suportado"
+
+msgid "reported supported; ECU-specific scale unverified; measurement unavailable"
+msgstr "suporte reportado; escala por ECU não verificada, medição indisponível"
+
+msgid "SYNTHETIC EXAMPLES — not vehicle data"
+msgstr "EXEMPLOS SINTÉTICOS — não são dados do veículo"
+
+msgid "Select a reported-supported measurement"
+msgstr "Selecionar uma medição indicada como suportada"
+
+msgid "Select a recorded sensor"
+msgstr "Selecionar um sensor registado"
+
+msgid "Engine load"
+msgstr "Carga do motor"
+
+msgid "Coolant temperature"
+msgstr "Temperatura do líquido de refrigeração"
+
+msgid "Vehicle speed"
+msgstr "Velocidade do veículo"
+
+msgid "Intake air temperature"
+msgstr "Temperatura do ar de admissão"
+
+msgid "Intake manifold absolute pressure"
+msgstr "Pressão absoluta do coletor de admissão"
+
+msgid "Mass air flow"
+msgstr "Caudal mássico de ar"
+
+msgid "Throttle position"
+msgstr "Posição do acelerador"
+
+msgid "Readiness PID 01"
+msgstr "Prontidão PID 01"
+
+msgid "Observed PID 00 capability responses"
+msgstr "Respostas de suporte do PID 00 observadas"
+
+msgid "SYNTHETIC — recorded PID 00 capabilities; example only"
+msgstr "SINTÉTICO — capacidades do PID 00 registadas; apenas exemplo"
+
+msgid "Protocol {}: {}"
+msgstr "Protocolo {}: {}"
+
+msgid "Native live reads are not implemented for this protocol"
+msgstr "As leituras live nativas não estão implementadas para este protocolo"
+
+msgid "{}: {} — {}"
+msgstr "{}: {} — {}"
+
+msgid "Synthetic capability fixture rejected"
+msgstr "Fixture sintética de capacidades rejeitada"
+
+msgid "SYNTHETIC recorded {} support"
+msgstr "SINTÉTICO — suporte registado de {}"

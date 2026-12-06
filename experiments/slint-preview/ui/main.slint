@@ -112,6 +112,49 @@ struct ReadinessResultRow {
     kind: ReadinessDisplayKind,
 }
 
+export enum CapabilityDetailKind {
+    observed-heading,
+    synthetic-heading,
+    protocol,
+    unsupported-protocol,
+    ecu-support,
+    synthetic-fixture-error,
+}
+
+export enum CapabilityPidName {
+    none,
+    readiness,
+    engine-load,
+    coolant-temperature,
+    engine-speed,
+    vehicle-speed,
+    intake-air-temperature,
+    manifold-absolute-pressure,
+    mass-air-flow,
+    throttle-position,
+}
+
+export enum CapabilitySupportStatus {
+    supported,
+    unsupported,
+    unknown,
+    scale-unverified,
+}
+
+struct CapabilityDetailRow {
+    kind: CapabilityDetailKind,
+    source: string,
+    protocol-number: string,
+    protocol-name: string,
+    pid: CapabilityPidName,
+    status: CapabilitySupportStatus,
+}
+
+struct SensorSupportRow {
+    source: string,
+    status: CapabilitySupportStatus,
+}
+
 export enum UiStatus {
     none,
     core-disconnected,
@@ -240,7 +283,34 @@ export component PreviewWindow inherits Window {
     in property <bool> readiness-read-available: false;
     in property <bool> disconnect-available: false;
     in property <bool> cancel-available: false;
-    in property <string> capability-detail: "";
+    in property <[CapabilityDetailRow]> native-capability-rows;
+    out property <int> native-capability-row-count: root.native-capability-rows.length;
+    out property <string> native-capability-row-zero: root.native-capability-rows.length > 0 ? capability-detail-row-text(root.native-capability-rows[0]) : "";
+    out property <string> native-capability-row-one: root.native-capability-rows.length > 1 ? capability-detail-row-text(root.native-capability-rows[1]) : "";
+    out property <string> native-capability-row-last: root.native-capability-rows.length > 0 ? capability-detail-row-text(root.native-capability-rows[root.native-capability-rows.length - 1]) : "";
+    out property <string> native-capability-row-penultimate: root.native-capability-rows.length > 1 ? capability-detail-row-text(root.native-capability-rows[root.native-capability-rows.length - 2]) : "";
+    in property <bool> native-capability-age-present: false;
+    in property <string> native-capability-age-value: "";
+    in property <bool> native-capability-age-singular: false;
+    out property <string> native-capability-age-description: readiness-age-text(root.native-capability-age-present, root.native-capability-age-value, root.native-capability-age-singular);
+    in property <[CapabilityDetailRow]> demo-capability-rows;
+    out property <int> demo-capability-row-count: root.demo-capability-rows.length;
+    out property <string> demo-capability-row-zero: root.demo-capability-rows.length > 0 ? capability-detail-row-text(root.demo-capability-rows[0]) : "";
+    out property <string> demo-capability-row-two: root.demo-capability-rows.length > 2 ? capability-detail-row-text(root.demo-capability-rows[2]) : "";
+    out property <string> demo-capability-row-five: root.demo-capability-rows.length > 5 ? capability-detail-row-text(root.demo-capability-rows[5]) : "";
+    out property <string> demo-capability-row-ten: root.demo-capability-rows.length > 10 ? capability-detail-row-text(root.demo-capability-rows[10]) : "";
+    out property <string> demo-capability-row-fourteen: root.demo-capability-rows.length > 14 ? capability-detail-row-text(root.demo-capability-rows[14]) : "";
+    out property <string> synthetic-preview-heading: @tr("SYNTHETIC EXAMPLES — not vehicle data");
+    out property <string> live-pid-select-label: @tr("Select a reported-supported measurement");
+    out property <string> demo-sensor-select-label: @tr("Select a recorded sensor");
+    out property <string> engine-load-label: @tr("Engine load");
+    out property <string> coolant-temperature-label: @tr("Coolant temperature");
+    out property <string> engine-speed-label: @tr("Engine speed");
+    out property <string> vehicle-speed-label: @tr("Vehicle speed");
+    out property <string> intake-air-temperature-label: @tr("Intake air temperature");
+    out property <string> manifold-absolute-pressure-label: @tr("Intake manifold absolute pressure");
+    out property <string> mass-air-flow-label: @tr("Mass air flow");
+    out property <string> throttle-position-label: @tr("Throttle position");
     in property <[string]> live-names;
     in-out property <int> live-index: 0;
     in property <bool> live-result-present: false;
@@ -297,7 +367,12 @@ export component PreviewWindow inherits Window {
     in property <string> diagnostic-preview: "";
     in property <[string]> sensor-names;
     in property <int> sensor-index: -1;
-    in property <string> sensor-detail: "";
+    in property <CapabilityPidName> sensor-pid-name: CapabilityPidName.none;
+    in property <[SensorSupportRow]> sensor-support-rows;
+    out property <string> sensor-detail-heading: root.sensor-index >= 0 ? @tr("SYNTHETIC recorded {} support", capability-pid-name-text(root.sensor-pid-name)) : "";
+    out property <int> sensor-support-row-count: root.sensor-support-rows.length;
+    out property <string> sensor-support-row-zero: root.sensor-support-rows.length > 0 ? sensor-support-row-text(root.sensor-support-rows[0]) : "";
+    out property <string> sensor-support-row-one: root.sensor-support-rows.length > 1 ? sensor-support-row-text(root.sensor-support-rows[1]) : "";
     callback inspect-sensor(int);
     in property <int> dtc-service-index: -1;
     in property <[DtcResultRow]> dtc-rows;
@@ -483,6 +558,76 @@ export component PreviewWindow inherits Window {
             return @tr("Response batch completed {} second ago", value);
         }
         return @tr("Response batch completed {} seconds ago", value);
+    }
+
+    pure function capability-pid-name-text(pid: CapabilityPidName) -> string {
+        if (pid == CapabilityPidName.readiness) {
+            return @tr("Readiness PID 01");
+        }
+        if (pid == CapabilityPidName.engine-load) {
+            return @tr("Engine load");
+        }
+        if (pid == CapabilityPidName.coolant-temperature) {
+            return @tr("Coolant temperature");
+        }
+        if (pid == CapabilityPidName.engine-speed) {
+            return @tr("Engine speed");
+        }
+        if (pid == CapabilityPidName.vehicle-speed) {
+            return @tr("Vehicle speed");
+        }
+        if (pid == CapabilityPidName.intake-air-temperature) {
+            return @tr("Intake air temperature");
+        }
+        if (pid == CapabilityPidName.manifold-absolute-pressure) {
+            return @tr("Intake manifold absolute pressure");
+        }
+        if (pid == CapabilityPidName.mass-air-flow) {
+            return @tr("Mass air flow");
+        }
+        if (pid == CapabilityPidName.throttle-position) {
+            return @tr("Throttle position");
+        }
+        return "";
+    }
+
+    pure function capability-support-text(status: CapabilitySupportStatus) -> string {
+        if (status == CapabilitySupportStatus.supported) {
+            return @tr("supported");
+        }
+        if (status == CapabilitySupportStatus.unsupported) {
+            return @tr("unsupported");
+        }
+        if (status == CapabilitySupportStatus.scale-unverified) {
+            return @tr("reported supported; ECU-specific scale unverified; measurement unavailable");
+        }
+        return @tr("unknown");
+    }
+
+    pure function capability-detail-row-text(row: CapabilityDetailRow) -> string {
+        if (row.kind == CapabilityDetailKind.observed-heading) {
+            return @tr("Observed PID 00 capability responses");
+        }
+        if (row.kind == CapabilityDetailKind.synthetic-heading) {
+            return @tr("SYNTHETIC — recorded PID 00 capabilities; example only");
+        }
+        if (row.kind == CapabilityDetailKind.protocol) {
+            return @tr("Protocol {}: {}", row.protocol-number, row.protocol-name);
+        }
+        if (row.kind == CapabilityDetailKind.unsupported-protocol) {
+            return @tr("Native live reads are not implemented for this protocol");
+        }
+        if (row.kind == CapabilityDetailKind.ecu-support) {
+            return @tr("{}: {} — {}", row.source, capability-pid-name-text(row.pid), capability-support-text(row.status));
+        }
+        if (row.kind == CapabilityDetailKind.synthetic-fixture-error) {
+            return @tr("Synthetic capability fixture rejected");
+        }
+        return "";
+    }
+
+    pure function sensor-support-row-text(row: SensorSupportRow) -> string {
+        return @tr("{}: {}", row.source, capability-support-text(row.status));
     }
 
     pure function live-result-heading-text(pid-index: int) -> string {
@@ -907,9 +1052,16 @@ export component PreviewWindow inherits Window {
                 text: root.native-status;
                 wrap: word-wrap;
             }
-            Text {
-                text: root.capability-detail;
-                wrap: word-wrap;
+            if root.native-capability-rows.length > 0 : VerticalBox {
+                spacing: 3px;
+                for row in root.native-capability-rows : Text {
+                    text: root.capability-detail-row-text(row);
+                    wrap: word-wrap;
+                }
+                if root.native-capability-age-present : Text {
+                    text: root.native-capability-age-description;
+                    wrap: word-wrap;
+                }
             }
             ComboBox {
                 model: root.live-names;
@@ -1091,8 +1243,20 @@ export component PreviewWindow inherits Window {
             }
             Text {
                 visible: root.demo-active;
+                text: root.synthetic-preview-heading;
+                wrap: word-wrap;
+            }
+            Text {
+                visible: root.demo-active;
                 text: root.diagnostic-preview;
                 wrap: word-wrap;
+            }
+            if root.demo-active : VerticalBox {
+                spacing: 3px;
+                for row in root.demo-capability-rows : Text {
+                    text: root.capability-detail-row-text(row);
+                    wrap: word-wrap;
+                }
             }
             if root.demo-active : ComboBox {
                 model: root.sensor-names;
@@ -1101,10 +1265,16 @@ export component PreviewWindow inherits Window {
                 accessible-label: @tr("Recorded sensor");
                 selected(value) => { root.inspect-sensor(self.current-index - 1); }
             }
-            Text {
-                visible: root.demo-active;
-                text: root.sensor-detail;
-                wrap: word-wrap;
+            if root.demo-active && root.sensor-index >= 0 : VerticalBox {
+                spacing: 3px;
+                Text {
+                    text: root.sensor-detail-heading;
+                    wrap: word-wrap;
+                }
+                for row in root.sensor-support-rows : Text {
+                    text: root.sensor-support-row-text(row);
+                    wrap: word-wrap;
+                }
             }
             if root.demo-active : Text {
                 text: @tr("Recorded diagnostic trouble codes");
