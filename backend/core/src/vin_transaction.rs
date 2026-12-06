@@ -85,6 +85,8 @@ pub enum VinTransactionError {
     UnexpectedSource(EcuSource),
     #[error("VIN response service or PID is invalid for ECU {ecu:?}: {actual:?}")]
     UnexpectedHeader { ecu: EcuSource, actual: [u8; 2] },
+    #[error("ECU {ecu:?} returned a negative Mode 09 response: {code:#04x}")]
+    NegativeResponse { ecu: EcuSource, code: u8 },
     #[error("VIN response length is invalid for ECU {ecu:?}: {actual}")]
     InvalidLength { ecu: EcuSource, actual: usize },
     #[error("VIN response record is invalid for ECU {ecu:?}: {actual:#04x}")]
@@ -112,6 +114,14 @@ pub fn decode_elm_vin_transaction(
         };
         if !expected_sources.contains(&source) {
             return Err(VinTransactionError::UnexpectedSource(source));
+        }
+        // A correlated negative response has its own three-byte format.
+        // Never interpret its NRC as a VIN character or retry automatically.
+        if let [0x7F, 0x09, code] = reply.payload.as_slice() {
+            return Err(VinTransactionError::NegativeResponse {
+                ecu: source,
+                code: *code,
+            });
         }
         if reply.payload.len() != 3 + VIN_LENGTH {
             return Err(VinTransactionError::InvalidLength {
@@ -245,6 +255,57 @@ mod tests {
             decode_elm_vin_transaction(&valid[..2].join("\r"), &[EcuSource::Can11(0x7E8)]),
             Err(VinTransactionError::Framing(IsoTpError::Incomplete(_)))
         ));
+    }
+
+    #[test]
+    fn correlated_negative_response_preserves_source_and_nrc() {
+        let source = EcuSource::Can11(0x7E8);
+        for (raw, code) in [("7E8 03 7F 09 11", 0x11), ("7E8 03 7F 09 78", 0x78)] {
+            assert_eq!(
+                decode_elm_vin_transaction(raw, &[source]),
+                Err(VinTransactionError::NegativeResponse { ecu: source, code })
+            );
+        }
+
+        let extended = EcuSource::Can29(0x18DAF110);
+        assert_eq!(
+            decode_elm_vin_transaction("18DAF110 03 7F 09 22", &[extended]),
+            Err(VinTransactionError::NegativeResponse {
+                ecu: extended,
+                code: 0x22,
+            })
+        );
+    }
+
+    #[test]
+    fn negative_response_must_match_source_service_and_exact_length() {
+        let source = EcuSource::Can11(0x7E8);
+        for raw in [
+            "7E8 03 7F 01 11",
+            "7E8 02 7F 09",
+            "7E8 04 7F 09 11 00",
+        ] {
+            assert!(matches!(
+                decode_elm_vin_transaction(raw, &[source]),
+                Err(VinTransactionError::InvalidLength { .. })
+            ));
+        }
+        assert_eq!(
+            decode_elm_vin_transaction("7E9 03 7F 09 11", &[source]),
+            Err(VinTransactionError::UnexpectedSource(EcuSource::Can11(
+                0x7E9
+            )))
+        );
+
+        let positive = ecu_reply("7E8", [b'A'; VIN_LENGTH]).join("\r");
+        let raw = format!("{positive}\r7E9 03 7F 09 22");
+        assert_eq!(
+            decode_elm_vin_transaction(&raw, &[source, EcuSource::Can11(0x7E9)]),
+            Err(VinTransactionError::NegativeResponse {
+                ecu: EcuSource::Can11(0x7E9),
+                code: 0x22,
+            })
+        );
     }
 
     #[test]
