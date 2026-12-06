@@ -18,6 +18,9 @@ const MAX_PREFERENCES_BYTES: u64 = 65_536;
 const APPLICATION_CONFIG_DIRECTORY: &str = "obdium";
 const PREFERENCES_FILE: &str = "preferences.json";
 const BACKUP_FILE: &str = "preferences.json.bak";
+const UI_LANGUAGE_FILE: &str = "ui-language.json";
+const UI_LANGUAGE_FORMAT: &str = "obdium-ui-language";
+const UI_LANGUAGE_VERSION: u32 = 1;
 static NEXT_TEMPORARY_FILE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, PartialEq, Eq)]
@@ -132,6 +135,48 @@ enum LegacyPressureUnit {
 enum LegacyFlowRateUnit {
     LitresPerHour,
     GallonsPerHour,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum UiLanguage {
+    English,
+    PortuguesePortugal,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SavedUiLanguage {
+    format: String,
+    version: u32,
+    language: UiLanguage,
+}
+
+impl SavedUiLanguage {
+    fn new(language: UiLanguage) -> Self {
+        Self {
+            format: UI_LANGUAGE_FORMAT.to_owned(),
+            version: UI_LANGUAGE_VERSION,
+            language,
+        }
+    }
+
+    fn parse(bytes: &[u8]) -> Result<Self, PreferencesError> {
+        if bytes.len() as u64 > MAX_PREFERENCES_BYTES {
+            return Err(PreferencesError::TooLarge);
+        }
+        let saved: Self = serde_json::from_slice(bytes).map_err(|error| {
+            if error.classify() == serde_json::error::Category::Data {
+                PreferencesError::InvalidValues
+            } else {
+                PreferencesError::Malformed
+            }
+        })?;
+        if saved.format != UI_LANGUAGE_FORMAT || saved.version != UI_LANGUAGE_VERSION {
+            return Err(PreferencesError::UnsupportedVersion);
+        }
+        Ok(saved)
+    }
 }
 
 impl ExportedPreferences {
@@ -301,6 +346,30 @@ impl PreferencesStore {
         ExportedPreferences::parse(&bytes)
             .map(Some)
             .map_err(|_| PreferencesError::CorruptSavedState)
+    }
+
+    pub(crate) fn load_ui_language(&self) -> Result<Option<UiLanguage>, PreferencesError> {
+        let path = self.config_directory.join(UI_LANGUAGE_FILE);
+        let Some(bytes) = read_optional_regular_file(&path)? else {
+            return Ok(None);
+        };
+        SavedUiLanguage::parse(&bytes)
+            .map(|saved| Some(saved.language))
+            .map_err(|_| PreferencesError::CorruptSavedState)
+    }
+
+    pub(crate) fn save_ui_language(&self, language: UiLanguage) -> Result<(), PreferencesError> {
+        ensure_config_directory(&self.config_directory)?;
+        let path = self.config_directory.join(UI_LANGUAGE_FILE);
+        if let Some(bytes) = read_optional_regular_file(&path)? {
+            SavedUiLanguage::parse(&bytes).map_err(|_| PreferencesError::CorruptSavedState)?;
+        }
+        let bytes = serde_json::to_vec(&SavedUiLanguage::new(language))
+            .map_err(|_| PreferencesError::Write)?;
+        let staged = write_temporary(&self.config_directory, &bytes)?;
+        replace_file(&staged, &path)?;
+        sync_directory(&self.config_directory);
+        Ok(())
     }
 
     pub(crate) fn backup_available(&self) -> Result<bool, PreferencesError> {
@@ -609,6 +678,69 @@ mod tests {
 
     fn store(directory: &TestDirectory) -> PreferencesStore {
         PreferencesStore::new(directory.0.clone())
+    }
+
+    #[test]
+    fn ui_language_preference_is_versioned_and_round_trips() {
+        let directory = TestDirectory::new();
+        let store = store(&directory);
+
+        assert_eq!(store.load_ui_language(), Ok(None));
+        store
+            .save_ui_language(UiLanguage::PortuguesePortugal)
+            .expect("save PT-PT selection");
+        assert_eq!(
+            store.load_ui_language(),
+            Ok(Some(UiLanguage::PortuguesePortugal))
+        );
+        store
+            .save_ui_language(UiLanguage::English)
+            .expect("replace with English selection");
+        assert_eq!(store.load_ui_language(), Ok(Some(UiLanguage::English)));
+    }
+
+    #[test]
+    fn corrupt_ui_language_is_preserved_and_refuses_replacement() {
+        let directory = TestDirectory::new();
+        let store = store(&directory);
+        let path = directory.0.join(UI_LANGUAGE_FILE);
+        let corrupt = b"{\"format\":\"unknown\",\"version\":1}";
+        fs::write(&path, corrupt).expect("write corrupt preference fixture");
+
+        assert_eq!(
+            store.load_ui_language(),
+            Err(PreferencesError::CorruptSavedState)
+        );
+        assert_eq!(
+            store.save_ui_language(UiLanguage::PortuguesePortugal),
+            Err(PreferencesError::CorruptSavedState)
+        );
+        assert_eq!(
+            fs::read(path).expect("read preserved corrupt state"),
+            corrupt
+        );
+    }
+
+    #[test]
+    fn ui_language_rejects_unsupported_versions_and_unknown_fields() {
+        assert_eq!(
+            SavedUiLanguage::parse(
+                br#"{"format":"obdium-ui-language","version":2,"language":"english"}"#
+            ),
+            Err(PreferencesError::UnsupportedVersion)
+        );
+        assert_eq!(
+            SavedUiLanguage::parse(
+                br#"{"format":"obdium-ui-language","version":1,"language":"english","extra":true}"#
+            ),
+            Err(PreferencesError::InvalidValues)
+        );
+        assert_eq!(
+            SavedUiLanguage::parse(
+                br#"{"format":"obdium-ui-language","version":1,"language":"fr"}"#
+            ),
+            Err(PreferencesError::InvalidValues)
+        );
     }
 
     #[test]
