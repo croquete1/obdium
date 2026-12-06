@@ -42,8 +42,7 @@ REQUIRED_BOTTOM_COMBO_NAMES = {
     "Host serial baud rate",
     "Vehicle-side OBD protocol",
 }
-REQUIRED_ACTIVE_TOP_COMBO_NAMES = {"Recorded sensor"}
-REQUIRED_ACTIVE_BOTTOM_COMBO_NAMES = {"Recorded DTC category"}
+REQUIRED_ACTIVE_COMBO_NAMES = ("Recorded sensor", "Recorded DTC category")
 SCROLL_STEP_COUNT = 24
 SCROLL_SEARCH_BATCH = 4
 SCROLL_EVENT_QUIET_SECONDS = 0.10
@@ -186,27 +185,44 @@ def require_combo_labels_after_transition(
     *,
     desktop: object,
     process: subprocess.Popen[bytes],
+    scroll_window: str,
 ) -> None:
-    try:
-        require_combo_labels(application, required)
-    except DefunctDescendantError as error:
-        # A layout transition can remove a child during traversal. Discard
-        # the entire snapshot and retry once for the same live application.
-        if process.poll() is not None or time.monotonic() >= deadline:
-            raise
-        fresh_application = find_application(desktop, process.pid)
-        if (
-            fresh_application is None
-            or process.poll() is not None
-            or time.monotonic() >= deadline
-        ):
-            raise
-        if fresh_application.get_child_count() < 1:
-            raise
-        if process.poll() is not None or time.monotonic() >= deadline:
-            raise
-        print(f"AT-SPI discarded invalidated combo snapshot: {error}", file=sys.stderr)
-        require_combo_labels(fresh_application, required)
+    remaining_steps = SCROLL_STEP_COUNT
+    restarted_snapshot = False
+    last_missing: AssertionError | None = None
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError("Slint preview exited during combo verification")
+        try:
+            require_combo_labels(application, required)
+            if process.poll() is not None or time.monotonic() >= deadline:
+                raise TimeoutError("AT-SPI combo verification exceeded its deadline")
+            return
+        except DefunctDescendantError as error:
+            # Discard an invalidated traversal; never accept partial results.
+            if restarted_snapshot or process.poll() is not None:
+                raise
+            fresh_application = find_application(desktop, process.pid)
+            if (
+                fresh_application is None
+                or process.poll() is not None
+                or time.monotonic() >= deadline
+                or fresh_application.get_child_count() < 1
+            ):
+                raise
+            print(f"AT-SPI discarded invalidated combo snapshot: {error}", file=sys.stderr)
+            application = fresh_application
+            restarted_snapshot = True
+        except AssertionError as error:
+            last_missing = error
+            if remaining_steps == 0:
+                raise
+            if time.monotonic() >= deadline:
+                break
+            steps = min(SCROLL_SEARCH_BATCH, remaining_steps)
+            scroll_view(scroll_window, deadline, down=True, steps=steps)
+            remaining_steps -= steps
+    raise TimeoutError(f"AT-SPI combo labels not verified: {sorted(required)}") from last_missing
 
 
 def wait_for_combo_labels(
@@ -739,32 +755,19 @@ def run(executable: Path) -> int:
             enabled=True,
         )
         require_keyboard_focusable(end_demo, END_DEMO_NAME)
-        stage = "verify active top combo box"
-        require_combo_labels_after_transition(
-            application,
-            REQUIRED_ACTIVE_TOP_COMBO_NAMES,
-            interaction_deadline,
-            desktop=desktop,
-            process=process,
-        )
+        # Expanded capability rows move both recorded selectors below the
+        # first viewport. Verify each accessible combo in document order.
         active_controls_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS
-        for name in sorted(REQUIRED_ACTIVE_BOTTOM_COMBO_NAMES):
-            stage = f"find active lower combo box name {name!r}"
-            visible_nodes = wait_for_visible_name(
+        for name in REQUIRED_ACTIVE_COMBO_NAMES:
+            stage = f"verify active combo box {name!r}"
+            require_combo_labels_after_transition(
                 application,
-                window_id,
-                name,
+                {name},
                 active_controls_deadline,
-                down=True,
+                desktop=desktop,
+                process=process,
+                scroll_window=window_id,
             )
-            stage = f"verify active lower combo box role {name!r}"
-            if not any(
-                _role_for_named_node(node, name) == Atspi.Role.COMBO_BOX
-                for node in visible_nodes
-            ):
-                raise AssertionError(
-                    f"AT-SPI nodes named {name!r} are not combo boxes"
-                )
         sample_deadline = time.monotonic() + SAMPLE_RESPONSE_TIMEOUT_SECONDS
         stage = "find first accepted synthetic sample"
         wait_for_accepted_sample(
