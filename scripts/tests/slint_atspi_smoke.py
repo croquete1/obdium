@@ -179,6 +179,36 @@ def _role_for_named_node(node: object, name: str) -> Atspi.Role:
         raise atspi_failure("get_role", f"name {name!r}", error) from error
 
 
+def require_combo_labels_after_transition(
+    application: object,
+    required: set[str],
+    deadline: float,
+    *,
+    desktop: object,
+    process: subprocess.Popen[bytes],
+) -> None:
+    try:
+        require_combo_labels(application, required)
+    except DefunctDescendantError as error:
+        # A layout transition can remove a child during traversal. Discard
+        # the entire snapshot and retry once for the same live application.
+        if process.poll() is not None or time.monotonic() >= deadline:
+            raise
+        fresh_application = find_application(desktop, process.pid)
+        if (
+            fresh_application is None
+            or process.poll() is not None
+            or time.monotonic() >= deadline
+        ):
+            raise
+        if fresh_application.get_child_count() < 1:
+            raise
+        if process.poll() is not None or time.monotonic() >= deadline:
+            raise
+        print(f"AT-SPI discarded invalidated combo snapshot: {error}", file=sys.stderr)
+        require_combo_labels(fresh_application, required)
+
+
 def wait_for_combo_labels(
     application: object,
     required: set[str],
@@ -710,7 +740,13 @@ def run(executable: Path) -> int:
         )
         require_keyboard_focusable(end_demo, END_DEMO_NAME)
         stage = "verify active top combo box"
-        require_combo_labels(application, REQUIRED_ACTIVE_TOP_COMBO_NAMES)
+        require_combo_labels_after_transition(
+            application,
+            REQUIRED_ACTIVE_TOP_COMBO_NAMES,
+            interaction_deadline,
+            desktop=desktop,
+            process=process,
+        )
         active_controls_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS
         for name in sorted(REQUIRED_ACTIVE_BOTTOM_COMBO_NAMES):
             stage = f"find active lower combo box name {name!r}"
