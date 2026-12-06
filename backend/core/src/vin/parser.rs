@@ -249,6 +249,8 @@ impl VIN {
 
     fn connect_to_vpic_db_at(&mut self, database_path: &Path) -> Result<&Connection, Error> {
         if self.vpic_db_con.is_none() {
+            // The first-run installer owns publication of the database.
+            // A VIN lookup must never create or modify its destination.
             let metadata =
                 std::fs::symlink_metadata(database_path).map_err(|_| Error::VPICConnectFailed)?;
             if !metadata.file_type().is_file() {
@@ -276,6 +278,68 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
+
+    struct DatabaseFixture(PathBuf);
+
+    impl DatabaseFixture {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "obdium-vpic-reader-{}-{}",
+                std::process::id(),
+                NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+
+        fn database(&self) -> PathBuf {
+            self.0.join("vpic.sqlite")
+        }
+    }
+
+    impl Drop for DatabaseFixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn vpic_lookup_before_install_does_not_create_destination_and_can_retry() {
+        let fixture = DatabaseFixture::new();
+        let path = fixture.database();
+        let mut vin = VIN::default();
+
+        assert!(matches!(
+            vin.connect_to_vpic_db_at(&path),
+            Err(Error::VPICConnectFailed)
+        ));
+        assert!(!vin.is_connected());
+        assert!(!path.exists());
+
+        let writer = Connection::open(&path).unwrap();
+        writer
+            .execute("CREATE TABLE fixture (value INTEGER); INSERT INTO fixture VALUES (42);")
+            .unwrap();
+        drop(writer);
+
+        let reader = vin.connect_to_vpic_db_at(&path).unwrap();
+        reader.execute("SELECT value FROM fixture;").unwrap();
+        assert!(reader.execute("INSERT INTO fixture VALUES (99);").is_err());
+        assert!(vin.is_connected());
+    }
+
+    #[test]
+    fn rejects_non_file_vpic_destination() {
+        let fixture = DatabaseFixture::new();
+        let mut vin = VIN::default();
+        assert!(matches!(
+            vin.connect_to_vpic_db_at(&fixture.0),
+            Err(Error::VPICConnectFailed)
+        ));
+        assert!(!vin.is_connected());
+    }
 
     static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(0);
 
