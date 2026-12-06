@@ -466,7 +466,10 @@ mod tests {
                 .as_deref(),
             Some("NO DATA")
         );
-        assert_eq!(fs::metadata(&path).unwrap().len(), MAX_REQUEST_RECORDING_BYTES + 1);
+        assert_eq!(
+            fs::metadata(&path).unwrap().len(),
+            MAX_REQUEST_RECORDING_BYTES + 1
+        );
         fs::remove_dir_all(root).unwrap();
     }
 }
