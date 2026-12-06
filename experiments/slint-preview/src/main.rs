@@ -1524,7 +1524,8 @@ fn start_window_smoke(
                 ui.invoke_inspect_sensor(0);
                 ui.invoke_inspect_dtc(0);
                 if ui.get_sensor_detail().is_empty()
-                    && ui.get_dtc_service_index() == -1 && ui.get_dtc_row_count() == 0
+                    && ui.get_dtc_service_index() == -1
+                    && ui.get_dtc_row_count() == 0
                     && ui.get_sensor_index() == -1
                 {
                     next = SmokePhase::Stopped(now);
