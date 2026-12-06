@@ -469,3 +469,75 @@ test("queued automatic export is revalidated and write failure does not block fu
   assert.equal(await submit("recovered"), true);
   assert.deepEqual(started, ["first", "recovered"]);
 });
+
+test("manual and automatic exports serialize even when their paths alias", async () => {
+  const firstWrite = deferredWrite();
+  const started = [];
+  let persisted;
+  const writeTextFile = async (path, contents) => {
+    const snapshot = JSON.parse(contents)[0];
+    started.push([path, snapshot]);
+    if (snapshot === "first") await firstWrite.promise;
+    persisted = snapshot;
+  };
+  const automatic = (snapshot) => saveJsonExport({
+    data: [snapshot], defaultPath: "dtc_log.json", automatic: true,
+    appDataBaseDir: 14, writeTextFile,
+  });
+  const first = automatic("first");
+  const manual = saveJsonExport({
+    data: ["manual"], defaultPath: "dtc_log.json",
+    save: async () => "/app-data/dtc_log.json", writeTextFile,
+  });
+  await Promise.resolve();
+  try {
+    assert.deepEqual(started, [["dtc_log.json", "first"]]);
+  } finally {
+    firstWrite.resolve();
+    await Promise.all([first, manual]);
+  }
+  assert.deepEqual(started, [["dtc_log.json", "first"], ["/app-data/dtc_log.json", "manual"]]);
+  assert.equal(persisted, "manual");
+});
+
+test("manual write bounds the shared queue and stale manual snapshots never dispatch", async () => {
+  const firstWrite = deferredWrite();
+  const firstStarted = deferredWrite();
+  const started = [];
+  let current = true;
+  const writeTextFile = async (_path, contents) => {
+    const snapshot = JSON.parse(contents)[0];
+    started.push(snapshot);
+    if (snapshot === "first") {
+      firstStarted.resolve();
+      await firstWrite.promise;
+    }
+  };
+  const manual = (snapshot, isCurrent = () => true) => saveJsonExport({
+    data: [snapshot], defaultPath: "dtc_log.json",
+    save: async () => "/app-data/dtc_log.json", writeTextFile, isCurrent,
+  });
+  const automatic = (snapshot) => saveJsonExport({
+    data: [snapshot], defaultPath: "dtc_log.json", automatic: true,
+    appDataBaseDir: 14, writeTextFile,
+  });
+  const first = manual("first");
+  await firstStarted.promise;
+  const superseded = automatic("superseded");
+  const stale = manual("stale", () => current);
+  await Promise.resolve();
+  const latest = automatic("latest");
+  const overflow = manual("overflow");
+  try {
+    await assert.rejects(overflow, /Another manual export is pending/);
+    assert.equal(await superseded, false);
+    assert.deepEqual(started, ["first"]);
+    current = false;
+  } finally {
+    firstWrite.resolve();
+    await Promise.allSettled([first, superseded, stale, latest, overflow]);
+  }
+  assert.equal(await stale, false);
+  assert.equal(await latest, true);
+  assert.deepEqual(started, ["first", "latest"]);
+});

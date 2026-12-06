@@ -1,34 +1,44 @@
 // Tauri 2 JSON exports: explicit picker or one fixed app-data file.
 // The actual permission boundary is the Tauri filesystem scope, not this helper.
-// All automatic writes target one file. Keep one in-flight write and only the
-// latest pending snapshot so slow storage cannot create an unbounded queue.
-let automaticWriteRunning = false;
-let pendingAutomaticWrite;
+// Serialize every write: a picker path may alias the automatic destination.
+// Bound pending work to one manual job and the latest automatic snapshot.
+let writeRunning = false;
+const pendingWrites = [];
 
-async function drainAutomaticWrites() {
-  automaticWriteRunning = true;
-  while (pendingAutomaticWrite) {
-    const job = pendingAutomaticWrite;
-    pendingAutomaticWrite = undefined;
+async function drainWrites() {
+  writeRunning = true;
+  while (pendingWrites.length) {
+    const job = pendingWrites.shift();
     try {
       if (!job.isCurrent()) {
         job.resolve(false);
         continue;
       }
-      await job.writeTextFile("dtc_log.json", job.contents, { baseDir: job.appDataBaseDir });
+      if (job.automatic) {
+        await job.writeTextFile("dtc_log.json", job.contents, { baseDir: job.appDataBaseDir });
+      } else {
+        await job.writeTextFile(job.path, job.contents);
+      }
       job.resolve(true);
     } catch (error) {
       job.reject(error);
     }
   }
-  automaticWriteRunning = false;
+  writeRunning = false;
 }
 
-function queueAutomaticWrite(job) {
+function queueWrite(job) {
   return new Promise((resolve, reject) => {
-    pendingAutomaticWrite?.resolve(false);
-    pendingAutomaticWrite = { ...job, resolve, reject };
-    if (!automaticWriteRunning) void drainAutomaticWrites();
+    const index = pendingWrites.findIndex((pending) => pending.automatic === job.automatic);
+    if (index !== -1) {
+      if (!job.automatic) {
+        reject(new Error("Another manual export is pending; try again after it completes"));
+        return;
+      }
+      pendingWrites.splice(index, 1)[0].resolve(false);
+    }
+    pendingWrites.push({ ...job, resolve, reject });
+    if (!writeRunning) void drainWrites();
   });
 }
 
@@ -42,7 +52,7 @@ export async function saveJsonExport({
       throw new Error("Unsupported automatic export destination");
     }
     if (!isCurrent()) return false;
-    return queueAutomaticWrite({ contents, writeTextFile, appDataBaseDir, isCurrent });
+    return queueWrite({ automatic, contents, writeTextFile, appDataBaseDir, isCurrent });
   }
 
   const path = await save({
@@ -51,6 +61,5 @@ export async function saveJsonExport({
     filters: [{ name: "JSON", extensions: ["json"] }],
   });
   if (!path || !isCurrent()) return false;
-  await writeTextFile(path, contents);
-  return true;
+  return queueWrite({ automatic, path, contents, writeTextFile, isCurrent });
 }
