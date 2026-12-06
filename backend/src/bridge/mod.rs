@@ -58,6 +58,61 @@ pub(super) fn install_snapshot_if_current<'a, T, V>(
     Some(&stored.insert(snapshot).value)
 }
 
+/// Install the new owner before notifying consumers that it is connected.
+/// The caller holds the active-slot lock through notification.
+pub(super) fn activate_and_publish<T>(
+    slot: &mut Option<Arc<T>>,
+    owner: &Arc<T>,
+    publish: impl FnOnce(),
+) {
+    *slot = Some(Arc::clone(owner));
+    publish();
+}
+
+/// Resolve the owner at request time and publish only while it is still active.
+/// Never hold the active slot during transport I/O; check ownership before and after.
+pub(super) fn read_active_session<T, V>(
+    slot: &Mutex<Option<Arc<Mutex<T>>>>,
+    read: impl FnOnce(&mut T) -> V,
+    publish: impl FnOnce(V),
+) {
+    let owner = {
+        let Ok(active) = slot.lock() else {
+            return;
+        };
+        let Some(owner) = active.as_ref() else {
+            return;
+        };
+        Arc::clone(owner)
+    };
+    let value = {
+        let Ok(mut transport) = owner.lock() else {
+            return;
+        };
+        {
+            let Ok(active) = slot.lock() else {
+                return;
+            };
+            if !active
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, &owner))
+            {
+                return;
+            }
+        }
+        read(&mut transport)
+    };
+    let Ok(active) = slot.lock() else {
+        return;
+    };
+    if active
+        .as_ref()
+        .is_some_and(|current| Arc::ptr_eq(current, &owner))
+    {
+        publish(value);
+    }
+}
+
 pub static USER_COMMAND_LISTENER: Lazy<Mutex<Option<EventId>>> = Lazy::new(|| Mutex::new(None));
 pub static READINESS_TESTS_LISTENER: Lazy<Mutex<Option<EventId>>> = Lazy::new(|| Mutex::new(None));
 
@@ -203,7 +258,10 @@ struct Dtc {
 
 #[cfg(test)]
 mod session_ownership_tests {
-    use super::{install_snapshot_if_current, retire_if_current, SessionSnapshot};
+    use super::{
+        activate_and_publish, install_snapshot_if_current, read_active_session, retire_if_current,
+        SessionSnapshot,
+    };
     use std::sync::{Arc, Mutex};
 
     #[test]
@@ -279,6 +337,65 @@ mod session_ownership_tests {
         drop(first);
         assert!(weak.upgrade().is_none());
         assert_eq!(snapshot.for_active(&None), None);
+    }
+
+    #[test]
+    fn activation_replaces_owner_before_read_requests_are_served() {
+        let old = Arc::new(Mutex::new(1));
+        let current = Arc::new(Mutex::new(2));
+        let mut active = Some(old);
+        let mut announced = false;
+        activate_and_publish(&mut active, &current, || announced = true);
+        assert!(announced);
+        let slot = Mutex::new(active);
+        let mut published = None;
+        read_active_session(&slot, |value| *value, |value| published = Some(value));
+        assert_eq!(published, Some(2));
+    }
+
+    #[test]
+    fn read_requests_use_only_the_current_transport() {
+        let old = Arc::new(Mutex::new(1));
+        let current = Arc::new(Mutex::new(2));
+        let slot = Mutex::new(Some(Arc::clone(&current)));
+        let mut published = Vec::new();
+        read_active_session(
+            &slot,
+            |transport| {
+                *transport += 1;
+                *transport
+            },
+            |value| published.push(value),
+        );
+        assert_eq!(*old.lock().unwrap(), 1);
+        assert_eq!(*current.lock().unwrap(), 3);
+        assert_eq!(published, vec![3]);
+        *slot.lock().unwrap() = None;
+        read_active_session(
+            &slot,
+            |_| panic!("unexpected read"),
+            |_: i32| panic!("unexpected publication"),
+        );
+    }
+
+    #[test]
+    fn replacement_during_read_suppresses_stale_publication() {
+        let old = Arc::new(Mutex::new(1));
+        let replacement = Arc::new(Mutex::new(1));
+        let slot = Mutex::new(Some(Arc::clone(&old)));
+        read_active_session(
+            &slot,
+            |transport| {
+                *slot.lock().unwrap() = Some(Arc::clone(&replacement));
+                *transport
+            },
+            |_| panic!("superseded read published"),
+        );
+        assert!(slot
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|active| Arc::ptr_eq(active, &replacement)));
     }
 
     #[test]
