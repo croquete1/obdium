@@ -44,72 +44,6 @@ msgstr "Parâmetro em tempo real"
 msgid "Read selected live value once"
 msgstr "Ler uma vez o valor selecionado"
 
-msgid "OBSERVED RESPONSE — not a liveness guarantee"
-msgstr "RESPOSTA OBSERVADA — não garante que o veículo continue ativo"
-
-msgid "Engine load — observed responses"
-msgstr "Carga do motor — respostas observadas"
-
-msgid "Coolant temperature — observed responses"
-msgstr "Temperatura do líquido de refrigeração — respostas observadas"
-
-msgid "Engine speed — observed responses"
-msgstr "Rotação do motor — respostas observadas"
-
-msgid "Vehicle speed — observed responses"
-msgstr "Velocidade do veículo — respostas observadas"
-
-msgid "Intake air temperature — observed responses"
-msgstr "Temperatura do ar de admissão — respostas observadas"
-
-msgid "Intake manifold absolute pressure — observed responses"
-msgstr "Pressão absoluta do coletor de admissão — respostas observadas"
-
-msgid "Mass air flow — observed responses"
-msgstr "Caudal mássico de ar — respostas observadas"
-
-msgid "Throttle position — observed responses"
-msgstr "Posição do acelerador — respostas observadas"
-
-msgid "No validated ECU readings"
-msgstr "Não foram validadas leituras da ECU"
-
-msgid "{}: {} {}"
-msgstr "{}: {} {}"
-
-msgid "{}: invalid measurement"
-msgstr "{}: medição inválida"
-
-msgid "Measurement unavailable until its ECU-specific scale is verified"
-msgstr "Medição indisponível até ser verificada a escala específica da ECU"
-
-msgid "Select a reported-supported measurement to view its read history."
-msgstr "Selecione uma medição indicada como suportada para consultar o respetivo histórico."
-
-msgid "No successful reads yet. Request the same value again to build a trend."
-msgstr "Ainda não existem leituras bem-sucedidas. Solicite novamente o mesmo valor para criar uma tendência."
-
-msgid "Trend from explicit one-shot reads. Each ECU has its own vertical scale; points run oldest to newest."
-msgstr "Tendência baseada em leituras explícitas, executadas uma vez. Cada ECU tem escala vertical própria; os pontos vão do mais antigo ao mais recente."
-
-msgid "History capacity reached; some ECU/PID series may be omitted."
-msgstr "Foi atingido o limite do histórico; algumas séries ECU/PID podem ter sido omitidas."
-
-msgid "A trend was omitted because its stored unit or converted value was invalid."
-msgstr "Uma tendência foi omitida porque a unidade guardada ou o valor convertido era inválido."
-
-msgid "{} second ago"
-msgstr "há {} segundo"
-
-msgid "{} seconds ago"
-msgstr "há {} segundos"
-
-msgid "1 sample; min {}; max {}; latest {} {} ({})"
-msgstr "1 amostra; mín. {}; máx. {}; mais recente {} {} ({})"
-
-msgid "{} samples; min {}; max {}; latest {} {} ({})"
-msgstr "{} amostras; mín. {}; máx. {}; mais recente {} {} ({})"
-
 msgid "Recent live trend"
 msgstr "Tendência recente"
 
@@ -133,42 +67,6 @@ msgstr "Permanente"
 
 msgid "DTC category"
 msgstr "Categoria de DTC"
-
-msgid "Confirmed DTCs — observed responses"
-msgstr "DTCs confirmados — respostas observadas"
-
-msgid "Pending DTCs — observed responses"
-msgstr "DTCs pendentes — respostas observadas"
-
-msgid "Permanent DTCs — observed responses"
-msgstr "DTCs permanentes — respostas observadas"
-
-msgid "No validated ECU replies"
-msgstr "Não foi validada nenhuma resposta de ECU"
-
-msgid "{}: Zero codes reported"
-msgstr "{}: Zero códigos comunicados"
-
-msgid "{}: {}"
-msgstr "{}: {}"
-
-msgid "{}: {} (+{} more)"
-msgstr "{}: {} (+{} adicionais)"
-
-msgid "{}: no reply"
-msgstr "{}: sem resposta"
-
-msgid "OBSERVED RESPONSE — not a complete vehicle health report"
-msgstr "RESPOSTA OBSERVADA — não constitui um relatório completo do estado do veículo"
-
-msgid "SYNTHETIC EXAMPLE — not vehicle data"
-msgstr "EXEMPLO SINTÉTICO — não são dados do veículo"
-
-msgid "Response batch completed {} second ago"
-msgstr "Conjunto de respostas concluído há {} segundo"
-
-msgid "Response batch completed {} seconds ago"
-msgstr "Conjunto de respostas concluído há {} segundos"
 
 msgid "Read selected DTC category once"
 msgstr "Ler uma vez a categoria de DTC selecionada"
@@ -212,8 +110,8 @@ msgstr "segundos atrás"
 msgid "Engine speed"
 msgstr "Rotação do motor"
 
-msgid "Demo sensor"
-msgstr "Sensor da demonstração"
+msgid "Recorded sensor"
+msgstr "Sensor registado"
 
 msgid "Recorded diagnostic trouble codes"
 msgstr "Códigos de avaria de diagnóstico registados"
@@ -221,8 +119,8 @@ msgstr "Códigos de avaria de diagnóstico registados"
 msgid "Select a DTC category"
 msgstr "Selecionar uma categoria de DTC"
 
-msgid "Demo DTC category"
-msgstr "Categoria de DTC da demonstração"
+msgid "Recorded DTC category"
+msgstr "Categoria de DTC registada"
 
 msgid "End synthetic demo"
 msgstr "Terminar demonstração sintética"
@@ -242,8 +140,8 @@ msgstr "Porta série"
 msgid "Selection changed; validate again"
 msgstr "Seleção alterada; valide novamente"
 
-msgid "Serial baud rate"
-msgstr "Velocidade da porta série (baud)"
+msgid "Host serial baud rate"
+msgstr "Velocidade da porta série do computador (baud)"
 
 msgid "Automatic"
 msgstr "Automático"
@@ -254,8 +152,8 @@ msgstr "KWP lento"
 msgid "KWP fast"
 msgstr "KWP rápido"
 
-msgid "Vehicle protocol"
-msgstr "Protocolo do veículo"
+msgid "Vehicle-side OBD protocol"
+msgstr "Protocolo OBD do veículo"
 
 msgid "Validate connection selection"
 msgstr "Validar seleção de ligação"
@@ -317,8 +215,8 @@ msgstr "Foram observadas respostas de capacidade; as leituras nativas suportam a
 msgid "Waiting for the requested read-only response…"
 msgstr "À espera da resposta de leitura solicitada…"
 
-msgid "Response observed; results below are not a complete vehicle health report"
-msgstr "Resposta observada; os resultados abaixo não constituem um relatório completo de estado do veículo"
+msgid "Response observed; probe again before another read. This is not a complete vehicle health report"
+msgstr "Resposta observada; verifique novamente as capacidades antes de outra leitura. Isto não constitui um relatório completo do estado do veículo"
 
 msgid "Closing adapter session and clearing observed results…"
 msgstr "A fechar a sessão do adaptador e a limpar os resultados observados…"
@@ -482,6 +380,171 @@ msgstr "Não foi possível carregar o idioma guardado. O inglês continua ativo 
 msgid "Saved language is unavailable; English is active."
 msgstr "O idioma guardado não está disponível; está ativo o inglês."
 
+msgid "Adapter connection failed; ECU communication was not established."
+msgstr "Falha na ligação ao adaptador; não foi estabelecida comunicação com a ECU."
+
+msgid "Adapter connection request was rejected; validate the selection again."
+msgstr "Pedido de ligação ao adaptador rejeitado; valide novamente a seleção."
+
+msgid "Selected adapter is no longer available."
+msgstr "O adaptador selecionado já não está disponível."
+
+msgid "Adapter is disconnected; probe capabilities before reading."
+msgstr "O adaptador está desligado; verifique as capacidades antes da leitura."
+
+msgid "Capability probe required; no diagnostic result was accepted."
+msgstr "É necessário verificar as capacidades; nenhum resultado de diagnóstico foi aceite."
+
+msgid "Native reads support classic CAN only."
+msgstr "As leituras nativas suportam apenas CAN clássico."
+
+msgid "This ECU did not report the measurement as supported."
+msgstr "Esta ECU não indicou suporte para a medição."
+
+msgid "Measurement is unavailable until its ECU-specific scale is verified."
+msgstr "A medição está indisponível até ser verificada a escala específica da ECU."
+
+msgid "Adapter or ECU reported NO DATA; no zero value was recorded."
+msgstr "O adaptador ou a ECU indicou NO DATA; não foi registado um valor zero."
+
+msgid "Diagnostic transport failed; the result was discarded and the session closed."
+msgstr "Falha no transporte de diagnóstico; o resultado foi descartado e a sessão encerrada."
+
+msgid "{} returned a negative response (code {}); result discarded."
+msgstr "{} devolveu uma resposta negativa (código {}); resultado descartado."
+
+msgid "Unexpected ECU {}; response rejected."
+msgstr "ECU inesperada {}; resposta rejeitada."
+
+msgid "{} returned service {}; expected {}. Response rejected."
+msgstr "{} devolveu o serviço {}; esperava-se {}. Resposta rejeitada."
+
+msgid "{} response payload failed validation; result discarded."
+msgstr "Os dados da resposta de {} não passaram na validação; resultado descartado."
+
+msgid "Diagnostic response could not be validated; result discarded."
+msgstr "Não foi possível validar a resposta de diagnóstico; resultado descartado."
+
+msgid "Diagnostic operation timed out; result discarded and session closed."
+msgstr "Tempo limite da operação de diagnóstico excedido; resultado descartado e sessão encerrada."
+
+msgid "Native diagnostic worker unavailable; no result is current."
+msgstr "O processo de diagnóstico nativo está indisponível; nenhum resultado está atualizado."
+
+msgid "Native diagnostic worker was busy; session closed."
+msgstr "O processo de diagnóstico nativo estava ocupado; sessão encerrada."
+
+msgid "Diagnostic request limit reached; reconnect required."
+msgstr "Limite de pedidos de diagnóstico atingido; é necessário voltar a ligar."
+
+msgid "Late or mismatched response discarded; session closed."
+msgstr "Resposta tardia ou não correspondente descartada; sessão encerrada."
+
+msgid "Probe capabilities again before another read"
+msgstr "Verifique novamente as capacidades antes de efetuar outra leitura"
+
+msgid "Confirmed DTCs — observed responses"
+msgstr "DTCs confirmados — respostas observadas"
+
+msgid "Pending DTCs — observed responses"
+msgstr "DTCs pendentes — respostas observadas"
+
+msgid "Permanent DTCs — observed responses"
+msgstr "DTCs permanentes — respostas observadas"
+
+msgid "No validated ECU replies"
+msgstr "Não foi validada nenhuma resposta de ECU"
+
+msgid "{}: Zero codes reported"
+msgstr "{}: Zero códigos comunicados"
+
+msgid "{}: {}"
+msgstr "{}: {}"
+
+msgid "{}: {} (+{} more)"
+msgstr "{}: {} (+{} adicionais)"
+
+msgid "{}: no reply"
+msgstr "{}: sem resposta"
+
+msgid "OBSERVED RESPONSE — not a complete vehicle health report"
+msgstr "RESPOSTA OBSERVADA — não constitui um relatório completo do estado do veículo"
+
+msgid "SYNTHETIC EXAMPLE — not vehicle data"
+msgstr "EXEMPLO SINTÉTICO — não são dados do veículo"
+
+msgid "Response batch completed {} second ago"
+msgstr "Conjunto de respostas concluído há {} segundo"
+
+msgid "Response batch completed {} seconds ago"
+msgstr "Conjunto de respostas concluído há {} segundos"
+
+msgid "OBSERVED RESPONSE — not a liveness guarantee"
+msgstr "RESPOSTA OBSERVADA — não garante que o veículo continue ativo"
+
+msgid "Engine load — observed responses"
+msgstr "Carga do motor — respostas observadas"
+
+msgid "Coolant temperature — observed responses"
+msgstr "Temperatura do líquido de refrigeração — respostas observadas"
+
+msgid "Engine speed — observed responses"
+msgstr "Rotação do motor — respostas observadas"
+
+msgid "Vehicle speed — observed responses"
+msgstr "Velocidade do veículo — respostas observadas"
+
+msgid "Intake air temperature — observed responses"
+msgstr "Temperatura do ar de admissão — respostas observadas"
+
+msgid "Intake manifold absolute pressure — observed responses"
+msgstr "Pressão absoluta do coletor de admissão — respostas observadas"
+
+msgid "Mass air flow — observed responses"
+msgstr "Caudal mássico de ar — respostas observadas"
+
+msgid "Throttle position — observed responses"
+msgstr "Posição do acelerador — respostas observadas"
+
+msgid "No validated ECU readings"
+msgstr "Não foram validadas leituras da ECU"
+
+msgid "{}: {} {}"
+msgstr "{}: {} {}"
+
+msgid "{}: invalid measurement"
+msgstr "{}: medição inválida"
+
+msgid "Measurement unavailable until its ECU-specific scale is verified"
+msgstr "Medição indisponível até ser verificada a escala específica da ECU"
+
+msgid "Select a reported-supported measurement to view its read history."
+msgstr "Selecione uma medição indicada como suportada para consultar o respetivo histórico."
+
+msgid "No successful reads yet. Request the same value again to build a trend."
+msgstr "Ainda não existem leituras bem-sucedidas. Solicite novamente o mesmo valor para criar uma tendência."
+
+msgid "Trend from explicit one-shot reads. Each ECU has its own vertical scale; points run oldest to newest."
+msgstr "Tendência baseada em leituras explícitas, executadas uma vez. Cada ECU tem escala vertical própria; os pontos vão do mais antigo ao mais recente."
+
+msgid "History capacity reached; some ECU/PID series may be omitted."
+msgstr "Foi atingido o limite do histórico; algumas séries ECU/PID podem ter sido omitidas."
+
+msgid "A trend was omitted because its stored unit or converted value was invalid."
+msgstr "Uma tendência foi omitida porque a unidade guardada ou o valor convertido era inválido."
+
+msgid "{} second ago"
+msgstr "há {} segundo"
+
+msgid "{} seconds ago"
+msgstr "há {} segundos"
+
+msgid "1 sample; min {}; max {}; latest {} {} ({})"
+msgstr "1 amostra; mín. {}; máx. {}; mais recente {} {} ({})"
+
+msgid "{} samples; min {}; max {}; latest {} {} ({})"
+msgstr "{} amostras; mín. {}; máx. {}; mais recente {} {} ({})"
+
 msgid "OBSERVED MODE 01 PID 01 — per-ECU readiness; not a vehicle-wide guarantee"
 msgstr "OBSERVADO MODE 01 PID 01 — prontidão por ECU; não é uma garantia para todo o veículo"
 
@@ -566,9 +629,6 @@ msgstr "não suportado"
 msgid "unknown"
 msgstr "desconhecido"
 
-msgid "reported supported; ECU-specific scale unverified; measurement unavailable"
-msgstr "suporte reportado; escala por ECU não verificada, medição indisponível"
-
 msgid "complete"
 msgstr "completo"
 
@@ -580,6 +640,9 @@ msgstr "não aplicável"
 
 msgid "{}: PID 01 unsupported"
 msgstr "{}: PID 01 não suportado"
+
+msgid "reported supported; ECU-specific scale unverified; measurement unavailable"
+msgstr "suporte reportado; escala por ECU não verificada, medição indisponível"
 
 msgid "SYNTHETIC EXAMPLES — not vehicle data"
 msgstr "EXEMPLOS SINTÉTICOS — não são dados do veículo"
