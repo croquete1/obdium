@@ -139,7 +139,9 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     if ui.get_native_status().as_str()
         != "CAN 7E8 devolveu uma resposta negativa (código 0x78); resultado descartado."
     {
-        return Err(io::Error::other("PT-PT negative response status smoke failed"));
+        return Err(io::Error::other(
+            "PT-PT negative response status smoke failed",
+        ));
     }
     ui.set_native_status_key(UiStatus::NativeDisconnected);
 
@@ -165,7 +167,9 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     if ui.get_native_status().as_str()
         != "CAN 7E8 returned a negative response (code 0x78); result discarded."
     {
-        return Err(io::Error::other("English negative response status smoke failed"));
+        return Err(io::Error::other(
+            "English negative response status smoke failed",
+        ));
     }
     ui.set_native_status_source("".into());
     ui.set_native_status_code("".into());
@@ -461,7 +465,9 @@ fn native_failure_status(failure: DiagnosticSessionFailure) -> (UiStatus, String
         DiagnosticSessionFailure::Disconnected => UiStatus::NativeFailureDisconnected,
         DiagnosticSessionFailure::ProbeRequired => UiStatus::NativeFailureProbeRequired,
         DiagnosticSessionFailure::UnsupportedProtocol => UiStatus::NativeFailureUnsupportedProtocol,
-        DiagnosticSessionFailure::UnsupportedMeasurement => UiStatus::NativeFailureUnsupportedMeasurement,
+        DiagnosticSessionFailure::UnsupportedMeasurement => {
+            UiStatus::NativeFailureUnsupportedMeasurement
+        }
         DiagnosticSessionFailure::UnresolvedLiveScale => UiStatus::NativeFailureUnresolvedScale,
         DiagnosticSessionFailure::NoData => UiStatus::NativeFailureNoData,
         DiagnosticSessionFailure::TransportFailure => UiStatus::NativeFailureTransport,
@@ -474,7 +480,11 @@ fn native_failure_status(failure: DiagnosticSessionFailure) -> (UiStatus, String
             source_text = diagnostic_view::source_text(source);
             UiStatus::NativeFailureUnexpectedSource
         }
-        DiagnosticSessionFailure::UnexpectedService { source, expected, actual } => {
+        DiagnosticSessionFailure::UnexpectedService {
+            source,
+            expected,
+            actual,
+        } => {
             source_text = diagnostic_view::source_text(source);
             code_text = format!("0x{actual:02X}");
             expected_text = format!("0x{expected:02X}");
