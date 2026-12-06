@@ -133,13 +133,22 @@ def named_nodes(application: object) -> list[tuple[str, object]]:
     except GLib.Error as error:
         raise atspi_failure("clear_cache", "application", error) from error
 
+    pending = deque([(application, 0, "application")])
     named: list[tuple[str, object]] = []
-    for index, node in enumerate(accessible_tree(application)):
+    while pending:
+        if len(named) + len(pending) > MAX_TREE_NODES:
+            raise RuntimeError("AT-SPI tree exceeded the 256-node smoke-test limit")
+        node, depth, path = pending.popleft()
         try:
             name = node.get_name() or ""
         except GLib.Error as error:
-            raise atspi_failure("get_name", f"tree index {index}", error) from error
+            raise atspi_failure("get_name", path, error) from error
         named.append((name, node))
+        if depth < MAX_TREE_DEPTH:
+            for index, child in children_of(node, path):
+                if len(named) + len(pending) >= MAX_TREE_NODES:
+                    raise RuntimeError("AT-SPI tree exceeded the 256-node smoke-test limit")
+                pending.append((child, depth + 1, f"{path}/{index}"))
     return named
 
 
@@ -219,12 +228,43 @@ def wait_for_accepted_sample(
     deadline: float,
     *,
     down: bool,
+    desktop: object | None = None,
+    process: subprocess.Popen[bytes] | None = None,
 ) -> None:
     required = {SYNTHETIC_RPM_NAME, f"Synthetic sample #{sequence}"}
     observed_names: set[str] = set()
     scrolled = False
+    recovered = False
     while time.monotonic() < deadline:
-        observed_names = {name for name, _ in named_nodes(application) if name}
+        try:
+            observed_names = {name for name, _ in named_nodes(application) if name}
+        except RuntimeError as failure:
+            # named_nodes retains the original GLib error as its explicit cause.
+            error = failure.__cause__
+            if (
+                recovered
+                or desktop is None
+                or process is None
+                or not isinstance(error, GLib.Error)
+                or error.domain != "atspi_error"
+                or error.code != 0
+                or error.message != "The application no longer exists"
+                or process.poll() is not None
+                or time.monotonic() >= deadline
+            ):
+                raise
+            fresh = find_application(desktop, process.pid)
+            if (
+                fresh is None
+                or fresh.get_child_count() < 1
+                or process.poll() is not None
+                or time.monotonic() >= deadline
+            ):
+                raise
+            recovered = True
+            application = fresh
+            print(f"AT-SPI discarded unavailable sample snapshot: {failure}", file=sys.stderr)
+            continue
         if sequence == 1 and "Synthetic sample #2" in observed_names:
             raise AssertionError("Second sample appeared before keyboard activation")
         if required <= observed_names:
@@ -255,7 +295,7 @@ def wait_for_button(
             if current == name and node.get_role() == Atspi.Role.PUSH_BUTTON
         ]
         if len(matches) > 1:
-            raise AssertionError(f"AT-SPI exposed duplicate buttons named {name!r}")
+            raise DuplicateButtonError(f"AT-SPI exposed duplicate buttons named {name!r}")
         if matches:
             states = matches[0].get_state_set()
             is_enabled = states.contains(Atspi.StateType.ENABLED)
@@ -265,6 +305,37 @@ def wait_for_button(
     raise TimeoutError(
         f"AT-SPI button {name!r} did not reach its expected enabled state"
     )
+
+
+class DuplicateButtonError(AssertionError):
+    """A snapshot exposes more than one matching button."""
+
+
+def wait_for_transition_button(
+    application: object,
+    name: str,
+    deadline: float,
+    *,
+    desktop: object,
+    process: subprocess.Popen[bytes],
+) -> object:
+    try:
+        return wait_for_button(application, name, deadline, enabled=True)
+    except DuplicateButtonError as error:
+        # The layout changes on activation. Discard the complete snapshot,
+        # allow one fresh traversal of the same process, and require uniqueness.
+        if process.poll() is not None or time.monotonic() >= deadline:
+            raise
+        fresh = find_application(desktop, process.pid)
+        if (
+            fresh is None
+            or fresh.get_child_count() < 1
+            or process.poll() is not None
+            or time.monotonic() >= deadline
+        ):
+            raise
+        print(f"AT-SPI discarded duplicate transition snapshot: {error}", file=sys.stderr)
+        return wait_for_button(fresh, name, deadline, enabled=True)
 
 
 def require_keyboard_focusable(button: object, name: str) -> None:
@@ -612,11 +683,12 @@ def run(executable: Path) -> int:
         stage = "activate synthetic demo"
         send_space_key()
         wait_for_accessible_name(application, ACTIVE_DEMO_NAME, interaction_deadline)
-        end_demo = wait_for_button(
+        end_demo = wait_for_transition_button(
             application,
             END_DEMO_NAME,
             interaction_deadline,
-            enabled=True,
+            desktop=desktop,
+            process=process,
         )
         require_keyboard_focusable(end_demo, END_DEMO_NAME)
         stage = "verify active top combo box"
@@ -678,6 +750,8 @@ def run(executable: Path) -> int:
             2,
             sample_interaction_deadline,
             down=False,
+            desktop=desktop,
+            process=process,
         )
         stage = "final process liveness"
         if process.poll() is not None:
