@@ -536,12 +536,50 @@ def wait_for_button_state(
     raise TimeoutError(f"{state_description} did not reach {name!r}")
 
 
-def wait_for_accessible_name(application: object, name: str, deadline: float) -> None:
+def wait_for_accessible_name(
+    application: object,
+    name: str,
+    deadline: float,
+    *,
+    desktop: object,
+    process: subprocess.Popen[bytes],
+) -> object:
+    recovered = False
     while time.monotonic() < deadline:
-        application.clear_cache()
-        names = {node.get_name() or "" for node in accessible_tree(application)}
+        try:
+            names = {current for current, _ in named_nodes(application) if current}
+        except RuntimeError as failure:
+            # An invalidated descendant can disappear while the demo layout
+            # changes. Do not treat a partial enumeration as evidence.
+            error = failure.__cause__
+            if (
+                recovered
+                or not isinstance(error, GLib.Error)
+                or error.domain != "atspi_error"
+                or error.code != 0
+                or error.message != "The application no longer exists"
+                or not str(failure).startswith((
+                    "AT-SPI get_child_count failed at application/0/",
+                    "AT-SPI get_name failed at application/0/",
+                ))
+                or process.poll() is not None
+                or time.monotonic() >= deadline
+            ):
+                raise
+            fresh = find_application(desktop, process.pid)
+            if (
+                fresh is None
+                or fresh.get_child_count() < 1
+                or process.poll() is not None
+                or time.monotonic() >= deadline
+            ):
+                raise
+            recovered = True
+            application = fresh
+            print(f"AT-SPI discarded invalidated demo snapshot: {failure}", file=sys.stderr)
+            continue
         if name in names:
-            return
+            return application
         time.sleep(0.05)
     raise TimeoutError(f"AT-SPI tree did not expose {name!r}")
 
@@ -682,7 +720,13 @@ def run(executable: Path) -> int:
         )
         stage = "activate synthetic demo"
         send_space_key()
-        wait_for_accessible_name(application, ACTIVE_DEMO_NAME, interaction_deadline)
+        application = wait_for_accessible_name(
+            application,
+            ACTIVE_DEMO_NAME,
+            interaction_deadline,
+            desktop=desktop,
+            process=process,
+        )
         end_demo = wait_for_transition_button(
             application,
             END_DEMO_NAME,
