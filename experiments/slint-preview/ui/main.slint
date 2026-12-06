@@ -229,43 +229,6 @@ export component PreviewWindow inherits Window {
                 wrap: word-wrap;
             }
             Text {
-                text: @tr("Vehicle identification");
-                font-size: 18px;
-            }
-            Text {
-                text: @tr("VIN reads are explicit and remain only in this session.");
-                wrap: word-wrap;
-            }
-            Button {
-                text: @tr("Read VIN once");
-                enabled: root.vin-read-available;
-                accessible-role: button;
-                accessible-label: self.text;
-                clicked => { root.read-vin(); }
-            }
-            Text {
-                visible: root.vin-result-present && root.vin-no-data;
-                text: @tr("No VIN data reported by the adapter");
-                wrap: word-wrap;
-            }
-            Text {
-                visible: !root.vin-result-present;
-                text: @tr("No VIN read in this session");
-                wrap: word-wrap;
-            }
-            for reply in root.vin-replies: VerticalBox {
-                spacing: 4px;
-                Text { text: @tr("ECU") + " " + reply.source; }
-                Text { text: @tr("VIN") + ": " + reply.value; }
-            }
-            for source in root.vin-missing-sources: Text {
-                text: source + ": " + @tr("No reply");
-            }
-            Text {
-                visible: root.vin-result-present;
-                text: @tr("Observation age") + ": " + root.vin-age-value + " " + (root.vin-age-singular ? @tr("second ago") : @tr("seconds ago"));
-            }
-            Text {
                 text: root.demo-status;
                 wrap: word-wrap;
             }
@@ -450,6 +413,43 @@ export component PreviewWindow inherits Window {
                 accessible-role: button;
                 accessible-label: self.text;
                 clicked => { root.cancel-operation(); }
+            }
+            Text {
+                text: @tr("Vehicle identification");
+                font-size: 18px;
+            }
+            Text {
+                text: @tr("VIN reads are explicit and remain only in this session.");
+                wrap: word-wrap;
+            }
+            Button {
+                text: @tr("Read VIN once");
+                enabled: root.vin-read-available;
+                accessible-role: button;
+                accessible-label: self.text;
+                clicked => { root.read-vin(); }
+            }
+            Text {
+                visible: root.vin-result-present && root.vin-no-data;
+                text: @tr("No VIN data reported by the adapter");
+                wrap: word-wrap;
+            }
+            Text {
+                visible: !root.vin-result-present;
+                text: @tr("No VIN read in this session");
+                wrap: word-wrap;
+            }
+            for reply in root.vin-replies: VerticalBox {
+                spacing: 4px;
+                Text { text: @tr("ECU") + " " + reply.source; }
+                Text { text: @tr("VIN") + ": " + reply.value; }
+            }
+            for source in root.vin-missing-sources: Text {
+                text: source + ": " + @tr("No reply");
+            }
+            Text {
+                visible: root.vin-result-present;
+                text: @tr("Observation age") + ": " + root.vin-age-value + " " + (root.vin-age-singular ? @tr("second ago") : @tr("seconds ago"));
             }
             Text {
                 text: @tr("Vehicle access starts only after Connect. Reads are explicit and one-shot. No automatic polling, retry, ECU writes or database writes.");
