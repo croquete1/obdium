@@ -138,12 +138,41 @@ def wait_for_accepted_sample(
     deadline: float,
     *,
     down: bool,
+    desktop: object | None = None,
+    process: subprocess.Popen[bytes] | None = None,
 ) -> None:
     required = {SYNTHETIC_RPM_NAME, f"Synthetic sample #{sequence}"}
     observed_names: set[str] = set()
     steps = 0
+    recovered = False
     while time.monotonic() < deadline:
-        observed_names = {current for current, _ in named_nodes(application) if current}
+        try:
+            observed_names = {current for current, _ in named_nodes(application) if current}
+        except GLib.Error as error:
+            # Discard the incomplete snapshot, never the sample assertions.
+            if (
+                recovered
+                or desktop is None
+                or process is None
+                or error.domain != "atspi_error"
+                or error.code != 0
+                or error.message != "The application no longer exists"
+                or process.poll() is not None
+                or time.monotonic() >= deadline
+            ):
+                raise
+            fresh = find_application(desktop, process.pid)
+            if (
+                fresh is None
+                or fresh.get_child_count() < 1
+                or process.poll() is not None
+                or time.monotonic() >= deadline
+            ):
+                raise
+            recovered = True
+            application = fresh
+            print(f"AT-SPI discarded unavailable sample snapshot: {error}", file=sys.stderr)
+            continue
         if required <= observed_names:
             return
         if steps < MAX_ACCESSIBLE_NAME_SCROLL_STEPS:
@@ -567,6 +596,8 @@ def run(executable: Path) -> int:
             2,
             sample_interaction_deadline,
             down=False,
+            desktop=desktop,
+            process=process,
         )
 
         stage = "final process liveness"
