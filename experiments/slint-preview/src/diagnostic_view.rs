@@ -151,6 +151,136 @@ fn preferred_live_unit(pid: LivePid, preferences: UnitPreferences) -> Unit {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LiveDisplayKind {
+    NoValidatedReadings,
+    Value,
+    InvalidMeasurement,
+    NoReply,
+    UnverifiedScale,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LiveDisplayRow {
+    pub source: String,
+    pub value: String,
+    pub unit: String,
+    pub kind: LiveDisplayKind,
+}
+
+pub(crate) fn live_pid_index(pid: LivePid) -> i32 {
+    match pid {
+        LivePid::EngineLoad => 0,
+        LivePid::CoolantTemperature => 1,
+        LivePid::EngineSpeed => 2,
+        LivePid::VehicleSpeed => 3,
+        LivePid::IntakeAirTemperature => 4,
+        LivePid::ManifoldAbsolutePressure => 5,
+        LivePid::MassAirFlow => 6,
+        LivePid::ThrottlePosition => 7,
+    }
+}
+
+pub(crate) fn live_display_rows(
+    read: &LiveRead,
+    preferences: UnitPreferences,
+) -> Vec<LiveDisplayRow> {
+    if read.pid.requires_verified_ecu_scale() {
+        return vec![LiveDisplayRow {
+            source: String::new(),
+            value: String::new(),
+            unit: String::new(),
+            kind: LiveDisplayKind::UnverifiedScale,
+        }];
+    }
+    let canonical_unit = canonical_live_unit(read.pid);
+    let unit = preferred_live_unit(read.pid, preferences);
+    let mut rows = Vec::new();
+    if read.readings.is_empty() {
+        rows.push(LiveDisplayRow {
+            source: String::new(),
+            value: String::new(),
+            unit: String::new(),
+            kind: LiveDisplayKind::NoValidatedReadings,
+        });
+    }
+    for reading in &read.readings {
+        let source = source_text(reading.source);
+        if reading.value.unit != canonical_unit {
+            rows.push(LiveDisplayRow {
+                source,
+                value: String::new(),
+                unit: String::new(),
+                kind: LiveDisplayKind::InvalidMeasurement,
+            });
+            continue;
+        }
+        let value = Scalar::new(reading.value.value, reading.value.unit, Some(preferences));
+        if value.unit == unit && value.value.is_finite() {
+            rows.push(LiveDisplayRow {
+                source,
+                value: value.value.to_string(),
+                unit: unit.as_str().to_string(),
+                kind: LiveDisplayKind::Value,
+            });
+        } else {
+            rows.push(LiveDisplayRow {
+                source,
+                value: String::new(),
+                unit: String::new(),
+                kind: LiveDisplayKind::InvalidMeasurement,
+            });
+        }
+    }
+    for &source in &read.missing_sources {
+        rows.push(LiveDisplayRow {
+            source: source_text(source),
+            value: String::new(),
+            unit: String::new(),
+            kind: LiveDisplayKind::NoReply,
+        });
+    }
+    rows
+}
+
+fn format_synthetic_live_read(read: &LiveRead, preferences: UnitPreferences) -> String {
+    let label = match read.pid {
+        LivePid::EngineLoad => "Engine load",
+        LivePid::CoolantTemperature => "Coolant temperature",
+        LivePid::ManifoldAbsolutePressure => "Intake manifold absolute pressure",
+        LivePid::EngineSpeed => "Engine speed",
+        LivePid::VehicleSpeed => "Vehicle speed",
+        LivePid::IntakeAirTemperature => "Intake air temperature",
+        LivePid::MassAirFlow => "Mass air flow",
+        LivePid::ThrottlePosition => "Throttle position",
+    };
+    if read.pid.requires_verified_ecu_scale() {
+        return format!("{label} — unavailable: per-ECU scale has not been verified");
+    }
+    let mut lines = vec![format!("{label} — observed responses")];
+    for row in live_display_rows(read, preferences) {
+        match row.kind {
+            LiveDisplayKind::NoValidatedReadings => {
+                lines.push("No validated ECU readings".into());
+            }
+            LiveDisplayKind::Value => {
+                lines.push(format!("{}: {} {}", row.source, row.value, row.unit));
+            }
+            LiveDisplayKind::InvalidMeasurement => {
+                lines.push(format!("{}: invalid measurement", row.source));
+            }
+            LiveDisplayKind::NoReply => lines.push(format!("{}: no reply", row.source)),
+            LiveDisplayKind::UnverifiedScale => {
+                lines.push(
+                    "Measurement unavailable until its ECU-specific scale is verified".into(),
+                );
+            }
+        }
+    }
+    lines.join("\n")
+}
+
+#[cfg(test)]
 fn format_live_read(read: &LiveRead, preferences: UnitPreferences) -> String {
     let label = match read.pid {
         LivePid::EngineLoad => "Engine load",
@@ -165,27 +295,25 @@ fn format_live_read(read: &LiveRead, preferences: UnitPreferences) -> String {
     if read.pid.requires_verified_ecu_scale() {
         return format!("{label} — unavailable: per-ECU scale has not been verified");
     }
-    let canonical_unit = canonical_live_unit(read.pid);
-    let unit = preferred_live_unit(read.pid, preferences);
     let mut lines = vec![format!("{label} — observed responses")];
-    if read.readings.is_empty() {
-        lines.push("No validated ECU readings".into());
-    }
-    for reading in &read.readings {
-        let source = source_text(reading.source);
-        if reading.value.unit != canonical_unit {
-            lines.push(format!("{source}: invalid measurement"));
-            continue;
+    for row in live_display_rows(read, preferences) {
+        match row.kind {
+            LiveDisplayKind::NoValidatedReadings => {
+                lines.push("No validated ECU readings".into());
+            }
+            LiveDisplayKind::Value => {
+                lines.push(format!("{}: {} {}", row.source, row.value, row.unit));
+            }
+            LiveDisplayKind::InvalidMeasurement => {
+                lines.push(format!("{}: invalid measurement", row.source));
+            }
+            LiveDisplayKind::NoReply => lines.push(format!("{}: no reply", row.source)),
+            LiveDisplayKind::UnverifiedScale => {
+                lines.push(
+                    "Measurement unavailable until its ECU-specific scale is verified".into(),
+                );
+            }
         }
-        let value = Scalar::new(reading.value.value, reading.value.unit, Some(preferences));
-        if value.unit == unit && value.value.is_finite() {
-            lines.push(format!("{source}: {} {}", value.value, unit.as_str()));
-        } else {
-            lines.push(format!("{source}: invalid measurement"));
-        }
-    }
-    for &source in &read.missing_sources {
-        lines.push(format!("{}: no reply", source_text(source)));
     }
     lines.join("\n")
 }
@@ -237,13 +365,6 @@ pub(crate) fn live_pid_label(pid: LivePid) -> &'static str {
 
 pub(crate) fn observed_capability_detail(snapshot: &CapabilitySnapshot) -> String {
     format_capabilities(snapshot, "Observed PID 00 capability responses")
-}
-
-pub(crate) fn observed_live_detail(read: &LiveRead, preferences: UnitPreferences) -> String {
-    format!(
-        "OBSERVED RESPONSE — not a liveness guarantee\n{}",
-        format_live_read(read, preferences)
-    )
 }
 
 fn chart_number(value: f32) -> String {
@@ -314,12 +435,28 @@ fn chart_path(samples: &[LiveHistorySample]) -> String {
 
 pub(crate) struct LiveChartSeries {
     pub source: String,
-    pub summary: String,
+    pub sample_count: String,
+    pub sample_singular: bool,
+    pub minimum: String,
+    pub maximum: String,
+    pub latest: String,
+    pub unit: String,
+    pub age_seconds: String,
+    pub age_singular: bool,
     pub commands: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LiveChartInstruction {
+    SelectMeasurement,
+    NoSuccessfulReads,
+    TrendAvailable,
+}
+
 pub(crate) struct LiveChartView {
-    pub instruction: String,
+    pub instruction: LiveChartInstruction,
+    pub capacity_reached: bool,
+    pub conversion_failed: bool,
     pub series: Vec<LiveChartSeries>,
 }
 
@@ -332,7 +469,9 @@ pub(crate) fn observed_live_chart(
 ) -> LiveChartView {
     let Some(pid) = pid else {
         return LiveChartView {
-            instruction: "Select a reported-supported measurement to view its read history.".into(),
+            instruction: LiveChartInstruction::SelectMeasurement,
+            capacity_reached: false,
+            conversion_failed: false,
             series: Vec::new(),
         };
     };
@@ -369,35 +508,28 @@ pub(crate) fn observed_live_chart(
         let age = now.saturating_duration_since(latest.observed_at).as_secs();
         let unit = latest.unit.as_str();
         let count = samples.len();
-        let sample_label = if count == 1 { "sample" } else { "samples" };
         chart_series.push(LiveChartSeries {
             source: source_text(series.source),
-            summary: format!(
-                "{count} {sample_label}; min {} {unit}; max {} {unit}; latest {} {unit} ({age}s ago)",
-                chart_number(minimum),
-                chart_number(maximum),
-                chart_number(latest.value),
-            ),
+            sample_count: count.to_string(),
+            sample_singular: count == 1,
+            minimum: chart_number(minimum),
+            maximum: chart_number(maximum),
+            latest: chart_number(latest.value),
+            unit: unit.to_string(),
+            age_seconds: age.to_string(),
+            age_singular: age == 1,
             commands: chart_path(&samples),
         });
     }
-    let mut instruction = if chart_series.is_empty() {
-        "No successful reads yet. Request the same value again to build a trend.".into()
+    let instruction = if chart_series.is_empty() {
+        LiveChartInstruction::NoSuccessfulReads
     } else {
-        String::from(
-            "Trend from explicit one-shot reads. Each ECU has its own vertical scale; points run oldest to newest.",
-        )
+        LiveChartInstruction::TrendAvailable
     };
-    if history.capacity_reached() {
-        instruction.push_str(" History capacity reached; some ECU/PID series may be omitted.");
-    }
-    if conversion_failed {
-        instruction.push_str(
-            " A trend was omitted because its stored unit or converted value was invalid.",
-        );
-    }
     LiveChartView {
         instruction,
+        capacity_reached: history.capacity_reached(),
+        conversion_failed,
         series: chart_series,
     }
 }
@@ -580,7 +712,7 @@ pub(crate) fn synthetic_diagnostic_preview() -> String {
     };
     format!(
         "SYNTHETIC EXAMPLES — not vehicle data\n{}\n{}",
-        format_live_read(&read, UnitPreferences::default()),
+        format_synthetic_live_read(&read, UnitPreferences::default()),
         synthetic_capability_preview()
     )
 }
@@ -754,10 +886,15 @@ mod tests {
             }],
             missing_sources: vec![EcuSource::Can11(0x7E9)],
         };
-        let live_detail = observed_live_detail(&live, UnitPreferences::default());
-        assert!(live_detail.starts_with("OBSERVED RESPONSE"));
-        assert!(live_detail.contains("CAN 7E8: 0 km/h"));
-        assert!(live_detail.contains("CAN 7E9: no reply"));
+        let live_rows = live_display_rows(&live, UnitPreferences::default());
+        assert_eq!(live_pid_index(live.pid), 3);
+        assert_eq!(live_rows.len(), 2);
+        assert_eq!(live_rows[0].kind, LiveDisplayKind::Value);
+        assert_eq!(live_rows[0].source, "CAN 7E8");
+        assert_eq!(live_rows[0].value, "0");
+        assert_eq!(live_rows[0].unit, "km/h");
+        assert_eq!(live_rows[1].kind, LiveDisplayKind::NoReply);
+        assert_eq!(live_rows[1].source, "CAN 7E9");
 
         let service = DtcService::Permanent;
         let dtcs = DtcRead {
@@ -846,8 +983,13 @@ mod tests {
                 }],
                 missing_sources: Vec::new(),
             };
-            assert!(format_live_read(&read, UnitPreferences::default())
-                .contains(&format!("CAN 18DAF110: {expected}")));
+            let rows = live_display_rows(&read, UnitPreferences::default());
+            let (expected_value, expected_unit) = expected.split_once(' ').unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].kind, LiveDisplayKind::Value);
+            assert_eq!(rows[0].source, "CAN 18DAF110");
+            assert_eq!(rows[0].value, expected_value);
+            assert_eq!(rows[0].unit, expected_unit);
         }
     }
 
@@ -866,10 +1008,9 @@ mod tests {
             }],
             missing_sources: Vec::new(),
         };
-        let speed_detail = format_live_read(&speed_read, preferences);
-        assert!(speed_detail.contains("CAN 7E8: 62."));
-        assert!(speed_detail.contains("mph"));
-        assert!(!speed_detail.contains("km/h"));
+        let speed_rows = live_display_rows(&speed_read, preferences);
+        assert!(speed_rows[0].value.starts_with("62."));
+        assert_eq!(speed_rows[0].unit, "mph");
         assert_eq!(speed_read.readings[0].value.unit, Unit::KilometersPerHour);
 
         let temperature_read = LiveRead {
@@ -881,9 +1022,9 @@ mod tests {
             }],
             missing_sources: Vec::new(),
         };
-        let temperature_detail = format_live_read(&temperature_read, preferences);
-        assert!(temperature_detail.contains("CAN 7E8: 32 °F"));
-        assert!(!temperature_detail.contains("°C"));
+        let temperature_rows = live_display_rows(&temperature_read, preferences);
+        assert_eq!(temperature_rows[0].value, "32");
+        assert_eq!(temperature_rows[0].unit, "°F");
 
         let start = std::time::Instant::now();
         let mut history = LiveHistory::default();
@@ -908,9 +1049,10 @@ mod tests {
             start + std::time::Duration::from_secs(2),
             preferences,
         );
-        assert!(speed_chart.series[0]
-            .summary
-            .contains("min 0.0 mph; max 62.1 mph; latest 62.1 mph"));
+        assert_eq!(speed_chart.series[0].minimum, "0.0");
+        assert_eq!(speed_chart.series[0].maximum, "62.1");
+        assert_eq!(speed_chart.series[0].latest, "62.1");
+        assert_eq!(speed_chart.series[0].unit, "mph");
 
         let temperature_sample = |value| LiveRead {
             pid: LivePid::CoolantTemperature,
@@ -936,9 +1078,10 @@ mod tests {
             start + std::time::Duration::from_secs(4),
             preferences,
         );
-        assert!(temperature_chart.series[0]
-            .summary
-            .contains("min 32.0 °F; max 212.0 °F; latest 212.0 °F"));
+        assert_eq!(temperature_chart.series[0].minimum, "32.0");
+        assert_eq!(temperature_chart.series[0].maximum, "212.0");
+        assert_eq!(temperature_chart.series[0].latest, "212.0");
+        assert_eq!(temperature_chart.series[0].unit, "°F");
     }
 
     #[test]
@@ -957,10 +1100,15 @@ mod tests {
             missing_sources: vec![missing_source],
         };
 
-        let detail = format_live_read(&iat_read, preferences);
-        assert!(detail.contains("CAN 7E8: 68 °F"));
-        assert!(detail.contains("CAN 7E9: no reply"));
-        assert!(!detail.contains("68 °C"));
+        let rows = live_display_rows(&iat_read, preferences);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].kind, LiveDisplayKind::Value);
+        assert_eq!(rows[0].source, "CAN 7E8");
+        assert_eq!(rows[0].value, "68");
+        assert_eq!(rows[0].unit, "°F");
+        assert_eq!(rows[1].source, "CAN 7E9");
+        assert_eq!(rows[1].kind, LiveDisplayKind::NoReply);
+        assert!(rows[1].value.is_empty());
         assert_eq!(iat_read.readings[0].value.unit, Unit::Celsius);
 
         let wrong_unit_read = LiveRead {
@@ -972,9 +1120,11 @@ mod tests {
             }],
             missing_sources: Vec::new(),
         };
-        let wrong_unit_detail = format_live_read(&wrong_unit_read, preferences);
-        assert!(wrong_unit_detail.contains("CAN 7E8: invalid measurement"));
-        assert!(!wrong_unit_detail.contains("CAN 7E8: 32 °F"));
+        let rows = live_display_rows(&wrong_unit_read, preferences);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].kind, LiveDisplayKind::InvalidMeasurement);
+        assert_eq!(rows[0].source, "CAN 7E8");
+        assert!(rows[0].value.is_empty());
 
         let start = std::time::Instant::now();
         let iat_sample = |value| LiveRead {
@@ -1010,9 +1160,10 @@ mod tests {
             preferences,
         );
         assert_eq!(chart.series.len(), 1);
-        assert!(chart.series[0]
-            .summary
-            .contains("min 32.0 °F; max 68.0 °F; latest 68.0 °F"));
+        assert_eq!(chart.series[0].minimum, "32.0");
+        assert_eq!(chart.series[0].maximum, "68.0");
+        assert_eq!(chart.series[0].latest, "68.0");
+        assert_eq!(chart.series[0].unit, "°F");
     }
 
     #[test]
@@ -1031,10 +1182,12 @@ mod tests {
                 missing_sources: Vec::new(),
             };
 
-            let detail = format_live_read(&read, preferences);
-
-            assert!(detail.contains("CAN 7E8: invalid measurement"));
-            assert!(!detail.contains("CAN 7E8: 32 °F"));
+            let rows = live_display_rows(&read, preferences);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].kind, LiveDisplayKind::InvalidMeasurement);
+            assert_eq!(rows[0].source, "CAN 7E8");
+            assert!(rows[0].value.is_empty());
+            assert!(rows[0].unit.is_empty());
         }
     }
 
@@ -1056,10 +1209,35 @@ mod tests {
                 }],
                 missing_sources: Vec::new(),
             };
+            let rows = live_display_rows(&read, preferences);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].kind, LiveDisplayKind::UnverifiedScale);
+            assert!(rows[0].source.is_empty());
+            assert!(rows[0].value.is_empty());
+            assert!(rows[0].unit.is_empty());
             let detail = format_live_read(&read, preferences);
             assert!(detail.contains("unavailable: per-ECU scale has not been verified"));
             assert!(!detail.contains("100 kPa"));
             assert!(!detail.contains("50 g/s"));
+        }
+    }
+
+    #[test]
+    fn live_pid_indices_match_all_native_heading_translations() {
+        for (index, pid) in [
+            LivePid::EngineLoad,
+            LivePid::CoolantTemperature,
+            LivePid::EngineSpeed,
+            LivePid::VehicleSpeed,
+            LivePid::IntakeAirTemperature,
+            LivePid::ManifoldAbsolutePressure,
+            LivePid::MassAirFlow,
+            LivePid::ThrottlePosition,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(live_pid_index(pid), index as i32);
         }
     }
 
@@ -1092,19 +1270,23 @@ mod tests {
             start + std::time::Duration::from_secs(10),
             UnitPreferences::default(),
         );
-        assert!(chart
-            .instruction
-            .contains("Each ECU has its own vertical scale"));
+        assert_eq!(chart.instruction, LiveChartInstruction::TrendAvailable);
         assert_eq!(chart.series.len(), 2);
         assert_eq!(chart.series[0].source, "CAN 7E8");
-        assert!(chart.series[0].summary.contains("2 samples"));
-        assert!(chart.series[0]
-            .summary
-            .contains("min 0.0 RPM; max 1000.0 RPM; latest 1000.0 RPM (8s ago)"));
+        assert_eq!(chart.series[0].sample_count, "2");
+        assert!(!chart.series[0].sample_singular);
+        assert_eq!(chart.series[0].minimum, "0.0");
+        assert_eq!(chart.series[0].maximum, "1000.0");
+        assert_eq!(chart.series[0].latest, "1000.0");
+        assert_eq!(chart.series[0].unit, "RPM");
+        assert_eq!(chart.series[0].age_seconds, "8");
+        assert!(!chart.series[0].age_singular);
         assert!(chart.series[0].commands.starts_with("M "));
         assert_eq!(chart.series[0].commands.matches("M ").count(), 1);
         assert_eq!(chart.series[1].source, "CAN 7E9");
-        assert!(chart.series[1].summary.contains("1 sample"));
+        assert_eq!(chart.series[1].sample_count, "1");
+        assert!(chart.series[1].sample_singular);
+        assert_eq!(chart.series[1].age_seconds, "7");
         assert!(chart.series[1].commands.contains("M "));
         assert_eq!(chart.series[1].commands.matches("M ").count(), 2);
     }
@@ -1118,16 +1300,18 @@ mod tests {
             std::time::Instant::now(),
             UnitPreferences::default(),
         );
-        assert!(empty.instruction.contains("No successful reads yet"));
+        assert_eq!(empty.instruction, LiveChartInstruction::NoSuccessfulReads);
         assert!(empty.series.is_empty());
-        assert!(observed_live_chart(
-            &history,
-            None,
-            std::time::Instant::now(),
-            UnitPreferences::default(),
-        )
-        .instruction
-        .contains("Select a reported-supported measurement"));
+        assert_eq!(
+            observed_live_chart(
+                &history,
+                None,
+                std::time::Instant::now(),
+                UnitPreferences::default(),
+            )
+            .instruction,
+            LiveChartInstruction::SelectMeasurement
+        );
     }
 
     #[test]
@@ -1196,8 +1380,9 @@ mod tests {
             UnitPreferences::default(),
         );
         assert!(chart.series.is_empty());
-        assert!(chart.instruction.contains("No successful reads yet"));
-        assert!(chart.instruction.contains("History capacity reached"));
+        assert_eq!(chart.instruction, LiveChartInstruction::NoSuccessfulReads);
+        assert!(chart.capacity_reached);
+        assert!(!chart.conversion_failed);
     }
 
     #[test]
@@ -1207,10 +1392,11 @@ mod tests {
             readings: Vec::new(),
             missing_sources: vec![EcuSource::Can11(0x7E9)],
         };
-        let text = format_live_read(&read, UnitPreferences::default());
-        assert!(text.contains("No validated ECU readings"));
-        assert!(text.contains("CAN 7E9: no reply"));
-        assert!(!text.contains("0 RPM"));
+        let rows = live_display_rows(&read, UnitPreferences::default());
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].kind, LiveDisplayKind::NoValidatedReadings);
+        assert_eq!(rows[1].kind, LiveDisplayKind::NoReply);
+        assert_eq!(rows[1].source, "CAN 7E9");
         for value in [
             Scalar::new(0.0, Unit::NoData, None),
             Scalar::new(f32::NAN, Unit::RPM, None),
@@ -1220,10 +1406,43 @@ mod tests {
                 value,
                 payload: Vec::new(),
             }];
-            let text = format_live_read(&read, UnitPreferences::default());
-            assert!(text.contains("CAN 7E8: invalid measurement"));
-            assert!(!text.contains("0 RPM"));
+            let rows = live_display_rows(&read, UnitPreferences::default());
+            assert_eq!(rows.len(), 2);
+            assert_eq!(rows[0].kind, LiveDisplayKind::InvalidMeasurement);
+            assert_eq!(rows[0].source, "CAN 7E8");
+            assert!(rows[0].value.is_empty());
+            assert_eq!(rows[1].kind, LiveDisplayKind::NoReply);
+            assert_eq!(rows[1].source, "CAN 7E9");
         }
+    }
+
+    #[test]
+    fn live_chart_reports_failed_display_unit_conversion_without_values() {
+        let start = std::time::Instant::now();
+        let mut history = LiveHistory::default();
+        let read = LiveRead {
+            pid: LivePid::CoolantTemperature,
+            readings: vec![EcuLiveReading {
+                source: EcuSource::Can11(0x7E8),
+                value: Scalar::new(f32::MAX, Unit::Celsius, None),
+                payload: Vec::new(),
+            }],
+            missing_sources: Vec::new(),
+        };
+        history.record(&read, start);
+        let mut preferences = UnitPreferences::default();
+        preferences.set_temp(Unit::Fahrenheit);
+
+        let chart = observed_live_chart(
+            &history,
+            Some(LivePid::CoolantTemperature),
+            start + std::time::Duration::from_secs(1),
+            preferences,
+        );
+
+        assert!(chart.series.is_empty());
+        assert!(chart.conversion_failed);
+        assert_eq!(chart.instruction, LiveChartInstruction::NoSuccessfulReads);
     }
 
     #[test]
