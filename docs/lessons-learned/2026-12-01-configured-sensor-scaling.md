@@ -1,0 +1,7 @@
+# Configured sensor scaling — 2026-12-01
+
+AUTO-013 / #21 / #33. Stacked on #103 at 54a24768 to retain its exact-head CI.
+References: SAE J1979 MAY2007 tables B60/B61, https://old.autonerdz.com/yabbfiles/Attachments/1979v3.pdf#page=144 ; corroboration for MAP/MAF in ISO 15031-5:2006 https://studylib.net/doc/27478766/iso-15031-5%255b1%255d . Historical edition only; current J1979-DA compliance not established. PDF text retrieved, page image retrieval redirected. Independent code; no copied tables.
+- Offline CAN decoder applies PID 4F or 50 configuration only to the same exact source ECU, validates both replies and equal responder sets, preserves original words and configuration; explicit zero uses original PID scale, missing configuration is an error. PID 50 reserved bytes must be zero in this profile. No unsupported-PID fallback without separate verified support evidence.
+- MAP, MAF, oxygen ratio, voltage, offset-binary current and commanded ratio. Default divisors preserve original PID definitions, nonzero maxima use edition-specific denominators. Seven synthetic regression functions test examples, boundaries, source separation, missing/extra ECU, wrong payloads and reserved fields. No live calls, new dependencies or automatic changes to old scalar getters.
+- Caller MUST establish same vehicle/session/protocol and correct profile. No actual session ownership, measurement freshness, native integration or physical validation. Pinned formatter/CI/review pending.
