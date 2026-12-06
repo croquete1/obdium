@@ -15,7 +15,8 @@ use crate::{connect_obd, track_data, OBD};
 use obdium::dicts::{PidInfo, PID_INFOS};
 use obdium::scalar::UnitPreferences;
 use obdium::vin::VIN;
-use obdium::{Command, PAUSE_OBD_COUNT};
+use obdium::{Command, RuntimePaths, PAUSE_OBD_COUNT};
+use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -54,6 +55,13 @@ fn collect_pid_catalog(obd: &Arc<Mutex<OBD>>) -> Vec<PidInfo> {
     println!("Supported pids: {supported_pids_info:?}");
 
     supported_pids_info
+}
+
+fn set_request_recording(obd: &mut OBD, checked: bool, selected_path: Option<String>) {
+    match selected_path.filter(|path| Path::new(path).is_absolute()) {
+        Some(path) => obd.record_requests(checked, path),
+        None => obd.record_requests_to_default(checked),
+    }
 }
 
 pub fn listen_track_custom_pid(window: &Arc<WebviewWindow>) {
@@ -115,11 +123,14 @@ pub fn listen_send_ports(window: &Arc<WebviewWindow>) {
 }
 
 // TODO: This is an eye sore.
-pub fn listen_decode_vin(window: &WebviewWindow) {
+pub fn listen_decode_vin(window: &WebviewWindow, runtime_paths: RuntimePaths) {
     let window_arc = Arc::new(window.clone());
     let window_clone = Arc::clone(&window_arc);
     window_clone.listen("decode-vin", move |event| {
-        let vin = match VIN::new(event.payload().replace("\"", "")) {
+        let vin = match VIN::new_with_database_path(
+            event.payload().replace("\"", ""),
+            runtime_paths.vpic_database(),
+        ) {
             Ok(vin) => vin,
             Err(err) => {
                 // emit error
@@ -195,7 +206,7 @@ pub fn listen_decode_vin(window: &WebviewWindow) {
     });
 }
 
-pub fn listen_connect_elm(window: &Arc<WebviewWindow>) {
+pub fn listen_connect_elm(window: &Arc<WebviewWindow>, runtime_paths: RuntimePaths) {
     let window_arc = Arc::new(window.clone());
     let window_clone = Arc::clone(&window_arc);
 
@@ -237,6 +248,7 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>) {
             connect_payload.serial_port,
             connect_payload.baud_rate,
             connect_payload.protocol,
+            runtime_paths.clone(),
         );
 
         if let Some(obd) = obd {
@@ -361,12 +373,7 @@ pub fn listen_change_obd_settings(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<O
         let mut obd = obd_arc.lock().unwrap();
         match setting.t_id.as_str() {
             "record-responses" => {
-                if let Some(path) = setting.data {
-                    println!("record response has a path: {path}");
-                    obd.record_requests(setting.checked, path);
-                } else {
-                    obd.record_requests(setting.checked, "./data/requests.json".into());
-                }
+                set_request_recording(&mut obd, setting.checked, setting.data);
             }
             "replay-responses" => obd.replay_requests(setting.checked),
             // Freeze-frame selection is unavailable until snapshot identity is validated.
@@ -556,4 +563,71 @@ pub fn do_send_connection_status(
 
     println!("connection status: {conn_status:?}");
     let _ = window.emit("connection-status", conn_status);
+}
+
+#[cfg(test)]
+mod record_path_tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_TEMP_DIR: AtomicU64 = AtomicU64::new(0);
+
+    fn unique_temp_dir() -> PathBuf {
+        let sequence = NEXT_TEMP_DIR.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!(
+            "obdium-record-path-{}-{sequence}",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn relative_frontend_fallback_records_in_app_data() {
+        let root = unique_temp_dir();
+        let app_data_dir = root.join("user-data");
+        let runtime_paths = RuntimePaths::new(root.join("resources"), &app_data_dir).unwrap();
+        runtime_paths.ensure_app_data_dir().unwrap();
+        let default_path = runtime_paths.requests_log();
+        let relative_path = PathBuf::from(format!(
+            "obdium-relative-recording-{}.json",
+            std::process::id()
+        ));
+        assert!(!relative_path.exists(), "relative test path already exists");
+        let mut obd = OBD::new_with_runtime_paths(runtime_paths);
+
+        set_request_recording(
+            &mut obd,
+            true,
+            Some(relative_path.to_string_lossy().into_owned()),
+        );
+
+        let wrote_relative_path = relative_path.exists();
+        if wrote_relative_path {
+            std::fs::remove_file(&relative_path).unwrap();
+        }
+        assert!(default_path.is_file());
+        assert!(!wrote_relative_path);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn absolute_file_dialog_path_remains_supported() {
+        let root = unique_temp_dir();
+        let app_data_dir = root.join("user-data");
+        let runtime_paths = RuntimePaths::new(root.join("resources"), &app_data_dir).unwrap();
+        runtime_paths.ensure_app_data_dir().unwrap();
+        let selected_path = root.join("selected.json");
+        let obd_default_path = runtime_paths.requests_log();
+        let mut obd = OBD::new_with_runtime_paths(runtime_paths);
+
+        set_request_recording(
+            &mut obd,
+            true,
+            Some(selected_path.to_string_lossy().into_owned()),
+        );
+
+        assert!(selected_path.is_file());
+        assert!(!obd_default_path.exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
