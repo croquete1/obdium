@@ -152,8 +152,72 @@ def named_nodes(application: object) -> list[tuple[str, object]]:
     return named
 
 
-def require_combo_labels(application: object, required: set[str]) -> None:
-    named = named_nodes(application)
+class TransitionSnapshots:
+    """Bounded, read-only snapshot recovery during an explicit UI transition."""
+
+    def __init__(
+        self,
+        application: object,
+        desktop: object,
+        process: subprocess.Popen[bytes],
+        *,
+        recoveries: int,
+    ) -> None:
+        self.application = application
+        self.desktop = desktop
+        self.process = process
+        self.remaining = recoveries
+
+    def read(self, deadline: float) -> list[tuple[str, object]]:
+        try:
+            return named_nodes(self.application)
+        except RuntimeError as failure:
+            error = failure.__cause__
+            if (
+                self.remaining <= 0
+                or not isinstance(error, GLib.Error)
+                or error.domain != "atspi_error"
+                or error.code != 0
+                or error.message != "The application no longer exists"
+                or not str(failure).startswith((
+                    "AT-SPI get_child_count failed at application/0/",
+                    "AT-SPI get_name failed at application/0/",
+                ))
+                or self.process.poll() is not None
+                or time.monotonic() >= deadline
+            ):
+                raise
+            fresh = find_application(self.desktop, self.process.pid)
+            if (
+                fresh is None
+                or fresh.get_child_count() < 1
+                or self.process.poll() is not None
+                or time.monotonic() >= deadline
+            ):
+                raise
+            self.remaining -= 1
+            self.application = fresh
+            print(f"AT-SPI discarded invalidated transition snapshot: {failure}", file=sys.stderr)
+            # A second failure propagates. No actions, scroll or deadline reset.
+            return named_nodes(fresh)
+
+
+def read_names(
+    application: object,
+    deadline: float,
+    reader: TransitionSnapshots | None,
+) -> list[tuple[str, object]]:
+    return reader.read(deadline) if reader is not None else named_nodes(application)
+
+
+def require_combo_labels(
+    application: object,
+    required: set[str],
+    *,
+    reader: TransitionSnapshots | None = None,
+    deadline: float = 0.0,
+) -> None:
+    named = read_names(application, deadline, reader)
     visible_names = {name for name, _ in named if name}
     observed_labels = {
         name
@@ -199,8 +263,9 @@ def wait_for_visible_name(
     deadline: float,
     *,
     down: bool,
+    reader: TransitionSnapshots | None = None,
 ) -> list[object]:
-    named = named_nodes(application)
+    named = read_names(application, deadline, reader)
     matches = [node for current, node in named if current == name]
     if matches:
         return matches
@@ -209,7 +274,7 @@ def wait_for_visible_name(
     if time.monotonic() < deadline:
         scroll_view(window_id, down=down)
         if time.monotonic() < deadline:
-            named = named_nodes(application)
+            named = read_names(application, deadline, reader)
             matches = [node for current, node in named if current == name]
             if matches:
                 return matches
@@ -228,43 +293,13 @@ def wait_for_accepted_sample(
     deadline: float,
     *,
     down: bool,
-    desktop: object | None = None,
-    process: subprocess.Popen[bytes] | None = None,
+    reader: TransitionSnapshots | None = None,
 ) -> None:
     required = {SYNTHETIC_RPM_NAME, f"Synthetic sample #{sequence}"}
     observed_names: set[str] = set()
     scrolled = False
-    recovered = False
     while time.monotonic() < deadline:
-        try:
-            observed_names = {name for name, _ in named_nodes(application) if name}
-        except RuntimeError as failure:
-            # named_nodes retains the original GLib error as its explicit cause.
-            error = failure.__cause__
-            if (
-                recovered
-                or desktop is None
-                or process is None
-                or not isinstance(error, GLib.Error)
-                or error.domain != "atspi_error"
-                or error.code != 0
-                or error.message != "The application no longer exists"
-                or process.poll() is not None
-                or time.monotonic() >= deadline
-            ):
-                raise
-            fresh = find_application(desktop, process.pid)
-            if (
-                fresh is None
-                or fresh.get_child_count() < 1
-                or process.poll() is not None
-                or time.monotonic() >= deadline
-            ):
-                raise
-            recovered = True
-            application = fresh
-            print(f"AT-SPI discarded unavailable sample snapshot: {failure}", file=sys.stderr)
-            continue
+        observed_names = {name for name, _ in read_names(application, deadline, reader) if name}
         if sequence == 1 and "Synthetic sample #2" in observed_names:
             raise AssertionError("Second sample appeared before keyboard activation")
         if required <= observed_names:
@@ -286,12 +321,12 @@ def wait_for_button(
     deadline: float,
     *,
     enabled: bool | None = None,
+    reader: TransitionSnapshots | None = None,
 ) -> object:
     while time.monotonic() < deadline:
-        application.clear_cache()
         matches = [
             node
-            for current, node in named_nodes(application)
+            for current, node in read_names(application, deadline, reader)
             if current == name and node.get_role() == Atspi.Role.PUSH_BUTTON
         ]
         if len(matches) > 1:
@@ -318,9 +353,10 @@ def wait_for_transition_button(
     *,
     desktop: object,
     process: subprocess.Popen[bytes],
+    reader: TransitionSnapshots,
 ) -> object:
     try:
-        return wait_for_button(application, name, deadline, enabled=True)
+        return wait_for_button(application, name, deadline, enabled=True, reader=reader)
     except DuplicateButtonError as error:
         # The layout changes on activation. Discard the complete snapshot,
         # allow one fresh traversal of the same process, and require uniqueness.
@@ -335,7 +371,8 @@ def wait_for_transition_button(
         ):
             raise
         print(f"AT-SPI discarded duplicate transition snapshot: {error}", file=sys.stderr)
-        return wait_for_button(fresh, name, deadline, enabled=True)
+        reader.application = fresh
+        return wait_for_button(fresh, name, deadline, enabled=True, reader=reader)
 
 
 def require_keyboard_focusable(button: object, name: str) -> None:
@@ -518,13 +555,14 @@ def wait_for_button_state(
     expected_state: Atspi.StateType,
     state_description: str,
     deadline: float,
+    *,
+    reader: TransitionSnapshots | None = None,
 ) -> object:
     while time.monotonic() < deadline:
-        application.clear_cache()
         matches = [
             node
-            for node in accessible_tree(application)
-            if node.get_role() == Atspi.Role.PUSH_BUTTON and node.get_name() == name
+            for current, node in read_names(application, deadline, reader)
+            if current == name and node.get_role() == Atspi.Role.PUSH_BUTTON
         ]
         if len(matches) != 1:
             raise AssertionError(
@@ -541,45 +579,12 @@ def wait_for_accessible_name(
     name: str,
     deadline: float,
     *,
-    desktop: object,
-    process: subprocess.Popen[bytes],
+    reader: TransitionSnapshots,
 ) -> object:
-    recovered = False
     while time.monotonic() < deadline:
-        try:
-            names = {current for current, _ in named_nodes(application) if current}
-        except RuntimeError as failure:
-            # An invalidated descendant can disappear while the demo layout
-            # changes. Do not treat a partial enumeration as evidence.
-            error = failure.__cause__
-            if (
-                recovered
-                or not isinstance(error, GLib.Error)
-                or error.domain != "atspi_error"
-                or error.code != 0
-                or error.message != "The application no longer exists"
-                or not str(failure).startswith((
-                    "AT-SPI get_child_count failed at application/0/",
-                    "AT-SPI get_name failed at application/0/",
-                ))
-                or process.poll() is not None
-                or time.monotonic() >= deadline
-            ):
-                raise
-            fresh = find_application(desktop, process.pid)
-            if (
-                fresh is None
-                or fresh.get_child_count() < 1
-                or process.poll() is not None
-                or time.monotonic() >= deadline
-            ):
-                raise
-            recovered = True
-            application = fresh
-            print(f"AT-SPI discarded invalidated demo snapshot: {failure}", file=sys.stderr)
-            continue
+        names = {current for current, _ in read_names(application, deadline, reader) if current}
         if name in names:
-            return application
+            return reader.application
         time.sleep(0.05)
     raise TimeoutError(f"AT-SPI tree did not expose {name!r}")
 
@@ -720,12 +725,12 @@ def run(executable: Path) -> int:
         )
         stage = "activate synthetic demo"
         send_space_key()
+        demo_reader = TransitionSnapshots(application, desktop, process, recoveries=2)
         application = wait_for_accessible_name(
             application,
             ACTIVE_DEMO_NAME,
             interaction_deadline,
-            desktop=desktop,
-            process=process,
+            reader=demo_reader,
         )
         end_demo = wait_for_transition_button(
             application,
@@ -733,10 +738,14 @@ def run(executable: Path) -> int:
             interaction_deadline,
             desktop=desktop,
             process=process,
+            reader=demo_reader,
         )
         require_keyboard_focusable(end_demo, END_DEMO_NAME)
         stage = "verify active top combo box"
-        require_combo_labels(application, REQUIRED_ACTIVE_TOP_COMBO_NAMES)
+        require_combo_labels(
+            application, REQUIRED_ACTIVE_TOP_COMBO_NAMES,
+            reader=demo_reader, deadline=interaction_deadline,
+        )
         active_controls_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS
         for name in sorted(REQUIRED_ACTIVE_BOTTOM_COMBO_NAMES):
             stage = f"find active lower combo box name {name!r}"
@@ -746,6 +755,7 @@ def run(executable: Path) -> int:
                 name,
                 active_controls_deadline,
                 down=True,
+                reader=demo_reader,
             )
             stage = f"verify active lower combo box role {name!r}"
             if not any(
@@ -763,6 +773,7 @@ def run(executable: Path) -> int:
             1,
             sample_deadline,
             down=False,
+            reader=demo_reader,
         )
         # The active demo inserts several rows before this button in the scroll view.
         stage = "find active sample button"
@@ -772,6 +783,7 @@ def run(executable: Path) -> int:
             READ_SAMPLE_NAME,
             sample_deadline,
             enabled=True,
+            reader=demo_reader,
         )
         require_keyboard_focusable(sample_button, READ_SAMPLE_NAME)
         sample_interaction_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS
@@ -783,10 +795,14 @@ def run(executable: Path) -> int:
             Atspi.StateType.FOCUSED,
             "keyboard focus",
             sample_interaction_deadline,
+            reader=demo_reader,
         )
         if not focused_sample.get_state_set().contains(Atspi.StateType.ENABLED):
             raise AssertionError("focused synthetic sample button is not enabled")
         run_xdotool("key", "--clearmodifiers", "Return")
+        sample_reader = TransitionSnapshots(
+            demo_reader.application, desktop, process, recoveries=1,
+        )
         stage = "find second accepted synthetic sample"
         wait_for_accepted_sample(
             application,
@@ -794,8 +810,7 @@ def run(executable: Path) -> int:
             2,
             sample_interaction_deadline,
             down=False,
-            desktop=desktop,
-            process=process,
+            reader=sample_reader,
         )
         stage = "final process liveness"
         if process.poll() is not None:
