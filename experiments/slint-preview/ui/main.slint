@@ -11,6 +11,98 @@ struct EcuVinRow {
     value: string,
 }
 
+export enum UiStatus {
+    none,
+    core-disconnected,
+    core-unexpected-connected,
+    native-disconnected,
+    native-connecting,
+    native-connected-needs-probe,
+    native-probing,
+    native-probe-complete,
+    native-probe-unsupported-protocol,
+    native-reading,
+    native-read-complete,
+    native-disconnecting,
+    native-operation-failed,
+    native-cancelling,
+    native-waiting-for-shutdown,
+    native-worker-unavailable,
+    native-invalid-state,
+    native-busy,
+    native-sequence-exhausted,
+    native-missing-capability-snapshot,
+    native-unsupported-protocol,
+    native-unsupported-measurement,
+    native-unresolved-live-scale,
+    native-unsupported-readiness,
+    native-failure-connection,
+    native-failure-invalid-connection,
+    native-failure-adapter-unavailable,
+    native-failure-disconnected,
+    native-failure-probe-required,
+    native-failure-unsupported-protocol,
+    native-failure-unsupported-measurement,
+    native-failure-unresolved-scale,
+    native-failure-no-data,
+    native-failure-transport,
+    native-failure-negative-response,
+    native-failure-unexpected-source,
+    native-failure-unexpected-service,
+    native-failure-invalid-payload,
+    native-failure-invalid-response,
+    native-failure-timed-out,
+    native-failure-worker-unavailable,
+    native-failure-worker-busy,
+    native-failure-request-limit,
+    native-failure-stale-response,
+    native-capability-probe-required,
+    native-shutdown-retrying,
+    native-shutdown-stopping,
+    port-not-scanned,
+    port-scanning,
+    port-start-failed,
+    port-no-results,
+    port-scan-complete,
+    port-enumeration-failed,
+    port-worker-unavailable,
+    selection-none,
+    selection-changed,
+    selection-disconnect-before-select,
+    selection-invalid,
+    selection-validated,
+    selection-stop-demo-first,
+    selection-validate-before-connect,
+    selection-connection-requested,
+    demo-sample-requested,
+    demo-worker-busy,
+    demo-worker-unavailable,
+    demo-sample-failed,
+    demo-stopped,
+    demo-disconnect-first,
+    demo-start-failed,
+    preferences-snapshot-loaded,
+    preferences-snapshot-missing,
+    preferences-storage-unavailable,
+    preferences-snapshot-corrupt,
+    preferences-read-failed,
+    preferences-file-too-large,
+    preferences-malformed,
+    preferences-version-unsupported,
+    preferences-values-invalid,
+    preferences-backup-unavailable,
+    preferences-write-failed,
+    language-english-saved,
+    language-portuguese-saved,
+    language-english-temporary,
+    language-portuguese-temporary,
+    language-english-change-failed,
+    language-portuguese-change-failed,
+    language-saved-preference-invalid,
+    language-saved-preference-unavailable,
+    language-saved-locale-unavailable,
+}
+
 export component PreviewWindow inherits Window {
     title: @tr("OBDium | Slint preview");
     preferred-width: 720px;
@@ -22,13 +114,22 @@ export component PreviewWindow inherits Window {
     in property <bool> sample-available: false;
     in property <string> rpm-text: @tr("Unavailable");
     in property <string> sample-identity: "";
-    in property <string> core-status: @tr("Core: not initialized");
-    in property <string> demo-status: "";
+    in property <int> port-count: 0;
+    in property <UiStatus> core-status-key: UiStatus.core-disconnected;
+    out property <string> core-status: core-status-text(root.core-status-key);
+    in property <UiStatus> demo-status-key: UiStatus.none;
+    out property <string> demo-status: demo-status-text(root.demo-status-key);
     in property <bool> preferences-import-available: false;
     in property <bool> preferences-backup-available: false;
-    in property <string> preferences-status: @tr("Preference migration is unavailable");
+    in property <UiStatus> preferences-status-key: UiStatus.preferences-storage-unavailable;
+    out property <string> preferences-status: preferences-status-text(root.preferences-status-key);
+    in property <string> preferences-detail: "";
     in-out property <bool> restore-preferences-confirmed: false;
-    in property <string> native-status: @tr("Native session: disconnected");
+    in property <UiStatus> native-status-key: UiStatus.native-disconnected;
+    in property <string> native-status-source: "";
+    in property <string> native-status-code: "";
+    in property <string> native-status-expected: "";
+    out property <string> native-status: native-status-text(root.native-status-key, root.native-status-source, root.native-status-code, root.native-status-expected);
     in property <bool> native-active: false;
     in property <bool> connection-ready: false;
     in property <bool> probe-available: false;
@@ -61,14 +162,315 @@ export component PreviewWindow inherits Window {
     in property <string> dtc-detail: "";
     callback inspect-dtc(int);
     in property <bool> port-scan-available: false;
-    in property <string> port-status: @tr("Serial ports not scanned");
+    in property <UiStatus> port-status-key: UiStatus.port-not-scanned;
+    out property <string> port-status: port-status-text(root.port-status-key, root.port-count);
+    in property <string> port-detail: "";
     in property <[string]> port-names;
     in-out property <int> port-index: -1;
     in property <bool> selection-available: false;
-    in-out property <string> selection-status: @tr("No connection target selected");
+    in-out property <UiStatus> selection-status-key: UiStatus.selection-none;
+    out property <string> selection-status: selection-status-text(root.selection-status-key);
+    in-out property <string> selection-detail: "";
     in-out property <int> language-index: 0;
-    in property <string> language-status: "";
+    in property <UiStatus> language-status-key: UiStatus.none;
+    out property <string> language-status: language-status-text(root.language-status-key);
     out property <string> localization-probe: @tr("Native desktop migration preview");
+
+    pure function core-status-text(status: UiStatus) -> string {
+        if (status == UiStatus.core-disconnected) {
+            return @tr("Core: initialized, disconnected");
+        }
+        if (status == UiStatus.core-unexpected-connected) {
+            return @tr("Core: unexpected connected state");
+        }
+        return "";
+    }
+
+    pure function preferences-status-text(status: UiStatus) -> string {
+        if (status == UiStatus.preferences-snapshot-loaded) {
+            return @tr("Preference snapshot loaded");
+        }
+        if (status == UiStatus.preferences-snapshot-missing) {
+            return @tr("No imported preference snapshot is stored");
+        }
+        if (status == UiStatus.preferences-storage-unavailable) {
+            return @tr("Preference storage is unavailable");
+        }
+        if (status == UiStatus.preferences-snapshot-corrupt) {
+            return @tr("Saved preferences are corrupt; existing files were preserved. Restore a valid backup if available.");
+        }
+        if (status == UiStatus.preferences-read-failed) {
+            return @tr("Could not read the saved preference snapshot");
+        }
+        if (status == UiStatus.preferences-file-too-large) {
+            return @tr("The preference file exceeds the allowed size limit");
+        }
+        if (status == UiStatus.preferences-malformed) {
+            return @tr("The preference file is not valid JSON");
+        }
+        if (status == UiStatus.preferences-version-unsupported) {
+            return @tr("The preference format or version is unsupported");
+        }
+        if (status == UiStatus.preferences-values-invalid) {
+            return @tr("The preference file contains invalid values");
+        }
+        if (status == UiStatus.preferences-backup-unavailable) {
+            return @tr("No valid preference backup is available");
+        }
+        if (status == UiStatus.preferences-write-failed) {
+            return @tr("Preferences could not be saved; the previous file was preserved");
+        }
+        return "";
+    }
+
+    pure function language-status-text(status: UiStatus) -> string {
+        if (status == UiStatus.language-english-saved) {
+            return @tr("Language saved: English");
+        }
+        if (status == UiStatus.language-portuguese-saved) {
+            return @tr("Language saved: Portuguese (Portugal)");
+        }
+        if (status == UiStatus.language-english-temporary) {
+            return @tr("Language changed for this session; it could not be saved");
+        }
+        if (status == UiStatus.language-portuguese-temporary) {
+            return @tr("Portuguese (Portugal) is active for this session; the preference could not be saved");
+        }
+        if (status == UiStatus.language-english-change-failed) {
+            return @tr("Language could not be changed; the previous language remains active");
+        }
+        if (status == UiStatus.language-portuguese-change-failed) {
+            return @tr("The language could not be changed; Portuguese (Portugal) remains active");
+        }
+        if (status == UiStatus.language-saved-preference-invalid) {
+            return @tr("Saved language preference is invalid; its file was preserved. English is active.");
+        }
+        if (status == UiStatus.language-saved-preference-unavailable) {
+            return @tr("Could not load the saved language. English is active until it can be recovered.");
+        }
+        if (status == UiStatus.language-saved-locale-unavailable) {
+            return @tr("Saved language is unavailable; English is active.");
+        }
+        return "";
+    }
+
+    pure function native-status-text(status: UiStatus, source: string, code: string, expected: string) -> string {
+        if (status == UiStatus.native-failure-connection) {
+            return @tr("Adapter connection failed; ECU communication was not established.");
+        }
+        if (status == UiStatus.native-failure-invalid-connection) {
+            return @tr("Adapter connection request was rejected; validate the selection again.");
+        }
+        if (status == UiStatus.native-failure-adapter-unavailable) {
+            return @tr("Selected adapter is no longer available.");
+        }
+        if (status == UiStatus.native-failure-disconnected) {
+            return @tr("Adapter is disconnected; probe capabilities before reading.");
+        }
+        if (status == UiStatus.native-failure-probe-required) {
+            return @tr("Capability probe required; no diagnostic result was accepted.");
+        }
+        if (status == UiStatus.native-failure-unsupported-protocol) {
+            return @tr("Native reads support classic CAN only.");
+        }
+        if (status == UiStatus.native-failure-unsupported-measurement) {
+            return @tr("This ECU did not report the measurement as supported.");
+        }
+        if (status == UiStatus.native-failure-unresolved-scale) {
+            return @tr("Measurement is unavailable until its ECU-specific scale is verified.");
+        }
+        if (status == UiStatus.native-failure-no-data) {
+            return @tr("Adapter or ECU reported NO DATA; no zero value was recorded.");
+        }
+        if (status == UiStatus.native-failure-transport) {
+            return @tr("Diagnostic transport failed; the result was discarded and the session closed.");
+        }
+        if (status == UiStatus.native-failure-negative-response) {
+            return @tr("{} returned a negative response (code {}); result discarded.", source, code);
+        }
+        if (status == UiStatus.native-failure-unexpected-source) {
+            return @tr("Unexpected ECU {}; response rejected.", source);
+        }
+        if (status == UiStatus.native-failure-unexpected-service) {
+            return @tr("{} returned service {}; expected {}. Response rejected.", source, code, expected);
+        }
+        if (status == UiStatus.native-failure-invalid-payload) {
+            return @tr("{} response payload failed validation; result discarded.", source);
+        }
+        if (status == UiStatus.native-failure-invalid-response) {
+            return @tr("Diagnostic response could not be validated; result discarded.");
+        }
+        if (status == UiStatus.native-failure-timed-out) {
+            return @tr("Diagnostic operation timed out; result discarded and session closed.");
+        }
+        if (status == UiStatus.native-failure-worker-unavailable) {
+            return @tr("Native diagnostic worker unavailable; no result is current.");
+        }
+        if (status == UiStatus.native-failure-worker-busy) {
+            return @tr("Native diagnostic worker was busy; session closed.");
+        }
+        if (status == UiStatus.native-failure-request-limit) {
+            return @tr("Diagnostic request limit reached; reconnect required.");
+        }
+        if (status == UiStatus.native-failure-stale-response) {
+            return @tr("Late or mismatched response discarded; session closed.");
+        }
+        if (status == UiStatus.native-capability-probe-required) {
+            return @tr("Probe capabilities again before another read");
+        }
+        if (status == UiStatus.native-disconnected) {
+            return @tr("Native session: disconnected; no vehicle communication observed");
+        }
+        if (status == UiStatus.native-connecting) {
+            return @tr("Connecting to the selected adapter; ECU communication is not verified");
+        }
+        if (status == UiStatus.native-connected-needs-probe) {
+            return @tr("Adapter configured; ECU communication is not verified. Probe explicitly.");
+        }
+        if (status == UiStatus.native-probing) {
+            return @tr("Reading protocol and PID capabilities once…");
+        }
+        if (status == UiStatus.native-probe-complete) {
+            return @tr("Capability responses observed; this does not guarantee current vehicle liveness");
+        }
+        if (status == UiStatus.native-probe-unsupported-protocol) {
+            return @tr("Capability responses observed; native live reads support classic CAN only");
+        }
+        if (status == UiStatus.native-reading) {
+            return @tr("Waiting for the requested read-only response…");
+        }
+        if (status == UiStatus.native-read-complete) {
+            return @tr("Response observed; probe again before another read. This is not a complete vehicle health report");
+        }
+        if (status == UiStatus.native-disconnecting) {
+            return @tr("Closing adapter session and clearing observed results…");
+        }
+        if (status == UiStatus.native-operation-failed) {
+            return @tr("Operation failed; results cleared and the adapter session is closed");
+        }
+        if (status == UiStatus.native-cancelling) {
+            return @tr("Cancelling the operation and closing the adapter session…");
+        }
+        if (status == UiStatus.native-waiting-for-shutdown) {
+            return @tr("Waiting for the native worker to stop before closing…");
+        }
+        if (status == UiStatus.native-worker-unavailable) {
+            return @tr("Native diagnostic worker unavailable; no result is current");
+        }
+        if (status == UiStatus.native-invalid-state) {
+            return @tr("Request rejected in the current session state");
+        }
+        if (status == UiStatus.native-busy) {
+            return @tr("Native diagnostic worker is busy");
+        }
+        if (status == UiStatus.native-sequence-exhausted) {
+            return @tr("Session request limit reached; reconnect required");
+        }
+        if (status == UiStatus.native-missing-capability-snapshot) {
+            return @tr("Probe capabilities before reading");
+        }
+        if (status == UiStatus.native-unsupported-protocol) {
+            return @tr("Native live reads support classic CAN only");
+        }
+        if (status == UiStatus.native-unsupported-measurement) {
+            return @tr("Measurement was not reported as supported");
+        }
+        if (status == UiStatus.native-unresolved-live-scale) {
+            return @tr("Measurement is unavailable until its ECU-specific scale is verified");
+        }
+        if (status == UiStatus.native-unsupported-readiness) {
+            return @tr("No responding ECU reported readiness PID 01 as supported");
+        }
+        if (status == UiStatus.native-shutdown-retrying) {
+            return @tr("Worker stopped; retrying desktop shutdown safely…");
+        }
+        if (status == UiStatus.native-shutdown-stopping) {
+            return @tr("Stopping the native worker before closing; please wait…");
+        }
+        return "";
+    }
+
+    pure function port-status-text(status: UiStatus, port-count: int) -> string {
+        if (status == UiStatus.port-not-scanned) {
+            return @tr("Serial ports not scanned");
+        }
+        if (status == UiStatus.port-scanning) {
+            return @tr("Enumerating serial ports…");
+        }
+        if (status == UiStatus.port-start-failed) {
+            return @tr("Could not start port discovery");
+        }
+        if (status == UiStatus.port-no-results) {
+            return @tr("No serial ports reported");
+        }
+        if (status == UiStatus.port-scan-complete) {
+            return @tr("Serial-port scan complete: {} result(s); adapter and vehicle remain unverified.", port-count);
+        }
+        if (status == UiStatus.port-enumeration-failed) {
+            return @tr("Could not enumerate serial ports");
+        }
+        if (status == UiStatus.port-worker-unavailable) {
+            return @tr("Port discovery worker unavailable");
+        }
+        return "";
+    }
+
+    pure function selection-status-text(status: UiStatus) -> string {
+        if (status == UiStatus.selection-none) {
+            return @tr("No connection target selected");
+        }
+        if (status == UiStatus.selection-changed) {
+            return @tr("Selection changed; validate again");
+        }
+        if (status == UiStatus.selection-disconnect-before-select) {
+            return @tr("Disconnect the active adapter before selecting another");
+        }
+        if (status == UiStatus.selection-invalid) {
+            return @tr("Invalid or unavailable selection");
+        }
+        if (status == UiStatus.selection-validated) {
+            return @tr("Selection validated; no adapter connection has been opened.");
+        }
+        if (status == UiStatus.selection-stop-demo-first) {
+            return @tr("Stop the synthetic demo, then validate the selection again");
+        }
+        if (status == UiStatus.selection-validate-before-connect) {
+            return @tr("Validate the current port selection before connecting");
+        }
+        if (status == UiStatus.selection-connection-requested) {
+            return @tr("Adapter connection requested; ECU communication is not verified");
+        }
+        return "";
+    }
+
+    pure function demo-status-text(status: UiStatus) -> string {
+        if (status == UiStatus.none) {
+            return "";
+        }
+        if (status == UiStatus.demo-sample-requested) {
+            return @tr("Sample requested");
+        }
+        if (status == UiStatus.demo-worker-busy) {
+            return @tr("Demo worker busy; request again");
+        }
+        if (status == UiStatus.demo-worker-unavailable) {
+            return @tr("Demo worker unavailable");
+        }
+        if (status == UiStatus.demo-sample-failed) {
+            return @tr("Could not start sample request");
+        }
+        if (status == UiStatus.demo-stopped) {
+            return @tr("Demo stopped");
+        }
+        if (status == UiStatus.demo-disconnect-first) {
+            return @tr("Disconnect the adapter before starting synthetic demo");
+        }
+        if (status == UiStatus.demo-start-failed) {
+            return @tr("Could not start demo session");
+        }
+        return "";
+    }
+
     callback prepare-connection(int, int, int);
     callback invalidate-connection-selection();
     callback connect-adapter();
@@ -300,6 +702,10 @@ export component PreviewWindow inherits Window {
                 text: root.port-status;
                 wrap: word-wrap;
             }
+            Text {
+                text: root.port-detail;
+                wrap: word-wrap;
+            }
             ComboBox {
                 model: root.port-names;
                 current-index <=> root.port-index;
@@ -307,7 +713,8 @@ export component PreviewWindow inherits Window {
                 accessible-role: combobox;
                 accessible-label: @tr("Serial port");
                 selected(value) => {
-                    root.selection-status = @tr("Selection changed; validate again");
+                    root.selection-status-key = UiStatus.selection-changed;
+                    root.selection-detail = "";
                     root.invalidate-connection-selection();
                 }
             }
@@ -317,7 +724,8 @@ export component PreviewWindow inherits Window {
                 accessible-role: combobox;
                 accessible-label: @tr("Host serial baud rate");
                 selected(value) => {
-                    root.selection-status = @tr("Selection changed; validate again");
+                    root.selection-status-key = UiStatus.selection-changed;
+                    root.selection-detail = "";
                     root.invalidate-connection-selection();
                 }
             }
@@ -327,7 +735,8 @@ export component PreviewWindow inherits Window {
                 accessible-role: combobox;
                 accessible-label: @tr("Vehicle-side OBD protocol");
                 selected(value) => {
-                    root.selection-status = @tr("Selection changed; validate again");
+                    root.selection-status-key = UiStatus.selection-changed;
+                    root.selection-detail = "";
                     root.invalidate-connection-selection();
                 }
             }
@@ -340,6 +749,10 @@ export component PreviewWindow inherits Window {
             }
             Text {
                 text: root.selection-status;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.selection-detail;
                 wrap: word-wrap;
             }
             Text {
@@ -372,6 +785,11 @@ export component PreviewWindow inherits Window {
             }
             Text {
                 text: root.preferences-status;
+                wrap: word-wrap;
+            }
+            Text {
+                visible: root.preferences-detail != "";
+                text: root.preferences-detail;
                 wrap: word-wrap;
             }
             Text { text: @tr("Language"); }

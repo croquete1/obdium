@@ -7,7 +7,13 @@ use std::num::NonZeroU32;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 
-type ScanResult = Result<SerialPortInventory, String>;
+type ScanResult = Result<SerialPortInventory, PortScanError>;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PortScanError {
+    EnumerationFailed,
+    WorkerUnavailable,
+}
 
 pub(crate) struct PortScan {
     result: Receiver<ScanResult>,
@@ -27,8 +33,8 @@ impl PortScan {
         thread::Builder::new()
             .name("obdium-passive-port-scan".into())
             .spawn(move || {
-                let inventory = SerialPortInventory::discover()
-                    .map_err(|_| "Could not enumerate serial ports".to_owned());
+                let inventory =
+                    SerialPortInventory::discover().map_err(|_| PortScanError::EnumerationFailed);
                 let _ = sender.send(inventory);
             })?;
         Ok(Self { result })
@@ -39,7 +45,7 @@ impl PortScan {
             Ok(result) => ScanPoll::Finished(result),
             Err(TryRecvError::Empty) => ScanPoll::Pending,
             Err(TryRecvError::Disconnected) => {
-                ScanPoll::Finished(Err("Port discovery worker unavailable".into()))
+                ScanPoll::Finished(Err(PortScanError::WorkerUnavailable))
             }
         }
     }
@@ -49,9 +55,9 @@ impl PortScan {
 // never this truncated presentation text.
 pub(crate) fn format_names(names: &[String]) -> String {
     if names.is_empty() {
-        return "No serial ports reported".into();
+        return String::new();
     }
-    let preview: Vec<String> = names
+    let mut preview: Vec<String> = names
         .iter()
         .take(3)
         .map(|name| {
@@ -63,17 +69,10 @@ pub(crate) fn format_names(names: &[String]) -> String {
             text
         })
         .collect();
-    let suffix = if names.len() > preview.len() {
-        format!(" (+{} more)", names.len() - preview.len())
-    } else {
-        String::new()
-    };
-    format!(
-        "{} serial port(s), unverified: {}{}",
-        names.len(),
-        preview.join(", "),
-        suffix
-    )
+    if names.len() > preview.len() {
+        preview.push("…".into());
+    }
+    preview.join(", ")
 }
 
 /// Describe vehicle-side protocol separately from the host serial baud rate.
@@ -93,14 +92,14 @@ pub(crate) fn protocol_label(protocol: ObdProtocol) -> &'static str {
 
 fn selection_label(selection: ProtocolSelection) -> &'static str {
     match selection {
-        ProtocolSelection::Automatic => "Automatic (not detected yet)",
+        ProtocolSelection::Automatic => "Auto",
         ProtocolSelection::Manual(protocol) => protocol_label(protocol),
     }
 }
 
 pub(crate) fn format_target(target: &ConnectionTarget) -> String {
     format!(
-        "Selected {}; host serial: {} baud; protocol: {}; no connection opened",
+        "{} · {} Bd · {}",
         target.port(),
         target.baud_rate(),
         selection_label(target.protocol())
@@ -160,7 +159,7 @@ mod tests {
     #[test]
     fn all_protocol_labels_distinguish_vehicle_network_settings() {
         let expected = [
-            "Automatic (not detected yet)",
+            "Auto",
             "SAE J1850 PWM (41.6 kbit/s)",
             "SAE J1850 VPW (10.4 kbit/s)",
             "ISO 9141-2 (5-baud init, 10.4 kbit/s)",
@@ -180,11 +179,8 @@ mod tests {
 
     #[test]
     fn passive_results_never_claim_adapter_or_vehicle_connection() {
-        assert_eq!(format_names(&[]), "No serial ports reported");
-        assert_eq!(
-            format_names(&["COM3".into()]),
-            "1 serial port(s), unverified: COM3"
-        );
+        assert_eq!(format_names(&[]), "");
+        assert_eq!(format_names(&["COM3".into()]), "COM3");
     }
 
     #[test]
@@ -192,7 +188,7 @@ mod tests {
         let names = vec!["x".repeat(500), "COM2".into(), "COM3".into(), "COM4".into()];
         let text = format_names(&names);
         assert!(text.contains('…'));
-        assert!(text.ends_with("(+1 more)"));
+        assert!(text.ends_with("…"));
         assert!(!text.contains("COM4"));
         assert!(text.chars().count() < 150);
     }
@@ -202,17 +198,15 @@ mod tests {
         let (sender, result) = mpsc::sync_channel(1);
         let scan = PortScan { result };
         assert!(matches!(scan.poll(), ScanPoll::Pending));
-        sender
-            .send(Err("Could not enumerate serial ports".into()))
-            .unwrap();
+        sender.send(Err(PortScanError::EnumerationFailed)).unwrap();
         assert!(matches!(
             scan.poll(),
-            ScanPoll::Finished(Err(message)) if message == "Could not enumerate serial ports"
+            ScanPoll::Finished(Err(PortScanError::EnumerationFailed))
         ));
         drop(sender);
         assert!(matches!(
             scan.poll(),
-            ScanPoll::Finished(Err(message)) if message == "Port discovery worker unavailable"
+            ScanPoll::Finished(Err(PortScanError::WorkerUnavailable))
         ));
     }
 }
