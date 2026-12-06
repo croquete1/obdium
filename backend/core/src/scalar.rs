@@ -5,6 +5,8 @@ use std::{
     str::FromStr,
 };
 
+const KILOMETERS_PER_INTERNATIONAL_MILE: f32 = 1.609_344;
+
 #[derive(Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
 pub enum Unit {
     Percent,
@@ -161,13 +163,17 @@ impl Scalar {
             (Kilometers, Meters) => Some(Scalar::new(self.value * 1000.0, Meters, None)),
             (Meters, Kilometers) => Some(Scalar::new(self.value / 1000.0, Kilometers, None)),
 
-            (KilometersPerHour, MilesPerHour) | (Kilometers, Miles) => {
-                Some(Scalar::new(self.value / 1.609, target_unit, None))
-            }
+            (KilometersPerHour, MilesPerHour) | (Kilometers, Miles) => Some(Scalar::new(
+                self.value / KILOMETERS_PER_INTERNATIONAL_MILE,
+                target_unit,
+                None,
+            )),
 
-            (MilesPerHour, KilometersPerHour) | (Miles, Kilometers) => {
-                Some(Scalar::new(self.value * 1.609, target_unit, None))
-            }
+            (MilesPerHour, KilometersPerHour) | (Miles, Kilometers) => Some(Scalar::new(
+                self.value * KILOMETERS_PER_INTERNATIONAL_MILE,
+                target_unit,
+                None,
+            )),
 
             (Kilometers, Feet) => Some(Scalar::new(self.value / 0.0003048, Feet, None)),
             (Feet, Kilometers) => Some(Scalar::new(self.value * 0.0003048, Kilometers, None)),
@@ -339,6 +345,30 @@ mod conversion_tests {
             .expect("reverse conversion");
         assert_eq!(reversed.unit, Unit::Kilometers);
         assert!((reversed.value - 0.3048).abs() < 0.000001);
+    }
+
+    #[test]
+    fn distance_and_speed_conversions_use_the_exact_international_mile() {
+        let speed = Scalar::new(100.0, Unit::KilometersPerHour, None)
+            .convert(Unit::MilesPerHour)
+            .expect("supported speed conversion");
+        assert_eq!(speed.unit, Unit::MilesPerHour);
+        assert!((speed.value - 62.13712).abs() < 0.001);
+
+        let reversed_speed = speed
+            .convert(Unit::KilometersPerHour)
+            .expect("reverse speed conversion");
+        assert!((reversed_speed.value - 100.0).abs() < 0.001);
+
+        let distance = Scalar::new(1.0, Unit::Kilometers, None)
+            .convert(Unit::Miles)
+            .expect("supported distance conversion");
+        assert!((distance.value - 0.6213712).abs() < 0.000001);
+
+        let reversed_distance = Scalar::new(1.0, Unit::Miles, None)
+            .convert(Unit::Kilometers)
+            .expect("reverse distance conversion");
+        assert!((reversed_distance.value - 1.609344).abs() < 0.000001);
     }
 
     #[test]
