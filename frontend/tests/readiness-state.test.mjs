@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
+import { saveJsonExport } from "../scripts/json-export.mjs";
 import { normalizeReadinessTest, readinessLabels, replaceReadinessSnapshot, getReadinessSnapshot, getReadinessSnapshotGuard } from "../scripts/readiness-state.mjs";
 
 test("supported completed and incomplete monitors have distinct states", () => {
@@ -95,9 +96,9 @@ test("production readiness export revalidates after the file picker", async () =
       handler = callback;
     } },
     window: connection,
-    getReadinessSnapshot, getReadinessSnapshotGuard,
+    getReadinessSnapshot, getReadinessSnapshotGuard, saveJsonExport,
     save: () => new Promise((resolve) => { choosePath = resolve; }),
-    writeFile: async (options) => writes.push(options),
+    writeTextFile: async (...args) => writes.push(args),
     addNotification() {},
     console: { error: () => assert.fail("unexpected export failure") },
   });
@@ -119,8 +120,8 @@ test("production readiness export revalidates after the file picker", async () =
   choosePath("/chosen/current.json");
   await pending;
   assert.equal(writes.length, 1);
-  assert.equal(writes[0].path, "/chosen/current.json");
-  assert.equal(JSON.parse(writes[0].contents)[0].status, "complete");
+  assert.equal(writes[0][0], "/chosen/current.json");
+  assert.equal(JSON.parse(writes[0][1])[0].status, "complete");
 });
 
 test("actual readiness listener renders distinct states as literal text", () => {

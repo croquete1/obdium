@@ -1,6 +1,7 @@
 const { emit, listen } = window.__TAURI__.event;
 const { save } = window.__TAURI__.dialog;
-const { writeFile } = window.__TAURI__.fs;
+const { writeTextFile } = window.__TAURI__.fs;
+import { saveJsonExport } from "./json-export.mjs";
 const invoke = window.__TAURI__.invoke;
 import { saveConnectionConfig } from "./settings.js";
 import { createGraphSampler } from "./graph-samples.mjs";
@@ -13,10 +14,19 @@ const obdGrid = document.getElementById("dashboard-cards");
 const terminalOutput = document.getElementById("terminal-output");
 
 export async function exportDtcs(autoSave) {
+  if (!window.connected) {
+    if (!autoSave) addNotification("EXPORT UNAVAILABLE", "Connect and scan for diagnostic trouble codes first.");
+    return;
+  }
 
+  const rows = Array.from(dtcList.childNodes).filter((row) => row.nodeType === 1);
+  const isCurrent = () => {
+    const current = Array.from(dtcList.childNodes).filter((row) => row.nodeType === 1);
+    return window.connected && current.length === rows.length &&
+      current.every((row, index) => row === rows[index]);
+  };
   let totalJSON = [];
-  let path = "./dtc_log.json";
-  dtcList.childNodes.forEach((dtcRow) => {
+  rows.forEach((dtcRow) => {
     if (dtcRow.nodeType == 1) {
       const dtcJSON = {
         category: dtcRow.querySelector("#dtc-category").textContent.trim(),
@@ -31,19 +41,25 @@ export async function exportDtcs(autoSave) {
     }
   });
 
-  if (!autoSave) {
-    path = await save({
-      title: "Save as JSON",
-      defaultPath: "dtc_log.json",
-      filters: [{ name: "JSON", extensions: ["json"] }],
-    });
-
-    if (!path) {
-      return;
-    }
+  if (totalJSON.length === 0) {
+    if (!autoSave) addNotification("EXPORT UNAVAILABLE", "No verified non-empty DTC list is available.");
+    return;
   }
 
-  await writeFile({ path, contents: JSON.stringify(totalJSON, null, 2) });
+  try {
+    await saveJsonExport({
+      data: totalJSON,
+      defaultPath: "dtc_log.json",
+      save,
+      writeTextFile,
+      automatic: autoSave,
+      appDataBaseDir: window.__TAURI__.path.BaseDirectory.AppData,
+      isCurrent,
+    });
+  } catch (error) {
+    addNotification("EXPORT FAILED", "Could not save diagnostic trouble codes.");
+    console.error("DTC export failed", error);
+  }
 }
 
 let connectionAttempt = 0;
@@ -129,6 +145,20 @@ const graphSelections = new Map();
 
 export function stopGraphTracking() {
   activeTrackers.stopAll();
+  for (const graphId of graphSelections.keys()) {
+    try {
+      const graph = Chart.getChart(graphId);
+      if (!graph) continue;
+      graph.data.labels = [];
+      graph.data.datasets.forEach((dataset) => {
+        dataset.data = [];
+      });
+      graph.update();
+    } catch (error) {
+      // A broken chart must not prevent the remaining disconnect cleanup.
+      console.error("Graph cleanup failed", error);
+    }
+  }
 }
 
 export function resumeGraphTracking() {

@@ -493,19 +493,22 @@ const exportButton = document.getElementById("vin-export");
 
 // show vehicle info if no error
 listen("decode-vin-result", (event) => {
-  const data = event.payload;
-  addNotification("VIN DECODING", data.error_msg);
+  const data = event?.payload;
+  exportButton.disabled = true;
+  addNotification("VIN DECODING", data?.error_msg || "VIN information unavailable.");
 
   const container = document.getElementById("vin-container");
   if (!container) {
     return;
   }
 
-  container.innerHTML = "";
+  container.replaceChildren();
+  const requestedVin = document.querySelector(".vin-input").value.trim().toUpperCase();
+  if (typeof data?.vin !== "string" || !requestedVin || data.vin.toUpperCase() !== requestedVin) return;
 
   // show all fields
-  for (const [key, value] of Object.entries(event.payload)) {
-    if (key === "error_msg" || value == "N/A" || value == "-1") continue;
+  for (const [key, value] of Object.entries(data)) {
+    if (key === "error_msg" || typeof value !== "string" || !value.trim() || value === "N/A" || value === "-1") continue;
 
     const name = key.replaceAll("_", " ").toUpperCase();
 
