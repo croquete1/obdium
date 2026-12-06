@@ -36,6 +36,10 @@ impl OBD {
     }
 
     fn enable_request_recording(&mut self, path: std::path::PathBuf) {
+        if self.replay_requests {
+            self.record_requests = false;
+            return;
+        }
         self.record_requests = match open_recording_file(&path).and_then(|file| {
             drop(file);
             read_request_entries(&path).map(|_| ())
@@ -98,38 +102,48 @@ impl OBD {
             Err(_) => return Response::no_data(),
         };
 
-        if contents_json.is_empty() {
+        let payload = request.as_string();
+        let kind = json!(request.command_type());
+        let related: Vec<_> = contents_json
+            .iter()
+            .filter(|value| {
+                value["request"].as_str() == Some(payload.as_str())
+                    && (value["request_type"].is_null() || value["request_type"] == kind)
+                    && value["response"].is_string()
+            })
+            .collect();
+
+        let Some(value) = related.choose(&mut rand::rng()) else {
             return Response::no_data();
-        }
-
-        let mut related_requests = Vec::new();
-        for value in contents_json.iter() {
-            if value["request"] == request.as_string() {
-                related_requests.push(value);
-            }
-        }
-
-        if related_requests.is_empty() {
+        };
+        let Some(raw) = value["response"].as_str() else {
             return Response::no_data();
+        };
+        if *request.command_type() == CommandType::PIDCommand {
+            return self
+                .parse_pid_response(raw)
+                .unwrap_or_else(|_| Response::no_data());
         }
-
-        // Randomly select response to use from related_requests
-        if let Some(value) = related_requests.choose(&mut rand::rng()) {
-            let escaped_response = value["response"].as_str().unwrap_or_default();
-            if value["request_type"] == json!(CommandType::PIDCommand) {
-                return self
-                    .parse_pid_response(escaped_response)
-                    .unwrap_or(Response::no_data());
-            }
-            return Response::new(escaped_response.to_string(), escaped_response.to_string());
-        }
-        Response::no_data()
+        Response::new(raw.to_string(), raw.to_string())
     }
 }
 
 fn read_request_entries(path: &Path) -> io::Result<Vec<Value>> {
+    if !fs::symlink_metadata(path)?.file_type().is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "request recording path is not a regular file",
+        ));
+    }
     let file = File::open(path)?;
-    if file.metadata()?.len() > MAX_REQUEST_RECORDING_BYTES {
+    let metadata = file.metadata()?;
+    if !metadata.file_type().is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "request recording path is not a regular file",
+        ));
+    }
+    if metadata.len() > MAX_REQUEST_RECORDING_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "request recording exceeds its size limit",
@@ -343,5 +357,116 @@ mod tests {
         assert_eq!(initial_mode, 0o600);
         assert_eq!(replaced_mode, 0o600);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    fn fixture(entries: Value) -> (PathBuf, OBD) {
+        let id = NEXT_TEMP_DIR.fetch_add(1, Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("obdium-legacy-replay-{}-{id}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let path = root.join("requests.json");
+        fs::write(&path, serde_json::to_vec(&entries).unwrap()).unwrap();
+        let mut obd = OBD::new();
+        obd.requests_path = path;
+        (root, obd)
+    }
+
+    #[test]
+    fn legacy_pid_record_is_decoded_by_the_requested_type() {
+        let (root, mut obd) = fixture(json!([
+            {"request":"010C","response":"7E8 04 41 0C 1A F8\r"},
+            {"request":"010C","request_type":"ATCommand","response":"wrong type"}
+        ]));
+        obd.replay_requests(true);
+        let response = obd.get_recorded_response(&Command::new_pid(b"010C"));
+        assert_eq!(
+            response.checked_pid_data::<2>(&[0x41, 0x0C]),
+            Ok([0x1A, 0xF8])
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn enabling_replay_never_rewrites_or_creates_the_recording() {
+        let (root, mut obd) = fixture(json!([{"request":"ATI","played":true}]));
+        let path = root.join("requests.json");
+        let before = fs::read(&path).unwrap();
+        obd.replay_requests(true);
+        assert_eq!(fs::read(&path).unwrap(), before);
+        fs::remove_file(&path).unwrap();
+        obd.replay_requests(true);
+        assert!(!path.exists());
+        assert_eq!(
+            obd.get_recorded_response(&Command::new_at(b"ATI"))
+                .formatted_response
+                .as_deref(),
+            Some("NO DATA")
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn replay_cannot_enable_recording_or_replace_the_source() {
+        let (root, mut obd) = fixture(json!([
+            {"request":"010C","response":"7E8 04 41 0C 1A F8\r"}
+        ]));
+        let original = root.join("requests.json");
+        let before = fs::read(&original).unwrap();
+        let other = root.join("other.json");
+        obd.replay_requests(true);
+        obd.record_requests(true, other.to_string_lossy().into_owned());
+
+        assert!(!obd.record_requests);
+        assert!(!other.exists());
+        assert_eq!(fs::read(&original).unwrap(), before);
+        assert_eq!(
+            obd.get_recorded_response(&Command::new_pid(b"010C"))
+                .checked_pid_data::<2>(&[0x41, 0x0C]),
+            Ok([0x1A, 0xF8])
+        );
+        obd.replay_requests(false);
+        obd.record_requests(true, other.to_string_lossy().into_owned());
+        assert!(obd.record_requests);
+        assert!(other.is_file());
+        obd.record_requests(false, String::new());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn invalid_recording_is_read_only_and_returns_no_data() {
+        let (root, mut obd) = fixture(json!([]));
+        let path = root.join("requests.json");
+        let invalid = b"[{\"request\":\"010C\"";
+        fs::write(&path, invalid).unwrap();
+        obd.replay_requests(true);
+        assert_eq!(
+            obd.get_recorded_response(&Command::new_pid(b"010C"))
+                .formatted_response
+                .as_deref(),
+            Some("NO DATA")
+        );
+        assert_eq!(fs::read(&path).unwrap(), invalid);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn oversized_recording_is_not_loaded_or_modified() {
+        let (root, mut obd) = fixture(json!([]));
+        let path = root.join("requests.json");
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(MAX_REQUEST_RECORDING_BYTES + 1)
+            .unwrap();
+        obd.replay_requests(true);
+        assert_eq!(
+            obd.get_recorded_response(&Command::new_at(b"ATI"))
+                .formatted_response
+                .as_deref(),
+            Some("NO DATA")
+        );
+        assert_eq!(fs::metadata(&path).unwrap().len(), MAX_REQUEST_RECORDING_BYTES + 1);
+        fs::remove_dir_all(root).unwrap();
     }
 }

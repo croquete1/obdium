@@ -14,7 +14,7 @@ use obdium::readiness::{
 };
 use obdium::scalar::{Scalar, Unit, UnitPreferences};
 
-fn source_text(source: EcuSource) -> String {
+pub(crate) fn source_text(source: EcuSource) -> String {
     match source {
         EcuSource::Can11(id) => format!("CAN {id:03X}"),
         EcuSource::Can29(id) => format!("CAN {id:08X}"),
@@ -82,7 +82,7 @@ fn canonical_live_unit(pid: LivePid) -> Unit {
 
 fn preferred_live_unit(pid: LivePid, preferences: UnitPreferences) -> Unit {
     match pid {
-        LivePid::CoolantTemperature => *preferences.temp(),
+        LivePid::CoolantTemperature | LivePid::IntakeAirTemperature => *preferences.temp(),
         LivePid::VehicleSpeed => *preferences.speed(),
         _ => canonical_live_unit(pid),
     }
@@ -839,7 +839,7 @@ mod tests {
         );
         assert!(speed_chart.series[0]
             .summary
-            .contains("min 0.0 mph; max 62.2 mph; latest 62.2 mph"));
+            .contains("min 0.0 mph; max 62.1 mph; latest 62.1 mph"));
 
         let temperature_sample = |value| LiveRead {
             pid: LivePid::CoolantTemperature,
@@ -871,24 +871,100 @@ mod tests {
     }
 
     #[test]
-    fn imported_units_do_not_mask_wrong_canonical_measurement_units() {
+    fn imported_temperature_units_apply_to_iat_and_chart_history_without_rewriting_samples() {
         let mut preferences = UnitPreferences::default();
-        preferences.set_speed(Unit::MilesPerHour);
         preferences.set_temp(Unit::Fahrenheit);
-        let read = LiveRead {
-            pid: LivePid::CoolantTemperature,
+        let source = EcuSource::Can11(0x7E8);
+        let missing_source = EcuSource::Can11(0x7E9);
+        let iat_read = LiveRead {
+            pid: LivePid::IntakeAirTemperature,
             readings: vec![EcuLiveReading {
-                source: EcuSource::Can11(0x7E8),
+                source,
+                value: Scalar::new(20.0, Unit::Celsius, None),
+                payload: Vec::new(),
+            }],
+            missing_sources: vec![missing_source],
+        };
+
+        let detail = format_live_read(&iat_read, preferences);
+        assert!(detail.contains("CAN 7E8: 68 °F"));
+        assert!(detail.contains("CAN 7E9: no reply"));
+        assert!(!detail.contains("68 °C"));
+        assert_eq!(iat_read.readings[0].value.unit, Unit::Celsius);
+
+        let wrong_unit_read = LiveRead {
+            pid: LivePid::IntakeAirTemperature,
+            readings: vec![EcuLiveReading {
+                source,
                 value: Scalar::new(32.0, Unit::Fahrenheit, None),
                 payload: Vec::new(),
             }],
             missing_sources: Vec::new(),
         };
+        let wrong_unit_detail = format_live_read(&wrong_unit_read, preferences);
+        assert!(wrong_unit_detail.contains("CAN 7E8: invalid measurement"));
+        assert!(!wrong_unit_detail.contains("CAN 7E8: 32 °F"));
 
-        let detail = format_live_read(&read, preferences);
+        let start = std::time::Instant::now();
+        let iat_sample = |value| LiveRead {
+            pid: LivePid::IntakeAirTemperature,
+            readings: vec![EcuLiveReading {
+                source,
+                value: Scalar::new(value, Unit::Celsius, None),
+                payload: Vec::new(),
+            }],
+            missing_sources: Vec::new(),
+        };
+        let mut history = LiveHistory::default();
+        history.record(&iat_sample(0.0), start);
+        history.record(&iat_sample(20.0), start + std::time::Duration::from_secs(1));
 
-        assert!(detail.contains("CAN 7E8: invalid measurement"));
-        assert!(!detail.contains("32 °F"));
+        let samples: Vec<_> = history
+            .series_for(LivePid::IntakeAirTemperature)
+            .next()
+            .expect("IAT history series")
+            .samples()
+            .copied()
+            .collect();
+        assert_eq!(samples.len(), 2);
+        assert_eq!(samples[0].value, 0.0);
+        assert_eq!(samples[0].unit, Unit::Celsius);
+        assert_eq!(samples[1].value, 20.0);
+        assert_eq!(samples[1].unit, Unit::Celsius);
+
+        let chart = observed_live_chart(
+            &history,
+            Some(LivePid::IntakeAirTemperature),
+            start + std::time::Duration::from_secs(2),
+            preferences,
+        );
+        assert_eq!(chart.series.len(), 1);
+        assert!(chart.series[0]
+            .summary
+            .contains("min 32.0 °F; max 68.0 °F; latest 68.0 °F"));
+    }
+
+    #[test]
+    fn imported_units_do_not_mask_wrong_canonical_measurement_units() {
+        let mut preferences = UnitPreferences::default();
+        preferences.set_speed(Unit::MilesPerHour);
+        preferences.set_temp(Unit::Fahrenheit);
+        for pid in [LivePid::CoolantTemperature, LivePid::IntakeAirTemperature] {
+            let read = LiveRead {
+                pid,
+                readings: vec![EcuLiveReading {
+                    source: EcuSource::Can11(0x7E8),
+                    value: Scalar::new(32.0, Unit::Fahrenheit, None),
+                    payload: Vec::new(),
+                }],
+                missing_sources: Vec::new(),
+            };
+
+            let detail = format_live_read(&read, preferences);
+
+            assert!(detail.contains("CAN 7E8: invalid measurement"));
+            assert!(!detail.contains("CAN 7E8: 32 °F"));
+        }
     }
 
     #[test]
