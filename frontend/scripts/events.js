@@ -165,6 +165,8 @@ listen("connection-status", async (event) => {
     window.connected = true;
     replaceReadinessSnapshot([]);
     document.getElementById("readiness-tests-list").replaceChildren();
+    document.getElementById("dtc-list").replaceChildren();
+    document.getElementById("dtc-header").textContent = "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)";
     clearPidCatalog();
     const generation = ++connectionGeneration;
     resumeGraphTracking();
@@ -229,6 +231,8 @@ listen("connection-status", async (event) => {
     window.connected = false;
     replaceReadinessSnapshot([]);
     document.getElementById("readiness-tests-list").replaceChildren();
+    document.getElementById("dtc-list").replaceChildren();
+    document.getElementById("dtc-header").textContent = "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)";
     clearPidCatalog();
     connectionGeneration++;
     stopGraphTracking();
@@ -339,16 +343,23 @@ const dtcList = document.getElementById("dtc-list");
 const dtcHeader = document.getElementById("dtc-header");
 
 listen("update-dtcs", (event) => {
-  const dtcs = event.payload;
-  if (!dtcs) {
-    dtcHeader.textContent = "DIAGNOSTIC TROUBLE CODES (0)";
+  if (!window.connected) return;
+  const dtcs = event?.payload;
+  // Validate the entire payload before rendering any rows or auto-saving.
+  if (!Array.isArray(dtcs) || !dtcs.every((code) =>
+    code && typeof code.permanant === "boolean" &&
+    ["category", "name", "location", "description"].every((key) =>
+      typeof code[key] === "string") && code.name.trim().length > 0
+  )) {
+    dtcList.replaceChildren();
+    dtcHeader.textContent = "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)";
     return;
   }
 
   dtcHeader.textContent = "DIAGNOSTIC TROUBLE CODES (" + dtcs.length + ")";
 
   // clear dtc list
-  dtcList.innerHTML = ``;
+  dtcList.replaceChildren();
 
   for (const troubleCode of dtcs) {
     const description = troubleCode.permanant
@@ -360,12 +371,12 @@ listen("update-dtcs", (event) => {
     dtcRow.style = "height: 60px; position: relative;";
     dtcRow.innerHTML = `
           <div class="category" id="dtc-category" style="font-size: 40px; font-weight: 900; margin-left: 6px; min-width: 70px; text-align: center; display: inline-block;">
-              ${troubleCode.category}
+              
           </div>
           <div class="name" style="display: inline-block; vertical-align: top;">
-              <span class="name" id="dtc-name" style="font-size: 25px; font-weight: 700;">${troubleCode.name}</span>
+              <span class="name" id="dtc-name" style="font-size: 25px; font-weight: 700;"></span>
               <div class="name" id="dtc-location" style="color: #BDBDBD; font-size: 15px; margin-top: -5px; font-weight: 600;">
-              ${troubleCode.location}
+              
               </div>
           </div>
           
@@ -378,10 +389,14 @@ listen("update-dtcs", (event) => {
           
           <div class="name" id="dtc-description"
               style="position: absolute; color: #BDBDBD; left: 240px; top: 0; bottom: 0; max-width: 600px; overflow-wrap: break-word; display: flex; align-items: center; height: 100%;">
-              ${description}
+               
           </div>
           `;
 
+    dtcRow.querySelector("#dtc-category").textContent = troubleCode.category;
+    dtcRow.querySelector("#dtc-name").textContent = troubleCode.name;
+    dtcRow.querySelector("#dtc-location").textContent = troubleCode.location;
+    dtcRow.querySelector("#dtc-description").textContent = description;
     dtcList.appendChild(dtcRow);
   }
 
@@ -466,19 +481,22 @@ const exportButton = document.getElementById("vin-export");
 
 // show vehicle info if no error
 listen("decode-vin-result", (event) => {
-  const data = event.payload;
-  addNotification("VIN DECODING", data.error_msg);
+  const data = event?.payload;
+  exportButton.disabled = true;
+  addNotification("VIN DECODING", data?.error_msg || "VIN information unavailable.");
 
   const container = document.getElementById("vin-container");
   if (!container) {
     return;
   }
 
-  container.innerHTML = "";
+  container.replaceChildren();
+  const requestedVin = document.querySelector(".vin-input").value.trim().toUpperCase();
+  if (typeof data?.vin !== "string" || !requestedVin || data.vin.toUpperCase() !== requestedVin) return;
 
   // show all fields
-  for (const [key, value] of Object.entries(event.payload)) {
-    if (key === "error_msg" || value == "N/A" || value == "-1") continue;
+  for (const [key, value] of Object.entries(data)) {
+    if (key === "error_msg" || typeof value !== "string" || !value.trim() || value === "N/A" || value === "-1") continue;
 
     const name = key.replaceAll("_", " ").toUpperCase();
 
