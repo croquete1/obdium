@@ -75,6 +75,9 @@ pub enum Error {
     #[error("No response containing 'OK' received from adapter while initializing connection")]
     InitFailedNoOKReceived,
 
+    #[error("Adapter reset did not return a recognized identification")]
+    InvalidResetIdentification,
+
     #[error("Invalid OBD protocol given while trying to connect. Expected number between 0-9, got: {0} ")]
     InvalidProtocol(u8),
     #[error("Received invalid or mangled response to command via serial connection")]
@@ -103,6 +106,57 @@ pub enum Error {
 const MAX_ADAPTER_REPLY_BYTES: usize = 64 * 1024;
 const ADAPTER_IDLE_TIMEOUT: Duration = Duration::from_secs(1);
 const ADAPTER_REPLY_DEADLINE: Duration = Duration::from_secs(5);
+
+/// Validate the complete reset reply, not a substring or a formatted fragment.
+/// Some compatible adapters emit leading NUL bytes and a command echo.
+/// A recognized banner is not proof of genuine firmware or vehicle readiness.
+fn reset_identification(raw: &str) -> Option<&str> {
+    let mut lines = raw
+        .trim_start_matches(['\0', '\r', '\n'])
+        .split(['\r', '\n'])
+        .map(str::trim)
+        .filter(|line| !line.is_empty());
+    let first = lines.next()?;
+    let banner = if first.eq_ignore_ascii_case("ATZ") {
+        lines.next()?
+    } else {
+        first
+    };
+    if lines.next().is_some() {
+        return None;
+    }
+
+    fn version_valid(version: &str) -> bool {
+        let version = version.strip_prefix('v').unwrap_or(version);
+        let numeric = version.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+        let suffix = &version[numeric.len()..];
+        suffix.len() <= 1
+            && numeric.contains('.')
+            && numeric
+                .split('.')
+                .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+    }
+
+    if let Some(version) = banner.strip_prefix("ELM327 ") {
+        return version_valid(version).then_some(banner);
+    }
+    if let Some(version) = banner
+        .strip_prefix("ELM327/ELM-USB ")
+        .and_then(|text| text.strip_suffix(" (c) SECONS Ltd."))
+    {
+        return version_valid(version).then_some(banner);
+    }
+    let mut fields = banner.split_ascii_whitespace();
+    let model = fields.next()?.strip_prefix("STN")?;
+    if model.len() != 4 || !model.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    match (fields.next(), fields.next()) {
+        (None, None) => Some(banner),
+        (Some(version), None) if version_valid(version) => Some(banner),
+        _ => None,
+    }
+}
 
 // Some alerts can follow a complete or truncated hexadecimal data line.
 fn has_hex_prefixed_status(line: &str, marker: &[u8]) -> bool {
@@ -585,6 +639,21 @@ impl OBD {
 
     pub fn init(&mut self) -> Result<(), Error> {
         self.current_pid00 = None;
+        self.transaction_started_at = None;
+        self.elm_version = None;
+        self.protocol = 0;
+        self.freeze_frame_query = false;
+
+        match self.initialize_adapter() {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                self.disconnect();
+                Err(error)
+            }
+        }
+    }
+
+    fn initialize_adapter(&mut self) -> Result<(), Error> {
         // Initialization commands to send before
         // full communication can be established.
         // Without these, requests will always time out,
@@ -619,18 +688,13 @@ impl OBD {
                 self.save_request(&command, &response);
             }
 
-            let acknowledged =
-                validate_selection_ack(response.raw_response.as_deref().unwrap_or_default())
-                    .is_ok();
-            match (command.get_at(), response.formatted_response.as_deref()) {
-                (b"ATZ", Some(data)) => {
-                    self.elm_version = Some(data.to_owned());
-                }
-                (_, _) if acknowledged => {}
-                x => {
-                    println!("{:?}", x);
-                    return Err(Error::InitFailedNoOKReceived);
-                }
+            let raw = response.raw_response.as_deref().unwrap_or_default();
+            if command.get_at() == b"ATZ" {
+                let identity =
+                    reset_identification(raw).ok_or(Error::InvalidResetIdentification)?;
+                self.elm_version = Some(identity.to_owned());
+            } else if validate_selection_ack(raw).is_err() {
+                return Err(Error::InitFailedNoOKReceived);
             }
         }
 
@@ -1405,26 +1469,56 @@ impl OBD {
                 .read::<String, _>("description")
                 .expect("reading description");
 
-            let command = Command::new_arb(&pid);
-            self.query(command).map_no_data(|response| {
-                match self.calculate_dynamic_equation(&equation, &unit, &response) {
-                    Ok(value) => {
-                        println!("successfully calculated pid {pid}. equation: {equation}. unit {unit}");
-                        println!("description: {description}");
-                        println!("calculated: {value}");
-                        value
-                    },
-                    Err(err) => {
-                        println!("error trying to calculate pid {pid}. equation: {equation}. unit {unit}");
-                        println!("description: {description}");
-                        println!("error: {err}");
-                        Scalar::no_data()
-                    }
+            match self.query_mode22_equation(&pid, &equation, &unit) {
+                Ok(value) if value.unit != Unit::NoData => {
+                    println!(
+                        "successfully calculated pid {pid}. equation: {equation}. unit {unit}"
+                    );
+                    println!("description: {description}");
+                    println!("calculated: {value}");
                 }
-            });
+                Ok(_) => {}
+                Err(err) => {
+                    println!(
+                        "error trying to calculate pid {pid}. equation: {equation}. unit {unit}"
+                    );
+                    println!("description: {description}");
+                    println!("error: {err}");
+                }
+            }
 
             sleep(Duration::from_millis(500));
         }
+    }
+
+    // Database formula rows may only request one read-only Mode 22 DID.
+    // Canonicalize compact or space-separated hex without accepting control characters.
+    fn query_mode22_equation(
+        &mut self,
+        pid: &str,
+        equation: &str,
+        unit: &str,
+    ) -> Result<Scalar, Box<dyn std::error::Error>> {
+        if pid.len() > 8 {
+            return Err(Error::InvalidResponse.into());
+        }
+        let compact: String = pid.chars().filter(|&ch| ch != ' ').collect();
+        if compact.len() != 6
+            || !compact.starts_with("22")
+            || !compact.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err(Error::InvalidResponse.into());
+        }
+        let did_high = u8::from_str_radix(&compact[2..4], 16)?;
+        let did_low = u8::from_str_radix(&compact[4..6], 16)?;
+        let command = Command::new_arb(&format!("22{did_high:02X}{did_low:02X}"));
+        let response = self.query(command);
+        self.calculate_dynamic_equation_with_header(
+            equation,
+            unit,
+            &response,
+            Some([0x62, did_high, did_low]),
+        )
     }
 
     pub fn calculate_dynamic_equation(
@@ -1432,6 +1526,16 @@ impl OBD {
         equation: &str,
         unit: &str,
         response: &Response,
+    ) -> Result<Scalar, Box<dyn std::error::Error>> {
+        self.calculate_dynamic_equation_with_header(equation, unit, response, None)
+    }
+
+    fn calculate_dynamic_equation_with_header(
+        &mut self,
+        equation: &str,
+        unit: &str,
+        response: &Response,
+        expected_header: Option<[u8; 3]>,
     ) -> Result<Scalar, Box<dyn std::error::Error>> {
         use evalexpr::*;
 
@@ -1441,48 +1545,145 @@ impl OBD {
 
         let equation = equation.to_uppercase();
 
-        // TODO: fix this ugly code.
+        let Some(payload) = response.get_payload() else {
+            return Ok(Scalar::no_data());
+        };
+        let parse_byte = |token: &str| -> Result<u8, Error> {
+            if token.len() != 2 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return Err(Error::InvalidResponse);
+            }
+            u8::from_str_radix(token, 16).map_err(|_| Error::InvalidResponse)
+        };
+        let mut tokens = payload.split_ascii_whitespace().peekable();
+        let service = parse_byte(tokens.next().ok_or(Error::InvalidResponse)?)?;
+        if let Some(expected) = expected_header {
+            // The legacy extractor cannot establish a unique reassembled reply
+            // when multiple ECU lines were reported.
+            if service != expected[0] || response.responding_ecus.len() > 1 {
+                return Err(Error::InvalidResponse.into());
+            }
+            for byte in &expected[1..] {
+                if parse_byte(tokens.next().ok_or(Error::InvalidResponse)?)? != *byte {
+                    return Err(Error::InvalidResponse.into());
+                }
+            }
+        } else {
+            let identifier_bytes = match service {
+                0x41 => 1,
+                0x62 => 2,
+                _ => return Err(Error::InvalidResponse.into()),
+            };
+            for _ in 0..identifier_bytes {
+                parse_byte(tokens.next().ok_or(Error::InvalidResponse)?)?;
+            }
+        }
+        if tokens.peek().is_none() {
+            return Err(Error::InvalidResponse.into());
+        }
+
+        // Bind only actual bytes, once. Missing variables must not become zero.
         let mut context: HashMapContext<DefaultNumericTypes> = HashMapContext::new();
-        let variables = [
-            ("A", response.a_value()),
-            ("B", response.b_value()),
-            ("C", response.c_value()),
-            ("D", response.d_value()),
-            ("E", response.e_value()),
-        ];
-
-        for (variable, value) in variables {
-            if equation.contains(variable) {
-                context.set_value(variable.into(), Value::from_float(value as f64))?;
+        for (index, token) in tokens.enumerate() {
+            let byte = parse_byte(token)?;
+            if let Some(variable) = ["A", "B", "C", "D", "E"].get(index) {
+                context.set_value((*variable).into(), Value::from_float(f64::from(byte)))?;
             }
         }
 
-        if equation.contains("A") {
-            context.set_value("A".into(), Value::from_float(response.a_value() as f64))?;
+        let value = eval_float_with_context(&equation, &context)? as f32;
+        let scalar = Scalar::new(
+            value,
+            Unit::from_str(unit).unwrap_or(Unit::Unknown),
+            Some(self.unit_preferences),
+        );
+        if !scalar.value.is_finite() {
+            return Err(Error::InvalidResponse.into());
         }
-        if equation.contains("B") {
-            context.set_value("B".into(), Value::from_float(response.b_value() as f64))?;
-        }
-        if equation.contains("C") {
-            context.set_value("C".into(), Value::from_float(response.c_value() as f64))?;
-        }
-        if equation.contains("D") {
-            context.set_value("D".into(), Value::from_float(response.d_value() as f64))?;
-        }
-        if equation.contains("E") {
-            context.set_value("E".into(), Value::from_float(response.e_value() as f64))?;
-        }
+        Ok(scalar)
+    }
+}
 
-        match eval_float_with_context(&equation, &context) {
-            Ok(res) => Ok(Scalar::new(
-                res as f32,
-                Unit::from_str(unit).unwrap_or(Unit::Unknown),
-                Some(self.unit_preferences),
-            )),
-            Err(err) => {
-                println!("when evaluating dynamic equation {equation}. {err}");
-                Err(Box::new(err))
-            }
+#[cfg(test)]
+mod dynamic_equation_tests {
+    use super::*;
+
+    fn fixture(payload: &str) -> Response {
+        Response {
+            payload: Some(payload.into()),
+            payload_size: payload.split_ascii_whitespace().count(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn dynamic_equation_preserves_valid_scaling_and_real_zero() {
+        let mut obd = OBD::new();
+        for (payload, equation, expected) in [
+            ("62 F4 0D 00", "a * 1.0", 0.0),
+            ("62 F4 0D 01 02", "(256.0 * A + B) / 2.0", 129.0),
+            ("41 0C 1A F8", "(256.0 * A + B) / 4.0", 1726.0),
+            ("62 F4 0D 01 02 03 04 05 06", "A + B + C + D + E", 15.0),
+        ] {
+            let result = obd
+                .calculate_dynamic_equation(equation, "RPM", &fixture(payload))
+                .unwrap();
+            assert_eq!(result.unit, Unit::RPM);
+            assert_eq!(result.value, expected);
+        }
+        let missing = obd
+            .calculate_dynamic_equation("A * 1.0", "RPM", &Response::no_data())
+            .unwrap();
+        assert_eq!(missing.unit, Unit::NoData);
+    }
+
+    #[test]
+    fn dynamic_equation_rejects_missing_bytes_and_malformed_payloads() {
+        let mut obd = OBD::new();
+        for (payload, equation) in [
+            ("62 F4 0D 01", "B * 1.0"),
+            ("62 F4 0D GG", "A * 1.0"),
+            ("62 F4 0D +1", "A * 1.0"),
+            ("62 F4 0D é", "A * 1.0"),
+            ("62 F4", "A * 1.0"),
+            ("62 F4 0D", "1.0"),
+            ("62 GG 0D 01", "A * 1.0"),
+            ("42 0C 01", "A * 1.0"),
+            ("62 F4 0D 01 02 03 04 05 GG", "A * 1.0"),
+        ] {
+            assert!(
+                obd.calculate_dynamic_equation(equation, "RPM", &fixture(payload))
+                    .is_err(),
+                "payload: {payload}; equation: {equation}"
+            );
+        }
+    }
+
+    #[test]
+    fn mode22_formula_rejects_ambiguous_named_ecu_lines() {
+        let mut obd = OBD::new();
+        let mut response = fixture("62 F4 0D 01");
+        response.responding_ecus = vec!["7E8".into(), "7E9".into()];
+        assert!(obd
+            .calculate_dynamic_equation_with_header(
+                "A * 1.0",
+                "RPM",
+                &response,
+                Some([0x62, 0xF4, 0x0D]),
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn dynamic_equation_rejects_nonfinite_results() {
+        let mut obd = OBD::new();
+        let response = fixture("62 F4 0D 01");
+        for equation in [
+            "A / 0.0",
+            "A * 100000000000000000000.0 * 100000000000000000000.0",
+        ] {
+            assert!(obd
+                .calculate_dynamic_equation(equation, "RPM", &response)
+                .is_err());
         }
     }
 }
@@ -1748,6 +1949,91 @@ mod serial_prompt_tests {
             assert_eq!(state.written, expected);
             assert!(state.pending.is_empty());
         }
+    }
+
+    #[test]
+    fn reset_identification_accepts_documented_compatible_banners() {
+        for (raw, expected) in [
+            ("ELM327 v1.5\r", "ELM327 v1.5"),
+            ("\rATZ\r\nELM327 v1.3a\r\n", "ELM327 v1.3a"),
+            ("\0\0\0\0\r\rELM327 v1.4b\r", "ELM327 v1.4b"),
+            (
+                "ELM327/ELM-USB v1.0 (c) SECONS Ltd.\r",
+                "ELM327/ELM-USB v1.0 (c) SECONS Ltd.",
+            ),
+            ("STN2120\r", "STN2120"),
+            ("STN1100 v1.2.3\r", "STN1100 v1.2.3"),
+        ] {
+            assert_eq!(reset_identification(raw), Some(expected));
+        }
+    }
+
+    #[test]
+    fn reset_identification_rejects_empty_errors_and_mixed_replies() {
+        for raw in [
+            "",
+            "\r\n",
+            "?",
+            "ERROR",
+            "NO DATA",
+            "LV RESET",
+            "OK",
+            "ATZ",
+            "ELM327 v",
+            "ELM327 v1..5",
+            "ELM327 v1.5 ERROR",
+            "ERROR ELM327 v1.5",
+            "ELM327 v1.5\rERROR",
+            "ELM327 v1.5\rELM327 v1.5",
+            "ATZ\rATZ\rELM327 v1.5",
+            "STN2120 ERROR",
+        ] {
+            assert_eq!(reset_identification(raw), None, "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn invalid_reset_stops_initialization_before_echo_or_protocol_selection() {
+        for reply in [
+            b">".as_slice(),
+            b"?\r>",
+            b"LV RESET\r>",
+            b"ELM327 v1.5\rERROR\r>",
+        ] {
+            let (mut obd, state) = fixture_obd(FixtureState {
+                scripted_replies: VecDeque::from([reply.to_vec(), b"OK\r>".to_vec()]),
+                ..Default::default()
+            });
+            let result = obd.initialize_protocol(ProtocolSelection::try_from(6).unwrap(), 6);
+            if reply == b"LV RESET\r>" {
+                assert!(matches!(result, Err(Error::AdapterReset("LV RESET"))));
+            } else {
+                assert!(matches!(result, Err(Error::InvalidResetIdentification)));
+            }
+            assert!(!obd.is_connected());
+            assert!(obd.elm_version.is_none());
+            assert_eq!(state.lock().unwrap().written, b"ATZ\r");
+        }
+    }
+
+    #[test]
+    fn direct_reinitialization_failure_discards_old_session_metadata() {
+        let mut replies = initialization_replies(b"OK\r>");
+        replies.push_back(b"ELM327 v2.3\r>".to_vec());
+        replies.push_back(b"?\r>".to_vec());
+        let (mut obd, state) = fixture_obd(FixtureState {
+            scripted_replies: replies,
+            ..Default::default()
+        });
+        obd.initialize_protocol(ProtocolSelection::try_from(7).unwrap(), 7)
+            .unwrap();
+        obd.query_freeze_frame(true);
+        assert!(matches!(obd.init(), Err(Error::InitFailedNoOKReceived)));
+        assert!(!obd.is_connected());
+        assert_eq!(obd.protocol, 0);
+        assert!(obd.elm_version.is_none());
+        assert!(!obd.freeze_frame_query);
+        assert!(state.lock().unwrap().written.ends_with(b"ATZ\rATE0\r"));
     }
 
     #[test]
@@ -2682,6 +2968,124 @@ mod serial_prompt_tests {
         );
         assert!(obd.is_connected());
         assert_eq!(state.lock().unwrap().written, b"0100\rATI\r");
+    }
+
+    #[test]
+    fn mode22_formula_correlates_requested_did_and_rejects_mismatch() {
+        let (mut obd, state) = fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([
+                b"7E8 04 62 F4 0D 01\r>".to_vec(),
+                b"7E8 04 62 F4 0E 02\r>".to_vec(),
+            ]),
+            ..Default::default()
+        });
+        let value = obd
+            .query_mode22_equation("22 f4 0d", "A * 1.0", "RPM")
+            .unwrap();
+        assert_eq!(value.unit, Unit::RPM);
+        assert_eq!(value.value, 1.0);
+        assert!(obd
+            .query_mode22_equation("22F40D", "A * 1.0", "RPM")
+            .is_err());
+        assert_eq!(state.lock().unwrap().written, b"22F40D\r22F40D\r");
+    }
+
+    #[test]
+    fn invalid_mode22_formula_request_never_reaches_transport() {
+        let (mut obd, state) = fixture_obd(FixtureState::default());
+        for pid in ["04", "22F4", "22GG0D", "22F40D\r", "22F40D00", "2EF40D"] {
+            assert!(obd.query_mode22_equation(pid, "A * 1.0", "RPM").is_err());
+        }
+        let state = state.lock().unwrap();
+        assert!(state.events.is_empty());
+        assert!(state.written.is_empty());
+    }
+
+    #[test]
+    fn unverified_oil_sensor_channels_do_not_consume_coolant_replies() {
+        let (mut obd, state) = fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([
+                b"7E8 05 41 67 03 78 82\r>".to_vec(),
+                b"7E8 03 41 5C 8C\r>".to_vec(),
+                b"NO DATA\r>".to_vec(),
+            ]),
+            ..Default::default()
+        });
+        let (oil_a, oil_b) = obd.engine_oil_temp_sensors();
+        assert_eq!(oil_a.unit, Unit::NoData);
+        assert_eq!(oil_b.unit, Unit::NoData);
+        {
+            let state = state.lock().unwrap();
+            assert!(state.events.is_empty());
+            assert!(state.written.is_empty());
+            assert_eq!(state.scripted_replies.len(), 3);
+        }
+
+        let (coolant_a, coolant_b) = obd.coolant_temp_sensors();
+        assert_eq!(coolant_a.unit, Unit::Celsius);
+        assert_eq!(coolant_a.value, 80.0);
+        assert_eq!(coolant_b.unit, Unit::Celsius);
+        assert_eq!(coolant_b.value, 90.0);
+        let oil = obd.engine_oil_temp(crate::Service::Mode01);
+        assert_eq!(oil.unit, Unit::Celsius);
+        assert_eq!(oil.value, 100.0);
+        let missing = obd.engine_oil_temp(crate::Service::Mode01);
+        assert_eq!(missing.unit, Unit::NoData);
+        assert_eq!(state.lock().unwrap().written, b"0167\r015C\r015C\r");
+    }
+
+    #[test]
+    fn unverified_oem_oil_methods_do_not_dispatch_or_consume_replies() {
+        let (mut obd, state) = fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([b"7E8 03 41 5C 8C\r>".to_vec()]),
+            ..Default::default()
+        });
+
+        assert_eq!(
+            obd.engine_oil_temp(crate::Service::Mode22).unit,
+            Unit::NoData
+        );
+        assert_eq!(obd.engine_oil_pressure().unit, Unit::NoData);
+        assert_eq!(obd.engine_oil_life().unit, Unit::NoData);
+        {
+            let state = state.lock().unwrap();
+            assert!(state.events.is_empty());
+            assert!(state.written.is_empty());
+            assert_eq!(state.scripted_replies.len(), 1);
+        }
+
+        let oil = obd.engine_oil_temp(crate::Service::Mode01);
+        assert_eq!(oil.unit, Unit::Celsius);
+        assert_eq!(oil.value, 100.0);
+        assert_eq!(state.lock().unwrap().written, b"015C\r");
+    }
+
+    #[test]
+    fn standard_oil_temperature_requires_exact_positive_payload() {
+        let (mut obd, state) = fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([
+                b"7E8 03 41 5C 28\r>".to_vec(),
+                b"7E8 03 41 05 8C\r>".to_vec(),
+                b"7E8 02 41 5C\r>".to_vec(),
+                b"7E8 04 41 5C 8C 00\r>".to_vec(),
+                b"NO DATA\r>".to_vec(),
+            ]),
+            ..Default::default()
+        });
+
+        let zero = obd.engine_oil_temp(crate::Service::Mode01);
+        assert_eq!(zero.unit, Unit::Celsius);
+        assert_eq!(zero.value, 0.0);
+        for _ in 0..4 {
+            assert_eq!(
+                obd.engine_oil_temp(crate::Service::Mode01).unit,
+                Unit::NoData
+            );
+        }
+        assert_eq!(
+            state.lock().unwrap().written,
+            b"015C\r015C\r015C\r015C\r015C\r"
+        );
     }
 
     #[test]
