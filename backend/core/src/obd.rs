@@ -3,6 +3,8 @@ use sqlite::State;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::str::{self, FromStr};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 use thiserror::Error;
@@ -55,6 +57,9 @@ pub enum Error {
     #[error("No response containing 'OK' received from adapter while initializing connection")]
     InitFailedNoOKReceived,
 
+    #[error("Adapter reset did not return a recognized identification")]
+    InvalidResetIdentification,
+
     #[error("Invalid OBD protocol given while trying to connect. Expected number between 0-9, got: {0} ")]
     InvalidProtocol(u8),
     #[error("Received invalid or mangled response to command via serial connection")]
@@ -74,6 +79,8 @@ pub enum Error {
     ReplyIdleTimeout,
     #[error("Adapter transaction exceeded the total deadline")]
     ReplyDeadlineExceeded,
+    #[error("Diagnostic session cancelled")]
+    Cancelled,
 }
 
 // Limit a single adapter reply to avoid unbounded allocation if its prompt is lost.
@@ -81,6 +88,65 @@ pub enum Error {
 const MAX_ADAPTER_REPLY_BYTES: usize = 64 * 1024;
 const ADAPTER_IDLE_TIMEOUT: Duration = Duration::from_secs(1);
 const ADAPTER_REPLY_DEADLINE: Duration = Duration::from_secs(5);
+
+/// Validate the complete reset reply, not a substring or a formatted fragment.
+/// Some compatible adapters emit leading NUL bytes and a command echo.
+/// A recognized banner is not proof of genuine firmware or vehicle readiness.
+fn reset_identification(raw: &str) -> Option<&str> {
+    let mut lines = raw
+        .trim_start_matches(['\0', '\r', '\n'])
+        .split(['\r', '\n'])
+        .map(str::trim)
+        .filter(|line| !line.is_empty());
+    let first = lines.next()?;
+    let banner = if first.eq_ignore_ascii_case("ATZ") {
+        lines.next()?
+    } else {
+        first
+    };
+    if lines.next().is_some() {
+        return None;
+    }
+
+    fn version_valid(version: &str) -> bool {
+        let version = version.strip_prefix('v').unwrap_or(version);
+        let numeric = version.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+        let suffix = &version[numeric.len()..];
+        suffix.len() <= 1
+            && numeric.contains('.')
+            && numeric
+                .split('.')
+                .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+    }
+
+    if let Some(version) = banner.strip_prefix("ELM327 ") {
+        return version_valid(version).then_some(banner);
+    }
+    if let Some(version) = banner
+        .strip_prefix("ELM327/ELM-USB ")
+        .and_then(|text| text.strip_suffix(" (c) SECONS Ltd."))
+    {
+        return version_valid(version).then_some(banner);
+    }
+    let mut fields = banner.split_ascii_whitespace();
+    let model = fields.next()?.strip_prefix("STN")?;
+    if model.len() != 4 || !model.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    match (fields.next(), fields.next()) {
+        (None, None) => Some(banner),
+        (Some(version), None) if version_valid(version) => Some(banner),
+        _ => None,
+    }
+}
+
+fn check_cancelled(stop: Option<&AtomicBool>) -> Result<(), Error> {
+    if stop.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+        Err(Error::Cancelled)
+    } else {
+        Ok(())
+    }
+}
 
 fn map_serial_error(error: serialport::Error) -> Error {
     if error.kind() == serialport::ErrorKind::NoDevice {
@@ -166,12 +232,15 @@ fn read_serial_prompt(
     port: &mut dyn SerialPort,
     until: u8,
     start: Instant,
+    stop: Option<&AtomicBool>,
 ) -> Result<String, Error> {
+    check_cancelled(stop)?;
     let mut timeout = port.timeout();
     read_prompt_with_deadline(
         until,
         || start.elapsed(),
         |buffer, remaining| {
+            check_cancelled(stop)?;
             // Avoid reconfiguring the port for every byte while the full idle budget remains.
             if timeout != remaining {
                 port.set_timeout(remaining).map_err(map_serial_error)?;
@@ -180,7 +249,10 @@ fn read_serial_prompt(
             if start.elapsed() >= ADAPTER_REPLY_DEADLINE {
                 return Err(Error::ReplyDeadlineExceeded);
             }
-            port.read(buffer).map_err(map_read_error)
+            check_cancelled(stop)?;
+            let result = port.read(buffer).map_err(map_read_error);
+            check_cancelled(stop)?;
+            result
         },
     )
 }
@@ -302,6 +374,7 @@ impl Write for DummySerialPort {
 #[derive(Default)]
 pub struct OBD {
     connection: Option<Box<dyn SerialPort>>,
+    shutdown: Option<Arc<AtomicBool>>,
     transaction_started_at: Option<Instant>,
     current_pid00: Option<Pid00Inventory>,
     elm_version: Option<String>,
@@ -323,7 +396,23 @@ impl OBD {
         }
     }
 
+    pub(crate) fn with_shutdown(shutdown: Arc<AtomicBool>) -> Self {
+        Self {
+            shutdown: Some(shutdown),
+            ..Self::new()
+        }
+    }
+
+    fn ensure_active(&mut self) -> Result<(), Error> {
+        if let Err(error) = check_cancelled(self.shutdown.as_deref()) {
+            self.disconnect();
+            return Err(error);
+        }
+        Ok(())
+    }
+
     pub fn connect(&mut self, port: &str, baud_rate: u32, protocol: u8) -> Result<(), Error> {
+        self.ensure_active()?;
         if self.connection.is_some() {
             return Ok(());
         }
@@ -347,10 +436,12 @@ impl OBD {
         let selection =
             ProtocolSelection::try_from(protocol).map_err(|_| Error::InvalidProtocol(protocol))?;
 
+        self.ensure_active()?;
         self.connection = serialport::new(port, baud_rate)
             .timeout(Duration::from_secs(1))
             .open()
             .ok();
+        self.ensure_active()?;
 
         if !self.is_connected() {
             return Err(Error::ConnectionFailed);
@@ -369,6 +460,7 @@ impl OBD {
             return Err(error);
         }
 
+        self.ensure_active()?;
         // This is the selected configuration, not the negotiated ECU protocol.
         self.protocol = protocol;
         Ok(())
@@ -489,6 +581,21 @@ impl OBD {
 
     pub fn init(&mut self) -> Result<(), Error> {
         self.current_pid00 = None;
+        self.transaction_started_at = None;
+        self.elm_version = None;
+        self.protocol = 0;
+        self.freeze_frame_query = false;
+
+        match self.initialize_adapter() {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                self.disconnect();
+                Err(error)
+            }
+        }
+    }
+
+    fn initialize_adapter(&mut self) -> Result<(), Error> {
         // Initialization commands to send before
         // full communication can be established.
         // Without these, requests will always time out,
@@ -512,7 +619,10 @@ impl OBD {
                 self.get_recorded_response(&command)
             } else {
                 self.send_command(&mut command)
-                    .map_err(|_| Error::InitFailedSendingCommand(command.as_string()))?;
+                    .map_err(|error| match error {
+                        Error::Cancelled => error,
+                        _ => Error::InitFailedSendingCommand(command.as_string()),
+                    })?;
                 self.get_at_response()?
             };
 
@@ -520,18 +630,13 @@ impl OBD {
                 self.save_request(&command, &response);
             }
 
-            let acknowledged =
-                validate_selection_ack(response.raw_response.as_deref().unwrap_or_default())
-                    .is_ok();
-            match (command.get_at(), response.formatted_response.as_deref()) {
-                (b"ATZ", Some(data)) => {
-                    self.elm_version = Some(data.to_owned());
-                }
-                (_, _) if acknowledged => {}
-                x => {
-                    println!("{:?}", x);
-                    return Err(Error::InitFailedNoOKReceived);
-                }
+            let raw = response.raw_response.as_deref().unwrap_or_default();
+            if command.get_at() == b"ATZ" {
+                let identity =
+                    reset_identification(raw).ok_or(Error::InvalidResetIdentification)?;
+                self.elm_version = Some(identity.to_owned());
+            } else if validate_selection_ack(raw).is_err() {
+                return Err(Error::InitFailedNoOKReceived);
             }
         }
 
@@ -597,6 +702,7 @@ impl OBD {
     }
 
     pub fn send_command(&mut self, req: &mut Command) -> Result<(), Error> {
+        self.ensure_active()?;
         // Any subsequent command may change adapter addressing, vehicle state,
         // or transaction provenance. Do not reuse a prior capability snapshot.
         self.current_pid00 = None;
@@ -611,6 +717,7 @@ impl OBD {
             return Ok(());
         }
 
+        let stop = self.shutdown.as_deref();
         let stream = match &mut self.connection {
             Some(stream) => stream,
             None => return Err(Error::NoConnection),
@@ -618,22 +725,28 @@ impl OBD {
 
         let start = Instant::now();
         let setup = (|| {
+            check_cancelled(stop)?;
             stream
                 .set_timeout(ADAPTER_IDLE_TIMEOUT)
                 .map_err(map_serial_error)?;
+            check_cancelled(stop)?;
             if start.elapsed() >= ADAPTER_REPLY_DEADLINE {
                 return Err(Error::ReplyDeadlineExceeded);
             }
             stream
                 .clear(serialport::ClearBuffer::All)
                 .map_err(map_serial_error)?;
+            check_cancelled(stop)?;
             if start.elapsed() >= ADAPTER_REPLY_DEADLINE {
                 return Err(Error::ReplyDeadlineExceeded);
             }
             Ok(())
         })();
         if let Err(error) = setup {
-            if matches!(&error, Error::NoConnection | Error::ReplyDeadlineExceeded) {
+            if matches!(
+                &error,
+                Error::NoConnection | Error::ReplyDeadlineExceeded | Error::Cancelled
+            ) {
                 self.disconnect();
             }
             return Err(error);
@@ -645,6 +758,7 @@ impl OBD {
             &cmd,
             || start.elapsed(),
             |bytes, remaining| {
+                check_cancelled(stop)?;
                 if timeout != remaining {
                     stream.set_timeout(remaining).map_err(map_serial_error)?;
                     timeout = remaining;
@@ -652,9 +766,12 @@ impl OBD {
                 if start.elapsed() >= ADAPTER_REPLY_DEADLINE {
                     return Err(Error::ReplyDeadlineExceeded);
                 }
-                stream
+                check_cancelled(stop)?;
+                let result = stream
                     .write(bytes)
-                    .map_err(|error| Error::AdapterReadWriteError(error.to_string()))
+                    .map_err(|error| Error::AdapterReadWriteError(error.to_string()));
+                check_cancelled(stop)?;
+                result
             },
         );
         if let Err(error) = result {
@@ -662,6 +779,7 @@ impl OBD {
             return Err(error);
         }
 
+        self.ensure_active()?;
         self.transaction_started_at = Some(start);
         Ok(())
     }
@@ -862,6 +980,7 @@ impl OBD {
     }
 
     pub(crate) fn read_until(&mut self, until: u8) -> Result<String, Error> {
+        self.ensure_active()?;
         let start = self
             .transaction_started_at
             .take()
@@ -877,16 +996,18 @@ impl OBD {
 
         // The buffer is cleared before sending a command, never after it.
         // A fast adapter may already have returned the entire reply.
-        let response = match read_serial_prompt(port.as_mut(), until, start) {
-            Ok(response) => response,
-            Err(error) => {
-                // Without a validated prompt boundary, the next reply cannot be
-                // attributed safely. Require an explicit reconnect; never retry.
-                self.disconnect();
-                return Err(error);
-            }
-        };
+        let response =
+            match read_serial_prompt(port.as_mut(), until, start, self.shutdown.as_deref()) {
+                Ok(response) => response,
+                Err(error) => {
+                    // Without a validated prompt boundary, the next reply cannot be
+                    // attributed safely. Require an explicit reconnect; never retry.
+                    self.disconnect();
+                    return Err(error);
+                }
+            };
 
+        self.ensure_active()?;
         if response.contains("UNABLE TO CONNECT") {
             // A complete prompt proves the adapter replied, not that the vehicle did.
             // Keep the synchronized serial transport available for explicit follow-up.
@@ -1501,6 +1622,8 @@ mod serial_prompt_tests {
         fail_write: bool,
         eof_when_empty: bool,
         scripted_replies: VecDeque<Vec<u8>>,
+        cancel_on_read: Option<Arc<AtomicBool>>,
+        cancel_on_write: Option<Arc<AtomicBool>>,
     }
 
     #[derive(Clone)]
@@ -1615,6 +1738,9 @@ mod serial_prompt_tests {
         fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
             let mut state = self.state.lock().unwrap();
             state.reads += 1;
+            if let Some(flag) = &state.cancel_on_read {
+                flag.store(true, Ordering::Release);
+            }
             if buffer.is_empty() {
                 return Ok(0);
             }
@@ -1637,6 +1763,9 @@ mod serial_prompt_tests {
                 return Err(io::Error::new(io::ErrorKind::BrokenPipe, "fixture write"));
             }
             state.written.extend_from_slice(buffer);
+            if let Some(flag) = &state.cancel_on_write {
+                flag.store(true, Ordering::Release);
+            }
             // Simulate an adapter whose reply is already queued when write returns.
             let reply = state
                 .scripted_replies
@@ -1671,6 +1800,51 @@ mod serial_prompt_tests {
     }
 
     #[test]
+    fn cancellation_before_dispatch_prevents_any_serial_io() {
+        let (mut obd, state) = fixture_obd(FixtureState::default());
+        obd.shutdown = Some(Arc::new(AtomicBool::new(true)));
+        assert!(matches!(
+            obd.send_command(&mut Command::new_pid(b"0100")),
+            Err(Error::Cancelled)
+        ));
+        assert!(!obd.is_connected());
+        assert!(state.lock().unwrap().events.is_empty());
+    }
+
+    #[test]
+    fn cancellation_during_initialization_write_stops_followup_commands() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (mut obd, state) = fixture_obd(FixtureState {
+            cancel_on_write: Some(Arc::clone(&stop)),
+            ..Default::default()
+        });
+        obd.shutdown = Some(stop);
+        assert!(matches!(
+            obd.initialize_protocol(ProtocolSelection::try_from(6).unwrap(), 6),
+            Err(Error::Cancelled)
+        ));
+        assert!(!obd.is_connected());
+        let state = state.lock().unwrap();
+        assert_eq!(state.written, b"ATZ\r");
+        assert_eq!(state.reads, 0);
+    }
+
+    #[test]
+    fn cancellation_during_read_discards_even_a_complete_prompt() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (mut obd, state) = fixture_obd(FixtureState {
+            cancel_on_read: Some(Arc::clone(&stop)),
+            scripted_replies: VecDeque::from([b">".to_vec()]),
+            ..Default::default()
+        });
+        obd.shutdown = Some(stop);
+        obd.send_command(&mut Command::new_pid(b"0100")).unwrap();
+        assert!(matches!(obd.get_at_response(), Err(Error::Cancelled)));
+        assert!(!obd.is_connected());
+        assert_eq!(state.lock().unwrap().reads, 1);
+    }
+
+    #[test]
     fn every_protocol_selection_consumes_its_own_acknowledgement() {
         for id in 0..=9 {
             let (mut obd, state) = fixture_obd(FixtureState {
@@ -1688,6 +1862,89 @@ mod serial_prompt_tests {
             assert_eq!(state.written, expected);
             assert!(state.pending.is_empty());
         }
+    }
+
+    #[test]
+    fn reset_identification_accepts_documented_compatible_banners() {
+        for (raw, expected) in [
+            ("ELM327 v1.5\r", "ELM327 v1.5"),
+            ("\rATZ\r\nELM327 v1.3a\r\n", "ELM327 v1.3a"),
+            ("\0\0\0\0\r\rELM327 v1.4b\r", "ELM327 v1.4b"),
+            (
+                "ELM327/ELM-USB v1.0 (c) SECONS Ltd.\r",
+                "ELM327/ELM-USB v1.0 (c) SECONS Ltd.",
+            ),
+            ("STN2120\r", "STN2120"),
+            ("STN1100 v1.2.3\r", "STN1100 v1.2.3"),
+        ] {
+            assert_eq!(reset_identification(raw), Some(expected));
+        }
+    }
+
+    #[test]
+    fn reset_identification_rejects_empty_errors_and_mixed_replies() {
+        for raw in [
+            "",
+            "\r\n",
+            "?",
+            "ERROR",
+            "NO DATA",
+            "LV RESET",
+            "OK",
+            "ATZ",
+            "ELM327 v",
+            "ELM327 v1..5",
+            "ELM327 v1.5 ERROR",
+            "ERROR ELM327 v1.5",
+            "ELM327 v1.5\rERROR",
+            "ELM327 v1.5\rELM327 v1.5",
+            "ATZ\rATZ\rELM327 v1.5",
+            "STN2120 ERROR",
+        ] {
+            assert_eq!(reset_identification(raw), None, "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn invalid_reset_stops_initialization_before_echo_or_protocol_selection() {
+        for reply in [
+            b">".as_slice(),
+            b"?\r>",
+            b"LV RESET\r>",
+            b"ELM327 v1.5\rERROR\r>",
+        ] {
+            let (mut obd, state) = fixture_obd(FixtureState {
+                scripted_replies: VecDeque::from([reply.to_vec(), b"OK\r>".to_vec()]),
+                ..Default::default()
+            });
+            assert!(matches!(
+                obd.initialize_protocol(ProtocolSelection::try_from(6).unwrap(), 6),
+                Err(Error::InvalidResetIdentification)
+            ));
+            assert!(!obd.is_connected());
+            assert!(obd.elm_version.is_none());
+            assert_eq!(state.lock().unwrap().written, b"ATZ\r");
+        }
+    }
+
+    #[test]
+    fn direct_reinitialization_failure_discards_old_session_metadata() {
+        let mut replies = initialization_replies(b"OK\r>");
+        replies.push_back(b"ELM327 v2.3\r>".to_vec());
+        replies.push_back(b"?\r>".to_vec());
+        let (mut obd, state) = fixture_obd(FixtureState {
+            scripted_replies: replies,
+            ..Default::default()
+        });
+        obd.initialize_protocol(ProtocolSelection::try_from(7).unwrap(), 7)
+            .unwrap();
+        obd.query_freeze_frame(true);
+        assert!(matches!(obd.init(), Err(Error::InitFailedNoOKReceived)));
+        assert!(!obd.is_connected());
+        assert_eq!(obd.protocol, 0);
+        assert!(obd.elm_version.is_none());
+        assert!(!obd.freeze_frame_query);
+        assert!(state.lock().unwrap().written.ends_with(b"ATZ\rATE0\r"));
     }
 
     #[test]
