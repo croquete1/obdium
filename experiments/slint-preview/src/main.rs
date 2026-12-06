@@ -2,7 +2,7 @@ mod diagnostic_view;
 mod ports;
 mod preferences;
 
-use obdium::adapter_connection::NativeReadError;
+use obdium::adapter_connection::{DtcRead, NativeReadError};
 use obdium::adapter_discovery::{ConnectionTarget, SerialPortInventory};
 use obdium::diagnostic_session::{
     DiagnosticSession, DiagnosticSessionError, DiagnosticSessionFailure, DiagnosticSessionNotice,
@@ -179,6 +179,126 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     ui.set_language_status_key(UiStatus::None);
     ui.set_port_count(0);
     ui.set_port_status_key(UiStatus::PortNotScanned);
+    Ok(())
+}
+
+fn slint_dtc_rows(read: &DtcRead) -> Vec<DtcResultRow> {
+    diagnostic_view::dtc_display_rows(read)
+        .into_iter()
+        .map(|row| DtcResultRow {
+            source: row.source.into(),
+            codes: row.codes.into(),
+            omitted: row.omitted.into(),
+            kind: match row.kind {
+                diagnostic_view::DtcDisplayKind::NoValidatedReplies => {
+                    DtcResultKind::NoValidatedReplies
+                }
+                diagnostic_view::DtcDisplayKind::ZeroCodes => DtcResultKind::ZeroCodes,
+                diagnostic_view::DtcDisplayKind::Codes => DtcResultKind::Codes,
+                diagnostic_view::DtcDisplayKind::NoReply => DtcResultKind::NoReply,
+            },
+        })
+        .collect()
+}
+
+fn set_synthetic_dtc_read(ui: &PreviewWindow, read: Option<DtcRead>) {
+    let Some(read) = read else {
+        ui.set_dtc_service_index(-1);
+        ui.set_dtc_rows(ModelRc::new(VecModel::from(Vec::new())));
+        return;
+    };
+    ui.set_dtc_service_index(diagnostic_view::dtc_service_index(read.service));
+    ui.set_dtc_rows(ModelRc::new(VecModel::from(slint_dtc_rows(&read))));
+}
+
+fn verify_bundled_dtc_translations(ui: &PreviewWindow) -> Result<(), io::Error> {
+    let mut read = diagnostic_view::synthetic_dtc_read(true, 1)
+        .ok_or_else(|| io::Error::other("synthetic DTC translation fixture was rejected"))?;
+    read.missing_sources
+        .push(obdium::pid_support::EcuSource::Can11(0x7EA));
+    let rows = slint_dtc_rows(&read);
+    let service_index = diagnostic_view::dtc_service_index(read.service);
+
+    ui.set_demo_active(true);
+    ui.set_dtc_service_index(service_index);
+    ui.set_dtc_rows(ModelRc::new(VecModel::from(rows.clone())));
+    ui.set_native_dtc_result_present(true);
+    ui.set_native_dtc_service_index(service_index);
+    ui.set_native_dtc_rows(ModelRc::new(VecModel::from(rows)));
+
+    apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
+    if ui.get_dtc_example_heading().as_str() != "EXEMPLO SINTÉTICO — não são dados do veículo"
+        || ui.get_dtc_heading().as_str() != "DTCs pendentes — respostas observadas"
+        || ui.get_dtc_row_count() != 3
+        || ui.get_dtc_row_zero().as_str() != "CAN 7E8: Zero códigos comunicados"
+        || ui.get_dtc_row_one().as_str() != "CAN 7E9: P143C"
+        || ui.get_dtc_row_two().as_str() != "CAN 7EA: sem resposta"
+        || ui.get_native_dtc_safety_heading().as_str()
+            != "RESPOSTA OBSERVADA — não constitui um relatório completo do estado do veículo"
+        || ui.get_native_dtc_heading().as_str() != "DTCs pendentes — respostas observadas"
+        || ui.get_native_dtc_row_zero().as_str() != "CAN 7E8: Zero códigos comunicados"
+        || ui.get_native_dtc_row_one().as_str() != "CAN 7E9: P143C"
+    {
+        return Err(io::Error::other(
+            "PT-PT DTC result translation smoke failed",
+        ));
+    }
+
+    ui.set_dtc_rows(ModelRc::new(VecModel::from(vec![DtcResultRow {
+        source: "CAN 7E8".into(),
+        codes: "P143C, P0001, P0002, P0003".into(),
+        omitted: "1".into(),
+        kind: DtcResultKind::Codes,
+    }])));
+    if ui.get_dtc_row_zero().as_str() != "CAN 7E8: P143C, P0001, P0002, P0003 (+1 adicionais)" {
+        return Err(io::Error::other(
+            "PT-PT omitted DTC count translation smoke failed",
+        ));
+    }
+    ui.set_dtc_rows(ModelRc::new(VecModel::from(vec![DtcResultRow {
+        source: "".into(),
+        codes: "".into(),
+        omitted: "".into(),
+        kind: DtcResultKind::NoValidatedReplies,
+    }])));
+    if ui.get_dtc_row_zero().as_str() != "Não foi validada nenhuma resposta de ECU" {
+        return Err(io::Error::other(
+            "PT-PT missing DTC reply translation smoke failed",
+        ));
+    }
+    ui.set_dtc_rows(ModelRc::new(VecModel::from(slint_dtc_rows(&read))));
+
+    apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
+    if ui.get_dtc_example_heading().as_str() != "SYNTHETIC EXAMPLE — not vehicle data"
+        || ui.get_dtc_heading().as_str() != "Pending DTCs — observed responses"
+        || ui.get_dtc_row_zero().as_str() != "CAN 7E8: Zero codes reported"
+        || ui.get_dtc_row_one().as_str() != "CAN 7E9: P143C"
+        || ui.get_dtc_row_two().as_str() != "CAN 7EA: no reply"
+        || ui.get_native_dtc_safety_heading().as_str()
+            != "OBSERVED RESPONSE — not a complete vehicle health report"
+    {
+        return Err(io::Error::other(
+            "English DTC result translation smoke failed",
+        ));
+    }
+    ui.set_dtc_rows(ModelRc::new(VecModel::from(vec![DtcResultRow {
+        source: "CAN 7E8".into(),
+        codes: "P143C, P0001, P0002, P0003".into(),
+        omitted: "1".into(),
+        kind: DtcResultKind::Codes,
+    }])));
+    if ui.get_dtc_row_zero().as_str() != "CAN 7E8: P143C, P0001, P0002, P0003 (+1 more)" {
+        return Err(io::Error::other(
+            "English omitted DTC count translation smoke failed",
+        ));
+    }
+
+    ui.set_demo_active(false);
+    ui.set_dtc_service_index(-1);
+    ui.set_dtc_rows(ModelRc::new(VecModel::from(Vec::new())));
+    ui.set_native_dtc_result_present(false);
+    ui.set_native_dtc_service_index(-1);
+    ui.set_native_dtc_rows(ModelRc::new(VecModel::from(Vec::new())));
     Ok(())
 }
 
@@ -436,7 +556,7 @@ fn render_session(ui: &PreviewWindow, state: &PreviewSession) {
     if !state.is_active() {
         ui.set_sensor_index(-1);
         ui.set_sensor_detail("".into());
-        ui.set_dtc_detail("".into());
+        set_synthetic_dtc_read(ui, None);
     }
     ui.set_sample_available(state.can_request());
     ui.set_rpm_text(state.rpm_text().into());
@@ -735,17 +855,28 @@ fn render_native_session(
             })
             .collect::<Vec<_>>(),
     )));
-    ui.set_native_dtc_detail(
-        with_observation_age(
-            session
-                .dtc_read()
-                .map(diagnostic_view::observed_dtc_detail)
-                .unwrap_or_default(),
-            session.dtc_observed_at(),
-            now,
-        )
-        .into(),
-    );
+    if let Some(read) = session.dtc_read() {
+        ui.set_native_dtc_result_present(true);
+        ui.set_native_dtc_service_index(diagnostic_view::dtc_service_index(read.service));
+        ui.set_native_dtc_rows(ModelRc::new(VecModel::from(slint_dtc_rows(read))));
+        if let Some(observed_at) = session.dtc_observed_at() {
+            let age_seconds = now.saturating_duration_since(observed_at).as_secs();
+            ui.set_native_dtc_age_present(true);
+            ui.set_native_dtc_age_value(age_seconds.to_string().into());
+            ui.set_native_dtc_age_singular(age_seconds == 1);
+        } else {
+            ui.set_native_dtc_age_present(false);
+            ui.set_native_dtc_age_value("".into());
+            ui.set_native_dtc_age_singular(false);
+        }
+    } else {
+        ui.set_native_dtc_result_present(false);
+        ui.set_native_dtc_service_index(-1);
+        ui.set_native_dtc_rows(ModelRc::new(VecModel::from(Vec::new())));
+        ui.set_native_dtc_age_present(false);
+        ui.set_native_dtc_age_value("".into());
+        ui.set_native_dtc_age_singular(false);
+    }
     ui.set_readiness_detail(
         with_observation_age(
             session
@@ -944,7 +1075,8 @@ fn smoke_idle(ui: &PreviewWindow) -> bool {
         && ui.get_diagnostic_preview().is_empty()
         && ui.get_sensor_index() == -1
         && ui.get_sensor_detail().is_empty()
-        && ui.get_dtc_detail().is_empty()
+        && ui.get_dtc_service_index() == -1
+        && ui.get_dtc_row_count() == 0
 }
 
 fn smoke_pending(ui: &PreviewWindow) -> bool {
@@ -1026,22 +1158,24 @@ fn smoke_diagnostic_details(ui: &PreviewWindow) -> bool {
             == "SYNTHETIC recorded Speed support: CAN 7E8=yes, CAN 7E9=yes";
 
     ui.invoke_inspect_dtc(0);
-    let confirmed = ui.get_dtc_detail();
-    let confirmed_ok = confirmed.contains("Confirmed DTCs")
-        && confirmed.contains("CAN 7E8: P143C")
-        && confirmed.contains("CAN 7E9: no reply");
+    let confirmed_ok = ui.get_dtc_heading().as_str() == "Confirmed DTCs — observed responses"
+        && ui.get_dtc_row_count() == 2
+        && ui.get_dtc_row_zero().as_str() == "CAN 7E8: P143C"
+        && ui.get_dtc_row_one().as_str() == "CAN 7E9: no reply";
     ui.invoke_inspect_dtc(1);
-    let pending = ui.get_dtc_detail();
-    let pending_ok = pending.contains("Pending DTCs")
-        && pending.contains("CAN 7E8: Zero codes reported")
-        && pending.contains("CAN 7E9: P143C");
+    let pending_ok = ui.get_dtc_heading().as_str() == "Pending DTCs — observed responses"
+        && ui.get_dtc_row_count() == 2
+        && ui.get_dtc_row_zero().as_str() == "CAN 7E8: Zero codes reported"
+        && ui.get_dtc_row_one().as_str() == "CAN 7E9: P143C";
     ui.invoke_inspect_dtc(-1);
-    let invalid_dtc_clears = ui.get_dtc_detail().is_empty();
+    let invalid_dtc_clears = ui.get_dtc_service_index() == -1
+        && ui.get_dtc_row_count() == 0
+        && ui.get_dtc_row_zero().is_empty();
     ui.invoke_inspect_dtc(2);
-    let permanent = ui.get_dtc_detail();
-    let permanent_ok = permanent.contains("Permanent DTCs")
-        && permanent.contains("CAN 7E9: Zero codes reported")
-        && permanent.contains("CAN 7E8: no reply");
+    let permanent_ok = ui.get_dtc_heading().as_str() == "Permanent DTCs — observed responses"
+        && ui.get_dtc_row_count() == 2
+        && ui.get_dtc_row_zero().as_str() == "CAN 7E9: Zero codes reported"
+        && ui.get_dtc_row_one().as_str() == "CAN 7E8: no reply";
 
     rpm_ok
         && invalid_sensor_clears
@@ -1390,7 +1524,8 @@ fn start_window_smoke(
                 ui.invoke_inspect_sensor(0);
                 ui.invoke_inspect_dtc(0);
                 if ui.get_sensor_detail().is_empty()
-                    && ui.get_dtc_detail().is_empty()
+                    && ui.get_dtc_service_index() == -1
+                    && ui.get_dtc_row_count() == 0
                     && ui.get_sensor_index() == -1
                 {
                     next = SmokePhase::Stopped(now);
@@ -1509,6 +1644,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "Pré-visualização da migração da aplicação desktop nativa",
         )?;
         verify_bundled_status_translations(&ui)?;
+        verify_bundled_dtc_translations(&ui)?;
         verify_bundled_translation(&ui, UiLanguage::English, "Native desktop migration preview")?;
     }
     let (active_at_start, startup_status) = match apply_ui_language(&ui, initial_language) {
@@ -1591,8 +1727,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let weak = ui.as_weak();
     ui.on_inspect_dtc(move |index| {
         if let Some(ui) = weak.upgrade() {
-            let detail = diagnostic_view::synthetic_dtc_detail(ui.get_demo_active(), index);
-            ui.set_dtc_detail(detail.into());
+            let read = diagnostic_view::synthetic_dtc_read(ui.get_demo_active(), index);
+            set_synthetic_dtc_read(&ui, read);
         }
     });
     render_session(&ui, &state.borrow());
