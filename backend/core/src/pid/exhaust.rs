@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use crate::isotp::{parse_elm_classic_can_reply, CanId, IsoTpError};
 use crate::{
     scalar::{Scalar, Unit},
@@ -33,11 +35,36 @@ impl OBD {
         decode_catalyst_temperature(&response, pid, Some(self.unit_preferences))
     }
 
+    /// Gauge boost = MAP (01 0B) - BARO (01 33), computed only when both
+    /// readings come from exactly one ECU, the same ECU, the same connection
+    /// session and within `BOOST_PAIR_MAX_SPAN`. Replay never pairs readings:
+    /// recordings carry no timestamps and each response is chosen
+    /// independently, so a replayed pair is not contemporaneous.
     pub fn boost_guage_pressure(&mut self) -> Scalar {
-        let map = self.intake_manifold_abs_pressure();
-        let baro = self.abs_barometric_pressure();
-
-        gauge_pressure(&map, &baro)
+        let pair = BoostPairContext {
+            replay: self.replay_requests,
+            generation_before: self.session_generation(),
+            started: Instant::now(),
+        };
+        // Freeze-frame requests become 02 0B / 02 33; their 42 headers fail
+        // the exact 41 check below, so no current/freeze mix is possible.
+        if pair.replay {
+            return Scalar::no_data();
+        }
+        let map = self.query(Command::new_pid(b"010B"));
+        let baro = self.query(Command::new_pid(b"0133"));
+        let admissible = pair.check(
+            self.session_generation(),
+            self.is_connected(),
+            pair.started.elapsed(),
+        );
+        match admissible.and_then(|()| correlated_map_baro_kpa(raw_of(&map), raw_of(&baro))) {
+            Ok((map, baro)) => gauge_pressure(
+                &Scalar::new(f32::from(map), Unit::KiloPascal, None),
+                &Scalar::new(f32::from(baro), Unit::KiloPascal, None),
+            ),
+            Err(_) => Scalar::no_data(),
+        }
     }
 
     /// Legacy single-value channel represents turbocharger A only.
@@ -97,6 +124,94 @@ fn decode_catalyst_temperature(
 
 /// Difference of two available absolute-pressure measurements, in PSI.
 /// This arithmetic alone does not establish common ECU or sample freshness.
+fn raw_of(response: &crate::Response) -> &str {
+    response.raw_response.as_deref().unwrap_or_default()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum BoostCorrelationError {
+    #[error(transparent)]
+    Transport(#[from] IsoTpError),
+    #[error("expected exactly one responding ECU, got {0}")]
+    NotSingleEcu(usize),
+    #[error("invalid MAP/BARO payload from {0:?}")]
+    InvalidPayload(CanId),
+    #[error("MAP from {map:?} and BARO from {baro:?} are different ECUs")]
+    DifferentEcus { map: CanId, baro: CanId },
+    #[error("connection session changed or ended between MAP and BARO")]
+    SessionChanged,
+    #[error("MAP and BARO were {0:?} apart, beyond the pairing window")]
+    Stale(Duration),
+}
+
+/// Maximum span from the MAP request to the BARO reply.
+///
+/// Basis (engineering bound, not a J1979 value; not measured on hardware):
+/// the ELM327 waits at most `ATST` x 4 ms for a reply, 0x32 x 4 = 200 ms by
+/// default, and OBDium never changes `ATST`. Two single-frame CAN requests
+/// therefore take about 2 x 200 ms plus serial transfer (well under 10 ms
+/// each at 38400 baud), so 1 s keeps a margin of more than 2x. A slower pair
+/// means a protocol search (`SEARCHING...`), retries or a stalled adapter;
+/// such samples are reported as no data rather than paired. The window is
+/// far below the 5 s per-transaction `ADAPTER_REPLY_DEADLINE`, by design.
+///
+/// Known unavailability: boost is always no data in demo/replay (recordings
+/// carry no timing and responses are picked independently) and on non-CAN
+/// protocols (replies carry no CAN ID to correlate).
+pub const BOOST_PAIR_MAX_SPAN: Duration = Duration::from_millis(1000);
+
+struct BoostPairContext {
+    replay: bool,
+    generation_before: u64,
+    started: Instant,
+}
+
+impl BoostPairContext {
+    fn check(
+        &self,
+        generation_after: u64,
+        connected: bool,
+        elapsed: Duration,
+    ) -> Result<(), BoostCorrelationError> {
+        if !connected || generation_after != self.generation_before {
+            return Err(BoostCorrelationError::SessionChanged);
+        }
+        if elapsed > BOOST_PAIR_MAX_SPAN {
+            return Err(BoostCorrelationError::Stale(elapsed));
+        }
+        Ok(())
+    }
+}
+
+/// One-byte Mode 01 value from exactly one identified ECU.
+fn single_ecu_byte(raw: &str, pid: u8) -> Result<(CanId, u8), BoostCorrelationError> {
+    let replies = parse_elm_classic_can_reply(raw)?;
+    let [reply] = replies.as_slice() else {
+        return Err(BoostCorrelationError::NotSingleEcu(replies.len()));
+    };
+    match reply.payload.as_slice() {
+        [0x41, actual, value] if *actual == pid => Ok((reply.ecu, *value)),
+        _ => Err(BoostCorrelationError::InvalidPayload(reply.ecu)),
+    }
+}
+
+/// MAP and BARO in kPa, only when both come from the same single ECU.
+/// The caller still owns session identity and request timing.
+pub fn correlated_map_baro_kpa(
+    map_raw: &str,
+    baro_raw: &str,
+) -> Result<(u8, u8), BoostCorrelationError> {
+    let (map_ecu, map) = single_ecu_byte(map_raw, 0x0B)?;
+    let (baro_ecu, baro) = single_ecu_byte(baro_raw, 0x33)?;
+    if map_ecu != baro_ecu {
+        return Err(BoostCorrelationError::DifferentEcus {
+            map: map_ecu,
+            baro: baro_ecu,
+        });
+    }
+    Ok((map, baro))
+}
+
 fn gauge_pressure(map: &Scalar, baro: &Scalar) -> Scalar {
     fn in_psi(value: &Scalar) -> Option<f32> {
         if !value.value.is_finite() || value.value < 0.0 {
@@ -353,5 +468,87 @@ mod exhaust_temperature_tests {
             decode_can_exhaust_temperatures(0x77, ""),
             Err(ExhaustTemperatureError::UnsupportedPid(0x77))
         );
+    }
+}
+
+#[cfg(test)]
+mod boost_correlation_tests {
+    use super::*;
+
+    fn context(generation: u64) -> BoostPairContext {
+        BoostPairContext {
+            replay: false,
+            generation_before: generation,
+            started: Instant::now(),
+        }
+    }
+
+    #[test]
+    fn pair_within_one_session_and_window_is_admissible() {
+        assert_eq!(context(7).check(7, true, BOOST_PAIR_MAX_SPAN), Ok(()));
+    }
+
+    #[test]
+    fn session_change_or_disconnect_between_readings_is_rejected() {
+        assert_eq!(
+            context(7).check(8, true, Duration::ZERO),
+            Err(BoostCorrelationError::SessionChanged)
+        );
+        assert_eq!(
+            context(7).check(7, false, Duration::ZERO),
+            Err(BoostCorrelationError::SessionChanged)
+        );
+    }
+
+    #[test]
+    fn readings_beyond_the_window_are_stale() {
+        let late = BOOST_PAIR_MAX_SPAN + Duration::from_millis(1);
+        assert_eq!(
+            context(7).check(7, true, late),
+            Err(BoostCorrelationError::Stale(late))
+        );
+    }
+
+    #[test]
+    fn same_single_ecu_yields_both_values() {
+        assert_eq!(
+            correlated_map_baro_kpa("7E8 03 41 0B 96", "7E8 03 41 33 64"),
+            Ok((150, 100))
+        );
+    }
+
+    #[test]
+    fn different_ecus_are_rejected() {
+        assert_eq!(
+            correlated_map_baro_kpa("7E8 03 41 0B 96", "7E9 03 41 33 64"),
+            Err(BoostCorrelationError::DifferentEcus {
+                map: CanId::Standard(0x7E8),
+                baro: CanId::Standard(0x7E9),
+            })
+        );
+    }
+
+    #[test]
+    fn multiple_ecus_are_not_silently_reduced_to_one() {
+        assert_eq!(
+            correlated_map_baro_kpa("7E8 03 41 0B 96\r7E9 03 41 0B 50", "7E8 03 41 33 64"),
+            Err(BoostCorrelationError::NotSingleEcu(2))
+        );
+    }
+
+    #[test]
+    fn absent_unidentified_or_wrong_pid_is_rejected() {
+        for (map, baro) in [
+            ("NO DATA", "7E8 03 41 33 64"),
+            ("", "7E8 03 41 33 64"),
+            ("41 0B 96", "41 33 64"),
+            ("7E8 03 41 0C 96", "7E8 03 41 33 64"),
+            ("7E8 02 41 0B", "7E8 03 41 33 64"),
+        ] {
+            assert!(
+                correlated_map_baro_kpa(map, baro).is_err(),
+                "{map:?} / {baro:?}"
+            );
+        }
     }
 }
