@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use crate::isotp::{parse_elm_classic_can_reply, CanId, IsoTpError};
 use crate::{
     scalar::{Scalar, Unit},
@@ -34,13 +36,29 @@ impl OBD {
     }
 
     /// Gauge boost = MAP (01 0B) - BARO (01 33), computed only when both
-    /// readings come from exactly one ECU and it is the same ECU. Readings
-    /// from different, multiple or unidentified ECUs are no data, never a
-    /// difference between unrelated measurements.
+    /// readings come from exactly one ECU, the same ECU, the same connection
+    /// session and within `BOOST_PAIR_MAX_SPAN`. Replay never pairs readings:
+    /// recordings carry no timestamps and each response is chosen
+    /// independently, so a replayed pair is not contemporaneous.
     pub fn boost_guage_pressure(&mut self) -> Scalar {
+        let pair = BoostPairContext {
+            replay: self.replay_requests,
+            generation_before: self.session_generation(),
+            started: Instant::now(),
+        };
+        // Freeze-frame requests become 02 0B / 02 33; their 42 headers fail
+        // the exact 41 check below, so no current/freeze mix is possible.
+        if pair.replay {
+            return Scalar::no_data();
+        }
         let map = self.query(Command::new_pid(b"010B"));
         let baro = self.query(Command::new_pid(b"0133"));
-        match correlated_map_baro_kpa(raw_of(&map), raw_of(&baro)) {
+        let admissible = pair.check(
+            self.session_generation(),
+            self.is_connected(),
+            pair.started.elapsed(),
+        );
+        match admissible.and_then(|()| correlated_map_baro_kpa(raw_of(&map), raw_of(&baro))) {
             Ok((map, baro)) => gauge_pressure(
                 &Scalar::new(f32::from(map), Unit::KiloPascal, None),
                 &Scalar::new(f32::from(baro), Unit::KiloPascal, None),
@@ -120,6 +138,38 @@ pub enum BoostCorrelationError {
     InvalidPayload(CanId),
     #[error("MAP from {map:?} and BARO from {baro:?} are different ECUs")]
     DifferentEcus { map: CanId, baro: CanId },
+    #[error("connection session changed or ended between MAP and BARO")]
+    SessionChanged,
+    #[error("MAP and BARO were {0:?} apart, beyond the pairing window")]
+    Stale(Duration),
+}
+
+/// Maximum span from the MAP request to the BARO reply. Two single-frame
+/// Mode 01 requests normally complete well within this; a longer span means
+/// retries or a stalled adapter, so the readings are not contemporaneous.
+pub const BOOST_PAIR_MAX_SPAN: Duration = Duration::from_millis(1000);
+
+struct BoostPairContext {
+    replay: bool,
+    generation_before: u64,
+    started: Instant,
+}
+
+impl BoostPairContext {
+    fn check(
+        &self,
+        generation_after: u64,
+        connected: bool,
+        elapsed: Duration,
+    ) -> Result<(), BoostCorrelationError> {
+        if !connected || generation_after != self.generation_before {
+            return Err(BoostCorrelationError::SessionChanged);
+        }
+        if elapsed > BOOST_PAIR_MAX_SPAN {
+            return Err(BoostCorrelationError::Stale(elapsed));
+        }
+        Ok(())
+    }
 }
 
 /// One-byte Mode 01 value from exactly one identified ECU.
@@ -413,6 +463,40 @@ mod exhaust_temperature_tests {
 #[cfg(test)]
 mod boost_correlation_tests {
     use super::*;
+
+    fn context(generation: u64) -> BoostPairContext {
+        BoostPairContext {
+            replay: false,
+            generation_before: generation,
+            started: Instant::now(),
+        }
+    }
+
+    #[test]
+    fn pair_within_one_session_and_window_is_admissible() {
+        assert_eq!(context(7).check(7, true, BOOST_PAIR_MAX_SPAN), Ok(()));
+    }
+
+    #[test]
+    fn session_change_or_disconnect_between_readings_is_rejected() {
+        assert_eq!(
+            context(7).check(8, true, Duration::ZERO),
+            Err(BoostCorrelationError::SessionChanged)
+        );
+        assert_eq!(
+            context(7).check(7, false, Duration::ZERO),
+            Err(BoostCorrelationError::SessionChanged)
+        );
+    }
+
+    #[test]
+    fn readings_beyond_the_window_are_stale() {
+        let late = BOOST_PAIR_MAX_SPAN + Duration::from_millis(1);
+        assert_eq!(
+            context(7).check(7, true, late),
+            Err(BoostCorrelationError::Stale(late))
+        );
+    }
 
     #[test]
     fn same_single_ecu_yields_both_values() {
