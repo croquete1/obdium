@@ -327,7 +327,32 @@ fn read_request_values(path: &Path) -> Result<Vec<Value>, ReplayError> {
         return Ok(Vec::new());
     }
 
-    serde_json::from_slice(&contents).map_err(|_| ReplayError::InvalidRecording)
+    parse_recording_values(&contents)
+}
+
+/// Accepts the legacy JSON array and the JSON Lines format the core writes
+/// since BUG-018 (#173). In JSON Lines only a final line without a newline,
+/// after at least one valid entry, may be invalid (an interrupted append) and
+/// is ignored. Mirrors `parse_recording` in #173; replace with it when this
+/// chain is rebased onto main.
+fn parse_recording_values(contents: &[u8]) -> Result<Vec<Value>, ReplayError> {
+    let first = contents.iter().find(|byte| !byte.is_ascii_whitespace());
+    if first == Some(&b'[') {
+        return serde_json::from_slice(contents).map_err(|_| ReplayError::InvalidRecording);
+    }
+    let mut values = Vec::new();
+    for line in contents.split_inclusive(|byte| *byte == b'\n') {
+        if line.iter().all(u8::is_ascii_whitespace) {
+            continue;
+        }
+        let terminated = line.last() == Some(&b'\n');
+        match serde_json::from_slice::<Value>(line) {
+            Ok(value) if value.is_object() => values.push(value),
+            _ if !terminated && !values.is_empty() => break,
+            _ => return Err(ReplayError::InvalidRecording),
+        }
+    }
+    Ok(values)
 }
 
 fn replay_error_to_io(error: ReplayError) -> io::Error {
@@ -899,5 +924,54 @@ mod tests {
         assert_eq!(std::fs::read(&path).expect("read recording"), original);
 
         std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn json_lines_recordings_parse_like_legacy_arrays() {
+        let entry =
+            r#"{"request":"010C","request_type":"PIDCommand","response":"7E8 04 41 0C 1A F8"}"#;
+        let lines = format!("{entry}\n{entry}\n");
+        let array = format!("[{entry},{entry}]");
+        assert_eq!(
+            parse_recording_values(lines.as_bytes()).unwrap(),
+            parse_recording_values(array.as_bytes()).unwrap()
+        );
+        let torn = format!("{entry}\n{{\"request\":");
+        assert_eq!(parse_recording_values(torn.as_bytes()).unwrap().len(), 1);
+        for invalid in [
+            b"not json".as_slice(),
+            format!("{entry}\nnot json\n{entry}\n").as_bytes(),
+            b"42\n".as_slice(),
+        ] {
+            assert_eq!(
+                parse_recording_values(invalid),
+                Err(ReplayError::InvalidRecording)
+            );
+        }
+    }
+
+    #[test]
+    fn replay_reads_a_json_lines_recording_in_recorded_order() {
+        let (root, _) = replay_fixture(json!([]));
+        let path = root.join("requests.json");
+        std::fs::write(
+            &path,
+            concat!(
+                r#"{"request":"010C","request_type":"PIDCommand","response":"7E8 04 41 0C 1A F8\r"}"#,
+                "\n",
+                r#"{"request":"010C","request_type":"PIDCommand","response":"7E8 04 41 0C 0B B8\r"}"#,
+                "\n"
+            ),
+        )
+        .unwrap();
+        let mut obd = OBD::new();
+        obd.requests_path = path;
+        obd.replay_requests_per_request_in_recorded_order(true);
+        let request = Command::new_pid(b"010C");
+        let first = formatted_response(&mut obd, &request).expect("first replayed response");
+        let second = formatted_response(&mut obd, &request).expect("second replayed response");
+        assert!(first.contains("1A F8"), "{first}");
+        assert!(second.contains("0B B8"), "{second}");
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
