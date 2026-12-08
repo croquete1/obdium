@@ -1,10 +1,18 @@
 // OBDium workbench presentation tokens. Native widgets keep their Slint style.
 // Unknown schemes fall back to the native palette rather than guessing contrast.
-import { Palette } from "std-widgets.slint";
+import { Palette, VerticalBox } from "std-widgets.slint";
 
 export global WorkbenchTheme {
     private property <bool> known-scheme: Palette.color-scheme != ColorScheme.unknown;
     private property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    out property <length> body-font-size: 13px;
+    out property <length> navigation-height: 46px;
+    out property <length> control-height: 36px;
+    out property <length> toolbar-height: 32px;
+    out property <length> navigation-width: 196px;
+    out property <length> connection-width: 310px;
+    out property <length> compact-connection-width: 270px;
+    out property <length> compact-breakpoint: 1200px;
     out property <brush> header: #173B46;
     out property <brush> header-text: #F1F8FA;
     out property <brush> header-secondary: #D1E6EB;
@@ -17,11 +25,198 @@ export global WorkbenchTheme {
     out property <brush> warning: known-scheme ? (dark ? #F2BF75 : #87551D) : Palette.foreground;
     out property <brush> error: known-scheme ? (dark ? #F2A5A4 : #A43838) : Palette.foreground;
     out property <brush> plot: known-scheme ? (dark ? #161D21 : #FFFFFF) : Palette.background;
+    // Data guides need stronger contrast than decorative panel separators.
+    out property <brush> chart-grid: known-scheme ? (dark ? #61747D : #82939B) : Palette.foreground;
 }
 
 export component WorkbenchHeading inherits Text {
     color: WorkbenchTheme.accent;
-    font-size: 18px;
+    font-size: 20px;
     font-weight: 600;
     wrap: word-wrap;
+}
+
+// Shared scroll content: preferred child heights and room for native overlay scrollbars.
+export component WorkbenchColumn inherits VerticalBox {
+    alignment: start;
+    padding-right: self.padding + 14px;
+}
+
+// Result content keeps its original observation/source/age conditions.
+export component WorkbenchResultCard inherits Rectangle {
+    background: WorkbenchTheme.panel;
+    border-color: WorkbenchTheme.border;
+    border-width: 1px;
+    border-radius: 6px;
+    vertical-stretch: 0;
+    min-height: content-layout.min-height;
+    preferred-height: content-layout.preferred-height;
+    min-width: content-layout.min-width;
+    preferred-width: content-layout.preferred-width;
+    content-layout := VerticalLayout {
+        alignment: start;
+        padding: 12px;
+        spacing: 6px;
+        @children
+    }
+}
+
+// Keep alert severity separate from its localized, explicit message.
+export component WorkbenchAlert inherits Text {
+    in property <bool> error: false;
+    color: root.error ? WorkbenchTheme.error : WorkbenchTheme.warning;
+    font-weight: 600;
+    wrap: char-wrap;
+}
+
+export component WorkbenchEmptyState inherits Text {
+    color: WorkbenchTheme.foreground;
+    wrap: word-wrap;
+}
+
+export component WorkbenchFieldLabel inherits Text {
+    color: WorkbenchTheme.foreground;
+    font-weight: 600;
+    wrap: word-wrap;
+}
+
+// Layout wrappers keep child controls and bindings owned by the caller.
+export component WorkbenchNavigation inherits HorizontalLayout {
+    in property <bool> selected: false;
+    preferred-height: WorkbenchTheme.navigation-height;
+    spacing: 5px;
+    Rectangle { width: 3px; background: root.selected ? WorkbenchTheme.accent : transparent; }
+    @children
+}
+
+export component WorkbenchToolbar inherits HorizontalLayout {
+    padding: 0px;
+    spacing: 8px;
+    @children
+}
+
+export component WorkbenchFormField inherits VerticalLayout {
+    in property <string> label;
+    alignment: start;
+    spacing: 4px;
+    WorkbenchFieldLabel { text: root.label; }
+    @children
+}
+
+// Only page navigation is bound here. No vehicle, storage or session action.
+export component WorkbenchShortcutScope inherits FocusScope {
+    callback navigate(int);
+    focus-on-click: false;
+    focus-on-tab-navigation: false;
+    KeyBinding {
+        keys: @keys(Control + "1");
+        activated => { root.navigate(1); }
+    }
+    KeyBinding {
+        keys: @keys(Control + "2");
+        activated => { root.navigate(2); }
+    }
+    KeyBinding {
+        keys: @keys(Control + "3");
+        activated => { root.navigate(3); }
+    }
+    KeyBinding {
+        keys: @keys(Control + "4");
+        activated => { root.navigate(4); }
+    }
+    KeyBinding {
+        keys: @keys(Control + "5");
+        activated => { root.navigate(5); }
+    }
+    KeyBinding {
+        keys: @keys(Control + "6");
+        activated => { root.navigate(6); }
+    }
+    VerticalLayout {
+        x: 0px;
+        padding: 0px;
+        spacing: 0px;
+        @children
+    }
+}
+
+// Geometry and paths are unchanged; values still come from the Rust model.
+export component WorkbenchChart inherits Rectangle {
+    in property <string> commands;
+    in property <string> tick-top;
+    in property <string> tick-middle;
+    in property <string> tick-bottom;
+    // Labels and paths share the same 8px vertical inset and normalized y coordinates.
+    private property <length> tick-gutter: max(64px, max(top-label.preferred-width, max(middle-label.preferred-width, bottom-label.preferred-width)) + 12px);
+    min-width: root.tick-gutter + 80px;
+    width: 100%;
+    height: min(220px, max(144px, self.width * 0.4));
+    background: WorkbenchTheme.plot;
+    border-color: WorkbenchTheme.chart-grid;
+    border-width: 1px;
+    border-radius: 4px;
+    clip: true;
+    top-label := Text {
+        text: root.tick-top;
+        color: WorkbenchTheme.foreground;
+        font-size: 12px;
+        x: 4px;
+        y: 8px + (parent.height - 16px) * 0.25 - self.height / 2;
+        width: root.tick-gutter - 12px;
+        height: 24px;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+    middle-label := Text {
+        text: root.tick-middle;
+        color: WorkbenchTheme.foreground;
+        font-size: 12px;
+        x: 4px;
+        y: 8px + (parent.height - 16px) * 0.5 - self.height / 2;
+        width: root.tick-gutter - 12px;
+        height: 24px;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+    bottom-label := Text {
+        text: root.tick-bottom;
+        color: WorkbenchTheme.foreground;
+        font-size: 12px;
+        x: 4px;
+        y: 8px + (parent.height - 16px) * 0.75 - self.height / 2;
+        width: root.tick-gutter - 12px;
+        height: 24px;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+    Path {
+        x: root.tick-gutter;
+        y: 8px;
+        width: parent.width - root.tick-gutter - 8px;
+        height: parent.height - 16px;
+        fit: fill;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        clip: true;
+        commands: "M 0 25 L 100 25 M 0 50 L 100 50 M 0 75 L 100 75";
+        stroke: WorkbenchTheme.chart-grid;
+        stroke-width: 1px;
+        fill: transparent;
+    }
+    Path {
+        x: root.tick-gutter;
+        y: 8px;
+        width: parent.width - root.tick-gutter - 8px;
+        height: parent.height - 16px;
+        fit: fill;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        clip: true;
+        commands: root.commands;
+        stroke: WorkbenchTheme.accent;
+        stroke-width: 2px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        fill: transparent;
+    }
 }
