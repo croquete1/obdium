@@ -1,0 +1,64 @@
+"""Guard compact, scrollable workbench layout without changing native controls."""
+import re
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+UI = ROOT / "experiments/slint-preview/ui/main.slint"
+THEME = UI.with_name("workbench-theme.slint")
+
+
+class SlintWorkbenchLayoutTests(unittest.TestCase):
+    def setUp(self):
+        self.source = UI.read_text(encoding="utf-8")
+        self.theme = THEME.read_text(encoding="utf-8")
+
+    def test_all_scrollable_columns_use_preferred_child_heights(self):
+        columns = re.findall(r"\bVerticalBox\s*\{", self.source)
+        aligned = re.findall(r"\bVerticalBox\s*\{\s*alignment: start;", self.source)
+        self.assertGreaterEqual(len(columns), 1)
+        self.assertEqual(len(columns), len(aligned))
+        self.assertEqual(self.source.count("WorkbenchColumn {"), 8)
+        self.assertIn("export component WorkbenchColumn inherits VerticalBox {\n    alignment: start;", self.theme)
+        self.assertEqual(len(re.findall(r"visible: root\.workbench-page == [1-6];", self.source)), 6)
+
+    def test_navigation_rows_use_shared_preferred_height(self):
+        self.assertEqual(self.source.count("WorkbenchNavigation {"), 6)
+        self.assertIn("preferred-height: WorkbenchTheme.navigation-height;", self.theme)
+        self.assertIn("navigation-height: 46px;", self.theme)
+
+    def test_native_form_controls_use_shared_preferred_height(self):
+        controls = re.findall(r"(?m)^\s*(?!nav-)[^\n{}]*\b(?:Button|ComboBox) \{\n", self.source)
+        controls = [line for line in controls if not re.search(r"\bnav-", line)]
+        sized = re.findall(r"\b(?:Button|ComboBox) \{\s*preferred-height: WorkbenchTheme\.(?:control|toolbar)-height;", self.source)
+        self.assertGreater(len(controls), 15)
+        self.assertEqual(len(controls), len(sized))
+        self.assertIn("control-height: 36px;", self.theme)
+        self.assertIn("toolbar-height: 32px;", self.theme)
+
+    def test_window_body_expands_not_chrome(self):
+        self.assertIn("default-font-size: WorkbenchTheme.body-font-size;", self.source)
+        self.assertIn("body-font-size: 13px;", self.theme)
+        self.assertEqual(self.source.count("vertical-stretch: 0;"), 3)
+        self.assertRegex(self.source, r"HorizontalLayout \{\s*vertical-stretch: 1;\s*padding: 0px;\s*spacing: 0px;")
+
+    def test_connection_fields_have_visible_localized_labels(self):
+        for label in ("Serial port", "Serial baud rate", "Vehicle protocol"):
+            with self.subTest(label=label):
+                self.assertRegex(self.source, rf'WorkbenchFormField \{{\s*label: @tr\("{re.escape(label)}"\);')
+
+    def test_empty_results_never_look_like_observed_zero(self):
+        for condition, label in (
+            ("!root.live-result-present", "No live result in this session."),
+            ("!root.native-dtc-result-present", "No DTC results in this session."),
+            ("root.native-readiness-status-key == ReadinessDisplayStatus.none", "No readiness results in this session."),
+            ("root.native-capability-rows.length == 0", "No capability results in this session."),
+        ):
+            with self.subTest(label=label):
+                self.assertRegex(self.source, rf'if {re.escape(condition)} : WorkbenchEmptyState \{{\s*text: @tr\("{re.escape(label)}"\);')
+        self.assertEqual(self.source.count('@tr("Vehicle reads require a connected diagnostic session.")'), 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

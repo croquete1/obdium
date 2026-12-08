@@ -4,7 +4,7 @@ use crate::live_data::LivePid;
 
 use crate::{
     scalar::{Scalar, Unit},
-    Command, PidPayloadError, Response, SensorNumber, Service, OBD,
+    Command, PidPayloadError, Response, Service, OBD,
 };
 
 const MODE_01_POSITIVE_RESPONSE: u8 = 0x41;
@@ -127,6 +127,27 @@ pub fn decode_engine_torque_points(
     Ok(bytes.map(|value| Scalar::new(f32::from(value) - 125.0, Unit::Percent, Some(preferences))))
 }
 
+/// PID 67 in the documented two-sensor, three-data-byte profile.
+fn coolant_sensors_from_response(
+    response: &crate::Response,
+    preferences: crate::scalar::UnitPreferences,
+) -> (Scalar, Scalar) {
+    let Ok([support, first, second]) = response.checked_pid_data::<3>(&[0x41, 0x67]) else {
+        return (Scalar::no_data(), Scalar::no_data());
+    };
+    if support & !0x03 != 0 {
+        return (Scalar::no_data(), Scalar::no_data());
+    }
+    let temperature = |mask, raw| {
+        if support & mask == 0 {
+            Scalar::no_data()
+        } else {
+            Scalar::new(f32::from(raw) - 40.0, Unit::Celsius, Some(preferences))
+        }
+    };
+    (temperature(0x01, first), temperature(0x02, second))
+}
+
 impl OBD {
     pub fn rpm(&mut self) -> Scalar {
         let response = self.query(Command::new_pid(b"010C"));
@@ -152,48 +173,34 @@ impl OBD {
     }
 
     pub fn coolant_temp_sensors(&mut self) -> (Scalar, Scalar) {
-        let mut coolant_temp = (Scalar::no_data(), Scalar::no_data());
         let response = self.query(Command::new_pid(b"0167"));
-        if *response.get_payload_size() == 0 {
-            return coolant_temp;
-        }
-
-        let sensors_supported = self.sensors_supported_for(response.a_value() as u8);
-
-        if sensors_supported.contains(&SensorNumber::Sensor1) {
-            coolant_temp.0 = Scalar::new(
-                response.b_value() - 40.0,
-                Unit::Celsius,
-                Some(self.unit_preferences),
-            )
-        }
-
-        if sensors_supported.contains(&SensorNumber::Sensor2) {
-            coolant_temp.1 = Scalar::new(
-                response.c_value() - 40.0,
-                Unit::Celsius,
-                Some(self.unit_preferences),
-            );
-        }
-
-        coolant_temp
+        coolant_sensors_from_response(&response, self.unit_preferences)
     }
 
+    /// Engine mass fuel rate, not the separate vehicle-wide rate.
     pub fn engine_fuel_rate(&mut self) -> Scalar {
-        self.query(Command::new_pid(b"019D")).map_no_data(|r| {
+        self.engine_and_vehicle_fuel_rates().0
+    }
+
+    /// PID 9D four-byte profile: engine and vehicle mass fuel rates.
+    /// Keep the two quantities independent; never sum or substitute them.
+    pub fn engine_and_vehicle_fuel_rates(&mut self) -> (Scalar, Scalar) {
+        let response = self.query(Command::new_pid(b"019D"));
+        let Ok([a, b, c, d]) = response.checked_pid_data::<4>(&[0x41, 0x9D]) else {
+            return (Scalar::no_data(), Scalar::no_data());
+        };
+        let rate = |bytes| {
             Scalar::new(
-                r.a_value(),
+                f32::from(u16::from_be_bytes(bytes)) / 50.0,
                 Unit::GramsPerSecond,
                 Some(self.unit_preferences),
             )
-        })
+        };
+        (rate([a, b]), rate([c, d]))
     }
 
+    /// Time since engine start, independent of ignition family.
     pub fn engine_runtime(&mut self) -> Scalar {
-        if self.get_engine_type() == EngineType::CompressionIgnition {
-            return self.engine_runtime_diesel();
-        }
-
         self.query(Command::new_pid(b"011F"))
             .map_checked_pid_data::<2>(&[0x41, 0x1F], |bytes| {
                 Scalar::new(
@@ -204,62 +211,40 @@ impl OBD {
             })
     }
 
-    fn engine_runtime_diesel(&mut self) -> Scalar {
-        let response = self.query(Command::new_pid(b"017F"));
-        if *response.get_payload_size() == 0 {
-            return Scalar::no_data();
-        }
-
-        let b = response.b_value();
-        let c = response.c_value();
-        let d = response.d_value();
-        let e = response.e_value();
-        let b_power = f32::powf(2f32, 24f32);
-        let c_power = f32::powf(2f32, 16f32);
-        let d_power = f32::powf(2f32, 8f32);
-
-        Scalar::new(
-            (b * b_power) + (c * c_power) + (d * d_power) + e,
-            Unit::Seconds,
-            Some(self.unit_preferences),
-        )
+    /// Preserve the exact wire counter in tenths of a kilometre.
+    pub fn odometer_raw_tenths_km(&mut self) -> Option<u32> {
+        self.query(Command::new_pid(b"01A6"))
+            .checked_pid_data::<4>(&[0x41, 0xA6])
+            .ok()
+            .map(u32::from_be_bytes)
     }
 
+    /// Legacy scalar presentation; use the raw accessor for exact evidence.
     pub fn odometer(&mut self) -> Scalar {
-        let response = self.query(Command::new_pid(b"01A6"));
-        if *response.get_payload_size() == 0 {
-            return Scalar::no_data();
+        match self.odometer_raw_tenths_km() {
+            Some(raw) => Scalar::new(
+                (f64::from(raw) / 10.0) as f32,
+                Unit::Kilometers,
+                Some(self.unit_preferences),
+            ),
+            None => Scalar::no_data(),
         }
-
-        let a = response.a_value();
-        let b = response.b_value();
-        let c = response.c_value();
-        let d = response.d_value();
-
-        let a_power = f32::powf(2f32, 24f32);
-        let b_power = f32::powf(2f32, 16f32);
-        let c_power = f32::powf(2f32, 8f32);
-
-        Scalar::new(
-            ((a * a_power) + (b * b_power) + (c * c_power) + d) / 10.0,
-            Unit::Kilometers,
-            Some(self.unit_preferences),
-        )
     }
 
     pub fn engine_oil_temp(&mut self, mode: Service) -> Scalar {
-        let command = match mode {
-            Service::Mode01 => Command::new_pid(b"015C"),
-            Service::Mode22 => Command::new_arb("221154"),
-        };
-
-        self.query(command).map_no_data(|r| {
-            Scalar::new(
-                r.a_value() - 40.0,
-                Unit::Celsius,
-                Some(self.unit_preferences),
-            )
-        })
+        match mode {
+            Service::Mode01 => self
+                .query(Command::new_pid(b"015C"))
+                .map_checked_pid_data::<1>(&[0x41, 0x5C], |[a]| {
+                    Scalar::new(
+                        f32::from(a) - 40.0,
+                        Unit::Celsius,
+                        Some(self.unit_preferences),
+                    )
+                }),
+            // No vehicle/ECU-specific definition has been verified here.
+            Service::Mode22 => Scalar::no_data(),
+        }
     }
 
     /// No generic dual oil-temperature PID has been validated for these channels.
@@ -268,14 +253,10 @@ impl OBD {
         (Scalar::no_data(), Scalar::no_data())
     }
 
+    /// Legacy placeholder: no verified OEM oil-pressure profile is selected.
+    /// NoData indicates an unavailable measurement, not ECU-reported non-support.
     pub fn engine_oil_pressure(&mut self) -> Scalar {
-        self.query(Command::new_arb("221470")).map_no_data(|r| {
-            Scalar::new(
-                r.a_value() * 3.985,
-                Unit::KiloPascal,
-                Some(self.unit_preferences),
-            )
-        })
+        Scalar::no_data()
     }
 
     /// Driver-demanded indicated torque as a percentage of reference torque.
@@ -304,9 +285,10 @@ impl OBD {
         }
     }
 
+    /// Legacy placeholder: no verified OEM oil-life profile is selected.
+    /// DID 1940 is not a universal oil-life percentage.
     pub fn engine_oil_life(&mut self) -> Scalar {
-        self.query(Command::new_arb("221940"))
-            .map_no_data(|r| Scalar::new(r.a_value(), Unit::Percent, None))
+        Scalar::no_data()
     }
 
     /// Returns idle and four engine-point percentages, not a time series.
@@ -527,5 +509,70 @@ mod torque_decoding_tests {
                 "payload: {payload}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod coolant_sensor_tests {
+    use super::*;
+    use crate::Response;
+
+    fn fixture(payload: &str) -> Response {
+        Response {
+            payload: Some(payload.into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn coolant_sensor_slots_use_independent_support_and_values() {
+        for (payload, expected) in [
+            ("41 67 03 78 82", [Some(80.0), Some(90.0)]),
+            ("41 67 01 28 FF", [Some(0.0), None]),
+            ("41 67 02 FF 00", [None, Some(-40.0)]),
+            ("41 67 03 00 FF", [Some(-40.0), Some(215.0)]),
+            ("41 67 00 FF FF", [None, None]),
+        ] {
+            let (first, second) =
+                coolant_sensors_from_response(&fixture(payload), Default::default());
+            for (reading, expected) in [first, second].into_iter().zip(expected) {
+                if let Some(expected) = expected {
+                    assert_eq!(reading.unit, Unit::Celsius);
+                    assert_eq!(reading.value, expected);
+                } else {
+                    assert_eq!(reading.unit, Unit::NoData);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn coolant_sensor_payload_rejects_malformed_and_unverified_layouts() {
+        for payload in [
+            "41 67 03 78",
+            "41 67 03 GG 82",
+            "41 67 03 78 82 00",
+            "41 67 04 78 82",
+            "41 67 83 78 82",
+            "41 68 03 78 82",
+            "42 67 03 78 82",
+            "NO DATA",
+        ] {
+            let (first, second) =
+                coolant_sensors_from_response(&fixture(payload), Default::default());
+            assert_eq!(first.unit, Unit::NoData, "{payload}");
+            assert_eq!(second.unit, Unit::NoData, "{payload}");
+        }
+    }
+
+    #[test]
+    fn coolant_sensor_preferences_convert_only_available_readings() {
+        let mut preferences = crate::scalar::UnitPreferences::default();
+        preferences.set_temp(Unit::Fahrenheit);
+        let (first, second) =
+            coolant_sensors_from_response(&fixture("41 67 02 FF 28"), preferences);
+        assert_eq!(first.unit, Unit::NoData);
+        assert_eq!(second.unit, Unit::Fahrenheit);
+        assert_eq!(second.value, 32.0);
     }
 }
