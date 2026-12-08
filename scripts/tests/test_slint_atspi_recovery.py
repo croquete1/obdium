@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+import time
 import types
 import unittest
 from pathlib import Path
@@ -29,7 +30,15 @@ def _load_smoke_module() -> types.ModuleType:
     gi.require_version = lambda *_args: None
     repository = types.ModuleType("gi.repository")
     repository.GLib = types.SimpleNamespace(Error=_GLibError)
-    repository.Atspi = types.SimpleNamespace()
+    repository.Atspi = types.SimpleNamespace(
+        Role=types.SimpleNamespace(
+            PUSH_BUTTON="push-button", TOGGLE_BUTTON="toggle-button",
+            LABEL="label", COMBO_BOX="combo-box",
+        ),
+        StateType=types.SimpleNamespace(
+            FOCUSED="focused", PRESSED="pressed", ENABLED="enabled", FOCUSABLE="focusable",
+        ),
+    )
     gi.repository = repository
     saved = {name: sys.modules.get(name) for name in ("gi", "gi.repository")}
     sys.modules["gi"] = gi
@@ -181,6 +190,187 @@ class RegistrationReadinessTests(unittest.TestCase):
 
         app.get_child_count = gone
         self.assertIsNone(smoke.find_registered_application(_Desktop([app]), _Process.pid))
+
+
+class _State:
+    def __init__(self, states: set) -> None:
+        self.states = states
+
+    def contains(self, state) -> bool:
+        return state in self.states
+
+
+class _UiNode(_Node):
+    def __init__(self, name: str, role, states: set | None = None, children: list | None = None):
+        super().__init__(name, children)
+        self.role = role
+        self.states = set(states or ())
+
+    def get_role(self):
+        return self.role
+
+    def get_state_set(self) -> _State:
+        return _State(self.states)
+
+
+class _FakeWorkbench:
+    """Six navigation toggles, one page heading, and Tab focus order."""
+
+    def __init__(self, focus_order: list[str], *, ignore_shortcuts: bool = False) -> None:
+        self.keys: list[str] = []
+        self.page = 1
+        self.ignore_shortcuts = ignore_shortcuts
+        role = smoke.Atspi.Role
+        self.navigation = {
+            page: _UiNode(name, role.TOGGLE_BUTTON, {"enabled", "focusable"})
+            for page, name in smoke.WORKBENCH_PAGES.items()
+        }
+        self.buttons = {
+            name: _UiNode(name, role.PUSH_BUTTON, {"enabled", "focusable"})
+            for name in focus_order
+        }
+        self.focus_order = focus_order
+        self.focus_index = -1
+        self.heading = _UiNode("", role.LABEL, {"enabled"})
+        self.window = _UiNode("window", role.LABEL)
+        self.application = _UiNode("app", role.LABEL, children=[self.window])
+        self._render()
+
+    def _render(self) -> None:
+        state = smoke.Atspi.StateType
+        for page, node in self.navigation.items():
+            node.states.discard(state.PRESSED)
+            node.states.discard(state.FOCUSED)
+            if page == self.page:
+                node.states.add(state.PRESSED)
+        for node in self.buttons.values():
+            node.states.discard(state.FOCUSED)
+        if self.focus_index < 0:
+            self.navigation[self.page].states.add(state.FOCUSED)
+        else:
+            self.buttons[self.focus_order[self.focus_index]].states.add(state.FOCUSED)
+        self.heading.name = smoke.WORKBENCH_PAGES[self.page]
+        self.window.children = [
+            *self.navigation.values(), self.heading, *self.buttons.values(),
+        ]
+
+    def send_key(self, keysym: str) -> None:
+        self.keys.append(keysym)
+        if keysym.startswith("ctrl+") and not self.ignore_shortcuts:
+            self.page = int(keysym.removeprefix("ctrl+"))
+            self.focus_index = -1
+        elif keysym == "Tab":
+            self.focus_index = (self.focus_index + 1) % len(self.focus_order)
+        self._render()
+
+
+class WorkbenchKeyboardPathTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._send_key = smoke.send_key
+
+    def tearDown(self) -> None:
+        smoke.send_key = self._send_key
+
+    def _use(self, workbench: _FakeWorkbench) -> _FakeWorkbench:
+        smoke.send_key = workbench.send_key
+        return workbench
+
+    def _navigate(self, workbench, page, deadline):
+        return smoke.navigate_to_page(
+            workbench.application, page, deadline,
+            desktop=_Desktop([]), process=_Process(),
+        )
+
+    def test_shortcut_selects_page_with_focused_pressed_navigation_and_heading(self):
+        workbench = self._use(_FakeWorkbench(["Start synthetic demo"]))
+        self._navigate(workbench, 4, time.monotonic() + 1)
+        self.assertEqual(workbench.keys, ["ctrl+4"])
+        self.assertEqual(workbench.heading.name, "Synthetic demo")
+
+    def test_shortcut_that_does_not_switch_page_times_out(self):
+        workbench = self._use(_FakeWorkbench(["Start synthetic demo"], ignore_shortcuts=True))
+        with self.assertRaises(TimeoutError):
+            self._navigate(workbench, 4, time.monotonic() + 0.2)
+
+    def test_two_pressed_navigation_buttons_never_count_as_selected(self):
+        workbench = self._use(_FakeWorkbench(["Start synthetic demo"]))
+        original = workbench._render
+
+        def render_with_stale_selection() -> None:
+            original()
+            workbench.navigation[1].states.add(smoke.Atspi.StateType.PRESSED)
+
+        workbench._render = render_with_stale_selection
+        with self.assertRaises(TimeoutError):
+            self._navigate(workbench, 4, time.monotonic() + 0.2)
+
+    def test_duplicate_navigation_button_fails(self):
+        workbench = self._use(_FakeWorkbench(["Start synthetic demo"]))
+        original = workbench._render
+
+        def render_with_duplicate() -> None:
+            original()
+            workbench.window.children.append(
+                _UiNode("Diagnostics", smoke.Atspi.Role.TOGGLE_BUTTON, {"enabled"})
+            )
+
+        workbench._render = render_with_duplicate
+        with self.assertRaises(AssertionError):
+            self._navigate(workbench, 2, time.monotonic() + 1)
+
+    def test_tab_moves_focus_to_the_button_without_activation(self):
+        workbench = self._use(_FakeWorkbench(["List serial ports", "Start synthetic demo"]))
+        reader = smoke.TransitionSnapshots(
+            workbench.application, _Desktop([]), _Process(), recoveries=0,
+        )
+        smoke.tab_until_focused(
+            workbench.application, "Start synthetic demo", time.monotonic() + 2, reader=reader,
+        )
+        self.assertEqual(workbench.keys, ["Tab", "Tab"])
+
+    def test_tab_traversal_is_bounded(self):
+        workbench = self._use(_FakeWorkbench(["List serial ports", "Connect selected adapter"]))
+        reader = smoke.TransitionSnapshots(
+            workbench.application, _Desktop([]), _Process(), recoveries=0,
+        )
+        with self.assertRaises(TimeoutError):
+            smoke.tab_until_focused(
+                workbench.application, "Start synthetic demo", time.monotonic() + 5,
+                reader=reader,
+            )
+        self.assertEqual(workbench.keys, ["Tab"] * smoke.TAB_TRAVERSAL_LIMIT)
+
+
+class WorkbenchSafetyAssertionTests(unittest.TestCase):
+    def test_synthetic_names_are_forbidden_before_the_demo(self):
+        named = [(smoke.SYNTHETIC_RPM_NAME, None), ("OBDium", None)]
+        with self.assertRaises(AssertionError):
+            smoke.require_absent_names(named, smoke.FORBIDDEN_STARTUP_NAMES, "startup")
+        smoke.require_absent_names([("OBDium", None)], smoke.FORBIDDEN_STARTUP_NAMES, "startup")
+
+    def test_startup_contract_keeps_demo_controls_and_values_hidden(self):
+        for name in (
+            smoke.ACTIVE_DEMO_NAME,
+            smoke.SYNTHETIC_HEADING_NAME,
+            smoke.SYNTHETIC_RPM_NAME,
+            smoke.START_DEMO_NAME,
+            smoke.READ_SAMPLE_NAME,
+        ):
+            self.assertIn(name, smoke.FORBIDDEN_STARTUP_NAMES)
+        self.assertIn(smoke.DISCONNECTED_BANNER_NAME, smoke.REQUIRED_TEXT_NAMES)
+        self.assertIn(smoke.NO_LIVE_RESULT_NAME, smoke.REQUIRED_TEXT_NAMES)
+
+    def test_single_button_checks_count_and_enabled_state(self):
+        role = smoke.Atspi.Role
+        enabled = _UiNode("Read readiness once", role.PUSH_BUTTON, {"enabled"})
+        disabled = _UiNode("Read readiness once", role.PUSH_BUTTON, set())
+        smoke.require_single_button([(enabled.name, enabled)], enabled.name, enabled=True)
+        with self.assertRaises(AssertionError):
+            smoke.require_single_button([(disabled.name, disabled)], disabled.name, enabled=True)
+        with self.assertRaises(AssertionError):
+            smoke.require_single_button(
+                [(enabled.name, enabled), (enabled.name, enabled)], enabled.name, enabled=True,
+            )
 
 
 if __name__ == "__main__":
