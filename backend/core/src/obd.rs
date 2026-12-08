@@ -468,6 +468,9 @@ pub struct OBD {
     freeze_frame_query: bool,
     protocol: u8,
     pub(crate) runtime_paths: Option<RuntimePaths>,
+    /// Advanced on every connect and disconnect so derived values can verify
+    /// that their inputs belong to one connection session.
+    session_generation: u64,
 
     pub(crate) requests_path: String,
     default_requests_path: PathBuf,
@@ -520,6 +523,10 @@ mod runtime_path_tests {
 }
 
 impl OBD {
+    pub(crate) fn session_generation(&self) -> u64 {
+        self.session_generation
+    }
+
     pub fn new() -> Self {
         Self {
             requests_path: "./data/requests.json".to_string(),
@@ -581,6 +588,7 @@ impl OBD {
         self.protocol = 0;
         self.elm_version = None;
         self.freeze_frame_query = false;
+        self.session_generation = self.session_generation.wrapping_add(1);
 
         if port == "DEMO MODE" {
             // No connection required
@@ -639,6 +647,7 @@ impl OBD {
     }
 
     pub fn disconnect(&mut self) {
+        self.session_generation = self.session_generation.wrapping_add(1);
         self.current_pid00 = None;
         self.transaction_started_at = None;
         self.connection = None;
@@ -2291,6 +2300,84 @@ mod serial_prompt_tests {
         // read. Decoding of the Mode 03 payload is out of scope here.
         let _ = obd.get_trouble_codes();
         assert_eq!(state.lock().unwrap().written, b"0101\r03\r");
+    }
+
+    #[test]
+    fn public_boost_pairs_map_and_baro_from_one_ecu_in_one_session() {
+        let (mut obd, state) = fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([
+                b"7E8 03 41 0B 96\r>".to_vec(),
+                b"7E8 03 41 33 64\r>".to_vec(),
+            ]),
+            ..Default::default()
+        });
+        let boost = obd.boost_guage_pressure();
+        assert_eq!(state.lock().unwrap().written, b"010B\r0133\r");
+        assert_eq!(boost.unit, Unit::PSI);
+        // 150 kPa - 100 kPa = 50 kPa = 7.25 psi
+        assert!((boost.value - 7.2519).abs() < 0.01, "{}", boost.value);
+    }
+
+    #[test]
+    fn public_boost_from_different_ecus_is_no_data() {
+        let (mut obd, _) = fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([
+                b"7E8 03 41 0B 96\r>".to_vec(),
+                b"7EA 03 41 33 64\r>".to_vec(),
+            ]),
+            ..Default::default()
+        });
+        assert_eq!(obd.boost_guage_pressure().unit, Unit::NoData);
+    }
+
+    #[test]
+    fn disconnect_and_reconnect_advance_the_session_generation() {
+        let (mut obd, _) = fixture_obd(FixtureState::default());
+        let before = obd.session_generation();
+        obd.disconnect();
+        assert_ne!(obd.session_generation(), before);
+        let after_disconnect = obd.session_generation();
+        obd.connect("DEMO MODE", 0, 0).unwrap();
+        assert_ne!(obd.session_generation(), after_disconnect);
+    }
+
+    #[test]
+    fn replay_never_pairs_independently_chosen_map_and_baro() {
+        let (mut obd, state) = fixture_obd(FixtureState::default());
+        obd.replay_requests = true;
+        obd.requests_path = concat!(env!("CARGO_MANIFEST_DIR"), "/../data/requests.json").into();
+        assert_eq!(obd.boost_guage_pressure().unit, Unit::NoData);
+        assert!(state.lock().unwrap().written.is_empty());
+    }
+
+    #[test]
+    fn recorded_dataset_map_and_baro_responses_are_classified_per_ecu() {
+        // Relative to this source file, so it resolves both when the core is
+        // built as its own crate and as part of the backend crate.
+        let entries: Vec<serde_json::Value> =
+            serde_json::from_slice(include_bytes!("../../data/requests.json")).unwrap();
+        let responses = |pid: &str| -> Vec<String> {
+            entries
+                .iter()
+                .filter(|entry| entry["request"] == pid)
+                .filter_map(|entry| entry["response"].as_str().map(str::to_owned))
+                .collect()
+        };
+        let (maps, baros) = (responses("010B"), responses("0133"));
+        assert_eq!((maps.len(), baros.len()), (16, 22));
+        let baro = &baros[0];
+        let (single, multi): (Vec<_>, Vec<_>) = maps
+            .iter()
+            .map(|map| crate::pid::exhaust::correlated_map_baro_kpa(map, baro))
+            .partition(Result::is_ok);
+        assert_eq!((single.len(), multi.len()), (15, 1));
+        assert_eq!(
+            multi[0],
+            Err(crate::pid::exhaust::BoostCorrelationError::NotSingleEcu(2))
+        );
+        assert!(baros
+            .iter()
+            .all(|baro| crate::pid::exhaust::correlated_map_baro_kpa(&maps[0], baro).is_ok()));
     }
 
     #[test]
