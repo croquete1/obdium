@@ -164,5 +164,24 @@ class TransitionRecoveryBoundTests(unittest.TestCase):
         self.assertEqual(reader.remaining, 3)
 
 
+class RegistrationReadinessTests(unittest.TestCase):
+    def test_application_without_window_is_not_registered(self):
+        desktop = _Desktop([_Node("app", [])])
+        self.assertIsNone(smoke.find_registered_application(desktop, _Process.pid))
+
+    def test_application_with_window_is_registered(self):
+        app = _healthy_tree()
+        self.assertIs(smoke.find_registered_application(_Desktop([app]), _Process.pid), app)
+
+    def test_unqueryable_application_is_not_registered(self):
+        app = _Node("app", [])
+
+        def gone():
+            raise _GLibError("atspi_error", 0, "The application no longer exists")
+
+        app.get_child_count = gone
+        self.assertIsNone(smoke.find_registered_application(_Desktop([app]), _Process.pid))
+
+
 if __name__ == "__main__":
     unittest.main()
