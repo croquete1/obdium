@@ -60,7 +60,7 @@ class SlintWorkbenchLayoutTests(unittest.TestCase):
         self.assertRegex(self.source, r"HorizontalLayout \{\s*vertical-stretch: 1;\s*padding: 0px;\s*spacing: 0px;")
 
     def test_connection_fields_have_visible_localized_labels(self):
-        for label in ("Serial port", "Serial baud rate", "Vehicle protocol"):
+        for label in ("Serial port", "Host serial baud rate", "Vehicle-side OBD protocol"):
             with self.subTest(label=label):
                 self.assertRegex(self.source, rf'WorkbenchFormField \{{\s*label: @tr\("{re.escape(label)}"\);')
 
