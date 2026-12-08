@@ -32,7 +32,13 @@ class SlintSharedWorkbenchTests(unittest.TestCase):
         self.assertIn("focus-on-tab-navigation: false;", shortcut_source)
 
     def test_shared_fields_keep_original_controls_and_accessible_labels(self):
-        for label in ("Serial port", "Serial baud rate", "Vehicle protocol", "Appearance", "Language"):
+        for label in (
+            "Serial port",
+            "Host serial baud rate",
+            "Vehicle-side OBD protocol",
+            "Appearance",
+            "Language",
+        ):
             self.assertRegex(self.ui, rf'WorkbenchFormField \{{\s*label: @tr\("{re.escape(label)}"\);')
             self.assertIn(f'accessible-label: @tr("{label}");', self.ui)
         self.assertIn("baud-choice.current-index, protocol-choice.current-index", self.ui)
