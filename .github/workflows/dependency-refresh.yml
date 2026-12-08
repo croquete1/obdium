@@ -47,8 +47,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Install Tauri 2 system prerequisites
-        # Worst case 3 x (150 s + 450 s, incl. kill grace) + delays = 30.5 min.
-        timeout-minutes: 35
+        # Worst case 3 x (150 s + 450 s) + 2 x (150 s dpkg repair + 15 s) = 35.5 min
+        # (kill grace included).
+        timeout-minutes: 40
         run: >-
           bash "$GITHUB_WORKSPACE/scripts/ci/apt-install.sh"
           libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libudev-dev patchelf

@@ -9,7 +9,7 @@
 #
 # Usage: apt-install.sh <package>...
 # Tunables (seconds / count): APT_UPDATE_TIMEOUT (120), APT_INSTALL_TIMEOUT
-# (420), APT_ATTEMPTS (3), APT_RETRY_DELAY (15).
+# (420), APT_DPKG_TIMEOUT (120), APT_ATTEMPTS (3), APT_RETRY_DELAY (15).
 set -euo pipefail
 
 if [ "$#" -eq 0 ]; then
@@ -21,7 +21,8 @@ update_timeout="${APT_UPDATE_TIMEOUT:-120}"
 install_timeout="${APT_INSTALL_TIMEOUT:-420}"
 attempts="${APT_ATTEMPTS:-3}"
 retry_delay="${APT_RETRY_DELAY:-15}"
-for value in "$update_timeout" "$install_timeout" "$attempts" "$retry_delay"; do
+dpkg_timeout="${APT_DPKG_TIMEOUT:-120}"
+for value in "$update_timeout" "$install_timeout" "$dpkg_timeout" "$attempts" "$retry_delay"; do
   case "$value" in
     ''|*[!0-9]*) echo "::error title=apt-install::Invalid numeric setting '$value'" >&2; exit 2 ;;
   esac
@@ -85,7 +86,15 @@ while :; do
   echo "::warning title=apt-install::apt-get $phase $reason (attempt $attempt/$attempts); retrying in ${retry_delay} s"
   # An interrupted unpack must be completed before retrying; downloaded
   # archives are kept so the next attempt resumes instead of starting over.
-  sudo dpkg --configure -a || true
+  # The repair is bounded too: if it cannot finish, retrying would only meet
+  # a locked or broken dpkg state, so stop with an explicit error.
+  repair_status=0
+  timeout --kill-after=30 "$dpkg_timeout" sudo env DEBIAN_FRONTEND=noninteractive \
+    dpkg --configure -a || repair_status=$?
+  if [ "$repair_status" -ne 0 ]; then
+    echo "::error title=apt-install::dpkg --configure -a $(describe "$repair_status" "$dpkg_timeout") after attempt $attempt/$attempts; the package database could not be repaired, so no further attempt is made. Infrastructure failure, not a project result; do not treat it as passed." >&2
+    exit 1
+  fi
   sleep "$retry_delay"
   attempt=$((attempt + 1))
 done
