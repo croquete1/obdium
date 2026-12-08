@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::{ErrorKind, Read};
+use std::io::{ErrorKind, Read, Write};
 
 use crate::{
     cmd::{Command, CommandType},
@@ -11,9 +11,30 @@ use serde_json::{json, Value};
 
 const MAX_REPLAY_BYTES: u64 = 16 * 1024 * 1024;
 
-/// Reads an existing recording. A missing or blank file is an empty recording;
-/// anything that is not a complete JSON array within the size bound is an error.
-fn read_recording(path: &str) -> Result<Vec<Value>, String> {
+/// Parses a recording in either format: the legacy pretty JSON array or JSON
+/// Lines (one entry per line). Blank content is an empty recording.
+fn parse_recording(contents: &[u8]) -> Result<Vec<Value>, String> {
+    let first = contents.iter().find(|byte| !byte.is_ascii_whitespace());
+    match first {
+        None => Ok(Vec::new()),
+        Some(b'[') => serde_json::from_slice(contents)
+            .map_err(|error| format!("recording is not valid: {error}")),
+        Some(_) => contents
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.iter().all(u8::is_ascii_whitespace))
+            .map(|line| {
+                serde_json::from_slice::<Value>(line)
+                    .ok()
+                    .filter(Value::is_object)
+                    .ok_or_else(|| "recording line is not a valid entry".to_string())
+            })
+            .collect(),
+    }
+}
+
+/// Reads an existing recording within the size bound. A missing file is an
+/// empty recording; anything unparsable or oversized is an error.
+fn read_recording_bytes(path: &str) -> Result<Vec<u8>, String> {
     let file = match fs::File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
@@ -26,10 +47,17 @@ fn read_recording(path: &str) -> Result<Vec<Value>, String> {
     if contents.len() as u64 > MAX_REPLAY_BYTES {
         return Err(format!("recording exceeds {MAX_REPLAY_BYTES} bytes"));
     }
-    if contents.iter().all(u8::is_ascii_whitespace) {
-        return Ok(Vec::new());
+    Ok(contents)
+}
+
+/// Serialises entries as JSON Lines, each terminated by a newline.
+fn to_json_lines(entries: &[Value]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    for entry in entries {
+        serde_json::to_writer(&mut out, entry).map_err(|e| e.to_string())?;
+        out.push(b'\n');
     }
-    serde_json::from_slice(&contents).map_err(|error| format!("recording is not valid: {error}"))
+    Ok(out)
 }
 
 fn write_atomically(path: &str, contents: &[u8]) -> Result<(), String> {
@@ -48,6 +76,7 @@ impl OBD {
             self.record_requests = false;
             return;
         }
+        self.recording_bytes = None;
         if state {
             self.requests_path = path;
 
@@ -75,6 +104,7 @@ impl OBD {
         // stop recording when replaying
         if state {
             self.record_requests = false;
+            self.recording_bytes = None;
         }
 
         self.replay_requests = state;
@@ -83,30 +113,84 @@ impl OBD {
 
     /// Appends one request/response pair to the recording.
     ///
-    /// Never panics and never replaces a recording it cannot fully read and
-    /// parse: on an unreadable, corrupted or oversized file, or a failed write,
-    /// recording is disabled and the original file is left untouched (BUG-019).
-    /// The new contents are written to a sibling temporary file and renamed
-    /// over the original, so an interrupted write cannot truncate it.
+    /// The recording is JSON Lines (BUG-018): each pair is one appended line,
+    /// so the cost per request no longer grows with the recording. The first
+    /// save after recording starts validates the existing file once; a legacy
+    /// JSON array or a file without a trailing newline is converted to JSON
+    /// Lines through an atomic rename. Never panics and never replaces a
+    /// recording it cannot fully read and parse: on an unreadable, corrupted
+    /// or oversized file, or a failed write, recording is disabled and the
+    /// file is left as it was (BUG-019).
     pub(crate) fn save_request(&mut self, request: &Command, response: &Response) {
         if let Err(error) = self.try_save_request(request, response) {
             println!("Recording requests stopped; recording left unchanged: {error}");
             self.record_requests = false;
+            self.recording_bytes = None;
         }
     }
 
-    fn try_save_request(&self, request: &Command, response: &Response) -> Result<(), String> {
-        let mut entries = read_recording(&self.requests_path)?;
-        entries.push(json!({
+    fn try_save_request(&mut self, request: &Command, response: &Response) -> Result<(), String> {
+        let mut line = serde_json::to_vec(&json!({
             "request": request.as_string(),
             "request_type": request.command_type(),
             "response": response.raw_response.as_deref().unwrap_or("")
-        }));
-        let pretty = serde_json::to_vec_pretty(&entries).map_err(|e| e.to_string())?;
-        if pretty.len() as u64 > MAX_REPLAY_BYTES {
+        }))
+        .map_err(|e| e.to_string())?;
+        line.push(b'\n');
+
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.requests_path)
+            .map_err(|error| format!("cannot open recording: {error}"))?;
+        let on_disk = |file: &fs::File| {
+            file.metadata()
+                .map(|metadata| metadata.len())
+                .map_err(|error| format!("cannot inspect recording: {error}"))
+        };
+        let mut current = match self.recording_bytes {
+            Some(bytes) => bytes,
+            None => self.prepare_recording()?,
+        };
+        // The file changed outside this writer (e.g. deleted while enabled):
+        // validate it again once instead of appending to unknown contents.
+        if on_disk(&file)? != current {
+            current = self.prepare_recording()?;
+            file = fs::OpenOptions::new()
+                .append(true)
+                .open(&self.requests_path)
+                .map_err(|error| format!("cannot open recording: {error}"))?;
+            if on_disk(&file)? != current {
+                return Err("recording changed while being written".into());
+            }
+        }
+        let total = current + line.len() as u64;
+        if total > MAX_REPLAY_BYTES {
             return Err(format!("recording would exceed {MAX_REPLAY_BYTES} bytes"));
         }
-        write_atomically(&self.requests_path, &pretty)
+        file.write_all(&line)
+            .map_err(|error| format!("cannot write recording: {error}"))?;
+        self.recording_bytes = Some(total);
+        Ok(())
+    }
+
+    /// Validates the recording once and returns its size, converting a legacy
+    /// array (or a file missing its final newline) to JSON Lines atomically.
+    fn prepare_recording(&mut self) -> Result<u64, String> {
+        let contents = read_recording_bytes(&self.requests_path)?;
+        let entries = parse_recording(&contents)?;
+        let is_json_lines = contents.is_empty()
+            || (contents.last() == Some(&b'\n')
+                && contents.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'['));
+        if is_json_lines {
+            return Ok(contents.len() as u64);
+        }
+        let converted = to_json_lines(&entries)?;
+        if converted.len() as u64 > MAX_REPLAY_BYTES {
+            return Err(format!("recording would exceed {MAX_REPLAY_BYTES} bytes"));
+        }
+        write_atomically(&self.requests_path, &converted)?;
+        Ok(converted.len() as u64)
     }
 
     pub(crate) fn get_recorded_response(&self, request: &Command) -> Response {
@@ -122,7 +206,7 @@ impl OBD {
         {
             return Response::no_data();
         }
-        let Ok(entries) = serde_json::from_slice::<Vec<Value>>(&contents) else {
+        let Ok(entries) = parse_recording(&contents) else {
             return Response::no_data();
         };
 
@@ -298,12 +382,81 @@ mod tests {
         obd.save_request(&command, &response);
         obd.save_request(&Command::new_at(b"ATE0"), &response);
 
-        let entries: Vec<Value> = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let entries = parse_recording(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0]["request"], "ATZ");
         assert_eq!(entries[1]["request"], "ATE0");
         assert!(obd.record_requests);
         assert!(!root.join("requests.json.tmp").exists());
+        let text = String::from_utf8(fs::read(&path).unwrap()).unwrap();
+        assert_eq!(text.lines().count(), 2, "one JSON object per line: {text}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn appending_keeps_earlier_bytes_and_grows_by_one_line() {
+        let (root, _) = fixture(json!([]));
+        let path = root.join("requests.json");
+        fs::write(&path, "").unwrap();
+        let mut obd = recording_obd(&root);
+        let (command, response) = atz();
+        obd.save_request(&command, &response);
+        let first = fs::read(&path).unwrap();
+        obd.save_request(&command, &response);
+        let second = fs::read(&path).unwrap();
+        assert_eq!(&second[..first.len()], first.as_slice());
+        assert_eq!(second.len(), first.len() * 2);
+        assert_eq!(obd.recording_bytes, Some(second.len() as u64));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn legacy_array_recording_is_converted_once_then_appended() {
+        let (root, _) = fixture(json!([{"request":"ATI","response":"ELM327"}]));
+        let path = root.join("requests.json");
+        let mut obd = recording_obd(&root);
+        let (command, response) = atz();
+        obd.save_request(&command, &response);
+        obd.save_request(&command, &response);
+
+        let text = String::from_utf8(fs::read(&path).unwrap()).unwrap();
+        assert!(!text.trim_start().starts_with('['));
+        let entries = parse_recording(text.as_bytes()).unwrap();
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0]["request"], "ATI");
+        assert_eq!(entries[2]["request"], "ATZ");
+        assert!(!root.join("requests.json.tmp").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn invalid_json_lines_entry_is_preserved_and_recording_stops() {
+        let (root, _) = fixture(json!([]));
+        let path = root.join("requests.json");
+        let corrupted = b"{\"request\":\"ATI\",\"response\":\"x\"}\n{\"request\":";
+        fs::write(&path, corrupted).unwrap();
+        let mut obd = recording_obd(&root);
+        let (command, response) = atz();
+        obd.save_request(&command, &response);
+        assert_eq!(fs::read(&path).unwrap(), corrupted);
+        assert!(!obd.record_requests);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn replay_reads_json_lines_recordings() {
+        let (root, mut obd) = fixture(json!([]));
+        fs::write(
+            root.join("requests.json"),
+            "{\"request\":\"010C\",\"request_type\":\"PIDCommand\",\"response\":\"7E8 04 41 0C 1A F8\\r\"}\n",
+        )
+        .unwrap();
+        obd.replay_requests(true);
+        let response = obd.get_recorded_response(&Command::new_pid(b"010C"));
+        assert_eq!(
+            response.checked_pid_data::<2>(&[0x41, 0x0C]),
+            Ok([0x1A, 0xF8])
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -359,7 +512,7 @@ mod tests {
         obd.record_requests = true;
         obd.save_request(&command, &response);
         assert!(obd.record_requests);
-        let entries: Vec<Value> = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let entries = parse_recording(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(entries.len(), 1);
         fs::remove_dir_all(root).unwrap();
     }

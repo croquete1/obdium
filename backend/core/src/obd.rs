@@ -383,6 +383,8 @@ pub struct OBD {
 
     pub(crate) requests_path: String,
     pub(crate) record_requests: bool,
+    /// Size of the JSON Lines recording once prepared for appending (BUG-018).
+    pub(crate) recording_bytes: Option<u64>,
     pub(crate) replay_requests: bool,
 
     pub(crate) unit_preferences: UnitPreferences,
@@ -392,6 +394,7 @@ impl OBD {
     pub fn new() -> Self {
         Self {
             requests_path: "./data/requests.json".to_string(),
+            recording_bytes: None,
             ..Default::default()
         }
     }
