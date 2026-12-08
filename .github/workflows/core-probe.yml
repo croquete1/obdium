@@ -101,9 +101,13 @@ jobs:
         run: cargo metadata --locked --format-version 1 --no-deps
       - name: Install serial prerequisites only
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libudev-dev pkg-config
+        # Two small packages; worst case 3 x (150 s + 210 s) + 2 x (90 s dpkg repair
+        # + 15 s) = 21.5 min (kill grace included).
+        timeout-minutes: 22
+        env:
+          APT_INSTALL_TIMEOUT: "180"
+          APT_DPKG_TIMEOUT: "60"
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/apt-install.sh" libudev-dev pkg-config
       - name: Verify headless dependency closure
         shell: bash
         run: |
