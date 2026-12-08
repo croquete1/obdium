@@ -45,13 +45,30 @@ REQUIRED_ACTIVE_TOP_COMBO_NAMES = {"Recorded sensor"}
 REQUIRED_ACTIVE_BOTTOM_COMBO_NAMES = {"Recorded DTC category"}
 SCROLL_STEP_COUNT = 24
 SAMPLE_RESPONSE_TIMEOUT_SECONDS = 5
+# Fresh traversals allowed per UI transition when Slint replaces a subtree
+# while it is being enumerated (#184). Bounded, logged, same deadline.
+TRANSITION_RECOVERIES = 3
+
+
+class DefunctDescendantError(RuntimeError):
+    """A removed descendant invalidated a non-atomic tree enumeration."""
 
 
 def atspi_failure(operation: str, path: str, error: Exception) -> RuntimeError:
     detail = str(error).replace("\r", " ").replace("\n", " ")[:160]
-    return RuntimeError(
-        f"AT-SPI {operation} failed at {path}: {type(error).__name__}: {detail}"
-    )
+    message = f"AT-SPI {operation} failed at {path}: {type(error).__name__}: {detail}"
+    # libatspi's RemoveAccessible disposes the proxy and clears its app
+    # pointer. APPLICATION_GONE (0) can therefore refer to a removed child.
+    if (
+        operation in {"get_child_count", "get_name"}
+        and path.startswith("application/0/")
+        and isinstance(error, GLib.Error)
+        and error.domain == "atspi_error"
+        and error.code == 0
+        and error.message == "The application no longer exists"
+    ):
+        return DefunctDescendantError(message)
+    return RuntimeError(message)
 
 
 def children_of(node: object, path: str) -> Iterator[tuple[int, object]]:
@@ -59,6 +76,10 @@ def children_of(node: object, path: str) -> Iterator[tuple[int, object]]:
         count = node.get_child_count()
     except GLib.Error as error:
         raise atspi_failure("get_child_count", path, error) from error
+    if count == -1 and path.startswith("application/0/"):
+        # libatspi reports -1 for a descendant removed during enumeration
+        # (#184); same condition as APPLICATION_GONE in atspi_failure.
+        raise DefunctDescendantError(f"AT-SPI get_child_count returned -1 at {path}")
     if count < 0 or count > MAX_TREE_NODES:
         raise RuntimeError(f"AT-SPI child count outside limit: {count}")
     for index in range(count):
@@ -82,6 +103,23 @@ def find_application(desktop: object, process_id: int) -> object | None:
         except GLib.Error:
             continue
     return None
+
+
+def find_registered_application(desktop: object, process_id: int) -> object | None:
+    """Return the application only once its window is attached (#184).
+
+    libatspi can list the application before its frame is registered; a tree
+    read at that moment is empty (CI: original children=0, rediscovered
+    children=1). Registration means the application exposes its window.
+    """
+    application = find_application(desktop, process_id)
+    if application is None:
+        return None
+    try:
+        child_count = application.get_child_count()
+    except GLib.Error:
+        return None
+    return application if child_count >= 1 else None
 
 
 def accessible_registration_status(
@@ -169,37 +207,33 @@ class TransitionSnapshots:
         self.remaining = recoveries
 
     def read(self, deadline: float) -> list[tuple[str, object]]:
-        try:
-            return named_nodes(self.application)
-        except RuntimeError as failure:
-            error = failure.__cause__
-            if (
-                self.remaining <= 0
-                or not isinstance(error, GLib.Error)
-                or error.domain != "atspi_error"
-                or error.code != 0
-                or error.message != "The application no longer exists"
-                or not str(failure).startswith((
-                    "AT-SPI get_child_count failed at application/0/",
-                    "AT-SPI get_name failed at application/0/",
-                ))
-                or self.process.poll() is not None
-                or time.monotonic() >= deadline
-            ):
-                raise
-            fresh = find_application(self.desktop, self.process.pid)
-            if (
-                fresh is None
-                or fresh.get_child_count() < 1
-                or self.process.poll() is not None
-                or time.monotonic() >= deadline
-            ):
-                raise
-            self.remaining -= 1
-            self.application = fresh
-            print(f"AT-SPI discarded invalidated transition snapshot: {failure}", file=sys.stderr)
-            # A second failure propagates. No actions, scroll or deadline reset.
-            return named_nodes(fresh)
+        # Bounded: at most `recoveries` fresh traversals of the same live
+        # process within the same deadline (#184). No actions, scroll or
+        # deadline reset; any other failure propagates unchanged.
+        while True:
+            try:
+                return named_nodes(self.application)
+            except DefunctDescendantError as failure:
+                if (
+                    self.remaining <= 0
+                    or self.process.poll() is not None
+                    or time.monotonic() >= deadline
+                ):
+                    raise
+                fresh = find_application(self.desktop, self.process.pid)
+                if (
+                    fresh is None
+                    or fresh.get_child_count() < 1
+                    or self.process.poll() is not None
+                    or time.monotonic() >= deadline
+                ):
+                    raise
+                self.remaining -= 1
+                self.application = fresh
+                print(
+                    f"AT-SPI discarded invalidated transition snapshot: {failure}",
+                    file=sys.stderr,
+                )
 
 
 def read_names(
@@ -644,13 +678,15 @@ def run(executable: Path) -> int:
                 raise RuntimeError(
                     f"Slint preview exited before AT-SPI registration: {process.returncode}"
                 )
-            application = find_application(desktop, process.pid)
+            application = find_registered_application(desktop, process.pid)
             if application is not None:
                 break
             time.sleep(0.1)
 
         if application is None:
-            raise TimeoutError("Slint preview did not register on the AT-SPI bus")
+            raise TimeoutError(
+                "Slint preview did not register its window on the AT-SPI bus"
+            )
 
         stage = "read initial accessibility tree"
         named = named_nodes(application)
@@ -725,7 +761,9 @@ def run(executable: Path) -> int:
         )
         stage = "activate synthetic demo"
         send_space_key()
-        demo_reader = TransitionSnapshots(application, desktop, process, recoveries=2)
+        demo_reader = TransitionSnapshots(
+            application, desktop, process, recoveries=TRANSITION_RECOVERIES,
+        )
         application = wait_for_accessible_name(
             application,
             ACTIVE_DEMO_NAME,
@@ -801,7 +839,7 @@ def run(executable: Path) -> int:
             raise AssertionError("focused synthetic sample button is not enabled")
         run_xdotool("key", "--clearmodifiers", "Return")
         sample_reader = TransitionSnapshots(
-            demo_reader.application, desktop, process, recoveries=1,
+            demo_reader.application, desktop, process, recoveries=TRANSITION_RECOVERIES,
         )
         stage = "find second accepted synthetic sample"
         wait_for_accepted_sample(
