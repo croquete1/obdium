@@ -1374,7 +1374,7 @@ export component PreviewWindow inherits Window {
                             }
                         }
                         WorkbenchFormField {
-                            label: @tr("Serial baud rate");
+                            label: @tr("Host serial baud rate");
                             baud-choice := ComboBox {
                                 preferred-height: WorkbenchTheme.control-height;
                                 model: ["38400", "9600", "115200", "57600", "230400", "4800"];
@@ -1389,7 +1389,7 @@ export component PreviewWindow inherits Window {
                             }
                         }
                         WorkbenchFormField {
-                            label: @tr("Vehicle protocol");
+                            label: @tr("Vehicle-side OBD protocol");
                             protocol-choice := ComboBox {
                                 preferred-height: WorkbenchTheme.control-height;
                                 model: [@tr("Automatic"), "J1850 PWM", "J1850 VPW", "ISO 9141-2", @tr("KWP slow"), @tr("KWP fast"), "CAN 11-bit 500k", "CAN 29-bit 500k", "CAN 11-bit 250k", "CAN 29-bit 250k"];
@@ -1764,6 +1764,19 @@ export component PreviewWindow inherits Window {
                             Text {
                                 text: root.diagnostic-preview;
                                 wrap: word-wrap;
+                            }
+                        }
+                        // Without the demo, a static placeholder keeps the engine-speed
+                        // landmark (required by the AT-SPI smoke) and never shows a
+                        // synthetic value without the visible warning.
+                        if !root.demo-active : VerticalLayout {
+                            spacing: 4px;
+                            Text {
+                                text: root.engine-speed-label;
+                            }
+                            Text {
+                                text: @tr("Unavailable");
+                                font-size: 24px;
                             }
                         }
                         if root.demo-active : WorkbenchResultCard {
