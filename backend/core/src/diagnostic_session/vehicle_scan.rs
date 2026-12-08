@@ -315,10 +315,21 @@ mod tests {
             scan.advance(&mut session, now);
         }
         assert_eq!(scan.state(), ScanState::Complete);
-        // The simulated ECU supports only PIDs 01, 0C and 0D.
+        // The simulated ECU supports only PIDs 01, 0C and 0D. The session
+        // consumes capability evidence on every read, so the scan re-probes
+        // once before each read; it never reads on stale evidence.
         assert_eq!(
             *requests.borrow(),
-            ["probe", "vin", "readiness", "live", "live"]
+            [
+                "probe",
+                "vin",
+                "probe",
+                "readiness",
+                "probe",
+                "live",
+                "probe",
+                "live"
+            ]
         );
         let report = scan.report();
         assert_eq!(report.ecus, [ECU]);
@@ -361,8 +372,22 @@ mod tests {
         assert_eq!(scan.state(), ScanState::Complete);
         assert_eq!(
             *requests.borrow(),
-            ["probe", "vin", "probe", "readiness", "live", "live"]
+            [
+                "probe",
+                "vin",
+                "probe",
+                "readiness",
+                "probe",
+                "live",
+                "probe",
+                "live"
+            ]
         );
+        // Lost evidence costs exactly one probe: never two in a row.
+        assert!(!requests
+            .borrow()
+            .windows(2)
+            .any(|pair| pair == ["probe", "probe"]));
         assert!(scan.report().vin().is_some());
     }
 
