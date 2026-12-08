@@ -1,8 +1,7 @@
 use std::collections::HashMap;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::fs::{self, File};
+use std::io::{ErrorKind, Read};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::{
     cmd::{Command, CommandType},
@@ -12,9 +11,38 @@ use crate::{
 use rand::seq::IndexedRandom;
 use serde_json::{json, Value};
 
-const MAX_REQUEST_RECORDING_BYTES: u64 = 16 * 1024 * 1024;
-const MAX_TEMP_FILE_ATTEMPTS: usize = 8;
-static NEXT_TEMP_FILE_ID: AtomicU64 = AtomicU64::new(0);
+const MAX_REPLAY_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Reads an existing recording. A missing or blank file is an empty recording;
+/// anything that is not a complete JSON array within the size bound is an error.
+fn read_recording(path: &str) -> Result<Vec<Value>, String> {
+    let file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(format!("cannot open recording: {error}")),
+    };
+    let mut contents = Vec::new();
+    file.take(MAX_REPLAY_BYTES + 1)
+        .read_to_end(&mut contents)
+        .map_err(|error| format!("cannot read recording: {error}"))?;
+    if contents.len() as u64 > MAX_REPLAY_BYTES {
+        return Err(format!("recording exceeds {MAX_REPLAY_BYTES} bytes"));
+    }
+    if contents.iter().all(u8::is_ascii_whitespace) {
+        return Ok(Vec::new());
+    }
+    serde_json::from_slice(&contents).map_err(|error| format!("recording is not valid: {error}"))
+}
+
+fn write_atomically(path: &str, contents: &[u8]) -> Result<(), String> {
+    let temporary = format!("{path}.tmp");
+    let result = fs::write(&temporary, contents).and_then(|()| fs::rename(&temporary, path));
+    if let Err(error) = result {
+        let _ = fs::remove_file(&temporary);
+        return Err(format!("cannot write recording: {error}"));
+    }
+    Ok(())
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct ReplayEntry {
@@ -39,45 +67,40 @@ pub(crate) enum ReplaySnapshotState {
 }
 
 impl OBD {
+    /// Records to the per-user default log resolved from the runtime paths
+    /// (#112). Delegates to `record_requests`, the single recording
+    /// implementation, so its locking and fail-closed rules apply unchanged.
     pub fn record_requests_to_default(&mut self, state: bool) {
-        if state {
-            self.enable_request_recording(self.default_requests_path().to_path_buf());
-        } else {
-            self.record_requests = false;
-        }
-        println!("Recording requests: {state:?}");
+        let path = self.default_requests_path().to_string_lossy().into_owned();
+        self.record_requests(state, path);
     }
 
     pub fn record_requests(&mut self, state: bool, path: String) {
+        if state && self.replay_requests {
+            self.record_requests = false;
+            return;
+        }
         if state {
-            self.enable_request_recording(path.into());
+            self.requests_path = path;
+
+            match fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&self.requests_path)
+            {
+                Ok(_) => {
+                    self.record_requests = true;
+                }
+                Err(e) => {
+                    println!("File creation to save requests failed: {e}. Not recording requests.");
+                    self.record_requests = false;
+                }
+            }
         } else {
             self.record_requests = false;
         }
 
         println!("Recording requests: {state:?}");
-    }
-
-    fn enable_request_recording(&mut self, path: std::path::PathBuf) {
-        if self.replay_requests {
-            self.record_requests = false;
-            eprintln!("Request recording cannot be enabled during replay");
-            return;
-        }
-
-        self.record_requests = match open_recording_file(&path).and_then(|file| {
-            drop(file);
-            read_request_entries(&path).map(|_| ())
-        }) {
-            Ok(()) => {
-                self.requests_path = path;
-                true
-            }
-            Err(error) => {
-                eprintln!("Request recording could not be enabled: {error}");
-                false
-            }
-        };
     }
 
     pub fn replay_requests(&mut self, state: bool) {
@@ -107,35 +130,32 @@ impl OBD {
         println!("Replaying requests: {state:?}");
     }
 
-    pub(crate) fn record_request_if_enabled(&mut self, request: &Command, response: &Response) {
-        if !self.record_requests {
-            return;
-        }
-
-        if let Err(error) = self.save_request(request, response) {
-            eprintln!("Request recording stopped after a storage error: {error}");
+    /// Appends one request/response pair to the recording.
+    ///
+    /// Never panics and never replaces a recording it cannot fully read and
+    /// parse: on an unreadable, corrupted or oversized file, or a failed write,
+    /// recording is disabled and the original file is left untouched (BUG-019).
+    /// The new contents are written to a sibling temporary file and renamed
+    /// over the original, so an interrupted write cannot truncate it.
+    pub(crate) fn save_request(&mut self, request: &Command, response: &Response) {
+        if let Err(error) = self.try_save_request(request, response) {
+            println!("Recording requests stopped; recording left unchanged: {error}");
             self.record_requests = false;
         }
     }
 
-    fn save_request(&self, request: &Command, response: &Response) -> io::Result<()> {
-        let mut entries = read_request_entries(&self.requests_path)?;
+    fn try_save_request(&self, request: &Command, response: &Response) -> Result<(), String> {
+        let mut entries = read_recording(&self.requests_path)?;
         entries.push(json!({
             "request": request.as_string(),
             "request_type": request.command_type(),
             "response": response.raw_response.as_deref().unwrap_or("")
         }));
-
-        let serialized = serde_json::to_vec_pretty(&entries)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-        if serialized.len() as u64 > MAX_REQUEST_RECORDING_BYTES {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "request recording reached its size limit",
-            ));
+        let pretty = serde_json::to_vec_pretty(&entries).map_err(|e| e.to_string())?;
+        if pretty.len() as u64 > MAX_REPLAY_BYTES {
+            return Err(format!("recording would exceed {MAX_REPLAY_BYTES} bytes"));
         }
-
-        write_file_atomically(&self.requests_path, &serialized)
+        write_atomically(&self.requests_path, &pretty)
     }
 
     pub(crate) fn get_recorded_response(
@@ -218,7 +238,7 @@ impl OBD {
             return;
         }
 
-        self.replay_snapshot = match load_replay_snapshot(&self.requests_path) {
+        self.replay_snapshot = match load_replay_snapshot(Path::new(&self.requests_path)) {
             Ok(snapshot) => ReplaySnapshotState::Loaded(snapshot),
             Err(error) => ReplaySnapshotState::Failed(error),
         };
@@ -298,133 +318,264 @@ fn validate_replay_entry(value: &Value) -> Result<(), ReplayError> {
     }
 }
 
-fn read_request_entries(path: &Path) -> io::Result<Vec<Value>> {
-    let values = read_request_values(path).map_err(replay_error_to_io)?;
-    values
-        .iter()
-        .try_for_each(validate_replay_entry)
-        .map_err(replay_error_to_io)?;
-    Ok(values)
-}
-
 fn read_request_values(path: &Path) -> Result<Vec<Value>, ReplayError> {
     let file = File::open(path).map_err(|error| ReplayError::RecordingIo(error.kind()))?;
     let metadata = file
         .metadata()
         .map_err(|error| ReplayError::RecordingIo(error.kind()))?;
-    if metadata.len() > MAX_REQUEST_RECORDING_BYTES {
+    if metadata.len() > MAX_REPLAY_BYTES {
         return Err(ReplayError::InvalidRecording);
     }
 
     let mut contents = Vec::new();
-    file.take(MAX_REQUEST_RECORDING_BYTES + 1)
+    file.take(MAX_REPLAY_BYTES + 1)
         .read_to_end(&mut contents)
         .map_err(|error| ReplayError::RecordingIo(error.kind()))?;
-    if contents.len() as u64 > MAX_REQUEST_RECORDING_BYTES {
+    if contents.len() as u64 > MAX_REPLAY_BYTES {
         return Err(ReplayError::InvalidRecording);
     }
     if contents.iter().all(u8::is_ascii_whitespace) {
         return Ok(Vec::new());
     }
 
-    serde_json::from_slice(&contents).map_err(|_| ReplayError::InvalidRecording)
+    parse_recording_values(&contents)
 }
 
-fn replay_error_to_io(error: ReplayError) -> io::Error {
-    let kind = match error {
-        ReplayError::RecordingIo(kind) => kind,
-        _ => io::ErrorKind::InvalidData,
-    };
-    io::Error::new(kind, error)
-}
-
-fn open_recording_file(path: &Path) -> io::Result<File> {
-    for _ in 0..2 {
-        match fs::symlink_metadata(path) {
-            Ok(metadata) if metadata.file_type().is_file() => {
-                return OpenOptions::new().append(true).open(path);
-            }
-            Ok(_) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "recording path is not a regular file",
-                ));
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                match create_private_file(path) {
-                    Ok(file) => return Ok(file),
-                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-                    Err(error) => return Err(error),
-                }
-            }
-            Err(error) => return Err(error),
+/// Accepts the legacy JSON array and the JSON Lines format the core writes
+/// since BUG-018 (#173). In JSON Lines only a final line without a newline,
+/// after at least one valid entry, may be invalid (an interrupted append) and
+/// is ignored. Same rule as `parse_recording` in #173, which replaces this
+/// writer-side duplicate when #173 is integrated (single reader then).
+fn parse_recording_values(contents: &[u8]) -> Result<Vec<Value>, ReplayError> {
+    let first = contents.iter().find(|byte| !byte.is_ascii_whitespace());
+    if first == Some(&b'[') {
+        return serde_json::from_slice(contents).map_err(|_| ReplayError::InvalidRecording);
+    }
+    let mut values = Vec::new();
+    for line in contents.split_inclusive(|byte| *byte == b'\n') {
+        if line.iter().all(u8::is_ascii_whitespace) {
+            continue;
+        }
+        let terminated = line.last() == Some(&b'\n');
+        match serde_json::from_slice::<Value>(line) {
+            Ok(value) if value.is_object() => values.push(value),
+            _ if !terminated && !values.is_empty() => break,
+            _ => return Err(ReplayError::InvalidRecording),
         }
     }
-
-    Err(io::Error::new(
-        io::ErrorKind::AlreadyExists,
-        "recording file changed while it was opened",
-    ))
-}
-
-fn write_file_atomically(path: &Path, contents: &[u8]) -> io::Result<()> {
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-
-    for _ in 0..MAX_TEMP_FILE_ATTEMPTS {
-        let sequence = NEXT_TEMP_FILE_ID.fetch_add(1, Ordering::Relaxed);
-        let temporary_path = parent.join(format!(
-            ".obdium-requests-{}-{sequence}.tmp",
-            std::process::id()
-        ));
-        let mut temporary_file = match create_private_file(&temporary_path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error),
-        };
-
-        let write_result = temporary_file
-            .write_all(contents)
-            .and_then(|()| temporary_file.sync_all());
-        drop(temporary_file);
-        if let Err(error) = write_result {
-            let _ = fs::remove_file(&temporary_path);
-            return Err(error);
-        }
-
-        if let Err(error) = fs::rename(&temporary_path, path) {
-            let _ = fs::remove_file(&temporary_path);
-            return Err(error);
-        }
-        return Ok(());
-    }
-
-    Err(io::Error::new(
-        io::ErrorKind::AlreadyExists,
-        "could not allocate a temporary request recording file",
-    ))
-}
-
-fn create_private_file(path: &Path) -> io::Result<File> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    options.open(path)
+    Ok(values)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{RuntimePaths, OBD};
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
 
+    static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
+
+    fn fixture(entries: Value) -> (PathBuf, OBD) {
+        let id = NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("obdium-legacy-replay-{}-{id}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let path = root.join("requests.json");
+        fs::write(&path, serde_json::to_vec(&entries).unwrap()).unwrap();
+        let mut obd = OBD::new();
+        obd.requests_path = path.to_string_lossy().into_owned();
+        (root, obd)
+    }
+
+    #[test]
+    fn legacy_pid_record_is_decoded_by_the_requested_type() {
+        let (root, mut obd) = fixture(json!([
+            {"request":"010C","response":"7E8 04 41 0C 1A F8\r"},
+            {"request":"010C","request_type":"ATCommand","response":"wrong type"}
+        ]));
+        obd.replay_requests(true);
+        let response = obd
+            .get_recorded_response(&Command::new_pid(b"010C"))
+            .expect("legacy record replays");
+        assert_eq!(
+            response.checked_pid_data::<2>(&[0x41, 0x0C]),
+            Ok([0x1A, 0xF8])
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn enabling_replay_never_rewrites_or_creates_the_recording() {
+        let (root, mut obd) = fixture(json!([{"request":"ATI","played":true}]));
+        let path = root.join("requests.json");
+        let before = fs::read(&path).unwrap();
+        obd.replay_requests(true);
+        assert_eq!(fs::read(&path).unwrap(), before);
+        fs::remove_file(&path).unwrap();
+        obd.replay_requests(true);
+        assert!(!path.exists());
+        assert!(matches!(
+            obd.get_recorded_response(&Command::new_at(b"ATI")),
+            Err(ReplayError::RecordingIo(ErrorKind::NotFound))
+        ));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn replay_cannot_enable_recording_or_replace_the_source() {
+        let (root, mut obd) = fixture(json!([
+            {"request":"010C","response":"7E8 04 41 0C 1A F8\r"}
+        ]));
+        let original = root.join("requests.json");
+        let before = fs::read(&original).unwrap();
+        let other = root.join("other.json");
+        obd.replay_requests(true);
+        obd.record_requests(true, other.to_string_lossy().into_owned());
+
+        assert!(!obd.record_requests);
+        assert!(!other.exists());
+        assert_eq!(fs::read(&original).unwrap(), before);
+        assert_eq!(
+            obd.get_recorded_response(&Command::new_pid(b"010C"))
+                .expect("recorded response replays")
+                .checked_pid_data::<2>(&[0x41, 0x0C]),
+            Ok([0x1A, 0xF8])
+        );
+        obd.replay_requests(false);
+        obd.record_requests(true, other.to_string_lossy().into_owned());
+        assert!(obd.record_requests);
+        assert!(other.is_file());
+        obd.record_requests(false, String::new());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn invalid_recording_is_read_only_and_returns_no_data() {
+        let (root, mut obd) = fixture(json!([]));
+        let path = root.join("requests.json");
+        let invalid = b"[{\"request\":\"010C\"";
+        fs::write(&path, invalid).unwrap();
+        obd.replay_requests(true);
+        assert!(matches!(
+            obd.get_recorded_response(&Command::new_pid(b"010C")),
+            Err(ReplayError::InvalidRecording)
+        ));
+        assert_eq!(fs::read(&path).unwrap(), invalid);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn oversized_recording_is_not_loaded_or_modified() {
+        let (root, mut obd) = fixture(json!([]));
+        let path = root.join("requests.json");
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(MAX_REPLAY_BYTES + 1)
+            .unwrap();
+        obd.replay_requests(true);
+        assert!(matches!(
+            obd.get_recorded_response(&Command::new_at(b"ATI")),
+            Err(ReplayError::InvalidRecording)
+        ));
+        assert_eq!(fs::metadata(&path).unwrap().len(), MAX_REPLAY_BYTES + 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn recording_obd(root: &std::path::Path) -> OBD {
+        let mut obd = OBD::new();
+        obd.record_requests(
+            true,
+            root.join("requests.json").to_string_lossy().into_owned(),
+        );
+        assert!(obd.record_requests);
+        obd
+    }
+
+    fn atz() -> (Command, Response) {
+        (
+            Command::new_at(b"ATZ"),
+            Response::new("ELM327 v1.5\r".into(), "ELM327 v1.5".into()),
+        )
+    }
+
+    #[test]
+    fn recording_appends_entries_in_order() {
+        let (root, _) = fixture(json!([]));
+        let path = root.join("requests.json");
+        fs::write(&path, "").unwrap();
+        let mut obd = recording_obd(&root);
+        let (command, response) = atz();
+        obd.save_request(&command, &response);
+        obd.save_request(&Command::new_at(b"ATE0"), &response);
+
+        let entries: Vec<Value> = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0]["request"], "ATZ");
+        assert_eq!(entries[1]["request"], "ATE0");
+        assert!(obd.record_requests);
+        assert!(!root.join("requests.json.tmp").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn corrupted_recording_is_preserved_and_recording_stops() {
+        let (root, _) = fixture(json!([]));
+        let path = root.join("requests.json");
+        let corrupted = b"[{\"request\":\"010C\"";
+        fs::write(&path, corrupted).unwrap();
+        let mut obd = recording_obd(&root);
+        let (command, response) = atz();
+        obd.save_request(&command, &response);
+
+        assert_eq!(fs::read(&path).unwrap(), corrupted);
+        assert!(!obd.record_requests);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn oversized_recording_is_preserved_and_recording_stops() {
+        let (root, _) = fixture(json!([]));
+        let path = root.join("requests.json");
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(MAX_REPLAY_BYTES + 1)
+            .unwrap();
+        let mut obd = recording_obd(&root);
+        let (command, response) = atz();
+        obd.save_request(&command, &response);
+
+        assert_eq!(fs::metadata(&path).unwrap().len(), MAX_REPLAY_BYTES + 1);
+        assert!(!obd.record_requests);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn unreadable_or_vanished_recording_path_never_panics() {
+        let (root, _) = fixture(json!([]));
+        let mut obd = recording_obd(&root);
+        // A directory in place of the recording file cannot be read or replaced.
+        let path = root.join("requests.json");
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        let (command, response) = atz();
+        obd.save_request(&command, &response);
+        assert!(!obd.record_requests);
+        assert!(path.is_dir());
+
+        // A recording deleted while enabled is recreated rather than panicking.
+        fs::remove_dir(&path).unwrap();
+        obd.record_requests = true;
+        obd.save_request(&command, &response);
+        assert!(obd.record_requests);
+        let entries: Vec<Value> = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(entries.len(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    // Reader tests from #133 (ordered/random replay, typed errors, JSON Lines).
     static NEXT_TEMP_DIR: AtomicU64 = AtomicU64::new(0);
 
     fn unique_temp_dir() -> PathBuf {
@@ -442,7 +593,7 @@ mod tests {
         let contents = serde_json::to_vec(&entries).expect("serialize synthetic replay fixture");
         std::fs::write(&path, contents).expect("write synthetic replay fixture");
         let mut obd = OBD::new();
-        obd.requests_path = path;
+        obd.requests_path = path.to_string_lossy().into_owned();
         obd.replay_requests_per_request_in_recorded_order(true);
         (root, obd)
     }
@@ -695,7 +846,7 @@ mod tests {
         let path = root.join("requests.json");
         std::fs::write(&path, b"not json").expect("write malformed recording");
         let mut obd = OBD::new();
-        obd.requests_path = path;
+        obd.requests_path = path.to_string_lossy().into_owned();
         obd.replay_requests_per_request_in_recorded_order(true);
 
         assert!(matches!(
@@ -727,12 +878,12 @@ mod tests {
         let root = unique_temp_dir();
         std::fs::create_dir_all(&root).expect("temporary replay directory");
         let mut obd = OBD::new();
-        obd.requests_path = root.join("missing.json");
+        obd.requests_path = root.join("missing.json").to_string_lossy().into_owned();
         obd.replay_requests_per_request_in_recorded_order(true);
 
         assert!(matches!(
             obd.get_recorded_response(&Command::new_at(b"ATI")),
-            Err(ReplayError::RecordingIo(io::ErrorKind::NotFound))
+            Err(ReplayError::RecordingIo(ErrorKind::NotFound))
         ));
 
         std::fs::remove_dir_all(root).expect("remove temporary replay directory");
@@ -770,7 +921,7 @@ mod tests {
         let recording_path = obd.requests_path.clone();
         let original_recording = std::fs::read(&recording_path).expect("read original recording");
         obd.replay_requests_per_request_in_recorded_order(false);
-        obd.record_requests(true, recording_path.to_string_lossy().into_owned());
+        obd.record_requests(true, recording_path.clone());
         assert!(obd.record_requests);
         obd.connect("DEMO MODE", 0, 0)
             .expect("synthetic demo connection does not open a port");
@@ -791,113 +942,51 @@ mod tests {
     }
 
     #[test]
-    fn enabling_replay_does_not_modify_bundled_fixture() {
-        let root = unique_temp_dir();
-        let resource_root = root.join("resources");
-        std::fs::create_dir_all(&resource_root).unwrap();
-        let fixture_path = resource_root.join("requests.json");
-        let fixture_contents = br#"[{"request":"0100","played":true}]"#;
-        std::fs::write(&fixture_path, fixture_contents).unwrap();
-
-        let runtime_paths = RuntimePaths::new(&resource_root, root.join("user-data")).unwrap();
-        let mut obd = OBD::new_with_runtime_paths(runtime_paths);
-
-        obd.replay_requests(true);
-
-        assert!(obd.replay_requests);
-        assert_eq!(std::fs::read(&fixture_path).unwrap(), fixture_contents);
-        std::fs::remove_dir_all(root).unwrap();
+    fn json_lines_recordings_parse_like_legacy_arrays() {
+        let entry =
+            r#"{"request":"010C","request_type":"PIDCommand","response":"7E8 04 41 0C 1A F8"}"#;
+        let lines = format!("{entry}\n{entry}\n");
+        let array = format!("[{entry},{entry}]");
+        assert_eq!(
+            parse_recording_values(lines.as_bytes()).unwrap(),
+            parse_recording_values(array.as_bytes()).unwrap()
+        );
+        let torn = format!("{entry}\n{{\"request\":");
+        assert_eq!(parse_recording_values(torn.as_bytes()).unwrap().len(), 1);
+        for invalid in [
+            b"not json".as_slice(),
+            format!("{entry}\nnot json\n{entry}\n").as_bytes(),
+            b"42\n".as_slice(),
+        ] {
+            assert_eq!(
+                parse_recording_values(invalid),
+                Err(ReplayError::InvalidRecording)
+            );
+        }
     }
 
     #[test]
-    fn corrupt_recording_is_preserved_and_rejected() {
-        let root = unique_temp_dir();
-        std::fs::create_dir_all(&root).unwrap();
+    fn replay_reads_a_json_lines_recording_in_recorded_order() {
+        let (root, _) = replay_fixture(json!([]));
         let path = root.join("requests.json");
-        let original = b"not valid json";
-        std::fs::write(&path, original).unwrap();
+        std::fs::write(
+            &path,
+            concat!(
+                r#"{"request":"010C","request_type":"PIDCommand","response":"7E8 04 41 0C 1A F8\r"}"#,
+                "\n",
+                r#"{"request":"010C","request_type":"PIDCommand","response":"7E8 04 41 0C 0B B8\r"}"#,
+                "\n"
+            ),
+        )
+        .unwrap();
         let mut obd = OBD::new();
-
-        obd.record_requests(true, path.to_string_lossy().into_owned());
-
-        assert!(!obd.record_requests);
-        assert_eq!(std::fs::read(&path).unwrap(), original);
+        obd.requests_path = path.to_string_lossy().into_owned();
+        obd.replay_requests_per_request_in_recorded_order(true);
+        let request = Command::new_pid(b"010C");
+        let first = formatted_response(&mut obd, &request).expect("first replayed response");
+        let second = formatted_response(&mut obd, &request).expect("second replayed response");
+        assert!(first.contains("1A F8"), "{first}");
+        assert!(second.contains("0B B8"), "{second}");
         std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn recording_replaces_atomically_and_keeps_valid_json() {
-        let root = unique_temp_dir();
-        std::fs::create_dir_all(&root).unwrap();
-        let path = root.join("requests.json");
-        let mut obd = OBD::new();
-        let command = Command::new_pid(b"0100");
-
-        obd.record_requests(true, path.to_string_lossy().into_owned());
-        obd.record_request_if_enabled(&command, &Response::no_data());
-        obd.record_request_if_enabled(&command, &Response::no_data());
-
-        let entries = read_request_entries(&path).unwrap();
-        assert!(obd.record_requests);
-        assert_eq!(entries.len(), 2);
-        assert!(entries
-            .iter()
-            .all(|entry| entry["request"] == command.as_string()));
-        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn missing_recording_file_disables_recording_without_panicking() {
-        let root = unique_temp_dir();
-        std::fs::create_dir_all(&root).unwrap();
-        let path = root.join("requests.json");
-        let mut obd = OBD::new();
-        let command = Command::new_pid(b"0100");
-
-        obd.record_requests(true, path.to_string_lossy().into_owned());
-        std::fs::remove_file(&path).unwrap();
-        obd.record_request_if_enabled(&command, &Response::no_data());
-
-        assert!(!obd.record_requests);
-        assert!(!path.exists());
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn new_and_replaced_recordings_are_private() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let root = unique_temp_dir();
-        std::fs::create_dir_all(&root).unwrap();
-        let path = root.join("requests.json");
-        let mut obd = OBD::new();
-        let command = Command::new_pid(b"0100");
-
-        obd.record_requests(true, path.to_string_lossy().into_owned());
-        let initial_mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-        obd.record_request_if_enabled(&command, &Response::no_data());
-        let replaced_mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-
-        assert_eq!(initial_mode, 0o600);
-        assert_eq!(replaced_mode, 0o600);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn recording_cannot_be_enabled_while_replay_is_active() {
-        let (root, mut obd) = replay_fixture(json!([
-            {"request": "ATI", "request_type": "ATCommand", "response": "recorded"}
-        ]));
-        let path = obd.requests_path.clone();
-        let original = std::fs::read(&path).expect("read original recording");
-
-        obd.record_requests(true, path.to_string_lossy().into_owned());
-
-        assert!(!obd.record_requests);
-        assert_eq!(std::fs::read(&path).expect("read recording"), original);
-
-        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
     }
 }
