@@ -19,7 +19,7 @@ pub mod pid_collection;
 pub mod pid_support;
 pub mod preview_services;
 pub mod protocol;
-mod replay;
+pub mod replay;
 mod response;
 pub mod scalar;
 pub mod vin;
