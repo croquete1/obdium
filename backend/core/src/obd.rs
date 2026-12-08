@@ -383,8 +383,9 @@ pub struct OBD {
 
     pub(crate) requests_path: String,
     pub(crate) record_requests: bool,
-    /// Size of the JSON Lines recording once prepared for appending (BUG-018).
-    pub(crate) recording_bytes: Option<u64>,
+    /// Length and identity of the JSON Lines recording after the last append
+    /// by this writer (BUG-018); `None` until the file has been validated.
+    pub(crate) recording_state: Option<crate::replay::RecordingState>,
     pub(crate) replay_requests: bool,
 
     pub(crate) unit_preferences: UnitPreferences,
@@ -394,7 +395,7 @@ impl OBD {
     pub fn new() -> Self {
         Self {
             requests_path: "./data/requests.json".to_string(),
-            recording_bytes: None,
+            recording_state: None,
             ..Default::default()
         }
     }

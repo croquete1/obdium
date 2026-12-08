@@ -10,10 +10,83 @@ use rand::seq::IndexedRandom;
 use serde_json::{json, Value};
 
 const MAX_REPLAY_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_LEGACY_BACKUPS: u32 = 100;
+
+/// Identifies the file a recording path resolved to, so that a replacement
+/// (rename, delete and recreate, external rewrite) is detected even when the
+/// new file has the same length. Unix compares device, inode and modification
+/// time; elsewhere the modification time is compared.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FileIdentity {
+    #[cfg(unix)]
+    device_inode: (u64, u64),
+    modified: Option<std::time::SystemTime>,
+}
+
+impl FileIdentity {
+    fn of(metadata: &fs::Metadata) -> Self {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        Self {
+            #[cfg(unix)]
+            device_inode: (metadata.dev(), metadata.ino()),
+            modified: metadata.modified().ok(),
+        }
+    }
+}
+
+/// What this writer last observed of the recording it appends to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordingState {
+    len: u64,
+    identity: FileIdentity,
+}
+
+impl RecordingState {
+    fn of(file: &fs::File) -> Result<Self, String> {
+        let metadata = file
+            .metadata()
+            .map_err(|error| format!("cannot inspect recording: {error}"))?;
+        Ok(Self {
+            len: metadata.len(),
+            identity: FileIdentity::of(&metadata),
+        })
+    }
+}
+
+fn open_for_append(path: &str) -> Result<fs::File, String> {
+    fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|error| format!("cannot open recording: {error}"))
+}
+
+/// Keeps the original legacy array readable by older versions before it is
+/// converted: copies it to `<path>.legacy-array.json` (or a numbered name),
+/// never overwriting a different existing backup.
+fn back_up_legacy_recording(path: &str, contents: &[u8]) -> Result<(), String> {
+    for index in 0..MAX_LEGACY_BACKUPS {
+        let backup = match index {
+            0 => format!("{path}.legacy-array.json"),
+            n => format!("{path}.legacy-array.{n}.json"),
+        };
+        match fs::read(&backup) {
+            Ok(existing) if existing == contents => return Ok(()),
+            Ok(_) => continue,
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                return write_atomically(&backup, contents);
+            }
+            Err(error) => return Err(format!("cannot inspect recording backup: {error}")),
+        }
+    }
+    Err("too many legacy recording backups".into())
+}
 
 /// Parses a recording in either format: the legacy pretty JSON array or JSON
-/// Lines (one entry per line). Blank content is an empty recording.
-fn parse_recording(contents: &[u8]) -> Result<Vec<Value>, String> {
+/// Lines (one entry per line). Blank content is an empty recording. Public so
+/// that every consumer of recordings shares one reader for both formats.
+pub fn parse_recording(contents: &[u8]) -> Result<Vec<Value>, String> {
     let first = contents.iter().find(|byte| !byte.is_ascii_whitespace());
     match first {
         None => Ok(Vec::new()),
@@ -76,7 +149,7 @@ impl OBD {
             self.record_requests = false;
             return;
         }
-        self.recording_bytes = None;
+        self.recording_state = None;
         if state {
             self.requests_path = path;
 
@@ -104,7 +177,7 @@ impl OBD {
         // stop recording when replaying
         if state {
             self.record_requests = false;
-            self.recording_bytes = None;
+            self.recording_state = None;
         }
 
         self.replay_requests = state;
@@ -125,7 +198,7 @@ impl OBD {
         if let Err(error) = self.try_save_request(request, response) {
             println!("Recording requests stopped; recording left unchanged: {error}");
             self.record_requests = false;
-            self.recording_bytes = None;
+            self.recording_state = None;
         }
     }
 
@@ -138,59 +211,55 @@ impl OBD {
         .map_err(|e| e.to_string())?;
         line.push(b'\n');
 
-        let mut file = fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.requests_path)
-            .map_err(|error| format!("cannot open recording: {error}"))?;
-        let on_disk = |file: &fs::File| {
-            file.metadata()
-                .map(|metadata| metadata.len())
-                .map_err(|error| format!("cannot inspect recording: {error}"))
-        };
-        let mut current = match self.recording_bytes {
-            Some(bytes) => bytes,
+        let mut expected = match self.recording_state.take() {
+            Some(state) => state,
             None => self.prepare_recording()?,
         };
-        // The file changed outside this writer (e.g. deleted while enabled):
-        // validate it again once instead of appending to unknown contents.
-        if on_disk(&file)? != current {
-            current = self.prepare_recording()?;
-            file = fs::OpenOptions::new()
-                .append(true)
-                .open(&self.requests_path)
-                .map_err(|error| format!("cannot open recording: {error}"))?;
-            if on_disk(&file)? != current {
+        // Open by path after any conversion, and refuse to append unless the
+        // path still names the exact file this writer last saw.
+        let mut file = open_for_append(&self.requests_path)?;
+        if RecordingState::of(&file)? != expected {
+            expected = self.prepare_recording()?;
+            file = open_for_append(&self.requests_path)?;
+            if RecordingState::of(&file)? != expected {
                 return Err("recording changed while being written".into());
             }
         }
-        let total = current + line.len() as u64;
-        if total > MAX_REPLAY_BYTES {
+        if expected.len + line.len() as u64 > MAX_REPLAY_BYTES {
             return Err(format!("recording would exceed {MAX_REPLAY_BYTES} bytes"));
         }
-        file.write_all(&line)
-            .map_err(|error| format!("cannot write recording: {error}"))?;
-        self.recording_bytes = Some(total);
+        if let Err(error) = file.write_all(&line) {
+            // Remove any partial line so earlier entries stay valid.
+            let outcome = match file.set_len(expected.len) {
+                Ok(()) => "partial entry removed".to_string(),
+                Err(trim) => format!("partial entry could not be removed: {trim}"),
+            };
+            return Err(format!("cannot write recording: {error}; {outcome}"));
+        }
+        self.recording_state = Some(RecordingState::of(&file)?);
         Ok(())
     }
 
-    /// Validates the recording once and returns its size, converting a legacy
-    /// array (or a file missing its final newline) to JSON Lines atomically.
-    fn prepare_recording(&mut self) -> Result<u64, String> {
+    /// Validates the recording and returns what was observed of it. A legacy
+    /// array (or a file missing its final newline) is first backed up for
+    /// older versions, then converted to JSON Lines atomically.
+    fn prepare_recording(&mut self) -> Result<RecordingState, String> {
         let contents = read_recording_bytes(&self.requests_path)?;
         let entries = parse_recording(&contents)?;
-        let is_json_lines = contents.is_empty()
-            || (contents.last() == Some(&b'\n')
-                && contents.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'['));
-        if is_json_lines {
-            return Ok(contents.len() as u64);
+        let is_legacy_array = contents.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'[');
+        let is_json_lines =
+            contents.is_empty() || (!is_legacy_array && contents.last() == Some(&b'\n'));
+        if !is_json_lines {
+            let converted = to_json_lines(&entries)?;
+            if converted.len() as u64 > MAX_REPLAY_BYTES {
+                return Err(format!("recording would exceed {MAX_REPLAY_BYTES} bytes"));
+            }
+            if is_legacy_array {
+                back_up_legacy_recording(&self.requests_path, &contents)?;
+            }
+            write_atomically(&self.requests_path, &converted)?;
         }
-        let converted = to_json_lines(&entries)?;
-        if converted.len() as u64 > MAX_REPLAY_BYTES {
-            return Err(format!("recording would exceed {MAX_REPLAY_BYTES} bytes"));
-        }
-        write_atomically(&self.requests_path, &converted)?;
-        Ok(converted.len() as u64)
+        RecordingState::of(&open_for_append(&self.requests_path)?)
     }
 
     pub(crate) fn get_recorded_response(&self, request: &Command) -> Response {
@@ -406,7 +475,10 @@ mod tests {
         let second = fs::read(&path).unwrap();
         assert_eq!(&second[..first.len()], first.as_slice());
         assert_eq!(second.len(), first.len() * 2);
-        assert_eq!(obd.recording_bytes, Some(second.len() as u64));
+        assert_eq!(
+            obd.recording_state.as_ref().map(|s| s.len),
+            Some(second.len() as u64)
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -426,6 +498,92 @@ mod tests {
         assert_eq!(entries[0]["request"], "ATI");
         assert_eq!(entries[2]["request"], "ATZ");
         assert!(!root.join("requests.json.tmp").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn legacy_array_is_backed_up_byte_for_byte_before_conversion() {
+        let (root, _) = fixture(json!([{"request":"ATI","response":"ELM327"}]));
+        let path = root.join("requests.json");
+        let original = fs::read(&path).unwrap();
+        let mut obd = recording_obd(&root);
+        let (command, response) = atz();
+        obd.save_request(&command, &response);
+
+        let backup = root.join("requests.json.legacy-array.json");
+        assert_eq!(fs::read(&backup).unwrap(), original);
+        // Older versions can still read the backup as a JSON array.
+        let legacy: Vec<Value> = serde_json::from_slice(&fs::read(&backup).unwrap()).unwrap();
+        assert_eq!(legacy.len(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn same_length_replacement_is_detected_and_no_entry_is_lost() {
+        let (root, _) = fixture(json!([]));
+        let path = root.join("requests.json");
+        fs::write(&path, "").unwrap();
+        let mut obd = recording_obd(&root);
+        let (command, response) = atz();
+        obd.save_request(&command, &response);
+        let recorded = fs::read(&path).unwrap();
+
+        // Replace the file by rename with different content of equal length.
+        let mut replacement = recorded.clone();
+        let position = replacement.windows(3).position(|w| w == b"ATZ").unwrap();
+        replacement[position..position + 3].copy_from_slice(b"ATI");
+        let staged = root.join("staged");
+        fs::write(&staged, &replacement).unwrap();
+        fs::rename(&staged, &path).unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().len(), recorded.len() as u64);
+
+        obd.save_request(&Command::new_at(b"ATE0"), &response);
+        let entries = parse_recording(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0]["request"], "ATI");
+        assert_eq!(entries[1]["request"], "ATE0");
+        assert!(obd.record_requests);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn same_length_conversion_on_first_save_keeps_the_new_entry() {
+        let (root, _) = fixture(json!([]));
+        let path = root.join("requests.json");
+        // No final newline plus one redundant space: normalising it produces
+        // a file of exactly the same length but a different inode.
+        let original = b"{\"request\":\"ATI\", \"response\":\"x\"}";
+        fs::write(&path, original).unwrap();
+        let mut obd = recording_obd(&root);
+        let (command, response) = atz();
+        obd.save_request(&command, &response);
+
+        let entries = parse_recording(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            entries.len(),
+            2,
+            "new entry must reach the file at the path"
+        );
+        assert_eq!(entries[0]["request"], "ATI");
+        assert_eq!(entries[1]["request"], "ATZ");
+        assert!(obd.record_requests);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn quota_stops_recording_without_changing_the_file() {
+        let (root, _) = fixture(json!([]));
+        let path = root.join("requests.json");
+        let near_limit = vec![b' '; MAX_REPLAY_BYTES as usize - 10];
+        let mut content = b"{}".to_vec();
+        content.extend_from_slice(&near_limit[2..]);
+        content.push(b'\n');
+        fs::write(&path, &content).unwrap();
+        let mut obd = recording_obd(&root);
+        let (command, response) = atz();
+        obd.save_request(&command, &response);
+        assert!(!obd.record_requests);
+        assert_eq!(fs::read(&path).unwrap(), content);
         fs::remove_dir_all(root).unwrap();
     }
 
