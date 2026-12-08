@@ -77,6 +77,9 @@ pub enum Error {
     #[error("No response containing 'OK' received from adapter while initializing connection")]
     InitFailedNoOKReceived,
 
+    #[error("Adapter reset did not return a recognized identification")]
+    InvalidResetIdentification,
+
     #[error("Invalid OBD protocol given while trying to connect. Expected number between 0-9, got: {0} ")]
     InvalidProtocol(u8),
     #[error("Received invalid or mangled response to command via serial connection")]
@@ -144,6 +147,57 @@ fn adapter_communication_error(line: &str) -> Option<Error> {
         return Some(Error::AdapterRxError);
     }
     None
+}
+
+/// Validate the complete reset reply, not a substring or a formatted fragment.
+/// Some compatible adapters emit leading NUL bytes and a command echo.
+/// A recognized banner is not proof of genuine firmware or vehicle readiness.
+fn reset_identification(raw: &str) -> Option<&str> {
+    let mut lines = raw
+        .trim_start_matches(['\0', '\r', '\n'])
+        .split(['\r', '\n'])
+        .map(str::trim)
+        .filter(|line| !line.is_empty());
+    let first = lines.next()?;
+    let banner = if first.eq_ignore_ascii_case("ATZ") {
+        lines.next()?
+    } else {
+        first
+    };
+    if lines.next().is_some() {
+        return None;
+    }
+
+    fn version_valid(version: &str) -> bool {
+        let version = version.strip_prefix('v').unwrap_or(version);
+        let numeric = version.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+        let suffix = &version[numeric.len()..];
+        suffix.len() <= 1
+            && numeric.contains('.')
+            && numeric
+                .split('.')
+                .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+    }
+
+    if let Some(version) = banner.strip_prefix("ELM327 ") {
+        return version_valid(version).then_some(banner);
+    }
+    if let Some(version) = banner
+        .strip_prefix("ELM327/ELM-USB ")
+        .and_then(|text| text.strip_suffix(" (c) SECONS Ltd."))
+    {
+        return version_valid(version).then_some(banner);
+    }
+    let mut fields = banner.split_ascii_whitespace();
+    let model = fields.next()?.strip_prefix("STN")?;
+    if model.len() != 4 || !model.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    match (fields.next(), fields.next()) {
+        (None, None) => Some(banner),
+        (Some(version), None) if version_valid(version) => Some(banner),
+        _ => None,
+    }
 }
 
 fn check_cancelled(stop: Option<&AtomicBool>) -> Result<(), Error> {
@@ -388,7 +442,7 @@ pub struct OBD {
     protocol: u8,
     pub(crate) runtime_paths: Option<RuntimePaths>,
 
-    pub(crate) requests_path: PathBuf,
+    pub(crate) requests_path: String,
     default_requests_path: PathBuf,
     pub(crate) record_requests: bool,
     pub(crate) replay_requests: bool,
@@ -420,7 +474,7 @@ mod runtime_path_tests {
         let bundled = paths.bundled_requests();
 
         let mut obd = OBD::new_with_runtime_paths(paths);
-        assert_eq!(obd.requests_path, bundled);
+        assert_eq!(obd.requests_path, bundled.to_string_lossy());
         assert_eq!(obd.default_requests_path(), expected.as_path());
         obd.record_requests_to_default(true);
 
@@ -432,7 +486,7 @@ mod runtime_path_tests {
 impl OBD {
     pub fn new() -> Self {
         Self {
-            requests_path: PathBuf::from("./data/requests.json"),
+            requests_path: "./data/requests.json".to_string(),
             default_requests_path: PathBuf::from("./data/requests.json"),
             ..Default::default()
         }
@@ -440,7 +494,10 @@ impl OBD {
 
     /// Create an engine bound to explicit bundled-resource and user-data roots.
     pub fn new_with_runtime_paths(runtime_paths: RuntimePaths) -> Self {
-        let requests_path = runtime_paths.bundled_requests();
+        let requests_path = runtime_paths
+            .bundled_requests()
+            .to_string_lossy()
+            .into_owned();
         let default_requests_path = runtime_paths.requests_log();
         Self {
             runtime_paths: Some(runtime_paths),
@@ -648,6 +705,21 @@ impl OBD {
 
     pub fn init(&mut self) -> Result<(), Error> {
         self.current_pid00 = None;
+        self.transaction_started_at = None;
+        self.elm_version = None;
+        self.protocol = 0;
+        self.freeze_frame_query = false;
+
+        match self.initialize_adapter() {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                self.disconnect();
+                Err(error)
+            }
+        }
+    }
+
+    fn initialize_adapter(&mut self) -> Result<(), Error> {
         // Initialization commands to send before
         // full communication can be established.
         // Without these, requests will always time out,
@@ -678,20 +750,17 @@ impl OBD {
                 self.get_at_response()?
             };
 
-            self.record_request_if_enabled(&command, &response);
+            if self.record_requests {
+                self.save_request(&command, &response);
+            }
 
-            let acknowledged =
-                validate_selection_ack(response.raw_response.as_deref().unwrap_or_default())
-                    .is_ok();
-            match (command.get_at(), response.formatted_response.as_deref()) {
-                (b"ATZ", Some(data)) => {
-                    self.elm_version = Some(data.to_owned());
-                }
-                (_, _) if acknowledged => {}
-                x => {
-                    println!("{:?}", x);
-                    return Err(Error::InitFailedNoOKReceived);
-                }
+            let raw = response.raw_response.as_deref().unwrap_or_default();
+            if command.get_at() == b"ATZ" {
+                let identity =
+                    reset_identification(raw).ok_or(Error::InvalidResetIdentification)?;
+                self.elm_version = Some(identity.to_owned());
+            } else if validate_selection_ack(raw).is_err() {
+                return Err(Error::InitFailedNoOKReceived);
             }
         }
 
@@ -893,111 +962,36 @@ impl OBD {
         Ok(meta_data)
     }
 
+    /// Legacy projection of reported Mode 01 data positions.
+    /// Use collect_pid_inventory for typed errors and per-source unknown states.
+    /// Other service layouts and synthetic demo capabilities are not verified.
     pub fn get_service_supported_pids(&mut self, service: &str) -> HashMap<String, Vec<String>> {
-        // Service must be 2 characters long
-        // An example of a service would be
-        // '01' '05' or '09'
-        if service.len() != 2 {
-            println!("get_service_supported_pids; service ({service}) must be 2 characters long.");
+        use crate::pid_support::{EcuSource, PidSupport};
+
+        if service != "01" || self.replay_requests {
             return HashMap::new();
         }
-
-        let service_as_bytes = service.as_bytes();
-
-        // A hashmap of supported pids for different ECUs
-        // Key -> ECU Name
-        // Value -> List of supported pids as strings
-        let mut supported_pids: HashMap<String, Vec<String>> = HashMap::new();
-
-        // The pids to request service 'service' to get a list of
-        // supported pids by the car for that service
-        let mut requests = Vec::new();
-
-        if service == "01" {
-            requests = vec!["00", "20", "40", "60", "80", "A0", "C0"];
-        } else if service == "05" || service == "09" {
-            requests = vec!["00"];
-        }
-
-        for request_pid in requests {
-            let request_pid_bytes = request_pid.as_bytes();
-            let command = [
-                service_as_bytes[0],
-                service_as_bytes[1],
-                request_pid_bytes[0],
-                request_pid_bytes[1],
-            ];
-            let response = self.query(Command::new_pid(&command));
-
-            let split = format!("41{}", request_pid);
-
-            let mut parsed: HashMap<String, Vec<String>> = self.parse_supported_pids(
-                &response,
-                &split,
-                i32::from_str_radix(request_pid, 16).unwrap_or_default(),
-            );
-
-            for (ecu_name, pids) in parsed.iter_mut() {
-                supported_pids
-                    .entry(ecu_name.to_string())
-                    .and_modify(|existing| existing.extend(pids.clone()))
-                    .or_insert(pids.to_vec());
-            }
-        }
-        supported_pids
-    }
-
-    // todo: inefficient...
-    pub(crate) fn parse_supported_pids(
-        &self,
-        response: &Response,
-        expected_header_split: &str,
-        start_pid: i32,
-    ) -> HashMap<String, Vec<String>> {
-        let sanitized = response.get_payload().unwrap_or_default().replace(" ", "");
-        let mut responses: Vec<&str> = sanitized.split(expected_header_split).collect();
-        responses = responses
-            .iter()
-            .filter(|x| !x.is_empty())
-            .copied()
-            .collect();
-
-        // println!("{:?}", responses);
-        // println!("split: {expected_header_split}");
-
-        let mut pid = start_pid + 1;
-        let mut respective_pids = HashMap::new();
-
-        // This is a loop because it is possible that
-        // the vehicle returns multiple responses from
-        // different ECUs, telling us what pids EACH ECU supports.
-        for (index, data) in responses.iter().enumerate() {
-            let ecu = match response.responding_ecus.get(index) {
-                Some(ecu_name) => ecu_name.clone(),
-                None => String::default(),
-            };
-            let mut supported_pids: Vec<String> = Vec::new();
-
-            // Loop through all characters in 'data'
-            // Get the character as a number from the hex character 'ch'
-            for byte_str in data.as_bytes().chunks(2).flat_map(std::str::from_utf8) {
-                let as_num = u8::from_str_radix(byte_str, 16).unwrap_or_default();
-
-                // Iterate through each character in binary representation
-                // If bit is 1, that is a supported pid.
-                for i in 0..8 {
-                    if (as_num & (1 << (7 - i))) != 0 {
-                        supported_pids.push(format!("{:02X}", pid));
-                    }
-                    pid += 1;
-                }
-            }
-
-            respective_pids.insert(ecu, supported_pids);
-            pid = start_pid + 1;
-        }
-
-        respective_pids
+        let Ok(inventory) = self.collect_pid_inventory() else {
+            return HashMap::new();
+        };
+        inventory
+            .sources()
+            .map(|source| {
+                let identifier = match source {
+                    EcuSource::Can11(id) => format!("{id:03X}"),
+                    EcuSource::Can29(id) => format!("{id:08X}"),
+                    EcuSource::Legacy(id) => format!("{id:02X}"),
+                };
+                let pids = (1..=u8::MAX)
+                    .filter(|pid| {
+                        !pid.is_multiple_of(0x20)
+                            && inventory.support(source, *pid) == PidSupport::ReportedSupported
+                    })
+                    .map(|pid| format!("{pid:02X}"))
+                    .collect();
+                (identifier, pids)
+            })
+            .collect()
     }
 
     pub fn extract_ecu_names(response: &str) -> Vec<String> {
@@ -1251,7 +1245,9 @@ impl OBD {
             self.get_pid_response().unwrap_or(Response::no_data())
         };
 
-        self.record_request_if_enabled(&request, &response);
+        if self.record_requests {
+            self.save_request(&request, &response);
+        }
 
         response
     }
@@ -1270,7 +1266,9 @@ impl OBD {
             self.get_at_response()?
         };
 
-        self.record_request_if_enabled(&request, &response);
+        if self.record_requests {
+            self.save_request(&request, &response);
+        }
 
         response.formatted_response.ok_or(Error::InvalidResponse)
     }
@@ -1958,6 +1956,91 @@ mod serial_prompt_tests {
     }
 
     #[test]
+    fn reset_identification_accepts_documented_compatible_banners() {
+        for (raw, expected) in [
+            ("ELM327 v1.5\r", "ELM327 v1.5"),
+            ("\rATZ\r\nELM327 v1.3a\r\n", "ELM327 v1.3a"),
+            ("\0\0\0\0\r\rELM327 v1.4b\r", "ELM327 v1.4b"),
+            (
+                "ELM327/ELM-USB v1.0 (c) SECONS Ltd.\r",
+                "ELM327/ELM-USB v1.0 (c) SECONS Ltd.",
+            ),
+            ("STN2120\r", "STN2120"),
+            ("STN1100 v1.2.3\r", "STN1100 v1.2.3"),
+        ] {
+            assert_eq!(reset_identification(raw), Some(expected));
+        }
+    }
+
+    #[test]
+    fn reset_identification_rejects_empty_errors_and_mixed_replies() {
+        for raw in [
+            "",
+            "\r\n",
+            "?",
+            "ERROR",
+            "NO DATA",
+            "LV RESET",
+            "OK",
+            "ATZ",
+            "ELM327 v",
+            "ELM327 v1..5",
+            "ELM327 v1.5 ERROR",
+            "ERROR ELM327 v1.5",
+            "ELM327 v1.5\rERROR",
+            "ELM327 v1.5\rELM327 v1.5",
+            "ATZ\rATZ\rELM327 v1.5",
+            "STN2120 ERROR",
+        ] {
+            assert_eq!(reset_identification(raw), None, "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn invalid_reset_stops_initialization_before_echo_or_protocol_selection() {
+        for reply in [
+            b">".as_slice(),
+            b"?\r>",
+            b"LV RESET\r>",
+            b"ELM327 v1.5\rERROR\r>",
+        ] {
+            let (mut obd, state) = fixture_obd(FixtureState {
+                scripted_replies: VecDeque::from([reply.to_vec(), b"OK\r>".to_vec()]),
+                ..Default::default()
+            });
+            let result = obd.initialize_protocol(ProtocolSelection::try_from(6).unwrap(), 6);
+            if reply == b"LV RESET\r>" {
+                assert!(matches!(result, Err(Error::AdapterReset("LV RESET"))));
+            } else {
+                assert!(matches!(result, Err(Error::InvalidResetIdentification)));
+            }
+            assert!(!obd.is_connected());
+            assert!(obd.elm_version.is_none());
+            assert_eq!(state.lock().unwrap().written, b"ATZ\r");
+        }
+    }
+
+    #[test]
+    fn direct_reinitialization_failure_discards_old_session_metadata() {
+        let mut replies = initialization_replies(b"OK\r>");
+        replies.push_back(b"ELM327 v2.3\r>".to_vec());
+        replies.push_back(b"?\r>".to_vec());
+        let (mut obd, state) = fixture_obd(FixtureState {
+            scripted_replies: replies,
+            ..Default::default()
+        });
+        obd.initialize_protocol(ProtocolSelection::try_from(7).unwrap(), 7)
+            .unwrap();
+        obd.query_freeze_frame(true);
+        assert!(matches!(obd.init(), Err(Error::InitFailedNoOKReceived)));
+        assert!(!obd.is_connected());
+        assert_eq!(obd.protocol, 0);
+        assert!(obd.elm_version.is_none());
+        assert!(!obd.freeze_frame_query);
+        assert!(state.lock().unwrap().written.ends_with(b"ATZ\rATE0\r"));
+    }
+
+    #[test]
     fn rejected_protocol_configuration_disconnects() {
         for reply in [b"?\r>".as_slice(), b"NOT OK\r>", b"OK\rERROR\r>"] {
             let (mut obd, _) = fixture_obd(FixtureState {
@@ -2106,6 +2189,58 @@ mod serial_prompt_tests {
             Err(Error::InvalidResponse)
         ));
         assert_eq!(state.lock().unwrap().written, b"0100\r");
+    }
+
+    fn monitor_status_obd(reply: &[u8]) -> (OBD, Arc<Mutex<FixtureState>>) {
+        fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([reply.to_vec()]),
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn public_mil_and_dtc_count_decode_a_headered_monitor_status() {
+        let reply = b"7E8 06 41 01 83 07 E5 00\r>";
+        let (mut obd, state) = monitor_status_obd(reply);
+        assert_eq!(obd.has_check_engine_light(), Ok(true));
+        assert_eq!(state.lock().unwrap().written, b"0101\r");
+        let (mut obd, _) = monitor_status_obd(reply);
+        assert_eq!(obd.get_num_trouble_codes(), Ok(3));
+    }
+
+    #[test]
+    fn public_genuine_zero_is_mil_off_and_no_codes() {
+        let reply = b"7E8 06 41 01 00 07 E5 00\r>";
+        let (mut obd, _) = monitor_status_obd(reply);
+        assert_eq!(obd.has_check_engine_light(), Ok(false));
+        let (mut obd, _) = monitor_status_obd(reply);
+        assert_eq!(obd.get_num_trouble_codes(), Ok(0));
+    }
+
+    #[test]
+    fn public_absent_monitor_status_is_an_error_not_off_or_zero() {
+        for reply in [&b"NO DATA\r>"[..], b"7E8 03 41 01 83\r>", b"?\r>"] {
+            let (mut obd, _) = monitor_status_obd(reply);
+            assert!(obd.has_check_engine_light().is_err(), "{reply:?}");
+            let (mut obd, _) = monitor_status_obd(reply);
+            assert!(obd.get_num_trouble_codes().is_err(), "{reply:?}");
+        }
+    }
+
+    #[test]
+    fn explicit_dtc_read_is_sent_even_when_monitor_status_counts_zero() {
+        let (mut obd, state) = fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([
+                b"7E8 06 41 01 00 07 E5 00\r>".to_vec(),
+                b"7E8 04 43 01 01 33\r>".to_vec(),
+            ]),
+            ..Default::default()
+        });
+        assert_eq!(obd.get_num_trouble_codes(), Ok(0));
+        // A zero count from PID 01 01 must not suppress the explicit Mode 03
+        // read. Decoding of the Mode 03 payload is out of scope here.
+        let _ = obd.get_trouble_codes();
+        assert_eq!(state.lock().unwrap().written, b"0101\r03\r");
     }
 
     #[test]
@@ -2510,6 +2645,45 @@ mod serial_prompt_tests {
             })
         ));
         assert_eq!(state.lock().unwrap().written, b"0100\rAT DPN\r0120\r");
+    }
+
+    #[test]
+    fn legacy_capability_projection_uses_validated_sources_and_continuation() {
+        let (mut obd, state) = fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([
+                b"7E8 06 41 00 41 00 80 01\r7E9 06 41 00 80 00 00 00\r>".to_vec(),
+                b"A6\r>".to_vec(),
+                b"7E8 06 41 20 80 00 00 00\r>".to_vec(),
+                b"A6\r>".to_vec(),
+            ]),
+            ..Default::default()
+        });
+        let result = obd.get_service_supported_pids("01");
+        assert_eq!(result["7E8"], ["02", "08", "11", "21"]);
+        assert_eq!(result["7E9"], ["01"]);
+        assert_eq!(
+            state.lock().unwrap().written,
+            b"0100\rAT DPN\r0120\rAT DPN\r"
+        );
+    }
+
+    #[test]
+    fn unverified_service_discovery_does_not_dispatch() {
+        let (mut obd, state) = fixture_obd(FixtureState::default());
+        for service in ["05", "06", "09", "22"] {
+            assert!(obd.get_service_supported_pids(service).is_empty());
+        }
+        assert!(state.lock().unwrap().written.is_empty());
+    }
+
+    #[test]
+    fn explicit_confirmed_dtc_read_does_not_query_count_first() {
+        let (mut obd, state) = fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([b"NO DATA\r>".to_vec()]),
+            ..Default::default()
+        });
+        let _ = obd.get_trouble_codes();
+        assert_eq!(state.lock().unwrap().written, b"03\r");
     }
 
     fn pid00_checkpoint_fixture() -> (OBD, Arc<Mutex<FixtureState>>) {
@@ -3124,6 +3298,216 @@ mod serial_prompt_tests {
     }
 
     #[test]
+    fn compound_maf_preserves_supported_zero_and_independent_fields() {
+        let (mut obd, state) = fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([
+                b"7E8 07 41 66 03 04 00 08 00\r>".to_vec(),
+                b"7E8 07 41 66 01 00 00 FF FF\r>".to_vec(),
+                b"7E8 07 41 66 02 FF FF 00 20\r>".to_vec(),
+                b"7E8 04 41 66 03 04\r>".to_vec(),
+                b"7E8 07 41 66 04 00 01 00 01\r>".to_vec(),
+            ]),
+            ..Default::default()
+        });
+        let (a, b) = obd.read_mass_air_flow_sensor();
+        assert_eq!(a.unit, Unit::GramsPerSecond);
+        assert_eq!(a.value, 32.0);
+        assert_eq!(b.unit, Unit::GramsPerSecond);
+        assert_eq!(b.value, 64.0);
+        let (a, b) = obd.read_mass_air_flow_sensor();
+        assert_eq!(a.unit, Unit::GramsPerSecond);
+        assert_eq!(a.value, 0.0);
+        assert_eq!(b.unit, Unit::NoData);
+        let (a, b) = obd.read_mass_air_flow_sensor();
+        assert_eq!(a.unit, Unit::NoData);
+        assert_eq!(b.unit, Unit::GramsPerSecond);
+        assert_eq!(b.value, 1.0);
+        for _ in 0..2 {
+            let (a, b) = obd.read_mass_air_flow_sensor();
+            assert_eq!(a.unit, Unit::NoData);
+            assert_eq!(b.unit, Unit::NoData);
+        }
+        assert_eq!(
+            state.lock().unwrap().written,
+            b"0166\r0166\r0166\r0166\r0166\r"
+        );
+    }
+
+    #[test]
+    fn unverified_oem_oil_methods_do_not_dispatch_or_consume_replies() {
+        let (mut obd, state) = fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([b"7E8 03 41 5C 8C\r>".to_vec()]),
+            ..Default::default()
+        });
+
+        assert_eq!(
+            obd.engine_oil_temp(crate::Service::Mode22).unit,
+            Unit::NoData
+        );
+        assert_eq!(obd.engine_oil_pressure().unit, Unit::NoData);
+        assert_eq!(obd.engine_oil_life().unit, Unit::NoData);
+        {
+            let state = state.lock().unwrap();
+            assert!(state.events.is_empty());
+            assert!(state.written.is_empty());
+            assert_eq!(state.scripted_replies.len(), 1);
+        }
+
+        let oil = obd.engine_oil_temp(crate::Service::Mode01);
+        assert_eq!(oil.unit, Unit::Celsius);
+        assert_eq!(oil.value, 100.0);
+        assert_eq!(state.lock().unwrap().written, b"015C\r");
+    }
+
+    #[test]
+    fn standard_oil_temperature_requires_exact_positive_payload() {
+        let (mut obd, state) = fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([
+                b"7E8 03 41 5C 28\r>".to_vec(),
+                b"7E8 03 41 05 8C\r>".to_vec(),
+                b"7E8 02 41 5C\r>".to_vec(),
+                b"7E8 04 41 5C 8C 00\r>".to_vec(),
+                b"NO DATA\r>".to_vec(),
+            ]),
+            ..Default::default()
+        });
+
+        let zero = obd.engine_oil_temp(crate::Service::Mode01);
+        assert_eq!(zero.unit, Unit::Celsius);
+        assert_eq!(zero.value, 0.0);
+        for _ in 0..4 {
+            assert_eq!(
+                obd.engine_oil_temp(crate::Service::Mode01).unit,
+                Unit::NoData
+            );
+        }
+        assert_eq!(
+            state.lock().unwrap().written,
+            b"015C\r015C\r015C\r015C\r015C\r"
+        );
+    }
+
+    #[test]
+    fn warm_up_count_is_not_missing_data() {
+        let (mut obd, state) = fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([
+                b"7E8 03 41 30 00\r>".to_vec(),
+                b"7E8 03 41 30 FF\r>".to_vec(),
+                b"7E8 02 41 30\r>".to_vec(),
+                b"NO DATA\r>".to_vec(),
+            ]),
+            ..Default::default()
+        });
+        let zero = obd.warm_ups_since_codes_cleared();
+        assert_eq!(zero.unit, Unit::Count);
+        assert_eq!(zero.value, 0.0);
+        let saturated = obd.warm_ups_since_codes_cleared();
+        assert_eq!(saturated.unit, Unit::Count);
+        assert_eq!(saturated.value, 255.0);
+        assert_eq!(obd.warm_ups_since_codes_cleared().unit, Unit::NoData);
+        assert_eq!(obd.warm_ups_since_codes_cleared().unit, Unit::NoData);
+        assert_eq!(state.lock().unwrap().written, b"0130\r0130\r0130\r0130\r");
+    }
+
+    #[test]
+    fn fuel_system_zero_and_missing_field_are_distinct() {
+        use crate::pid::fuel::FuelSystemStatus;
+
+        let (mut obd, state) = fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([
+                b"7E8 04 41 03 02 00\r>".to_vec(),
+                b"7E8 03 41 03 02\r>".to_vec(),
+                b"NO DATA\r>".to_vec(),
+            ]),
+            ..Default::default()
+        });
+        let (a, b) = obd.fuel_system_status();
+        assert!(matches!(
+            a,
+            FuelSystemStatus::Status("Closed loop, using O2 sensor feedback for fuel mix")
+        ));
+        assert!(matches!(
+            b,
+            FuelSystemStatus::Status("No active fuel system status reported")
+        ));
+        for _ in 0..2 {
+            let (a, b) = obd.fuel_system_status();
+            assert!(matches!(
+                a,
+                FuelSystemStatus::Status("Fuel system status unavailable")
+            ));
+            assert!(matches!(
+                b,
+                FuelSystemStatus::Status("Fuel system status unavailable")
+            ));
+        }
+        assert_eq!(state.lock().unwrap().written, b"0103\r0103\r0103\r");
+    }
+
+    #[test]
+    fn fuel_rate_uses_two_independent_words_and_rejects_bad_payloads() {
+        let (mut obd, state) = fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([
+                b"7E8 06 41 9D 01 F4 03 E8\r>".to_vec(),
+                b"7E8 06 41 9D 00 00 00 32\r>".to_vec(),
+                b"7E8 03 41 9D 01\r>".to_vec(),
+                b"7E8 06 41 9C 01 F4 03 E8\r>".to_vec(),
+            ]),
+            ..Default::default()
+        });
+        let (engine, vehicle) = obd.engine_and_vehicle_fuel_rates();
+        assert_eq!(engine.unit, Unit::GramsPerSecond);
+        assert_eq!(engine.value, 10.0);
+        assert_eq!(vehicle.unit, Unit::GramsPerSecond);
+        assert_eq!(vehicle.value, 20.0);
+        let zero = obd.engine_fuel_rate();
+        assert_eq!(zero.unit, Unit::GramsPerSecond);
+        assert_eq!(zero.value, 0.0);
+        for _ in 0..2 {
+            let (engine, vehicle) = obd.engine_and_vehicle_fuel_rates();
+            assert_eq!(engine.unit, Unit::NoData);
+            assert_eq!(vehicle.unit, Unit::NoData);
+        }
+        assert_eq!(state.lock().unwrap().written, b"019D\r019D\r019D\r019D\r");
+    }
+
+    #[test]
+    fn runtime_is_since_start_and_does_not_substitute_accumulated_counter() {
+        let (mut obd, state) = fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([
+                b"7E8 04 41 1F 00 3C\r>".to_vec(),
+                b"NO DATA\r>".to_vec(),
+            ]),
+            ..Default::default()
+        });
+        let duration = obd.engine_runtime();
+        assert_eq!(duration.unit, Unit::Seconds);
+        assert_eq!(duration.value, 60.0);
+        assert_eq!(obd.engine_runtime().unit, Unit::NoData);
+        assert_eq!(state.lock().unwrap().written, b"011F\r011F\r");
+    }
+
+    #[test]
+    fn odometer_raw_counter_preserves_adjacent_words_and_rejects_missing_data() {
+        let (mut obd, state) = fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([
+                b"7E8 06 41 A6 01 00 00 00\r>".to_vec(),
+                b"7E8 06 41 A6 01 00 00 01\r>".to_vec(),
+                b"7E8 06 41 A6 00 00 00 00\r>".to_vec(),
+                b"7E8 05 41 A6 01 00 00\r>".to_vec(),
+            ]),
+            ..Default::default()
+        });
+        assert_eq!(obd.odometer_raw_tenths_km(), Some(16_777_216));
+        assert_eq!(obd.odometer_raw_tenths_km(), Some(16_777_217));
+        let zero = obd.odometer();
+        assert_eq!(zero.unit, Unit::Kilometers);
+        assert_eq!(zero.value, 0.0);
+        assert_eq!(obd.odometer().unit, Unit::NoData);
+        assert_eq!(state.lock().unwrap().written, b"01A6\r01A6\r01A6\r01A6\r");
+    }
+
+    #[test]
     fn complete_no_data_reply_keeps_transport_synchronized() {
         let (mut obd, state) = fixture_obd(FixtureState::default());
         obd.send_command(&mut Command::new_pid(b"010C")).unwrap();
@@ -3133,6 +3517,47 @@ mod serial_prompt_tests {
         obd.send_command(&mut Command::new_at(b"ATI")).unwrap();
         assert!(obd.get_at_response().is_ok());
         assert_eq!(state.lock().unwrap().written, b"010C\rATI\r");
+    }
+
+    #[test]
+    fn turbocharger_speed_respects_support_and_word_scaling() {
+        let (mut obd, state) = fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([
+                b"7E8 07 41 74 03 27 10 4E 20\r>".to_vec(),
+                b"7E8 07 41 74 01 00 00 FF FF\r>".to_vec(),
+                b"7E8 07 41 74 02 FF FF 00 01\r>".to_vec(),
+                b"7E8 07 41 74 03 FF FF FF FF\r>".to_vec(),
+                b"7E8 07 41 74 04 00 01 00 01\r>".to_vec(),
+                b"7E8 03 41 74 03\r>".to_vec(),
+                b"NO DATA\r>".to_vec(),
+            ]),
+            ..Default::default()
+        });
+        let (a, b) = obd.turbocharger_rpm_sensors();
+        assert_eq!(a.unit, Unit::RPM);
+        assert_eq!(a.value, 100_000.0);
+        assert_eq!(b.unit, Unit::RPM);
+        assert_eq!(b.value, 200_000.0);
+
+        let (a, b) = obd.turbocharger_rpm_sensors();
+        assert_eq!(a.unit, Unit::RPM);
+        assert_eq!(a.value, 0.0);
+        assert_eq!(b.unit, Unit::NoData);
+
+        assert_eq!(obd.turbocharger_rpm().unit, Unit::NoData);
+        let (a, b) = obd.turbocharger_rpm_sensors();
+        assert_eq!(a.value, 655_350.0);
+        assert_eq!(b.value, 655_350.0);
+
+        for _ in 0..3 {
+            let (a, b) = obd.turbocharger_rpm_sensors();
+            assert_eq!(a.unit, Unit::NoData);
+            assert_eq!(b.unit, Unit::NoData);
+        }
+        assert_eq!(
+            state.lock().unwrap().written,
+            b"0174\r0174\r0174\r0174\r0174\r0174\r0174\r"
+        );
     }
 
     #[test]
