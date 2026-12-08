@@ -2082,9 +2082,10 @@ mod serial_prompt_tests {
 
     #[test]
     fn recorded_dataset_map_and_baro_responses_are_classified_per_ecu() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../data/requests.json");
+        // Relative to this source file, so it resolves both when the core is
+        // built as its own crate and as part of the backend crate.
         let entries: Vec<serde_json::Value> =
-            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            serde_json::from_slice(include_bytes!("../../data/requests.json")).unwrap();
         let responses = |pid: &str| -> Vec<String> {
             entries
                 .iter()
