@@ -4,8 +4,9 @@ use std::fmt;
 
 use crate::{
     isotp::parse_elm_classic_can_reply,
+    response::PidPayloadError,
     scalar::{Scalar, Unit},
-    Command, Error, CODE_DESC_DB_PATH, OBD,
+    Command, Error, Response, CODE_DESC_DB_PATH, OBD,
 };
 
 #[derive(Debug)]
@@ -522,9 +523,11 @@ impl OBD {
         }
     }
 
-    pub fn has_check_engine_light(&mut self) -> bool {
+    /// MIL state from PID 01 01 byte A bit 7 (SAE J1979).
+    /// An absent or malformed response is an error, never "MIL off".
+    pub fn has_check_engine_light(&mut self) -> Result<bool, PidPayloadError> {
         let response = self.query(Command::new_pid(b"0101"));
-        (response.a_value() as u32 & 0x80) != 0
+        mil_from_monitor_status(&response)
     }
 
     pub fn warm_ups_since_codes_cleared(&mut self) -> Scalar {
@@ -544,9 +547,11 @@ impl OBD {
         })
     }
 
-    pub fn get_num_trouble_codes(&mut self) -> u32 {
+    /// Emission-related DTC count from PID 01 01 byte A bits 0-6 (SAE J1979).
+    /// An absent or malformed response is an error, never "zero codes".
+    pub fn get_num_trouble_codes(&mut self) -> Result<u8, PidPayloadError> {
         let response = self.query(Command::new_pid(b"0101"));
-        response.a_value() as u32 & 0x7F
+        dtc_count_from_monitor_status(&response)
     }
 
     // Check on this. Might be broken when there are more than 3 DTC's
@@ -911,5 +916,67 @@ mod freeze_frame_identity_tests {
         ] {
             assert!(decode_freeze_frame_identity(raw, Some(0)).is_err(), "{raw}");
         }
+    }
+}
+
+/// Byte A of a validated PID 01 01 response (exactly four data bytes).
+fn monitor_status_byte_a(response: &Response) -> Result<u8, PidPayloadError> {
+    let [a, ..] = response.checked_pid_data::<4>(&[0x41, 0x01])?;
+    Ok(a)
+}
+
+fn mil_from_monitor_status(response: &Response) -> Result<bool, PidPayloadError> {
+    monitor_status_byte_a(response).map(|a| a & 0x80 != 0)
+}
+
+fn dtc_count_from_monitor_status(response: &Response) -> Result<u8, PidPayloadError> {
+    monitor_status_byte_a(response).map(|a| a & 0x7F)
+}
+
+#[cfg(test)]
+mod monitor_status_tests {
+    use super::*;
+
+    fn fixture(payload: &str) -> Response {
+        Response {
+            payload: Some(payload.into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn mil_on_with_codes_decodes_exact_bits() {
+        let response = fixture("41 01 83 07 E5 00");
+        assert_eq!(mil_from_monitor_status(&response), Ok(true));
+        assert_eq!(dtc_count_from_monitor_status(&response), Ok(3));
+    }
+
+    #[test]
+    fn genuine_zero_is_mil_off_and_no_codes() {
+        let response = fixture("41 01 00 07 E5 00");
+        assert_eq!(mil_from_monitor_status(&response), Ok(false));
+        assert_eq!(dtc_count_from_monitor_status(&response), Ok(0));
+    }
+
+    #[test]
+    fn absent_or_malformed_response_is_not_reported_as_off_or_zero() {
+        for payload in [
+            "NO DATA",
+            "",
+            "41 01 8Z 07 E5 00",
+            "41 01 83",
+            "41 0C 83 07 E5 00",
+        ] {
+            let response = fixture(payload);
+            assert!(mil_from_monitor_status(&response).is_err(), "{payload:?}");
+            assert!(
+                dtc_count_from_monitor_status(&response).is_err(),
+                "{payload:?}"
+            );
+        }
+        assert_eq!(
+            mil_from_monitor_status(&Response::no_data()),
+            Err(PidPayloadError::Missing)
+        );
     }
 }
