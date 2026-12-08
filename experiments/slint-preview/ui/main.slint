@@ -1663,21 +1663,6 @@ export component PreviewWindow inherits Window {
                             color: WorkbenchTheme.foreground;
                             wrap: word-wrap;
                         }
-                        // Startup engine-speed landmark on the initial page (pages hidden
-                        // with `visible: false` are not exposed to AT-SPI). Static text:
-                        // never a synthetic value without the demo warning.
-                        if !root.demo-active : VerticalLayout {
-                            spacing: 4px;
-                            Text {
-                                text: root.engine-speed-label;
-                                color: WorkbenchTheme.foreground;
-                            }
-                            Text {
-                                text: @tr("Unavailable");
-                                color: WorkbenchTheme.foreground;
-                                font-size: 24px;
-                            }
-                        }
                         VerticalLayout {
                             alignment: start;
                             padding: 0px;
