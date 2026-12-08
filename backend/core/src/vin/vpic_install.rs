@@ -225,7 +225,17 @@ mod tests {
 
     static NEXT: AtomicU64 = AtomicU64::new(0);
 
-    struct Fixture(PathBuf);
+    /// Serializes this module's tests. A spawned child inherits every open
+    /// descriptor between fork and exec, so a lock another test has just
+    /// released can briefly appear held. Production callers see this as a
+    /// transient `WouldBlock`, never as a second writer.
+    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    struct Fixture(
+        PathBuf,
+        #[expect(dead_code, reason = "held only to serialize tests until drop")]
+        std::sync::MutexGuard<'static, ()>,
+    );
 
     impl Fixture {
         fn new() -> Self {
@@ -234,8 +244,11 @@ mod tests {
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
+            let guard = SERIAL
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             fs::create_dir(&path).unwrap();
-            Self(path)
+            Self(path, guard)
         }
 
         fn archive(&self, bytes: &[u8]) -> PathBuf {
@@ -437,5 +450,119 @@ mod tests {
         fs::create_dir(fixture.0.join("vpic.sqlite.lock")).unwrap();
         assert!(prepare_database(&archive, &fixture.destination(), 32).is_err());
         assert!(!fixture.destination().exists());
+    }
+
+    const LOCK_CHILD_ENV: &str = "OBDIUM_VPIC_LOCK_CHILD_DESTINATION";
+
+    /// Helper run only as a child process: holds the lock on the given
+    /// destination until stdin closes or the process is killed.
+    #[test]
+    fn lock_holder_child() {
+        let Some(destination) = std::env::var_os(LOCK_CHILD_ENV) else {
+            return;
+        };
+        let _lock = acquire_install_lock(Path::new(&destination)).unwrap();
+        println!("LOCKED");
+        io::stdout().flush().unwrap();
+        let _ = io::stdin().read_to_end(&mut Vec::new());
+    }
+
+    /// Returns the child and its stdout reader, which must outlive the child
+    /// so the test harness can still write its summary.
+    fn spawn_lock_holder(
+        destination: &Path,
+    ) -> (
+        std::process::Child,
+        io::BufReader<std::process::ChildStdout>,
+    ) {
+        use std::io::BufRead;
+        use std::process::{Command, Stdio};
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "vin::vpic_install::tests::lock_holder_child",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(LOCK_CHILD_ENV, destination)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        // Blocks until the child reports the lock; no sleeps.
+        let mut reader = io::BufReader::new(stdout);
+        let locked = (&mut reader)
+            .lines()
+            .map_while(Result::ok)
+            .any(|line| line.contains("LOCKED"));
+        assert!(locked, "child process did not acquire the lock");
+        (child, reader)
+    }
+
+    #[test]
+    fn another_process_holding_the_lock_blocks_installation_without_side_effects() {
+        let fixture = Fixture::new();
+        let archive = fixture.archive(&fixture_bytes());
+        let destination = fixture.destination();
+        fs::write(fixture.staging(), b"active in other process").unwrap();
+        let (mut child, mut output) = spawn_lock_holder(&destination);
+
+        let error = prepare_database(&archive, &destination, 32).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(
+            fs::read(fixture.staging()).unwrap(),
+            b"active in other process"
+        );
+        assert!(!destination.exists());
+        assert!(!fixture.0.join("vpic.sqlite.installing.invalid-1").exists());
+
+        drop(child.stdin.take());
+        let _ = output.read_to_end(&mut Vec::new());
+        assert!(child.wait().unwrap().success());
+    }
+
+    #[test]
+    fn killed_owner_releases_the_lock_and_its_staging_file_is_recovered() {
+        let fixture = Fixture::new();
+        let bytes = fixture_bytes();
+        let archive = fixture.archive(&bytes);
+        let destination = fixture.destination();
+        let (mut child, _output) = spawn_lock_holder(&destination);
+        // The owner dies mid-installation, leaving its staging file behind.
+        fs::write(fixture.staging(), b"interrupted owner").unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+
+        assert_eq!(
+            prepare_database(&archive, &destination, 32).unwrap(),
+            VpicPreparation::Installed
+        );
+        assert_eq!(fs::read(&destination).unwrap(), bytes);
+        assert_eq!(
+            fs::read(fixture.0.join("vpic.sqlite.installing.invalid-1")).unwrap(),
+            b"interrupted owner"
+        );
+    }
+
+    #[test]
+    fn a_held_lock_does_not_block_a_different_destination() {
+        let fixture = Fixture::new();
+        let bytes = fixture_bytes();
+        let archive = fixture.archive(&bytes);
+        let busy = fixture.destination();
+        let other = fixture.0.join("other.sqlite");
+        let _held = acquire_install_lock(&busy).unwrap();
+
+        assert_eq!(
+            prepare_database(&archive, &other, 32).unwrap(),
+            VpicPreparation::Installed
+        );
+        assert_eq!(fs::read(&other).unwrap(), bytes);
+        assert_eq!(
+            prepare_database(&archive, &busy, 32).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
     }
 }
