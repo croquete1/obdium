@@ -1,0 +1,73 @@
+"""Test screenshot matrix and fail-closed PPM to PNG validation."""
+import importlib.util
+import tempfile
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+SPEC = importlib.util.spec_from_file_location(
+    "capture_slint_visual_evidence", ROOT / "scripts/capture_slint_visual_evidence.py"
+)
+CAPTURE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(CAPTURE)
+
+
+class SlintVisualEvidenceTests(unittest.TestCase):
+    def test_matrix_has_every_page_language_theme_and_size(self):
+        cases = list(CAPTURE.cases())
+        self.assertEqual(len(cases), 57)
+        self.assertEqual(len(set(cases)), len(cases))
+        for page in range(1, 7):
+            for appearance in (1, 2):
+                for language in ("en", "pt_PT"):
+                    for size in CAPTURE.SIZES:
+                        self.assertIn((page, appearance, language, *size, "open", 1.0, "default"), cases)
+        self.assertEqual({case[-2] for case in cases}, {1.0, 1.25, 1.5, 2.0})
+        charts = [case for case in cases if case[-1] == "chart"]
+        self.assertEqual(len(charts), 4)
+        self.assertEqual({(case[1], case[2]) for case in charts}, {(1, "en"), (1, "pt_PT"), (2, "en"), (2, "pt_PT")})
+        self.assertTrue(all(case[0] == 1 for case in charts))
+
+    def test_render_report_must_confirm_actual_size_and_scale(self):
+        good = "Visual evidence: 1920x1080, Slint scale 2\n"
+        self.assertEqual(CAPTURE.validate_render_report(good, 1920, 1080, 2.0), 2.0)
+        for report in ("", good + good, good.replace("scale 2", "scale 1"), good.replace("1920", "960")):
+            with self.subTest(report=report), self.assertRaises(ValueError):
+                CAPTURE.validate_render_report(report, 1920, 1080, 2.0)
+
+    def test_valid_pixels_produce_png_and_digest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.ppm"
+            target = Path(directory) / "target.png"
+            source.write_bytes(b"P6\n2 1\n255\n\x00\x00\x00\xff\xff\xff")
+            digest = CAPTURE.convert_ppm(source, target, 2, 1)
+            self.assertTrue(target.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
+            self.assertEqual(digest, CAPTURE.hashlib.sha256(target.read_bytes()).hexdigest())
+
+    def test_rejects_bad_dimensions_truncation_uniform_and_extra_bytes(self):
+        for payload in (
+            b"P6\n1 2\n255\n\x00\x00\x00\xff\xff\xff",
+            b"P6\n2 1\n255\n\x00\x00\x00",
+            b"P6\n2 1\n255\n\xff\xff\xff\xff\xff\xff",
+            b"P6\n2 1\n255\n\x00\x00\x00\xff\xff\xff\x00",
+        ):
+            with self.subTest(payload=payload), tempfile.TemporaryDirectory() as directory:
+                source = Path(directory) / "source.ppm"
+                target = Path(directory) / "target.png"
+                source.write_bytes(payload)
+                with self.assertRaises(ValueError):
+                    CAPTURE.convert_ppm(source, target, 2, 1)
+                self.assertFalse(target.exists())
+
+    def test_visual_mode_returns_before_production_services(self):
+        source = (ROOT / "experiments/slint-preview/src/main.rs").read_text(encoding="utf-8")
+        main = source.split("fn main() ->", 1)[1]
+        self.assertLess(
+            main.index("return visual_evidence::run(args);"),
+            main.index("RuntimePaths::for_current_user"),
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,7 +1,11 @@
 pub mod adapter_connection;
 pub mod adapter_discovery;
-pub mod aftertreatment;
+/// Single implementation in `pid::aftertreatment` (from #149, on main); public path kept for #151.
+pub use pid::aftertreatment;
 mod cmd;
+pub mod ddt_catalog;
+pub mod ddt_field;
+pub mod ddt_import;
 pub mod diagnostic_session;
 pub mod diagnostic_worker;
 pub mod dicts;
@@ -11,7 +15,10 @@ pub mod isotp;
 pub mod live_data;
 pub mod live_history;
 pub mod mid;
+pub mod mode09;
 pub mod obd;
+pub mod obdb_import;
+pub mod oem_registry;
 mod pid;
 pub mod pid_collection;
 pub mod pid_support;

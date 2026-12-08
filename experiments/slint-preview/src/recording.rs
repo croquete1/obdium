@@ -55,12 +55,49 @@ fn summarize_bytes(contents: &[u8]) -> Result<RecordingSummary, RecordingImportE
         return Ok(RecordingSummary::default());
     }
 
+    let first = contents.iter().find(|byte| !byte.is_ascii_whitespace());
+    if first != Some(&b'[') {
+        return summarize_json_lines(contents);
+    }
+
     let mut deserializer = serde_json::Deserializer::from_slice(contents);
     let summary = RecordingSummary::deserialize(&mut deserializer)
         .map_err(|_| RecordingImportError::Invalid)?;
     deserializer
         .end()
         .map_err(|_| RecordingImportError::Invalid)?;
+    Ok(summary)
+}
+
+/// JSON Lines recordings (written by the core since BUG-018, #173): one entry
+/// per line. Mirrors `obdium::replay::parse_recording`: only a final line
+/// without a terminating newline, after at least one valid entry, may be
+/// invalid (an interrupted append) and is ignored; any other invalid content
+/// rejects the whole recording.
+/// Replace with that shared reader once this chain is reconciled with main.
+fn summarize_json_lines(contents: &[u8]) -> Result<RecordingSummary, RecordingImportError> {
+    let mut summary = RecordingSummary::default();
+    for line in contents.split_inclusive(|byte| *byte == b'\n') {
+        if line.iter().all(u8::is_ascii_whitespace) {
+            continue;
+        }
+        let terminated = line.last() == Some(&b'\n');
+        let entry = match serde_json::from_slice::<RecordingEntry>(line) {
+            Ok(entry) => entry,
+            Err(_) if !terminated && summary.entry_count > 0 => break,
+            Err(_) => return Err(RecordingImportError::Invalid),
+        };
+        if summary.entry_count == MAX_RECORDING_ENTRIES {
+            return Err(RecordingImportError::Invalid);
+        }
+        let _ = (&entry.request, &entry.request_type);
+        summary.entry_count += 1;
+        if entry.response.is_empty() {
+            summary.empty_response_count += 1;
+        } else {
+            summary.non_empty_response_count += 1;
+        }
+    }
     Ok(summary)
 }
 
@@ -281,5 +318,42 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_file(&self.0);
         }
+    }
+
+    #[test]
+    fn json_lines_recordings_are_summarized_like_arrays() {
+        let lines = format!("{ENTRY_WITH_RESPONSE}\n{ENTRY_WITHOUT_RESPONSE}\n");
+        let array = format!("[{ENTRY_WITH_RESPONSE},{ENTRY_WITHOUT_RESPONSE}]");
+        assert_eq!(
+            summarize_bytes(lines.as_bytes()),
+            summarize_bytes(array.as_bytes())
+        );
+        assert_eq!(summarize_bytes(lines.as_bytes()).unwrap().entry_count, 2);
+    }
+
+    #[test]
+    fn json_lines_ignore_only_a_torn_final_line() {
+        let torn = format!("{ENTRY_WITH_RESPONSE}\n{{\"request\":\"01");
+        assert_eq!(summarize_bytes(torn.as_bytes()).unwrap().entry_count, 1);
+        let corrupt_middle = format!("{ENTRY_WITH_RESPONSE}\nnot json\n{ENTRY_WITH_RESPONSE}\n");
+        assert_eq!(
+            summarize_bytes(corrupt_middle.as_bytes()),
+            Err(RecordingImportError::Invalid)
+        );
+    }
+
+    #[test]
+    fn json_lines_keep_schema_and_count_limits() {
+        let unknown =
+            "{\"request\":\"ATZ\",\"request_type\":\"ATCommand\",\"response\":\"\",\"extra\":1}\n";
+        assert_eq!(
+            summarize_bytes(unknown.as_bytes()),
+            Err(RecordingImportError::Invalid)
+        );
+        let too_many = format!("{ENTRY_WITH_RESPONSE}\n").repeat(MAX_RECORDING_ENTRIES + 1);
+        assert_eq!(
+            summarize_bytes(too_many.as_bytes()),
+            Err(RecordingImportError::Invalid)
+        );
     }
 }
