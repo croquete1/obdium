@@ -127,8 +127,10 @@ pub fn listen_decode_vin(window: &WebviewWindow, runtime_paths: RuntimePaths) {
     let window_arc = Arc::new(window.clone());
     let window_clone = Arc::clone(&window_arc);
     window_clone.listen("decode-vin", move |event| {
+        // Typed input is normalised here; the core validator stays strict.
+        let typed = event.payload().replace('"', "");
         let vin = match VIN::new_with_database_path(
-            event.payload().replace("\"", ""),
+            typed.trim().to_ascii_uppercase(),
             runtime_paths.vpic_database(),
         ) {
             Ok(vin) => vin,
