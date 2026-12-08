@@ -2,16 +2,16 @@ mod diagnostic_view;
 mod ports;
 mod preferences;
 mod replay_worker;
+mod visual_evidence;
 
 use obdium::adapter_connection::{DtcRead, NativeReadError};
 use obdium::adapter_discovery::{ConnectionTarget, SerialPortInventory};
 use obdium::diagnostic_session::{
-    AdapterFailureKind, DiagnosticSession, DiagnosticSessionError, DiagnosticSessionNotice,
-    DiagnosticSessionPhase,
+    AdapterFailureKind, DiagnosticSession, DiagnosticSessionError, DiagnosticSessionFailure,
+    DiagnosticSessionNotice, DiagnosticSessionPhase,
 };
 use obdium::diagnostic_worker::{DiagnosticRequest, DiagnosticResult, DiagnosticWorker};
 use obdium::dtc_transaction::DtcService;
-use obdium::isotp::CanId;
 use obdium::live_data::{LivePid, LiveRead};
 use obdium::preview_services::{session, worker};
 use obdium::readiness::{ReadinessRead, ReadinessReadStatus};
@@ -329,12 +329,20 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     {
         return Err(io::Error::other("PT-PT scale status smoke failed"));
     }
-    ui.set_native_dtc_negative_response_ecu("7E8".into());
-    ui.set_native_dtc_negative_response_service("03".into());
-    ui.set_native_dtc_negative_response_code("78".into());
+    ui.set_native_status_source("CAN 7E8".into());
+    ui.set_native_status_code("0x78".into());
+    ui.set_native_status_key(UiStatus::NativeFailureNegativeResponse);
+    if ui.get_native_status().as_str()
+        != "CAN 7E8 devolveu uma resposta negativa (código 0x78); resultado descartado."
+    {
+        return Err(io::Error::other(
+            "PT-PT negative response status smoke failed",
+        ));
+    }
+    ui.set_native_status_expected("0x03".into());
     ui.set_native_status_key(UiStatus::NativeDtcNegativeResponse);
     if ui.get_native_status().as_str()
-        != "O ECU 0x7E8 respondeu negativamente ao serviço DTC 0x03 (NRC 0x78). Não há resultados DTC atuais; a sessão foi encerrada sem nova tentativa."
+        != "CAN 7E8 respondeu negativamente ao serviço DTC 0x03 (NRC 0x78). Não há resultados DTC atuais; a sessão foi encerrada sem nova tentativa."
     {
         return Err(io::Error::other("PT-PT DTC negative response smoke failed"));
     }
@@ -374,15 +382,23 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     }
     ui.set_native_status_key(UiStatus::NativeDtcNegativeResponse);
     if ui.get_native_status().as_str()
-        != "ECU 0x7E8 returned a negative response for DTC service 0x03 (NRC 0x78). No DTC result is current; session closed without retry."
+        != "CAN 7E8 returned a negative response for DTC service 0x03 (NRC 0x78). No DTC result is current; session closed without retry."
     {
         return Err(io::Error::other("English DTC negative response smoke failed"));
     }
 
+    ui.set_native_status_key(UiStatus::NativeFailureNegativeResponse);
+    if ui.get_native_status().as_str()
+        != "CAN 7E8 returned a negative response (code 0x78); result discarded."
+    {
+        return Err(io::Error::other(
+            "English negative response status smoke failed",
+        ));
+    }
+    ui.set_native_status_source("".into());
+    ui.set_native_status_code("".into());
+    ui.set_native_status_expected("".into());
     ui.set_native_status_key(UiStatus::NativeDisconnected);
-    ui.set_native_dtc_negative_response_ecu("".into());
-    ui.set_native_dtc_negative_response_service("".into());
-    ui.set_native_dtc_negative_response_code("".into());
     ui.set_demo_status_key(UiStatus::None);
     ui.set_preferences_status_key(UiStatus::PreferencesStorageUnavailable);
     ui.set_language_status_key(UiStatus::None);
@@ -1078,6 +1094,9 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         age_seconds: "8".into(),
         age_singular: false,
         commands: "M 2 50 L 98 50".into(),
+        tick_top: "49.7".into(),
+        tick_middle: "31.1".into(),
+        tick_bottom: "12.5".into(),
     }])));
     if ui.get_live_chart_instruction().as_str()
         != "Tendência baseada em leituras explícitas, executadas uma vez. Cada ECU tem escala vertical própria; os pontos vão do mais antigo ao mais recente."
@@ -1099,6 +1118,9 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         age_seconds: "1".into(),
         age_singular: true,
         commands: "M 50 50".into(),
+        tick_top: "0.0543".into(),
+        tick_middle: "0.0000".into(),
+        tick_bottom: "-0.0543".into(),
     }])));
     if ui.get_live_trend_zero().as_str()
         != "1 amostra; mín. 0.0; máx. 0.0; mais recente 0.0 RPM (há 1 segundo)"
@@ -1209,7 +1231,7 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
 #[cfg(test)]
 mod localization_tests {
     use super::{
-        format_can_id, language_load_status, native_session_status, preferences_error_status,
+        language_load_status, native_session_status, preferences_error_status,
         recording_error_status, replay_error_status, replay_live_pid, session_error_status,
         UiLanguage, UiStatus,
     };
@@ -1217,9 +1239,58 @@ mod localization_tests {
     use obdium::diagnostic_session::{
         AdapterFailureKind, DiagnosticSessionError, DiagnosticSessionNotice,
     };
-    use obdium::isotp::CanId;
     use obdium::live_data::LivePid;
     use obdium::ReplayError;
+
+    #[test]
+    fn correlated_failures_keep_ecu_and_service_evidence() {
+        use obdium::diagnostic_session::DiagnosticSessionFailure;
+        use obdium::pid_support::EcuSource;
+
+        let (status, source, code, expected) =
+            super::native_failure_status(DiagnosticSessionFailure::NegativeResponse {
+                source: EcuSource::Can11(0x7E8),
+                code: 0x78,
+            });
+        assert_eq!(status, UiStatus::NativeFailureNegativeResponse);
+        assert_eq!(source, "CAN 7E8");
+        assert_eq!(code, "0x78");
+        assert!(expected.is_empty());
+
+        let (status, source, code, expected) =
+            super::native_failure_status(DiagnosticSessionFailure::UnexpectedService {
+                source: EcuSource::Can11(0x7E9),
+                expected: 0x49,
+                actual: 0x41,
+            });
+        assert_eq!(status, UiStatus::NativeFailureUnexpectedService);
+        assert_eq!(source, "CAN 7E9");
+        assert_eq!(code, "0x41");
+        assert_eq!(expected, "0x49");
+
+        let (status, source, code, service) =
+            super::native_failure_status(DiagnosticSessionFailure::DtcNegativeResponse {
+                source: EcuSource::Can29(0x18DAF110),
+                service: 0x07,
+                code: 0x78,
+            });
+        assert_eq!(status, UiStatus::NativeDtcNegativeResponse);
+        assert_eq!(
+            source,
+            super::diagnostic_view::source_text(EcuSource::Can29(0x18DAF110))
+        );
+        assert_eq!(code, "0x78");
+        assert_eq!(service, "0x07");
+
+        let (status, source, code, expected) =
+            super::native_failure_status(DiagnosticSessionFailure::NoData);
+        assert_eq!(status, UiStatus::NativeFailureNoData);
+        assert!(source.is_empty() && code.is_empty() && expected.is_empty());
+        assert_eq!(
+            session_error_status(DiagnosticSessionError::CapabilityProbeRequired),
+            UiStatus::NativeCapabilityProbeRequired
+        );
+    }
 
     #[test]
     fn language_selector_accepts_only_bundled_options() {
@@ -1336,12 +1407,6 @@ mod localization_tests {
     }
 
     #[test]
-    fn can_id_format_keeps_standard_and_extended_widths() {
-        assert_eq!(format_can_id(CanId::Standard(0x7E8)), "7E8");
-        assert_eq!(format_can_id(CanId::Extended(0x18DAF110)), "18DAF110");
-    }
-
-    #[test]
     fn diagnostic_notices_and_errors_map_to_typed_ui_statuses() {
         let notices = [
             (DiagnosticSessionNotice::Idle, UiStatus::NativeDisconnected),
@@ -1382,14 +1447,6 @@ mod localization_tests {
             (
                 DiagnosticSessionNotice::OperationFailed,
                 UiStatus::NativeOperationFailed,
-            ),
-            (
-                DiagnosticSessionNotice::DtcNegativeResponse {
-                    ecu: CanId::Standard(0x7E8),
-                    service: 0x03,
-                    code: 0x78,
-                },
-                UiStatus::NativeDtcNegativeResponse,
             ),
             (
                 DiagnosticSessionNotice::Cancelling,
@@ -1535,6 +1592,12 @@ fn render_session(ui: &PreviewWindow, state: &PreviewSession) {
     }
     ui.set_sample_available(state.can_request());
     ui.set_rpm_text(state.rpm_text().into());
+    let identity = state
+        .observed_rpm_sequence()
+        .map_or_else(String::new, |sequence| {
+            format!("Synthetic sample #{sequence}")
+        });
+    ui.set_sample_identity(identity.into());
     let preview = if state.is_active() {
         diagnostic_view::synthetic_diagnostic_preview()
     } else {
@@ -1549,6 +1612,66 @@ fn render_session(ui: &PreviewWindow, state: &PreviewSession) {
     ui.set_demo_capability_rows(ModelRc::new(VecModel::from(slint_capability_detail_rows(
         capability_rows,
     ))));
+}
+
+fn native_failure_status(failure: DiagnosticSessionFailure) -> (UiStatus, String, String, String) {
+    let mut source_text = String::new();
+    let mut code_text = String::new();
+    let mut expected_text = String::new();
+    let status = match failure {
+        DiagnosticSessionFailure::ConnectionFailed => UiStatus::NativeFailureConnection,
+        DiagnosticSessionFailure::InvalidConnection => UiStatus::NativeFailureInvalidConnection,
+        DiagnosticSessionFailure::AdapterUnavailable => UiStatus::NativeFailureAdapterUnavailable,
+        DiagnosticSessionFailure::Disconnected => UiStatus::NativeFailureDisconnected,
+        DiagnosticSessionFailure::ProbeRequired => UiStatus::NativeFailureProbeRequired,
+        DiagnosticSessionFailure::UnsupportedProtocol => UiStatus::NativeFailureUnsupportedProtocol,
+        DiagnosticSessionFailure::UnsupportedMeasurement => {
+            UiStatus::NativeFailureUnsupportedMeasurement
+        }
+        DiagnosticSessionFailure::UnresolvedLiveScale => UiStatus::NativeFailureUnresolvedScale,
+        DiagnosticSessionFailure::NoData => UiStatus::NativeFailureNoData,
+        DiagnosticSessionFailure::TransportFailure => UiStatus::NativeFailureTransport,
+        DiagnosticSessionFailure::NegativeResponse { source, code } => {
+            source_text = diagnostic_view::source_text(source);
+            code_text = format!("0x{code:02X}");
+            UiStatus::NativeFailureNegativeResponse
+        }
+        DiagnosticSessionFailure::DtcNegativeResponse {
+            source,
+            service,
+            code,
+        } => {
+            source_text = diagnostic_view::source_text(source);
+            code_text = format!("0x{code:02X}");
+            expected_text = format!("0x{service:02X}");
+            UiStatus::NativeDtcNegativeResponse
+        }
+        DiagnosticSessionFailure::UnexpectedSource(source) => {
+            source_text = diagnostic_view::source_text(source);
+            UiStatus::NativeFailureUnexpectedSource
+        }
+        DiagnosticSessionFailure::UnexpectedService {
+            source,
+            expected,
+            actual,
+        } => {
+            source_text = diagnostic_view::source_text(source);
+            code_text = format!("0x{actual:02X}");
+            expected_text = format!("0x{expected:02X}");
+            UiStatus::NativeFailureUnexpectedService
+        }
+        DiagnosticSessionFailure::InvalidPayload(source) => {
+            source_text = diagnostic_view::source_text(source);
+            UiStatus::NativeFailureInvalidPayload
+        }
+        DiagnosticSessionFailure::InvalidResponse => UiStatus::NativeFailureInvalidResponse,
+        DiagnosticSessionFailure::TimedOut => UiStatus::NativeFailureTimedOut,
+        DiagnosticSessionFailure::WorkerUnavailable => UiStatus::NativeFailureWorkerUnavailable,
+        DiagnosticSessionFailure::WorkerBusy => UiStatus::NativeFailureWorkerBusy,
+        DiagnosticSessionFailure::RequestLimitReached => UiStatus::NativeFailureRequestLimit,
+        DiagnosticSessionFailure::StaleResponse => UiStatus::NativeFailureStaleResponse,
+    };
+    (status, source_text, code_text, expected_text)
 }
 
 fn native_session_status(notice: DiagnosticSessionNotice) -> UiStatus {
@@ -1567,7 +1690,6 @@ fn native_session_status(notice: DiagnosticSessionNotice) -> UiStatus {
             UiStatus::NativeDisconnecting
         }
         DiagnosticSessionNotice::OperationFailed => UiStatus::NativeOperationFailed,
-        DiagnosticSessionNotice::DtcNegativeResponse { .. } => UiStatus::NativeDtcNegativeResponse,
         DiagnosticSessionNotice::AdapterFailure(kind) => match kind {
             AdapterFailureKind::Reset => UiStatus::NativeAdapterReset,
             AdapterFailureKind::BufferFull => UiStatus::NativeAdapterBufferFull,
@@ -1583,27 +1705,6 @@ fn native_session_status(notice: DiagnosticSessionNotice) -> UiStatus {
         DiagnosticSessionNotice::WaitingForShutdown => UiStatus::NativeWaitingForShutdown,
         DiagnosticSessionNotice::WorkerUnavailable => UiStatus::NativeWorkerUnavailable,
     }
-}
-
-fn format_can_id(ecu: CanId) -> String {
-    match ecu {
-        CanId::Standard(id) => format!("{id:03X}"),
-        CanId::Extended(id) => format!("{id:08X}"),
-    }
-}
-
-fn set_native_dtc_negative_response(ui: &PreviewWindow, notice: DiagnosticSessionNotice) {
-    let (ecu, service, code) = match notice {
-        DiagnosticSessionNotice::DtcNegativeResponse { ecu, service, code } => (
-            format_can_id(ecu),
-            format!("{service:02X}"),
-            format!("{code:02X}"),
-        ),
-        _ => (String::new(), String::new(), String::new()),
-    };
-    ui.set_native_dtc_negative_response_ecu(ecu.into());
-    ui.set_native_dtc_negative_response_service(service.into());
-    ui.set_native_dtc_negative_response_code(code.into());
 }
 
 fn has_port_targets(inventory: &Option<SerialPortInventory>) -> bool {
@@ -1633,6 +1734,7 @@ fn session_error_status(error: DiagnosticSessionError) -> UiStatus {
         DiagnosticSessionError::MissingCapabilitySnapshot => {
             UiStatus::NativeMissingCapabilitySnapshot
         }
+        DiagnosticSessionError::CapabilityProbeRequired => UiStatus::NativeCapabilityProbeRequired,
         DiagnosticSessionError::UnsupportedProtocol => UiStatus::NativeUnsupportedProtocol,
         DiagnosticSessionError::UnsupportedMeasurement => UiStatus::NativeUnsupportedMeasurement,
         DiagnosticSessionError::UnresolvedLiveScale => UiStatus::NativeUnresolvedLiveScale,
@@ -1817,9 +1919,21 @@ fn render_native_session(
         ui.set_live_index(0);
     }
     ui.set_native_active(active);
-    let notice = session.notice();
-    ui.set_native_status_key(native_session_status(notice));
-    set_native_dtc_negative_response(ui, notice);
+    let (status, source, code, expected) = session.failure().map_or_else(
+        || {
+            (
+                native_session_status(session.notice()),
+                String::new(),
+                String::new(),
+                String::new(),
+            )
+        },
+        native_failure_status,
+    );
+    ui.set_native_status_source(source.into());
+    ui.set_native_status_code(code.into());
+    ui.set_native_status_expected(expected.into());
+    ui.set_native_status_key(status);
     let capability_rows = session
         .capabilities()
         .map(diagnostic_view::observed_capability_rows)
@@ -1887,17 +2001,23 @@ fn render_native_session(
         chart
             .series
             .into_iter()
-            .map(|series| LiveTrend {
-                source: series.source.into(),
-                sample_count: series.sample_count.into(),
-                sample_singular: series.sample_singular,
-                minimum: series.minimum.into(),
-                maximum: series.maximum.into(),
-                latest: series.latest.into(),
-                unit: series.unit.into(),
-                age_seconds: series.age_seconds.into(),
-                age_singular: series.age_singular,
-                commands: series.commands.into(),
+            .map(|series| {
+                let [tick_top, tick_middle, tick_bottom] = series.ticks;
+                LiveTrend {
+                    source: series.source.into(),
+                    sample_count: series.sample_count.into(),
+                    sample_singular: series.sample_singular,
+                    minimum: series.minimum.into(),
+                    maximum: series.maximum.into(),
+                    latest: series.latest.into(),
+                    unit: series.unit.into(),
+                    age_seconds: series.age_seconds.into(),
+                    age_singular: series.age_singular,
+                    commands: series.commands.into(),
+                    tick_top: tick_top.into(),
+                    tick_middle: tick_middle.into(),
+                    tick_bottom: tick_bottom.into(),
+                }
             })
             .collect::<Vec<_>>(),
     )));
@@ -2100,10 +2220,19 @@ enum SmokePhase {
     AwaitStale,
 }
 
+#[derive(Clone, Copy)]
+struct SmokeFailureContext {
+    phase: SmokePhase,
+    started: Instant,
+    phase_started: Instant,
+}
+const SMOKE_DEADLINE: Duration = Duration::from_secs(25);
+
 fn smoke_idle(ui: &PreviewWindow) -> bool {
     !ui.get_demo_active()
         && !ui.get_sample_available()
         && ui.get_rpm_text().as_str() == "Unavailable"
+        && ui.get_sample_identity().is_empty()
         && ui.get_diagnostic_preview().is_empty()
         && model_string_at(&ui.get_live_names(), 0).as_deref()
             == Some("Select a reported-supported measurement")
@@ -2119,12 +2248,14 @@ fn smoke_pending(ui: &PreviewWindow) -> bool {
     ui.get_demo_active()
         && !ui.get_sample_available()
         && ui.get_rpm_text().as_str() == "Waiting for sample"
+        && ui.get_sample_identity().is_empty()
 }
 
-fn smoke_sample(ui: &PreviewWindow) -> bool {
+fn smoke_sample(ui: &PreviewWindow, sequence: u64) -> bool {
     ui.get_demo_active()
         && ui.get_sample_available()
         && ui.get_rpm_text().as_str() == "1726 rpm (synthetic)"
+        && ui.get_sample_identity().as_str() == format!("Synthetic sample #{sequence}").as_str()
         && ui.get_diagnostic_preview().contains("CAN 7E8: 0 km/h")
         && ui.get_demo_capability_row_count() == 20
         && ui.get_demo_capability_row_zero().as_str()
@@ -2138,280 +2269,538 @@ fn smoke_stale(ui: &PreviewWindow) -> bool {
     ui.get_demo_active()
         && ui.get_sample_available()
         && ui.get_rpm_text().as_str() == "Stale sample — request again"
+        && ui.get_sample_identity().is_empty()
+}
+
+fn report_smoke_failure(
+    reason: &str,
+    phase: SmokePhase,
+    started: Instant,
+    phase_started: Instant,
+    now: Instant,
+    ui: Option<&PreviewWindow>,
+) {
+    let elapsed_ms = now.saturating_duration_since(started).as_millis();
+    let phase_elapsed_ms = now.saturating_duration_since(phase_started).as_millis();
+    let Some(ui) = ui else {
+        eprintln!(
+            "Native window smoke failed: reason={reason}; phase={phase:?}; elapsed_ms={elapsed_ms}; phase_elapsed_ms={phase_elapsed_ms}; window=unavailable"
+        );
+        return;
+    };
+
+    eprintln!(
+        "Native window smoke failed: reason={reason}; phase={phase:?}; elapsed_ms={elapsed_ms}; phase_elapsed_ms={phase_elapsed_ms}; visible={}; demo_available={}; core_status={:?}; demo_active={}; sample_available={}; rpm={:?}; demo_status={:?}",
+        ui.window().is_visible(),
+        ui.get_demo_available(),
+        ui.get_core_status().as_str(),
+        ui.get_demo_active(),
+        ui.get_sample_available(),
+        ui.get_rpm_text().as_str(),
+        ui.get_demo_status().as_str(),
+    );
+}
+
+fn quit_smoke_event_loop(passed: &Cell<bool>) {
+    if let Err(error) = slint::quit_event_loop() {
+        passed.set(false);
+        eprintln!("Window smoke shutdown failed: {error}");
+    }
 }
 
 // Exercise the actual generated callbacks and worker using the real event loop.
 // No physical connection, port enumeration or keyboard/mouse input.
+fn smoke_diagnostic_details(ui: &PreviewWindow) -> bool {
+    ui.invoke_inspect_sensor(0);
+    let rpm_ok = ui.get_sensor_index() == 0
+        && ui.get_sensor_detail_heading().as_str() == "SYNTHETIC recorded Engine speed support"
+        && ui.get_sensor_support_row_count() == 2
+        && ui.get_sensor_support_row_zero().as_str() == "CAN 7E8: supported"
+        && ui.get_sensor_support_row_one().as_str() == "CAN 7E9: unsupported";
+    ui.invoke_inspect_sensor(-1);
+    let invalid_sensor_clears = ui.get_sensor_index() == -1
+        && ui.get_sensor_detail_heading().is_empty()
+        && ui.get_sensor_support_row_count() == 0;
+    ui.invoke_inspect_sensor(1);
+    let speed_ok = ui.get_sensor_index() == 1
+        && ui.get_sensor_detail_heading().as_str() == "SYNTHETIC recorded Vehicle speed support"
+        && ui.get_sensor_support_row_count() == 2
+        && ui.get_sensor_support_row_zero().as_str() == "CAN 7E8: supported"
+        && ui.get_sensor_support_row_one().as_str() == "CAN 7E9: supported";
+
+    ui.invoke_inspect_dtc(0);
+    let confirmed_ok = ui.get_dtc_heading().as_str() == "Confirmed DTCs — observed responses"
+        && ui.get_dtc_row_count() == 2
+        && ui.get_dtc_row_zero().as_str() == "CAN 7E8: P143C"
+        && ui.get_dtc_row_one().as_str() == "CAN 7E9: no reply";
+    ui.invoke_inspect_dtc(1);
+    let pending_ok = ui.get_dtc_heading().as_str() == "Pending DTCs — observed responses"
+        && ui.get_dtc_row_count() == 2
+        && ui.get_dtc_row_zero().as_str() == "CAN 7E8: Zero codes reported"
+        && ui.get_dtc_row_one().as_str() == "CAN 7E9: P143C";
+    ui.invoke_inspect_dtc(-1);
+    let invalid_dtc_clears = ui.get_dtc_service_index() == -1
+        && ui.get_dtc_row_count() == 0
+        && ui.get_dtc_row_zero().is_empty();
+    ui.invoke_inspect_dtc(2);
+    let permanent_ok = ui.get_dtc_heading().as_str() == "Permanent DTCs — observed responses"
+        && ui.get_dtc_row_count() == 2
+        && ui.get_dtc_row_zero().as_str() == "CAN 7E9: Zero codes reported"
+        && ui.get_dtc_row_one().as_str() == "CAN 7E8: no reply";
+
+    let valid = rpm_ok
+        && invalid_sensor_clears
+        && speed_ok
+        && confirmed_ok
+        && pending_ok
+        && invalid_dtc_clears
+        && permanent_ok;
+    if !valid {
+        eprintln!(
+            "Capability/DTC smoke flags: rpm={rpm_ok}, clear={invalid_sensor_clears}, speed={speed_ok}, confirmed={confirmed_ok}, pending={pending_ok}, invalid_dtc={invalid_dtc_clears}, permanent={permanent_ok}; selection={}, heading={:?}, support_rows={}, first={:?}, second={:?}",
+            ui.get_sensor_index(),
+            ui.get_sensor_detail_heading().as_str(),
+            ui.get_sensor_support_row_count(),
+            ui.get_sensor_support_row_zero().as_str(),
+            ui.get_sensor_support_row_one().as_str(),
+        );
+    }
+    valid
+}
+
+fn native_worker_smoke_step(
+    phase: SmokePhase,
+    native: &RefCell<DiagnosticWorker>,
+    ui: &PreviewWindow,
+) -> Result<Option<SmokePhase>, String> {
+    if !smoke_idle(ui) {
+        return Err("diagnostic worker changed the disconnected demo UI".to_owned());
+    }
+
+    match phase {
+        SmokePhase::WorkerProbe(sequence) => {
+            let result = { native.borrow_mut().poll() };
+            let completion = match result {
+                Ok(None) => return Ok(Some(phase)),
+                Ok(Some(completion)) => completion,
+                Err(error) => return Err(format!("offline capability probe failed: {error:?}")),
+            };
+            if completion.sequence != sequence
+                || !matches!(
+                    completion.result,
+                    DiagnosticResult::Probe(Err(NativeReadError::Disconnected))
+                )
+            {
+                return Err("offline capability probe did not report Disconnected".to_owned());
+            }
+            let submitted = {
+                native
+                    .borrow_mut()
+                    .submit(DiagnosticRequest::ReadLive(LivePid::EngineSpeed))
+            };
+            let sequence =
+                submitted.map_err(|error| format!("offline RPM request failed: {error:?}"))?;
+            Ok(Some(SmokePhase::WorkerLive(sequence)))
+        }
+        SmokePhase::WorkerLive(sequence) => {
+            let result = { native.borrow_mut().poll() };
+            let completion = match result {
+                Ok(None) => return Ok(Some(phase)),
+                Ok(Some(completion)) => completion,
+                Err(error) => return Err(format!("offline RPM request failed: {error:?}")),
+            };
+            if completion.sequence != sequence
+                || !matches!(
+                    completion.result,
+                    DiagnosticResult::Live(Err(NativeReadError::Disconnected))
+                )
+            {
+                return Err("offline RPM request did not report Disconnected".to_owned());
+            }
+            let submitted = {
+                native
+                    .borrow_mut()
+                    .submit(DiagnosticRequest::ReadDtcs(DtcService::Confirmed))
+            };
+            let sequence = submitted
+                .map_err(|error| format!("offline confirmed DTC request failed: {error:?}"))?;
+            Ok(Some(SmokePhase::WorkerDtcs(sequence)))
+        }
+        SmokePhase::WorkerDtcs(sequence) => {
+            let result = { native.borrow_mut().poll() };
+            let completion = match result {
+                Ok(None) => return Ok(Some(phase)),
+                Ok(Some(completion)) => completion,
+                Err(error) => {
+                    return Err(format!("offline confirmed DTC request failed: {error:?}"))
+                }
+            };
+            if completion.sequence != sequence
+                || !matches!(
+                    completion.result,
+                    DiagnosticResult::Dtcs(Err(NativeReadError::Disconnected))
+                )
+            {
+                return Err("offline confirmed DTC request did not report Disconnected".to_owned());
+            }
+            let submitted = { native.borrow_mut().submit(DiagnosticRequest::ReadVin) };
+            let sequence =
+                submitted.map_err(|error| format!("offline VIN request failed: {error:?}"))?;
+            Ok(Some(SmokePhase::WorkerVin(sequence)))
+        }
+        SmokePhase::WorkerVin(sequence) => {
+            let result = { native.borrow_mut().poll() };
+            let completion = match result {
+                Ok(None) => return Ok(Some(phase)),
+                Ok(Some(completion)) => completion,
+                Err(error) => return Err(format!("offline VIN request failed: {error:?}")),
+            };
+            if completion.sequence != sequence
+                || !matches!(
+                    completion.result,
+                    DiagnosticResult::Vin(Err(NativeReadError::Disconnected))
+                )
+            {
+                return Err("offline VIN request did not report Disconnected".to_owned());
+            }
+            native.borrow_mut().begin_shutdown();
+            Ok(Some(SmokePhase::WorkerShutdown))
+        }
+        SmokePhase::WorkerShutdown => {
+            let result = { native.borrow_mut().poll_shutdown() };
+            match result {
+                Ok(false) => Ok(Some(phase)),
+                Ok(true) => Ok(Some(SmokePhase::Startup)),
+                Err(error) => Err(format!("diagnostic worker shutdown failed: {error}")),
+            }
+        }
+        _ => Ok(None),
+    }
+}
+
+fn fail_window_smoke(
+    reason: &str,
+    context: SmokeFailureContext,
+    now: Instant,
+    ui: Option<&PreviewWindow>,
+    native: &RefCell<DiagnosticWorker>,
+    passed: &Cell<bool>,
+) {
+    passed.set(false);
+    native.borrow_mut().begin_shutdown();
+    report_smoke_failure(
+        reason,
+        context.phase,
+        context.started,
+        context.phase_started,
+        now,
+        ui,
+    );
+    quit_smoke_event_loop(passed);
+}
+
+// Exercise disconnected native requests and synthetic UI callbacks using the event loop.
+// No connection request, host port discovery or vehicle command is made.
 fn start_window_smoke(
     ui: &PreviewWindow,
     timer: &Timer,
     passed: Rc<Cell<bool>>,
     runtime_paths: RuntimePaths,
 ) -> std::io::Result<()> {
-    let mut native = DiagnosticWorker::spawn_with_runtime_paths(runtime_paths)?;
-    let sequence = native
+    let started = Instant::now();
+    let mut native_worker = DiagnosticWorker::spawn_with_runtime_paths(runtime_paths)?;
+    let sequence = native_worker
         .submit(DiagnosticRequest::Probe)
-        .map_err(|_| std::io::Error::other("offline probe submission failed"))?;
-    let native = RefCell::new(native);
+        .map_err(|error| {
+            std::io::Error::other(format!(
+                "offline capability probe submission failed: {error:?}"
+            ))
+        })?;
+    let native = RefCell::new(native_worker);
     let weak = ui.as_weak();
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = started + SMOKE_DEADLINE;
     let phase = Cell::new(SmokePhase::WorkerProbe(sequence));
+    let phase_started = Cell::new(started);
+
     timer.start(TimerMode::Repeated, Duration::from_millis(50), move || {
         let now = Instant::now();
-        let current = phase.replace(SmokePhase::Startup);
-        let mut next = None;
-        if let Some(ui) = weak.upgrade().filter(|ui| {
-            now < deadline
-                && ui.get_demo_available()
-                && ui.get_core_status().as_str() == "Core: initialized, disconnected"
-        }) {
-            match current {
-                SmokePhase::WorkerProbe(sequence) if smoke_idle(&ui) => {
-                    let mut native = native.borrow_mut();
-                    match native.poll() {
-                        Ok(None) => next = Some(current),
-                        Ok(Some(reply))
-                            if reply.sequence == sequence
-                                && matches!(
-                                    reply.result,
-                                    DiagnosticResult::Probe(Err(NativeReadError::Disconnected))
-                                ) =>
-                        {
-                            if let Ok(sequence) =
-                                native.submit(DiagnosticRequest::ReadLive(LivePid::EngineSpeed))
-                            {
-                                next = Some(SmokePhase::WorkerLive(sequence));
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                SmokePhase::WorkerLive(sequence) if smoke_idle(&ui) => {
-                    let mut native = native.borrow_mut();
-                    match native.poll() {
-                        Ok(None) => next = Some(current),
-                        Ok(Some(reply))
-                            if reply.sequence == sequence
-                                && matches!(
-                                    reply.result,
-                                    DiagnosticResult::Live(Err(NativeReadError::Disconnected))
-                                ) =>
-                        {
-                            if let Ok(sequence) =
-                                native.submit(DiagnosticRequest::ReadDtcs(DtcService::Confirmed))
-                            {
-                                next = Some(SmokePhase::WorkerDtcs(sequence));
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                SmokePhase::WorkerDtcs(sequence) if smoke_idle(&ui) => {
-                    let mut native = native.borrow_mut();
-                    match native.poll() {
-                        Ok(None) => next = Some(current),
-                        Ok(Some(reply))
-                            if reply.sequence == sequence
-                                && matches!(
-                                    reply.result,
-                                    DiagnosticResult::Dtcs(Err(NativeReadError::Disconnected))
-                                ) =>
-                        {
-                            if let Ok(sequence) = native.submit(DiagnosticRequest::ReadVin) {
-                                next = Some(SmokePhase::WorkerVin(sequence));
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                SmokePhase::WorkerVin(sequence) if smoke_idle(&ui) => {
-                    let mut native = native.borrow_mut();
-                    match native.poll() {
-                        Ok(None) => next = Some(current),
-                        Ok(Some(reply))
-                            if reply.sequence == sequence
-                                && matches!(
-                                    reply.result,
-                                    DiagnosticResult::Vin(Err(NativeReadError::Disconnected))
-                                ) =>
-                        {
-                            native.begin_shutdown();
-                            next = Some(SmokePhase::WorkerShutdown);
-                        }
-                        _ => {}
-                    }
-                }
-                SmokePhase::WorkerShutdown if smoke_idle(&ui) => {
-                    match native.borrow_mut().poll_shutdown() {
-                        Ok(false) => next = Some(current),
-                        Ok(true) => next = Some(SmokePhase::Startup),
-                        Err(_) => {}
-                    }
-                }
-                SmokePhase::Startup if !ui.window().is_visible() => {
-                    next = Some(SmokePhase::Startup);
-                }
-                SmokePhase::Startup if smoke_idle(&ui) => {
-                    ui.invoke_toggle_demo();
-                    if smoke_pending(&ui) {
-                        next = Some(SmokePhase::FirstSample);
-                    }
-                }
-                SmokePhase::FirstSample if ui.window().is_visible() && smoke_pending(&ui) => {
-                    next = Some(SmokePhase::FirstSample);
-                }
-                SmokePhase::FirstSample if ui.window().is_visible() && smoke_sample(&ui) => {
-                    ui.invoke_inspect_sensor(0);
-                    let rpm_ok = ui.get_sensor_index() == 0
-                        && ui.get_sensor_detail_heading().as_str()
-                            == "SYNTHETIC recorded Engine speed support"
-                        && ui.get_sensor_support_row_count() == 2
-                        && ui.get_sensor_support_row_zero().as_str() == "CAN 7E8: supported"
-                        && ui.get_sensor_support_row_one().as_str() == "CAN 7E9: unsupported";
-                    ui.invoke_inspect_sensor(-1);
-                    let invalid_clears =
-                        ui.get_sensor_index() == -1
-                            && ui.get_sensor_detail_heading().is_empty()
-                            && ui.get_sensor_support_row_count() == 0;
-                    ui.invoke_inspect_sensor(1);
-                    let speed_ok = ui.get_sensor_index() == 1
-                        && ui.get_sensor_detail_heading().as_str()
-                            == "SYNTHETIC recorded Vehicle speed support"
-                        && ui.get_sensor_support_row_count() == 2
-                        && ui.get_sensor_support_row_zero().as_str() == "CAN 7E8: supported"
-                        && ui.get_sensor_support_row_one().as_str() == "CAN 7E9: supported";
-                    ui.invoke_inspect_dtc(0);
-                    let confirmed_ok = ui.get_dtc_heading().as_str()
-                        == "Confirmed DTCs — observed responses"
-                        && ui.get_dtc_row_count() == 2
-                        && ui.get_dtc_row_zero().as_str() == "CAN 7E8: P143C"
-                        && ui.get_dtc_row_one().as_str() == "CAN 7E9: no reply";
-                    ui.invoke_inspect_dtc(1);
-                    let pending_ok = ui.get_dtc_heading().as_str()
-                        == "Pending DTCs — observed responses"
-                        && ui.get_dtc_row_count() == 2
-                        && ui.get_dtc_row_zero().as_str() == "CAN 7E8: Zero codes reported"
-                        && ui.get_dtc_row_one().as_str() == "CAN 7E9: P143C";
-                    ui.invoke_inspect_dtc(-1);
-                    let dtc_invalid_clears = ui.get_dtc_service_index() == -1
-                        && ui.get_dtc_row_count() == 0
-                        && ui.get_dtc_row_zero().is_empty();
-                    ui.invoke_inspect_dtc(2);
-                    let permanent_ok = ui.get_dtc_heading().as_str()
-                        == "Permanent DTCs — observed responses"
-                        && ui.get_dtc_row_count() == 2
-                        && ui.get_dtc_row_zero().as_str() == "CAN 7E9: Zero codes reported"
-                        && ui.get_dtc_row_one().as_str() == "CAN 7E8: no reply";
-                    if !(rpm_ok
-                        && invalid_clears
-                        && speed_ok
-                        && confirmed_ok
-                        && pending_ok
-                        && dtc_invalid_clears
-                        && permanent_ok)
-                    {
-                        eprintln!(
-                            "Capability/DTC smoke flags: rpm={rpm_ok}, clear={invalid_clears}, speed={speed_ok}, confirmed={confirmed_ok}, pending={pending_ok}, invalid_dtc={dtc_invalid_clears}, permanent={permanent_ok}; selection={}, heading={:?}, support_rows={}, first={:?}, second={:?}",
-                            ui.get_sensor_index(),
-                            ui.get_sensor_detail_heading().as_str(),
-                            ui.get_sensor_support_row_count(),
-                            ui.get_sensor_support_row_zero().as_str(),
-                            ui.get_sensor_support_row_one().as_str(),
-                        );
-                    }
-                    if rpm_ok
-                        && invalid_clears
-                        && speed_ok
-                        && confirmed_ok
-                        && pending_ok
-                        && dtc_invalid_clears
-                        && permanent_ok
-                    {
-                        ui.invoke_request_sample();
-                        if smoke_pending(&ui) {
-                            next = Some(SmokePhase::RepeatSample);
-                        }
-                    }
-                }
-                SmokePhase::RepeatSample if ui.window().is_visible() && smoke_pending(&ui) => {
-                    next = Some(SmokePhase::RepeatSample);
-                }
-                SmokePhase::RepeatSample if ui.window().is_visible() && smoke_sample(&ui) => {
-                    ui.invoke_request_sample();
-                    if smoke_pending(&ui) {
-                        ui.invoke_toggle_demo();
-                        ui.invoke_inspect_sensor(0);
-                        ui.invoke_inspect_dtc(0);
-                        if smoke_idle(&ui) {
-                            next = Some(SmokePhase::Stopped(now));
-                        }
-                    }
-                }
-                SmokePhase::Stopped(stopped)
-                    if ui.window().is_visible()
-                        && smoke_idle(&ui)
-                        && ui.get_demo_status().as_str() == "Demo stopped" =>
-                {
-                    if now
-                        .checked_duration_since(stopped)
-                        .is_some_and(|age| age >= Duration::from_millis(250))
-                    {
-                        ui.invoke_toggle_demo();
-                        if smoke_pending(&ui) {
-                            next = Some(SmokePhase::RestartSample);
-                        }
-                    } else {
-                        next = Some(SmokePhase::Stopped(stopped));
-                    }
-                }
-                SmokePhase::RestartSample if ui.window().is_visible() && smoke_pending(&ui) => {
-                    next = Some(SmokePhase::RestartSample);
-                }
-                SmokePhase::RestartSample if ui.window().is_visible() && smoke_sample(&ui) => {
-                    next = Some(SmokePhase::AwaitStale);
-                }
-                SmokePhase::AwaitStale if ui.window().is_visible() && smoke_sample(&ui) => {
-                    next = Some(SmokePhase::AwaitStale);
-                }
-                SmokePhase::AwaitStale if ui.window().is_visible() && smoke_stale(&ui) => {
-                    ui.invoke_toggle_demo();
-                    passed.set(smoke_idle(&ui) && ui.get_demo_status().as_str() == "Demo stopped");
-                }
-                _ => {}
-            }
-        }
-        if let Some(next) = next {
-            phase.set(next);
+        let current = phase.get();
+        let Some(ui) = weak.upgrade() else {
+            fail_window_smoke(
+                "window handle was dropped",
+                SmokeFailureContext {
+                    phase: current,
+                    started,
+                    phase_started: phase_started.get(),
+                },
+                now,
+                None,
+                &native,
+                &passed,
+            );
+            return;
+        };
+        if now >= deadline {
+            fail_window_smoke(
+                "overall deadline expired",
+                SmokeFailureContext {
+                    phase: current,
+                    started,
+                    phase_started: phase_started.get(),
+                },
+                now,
+                Some(&ui),
+                &native,
+                &passed,
+            );
             return;
         }
-        if !passed.get() {
-            eprintln!("Native window smoke failed in phase {current:?}");
-            if let Some(ui) = weak.upgrade() {
-                eprintln!(
-                    "Smoke state: active={}, available={}, sample={}, rpm_unavailable={}, preview_empty={}, sensor_index={}, detail_empty={}, visible={}",
-                    ui.get_demo_active(),
-                    ui.get_demo_available(),
-                    ui.get_sample_available(),
-                    ui.get_rpm_text().as_str() == "Unavailable",
-                    ui.get_diagnostic_preview().is_empty(),
-                    ui.get_sensor_index(),
-                    ui.get_sensor_detail_heading().is_empty(),
-                    ui.window().is_visible()
-                );
+        if !ui.get_demo_available()
+            || ui.get_core_status().as_str() != "Core: initialized, disconnected"
+        {
+            fail_window_smoke(
+                "core or synthetic demo worker unavailable",
+                SmokeFailureContext {
+                    phase: current,
+                    started,
+                    phase_started: phase_started.get(),
+                },
+                now,
+                Some(&ui),
+                &native,
+                &passed,
+            );
+            return;
+        }
+
+        let mut next = current;
+        match current {
+            SmokePhase::WorkerProbe(_)
+            | SmokePhase::WorkerLive(_)
+            | SmokePhase::WorkerDtcs(_)
+            | SmokePhase::WorkerVin(_)
+            | SmokePhase::WorkerShutdown => match native_worker_smoke_step(current, &native, &ui) {
+                Ok(Some(next_phase)) => next = next_phase,
+                Ok(None) => {
+                    fail_window_smoke(
+                        "invalid diagnostic worker smoke phase",
+                        SmokeFailureContext {
+                            phase: current,
+                            started,
+                            phase_started: phase_started.get(),
+                        },
+                        now,
+                        Some(&ui),
+                        &native,
+                        &passed,
+                    );
+                    return;
+                }
+                Err(reason) => {
+                    fail_window_smoke(
+                        &reason,
+                        SmokeFailureContext {
+                            phase: current,
+                            started,
+                            phase_started: phase_started.get(),
+                        },
+                        now,
+                        Some(&ui),
+                        &native,
+                        &passed,
+                    );
+                    return;
+                }
+            },
+            SmokePhase::Startup if !ui.window().is_visible() => {}
+            SmokePhase::Startup if smoke_idle(&ui) => {
+                ui.invoke_toggle_demo();
+                if smoke_pending(&ui) {
+                    next = SmokePhase::FirstSample;
+                } else {
+                    fail_window_smoke(
+                        "synthetic demo did not start with a pending sample",
+                        SmokeFailureContext {
+                            phase: current,
+                            started,
+                            phase_started: phase_started.get(),
+                        },
+                        now,
+                        Some(&ui),
+                        &native,
+                        &passed,
+                    );
+                    return;
+                }
             }
+            SmokePhase::FirstSample if !ui.window().is_visible() || smoke_pending(&ui) => {}
+            SmokePhase::FirstSample if smoke_sample(&ui, 1) => {
+                if !smoke_diagnostic_details(&ui) {
+                    fail_window_smoke(
+                        "synthetic sensor or DTC details did not match the fixture",
+                        SmokeFailureContext {
+                            phase: current,
+                            started,
+                            phase_started: phase_started.get(),
+                        },
+                        now,
+                        Some(&ui),
+                        &native,
+                        &passed,
+                    );
+                    return;
+                }
+                ui.invoke_request_sample();
+                if smoke_pending(&ui) {
+                    next = SmokePhase::RepeatSample;
+                } else {
+                    fail_window_smoke(
+                        "repeat synthetic sample did not become pending",
+                        SmokeFailureContext {
+                            phase: current,
+                            started,
+                            phase_started: phase_started.get(),
+                        },
+                        now,
+                        Some(&ui),
+                        &native,
+                        &passed,
+                    );
+                    return;
+                }
+            }
+            SmokePhase::RepeatSample if !ui.window().is_visible() || smoke_pending(&ui) => {}
+            SmokePhase::RepeatSample if smoke_sample(&ui, 2) => {
+                ui.invoke_request_sample();
+                if !smoke_pending(&ui) {
+                    fail_window_smoke(
+                        "third synthetic request did not become pending before cancellation",
+                        SmokeFailureContext {
+                            phase: current,
+                            started,
+                            phase_started: phase_started.get(),
+                        },
+                        now,
+                        Some(&ui),
+                        &native,
+                        &passed,
+                    );
+                    return;
+                }
+                ui.invoke_toggle_demo();
+                if !smoke_idle(&ui) {
+                    fail_window_smoke(
+                        "cancelling the third synthetic request did not clear the session",
+                        SmokeFailureContext {
+                            phase: current,
+                            started,
+                            phase_started: phase_started.get(),
+                        },
+                        now,
+                        Some(&ui),
+                        &native,
+                        &passed,
+                    );
+                    return;
+                }
+                ui.invoke_inspect_sensor(0);
+                ui.invoke_inspect_dtc(0);
+                if ui.get_sensor_detail_heading().is_empty()
+                    && ui.get_sensor_support_row_count() == 0
+                    && ui.get_dtc_service_index() == -1
+                    && ui.get_dtc_row_count() == 0
+                    && ui.get_sensor_index() == -1
+                {
+                    next = SmokePhase::Stopped(now);
+                } else {
+                    fail_window_smoke(
+                        "stopping the synthetic session retained diagnostic details",
+                        SmokeFailureContext {
+                            phase: current,
+                            started,
+                            phase_started: phase_started.get(),
+                        },
+                        now,
+                        Some(&ui),
+                        &native,
+                        &passed,
+                    );
+                    return;
+                }
+            }
+            SmokePhase::Stopped(stopped)
+                if ui.window().is_visible()
+                    && smoke_idle(&ui)
+                    && ui.get_demo_status().as_str() == "Demo stopped" =>
+            {
+                if now
+                    .checked_duration_since(stopped)
+                    .is_some_and(|age| age >= Duration::from_millis(250))
+                {
+                    ui.invoke_toggle_demo();
+                    if smoke_pending(&ui) {
+                        next = SmokePhase::RestartSample;
+                    } else {
+                        fail_window_smoke(
+                            "synthetic demo restart did not become pending",
+                            SmokeFailureContext {
+                                phase: current,
+                                started,
+                                phase_started: phase_started.get(),
+                            },
+                            now,
+                            Some(&ui),
+                            &native,
+                            &passed,
+                        );
+                        return;
+                    }
+                }
+            }
+            SmokePhase::RestartSample if !ui.window().is_visible() || smoke_pending(&ui) => {}
+            SmokePhase::RestartSample if smoke_sample(&ui, 1) => {
+                next = SmokePhase::AwaitStale;
+            }
+            SmokePhase::AwaitStale if !ui.window().is_visible() || smoke_sample(&ui, 1) => {}
+            SmokePhase::AwaitStale if smoke_stale(&ui) => {
+                ui.invoke_toggle_demo();
+                if smoke_idle(&ui) && ui.get_demo_status().as_str() == "Demo stopped" {
+                    passed.set(true);
+                    quit_smoke_event_loop(&passed);
+                } else {
+                    fail_window_smoke(
+                        "stale sample shutdown postcondition failed",
+                        SmokeFailureContext {
+                            phase: current,
+                            started,
+                            phase_started: phase_started.get(),
+                        },
+                        now,
+                        Some(&ui),
+                        &native,
+                        &passed,
+                    );
+                }
+                return;
+            }
+            _ => {}
         }
-        if let Err(error) = slint::quit_event_loop() {
-            passed.set(false);
-            eprintln!("Window smoke shutdown failed: {error}");
+
+        if std::mem::discriminant(&current) != std::mem::discriminant(&next) {
+            phase_started.set(now);
         }
+        phase.set(next);
     });
     Ok(())
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let smoke = std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == "--smoke-test");
+    let mut args = std::env::args_os().skip(1);
+    let mode = args.next();
+    if mode.as_ref().is_some_and(|arg| arg == "--visual-evidence") {
+        return visual_evidence::run(args);
+    }
+    let smoke = mode.is_some_and(|arg| arg == "--smoke-test");
     let runtime_paths = RuntimePaths::for_current_user(resolve_resource_data_dir()?)?;
     if !smoke {
         runtime_paths.ensure_app_data_dir()?;
