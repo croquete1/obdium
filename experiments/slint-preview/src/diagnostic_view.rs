@@ -192,7 +192,7 @@ fn canonical_live_unit(pid: LivePid) -> Unit {
 
 fn preferred_live_unit(pid: LivePid, preferences: UnitPreferences) -> Unit {
     match pid {
-        LivePid::CoolantTemperature => *preferences.temp(),
+        LivePid::CoolantTemperature | LivePid::IntakeAirTemperature => *preferences.temp(),
         LivePid::VehicleSpeed => *preferences.speed(),
         _ => canonical_live_unit(pid),
     }
@@ -411,10 +411,22 @@ fn chart_number(value: f32) -> String {
     format!("{value:.1}")
 }
 
-fn chart_path(samples: &[LiveHistorySample]) -> String {
-    let Some(first) = samples.first() else {
-        return String::new();
-    };
+struct ChartPlot {
+    commands: String,
+    ticks: [String; 3],
+}
+
+fn chart_tick_number(value: f64, step: f64) -> String {
+    if value.abs() >= 1e7 || step < 0.001 {
+        format!("{value:.9e}")
+    } else {
+        let precision = (-step.log10().floor() + 2.0).clamp(1.0, 8.0) as usize;
+        format!("{value:.precision$}")
+    }
+}
+
+fn chart_plot(samples: &[LiveHistorySample]) -> Option<ChartPlot> {
+    let first = samples.first()?;
     let (minimum, maximum) = samples.iter().fold(
         (f64::from(first.value), f64::from(first.value)),
         |(minimum, maximum), sample| {
@@ -436,6 +448,12 @@ fn chart_path(samples: &[LiveHistorySample]) -> String {
     let plot_height = 92.0;
     let plot_left = 2.0;
     let plot_bottom = 96.0;
+    // Invert the same transform at the three Slint grid positions.
+    let step = range * 25.0 / plot_height;
+    let ticks = [25.0, 50.0, 75.0].map(|y| {
+        let value = lower + ((plot_bottom - y) / plot_height) * range;
+        chart_tick_number(value, step)
+    });
     let point = |index: usize, value: f32| {
         let x = if samples.len() == 1 {
             50.0
@@ -448,7 +466,7 @@ fn chart_path(samples: &[LiveHistorySample]) -> String {
 
     if samples.len() == 1 {
         let (x, y) = point(0, first.value);
-        return format!(
+        let commands = format!(
             "M {:.2} {:.2} L {:.2} {:.2} M {:.2} {:.2} L {:.2} {:.2}",
             x - 1.5,
             y,
@@ -459,6 +477,7 @@ fn chart_path(samples: &[LiveHistorySample]) -> String {
             x,
             y + 1.5
         );
+        return Some(ChartPlot { commands, ticks });
     }
 
     let mut commands = String::new();
@@ -470,7 +489,7 @@ fn chart_path(samples: &[LiveHistorySample]) -> String {
             commands.push_str(&format!(" L {x:.2} {y:.2}"));
         }
     }
-    commands
+    Some(ChartPlot { commands, ticks })
 }
 
 pub(crate) struct LiveChartSeries {
@@ -484,6 +503,7 @@ pub(crate) struct LiveChartSeries {
     pub age_seconds: String,
     pub age_singular: bool,
     pub commands: String,
+    pub ticks: [String; 3],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -548,6 +568,9 @@ pub(crate) fn observed_live_chart(
         let age = now.saturating_duration_since(latest.observed_at).as_secs();
         let unit = latest.unit.as_str();
         let count = samples.len();
+        let Some(plot) = chart_plot(&samples) else {
+            continue;
+        };
         chart_series.push(LiveChartSeries {
             source: source_text(series.source),
             sample_count: count.to_string(),
@@ -558,7 +581,8 @@ pub(crate) fn observed_live_chart(
             unit: unit.to_string(),
             age_seconds: age.to_string(),
             age_singular: age == 1,
-            commands: chart_path(&samples),
+            commands: plot.commands,
+            ticks: plot.ticks,
         });
     }
     let instruction = if chart_series.is_empty() {
@@ -1347,8 +1371,8 @@ mod tests {
             preferences,
         );
         assert_eq!(speed_chart.series[0].minimum, "0.0");
-        assert_eq!(speed_chart.series[0].maximum, "62.2");
-        assert_eq!(speed_chart.series[0].latest, "62.2");
+        assert_eq!(speed_chart.series[0].maximum, "62.1");
+        assert_eq!(speed_chart.series[0].latest, "62.1");
         assert_eq!(speed_chart.series[0].unit, "mph");
 
         let temperature_sample = |value| LiveRead {
@@ -1382,26 +1406,110 @@ mod tests {
     }
 
     #[test]
-    fn imported_units_do_not_mask_wrong_canonical_measurement_units() {
+    fn imported_temperature_units_apply_to_iat_and_chart_history_without_rewriting_samples() {
         let mut preferences = UnitPreferences::default();
-        preferences.set_speed(Unit::MilesPerHour);
         preferences.set_temp(Unit::Fahrenheit);
-        let read = LiveRead {
-            pid: LivePid::CoolantTemperature,
+        let source = EcuSource::Can11(0x7E8);
+        let missing_source = EcuSource::Can11(0x7E9);
+        let iat_read = LiveRead {
+            pid: LivePid::IntakeAirTemperature,
             readings: vec![EcuLiveReading {
-                source: EcuSource::Can11(0x7E8),
+                source,
+                value: Scalar::new(20.0, Unit::Celsius, None),
+                payload: Vec::new(),
+            }],
+            missing_sources: vec![missing_source],
+        };
+
+        let rows = live_display_rows(&iat_read, preferences);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].kind, LiveDisplayKind::Value);
+        assert_eq!(rows[0].source, "CAN 7E8");
+        assert_eq!(rows[0].value, "68");
+        assert_eq!(rows[0].unit, "°F");
+        assert_eq!(rows[1].source, "CAN 7E9");
+        assert_eq!(rows[1].kind, LiveDisplayKind::NoReply);
+        assert!(rows[1].value.is_empty());
+        assert_eq!(iat_read.readings[0].value.unit, Unit::Celsius);
+
+        let wrong_unit_read = LiveRead {
+            pid: LivePid::IntakeAirTemperature,
+            readings: vec![EcuLiveReading {
+                source,
                 value: Scalar::new(32.0, Unit::Fahrenheit, None),
                 payload: Vec::new(),
             }],
             missing_sources: Vec::new(),
         };
-
-        let rows = live_display_rows(&read, preferences);
-
+        let rows = live_display_rows(&wrong_unit_read, preferences);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].kind, LiveDisplayKind::InvalidMeasurement);
         assert_eq!(rows[0].source, "CAN 7E8");
         assert!(rows[0].value.is_empty());
+
+        let start = std::time::Instant::now();
+        let iat_sample = |value| LiveRead {
+            pid: LivePid::IntakeAirTemperature,
+            readings: vec![EcuLiveReading {
+                source,
+                value: Scalar::new(value, Unit::Celsius, None),
+                payload: Vec::new(),
+            }],
+            missing_sources: Vec::new(),
+        };
+        let mut history = LiveHistory::default();
+        history.record(&iat_sample(0.0), start);
+        history.record(&iat_sample(20.0), start + std::time::Duration::from_secs(1));
+
+        let samples: Vec<_> = history
+            .series_for(LivePid::IntakeAirTemperature)
+            .next()
+            .expect("IAT history series")
+            .samples()
+            .copied()
+            .collect();
+        assert_eq!(samples.len(), 2);
+        assert_eq!(samples[0].value, 0.0);
+        assert_eq!(samples[0].unit, Unit::Celsius);
+        assert_eq!(samples[1].value, 20.0);
+        assert_eq!(samples[1].unit, Unit::Celsius);
+
+        let chart = observed_live_chart(
+            &history,
+            Some(LivePid::IntakeAirTemperature),
+            start + std::time::Duration::from_secs(2),
+            preferences,
+        );
+        assert_eq!(chart.series.len(), 1);
+        assert_eq!(chart.series[0].minimum, "32.0");
+        assert_eq!(chart.series[0].maximum, "68.0");
+        assert_eq!(chart.series[0].latest, "68.0");
+        assert_eq!(chart.series[0].unit, "°F");
+    }
+
+    #[test]
+    fn imported_units_do_not_mask_wrong_canonical_measurement_units() {
+        let mut preferences = UnitPreferences::default();
+        preferences.set_speed(Unit::MilesPerHour);
+        preferences.set_temp(Unit::Fahrenheit);
+        for pid in [LivePid::CoolantTemperature, LivePid::IntakeAirTemperature] {
+            let read = LiveRead {
+                pid,
+                readings: vec![EcuLiveReading {
+                    source: EcuSource::Can11(0x7E8),
+                    value: Scalar::new(32.0, Unit::Fahrenheit, None),
+                    payload: Vec::new(),
+                }],
+                missing_sources: Vec::new(),
+            };
+
+            let rows = live_display_rows(&read, preferences);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].kind, LiveDisplayKind::InvalidMeasurement);
+            assert_eq!(rows[0].source, "CAN 7E8");
+            assert!(rows[0].value.is_empty());
+            assert!(rows[0].unit.is_empty());
+        }
     }
 
     #[test]
@@ -1492,6 +1600,7 @@ mod tests {
         assert_eq!(chart.series[0].maximum, "1000.0");
         assert_eq!(chart.series[0].latest, "1000.0");
         assert_eq!(chart.series[0].unit, "RPM");
+        assert_eq!(chart.series[0].ticks, ["798.9", "500.0", "201.1"]);
         assert_eq!(chart.series[0].age_seconds, "8");
         assert!(!chart.series[0].age_singular);
         assert!(chart.series[0].commands.starts_with("M "));
@@ -1499,9 +1608,42 @@ mod tests {
         assert_eq!(chart.series[1].source, "CAN 7E9");
         assert_eq!(chart.series[1].sample_count, "1");
         assert!(chart.series[1].sample_singular);
+        assert_eq!(chart.series[1].ticks, ["616.3", "600.0", "583.7"]);
         assert_eq!(chart.series[1].age_seconds, "7");
         assert!(chart.series[1].commands.contains("M "));
         assert_eq!(chart.series[1].commands.matches("M ").count(), 2);
+    }
+
+    #[test]
+    fn chart_ticks_use_the_padded_plot_transform() {
+        let now = std::time::Instant::now();
+        let sample = |value| LiveHistorySample {
+            observed_at: now,
+            value,
+            unit: Unit::RPM,
+        };
+        assert!(chart_plot(&[]).is_none());
+        let ordinary = chart_plot(&[sample(0.0), sample(1000.0)]).expect("two samples");
+        assert_eq!(ordinary.ticks, ["798.9", "500.0", "201.1"]);
+        assert_eq!(ordinary.commands, "M 2.00 91.82 L 98.00 8.18");
+        let zero = chart_plot(&[sample(0.0)]).expect("observed zero");
+        assert_eq!(zero.ticks, ["0.0543", "0.0000", "-0.0543"]);
+        assert_eq!(zero.commands.matches("M ").count(), 2);
+        let negative = chart_plot(&[sample(-40.0), sample(-20.0)]).expect("negative range");
+        assert_eq!(negative.ticks, ["-24.02", "-30.00", "-35.98"]);
+        for values in [
+            [f32::MAX, f32::MAX],
+            [f32::MIN, f32::MAX],
+            [f32::MAX / 2.0, f32::MAX / 2.0 + f32::MAX * f32::EPSILON],
+            [0.0, f32::MIN_POSITIVE],
+        ] {
+            let plot = chart_plot(&values.map(sample)).expect("finite samples");
+            let ticks = plot
+                .ticks
+                .map(|label| label.parse::<f64>().expect("numeric tick"));
+            assert!(ticks.iter().all(|value| value.is_finite()));
+            assert!(ticks[0] > ticks[1] && ticks[1] > ticks[2]);
+        }
     }
 
     #[test]

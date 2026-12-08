@@ -1,0 +1,65 @@
+"""Guard navigation-only shortcuts and shared native workbench components."""
+import re
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+UI = ROOT / "experiments/slint-preview/ui/main.slint"
+THEME = UI.with_name("workbench-theme.slint")
+
+
+class SlintSharedWorkbenchTests(unittest.TestCase):
+    def setUp(self):
+        self.ui = UI.read_text(encoding="utf-8")
+        self.theme = THEME.read_text(encoding="utf-8")
+
+    def test_six_shortcuts_use_the_same_page_selection_as_pointer(self):
+        self.assertIn("navigate(page) => { root.select-workbench-page(page); }", self.ui)
+        self.assertIn("if (page >= 1 && page <= 6)", self.ui)
+        self.assertIn("root.workbench-navigation-open = true;", self.ui)
+        self.assertIn("root.workbench-page = page;", self.ui)
+        shortcut_source = self.theme.split("export component WorkbenchShortcutScope", 1)[1]
+        shortcut_source = shortcut_source.split("export component WorkbenchChart", 1)[0]
+        self.assertEqual(shortcut_source.count("KeyBinding {"), 6)
+        for page in range(1, 7):
+            self.assertIn(f'keys: @keys(Control + "{page}");', shortcut_source)
+            self.assertIn(f"activated => {{ root.navigate({page}); }}", shortcut_source)
+            self.assertEqual(self.ui.count(f"clicked => {{ root.select-workbench-page({page}); }}"), 1)
+        self.assertEqual(re.findall(r"activated => \{ ([^}]+) \}", shortcut_source),
+                         [f"root.navigate({page});" for page in range(1, 7)])
+        self.assertIn("focus-on-click: false;", shortcut_source)
+        self.assertIn("focus-on-tab-navigation: false;", shortcut_source)
+
+    def test_shared_fields_keep_original_controls_and_accessible_labels(self):
+        for label in ("Serial port", "Serial baud rate", "Vehicle protocol", "Appearance", "Language"):
+            self.assertRegex(self.ui, rf'WorkbenchFormField \{{\s*label: @tr\("{re.escape(label)}"\);')
+            self.assertIn(f'accessible-label: @tr("{label}");', self.ui)
+        self.assertIn("baud-choice.current-index, protocol-choice.current-index", self.ui)
+
+    def test_chart_preserves_two_paths_and_original_normalized_geometry(self):
+        chart = self.theme.split("export component WorkbenchChart", 1)[1]
+        self.assertEqual(chart.count("Path {"), 2)
+        self.assertEqual(chart.count("viewbox-width: 100;"), 2)
+        self.assertEqual(chart.count("viewbox-height: 100;"), 2)
+        self.assertIn('commands: "M 0 25 L 100 25 M 0 50 L 100 50 M 0 75 L 100 75";', chart)
+        self.assertIn("commands: root.commands;", chart)
+        self.assertIn("commands: trend.commands;", self.ui)
+        for label, y in (("top", "0.25"), ("middle", "0.5"), ("bottom", "0.75")):
+            self.assertIn(f"tick-{label}: trend.tick-{label};", self.ui)
+            self.assertIn(f"text: root.tick-{label};", chart)
+            self.assertIn(f"y: 8px + (parent.height - 16px) * {y} - self.height / 2;", chart)
+        self.assertEqual(chart.count("x: root.tick-gutter;"), 2)
+        self.assertEqual(chart.count("width: parent.width - root.tick-gutter - 8px;"), 2)
+        self.assertIn("text: root.live-trend-summary(trend);", self.ui)
+
+    def test_navigation_and_toolbar_use_shared_layouts(self):
+        self.assertEqual(self.ui.count("WorkbenchNavigation {"), 6)
+        self.assertEqual(self.ui.count("WorkbenchToolbar {"), 2)
+        self.assertIn("root.selected ? WorkbenchTheme.accent : transparent", self.theme)
+        self.assertEqual(self.ui.count("root.cancel-operation();"), 1)
+        self.assertEqual(self.ui.count("root.disconnect-adapter();"), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,71 @@
+"""Check workbench result grouping and explicitly declared theme contrast."""
+import re
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+UI = ROOT / "experiments/slint-preview/ui/main.slint"
+THEME = UI.with_name("workbench-theme.slint")
+
+
+def luminance(value):
+    rgb = [int(value[index:index + 2], 16) / 255 for index in (0, 2, 4)]
+    linear = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in rgb]
+    return sum(v * weight for v, weight in zip(linear, (0.2126, 0.7152, 0.0722)))
+
+
+def contrast(first, second):
+    light, dark = sorted((luminance(first), luminance(second)), reverse=True)
+    return (light + 0.05) / (dark + 0.05)
+
+
+def theme_pair(theme, token):
+    pattern = rf"\b{re.escape(token)}: known-scheme \? \(dark \? #([0-9A-Fa-f]{{6}}) : #([0-9A-Fa-f]{{6}})\)"
+    match = re.search(pattern, theme)
+    if not match:
+        raise AssertionError(f"Missing explicit light/dark palette token: {token}")
+    return match.groups()
+
+
+class SlintResultPresentationTests(unittest.TestCase):
+    def setUp(self):
+        self.ui = UI.read_text(encoding="utf-8")
+        self.theme = THEME.read_text(encoding="utf-8")
+
+    def test_graph_guides_have_three_to_one_contrast(self):
+        for grid, background in zip(theme_pair(self.theme, "chart-grid"), theme_pair(self.theme, "plot")):
+            self.assertGreaterEqual(contrast(grid, background), 3.0)
+        self.assertIn("stroke: WorkbenchTheme.chart-grid;", self.theme)
+        self.assertIn("stroke-width: 1px;", self.theme)
+        self.assertIn("commands: trend.commands;", self.ui)
+        self.assertIn("stroke-width: 2px;", self.theme)
+
+    def test_explicit_text_colors_have_four_point_five_contrast(self):
+        for token in ("foreground", "accent", "observed", "warning", "error"):
+            for background in ("surface", "panel"):
+                for foreground, fill in zip(theme_pair(self.theme, token), theme_pair(self.theme, background)):
+                    with self.subTest(token=token, background=background, foreground=foreground):
+                        self.assertGreaterEqual(contrast(foreground, fill), 4.5)
+
+    def test_result_cards_follow_existing_observation_conditions(self):
+        for predicate in (
+            "if root.live-result-present :", "if root.native-dtc-result-present :",
+            "if root.native-readiness-status-key != ReadinessDisplayStatus.none :",
+            "if root.native-capability-rows.length > 0 :", "if root.recording-summary-present :",
+        ):
+            self.assertIn(f"{predicate} WorkbenchResultCard {{", self.ui)
+        self.assertIn("for trend in root.live-trends: WorkbenchResultCard {", self.ui)
+        self.assertEqual(self.ui.count("WorkbenchResultCard {"), 11)
+        self.assertIn("export component WorkbenchResultCard inherits Rectangle", self.theme)
+        self.assertIn("@children", self.theme)
+
+    def test_chart_is_bounded_and_preserves_summary(self):
+        self.assertIn("height: min(220px, max(144px, self.width * 0.4));", self.theme)
+        self.assertIn("text: root.live-trend-summary(trend);", self.ui)
+        self.assertIn('text: @tr("Oldest");', self.ui)
+        self.assertIn('text: @tr("Newest");', self.ui)
+
+
+if __name__ == "__main__":
+    unittest.main()
