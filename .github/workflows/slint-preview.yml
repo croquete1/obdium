@@ -111,9 +111,11 @@ jobs:
             --target-metadata "$license_tmp/target.json" --target "$target"
       - name: Install Linux native window prerequisites
         if: runner.os == 'Linux'
+        # Worst case 3 x (150 s + 450 s) + 2 x (150 s dpkg repair + 15 s) = 35.5 min
+        # (kill grace included).
+        timeout-minutes: 40
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
+          bash "$GITHUB_WORKSPACE/scripts/ci/apt-install.sh" \
             libx11-xcb-dev xinput libxcursor-dev libxkbcommon-dev \
             libxkbcommon-x11-dev libx11-dev libwayland-dev libfontconfig1-dev \
             libudev-dev pkg-config xvfb xauth x11-utils at-spi2-core dbus-daemon \

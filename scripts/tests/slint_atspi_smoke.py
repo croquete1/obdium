@@ -60,6 +60,14 @@ WORKBENCH_PAGES = {
     5: "Offline recordings",
     6: "Settings",
 }
+RECORDING_IMPORT_NAME = "Import request recording…"
+# The Offline recordings page is evidence only: never replay or vehicle commands.
+REQUIRED_RECORDING_PAGE_NAMES = {
+    "Offline recording summary",
+    "Imported recordings are offline evidence only. This preview does not "
+    "replay them or send vehicle commands.",
+    "No recording imported",
+}
 TAB_TRAVERSAL_LIMIT = 24
 TAB_FOCUS_SETTLE_SECONDS = 0.4
 REQUIRED_BOTTOM_COMBO_NAMES = {
@@ -926,6 +934,23 @@ def run(executable: Path) -> int:
             read_names(application, page_deadline, reader), VIN_BUTTON_NAME, enabled=False,
         )
 
+        stage = "navigate to Offline recordings with Ctrl+5"
+        page_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS
+        reader = navigate_to_page(
+            application, 5, page_deadline, desktop=desktop, process=process,
+        )
+        application = reader.application
+        stage = "verify offline recording page and import control (not activated)"
+        named = read_names(application, page_deadline, reader)
+        missing = REQUIRED_RECORDING_PAGE_NAMES - {name for name, _ in named if name}
+        if missing:
+            raise AssertionError(f"Offline recordings page is missing {sorted(missing)}")
+        recording_import = require_single_button(named, RECORDING_IMPORT_NAME, enabled=True)
+        require_keyboard_focusable(recording_import, RECORDING_IMPORT_NAME)
+        require_absent_names(
+            named, {SYNTHETIC_RPM_NAME, ACTIVE_DEMO_NAME}, "Offline recordings page",
+        )
+
         stage = "navigate to Settings with Ctrl+6"
         page_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS
         reader = navigate_to_page(
@@ -1077,7 +1102,7 @@ def run(executable: Path) -> int:
             raise RuntimeError(f"Slint preview exited during smoke: {process.returncode}")
 
         print(
-            "AT-SPI smoke passed: workbench pages via Ctrl+1..6, labelled "
+            "AT-SPI smoke passed: all six workbench pages via Ctrl+1..6, labelled "
             "controls, disconnected gates, Tab focus, Space/Enter activation, "
             "two synthetic samples, labelled return to Live "
             f"({len(named)} accessible nodes)"
