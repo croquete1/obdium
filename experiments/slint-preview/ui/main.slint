@@ -193,6 +193,27 @@ export enum UiStatus {
     native-unsupported-measurement,
     native-unresolved-live-scale,
     native-unsupported-readiness,
+    native-failure-connection,
+    native-failure-invalid-connection,
+    native-failure-adapter-unavailable,
+    native-failure-disconnected,
+    native-failure-probe-required,
+    native-failure-unsupported-protocol,
+    native-failure-unsupported-measurement,
+    native-failure-unresolved-scale,
+    native-failure-no-data,
+    native-failure-transport,
+    native-failure-negative-response,
+    native-failure-unexpected-source,
+    native-failure-unexpected-service,
+    native-failure-invalid-payload,
+    native-failure-invalid-response,
+    native-failure-timed-out,
+    native-failure-worker-unavailable,
+    native-failure-worker-busy,
+    native-failure-request-limit,
+    native-failure-stale-response,
+    native-capability-probe-required,
     native-shutdown-retrying,
     native-shutdown-stopping,
     port-not-scanned,
@@ -255,6 +276,7 @@ export component PreviewWindow inherits Window {
     in property <bool> demo-available: false;
     in property <bool> sample-available: false;
     in property <string> rpm-text: @tr("Unavailable");
+    in property <string> sample-identity: "";
     in property <int> port-count: 0;
     in property <UiStatus> core-status-key: UiStatus.core-disconnected;
     out property <string> core-status: core-status-text(root.core-status-key);
@@ -278,7 +300,10 @@ export component PreviewWindow inherits Window {
     out property <string> recording-non-empty-response-summary: @tr("Entries with non-empty response") + ": " + root.recording-non-empty-response-count;
     out property <string> recording-empty-response-summary: @tr("Entries with empty response") + ": " + root.recording-empty-response-count;
     in property <UiStatus> native-status-key: UiStatus.native-disconnected;
-    out property <string> native-status: native-status-text(root.native-status-key);
+    in property <string> native-status-source: "";
+    in property <string> native-status-code: "";
+    in property <string> native-status-expected: "";
+    out property <string> native-status: native-status-text(root.native-status-key, root.native-status-source, root.native-status-code, root.native-status-expected);
     in property <bool> native-active: false;
     in property <bool> connection-ready: false;
     in property <bool> probe-available: false;
@@ -816,7 +841,70 @@ export component PreviewWindow inherits Window {
         return "";
     }
 
-    pure function native-status-text(status: UiStatus) -> string {
+    pure function native-status-text(status: UiStatus, source: string, code: string, expected: string) -> string {
+        if (status == UiStatus.native-failure-connection) {
+            return @tr("Adapter connection failed; ECU communication was not established.");
+        }
+        if (status == UiStatus.native-failure-invalid-connection) {
+            return @tr("Adapter connection request was rejected; validate the selection again.");
+        }
+        if (status == UiStatus.native-failure-adapter-unavailable) {
+            return @tr("Selected adapter is no longer available.");
+        }
+        if (status == UiStatus.native-failure-disconnected) {
+            return @tr("Adapter is disconnected; probe capabilities before reading.");
+        }
+        if (status == UiStatus.native-failure-probe-required) {
+            return @tr("Capability probe required; no diagnostic result was accepted.");
+        }
+        if (status == UiStatus.native-failure-unsupported-protocol) {
+            return @tr("Native reads support classic CAN only.");
+        }
+        if (status == UiStatus.native-failure-unsupported-measurement) {
+            return @tr("This ECU did not report the measurement as supported.");
+        }
+        if (status == UiStatus.native-failure-unresolved-scale) {
+            return @tr("Measurement is unavailable until its ECU-specific scale is verified.");
+        }
+        if (status == UiStatus.native-failure-no-data) {
+            return @tr("Adapter or ECU reported NO DATA; no zero value was recorded.");
+        }
+        if (status == UiStatus.native-failure-transport) {
+            return @tr("Diagnostic transport failed; the result was discarded and the session closed.");
+        }
+        if (status == UiStatus.native-failure-negative-response) {
+            return @tr("{} returned a negative response (code {}); result discarded.", source, code);
+        }
+        if (status == UiStatus.native-failure-unexpected-source) {
+            return @tr("Unexpected ECU {}; response rejected.", source);
+        }
+        if (status == UiStatus.native-failure-unexpected-service) {
+            return @tr("{} returned service {}; expected {}. Response rejected.", source, code, expected);
+        }
+        if (status == UiStatus.native-failure-invalid-payload) {
+            return @tr("{} response payload failed validation; result discarded.", source);
+        }
+        if (status == UiStatus.native-failure-invalid-response) {
+            return @tr("Diagnostic response could not be validated; result discarded.");
+        }
+        if (status == UiStatus.native-failure-timed-out) {
+            return @tr("Diagnostic operation timed out; result discarded and session closed.");
+        }
+        if (status == UiStatus.native-failure-worker-unavailable) {
+            return @tr("Native diagnostic worker unavailable; no result is current.");
+        }
+        if (status == UiStatus.native-failure-worker-busy) {
+            return @tr("Native diagnostic worker was busy; session closed.");
+        }
+        if (status == UiStatus.native-failure-request-limit) {
+            return @tr("Diagnostic request limit reached; reconnect required.");
+        }
+        if (status == UiStatus.native-failure-stale-response) {
+            return @tr("Late or mismatched response discarded; session closed.");
+        }
+        if (status == UiStatus.native-capability-probe-required) {
+            return @tr("Probe capabilities again before another read");
+        }
         if (status == UiStatus.native-disconnected) {
             return @tr("Native session: disconnected; no vehicle communication observed");
         }
@@ -839,7 +927,7 @@ export component PreviewWindow inherits Window {
             return @tr("Waiting for the requested read-only response…");
         }
         if (status == UiStatus.native-read-complete) {
-            return @tr("Response observed; results below are not a complete vehicle health report");
+            return @tr("Response observed; probe again before another read. This is not a complete vehicle health report");
         }
         if (status == UiStatus.native-disconnecting) {
             return @tr("Closing adapter session and clearing observed results…");
@@ -1304,7 +1392,7 @@ export component PreviewWindow inherits Window {
                                 model: ["38400", "9600", "115200", "57600", "230400", "4800"];
                                 enabled: (root.workbench-connection-open) && (root.selection-available);
                                 accessible-role: combobox;
-                                accessible-label: @tr("Serial baud rate");
+                                accessible-label: @tr("Host serial baud rate");
                                 selected(value) => {
                                     root.selection-status-key = UiStatus.selection-changed;
                                     root.selection-detail = "";
@@ -1319,7 +1407,7 @@ export component PreviewWindow inherits Window {
                                 model: [@tr("Automatic"), "J1850 PWM", "J1850 VPW", "ISO 9141-2", @tr("KWP slow"), @tr("KWP fast"), "CAN 11-bit 500k", "CAN 29-bit 500k", "CAN 11-bit 250k", "CAN 29-bit 250k"];
                                 enabled: (root.workbench-connection-open) && (root.selection-available);
                                 accessible-role: combobox;
-                                accessible-label: @tr("Vehicle protocol");
+                                accessible-label: @tr("Vehicle-side OBD protocol");
                                 selected(value) => {
                                     root.selection-status-key = UiStatus.selection-changed;
                                     root.selection-detail = "";
@@ -1685,6 +1773,9 @@ export component PreviewWindow inherits Window {
                                 font-size: 24px;
                                 wrap: word-wrap;
                             }
+                            if root.sample-identity != "" : Text {
+                                text: root.sample-identity;
+                            }
                             Text {
                                 text: root.diagnostic-preview;
                                 wrap: word-wrap;
@@ -1702,7 +1793,7 @@ export component PreviewWindow inherits Window {
                             model: root.sensor-names;
                             current-index: 0;
                             accessible-role: combobox;
-                            accessible-label: @tr("Demo sensor");
+                            accessible-label: @tr("Recorded sensor");
                             selected(value) => { root.inspect-sensor(self.current-index - 1); }
                         }
                         if root.demo-active && root.sensor-index >= 0 : WorkbenchResultCard {
@@ -1725,7 +1816,7 @@ export component PreviewWindow inherits Window {
                             model: [@tr("Select a DTC category"), @tr("Confirmed"), @tr("Pending"), @tr("Permanent")];
                             current-index: 0;
                             accessible-role: combobox;
-                            accessible-label: @tr("Demo DTC category");
+                            accessible-label: @tr("Recorded DTC category");
                             selected(value) => { root.inspect-dtc(self.current-index - 1); }
                         }
                         if root.demo-active && root.dtc-service-index >= 0 : WorkbenchResultCard {
