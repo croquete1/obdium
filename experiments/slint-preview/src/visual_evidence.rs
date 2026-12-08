@@ -1,0 +1,176 @@
+//! Isolated, opt-in window capture: no runtime paths, services or vehicle access.
+use super::{apply_ui_language, PreviewWindow, UiLanguage};
+use obdium::live_data::{EcuLiveReading, LivePid, LiveRead};
+use obdium::live_history::LiveHistory;
+use obdium::pid_support::EcuSource;
+use obdium::scalar::{Scalar, Unit, UnitPreferences};
+use slint::{ComponentHandle, LogicalSize, ModelRc, Timer, VecModel};
+use std::cell::RefCell;
+use std::ffi::OsString;
+use std::io::{self, BufWriter, Write};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+fn argument(args: &mut impl Iterator<Item = OsString>) -> io::Result<String> {
+    args.next()
+        .and_then(|value| value.into_string().ok())
+        .ok_or_else(|| io::Error::other("missing or non-UTF-8 visual evidence argument"))
+}
+
+fn number(args: &mut impl Iterator<Item = OsString>) -> io::Result<i32> {
+    argument(args)?
+        .parse()
+        .map_err(|_| io::Error::other("invalid visual evidence number"))
+}
+
+fn capture(ui: &PreviewWindow, path: &Path) -> io::Result<()> {
+    if !ui.window().is_visible() {
+        return Err(io::Error::other("visual evidence window is not visible"));
+    }
+    let pixels = ui
+        .window()
+        .take_snapshot()
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    let size = ui.window().size();
+    if pixels.width() != size.width || pixels.height() != size.height {
+        return Err(io::Error::other(
+            "snapshot size differs from actual window size",
+        ));
+    }
+    let file = std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(path)?;
+    let mut writer = BufWriter::new(file);
+    write!(writer, "P6\n{} {}\n255\n", size.width, size.height)?;
+    for pixel in pixels.as_slice() {
+        writer.write_all(&[pixel.r, pixel.g, pixel.b])?;
+    }
+    writer.flush()?;
+    println!(
+        "Visual evidence: {}x{}, Slint scale {}",
+        size.width,
+        size.height,
+        ui.window().scale_factor()
+    );
+    Ok(())
+}
+
+// Run the actual chart model on a fixed, in-memory fixture, with no adapter or worker.
+fn populate_chart(ui: &PreviewWindow) {
+    let now = Instant::now();
+    let mut history = LiveHistory::default();
+    for value in [0.0, 1000.0, 500.0, 750.0] {
+        let read = LiveRead {
+            pid: LivePid::EngineSpeed,
+            readings: vec![EcuLiveReading {
+                source: EcuSource::Can11(0x7E8),
+                value: Scalar::new(value, Unit::RPM, None),
+                payload: Vec::new(),
+            }],
+            missing_sources: Vec::new(),
+        };
+        history.record(&read, now);
+    }
+    let chart = super::diagnostic_view::observed_live_chart(
+        &history,
+        Some(LivePid::EngineSpeed),
+        now,
+        UnitPreferences::default(),
+    );
+    let series = chart
+        .series
+        .into_iter()
+        .map(|series| {
+            let [tick_top, tick_middle, tick_bottom] = series.ticks;
+            super::LiveTrend {
+                source: series.source.into(),
+                sample_count: series.sample_count.into(),
+                sample_singular: series.sample_singular,
+                minimum: series.minimum.into(),
+                maximum: series.maximum.into(),
+                latest: series.latest.into(),
+                unit: series.unit.into(),
+                age_seconds: series.age_seconds.into(),
+                age_singular: series.age_singular,
+                commands: series.commands.into(),
+                tick_top: tick_top.into(),
+                tick_middle: tick_middle.into(),
+                tick_bottom: tick_bottom.into(),
+            }
+        })
+        .collect::<Vec<_>>();
+    ui.set_live_chart_instruction_key(super::LiveChartInstructionKind::TrendAvailable);
+    ui.set_live_trends(ModelRc::new(VecModel::from(series)));
+}
+
+pub(super) fn run(
+    mut args: impl Iterator<Item = OsString>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let path = PathBuf::from(
+        args.next()
+            .ok_or_else(|| io::Error::other("missing visual evidence output path"))?,
+    );
+    let page = number(&mut args)?;
+    let appearance = number(&mut args)?;
+    let language = match argument(&mut args)?.as_str() {
+        "en" => UiLanguage::English,
+        "pt_PT" => UiLanguage::PortuguesePortugal,
+        _ => return Err(io::Error::other("unsupported evidence language").into()),
+    };
+    let width = number(&mut args)?;
+    let height = number(&mut args)?;
+    let panels = argument(&mut args)?;
+    let fixture = argument(&mut args)?;
+    if !(1..=6).contains(&page)
+        || !(0..=2).contains(&appearance)
+        || !matches!((width, height), (960, 540) | (1440, 880))
+        || !matches!(panels.as_str(), "open" | "closed")
+        || !matches!(fixture.as_str(), "default" | "chart")
+        || (fixture == "chart" && page != 1)
+        || args.next().is_some()
+    {
+        return Err(io::Error::other("invalid visual evidence case").into());
+    }
+    let ui = PreviewWindow::new()?;
+    apply_ui_language(&ui, language)?;
+    ui.set_demo_available(true);
+    ui.set_demo_status_key(super::UiStatus::DemoStopped);
+    let open = panels == "open";
+    let chart_fixture = fixture == "chart";
+    ui.invoke_prepare_visual_evidence(page, appearance, open, open, chart_fixture);
+    // Show an explicitly identified synthetic sample only on the demo page.
+    if page == 4 {
+        ui.set_demo_status_key(super::UiStatus::None);
+        ui.set_demo_active(true);
+        ui.set_rpm_text("1726 rpm (synthetic)".into());
+    }
+    if chart_fixture {
+        populate_chart(&ui);
+    }
+    ui.window()
+        .set_size(LogicalSize::new(width as f32, height as f32));
+    ui.show()?;
+    let result = Rc::new(RefCell::new(None));
+    let completed = Rc::clone(&result);
+    let weak = ui.as_weak();
+    Timer::single_shot(Duration::from_millis(300), move || {
+        let capture_result = weak
+            .upgrade()
+            .ok_or_else(|| io::Error::other("visual evidence window was dropped"))
+            .and_then(|ui| capture(&ui, &path));
+        *completed.borrow_mut() = Some(capture_result);
+        if let Err(error) = slint::quit_event_loop() {
+            *completed.borrow_mut() = Some(Err(io::Error::other(error.to_string())));
+        }
+    });
+    slint::run_event_loop()?;
+    ui.hide()?;
+    let captured = result
+        .borrow_mut()
+        .take()
+        .ok_or_else(|| io::Error::other("visual evidence capture did not complete"))?;
+    captured?;
+    Ok(())
+}
