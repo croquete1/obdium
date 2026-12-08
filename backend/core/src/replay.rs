@@ -1,5 +1,6 @@
 use std::fs;
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::{
     cmd::{Command, CommandType},
@@ -210,9 +211,42 @@ fn to_json_lines(entries: &[Value]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
+const MAX_TEMPORARY_ATTEMPTS: u32 = 100;
+
+/// Reserves a temporary next to `path` that no other writer can share:
+/// a process- and call-unique name opened with `create_new`, never truncated.
+fn create_temporary(path: &str) -> Result<(String, fs::File), String> {
+    for _ in 0..MAX_TEMPORARY_ATTEMPTS {
+        let temporary = format!(
+            "{path}.tmp-{}-{}",
+            std::process::id(),
+            NEXT_TEMPORARY.fetch_add(1, Ordering::Relaxed)
+        );
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+        {
+            Ok(file) => return Ok((temporary, file)),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(format!("cannot create recording temporary: {error}")),
+        }
+    }
+    Err("cannot reserve a unique recording temporary".into())
+}
+
+/// Writes `contents` to an exclusive temporary, syncs it and renames it over
+/// `path`. On any failure the temporary is removed and `path` is untouched.
 fn write_atomically(path: &str, contents: &[u8]) -> Result<(), String> {
-    let temporary = format!("{path}.tmp");
-    let result = fs::write(&temporary, contents).and_then(|()| fs::rename(&temporary, path));
+    let (temporary, mut file) = create_temporary(path)?;
+    let result = file
+        .write_all(contents)
+        .and_then(|()| file.sync_all())
+        .and_then(|()| {
+            drop(file);
+            fs::rename(&temporary, path)
+        });
     if let Err(error) = result {
         let _ = fs::remove_file(&temporary);
         return Err(format!("cannot write recording: {error}"));
@@ -220,31 +254,69 @@ fn write_atomically(path: &str, contents: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// Holds the exclusive lock on `<recording>.lock` until dropped. The lock
+/// file is never removed, so every writer locks the same file.
+#[derive(Debug)]
+pub struct RecordingLock {
+    _file: fs::File,
+}
+
+fn recording_lock_path(path: &str) -> String {
+    format!("{path}.lock")
+}
+
+/// Acquires the per-destination recording lock without waiting. A lock held
+/// by another writer (thread or process) is an error, not a wait.
+fn acquire_recording_lock(path: &str) -> Result<RecordingLock, String> {
+    let lock_path = recording_lock_path(path);
+    if let Ok(metadata) = fs::symlink_metadata(&lock_path) {
+        if !metadata.is_file() {
+            return Err("recording lock path is not a regular file".into());
+        }
+    }
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .map_err(|error| format!("cannot open recording lock: {error}"))?;
+    match file.try_lock() {
+        Ok(()) => Ok(RecordingLock { _file: file }),
+        Err(fs::TryLockError::WouldBlock) => {
+            Err("another writer is recording to this destination".into())
+        }
+        Err(fs::TryLockError::Error(error)) => Err(format!("cannot lock recording: {error}")),
+    }
+}
+
 impl OBD {
     pub fn record_requests(&mut self, state: bool, path: String) {
+        // Always release the previous session (and its lock) first.
+        self.stop_recording();
         if state && self.replay_requests {
-            self.record_requests = false;
             return;
         }
-        self.recording_state = None;
         if state {
             self.requests_path = path;
 
-            match fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&self.requests_path)
-            {
-                Ok(_) => {
+            let started = acquire_recording_lock(&self.requests_path).and_then(|lock| {
+                fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&self.requests_path)
+                    .map_err(|error| format!("cannot open recording: {error}"))?;
+                Ok(lock)
+            });
+            match started {
+                Ok(lock) => {
+                    self.recording_lock = Some(lock);
                     self.record_requests = true;
                 }
                 Err(e) => {
-                    println!("File creation to save requests failed: {e}. Not recording requests.");
-                    self.record_requests = false;
+                    println!("Not recording requests: {e}.");
                 }
             }
-        } else {
-            self.record_requests = false;
         }
 
         println!("Recording requests: {state:?}");
@@ -253,8 +325,7 @@ impl OBD {
     pub fn replay_requests(&mut self, state: bool) {
         // stop recording when replaying
         if state {
-            self.record_requests = false;
-            self.recording_state = None;
+            self.stop_recording();
         }
 
         self.replay_requests = state;
@@ -274,12 +345,28 @@ impl OBD {
     pub(crate) fn save_request(&mut self, request: &Command, response: &Response) {
         if let Err(error) = self.try_save_request(request, response) {
             println!("Recording requests stopped; recording left unchanged: {error}");
-            self.record_requests = false;
-            self.recording_state = None;
+            self.stop_recording();
         }
     }
 
+    /// Whether a recording session is active and holds its destination lock.
+    pub fn is_recording(&self) -> bool {
+        self.record_requests && self.recording_lock.is_some()
+    }
+
+    /// Ends the recording session and releases the destination lock.
+    pub(crate) fn stop_recording(&mut self) {
+        self.record_requests = false;
+        self.recording_state = None;
+        self.recording_lock = None;
+    }
+
     fn try_save_request(&mut self, request: &Command, response: &Response) -> Result<(), String> {
+        // Appending or rewriting without the destination lock could race
+        // another writer; refuse instead.
+        if self.recording_lock.is_none() {
+            return Err("recording lock is not held".into());
+        }
         let mut line = serde_json::to_vec(&json!({
             "request": request.as_string(),
             "request_type": request.command_type(),
@@ -864,12 +951,145 @@ mod tests {
         assert!(path.is_dir());
 
         // A recording deleted while enabled is recreated rather than panicking.
+        // Recording is re-enabled through the public API so the destination
+        // lock is held, as in production.
         fs::remove_dir(&path).unwrap();
-        obd.record_requests = true;
+        obd.record_requests(true, path.to_string_lossy().into_owned());
+        fs::remove_file(&path).unwrap();
         obd.save_request(&command, &response);
         assert!(obd.record_requests);
         let entries = parse_recording(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(entries.len(), 1);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn second_writer_on_the_same_destination_is_refused_until_release() {
+        let (root, _) = fixture(json!([]));
+        let path = root.join("requests.json").to_string_lossy().into_owned();
+        let mut first = recording_obd(&root);
+        let mut second = OBD::new();
+        second.record_requests(true, path.clone());
+        assert!(!second.is_recording());
+
+        let (command, response) = atz();
+        first.save_request(&command, &response);
+        second.save_request(&command, &response);
+        assert_eq!(parse_recording(&fs::read(&path).unwrap()).unwrap().len(), 1);
+
+        first.record_requests(false, String::new());
+        second.record_requests(true, path.clone());
+        assert!(second.is_recording());
+        second.save_request(&command, &response);
+        assert_eq!(parse_recording(&fs::read(&path).unwrap()).unwrap().len(), 2);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recording_lock_is_per_destination() {
+        let (root, _) = fixture(json!([]));
+        let mut first = recording_obd(&root);
+        let mut other = OBD::new();
+        other.record_requests(true, root.join("other.json").to_string_lossy().into_owned());
+        assert!(first.is_recording() && other.is_recording());
+        let (command, response) = atz();
+        first.save_request(&command, &response);
+        other.save_request(&command, &response);
+        assert!(first.is_recording() && other.is_recording());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn stopping_or_replaying_releases_the_lock() {
+        let (root, _) = fixture(json!([]));
+        let path = root.join("requests.json").to_string_lossy().into_owned();
+        let mut obd = recording_obd(&root);
+        obd.replay_requests(true);
+        assert!(!obd.is_recording());
+        let mut next = OBD::new();
+        next.record_requests(true, path);
+        assert!(next.is_recording());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn save_without_the_lock_never_writes() {
+        let (root, mut obd) = fixture(json!([]));
+        let before = fs::read(root.join("requests.json")).unwrap();
+        obd.record_requests = true;
+        let (command, response) = atz();
+        obd.save_request(&command, &response);
+        assert!(!obd.record_requests);
+        assert_eq!(fs::read(root.join("requests.json")).unwrap(), before);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn temporaries_are_unique_exclusive_and_never_reuse_a_leftover() {
+        let (root, _) = fixture(json!([]));
+        let path = root.join("requests.json").to_string_lossy().into_owned();
+        // A legacy fixed-name temporary left by an older version is ignored.
+        fs::write(format!("{path}.tmp"), b"leftover").unwrap();
+        let (first, _a) = create_temporary(&path).unwrap();
+        let (second, _b) = create_temporary(&path).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(fs::read(format!("{path}.tmp")).unwrap(), b"leftover");
+
+        write_atomically(&path, b"{}\n").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"{}\n");
+        drop((_a, _b));
+        let leftovers: Vec<_> = fs::read_dir(&root)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains(".tmp-"))
+            .collect();
+        // Only the two reserved above remain; write_atomically left nothing.
+        assert_eq!(leftovers.len(), 2, "{leftovers:?}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn failed_atomic_write_removes_its_temporary_and_keeps_the_target() {
+        let (root, _) = fixture(json!([]));
+        let target = root.join("target-dir");
+        fs::create_dir(&target).unwrap();
+        fs::write(target.join("keep"), b"x").unwrap();
+        let target = target.to_string_lossy().into_owned();
+        // Renaming a file over a non-empty directory fails on every platform.
+        assert!(write_atomically(&target, b"data").is_err());
+        assert!(fs::read_dir(&root)
+            .unwrap()
+            .filter_map(Result::ok)
+            .all(|entry| !entry.file_name().to_string_lossy().contains(".tmp-")));
+        assert_eq!(fs::read(format!("{target}/keep")).unwrap(), b"x");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Reader contract for other consumers (#128 summaries, #133 replay):
+    /// every format the writer can leave behind parses with one reader.
+    #[test]
+    fn shared_reader_accepts_every_format_the_writer_produces() {
+        let entry = r#"{"request":"ATZ","request_type":"ATCommand","response":"ELM327"}"#;
+        assert!(parse_recording(b"").unwrap().is_empty());
+        assert!(parse_recording(b"[]").unwrap().is_empty());
+        assert_eq!(
+            parse_recording(format!("[{entry}]").as_bytes())
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            parse_recording(format!("{entry}\n{entry}\n").as_bytes())
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            parse_recording(format!("{entry}\n{{\"request\":").as_bytes())
+                .unwrap()
+                .len(),
+            1
+        );
     }
 }
