@@ -45,13 +45,30 @@ REQUIRED_ACTIVE_TOP_COMBO_NAMES = {"Recorded sensor"}
 REQUIRED_ACTIVE_BOTTOM_COMBO_NAMES = {"Recorded DTC category"}
 SCROLL_STEP_COUNT = 24
 SAMPLE_RESPONSE_TIMEOUT_SECONDS = 5
+# Fresh traversals allowed per UI transition when Slint replaces a subtree
+# while it is being enumerated (#184). Bounded, logged, same deadline.
+TRANSITION_RECOVERIES = 3
+
+
+class DefunctDescendantError(RuntimeError):
+    """A removed descendant invalidated a non-atomic tree enumeration."""
 
 
 def atspi_failure(operation: str, path: str, error: Exception) -> RuntimeError:
     detail = str(error).replace("\r", " ").replace("\n", " ")[:160]
-    return RuntimeError(
-        f"AT-SPI {operation} failed at {path}: {type(error).__name__}: {detail}"
-    )
+    message = f"AT-SPI {operation} failed at {path}: {type(error).__name__}: {detail}"
+    # libatspi's RemoveAccessible disposes the proxy and clears its app
+    # pointer. APPLICATION_GONE (0) can therefore refer to a removed child.
+    if (
+        operation in {"get_child_count", "get_name"}
+        and path.startswith("application/0/")
+        and isinstance(error, GLib.Error)
+        and error.domain == "atspi_error"
+        and error.code == 0
+        and error.message == "The application no longer exists"
+    ):
+        return DefunctDescendantError(message)
+    return RuntimeError(message)
 
 
 def children_of(node: object, path: str) -> Iterator[tuple[int, object]]:
@@ -59,6 +76,10 @@ def children_of(node: object, path: str) -> Iterator[tuple[int, object]]:
         count = node.get_child_count()
     except GLib.Error as error:
         raise atspi_failure("get_child_count", path, error) from error
+    if count == -1 and path.startswith("application/0/"):
+        # libatspi reports -1 for a descendant removed during enumeration
+        # (#184); same condition as APPLICATION_GONE in atspi_failure.
+        raise DefunctDescendantError(f"AT-SPI get_child_count returned -1 at {path}")
     if count < 0 or count > MAX_TREE_NODES:
         raise RuntimeError(f"AT-SPI child count outside limit: {count}")
     for index in range(count):
@@ -82,6 +103,41 @@ def find_application(desktop: object, process_id: int) -> object | None:
         except GLib.Error:
             continue
     return None
+
+
+def find_registered_application(desktop: object, process_id: int) -> object | None:
+    """Return the application only once its window is attached (#184).
+
+    libatspi can list the application before its frame is registered; a tree
+    read at that moment is empty (CI: original children=0, rediscovered
+    children=1). Registration means the application exposes its window.
+    """
+    application = find_application(desktop, process_id)
+    if application is None:
+        return None
+    try:
+        child_count = application.get_child_count()
+    except GLib.Error:
+        return None
+    return application if child_count >= 1 else None
+
+
+class SnapshotBudget:
+    """Bounded tolerance for snapshots invalidated during one UI transition (#184).
+
+    Only DefunctDescendantError is absorbed; the poll then reads a fresh
+    snapshot of the same process within the same deadline. No action is
+    repeated and every absorbed invalidation is logged.
+    """
+
+    def __init__(self, recoveries: int) -> None:
+        self.remaining = recoveries
+
+    def absorb(self, failure: DefunctDescendantError) -> None:
+        if self.remaining <= 0:
+            raise failure
+        self.remaining -= 1
+        print(f"AT-SPI discarded invalidated transition snapshot: {failure}", file=sys.stderr)
 
 
 def accessible_registration_status(
@@ -286,12 +342,19 @@ def wait_for_button(
     deadline: float,
     *,
     enabled: bool | None = None,
+    budget: SnapshotBudget | None = None,
 ) -> object:
     while time.monotonic() < deadline:
-        application.clear_cache()
+        try:
+            named = named_nodes(application)
+        except DefunctDescendantError as failure:
+            if budget is None or process_deadline_passed(deadline):
+                raise
+            budget.absorb(failure)
+            continue
         matches = [
             node
-            for current, node in named_nodes(application)
+            for current, node in named
             if current == name and node.get_role() == Atspi.Role.PUSH_BUTTON
         ]
         if len(matches) > 1:
@@ -318,9 +381,10 @@ def wait_for_transition_button(
     *,
     desktop: object,
     process: subprocess.Popen[bytes],
+    budget: SnapshotBudget | None = None,
 ) -> object:
     try:
-        return wait_for_button(application, name, deadline, enabled=True)
+        return wait_for_button(application, name, deadline, enabled=True, budget=budget)
     except DuplicateButtonError as error:
         # The layout changes on activation. Discard the complete snapshot,
         # allow one fresh traversal of the same process, and require uniqueness.
@@ -335,7 +399,7 @@ def wait_for_transition_button(
         ):
             raise
         print(f"AT-SPI discarded duplicate transition snapshot: {error}", file=sys.stderr)
-        return wait_for_button(fresh, name, deadline, enabled=True)
+        return wait_for_button(fresh, name, deadline, enabled=True, budget=budget)
 
 
 def require_keyboard_focusable(button: object, name: str) -> None:
@@ -536,14 +600,29 @@ def wait_for_button_state(
     raise TimeoutError(f"{state_description} did not reach {name!r}")
 
 
-def wait_for_accessible_name(application: object, name: str, deadline: float) -> None:
+def wait_for_accessible_name(
+    application: object,
+    name: str,
+    deadline: float,
+    *,
+    budget: SnapshotBudget | None = None,
+) -> None:
     while time.monotonic() < deadline:
-        application.clear_cache()
-        names = {node.get_name() or "" for node in accessible_tree(application)}
+        try:
+            names = {current for current, _ in named_nodes(application)}
+        except DefunctDescendantError as failure:
+            if budget is None or process_deadline_passed(deadline):
+                raise
+            budget.absorb(failure)
+            continue
         if name in names:
             return
         time.sleep(0.05)
     raise TimeoutError(f"AT-SPI tree did not expose {name!r}")
+
+
+def process_deadline_passed(deadline: float) -> bool:
+    return time.monotonic() >= deadline
 
 
 def enable_atspi_for_smoke() -> None:
@@ -601,13 +680,15 @@ def run(executable: Path) -> int:
                 raise RuntimeError(
                     f"Slint preview exited before AT-SPI registration: {process.returncode}"
                 )
-            application = find_application(desktop, process.pid)
+            application = find_registered_application(desktop, process.pid)
             if application is not None:
                 break
             time.sleep(0.1)
 
         if application is None:
-            raise TimeoutError("Slint preview did not register on the AT-SPI bus")
+            raise TimeoutError(
+                "Slint preview did not register its window on the AT-SPI bus"
+            )
 
         stage = "read initial accessibility tree"
         named = named_nodes(application)
@@ -682,13 +763,17 @@ def run(executable: Path) -> int:
         )
         stage = "activate synthetic demo"
         send_space_key()
-        wait_for_accessible_name(application, ACTIVE_DEMO_NAME, interaction_deadline)
+        demo_budget = SnapshotBudget(TRANSITION_RECOVERIES)
+        wait_for_accessible_name(
+            application, ACTIVE_DEMO_NAME, interaction_deadline, budget=demo_budget,
+        )
         end_demo = wait_for_transition_button(
             application,
             END_DEMO_NAME,
             interaction_deadline,
             desktop=desktop,
             process=process,
+            budget=demo_budget,
         )
         require_keyboard_focusable(end_demo, END_DEMO_NAME)
         stage = "verify active top combo box"
