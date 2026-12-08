@@ -109,6 +109,23 @@ def find_application(desktop: object, process_id: int) -> object | None:
     return None
 
 
+def find_registered_application(desktop: object, process_id: int) -> object | None:
+    """Return the application only once its window is attached (#184).
+
+    libatspi can list the application before its frame is registered; a tree
+    read at that moment is empty (CI: original children=0, rediscovered
+    children=1). Registration means the application exposes its window.
+    """
+    application = find_application(desktop, process_id)
+    if application is None:
+        return None
+    try:
+        child_count = application.get_child_count()
+    except GLib.Error:
+        return None
+    return application if child_count >= 1 else None
+
+
 def accessible_registration_status(
     desktop: object,
     process_id: int,
@@ -681,13 +698,15 @@ def run(executable: Path) -> int:
                 raise RuntimeError(
                     f"Slint preview exited before AT-SPI registration: {process.returncode}"
                 )
-            application = find_application(desktop, process.pid)
+            application = find_registered_application(desktop, process.pid)
             if application is not None:
                 break
             time.sleep(0.1)
 
         if application is None:
-            raise TimeoutError("Slint preview did not register on the AT-SPI bus")
+            raise TimeoutError(
+                "Slint preview did not register its window on the AT-SPI bus"
+            )
 
         stage = "read initial accessibility tree"
         named = named_nodes(application)
