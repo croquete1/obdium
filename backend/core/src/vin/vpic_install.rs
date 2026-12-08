@@ -22,6 +22,11 @@ pub enum VpicPreparation {
 /// staging file left by an interrupted installation are moved aside to a
 /// unique `.invalid-N` name and preserved, then installation is retried once.
 /// Size and signature checks are not a full integrity audit.
+///
+/// Installations for the same destination are mutually exclusive across
+/// threads and processes through an OS lock on `<destination>.lock`. A
+/// concurrent call fails with `ErrorKind::WouldBlock` without touching the
+/// destination or the staging file of the active installation.
 pub fn prepare_vpic_database(archive: &Path, destination: &Path) -> io::Result<VpicPreparation> {
     prepare_database(archive, destination, EXPECTED_BYTES)
 }
@@ -70,6 +75,44 @@ fn quarantine(path: &Path) -> io::Result<PathBuf> {
     ))
 }
 
+fn lock_path(destination: &Path) -> PathBuf {
+    let mut name = destination.as_os_str().to_os_string();
+    name.push(".lock");
+    PathBuf::from(name)
+}
+
+/// Holds the exclusive installation lock until dropped. The lock file itself
+/// is never removed: deleting it would let two processes lock different inodes.
+struct InstallLock {
+    _file: File,
+}
+
+fn acquire_install_lock(destination: &Path) -> io::Result<InstallLock> {
+    let path = lock_path(destination);
+    if let Ok(metadata) = fs::symlink_metadata(&path) {
+        if !metadata.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "VPIC lock path is not a regular file",
+            ));
+        }
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(InstallLock { _file: file }),
+        Err(fs::TryLockError::WouldBlock) => Err(io::Error::new(
+            io::ErrorKind::WouldBlock,
+            "Another VPIC installation is in progress",
+        )),
+        Err(fs::TryLockError::Error(error)) => Err(error),
+    }
+}
+
 fn staging_path(destination: &Path) -> PathBuf {
     let mut name = destination.as_os_str().to_os_string();
     name.push(".installing");
@@ -101,6 +144,8 @@ fn prepare_database_with_memory_limit(
     expected: u64,
     decoder_memory_limit: u64,
 ) -> io::Result<VpicPreparation> {
+    // Held for the whole check-quarantine-stage-publish sequence.
+    let _lock = acquire_install_lock(destination)?;
     match fs::symlink_metadata(destination) {
         Ok(metadata) if metadata.is_file() => {
             match validate(&mut File::open(destination)?, expected) {
@@ -139,8 +184,8 @@ fn prepare_database_with_memory_limit(
     };
     let mut output = match open_staging() {
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-            // Left by an interrupted installation: preserve it and retry once.
-            // Installation runs on one owned worker per application instance.
+            // Left by an interrupted installation (the lock proves no other
+            // installation is active): preserve it and retry once.
             if !fs::symlink_metadata(&staging_path)?.is_file() {
                 return Err(error);
             }
@@ -359,5 +404,38 @@ mod tests {
         fs::create_dir(fixture.destination()).unwrap();
         assert!(prepare_database(&archive, &fixture.destination(), 32).is_err());
         assert!(fixture.destination().is_dir());
+    }
+
+    #[test]
+    fn concurrent_installation_never_touches_active_staging_or_destination() {
+        let fixture = Fixture::new();
+        let archive = fixture.archive(&fixture_bytes());
+        let destination = fixture.destination();
+        fs::write(fixture.staging(), b"active").unwrap();
+        fs::write(&destination, b"old").unwrap();
+
+        let active = acquire_install_lock(&destination).unwrap();
+        let error = prepare_database(&archive, &destination, 32).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(fs::read(fixture.staging()).unwrap(), b"active");
+        assert_eq!(fs::read(&destination).unwrap(), b"old");
+        assert!(!fixture.0.join("vpic.sqlite.installing.invalid-1").exists());
+        assert!(!fixture.0.join("vpic.sqlite.invalid-1").exists());
+
+        drop(active);
+        fs::remove_file(fixture.staging()).unwrap();
+        assert_eq!(
+            prepare_database(&archive, &destination, 32).unwrap(),
+            VpicPreparation::Installed
+        );
+    }
+
+    #[test]
+    fn non_file_lock_path_is_refused() {
+        let fixture = Fixture::new();
+        let archive = fixture.archive(&fixture_bytes());
+        fs::create_dir(fixture.0.join("vpic.sqlite.lock")).unwrap();
+        assert!(prepare_database(&archive, &fixture.destination(), 32).is_err());
+        assert!(!fixture.destination().exists());
     }
 }
