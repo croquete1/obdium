@@ -600,3 +600,27 @@ Manutenção deste lote: worktree `71503961` bytes/`201` ficheiros antes; `71506
   - F10/F14: [#139](https://github.com/croquete1/obdium/pull/139) VIN com alfabeto ISO 3779, ambiguidades de catálogo e ano falham fechadas (`c2e4864`); a UI legada passa a normalizar o VIN escrito (maiúsculas) na fronteira.
   - Lições: (1) PRs criados antes de #15 referem `backend/src/*`; a deteção de renomeação do Git falha quando o ficheiro mudou muito — reaplicar o diff sobre `backend/core/src`. (2) Dois PRs que retiram consumidores diferentes podem deixar código morto só após a combinação (`sensors_supported_for`, removido no #134). (3) "Verify exact main push runs" falha se o PR correr antes de a CI pós-merge da `main` terminar; repetir depois de a `main` ficar verde.
   - Pendentes que exigem decisão do proprietário: #127 (Docker), #162 (nova fase F23), #165 (cliente DoIP, aceitação física), #166 (importação ODX/PDX, novas dependências e licenças).
+- 08/12/2026 — F22 **IN_PROGRESS (reconciliação integral da cadeia #99→#151 com a `main` `35b9292`)**: todos os ramos foram sincronizados por merge em ordem topológica, sem PRs novas nem force-push, preservando as funcionalidades próprias de cada PR. A validação local por ramo (Rustfmt, Clippy `-D warnings` e testes do core e da preview Slint) passou. O CI hospedado de cada novo HEAD é a evidência que falta. Decisões:
+  - Gravação: um único modelo. O escritor é o da `main` (#170: JSON Lines, locks, cópias de segurança, recuperação e limites), a substituir pela #173 sem duplicação. Da #112 apenas foram portados os caminhos (`default_requests_path`, `record_requests_to_default`, resolução em runtime); `record_request_if_enabled` foi removido.
+  - Replay: o leitor tipado da #133 (`ReplaySnapshot`, `ReplayError`, JSONL e array legado) sobre o escritor da `main`, sem o escritor e os testes duplicados. A #154 deixou de ter `recording.rs` e usa o leitor do core através de `replay_worker`. Mantêm-se `RecordingTooLarge` e o limite de 100 000 entradas.
+  - Falhas: um único canal tipado. Na #122, `DtcNegativeResponse` passou a variante de `DiagnosticSessionFailure` (fonte, serviço, NRC), sem o aviso nem as propriedades UI paralelas. Na #126, o modelo genérico da `main` coexiste com o aviso tipado de falha do adaptador. Na #156, os erros de PID personalizado mapeiam para as variantes existentes.
+  - Duplicados removidos: os auxiliares de descodificação de motor da #143 e de combustível da #147 (fica só o descodificador tipado; a correção `fuel_system_status` da `main` foi portada) e o `aftertreatment.rs` duplicado da #151 (fica `pid::aftertreatment`).
+  - #168: cada leitura consome a evidência de capacidades. Os testes de scan exigem uma sonda antes de cada leitura e proíbem duas sondas seguidas.
+  - #167: os lockfiles são os da `main` mais as adições. `regex` e `tokio`, que não eram usados, saíram. A alteração não pedida em `rustix`/`windows-sys` foi revertida e o `--locked` foi verificado.
+  - Smoke AT-SPI ([#184](https://github.com/croquete1/obdium/issues/184)), corrigido na raiz da #109:
+    - recuperação limitada a 3 releituras quando um nó desaparece a meio da enumeração (incluindo `get_child_count() == -1`), no mesmo prazo, sem repetir ações (`b687fcd`);
+    - o registo espera que a janela esteja anexada antes da leitura inicial (`a01d7e7`).
+  - Smoke AT-SPI na #131: o percurso segue as páginas reais da bancada.
+    - Navegação por Ctrl+1–6, provada pelo botão de navegação pressionado e focado e pelo título da página.
+    - Foco por Tab sem ativação, com limite.
+    - Duas amostras sintéticas, sempre com o aviso de demo.
+    - Regresso à página Live sem valores sintéticos.
+    - O marcador estático "Engine speed/Unavailable" saiu (`36b2397` revertido em `54b1020`); prazos e timeout mantêm-se.
+    - Xvfb/AT-SPI real local: 20/20.
+  - Pendentes:
+    - CI Windows/Linux de todos os novos HEADs;
+    - a leitura única do combo "Recorded sensor" no caminho legado da #109 (1/10 localmente; os descendentes já usam espera limitada);
+    - os ramos #102, #105, #106, #110, #118, #119 e #121 mantêm o harness anterior à recuperação;
+    - auditoria da regra 33 da #173;
+    - `publish.yml` (passo apt sem limite e `webkit2gtk-4.0`).
+  - Sem hardware, sem merge na `main` e sem cutover. A Tauri mantém-se operacional.
