@@ -144,9 +144,20 @@ pub enum BoostCorrelationError {
     Stale(Duration),
 }
 
-/// Maximum span from the MAP request to the BARO reply. Two single-frame
-/// Mode 01 requests normally complete well within this; a longer span means
-/// retries or a stalled adapter, so the readings are not contemporaneous.
+/// Maximum span from the MAP request to the BARO reply.
+///
+/// Basis (engineering bound, not a J1979 value; not measured on hardware):
+/// the ELM327 waits at most `ATST` x 4 ms for a reply, 0x32 x 4 = 200 ms by
+/// default, and OBDium never changes `ATST`. Two single-frame CAN requests
+/// therefore take about 2 x 200 ms plus serial transfer (well under 10 ms
+/// each at 38400 baud), so 1 s keeps a margin of more than 2x. A slower pair
+/// means a protocol search (`SEARCHING...`), retries or a stalled adapter;
+/// such samples are reported as no data rather than paired. The window is
+/// far below the 5 s per-transaction `ADAPTER_REPLY_DEADLINE`, by design.
+///
+/// Known unavailability: boost is always no data in demo/replay (recordings
+/// carry no timing and responses are picked independently) and on non-CAN
+/// protocols (replies carry no CAN ID to correlate).
 pub const BOOST_PAIR_MAX_SPAN: Duration = Duration::from_millis(1000);
 
 struct BoostPairContext {
