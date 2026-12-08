@@ -48,6 +48,9 @@ SCROLL_SEARCH_BATCH = 4
 SCROLL_EVENT_QUIET_SECONDS = 0.10
 SCROLL_EVENT_SETTLE_LIMIT_SECONDS = 0.75
 SAMPLE_RESPONSE_TIMEOUT_SECONDS = 5
+# Fresh traversals allowed per UI transition when Slint replaces a subtree
+# while it is being enumerated (#184). Bounded, logged, same deadline.
+TRANSITION_RECOVERIES = 3
 
 
 class DefunctDescendantError(RuntimeError):
@@ -76,6 +79,10 @@ def children_of(node: object, path: str) -> Iterator[tuple[int, object]]:
         count = node.get_child_count()
     except GLib.Error as error:
         raise atspi_failure("get_child_count", path, error) from error
+    if count == -1 and path.startswith("application/0/"):
+        # libatspi reports -1 for a descendant removed during enumeration
+        # (#184); same condition as APPLICATION_GONE in atspi_failure.
+        raise DefunctDescendantError(f"AT-SPI get_child_count returned -1 at {path}")
     if count < 0 or count > MAX_TREE_NODES:
         raise RuntimeError(f"AT-SPI child count outside limit: {count}")
     for index in range(count):
@@ -170,37 +177,33 @@ class TransitionSnapshots:
         self.remaining = recoveries
 
     def read(self, deadline: float) -> list[tuple[str, object]]:
-        try:
-            return named_nodes(self.application)
-        except RuntimeError as failure:
-            error = failure.__cause__
-            if (
-                self.remaining <= 0
-                or not isinstance(error, GLib.Error)
-                or error.domain != "atspi_error"
-                or error.code != 0
-                or error.message != "The application no longer exists"
-                or not str(failure).startswith((
-                    "AT-SPI get_child_count failed at application/0/",
-                    "AT-SPI get_name failed at application/0/",
-                ))
-                or self.process.poll() is not None
-                or time.monotonic() >= deadline
-            ):
-                raise
-            fresh = find_application(self.desktop, self.process.pid)
-            if (
-                fresh is None
-                or fresh.get_child_count() < 1
-                or self.process.poll() is not None
-                or time.monotonic() >= deadline
-            ):
-                raise
-            self.remaining -= 1
-            self.application = fresh
-            print(f"AT-SPI discarded invalidated transition snapshot: {failure}", file=sys.stderr)
-            # A second failure propagates. No actions, scroll or deadline reset.
-            return named_nodes(fresh)
+        # Bounded: at most `recoveries` fresh traversals of the same live
+        # process within the same deadline (#184). No actions, scroll or
+        # deadline reset; any other failure propagates unchanged.
+        while True:
+            try:
+                return named_nodes(self.application)
+            except DefunctDescendantError as failure:
+                if (
+                    self.remaining <= 0
+                    or self.process.poll() is not None
+                    or time.monotonic() >= deadline
+                ):
+                    raise
+                fresh = find_application(self.desktop, self.process.pid)
+                if (
+                    fresh is None
+                    or fresh.get_child_count() < 1
+                    or self.process.poll() is not None
+                    or time.monotonic() >= deadline
+                ):
+                    raise
+                self.remaining -= 1
+                self.application = fresh
+                print(
+                    f"AT-SPI discarded invalidated transition snapshot: {failure}",
+                    file=sys.stderr,
+                )
 
 
 def read_names(
@@ -815,7 +818,9 @@ def run(executable: Path) -> int:
         )
         stage = "activate synthetic demo"
         send_space_key()
-        demo_reader = TransitionSnapshots(application, desktop, process, recoveries=2)
+        demo_reader = TransitionSnapshots(
+            application, desktop, process, recoveries=TRANSITION_RECOVERIES,
+        )
         application = wait_for_accessible_name(
             application,
             ACTIVE_DEMO_NAME,
@@ -888,7 +893,7 @@ def run(executable: Path) -> int:
             raise AssertionError("focused synthetic sample button is not enabled")
         run_xdotool("key", "--clearmodifiers", "Return")
         sample_reader = TransitionSnapshots(
-            demo_reader.application, desktop, process, recoveries=1,
+            demo_reader.application, desktop, process, recoveries=TRANSITION_RECOVERIES,
         )
         stage = "find second accepted synthetic sample"
         wait_for_accepted_sample(
