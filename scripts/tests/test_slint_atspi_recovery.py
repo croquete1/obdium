@@ -360,6 +360,11 @@ class WorkbenchSafetyAssertionTests(unittest.TestCase):
         self.assertIn(smoke.DISCONNECTED_BANNER_NAME, smoke.REQUIRED_TEXT_NAMES)
         self.assertIn(smoke.NO_LIVE_RESULT_NAME, smoke.REQUIRED_TEXT_NAMES)
 
+    def test_smoke_visits_every_workbench_page(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        for page in smoke.WORKBENCH_PAGES:
+            self.assertRegex(source, rf"navigate_to_page\(\s*application, {page},")
+
     def test_single_button_checks_count_and_enabled_state(self):
         role = smoke.Atspi.Role
         enabled = _UiNode("Read readiness once", role.PUSH_BUTTON, {"enabled"})
