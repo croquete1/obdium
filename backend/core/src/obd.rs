@@ -2023,6 +2023,58 @@ mod serial_prompt_tests {
         assert_eq!(state.lock().unwrap().written, b"0100\r");
     }
 
+    fn monitor_status_obd(reply: &[u8]) -> (OBD, Arc<Mutex<FixtureState>>) {
+        fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([reply.to_vec()]),
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn public_mil_and_dtc_count_decode_a_headered_monitor_status() {
+        let reply = b"7E8 06 41 01 83 07 E5 00\r>";
+        let (mut obd, state) = monitor_status_obd(reply);
+        assert_eq!(obd.has_check_engine_light(), Ok(true));
+        assert_eq!(state.lock().unwrap().written, b"0101\r");
+        let (mut obd, _) = monitor_status_obd(reply);
+        assert_eq!(obd.get_num_trouble_codes(), Ok(3));
+    }
+
+    #[test]
+    fn public_genuine_zero_is_mil_off_and_no_codes() {
+        let reply = b"7E8 06 41 01 00 07 E5 00\r>";
+        let (mut obd, _) = monitor_status_obd(reply);
+        assert_eq!(obd.has_check_engine_light(), Ok(false));
+        let (mut obd, _) = monitor_status_obd(reply);
+        assert_eq!(obd.get_num_trouble_codes(), Ok(0));
+    }
+
+    #[test]
+    fn public_absent_monitor_status_is_an_error_not_off_or_zero() {
+        for reply in [&b"NO DATA\r>"[..], b"7E8 03 41 01 83\r>", b"?\r>"] {
+            let (mut obd, _) = monitor_status_obd(reply);
+            assert!(obd.has_check_engine_light().is_err(), "{reply:?}");
+            let (mut obd, _) = monitor_status_obd(reply);
+            assert!(obd.get_num_trouble_codes().is_err(), "{reply:?}");
+        }
+    }
+
+    #[test]
+    fn explicit_dtc_read_is_sent_even_when_monitor_status_counts_zero() {
+        let (mut obd, state) = fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([
+                b"7E8 06 41 01 00 07 E5 00\r>".to_vec(),
+                b"7E8 04 43 01 01 33\r>".to_vec(),
+            ]),
+            ..Default::default()
+        });
+        assert_eq!(obd.get_num_trouble_codes(), Ok(0));
+        // A zero count from PID 01 01 must not suppress the explicit Mode 03
+        // read. Decoding of the Mode 03 payload is out of scope here.
+        let _ = obd.get_trouble_codes();
+        assert_eq!(state.lock().unwrap().written, b"0101\r03\r");
+    }
+
     #[test]
     fn manual_legacy_selection_does_not_start_can_probe() {
         let (mut obd, state) = fixture_obd(FixtureState::default());
