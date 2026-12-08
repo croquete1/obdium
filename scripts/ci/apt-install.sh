@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Install Ubuntu packages on CI runners with bounded time and attempts.
+#
+# Why: hosted runners pick an archive mirror from /etc/apt/apt-mirrors.txt.
+# On 2026-12-08 the selected EC2 mirror served ~30 kB/s; apt kept receiving
+# bytes, so its own timeouts never fired, and the step ran until the job was
+# cancelled (35+ min, three times). Every attempt here has a hard limit, and a
+# failure ends with an explicit error instead of an unbounded wait.
+#
+# Usage: apt-install.sh <package>...
+# Tunables (seconds / count): APT_UPDATE_TIMEOUT (120), APT_INSTALL_TIMEOUT
+# (420), APT_DPKG_TIMEOUT (120), APT_ATTEMPTS (3), APT_RETRY_DELAY (15).
+set -euo pipefail
+
+if [ "$#" -eq 0 ]; then
+  echo "::error title=apt-install::No packages given" >&2
+  exit 2
+fi
+
+update_timeout="${APT_UPDATE_TIMEOUT:-120}"
+install_timeout="${APT_INSTALL_TIMEOUT:-420}"
+attempts="${APT_ATTEMPTS:-3}"
+retry_delay="${APT_RETRY_DELAY:-15}"
+dpkg_timeout="${APT_DPKG_TIMEOUT:-120}"
+for value in "$update_timeout" "$install_timeout" "$dpkg_timeout" "$attempts" "$retry_delay"; do
+  case "$value" in
+    ''|*[!0-9]*) echo "::error title=apt-install::Invalid numeric setting '$value'" >&2; exit 2 ;;
+  esac
+done
+if [ "$attempts" -lt 1 ] || [ "$attempts" -gt 5 ]; then
+  echo "::error title=apt-install::APT_ATTEMPTS must be between 1 and 5" >&2
+  exit 2
+fi
+
+apt_options=(
+  -o Acquire::Retries=3
+  -o Acquire::http::Timeout=30
+  -o Acquire::https::Timeout=30
+  -o DPkg::Lock::Timeout=120
+)
+
+describe() {
+  case "$1" in
+    124) echo "timed out after $2 s" ;;
+    137) echo "killed after exceeding $2 s" ;;
+    *) echo "failed with exit code $1" ;;
+  esac
+}
+
+# Runs one bounded phase; returns its exit status without aborting the script.
+run_phase() {
+  local limit="$1"
+  shift
+  local status=0
+  timeout --kill-after=30 "$limit" sudo env DEBIAN_FRONTEND=noninteractive \
+    apt-get "${apt_options[@]}" "$@" || status=$?
+  return "$status"
+}
+
+attempt=1
+while :; do
+  echo "::group::apt attempt $attempt/$attempts: ${*}"
+  phase=update limit="$update_timeout" status=0
+  run_phase "$update_timeout" update || status=$?
+  if [ "$status" -eq 0 ]; then
+    phase=install limit="$install_timeout"
+    run_phase "$install_timeout" install -y "$@" || status=$?
+  fi
+  echo "::endgroup::"
+
+  if [ "$status" -eq 0 ]; then
+    echo "apt-install: installed ${#} package(s) on attempt $attempt/$attempts"
+    exit 0
+  fi
+
+  reason="$(describe "$status" "$limit")"
+  if [ "$attempt" -ge "$attempts" ]; then
+    if [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then
+      hint="The runner's package mirror is unavailable or too slow: an infrastructure failure, not a project result. Re-run the job; do not treat it as passed."
+    else
+      hint="apt reported an error: check the package names and the log above before re-running."
+    fi
+    echo "::error title=apt-install::apt-get $phase $reason on the final attempt ($attempt/$attempts). $hint" >&2
+    exit 1
+  fi
+  echo "::warning title=apt-install::apt-get $phase $reason (attempt $attempt/$attempts); retrying in ${retry_delay} s"
+  # An interrupted unpack must be completed before retrying; downloaded
+  # archives are kept so the next attempt resumes instead of starting over.
+  # The repair is bounded too: if it cannot finish, retrying would only meet
+  # a locked or broken dpkg state, so stop with an explicit error.
+  repair_status=0
+  timeout --kill-after=30 "$dpkg_timeout" sudo env DEBIAN_FRONTEND=noninteractive \
+    dpkg --configure -a || repair_status=$?
+  if [ "$repair_status" -ne 0 ]; then
+    echo "::error title=apt-install::dpkg --configure -a $(describe "$repair_status" "$dpkg_timeout") after attempt $attempt/$attempts; the package database could not be repaired, so no further attempt is made. Infrastructure failure, not a project result; do not treat it as passed." >&2
+    exit 1
+  fi
+  sleep "$retry_delay"
+  attempt=$((attempt + 1))
+done
