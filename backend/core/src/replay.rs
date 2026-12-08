@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 
 use crate::{
     cmd::{Command, CommandType},
@@ -35,41 +35,87 @@ impl FileIdentity {
     }
 }
 
-/// What this writer last observed of the recording it appends to.
+/// Bytes kept from the end of the recording to confirm, on every platform,
+/// that the file still ends with what this writer last wrote.
+const TAIL_BYTES: u64 = 256;
+
+/// What this writer last observed of the recording it appends to: length,
+/// file identity and the final bytes. All three must match before appending,
+/// so a replacement of equal length is detected even where the platform
+/// offers no file identity beyond the modification time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordingState {
     len: u64,
     identity: FileIdentity,
+    tail: Vec<u8>,
 }
 
 impl RecordingState {
-    fn of(file: &fs::File) -> Result<Self, String> {
+    fn of(file: &mut fs::File) -> Result<Self, String> {
         let metadata = file
             .metadata()
             .map_err(|error| format!("cannot inspect recording: {error}"))?;
+        let len = metadata.len();
+        let start = len.saturating_sub(TAIL_BYTES);
+        let mut tail = Vec::new();
+        file.seek(SeekFrom::Start(start))
+            .and_then(|_| file.take(len - start).read_to_end(&mut tail))
+            .map_err(|error| format!("cannot read recording: {error}"))?;
         Ok(Self {
-            len: metadata.len(),
+            len,
             identity: FileIdentity::of(&metadata),
+            tail,
         })
     }
 }
 
+/// Opens the recording for appending; reads are allowed so that its final
+/// bytes can be checked. Writes always go to the end of the file.
 fn open_for_append(path: &str) -> Result<fs::File, String> {
     fs::OpenOptions::new()
         .create(true)
+        .read(true)
         .append(true)
         .open(path)
         .map_err(|error| format!("cannot open recording: {error}"))
 }
 
-/// Keeps the original legacy array readable by older versions before it is
-/// converted: copies it to `<path>.legacy-array.json` (or a numbered name),
-/// never overwriting a different existing backup.
-fn back_up_legacy_recording(path: &str, contents: &[u8]) -> Result<(), String> {
+/// The destination of appended entries: a file in production, a fault
+/// injector in tests.
+trait RecordingSink: Write {
+    fn truncate_to(&mut self, len: u64) -> std::io::Result<()>;
+}
+
+impl RecordingSink for fs::File {
+    fn truncate_to(&mut self, len: u64) -> std::io::Result<()> {
+        self.set_len(len)
+    }
+}
+
+/// Appends one complete line. If the write fails part-way, the sink is
+/// truncated back to `valid_len` so earlier entries stay valid, and the
+/// error says whether that succeeded.
+fn append_line(sink: &mut impl RecordingSink, line: &[u8], valid_len: u64) -> Result<(), String> {
+    if let Err(error) = sink.write_all(line).and_then(|()| sink.flush()) {
+        let outcome = match sink.truncate_to(valid_len) {
+            Ok(()) => "partial entry removed".to_string(),
+            Err(trim) => format!("partial entry could not be removed: {trim}"),
+        };
+        return Err(format!("cannot write recording: {error}; {outcome}"));
+    }
+    Ok(())
+}
+
+/// Copies a recording byte for byte before it is rewritten, to
+/// `<path>.<kind>.json` (or a numbered name), never overwriting a different
+/// existing backup. `legacy-array` keeps old recordings readable by older
+/// versions; `torn` keeps the original of a recording whose final line was
+/// cut off by an interrupted write.
+fn back_up_recording(path: &str, kind: &str, contents: &[u8]) -> Result<(), String> {
     for index in 0..MAX_LEGACY_BACKUPS {
         let backup = match index {
-            0 => format!("{path}.legacy-array.json"),
-            n => format!("{path}.legacy-array.{n}.json"),
+            0 => format!("{path}.{kind}.json"),
+            n => format!("{path}.{kind}.{n}.json"),
         };
         match fs::read(&backup) {
             Ok(existing) if existing == contents => return Ok(()),
@@ -80,29 +126,60 @@ fn back_up_legacy_recording(path: &str, contents: &[u8]) -> Result<(), String> {
             Err(error) => return Err(format!("cannot inspect recording backup: {error}")),
         }
     }
-    Err("too many legacy recording backups".into())
+    Err(format!("too many {kind} recording backups"))
 }
 
-/// Parses a recording in either format: the legacy pretty JSON array or JSON
-/// Lines (one entry per line). Blank content is an empty recording. Public so
-/// that every consumer of recordings shares one reader for both formats.
-pub fn parse_recording(contents: &[u8]) -> Result<Vec<Value>, String> {
+/// A parsed recording. `valid_len` is the length of the content that parsed;
+/// it is shorter than the input only when the final line was torn.
+struct ParsedRecording {
+    entries: Vec<Value>,
+    valid_len: usize,
+}
+
+/// Parses a recording in either format: the legacy JSON array or JSON Lines
+/// (one object per line). Blank content is an empty recording. In JSON Lines,
+/// only a final line without a terminating newline may be invalid: that is
+/// the trace of an interrupted append and is reported through `valid_len`.
+/// Any other invalid content is an error.
+fn parse_recording_parts(contents: &[u8]) -> Result<ParsedRecording, String> {
     let first = contents.iter().find(|byte| !byte.is_ascii_whitespace());
     match first {
-        None => Ok(Vec::new()),
-        Some(b'[') => serde_json::from_slice(contents)
-            .map_err(|error| format!("recording is not valid: {error}")),
-        Some(_) => contents
-            .split(|byte| *byte == b'\n')
-            .filter(|line| !line.iter().all(u8::is_ascii_whitespace))
-            .map(|line| {
-                serde_json::from_slice::<Value>(line)
-                    .ok()
-                    .filter(Value::is_object)
-                    .ok_or_else(|| "recording line is not a valid entry".to_string())
+        None => Ok(ParsedRecording {
+            entries: Vec::new(),
+            valid_len: contents.len(),
+        }),
+        Some(b'[') => Ok(ParsedRecording {
+            entries: serde_json::from_slice(contents)
+                .map_err(|error| format!("recording is not valid: {error}"))?,
+            valid_len: contents.len(),
+        }),
+        Some(_) => {
+            let mut entries = Vec::new();
+            let mut offset = 0;
+            for line in contents.split_inclusive(|byte| *byte == b'\n') {
+                let terminated = line.last() == Some(&b'\n');
+                if !line.iter().all(u8::is_ascii_whitespace) {
+                    match serde_json::from_slice::<Value>(line) {
+                        Ok(value) if value.is_object() => entries.push(value),
+                        _ if !terminated => break,
+                        _ => return Err("recording line is not a valid entry".into()),
+                    }
+                }
+                offset += line.len();
+            }
+            Ok(ParsedRecording {
+                entries,
+                valid_len: offset,
             })
-            .collect(),
+        }
     }
+}
+
+/// Parses a recording in either format (legacy JSON array or JSON Lines),
+/// ignoring only a torn final line. Public so that every consumer of
+/// recordings shares one reader for both formats.
+pub fn parse_recording(contents: &[u8]) -> Result<Vec<Value>, String> {
+    parse_recording_parts(contents).map(|parsed| parsed.entries)
 }
 
 /// Reads an existing recording within the size bound. A missing file is an
@@ -218,48 +295,46 @@ impl OBD {
         // Open by path after any conversion, and refuse to append unless the
         // path still names the exact file this writer last saw.
         let mut file = open_for_append(&self.requests_path)?;
-        if RecordingState::of(&file)? != expected {
+        if RecordingState::of(&mut file)? != expected {
             expected = self.prepare_recording()?;
             file = open_for_append(&self.requests_path)?;
-            if RecordingState::of(&file)? != expected {
+            if RecordingState::of(&mut file)? != expected {
                 return Err("recording changed while being written".into());
             }
         }
         if expected.len + line.len() as u64 > MAX_REPLAY_BYTES {
             return Err(format!("recording would exceed {MAX_REPLAY_BYTES} bytes"));
         }
-        if let Err(error) = file.write_all(&line) {
-            // Remove any partial line so earlier entries stay valid.
-            let outcome = match file.set_len(expected.len) {
-                Ok(()) => "partial entry removed".to_string(),
-                Err(trim) => format!("partial entry could not be removed: {trim}"),
-            };
-            return Err(format!("cannot write recording: {error}; {outcome}"));
-        }
-        self.recording_state = Some(RecordingState::of(&file)?);
+        append_line(&mut file, &line, expected.len)?;
+        self.recording_state = Some(RecordingState::of(&mut file)?);
         Ok(())
     }
 
     /// Validates the recording and returns what was observed of it. A legacy
-    /// array (or a file missing its final newline) is first backed up for
-    /// older versions, then converted to JSON Lines atomically.
+    /// array is backed up for older versions, and a recording whose final line
+    /// was torn by an interrupted write is backed up whole; either is then
+    /// rewritten as JSON Lines atomically. A file whose last valid line lacks
+    /// its newline is normalised the same way.
     fn prepare_recording(&mut self) -> Result<RecordingState, String> {
         let contents = read_recording_bytes(&self.requests_path)?;
-        let entries = parse_recording(&contents)?;
+        let parsed = parse_recording_parts(&contents)?;
         let is_legacy_array = contents.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'[');
-        let is_json_lines =
-            contents.is_empty() || (!is_legacy_array && contents.last() == Some(&b'\n'));
+        let is_torn = parsed.valid_len < contents.len();
+        let is_json_lines = contents.is_empty()
+            || (!is_legacy_array && !is_torn && contents.last() == Some(&b'\n'));
         if !is_json_lines {
-            let converted = to_json_lines(&entries)?;
+            let converted = to_json_lines(&parsed.entries)?;
             if converted.len() as u64 > MAX_REPLAY_BYTES {
                 return Err(format!("recording would exceed {MAX_REPLAY_BYTES} bytes"));
             }
             if is_legacy_array {
-                back_up_legacy_recording(&self.requests_path, &contents)?;
+                back_up_recording(&self.requests_path, "legacy-array", &contents)?;
+            } else if is_torn {
+                back_up_recording(&self.requests_path, "torn", &contents)?;
             }
             write_atomically(&self.requests_path, &converted)?;
         }
-        RecordingState::of(&open_for_append(&self.requests_path)?)
+        RecordingState::of(&mut open_for_append(&self.requests_path)?)
     }
 
     pub(crate) fn get_recorded_response(&self, request: &Command) -> Response {
@@ -591,11 +666,134 @@ mod tests {
     fn invalid_json_lines_entry_is_preserved_and_recording_stops() {
         let (root, _) = fixture(json!([]));
         let path = root.join("requests.json");
-        let corrupted = b"{\"request\":\"ATI\",\"response\":\"x\"}\n{\"request\":";
+        // A corrupted line that is followed by others is not an interrupted
+        // append: the recording must be left exactly as it is.
+        let corrupted = b"{\"request\":\"ATI\",\"response\":\"x\"}\n{\"request\":\n{\"request\":\"ATZ\",\"response\":\"y\"}\n";
         fs::write(&path, corrupted).unwrap();
         let mut obd = recording_obd(&root);
         let (command, response) = atz();
         obd.save_request(&command, &response);
+        assert_eq!(fs::read(&path).unwrap(), corrupted);
+        assert!(!obd.record_requests);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn torn_final_line_is_backed_up_trimmed_and_recording_continues() {
+        let (root, _) = fixture(json!([]));
+        let path = root.join("requests.json");
+        let torn = b"{\"request\":\"ATI\",\"response\":\"x\"}\n{\"request\":\"01";
+        fs::write(&path, torn).unwrap();
+        let mut obd = recording_obd(&root);
+        let (command, response) = atz();
+        obd.save_request(&command, &response);
+
+        assert_eq!(
+            fs::read(root.join("requests.json.torn.json")).unwrap(),
+            torn
+        );
+        let entries = parse_recording(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0]["request"], "ATI");
+        assert_eq!(entries[1]["request"], "ATZ");
+        assert!(obd.record_requests);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn replay_ignores_only_a_torn_final_line() {
+        let (root, mut obd) = fixture(json!([]));
+        fs::write(
+            root.join("requests.json"),
+            "{\"request\":\"ATI\",\"request_type\":\"ATCommand\",\"response\":\"ELM327\"}\n{\"requ",
+        )
+        .unwrap();
+        obd.replay_requests(true);
+        let response = obd.get_recorded_response(&Command::new_at(b"ATI"));
+        assert_eq!(response.raw_response.as_deref(), Some("ELM327"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Accepts `accept` bytes, then fails every write; records truncation.
+    struct FailingSink {
+        written: Vec<u8>,
+        accept: usize,
+        fail_truncate: bool,
+    }
+
+    impl Write for FailingSink {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            if self.accept == 0 {
+                return Err(std::io::Error::other("disk full"));
+            }
+            let n = buf.len().min(self.accept);
+            self.accept -= n;
+            self.written.extend_from_slice(&buf[..n]);
+            Ok(n)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl RecordingSink for FailingSink {
+        fn truncate_to(&mut self, len: u64) -> std::io::Result<()> {
+            if self.fail_truncate {
+                return Err(std::io::Error::other("read-only"));
+            }
+            self.written.truncate(len as usize);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn partial_write_is_truncated_back_to_the_last_valid_entry() {
+        let valid = b"{\"request\":\"ATI\"}\n".to_vec();
+        let mut sink = FailingSink {
+            written: valid.clone(),
+            accept: 5,
+            fail_truncate: false,
+        };
+        let error =
+            append_line(&mut sink, b"{\"request\":\"ATZ\"}\n", valid.len() as u64).unwrap_err();
+        assert!(error.contains("disk full") && error.contains("partial entry removed"));
+        assert_eq!(sink.written, valid);
+    }
+
+    #[test]
+    fn failed_truncation_after_partial_write_is_reported() {
+        let mut sink = FailingSink {
+            written: Vec::new(),
+            accept: 3,
+            fail_truncate: true,
+        };
+        let error = append_line(&mut sink, b"{\"request\":\"ATZ\"}\n", 0).unwrap_err();
+        assert!(error.contains("partial entry could not be removed: read-only"));
+    }
+
+    #[test]
+    fn in_place_corruption_with_same_length_and_mtime_is_detected_by_tail() {
+        let (root, _) = fixture(json!([]));
+        let path = root.join("requests.json");
+        fs::write(&path, "").unwrap();
+        let mut obd = recording_obd(&root);
+        let (command, response) = atz();
+        obd.save_request(&command, &response);
+
+        // Same inode, same length, same modification time: only the content
+        // differs, as a platform with coarse timestamps could observe. The
+        // writer must revalidate instead of appending to unvalidated content.
+        let len = fs::metadata(&path).unwrap().len() as usize;
+        let before = fs::metadata(&path).unwrap().modified().unwrap();
+        let mut corrupted = vec![b'#'; len - 1];
+        corrupted.push(b'\n');
+        let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        (&file).write_all(&corrupted).unwrap();
+        file.set_modified(before).unwrap();
+        drop(file);
+        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), before);
+
+        obd.save_request(&Command::new_at(b"ATE0"), &response);
         assert_eq!(fs::read(&path).unwrap(), corrupted);
         assert!(!obd.record_requests);
         fs::remove_dir_all(root).unwrap();
