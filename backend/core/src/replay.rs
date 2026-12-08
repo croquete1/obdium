@@ -139,8 +139,9 @@ struct ParsedRecording {
 
 /// Parses a recording in either format: the legacy JSON array or JSON Lines
 /// (one object per line). Blank content is an empty recording. In JSON Lines,
-/// only a final line without a terminating newline may be invalid: that is
-/// the trace of an interrupted append and is reported through `valid_len`.
+/// only a final line without a terminating newline, after at least one valid
+/// entry, may be invalid: that is the trace of an interrupted append and is
+/// reported through `valid_len`.
 /// Any other invalid content is an error.
 fn parse_recording_parts(contents: &[u8]) -> Result<ParsedRecording, String> {
     let first = contents.iter().find(|byte| !byte.is_ascii_whitespace());
@@ -162,7 +163,9 @@ fn parse_recording_parts(contents: &[u8]) -> Result<ParsedRecording, String> {
                 if !line.iter().all(u8::is_ascii_whitespace) {
                     match serde_json::from_slice::<Value>(line) {
                         Ok(value) if value.is_object() => entries.push(value),
-                        _ if !terminated => break,
+                        // A torn line is only plausible after a valid entry;
+                        // lone garbage is not a recording.
+                        _ if !terminated && !entries.is_empty() => break,
                         _ => return Err("recording line is not a valid entry".into()),
                     }
                 }
@@ -1091,5 +1094,20 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn lone_unterminated_garbage_is_not_an_empty_recording() {
+        assert!(parse_recording(b"not json").is_err());
+        let (root, _) = fixture(json!([]));
+        let path = root.join("requests.json");
+        fs::write(&path, b"not json").unwrap();
+        let mut obd = recording_obd(&root);
+        let (command, response) = atz();
+        obd.save_request(&command, &response);
+        assert!(!obd.is_recording());
+        assert_eq!(fs::read(&path).unwrap(), b"not json");
+        assert!(!root.join("requests.json.torn.json").exists());
+        fs::remove_dir_all(root).unwrap();
     }
 }
