@@ -2144,7 +2144,6 @@ dependencies = [
  "once_cell",
  "quick-xml",
  "rand",
- "regex",
  "serde",
  "serde_json",
  "serialport",
