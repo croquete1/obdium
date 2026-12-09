@@ -130,7 +130,7 @@ const dtcScanButton = document.getElementById("dtc-scan-button");
 dtcScanButton.addEventListener("click", async () => {
   await new Promise((r) => setTimeout(r, 500));
 
-  addNotification("TROUBLE CODES", "Scanned for diagnostic trouble codes.");
+  addNotification("TROUBLE CODES", "Requested a diagnostic trouble code scan.");
 
   emit("get-dtcs");
 });
