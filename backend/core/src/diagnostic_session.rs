@@ -6,6 +6,8 @@
 //! session until another probe, disconnect or failure clears it. Any failed
 //! request closes the session before another connection can be attempted.
 
+pub mod vehicle_scan;
+
 use crate::adapter_connection::{AdapterConnectionError, DtcRead, NativeReadError, VinRead};
 use crate::adapter_discovery::ConnectionTarget;
 use crate::custom_pid::{CustomPidDefinition, CustomPidRead, CustomPidReadError};

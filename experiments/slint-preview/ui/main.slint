@@ -191,6 +191,14 @@ struct SensorSupportRow {
     status: CapabilitySupportStatus,
 }
 
+export enum VehicleScanStatus {
+    none,
+    running,
+    complete,
+    interrupted,
+    timed-out,
+}
+
 export enum OemStatus {
     none,
     evaluated,
@@ -213,6 +221,21 @@ export enum OemRowKind {
     not-decoded,
     unreadable,
     truncated,
+    vin,
+    conflicting-vin,
+    warning-lamp-on,
+    warning-lamp-off,
+    generic-no-vin,
+    trouble-codes,
+    ecu-heading,
+    cache-new,
+    cache-unchanged,
+    cache-changed,
+    cache-expired,
+    cache-profiles-changed,
+    cache-forgotten,
+    cache-unavailable,
+    no-reply,
 }
 
 export struct OemRow {
@@ -357,6 +380,13 @@ export component PreviewWindow inherits Window {
     in property <bool> recording-summary-present: false;
     in property <OemStatus> oem-status-key: OemStatus.none;
     in property <[OemRow]> oem-rows: [];
+    in property <VehicleScanStatus> vehicle-scan-status-key: VehicleScanStatus.none;
+    in property <bool> vehicle-scan-age-present: false;
+    in property <string> vehicle-scan-age-value: "";
+    in property <[OemRow]> vehicle-scan-rows: [];
+    in-out property <bool> remember-capabilities: false;
+    in-out property <bool> identify-after-connect: false;
+    in property <string> capability-cache-status: "";
     in property <string> recording-entry-count: "0";
     in property <string> recording-non-empty-response-count: "0";
     in property <string> recording-empty-response-count: "0";
@@ -971,7 +1001,68 @@ export component PreviewWindow inherits Window {
         return "";
     }
 
-    pure function oem-row-text(row: OemRow) -> string {
+    pure function vehicle-scan-status-text(status: VehicleScanStatus) -> string {
+        if (status == VehicleScanStatus.running) {
+            return @tr("Identifying the vehicle…");
+        }
+        if (status == VehicleScanStatus.complete) {
+            return @tr("Identification complete. This is not a complete vehicle health report.");
+        }
+        if (status == VehicleScanStatus.interrupted) {
+            return @tr("The session ended first. Values below were read before that.");
+        }
+        if (status == VehicleScanStatus.timed-out) {
+            return @tr("Identification took too long and was cancelled");
+        }
+        return "";
+    }
+
+    public pure function oem-row-text(row: OemRow) -> string {
+        if (row.kind == OemRowKind.cache-new) {
+            return row.label + ": " + @tr("First time these capabilities were seen");
+        }
+        if (row.kind == OemRowKind.cache-unchanged) {
+            return row.label + ": " + @tr("Same capabilities as last time");
+        }
+        if (row.kind == OemRowKind.cache-changed) {
+            return row.label + ": " + @tr("Capabilities changed since last time");
+        }
+        if (row.kind == OemRowKind.cache-expired) {
+            return row.label + ": " + @tr("Remembered capabilities were too old and were replaced");
+        }
+        if (row.kind == OemRowKind.cache-profiles-changed) {
+            return row.label + ": " + @tr("OEM profiles changed since last time; remembered capabilities replaced");
+        }
+        if (row.kind == OemRowKind.cache-forgotten) {
+            return @tr("Remembered capabilities were forgotten");
+        }
+        if (row.kind == OemRowKind.cache-unavailable) {
+            return @tr("The capability memory could not be used; the diagnosis continues");
+        }
+        if (row.kind == OemRowKind.vin) {
+            return row.label + " | " + @tr("VIN") + ": " + row.value;
+        }
+        if (row.kind == OemRowKind.ecu-heading) {
+            return @tr("ECU") + " " + row.label;
+        }
+        if (row.kind == OemRowKind.trouble-codes) {
+            return row.value == "" ? row.label + " | " + @tr("No confirmed trouble codes reported") : row.label + " | " + @tr("Confirmed trouble codes") + ": " + row.value;
+        }
+        if (row.kind == OemRowKind.generic-no-vin) {
+            return @tr("No VIN was reported, so no OEM profile can be selected. Generic OBD values only.");
+        }
+        if (row.kind == OemRowKind.conflicting-vin) {
+            return @tr("ECUs reported different VINs. Generic OBD values only.");
+        }
+        if (row.kind == OemRowKind.warning-lamp-on) {
+            return row.label + " | " + @tr("Warning lamp on; trouble codes reported") + ": " + row.value;
+        }
+        if (row.kind == OemRowKind.warning-lamp-off) {
+            return row.label + " | " + @tr("Warning lamp off; trouble codes reported") + ": " + row.value;
+        }
+        if (row.kind == OemRowKind.no-reply) {
+            return row.label + ": " + @tr("No reply");
+        }
         if (row.kind == OemRowKind.selected) {
             return row.label + " | " + @tr("Selected profile") + ": " + row.value;
         }
@@ -1311,6 +1402,8 @@ export component PreviewWindow inherits Window {
     callback import-preferences();
     callback import-recording();
     callback apply-oem-profiles();
+    callback scan-vehicle();
+    callback forget-capabilities();
     callback restore-preferences();
     callback select-language(int);
 
@@ -2009,6 +2102,58 @@ export component PreviewWindow inherits Window {
                         if !root.native-active : Text {
                             text: @tr("Vehicle reads require a connected diagnostic session.");
                             color: WorkbenchTheme.foreground;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: @tr("Reads once the VIN, readiness and the standard values this vehicle supports. OEM profiles are only identified; their requests are not sent.");
+                            wrap: word-wrap;
+                        }
+                        Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("Identify vehicle");
+                            enabled: (root.workbench-page == 3) && root.probe-available;
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.scan-vehicle(); }
+                        }
+                        Text {
+                            text: root.vehicle-scan-status-text(root.vehicle-scan-status-key);
+                            wrap: word-wrap;
+                        }
+                        CheckBox {
+                            text: @tr("Identify the vehicle automatically after connecting");
+                            checked <=> root.identify-after-connect;
+                            enabled: root.workbench-page == 3;
+                            accessible-label: self.text;
+                        }
+                        CheckBox {
+                            text: @tr("Remember standard capabilities on this computer");
+                            checked <=> root.remember-capabilities;
+                            enabled: root.workbench-page == 3;
+                            accessible-label: self.text;
+                        }
+                        Text {
+                            text: @tr("Off by default. Stores a hash of the VIN, never the VIN, and is checked again in every session.");
+                            wrap: word-wrap;
+                        }
+                        Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("Forget remembered capabilities");
+                            enabled: root.workbench-page == 3;
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.forget-capabilities(); }
+                        }
+                        if root.capability-cache-status != "" : Text {
+                            text: root.capability-cache-status;
+                            wrap: word-wrap;
+                        }
+                        for row in root.vehicle-scan-rows : Text {
+                            text: root.oem-row-text(row);
+                            wrap: word-wrap;
+                        }
+                        if root.vehicle-scan-age-present : Text {
+                            text: @tr("Observation age") + ": " + root.vehicle-scan-age-value + " " + (root.vehicle-scan-age-value == "1" ? @tr("second ago") : @tr("seconds ago"));
                             wrap: word-wrap;
                         }
                         Text { text: @tr("ECU capabilities"); color: WorkbenchTheme.foreground; font-weight: 600; wrap: word-wrap; }

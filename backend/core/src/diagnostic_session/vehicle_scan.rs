@@ -1,0 +1,546 @@
+//! One bounded pass over the standard reads that the current vehicle supports.
+//! It only calls the session's existing read operations: no OEM request, no
+//! retry and no repeated polling.
+
+use super::{DiagnosticSession, DiagnosticSessionError, DiagnosticSessionPhase};
+use crate::capability_cache::ObservedEcu;
+use crate::dtc_transaction::DtcService;
+use crate::isotp::CanId;
+use crate::live_data::{LivePid, LiveRead};
+use crate::pid_support::EcuSource;
+use crate::pid_support::PidSupport;
+use crate::readiness::ReadinessRead;
+use crate::vin_transaction::VinValue;
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
+const SCAN_TIMEOUT: Duration = Duration::from_secs(90);
+const LIVE_PIDS: [LivePid; 8] = [
+    LivePid::EngineSpeed,
+    LivePid::VehicleSpeed,
+    LivePid::EngineLoad,
+    LivePid::CoolantTemperature,
+    LivePid::IntakeAirTemperature,
+    LivePid::ManifoldAbsolutePressure,
+    LivePid::MassAirFlow,
+    LivePid::ThrottlePosition,
+];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScanState {
+    #[default]
+    Idle,
+    Running,
+    Complete,
+    /// The session ended first. The report keeps what was read before that.
+    Interrupted,
+    TimedOut,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Step {
+    Probe,
+    /// Fresh capability evidence, for sessions that allow one read per probe.
+    Reprobe,
+    Vin,
+    Readiness,
+    Live(LivePid),
+    /// Confirmed codes, only after readiness reported at least one.
+    Dtcs,
+}
+
+impl Step {
+    fn is_available(self, session: &DiagnosticSession) -> bool {
+        match self {
+            Self::Probe | Self::Reprobe => session.can_probe(),
+            Self::Vin => session.can_read_vin(),
+            Self::Readiness => session.can_read_readiness(),
+            Self::Live(pid) => session.can_read_live(pid),
+            Self::Dtcs => session.can_read_dtcs(),
+        }
+    }
+}
+
+/// Evidence from one scan. It is never a complete vehicle health report.
+#[derive(Debug, Default)]
+pub struct ScanReport {
+    pub ecus: Vec<EcuSource>,
+    /// Protocol number and Mode 01 support (PIDs 01 to 20) from the probe.
+    pub protocol: Option<u8>,
+    pub capabilities: Vec<ObservedEcu>,
+    pub vins: Vec<(EcuSource, VinValue)>,
+    pub readiness: Option<ReadinessRead>,
+    pub live: Vec<LiveRead>,
+    /// Confirmed codes per ECU; `None` when they were not read.
+    pub trouble_codes: Option<Vec<(EcuSource, Vec<String>)>>,
+    pub updated_at: Option<Instant>,
+}
+
+impl ScanReport {
+    /// `None` when no ECU reported a VIN or when ECUs disagree.
+    pub fn vin(&self) -> Option<&str> {
+        let (_, first) = self.vins.first()?;
+        let same = self.vins.iter().all(|(_, vin)| vin == first);
+        same.then(|| first.as_str())
+    }
+}
+
+#[derive(Default)]
+pub struct VehicleScan {
+    state: ScanState,
+    current: Option<Step>,
+    queue: VecDeque<Step>,
+    deadline: Option<Instant>,
+    report: ScanReport,
+}
+
+impl VehicleScan {
+    pub fn state(&self) -> ScanState {
+        self.state
+    }
+
+    pub fn report(&self) -> &ScanReport {
+        &self.report
+    }
+
+    /// Start from a connected session, after one explicit user action.
+    pub fn start(
+        &mut self,
+        session: &mut DiagnosticSession,
+        now: Instant,
+    ) -> Result<(), DiagnosticSessionError> {
+        session.probe()?;
+        *self = Self {
+            state: ScanState::Running,
+            current: Some(Step::Probe),
+            deadline: now.checked_add(SCAN_TIMEOUT),
+            ..Self::default()
+        };
+        Ok(())
+    }
+
+    /// Call after every session poll. Returns whether the scan changed.
+    pub fn advance(&mut self, session: &mut DiagnosticSession, now: Instant) -> bool {
+        if self.state != ScanState::Running {
+            return false;
+        }
+        match session.phase() {
+            DiagnosticSessionPhase::Connected => {
+                self.collect(session, now);
+                self.state = match self.next(session) {
+                    Ok(true) => ScanState::Running,
+                    Ok(false) => ScanState::Complete,
+                    Err(_) => ScanState::Interrupted,
+                };
+                true
+            }
+            DiagnosticSessionPhase::Probing
+            | DiagnosticSessionPhase::ReadingVin
+            | DiagnosticSessionPhase::ReadingReadiness
+            | DiagnosticSessionPhase::ReadingLive
+            | DiagnosticSessionPhase::ReadingDtcs => {
+                if self.deadline.is_some_and(|deadline| now < deadline) {
+                    return false;
+                }
+                // Cancelling also suppresses the late result.
+                self.state = match session.cancel() {
+                    Ok(()) => ScanState::TimedOut,
+                    Err(_) => ScanState::Interrupted,
+                };
+                true
+            }
+            _ => {
+                self.state = ScanState::Interrupted;
+                true
+            }
+        }
+    }
+
+    fn collect(&mut self, session: &DiagnosticSession, now: Instant) {
+        match self.current.take() {
+            Some(Step::Probe) => {
+                if let Some(snapshot) = session.capabilities() {
+                    self.report.ecus = snapshot.sources().collect();
+                    self.report.protocol = Some(snapshot.protocol as u8);
+                    let supported = |source| {
+                        (0x01..=0x20)
+                            .filter(|pid| {
+                                snapshot.reported_pid_support(source, *pid)
+                                    == PidSupport::ReportedSupported
+                            })
+                            .collect()
+                    };
+                    self.report.capabilities = snapshot
+                        .sources()
+                        .map(|source| ObservedEcu {
+                            source,
+                            supported_pids: supported(source),
+                        })
+                        .collect();
+                }
+                if session.can_read_vin() {
+                    self.queue.push_back(Step::Vin);
+                }
+                if session.can_read_readiness() {
+                    self.queue.push_back(Step::Readiness);
+                }
+                let supported = LIVE_PIDS
+                    .into_iter()
+                    .filter(|pid| session.can_read_live(*pid));
+                self.queue.extend(supported.map(Step::Live));
+            }
+            Some(Step::Vin) => {
+                if let Some(read) = session.vin_read() {
+                    let replies = read.replies().iter();
+                    self.report.vins = replies
+                        .map(|reply| (reply.source(), reply.vin().clone()))
+                        .collect();
+                }
+            }
+            Some(Step::Readiness) => {
+                self.report.readiness = session.readiness_read().cloned();
+                let replies = self.report.readiness.iter().flat_map(|read| &read.replies);
+                // Read codes last, so a refusal cannot cost the earlier reads.
+                if replies.into_iter().any(|ecu| ecu.reported_dtc_count > 0) {
+                    self.queue.push_back(Step::Dtcs);
+                }
+            }
+            Some(Step::Dtcs) => {
+                self.report.trouble_codes = session.dtc_read().map(|read| {
+                    read.replies
+                        .iter()
+                        .map(|reply| {
+                            let source = match reply.ecu {
+                                CanId::Standard(id) => EcuSource::Can11(id),
+                                CanId::Extended(id) => EcuSource::Can29(id),
+                            };
+                            let codes = reply.codes.iter().map(|code| code.code.clone());
+                            (source, codes.collect())
+                        })
+                        .collect()
+                });
+            }
+            Some(Step::Live(_)) => self.report.live.extend(session.live_read().cloned()),
+            Some(Step::Reprobe) => {
+                // Never probe twice for the same read.
+                let readable = |step: &Step| step.is_available(session);
+                if !self.queue.front().is_some_and(readable) {
+                    self.queue.pop_front();
+                }
+            }
+            None => {}
+        }
+        self.report.updated_at = Some(now);
+    }
+
+    fn next(&mut self, session: &mut DiagnosticSession) -> Result<bool, DiagnosticSessionError> {
+        let Some(step) = self.queue.front().copied() else {
+            return Ok(false);
+        };
+        if !step.is_available(session) {
+            self.current = Some(Step::Reprobe);
+            session.probe()?;
+            return Ok(true);
+        }
+        self.current = self.queue.pop_front();
+        match self.current {
+            None => return Ok(false),
+            Some(Step::Probe | Step::Reprobe) => session.probe()?,
+            Some(Step::Vin) => session.read_vin()?,
+            Some(Step::Readiness) => session.read_readiness()?,
+            Some(Step::Live(pid)) => session.read_live(pid)?,
+            Some(Step::Dtcs) => session.read_dtcs(DtcService::Confirmed)?,
+        }
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{
+        CapabilitySnapshot, DiagnosticCompletion, DiagnosticRequest, DiagnosticResult,
+        DiagnosticWorkerClient, SubmitError,
+    };
+    use super::*;
+    use crate::adapter_connection::DtcRead;
+    use crate::dtc_transaction::decode_elm_dtc_transaction;
+    use crate::live_data::EcuLiveReading;
+    use crate::readiness::{decode_can_readiness_transaction, ReadinessReadStatus};
+    use crate::scalar::{Scalar, Unit};
+    use crate::vin_transaction::decode_elm_vin_transaction;
+    use std::cell::RefCell;
+    use std::io;
+    use std::rc::Rc;
+
+    const ECU: EcuSource = EcuSource::Can11(0x7e8);
+    const VIN_REPLY: &str = "7E8 10 14 49 02 01 54 53 54\r\
+        7E8 21 5A 5A 5A 41 42 31 43\r7E8 22 44 30 30 30 30 30 31";
+
+    /// Simulated vehicle: answers each typed request, or never answers.
+    struct Vehicle {
+        requests: Rc<RefCell<Vec<&'static str>>>,
+        pending: Option<DiagnosticResult>,
+        silent_vin: bool,
+        readiness: &'static str,
+        sequence: u64,
+    }
+
+    impl DiagnosticWorkerClient for Vehicle {
+        fn submit(&mut self, request: DiagnosticRequest) -> Result<u64, SubmitError> {
+            let (name, result) = match request {
+                DiagnosticRequest::Probe => {
+                    let snapshot = CapabilitySnapshot::from_offline_automatic_probe(
+                        "A6",
+                        "7E8 06 41 00 80 18 00 00",
+                    );
+                    ("probe", DiagnosticResult::Probe(Ok(snapshot.unwrap())))
+                }
+                DiagnosticRequest::ReadVin => {
+                    let read = decode_elm_vin_transaction(VIN_REPLY, &[ECU]).unwrap();
+                    ("vin", DiagnosticResult::Vin(Ok(read)))
+                }
+                DiagnosticRequest::ReadReadiness => {
+                    let raw = self.readiness;
+                    let read = ReadinessRead {
+                        status: ReadinessReadStatus::Observed,
+                        replies: decode_can_readiness_transaction(raw).unwrap(),
+                        missing_sources: Vec::new(),
+                        unsupported_sources: Vec::new(),
+                    };
+                    ("readiness", DiagnosticResult::Readiness(Ok(read)))
+                }
+                DiagnosticRequest::ReadLive(pid) => {
+                    let read = LiveRead {
+                        pid,
+                        readings: vec![EcuLiveReading {
+                            source: ECU,
+                            value: Scalar::new(0.0, Unit::RPM, None),
+                            payload: Vec::new(),
+                        }],
+                        missing_sources: Vec::new(),
+                    };
+                    ("live", DiagnosticResult::Live(Ok(read)))
+                }
+                DiagnosticRequest::ReadDtcs(DtcService::Confirmed) => {
+                    let replies =
+                        decode_elm_dtc_transaction("7E8 04 43 01 01 33", DtcService::Confirmed);
+                    let read = DtcRead {
+                        service: DtcService::Confirmed,
+                        replies: replies.unwrap(),
+                        missing_sources: Vec::new(),
+                    };
+                    ("dtcs", DiagnosticResult::Dtcs(Ok(read)))
+                }
+                other => panic!("unplanned request: {other:?}"),
+            };
+            self.requests.borrow_mut().push(name);
+            self.pending = (name != "vin" || !self.silent_vin).then_some(result);
+            self.sequence += 1;
+            Ok(self.sequence)
+        }
+
+        fn poll(&mut self) -> Result<Option<DiagnosticCompletion>, SubmitError> {
+            let now = Instant::now();
+            Ok(self.pending.take().map(|result| DiagnosticCompletion {
+                sequence: self.sequence,
+                started: now,
+                finished: now,
+                result,
+            }))
+        }
+
+        fn begin_shutdown(&mut self) {}
+
+        fn poll_shutdown(&mut self) -> io::Result<bool> {
+            Ok(true)
+        }
+    }
+
+    fn connected(silent_vin: bool) -> (DiagnosticSession, Rc<RefCell<Vec<&'static str>>>) {
+        connected_with(silent_vin, "7E8 06 41 01 00 01 01 00")
+    }
+
+    fn connected_with(
+        silent_vin: bool,
+        readiness: &'static str,
+    ) -> (DiagnosticSession, Rc<RefCell<Vec<&'static str>>>) {
+        let requests = Rc::new(RefCell::new(Vec::new()));
+        let mut session = DiagnosticSession::new();
+        session.worker = Some(Box::new(Vehicle {
+            requests: Rc::clone(&requests),
+            pending: None,
+            silent_vin,
+            readiness,
+            sequence: 0,
+        }));
+        session.phase = DiagnosticSessionPhase::Connected;
+        (session, requests)
+    }
+
+    #[test]
+    fn one_action_reads_only_what_the_vehicle_supports() {
+        let (mut session, requests) = connected(false);
+        let mut scan = VehicleScan::default();
+        let now = Instant::now();
+        scan.start(&mut session, now).unwrap();
+        for _ in 0..10 {
+            session.poll();
+            scan.advance(&mut session, now);
+        }
+        assert_eq!(scan.state(), ScanState::Complete);
+        // The simulated ECU supports only PIDs 01, 0C and 0D. The session
+        // consumes capability evidence on every read, so the scan re-probes
+        // once before each read; it never reads on stale evidence.
+        assert_eq!(
+            *requests.borrow(),
+            [
+                "probe",
+                "vin",
+                "probe",
+                "readiness",
+                "probe",
+                "live",
+                "probe",
+                "live"
+            ]
+        );
+        let report = scan.report();
+        assert_eq!(report.ecus, [ECU]);
+        assert_eq!(report.protocol, Some(6));
+        assert_eq!(report.capabilities[0].supported_pids, [0x01, 0x0c, 0x0d]);
+        assert_eq!(report.vin(), Some("TSTZZZAB1CD000001"));
+        assert!(report.readiness.is_some());
+        assert_eq!(report.live.len(), 2);
+        assert_eq!(report.live[0].readings[0].value.value, 0.0);
+    }
+
+    /// F23.08: one action, profile selection and capability memory together.
+    #[test]
+    fn identification_selects_a_profile_and_compares_sessions() {
+        use crate::capability_cache::{CacheComparison, CapabilityCache};
+        use crate::oem_offline::OemPackage;
+        let registry = serde_json::json!({"version": 1, "profiles": [{
+            "id": "simulated", "source": "synthetic", "revision": "1", "license": "GPL-3.0",
+            "sha256": "0".repeat(64),
+            "vins": [{"patterns": ["TSTZZZAB?????????"]}],
+            "ecus": [{"request": "7E0", "software": ["*"]}]
+        }]});
+        let registry = serde_json::to_vec(&registry).unwrap();
+        let package = OemPackage::new(&registry, Vec::new()).unwrap();
+        let mut cache = CapabilityCache::default();
+        let sessions = [(1, CacheComparison::New), (2, CacheComparison::Unchanged)];
+        for (session_number, expected) in sessions {
+            let (mut session, requests) = connected(false);
+            let mut scan = VehicleScan::default();
+            let now = Instant::now();
+            scan.start(&mut session, now).unwrap();
+            for _ in 0..10 {
+                session.poll();
+                scan.advance(&mut session, now);
+            }
+            assert_eq!(scan.state(), ScanState::Complete);
+            // Only standard OBD requests, never an OEM one.
+            assert!(requests.borrow().iter().all(|name| *name != "custom"));
+            let report = scan.report();
+            let vin = report.vin().unwrap();
+            assert_eq!(package.select(vin, ECU, None), Ok("simulated"));
+            let protocol = report.protocol.unwrap();
+            let observed = &report.capabilities;
+            let compared = cache.compare_and_store(vin, protocol, observed, session_number);
+            assert_eq!(compared, [(ECU, expected)]);
+        }
+    }
+
+    #[test]
+    fn reported_trouble_codes_are_read_last_and_only_when_reported() {
+        // Warning lamp on, one confirmed code reported by readiness.
+        let (mut session, requests) = connected_with(false, "7E8 06 41 01 81 01 01 00");
+        let mut scan = VehicleScan::default();
+        let now = Instant::now();
+        scan.start(&mut session, now).unwrap();
+        for _ in 0..20 {
+            session.poll();
+            scan.advance(&mut session, now);
+        }
+        assert_eq!(scan.state(), ScanState::Complete);
+        assert_eq!(requests.borrow().last(), Some(&"dtcs"));
+        let codes = scan.report().trouble_codes.as_ref().unwrap();
+        assert_eq!(codes[0].0, ECU);
+        assert_eq!(codes[0].1, ["P0133"]);
+        // Without reported codes, Mode 03 is never requested.
+        let (mut session, requests) = connected(false);
+        let mut scan = VehicleScan::default();
+        scan.start(&mut session, now).unwrap();
+        for _ in 0..20 {
+            session.poll();
+            scan.advance(&mut session, now);
+        }
+        assert!(!requests.borrow().contains(&"dtcs"));
+        assert!(scan.report().trouble_codes.is_none());
+    }
+
+    #[test]
+    fn deadline_cancels_the_scan_and_keeps_earlier_evidence() {
+        let (mut session, requests) = connected(true);
+        let mut scan = VehicleScan::default();
+        let now = Instant::now();
+        scan.start(&mut session, now).unwrap();
+        session.poll();
+        assert!(scan.advance(&mut session, now));
+        assert!(!scan.advance(&mut session, now));
+        assert!(scan.advance(&mut session, now + SCAN_TIMEOUT));
+        assert_eq!(scan.state(), ScanState::TimedOut);
+        assert_eq!(session.phase(), DiagnosticSessionPhase::Stopping);
+        assert_eq!(*requests.borrow(), ["probe", "vin"]);
+        assert_eq!(scan.report().ecus, [ECU]);
+        assert_eq!(scan.report().vin(), None);
+    }
+
+    #[test]
+    fn lost_capability_evidence_is_probed_once_before_the_next_read() {
+        let (mut session, requests) = connected(false);
+        let mut scan = VehicleScan::default();
+        let now = Instant::now();
+        scan.start(&mut session, now).unwrap();
+        for _ in 0..10 {
+            session.poll();
+            if requests.borrow().len() == 2 {
+                session.capabilities = None;
+            }
+            scan.advance(&mut session, now);
+        }
+        assert_eq!(scan.state(), ScanState::Complete);
+        assert_eq!(
+            *requests.borrow(),
+            [
+                "probe",
+                "vin",
+                "probe",
+                "readiness",
+                "probe",
+                "live",
+                "probe",
+                "live"
+            ]
+        );
+        // Lost evidence costs exactly one probe: never two in a row.
+        assert!(!requests
+            .borrow()
+            .windows(2)
+            .any(|pair| pair == ["probe", "probe"]));
+        assert!(scan.report().vin().is_some());
+    }
+
+    #[test]
+    fn user_cancellation_interrupts_the_scan() {
+        let (mut session, requests) = connected(false);
+        let mut scan = VehicleScan::default();
+        let now = Instant::now();
+        assert!(scan.start(&mut session, now).is_ok());
+        session.cancel().unwrap();
+        assert!(scan.advance(&mut session, now));
+        assert_eq!(scan.state(), ScanState::Interrupted);
+        assert_eq!(*requests.borrow(), ["probe"]);
+        assert!(scan.start(&mut session, now).is_err());
+    }
+}
