@@ -85,6 +85,12 @@ pub struct YearFilter {
 }
 
 impl YearFilter {
+    /// A closed range shorter than one 30-year VIN year cycle.
+    pub fn is_bounded(&self) -> bool {
+        matches!((self.from, self.to), (Some(from), Some(to)) if from <= to && to - from < 30)
+            && self.years.is_empty()
+    }
+
     pub fn contains(&self, year: u16) -> bool {
         let in_range = match (self.from, self.to) {
             (Some(from), Some(to)) if from <= to => (from..=to).contains(&year),

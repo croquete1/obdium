@@ -12,6 +12,10 @@ import { DatabaseSync } from "node:sqlite";
 const FIRST_YEAR = 2008; // CAN is mandatory for OBD in the United States.
 const MAX_ITEMS = 256;
 const MODEL_ELEMENT = 28;
+// Makes whose VIN position 10 holds the model year in European VINs too, with
+// the model code at positions 7 and 8. Sources: the manufacturer VIN guides
+// filed with NHTSA (vpic.nhtsa.dot.gov/mid) and independent decoders.
+const EUROPEAN_YEAR_MAKES = new Set(["VOLKSWAGEN", "AUDI", "PORSCHE"]);
 const [database, output, ...repositories] = process.argv.slice(2);
 const vpic = new DatabaseSync(database, { readOnly: true });
 const github = (path, ...options) =>
@@ -67,6 +71,7 @@ const expand = (sets) =>
 // Patterns that identify only this model, grouped by their model years.
 function vinGroups(model) {
   const years = new Map();
+  const european = new Map();
   for (const row of schemas.all(String(model.id), model.makeId)) {
     if (row.wmi.length !== 3 || (row.last ?? Infinity) < FIRST_YEAR) continue;
     const all = patterns.all(row.schema);
@@ -77,6 +82,18 @@ function vinGroups(model) {
       const sets = positions(keys);
       if (!sets || other.some((candidate) => overlaps(sets, candidate))) continue;
       const key = `${Math.max(row.first, FIRST_YEAR)}-${row.last ?? ""}`;
+      const euKey = `${Math.max(row.first, FIRST_YEAR)}-${row.last ?? row.first}`;
+      const code = sets.slice(3, 5);
+      const filler = new Set(["Z"]);
+      const europe = [filler, filler, filler, ...code];
+      const unique = code.every(Boolean) && !other.some((candidate) => overlaps(europe, candidate));
+      if (EUROPEAN_YEAR_MAKES.has(model.make.toUpperCase()) && row.wmi[0] === "W" && unique) {
+        const group = european.get(euKey) ?? new Set();
+        for (const text of expand([null, null, null, ...code]).map((t) => t.slice(3))) {
+          if (!text.includes("?")) group.add(`${row.wmi}ZZZ${text}?????????`);
+        }
+        european.set(euKey, group);
+      }
       const group = years.get(key) ?? new Set();
       for (const text of expand(sets)) {
         if (/[^?Z]/.test(text)) group.add(`${row.wmi}${text}?????????`);
@@ -84,7 +101,7 @@ function vinGroups(model) {
       years.set(key, group);
     }
   }
-  return years;
+  return { years, european };
 }
 
 // Complete response length of one recorded ISO-TP reply with an 11-bit header.
@@ -125,7 +142,7 @@ const profiles = [];
 for (const repository of repositories) {
   const name = plain(repository);
   const model = models.find((entry) => plain(entry.make + entry.model) === name);
-  const groups = model ? vinGroups(model) : new Map();
+  const { years: groups, european } = model ? vinGroups(model) : { years: new Map(), european: new Map() };
   const { revision, file, lengths } = definition(repository);
   const ecus = new Map();
   for (const { hdr, rax, cmd, eax } of JSON.parse(file).commands) {
@@ -139,7 +156,16 @@ for (const repository of repositories) {
     .map(([years, found]) => {
       const [from, to] = years.split("-").map(Number);
       return { patterns: [...found].sort(), model_years: to ? { from, to } : { from } };
-    });
+    })
+    .concat(
+      [...european]
+        .filter(([years, found]) => found.size > 0 && found.size <= MAX_ITEMS)
+        .map(([years, found]) => {
+          const [from, to] = years.split("-").map(Number);
+          return { patterns: [...found].sort(), model_years: { from, to }, year_from_vin: true };
+        })
+        .filter(({ model_years: { from, to } }) => to - from < 30),
+    );
   if (addresses.length > 0 && vins.length > 0) {
     profiles.push({
       id: repository,
