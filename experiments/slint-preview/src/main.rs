@@ -15,7 +15,7 @@ use obdium::preview_services::{session, worker};
 use obdium::scalar::UnitPreferences;
 use obdium::vin_transaction::VinReadStatus;
 use obdium::{RuntimePaths, OBD};
-use ports::{format_names, format_target, prepare_target, PortScan, ScanPoll};
+use ports::{format_names, format_target, prepare_target, PortScan, PortScanError, ScanPoll};
 use preferences::{PreferencesError, PreferencesStore, UiLanguage};
 use session::{Permit, PreviewSession};
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
@@ -52,28 +52,24 @@ impl UiLanguage {
         }
     }
 
-    fn selected_status(self) -> &'static str {
+    fn selected_status(self) -> UiStatus {
         match self {
-            Self::English => "Language saved: English.",
-            Self::PortuguesePortugal => "Idioma guardado: Português (Portugal).",
+            Self::English => UiStatus::LanguageEnglishSaved,
+            Self::PortuguesePortugal => UiStatus::LanguagePortugueseSaved,
         }
     }
 
-    fn temporary_status(self) -> &'static str {
+    fn temporary_status(self) -> UiStatus {
         match self {
-            Self::English => "Language changed for this session; it could not be saved.",
-            Self::PortuguesePortugal => {
-                "Idioma alterado nesta sessão; não foi possível guardar a preferência."
-            }
+            Self::English => UiStatus::LanguageEnglishTemporary,
+            Self::PortuguesePortugal => UiStatus::LanguagePortugueseTemporary,
         }
     }
 
-    fn failed_status(self) -> &'static str {
+    fn failed_status(self) -> UiStatus {
         match self {
-            Self::English => "Language could not be changed; the previous language remains active.",
-            Self::PortuguesePortugal => {
-                "Não foi possível alterar o idioma; mantém-se o idioma anterior."
-            }
+            Self::English => UiStatus::LanguageEnglishChangeFailed,
+            Self::PortuguesePortugal => UiStatus::LanguagePortugueseChangeFailed,
         }
     }
 }
@@ -87,21 +83,17 @@ fn apply_ui_language(
     Ok(())
 }
 
-fn language_load_status(error: PreferencesError) -> &'static str {
+fn language_load_status(error: PreferencesError) -> UiStatus {
     match error {
         PreferencesError::TooLarge
         | PreferencesError::Malformed
         | PreferencesError::UnsupportedVersion
         | PreferencesError::InvalidValues
-        | PreferencesError::CorruptSavedState => {
-            "Saved language preference is invalid; its file was preserved. English is active."
-        }
+        | PreferencesError::CorruptSavedState => UiStatus::LanguageSavedPreferenceInvalid,
         PreferencesError::Read
         | PreferencesError::StorageUnavailable
         | PreferencesError::BackupUnavailable
-        | PreferencesError::Write => {
-            "Could not load the saved language. English is active until it can be recovered."
-        }
+        | PreferencesError::Write => UiStatus::LanguageSavedPreferenceUnavailable,
     }
 }
 
@@ -117,9 +109,164 @@ fn verify_bundled_translation(
     Ok(())
 }
 
+fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Error> {
+    apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
+    ui.set_native_status_key(UiStatus::NativeDisconnected);
+    ui.set_demo_status_key(UiStatus::DemoStopped);
+    ui.set_preferences_status_key(UiStatus::PreferencesSnapshotLoaded);
+    ui.set_language_status_key(UiStatus::LanguagePortugueseSaved);
+    ui.set_port_count(2);
+    ui.set_port_status_key(UiStatus::PortScanComplete);
+    if ui.get_native_status().as_str()
+        != "Sessão nativa: desligada; não foi observada comunicação com o veículo"
+        || ui.get_demo_status().as_str() != "Demonstração parada"
+        || ui.get_preferences_status().as_str() != "Conjunto de preferências carregado"
+        || ui.get_language_status().as_str() != "Idioma guardado: Português (Portugal)"
+        || ui.get_port_status().as_str()
+            != "Pesquisa de portas série concluída: 2 resultado(s); adaptador e veículo não verificados."
+    {
+        return Err(io::Error::other("PT-PT dynamic status smoke failed"));
+    }
+    ui.set_native_status_key(UiStatus::NativeUnresolvedLiveScale);
+    if ui.get_native_status().as_str()
+        != "A medição está indisponível até ser verificada a escala específica da ECU."
+    {
+        return Err(io::Error::other("PT-PT scale status smoke failed"));
+    }
+    ui.set_native_status_source("CAN 7E8".into());
+    ui.set_native_status_code("0x78".into());
+    ui.set_native_status_key(UiStatus::NativeFailureNegativeResponse);
+    if ui.get_native_status().as_str()
+        != "CAN 7E8 devolveu uma resposta negativa (código 0x78); resultado descartado."
+    {
+        return Err(io::Error::other(
+            "PT-PT negative response status smoke failed",
+        ));
+    }
+    ui.set_native_session_closed(false);
+    ui.set_native_status_key(UiStatus::NativeFailureTimedOut);
+    if ui.get_native_status().as_str()
+        != "Tempo limite da operação de diagnóstico excedido; resultado descartado. A encerrar a sessão do adaptador…"
+    {
+        return Err(io::Error::other("PT-PT closing status smoke failed"));
+    }
+    ui.set_native_status_key(UiStatus::NativeDisconnected);
+
+    apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
+    if ui.get_native_status().as_str()
+        != "Native session: disconnected; no vehicle communication observed"
+        || ui.get_demo_status().as_str() != "Demo stopped"
+        || ui.get_preferences_status().as_str() != "Preference snapshot loaded"
+        || ui.get_language_status().as_str() != "Language saved: Portuguese (Portugal)"
+        || ui.get_port_status().as_str()
+            != "Serial-port scan complete: 2 result(s); adapter and vehicle remain unverified."
+    {
+        return Err(io::Error::other("English dynamic status smoke failed"));
+    }
+    ui.set_native_status_key(UiStatus::NativeUnresolvedLiveScale);
+    if ui.get_native_status().as_str()
+        != "Measurement is unavailable until its ECU-specific scale is verified"
+    {
+        return Err(io::Error::other("English scale status smoke failed"));
+    }
+
+    ui.set_native_status_key(UiStatus::NativeFailureNegativeResponse);
+    if ui.get_native_status().as_str()
+        != "CAN 7E8 returned a negative response (code 0x78); result discarded."
+    {
+        return Err(io::Error::other(
+            "English negative response status smoke failed",
+        ));
+    }
+    // A failure must not claim closure while cleanup is still running.
+    for (status, closing, closed) in [
+        (
+            UiStatus::NativeFailureTransport,
+            "Diagnostic transport failed; the result was discarded. Closing the adapter session…",
+            "Diagnostic transport failed; the result was discarded. Session closed.",
+        ),
+        (
+            UiStatus::NativeFailureTimedOut,
+            "Diagnostic operation timed out; result discarded. Closing the adapter session…",
+            "Diagnostic operation timed out; result discarded. Session closed.",
+        ),
+        (
+            UiStatus::NativeFailureWorkerBusy,
+            "Native diagnostic worker was busy. Closing the adapter session…",
+            "Native diagnostic worker was busy. Session closed.",
+        ),
+        (
+            UiStatus::NativeFailureStaleResponse,
+            "Late or mismatched response discarded. Closing the adapter session…",
+            "Late or mismatched response discarded. Session closed.",
+        ),
+    ] {
+        ui.set_native_status_key(status);
+        ui.set_native_session_closed(false);
+        if ui.get_native_status().as_str() != closing {
+            return Err(io::Error::other("closing status claimed closure"));
+        }
+        ui.set_native_session_closed(true);
+        if ui.get_native_status().as_str() != closed {
+            return Err(io::Error::other("closed status smoke failed"));
+        }
+    }
+    ui.set_native_session_closed(false);
+    ui.set_native_status_source("".into());
+    ui.set_native_status_code("".into());
+    ui.set_native_status_key(UiStatus::NativeDisconnected);
+    ui.set_demo_status_key(UiStatus::None);
+    ui.set_preferences_status_key(UiStatus::PreferencesStorageUnavailable);
+    ui.set_language_status_key(UiStatus::None);
+    ui.set_port_count(0);
+    ui.set_port_status_key(UiStatus::PortNotScanned);
+    Ok(())
+}
+
 #[cfg(test)]
 mod localization_tests {
-    use super::UiLanguage;
+    use super::{
+        language_load_status, native_session_status, preferences_error_status,
+        session_error_status, UiLanguage, UiStatus,
+    };
+    use crate::preferences::PreferencesError;
+    use obdium::diagnostic_session::{DiagnosticSessionError, DiagnosticSessionNotice};
+
+    #[test]
+    fn correlated_failures_keep_ecu_and_service_evidence() {
+        use obdium::diagnostic_session::DiagnosticSessionFailure;
+        use obdium::pid_support::EcuSource;
+
+        let (status, source, code, expected) =
+            super::native_failure_status(DiagnosticSessionFailure::NegativeResponse {
+                source: EcuSource::Can11(0x7E8),
+                code: 0x78,
+            });
+        assert_eq!(status, UiStatus::NativeFailureNegativeResponse);
+        assert_eq!(source, "CAN 7E8");
+        assert_eq!(code, "0x78");
+        assert!(expected.is_empty());
+
+        let (status, source, code, expected) =
+            super::native_failure_status(DiagnosticSessionFailure::UnexpectedService {
+                source: EcuSource::Can11(0x7E9),
+                expected: 0x49,
+                actual: 0x41,
+            });
+        assert_eq!(status, UiStatus::NativeFailureUnexpectedService);
+        assert_eq!(source, "CAN 7E9");
+        assert_eq!(code, "0x41");
+        assert_eq!(expected, "0x49");
+
+        let (status, source, code, expected) =
+            super::native_failure_status(DiagnosticSessionFailure::NoData);
+        assert_eq!(status, UiStatus::NativeFailureNoData);
+        assert!(source.is_empty() && code.is_empty() && expected.is_empty());
+        assert_eq!(
+            session_error_status(DiagnosticSessionError::CapabilityProbeRequired),
+            UiStatus::NativeCapabilityProbeRequired
+        );
+    }
 
     #[test]
     fn language_selector_accepts_only_bundled_options() {
@@ -132,13 +279,160 @@ mod localization_tests {
             assert_eq!(UiLanguage::from_index(index), None);
         }
     }
+
+    #[test]
+    fn preference_errors_map_to_generic_localizable_statuses() {
+        let cases = [
+            (
+                PreferencesError::TooLarge,
+                UiStatus::PreferencesFileTooLarge,
+            ),
+            (PreferencesError::Read, UiStatus::PreferencesReadFailed),
+            (PreferencesError::Malformed, UiStatus::PreferencesMalformed),
+            (
+                PreferencesError::UnsupportedVersion,
+                UiStatus::PreferencesVersionUnsupported,
+            ),
+            (
+                PreferencesError::InvalidValues,
+                UiStatus::PreferencesValuesInvalid,
+            ),
+            (
+                PreferencesError::CorruptSavedState,
+                UiStatus::PreferencesSnapshotCorrupt,
+            ),
+            (
+                PreferencesError::StorageUnavailable,
+                UiStatus::PreferencesStorageUnavailable,
+            ),
+            (
+                PreferencesError::BackupUnavailable,
+                UiStatus::PreferencesBackupUnavailable,
+            ),
+            (PreferencesError::Write, UiStatus::PreferencesWriteFailed),
+        ];
+        for (error, expected) in cases {
+            assert_eq!(preferences_error_status(error), expected);
+        }
+    }
+
+    #[test]
+    fn saved_language_errors_do_not_expose_storage_details() {
+        assert_eq!(
+            language_load_status(PreferencesError::CorruptSavedState),
+            UiStatus::LanguageSavedPreferenceInvalid
+        );
+        assert_eq!(
+            language_load_status(PreferencesError::Read),
+            UiStatus::LanguageSavedPreferenceUnavailable
+        );
+    }
+
+    #[test]
+    fn diagnostic_notices_and_errors_map_to_typed_ui_statuses() {
+        let notices = [
+            (DiagnosticSessionNotice::Idle, UiStatus::NativeDisconnected),
+            (
+                DiagnosticSessionNotice::Disconnected,
+                UiStatus::NativeDisconnected,
+            ),
+            (
+                DiagnosticSessionNotice::Connecting,
+                UiStatus::NativeConnecting,
+            ),
+            (
+                DiagnosticSessionNotice::ConnectedNeedsProbe,
+                UiStatus::NativeConnectedNeedsProbe,
+            ),
+            (DiagnosticSessionNotice::Probing, UiStatus::NativeProbing),
+            (
+                DiagnosticSessionNotice::ProbeComplete,
+                UiStatus::NativeProbeComplete,
+            ),
+            (
+                DiagnosticSessionNotice::ProtocolUnsupported,
+                UiStatus::NativeProbeUnsupportedProtocol,
+            ),
+            (DiagnosticSessionNotice::Reading, UiStatus::NativeReading),
+            (
+                DiagnosticSessionNotice::ReadComplete,
+                UiStatus::NativeReadComplete,
+            ),
+            (
+                DiagnosticSessionNotice::Disconnecting,
+                UiStatus::NativeDisconnecting,
+            ),
+            (
+                DiagnosticSessionNotice::CleaningUp,
+                UiStatus::NativeDisconnecting,
+            ),
+            (
+                DiagnosticSessionNotice::OperationFailed,
+                UiStatus::NativeOperationFailed,
+            ),
+            (
+                DiagnosticSessionNotice::Cancelling,
+                UiStatus::NativeCancelling,
+            ),
+            (
+                DiagnosticSessionNotice::WaitingForShutdown,
+                UiStatus::NativeWaitingForShutdown,
+            ),
+            (
+                DiagnosticSessionNotice::WorkerUnavailable,
+                UiStatus::NativeWorkerUnavailable,
+            ),
+        ];
+        for (notice, expected) in notices {
+            assert_eq!(native_session_status(notice), expected);
+        }
+
+        let errors = [
+            (
+                DiagnosticSessionError::InvalidState,
+                UiStatus::NativeInvalidState,
+            ),
+            (DiagnosticSessionError::Busy, UiStatus::NativeBusy),
+            (
+                DiagnosticSessionError::WorkerUnavailable,
+                UiStatus::NativeWorkerUnavailable,
+            ),
+            (
+                DiagnosticSessionError::SequenceExhausted,
+                UiStatus::NativeSequenceExhausted,
+            ),
+            (
+                DiagnosticSessionError::MissingCapabilitySnapshot,
+                UiStatus::NativeMissingCapabilitySnapshot,
+            ),
+            (
+                DiagnosticSessionError::UnsupportedProtocol,
+                UiStatus::NativeUnsupportedProtocol,
+            ),
+            (
+                DiagnosticSessionError::UnsupportedMeasurement,
+                UiStatus::NativeUnsupportedMeasurement,
+            ),
+            (
+                DiagnosticSessionError::UnresolvedLiveScale,
+                UiStatus::NativeUnresolvedLiveScale,
+            ),
+            (
+                DiagnosticSessionError::UnsupportedReadiness,
+                UiStatus::NativeUnsupportedReadiness,
+            ),
+        ];
+        for (error, expected) in errors {
+            assert_eq!(session_error_status(error), expected);
+        }
+    }
 }
 
-fn core_status(core: &OBD) -> &'static str {
+fn core_status(core: &OBD) -> UiStatus {
     if core.is_connected() {
-        "Core: unexpected connected state"
+        UiStatus::CoreUnexpectedConnected
     } else {
-        "Core: initialized, disconnected"
+        UiStatus::CoreDisconnected
     }
 }
 
@@ -201,140 +495,75 @@ fn render_session(ui: &PreviewWindow, state: &PreviewSession) {
     ui.set_diagnostic_preview(preview.into());
 }
 
-fn native_session_status(session: &DiagnosticSession) -> String {
-    if let Some(failure) = session.failure() {
-        // A failure starts fail-closed cleanup; the session is closed only
-        // once the worker has stopped and the phase is Disconnected.
-        let closed = session.phase() == DiagnosticSessionPhase::Disconnected;
-        return failure_status(failure, closed);
-    }
-    notice_status(session.notice())
-}
-
-/// Close-state suffix for failures that end the session. Never claims a
-/// closed session before shutdown has been observed.
-fn closure_status(base: &str, session_closed: bool) -> String {
-    if session_closed {
-        format!("{base} Session closed.")
-    } else {
-        format!("{base} Closing the adapter session…")
-    }
-}
-
-fn failure_status(failure: DiagnosticSessionFailure, session_closed: bool) -> String {
-    {
-        match failure {
-            DiagnosticSessionFailure::ConnectionFailed => {
-                "Adapter connection failed; ECU communication was not established.".into()
-            }
-            DiagnosticSessionFailure::InvalidConnection => {
-                "Adapter connection request was rejected; validate the selection again.".into()
-            }
-            DiagnosticSessionFailure::AdapterUnavailable => {
-                "Selected adapter is no longer available.".into()
-            }
-            DiagnosticSessionFailure::Disconnected => {
-                "Adapter is disconnected; probe capabilities before reading.".into()
-            }
-            DiagnosticSessionFailure::ProbeRequired => {
-                "Capability probe required; no diagnostic result was accepted.".into()
-            }
-            DiagnosticSessionFailure::UnsupportedProtocol => {
-                "Native reads support classic CAN only.".into()
-            }
-            DiagnosticSessionFailure::UnsupportedMeasurement => {
-                "This ECU did not report the measurement as supported.".into()
-            }
-            DiagnosticSessionFailure::UnresolvedLiveScale => {
-                "Measurement is unavailable until its ECU-specific scale is verified.".into()
-            }
-            DiagnosticSessionFailure::NoData => {
-                "Adapter or ECU reported NO DATA; no zero value was recorded.".into()
-            }
-            DiagnosticSessionFailure::TransportFailure => closure_status(
-                "Diagnostic transport failed; the result was discarded.",
-                session_closed,
-            ),
-            DiagnosticSessionFailure::NegativeResponse { source, code } => format!(
-                "{} returned a negative response (code 0x{code:02X}); result discarded.",
-                diagnostic_view::source_text(source)
-            ),
-            DiagnosticSessionFailure::UnexpectedSource(source) => format!(
-                "Unexpected ECU {}; response rejected.",
-                diagnostic_view::source_text(source)
-            ),
-            DiagnosticSessionFailure::UnexpectedService {
-                source,
-                expected,
-                actual,
-            } => format!(
-                "{} returned service 0x{actual:02X}; expected 0x{expected:02X}. Response rejected.",
-                diagnostic_view::source_text(source)
-            ),
-            DiagnosticSessionFailure::InvalidPayload(source) => format!(
-                "{} response payload failed validation; result discarded.",
-                diagnostic_view::source_text(source)
-            ),
-            DiagnosticSessionFailure::InvalidResponse => {
-                "Diagnostic response could not be validated; result discarded.".into()
-            }
-            DiagnosticSessionFailure::TimedOut => closure_status(
-                "Diagnostic operation timed out; result discarded.",
-                session_closed,
-            ),
-            DiagnosticSessionFailure::WorkerUnavailable => {
-                "Native diagnostic worker unavailable; no result is current.".into()
-            }
-            DiagnosticSessionFailure::WorkerBusy => {
-                closure_status("Native diagnostic worker was busy.", session_closed)
-            }
-            DiagnosticSessionFailure::RequestLimitReached => {
-                "Diagnostic request limit reached; reconnect required.".into()
-            }
-            DiagnosticSessionFailure::StaleResponse => {
-                closure_status("Late or mismatched response discarded.", session_closed)
-            }
+fn native_failure_status(failure: DiagnosticSessionFailure) -> (UiStatus, String, String, String) {
+    let mut source_text = String::new();
+    let mut code_text = String::new();
+    let mut expected_text = String::new();
+    let status = match failure {
+        DiagnosticSessionFailure::ConnectionFailed => UiStatus::NativeFailureConnection,
+        DiagnosticSessionFailure::InvalidConnection => UiStatus::NativeFailureInvalidConnection,
+        DiagnosticSessionFailure::AdapterUnavailable => UiStatus::NativeFailureAdapterUnavailable,
+        DiagnosticSessionFailure::Disconnected => UiStatus::NativeFailureDisconnected,
+        DiagnosticSessionFailure::ProbeRequired => UiStatus::NativeFailureProbeRequired,
+        DiagnosticSessionFailure::UnsupportedProtocol => UiStatus::NativeFailureUnsupportedProtocol,
+        DiagnosticSessionFailure::UnsupportedMeasurement => {
+            UiStatus::NativeFailureUnsupportedMeasurement
         }
-    }
+        DiagnosticSessionFailure::UnresolvedLiveScale => UiStatus::NativeFailureUnresolvedScale,
+        DiagnosticSessionFailure::NoData => UiStatus::NativeFailureNoData,
+        DiagnosticSessionFailure::TransportFailure => UiStatus::NativeFailureTransport,
+        DiagnosticSessionFailure::NegativeResponse { source, code } => {
+            source_text = diagnostic_view::source_text(source);
+            code_text = format!("0x{code:02X}");
+            UiStatus::NativeFailureNegativeResponse
+        }
+        DiagnosticSessionFailure::UnexpectedSource(source) => {
+            source_text = diagnostic_view::source_text(source);
+            UiStatus::NativeFailureUnexpectedSource
+        }
+        DiagnosticSessionFailure::UnexpectedService {
+            source,
+            expected,
+            actual,
+        } => {
+            source_text = diagnostic_view::source_text(source);
+            code_text = format!("0x{actual:02X}");
+            expected_text = format!("0x{expected:02X}");
+            UiStatus::NativeFailureUnexpectedService
+        }
+        DiagnosticSessionFailure::InvalidPayload(source) => {
+            source_text = diagnostic_view::source_text(source);
+            UiStatus::NativeFailureInvalidPayload
+        }
+        DiagnosticSessionFailure::InvalidResponse => UiStatus::NativeFailureInvalidResponse,
+        DiagnosticSessionFailure::TimedOut => UiStatus::NativeFailureTimedOut,
+        DiagnosticSessionFailure::WorkerUnavailable => UiStatus::NativeFailureWorkerUnavailable,
+        DiagnosticSessionFailure::WorkerBusy => UiStatus::NativeFailureWorkerBusy,
+        DiagnosticSessionFailure::RequestLimitReached => UiStatus::NativeFailureRequestLimit,
+        DiagnosticSessionFailure::StaleResponse => UiStatus::NativeFailureStaleResponse,
+    };
+    (status, source_text, code_text, expected_text)
 }
 
-fn notice_status(notice: DiagnosticSessionNotice) -> String {
+fn native_session_status(notice: DiagnosticSessionNotice) -> UiStatus {
     match notice {
         DiagnosticSessionNotice::Idle | DiagnosticSessionNotice::Disconnected => {
-            "Native session: disconnected; no vehicle communication observed".into()
+            UiStatus::NativeDisconnected
         }
-        DiagnosticSessionNotice::Connecting => {
-            "Connecting to the selected adapter; ECU communication is not verified".into()
-        }
-        DiagnosticSessionNotice::ConnectedNeedsProbe => {
-            "Adapter configured; ECU communication is not verified. Probe explicitly.".into()
-        }
-        DiagnosticSessionNotice::Probing => "Reading protocol and PID capabilities once…".into(),
-        DiagnosticSessionNotice::ProbeComplete => {
-            "Capability responses observed; this does not guarantee current vehicle liveness".into()
-        }
-        DiagnosticSessionNotice::ProtocolUnsupported => {
-            "Capability responses observed; native live reads support classic CAN only".into()
-        }
-        DiagnosticSessionNotice::Reading => "Waiting for the requested read-only response…".into(),
-        DiagnosticSessionNotice::ReadComplete => {
-            "Response observed; probe again before another read. This is not a complete vehicle health report".into()
-        }
+        DiagnosticSessionNotice::Connecting => UiStatus::NativeConnecting,
+        DiagnosticSessionNotice::ConnectedNeedsProbe => UiStatus::NativeConnectedNeedsProbe,
+        DiagnosticSessionNotice::Probing => UiStatus::NativeProbing,
+        DiagnosticSessionNotice::ProbeComplete => UiStatus::NativeProbeComplete,
+        DiagnosticSessionNotice::ProtocolUnsupported => UiStatus::NativeProbeUnsupportedProtocol,
+        DiagnosticSessionNotice::Reading => UiStatus::NativeReading,
+        DiagnosticSessionNotice::ReadComplete => UiStatus::NativeReadComplete,
         DiagnosticSessionNotice::Disconnecting | DiagnosticSessionNotice::CleaningUp => {
-            "Closing adapter session and clearing observed results…".into()
+            UiStatus::NativeDisconnecting
         }
-        DiagnosticSessionNotice::OperationFailed => {
-            "Operation failed; results cleared and the adapter session is closed".into()
-        }
-        DiagnosticSessionNotice::Cancelling => {
-            "Cancelling the operation and closing the adapter session…".into()
-        }
-        DiagnosticSessionNotice::WaitingForShutdown => {
-            "Waiting for the native worker to stop before closing…".into()
-        }
-        DiagnosticSessionNotice::WorkerUnavailable => {
-            "Native diagnostic worker unavailable; no result is current".into()
-        }
+        DiagnosticSessionNotice::OperationFailed => UiStatus::NativeOperationFailed,
+        DiagnosticSessionNotice::Cancelling => UiStatus::NativeCancelling,
+        DiagnosticSessionNotice::WaitingForShutdown => UiStatus::NativeWaitingForShutdown,
+        DiagnosticSessionNotice::WorkerUnavailable => UiStatus::NativeWorkerUnavailable,
     }
 }
 
@@ -365,28 +594,20 @@ fn with_observation_age(mut detail: String, observed_at: Option<Instant>, now: I
     detail
 }
 
-fn session_error_status(error: DiagnosticSessionError) -> &'static str {
+fn session_error_status(error: DiagnosticSessionError) -> UiStatus {
     match error {
-        DiagnosticSessionError::InvalidState => "Request rejected in the current session state",
-        DiagnosticSessionError::Busy => "Native diagnostic worker is busy",
-        DiagnosticSessionError::WorkerUnavailable => "Native diagnostic worker unavailable",
-        DiagnosticSessionError::SequenceExhausted => {
-            "Session request limit reached; reconnect required"
+        DiagnosticSessionError::InvalidState => UiStatus::NativeInvalidState,
+        DiagnosticSessionError::Busy => UiStatus::NativeBusy,
+        DiagnosticSessionError::WorkerUnavailable => UiStatus::NativeWorkerUnavailable,
+        DiagnosticSessionError::SequenceExhausted => UiStatus::NativeSequenceExhausted,
+        DiagnosticSessionError::MissingCapabilitySnapshot => {
+            UiStatus::NativeMissingCapabilitySnapshot
         }
-        DiagnosticSessionError::MissingCapabilitySnapshot => "Probe capabilities before reading",
-        DiagnosticSessionError::CapabilityProbeRequired => {
-            "Probe capabilities again before another read"
-        }
-        DiagnosticSessionError::UnsupportedProtocol => "Native live reads support classic CAN only",
-        DiagnosticSessionError::UnsupportedMeasurement => {
-            "Measurement was not reported as supported"
-        }
-        DiagnosticSessionError::UnresolvedLiveScale => {
-            "Measurement is unavailable until its ECU-specific scale is verified"
-        }
-        DiagnosticSessionError::UnsupportedReadiness => {
-            "No responding ECU reported readiness PID 01 as supported"
-        }
+        DiagnosticSessionError::CapabilityProbeRequired => UiStatus::NativeCapabilityProbeRequired,
+        DiagnosticSessionError::UnsupportedProtocol => UiStatus::NativeUnsupportedProtocol,
+        DiagnosticSessionError::UnsupportedMeasurement => UiStatus::NativeUnsupportedMeasurement,
+        DiagnosticSessionError::UnresolvedLiveScale => UiStatus::NativeUnresolvedLiveScale,
+        DiagnosticSessionError::UnsupportedReadiness => UiStatus::NativeUnsupportedReadiness,
     }
 }
 
@@ -409,35 +630,47 @@ fn render_preferences(
         unit_preferences.set(UnitPreferences::default());
         ui.set_preferences_import_available(false);
         ui.set_preferences_backup_available(false);
-        ui.set_preferences_status("Preference storage is unavailable".into());
+        ui.set_preferences_status_key(UiStatus::PreferencesStorageUnavailable);
+        ui.set_preferences_detail("".into());
         return;
     };
 
     ui.set_preferences_import_available(allow_import);
     ui.set_preferences_backup_available(store.backup_available().unwrap_or(false));
-    let status = match store.load() {
+    let (status, detail) = match store.load() {
         Ok(Some(preferences)) => {
             unit_preferences.set(preferences.native_unit_preferences());
-            preferences.summary()
+            (UiStatus::PreferencesSnapshotLoaded, preferences.summary())
         }
         Ok(None) => {
             unit_preferences.set(UnitPreferences::default());
-            "No imported preference snapshot is stored".to_owned()
+            (UiStatus::PreferencesSnapshotMissing, String::new())
         }
         Err(PreferencesError::CorruptSavedState) => {
             unit_preferences.set(UnitPreferences::default());
-            "Saved preferences are corrupt; existing files were preserved. Restore a valid backup if available.".to_owned()
+            (UiStatus::PreferencesSnapshotCorrupt, String::new())
         }
         Err(_) => {
             unit_preferences.set(UnitPreferences::default());
-            "Could not read the saved preference snapshot".to_owned()
+            (UiStatus::PreferencesReadFailed, String::new())
         }
     };
-    ui.set_preferences_status(status.into());
+    ui.set_preferences_status_key(status);
+    ui.set_preferences_detail(detail.into());
 }
 
-fn preferences_error_status(error: PreferencesError) -> String {
-    format!("Preference operation failed: {error}")
+fn preferences_error_status(error: PreferencesError) -> UiStatus {
+    match error {
+        PreferencesError::TooLarge => UiStatus::PreferencesFileTooLarge,
+        PreferencesError::Read => UiStatus::PreferencesReadFailed,
+        PreferencesError::Malformed => UiStatus::PreferencesMalformed,
+        PreferencesError::UnsupportedVersion => UiStatus::PreferencesVersionUnsupported,
+        PreferencesError::InvalidValues => UiStatus::PreferencesValuesInvalid,
+        PreferencesError::CorruptSavedState => UiStatus::PreferencesSnapshotCorrupt,
+        PreferencesError::StorageUnavailable => UiStatus::PreferencesStorageUnavailable,
+        PreferencesError::BackupUnavailable => UiStatus::PreferencesBackupUnavailable,
+        PreferencesError::Write => UiStatus::PreferencesWriteFailed,
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -483,7 +716,23 @@ fn render_native_session(
         ui.set_live_index(0);
     }
     ui.set_native_active(active);
-    ui.set_native_status(native_session_status(session).into());
+    let (status, source, code, expected) = session.failure().map_or_else(
+        || {
+            (
+                native_session_status(session.notice()),
+                String::new(),
+                String::new(),
+                String::new(),
+            )
+        },
+        native_failure_status,
+    );
+    ui.set_native_status_source(source.into());
+    ui.set_native_status_code(code.into());
+    ui.set_native_status_expected(expected.into());
+    ui.set_native_status_key(status);
+    // Closed only once the worker stopped; cleanup in progress is not closure.
+    ui.set_native_session_closed(session.phase() == DiagnosticSessionPhase::Disconnected);
     ui.set_capability_detail(
         with_observation_age(
             session
@@ -668,21 +917,21 @@ fn dispatch_sample(
     }
 }
 
-fn dispatch_feedback(dispatch: &Dispatch) -> Option<&'static str> {
+fn dispatch_feedback(dispatch: &Dispatch) -> Option<UiStatus> {
     match dispatch {
-        Dispatch::Submitted => Some("Sample requested"),
+        Dispatch::Submitted => Some(UiStatus::DemoSampleRequested),
         Dispatch::NotReady => None,
-        Dispatch::Busy => Some("Demo worker busy; request again"),
-        Dispatch::Disconnected => Some("Demo worker unavailable"),
-        Dispatch::RequestFailed => Some("Could not start sample request"),
+        Dispatch::Busy => Some(UiStatus::DemoWorkerBusy),
+        Dispatch::Disconnected => Some(UiStatus::DemoWorkerUnavailable),
+        Dispatch::RequestFailed => Some(UiStatus::DemoSampleFailed),
     }
 }
 
-fn stopped_demo_feedback(worker_available: bool) -> &'static str {
+fn stopped_demo_feedback(worker_available: bool) -> UiStatus {
     if worker_available {
-        "Demo stopped"
+        UiStatus::DemoStopped
     } else {
-        "Demo worker unavailable"
+        UiStatus::DemoWorkerUnavailable
     }
 }
 
@@ -694,7 +943,7 @@ fn request_demo_sample(
     let Some(worker) = worker_slot.as_ref() else {
         state.stop();
         ui.set_demo_available(false);
-        ui.set_demo_status("Demo worker unavailable".into());
+        ui.set_demo_status_key(UiStatus::DemoWorkerUnavailable);
         return;
     };
     let dispatch = dispatch_sample(state, Instant::now(), |permit| worker.submit(permit));
@@ -703,7 +952,7 @@ fn request_demo_sample(
         ui.set_demo_available(false);
     }
     if let Some(feedback) = dispatch_feedback(&dispatch) {
-        ui.set_demo_status(feedback.into());
+        ui.set_demo_status_key(feedback);
     }
 }
 
@@ -1302,6 +1551,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             UiLanguage::PortuguesePortugal,
             "Pré-visualização da migração da aplicação desktop nativa",
         )?;
+        verify_bundled_status_translations(&ui)?;
         verify_bundled_translation(&ui, UiLanguage::English, "Native desktop migration preview")?;
     }
     let (active_at_start, startup_status) = match apply_ui_language(&ui, initial_language) {
@@ -1311,13 +1561,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             eprintln!("Saved PT-PT translation unavailable; using English: {error}");
             (
                 UiLanguage::English,
-                Some("Saved language is unavailable; English is active."),
+                Some(UiStatus::LanguageSavedLocaleUnavailable),
             )
         }
         Err(error) => return Err(Box::new(error)),
     };
     let active_language = Rc::new(Cell::new(active_at_start));
-    ui.set_language_status(startup_status.unwrap_or("").into());
+    ui.set_language_status_key(startup_status.unwrap_or(UiStatus::None));
     let unit_preferences = Rc::new(Cell::new(UnitPreferences::default()));
     render_preferences(
         &ui,
@@ -1326,7 +1576,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &unit_preferences,
     );
     let core = OBD::new_with_runtime_paths(runtime_paths.clone());
-    ui.set_core_status(core_status(&core).into());
+    ui.set_core_status_key(core_status(&core));
     let state = Rc::new(RefCell::new(PreviewSession::default()));
     let (worker, thread) = DemoWorker::spawn()?;
     // Explicitly close both channels after the event loop, even if the UI
@@ -1351,19 +1601,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .as_ref()
                     .as_ref()
                     .is_some_and(|store| store.save_ui_language(language).is_ok());
-                ui.set_language_status(
-                    if saved {
-                        language.selected_status()
-                    } else {
-                        language.temporary_status()
-                    }
-                    .into(),
-                );
+                ui.set_language_status_key(if saved {
+                    language.selected_status()
+                } else {
+                    language.temporary_status()
+                });
             }
             Err(error) => {
                 let active = callback_active_language.get();
                 ui.set_language_index(active.index());
-                ui.set_language_status(active.failed_status().into());
+                ui.set_language_status_key(active.failed_status());
                 eprintln!("Slint translation selection failed: {error}");
             }
         }
@@ -1404,7 +1651,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return;
         }
         let Some(store) = callback_preferences_store.as_ref() else {
-            ui.set_preferences_status("Preference storage is unavailable".into());
+            ui.set_preferences_status_key(UiStatus::PreferencesStorageUnavailable);
+            ui.set_preferences_detail("".into());
             return;
         };
         let selected_file = rfd::FileDialog::new()
@@ -1415,7 +1663,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         match store.import_file(&path) {
             Ok(_) => render_preferences(&ui, Some(store), true, &callback_unit_preferences),
-            Err(error) => ui.set_preferences_status(preferences_error_status(error).into()),
+            Err(error) => {
+                ui.set_preferences_status_key(preferences_error_status(error));
+                ui.set_preferences_detail("".into());
+            }
         }
     });
 
@@ -1431,14 +1682,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         ui.set_restore_preferences_confirmed(false);
         let Some(store) = callback_preferences_store.as_ref() else {
-            ui.set_preferences_status("Preference storage is unavailable".into());
+            ui.set_preferences_status_key(UiStatus::PreferencesStorageUnavailable);
+            ui.set_preferences_detail("".into());
             return;
         };
         match store.restore_backup() {
             Ok(_) => render_preferences(&ui, Some(store), true, &callback_unit_preferences),
             Err(error) => {
                 render_preferences(&ui, Some(store), true, &callback_unit_preferences);
-                ui.set_preferences_status(preferences_error_status(error).into());
+                ui.set_preferences_status_key(preferences_error_status(error));
             }
         }
     });
@@ -1475,15 +1727,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ui.set_port_index(-1);
         ui.set_port_names(ModelRc::new(VecModel::<SharedString>::default()));
         ui.set_selection_available(false);
-        ui.set_selection_status("No connection target selected".into());
+        ui.set_selection_status_key(UiStatus::SelectionNone);
+        ui.set_selection_detail("".into());
+        ui.set_port_count(0);
+        ui.set_port_detail("".into());
         match PortScan::start() {
             Ok(scan) => {
                 *pending = Some(scan);
                 ui.set_port_scan_available(false);
-                ui.set_port_status("Enumerating serial ports…".into());
+                ui.set_port_status_key(UiStatus::PortScanning);
             }
             Err(_) => {
-                ui.set_port_status("Could not start port discovery".into());
+                ui.set_port_status_key(UiStatus::PortStartFailed);
                 ui.set_port_scan_available(!smoke);
             }
         }
@@ -1502,9 +1757,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return;
         }
         if !callback_session.borrow().can_connect() {
-            ui.set_selection_status(
-                "Disconnect the active adapter before selecting another".into(),
-            );
+            ui.set_selection_status_key(UiStatus::SelectionDisconnectBeforeSelect);
+            ui.set_selection_detail("".into());
             return;
         }
         let inventory = callback_inventory.borrow();
@@ -1513,12 +1767,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .and_then(|inventory| prepare_target(inventory, port, baud, protocol));
         match target {
             Some(target) => {
-                ui.set_selection_status(format_target(&target).into());
+                ui.set_selection_status_key(UiStatus::SelectionValidated);
+                ui.set_selection_detail(format_target(&target).into());
                 *callback_prepared.borrow_mut() = Some(target);
                 ui.set_connection_ready(!ui.get_demo_active());
             }
             None => {
-                ui.set_selection_status("Invalid or unavailable selection".into());
+                ui.set_selection_status_key(UiStatus::SelectionInvalid);
+                ui.set_selection_detail("".into());
                 ui.set_connection_ready(false);
             }
         }
@@ -1530,6 +1786,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         callback_prepared.borrow_mut().take();
         if let Some(ui) = weak.upgrade() {
             ui.set_connection_ready(false);
+            ui.set_selection_detail("".into());
         }
     });
 
@@ -1548,24 +1805,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let outcome = match target {
             Some(target) if !ui.get_demo_active() => session.connect(target),
             Some(_) => {
-                ui.set_selection_status(
-                    "Stop the synthetic demo, then validate the selection again".into(),
-                );
+                ui.set_selection_status_key(UiStatus::SelectionStopDemoFirst);
                 ui.set_connection_ready(false);
                 return;
             }
             None => {
-                ui.set_selection_status(
-                    "Validate the current port selection before connecting".into(),
-                );
+                ui.set_selection_status_key(UiStatus::SelectionValidateBeforeConnect);
                 ui.set_connection_ready(false);
                 return;
             }
         };
         if outcome.is_ok() {
-            ui.set_selection_status(
-                "Adapter connection requested; ECU communication is not verified".into(),
-            );
+            ui.set_selection_status_key(UiStatus::SelectionConnectionRequested);
         }
         let error = outcome.err().map(session_error_status);
         render_native_session(
@@ -1581,7 +1832,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             callback_unit_preferences.get(),
         );
         if let Some(error) = error {
-            ui.set_native_status(error.into());
+            ui.set_native_status_key(error);
         }
     });
 
@@ -1635,7 +1886,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             callback_unit_preferences.get(),
         );
         if let Some(error) = error {
-            ui.set_native_status(error.into());
+            ui.set_native_status_key(error);
         }
     });
 
@@ -1672,7 +1923,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             callback_unit_preferences.get(),
         );
         if let Some(error) = error {
-            ui.set_native_status(error.into());
+            ui.set_native_status_key(error);
         }
     });
 
@@ -1705,7 +1956,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             callback_unit_preferences.get(),
         );
         if let Some(error) = error {
-            ui.set_native_status(error.into());
+            ui.set_native_status_key(error);
         }
     });
 
@@ -1734,7 +1985,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             callback_unit_preferences.get(),
         );
         if let Some(error) = error {
-            ui.set_native_status(error.into());
+            ui.set_native_status_key(error);
         }
     });
 
@@ -1763,7 +2014,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             callback_unit_preferences.get(),
         );
         if let Some(error) = error {
-            ui.set_native_status(error.into());
+            ui.set_native_status_key(error);
         }
     });
 
@@ -1792,7 +2043,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             callback_unit_preferences.get(),
         );
         if let Some(error) = error {
-            ui.set_native_status(error.into());
+            ui.set_native_status_key(error);
         }
     });
 
@@ -1821,7 +2072,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             callback_unit_preferences.get(),
         );
         if let Some(error) = error {
-            ui.set_native_status(error.into());
+            ui.set_native_status_key(error);
         }
     });
 
@@ -1835,14 +2086,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut worker_slot = callback_worker.borrow_mut();
             if state.is_active() {
                 state.stop();
-                ui.set_demo_status(stopped_demo_feedback(worker_slot.is_some()).into());
+                ui.set_demo_status_key(stopped_demo_feedback(worker_slot.is_some()));
             } else if !callback_session.borrow().can_connect() {
-                ui.set_demo_status("Disconnect the adapter before starting synthetic demo".into());
+                ui.set_demo_status_key(UiStatus::DemoDisconnectFirst);
             } else if worker_slot.is_some() {
                 if state.start() {
                     request_demo_sample(&ui, &mut state, &mut worker_slot);
                 } else {
-                    ui.set_demo_status("Could not start demo session".into());
+                    ui.set_demo_status_key(UiStatus::DemoStartFailed);
                 }
             }
             render_session(&ui, &state);
@@ -1883,6 +2134,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     scan_changed = true;
                     match result {
                         Ok(inventory) => {
+                            let port_count = inventory.names().len();
+                            let port_count = i32::try_from(port_count).unwrap_or(i32::MAX);
                             let names: Vec<SharedString> = inventory
                                 .names()
                                 .iter()
@@ -1891,12 +2144,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             ui.set_selection_available(!names.is_empty() && !smoke);
                             ui.set_port_names(ModelRc::new(VecModel::from(names)));
                             ui.set_port_index(-1);
-                            ui.set_port_status(format_names(inventory.names()).into());
+                            ui.set_port_count(port_count);
+                            ui.set_port_detail(format_names(inventory.names()).into());
+                            ui.set_port_status_key(if port_count == 0 {
+                                UiStatus::PortNoResults
+                            } else {
+                                UiStatus::PortScanComplete
+                            });
                             *timer_inventory.borrow_mut() = Some(inventory);
                         }
-                        Err(message) => {
+                        Err(error) => {
                             ui.set_selection_available(false);
-                            ui.set_port_status(message.into());
+                            ui.set_port_status_key(match error {
+                                PortScanError::EnumerationFailed => UiStatus::PortEnumerationFailed,
+                                PortScanError::WorkerUnavailable => UiStatus::PortWorkerUnavailable,
+                            });
                         }
                     }
                     ui.set_port_scan_available(!smoke);
@@ -1914,14 +2176,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 WorkerEvent::Disconnected => {
                     worker_slot.take();
                     ui.set_demo_available(false);
-                    ui.set_demo_status("Demo worker unavailable".into());
+                    ui.set_demo_status_key(UiStatus::DemoWorkerUnavailable);
                     changed = true;
                 }
             }
         }
         if changed {
             if worker_slot.is_some() {
-                ui.set_demo_status("".into());
+                ui.set_demo_status_key(UiStatus::None);
             }
             render_session(&ui, &state);
         }
@@ -1951,7 +2213,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             last_age_refresh = now;
         }
         if timer_native.borrow().close_ready() && slint::quit_event_loop().is_err() {
-            ui.set_native_status("Worker stopped; retrying desktop shutdown safely…".into());
+            ui.set_native_status_key(UiStatus::NativeShutdownRetrying);
         }
     });
 
@@ -1964,9 +2226,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             slint::CloseRequestResponse::HideWindow
         } else {
             if let Some(ui) = close_weak.upgrade() {
-                ui.set_native_status(
-                    "Stopping the native worker before closing; please wait…".into(),
-                );
+                ui.set_native_status_key(UiStatus::NativeShutdownStopping);
             }
             slint::CloseRequestResponse::KeepWindowShown
         }
@@ -2005,56 +2265,33 @@ mod core_boundary_tests {
     use obdium::scalar::{Scalar, Unit};
 
     #[test]
-    fn failure_status_never_claims_a_closed_session_before_shutdown() {
-        let closing_failures = [
-            DiagnosticSessionFailure::TransportFailure,
-            DiagnosticSessionFailure::TimedOut,
-            DiagnosticSessionFailure::WorkerBusy,
-            DiagnosticSessionFailure::StaleResponse,
-        ];
-        for failure in closing_failures {
-            let closing = failure_status(failure, false);
-            assert!(
-                !closing.to_lowercase().contains("closed"),
-                "{failure:?} claimed closure during cleanup: {closing}"
-            );
-            assert!(
-                closing.ends_with("Closing the adapter session…"),
-                "{closing}"
-            );
-            let closed = failure_status(failure, true);
-            assert!(closed.ends_with("Session closed."), "{closed}");
-        }
-    }
-
-    #[test]
     fn demo_feedback_does_not_claim_connection_or_sample_success() {
         assert_eq!(
             dispatch_feedback(&Dispatch::Submitted),
-            Some("Sample requested")
+            Some(UiStatus::DemoSampleRequested)
         );
         assert_eq!(dispatch_feedback(&Dispatch::NotReady), None);
         assert_eq!(
             dispatch_feedback(&Dispatch::Busy),
-            Some("Demo worker busy; request again")
+            Some(UiStatus::DemoWorkerBusy)
         );
         assert_eq!(
             dispatch_feedback(&Dispatch::Disconnected),
-            Some("Demo worker unavailable")
+            Some(UiStatus::DemoWorkerUnavailable)
         );
         assert_eq!(
             dispatch_feedback(&Dispatch::RequestFailed),
-            Some("Could not start sample request")
+            Some(UiStatus::DemoSampleFailed)
         );
-        assert_eq!(stopped_demo_feedback(true), "Demo stopped");
+        assert_eq!(stopped_demo_feedback(true), UiStatus::DemoStopped);
         let unavailable = stopped_demo_feedback(false);
-        assert_eq!(unavailable, "Demo worker unavailable");
+        assert_eq!(unavailable, UiStatus::DemoWorkerUnavailable);
     }
 
     #[test]
     fn linked_core_constructor_stays_disconnected() {
         let core = OBD::new();
-        assert_eq!(core_status(&core), "Core: initialized, disconnected");
+        assert_eq!(core_status(&core), UiStatus::CoreDisconnected);
         assert_eq!(core.serial_port_name(), None);
     }
 
