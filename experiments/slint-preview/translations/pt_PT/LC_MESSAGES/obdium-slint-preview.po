@@ -299,6 +299,9 @@ msgstr "A operação falhou; os resultados foram limpos e a sessão do adaptador
 msgid "{} returned a negative response for DTC service {} (NRC {}). No DTC result is current; session closed without retry."
 msgstr "{} respondeu negativamente ao serviço DTC {} (NRC {}). Não há resultados DTC atuais; a sessão foi encerrada sem nova tentativa."
 
+msgid "{} returned a negative response for DTC service {} (NRC {}). No DTC result is current; closing the adapter session without retry…"
+msgstr "{} respondeu negativamente ao serviço DTC {} (NRC {}). Não há resultados DTC atuais; a encerrar a sessão do adaptador sem nova tentativa…"
+
 msgid "Cancelling the operation and closing the adapter session…"
 msgstr "A cancelar a operação e a fechar a sessão do adaptador…"
 
@@ -482,8 +485,11 @@ msgstr "A medição está indisponível até ser verificada a escala específica
 msgid "Adapter or ECU reported NO DATA; no zero value was recorded."
 msgstr "O adaptador ou a ECU indicou NO DATA; não foi registado um valor zero."
 
-msgid "Diagnostic transport failed; the result was discarded and the session closed."
-msgstr "Falha no transporte de diagnóstico; o resultado foi descartado e a sessão encerrada."
+msgid "Diagnostic transport failed; the result was discarded. Session closed."
+msgstr "Falha no transporte de diagnóstico; o resultado foi descartado. Sessão encerrada."
+
+msgid "Diagnostic transport failed; the result was discarded. Closing the adapter session…"
+msgstr "Falha no transporte de diagnóstico; o resultado foi descartado. A encerrar a sessão do adaptador…"
 
 msgid "{} returned a negative response (code {}); result discarded."
 msgstr "{} devolveu uma resposta negativa (código {}); resultado descartado."
@@ -500,20 +506,29 @@ msgstr "Os dados da resposta de {} não passaram na validação; resultado desca
 msgid "Diagnostic response could not be validated; result discarded."
 msgstr "Não foi possível validar a resposta de diagnóstico; resultado descartado."
 
-msgid "Diagnostic operation timed out; result discarded and session closed."
-msgstr "Tempo limite da operação de diagnóstico excedido; resultado descartado e sessão encerrada."
+msgid "Diagnostic operation timed out; result discarded. Session closed."
+msgstr "Tempo limite da operação de diagnóstico excedido; resultado descartado. Sessão encerrada."
+
+msgid "Diagnostic operation timed out; result discarded. Closing the adapter session…"
+msgstr "Tempo limite da operação de diagnóstico excedido; resultado descartado. A encerrar a sessão do adaptador…"
 
 msgid "Native diagnostic worker unavailable; no result is current."
 msgstr "O processo de diagnóstico nativo está indisponível; nenhum resultado está atualizado."
 
-msgid "Native diagnostic worker was busy; session closed."
-msgstr "O processo de diagnóstico nativo estava ocupado; sessão encerrada."
+msgid "Native diagnostic worker was busy. Session closed."
+msgstr "O processo de diagnóstico nativo estava ocupado. Sessão encerrada."
+
+msgid "Native diagnostic worker was busy. Closing the adapter session…"
+msgstr "O processo de diagnóstico nativo estava ocupado. A encerrar a sessão do adaptador…"
 
 msgid "Diagnostic request limit reached; reconnect required."
 msgstr "Limite de pedidos de diagnóstico atingido; é necessário voltar a ligar."
 
-msgid "Late or mismatched response discarded; session closed."
-msgstr "Resposta tardia ou não correspondente descartada; sessão encerrada."
+msgid "Late or mismatched response discarded. Session closed."
+msgstr "Resposta tardia ou não correspondente descartada. Sessão encerrada."
+
+msgid "Late or mismatched response discarded. Closing the adapter session…"
+msgstr "Resposta tardia ou não correspondente descartada. A encerrar a sessão do adaptador…"
 
 msgid "Probe capabilities again before another read"
 msgstr "Verifique novamente as capacidades antes de efetuar outra leitura"
