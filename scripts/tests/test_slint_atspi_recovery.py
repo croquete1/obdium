@@ -8,7 +8,9 @@ the governance job without graphical dependencies.
 from __future__ import annotations
 
 import importlib.util
+import inspect
 import sys
+import time
 import types
 import unittest
 from pathlib import Path
@@ -162,6 +164,36 @@ class TransitionRecoveryBoundTests(unittest.TestCase):
             reader.read(deadline=float("inf"))
         self.assertNotIsInstance(raised.exception, smoke.DefunctDescendantError)
         self.assertEqual(reader.remaining, 3)
+
+
+class ComboScrollSearchTests(unittest.TestCase):
+    """The bounded combo search must call scroll_view with its real signature."""
+
+    def test_scroll_search_matches_the_scroll_view_signature(self):
+        signature = inspect.signature(smoke.scroll_view)
+        calls = []
+        reads = {"count": 0}
+
+        def strict_scroll(*args, **kwargs):
+            signature.bind(*args, **kwargs)
+            calls.append(kwargs)
+
+        def fake_require(application, required, *, reader, deadline):
+            reads["count"] += 1
+            if reads["count"] < 2:
+                raise AssertionError("combo below the viewport")
+
+        originals = (smoke.scroll_view, smoke.require_combo_labels)
+        smoke.scroll_view, smoke.require_combo_labels = strict_scroll, fake_require
+        try:
+            smoke.require_combo_labels_after_transition(
+                object(), {"Recorded DTC category"}, time.monotonic() + 2,
+                reader=None, process=_Process(), scroll_window="0x1",
+            )
+        finally:
+            smoke.scroll_view, smoke.require_combo_labels = originals
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(calls[0]["down"])
 
 
 class RegistrationReadinessTests(unittest.TestCase):
