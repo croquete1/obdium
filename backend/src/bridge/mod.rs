@@ -6,7 +6,7 @@ use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, Weak},
+    sync::{Arc, Mutex, MutexGuard, Weak},
 };
 
 pub static ACTIVE_OBD: Lazy<Mutex<Option<Arc<Mutex<OBD>>>>> = Lazy::new(|| Mutex::new(None));
@@ -111,6 +111,23 @@ pub(super) fn read_active_session<T, V>(
     {
         publish(value);
     }
+}
+
+/// Lock `owner` for one step only while it is the active session and `alive`.
+/// Lock order is owner, then active slot, matching the watchdog. A poisoned
+/// lock, a replaced or retired owner, or a dead session all return `None`.
+pub(crate) fn lock_if_current<'a, T>(
+    slot: &Mutex<Option<Arc<Mutex<T>>>>,
+    owner: &'a Arc<Mutex<T>>,
+    alive: impl FnOnce(&T) -> bool,
+) -> Option<MutexGuard<'a, T>> {
+    let guard = owner.lock().ok()?;
+    let current = slot
+        .lock()
+        .ok()?
+        .as_ref()
+        .is_some_and(|active| Arc::ptr_eq(active, owner));
+    (current && alive(&guard)).then_some(guard)
 }
 
 pub(crate) static CUSTOM_PIDS_TRACKED: Lazy<Mutex<HashMap<String, CustomPid>>> =
@@ -231,8 +248,8 @@ struct Setting {
 #[cfg(test)]
 mod session_ownership_tests {
     use super::{
-        activate_and_publish, install_snapshot_if_current, read_active_session, retire_if_current,
-        SessionSnapshot,
+        activate_and_publish, install_snapshot_if_current, lock_if_current, read_active_session,
+        retire_if_current, SessionSnapshot,
     };
     use std::sync::{Arc, Mutex};
 
@@ -368,6 +385,38 @@ mod session_ownership_tests {
             .unwrap()
             .as_ref()
             .is_some_and(|active| Arc::ptr_eq(active, &replacement)));
+    }
+
+    #[test]
+    fn polling_lock_requires_current_live_owner() {
+        let owner = Arc::new(Mutex::new(true));
+        let slot = Mutex::new(Some(Arc::clone(&owner)));
+        assert!(lock_if_current(&slot, &owner, |alive| *alive).is_some());
+
+        // Disconnected session.
+        *owner.lock().unwrap() = false;
+        assert!(lock_if_current(&slot, &owner, |alive| *alive).is_none());
+        *owner.lock().unwrap() = true;
+
+        // Replaced or retired session, even if still connected.
+        let replacement = Arc::new(Mutex::new(true));
+        *slot.lock().unwrap() = Some(Arc::clone(&replacement));
+        assert!(lock_if_current(&slot, &owner, |alive| *alive).is_none());
+        *slot.lock().unwrap() = None;
+        assert!(lock_if_current(&slot, &owner, |alive| *alive).is_none());
+    }
+
+    #[test]
+    fn polling_lock_does_not_panic_on_poisoned_session() {
+        let owner = Arc::new(Mutex::new(true));
+        let slot = Mutex::new(Some(Arc::clone(&owner)));
+        let poisoned = Arc::clone(&owner);
+        let _ = std::thread::spawn(move || {
+            let _guard = poisoned.lock().unwrap();
+            panic!("poison the session lock");
+        })
+        .join();
+        assert!(lock_if_current(&slot, &owner, |alive| *alive).is_none());
     }
 
     #[test]
