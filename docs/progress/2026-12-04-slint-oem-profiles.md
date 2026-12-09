@@ -12,7 +12,7 @@ State: IN_PROGRESS (partial). Issue: #161. Stacked on #160; carries #152, #153, 
 - The evaluator has no transport. No OEM request is sent to a vehicle, and live reads through these profiles do not exist.
 - Missing or conflicting VIN or software evidence selects no profile.
 - A model year is taken from the VIN only for North American VINs.
-- No OEM definitions are distributed. The built-in registry references 30 OBDb models of 15 makes, 12 of them electric or hybrid, 12 of them with European VIN rules, and the user supplies the files.
+- No OEM definitions are distributed. The built-in registry references 69 OBDb models of 21 makes, 12 of them electric or hybrid, 14 of them with European VIN rules. The generator removes patterns that overlap between profiles in the same years, and the user supplies the files.
 - Built-in VIN patterns come from NHTSA vPIC. North American VINs give the model year directly. For VW, Audi and Porsche, European rules use the model code at positions 7-8 and the model year at position 10, each declared per rule; the profile year range resolves the 30-year cycle. Other European VINs select no profile yet.
 - OBDb does not restrict software versions, so those entries declare every version. Selection is not proof of compatibility.
 - Known gaps: extended addressing (BMW), 29-bit addressing (Honda), and makes without vPIC patterns (Renault, Dacia, Peugeot, Citroën).
