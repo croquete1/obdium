@@ -1,0 +1,350 @@
+{
+ "attribution": "Excerpts of OBDb signalsets and recorded ECU response tests, reformatted. Copyright OBDb contributors, CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/. Not part of any released package.",
+ "models": [
+  {
+   "source": "https://github.com/OBDb/Ford-F-150",
+   "revision": "eb05d3878b3048579fe07bebf151c35d1a15217e",
+   "signalset": {
+    "commands": [
+     {
+      "hdr": "7E0",
+      "rax": "7E8",
+      "cmd": {
+       "22": "035A"
+      },
+      "freq": 5,
+      "dbgfilter": {
+       "to": 2011,
+       "years": [
+        2013
+       ],
+       "from": 2027
+      },
+      "signals": [
+       {
+        "id": "F150_BARO_V",
+        "path": "Engine",
+        "fmt": {
+         "len": 16,
+         "max": 5,
+         "mul": 5,
+         "div": 1023,
+         "unit": "volts"
+        },
+        "name": "Barometric pressure sensor voltage"
+       }
+      ]
+     },
+     {
+      "hdr": "7E0",
+      "rax": "7E8",
+      "cmd": {
+       "22": "1126"
+      },
+      "freq": 30,
+      "dbgfilter": {
+       "to": 2003,
+       "years": [
+        2006,
+        2009,
+        2021,
+        2022
+       ],
+       "from": 2027
+      },
+      "signals": [
+       {
+        "id": "F150_ERT",
+        "path": "Engine",
+        "fmt": {
+         "len": 8,
+         "max": 255,
+         "unit": "seconds"
+        },
+        "name": "Engine run time"
+       }
+      ]
+     },
+     {
+      "hdr": "7E0",
+      "rax": "7E8",
+      "cmd": {
+       "22": "116B"
+      },
+      "freq": 0.25,
+      "dbgfilter": {
+       "to": 2003,
+       "years": [
+        2006,
+        2009
+       ],
+       "from": 2027
+      },
+      "signals": [
+       {
+        "id": "F150_IGN_TIM_CYL1",
+        "path": "Engine",
+        "fmt": {
+         "len": 16,
+         "max": 80,
+         "min": -80,
+         "div": 4,
+         "sign": true,
+         "unit": "degrees"
+        },
+        "name": "Ignition timing, cylinder 1"
+       }
+      ]
+     }
+    ]
+   },
+   "replies": [
+    {
+     "did": "035A",
+     "response": "7E8 05 62 03 5A 02 8E",
+     "values": [
+      ["Barometric pressure sensor voltage", 3.19648]
+     ]
+    },
+    {
+     "did": "035A",
+     "response": "7E8 05 62 03 5A 02 96",
+     "values": [
+      ["Barometric pressure sensor voltage", 3.23558]
+     ]
+    },
+    {
+     "did": "035A",
+     "response": "7E8 05 62 03 5A 03 23",
+     "values": [
+      ["Barometric pressure sensor voltage", 3.92473]
+     ]
+    },
+    {
+     "did": "1126",
+     "response": "7E8 04 62 11 26 00",
+     "values": [
+      ["Engine run time", 0]
+     ]
+    },
+    {
+     "did": "1126",
+     "response": "7E8 04 62 11 26 69",
+     "values": [
+      ["Engine run time", 105]
+     ]
+    },
+    {
+     "did": "1126",
+     "response": "7E8 04 62 11 26 B4",
+     "values": [
+      ["Engine run time", 180]
+     ]
+    },
+    {
+     "did": "116B",
+     "response": "7E8 05 62 11 6B 00 28",
+     "values": [
+      ["Ignition timing, cylinder 1", 10]
+     ]
+    },
+    {
+     "did": "116B",
+     "response": "7E8 05 62 11 6B 00 41",
+     "values": [
+      ["Ignition timing, cylinder 1", 16.25]
+     ]
+    },
+    {
+     "did": "116B",
+     "response": "7E8 05 62 11 6B 00 80",
+     "values": [
+      ["Ignition timing, cylinder 1", 32]
+     ]
+    }
+   ]
+  },
+  {
+   "source": "https://github.com/OBDb/Volkswagen-Golf",
+   "revision": "8cfa8d96dabc1e77e867de82a5005819e85a48e1",
+   "signalset": {
+    "commands": [
+     {
+      "hdr": "7E0",
+      "rax": "7E8",
+      "cmd": {
+       "22": "112C"
+      },
+      "freq": 5,
+      "dbgfilter": {
+       "to": 2010,
+       "years": [
+        2013,
+        2014
+       ],
+       "from": 2021
+      },
+      "signals": [
+       {
+        "id": "GOLF_ACT",
+        "path": "Engine",
+        "fmt": {
+         "len": 16,
+         "max": 100,
+         "mul": 0.01,
+         "sign": true,
+         "unit": "percent"
+        },
+        "name": "Turbine actuator 1 bank 1: activation"
+       }
+      ]
+     },
+     {
+      "hdr": "7E0",
+      "rax": "7E8",
+      "cmd": {
+       "22": "113F"
+      },
+      "freq": 30,
+      "dbgfilter": {
+       "to": 2010,
+       "years": [
+        2013,
+        2014
+       ],
+       "from": 2021
+      },
+      "signals": [
+       {
+        "id": "GOLF_FUEL_CONS",
+        "path": "Fuel",
+        "fmt": {
+         "len": 16,
+         "max": 655.35,
+         "div": 100,
+         "unit": "liters"
+        },
+        "name": "Fuel consumption"
+       }
+      ]
+     }
+    ]
+   },
+   "replies": [
+    {
+     "did": "112C",
+     "response": "7E8 05 62 11 2C 00 00",
+     "values": [
+      ["Turbine actuator 1 bank 1: activation", 0]
+     ]
+    },
+    {
+     "did": "113F",
+     "response": "7E8 05 62 11 3F 00 00",
+     "values": [
+      ["Fuel consumption", 0]
+     ]
+    }
+   ]
+  },
+  {
+   "source": "https://github.com/OBDb/Chevrolet-Bolt-EV",
+   "revision": "7d11e737218526f39d0caabd587573f97255c645",
+   "signalset": {
+    "commands": [
+     {
+      "hdr": "7E0",
+      "rax": "7E8",
+      "cmd": {
+       "22": "000D"
+      },
+      "freq": 0.25,
+      "dbgfilter": {
+       "from": 2024
+      },
+      "signals": [
+       {
+        "id": "BOLT_VSS",
+        "path": "Movement",
+        "fmt": {
+         "len": 8,
+         "max": 255,
+         "unit": "kilometersPerHour"
+        },
+        "name": "Vehicle speed",
+        "suggestedMetric": "speed"
+       }
+      ]
+     },
+     {
+      "hdr": "7E0",
+      "rax": "7E8",
+      "cmd": {
+       "22": "232C"
+      },
+      "freq": 5,
+      "dbgfilter": {
+       "years": [
+        2018,
+        2021,
+        2022
+       ],
+       "from": 2024
+      },
+      "signals": [
+       {
+        "id": "BOLT_AIR_TEMP_AMBIENT_2",
+        "path": "Engine",
+        "fmt": {
+         "len": 8,
+         "max": 215,
+         "min": -40,
+         "add": -40,
+         "unit": "celsius"
+        },
+        "name": "Ambient air temperature 2"
+       }
+      ]
+     }
+    ]
+   },
+   "replies": [
+    {
+     "did": "000D",
+     "response": "7E8 04 62 00 0D 00",
+     "values": [
+      ["Vehicle speed", 0]
+     ]
+    },
+    {
+     "did": "000D",
+     "response": "7E8 04 62 00 0D FF",
+     "values": [
+      ["Vehicle speed", 255]
+     ]
+    },
+    {
+     "did": "232C",
+     "response": "7E8 04 62 23 2C 3C",
+     "values": [
+      ["Ambient air temperature 2", 20]
+     ]
+    },
+    {
+     "did": "232C",
+     "response": "7E8 04 62 23 2C 3E",
+     "values": [
+      ["Ambient air temperature 2", 22]
+     ]
+    },
+    {
+     "did": "232C",
+     "response": "7E8 04 62 23 2C 4D",
+     "values": [
+      ["Ambient air temperature 2", 37]
+     ]
+    }
+   ]
+  }
+ ]
+}

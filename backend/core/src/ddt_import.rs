@@ -245,7 +245,7 @@ pub fn import_read(
     exact_response_bytes: usize,
 ) -> Result<ImportedRead, ImportError> {
     let definition = parse_definition(bytes)?;
-    convert_read(definition, request_name, exact_response_bytes)
+    convert_read(&definition, request_name, exact_response_bytes)
 }
 
 fn parse_definition(bytes: &[u8]) -> Result<Definition, ImportError> {
@@ -308,11 +308,40 @@ pub fn import_catalog_read(
     {
         return Err(ImportError::IdentityMismatch);
     }
-    convert_read(definition, request_name, exact_response_bytes)
+    convert_read(&definition, request_name, exact_response_bytes)
+}
+
+/// One parsed definition, for callers that verified its identity elsewhere.
+pub struct DdtDocument(Definition);
+
+impl DdtDocument {
+    pub fn parse(bytes: &[u8]) -> Result<Self, ImportError> {
+        parse_definition(bytes).map(Self)
+    }
+
+    /// `None` means no request reads this identifier. The exact response
+    /// length is independent evidence, as in `import_read`.
+    pub fn read(
+        &self,
+        did: u16,
+        exact_response_bytes: usize,
+    ) -> Option<Result<ImportedRead, ImportError>> {
+        let [high, low] = did.to_be_bytes();
+        let mut requests = self
+            .0
+            .requests
+            .iter()
+            .filter(|request| three_bytes(&request.sentbytes) == Some([0x22, high, low]));
+        let request = requests.next()?;
+        if requests.next().is_some() {
+            return Some(Err(ImportError::Unsupported));
+        }
+        Some(convert_read(&self.0, &request.name, exact_response_bytes))
+    }
 }
 
 fn convert_read(
-    definition: Definition,
+    definition: &Definition,
     request_name: &str,
     exact_response_bytes: usize,
 ) -> Result<ImportedRead, ImportError> {
@@ -394,7 +423,7 @@ fn convert_read(
     let encoded = serde_json::to_vec(&normalized).map_err(|_| ImportError::InvalidJson)?;
     let profile = ReadProfile::from_json(&encoded)?;
     Ok(ImportedRead {
-        ecu_name: definition.ecuname,
+        ecu_name: definition.ecuname.clone(),
         request_name: request.name.clone(),
         profile,
     })

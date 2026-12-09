@@ -16,6 +16,8 @@ pub mod mid;
 pub mod mode09;
 pub mod obd;
 pub mod obdb_import;
+pub mod odx_import;
+pub mod oem_offline;
 pub mod oem_registry;
 mod pid;
 pub mod pid_collection;
