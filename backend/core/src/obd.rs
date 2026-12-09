@@ -9,7 +9,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 use thiserror::Error;
 
-use crate::cmd::{Command, CommandType};
+use crate::cmd::Command;
 use crate::pid_support::Pid00Inventory;
 use crate::protocol::{
     confirm_automatic_probe, confirm_legacy_probe, correlate_can_probes, has_supported_probe_reply,
@@ -378,7 +378,6 @@ pub struct OBD {
     transaction_started_at: Option<Instant>,
     current_pid00: Option<Pid00Inventory>,
     elm_version: Option<String>,
-    freeze_frame_query: bool,
     protocol: u8,
     /// Advanced on every connect and disconnect so derived values can verify
     /// that their inputs belong to one connection session.
@@ -427,7 +426,6 @@ impl OBD {
         self.current_pid00 = None;
         self.protocol = 0;
         self.elm_version = None;
-        self.freeze_frame_query = false;
         self.session_generation = self.session_generation.wrapping_add(1);
 
         if port == "DEMO MODE" {
@@ -488,7 +486,6 @@ impl OBD {
         self.connection = None;
         self.protocol = 0;
         self.elm_version = None;
-        self.freeze_frame_query = false;
     }
 
     pub fn is_connected(&self) -> bool {
@@ -593,7 +590,6 @@ impl OBD {
         self.transaction_started_at = None;
         self.elm_version = None;
         self.protocol = 0;
-        self.freeze_frame_query = false;
 
         match self.initialize_adapter() {
             Ok(()) => Ok(()),
@@ -650,16 +646,6 @@ impl OBD {
         }
 
         Ok(())
-    }
-
-    /// Toggles whether PID requests are redirected to freeze frame (service 02).
-    ///
-    /// If `self.freeze_frame_query` is `true`, all service 01 PID requests
-    /// will be redirected to service 02 (freeze frame).
-    ///
-    /// Returns the updated value of `freeze_frame_query`.
-    pub fn query_freeze_frame(&mut self, state: bool) {
-        self.freeze_frame_query = state
     }
 
     pub fn read_from_user_input(&mut self) {
@@ -1063,14 +1049,9 @@ impl OBD {
         chunks.join(" ")
     }
 
+    /// Send exactly the requested command. Mode 02 freeze-frame data needs an
+    /// explicit frame number and ECU, so live Mode 01 requests are never redirected.
     pub fn query(&mut self, mut request: Command) -> Response {
-        if self.freeze_frame_query && *request.command_type() == CommandType::PIDCommand {
-            let pid = request.get_pid();
-            if pid.starts_with(b"01") {
-                request.set_pid(&[b'0', b'2', pid[2], pid[3]]);
-            }
-        }
-
         match self.send_command(&mut request) {
             Ok(_) => (),
             Err(err) => {
@@ -1868,12 +1849,10 @@ mod serial_prompt_tests {
         });
         obd.initialize_protocol(ProtocolSelection::try_from(7).unwrap(), 7)
             .unwrap();
-        obd.query_freeze_frame(true);
         assert!(matches!(obd.init(), Err(Error::InitFailedNoOKReceived)));
         assert!(!obd.is_connected());
         assert_eq!(obd.protocol, 0);
         assert!(obd.elm_version.is_none());
-        assert!(!obd.freeze_frame_query);
         assert!(state.lock().unwrap().written.ends_with(b"ATZ\rATE0\r"));
     }
 
@@ -1930,11 +1909,9 @@ mod serial_prompt_tests {
         });
         obd.initialize_protocol(ProtocolSelection::try_from(7).unwrap(), 7)
             .unwrap();
-        obd.query_freeze_frame(true);
         obd.disconnect();
         assert_eq!(obd.get_protocol_number(), 0);
         assert!(obd.elm_version.is_none());
-        assert!(!obd.freeze_frame_query);
     }
 
     #[test]
@@ -1946,10 +1923,8 @@ mod serial_prompt_tests {
             });
             obd.initialize_protocol(ProtocolSelection::try_from(7).unwrap(), 7)
                 .unwrap();
-            obd.query_freeze_frame(true);
             assert_eq!(obd.protocol, 7);
             assert!(obd.elm_version.is_some());
-            assert!(obd.freeze_frame_query);
 
             match failure {
                 "setup" => {
@@ -1984,7 +1959,6 @@ mod serial_prompt_tests {
             assert!(!obd.is_connected(), "{failure}");
             assert_eq!(obd.protocol, 0, "{failure}");
             assert!(obd.elm_version.is_none(), "{failure}");
-            assert!(!obd.freeze_frame_query, "{failure}");
         }
     }
 
@@ -2599,6 +2573,14 @@ mod serial_prompt_tests {
         });
         let _ = obd.get_trouble_codes();
         assert_eq!(state.lock().unwrap().written, b"03\r");
+    }
+
+    #[test]
+    fn live_mode01_query_is_sent_unchanged_never_as_mode02() {
+        // BUG-016: Mode 02 needs an explicit frame number; never infer it.
+        let (mut obd, state) = dtc_fixture(b"7E8 04 41 0C 1A F8\r>");
+        let _ = obd.query(Command::new_pid(b"010C"));
+        assert_eq!(state.lock().unwrap().written, b"010C\r");
     }
 
     fn dtc_fixture(reply: &[u8]) -> (OBD, Arc<Mutex<FixtureState>>) {
