@@ -16,7 +16,7 @@ use obdium::diagnostic_session::{
 use obdium::diagnostic_worker::{DiagnosticRequest, DiagnosticResult, DiagnosticWorker};
 use obdium::dtc_transaction::DtcService;
 use obdium::live_data::{LivePid, LiveRead};
-use obdium::oem_offline::OemPackage;
+use obdium::oem_offline::{OemPackage, BUILT_IN_REGISTRY};
 use obdium::preview_services::{session, worker};
 use obdium::readiness::{ReadinessRead, ReadinessReadStatus};
 use obdium::scalar::UnitPreferences;
@@ -1835,11 +1835,18 @@ fn render_vehicle_scan(
     if report.vins.len() > 1 && report.vin().is_none() {
         rows.push(oem_profiles::row(OemRowKind::ConflictingVin, "", ""));
     }
-    if let (Some(package), Some(vin)) = (package, report.vin()) {
-        for &source in &report.ecus {
-            let profile = package.select(vin, source, None);
-            rows.push(oem_profiles::profile_row(source, profile.as_deref()));
+    match (package, report.vin()) {
+        (Some(package), Some(vin)) => {
+            for &source in &report.ecus {
+                let profile = package.select(vin, source, None);
+                rows.push(oem_profiles::profile_row(source, profile.as_deref()));
+            }
         }
+        // Without one VIN no OEM profile can be selected: generic OBD only.
+        (_, None) if !report.ecus.is_empty() && report.vins.len() <= 1 => {
+            rows.push(oem_profiles::row(OemRowKind::GenericNoVin, "", ""));
+        }
+        _ => {}
     }
     for ecu in report.readiness.iter().flat_map(|read| &read.replies) {
         let kind = if ecu.mil_on {
@@ -3615,6 +3622,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let vehicle_scan = Rc::new(RefCell::new(VehicleScan::default()));
+    // Profile names need no definition files; reads stay disabled either way.
+    let built_in_package = OemPackage::new(BUILT_IN_REGISTRY, Vec::new()).ok();
     let weak = ui.as_weak();
     let callback_session = Rc::clone(&native_session);
     let callback_vehicle_scan = Rc::clone(&vehicle_scan);
@@ -3728,7 +3737,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             render_vehicle_scan(
                 &ui,
                 &vehicle_scan.borrow(),
-                oem_package.borrow().as_ref(),
+                oem_package.borrow().as_ref().or(built_in_package.as_ref()),
                 timer_unit_preferences.get(),
             );
             last_scan_refresh = now;

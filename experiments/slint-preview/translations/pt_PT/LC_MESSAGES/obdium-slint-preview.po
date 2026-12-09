@@ -1034,11 +1034,14 @@ msgstr "A sessão terminou antes do fim. Os valores abaixo foram lidos antes dis
 msgid "Identification took too long and was cancelled"
 msgstr "A identificação demorou demasiado e foi cancelada"
 
-msgid "ECUs reported different VINs"
-msgstr "As ECUs comunicaram VIN diferentes"
+msgid "ECUs reported different VINs. Generic OBD values only."
+msgstr "As ECUs comunicaram VIN diferentes. Apenas valores OBD genéricos."
 
 msgid "Warning lamp on; trouble codes reported"
 msgstr "Luz de avaria ligada; códigos de avaria comunicados"
 
 msgid "Warning lamp off; trouble codes reported"
 msgstr "Luz de avaria desligada; códigos de avaria comunicados"
+
+msgid "No VIN was reported, so no OEM profile can be selected. Generic OBD values only."
+msgstr "Não foi comunicado nenhum VIN, por isso não é possível selecionar um perfil OEM. Apenas valores OBD genéricos."

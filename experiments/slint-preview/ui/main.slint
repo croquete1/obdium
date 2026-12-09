@@ -225,6 +225,7 @@ export enum OemRowKind {
     conflicting-vin,
     warning-lamp-on,
     warning-lamp-off,
+    generic-no-vin,
     no-reply,
 }
 
@@ -1008,8 +1009,11 @@ export component PreviewWindow inherits Window {
         if (row.kind == OemRowKind.vin) {
             return row.label + " | " + @tr("VIN") + ": " + row.value;
         }
+        if (row.kind == OemRowKind.generic-no-vin) {
+            return @tr("No VIN was reported, so no OEM profile can be selected. Generic OBD values only.");
+        }
         if (row.kind == OemRowKind.conflicting-vin) {
-            return @tr("ECUs reported different VINs");
+            return @tr("ECUs reported different VINs. Generic OBD values only.");
         }
         if (row.kind == OemRowKind.warning-lamp-on) {
             return row.label + " | " + @tr("Warning lamp on; trouble codes reported") + ": " + row.value;
