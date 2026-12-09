@@ -19,4 +19,5 @@ State: IN_PROGRESS (partial). Issue: #161. Stacked on #167.
 - `capability_cache` remembers, per VIN hash, protocol and ECU, the Mode 01 PIDs 01-20 reported in the probe. The VIN is never stored.
 - Off by default. Each completed identification compares with the memory and shows new, unchanged or changed per ECU; every session still probes.
 - An invalid file is reported and left unchanged. Writes use a unique temporary file and a rename. "Forget remembered capabilities" empties the memory.
-- Not done: expiry policy, and invalidation by profile or schema version.
+- Observations older than 180 days are reported as expired and replaced. The file format is versioned; another version is rejected and left unchanged.
+- Not done: invalidation when an OEM profile changes.

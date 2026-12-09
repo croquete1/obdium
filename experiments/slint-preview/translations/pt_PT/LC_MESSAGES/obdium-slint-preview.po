@@ -1069,3 +1069,6 @@ msgstr "As capacidades guardadas foram esquecidas"
 
 msgid "The capability memory could not be used; the diagnosis continues"
 msgstr "Não foi possível usar a memória de capacidades; o diagnóstico continua"
+
+msgid "Remembered capabilities were too old and were replaced"
+msgstr "As capacidades guardadas eram demasiado antigas e foram substituídas"

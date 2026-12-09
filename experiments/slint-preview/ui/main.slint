@@ -229,6 +229,7 @@ export enum OemRowKind {
     cache-new,
     cache-unchanged,
     cache-changed,
+    cache-expired,
     cache-forgotten,
     cache-unavailable,
     no-reply,
@@ -1021,6 +1022,9 @@ export component PreviewWindow inherits Window {
         }
         if (row.kind == OemRowKind.cache-changed) {
             return row.label + ": " + @tr("Capabilities changed since last time");
+        }
+        if (row.kind == OemRowKind.cache-expired) {
+            return row.label + ": " + @tr("Remembered capabilities were too old and were replaced");
         }
         if (row.kind == OemRowKind.cache-forgotten) {
             return @tr("Remembered capabilities were forgotten");

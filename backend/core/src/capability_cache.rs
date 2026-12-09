@@ -12,6 +12,8 @@ use std::path::Path;
 const MAX_FILE_BYTES: u64 = 256 * 1024;
 const MAX_ENTRIES: usize = 512;
 const VERSION: u8 = 1;
+/// Older observations are expired: replaced, never compared as current.
+pub const MAX_AGE_SECS: u64 = 180 * 24 * 60 * 60;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CacheError {
@@ -28,6 +30,8 @@ pub enum CacheComparison {
     /// Nothing was remembered for this vehicle, protocol and ECU.
     New,
     Unchanged,
+    /// The remembered entry was older than `MAX_AGE_SECS` and was replaced.
+    Expired,
     /// Different support than before: the remembered entry is replaced.
     Changed,
 }
@@ -168,6 +172,11 @@ impl CapabilityCache {
                 entry.vehicle == vehicle && entry.protocol == protocol && entry.ecu == key
             });
             let comparison = match found {
+                Some(entry) if now.saturating_sub(entry.seen_at) > MAX_AGE_SECS => {
+                    entry.pids = pids;
+                    entry.seen_at = now;
+                    CacheComparison::Expired
+                }
                 Some(entry) if entry.pids == pids => {
                     entry.seen_at = now;
                     CacheComparison::Unchanged
@@ -234,6 +243,18 @@ mod tests {
             cache.compare_and_store(VIN, 7, &[ecu(&[0x0c])], 5),
             [(source, CacheComparison::New)]
         );
+    }
+
+    #[test]
+    fn old_observations_expire_instead_of_matching() {
+        let mut cache = CapabilityCache::default();
+        let source = EcuSource::Can11(0x7e8);
+        cache.compare_and_store(VIN, 6, &[ecu(&[0x0c])], 10);
+        let later = 10 + MAX_AGE_SECS + 1;
+        let expired = cache.compare_and_store(VIN, 6, &[ecu(&[0x0c])], later);
+        assert_eq!(expired, [(source, CacheComparison::Expired)]);
+        let next = cache.compare_and_store(VIN, 6, &[ecu(&[0x0c])], later + 1);
+        assert_eq!(next, [(source, CacheComparison::Unchanged)]);
     }
 
     #[test]

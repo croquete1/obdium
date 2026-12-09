@@ -1846,6 +1846,7 @@ fn remember_capabilities(scan: &VehicleScan, path: &std::path::Path) -> Vec<OemR
                 CacheComparison::New => OemRowKind::CacheNew,
                 CacheComparison::Unchanged => OemRowKind::CacheUnchanged,
                 CacheComparison::Changed => OemRowKind::CacheChanged,
+                CacheComparison::Expired => OemRowKind::CacheExpired,
             };
             oem_profiles::row(kind, &diagnostic_view::source_text(source), "")
         })
