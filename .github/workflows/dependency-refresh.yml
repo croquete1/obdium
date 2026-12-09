@@ -96,6 +96,28 @@ jobs:
         run: |
           cargo check --locked --all-targets
           cargo test --locked
+      - name: Capture candidate Tauri permission schema changes
+        id: schemas
+        shell: bash
+        run: |
+          set -euo pipefail
+          patch="$RUNNER_TEMP/candidate-tauri-schemas.patch"
+          git diff --binary HEAD -- backend/gen/schemas/acl-manifests.json backend/gen/schemas/desktop-schema.json > "$patch"
+          if [[ -s "$patch" ]]; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+            echo '::notice::Candidate Tauri generated permission schemas changed; inspect the patch before adopting the lockfile.'
+            git diff --stat HEAD -- backend/gen/schemas/acl-manifests.json backend/gen/schemas/desktop-schema.json
+          else
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Save generated schema changes for security review
+        if: steps.schemas.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-tauri-schemas-patch
+          path: ${{ runner.temp }}/candidate-tauri-schemas.patch
+          if-no-files-found: error
+          retention-days: 7
       - name: Verify candidate resolutions remain locked
         shell: bash
         run: |
@@ -103,5 +125,8 @@ jobs:
           for directory in backend backend/core experiments/slint-preview; do
             cargo tree --manifest-path "$directory/Cargo.toml" --locked --depth 1
           done
+          # Restore only the two known generated schemas after preserving their diff.
+          # The candidate is not an approval of any changed permission semantics.
+          git restore --source=HEAD --worktree -- backend/gen/schemas/acl-manifests.json backend/gen/schemas/desktop-schema.json
           sha256sum --check "$RUNNER_TEMP/candidate-locks.sha256"
-          git diff --exit-code -- . ':!backend/Cargo.lock' ':!backend/core/Cargo.lock' ':!experiments/slint-preview/Cargo.lock'
+          git diff --exit-code HEAD -- . ':!backend/Cargo.lock' ':!backend/core/Cargo.lock' ':!experiments/slint-preview/Cargo.lock'
