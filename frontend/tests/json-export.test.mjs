@@ -117,9 +117,11 @@ test("connection boundaries invalidate the DTC display", () => {
     const anchor = "window.connected = " + connected + ";";
     const start = source.indexOf(anchor);
     assert.ok(start >= 0);
-    const end = source.indexOf("DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)", start);
-    assert.ok(end > start);
-    const block = source.slice(start, source.indexOf(";", end) + 1);
+    const end = source.indexOf("clearDtcDisplay();", start);
+    const helperStart = source.indexOf("function clearDtcDisplay()");
+    const helperEnd = source.indexOf('listen("connection-status"', helperStart);
+    assert.ok(end > start && helperStart >= 0 && helperEnd > helperStart);
+    const block = source.slice(helperStart, helperEnd) + source.slice(start, end + "clearDtcDisplay();".length);
     const list = { children: ["old code"], replaceChildren() { this.children = []; } };
     const header = { textContent: "old count" };
     runInNewContext(block, {
@@ -235,13 +237,16 @@ test("DTC listener rejects a partially malformed batch without showing or export
   assert.ok(start >= 0 && end > start);
   const list = {
     children: ["old"],
-    replaceChildren() { this.children = []; },
+    replaceChildren(...rows) { this.children = rows; },
     appendChild(row) { this.children.push(row); },
   };
   const header = { textContent: "old" };
   const connection = { connected: true, autoSaveCodes: true };
   let handler, exports = 0;
-  runInNewContext(source.slice(start, end), {
+  const helperStart = source.indexOf("function clearDtcDisplay()");
+  const helperEnd = source.indexOf('listen("connection-status"', helperStart);
+  assert.ok(helperStart >= 0 && helperEnd > helperStart);
+  runInNewContext(source.slice(helperStart, helperEnd) + source.slice(start, end), {
     window: connection,
     listen(name, callback) {
       assert.equal(name, "update-dtcs");
