@@ -48,7 +48,7 @@ fn built_in_registry_selects_one_profile_per_synthetic_vin() {
         ),
         // European VINs: model code at positions 7-8, model year at position 10.
         (
-            "WVWZZZAUZJW000001",
+            "WVWZZZAUZMW000001",
             EcuSource::Can11(0x7e8),
             "Volkswagen-Golf",
         ),
@@ -60,6 +60,9 @@ fn built_in_registry_selects_one_profile_per_synthetic_vin() {
     ] {
         assert_eq!(package.select(vin, source, None), Ok(expected), "{vin}");
     }
+    // Golf and e-Golf share model code AU in 2015-2020: such a VIN selects nothing.
+    let shared = package.select("WVWZZZAUZJW000001", EcuSource::Can11(0x7e8), None);
+    assert_eq!(shared, Err(RegistryError::NotFound));
     // Position 10 outside every registered year range selects nothing.
     let golf_2001 = package.select("WVWZZZAUZ1W000001", EcuSource::Can11(0x7e8), None);
     assert_eq!(golf_2001, Err(RegistryError::NotFound));
