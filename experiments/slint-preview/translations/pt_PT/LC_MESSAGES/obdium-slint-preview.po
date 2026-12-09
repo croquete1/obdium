@@ -1075,3 +1075,9 @@ msgstr "As capacidades guardadas eram demasiado antigas e foram substituídas"
 
 msgid "OEM profiles changed since last time; remembered capabilities replaced"
 msgstr "Os perfis OEM mudaram desde a última vez; as capacidades guardadas foram substituídas"
+
+msgid "Confirmed trouble codes"
+msgstr "Códigos de avaria confirmados"
+
+msgid "No confirmed trouble codes reported"
+msgstr "Nenhum código de avaria confirmado comunicado"

@@ -9,6 +9,7 @@ State: IN_PROGRESS (partial). Issue: #161. Stacked on #167.
 | Simulated validation | Simulated worker: complete scan, deadline and user cancellation |
 | Physical validation | None. BLOCKED on #28 |
 
+- Confirmed trouble codes (Mode 03) are read last, and only when readiness reported at least one (F23.03).
 - The scan only calls existing session reads. It sends no OEM request and does not retry.
 - The built-in registry, or an imported profile folder, names a profile per ECU. Without one VIN the page says why no profile is selected and keeps generic OBD values (F23.05). The software version is not read from a connected vehicle, so version-specific profiles stay unselected.
 - A deadline of 90 seconds cancels the session. Evidence read before an interruption stays visible with its age.

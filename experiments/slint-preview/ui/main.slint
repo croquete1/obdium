@@ -226,6 +226,7 @@ export enum OemRowKind {
     warning-lamp-on,
     warning-lamp-off,
     generic-no-vin,
+    trouble-codes,
     cache-new,
     cache-unchanged,
     cache-changed,
@@ -1038,6 +1039,9 @@ export component PreviewWindow inherits Window {
         }
         if (row.kind == OemRowKind.vin) {
             return row.label + " | " + @tr("VIN") + ": " + row.value;
+        }
+        if (row.kind == OemRowKind.trouble-codes) {
+            return row.value == "" ? row.label + " | " + @tr("No confirmed trouble codes reported") : row.label + " | " + @tr("Confirmed trouble codes") + ": " + row.value;
         }
         if (row.kind == OemRowKind.generic-no-vin) {
             return @tr("No VIN was reported, so no OEM profile can be selected. Generic OBD values only.");

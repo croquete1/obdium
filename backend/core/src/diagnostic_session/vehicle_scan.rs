@@ -4,6 +4,8 @@
 
 use super::{DiagnosticSession, DiagnosticSessionError, DiagnosticSessionPhase};
 use crate::capability_cache::ObservedEcu;
+use crate::dtc_transaction::DtcService;
+use crate::isotp::CanId;
 use crate::live_data::{LivePid, LiveRead};
 use crate::pid_support::EcuSource;
 use crate::pid_support::PidSupport;
@@ -43,6 +45,8 @@ enum Step {
     Vin,
     Readiness,
     Live(LivePid),
+    /// Confirmed codes, only after readiness reported at least one.
+    Dtcs,
 }
 
 impl Step {
@@ -52,6 +56,7 @@ impl Step {
             Self::Vin => session.can_read_vin(),
             Self::Readiness => session.can_read_readiness(),
             Self::Live(pid) => session.can_read_live(pid),
+            Self::Dtcs => session.can_read_dtcs(),
         }
     }
 }
@@ -66,6 +71,8 @@ pub struct ScanReport {
     pub vins: Vec<(EcuSource, VinValue)>,
     pub readiness: Option<ReadinessRead>,
     pub live: Vec<LiveRead>,
+    /// Confirmed codes per ECU; `None` when they were not read.
+    pub trouble_codes: Option<Vec<(EcuSource, Vec<String>)>>,
     pub updated_at: Option<Instant>,
 }
 
@@ -130,7 +137,8 @@ impl VehicleScan {
             DiagnosticSessionPhase::Probing
             | DiagnosticSessionPhase::ReadingVin
             | DiagnosticSessionPhase::ReadingReadiness
-            | DiagnosticSessionPhase::ReadingLive => {
+            | DiagnosticSessionPhase::ReadingLive
+            | DiagnosticSessionPhase::ReadingDtcs => {
                 if self.deadline.is_some_and(|deadline| now < deadline) {
                     return false;
                 }
@@ -189,7 +197,29 @@ impl VehicleScan {
                         .collect();
                 }
             }
-            Some(Step::Readiness) => self.report.readiness = session.readiness_read().cloned(),
+            Some(Step::Readiness) => {
+                self.report.readiness = session.readiness_read().cloned();
+                let replies = self.report.readiness.iter().flat_map(|read| &read.replies);
+                // Read codes last, so a refusal cannot cost the earlier reads.
+                if replies.into_iter().any(|ecu| ecu.reported_dtc_count > 0) {
+                    self.queue.push_back(Step::Dtcs);
+                }
+            }
+            Some(Step::Dtcs) => {
+                self.report.trouble_codes = session.dtc_read().map(|read| {
+                    read.replies
+                        .iter()
+                        .map(|reply| {
+                            let source = match reply.ecu {
+                                CanId::Standard(id) => EcuSource::Can11(id),
+                                CanId::Extended(id) => EcuSource::Can29(id),
+                            };
+                            let codes = reply.codes.iter().map(|code| code.code.clone());
+                            (source, codes.collect())
+                        })
+                        .collect()
+                });
+            }
             Some(Step::Live(_)) => self.report.live.extend(session.live_read().cloned()),
             Some(Step::Reprobe) => {
                 // Never probe twice for the same read.
@@ -219,6 +249,7 @@ impl VehicleScan {
             Some(Step::Vin) => session.read_vin()?,
             Some(Step::Readiness) => session.read_readiness()?,
             Some(Step::Live(pid)) => session.read_live(pid)?,
+            Some(Step::Dtcs) => session.read_dtcs(DtcService::Confirmed)?,
         }
         Ok(true)
     }
@@ -231,6 +262,8 @@ mod tests {
         DiagnosticWorkerClient, SubmitError,
     };
     use super::*;
+    use crate::adapter_connection::DtcRead;
+    use crate::dtc_transaction::decode_elm_dtc_transaction;
     use crate::live_data::EcuLiveReading;
     use crate::readiness::{decode_can_readiness_transaction, ReadinessReadStatus};
     use crate::scalar::{Scalar, Unit};
@@ -248,6 +281,7 @@ mod tests {
         requests: Rc<RefCell<Vec<&'static str>>>,
         pending: Option<DiagnosticResult>,
         silent_vin: bool,
+        readiness: &'static str,
         sequence: u64,
     }
 
@@ -266,7 +300,7 @@ mod tests {
                     ("vin", DiagnosticResult::Vin(Ok(read)))
                 }
                 DiagnosticRequest::ReadReadiness => {
-                    let raw = "7E8 06 41 01 00 01 01 00";
+                    let raw = self.readiness;
                     let read = ReadinessRead {
                         status: ReadinessReadStatus::Observed,
                         replies: decode_can_readiness_transaction(raw).unwrap(),
@@ -286,6 +320,16 @@ mod tests {
                         missing_sources: Vec::new(),
                     };
                     ("live", DiagnosticResult::Live(Ok(read)))
+                }
+                DiagnosticRequest::ReadDtcs(DtcService::Confirmed) => {
+                    let replies =
+                        decode_elm_dtc_transaction("7E8 04 43 01 01 33", DtcService::Confirmed);
+                    let read = DtcRead {
+                        service: DtcService::Confirmed,
+                        replies: replies.unwrap(),
+                        missing_sources: Vec::new(),
+                    };
+                    ("dtcs", DiagnosticResult::Dtcs(Ok(read)))
                 }
                 other => panic!("unplanned request: {other:?}"),
             };
@@ -313,12 +357,20 @@ mod tests {
     }
 
     fn connected(silent_vin: bool) -> (DiagnosticSession, Rc<RefCell<Vec<&'static str>>>) {
+        connected_with(silent_vin, "7E8 06 41 01 00 01 01 00")
+    }
+
+    fn connected_with(
+        silent_vin: bool,
+        readiness: &'static str,
+    ) -> (DiagnosticSession, Rc<RefCell<Vec<&'static str>>>) {
         let requests = Rc::new(RefCell::new(Vec::new()));
         let mut session = DiagnosticSession::new();
         session.worker = Some(Box::new(Vehicle {
             requests: Rc::clone(&requests),
             pending: None,
             silent_vin,
+            readiness,
             sequence: 0,
         }));
         session.phase = DiagnosticSessionPhase::Connected;
@@ -397,6 +449,34 @@ mod tests {
             let compared = cache.compare_and_store(vin, protocol, observed, session_number);
             assert_eq!(compared, [(ECU, expected)]);
         }
+    }
+
+    #[test]
+    fn reported_trouble_codes_are_read_last_and_only_when_reported() {
+        // Warning lamp on, one confirmed code reported by readiness.
+        let (mut session, requests) = connected_with(false, "7E8 06 41 01 81 01 01 00");
+        let mut scan = VehicleScan::default();
+        let now = Instant::now();
+        scan.start(&mut session, now).unwrap();
+        for _ in 0..20 {
+            session.poll();
+            scan.advance(&mut session, now);
+        }
+        assert_eq!(scan.state(), ScanState::Complete);
+        assert_eq!(requests.borrow().last(), Some(&"dtcs"));
+        let codes = scan.report().trouble_codes.as_ref().unwrap();
+        assert_eq!(codes[0].0, ECU);
+        assert_eq!(codes[0].1, ["P0133"]);
+        // Without reported codes, Mode 03 is never requested.
+        let (mut session, requests) = connected(false);
+        let mut scan = VehicleScan::default();
+        scan.start(&mut session, now).unwrap();
+        for _ in 0..20 {
+            session.poll();
+            scan.advance(&mut session, now);
+        }
+        assert!(!requests.borrow().contains(&"dtcs"));
+        assert!(scan.report().trouble_codes.is_none());
     }
 
     #[test]

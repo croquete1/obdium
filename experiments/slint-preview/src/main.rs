@@ -1902,6 +1902,10 @@ fn render_vehicle_scan(
             &ecu.reported_dtc_count.to_string(),
         ));
     }
+    for (source, codes) in report.trouble_codes.iter().flatten() {
+        let source = diagnostic_view::source_text(*source);
+        rows.push(oem_profiles::row(OemRowKind::TroubleCodes, &source, &codes.join(", ")));
+    }
     for read in &report.live {
         let name = localized_live_pid_name(ui, read.pid);
         for value in diagnostic_view::live_display_rows(read, preferences) {
