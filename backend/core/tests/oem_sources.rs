@@ -1,7 +1,7 @@
 //! Independent third-party inputs. See `fixtures/README.md` for their licences.
 
 use obdium::odx_import::{pdx_documents, OdxDocument};
-use obdium::oem_offline::{OemPackage, RecordedReply, BUILT_IN_REGISTRY};
+use obdium::oem_offline::{OemPackage, OfflineError, RecordedReply, BUILT_IN_REGISTRY};
 use obdium::oem_registry::RegistryError;
 use obdium::pid_support::EcuSource;
 use serde_json::{json, Value};
@@ -77,6 +77,27 @@ fn recorded_ecu_replies_decode_to_the_source_values() {
         }
     }
     assert_eq!(compared, 16);
+}
+
+/// The demo recording shipped with the application has standard Mode 01
+/// replies, no VIN and one Mode 22 request answered with NO DATA.
+#[test]
+fn bundled_recording_without_vin_selects_no_profile() {
+    let entries: Vec<Value> =
+        serde_json::from_str(include_str!("../../data/requests.json")).unwrap();
+    let recording: Vec<_> = entries
+        .iter()
+        .map(|entry| RecordedReply {
+            request: entry["request"].as_str().unwrap(),
+            response: entry["response"].as_str().unwrap(),
+        })
+        .collect();
+    assert!(recording.len() > 1000);
+    let package = OemPackage::new(BUILT_IN_REGISTRY, Vec::new()).unwrap();
+    assert!(matches!(
+        package.evaluate(&recording),
+        Err(OfflineError::NoVin)
+    ));
 }
 
 #[test]
