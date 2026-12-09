@@ -227,6 +227,7 @@ export enum OemRowKind {
     warning-lamp-off,
     generic-no-vin,
     trouble-codes,
+    ecu-heading,
     cache-new,
     cache-unchanged,
     cache-changed,
@@ -1040,6 +1041,9 @@ export component PreviewWindow inherits Window {
         }
         if (row.kind == OemRowKind.vin) {
             return row.label + " | " + @tr("VIN") + ": " + row.value;
+        }
+        if (row.kind == OemRowKind.ecu-heading) {
+            return @tr("ECU") + " " + row.label;
         }
         if (row.kind == OemRowKind.trouble-codes) {
             return row.value == "" ? row.label + " | " + @tr("No confirmed trouble codes reported") : row.label + " | " + @tr("Confirmed trouble codes") + ": " + row.value;

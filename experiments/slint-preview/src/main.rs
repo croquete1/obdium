@@ -1859,6 +1859,34 @@ fn remember_capabilities(
         .collect()
 }
 
+/// Scan rows grouped per ECU, in probe order; rows without an ECU go first.
+#[derive(Default)]
+struct EcuGroups {
+    general: Vec<OemRow>,
+    groups: Vec<(String, Vec<OemRow>)>,
+}
+
+impl EcuGroups {
+    fn add(&mut self, ecu: &str, row: OemRow) {
+        if ecu.is_empty() {
+            return self.general.push(row);
+        }
+        match self.groups.iter_mut().find(|(key, _)| key == ecu) {
+            Some((_, rows)) => rows.push(row),
+            None => self.groups.push((ecu.to_owned(), vec![row])),
+        }
+    }
+
+    fn into_rows(self) -> Vec<OemRow> {
+        let mut rows = self.general;
+        for (ecu, group) in self.groups {
+            rows.push(oem_profiles::row(OemRowKind::EcuHeading, &ecu, ""));
+            rows.extend(group);
+        }
+        rows
+    }
+}
+
 fn render_vehicle_scan(
     ui: &PreviewWindow,
     scan: &VehicleScan,
@@ -1867,28 +1895,35 @@ fn render_vehicle_scan(
     preferences: UnitPreferences,
 ) {
     let report = scan.report();
-    let mut rows = Vec::new();
+    let mut rows = EcuGroups::default();
+    for &source in &report.ecus {
+        let ecu = diagnostic_view::source_text(source);
+        rows.groups.push((ecu, Vec::new()));
+    }
     for (source, vin) in &report.vins {
         let source = diagnostic_view::source_text(*source);
-        rows.push(oem_profiles::row(OemRowKind::Vin, &source, vin.as_str()));
+        rows.add(&source, oem_profiles::row(OemRowKind::Vin, &source, vin.as_str()));
     }
     if report.vins.len() > 1 && report.vin().is_none() {
-        rows.push(oem_profiles::row(OemRowKind::ConflictingVin, "", ""));
+        rows.add("", oem_profiles::row(OemRowKind::ConflictingVin, "", ""));
     }
     match (package, report.vin()) {
         (Some(package), Some(vin)) => {
             for &source in &report.ecus {
                 let profile = package.select(vin, source, None);
-                rows.push(oem_profiles::profile_row(source, profile.as_deref()));
+                let ecu = diagnostic_view::source_text(source);
+                rows.add(&ecu, oem_profiles::profile_row(source, profile.as_deref()));
             }
         }
         // Without one VIN no OEM profile can be selected: generic OBD only.
         (_, None) if !report.ecus.is_empty() && report.vins.len() <= 1 => {
-            rows.push(oem_profiles::row(OemRowKind::GenericNoVin, "", ""));
+            rows.add("", oem_profiles::row(OemRowKind::GenericNoVin, "", ""));
         }
         _ => {}
     }
-    rows.extend(cache_rows.iter().cloned());
+    for row in cache_rows {
+        rows.add(&row.label, row.clone());
+    }
     for ecu in report.readiness.iter().flat_map(|read| &read.replies) {
         let kind = if ecu.mil_on {
             OemRowKind::WarningLampOn
@@ -1896,15 +1931,13 @@ fn render_vehicle_scan(
             OemRowKind::WarningLampOff
         };
         let source = diagnostic_view::source_text(ecu.source);
-        rows.push(oem_profiles::row(
-            kind,
-            &source,
-            &ecu.reported_dtc_count.to_string(),
-        ));
+        let count = ecu.reported_dtc_count.to_string();
+        rows.add(&source, oem_profiles::row(kind, &source, &count));
     }
     for (source, codes) in report.trouble_codes.iter().flatten() {
         let source = diagnostic_view::source_text(*source);
-        rows.push(oem_profiles::row(OemRowKind::TroubleCodes, &source, &codes.join(", ")));
+        let codes = codes.join(", ");
+        rows.add(&source, oem_profiles::row(OemRowKind::TroubleCodes, &source, &codes));
     }
     for read in &report.live {
         let name = localized_live_pid_name(ui, read.pid);
@@ -1917,7 +1950,7 @@ fn render_vehicle_scan(
                 | diagnostic_view::LiveDisplayKind::NoValidatedReadings => OemRowKind::NoReply,
                 _ => OemRowKind::NotDecoded,
             };
-            rows.push(oem_profiles::row(kind, &label, &text));
+            rows.add(&value.source, oem_profiles::row(kind, &label, &text));
         }
     }
     ui.set_vehicle_scan_status_key(match scan.state() {
@@ -1930,7 +1963,7 @@ fn render_vehicle_scan(
     let age = report.updated_at.map(|at| at.elapsed().as_secs());
     ui.set_vehicle_scan_age_present(age.is_some());
     ui.set_vehicle_scan_age_value(age.unwrap_or_default().to_string().into());
-    ui.set_vehicle_scan_rows(ModelRc::new(VecModel::from(rows)));
+    ui.set_vehicle_scan_rows(ModelRc::new(VecModel::from(rows.into_rows())));
 }
 
 fn render_oem_report(ui: &PreviewWindow, status: OemStatus, rows: Vec<OemRow>) {
