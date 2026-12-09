@@ -4,6 +4,7 @@ use std::fmt;
 
 use crate::{
     isotp::parse_elm_classic_can_reply,
+    readiness::{decode_can_readiness_transaction, MonitorAvailability, MonitorCompleteness},
     response::PidPayloadError,
     scalar::{Scalar, Unit},
     Command, Error, Response, CODE_DESC_DB_PATH, OBD,
@@ -304,57 +305,15 @@ impl Test {
 
 // Decode one complete classic CAN reply; never select an arbitrary ECU.
 fn decode_readiness_reply(raw: &str) -> Option<[Test; 11]> {
-    let replies = parse_elm_classic_can_reply(raw).ok()?;
+    let replies = decode_can_readiness_transaction(raw).ok()?;
     let [reply] = replies.as_slice() else {
         return None;
     };
-    let [0x41, 0x01, _, b, c, d] = reply.payload.as_slice() else {
-        return None;
-    };
-    Some(decode_readiness_bytes(*b, *c, *d))
-}
-
-// PID 01 byte A is MIL/DTC count, not a readiness bitfield.
-fn decode_readiness_bytes(b: u8, c: u8, d: u8) -> [Test; 11] {
-    let mut tests = [Test::no_data(); 11];
-    for (index, name) in ["Components", "Fuel System", "Misfire"]
-        .into_iter()
-        .enumerate()
-    {
-        let bit = 1 << (2 - index);
-        let available = b & bit != 0;
-        tests[index] = Test::new(name, available, available && b & (bit << 4) == 0);
-    }
-
-    let names = if b & 0x08 == 0 {
-        [
-            "EGR and/or VVT System",
-            "Oxygen Sensor Heater",
-            "Oxygen Sensor",
-            "Gasoline Particulate Filter",
-            "Secondary Air System",
-            "Evaporative System",
-            "Heated Catalyst",
-            "Catalyst",
-        ]
-    } else {
-        [
-            "EGR and/or VVT System",
-            "PM filter monitoring",
-            "Exhaust Gas Sensor",
-            "Reserved",
-            "Boost Pressure",
-            "Reserved",
-            "NOx/SCR Monitor",
-            "NMHC Catalyst",
-        ]
-    };
-    for (index, name) in names.into_iter().enumerate() {
-        let bit = 1 << (7 - index);
-        let available = name != "Reserved" && c & bit != 0;
-        tests[index + 3] = Test::new(name, available, available && d & bit == 0);
-    }
-    tests
+    Some(reply.monitors.map(|monitor| {
+        let available = monitor.availability == MonitorAvailability::Supported;
+        let complete = monitor.completeness == MonitorCompleteness::Complete;
+        Test::new(monitor.name, available, available && complete)
+    }))
 }
 
 /// A freeze-frame identity is not a confirmed/pending/permanent DTC list.

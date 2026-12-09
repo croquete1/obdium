@@ -219,6 +219,9 @@ fn session_error_status(error: DiagnosticSessionError) -> &'static str {
         DiagnosticSessionError::UnsupportedMeasurement => {
             "Measurement was not reported as supported"
         }
+        DiagnosticSessionError::UnsupportedReadiness => {
+            "No responding ECU reported readiness PID 01 as supported"
+        }
     }
 }
 
@@ -297,6 +300,17 @@ fn render_native_session(
         )
         .into(),
     );
+    ui.set_readiness_detail(
+        with_observation_age(
+            session
+                .readiness_read()
+                .map(diagnostic_view::observed_readiness_detail)
+                .unwrap_or_default(),
+            session.readiness_observed_at(),
+            now,
+        )
+        .into(),
+    );
     let selected_pid = ui.get_live_index().checked_sub(1).and_then(|index| {
         session
             .capabilities()
@@ -311,6 +325,7 @@ fn render_native_session(
     );
     ui.set_live_read_available(selected_pid.is_some_and(|pid| session.can_read_live(pid)));
     ui.set_dtc_read_available(session.can_read_dtcs());
+    ui.set_readiness_read_available(session.can_read_readiness());
     ui.set_disconnect_available(session.can_disconnect());
     ui.set_cancel_available(session.can_cancel());
     ui.set_selection_available(ports_available && session.can_connect());
@@ -1214,6 +1229,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 session.read_dtcs(service)
             });
         let error = outcome.err().map(session_error_status);
+        render_native_session(
+            &ui,
+            &session,
+            callback_prepared.borrow().is_some(),
+            ui.get_demo_active(),
+            has_port_targets(&callback_inventory.borrow()),
+            callback_scan.borrow().is_some(),
+            !smoke,
+        );
+        if let Some(error) = error {
+            ui.set_native_status(error.into());
+        }
+    });
+
+    let weak = ui.as_weak();
+    let callback_session = Rc::clone(&native_session);
+    let callback_prepared = Rc::clone(&prepared_target);
+    let callback_inventory = Rc::clone(&port_inventory);
+    let callback_scan = Rc::clone(&port_scan);
+    ui.on_read_readiness(move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        let mut session = callback_session.borrow_mut();
+        let error = session.read_readiness().err().map(session_error_status);
         render_native_session(
             &ui,
             &session,

@@ -20,6 +20,7 @@ export component PreviewWindow inherits Window {
     in property <bool> live-selection-available: false;
     in property <bool> live-read-available: false;
     in property <bool> dtc-read-available: false;
+    in property <bool> readiness-read-available: false;
     in property <bool> disconnect-available: false;
     in property <bool> cancel-available: false;
     in property <string> capability-detail: "";
@@ -27,6 +28,7 @@ export component PreviewWindow inherits Window {
     in-out property <int> live-index: 0;
     in property <string> live-detail: "";
     in property <string> native-dtc-detail: "";
+    in property <string> readiness-detail: "";
     in property <string> diagnostic-preview: "";
     in property <[string]> sensor-names;
     in property <int> sensor-index: -1;
@@ -46,6 +48,7 @@ export component PreviewWindow inherits Window {
     callback probe-adapter();
     callback read-live(int);
     callback read-dtcs(int);
+    callback read-readiness();
     callback disconnect-adapter();
     callback cancel-operation();
     callback scan-ports();
@@ -115,6 +118,17 @@ export component PreviewWindow inherits Window {
             }
             Text {
                 text: root.native-dtc-detail;
+                wrap: word-wrap;
+            }
+            Button {
+                text: "Read readiness once";
+                enabled: root.readiness-read-available;
+                accessible-role: button;
+                accessible-label: self.text;
+                clicked => { root.read-readiness(); }
+            }
+            Text {
+                text: root.readiness-detail;
                 wrap: word-wrap;
             }
             Text {

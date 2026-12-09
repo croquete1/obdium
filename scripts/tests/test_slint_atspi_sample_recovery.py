@@ -107,6 +107,16 @@ class _Process:
         return None if self.alive else 0
 
 
+def _raises_application_gone(test, call):
+    """The raw GLib error, or a classified wrapper caused by it, must propagate."""
+    with test.assertRaises(Exception) as raised:
+        call()
+    error = raised.exception
+    cause = error if isinstance(error, _GLibError) else error.__cause__
+    test.assertIsInstance(cause, _GLibError)
+    test.assertEqual((cause.domain, cause.code, cause.message), GONE)
+
+
 class SampleSnapshotRecoveryTests(unittest.TestCase):
     def setUp(self):
         self._scroll_view = smoke.scroll_view
@@ -126,12 +136,12 @@ class SampleSnapshotRecoveryTests(unittest.TestCase):
         self._wait(fresh)
 
     def test_invalidation_beyond_the_bound_propagates(self):
-        with self.assertRaises(_GLibError):
-            self._wait([_invalidated_app()] * (smoke.SAMPLE_SNAPSHOT_RECOVERIES + 1))
+        _raises_application_gone(
+            self, lambda: self._wait([_invalidated_app()] * (smoke.SAMPLE_SNAPSHOT_RECOVERIES + 1)),
+        )
 
     def test_no_recovery_after_the_process_exited(self):
-        with self.assertRaises(_GLibError):
-            self._wait([_sample_app()], alive=False)
+        _raises_application_gone(self, lambda: self._wait([_sample_app()], alive=False))
 
     def test_bound_is_small_and_explicit(self):
         self.assertEqual(smoke.SAMPLE_SNAPSHOT_RECOVERIES, 3)
