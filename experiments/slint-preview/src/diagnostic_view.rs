@@ -1035,7 +1035,10 @@ mod tests {
             replies: vec![
                 CustomPidEcuReply {
                     source: EcuSource::Can11(0x7E8),
-                    status: CustomPidEcuStatus::Value(Scalar::new(0.0, Unit::Celsius, None)),
+                    status: CustomPidEcuStatus::Value(obdium::custom_pid::CustomPidMeasurement {
+                        value: 0.0,
+                        unit: Unit::Celsius,
+                    }),
                     payload: vec![0x62, 0xF4, 0x0D, 0x28],
                 },
                 CustomPidEcuReply {
