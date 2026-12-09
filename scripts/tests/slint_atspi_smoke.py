@@ -288,7 +288,7 @@ def require_combo_labels_after_transition(
             if time.monotonic() >= deadline:
                 break
             steps = min(SCROLL_SEARCH_BATCH, remaining_steps)
-            scroll_view(scroll_window, down=True, steps=steps)
+            scroll_view(scroll_window, deadline, down=True, steps=steps)
             remaining_steps -= steps
     raise TimeoutError(f"AT-SPI combo labels not verified: {sorted(required)}") from last_missing
 
