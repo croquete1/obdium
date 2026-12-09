@@ -6,6 +6,11 @@ on:
     paths:
       - 'backend/Cargo.toml'
       - 'backend/Cargo.lock'
+      - 'backend/core/Cargo.toml'
+      - 'backend/core/Cargo.lock'
+      - 'experiments/slint-preview/Cargo.toml'
+      - 'experiments/slint-preview/Cargo.lock'
+      - 'experiments/slint-preview/vendor/**/Cargo.toml'
       - '.github/workflows/dependency-refresh.yml'
   workflow_dispatch:
 
@@ -19,7 +24,8 @@ concurrency:
 jobs:
   preview:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # Includes the existing bounded apt step (up to 35.5 min) and three resolutions.
+    timeout-minutes: 60
     env:
       CARGO_TERM_COLOR: never
     steps:
@@ -29,16 +35,32 @@ jobs:
           persist-credentials: false
       - name: Inspect Rust toolchain
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
+          rustup toolchain install 1.100.0 --profile minimal
+          rustup default 1.100.0
           rustc --version
           cargo --version
-      - name: Resolve compatible registry versions
-        working-directory: backend
+      - name: Verify committed resolutions before previewing updates
+        shell: bash
         run: |
-          cargo update
-          cargo metadata --locked --format-version 1 > /tmp/obdium-cargo-metadata.json
-          git diff -- Cargo.lock
+          set -euo pipefail
+          for directory in backend backend/core experiments/slint-preview; do
+            git ls-files --error-unmatch "$directory/Cargo.lock"
+            cargo metadata --manifest-path "$directory/Cargo.toml" --locked --format-version 1 > /dev/null
+          done
+          git diff --exit-code
+      - name: Resolve compatible registry versions for all three targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          for directory in backend backend/core experiments/slint-preview; do
+            echo "::group::Candidate resolution: $directory"
+            cargo update --manifest-path "$directory/Cargo.toml"
+            cargo metadata --manifest-path "$directory/Cargo.toml" --locked --format-version 1 > /dev/null
+            git diff -- "$directory/Cargo.lock"
+            echo '::endgroup::'
+          done
+          git diff --exit-code -- . ':!backend/Cargo.lock' ':!backend/core/Cargo.lock' ':!experiments/slint-preview/Cargo.lock'
+          sha256sum backend/Cargo.lock backend/core/Cargo.lock experiments/slint-preview/Cargo.lock > "$RUNNER_TEMP/candidate-locks.sha256"
       - name: Save candidate lockfile for review
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -46,6 +68,22 @@ jobs:
           path: backend/Cargo.lock
           if-no-files-found: error
           retention-days: 7
+      - name: Save headless core candidate lockfile for review
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-core-cargo-lock
+          path: backend/core/Cargo.lock
+          if-no-files-found: error
+          retention-days: 7
+      - name: Save Slint candidate lockfile for review
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-slint-cargo-lock
+          path: experiments/slint-preview/Cargo.lock
+          if-no-files-found: error
+          retention-days: 7
+      # Core/Slint candidates are resolution-only previews. Their full existing
+      # Windows/Linux gates apply when reviewed lockfiles are proposed in a PR.
       - name: Install Tauri 2 system prerequisites
         # Worst case 3 x (150 s + 450 s) + 2 x (150 s dpkg repair + 15 s) = 35.5 min
         # (kill grace included).
@@ -58,6 +96,37 @@ jobs:
         run: |
           cargo check --locked --all-targets
           cargo test --locked
-      - name: Verify candidate remains locked
-        working-directory: backend
-        run: cargo tree --locked --depth 1
+      - name: Capture candidate Tauri permission schema changes
+        id: schemas
+        shell: bash
+        run: |
+          set -euo pipefail
+          patch="$RUNNER_TEMP/candidate-tauri-schemas.patch"
+          git diff --binary HEAD -- backend/gen/schemas/acl-manifests.json backend/gen/schemas/desktop-schema.json > "$patch"
+          if [[ -s "$patch" ]]; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+            echo '::notice::Candidate Tauri generated permission schemas changed; inspect the patch before adopting the lockfile.'
+            git diff --stat HEAD -- backend/gen/schemas/acl-manifests.json backend/gen/schemas/desktop-schema.json
+          else
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Save generated schema changes for security review
+        if: steps.schemas.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-tauri-schemas-patch
+          path: ${{ runner.temp }}/candidate-tauri-schemas.patch
+          if-no-files-found: error
+          retention-days: 7
+      - name: Verify candidate resolutions remain locked
+        shell: bash
+        run: |
+          set -euo pipefail
+          for directory in backend backend/core experiments/slint-preview; do
+            cargo tree --manifest-path "$directory/Cargo.toml" --locked --depth 1
+          done
+          # Restore only the two known generated schemas after preserving their diff.
+          # The candidate is not an approval of any changed permission semantics.
+          git restore --source=HEAD --worktree -- backend/gen/schemas/acl-manifests.json backend/gen/schemas/desktop-schema.json
+          sha256sum --check "$RUNNER_TEMP/candidate-locks.sha256"
+          git diff --exit-code HEAD -- . ':!backend/Cargo.lock' ':!backend/core/Cargo.lock' ':!experiments/slint-preview/Cargo.lock'
