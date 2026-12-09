@@ -148,3 +148,30 @@ test("cancelled and failed writes do not expose paths or exception details", asy
   assert.equal(failed.status.textContent.includes("secret data"), false);
   assert.equal(failed.button.disabled, false);
 });
+
+test("exporter output matches the shared fixture imported by the Slint preview", () => {
+  const source = {
+    saveDtcs: true,
+    autoCheckCodes: false,
+    autoConnect: true,
+    hideNotifications: false,
+    connectionConfig: { protocol: 6, baudRate: "38400", serialPort: "COM4" },
+    showPartialVin: false,
+    deleteLogsOnExit: true,
+    unitPreferences: {
+      speed: "MilesPerHour",
+      distance: "Miles",
+      temperature: "Fahrenheit",
+      torque: "FootPounds",
+      pressure: "PSI",
+      flowRate: "GallonsPerHour",
+    },
+    vin: "must not be copied",
+  };
+  const fixture = readFileSync(
+    new URL("./fixtures/legacy-preferences-v1.json", import.meta.url),
+    "utf8",
+  );
+  // experiments/slint-preview/src/preferences.rs imports this exact file.
+  assert.equal(serializeLegacyPreferences(JSON.stringify(source)), fixture);
+});
