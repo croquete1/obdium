@@ -6,6 +6,11 @@ struct LiveTrend {
     commands: string,
 }
 
+struct EcuVinRow {
+    source: string,
+    value: string,
+}
+
 export component PreviewWindow inherits Window {
     title: @tr("OBDium | Slint preview");
     preferred-width: 720px;
@@ -41,6 +46,13 @@ export component PreviewWindow inherits Window {
     in property <[LiveTrend]> live-trends;
     in property <string> native-dtc-detail: "";
     in property <string> readiness-detail: "";
+    in property <bool> vin-read-available: false;
+    in property <bool> vin-result-present: false;
+    in property <bool> vin-no-data: false;
+    in property <string> vin-age-value: "";
+    in property <bool> vin-age-singular: false;
+    in property <[EcuVinRow]> vin-replies;
+    in property <[string]> vin-missing-sources;
     in property <string> diagnostic-preview: "";
     in property <[string]> sensor-names;
     in property <int> sensor-index: -1;
@@ -65,6 +77,7 @@ export component PreviewWindow inherits Window {
     callback read-live(int);
     callback read-dtcs(int);
     callback read-readiness();
+    callback read-vin();
     callback disconnect-adapter();
     callback cancel-operation();
     callback scan-ports();
@@ -400,6 +413,43 @@ export component PreviewWindow inherits Window {
                 accessible-role: button;
                 accessible-label: self.text;
                 clicked => { root.cancel-operation(); }
+            }
+            Text {
+                text: @tr("Vehicle identification");
+                font-size: 18px;
+            }
+            Text {
+                text: @tr("VIN reads are explicit and remain only in this session.");
+                wrap: word-wrap;
+            }
+            Button {
+                text: @tr("Read VIN once");
+                enabled: root.vin-read-available;
+                accessible-role: button;
+                accessible-label: self.text;
+                clicked => { root.read-vin(); }
+            }
+            Text {
+                visible: root.vin-result-present && root.vin-no-data;
+                text: @tr("No VIN data reported by the adapter");
+                wrap: word-wrap;
+            }
+            Text {
+                visible: !root.vin-result-present;
+                text: @tr("No VIN read in this session");
+                wrap: word-wrap;
+            }
+            for reply in root.vin-replies: VerticalBox {
+                spacing: 4px;
+                Text { text: @tr("ECU") + " " + reply.source; }
+                Text { text: @tr("VIN") + ": " + reply.value; }
+            }
+            for source in root.vin-missing-sources: Text {
+                text: source + ": " + @tr("No reply");
+            }
+            Text {
+                visible: root.vin-result-present;
+                text: @tr("Observation age") + ": " + root.vin-age-value + " " + (root.vin-age-singular ? @tr("second ago") : @tr("seconds ago"));
             }
             Text {
                 text: @tr("Vehicle access starts only after Connect. Reads are explicit and one-shot. No automatic polling, retry, ECU writes or database writes.");

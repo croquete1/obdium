@@ -24,6 +24,7 @@ START_DEMO_NAME = "Start synthetic demo"
 END_DEMO_NAME = "End synthetic demo"
 READ_SAMPLE_NAME = "Read synthetic sample again"
 READINESS_BUTTON_NAME = "Read readiness once"
+VIN_BUTTON_NAME = "Read VIN once"
 SYNTHETIC_RPM_NAME = "1726 rpm (synthetic)"
 ACTIVE_DEMO_NAME = "SYNTHETIC DEMO — no vehicle connected"
 PRIVATE_ATSPI_BUS_ENV = "OBDIUM_PRIVATE_ATSPI_BUS"
@@ -754,7 +755,7 @@ def run(executable: Path) -> int:
         if len(start) != 1 or len(sample) != 1:
             raise AssertionError(
                 "AT-SPI tree must expose one start button and one sample button; "
-                f"found {len(start)} and {len(sample)}"
+                f"found {len(start)} and {len(sample)}; visible names: {sorted(names)}"
             )
         if not start[0].get_state_set().contains(Atspi.StateType.ENABLED):
             raise AssertionError("Start synthetic demo is not exposed as enabled")
@@ -808,6 +809,19 @@ def run(executable: Path) -> int:
         ]
         if len(language_combos) != 1:
             raise AssertionError("AT-SPI must expose exactly one Language combo box")
+        stage = "verify VIN control is accessible and gated while disconnected"
+        vin_nodes = wait_for_visible_name(
+            application, window_id, VIN_BUTTON_NAME, deadline, down=True
+        )
+        vin_buttons = [
+            node
+            for node in vin_nodes
+            if _role_for_named_node(node, VIN_BUTTON_NAME) == Atspi.Role.PUSH_BUTTON
+        ]
+        if len(vin_buttons) != 1:
+            raise AssertionError("AT-SPI must expose exactly one Read VIN once button")
+        if vin_buttons[0].get_state_set().contains(Atspi.StateType.ENABLED):
+            raise AssertionError("Read VIN once must stay disabled while disconnected")
         stage = "restore top viewport"
         scroll_view(window_id, deadline, down=False)
         wait_for_combo_labels(application, REQUIRED_TOP_COMBO_NAMES, deadline)

@@ -2,7 +2,7 @@
 //! No serial I/O, automatic polling, arbitrary commands or OEM assumptions.
 
 use crate::isotp::{parse_elm_classic_can_reply, CanId, IsoTpError};
-use crate::pid_support::{EcuSource, Pid00Inventory, PidSupport};
+use crate::pid_support::{EcuPid00, EcuSource, PidSupport};
 use crate::scalar::{Scalar, Unit, UnitPreferences};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,6 +15,13 @@ pub enum LivePid {
     IntakeAirTemperature,
     MassAirFlow,
     ThrottlePosition,
+}
+
+pub(crate) fn expected_sources(ecus: &[EcuPid00], pid: LivePid) -> Vec<EcuSource> {
+    ecus.iter()
+        .filter(|ecu| ecu.support(pid.number()) == PidSupport::ReportedSupported)
+        .map(EcuPid00::source)
+        .collect()
 }
 
 impl LivePid {
@@ -108,15 +115,6 @@ pub enum LiveReadError {
     InvalidPayload(EcuSource),
 }
 
-pub(crate) fn expected_sources(inventory: &Pid00Inventory, pid: LivePid) -> Vec<EcuSource> {
-    inventory
-        .ecus()
-        .iter()
-        .filter(|ecu| ecu.support(pid.number()) == PidSupport::ReportedSupported)
-        .map(|ecu| ecu.source())
-        .collect()
-}
-
 pub(crate) fn decode_can_read(
     raw: &str,
     pid: LivePid,
@@ -125,9 +123,7 @@ pub(crate) fn decode_can_read(
     if expected.is_empty() {
         return Err(LiveReadError::NotReportedSupported);
     }
-    let response_text = raw.trim_ascii();
-    if response_text.eq_ignore_ascii_case("NO DATA") || response_text.eq_ignore_ascii_case("NODATA")
-    {
+    if crate::response::is_explicit_no_data(raw) {
         return Err(LiveReadError::NoData);
     }
     let mut readings = Vec::new();
@@ -173,6 +169,7 @@ pub(crate) fn decode_can_read(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pid_support::Pid00Inventory;
     use crate::protocol::{confirm_automatic_probe, parse_reported_protocol};
 
     const ECU: EcuSource = EcuSource::Can11(0x7E8);
@@ -276,9 +273,12 @@ mod tests {
         let report = parse_reported_protocol("A6").unwrap();
         let raw = "7E8 06 41 00 00 10 00 00\r7E9 06 41 00 00 00 00 00";
         let inventory = Pid00Inventory::from_probe(confirm_automatic_probe(report, raw).unwrap());
-        assert_eq!(expected_sources(&inventory, LivePid::EngineSpeed), [ECU]);
-        assert!(expected_sources(&inventory, LivePid::VehicleSpeed).is_empty());
-        assert!(expected_sources(&inventory, LivePid::ManifoldAbsolutePressure).is_empty());
+        assert_eq!(
+            expected_sources(inventory.ecus(), LivePid::EngineSpeed),
+            [ECU]
+        );
+        assert!(expected_sources(inventory.ecus(), LivePid::VehicleSpeed).is_empty());
+        assert!(expected_sources(inventory.ecus(), LivePid::ManifoldAbsolutePressure).is_empty());
     }
 
     #[test]
