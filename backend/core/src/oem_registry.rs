@@ -90,7 +90,11 @@ fn vin_year_candidates(vin: &str) -> Option<[u16; 3]> {
 impl VinRule {
     fn is_valid(&self) -> bool {
         (1..=MAX_ITEMS).contains(&self.patterns.len())
-            && (!self.year_from_vin || self.model_years.as_ref().is_some_and(YearFilter::is_bounded))
+            && (!self.year_from_vin
+                || self
+                    .model_years
+                    .as_ref()
+                    .is_some_and(YearFilter::is_bounded))
             && self
                 .patterns
                 .iter()
