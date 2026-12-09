@@ -16,7 +16,9 @@ const MODEL_ELEMENT = 28;
 // the model code at positions 7 and 8. Sources: the manufacturer VIN guides
 // filed with NHTSA (vpic.nhtsa.dot.gov/mid) and independent decoders.
 const EUROPEAN_YEAR_MAKES = new Set(["VOLKSWAGEN", "AUDI", "PORSCHE"]);
-const [database, output, ...repositories] = process.argv.slice(2);
+const [database, output, ...listed] = process.argv.slice(2);
+// Profile IDs must be unique, so each repository is used once.
+const repositories = [...new Set(listed)];
 const vpic = new DatabaseSync(database, { readOnly: true });
 const github = (path, ...options) =>
   execFileSync("gh", ["api", path, ...options], { maxBuffer: 2 ** 28 });
@@ -184,5 +186,36 @@ for (const repository of repositories) {
   }
   console.log(`${repository}: ${vins.length} VIN rules, ${addresses.length} ECUs, ${exact.length} lengths`);
 }
+// Patterns of different profiles can overlap across vPIC schemas. A VIN they
+// share would be ambiguous, so remove such patterns from both profiles.
+const sameYears = (a = {}, b = {}) =>
+  (a.from ?? 0) <= (b.to ?? 9999) && (b.from ?? 0) <= (a.to ?? 9999);
+const overlap = (a, b) => [...a].every((c, i) => c === "?" || b[i] === "?" || c === b[i]);
+const shared = (a, b) => a.ecus.some((x) => b.ecus.some((y) => x.response === y.response));
+const removed = new Map(profiles.map((profile) => [profile, profile.vins.map(() => new Set())]));
+for (const [i, a] of profiles.entries()) {
+  for (const b of profiles.slice(i + 1).filter((other) => shared(a, other))) {
+    for (const [ra, ruleA] of a.vins.entries()) {
+      for (const [rb, ruleB] of b.vins.entries()) {
+        if (!sameYears(ruleA.model_years, ruleB.model_years)) continue;
+        for (const p of ruleA.patterns) {
+          for (const q of ruleB.patterns.filter((other) => overlap(p, other))) {
+            removed.get(a)[ra].add(p);
+            removed.get(b)[rb].add(q);
+          }
+        }
+      }
+    }
+  }
+}
+for (const profile of profiles) {
+  profile.vins = profile.vins
+    .map((rule, index) => {
+      const drop = removed.get(profile)[index];
+      return { ...rule, patterns: rule.patterns.filter((pattern) => !drop.has(pattern)) };
+    })
+    .filter((rule) => rule.patterns.length > 0);
+}
+profiles.splice(0, profiles.length, ...profiles.filter((profile) => profile.vins.length > 0));
 const lines = profiles.map((profile) => JSON.stringify(profile)).join(",\n");
 writeFileSync(output, `{"version":1,"profiles":[\n${lines}\n]}\n`);
