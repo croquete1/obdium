@@ -2,7 +2,7 @@
 
 Status: IN_PROGRESS. Not connected to the UI, session worker or any vehicle.
 
-- `backend/src/doip.rs` implements ISO 13400-2 routing activation, alive checks, vehicle announcement parsing and diagnostic messages.
+- `backend/core/src/doip.rs` implements ISO 13400-2 routing activation, alive checks, vehicle announcement parsing and diagnostic messages.
 - The only UDS request it can send is ReadDataByIdentifier (0x22) to one physical ECU address.
 - Activation that needs authentication or in-vehicle confirmation is refused.
 - One deadline covers each exchange. An ambiguous failure closes the session, so a late reply cannot be attributed to a newer request.
