@@ -2,7 +2,7 @@
 
 Status: IN_PROGRESS. Offline only; no ODX data is distributed.
 
-- `backend/src/odx_import.rs` reads ODX-D documents, directly or from a PDX archive held in memory.
+- `backend/core/src/odx_import.rs` reads ODX-D documents, directly or from a PDX archive held in memory.
 - It imports constant ReadDataByIdentifier services with fixed-length integer fields and identical or linear scaling, reusing `ReadProfile`.
 - Other read services are listed with the reason for rejection. Write services are never imported.
 - Document types, unknown entities, duplicate IDs, excessive depth and false archive sizes are rejected.

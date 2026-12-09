@@ -5,11 +5,13 @@
 /// to perform actions
 ///
 use super::{
-    ConnectPaylod, ConnectionStatus, Dtc, Setting, VehicleInfo, VehicleInfoExtended, ACTIVE_OBD,
+    dtc_scan::{build_dtc_scan, SCAN_SERVICES},
+    ConnectPaylod, ConnectionStatus, Setting, VehicleInfo, VehicleInfoExtended, ACTIVE_OBD,
 };
 use crate::bridge::{
-    install_snapshot_if_current, retire_if_current, unlisten_events, CustomPid, SessionSnapshot,
-    CUSTOM_PIDS_TRACKED, READINESS_TESTS_LISTENER, USER_COMMAND_LISTENER,
+    activate_and_publish, install_snapshot_if_current, read_active_session, retire_if_current,
+    unlisten_events, CustomPid, SessionSnapshot, CUSTOM_PIDS_TRACKED, READINESS_TESTS_LISTENER,
+    USER_COMMAND_LISTENER,
 };
 use crate::{connect_obd, track_data, OBD};
 use obdium::dicts::{PidInfo, PID_INFOS};
@@ -119,7 +121,9 @@ pub fn listen_decode_vin(window: &WebviewWindow) {
     let window_arc = Arc::new(window.clone());
     let window_clone = Arc::clone(&window_arc);
     window_clone.listen("decode-vin", move |event| {
-        let vin = match VIN::new(event.payload().replace("\"", "")) {
+        // Typed input is normalised here; the core validator stays strict.
+        let typed = event.payload().replace('"', "");
+        let vin = match VIN::new(typed.trim().to_ascii_uppercase()) {
             Ok(vin) => vin,
             Err(err) => {
                 // emit error
@@ -222,6 +226,8 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>) {
         }
     });
 
+    listen_send_dtcs(window);
+
     window_clone.listen("connect-elm", move |event| {
         let payload = event.payload();
         let connect_payload: ConnectPaylod = match serde_json::from_str(payload) {
@@ -243,9 +249,20 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>) {
             let obd = Arc::new(Mutex::new(obd));
 
             {
+                // Match the watchdog's OBD -> active -> catalog lock order.
+                let transport = obd.lock().unwrap();
                 let mut active = ACTIVE_OBD.lock().unwrap();
-                *active = Some(Arc::clone(&obd));
                 *catalog.lock().unwrap() = None;
+                activate_and_publish(&mut active, &obd, || {
+                    let band = transport.serial_port_baud_rate().unwrap_or_default();
+                    let port = transport.serial_port_name().unwrap_or_default();
+                    do_send_connection_status(
+                        &window_arc,
+                        &transport,
+                        format!("Connected to port {port} on {band} baud"),
+                        true,
+                    );
+                });
             }
 
             // Usually called once
@@ -307,7 +324,6 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>) {
                 }
             }
             listen_send_readiness_test(&window_arc, &obd);
-            listen_send_dtcs(&window_arc, &obd);
 
             listen_run_user_command(&window_arc);
         }
@@ -375,29 +391,24 @@ pub fn listen_change_obd_settings(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<O
     });
 }
 
-pub fn listen_send_dtcs(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
-    let obd_arc = Arc::clone(obd);
+fn listen_send_dtcs(window: &Arc<WebviewWindow>) {
     let window_arc = Arc::clone(window);
     window.listen("get-dtcs", move |_| {
-        let mut obd = obd_arc.lock().unwrap();
-        std::thread::sleep(Duration::from_secs(1));
-
-        let codes = [obd.get_trouble_codes(), obd.get_permanant_trouble_codes()].concat();
-        println!("codes: {:?}", codes);
-
-        // create serializable DTC struct from TroubleCode struct
-        let serialized: Vec<Dtc> = codes
-            .into_iter()
-            .map(|dtc| Dtc {
-                name: dtc.dtc,
-                category: dtc.category.system_letter().to_string(),
-                description: dtc.description,
-                permanant: dtc.permanant,
-                location: dtc.category.as_str().to_string(),
-            })
-            .collect();
-
-        let _ = window_arc.emit("update-dtcs", serialized);
+        read_active_session(
+            &ACTIVE_OBD,
+            |obd| {
+                std::thread::sleep(Duration::from_secs(1));
+                // Read-only services 03, 07 and 0A; each outcome is kept separately.
+                let results = SCAN_SERVICES
+                    .into_iter()
+                    .map(|service| (service, obd.read_trouble_codes(service)))
+                    .collect();
+                build_dtc_scan(results)
+            },
+            |scan| {
+                let _ = window_arc.emit("update-dtcs", scan);
+            },
+        );
     });
 }
 
