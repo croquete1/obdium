@@ -43,6 +43,14 @@ fn write_atomically(path: &str, contents: &[u8]) -> Result<(), String> {
 }
 
 impl OBD {
+    /// Records to the per-user default log resolved from the runtime paths
+    /// (#112). Delegates to `record_requests`, the single recording
+    /// implementation, so its locking and fail-closed rules apply unchanged.
+    pub fn record_requests_to_default(&mut self, state: bool) {
+        let path = self.default_requests_path().to_string_lossy().into_owned();
+        self.record_requests(state, path);
+    }
+
     pub fn record_requests(&mut self, state: bool, path: String) {
         if state && self.replay_requests {
             self.record_requests = false;

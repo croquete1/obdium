@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use sqlite::State;
 use std::fmt;
+use std::path::Path;
 
 use crate::{
     isotp::parse_elm_classic_can_reply,
@@ -208,6 +209,24 @@ pub struct TroubleCode {
 
 impl TroubleCode {
     pub fn new(category: TroubleCodeCategory, dtc: String, permanant: bool) -> Self {
+        Self::new_with_optional_database_path(category, dtc, permanant, None)
+    }
+
+    pub fn new_with_database_path(
+        category: TroubleCodeCategory,
+        dtc: String,
+        permanant: bool,
+        database_path: &Path,
+    ) -> Self {
+        Self::new_with_optional_database_path(category, dtc, permanant, Some(database_path))
+    }
+
+    fn new_with_optional_database_path(
+        category: TroubleCodeCategory,
+        dtc: String,
+        permanant: bool,
+        database_path: Option<&Path>,
+    ) -> Self {
         let mut code = Self {
             category,
             dtc,
@@ -215,15 +234,30 @@ impl TroubleCode {
             permanant,
         };
 
-        code.set_description();
+        if let Some(database_path) = database_path {
+            code.set_description_with_database_path(database_path);
+        } else {
+            code.set_description();
+        }
         code
     }
 
     pub fn set_description(&mut self) {
+        self.set_description_from_path(Path::new(CODE_DESC_DB_PATH));
+    }
+
+    pub fn set_description_with_database_path(&mut self, database_path: &Path) {
+        self.set_description_from_path(database_path);
+    }
+
+    fn set_description_from_path(&mut self, database_path: &Path) {
         self.description = "none".to_string(); // default
 
         // connect to trouble code data base
-        let con = match sqlite::Connection::open(CODE_DESC_DB_PATH) {
+        let con = match sqlite::Connection::open_with_flags(
+            database_path,
+            sqlite::OpenFlags::new().with_read_only(),
+        ) {
             Ok(con) => con,
             Err(err) => {
                 println!("when connecting to codes database: {err}");
@@ -403,7 +437,17 @@ impl OBD {
             Some(b'U') => TroubleCodeCategory::Network,
             _ => return Vec::new(),
         };
-        vec![TroubleCode::new(category, code.clone(), false)]
+        // Descriptions come from the resolved runtime resource root (#112).
+        let database_path = self
+            .runtime_paths
+            .as_ref()
+            .map(|paths| paths.code_descriptions_database());
+        vec![TroubleCode::new_with_optional_database_path(
+            category,
+            code.clone(),
+            false,
+            database_path.as_deref(),
+        )]
     }
 
     pub fn get_permanant_trouble_codes(&mut self) -> Vec<TroubleCode> {
@@ -413,7 +457,7 @@ impl OBD {
         }
 
         let mut raw_response = self.read_iso_tp_response().join("");
-        OBD::decode_trouble_codes(&mut raw_response)
+        self.decode_trouble_codes_for_runtime(&mut raw_response)
     }
 
     pub fn clear_trouble_codes(&mut self) -> Result<(), Error> {
@@ -523,10 +567,25 @@ impl OBD {
         }
 
         let mut raw_response = self.read_iso_tp_response().join("");
-        OBD::decode_trouble_codes(&mut raw_response)
+        self.decode_trouble_codes_for_runtime(&mut raw_response)
     }
 
     pub fn decode_trouble_codes(response: &mut String) -> Vec<TroubleCode> {
+        Self::decode_trouble_codes_with_database_path(response, None)
+    }
+
+    fn decode_trouble_codes_for_runtime(&self, response: &mut String) -> Vec<TroubleCode> {
+        let database_path = self
+            .runtime_paths
+            .as_ref()
+            .map(|paths| paths.code_descriptions_database());
+        Self::decode_trouble_codes_with_database_path(response, database_path.as_deref())
+    }
+
+    fn decode_trouble_codes_with_database_path(
+        response: &mut String,
+        database_path: Option<&Path>,
+    ) -> Vec<TroubleCode> {
         println!(
             "==> Decoding trouble codes. Raw response: '{}'",
             response.escape_default()
@@ -626,7 +685,16 @@ impl OBD {
                 right
             );
 
-            codes.push(TroubleCode::new(category, dtc_code, permanant));
+            let code = match database_path {
+                Some(database_path) => TroubleCode::new_with_database_path(
+                    category,
+                    dtc_code,
+                    permanant,
+                    database_path,
+                ),
+                None => TroubleCode::new(category, dtc_code, permanant),
+            };
+            codes.push(code);
         }
 
         codes

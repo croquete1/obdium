@@ -2,6 +2,7 @@ use serialport::SerialPort;
 use sqlite::State;
 use std::collections::HashMap;
 use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 use std::str::{self, FromStr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -17,6 +18,7 @@ use crate::protocol::{
     ObdProtocol, ProtocolEvidence, ProtocolSelection, ReportedProtocol,
 };
 use crate::response::Response;
+use crate::runtime_paths::RuntimePaths;
 use crate::scalar::{Scalar, Unit, UnitPreferences};
 use crate::vin::VIN;
 use crate::MODE22_PIDS_DB_PATH;
@@ -380,15 +382,50 @@ pub struct OBD {
     elm_version: Option<String>,
     freeze_frame_query: bool,
     protocol: u8,
+    pub(crate) runtime_paths: Option<RuntimePaths>,
     /// Advanced on every connect and disconnect so derived values can verify
     /// that their inputs belong to one connection session.
     session_generation: u64,
 
     pub(crate) requests_path: String,
+    default_requests_path: PathBuf,
     pub(crate) record_requests: bool,
     pub(crate) replay_requests: bool,
 
     pub(crate) unit_preferences: UnitPreferences,
+}
+
+#[cfg(test)]
+mod runtime_path_tests {
+    use super::*;
+    use crate::RuntimePaths;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_TEMP_DIR: AtomicU64 = AtomicU64::new(0);
+
+    fn unique_temp_dir(label: &str) -> std::path::PathBuf {
+        let sequence = NEXT_TEMP_DIR.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!("obdium-{label}-{}-{sequence}", std::process::id()))
+    }
+
+    #[test]
+    fn default_request_recording_uses_explicit_app_data_root() {
+        let root = unique_temp_dir("runtime-paths");
+        let resource_root = root.join("resources");
+        let app_data_root = root.join("user-data");
+        let paths = RuntimePaths::new(&resource_root, &app_data_root).unwrap();
+        paths.ensure_app_data_dir().unwrap();
+        let expected = paths.requests_log();
+        let bundled = paths.bundled_requests();
+
+        let mut obd = OBD::new_with_runtime_paths(paths);
+        assert_eq!(obd.requests_path, bundled.to_string_lossy());
+        assert_eq!(obd.default_requests_path(), expected.as_path());
+        obd.record_requests_to_default(true);
+
+        assert!(expected.is_file());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
 
 impl OBD {
@@ -399,8 +436,28 @@ impl OBD {
     pub fn new() -> Self {
         Self {
             requests_path: "./data/requests.json".to_string(),
+            default_requests_path: PathBuf::from("./data/requests.json"),
             ..Default::default()
         }
+    }
+
+    /// Create an engine bound to explicit bundled-resource and user-data roots.
+    pub fn new_with_runtime_paths(runtime_paths: RuntimePaths) -> Self {
+        let requests_path = runtime_paths
+            .bundled_requests()
+            .to_string_lossy()
+            .into_owned();
+        let default_requests_path = runtime_paths.requests_log();
+        Self {
+            runtime_paths: Some(runtime_paths),
+            requests_path,
+            default_requests_path,
+            ..Default::default()
+        }
+    }
+
+    pub fn default_requests_path(&self) -> &Path {
+        &self.default_requests_path
     }
 
     pub(crate) fn with_shutdown(shutdown: Arc<AtomicBool>) -> Self {
@@ -408,6 +465,15 @@ impl OBD {
             shutdown: Some(shutdown),
             ..Self::new()
         }
+    }
+
+    pub(crate) fn with_shutdown_and_runtime_paths(
+        shutdown: Arc<AtomicBool>,
+        runtime_paths: RuntimePaths,
+    ) -> Self {
+        let mut obd = Self::new_with_runtime_paths(runtime_paths);
+        obd.shutdown = Some(shutdown);
+        obd
     }
 
     fn ensure_active(&mut self) -> Result<(), Error> {
@@ -1056,7 +1122,12 @@ impl OBD {
             vin.push(char::from(value));
         }
 
-        VIN::new(vin).map_err(|_| Error::InvalidResponse)
+        let result = if let Some(paths) = &self.runtime_paths {
+            VIN::new_with_database_path(vin, paths.vpic_database())
+        } else {
+            VIN::new(vin)
+        };
+        result.map_err(|_| Error::InvalidResponse)
     }
 
     pub(crate) fn format_response(response: &str) -> String {
@@ -1277,7 +1348,15 @@ impl OBD {
         };
 
         // connect to mode 22 database
-        let con = match sqlite::Connection::open(MODE22_PIDS_DB_PATH) {
+        let database_path = self
+            .runtime_paths
+            .as_ref()
+            .map(RuntimePaths::mode22_database)
+            .unwrap_or_else(|| MODE22_PIDS_DB_PATH.into());
+        let con = match sqlite::Connection::open_with_flags(
+            database_path,
+            sqlite::OpenFlags::new().with_read_only(),
+        ) {
             Ok(con) => con,
             Err(err) => {
                 println!("when connecting to mode22 database: {err}");

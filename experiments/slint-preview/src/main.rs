@@ -13,12 +13,14 @@ use obdium::dtc_transaction::DtcService;
 use obdium::live_data::LivePid;
 use obdium::preview_services::{session, worker};
 use obdium::scalar::UnitPreferences;
-use obdium::OBD;
+use obdium::{RuntimePaths, OBD};
 use ports::{format_names, format_target, prepare_target, PortScan, ScanPoll};
 use preferences::{PreferencesError, PreferencesStore, UiLanguage};
 use session::{Permit, PreviewSession};
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
+use std::io;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::{TryRecvError, TrySendError};
 use std::time::{Duration, Instant};
@@ -137,6 +139,42 @@ fn core_status(core: &OBD) -> &'static str {
     } else {
         "Core: initialized, disconnected"
     }
+}
+
+fn resolve_resource_data_dir() -> Result<PathBuf, io::Error> {
+    if let Some(configured) = std::env::var_os("OBDIUM_RESOURCE_DATA_DIR") {
+        let path = PathBuf::from(configured);
+        if !path.is_absolute() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "OBDIUM_RESOURCE_DATA_DIR must be absolute",
+            ));
+        }
+        return path.is_dir().then_some(path).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "configured OBDium resource directory is unavailable",
+            )
+        });
+    }
+
+    let executable_resources = std::env::current_exe()?
+        .parent()
+        .map(|directory| directory.join("data"));
+    if let Some(path) = executable_resources.filter(|path| path.is_dir()) {
+        return Ok(path);
+    }
+
+    let development_resources =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../backend/data");
+    if development_resources.is_dir() {
+        return Ok(development_resources);
+    }
+
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        "OBDium bundled data directory is unavailable",
+    ))
 }
 
 fn render_session(ui: &PreviewWindow, state: &PreviewSession) {
@@ -893,9 +931,10 @@ fn start_window_smoke(
     ui: &PreviewWindow,
     timer: &Timer,
     passed: Rc<Cell<bool>>,
+    runtime_paths: RuntimePaths,
 ) -> std::io::Result<()> {
     let started = Instant::now();
-    let mut native_worker = DiagnosticWorker::spawn()?;
+    let mut native_worker = DiagnosticWorker::spawn_with_runtime_paths(runtime_paths)?;
     let sequence = native_worker
         .submit(DiagnosticRequest::Probe)
         .map_err(|error| {
@@ -1182,6 +1221,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let smoke = std::env::args_os()
         .nth(1)
         .is_some_and(|arg| arg == "--smoke-test");
+    let runtime_paths = RuntimePaths::for_current_user(resolve_resource_data_dir()?)?;
+    if !smoke {
+        runtime_paths.ensure_app_data_dir()?;
+    }
     let ui = PreviewWindow::new()?;
     let preferences_store = Rc::new(if smoke {
         None
@@ -1229,7 +1272,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         !smoke,
         &unit_preferences,
     );
-    let core = OBD::new();
+    let core = OBD::new_with_runtime_paths(runtime_paths.clone());
     ui.set_core_status(core_status(&core).into());
     let state = Rc::new(RefCell::new(PreviewSession::default()));
     let (worker, thread) = DemoWorker::spawn()?;
@@ -1350,7 +1393,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let port_scan = Rc::new(RefCell::new(None::<PortScan>));
     let port_inventory = Rc::new(RefCell::new(None::<SerialPortInventory>));
     let prepared_target = Rc::new(RefCell::new(None::<ConnectionTarget>));
-    let native_session = Rc::new(RefCell::new(DiagnosticSession::new()));
+    let native_session = Rc::new(RefCell::new(DiagnosticSession::new_with_runtime_paths(
+        runtime_paths.clone(),
+    )));
     // Automated window smoke must not access host hardware discovery.
     ui.set_port_scan_available(!smoke);
     let weak = ui.as_weak();
@@ -1848,7 +1893,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let smoke_timer = Timer::default();
     let smoke_passed = Rc::new(Cell::new(false));
     if smoke {
-        start_window_smoke(&ui, &smoke_timer, Rc::clone(&smoke_passed))?;
+        start_window_smoke(&ui, &smoke_timer, Rc::clone(&smoke_passed), runtime_paths)?;
     }
     let result = ui.run();
     smoke_timer.stop();
