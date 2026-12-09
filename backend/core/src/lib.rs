@@ -1,5 +1,7 @@
 pub mod adapter_connection;
 pub mod adapter_discovery;
+/// Single implementation in `pid::aftertreatment` (from #149, on main); public path kept for #151.
+pub use pid::aftertreatment;
 mod cmd;
 pub mod ddt_catalog;
 pub mod ddt_field;
