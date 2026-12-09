@@ -48,6 +48,9 @@ SAMPLE_RESPONSE_TIMEOUT_SECONDS = 5
 # Fresh traversals allowed per UI transition when Slint replaces a subtree
 # while it is being enumerated (#184). Bounded, logged, same deadline.
 TRANSITION_RECOVERIES = 3
+# Fresh snapshots allowed per sample search when Slint replaces a subtree
+# while it is being enumerated (#184). Bounded, logged, same deadline.
+SAMPLE_SNAPSHOT_RECOVERIES = 3
 
 
 class DefunctDescendantError(RuntimeError):
@@ -290,7 +293,7 @@ def wait_for_accepted_sample(
     required = {SYNTHETIC_RPM_NAME, f"Synthetic sample #{sequence}"}
     observed_names: set[str] = set()
     scrolled = False
-    recovered = False
+    remaining_recoveries = SAMPLE_SNAPSHOT_RECOVERIES
     while time.monotonic() < deadline:
         try:
             observed_names = {name for name, _ in named_nodes(application) if name}
@@ -298,7 +301,7 @@ def wait_for_accepted_sample(
             # named_nodes retains the original GLib error as its explicit cause.
             error = failure.__cause__
             if (
-                recovered
+                remaining_recoveries <= 0
                 or desktop is None
                 or process is None
                 or not isinstance(error, GLib.Error)
@@ -317,7 +320,7 @@ def wait_for_accepted_sample(
                 or time.monotonic() >= deadline
             ):
                 raise
-            recovered = True
+            remaining_recoveries -= 1
             application = fresh
             print(f"AT-SPI discarded unavailable sample snapshot: {failure}", file=sys.stderr)
             continue
