@@ -2,6 +2,7 @@
 
 use obdium::odx_import::{pdx_documents, OdxDocument};
 use obdium::oem_offline::{OemPackage, RecordedReply, BUILT_IN_REGISTRY};
+use obdium::oem_registry::RegistryError;
 use obdium::pid_support::EcuSource;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -31,10 +32,16 @@ fn built_in_registry_selects_one_profile_per_synthetic_vin() {
         ("1FT6F1A19R0000000", 0x7e8, "Ford-F-150"),
         ("1G1F76S08P0000000", 0x7e8, "Chevrolet-Bolt-EV"),
         ("7YAK14A19S0000000", 0x738, "Hyundai-IONIQ-5"),
+        // European VINs: model code at positions 7-8, model year at position 10.
+        ("WVWZZZAUZJW000001", 0x7e8, "Volkswagen-Golf"),
+        ("WP0ZZZY1ZNS000001", 0x7e8, "Porsche-Taycan"),
     ] {
         let source = EcuSource::Can11(response);
-        assert_eq!(package.select(vin, source, None), Ok(expected));
+        assert_eq!(package.select(vin, source, None), Ok(expected), "{vin}");
     }
+    // Position 10 outside every registered year range selects nothing.
+    let golf_2001 = package.select("WVWZZZAUZ1W000001", EcuSource::Can11(0x7e8), None);
+    assert_eq!(golf_2001, Err(RegistryError::NotFound));
 }
 
 #[test]

@@ -73,11 +73,24 @@ struct VinRule {
     patterns: Vec<String>,
     #[serde(default)]
     model_years: Option<YearFilter>,
+    /// The source states that VIN position 10 holds the model year in the
+    /// 30-year cycle of ISO 3779. The year range must resolve the cycle.
+    #[serde(default)]
+    year_from_vin: bool,
+}
+
+/// Model years that VIN position 10 can encode, one per 30-year cycle.
+fn vin_year_candidates(vin: &str) -> Option<[u16; 3]> {
+    const CODES: &[u8] = b"ABCDEFGHJKLMNPRSTVWXY123456789";
+    let code = vin.as_bytes().get(9)?;
+    let offset = u16::try_from(CODES.iter().position(|found| found == code)?).ok()?;
+    Some([1980 + offset, 2010 + offset, 2040 + offset])
 }
 
 impl VinRule {
     fn is_valid(&self) -> bool {
         (1..=MAX_ITEMS).contains(&self.patterns.len())
+            && (!self.year_from_vin || self.model_years.as_ref().is_some_and(YearFilter::is_bounded))
             && self
                 .patterns
                 .iter()
@@ -92,7 +105,20 @@ impl VinRule {
         }
         match &self.model_years {
             None => Some(true),
-            Some(years) => evidence.model_year.map(|year| years.contains(year)),
+            Some(years) => match (evidence.model_year, self.year_from_vin) {
+                (Some(year), _) => Some(years.contains(year)),
+                (None, true) => {
+                    let candidates = vin_year_candidates(evidence.vin)?;
+                    let mut found = candidates.into_iter().filter(|year| years.contains(*year));
+                    // Two cycles in range would leave the year undecided.
+                    match (found.next(), found.next()) {
+                        (Some(_), None) => Some(true),
+                        (None, _) => Some(false),
+                        (Some(_), Some(_)) => None,
+                    }
+                }
+                (None, false) => None,
+            },
         }
     }
 }
@@ -784,6 +810,30 @@ mod tests {
                 Some(RegistryError::IncompleteEvidence)
             );
         }
+    }
+
+    #[test]
+    fn declared_vin_year_selects_one_cycle_inside_the_range() {
+        let mut european = profile("a");
+        european["vins"] = json!([{
+            "patterns": ["TSTZZZAB?????????"], "year_from_vin": true,
+            "model_years": {"from": 2010, "to": 2020}
+        }]);
+        for (vin, expected) in [
+            ("TSTZZZAB1CD000001", Ok("a".to_owned())),
+            ("TSTZZZAB1MD000001", Err(RegistryError::NotFound)),
+            ("TSTZZZAB10D000001", Err(RegistryError::IncompleteEvidence)),
+        ] {
+            let mut evidence = evidence();
+            evidence.vin = vin;
+            assert_eq!(find(vec![european.clone()], evidence), expected, "{vin}");
+        }
+        let mut unbounded = profile("b");
+        unbounded["vins"] = json!([{
+            "patterns": ["TSTZZZAB?????????"], "year_from_vin": true,
+            "model_years": {"from": 2010}
+        }]);
+        assert!(registry(vec![unbounded]).is_err());
     }
 
     #[test]
