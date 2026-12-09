@@ -28,15 +28,16 @@ fn package(model: &Value) -> OemPackage {
 #[test]
 fn built_in_registry_selects_one_profile_per_synthetic_vin() {
     let package = OemPackage::new(BUILT_IN_REGISTRY, Vec::new()).unwrap();
-    for (vin, response, expected) in [
-        ("1FT6F1A19R0000000", 0x7e8, "Ford-F-150"),
-        ("1G1F76S08P0000000", 0x7e8, "Chevrolet-Bolt-EV"),
-        ("7YAK14A19S0000000", 0x738, "Hyundai-IONIQ-5"),
+    for (vin, source, expected) in [
+        ("1FT6F1A19R0000000", EcuSource::Can11(0x7e8), "Ford-F-150"),
+        ("1G1F76S08P0000000", EcuSource::Can11(0x7e8), "Chevrolet-Bolt-EV"),
+        ("7YAK14A19S0000000", EcuSource::Can11(0x738), "Hyundai-IONIQ-5"),
+        // 29-bit CAN, physical reply address 18DAF110.
+        ("2HKRS3H10R0000000", EcuSource::Can29(0x18da_f110), "Honda-CR-V"),
         // European VINs: model code at positions 7-8, model year at position 10.
-        ("WVWZZZAUZJW000001", 0x7e8, "Volkswagen-Golf"),
-        ("WP0ZZZY1ZNS000001", 0x7e8, "Porsche-Taycan"),
+        ("WVWZZZAUZJW000001", EcuSource::Can11(0x7e8), "Volkswagen-Golf"),
+        ("WP0ZZZY1ZNS000001", EcuSource::Can11(0x7e8), "Porsche-Taycan"),
     ] {
-        let source = EcuSource::Can11(response);
         assert_eq!(package.select(vin, source, None), Ok(expected), "{vin}");
     }
     // Position 10 outside every registered year range selects nothing.

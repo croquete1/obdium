@@ -108,7 +108,9 @@ function vinGroups(model) {
 
 // Complete response length of one recorded ISO-TP reply with an 11-bit header.
 function replyBytes(test) {
-  const frame = /response: (?:\|-?\s+)?'?([0-9A-F]+)/.exec(test)?.[1]?.slice(3);
+  const line = /response: (?:\|-?\s+)?'?([0-9A-F]+)/.exec(test)?.[1];
+  // 29-bit replies start with an 8-digit identifier such as 18DAF10E.
+  const frame = line?.slice(line.startsWith("18DA") ? 8 : 3);
   if (!frame) return null;
   return frame[0] === "0" ? parseInt(frame[1], 16) : parseInt(frame.slice(1, 4), 16);
 }
@@ -147,9 +149,17 @@ for (const repository of repositories) {
   const { years: groups, european } = model ? vinGroups(model) : { years: new Map(), european: new Map() };
   const { revision, file, lengths } = definition(repository);
   const ecus = new Map();
-  for (const { hdr, rax, cmd, eax } of JSON.parse(file).commands) {
-    if (!cmd["22"] || eax || hdr.length !== 3 || rax?.length !== 3) continue;
-    ecus.set(hdr, (ecus.get(hdr) ?? new Set()).add(rax));
+  for (const { hdr, rax, cmd, eax, pri, tst } of JSON.parse(file).commands) {
+    if (!cmd["22"] || eax || pri || tst) continue;
+    // Same rule as the importer: 29-bit DAxx with the default priority 18 and
+    // tester F1 answers on 18DAF1 followed by the 2-digit reply address.
+    let request = null;
+    let response = null;
+    if (hdr.length === 3 && rax?.length === 3) [request, response] = [hdr, rax];
+    if (/^DA[0-9A-F]{2}$/.test(hdr) && rax?.length === 2) {
+      [request, response] = [`18${hdr}F1`, `18DAF1${rax}`];
+    }
+    if (request) ecus.set(request, (ecus.get(request) ?? new Set()).add(response));
   }
   const addresses = [...ecus].filter(([, responses]) => responses.size === 1);
   const exact = [...lengths].filter(([, found]) => found.size === 1 && [...found][0] >= 4);
