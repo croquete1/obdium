@@ -237,7 +237,8 @@ impl TroubleCode {
         code
     }
 
-    fn from_decoded(ecu: CanId, decoded: &DecodedDtc) -> Self {
+    /// One decoded code with its service status, ECU header and local description.
+    pub fn from_decoded(ecu: CanId, decoded: &DecodedDtc) -> Self {
         let category = category_from_code(&decoded.code).unwrap_or_default();
         let mut code = Self::new(
             category,

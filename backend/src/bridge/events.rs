@@ -5,7 +5,8 @@
 /// to perform actions
 ///
 use super::{
-    ConnectPaylod, ConnectionStatus, Dtc, Setting, VehicleInfo, VehicleInfoExtended, ACTIVE_OBD,
+    dtc_scan::{build_dtc_scan, SCAN_SERVICES},
+    ConnectPaylod, ConnectionStatus, Setting, VehicleInfo, VehicleInfoExtended, ACTIVE_OBD,
 };
 use crate::bridge::{
     activate_and_publish, install_snapshot_if_current, read_active_session, retire_if_current,
@@ -397,21 +398,15 @@ fn listen_send_dtcs(window: &Arc<WebviewWindow>) {
             &ACTIVE_OBD,
             |obd| {
                 std::thread::sleep(Duration::from_secs(1));
-                let codes = [obd.get_trouble_codes(), obd.get_permanant_trouble_codes()].concat();
-                println!("codes: {:?}", codes);
-                codes
+                // Read-only services 03, 07 and 0A; each outcome is kept separately.
+                let results = SCAN_SERVICES
                     .into_iter()
-                    .map(|dtc| Dtc {
-                        name: dtc.dtc,
-                        category: dtc.category.system_letter().to_string(),
-                        description: dtc.description,
-                        permanant: dtc.permanant,
-                        location: dtc.category.as_str().to_string(),
-                    })
-                    .collect::<Vec<_>>()
+                    .map(|service| (service, obd.read_trouble_codes(service)))
+                    .collect();
+                build_dtc_scan(results)
             },
-            |serialized| {
-                let _ = window_arc.emit("update-dtcs", serialized);
+            |scan| {
+                let _ = window_arc.emit("update-dtcs", scan);
             },
         );
     });
