@@ -1902,7 +1902,10 @@ fn render_vehicle_scan(
     }
     for (source, vin) in &report.vins {
         let source = diagnostic_view::source_text(*source);
-        rows.add(&source, oem_profiles::row(OemRowKind::Vin, &source, vin.as_str()));
+        rows.add(
+            &source,
+            oem_profiles::row(OemRowKind::Vin, &source, vin.as_str()),
+        );
     }
     if report.vins.len() > 1 && report.vin().is_none() {
         rows.add("", oem_profiles::row(OemRowKind::ConflictingVin, "", ""));
@@ -1937,7 +1940,10 @@ fn render_vehicle_scan(
     for (source, codes) in report.trouble_codes.iter().flatten() {
         let source = diagnostic_view::source_text(*source);
         let codes = codes.join(", ");
-        rows.add(&source, oem_profiles::row(OemRowKind::TroubleCodes, &source, &codes));
+        rows.add(
+            &source,
+            oem_profiles::row(OemRowKind::TroubleCodes, &source, &codes),
+        );
     }
     for read in &report.live {
         let name = localized_live_pid_name(ui, read.pid);
