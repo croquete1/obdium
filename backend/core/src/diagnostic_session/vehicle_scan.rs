@@ -373,9 +373,11 @@ mod tests {
             "vins": [{"patterns": ["TSTZZZAB?????????"]}],
             "ecus": [{"request": "7E0", "software": ["*"]}]
         }]});
-        let package = OemPackage::new(&serde_json::to_vec(&registry).unwrap(), Vec::new()).unwrap();
+        let registry = serde_json::to_vec(&registry).unwrap();
+        let package = OemPackage::new(&registry, Vec::new()).unwrap();
         let mut cache = CapabilityCache::default();
-        for (session_number, expected) in [(1, CacheComparison::New), (2, CacheComparison::Unchanged)] {
+        let sessions = [(1, CacheComparison::New), (2, CacheComparison::Unchanged)];
+        for (session_number, expected) in sessions {
             let (mut session, requests) = connected(false);
             let mut scan = VehicleScan::default();
             let now = Instant::now();
@@ -391,7 +393,8 @@ mod tests {
             let vin = report.vin().unwrap();
             assert_eq!(package.select(vin, ECU, None), Ok("simulated"));
             let protocol = report.protocol.unwrap();
-            let compared = cache.compare_and_store(vin, protocol, &report.capabilities, session_number);
+            let observed = &report.capabilities;
+            let compared = cache.compare_and_store(vin, protocol, observed, session_number);
             assert_eq!(compared, [(ECU, expected)]);
         }
     }
