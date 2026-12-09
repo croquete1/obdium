@@ -226,6 +226,11 @@ export enum OemRowKind {
     warning-lamp-on,
     warning-lamp-off,
     generic-no-vin,
+    cache-new,
+    cache-unchanged,
+    cache-changed,
+    cache-forgotten,
+    cache-unavailable,
     no-reply,
 }
 
@@ -375,6 +380,8 @@ export component PreviewWindow inherits Window {
     in property <bool> vehicle-scan-age-present: false;
     in property <string> vehicle-scan-age-value: "";
     in property <[OemRow]> vehicle-scan-rows: [];
+    in-out property <bool> remember-capabilities: false;
+    in property <string> capability-cache-status: "";
     in property <string> recording-entry-count: "0";
     in property <string> recording-non-empty-response-count: "0";
     in property <string> recording-empty-response-count: "0";
@@ -1005,7 +1012,22 @@ export component PreviewWindow inherits Window {
         return "";
     }
 
-    pure function oem-row-text(row: OemRow) -> string {
+    public pure function oem-row-text(row: OemRow) -> string {
+        if (row.kind == OemRowKind.cache-new) {
+            return row.label + ": " + @tr("First time these capabilities were seen");
+        }
+        if (row.kind == OemRowKind.cache-unchanged) {
+            return row.label + ": " + @tr("Same capabilities as last time");
+        }
+        if (row.kind == OemRowKind.cache-changed) {
+            return row.label + ": " + @tr("Capabilities changed since last time");
+        }
+        if (row.kind == OemRowKind.cache-forgotten) {
+            return @tr("Remembered capabilities were forgotten");
+        }
+        if (row.kind == OemRowKind.cache-unavailable) {
+            return @tr("The capability memory could not be used; the diagnosis continues");
+        }
         if (row.kind == OemRowKind.vin) {
             return row.label + " | " + @tr("VIN") + ": " + row.value;
         }
@@ -1364,6 +1386,7 @@ export component PreviewWindow inherits Window {
     callback import-recording();
     callback apply-oem-profiles();
     callback scan-vehicle();
+    callback forget-capabilities();
     callback restore-preferences();
     callback select-language(int);
 
@@ -2078,6 +2101,28 @@ export component PreviewWindow inherits Window {
                         }
                         Text {
                             text: root.vehicle-scan-status-text(root.vehicle-scan-status-key);
+                            wrap: word-wrap;
+                        }
+                        CheckBox {
+                            text: @tr("Remember standard capabilities on this computer");
+                            checked <=> root.remember-capabilities;
+                            enabled: root.workbench-page == 3;
+                            accessible-label: self.text;
+                        }
+                        Text {
+                            text: @tr("Off by default. Stores a hash of the VIN, never the VIN, and is checked again in every session.");
+                            wrap: word-wrap;
+                        }
+                        Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("Forget remembered capabilities");
+                            enabled: root.workbench-page == 3;
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.forget-capabilities(); }
+                        }
+                        if root.capability-cache-status != "" : Text {
+                            text: root.capability-cache-status;
                             wrap: word-wrap;
                         }
                         for row in root.vehicle-scan-rows : Text {

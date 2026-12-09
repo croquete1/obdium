@@ -13,3 +13,10 @@ State: IN_PROGRESS (partial). Issue: #161. Stacked on #167.
 - The built-in registry, or an imported profile folder, names a profile per ECU. Without one VIN the page says why no profile is selected and keeps generic OBD values (F23.05). The software version is not read from a connected vehicle, so version-specific profiles stay unselected.
 - A deadline of 90 seconds cancels the session. Evidence read before an interruption stays visible with its age.
 - Only classic CAN vehicles get reads after the probe, as in the existing session.
+
+## F23.07 capability memory (opt-in)
+
+- `capability_cache` remembers, per VIN hash, protocol and ECU, the Mode 01 PIDs 01-20 reported in the probe. The VIN is never stored.
+- Off by default. Each completed identification compares with the memory and shows new, unchanged or changed per ECU; every session still probes.
+- An invalid file is reported and left unchanged. Writes use a unique temporary file and a rename. "Forget remembered capabilities" empties the memory.
+- Not done: expiry policy, and invalidation by profile or schema version.

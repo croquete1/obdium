@@ -3,6 +3,8 @@
 //! retry and no repeated polling.
 
 use super::{DiagnosticSession, DiagnosticSessionError, DiagnosticSessionPhase};
+use crate::capability_cache::ObservedEcu;
+use crate::pid_support::PidSupport;
 use crate::live_data::{LivePid, LiveRead};
 use crate::pid_support::EcuSource;
 use crate::readiness::ReadinessRead;
@@ -58,6 +60,9 @@ impl Step {
 #[derive(Debug, Default)]
 pub struct ScanReport {
     pub ecus: Vec<EcuSource>,
+    /// Protocol number and Mode 01 support (PIDs 01 to 20) from the probe.
+    pub protocol: Option<u8>,
+    pub capabilities: Vec<ObservedEcu>,
     pub vins: Vec<(EcuSource, VinValue)>,
     pub readiness: Option<ReadinessRead>,
     pub live: Vec<LiveRead>,
@@ -148,6 +153,22 @@ impl VehicleScan {
             Some(Step::Probe) => {
                 if let Some(snapshot) = session.capabilities() {
                     self.report.ecus = snapshot.sources().collect();
+                    self.report.protocol = Some(snapshot.protocol as u8);
+                    let supported = |source| {
+                        (0x01..=0x20)
+                            .filter(|pid| {
+                                snapshot.reported_pid_support(source, *pid)
+                                    == PidSupport::ReportedSupported
+                            })
+                            .collect()
+                    };
+                    self.report.capabilities = snapshot
+                        .sources()
+                        .map(|source| ObservedEcu {
+                            source,
+                            supported_pids: supported(source),
+                        })
+                        .collect();
                 }
                 if session.can_read_vin() {
                     self.queue.push_back(Step::Vin);
@@ -333,6 +354,8 @@ mod tests {
         );
         let report = scan.report();
         assert_eq!(report.ecus, [ECU]);
+        assert_eq!(report.protocol, Some(6));
+        assert_eq!(report.capabilities[0].supported_pids, [0x01, 0x0c, 0x0d]);
         assert_eq!(report.vin(), Some("TSTZZZAB1CD000001"));
         assert!(report.readiness.is_some());
         assert_eq!(report.live.len(), 2);

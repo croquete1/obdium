@@ -16,6 +16,7 @@ use obdium::diagnostic_session::{
 use obdium::diagnostic_worker::{DiagnosticRequest, DiagnosticResult, DiagnosticWorker};
 use obdium::dtc_transaction::DtcService;
 use obdium::live_data::{LivePid, LiveRead};
+use obdium::capability_cache::{CacheComparison, CapabilityCache};
 use obdium::oem_offline::{OemPackage, BUILT_IN_REGISTRY};
 use obdium::preview_services::{session, worker};
 use obdium::readiness::{ReadinessRead, ReadinessReadStatus};
@@ -1820,10 +1821,42 @@ fn recording_error_status(error: RecordingImportError) -> UiStatus {
     }
 }
 
+/// Compare a completed scan with remembered capabilities, then remember it.
+/// Only called after the user opted in. Errors never block the diagnosis.
+fn remember_capabilities(scan: &VehicleScan, path: &std::path::Path) -> Vec<OemRow> {
+    let report = scan.report();
+    let (Some(vin), Some(protocol)) = (report.vin(), report.protocol) else {
+        return Vec::new();
+    };
+    let mut cache = match CapabilityCache::load(path) {
+        Ok(cache) => cache,
+        Err(_) => return vec![oem_profiles::row(OemRowKind::CacheUnavailable, "", "")],
+    };
+    let seen_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
+    let results = cache.compare_and_store(vin, protocol, &report.capabilities, seen_at);
+    if cache.save(path).is_err() {
+        return vec![oem_profiles::row(OemRowKind::CacheUnavailable, "", "")];
+    }
+    results
+        .into_iter()
+        .map(|(source, comparison)| {
+            let kind = match comparison {
+                CacheComparison::New => OemRowKind::CacheNew,
+                CacheComparison::Unchanged => OemRowKind::CacheUnchanged,
+                CacheComparison::Changed => OemRowKind::CacheChanged,
+            };
+            oem_profiles::row(kind, &diagnostic_view::source_text(source), "")
+        })
+        .collect()
+}
+
 fn render_vehicle_scan(
     ui: &PreviewWindow,
     scan: &VehicleScan,
     package: Option<&OemPackage>,
+    cache_rows: &[OemRow],
     preferences: UnitPreferences,
 ) {
     let report = scan.report();
@@ -1848,6 +1881,7 @@ fn render_vehicle_scan(
         }
         _ => {}
     }
+    rows.extend(cache_rows.iter().cloned());
     for ecu in report.readiness.iter().flat_map(|read| &read.replies) {
         let kind = if ecu.mil_on {
             OemRowKind::WarningLampOn
@@ -3622,11 +3656,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let vehicle_scan = Rc::new(RefCell::new(VehicleScan::default()));
+    let cache_rows = Rc::new(RefCell::new(Vec::<OemRow>::new()));
+    let cache_path = runtime_paths.app_data_dir().join("capability-cache.json");
+    let weak = ui.as_weak();
+    let callback_cache_path = cache_path.clone();
+    let callback_cache_rows = Rc::clone(&cache_rows);
+    ui.on_forget_capabilities(move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        let kind = match CapabilityCache::default().save(&callback_cache_path) {
+            Ok(()) => OemRowKind::CacheForgotten,
+            Err(_) => OemRowKind::CacheUnavailable,
+        };
+        *callback_cache_rows.borrow_mut() = vec![oem_profiles::row(kind, "", "")];
+        ui.set_capability_cache_status(ui.invoke_oem_row_text(oem_profiles::row(kind, "", "")));
+    });
     // Profile names need no definition files; reads stay disabled either way.
     let built_in_package = OemPackage::new(BUILT_IN_REGISTRY, Vec::new()).ok();
     let weak = ui.as_weak();
     let callback_session = Rc::clone(&native_session);
     let callback_vehicle_scan = Rc::clone(&vehicle_scan);
+    let callback_cache_rows = Rc::clone(&cache_rows);
     ui.on_scan_vehicle(move || {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -3634,7 +3685,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut scan = callback_vehicle_scan.borrow_mut();
         let result = scan.start(&mut callback_session.borrow_mut(), Instant::now());
         match result {
-            Ok(()) => ui.set_vehicle_scan_status_key(VehicleScanStatus::Running),
+            Ok(()) => {
+                // Never show the memory comparison of a previous vehicle.
+                callback_cache_rows.borrow_mut().clear();
+                ui.set_capability_cache_status("".into());
+                ui.set_vehicle_scan_status_key(VehicleScanStatus::Running);
+            }
             Err(error) => ui.set_native_status_key(session_error_status(error)),
         }
     });
@@ -3724,6 +3780,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let scan_advanced = vehicle_scan
             .borrow_mut()
             .advance(&mut timer_native.borrow_mut(), now);
+        if scan_advanced
+            && vehicle_scan.borrow().state() == ScanState::Complete
+            && ui.get_remember_capabilities()
+        {
+            *cache_rows.borrow_mut() = remember_capabilities(&vehicle_scan.borrow(), &cache_path);
+        }
         let age_refresh_due = {
             let session = timer_native.borrow();
             (session.capabilities().is_some()
@@ -3738,6 +3800,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 &ui,
                 &vehicle_scan.borrow(),
                 oem_package.borrow().as_ref().or(built_in_package.as_ref()),
+                &cache_rows.borrow(),
                 timer_unit_preferences.get(),
             );
             last_scan_refresh = now;
