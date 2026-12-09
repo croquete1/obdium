@@ -147,30 +147,14 @@ def accessible_registration_status(
     return f"original={original}; rediscovered={rediscovered}"
 
 
-def accessible_tree(application: object) -> list[object]:
-    pending = deque([(application, 0, "application")])
-    result: list[object] = []
-
-    while pending:
-        if len(result) + len(pending) > MAX_TREE_NODES:
-            raise RuntimeError("AT-SPI tree exceeded the 256-node smoke-test limit")
-        node, depth, path = pending.popleft()
-        result.append(node)
-        if depth < MAX_TREE_DEPTH:
-            for index, child in children_of(node, path):
-                if len(result) + len(pending) >= MAX_TREE_NODES:
-                    raise RuntimeError("AT-SPI tree exceeded the 256-node smoke-test limit")
-                pending.append((child, depth + 1, f"{path}/{index}"))
-
-    return result
-
-
 def named_nodes(application: object) -> list[tuple[str, object]]:
     try:
         application.clear_cache()
     except GLib.Error as error:
         raise atspi_failure("clear_cache", "application", error) from error
 
+    # Read each name during traversal, rather than retaining a complete tree
+    # of proxies and querying them in a second pass after layout may change.
     pending = deque([(application, 0, "application")])
     named: list[tuple[str, object]] = []
     while pending:
@@ -330,20 +314,19 @@ def wait_for_visible_name(
     down: bool,
     reader: TransitionSnapshots | None = None,
 ) -> list[object]:
-    named = read_names(application, deadline, reader)
-    matches = [node for current, node in named if current == name]
-    if matches:
-        return matches
-
-    observed_names = {current for current, _ in named if current}
-    if time.monotonic() < deadline:
-        scroll_view(window_id, down=down)
-        if time.monotonic() < deadline:
-            named = read_names(application, deadline, reader)
-            matches = [node for current, node in named if current == name]
-            if matches:
-                return matches
-            observed_names.update(current for current, _ in named if current)
+    observed_names: set[str] = set()
+    remaining_steps = SCROLL_STEP_COUNT
+    while time.monotonic() < deadline:
+        named = read_names(application, deadline, reader)
+        matches = [node for current, node in named if current == name]
+        if matches:
+            return matches
+        observed_names.update(current for current, _ in named if current)
+        if remaining_steps == 0:
+            break
+        steps = min(SCROLL_SEARCH_BATCH, remaining_steps)
+        scroll_view(window_id, down=down, steps=steps)
+        remaining_steps -= steps
 
     raise TimeoutError(
         f"AT-SPI name {name!r} did not appear after bounded scrolling; "
@@ -362,16 +345,17 @@ def wait_for_accepted_sample(
 ) -> None:
     required = {SYNTHETIC_RPM_NAME, f"Synthetic sample #{sequence}"}
     observed_names: set[str] = set()
-    scrolled = False
+    remaining_steps = SCROLL_STEP_COUNT
     while time.monotonic() < deadline:
         observed_names = {name for name, _ in read_names(application, deadline, reader) if name}
         if sequence == 1 and "Synthetic sample #2" in observed_names:
             raise AssertionError("Second sample appeared before keyboard activation")
         if required <= observed_names:
             return
-        if not scrolled:
-            scroll_view(window_id, down=down)
-            scrolled = True
+        if remaining_steps:
+            steps = min(SCROLL_SEARCH_BATCH, remaining_steps)
+            scroll_view(window_id, down=down, steps=steps)
+            remaining_steps -= steps
         else:
             time.sleep(0.05)
     raise TimeoutError(
@@ -746,14 +730,9 @@ def run(executable: Path) -> int:
         stage = "verify top combo boxes"
         require_combo_labels(application, REQUIRED_TOP_COMBO_NAMES)
         require_keyboard_focusable(start[0], START_DEMO_NAME)
-        stage = "verify connection combo boxes"
         focus_window(window_id)
-        scroll_view(window_id, down=True)
-        wait_for_combo_labels(
-            application,
-            REQUIRED_BOTTOM_COMBO_NAMES,
-            deadline,
-        )
+        # Readiness precedes the adapter and preferences sections. Checking it
+        # after scrolling to the bottom can skip its entire visible viewport.
         stage = "verify readiness control is accessible and gated while disconnected"
         readiness_nodes = wait_for_visible_name(
             application,
@@ -777,6 +756,13 @@ def run(executable: Path) -> int:
             raise AssertionError(
                 "Read readiness once must stay disabled while disconnected"
             )
+        stage = "verify connection combo boxes"
+        scroll_view(window_id, down=True)
+        wait_for_combo_labels(
+            application,
+            REQUIRED_BOTTOM_COMBO_NAMES,
+            deadline,
+        )
         stage = "restore top viewport"
         scroll_view(window_id, down=False)
         wait_for_combo_labels(application, REQUIRED_TOP_COMBO_NAMES, deadline)
@@ -834,8 +820,16 @@ def run(executable: Path) -> int:
             reader=demo_reader,
         )
         # The active demo inserts several rows before this button in the scroll view.
+        # Search intermediate viewports instead of jumping past the button.
         stage = "find active sample button"
-        scroll_view(window_id, down=True)
+        wait_for_visible_name(
+            application,
+            window_id,
+            READ_SAMPLE_NAME,
+            sample_deadline,
+            down=True,
+            reader=demo_reader,
+        )
         sample_button = wait_for_button(
             application,
             READ_SAMPLE_NAME,
