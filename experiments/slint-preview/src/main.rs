@@ -289,10 +289,25 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     }
     ui.set_native_status_expected("0x03".into());
     ui.set_native_status_key(UiStatus::NativeDtcNegativeResponse);
+    ui.set_native_session_closed(false);
+    if ui.get_native_status().as_str()
+        != "CAN 7E8 respondeu negativamente ao serviço DTC 0x03 (NRC 0x78). Não há resultados DTC atuais; a encerrar a sessão do adaptador sem nova tentativa…"
+    {
+        return Err(io::Error::other("PT-PT DTC negative response smoke failed (closing)"));
+    }
+    ui.set_native_session_closed(true);
     if ui.get_native_status().as_str()
         != "CAN 7E8 respondeu negativamente ao serviço DTC 0x03 (NRC 0x78). Não há resultados DTC atuais; a sessão foi encerrada sem nova tentativa."
     {
         return Err(io::Error::other("PT-PT DTC negative response smoke failed"));
+    }
+    ui.set_native_session_closed(false);
+    ui.set_native_session_closed(false);
+    ui.set_native_status_key(UiStatus::NativeFailureTimedOut);
+    if ui.get_native_status().as_str()
+        != "Tempo limite da operação de diagnóstico excedido; resultado descartado. A encerrar a sessão do adaptador…"
+    {
+        return Err(io::Error::other("PT-PT closing status smoke failed"));
     }
     ui.set_native_status_key(UiStatus::NativeDisconnected);
 
@@ -323,11 +338,19 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
         return Err(io::Error::other("English scale status smoke failed"));
     }
     ui.set_native_status_key(UiStatus::NativeDtcNegativeResponse);
+    ui.set_native_session_closed(false);
+    if ui.get_native_status().as_str()
+        != "CAN 7E8 returned a negative response for DTC service 0x03 (NRC 0x78). No DTC result is current; closing the adapter session without retry…"
+    {
+        return Err(io::Error::other("English DTC negative response smoke failed (closing)"));
+    }
+    ui.set_native_session_closed(true);
     if ui.get_native_status().as_str()
         != "CAN 7E8 returned a negative response for DTC service 0x03 (NRC 0x78). No DTC result is current; session closed without retry."
     {
         return Err(io::Error::other("English DTC negative response smoke failed"));
     }
+    ui.set_native_session_closed(false);
 
     ui.set_native_status_key(UiStatus::NativeFailureNegativeResponse);
     if ui.get_native_status().as_str()
@@ -337,6 +360,40 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
             "English negative response status smoke failed",
         ));
     }
+    // A failure must not claim closure while cleanup is still running.
+    for (status, closing, closed) in [
+        (
+            UiStatus::NativeFailureTransport,
+            "Diagnostic transport failed; the result was discarded. Closing the adapter session…",
+            "Diagnostic transport failed; the result was discarded. Session closed.",
+        ),
+        (
+            UiStatus::NativeFailureTimedOut,
+            "Diagnostic operation timed out; result discarded. Closing the adapter session…",
+            "Diagnostic operation timed out; result discarded. Session closed.",
+        ),
+        (
+            UiStatus::NativeFailureWorkerBusy,
+            "Native diagnostic worker was busy. Closing the adapter session…",
+            "Native diagnostic worker was busy. Session closed.",
+        ),
+        (
+            UiStatus::NativeFailureStaleResponse,
+            "Late or mismatched response discarded. Closing the adapter session…",
+            "Late or mismatched response discarded. Session closed.",
+        ),
+    ] {
+        ui.set_native_status_key(status);
+        ui.set_native_session_closed(false);
+        if ui.get_native_status().as_str() != closing {
+            return Err(io::Error::other("closing status claimed closure"));
+        }
+        ui.set_native_session_closed(true);
+        if ui.get_native_status().as_str() != closed {
+            return Err(io::Error::other("closed status smoke failed"));
+        }
+    }
+    ui.set_native_session_closed(false);
     ui.set_native_status_source("".into());
     ui.set_native_status_code("".into());
     ui.set_native_status_expected("".into());
@@ -1784,6 +1841,8 @@ fn render_native_session(
     ui.set_native_status_code(code.into());
     ui.set_native_status_expected(expected.into());
     ui.set_native_status_key(status);
+    // Closed only once the worker stopped; cleanup in progress is not closure.
+    ui.set_native_session_closed(session.phase() == DiagnosticSessionPhase::Disconnected);
     let capability_rows = session
         .capabilities()
         .map(diagnostic_view::observed_capability_rows)
