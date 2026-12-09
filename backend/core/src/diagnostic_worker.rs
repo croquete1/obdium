@@ -9,6 +9,7 @@ use crate::adapter_connection::{
     AdapterConnectionError, DtcRead, NativeAdapter, NativeReadError, VinRead,
 };
 use crate::adapter_discovery::ConnectionTarget;
+use crate::custom_pid::{CustomPidDefinition, CustomPidRead};
 use crate::dtc_transaction::DtcService;
 use crate::live_data::{LivePid, LiveRead};
 use crate::pid_support::{EcuPid00, EcuSource, Pid00Inventory, PidSupport};
@@ -32,6 +33,7 @@ pub enum DiagnosticRequest {
     ReadDtcs(DtcService),
     ReadReadiness,
     ReadVin,
+    ReadCustomPid(CustomPidDefinition),
     Disconnect,
 }
 
@@ -41,7 +43,11 @@ impl DiagnosticRequest {
         Duration::from_secs(match self {
             Self::Connect(_) => 30,
             Self::Probe => 12,
-            Self::ReadLive(_) | Self::ReadDtcs(_) | Self::ReadReadiness | Self::ReadVin => 6,
+            Self::ReadLive(_)
+            | Self::ReadDtcs(_)
+            | Self::ReadReadiness
+            | Self::ReadVin
+            | Self::ReadCustomPid(_) => 6,
             Self::Disconnect => 5,
         })
     }
@@ -116,6 +122,7 @@ pub enum DiagnosticResult {
     Dtcs(Result<DtcRead, NativeReadError>),
     Readiness(Result<ReadinessRead, NativeReadError>),
     Vin(Result<VinRead, NativeReadError>),
+    CustomPid(Result<CustomPidRead, NativeReadError>),
     Disconnected,
 }
 
@@ -181,6 +188,9 @@ impl DiagnosticWorker {
                     DiagnosticResult::Readiness(adapter.read_can_readiness())
                 }
                 DiagnosticRequest::ReadVin => DiagnosticResult::Vin(adapter.read_can_vin()),
+                DiagnosticRequest::ReadCustomPid(definition) => {
+                    DiagnosticResult::CustomPid(adapter.read_can_custom_pid(&definition))
+                }
                 DiagnosticRequest::Disconnect => {
                     adapter.disconnect();
                     DiagnosticResult::Disconnected

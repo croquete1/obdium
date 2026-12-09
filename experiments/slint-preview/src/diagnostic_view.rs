@@ -3,6 +3,7 @@
 
 use crate::ports::protocol_label;
 use obdium::adapter_connection::DtcRead;
+use obdium::custom_pid::{CustomPidEcuStatus, CustomPidRead};
 use obdium::diagnostic_worker::CapabilitySnapshot;
 use obdium::dtc_transaction::{decode_elm_dtc_transaction, DtcService};
 use obdium::isotp::CanId;
@@ -67,6 +68,67 @@ pub(crate) fn source_text(source: EcuSource) -> String {
         EcuSource::Can29(id) => format!("CAN {id:08X}"),
         EcuSource::Legacy(id) => format!("Legacy {id:02X}"),
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CustomPidDisplayKind {
+    Value,
+    NegativeResponse,
+    NoReply,
+}
+
+pub(crate) struct CustomPidDisplayRow {
+    pub source: String,
+    pub value: String,
+    pub unit: String,
+    pub payload: String,
+    pub negative_response: String,
+    pub kind: CustomPidDisplayKind,
+}
+
+pub(crate) fn custom_pid_display_rows(read: &CustomPidRead) -> Vec<CustomPidDisplayRow> {
+    let mut rows = Vec::with_capacity(read.replies.len() + read.missing_sources.len());
+    for reply in &read.replies {
+        let payload = reply
+            .payload
+            .iter()
+            .map(|byte| format!("{byte:02X}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut row = CustomPidDisplayRow {
+            source: source_text(reply.source),
+            value: String::new(),
+            unit: String::new(),
+            payload,
+            negative_response: String::new(),
+            kind: CustomPidDisplayKind::Value,
+        };
+        match &reply.status {
+            CustomPidEcuStatus::Value(value) => {
+                row.value = value.value.to_string();
+                row.unit = read.definition.unit_label().to_owned();
+            }
+            CustomPidEcuStatus::NegativeResponse { code } => {
+                row.kind = CustomPidDisplayKind::NegativeResponse;
+                row.negative_response = format!("{code:02X}");
+            }
+        }
+        rows.push(row);
+    }
+    rows.extend(
+        read.missing_sources
+            .iter()
+            .copied()
+            .map(|source| CustomPidDisplayRow {
+                source: source_text(source),
+                value: String::new(),
+                unit: String::new(),
+                payload: String::new(),
+                negative_response: String::new(),
+                kind: CustomPidDisplayKind::NoReply,
+            }),
+    );
+    rows
 }
 
 #[cfg(test)]
@@ -952,8 +1014,54 @@ pub(crate) fn synthetic_dtc_detail(active: bool, index: i32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use obdium::custom_pid::{CustomPidDefinition, CustomPidEcuReply, CustomPidReadStatus};
     use obdium::diagnostics::decode_can_dtc_payload;
     use obdium::dtc_transaction::EcuDtcReply;
+
+    #[test]
+    fn custom_pid_rows_preserve_values_negative_responses_and_missing_ecus() {
+        let definition = CustomPidDefinition::new(
+            "Oil temperature",
+            "F40D",
+            1,
+            "A - 40",
+            "°C",
+            "Workshop manual p. 12",
+        )
+        .expect("valid custom PID definition");
+        let read = CustomPidRead {
+            definition,
+            status: CustomPidReadStatus::Observed,
+            replies: vec![
+                CustomPidEcuReply {
+                    source: EcuSource::Can11(0x7E8),
+                    status: CustomPidEcuStatus::Value(Scalar::new(0.0, Unit::Celsius, None)),
+                    payload: vec![0x62, 0xF4, 0x0D, 0x28],
+                },
+                CustomPidEcuReply {
+                    source: EcuSource::Can11(0x7E9),
+                    status: CustomPidEcuStatus::NegativeResponse { code: 0x31 },
+                    payload: vec![0x7F, 0x22, 0x31],
+                },
+            ],
+            missing_sources: vec![EcuSource::Can11(0x7EA)],
+        };
+
+        let rows = custom_pid_display_rows(&read);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].source, "CAN 7E8");
+        assert_eq!(rows[0].value, "0");
+        assert_eq!(rows[0].unit, "°C");
+        assert_eq!(rows[0].payload, "62 F4 0D 28");
+        assert_eq!(rows[0].kind, CustomPidDisplayKind::Value);
+        assert_eq!(rows[1].source, "CAN 7E9");
+        assert_eq!(rows[1].negative_response, "31");
+        assert_eq!(rows[1].payload, "7F 22 31");
+        assert_eq!(rows[1].kind, CustomPidDisplayKind::NegativeResponse);
+        assert_eq!(rows[2].source, "CAN 7EA");
+        assert_eq!(rows[2].kind, CustomPidDisplayKind::NoReply);
+        assert!(rows[2].value.is_empty());
+    }
 
     #[test]
     fn synthetic_preview_preserves_zero_and_missing_sources() {

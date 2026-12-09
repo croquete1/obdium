@@ -818,6 +818,99 @@ msgstr "Claro"
 msgid "Dark"
 msgstr "Escuro"
 
+msgid "User-defined: {} (Mode 22 DID {})"
+msgstr "Definido pelo utilizador: {} (DID Mode 22 {})"
+
+msgid "Source: {}"
+msgstr "Fonte: {}"
+
+msgid "Formula: {}; data bytes: {}"
+msgstr "Fórmula: {}; bytes de dados: {}"
+
+msgid "Enter a name of at most 64 characters."
+msgstr "Introduza um nome com, no máximo, 64 caracteres."
+
+msgid "DID must be exactly four hexadecimal digits."
+msgstr "O DID tem de conter exatamente quatro algarismos hexadecimais."
+
+msgid "Data byte count must be between 1 and 5."
+msgstr "A quantidade de bytes de dados tem de estar entre 1 e 5."
+
+msgid "Formula must use available bytes A-E and bounded arithmetic only."
+msgstr "A fórmula tem de usar os bytes disponíveis A-E e apenas operações aritméticas limitadas."
+
+msgid "Select a supported output unit."
+msgstr "Selecione uma unidade de saída suportada."
+
+msgid "Enter the source or reference for this definition."
+msgstr "Indique a fonte ou referência desta definição."
+
+msgid "ECU responses observed"
+msgstr "Respostas de ECU observadas"
+
+msgid "Adapter reported no data"
+msgstr "O adaptador indicou ausência de dados"
+
+msgid "No ECU replied"
+msgstr "Nenhuma ECU respondeu"
+
+msgid "{}: {} {} — raw: {}"
+msgstr "{}: {} {} — bruto: {}"
+
+msgid "{}: negative response NRC 0x{} — raw: {}"
+msgstr "{}: resposta negativa NRC 0x{} — bruto: {}"
+
+msgid "User-defined Mode 22 PID — unverified"
+msgstr "PID Mode 22 definido pelo utilizador — não verificado"
+
+msgid "A single read is sent only after you press the button. The app does not verify OEM support or the definition source."
+msgstr "Só é enviada uma leitura depois de premir o botão. A aplicação não verifica o suporte OEM nem a fonte da definição."
+
+msgid "Definitions are used only for this read and are not saved."
+msgstr "As definições são usadas apenas nesta leitura e não são guardadas."
+
+msgid "Name"
+msgstr "Nome"
+
+msgid "DID (four hex digits)"
+msgstr "DID (quatro algarismos hexadecimais)"
+
+msgid "Data bytes (1–5)"
+msgstr "Bytes de dados (1–5)"
+
+msgid "Custom PID name"
+msgstr "Nome do PID personalizado"
+
+msgid "Mode 22 data identifier"
+msgstr "Identificador de dados Mode 22"
+
+msgid "Expected response data byte count"
+msgstr "Quantidade de bytes de dados esperada na resposta"
+
+msgid "Formula using A-E"
+msgstr "Fórmula com A-E"
+
+msgid "Formula using response bytes A to E"
+msgstr "Fórmula com os bytes de resposta A a E"
+
+msgid "Output unit"
+msgstr "Unidade de saída"
+
+msgid "Select unit"
+msgstr "Selecionar unidade"
+
+msgid "Custom PID output unit"
+msgstr "Unidade de saída do PID personalizado"
+
+msgid "Source or reference"
+msgstr "Fonte ou referência"
+
+msgid "Definition source or reference"
+msgstr "Fonte ou referência da definição"
+
+msgid "Read custom PID once"
+msgstr "Ler PID personalizado uma vez"
+
 msgid "Vehicle reads require a connected diagnostic session."
 msgstr "As leituras do veículo requerem uma sessão de diagnóstico ligada."
 
