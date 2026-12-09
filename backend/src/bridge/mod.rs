@@ -1,3 +1,4 @@
+mod dtc_scan;
 pub mod events;
 
 use obdium::OBD;
@@ -244,16 +245,6 @@ struct Setting {
     // Optional data to send
     // Used for record_requests file pat
     data: Option<String>,
-}
-
-#[derive(Deserialize, Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-struct Dtc {
-    category: String,
-    description: String,
-    name: String,
-    permanant: bool,
-    location: String,
 }
 
 #[cfg(test)]
