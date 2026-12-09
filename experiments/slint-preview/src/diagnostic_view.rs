@@ -7,6 +7,7 @@ use obdium::diagnostic_worker::CapabilitySnapshot;
 use obdium::dtc_transaction::{decode_elm_dtc_transaction, DtcService};
 use obdium::isotp::CanId;
 use obdium::live_data::{EcuLiveReading, LivePid, LiveRead};
+use obdium::live_history::{LiveHistory, LiveHistorySample};
 use obdium::pid_support::{EcuSource, PidSupport};
 use obdium::readiness::{
     MonitorAvailability, MonitorCompleteness, ReadinessRead, ReadinessReadStatus,
@@ -138,6 +139,137 @@ pub(crate) fn observed_live_detail(read: &LiveRead) -> String {
         "OBSERVED RESPONSE — not a liveness guarantee\n{}",
         format_live_read(read)
     )
+}
+
+fn chart_number(value: f32) -> String {
+    format!("{value:.1}")
+}
+
+fn chart_path(samples: &[LiveHistorySample]) -> String {
+    let Some(first) = samples.first() else {
+        return String::new();
+    };
+    let (minimum, maximum) = samples.iter().fold(
+        (f64::from(first.value), f64::from(first.value)),
+        |(minimum, maximum), sample| {
+            (
+                minimum.min(f64::from(sample.value)),
+                maximum.max(f64::from(sample.value)),
+            )
+        },
+    );
+    let span = maximum - minimum;
+    let padding = if span == 0.0 {
+        (minimum.abs() * 0.05).max(0.1)
+    } else {
+        span * 0.05
+    };
+    let lower = minimum - padding;
+    let range = (maximum + padding) - lower;
+    let plot_width = 96.0;
+    let plot_height = 92.0;
+    let plot_left = 2.0;
+    let plot_bottom = 96.0;
+    let point = |index: usize, value: f32| {
+        let x = if samples.len() == 1 {
+            50.0
+        } else {
+            plot_left + (index as f64 / (samples.len() - 1) as f64) * plot_width
+        };
+        let y = plot_bottom - ((f64::from(value) - lower) / range) * plot_height;
+        (x, y)
+    };
+
+    if samples.len() == 1 {
+        let (x, y) = point(0, first.value);
+        return format!(
+            "M {:.2} {:.2} L {:.2} {:.2} M {:.2} {:.2} L {:.2} {:.2}",
+            x - 1.5,
+            y,
+            x + 1.5,
+            y,
+            x,
+            y - 1.5,
+            x,
+            y + 1.5
+        );
+    }
+
+    let mut commands = String::new();
+    for (index, sample) in samples.iter().enumerate() {
+        let (x, y) = point(index, sample.value);
+        if index == 0 {
+            commands.push_str(&format!("M {x:.2} {y:.2}"));
+        } else {
+            commands.push_str(&format!(" L {x:.2} {y:.2}"));
+        }
+    }
+    commands
+}
+
+pub(crate) struct LiveChartSeries {
+    pub source: String,
+    pub summary: String,
+    pub commands: String,
+}
+
+pub(crate) struct LiveChartView {
+    pub instruction: String,
+    pub series: Vec<LiveChartSeries>,
+}
+
+/// Builds independent, truthful line plots and accessible text for explicit reads.
+pub(crate) fn observed_live_chart(
+    history: &LiveHistory,
+    pid: Option<LivePid>,
+    now: std::time::Instant,
+) -> LiveChartView {
+    let Some(pid) = pid else {
+        return LiveChartView {
+            instruction: "Select a reported-supported measurement to view its read history.".into(),
+            series: Vec::new(),
+        };
+    };
+
+    let mut chart_series = Vec::new();
+    for series in history.series_for(pid) {
+        let samples: Vec<_> = series.samples().copied().collect();
+        let Some(latest) = samples.last() else {
+            continue;
+        };
+        let (minimum, maximum) = samples.iter().fold(
+            (latest.value, latest.value),
+            |(minimum, maximum), sample| (minimum.min(sample.value), maximum.max(sample.value)),
+        );
+        let age = now.saturating_duration_since(latest.observed_at).as_secs();
+        let unit = latest.unit.as_str();
+        let count = samples.len();
+        let sample_label = if count == 1 { "sample" } else { "samples" };
+        chart_series.push(LiveChartSeries {
+            source: source_text(series.source),
+            summary: format!(
+                "{count} {sample_label}; min {} {unit}; max {} {unit}; latest {} {unit} ({age}s ago)",
+                chart_number(minimum),
+                chart_number(maximum),
+                chart_number(latest.value),
+            ),
+            commands: chart_path(&samples),
+        });
+    }
+    let mut instruction = if chart_series.is_empty() {
+        "No successful reads yet. Request the same value again to build a trend.".into()
+    } else {
+        String::from(
+            "Trend from explicit one-shot reads. Each ECU has its own vertical scale; points run oldest to newest.",
+        )
+    };
+    if history.capacity_reached() {
+        instruction.push_str(" History capacity reached; some ECU/PID series may be omitted.");
+    }
+    LiveChartView {
+        instruction,
+        series: chart_series,
+    }
 }
 
 pub(crate) fn observed_dtc_detail(read: &DtcRead) -> String {
@@ -520,6 +652,136 @@ mod tests {
             };
             assert!(format_live_read(&read).contains(&format!("CAN 18DAF110: {expected}")));
         }
+    }
+
+    #[test]
+    fn live_chart_keeps_ecus_separate_and_labels_zero_and_age() {
+        let start = std::time::Instant::now();
+        let mut history = LiveHistory::default();
+        let make_read = |source, value| LiveRead {
+            pid: LivePid::EngineSpeed,
+            readings: vec![EcuLiveReading {
+                source,
+                value: Scalar::new(value, Unit::RPM, None),
+                payload: Vec::new(),
+            }],
+            missing_sources: Vec::new(),
+        };
+        history.record(&make_read(EcuSource::Can11(0x7E8), 0.0), start);
+        history.record(
+            &make_read(EcuSource::Can11(0x7E8), 1000.0),
+            start + std::time::Duration::from_secs(2),
+        );
+        history.record(
+            &make_read(EcuSource::Can11(0x7E9), 600.0),
+            start + std::time::Duration::from_secs(3),
+        );
+
+        let chart = observed_live_chart(
+            &history,
+            Some(LivePid::EngineSpeed),
+            start + std::time::Duration::from_secs(10),
+        );
+        assert!(chart
+            .instruction
+            .contains("Each ECU has its own vertical scale"));
+        assert_eq!(chart.series.len(), 2);
+        assert_eq!(chart.series[0].source, "CAN 7E8");
+        assert!(chart.series[0].summary.contains("2 samples"));
+        assert!(chart.series[0]
+            .summary
+            .contains("min 0.0 RPM; max 1000.0 RPM; latest 1000.0 RPM (8s ago)"));
+        assert!(chart.series[0].commands.starts_with("M "));
+        assert_eq!(chart.series[0].commands.matches("M ").count(), 1);
+        assert_eq!(chart.series[1].source, "CAN 7E9");
+        assert!(chart.series[1].summary.contains("1 sample"));
+        assert!(chart.series[1].commands.contains("M "));
+        assert_eq!(chart.series[1].commands.matches("M ").count(), 2);
+    }
+
+    #[test]
+    fn live_chart_does_not_invent_zero_when_empty_or_unselected() {
+        let history = LiveHistory::default();
+        let empty = observed_live_chart(
+            &history,
+            Some(LivePid::EngineSpeed),
+            std::time::Instant::now(),
+        );
+        assert!(empty.instruction.contains("No successful reads yet"));
+        assert!(empty.series.is_empty());
+        assert!(
+            observed_live_chart(&history, None, std::time::Instant::now())
+                .instruction
+                .contains("Select a reported-supported measurement")
+        );
+    }
+
+    #[test]
+    fn live_chart_path_is_bounded_and_finite_for_constant_and_extreme_values() {
+        let start = std::time::Instant::now();
+        let make_read = |value| LiveRead {
+            pid: LivePid::EngineSpeed,
+            readings: vec![EcuLiveReading {
+                source: EcuSource::Can11(0x7E8),
+                value: Scalar::new(value, Unit::RPM, None),
+                payload: Vec::new(),
+            }],
+            missing_sources: Vec::new(),
+        };
+        let mut history = LiveHistory::default();
+        history.record(&make_read(f32::MAX), start);
+        history.record(
+            &make_read(f32::MAX),
+            start + std::time::Duration::from_secs(1),
+        );
+        let chart = observed_live_chart(
+            &history,
+            Some(LivePid::EngineSpeed),
+            start + std::time::Duration::from_secs(2),
+        );
+        let commands = &chart.series[0].commands;
+        assert!(commands.len() < 128);
+        assert!(!commands.contains("NaN"));
+        assert!(!commands.contains("inf"));
+        assert!(commands.starts_with("M "));
+        assert!(commands.contains(" L "));
+    }
+
+    #[test]
+    fn live_chart_reports_capacity_when_the_selected_pid_has_no_series() {
+        let start = std::time::Instant::now();
+        let mut history = LiveHistory::default();
+        for id in 0x700..0x780 {
+            let read = LiveRead {
+                pid: LivePid::EngineSpeed,
+                readings: vec![EcuLiveReading {
+                    source: EcuSource::Can11(id),
+                    value: Scalar::new(1000.0, Unit::RPM, None),
+                    payload: Vec::new(),
+                }],
+                missing_sources: Vec::new(),
+            };
+            history.record(&read, start);
+        }
+        let overflow = LiveRead {
+            pid: LivePid::EngineLoad,
+            readings: vec![EcuLiveReading {
+                source: EcuSource::Can11(0x780),
+                value: Scalar::new(50.0, Unit::Percent, None),
+                payload: Vec::new(),
+            }],
+            missing_sources: Vec::new(),
+        };
+        history.record(&overflow, start + std::time::Duration::from_secs(1));
+
+        let chart = observed_live_chart(
+            &history,
+            Some(LivePid::EngineLoad),
+            start + std::time::Duration::from_secs(2),
+        );
+        assert!(chart.series.is_empty());
+        assert!(chart.instruction.contains("No successful reads yet"));
+        assert!(chart.instruction.contains("History capacity reached"));
     }
 
     #[test]

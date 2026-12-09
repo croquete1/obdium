@@ -289,6 +289,24 @@ fn render_native_session(
         )
         .into(),
     );
+    let selected_pid = ui.get_live_index().checked_sub(1).and_then(|index| {
+        session
+            .capabilities()
+            .and_then(|snapshot| diagnostic_view::live_pid_at(snapshot, index))
+    });
+    let chart = diagnostic_view::observed_live_chart(session.live_history(), selected_pid, now);
+    ui.set_live_chart_detail(chart.instruction.into());
+    ui.set_live_trends(ModelRc::new(VecModel::from(
+        chart
+            .series
+            .into_iter()
+            .map(|series| LiveTrend {
+                source: series.source.into(),
+                summary: series.summary.into(),
+                commands: series.commands.into(),
+            })
+            .collect::<Vec<_>>(),
+    )));
     ui.set_native_dtc_detail(
         with_observation_age(
             session
@@ -311,11 +329,6 @@ fn render_native_session(
         )
         .into(),
     );
-    let selected_pid = ui.get_live_index().checked_sub(1).and_then(|index| {
-        session
-            .capabilities()
-            .and_then(|snapshot| diagnostic_view::live_pid_at(snapshot, index))
-    });
     ui.set_connection_ready(has_target && session.can_connect() && !demo_active);
     ui.set_probe_available(session.can_probe());
     ui.set_live_selection_available(
@@ -1154,6 +1167,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Some(error) = error {
             ui.set_native_status(error.into());
         }
+    });
+
+    let weak = ui.as_weak();
+    let callback_session = Rc::clone(&native_session);
+    let callback_prepared = Rc::clone(&prepared_target);
+    let callback_inventory = Rc::clone(&port_inventory);
+    let callback_scan = Rc::clone(&port_scan);
+    ui.on_select_live_pid(move |_| {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        let session = callback_session.borrow();
+        render_native_session(
+            &ui,
+            &session,
+            callback_prepared.borrow().is_some(),
+            ui.get_demo_active(),
+            has_port_targets(&callback_inventory.borrow()),
+            callback_scan.borrow().is_some(),
+            !smoke,
+        );
     });
 
     let weak = ui.as_weak();
