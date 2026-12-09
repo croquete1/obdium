@@ -129,7 +129,10 @@ export component PreviewWindow inherits Window {
     in property <string> native-status-source: "";
     in property <string> native-status-code: "";
     in property <string> native-status-expected: "";
-    out property <string> native-status: native-status-text(root.native-status-key, root.native-status-source, root.native-status-code, root.native-status-expected);
+    // True only after shutdown was observed (phase Disconnected); failures
+    // must not claim a closed session while cleanup is still running.
+    in property <bool> native-session-closed: false;
+    out property <string> native-status: native-status-text(root.native-status-key, root.native-status-source, root.native-status-code, root.native-status-expected, root.native-session-closed);
     in property <bool> native-active: false;
     in property <bool> connection-ready: false;
     in property <bool> probe-available: false;
@@ -254,7 +257,7 @@ export component PreviewWindow inherits Window {
         return "";
     }
 
-    pure function native-status-text(status: UiStatus, source: string, code: string, expected: string) -> string {
+    pure function native-status-text(status: UiStatus, source: string, code: string, expected: string, session-closed: bool) -> string {
         if (status == UiStatus.native-failure-connection) {
             return @tr("Adapter connection failed; ECU communication was not established.");
         }
@@ -283,7 +286,7 @@ export component PreviewWindow inherits Window {
             return @tr("Adapter or ECU reported NO DATA; no zero value was recorded.");
         }
         if (status == UiStatus.native-failure-transport) {
-            return @tr("Diagnostic transport failed; the result was discarded and the session closed.");
+            return session-closed ? @tr("Diagnostic transport failed; the result was discarded. Session closed.") : @tr("Diagnostic transport failed; the result was discarded. Closing the adapter session…");
         }
         if (status == UiStatus.native-failure-negative-response) {
             return @tr("{} returned a negative response (code {}); result discarded.", source, code);
@@ -301,19 +304,19 @@ export component PreviewWindow inherits Window {
             return @tr("Diagnostic response could not be validated; result discarded.");
         }
         if (status == UiStatus.native-failure-timed-out) {
-            return @tr("Diagnostic operation timed out; result discarded and session closed.");
+            return session-closed ? @tr("Diagnostic operation timed out; result discarded. Session closed.") : @tr("Diagnostic operation timed out; result discarded. Closing the adapter session…");
         }
         if (status == UiStatus.native-failure-worker-unavailable) {
             return @tr("Native diagnostic worker unavailable; no result is current.");
         }
         if (status == UiStatus.native-failure-worker-busy) {
-            return @tr("Native diagnostic worker was busy; session closed.");
+            return session-closed ? @tr("Native diagnostic worker was busy. Session closed.") : @tr("Native diagnostic worker was busy. Closing the adapter session…");
         }
         if (status == UiStatus.native-failure-request-limit) {
             return @tr("Diagnostic request limit reached; reconnect required.");
         }
         if (status == UiStatus.native-failure-stale-response) {
-            return @tr("Late or mismatched response discarded; session closed.");
+            return session-closed ? @tr("Late or mismatched response discarded. Session closed.") : @tr("Late or mismatched response discarded. Closing the adapter session…");
         }
         if (status == UiStatus.native-capability-probe-required) {
             return @tr("Probe capabilities again before another read");
