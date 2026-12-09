@@ -929,6 +929,38 @@ mod tests {
         assert_eq!(fs::read(backup).unwrap(), previous_backup);
     }
 
+    /// Contract with the legacy exporter: this file is produced byte for
+    /// byte by frontend/scripts/legacy-preferences-export.mjs (checked in
+    /// frontend/tests/legacy-preferences-export.test.mjs), so a format drift
+    /// on either side fails a test instead of a user's migration.
+    const LEGACY_EXPORT_V1: &[u8] =
+        include_bytes!("../../../frontend/tests/fixtures/legacy-preferences-v1.json");
+
+    #[test]
+    fn legacy_exporter_output_migrates_and_rolls_back() {
+        let directory = TestDirectory::new();
+        let input = directory.0.join("legacy-export.json");
+        fs::write(&input, LEGACY_EXPORT_V1).expect("write legacy export");
+        let store = store(&directory);
+
+        let migrated = store.import_file(&input).expect("import legacy export");
+        assert_eq!(migrated, exported_settings_with_logs_deleted());
+        assert_eq!(store.load().expect("load migrated"), Some(migrated.clone()));
+        assert!(!store.backup_available().expect("no backup on first import"));
+
+        let mut changed = migrated.clone();
+        changed.settings.auto_connect = false;
+        store.store(&changed).expect("change after migration");
+        assert_eq!(store.restore_backup().expect("roll back"), migrated);
+        assert_eq!(store.load().expect("load rolled back"), Some(migrated));
+    }
+
+    fn exported_settings_with_logs_deleted() -> ExportedPreferences {
+        let mut expected = exported_settings();
+        expected.settings.delete_logs_on_exit = true;
+        expected
+    }
+
     #[test]
     fn importing_a_file_persists_only_a_valid_bounded_snapshot() {
         let directory = TestDirectory::new();
