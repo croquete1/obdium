@@ -362,6 +362,40 @@ mod tests {
         assert_eq!(report.live[0].readings[0].value.value, 0.0);
     }
 
+    /// F23.08: one action, profile selection and capability memory together.
+    #[test]
+    fn identification_selects_a_profile_and_compares_sessions() {
+        use crate::capability_cache::{CacheComparison, CapabilityCache};
+        use crate::oem_offline::OemPackage;
+        let registry = serde_json::json!({"version": 1, "profiles": [{
+            "id": "simulated", "source": "synthetic", "revision": "1", "license": "GPL-3.0",
+            "sha256": "0".repeat(64),
+            "vins": [{"patterns": ["TSTZZZAB?????????"]}],
+            "ecus": [{"request": "7E0", "software": ["*"]}]
+        }]});
+        let package = OemPackage::new(&serde_json::to_vec(&registry).unwrap(), Vec::new()).unwrap();
+        let mut cache = CapabilityCache::default();
+        for (session_number, expected) in [(1, CacheComparison::New), (2, CacheComparison::Unchanged)] {
+            let (mut session, requests) = connected(false);
+            let mut scan = VehicleScan::default();
+            let now = Instant::now();
+            scan.start(&mut session, now).unwrap();
+            for _ in 0..10 {
+                session.poll();
+                scan.advance(&mut session, now);
+            }
+            assert_eq!(scan.state(), ScanState::Complete);
+            // Only standard OBD requests, never an OEM one.
+            assert!(requests.borrow().iter().all(|name| *name != "custom"));
+            let report = scan.report();
+            let vin = report.vin().unwrap();
+            assert_eq!(package.select(vin, ECU, None), Ok("simulated"));
+            let protocol = report.protocol.unwrap();
+            let compared = cache.compare_and_store(vin, protocol, &report.capabilities, session_number);
+            assert_eq!(compared, [(ECU, expected)]);
+        }
+    }
+
     #[test]
     fn deadline_cancels_the_scan_and_keeps_earlier_evidence() {
         let (mut session, requests) = connected(true);
