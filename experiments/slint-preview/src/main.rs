@@ -1,6 +1,7 @@
 mod diagnostic_view;
 mod ports;
 mod preferences;
+mod recording;
 
 use obdium::adapter_connection::{DtcRead, NativeReadError};
 use obdium::adapter_discovery::{ConnectionTarget, SerialPortInventory};
@@ -18,6 +19,7 @@ use obdium::vin_transaction::VinReadStatus;
 use obdium::{RuntimePaths, OBD};
 use ports::{format_names, format_target, prepare_target, PortScan, PortScanError, ScanPoll};
 use preferences::{PreferencesError, PreferencesStore, UiLanguage};
+use recording::{RecordingImportError, RecordingSummary};
 use session::{Permit, PreviewSession};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
@@ -244,6 +246,11 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     ui.set_language_status_key(UiStatus::LanguagePortugueseSaved);
     ui.set_port_count(2);
     ui.set_port_status_key(UiStatus::PortScanComplete);
+    ui.set_recording_status_key(UiStatus::RecordingImported);
+    ui.set_recording_summary_present(true);
+    ui.set_recording_entry_count("2".into());
+    ui.set_recording_non_empty_response_count("1".into());
+    ui.set_recording_empty_response_count("1".into());
     if ui.get_native_status().as_str()
         != "Sessão nativa: desligada; não foi observada comunicação com o veículo"
         || ui.get_demo_status().as_str() != "Demonstração parada"
@@ -251,6 +258,15 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
         || ui.get_language_status().as_str() != "Idioma guardado: Português (Portugal)"
         || ui.get_port_status().as_str()
             != "Pesquisa de portas série concluída: 2 resultado(s); adaptador e veículo não verificados."
+        || ui.get_recording_status().as_str()
+            != "Resumo da gravação importado. Apenas offline; a reprodução está desativada."
+        || ui.get_recording_safety_note().as_str()
+            != "As gravações importadas são apenas evidência offline. Esta pré-visualização não as reproduz nem envia comandos ao veículo."
+        || ui.get_recording_entry_summary().as_str() != "Registos: 2"
+        || ui.get_recording_non_empty_response_summary().as_str()
+            != "Registos com resposta não vazia: 1"
+        || ui.get_recording_empty_response_summary().as_str()
+            != "Registos com resposta vazia: 1"
     {
         return Err(io::Error::other("PT-PT dynamic status smoke failed"));
     }
@@ -287,6 +303,15 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
         || ui.get_language_status().as_str() != "Language saved: Portuguese (Portugal)"
         || ui.get_port_status().as_str()
             != "Serial-port scan complete: 2 result(s); adapter and vehicle remain unverified."
+        || ui.get_recording_status().as_str()
+            != "Recording summary imported. Offline only; replay is disabled."
+        || ui.get_recording_safety_note().as_str()
+            != "Imported recordings are offline evidence only. This preview does not replay them or send vehicle commands."
+        || ui.get_recording_entry_summary().as_str() != "Entries: 2"
+        || ui.get_recording_non_empty_response_summary().as_str()
+            != "Entries with non-empty response: 1"
+        || ui.get_recording_empty_response_summary().as_str()
+            != "Entries with empty response: 1"
     {
         return Err(io::Error::other("English dynamic status smoke failed"));
     }
@@ -347,6 +372,11 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     ui.set_language_status_key(UiStatus::None);
     ui.set_port_count(0);
     ui.set_port_status_key(UiStatus::PortNotScanned);
+    ui.set_recording_status_key(UiStatus::RecordingNotImported);
+    ui.set_recording_summary_present(false);
+    ui.set_recording_entry_count("0".into());
+    ui.set_recording_non_empty_response_count("0".into());
+    ui.set_recording_empty_response_count("0".into());
     Ok(())
 }
 
@@ -1164,9 +1194,10 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
 mod localization_tests {
     use super::{
         language_load_status, native_session_status, preferences_error_status,
-        session_error_status, UiLanguage, UiStatus,
+        recording_error_status, session_error_status, UiLanguage, UiStatus,
     };
     use crate::preferences::PreferencesError;
+    use crate::recording::RecordingImportError;
     use obdium::diagnostic_session::{
         AdapterFailureKind, DiagnosticSessionError, DiagnosticSessionNotice,
     };
@@ -1252,6 +1283,21 @@ mod localization_tests {
         ];
         for (error, expected) in cases {
             assert_eq!(preferences_error_status(error), expected);
+        }
+    }
+
+    #[test]
+    fn recording_import_errors_map_to_generic_localizable_statuses() {
+        let cases = [
+            (
+                RecordingImportError::TooLarge,
+                UiStatus::RecordingFileTooLarge,
+            ),
+            (RecordingImportError::Read, UiStatus::RecordingReadFailed),
+            (RecordingImportError::Invalid, UiStatus::RecordingInvalid),
+        ];
+        for (error, expected) in cases {
+            assert_eq!(recording_error_status(error), expected);
         }
     }
 
@@ -1653,6 +1699,35 @@ fn preferences_error_status(error: PreferencesError) -> UiStatus {
         PreferencesError::BackupUnavailable => UiStatus::PreferencesBackupUnavailable,
         PreferencesError::Write => UiStatus::PreferencesWriteFailed,
     }
+}
+
+fn recording_error_status(error: RecordingImportError) -> UiStatus {
+    match error {
+        RecordingImportError::TooLarge => UiStatus::RecordingFileTooLarge,
+        RecordingImportError::Read => UiStatus::RecordingReadFailed,
+        RecordingImportError::Invalid => UiStatus::RecordingInvalid,
+    }
+}
+
+fn render_recording_summary(
+    ui: &PreviewWindow,
+    summary: Option<RecordingSummary>,
+    status: UiStatus,
+) {
+    if let Some(summary) = summary {
+        ui.set_recording_summary_present(true);
+        ui.set_recording_entry_count(summary.entry_count.to_string().into());
+        ui.set_recording_non_empty_response_count(
+            summary.non_empty_response_count.to_string().into(),
+        );
+        ui.set_recording_empty_response_count(summary.empty_response_count.to_string().into());
+    } else {
+        ui.set_recording_summary_present(false);
+        ui.set_recording_entry_count("0".into());
+        ui.set_recording_non_empty_response_count("0".into());
+        ui.set_recording_empty_response_count("0".into());
+    }
+    ui.set_recording_status_key(status);
 }
 
 #[derive(Clone, Copy)]
@@ -2761,11 +2836,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
+    let weak = ui.as_weak();
+    ui.on_import_recording(move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        if !ui.get_recording_import_available() {
+            return;
+        }
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("JSON recordings", &["json"])
+            .pick_file()
+        else {
+            return;
+        };
+
+        match recording::import_recording(&path) {
+            Ok(summary) => {
+                render_recording_summary(&ui, Some(summary), UiStatus::RecordingImported)
+            }
+            Err(error) => render_recording_summary(&ui, None, recording_error_status(error)),
+        }
+    });
+
     let port_scan = Rc::new(RefCell::new(None::<PortScan>));
     let port_inventory = Rc::new(RefCell::new(None::<SerialPortInventory>));
     let prepared_target = Rc::new(RefCell::new(None::<ConnectionTarget>));
     // Automated window smoke must not access host hardware discovery.
     ui.set_port_scan_available(!smoke);
+    ui.set_recording_import_available(!smoke);
     let weak = ui.as_weak();
     let callback_scan = Rc::clone(&port_scan);
     let callback_inventory = Rc::clone(&port_inventory);

@@ -245,6 +245,11 @@ export enum UiStatus {
     preferences-values-invalid,
     preferences-backup-unavailable,
     preferences-write-failed,
+    recording-not-imported,
+    recording-imported,
+    recording-file-too-large,
+    recording-invalid,
+    recording-read-failed,
     language-english-saved,
     language-portuguese-saved,
     language-english-temporary,
@@ -278,6 +283,17 @@ export component PreviewWindow inherits Window {
     out property <string> preferences-status: preferences-status-text(root.preferences-status-key);
     in property <string> preferences-detail: "";
     in-out property <bool> restore-preferences-confirmed: false;
+    in property <bool> recording-import-available: false;
+    in property <UiStatus> recording-status-key: UiStatus.recording-not-imported;
+    out property <string> recording-status: recording-status-text(root.recording-status-key);
+    in property <bool> recording-summary-present: false;
+    in property <string> recording-entry-count: "0";
+    in property <string> recording-non-empty-response-count: "0";
+    in property <string> recording-empty-response-count: "0";
+    out property <string> recording-safety-note: @tr("Imported recordings are offline evidence only. This preview does not replay them or send vehicle commands.");
+    out property <string> recording-entry-summary: @tr("Entries") + ": " + root.recording-entry-count;
+    out property <string> recording-non-empty-response-summary: @tr("Entries with non-empty response") + ": " + root.recording-non-empty-response-count;
+    out property <string> recording-empty-response-summary: @tr("Entries with empty response") + ": " + root.recording-empty-response-count;
     in property <UiStatus> native-status-key: UiStatus.native-disconnected;
     in property <string> native-status-source: "";
     in property <string> native-status-code: "";
@@ -773,6 +789,25 @@ export component PreviewWindow inherits Window {
         return "";
     }
 
+    pure function recording-status-text(status: UiStatus) -> string {
+        if (status == UiStatus.recording-not-imported) {
+            return @tr("No recording imported");
+        }
+        if (status == UiStatus.recording-imported) {
+            return @tr("Recording summary imported. Offline only; replay is disabled.");
+        }
+        if (status == UiStatus.recording-file-too-large) {
+            return @tr("The recording exceeds the 16 MiB import limit");
+        }
+        if (status == UiStatus.recording-invalid) {
+            return @tr("The recording is invalid or uses an unsupported format");
+        }
+        if (status == UiStatus.recording-read-failed) {
+            return @tr("The selected recording could not be read");
+        }
+        return "";
+    }
+
     pure function language-status-text(status: UiStatus) -> string {
         if (status == UiStatus.language-english-saved) {
             return @tr("Language saved: English");
@@ -1063,6 +1098,7 @@ export component PreviewWindow inherits Window {
     callback toggle-demo();
     callback request-sample();
     callback import-preferences();
+    callback import-recording();
     callback restore-preferences();
     callback select-language(int);
 
@@ -1467,6 +1503,31 @@ export component PreviewWindow inherits Window {
             Text {
                 text: root.language-status;
                 wrap: word-wrap;
+            }
+            Text {
+                text: @tr("Offline recording summary");
+                font-size: 18px;
+            }
+            Text {
+                text: root.recording-safety-note;
+                wrap: word-wrap;
+            }
+            Button {
+                text: @tr("Import request recording…");
+                enabled: root.recording-import-available;
+                accessible-role: button;
+                accessible-label: self.text;
+                clicked => { root.import-recording(); }
+            }
+            Text {
+                text: root.recording-status;
+                wrap: word-wrap;
+            }
+            if root.recording-summary-present : VerticalBox {
+                spacing: 3px;
+                Text { text: root.recording-entry-summary; }
+                Text { text: root.recording-non-empty-response-summary; }
+                Text { text: root.recording-empty-response-summary; }
             }
             Button {
                 text: @tr("Connect selected adapter");
