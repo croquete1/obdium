@@ -7,6 +7,7 @@ mod visual_evidence;
 
 use obdium::adapter_connection::{DtcRead, NativeReadError};
 use obdium::adapter_discovery::{ConnectionTarget, SerialPortInventory};
+use obdium::capability_cache::{CacheComparison, CapabilityCache};
 use obdium::custom_pid::{CustomPidDefinition, CustomPidDefinitionError};
 use obdium::diagnostic_session::vehicle_scan::{ScanState, VehicleScan};
 use obdium::diagnostic_session::{
@@ -16,7 +17,6 @@ use obdium::diagnostic_session::{
 use obdium::diagnostic_worker::{DiagnosticRequest, DiagnosticResult, DiagnosticWorker};
 use obdium::dtc_transaction::DtcService;
 use obdium::live_data::{LivePid, LiveRead};
-use obdium::capability_cache::{CacheComparison, CapabilityCache};
 use obdium::oem_offline::{OemPackage, BUILT_IN_REGISTRY};
 use obdium::preview_services::{session, worker};
 use obdium::readiness::{ReadinessRead, ReadinessReadStatus};

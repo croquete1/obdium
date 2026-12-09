@@ -192,7 +192,8 @@ impl CapabilityCache {
         }
         // Keep the most recently seen entries within the bound.
         if self.entries.len() > MAX_ENTRIES {
-            self.entries.sort_by_key(|entry| std::cmp::Reverse(entry.seen_at));
+            self.entries
+                .sort_by_key(|entry| std::cmp::Reverse(entry.seen_at));
             self.entries.truncate(MAX_ENTRIES);
         }
         results
@@ -271,7 +272,10 @@ mod tests {
         cache.save(&path).unwrap();
         assert!(!CapabilityCache::load(&path).unwrap().is_empty());
         fs::write(&path, b"corrupt").unwrap();
-        assert!(matches!(CapabilityCache::load(&path), Err(CacheError::Invalid)));
+        assert!(matches!(
+            CapabilityCache::load(&path),
+            Err(CacheError::Invalid)
+        ));
         assert_eq!(fs::read(&path).unwrap(), b"corrupt");
         fs::remove_dir_all(&folder).unwrap();
     }

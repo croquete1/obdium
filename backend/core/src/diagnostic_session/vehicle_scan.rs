@@ -4,9 +4,9 @@
 
 use super::{DiagnosticSession, DiagnosticSessionError, DiagnosticSessionPhase};
 use crate::capability_cache::ObservedEcu;
-use crate::pid_support::PidSupport;
 use crate::live_data::{LivePid, LiveRead};
 use crate::pid_support::EcuSource;
+use crate::pid_support::PidSupport;
 use crate::readiness::ReadinessRead;
 use crate::vin_transaction::VinValue;
 use std::collections::VecDeque;
