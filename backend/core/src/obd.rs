@@ -49,6 +49,8 @@ pub enum Error {
     NoConnection,
     #[error("Adapter could not establish a compatible vehicle protocol")]
     VehicleProtocolUnavailable,
+    #[error("Adapter reset reported ({0}); explicit reconnection required")]
+    AdapterReset(&'static str),
 
     #[error("Failed to initialize connection via adapter sending command: {0}")]
     InitFailedSendingCommand(String),
@@ -942,6 +944,20 @@ impl OBD {
             };
 
         self.ensure_active()?;
+        // A complete prompt does not prove that the adapter retained its
+        // configuration. These documented reset alerts invalidate the session.
+        for line in response.split(['\r', '\n']) {
+            let line = line.trim_ascii();
+            let reason = if line.eq_ignore_ascii_case("ERR94") {
+                "ERR94"
+            } else if line.eq_ignore_ascii_case("LV RESET") {
+                "LV RESET"
+            } else {
+                continue;
+            };
+            self.disconnect();
+            return Err(Error::AdapterReset(reason));
+        }
         if response.contains("UNABLE TO CONNECT") {
             // A complete prompt proves the adapter replied, not that the vehicle did.
             // Keep the synchronized serial transport available for explicit follow-up.
@@ -1851,10 +1867,12 @@ mod serial_prompt_tests {
                 scripted_replies: VecDeque::from([reply.to_vec(), b"OK\r>".to_vec()]),
                 ..Default::default()
             });
-            assert!(matches!(
-                obd.initialize_protocol(ProtocolSelection::try_from(6).unwrap(), 6),
-                Err(Error::InvalidResetIdentification)
-            ));
+            let result = obd.initialize_protocol(ProtocolSelection::try_from(6).unwrap(), 6);
+            if reply == b"LV RESET\r>" {
+                assert!(matches!(result, Err(Error::AdapterReset("LV RESET"))));
+            } else {
+                assert!(matches!(result, Err(Error::InvalidResetIdentification)));
+            }
             assert!(!obd.is_connected());
             assert!(obd.elm_version.is_none());
             assert_eq!(state.lock().unwrap().written, b"ATZ\r");
@@ -3136,6 +3154,53 @@ mod serial_prompt_tests {
             state.lock().unwrap().written,
             b"015C\r015C\r015C\r015C\r015C\r"
         );
+    }
+
+    #[test]
+    fn explicit_reset_alert_invalidates_connection_even_with_prompt() {
+        for (reply, reason) in [
+            (b"ERR94\r>".as_slice(), "ERR94"),
+            (b" \nlv reset\r>", "LV RESET"),
+            (b"7E8 04 41 0C 00 00\rERR94\r>", "ERR94"),
+            (b"LV RESET\rUNABLE TO CONNECT\r>", "LV RESET"),
+        ] {
+            let (mut obd, state) = fixture_obd(FixtureState::default());
+            obd.protocol = 6;
+            obd.elm_version = Some("ELM327 v1.4b".into());
+            obd.query_freeze_frame(true);
+            obd.send_command(&mut Command::new_pid(b"010C")).unwrap();
+            state.lock().unwrap().pending = reply.iter().copied().collect();
+
+            assert!(matches!(
+                obd.get_at_response(),
+                Err(Error::AdapterReset(actual)) if actual == reason
+            ));
+            assert!(!obd.is_connected());
+            assert_eq!(obd.protocol, 0);
+            assert!(obd.elm_version.is_none());
+            assert!(!obd.freeze_frame_query);
+            assert!(obd.current_pid00.is_none());
+            assert!(obd.transaction_started_at.is_none());
+            assert!(matches!(
+                obd.send_command(&mut Command::new_at(b"ATI")),
+                Err(Error::NoConnection)
+            ));
+            assert_eq!(state.lock().unwrap().written, b"010C\r");
+        }
+    }
+
+    #[test]
+    fn reset_marker_substrings_are_not_explicit_reset_alerts() {
+        let (mut obd, state) = fixture_obd(FixtureState::default());
+        obd.send_command(&mut Command::new_at(b"ATI")).unwrap();
+        state.lock().unwrap().pending = VecDeque::from(*b"NOT ERR94\rLV RESET TEST\r>");
+        let response = obd.get_at_response().unwrap();
+        assert_eq!(
+            response.raw_response.as_deref(),
+            Some("NOT ERR94\rLV RESET TEST\r")
+        );
+        assert!(obd.is_connected());
+        assert_eq!(state.lock().unwrap().written, b"ATI\r");
     }
 
     #[test]
