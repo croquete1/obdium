@@ -8,7 +8,6 @@ use std::{
     collections::HashMap,
     sync::{Arc, Mutex, Weak},
 };
-use tauri::{EventId, Listener, WebviewWindow};
 
 pub static ACTIVE_OBD: Lazy<Mutex<Option<Arc<Mutex<OBD>>>>> = Lazy::new(|| Mutex::new(None));
 /// Retire only the owner of the active slot, never an equal-valued replacement.
@@ -114,26 +113,8 @@ pub(super) fn read_active_session<T, V>(
     }
 }
 
-pub static USER_COMMAND_LISTENER: Lazy<Mutex<Option<EventId>>> = Lazy::new(|| Mutex::new(None));
-pub static READINESS_TESTS_LISTENER: Lazy<Mutex<Option<EventId>>> = Lazy::new(|| Mutex::new(None));
-
 pub(crate) static CUSTOM_PIDS_TRACKED: Lazy<Mutex<HashMap<String, CustomPid>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
-
-pub fn unlisten_events(window: &Arc<WebviewWindow>) {
-    {
-        let mut handler = USER_COMMAND_LISTENER.lock().unwrap();
-        if let Some(id) = handler.take() {
-            window.unlisten(id);
-        }
-    }
-    {
-        let mut handler = READINESS_TESTS_LISTENER.lock().unwrap();
-        if let Some(id) = handler.take() {
-            window.unlisten(id);
-        }
-    }
-}
 
 // Structs that are used as payloads between frontend and backend.
 
