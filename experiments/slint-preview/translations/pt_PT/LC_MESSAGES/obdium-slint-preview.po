@@ -257,6 +257,12 @@ msgstr "A fechar a sessão do adaptador e a limpar os resultados observados…"
 msgid "Operation failed; results cleared and the adapter session is closed"
 msgstr "A operação falhou; os resultados foram limpos e a sessão do adaptador foi fechada"
 
+msgid "{} returned a negative response for DTC service {} (NRC {}). No DTC result is current; session closed without retry."
+msgstr "{} respondeu negativamente ao serviço DTC {} (NRC {}). Não há resultados DTC atuais; a sessão foi encerrada sem nova tentativa."
+
+msgid "{} returned a negative response for DTC service {} (NRC {}). No DTC result is current; closing the adapter session without retry…"
+msgstr "{} respondeu negativamente ao serviço DTC {} (NRC {}). Não há resultados DTC atuais; a encerrar a sessão do adaptador sem nova tentativa…"
+
 msgid "Cancelling the operation and closing the adapter session…"
 msgstr "A cancelar a operação e a fechar a sessão do adaptador…"
 

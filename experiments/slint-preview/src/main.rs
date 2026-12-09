@@ -287,6 +287,21 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
             "PT-PT negative response status smoke failed",
         ));
     }
+    ui.set_native_status_expected("0x03".into());
+    ui.set_native_status_key(UiStatus::NativeDtcNegativeResponse);
+    ui.set_native_session_closed(false);
+    if ui.get_native_status().as_str()
+        != "CAN 7E8 respondeu negativamente ao serviço DTC 0x03 (NRC 0x78). Não há resultados DTC atuais; a encerrar a sessão do adaptador sem nova tentativa…"
+    {
+        return Err(io::Error::other("PT-PT DTC negative response smoke failed (closing)"));
+    }
+    ui.set_native_session_closed(true);
+    if ui.get_native_status().as_str()
+        != "CAN 7E8 respondeu negativamente ao serviço DTC 0x03 (NRC 0x78). Não há resultados DTC atuais; a sessão foi encerrada sem nova tentativa."
+    {
+        return Err(io::Error::other("PT-PT DTC negative response smoke failed"));
+    }
+    ui.set_native_session_closed(false);
     ui.set_native_session_closed(false);
     ui.set_native_status_key(UiStatus::NativeFailureTimedOut);
     if ui.get_native_status().as_str()
@@ -322,6 +337,20 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     {
         return Err(io::Error::other("English scale status smoke failed"));
     }
+    ui.set_native_status_key(UiStatus::NativeDtcNegativeResponse);
+    ui.set_native_session_closed(false);
+    if ui.get_native_status().as_str()
+        != "CAN 7E8 returned a negative response for DTC service 0x03 (NRC 0x78). No DTC result is current; closing the adapter session without retry…"
+    {
+        return Err(io::Error::other("English DTC negative response smoke failed (closing)"));
+    }
+    ui.set_native_session_closed(true);
+    if ui.get_native_status().as_str()
+        != "CAN 7E8 returned a negative response for DTC service 0x03 (NRC 0x78). No DTC result is current; session closed without retry."
+    {
+        return Err(io::Error::other("English DTC negative response smoke failed"));
+    }
+    ui.set_native_session_closed(false);
 
     ui.set_native_status_key(UiStatus::NativeFailureNegativeResponse);
     if ui.get_native_status().as_str()
@@ -367,6 +396,7 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     ui.set_native_session_closed(false);
     ui.set_native_status_source("".into());
     ui.set_native_status_code("".into());
+    ui.set_native_status_expected("".into());
     ui.set_native_status_key(UiStatus::NativeDisconnected);
     ui.set_demo_status_key(UiStatus::None);
     ui.set_preferences_status_key(UiStatus::PreferencesStorageUnavailable);
@@ -1235,6 +1265,20 @@ mod localization_tests {
         assert_eq!(code, "0x41");
         assert_eq!(expected, "0x49");
 
+        let (status, source, code, service) =
+            super::native_failure_status(DiagnosticSessionFailure::DtcNegativeResponse {
+                source: EcuSource::Can29(0x18DAF110),
+                service: 0x07,
+                code: 0x78,
+            });
+        assert_eq!(status, UiStatus::NativeDtcNegativeResponse);
+        assert_eq!(
+            source,
+            super::diagnostic_view::source_text(EcuSource::Can29(0x18DAF110))
+        );
+        assert_eq!(code, "0x78");
+        assert_eq!(service, "0x07");
+
         let (status, source, code, expected) =
             super::native_failure_status(DiagnosticSessionFailure::NoData);
         assert_eq!(status, UiStatus::NativeFailureNoData);
@@ -1549,6 +1593,16 @@ fn native_failure_status(failure: DiagnosticSessionFailure) -> (UiStatus, String
             source_text = diagnostic_view::source_text(source);
             code_text = format!("0x{code:02X}");
             UiStatus::NativeFailureNegativeResponse
+        }
+        DiagnosticSessionFailure::DtcNegativeResponse {
+            source,
+            service,
+            code,
+        } => {
+            source_text = diagnostic_view::source_text(source);
+            code_text = format!("0x{code:02X}");
+            expected_text = format!("0x{service:02X}");
+            UiStatus::NativeDtcNegativeResponse
         }
         DiagnosticSessionFailure::UnexpectedSource(source) => {
             source_text = diagnostic_view::source_text(source);

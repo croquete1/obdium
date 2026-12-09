@@ -12,12 +12,16 @@ pub enum DtcService {
 }
 
 impl DtcService {
-    fn response(self) -> u8 {
+    fn request(self) -> u8 {
         match self {
-            Self::Confirmed => 0x43,
-            Self::Pending => 0x47,
-            Self::Permanent => 0x4A,
+            Self::Confirmed => 0x03,
+            Self::Pending => 0x07,
+            Self::Permanent => 0x0A,
         }
+    }
+
+    fn response(self) -> u8 {
+        self.request() + 0x40
     }
 }
 
@@ -38,6 +42,8 @@ pub enum DtcTransactionError {
         expected: u8,
         actual: u8,
     },
+    #[error("ECU {ecu:?} returned negative response {code:#04x} for service {service:#04x}")]
+    NegativeResponse { ecu: CanId, service: u8, code: u8 },
     #[error("Invalid DTC payload from ECU {ecu:?}: {source}")]
     Payload {
         ecu: CanId,
@@ -60,6 +66,17 @@ pub fn decode_elm_dtc_transaction(
     parse_elm_classic_can_reply(raw)?
         .into_iter()
         .map(|reply| {
+            // A negative response belongs to this request only when its
+            // complete payload echoes the requested service.
+            if let [0x7F, echoed, code] = reply.payload.as_slice() {
+                if *echoed == service.request() {
+                    return Err(DtcTransactionError::NegativeResponse {
+                        ecu: reply.ecu,
+                        service: *echoed,
+                        code: *code,
+                    });
+                }
+            }
             if let Some(&actual) = reply.payload.first() {
                 if actual != expected {
                     return Err(DtcTransactionError::UnexpectedService {
@@ -156,12 +173,67 @@ mod tests {
     fn negative_reply_rejects_otherwise_valid_batch() {
         assert_eq!(
             decode_elm_dtc_transaction("7E8 02 43 00\r7E9 03 7F 03 11", DtcService::Confirmed),
-            Err(DtcTransactionError::UnexpectedService {
+            Err(DtcTransactionError::NegativeResponse {
                 ecu: CanId::Standard(0x7E9),
-                expected: 0x43,
-                actual: 0x7F,
+                service: 0x03,
+                code: 0x11,
             })
         );
+    }
+
+    #[test]
+    fn negative_replies_preserve_service_code_and_address_width() {
+        for (service, raw, ecu, echoed, code) in [
+            (
+                DtcService::Confirmed,
+                "7E8 03 7F 03 78",
+                CanId::Standard(0x7E8),
+                0x03,
+                0x78,
+            ),
+            (
+                DtcService::Pending,
+                "18DAF110 03 7F 07 22",
+                CanId::Extended(0x18DAF110),
+                0x07,
+                0x22,
+            ),
+            (
+                DtcService::Permanent,
+                "7E9 03 7F 0A FE",
+                CanId::Standard(0x7E9),
+                0x0A,
+                0xFE,
+            ),
+        ] {
+            assert_eq!(
+                decode_elm_dtc_transaction(raw, service),
+                Err(DtcTransactionError::NegativeResponse {
+                    ecu,
+                    service: echoed,
+                    code,
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_or_wrong_service_negative_replies_are_not_correlated() {
+        for raw in [
+            "7E8 02 7F 03",
+            "7E8 04 7F 03 78 00",
+            "7E8 03 7F 07 78",
+            "7E8 01 7F",
+        ] {
+            assert_eq!(
+                decode_elm_dtc_transaction(raw, DtcService::Confirmed),
+                Err(DtcTransactionError::UnexpectedService {
+                    ecu: CanId::Standard(0x7E8),
+                    expected: 0x43,
+                    actual: 0x7F,
+                })
+            );
+        }
     }
 
     #[test]
