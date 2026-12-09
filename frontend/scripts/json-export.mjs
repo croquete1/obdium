@@ -3,6 +3,8 @@
 // Serialize every write: a picker path may alias the automatic destination.
 // Bound pending work to one manual job and the latest automatic snapshot.
 let writeRunning = false;
+// Bound native file dialogs separately from pending writes.
+let pickerRunning = false;
 const pendingWrites = [];
 
 async function drainWrites() {
@@ -55,11 +57,21 @@ export async function saveJsonExport({
     return queueWrite({ automatic, contents, writeTextFile, appDataBaseDir, isCurrent });
   }
 
-  const path = await save({
-    title: "Save as JSON",
-    defaultPath,
-    filters: [{ name: "JSON", extensions: ["json"] }],
-  });
+  if (!isCurrent()) return false;
+  if (pickerRunning) {
+    throw new Error("Another manual export picker is open; try again after it closes");
+  }
+  pickerRunning = true;
+  let path;
+  try {
+    path = await save({
+      title: "Save as JSON",
+      defaultPath,
+      filters: [{ name: "JSON", extensions: ["json"] }],
+    });
+  } finally {
+    pickerRunning = false;
+  }
   if (!path || !isCurrent()) return false;
   return queueWrite({ automatic, path, contents, writeTextFile, isCurrent });
 }
