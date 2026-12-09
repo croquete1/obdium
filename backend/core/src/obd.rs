@@ -46,7 +46,9 @@ pub enum SensorNumber {
 pub enum ReplayError {
     #[error("Could not read the replay recording ({0:?})")]
     RecordingIo(io::ErrorKind),
-    #[error("Replay recording is invalid or exceeds its size limit")]
+    #[error("Replay recording exceeds its size limit")]
+    RecordingTooLarge,
+    #[error("Replay recording is invalid")]
     InvalidRecording,
     #[error("Replay recording contains an invalid entry")]
     InvalidSchema,
@@ -58,6 +60,10 @@ pub enum ReplayError {
     EndOfRequestStream,
     #[error("Recorded PID response is invalid")]
     InvalidResponse,
+    #[error("Replay cannot start while another session, recording, or replay is active")]
+    SessionBusy,
+    #[error("Ordered replay is not active")]
+    ReplayNotActive,
 }
 
 #[derive(Debug, Error)]
@@ -994,6 +1000,9 @@ impl OBD {
         let parsed = Self::format_response(&response);
         let no_whitespace = parsed.replace(" ", "");
         let as_bytes = no_whitespace.as_bytes();
+        if as_bytes.len() < 2 {
+            return Err(Error::InvalidResponse);
+        }
 
         let mut meta_data = Response::no_data();
         meta_data.responding_ecus = ecu_names;

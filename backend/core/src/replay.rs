@@ -5,6 +5,7 @@ use std::path::Path;
 
 use crate::{
     cmd::{Command, CommandType},
+    live_data::LivePid,
     obd::{ReplayError, ReplayMode, OBD},
     response::{is_explicit_no_data, Response},
 };
@@ -12,6 +13,14 @@ use rand::seq::IndexedRandom;
 use serde_json::{json, Value};
 
 const MAX_REPLAY_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_REQUEST_RECORDING_ENTRIES: usize = 100_000;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ReplaySummary {
+    pub entry_count: usize,
+    pub non_empty_response_count: usize,
+    pub empty_response_count: usize,
+}
 
 /// Reads an existing recording. A missing or blank file is an empty recording;
 /// anything that is not a complete JSON array within the size bound is an error.
@@ -67,6 +76,46 @@ pub(crate) enum ReplaySnapshotState {
 }
 
 impl OBD {
+    /// Load a user-selected recording for offline, per-request ordered reads.
+    /// No adapter connection is opened and no recording file is modified.
+    pub fn start_ordered_replay_from(&mut self, path: &Path) -> Result<ReplaySummary, ReplayError> {
+        if self.is_connected() || self.record_requests || self.replay_requests {
+            return Err(ReplayError::SessionBusy);
+        }
+
+        let snapshot = load_replay_snapshot(path)?;
+        let summary = ReplaySummary {
+            entry_count: snapshot.entries.len(),
+            non_empty_response_count: snapshot
+                .entries
+                .iter()
+                .filter(|entry| !entry.response.is_empty())
+                .count(),
+            empty_response_count: snapshot
+                .entries
+                .iter()
+                .filter(|entry| entry.response.is_empty())
+                .count(),
+        };
+
+        self.requests_path = path.to_string_lossy().into_owned();
+        self.record_requests = false;
+        self.replay_requests = true;
+        self.replay_mode = ReplayMode::OrderedByRequest;
+        self.replay_snapshot = ReplaySnapshotState::Loaded(snapshot);
+        Ok(summary)
+    }
+
+    /// Return the next recorded response for one existing standard live PID.
+    /// Each PID advances independently; this does not reconstruct chronology.
+    pub fn next_ordered_live_response(&mut self, pid: LivePid) -> Result<Response, ReplayError> {
+        if !self.replay_requests || self.replay_mode != ReplayMode::OrderedByRequest {
+            return Err(ReplayError::ReplayNotActive);
+        }
+
+        self.get_recorded_response(&Command::new_pid(pid.command()))
+    }
+
     /// Records to the per-user default log resolved from the runtime paths
     /// (#112). Delegates to `record_requests`, the single recording
     /// implementation, so its locking and fail-closed rules apply unchanged.
@@ -323,8 +372,11 @@ fn read_request_values(path: &Path) -> Result<Vec<Value>, ReplayError> {
     let metadata = file
         .metadata()
         .map_err(|error| ReplayError::RecordingIo(error.kind()))?;
+    if !metadata.file_type().is_file() {
+        return Err(ReplayError::RecordingIo(ErrorKind::InvalidInput));
+    }
     if metadata.len() > MAX_REPLAY_BYTES {
-        return Err(ReplayError::InvalidRecording);
+        return Err(ReplayError::RecordingTooLarge);
     }
 
     let mut contents = Vec::new();
@@ -332,13 +384,17 @@ fn read_request_values(path: &Path) -> Result<Vec<Value>, ReplayError> {
         .read_to_end(&mut contents)
         .map_err(|error| ReplayError::RecordingIo(error.kind()))?;
     if contents.len() as u64 > MAX_REPLAY_BYTES {
-        return Err(ReplayError::InvalidRecording);
+        return Err(ReplayError::RecordingTooLarge);
     }
     if contents.iter().all(u8::is_ascii_whitespace) {
         return Ok(Vec::new());
     }
 
-    parse_recording_values(&contents)
+    let entries = parse_recording_values(&contents)?;
+    if entries.len() > MAX_REQUEST_RECORDING_ENTRIES {
+        return Err(ReplayError::InvalidRecording);
+    }
+    Ok(entries)
 }
 
 /// Accepts the legacy JSON array and the JSON Lines format the core writes
@@ -476,7 +532,7 @@ mod tests {
         obd.replay_requests(true);
         assert!(matches!(
             obd.get_recorded_response(&Command::new_at(b"ATI")),
-            Err(ReplayError::InvalidRecording)
+            Err(ReplayError::RecordingTooLarge)
         ));
         assert_eq!(fs::metadata(&path).unwrap().len(), MAX_REPLAY_BYTES + 1);
         fs::remove_dir_all(root).unwrap();
@@ -988,5 +1044,188 @@ mod tests {
         assert!(first.contains("1A F8"), "{first}");
         assert!(second.contains("0B B8"), "{second}");
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // Selected offline replay tests (#154).
+    #[test]
+    fn selected_recording_replays_allowlisted_live_pids_without_a_connection() {
+        let root = unique_temp_dir();
+        std::fs::create_dir_all(&root).expect("temporary replay directory");
+        let path = root.join("selected-recording.json");
+        let contents = serde_json::to_vec(&json!([
+            {"request": "010C", "request_type": "PIDCommand", "response": "7E8 04 41 0C 1A F8\r"},
+            {"request": "010D", "request_type": "PIDCommand", "response": "7E8 03 41 0D 32\r"},
+            {"request": "010C", "request_type": "PIDCommand", "response": "7E8 04 41 0C 1B 00\r"},
+            {"request": "0105", "request_type": "PIDCommand", "response": ""}
+        ]))
+        .expect("serialize synthetic recording");
+        std::fs::write(&path, &contents).expect("write synthetic recording");
+        let mut obd = OBD::new();
+
+        let summary = obd
+            .start_ordered_replay_from(&path)
+            .expect("selected recording loads");
+        assert_eq!(
+            summary,
+            ReplaySummary {
+                entry_count: 4,
+                non_empty_response_count: 3,
+                empty_response_count: 1,
+            }
+        );
+        assert!(!format!("{summary:?}").contains("010C"));
+        assert!(!format!("{summary:?}").contains("1A F8"));
+        assert!(!obd.is_connected());
+
+        let first_rpm = obd
+            .next_ordered_live_response(LivePid::EngineSpeed)
+            .expect("first RPM response exists");
+        assert_eq!(
+            first_rpm.checked_pid_data::<2>(&[0x41, 0x0C]),
+            Ok([0x1A, 0xF8])
+        );
+        let second_rpm = obd
+            .next_ordered_live_response(LivePid::EngineSpeed)
+            .expect("second RPM response exists");
+        assert_eq!(
+            second_rpm.checked_pid_data::<2>(&[0x41, 0x0C]),
+            Ok([0x1B, 0x00])
+        );
+        let speed = obd
+            .next_ordered_live_response(LivePid::VehicleSpeed)
+            .expect("interleaved speed response remains available");
+        assert_eq!(speed.checked_pid_data::<1>(&[0x41, 0x0D]), Ok([0x32]));
+        assert!(matches!(
+            obd.next_ordered_live_response(LivePid::EngineSpeed),
+            Err(ReplayError::EndOfRequestStream)
+        ));
+        assert!(!obd.is_connected());
+        assert_eq!(
+            std::fs::read(&path).expect("selected recording remains readable"),
+            contents
+        );
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn selected_replay_rejects_directory_paths_without_mutation() {
+        let root = unique_temp_dir();
+        std::fs::create_dir_all(&root).expect("temporary replay directory");
+        let mut obd = OBD::new();
+
+        assert!(matches!(
+            obd.start_ordered_replay_from(&root),
+            Err(ReplayError::RecordingIo(_))
+        ));
+        assert!(!obd.replay_requests);
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn selected_replay_rejects_an_active_session_and_invalid_recording_without_mutation() {
+        let root = unique_temp_dir();
+        std::fs::create_dir_all(&root).expect("temporary replay directory");
+        let path = root.join("selected-recording.json");
+        std::fs::write(&path, b"[]").expect("write empty recording");
+
+        let mut connected = OBD::new();
+        connected
+            .connect("DEMO MODE", 0, 0)
+            .expect("demo connection is isolated from hardware");
+        assert_eq!(
+            connected.start_ordered_replay_from(&path),
+            Err(ReplayError::SessionBusy)
+        );
+        let mut replaying = OBD::new();
+        replaying.replay_requests = true;
+        assert_eq!(
+            replaying.start_ordered_replay_from(&path),
+            Err(ReplayError::SessionBusy)
+        );
+
+        std::fs::write(&path, b"not json").expect("replace with invalid recording");
+        let mut disconnected = OBD::new();
+        let original_path = disconnected.requests_path.clone();
+        assert_eq!(
+            disconnected.start_ordered_replay_from(&path),
+            Err(ReplayError::InvalidRecording)
+        );
+        assert!(!disconnected.replay_requests);
+        assert_eq!(disconnected.requests_path, original_path);
+        assert!(matches!(
+            disconnected.next_ordered_live_response(LivePid::EngineSpeed),
+            Err(ReplayError::ReplayNotActive)
+        ));
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn selected_replay_rejects_malformed_non_ascii_pid_response() {
+        let root = unique_temp_dir();
+        std::fs::create_dir_all(&root).expect("temporary replay directory");
+        let path = root.join("selected-recording.json");
+        std::fs::write(
+            &path,
+            serde_json::to_vec(&json!([
+                {"request": "010C", "request_type": "PIDCommand", "response": "€"}
+            ]))
+            .expect("serialize hostile synthetic recording"),
+        )
+        .expect("write hostile synthetic recording");
+        let mut obd = OBD::new();
+
+        obd.start_ordered_replay_from(&path)
+            .expect("recording schema is valid");
+        assert!(matches!(
+            obd.next_ordered_live_response(LivePid::EngineSpeed),
+            Err(ReplayError::InvalidResponse)
+        ));
+        assert!(!obd.is_connected());
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn selected_replay_rejects_recordings_over_the_entry_limit() {
+        let root = unique_temp_dir();
+        std::fs::create_dir_all(&root).expect("temporary replay directory");
+        let path = root.join("selected-recording.json");
+        let entry = r#"{"request":"010C","response":""}"#;
+        let contents = format!(
+            "[{}]",
+            std::iter::repeat_n(entry, MAX_REQUEST_RECORDING_ENTRIES + 1)
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        std::fs::write(&path, contents).expect("write bounded synthetic recording");
+        let mut obd = OBD::new();
+
+        assert_eq!(
+            obd.start_ordered_replay_from(&path),
+            Err(ReplayError::InvalidRecording)
+        );
+        assert!(!obd.replay_requests);
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn selected_replay_reports_the_file_size_limit_separately() {
+        let root = unique_temp_dir();
+        std::fs::create_dir_all(&root).expect("temporary replay directory");
+        let path = root.join("selected-recording.json");
+        std::fs::write(&path, vec![b' '; (MAX_REPLAY_BYTES + 1) as usize])
+            .expect("write oversized synthetic recording");
+        let mut obd = OBD::new();
+
+        assert_eq!(
+            obd.start_ordered_replay_from(&path),
+            Err(ReplayError::RecordingTooLarge)
+        );
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
     }
 }
