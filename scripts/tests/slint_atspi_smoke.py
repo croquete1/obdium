@@ -44,6 +44,8 @@ REQUIRED_BOTTOM_COMBO_NAMES = {
 REQUIRED_ACTIVE_COMBO_NAMES = ("Recorded sensor", "Recorded DTC category")
 SCROLL_STEP_COUNT = 24
 SCROLL_SEARCH_BATCH = 4
+SCROLL_EVENT_QUIET_SECONDS = 0.10
+SCROLL_EVENT_SETTLE_LIMIT_SECONDS = 0.75
 SAMPLE_RESPONSE_TIMEOUT_SECONDS = 5
 # Fresh traversals allowed per UI transition when Slint replaces a subtree
 # while it is being enumerated (#184). Bounded, logged, same deadline.
@@ -286,7 +288,7 @@ def require_combo_labels_after_transition(
             if time.monotonic() >= deadline:
                 break
             steps = min(SCROLL_SEARCH_BATCH, remaining_steps)
-            scroll_view(scroll_window, down=True, steps=steps)
+            scroll_view(scroll_window, deadline, down=True, steps=steps)
             remaining_steps -= steps
     raise TimeoutError(f"AT-SPI combo labels not verified: {sorted(required)}") from last_missing
 
@@ -295,13 +297,21 @@ def wait_for_combo_labels(
     application: object,
     required: set[str],
     deadline: float,
+    *,
+    scroll_window: str | None = None,
 ) -> None:
+    remaining_steps = SCROLL_STEP_COUNT if scroll_window is not None else 0
     while time.monotonic() < deadline:
         try:
             require_combo_labels(application, required)
             return
         except AssertionError:
-            time.sleep(0.05)
+            if scroll_window is not None and remaining_steps:
+                steps = min(SCROLL_SEARCH_BATCH, remaining_steps)
+                scroll_view(scroll_window, deadline, down=True, steps=steps)
+                remaining_steps -= steps
+            else:
+                time.sleep(0.05)
     require_combo_labels(application, required)
 
 
@@ -325,7 +335,7 @@ def wait_for_visible_name(
         if remaining_steps == 0:
             break
         steps = min(SCROLL_SEARCH_BATCH, remaining_steps)
-        scroll_view(window_id, down=down, steps=steps)
+        scroll_view(window_id, deadline, down=down, steps=steps)
         remaining_steps -= steps
 
     raise TimeoutError(
@@ -354,7 +364,7 @@ def wait_for_accepted_sample(
             return
         if remaining_steps:
             steps = min(SCROLL_SEARCH_BATCH, remaining_steps)
-            scroll_view(window_id, down=down, steps=steps)
+            scroll_view(window_id, deadline, down=down, steps=steps)
             remaining_steps -= steps
         else:
             time.sleep(0.05)
@@ -485,8 +495,31 @@ def send_tab_key() -> None:
         raise RuntimeError("could not send Tab to the focused Slint preview") from error
 
 
+def settle_scroll_events(deadline: float) -> None:
+    # Slint updates visibility asynchronously and libatspi processes
+    # RemoveAccessible/ChildrenChanged through the GLib main context.
+    # Drain pending work before taking the next non-atomic tree snapshot.
+    # This is not a retry: an unstable event stream fails within the
+    # caller's original deadline, and all subsequent assertions remain strict.
+    context = GLib.MainContext.default()
+    now = time.monotonic()
+    stop_at = min(deadline, now + SCROLL_EVENT_SETTLE_LIMIT_SECONDS)
+    quiet_since = now
+    while time.monotonic() < stop_at:
+        if context.pending():
+            context.iteration(False)
+            quiet_since = time.monotonic()
+            continue
+        now = time.monotonic()
+        if now - quiet_since >= SCROLL_EVENT_QUIET_SECONDS:
+            return
+        time.sleep(min(0.01, max(0.0, stop_at - now)))
+    raise TimeoutError("AT-SPI event context did not settle after scrolling")
+
+
 def scroll_view(
     window_id: str,
+    deadline: float,
     *,
     down: bool,
     steps: int = SCROLL_STEP_COUNT,
@@ -519,6 +552,7 @@ def scroll_view(
         )
     except (OSError, subprocess.SubprocessError) as error:
         raise RuntimeError("could not scroll the Slint preview") from error
+    settle_scroll_events(deadline)
 
 
 def stop_process(process: subprocess.Popen[bytes]) -> None:
@@ -757,14 +791,25 @@ def run(executable: Path) -> int:
                 "Read readiness once must stay disabled while disconnected"
             )
         stage = "verify connection combo boxes"
-        scroll_view(window_id, down=True)
         wait_for_combo_labels(
             application,
             REQUIRED_BOTTOM_COMBO_NAMES,
             deadline,
+            scroll_window=window_id,
         )
+        stage = "verify language selector accessibility"
+        language_nodes = wait_for_visible_name(
+            application, window_id, "Language", deadline, down=True
+        )
+        language_combos = [
+            node
+            for node in language_nodes
+            if _role_for_named_node(node, "Language") == Atspi.Role.COMBO_BOX
+        ]
+        if len(language_combos) != 1:
+            raise AssertionError("AT-SPI must expose exactly one Language combo box")
         stage = "restore top viewport"
-        scroll_view(window_id, down=False)
+        scroll_view(window_id, deadline, down=False)
         wait_for_combo_labels(application, REQUIRED_TOP_COMBO_NAMES, deadline)
         interaction_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS
         stage = "focus synthetic demo button"
