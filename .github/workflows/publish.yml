@@ -1,4 +1,5 @@
-# workflow from: https://github.com/marketplace/actions/tauri-build
+# Release workflow (legacy Tauri desktop). Triggered only by a push to `release`.
+# Third-party actions are pinned by reviewed commit SHA (AGENTS.md rule 26).
 
 name: 'publish'
 
@@ -11,70 +12,78 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   build-binaries:
     strategy:
       fail-fast: false
       matrix:
         platform:
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             rust_target: x86_64-unknown-linux-gnu
           - os: windows-latest
             rust_target: x86_64-pc-windows-msvc
 
     runs-on: ${{ matrix.platform.os }}
     steps:
-    - uses: actions/checkout@v3
-
-    - name: setup node
-      uses: actions/setup-node@v3
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
-        node-version: 20
+        persist-credentials: false
 
-    - name: 'Setup Rust'
-      uses: actions-rs/toolchain@v1
-      with:
-        default: true
-        override: true
-        profile: minimal
-        toolchain: stable
-        target: ${{ matrix.platform.rust_target }}
-
-    - uses: Swatinem/rust-cache@v2
+    # Same toolchain as ci.yml; replaces the archived actions-rs/toolchain.
+    - name: Install Rust toolchain
+      shell: bash
+      run: |
+        rustup toolchain install 1.100.0 --profile minimal --target ${{ matrix.platform.rust_target }}
+        rustup default 1.100.0
 
     - name: install dependencies (ubuntu only)
-      if: matrix.platform.os == 'ubuntu-latest'
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y libgtk-3-dev webkit2gtk-4.0 libappindicator3-dev librsvg2-dev patchelf
+      if: runner.os == 'Linux'
+      # Bounded like ci.yml (#183): worst case 3 x (150 s + 450 s) + 2 x
+      # (150 s dpkg repair + 15 s) = 35.5 min, kill grace included.
+      timeout-minutes: 40
+      # Tauri 2 needs WebKitGTK 4.1; webkit2gtk-4.0 does not exist on 24.04.
+      run: >-
+        bash "$GITHUB_WORKSPACE/scripts/ci/apt-install.sh"
+        libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libudev-dev patchelf
 
-    - uses: JonasKruckenberg/tauri-build@v1.2.2
-      id: tauri_build
-      with:
-        target: ${{ matrix.platform.rust_target }}
+    # tauri = 2.12.7 needs the Tauri 2 CLI; the old tauri-build action
+    # installs the Tauri 1 CLI. Exact version, locked dependency graph.
+    - name: Install Tauri CLI
+      shell: bash
+      run: cargo install tauri-cli --version 2.13.0 --locked
 
-    # The artifacts output can now be used to upload the artifacts
-    - uses: actions/upload-artifact@v3
+    - name: Build release bundles
+      shell: bash
+      working-directory: backend
+      run: cargo tauri build --target ${{ matrix.platform.rust_target }}
+
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
-        name: artifacts
-        path: "${{ join(fromJSON(steps.tauri_build.outputs.artifacts), '\n') }}"
+        name: artifacts-${{ matrix.platform.os }}
+        path: backend/target/${{ matrix.platform.rust_target }}/release/bundle/
+        if-no-files-found: error
 
   publish:
     needs: build-binaries
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v2
-      # Download the previously uploaded artifacts
-      - uses: actions/download-artifact@v3
-        id: download
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: artifacts
+          persist-credentials: false
+      # Download the previously uploaded artifacts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: artifacts-*
+          merge-multiple: true
           path: artifacts
       # And create a release with the artifacts attached
       - name: 'create release'
-        uses: softprops/action-gh-release@master
-        env:
-          GITHUB_TOKEN: '${{ secrets.GITHUB_TOKEN }}'
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           draft: false
           files: ./artifacts/**/*
