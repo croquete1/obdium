@@ -56,7 +56,27 @@ fn render_session(ui: &PreviewWindow, state: &PreviewSession) {
 
 fn native_session_status(session: &DiagnosticSession) -> String {
     if let Some(failure) = session.failure() {
-        return match failure {
+        // A failure starts fail-closed cleanup; the session is closed only
+        // once the worker has stopped and the phase is Disconnected.
+        let closed = session.phase() == DiagnosticSessionPhase::Disconnected;
+        return failure_status(failure, closed);
+    }
+    notice_status(session.notice())
+}
+
+/// Close-state suffix for failures that end the session. Never claims a
+/// closed session before shutdown has been observed.
+fn closure_status(base: &str, session_closed: bool) -> String {
+    if session_closed {
+        format!("{base} Session closed.")
+    } else {
+        format!("{base} Closing the adapter session…")
+    }
+}
+
+fn failure_status(failure: DiagnosticSessionFailure, session_closed: bool) -> String {
+    {
+        match failure {
             DiagnosticSessionFailure::ConnectionFailed => {
                 "Adapter connection failed; ECU communication was not established.".into()
             }
@@ -81,10 +101,10 @@ fn native_session_status(session: &DiagnosticSession) -> String {
             DiagnosticSessionFailure::NoData => {
                 "Adapter or ECU reported NO DATA; no zero value was recorded.".into()
             }
-            DiagnosticSessionFailure::TransportFailure => {
-                "Diagnostic transport failed; the result was discarded and the session closed."
-                    .into()
-            }
+            DiagnosticSessionFailure::TransportFailure => closure_status(
+                "Diagnostic transport failed; the result was discarded.",
+                session_closed,
+            ),
             DiagnosticSessionFailure::NegativeResponse { source, code } => format!(
                 "{} returned a negative response (code 0x{code:02X}); result discarded.",
                 diagnostic_view::source_text(source)
@@ -108,25 +128,28 @@ fn native_session_status(session: &DiagnosticSession) -> String {
             DiagnosticSessionFailure::InvalidResponse => {
                 "Diagnostic response could not be validated; result discarded.".into()
             }
-            DiagnosticSessionFailure::TimedOut => {
-                "Diagnostic operation timed out; result discarded and session closed.".into()
-            }
+            DiagnosticSessionFailure::TimedOut => closure_status(
+                "Diagnostic operation timed out; result discarded.",
+                session_closed,
+            ),
             DiagnosticSessionFailure::WorkerUnavailable => {
                 "Native diagnostic worker unavailable; no result is current.".into()
             }
             DiagnosticSessionFailure::WorkerBusy => {
-                "Native diagnostic worker was busy; session closed.".into()
+                closure_status("Native diagnostic worker was busy.", session_closed)
             }
             DiagnosticSessionFailure::RequestLimitReached => {
                 "Diagnostic request limit reached; reconnect required.".into()
             }
             DiagnosticSessionFailure::StaleResponse => {
-                "Late or mismatched response discarded; session closed.".into()
+                closure_status("Late or mismatched response discarded.", session_closed)
             }
-        };
+        }
     }
+}
 
-    match session.notice() {
+fn notice_status(notice: DiagnosticSessionNotice) -> String {
+    match notice {
         DiagnosticSessionNotice::Idle | DiagnosticSessionNotice::Disconnected => {
             "Native session: disconnected; no vehicle communication observed".into()
         }
@@ -1475,6 +1498,29 @@ mod core_boundary_tests {
     use super::*;
     use crate::session::Observation;
     use obdium::scalar::{Scalar, Unit};
+
+    #[test]
+    fn failure_status_never_claims_a_closed_session_before_shutdown() {
+        let closing_failures = [
+            DiagnosticSessionFailure::TransportFailure,
+            DiagnosticSessionFailure::TimedOut,
+            DiagnosticSessionFailure::WorkerBusy,
+            DiagnosticSessionFailure::StaleResponse,
+        ];
+        for failure in closing_failures {
+            let closing = failure_status(failure, false);
+            assert!(
+                !closing.to_lowercase().contains("closed"),
+                "{failure:?} claimed closure during cleanup: {closing}"
+            );
+            assert!(
+                closing.ends_with("Closing the adapter session…"),
+                "{closing}"
+            );
+            let closed = failure_status(failure, true);
+            assert!(closed.ends_with("Session closed."), "{closed}");
+        }
+    }
 
     #[test]
     fn demo_feedback_does_not_claim_connection_or_sample_success() {
