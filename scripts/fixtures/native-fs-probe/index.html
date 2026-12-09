@@ -52,13 +52,18 @@ try {
       paths.phase === "cancel" ? paths.dialog_cancelled : paths.dialog_stale;
     await denied("dialog target before picker", () => writeTextFile(defaultPath, "forbidden"));
     let pickerResult;
+    let snapshotCurrent = true;
     const written = await saveJsonExport({
       data: { source: "synthetic — native dialog" }, defaultPath, writeTextFile,
       save: async (options) => {
-        pickerResult = await save(options);
+        // Start a real picker while the snapshot is still valid. Invalidate
+        // the stale fixture before the pending selection can be consumed.
+        const pending = save(options);
+        if (paths.phase === "stale") snapshotCurrent = false;
+        pickerResult = await pending;
         return pickerResult;
       },
-      isCurrent: () => paths.phase !== "stale",
+      isCurrent: () => snapshotCurrent,
     });
     if (paths.phase === "dialog" && (!written || !pickerResult)) {
       throw new Error("Real native picker failed to authorize export");
