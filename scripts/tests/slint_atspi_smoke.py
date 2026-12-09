@@ -46,6 +46,9 @@ REQUIRED_ACTIVE_COMBO_NAMES = {
 SCROLL_STEP_COUNT = 24
 MAX_ACCESSIBLE_NAME_SCROLL_STEPS = 12
 SAMPLE_RESPONSE_TIMEOUT_SECONDS = 5
+# Fresh snapshots allowed per sample search when Slint replaces a subtree
+# while it is being enumerated (#184). Bounded, logged, same deadline.
+SAMPLE_SNAPSHOT_RECOVERIES = 3
 
 
 def children_of(node: object) -> Iterator[object]:
@@ -144,14 +147,14 @@ def wait_for_accepted_sample(
     required = {SYNTHETIC_RPM_NAME, f"Synthetic sample #{sequence}"}
     observed_names: set[str] = set()
     steps = 0
-    recovered = False
+    remaining_recoveries = SAMPLE_SNAPSHOT_RECOVERIES
     while time.monotonic() < deadline:
         try:
             observed_names = {current for current, _ in named_nodes(application) if current}
         except GLib.Error as error:
             # Discard the incomplete snapshot, never the sample assertions.
             if (
-                recovered
+                remaining_recoveries <= 0
                 or desktop is None
                 or process is None
                 or error.domain != "atspi_error"
@@ -169,7 +172,7 @@ def wait_for_accepted_sample(
                 or time.monotonic() >= deadline
             ):
                 raise
-            recovered = True
+            remaining_recoveries -= 1
             application = fresh
             print(f"AT-SPI discarded unavailable sample snapshot: {error}", file=sys.stderr)
             continue
