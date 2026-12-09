@@ -1928,9 +1928,11 @@ export component PreviewWindow inherits Window {
                             Text { text: root.recording-empty-response-summary; wrap: word-wrap; }
                         }
                         if root.recording-replay-available : VerticalBox {
+                            alignment: start;
                             spacing: 8px;
                             Text { text: @tr("Replay a recorded Mode 01 response"); font-size: 18px; }
                             ComboBox {
+                                preferred-height: WorkbenchTheme.control-height;
                                 model: root.recording-replay-names;
                                 current-index <=> root.recording-replay-index;
                                 enabled: (root.workbench-page == 5) && root.recording-replay-available && !root.recording-replay-pending;
@@ -1938,6 +1940,7 @@ export component PreviewWindow inherits Window {
                                 accessible-label: @tr("Recorded live PID");
                             }
                             Button {
+                                preferred-height: WorkbenchTheme.control-height;
                                 text: @tr("Read next recorded response");
                                 enabled: (root.workbench-page == 5) && root.recording-replay-available && !root.recording-replay-pending && root.recording-replay-index > 0;
                                 accessible-role: button;
@@ -1946,6 +1949,7 @@ export component PreviewWindow inherits Window {
                             }
                             Text { text: root.recording-replay-status; wrap: word-wrap; }
                             if root.recording-replay-response != "" : VerticalBox {
+                                alignment: start;
                                 spacing: 3px;
                                 Text { text: @tr("Recorded response for") + ": " + root.recording-replay-response-pid; }
                                 Text { text: root.recording-replay-response; wrap: word-wrap; }
