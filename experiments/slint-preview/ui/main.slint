@@ -1,4 +1,5 @@
-import { Button, CheckBox, ComboBox, HorizontalBox, ScrollView, VerticalBox } from "std-widgets.slint";
+import { Palette, Button, CheckBox, ComboBox, HorizontalBox, ScrollView, VerticalBox } from "std-widgets.slint";
+import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard, WorkbenchAlert, WorkbenchEmptyState, WorkbenchFormField, WorkbenchNavigation, WorkbenchToolbar, WorkbenchChart, WorkbenchShortcutScope } from "workbench-theme.slint";
 
 struct LiveTrend {
     source: string,
@@ -11,6 +12,9 @@ struct LiveTrend {
     age-seconds: string,
     age-singular: bool,
     commands: string,
+    tick-top: string,
+    tick-middle: string,
+    tick-bottom: string,
 }
 
 export enum LiveResultKind {
@@ -263,10 +267,11 @@ export enum UiStatus {
 
 export component PreviewWindow inherits Window {
     title: @tr("OBDium | Slint preview");
-    preferred-width: 720px;
+    preferred-width: 1440px;
     preferred-height: 850px;
-    min-width: 360px;
-    min-height: 480px;
+    min-width: 960px;
+    min-height: 540px;
+    default-font-size: WorkbenchTheme.body-font-size;
     in property <bool> demo-active: false;
     in property <bool> demo-available: false;
     in property <bool> sample-available: false;
@@ -1102,501 +1107,874 @@ export component PreviewWindow inherits Window {
     callback restore-preferences();
     callback select-language(int);
 
-    ScrollView {
-        VerticalBox {
-            padding: 24px;
-            spacing: 16px;
-            Text {
-                text: "OBDium";
-                font-size: 28px;
+    // Workbench navigation is presentation-only; native session gates remain authoritative.
+    private property <int> workbench-page: 1;
+    private property <bool> workbench-connection-open: true;
+    private property <bool> workbench-navigation-open: true;
+    private property <bool> visual-evidence-chart: false;
+
+    // Both pointer activation and keyboard navigation use this single page state.
+    function select-workbench-page(page: int) {
+        if (page >= 1 && page <= 6) {
+            root.workbench-navigation-open = true;
+            root.workbench-page = page;
+            if (page == 1) { nav-live.focus(); }
+            else if (page == 2) { nav-diagnostics.focus(); }
+            else if (page == 3) { nav-vehicle.focus(); }
+            else if (page == 4) { nav-demo.focus(); }
+            else if (page == 5) { nav-recordings.focus(); }
+            else if (page == 6) { nav-settings.focus(); }
+        }
+    }
+    forward-focus: nav-live;
+
+    // Presentation-only entry point for the isolated visual evidence harness.
+    public function prepare-visual-evidence(page: int, appearance: int, connection-open: bool, navigation-open: bool, chart-fixture: bool) {
+        root.visual-evidence-chart = chart-fixture;
+        root.select-workbench-page(page);
+        root.workbench-connection-open = connection-open;
+        root.workbench-navigation-open = navigation-open;
+        if !navigation-open { navigation-toggle.focus(); }
+        appearance-choice.current-index = appearance;
+        Palette.color-scheme = appearance == 1 ? ColorScheme.light : appearance == 2 ? ColorScheme.dark : ColorScheme.unknown;
+    }
+    private property <brush> workbench-status-color:
+        (root.native-status-key == UiStatus.native-operation-failed || root.native-status-key == UiStatus.native-worker-unavailable || root.native-status-key == UiStatus.native-adapter-reset || root.native-status-key == UiStatus.native-adapter-buffer-full || root.native-status-key == UiStatus.native-adapter-bus-error || root.native-status-key == UiStatus.native-adapter-can-error || root.native-status-key == UiStatus.native-adapter-data-error || root.native-status-key == UiStatus.native-adapter-rx-error || root.native-status-key == UiStatus.native-adapter-feedback-error || root.native-status-key == UiStatus.native-adapter-stopped) ? WorkbenchTheme.error
+        : (root.demo-active || (root.native-status-key == UiStatus.native-connecting || root.native-status-key == UiStatus.native-probing || root.native-status-key == UiStatus.native-reading || root.native-status-key == UiStatus.native-disconnecting || root.native-status-key == UiStatus.native-cancelling || root.native-status-key == UiStatus.native-waiting-for-shutdown || root.native-status-key == UiStatus.native-shutdown-retrying || root.native-status-key == UiStatus.native-shutdown-stopping || root.native-status-key == UiStatus.native-adapter-bus-busy)) ? WorkbenchTheme.warning
+        : (root.native-status-key == UiStatus.native-probe-complete || root.native-status-key == UiStatus.native-read-complete) ? WorkbenchTheme.observed
+        : WorkbenchTheme.foreground;
+    background: WorkbenchTheme.surface;
+
+    WorkbenchShortcutScope {
+        width: parent.width;
+        height: parent.height;
+        navigate(page) => { root.select-workbench-page(page); }
+        Rectangle {
+            background: WorkbenchTheme.header;
+            vertical-stretch: 0;
+            min-height: 48px;
+            HorizontalLayout {
+                padding: 8px;
+                spacing: 10px;
+                Text { text: "OBDium"; color: WorkbenchTheme.header-text; font-size: 21px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                Text { text: root.demo-active || root.visual-evidence-chart ? root.synthetic-preview-heading : @tr("Diagnostic workspace"); color: WorkbenchTheme.header-secondary; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 2; }
             }
-            Text {
-                text: root.localization-probe;
-                font-size: 18px;
-                wrap: word-wrap;
-            }
-            Text {
-                text: root.demo-active ? @tr("SYNTHETIC DEMO — no vehicle connected") : @tr("DISCONNECTED — no vehicle connected");
-                wrap: word-wrap;
-            }
-            Text {
-                text: root.core-status;
-                wrap: word-wrap;
-            }
-            Text {
-                text: root.native-status;
-                wrap: word-wrap;
-            }
-            if root.native-capability-rows.length > 0 : VerticalBox {
-                spacing: 3px;
-                for row in root.native-capability-rows : Text {
-                    text: root.capability-detail-row-text(row);
-                    wrap: word-wrap;
-                }
-                if root.native-capability-age-present : Text {
-                    text: root.native-capability-age-description;
-                    wrap: word-wrap;
-                }
-            }
-            ComboBox {
-                model: root.live-names;
-                current-index <=> root.live-index;
-                enabled: root.live-selection-available;
-                accessible-role: combobox;
-                accessible-label: @tr("Live parameter");
-                selected(value) => { root.select-live-pid(self.current-index); }
-            }
-            Button {
-                text: @tr("Read selected live value once");
-                enabled: root.live-read-available && root.live-index > 0;
-                accessible-role: button;
-                accessible-label: self.text;
-                clicked => { root.read-live(root.live-index); }
-            }
-            if root.live-result-present : VerticalBox {
+        }
+        Rectangle {
+            background: WorkbenchTheme.panel;
+            vertical-stretch: 0;
+            VerticalLayout {
+                padding: 8px;
                 spacing: 4px;
-                Text {
-                    text: root.live-result-safety-heading;
-                    wrap: word-wrap;
+                WorkbenchToolbar {
+                    Rectangle { width: 4px; background: root.workbench-status-color; }
+                    Text { text: root.native-status; color: root.workbench-status-color; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
                 }
-                Text {
-                    text: root.live-result-heading;
-                    font-size: 16px;
-                    wrap: word-wrap;
-                }
-                for row in root.live-result-rows: Text {
-                    text: root.live-result-row-text(row);
-                    wrap: word-wrap;
-                }
-                if root.live-age-present : Text {
-                    text: root.live-age-description;
-                    wrap: word-wrap;
-                }
-            }
-            if root.native-active : Text {
-                text: @tr("Recent live trend");
-                font-size: 18px;
-            }
-            if root.native-active : VerticalBox {
-                spacing: 8px;
-                Text {
-                    text: root.live-chart-instruction;
-                    wrap: word-wrap;
-                }
-                if root.live-chart-capacity-reached : Text {
-                    text: root.live-chart-capacity-warning;
-                    wrap: word-wrap;
-                }
-                if root.live-chart-conversion-failed : Text {
-                    text: root.live-chart-conversion-warning;
-                    wrap: word-wrap;
-                }
-                for trend in root.live-trends: VerticalBox {
-                    spacing: 4px;
-                    Text {
-                        text: trend.source;
-                        font-size: 15px;
-                    }
-                    Rectangle {
-                        width: 100%;
-                        height: 144px;
-                        background: #171a20;
-                        Path {
-                            x: 8px;
-                            y: 8px;
-                            width: parent.width - 16px;
-                            height: parent.height - 16px;
-                            fit: fill;
-                            viewbox-width: 100;
-                            viewbox-height: 100;
-                            clip: true;
-                            commands: "M 0 25 L 100 25 M 0 50 L 100 50 M 0 75 L 100 75";
-                            stroke: #444a55;
-                            stroke-width: 0.5px;
-                            fill: transparent;
-                        }
-                        Path {
-                            x: 8px;
-                            y: 8px;
-                            width: parent.width - 16px;
-                            height: parent.height - 16px;
-                            fit: fill;
-                            viewbox-width: 100;
-                            viewbox-height: 100;
-                            clip: true;
-                            commands: trend.commands;
-                            stroke: #69b7ff;
-                            stroke-width: 2px;
-                            stroke-line-cap: round;
-                            stroke-line-join: round;
-                            fill: transparent;
+                WorkbenchToolbar {
+                    navigation-toggle := Button {
+                        preferred-height: WorkbenchTheme.toolbar-height;
+                        text: root.workbench-navigation-open ? @tr("Hide navigation") : @tr("Show navigation");
+                        accessible-role: button;
+                        accessible-label: self.text;
+                        accessible-expandable: true;
+                        accessible-expanded: root.workbench-navigation-open;
+                        clicked => {
+                            root.workbench-navigation-open = !root.workbench-navigation-open;
+                            navigation-toggle.focus();
                         }
                     }
-                    HorizontalBox {
-                        Text { text: @tr("Oldest"); }
+                    connection-toggle := Button {
+                        preferred-height: WorkbenchTheme.toolbar-height;
+                        text: root.workbench-connection-open ? @tr("Hide connection panel") : @tr("Show connection panel");
+                        accessible-role: button;
+                        accessible-label: self.text;
+                        accessible-expandable: true;
+                        accessible-expanded: root.workbench-connection-open;
+                        clicked => {
+                            root.workbench-connection-open = !root.workbench-connection-open;
+                            connection-toggle.focus();
+                        }
+                    }
+                    Button {
+                        preferred-height: WorkbenchTheme.toolbar-height;
+                        text: @tr("Disconnect adapter");
+                        enabled: root.disconnect-available;
+                        accessible-role: button;
+                        accessible-label: self.text;
+                        clicked => { root.disconnect-adapter(); }
+                    }
+                    Button {
+                        preferred-height: WorkbenchTheme.toolbar-height;
+                        text: @tr("Cancel operation and close session");
+                        enabled: root.cancel-available;
+                        accessible-role: button;
+                        accessible-label: self.text;
+                        clicked => { root.cancel-operation(); }
+                    }
+                }
+            }
+        }
+        Rectangle { height: 1px; background: WorkbenchTheme.border; }
+        HorizontalLayout {
+            vertical-stretch: 1;
+            padding: 0px;
+            spacing: 0px;
+            Rectangle {
+                visible: root.workbench-navigation-open;
+                width: root.workbench-navigation-open ? WorkbenchTheme.navigation-width : 0px;
+                clip: true;
+                background: WorkbenchTheme.panel;
+                ScrollView {
+                    enabled: root.workbench-navigation-open;
+                    width: parent.width;
+                    height: parent.height;
+                    WorkbenchColumn {
+                        padding: 8px;
+                        spacing: 6px;
+                        WorkbenchEmptyState { text: @tr("Navigation shortcuts: Ctrl+1 to Ctrl+6"); }
+                        WorkbenchNavigation {
+                            selected: root.workbench-page == 1;
+                            nav-live := Button {
+                                text: @tr("Live data");
+                                primary: root.workbench-page == 1;
+                                enabled: root.workbench-navigation-open;
+                                accessible-role: button;
+                                accessible-label: self.text;
+                                accessible-checkable: true;
+                                accessible-checked: root.workbench-page == 1;
+                                clicked => { root.select-workbench-page(1); }
+                            }
+                        }
+                        WorkbenchNavigation {
+                            selected: root.workbench-page == 2;
+                            nav-diagnostics := Button {
+                                text: @tr("Diagnostics");
+                                primary: root.workbench-page == 2;
+                                enabled: root.workbench-navigation-open;
+                                accessible-role: button;
+                                accessible-label: self.text;
+                                accessible-checkable: true;
+                                accessible-checked: root.workbench-page == 2;
+                                clicked => { root.select-workbench-page(2); }
+                            }
+                        }
+                        WorkbenchNavigation {
+                            selected: root.workbench-page == 3;
+                            nav-vehicle := Button {
+                                text: @tr("Vehicle and ECUs");
+                                primary: root.workbench-page == 3;
+                                enabled: root.workbench-navigation-open;
+                                accessible-role: button;
+                                accessible-label: self.text;
+                                accessible-checkable: true;
+                                accessible-checked: root.workbench-page == 3;
+                                clicked => { root.select-workbench-page(3); }
+                            }
+                        }
+                        WorkbenchNavigation {
+                            selected: root.workbench-page == 4;
+                            nav-demo := Button {
+                                text: @tr("Synthetic demo");
+                                primary: root.workbench-page == 4;
+                                enabled: root.workbench-navigation-open;
+                                accessible-role: button;
+                                accessible-label: self.text;
+                                accessible-checkable: true;
+                                accessible-checked: root.workbench-page == 4;
+                                clicked => { root.select-workbench-page(4); }
+                            }
+                        }
+                        WorkbenchNavigation {
+                            selected: root.workbench-page == 5;
+                            nav-recordings := Button {
+                                text: @tr("Offline recordings");
+                                primary: root.workbench-page == 5;
+                                enabled: root.workbench-navigation-open;
+                                accessible-role: button;
+                                accessible-label: self.text;
+                                accessible-checkable: true;
+                                accessible-checked: root.workbench-page == 5;
+                                clicked => { root.select-workbench-page(5); }
+                            }
+                        }
+                        WorkbenchNavigation {
+                            selected: root.workbench-page == 6;
+                            nav-settings := Button {
+                                text: @tr("Settings");
+                                primary: root.workbench-page == 6;
+                                enabled: root.workbench-navigation-open;
+                                accessible-role: button;
+                                accessible-label: self.text;
+                                accessible-checkable: true;
+                                accessible-checked: root.workbench-page == 6;
+                                clicked => { root.select-workbench-page(6); }
+                            }
+                        }
+                    }
+                }
+            }
+            Rectangle { width: root.workbench-navigation-open ? 1px : 0px; background: WorkbenchTheme.border; }
+            Rectangle {
+                visible: root.workbench-connection-open;
+                width: root.workbench-connection-open ? (root.width < WorkbenchTheme.compact-breakpoint ? WorkbenchTheme.compact-connection-width : WorkbenchTheme.connection-width) : 0px;
+                clip: true;
+                background: WorkbenchTheme.panel;
+                ScrollView {
+
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: parent.height;
+                    WorkbenchColumn {
+                        padding: 12px;
+                        spacing: 8px;
+                        WorkbenchHeading { text: @tr("Connection"); }
+                        Rectangle { height: 1px; background: WorkbenchTheme.border; }
                         Text {
-                            text: @tr("Newest");
-                            horizontal-alignment: right;
+                            text: root.localization-probe;
+                            font-size: 14px;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            visible: root.demo-active || !root.native-active;
+                            text: root.demo-active ? @tr("SYNTHETIC DEMO — no vehicle connected") : @tr("DISCONNECTED — no vehicle connected");
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: root.core-status;
+                            wrap: word-wrap;
+                        }
+                        Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("List serial ports");
+                            enabled: (root.workbench-connection-open) && (root.port-scan-available);
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.scan-ports(); }
+                        }
+                        Text {
+                            text: root.port-status;
+                            wrap: word-wrap;
+                        }
+                        if root.port-detail != "" : Text {
+                            text: root.port-detail;
+                            wrap: word-wrap;
+                        }
+                        WorkbenchFormField {
+                            label: @tr("Serial port");
+                            ComboBox {
+                                preferred-height: WorkbenchTheme.control-height;
+                                model: root.port-names;
+                                current-index <=> root.port-index;
+                                enabled: (root.workbench-connection-open) && (root.selection-available);
+                                accessible-role: combobox;
+                                accessible-label: @tr("Serial port");
+                                selected(value) => {
+                                    root.selection-status-key = UiStatus.selection-changed;
+                                    root.selection-detail = "";
+                                    root.invalidate-connection-selection();
+                                }
+                            }
+                        }
+                        WorkbenchFormField {
+                            label: @tr("Host serial baud rate");
+                            baud-choice := ComboBox {
+                                preferred-height: WorkbenchTheme.control-height;
+                                model: ["38400", "9600", "115200", "57600", "230400", "4800"];
+                                enabled: (root.workbench-connection-open) && (root.selection-available);
+                                accessible-role: combobox;
+                                accessible-label: @tr("Host serial baud rate");
+                                selected(value) => {
+                                    root.selection-status-key = UiStatus.selection-changed;
+                                    root.selection-detail = "";
+                                    root.invalidate-connection-selection();
+                                }
+                            }
+                        }
+                        WorkbenchFormField {
+                            label: @tr("Vehicle-side OBD protocol");
+                            protocol-choice := ComboBox {
+                                preferred-height: WorkbenchTheme.control-height;
+                                model: [@tr("Automatic"), "J1850 PWM", "J1850 VPW", "ISO 9141-2", @tr("KWP slow"), @tr("KWP fast"), "CAN 11-bit 500k", "CAN 29-bit 500k", "CAN 11-bit 250k", "CAN 29-bit 250k"];
+                                enabled: (root.workbench-connection-open) && (root.selection-available);
+                                accessible-role: combobox;
+                                accessible-label: @tr("Vehicle-side OBD protocol");
+                                selected(value) => {
+                                    root.selection-status-key = UiStatus.selection-changed;
+                                    root.selection-detail = "";
+                                    root.invalidate-connection-selection();
+                                }
+                            }
+                        }
+                        Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("Validate connection selection");
+                            enabled: (root.workbench-connection-open) && (root.selection-available && root.port-index >= 0);
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.prepare-connection(root.port-index, baud-choice.current-index, protocol-choice.current-index); }
+                        }
+                        Text {
+                            text: root.selection-status;
+                            wrap: word-wrap;
+                        }
+                        if root.selection-detail != "" : Text {
+                            text: root.selection-detail;
+                            wrap: word-wrap;
+                        }
+                        Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("Connect selected adapter");
+                            primary: true;
+                            enabled: (root.workbench-connection-open) && (root.connection-ready && !root.demo-active);
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.connect-adapter(); }
+                        }
+                        Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("Probe capabilities once");
+                            enabled: (root.workbench-connection-open) && (root.probe-available);
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.probe-adapter(); }
                         }
                     }
-                    Text {
-                        text: root.live-trend-summary(trend);
-                        wrap: word-wrap;
+                }
+            }
+            Rectangle { width: root.workbench-connection-open ? 1px : 0px; background: WorkbenchTheme.border; }
+            Rectangle {
+                background: WorkbenchTheme.surface;
+                vertical-stretch: 1;
+                horizontal-stretch: 1;
+                clip: true;
+                ScrollView {
+                    visible: root.workbench-page == 1;
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: parent.height;
+                    WorkbenchColumn {
+                        padding: 16px;
+                        spacing: 8px;
+                        WorkbenchHeading { text: @tr("Live data"); }
+                        Rectangle { height: 1px; background: WorkbenchTheme.border; }
+                        if !root.native-active : Text {
+                            text: @tr("Vehicle reads require a connected diagnostic session.");
+                            color: WorkbenchTheme.foreground;
+                            wrap: word-wrap;
+                        }
+                        VerticalLayout {
+                            alignment: start;
+                            padding: 0px;
+                            spacing: 8px;
+                            ComboBox {
+                                preferred-height: WorkbenchTheme.control-height;
+                                model: root.live-names;
+                                current-index <=> root.live-index;
+                                enabled: (root.workbench-page == 1) && (root.live-selection-available);
+                                accessible-role: combobox;
+                                accessible-label: @tr("Live parameter");
+                                selected(value) => { root.select-live-pid(self.current-index); }
+                            }
+                            Button {
+                                preferred-height: WorkbenchTheme.control-height;
+                                text: @tr("Read selected live value once");
+                                primary: true;
+                                enabled: (root.workbench-page == 1) && (root.live-read-available && root.live-index > 0);
+                                accessible-role: button;
+                                accessible-label: self.text;
+                                clicked => { root.read-live(root.live-index); }
+                            }
+                        }
+                        if !root.live-result-present : WorkbenchEmptyState {
+                            text: @tr("No live result in this session.");
+                        }
+                        if root.live-result-present : WorkbenchResultCard {
+                            Text {
+                                text: root.live-result-safety-heading;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: root.live-result-heading;
+                                color: WorkbenchTheme.foreground;
+                                font-weight: 600;
+                                font-size: 16px;
+                                wrap: word-wrap;
+                            }
+                            for row in root.live-result-rows: Text {
+                                text: root.live-result-row-text(row);
+                                    color: row.kind == LiveResultKind.no-reply ? WorkbenchTheme.warning : row.kind == LiveResultKind.invalid-measurement ? WorkbenchTheme.error : WorkbenchTheme.foreground;
+                                wrap: word-wrap;
+                            }
+                            if root.live-age-present : Text {
+                                text: root.live-age-description;
+                                wrap: word-wrap;
+                            }
+                        }
+                        if root.native-active || root.visual-evidence-chart : Text {
+                            text: @tr("Recent live trend");
+                            font-size: 18px;
+                        }
+                        if root.native-active || root.visual-evidence-chart : VerticalBox {
+                            alignment: start;
+                            spacing: 8px;
+                            Text {
+                                text: root.live-chart-instruction;
+                                wrap: word-wrap;
+                            }
+                            if root.live-chart-capacity-reached : WorkbenchAlert {
+                                text: root.live-chart-capacity-warning;
+                                error: false;
+                            }
+                            if root.live-chart-conversion-failed : WorkbenchAlert {
+                                text: root.live-chart-conversion-warning;
+                                error: true;
+                            }
+                            for trend in root.live-trends: WorkbenchResultCard {
+                                Text {
+                                    text: trend.source;
+                                    color: WorkbenchTheme.foreground;
+                                    font-weight: 600;
+                                    font-size: 15px;
+                                    wrap: char-wrap;
+                                }
+                                Text {
+                                    text: @tr("Observed range: {} to {} {}", trend.minimum, trend.maximum, trend.unit);
+                                    color: WorkbenchTheme.foreground;
+                                    wrap: word-wrap;
+                                }
+                                Text {
+                                    text: @tr("Independent automatic vertical scale for each ECU ({}). Axis labels are rounded.", trend.unit);
+                                    wrap: word-wrap;
+                                }
+                                WorkbenchChart {
+                                    commands: trend.commands;
+                                    tick-top: trend.tick-top;
+                                    tick-middle: trend.tick-middle;
+                                    tick-bottom: trend.tick-bottom;
+                                }
+                                if !trend.sample-singular : HorizontalBox {
+                                    Text { text: @tr("Oldest"); }
+                                    Text {
+                                        text: @tr("Newest");
+                                        horizontal-alignment: right;
+                                    }
+                                }
+                                Text {
+                                    text: trend.sample-singular ? @tr("Single observed sample; no time axis.") : @tr("Samples in read order (not elapsed time).");
+                                    wrap: word-wrap;
+                                }
+                                Text {
+                                    text: root.live-trend-summary(trend);
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+                ScrollView {
+                    visible: root.workbench-page == 2;
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: parent.height;
+                    WorkbenchColumn {
+                        padding: 16px;
+                        spacing: 8px;
+                        WorkbenchHeading { text: @tr("Diagnostics"); }
+                        Rectangle { height: 1px; background: WorkbenchTheme.border; }
+                        if !root.native-active : Text {
+                            text: @tr("Vehicle reads require a connected diagnostic session.");
+                            color: WorkbenchTheme.foreground;
+                            wrap: word-wrap;
+                        }
+                        Text { text: @tr("Diagnostic trouble codes"); color: WorkbenchTheme.foreground; font-weight: 600; wrap: word-wrap; }
+                        VerticalLayout {
+                            alignment: start;
+                            padding: 0px;
+                            spacing: 8px;
+                            dtc-choice := ComboBox {
+                                preferred-height: WorkbenchTheme.control-height;
+                                model: [@tr("Select DTC category"), @tr("Confirmed"), @tr("Pending"), @tr("Permanent")];
+                                current-index: 0;
+                                enabled: (root.workbench-page == 2) && (root.dtc-read-available);
+                                accessible-role: combobox;
+                                accessible-label: @tr("DTC category");
+                            }
+                            Button {
+                                preferred-height: WorkbenchTheme.control-height;
+                                text: @tr("Read selected DTC category once");
+                                enabled: (root.workbench-page == 2) && (root.dtc-read-available && dtc-choice.current-index > 0);
+                                accessible-role: button;
+                                accessible-label: self.text;
+                                clicked => { root.read-dtcs(dtc-choice.current-index - 1); }
+                            }
+                        }
+                        if !root.native-dtc-result-present : WorkbenchEmptyState {
+                            text: @tr("No DTC results in this session.");
+                        }
+                        if root.native-dtc-result-present : WorkbenchResultCard {
+                            Text {
+                                text: root.native-dtc-safety-heading;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: root.native-dtc-heading;
+                                color: WorkbenchTheme.foreground;
+                                font-weight: 600;
+                                wrap: word-wrap;
+                            }
+                            for row in root.native-dtc-rows : Text {
+                                text: root.dtc-row-text(row);
+                                    color: row.kind == DtcResultKind.codes || row.kind == DtcResultKind.no-reply ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+                                wrap: word-wrap;
+                            }
+                            if root.native-dtc-age-present : Text {
+                                text: root.native-dtc-age-singular
+                                    ? @tr("Response batch completed {} second ago", root.native-dtc-age-value)
+                                    : @tr("Response batch completed {} seconds ago", root.native-dtc-age-value);
+                                wrap: word-wrap;
+                            }
+                        }
+                        Text { text: @tr("Emissions readiness"); color: WorkbenchTheme.foreground; font-weight: 600; wrap: word-wrap; }
+                        Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("Read readiness once");
+                            enabled: (root.workbench-page == 2) && (root.readiness-read-available);
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.read-readiness(); }
+                        }
+                        if root.native-readiness-status-key == ReadinessDisplayStatus.none : WorkbenchEmptyState {
+                            text: @tr("No readiness results in this session.");
+                        }
+                        if root.native-readiness-status-key != ReadinessDisplayStatus.none : WorkbenchResultCard {
+                            Text {
+                                text: root.native-readiness-heading;
+                                color: WorkbenchTheme.foreground;
+                                font-weight: 600;
+                                wrap: word-wrap;
+                            }
+                            for row in root.native-readiness-rows : Text {
+                                text: root.readiness-row-text(row);
+                                    color: row.kind == ReadinessDisplayKind.no-reply || (row.kind == ReadinessDisplayKind.monitor && row.completeness == ReadinessMonitorCompleteness.incomplete) ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+                                wrap: word-wrap;
+                            }
+                            if root.native-readiness-age-present : Text {
+                                text: root.native-readiness-age-description;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+                ScrollView {
+                    visible: root.workbench-page == 3;
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: parent.height;
+                    WorkbenchColumn {
+                        padding: 16px;
+                        spacing: 8px;
+                        WorkbenchHeading { text: @tr("Vehicle and ECUs"); }
+                        Rectangle { height: 1px; background: WorkbenchTheme.border; }
+                        if !root.native-active : Text {
+                            text: @tr("Vehicle reads require a connected diagnostic session.");
+                            color: WorkbenchTheme.foreground;
+                            wrap: word-wrap;
+                        }
+                        Text { text: @tr("ECU capabilities"); color: WorkbenchTheme.foreground; font-weight: 600; wrap: word-wrap; }
+                        if root.native-capability-rows.length == 0 : WorkbenchEmptyState {
+                            text: @tr("No capability results in this session.");
+                        }
+                        if root.native-capability-rows.length > 0 : WorkbenchResultCard {
+                            for row in root.native-capability-rows : Text {
+                                text: root.capability-detail-row-text(row);
+                                wrap: word-wrap;
+                            }
+                            if root.native-capability-age-present : Text {
+                                text: root.native-capability-age-description;
+                                wrap: word-wrap;
+                            }
+                        }
+                        Text {
+                            text: @tr("Vehicle identification");
+                            font-size: 18px;
+                        }
+                        Text {
+                            text: @tr("VIN reads are explicit and remain only in this session.");
+                            wrap: word-wrap;
+                        }
+                        Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("Read VIN once");
+                            enabled: (root.workbench-page == 3) && (root.vin-read-available);
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.read-vin(); }
+                        }
+                        if root.vin-result-present && root.vin-no-data : WorkbenchAlert {
+                            text: @tr("No VIN data reported by the adapter");
+                        }
+                        if !root.vin-result-present : WorkbenchEmptyState {
+                            text: @tr("No VIN read in this session");
+                        }
+                        for reply in root.vin-replies: WorkbenchResultCard {
+                            Text { text: @tr("ECU") + " " + reply.source; wrap: char-wrap; }
+                            Text { text: @tr("VIN") + ": " + reply.value; wrap: char-wrap; }
+                        }
+                        for source in root.vin-missing-sources: WorkbenchAlert {
+                            text: source + ": " + @tr("No reply");
+                        }
+                        Text {
+                            visible: root.vin-result-present;
+                            text: @tr("Observation age") + ": " + root.vin-age-value + " " + (root.vin-age-singular ? @tr("second ago") : @tr("seconds ago"));
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                ScrollView {
+                    visible: root.workbench-page == 4;
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: parent.height;
+                    WorkbenchColumn {
+                        padding: 16px;
+                        spacing: 8px;
+                        WorkbenchHeading { text: @tr("Synthetic demo"); }
+                        Rectangle { height: 1px; background: WorkbenchTheme.border; }
+                        Text {
+                            text: root.demo-status;
+                            wrap: word-wrap;
+                        }
+                        if root.demo-active : WorkbenchAlert {
+                            text: root.synthetic-preview-heading;
+                        }
+                        if root.demo-active : WorkbenchResultCard {
+                            Text {
+                                text: @tr("Engine speed");
+                            }
+                            Text {
+                                text: root.rpm-text;
+                                font-size: 24px;
+                                wrap: word-wrap;
+                            }
+                            if root.sample-identity != "" : Text {
+                                text: root.sample-identity;
+                            }
+                            Text {
+                                text: root.diagnostic-preview;
+                                wrap: word-wrap;
+                            }
+                        }
+                        if root.demo-active : WorkbenchResultCard {
+                            for row in root.demo-capability-rows : Text {
+                                text: root.capability-detail-row-text(row);
+                                wrap: word-wrap;
+                            }
+                        }
+                        if root.demo-active : ComboBox {
+                            preferred-height: WorkbenchTheme.control-height;
+                            enabled: root.workbench-page == 4;
+                            model: root.sensor-names;
+                            current-index: 0;
+                            accessible-role: combobox;
+                            accessible-label: @tr("Recorded sensor");
+                            selected(value) => { root.inspect-sensor(self.current-index - 1); }
+                        }
+                        if root.demo-active && root.sensor-index >= 0 : WorkbenchResultCard {
+                            Text {
+                                text: root.sensor-detail-heading;
+                                wrap: word-wrap;
+                            }
+                            for row in root.sensor-support-rows : Text {
+                                text: root.sensor-support-row-text(row);
+                                wrap: word-wrap;
+                            }
+                        }
+                        if root.demo-active : Text {
+                            text: @tr("Recorded diagnostic trouble codes");
+                            font-size: 18px;
+                        }
+                        if root.demo-active : ComboBox {
+                            preferred-height: WorkbenchTheme.control-height;
+                            enabled: root.workbench-page == 4;
+                            model: [@tr("Select a DTC category"), @tr("Confirmed"), @tr("Pending"), @tr("Permanent")];
+                            current-index: 0;
+                            accessible-role: combobox;
+                            accessible-label: @tr("Recorded DTC category");
+                            selected(value) => { root.inspect-dtc(self.current-index - 1); }
+                        }
+                        if root.demo-active && root.dtc-service-index >= 0 : WorkbenchResultCard {
+                            Text {
+                                text: root.dtc-example-heading;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: root.dtc-heading;
+                                wrap: word-wrap;
+                            }
+                            for row in root.dtc-rows : Text {
+                                text: root.dtc-row-text(row);
+                                wrap: word-wrap;
+                            }
+                        }
+                        Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: root.demo-active ? @tr("End synthetic demo") : @tr("Start synthetic demo");
+                            enabled: (root.workbench-page == 4) && (root.demo-available && !root.native-active);
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.toggle-demo(); }
+                        }
+                        Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("Read synthetic sample again");
+                            enabled: (root.workbench-page == 4) && (root.demo-available && root.sample-available);
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.request-sample(); }
+                        }
+                    }
+                }
+                ScrollView {
+                    visible: root.workbench-page == 5;
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: parent.height;
+                    WorkbenchColumn {
+                        padding: 16px;
+                        spacing: 8px;
+                        WorkbenchHeading { text: @tr("Offline recordings"); }
+                        Rectangle { height: 1px; background: WorkbenchTheme.border; }
+                        Text {
+                            text: @tr("Offline recording summary");
+                            font-size: 18px;
+                        }
+                        Text {
+                            text: root.recording-safety-note;
+                            wrap: word-wrap;
+                        }
+                        Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("Import request recording…");
+                            enabled: (root.workbench-page == 5) && (root.recording-import-available);
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.import-recording(); }
+                        }
+                        Text {
+                            text: root.recording-status;
+                            wrap: word-wrap;
+                        }
+                        if root.recording-summary-present : WorkbenchResultCard {
+                            Text { text: root.recording-entry-summary; wrap: word-wrap; }
+                            Text { text: root.recording-non-empty-response-summary; wrap: word-wrap; }
+                            Text { text: root.recording-empty-response-summary; wrap: word-wrap; }
+                        }
+                    }
+                }
+                ScrollView {
+                    visible: root.workbench-page == 6;
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: parent.height;
+                    WorkbenchColumn {
+                        padding: 16px;
+                        spacing: 8px;
+                        WorkbenchHeading { text: @tr("Settings"); }
+                        Rectangle { height: 1px; background: WorkbenchTheme.border; }
+                        WorkbenchFormField {
+                            label: @tr("Appearance");
+                            appearance-choice := ComboBox {
+                                preferred-height: WorkbenchTheme.control-height;
+                                enabled: root.workbench-page == 6;
+                                model: [@tr("System"), @tr("Light"), @tr("Dark")];
+                                current-index: 0;
+                                accessible-role: combobox;
+                                accessible-label: @tr("Appearance");
+                                selected(value) => {
+                                    Palette.color-scheme = self.current-index == 1 ? ColorScheme.light : self.current-index == 2 ? ColorScheme.dark : ColorScheme.unknown;
+                                }
+                            }
+                        }
+                        WorkbenchFormField {
+                            label: @tr("Language");
+                            ComboBox {
+                                preferred-height: WorkbenchTheme.control-height;
+                                enabled: root.workbench-page == 6;
+                                model: ["English", "Português (Portugal)"];
+                                current-index <=> root.language-index;
+                                accessible-role: combobox;
+                                accessible-label: @tr("Language");
+                                selected(value) => { root.select-language(self.current-index); }
+                            }
+                        }
+                        if root.language-status != "" : Text {
+                            text: root.language-status;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: @tr("Preference migration");
+                            font-size: 18px;
+                        }
+                        Text {
+                            text: @tr("Import a legacy settings export explicitly. Speed and temperature units apply to native readings and charts. Other legacy settings remain informational; Slint never auto-connects from imported preferences.");
+                            wrap: word-wrap;
+                        }
+                        Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("Import legacy preferences…");
+                            enabled: (root.workbench-page == 6) && (root.preferences-import-available);
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.import-preferences(); }
+                        }
+                        WorkbenchAlert {
+                            text: @tr("Restoring replaces the current preference snapshot.");
+                        }
+                        CheckBox {
+                            text: @tr("Confirm restore");
+                            checked <=> root.restore-preferences-confirmed;
+                            enabled: (root.workbench-page == 6) && (root.preferences-backup-available);
+                            accessible-label: @tr("I understand that restoring replaces the current preference snapshot");
+                        }
+                        Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("Restore previous preference snapshot");
+                            enabled: (root.workbench-page == 6) && (root.preferences-backup-available && root.restore-preferences-confirmed);
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.restore-preferences(); }
+                        }
+                        Text {
+                            text: root.preferences-status;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            visible: root.preferences-detail != "";
+                            text: root.preferences-detail;
+                            wrap: word-wrap;
+                        }
                     }
                 }
             }
-            dtc-choice := ComboBox {
-                model: [@tr("Select DTC category"), @tr("Confirmed"), @tr("Pending"), @tr("Permanent")];
-                current-index: 0;
-                enabled: root.dtc-read-available;
-                accessible-role: combobox;
-                accessible-label: @tr("DTC category");
-            }
-            Button {
-                text: @tr("Read selected DTC category once");
-                enabled: root.dtc-read-available && dtc-choice.current-index > 0;
-                accessible-role: button;
-                accessible-label: self.text;
-                clicked => { root.read-dtcs(dtc-choice.current-index - 1); }
-            }
-            if root.native-dtc-result-present : VerticalBox {
-                spacing: 4px;
-                Text {
-                    text: root.native-dtc-safety-heading;
-                    wrap: word-wrap;
-                }
-                Text {
-                    text: root.native-dtc-heading;
-                    wrap: word-wrap;
-                }
-                for row in root.native-dtc-rows : Text {
-                    text: root.dtc-row-text(row);
-                    wrap: word-wrap;
-                }
-                if root.native-dtc-age-present : Text {
-                    text: root.native-dtc-age-singular
-                        ? @tr("Response batch completed {} second ago", root.native-dtc-age-value)
-                        : @tr("Response batch completed {} seconds ago", root.native-dtc-age-value);
-                }
-            }
-            Button {
-                text: @tr("Read readiness once");
-                enabled: root.readiness-read-available;
-                accessible-role: button;
-                accessible-label: self.text;
-                clicked => { root.read-readiness(); }
-            }
-            if root.native-readiness-status-key != ReadinessDisplayStatus.none : VerticalBox {
-                spacing: 4px;
-                Text {
-                    text: root.native-readiness-heading;
-                    wrap: word-wrap;
-                }
-                for row in root.native-readiness-rows : Text {
-                    text: root.readiness-row-text(row);
-                    wrap: word-wrap;
-                }
-                if root.native-readiness-age-present : Text {
-                    text: root.native-readiness-age-description;
-                    wrap: word-wrap;
-                }
-            }
-            Text {
-                text: root.demo-status;
-                wrap: word-wrap;
-            }
-            Text {
-                text: @tr("Engine speed");
-            }
-            Text {
-                text: root.rpm-text;
-                font-size: 24px;
-                wrap: word-wrap;
-            }
-            if root.sample-identity != "" : Text {
-                text: root.sample-identity;
-            }
-            Text {
-                visible: root.demo-active;
-                text: root.synthetic-preview-heading;
-                wrap: word-wrap;
-            }
-            Text {
-                visible: root.demo-active;
-                text: root.diagnostic-preview;
-                wrap: word-wrap;
-            }
-            if root.demo-active : VerticalBox {
-                spacing: 3px;
-                for row in root.demo-capability-rows : Text {
-                    text: root.capability-detail-row-text(row);
-                    wrap: word-wrap;
-                }
-            }
-            if root.demo-active : ComboBox {
-                model: root.sensor-names;
-                current-index: 0;
-                accessible-role: combobox;
-                accessible-label: @tr("Recorded sensor");
-                selected(value) => { root.inspect-sensor(self.current-index - 1); }
-            }
-            if root.demo-active && root.sensor-index >= 0 : VerticalBox {
+        }
+        Rectangle { height: 1px; background: WorkbenchTheme.border; }
+        Rectangle {
+            background: WorkbenchTheme.panel;
+            vertical-stretch: 0;
+            VerticalLayout {
+                padding: 6px;
                 spacing: 3px;
                 Text {
-                    text: root.sensor-detail-heading;
+                    text: @tr("Vehicle access starts only after Connect. Reads are explicit and one-shot. No automatic polling, retry, ECU writes or database writes.");
                     wrap: word-wrap;
                 }
-                for row in root.sensor-support-rows : Text {
-                    text: root.sensor-support-row-text(row);
-                    wrap: word-wrap;
-                }
-            }
-            if root.demo-active : Text {
-                text: @tr("Recorded diagnostic trouble codes");
-                font-size: 18px;
-            }
-            if root.demo-active : ComboBox {
-                model: [@tr("Select a DTC category"), @tr("Confirmed"), @tr("Pending"), @tr("Permanent")];
-                current-index: 0;
-                accessible-role: combobox;
-                accessible-label: @tr("Recorded DTC category");
-                selected(value) => { root.inspect-dtc(self.current-index - 1); }
-            }
-            if root.demo-active && root.dtc-service-index >= 0 : VerticalBox {
-                spacing: 4px;
-                Text {
-                    text: root.dtc-example-heading;
-                    wrap: word-wrap;
-                }
-                Text {
-                    text: root.dtc-heading;
-                    wrap: word-wrap;
-                }
-                for row in root.dtc-rows : Text {
-                    text: root.dtc-row-text(row);
-                    wrap: word-wrap;
-                }
-            }
-            Button {
-                text: root.demo-active ? @tr("End synthetic demo") : @tr("Start synthetic demo");
-                enabled: root.demo-available && !root.native-active;
-                accessible-role: button;
-                accessible-label: self.text;
-                clicked => { root.toggle-demo(); }
-            }
-            Button {
-                text: @tr("Read synthetic sample again");
-                enabled: root.demo-available && root.sample-available;
-                accessible-role: button;
-                accessible-label: self.text;
-                clicked => { root.request-sample(); }
-            }
-            Button {
-                text: @tr("List serial ports");
-                enabled: root.port-scan-available;
-                accessible-role: button;
-                accessible-label: self.text;
-                clicked => { root.scan-ports(); }
-            }
-            Text {
-                text: root.port-status;
-                wrap: word-wrap;
-            }
-            Text {
-                text: root.port-detail;
-                wrap: word-wrap;
-            }
-            ComboBox {
-                model: root.port-names;
-                current-index <=> root.port-index;
-                enabled: root.selection-available;
-                accessible-role: combobox;
-                accessible-label: @tr("Serial port");
-                selected(value) => {
-                    root.selection-status-key = UiStatus.selection-changed;
-                    root.selection-detail = "";
-                    root.invalidate-connection-selection();
-                }
-            }
-            baud-choice := ComboBox {
-                model: ["38400", "9600", "115200", "57600", "230400", "4800"];
-                enabled: root.selection-available;
-                accessible-role: combobox;
-                accessible-label: @tr("Host serial baud rate");
-                selected(value) => {
-                    root.selection-status-key = UiStatus.selection-changed;
-                    root.selection-detail = "";
-                    root.invalidate-connection-selection();
-                }
-            }
-            protocol-choice := ComboBox {
-                model: [@tr("Automatic"), "J1850 PWM", "J1850 VPW", "ISO 9141-2", @tr("KWP slow"), @tr("KWP fast"), "CAN 11-bit 500k", "CAN 29-bit 500k", "CAN 11-bit 250k", "CAN 29-bit 250k"];
-                enabled: root.selection-available;
-                accessible-role: combobox;
-                accessible-label: @tr("Vehicle-side OBD protocol");
-                selected(value) => {
-                    root.selection-status-key = UiStatus.selection-changed;
-                    root.selection-detail = "";
-                    root.invalidate-connection-selection();
-                }
-            }
-            Button {
-                text: @tr("Validate connection selection");
-                enabled: root.selection-available && root.port-index >= 0;
-                accessible-role: button;
-                accessible-label: self.text;
-                clicked => { root.prepare-connection(root.port-index, baud-choice.current-index, protocol-choice.current-index); }
-            }
-            Text {
-                text: root.selection-status;
-                wrap: word-wrap;
-            }
-            Text {
-                text: root.selection-detail;
-                wrap: word-wrap;
-            }
-            Text {
-                text: @tr("Preference migration");
-                font-size: 18px;
-            }
-            Text {
-                text: @tr("Import a legacy settings export explicitly. Speed and temperature units apply to native readings and charts. Other legacy settings remain informational; Slint never auto-connects from imported preferences.");
-                wrap: word-wrap;
-            }
-            Button {
-                text: @tr("Import legacy preferences…");
-                enabled: root.preferences-import-available;
-                accessible-role: button;
-                accessible-label: self.text;
-                clicked => { root.import-preferences(); }
-            }
-            CheckBox {
-                text: @tr("I understand that restoring replaces the current preference snapshot");
-                checked <=> root.restore-preferences-confirmed;
-                enabled: root.preferences-backup-available;
-                accessible-label: self.text;
-            }
-            Button {
-                text: @tr("Restore previous preference snapshot");
-                enabled: root.preferences-backup-available && root.restore-preferences-confirmed;
-                accessible-role: button;
-                accessible-label: self.text;
-                clicked => { root.restore-preferences(); }
-            }
-            Text {
-                text: root.preferences-status;
-                wrap: word-wrap;
-            }
-            Text {
-                visible: root.preferences-detail != "";
-                text: root.preferences-detail;
-                wrap: word-wrap;
-            }
-            Text { text: @tr("Language"); }
-            ComboBox {
-                model: ["English", "Português (Portugal)"];
-                current-index <=> root.language-index;
-                accessible-role: combobox;
-                accessible-label: @tr("Language");
-                selected(value) => { root.select-language(self.current-index); }
-            }
-            Text {
-                text: root.language-status;
-                wrap: word-wrap;
-            }
-            Text {
-                text: @tr("Offline recording summary");
-                font-size: 18px;
-            }
-            Text {
-                text: root.recording-safety-note;
-                wrap: word-wrap;
-            }
-            Button {
-                text: @tr("Import request recording…");
-                enabled: root.recording-import-available;
-                accessible-role: button;
-                accessible-label: self.text;
-                clicked => { root.import-recording(); }
-            }
-            Text {
-                text: root.recording-status;
-                wrap: word-wrap;
-            }
-            if root.recording-summary-present : VerticalBox {
-                spacing: 3px;
-                Text { text: root.recording-entry-summary; }
-                Text { text: root.recording-non-empty-response-summary; }
-                Text { text: root.recording-empty-response-summary; }
-            }
-            Button {
-                text: @tr("Connect selected adapter");
-                enabled: root.connection-ready && !root.demo-active;
-                accessible-role: button;
-                accessible-label: self.text;
-                clicked => { root.connect-adapter(); }
-            }
-            Button {
-                text: @tr("Probe capabilities once");
-                enabled: root.probe-available;
-                accessible-role: button;
-                accessible-label: self.text;
-                clicked => { root.probe-adapter(); }
-            }
-            Button {
-                text: @tr("Disconnect adapter");
-                enabled: root.disconnect-available;
-                accessible-role: button;
-                accessible-label: self.text;
-                clicked => { root.disconnect-adapter(); }
-            }
-            Button {
-                text: @tr("Cancel operation and close session");
-                enabled: root.cancel-available;
-                accessible-role: button;
-                accessible-label: self.text;
-                clicked => { root.cancel-operation(); }
-            }
-            Text {
-                text: @tr("Vehicle identification");
-                font-size: 18px;
-            }
-            Text {
-                text: @tr("VIN reads are explicit and remain only in this session.");
-                wrap: word-wrap;
-            }
-            Button {
-                text: @tr("Read VIN once");
-                enabled: root.vin-read-available;
-                accessible-role: button;
-                accessible-label: self.text;
-                clicked => { root.read-vin(); }
-            }
-            Text {
-                visible: root.vin-result-present && root.vin-no-data;
-                text: @tr("No VIN data reported by the adapter");
-                wrap: word-wrap;
-            }
-            Text {
-                visible: !root.vin-result-present;
-                text: @tr("No VIN read in this session");
-                wrap: word-wrap;
-            }
-            for reply in root.vin-replies: VerticalBox {
-                spacing: 4px;
-                Text { text: @tr("ECU") + " " + reply.source; }
-                Text { text: @tr("VIN") + ": " + reply.value; }
-            }
-            for source in root.vin-missing-sources: Text {
-                text: source + ": " + @tr("No reply");
-            }
-            Text {
-                visible: root.vin-result-present;
-                text: @tr("Observation age") + ": " + root.vin-age-value + " " + (root.vin-age-singular ? @tr("second ago") : @tr("seconds ago"));
-            }
-            Text {
-                text: @tr("Vehicle access starts only after Connect. Reads are explicit and one-shot. No automatic polling, retry, ECU writes or database writes.");
-                wrap: word-wrap;
             }
         }
     }
