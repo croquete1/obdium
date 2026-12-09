@@ -9,7 +9,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 use thiserror::Error;
 
-use crate::cmd::{Command, CommandType};
+use crate::cmd::Command;
 use crate::pid_support::Pid00Inventory;
 use crate::protocol::{
     confirm_automatic_probe, confirm_legacy_probe, correlate_can_probes, has_supported_probe_reply,
@@ -378,7 +378,6 @@ pub struct OBD {
     transaction_started_at: Option<Instant>,
     current_pid00: Option<Pid00Inventory>,
     elm_version: Option<String>,
-    freeze_frame_query: bool,
     protocol: u8,
     /// Advanced on every connect and disconnect so derived values can verify
     /// that their inputs belong to one connection session.
@@ -427,7 +426,6 @@ impl OBD {
         self.current_pid00 = None;
         self.protocol = 0;
         self.elm_version = None;
-        self.freeze_frame_query = false;
         self.session_generation = self.session_generation.wrapping_add(1);
 
         if port == "DEMO MODE" {
@@ -488,7 +486,6 @@ impl OBD {
         self.connection = None;
         self.protocol = 0;
         self.elm_version = None;
-        self.freeze_frame_query = false;
     }
 
     pub fn is_connected(&self) -> bool {
@@ -593,7 +590,6 @@ impl OBD {
         self.transaction_started_at = None;
         self.elm_version = None;
         self.protocol = 0;
-        self.freeze_frame_query = false;
 
         match self.initialize_adapter() {
             Ok(()) => Ok(()),
@@ -650,16 +646,6 @@ impl OBD {
         }
 
         Ok(())
-    }
-
-    /// Toggles whether PID requests are redirected to freeze frame (service 02).
-    ///
-    /// If `self.freeze_frame_query` is `true`, all service 01 PID requests
-    /// will be redirected to service 02 (freeze frame).
-    ///
-    /// Returns the updated value of `freeze_frame_query`.
-    pub fn query_freeze_frame(&mut self, state: bool) {
-        self.freeze_frame_query = state
     }
 
     pub fn read_from_user_input(&mut self) {
@@ -951,12 +937,6 @@ impl OBD {
         }
     }
 
-    pub(crate) fn read_iso_tp_response(&mut self) -> Vec<String> {
-        // Compatibility for the legacy DTC callers until #20 migrates them to
-        // checked per-ECU diagnostic results. Do not use for new read paths.
-        self.read_iso_tp_response_checked().unwrap_or_default()
-    }
-
     fn read_iso_tp_response_checked(&mut self) -> Result<Vec<String>, Error> {
         // Reference table.
         // Example response that may have multiple frames:
@@ -1069,14 +1049,9 @@ impl OBD {
         chunks.join(" ")
     }
 
+    /// Send exactly the requested command. Mode 02 freeze-frame data needs an
+    /// explicit frame number and ECU, so live Mode 01 requests are never redirected.
     pub fn query(&mut self, mut request: Command) -> Response {
-        if self.freeze_frame_query && *request.command_type() == CommandType::PIDCommand {
-            let pid = request.get_pid();
-            if pid.starts_with(b"01") {
-                request.set_pid(&[b'0', b'2', pid[2], pid[3]]);
-            }
-        }
-
         match self.send_command(&mut request) {
             Ok(_) => (),
             Err(err) => {
@@ -1540,6 +1515,8 @@ mod serial_prompt_tests {
     use super::*;
     use std::io::{self, Cursor};
 
+    use crate::diagnostics::DtcStatus;
+    use crate::dtc_transaction::DtcService;
     use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
 
@@ -1872,12 +1849,10 @@ mod serial_prompt_tests {
         });
         obd.initialize_protocol(ProtocolSelection::try_from(7).unwrap(), 7)
             .unwrap();
-        obd.query_freeze_frame(true);
         assert!(matches!(obd.init(), Err(Error::InitFailedNoOKReceived)));
         assert!(!obd.is_connected());
         assert_eq!(obd.protocol, 0);
         assert!(obd.elm_version.is_none());
-        assert!(!obd.freeze_frame_query);
         assert!(state.lock().unwrap().written.ends_with(b"ATZ\rATE0\r"));
     }
 
@@ -1934,11 +1909,9 @@ mod serial_prompt_tests {
         });
         obd.initialize_protocol(ProtocolSelection::try_from(7).unwrap(), 7)
             .unwrap();
-        obd.query_freeze_frame(true);
         obd.disconnect();
         assert_eq!(obd.get_protocol_number(), 0);
         assert!(obd.elm_version.is_none());
-        assert!(!obd.freeze_frame_query);
     }
 
     #[test]
@@ -1950,10 +1923,8 @@ mod serial_prompt_tests {
             });
             obd.initialize_protocol(ProtocolSelection::try_from(7).unwrap(), 7)
                 .unwrap();
-            obd.query_freeze_frame(true);
             assert_eq!(obd.protocol, 7);
             assert!(obd.elm_version.is_some());
-            assert!(obd.freeze_frame_query);
 
             match failure {
                 "setup" => {
@@ -1988,7 +1959,6 @@ mod serial_prompt_tests {
             assert!(!obd.is_connected(), "{failure}");
             assert_eq!(obd.protocol, 0, "{failure}");
             assert!(obd.elm_version.is_none(), "{failure}");
-            assert!(!obd.freeze_frame_query, "{failure}");
         }
     }
 
@@ -2603,6 +2573,135 @@ mod serial_prompt_tests {
         });
         let _ = obd.get_trouble_codes();
         assert_eq!(state.lock().unwrap().written, b"03\r");
+    }
+
+    #[test]
+    fn live_mode01_query_is_sent_unchanged_never_as_mode02() {
+        // BUG-016: Mode 02 needs an explicit frame number; never infer it.
+        let (mut obd, state) = dtc_fixture(b"7E8 04 41 0C 1A F8\r>");
+        let _ = obd.query(Command::new_pid(b"010C"));
+        assert_eq!(state.lock().unwrap().written, b"010C\r");
+    }
+
+    fn dtc_fixture(reply: &[u8]) -> (OBD, Arc<Mutex<FixtureState>>) {
+        fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([reply.to_vec()]),
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn legacy_confirmed_dtcs_keep_service_like_bytes_inside_codes() {
+        // P143C and P0143 both contain the 0x43 response byte (BUG-002).
+        let (mut obd, state) = dtc_fixture(b"7E8 06 43 02 14 3C 01 43\r>");
+        let codes = obd.get_trouble_codes();
+        assert_eq!(state.lock().unwrap().written, b"03\r");
+        let names: Vec<_> = codes.iter().map(|code| code.dtc.as_str()).collect();
+        assert_eq!(names, ["P143C", "P0143"]);
+        assert!(codes.iter().all(|code| {
+            code.status == Some(DtcStatus::Confirmed)
+                && !code.permanant
+                && code.ecu.as_deref() == Some("7E8")
+        }));
+    }
+
+    #[test]
+    fn dtc_read_reassembles_interleaved_multi_frame_replies_per_ecu() {
+        // Four codes from 7E8 span two frames; 7E9 answers in between.
+        let (mut obd, _) =
+            dtc_fixture(b"7E8 10 0A 43 04 14 3C 03 00\r7E9 04 43 01 C1 00\r7E8 21 43 4A 01 01\r>");
+        let replies = obd.read_trouble_codes(DtcService::Confirmed).unwrap();
+        let summary: Vec<_> = replies
+            .iter()
+            .map(|reply| {
+                let codes: Vec<_> = reply.codes.iter().map(|c| c.code.as_str()).collect();
+                (reply.ecu, codes)
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                (
+                    crate::isotp::CanId::Standard(0x7E8),
+                    vec!["P143C", "P0300", "C034A", "P0101"]
+                ),
+                (crate::isotp::CanId::Standard(0x7E9), vec!["U0100"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn pending_and_permanent_reads_use_their_own_services_and_statuses() {
+        let (mut obd, state) = dtc_fixture(b"7E8 04 47 01 14 3C\r>");
+        let pending = obd.get_pending_trouble_codes();
+        assert_eq!(state.lock().unwrap().written, b"07\r");
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].dtc, "P143C");
+        assert_eq!(pending[0].status, Some(DtcStatus::Pending));
+        assert!(!pending[0].permanant);
+
+        let (mut obd, state) = dtc_fixture(b"7E8 04 4A 01 14 3C\r>");
+        let permanent = obd.get_permanant_trouble_codes();
+        assert_eq!(state.lock().unwrap().written, b"0A\r");
+        assert_eq!(permanent[0].status, Some(DtcStatus::Permanent));
+        assert!(permanent[0].permanant);
+    }
+
+    #[test]
+    fn explicit_zero_count_is_a_successful_reply_not_a_failure() {
+        let (mut obd, _) = dtc_fixture(b"7E8 02 43 00\r>");
+        let replies = obd.read_trouble_codes(DtcService::Confirmed).unwrap();
+        assert_eq!(replies.len(), 1);
+        assert!(replies[0].codes.is_empty());
+    }
+
+    #[test]
+    fn absent_wrong_or_malformed_dtc_replies_are_typed_failures() {
+        use crate::dtc_transaction::{DtcReadError, DtcTransactionError};
+        let (mut obd, _) = dtc_fixture(b"NO DATA\r>");
+        assert!(matches!(
+            obd.read_trouble_codes(DtcService::Confirmed),
+            Err(DtcReadError::NoData)
+        ));
+        // A pending reply is never reported as confirmed.
+        let (mut obd, _) = dtc_fixture(b"7E8 04 47 01 14 3C\r>");
+        assert!(matches!(
+            obd.read_trouble_codes(DtcService::Confirmed),
+            Err(DtcReadError::Decode(
+                DtcTransactionError::UnexpectedService { .. }
+            ))
+        ));
+        // One negative or truncated ECU reply rejects the whole batch.
+        for reply in [
+            &b"7E8 02 43 00\r7E9 03 7F 03 11\r>"[..],
+            b"7E8 10 08 43 03 14 3C 03 00\r>",
+            b"7E8 04 43 02 14 3C\r>",
+            b"SEARCHING...\r7E8 02 43 00\r>",
+            b"43 01 14 3C\r>",
+        ] {
+            let (mut obd, _) = dtc_fixture(reply);
+            assert!(
+                matches!(
+                    obd.read_trouble_codes(DtcService::Confirmed),
+                    Err(DtcReadError::Decode(_))
+                ),
+                "{reply:?}"
+            );
+            let (mut obd, _) = dtc_fixture(reply);
+            assert!(obd.get_trouble_codes().is_empty(), "{reply:?}");
+        }
+    }
+
+    #[test]
+    fn dtc_reads_do_not_dispatch_during_replay() {
+        let (mut obd, state) = fixture_obd(FixtureState::default());
+        obd.replay_requests = true;
+        assert!(matches!(
+            obd.read_trouble_codes(DtcService::Pending),
+            Err(crate::dtc_transaction::DtcReadError::ReplayUnavailable)
+        ));
+        assert!(obd.get_trouble_codes().is_empty());
+        assert!(state.lock().unwrap().written.is_empty());
     }
 
     fn pid00_checkpoint_fixture() -> (OBD, Arc<Mutex<FixtureState>>) {

@@ -13,7 +13,13 @@ use tauri::async_runtime::spawn;
 use tauri::{Emitter, WebviewWindow};
 use tokio::time;
 
-use crate::bridge::CUSTOM_PIDS_TRACKED;
+use crate::bridge::{lock_if_current, ACTIVE_OBD, CUSTOM_PIDS_TRACKED};
+
+/// Lock the session for one polling step only while it is still connected and
+/// is the active session. Any other state ends the polling task.
+fn live_session(obd: &Arc<Mutex<OBD>>) -> Option<std::sync::MutexGuard<'_, OBD>> {
+    lock_if_current(&ACTIVE_OBD, obd, OBD::is_connected)
+}
 
 macro_rules! update {
     ($win:expr, $($name:expr => $val:expr),* $(,)?) => {
@@ -51,9 +57,8 @@ fn update_card<T>(window: &WebviewWindow, name: T, scalar: Scalar)
 where
     T: Into<String> + std::fmt::Debug,
 {
-    window
-        .emit("update-card", Card::from_scalar(name, scalar))
-        .unwrap();
+    // A closed window is not a reason to abort the polling task with a panic.
+    let _ = window.emit("update-card", Card::from_scalar(name, scalar));
 }
 
 pub fn critical_frequency_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
@@ -67,10 +72,9 @@ pub fn critical_frequency_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD
                 continue;
             }
 
-            let mut obd = obd.lock().unwrap();
-            if !obd.is_connected() {
+            let Some(mut obd) = live_session(&obd) else {
                 break;
-            }
+            };
 
             let rpm = obd.rpm();
             let turbocharger_rpm = obd.turbocharger_rpm();
@@ -113,10 +117,9 @@ pub fn high_frequency_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) 
                         drivers_demand_engine_torque,
                         actual_engine_torque,
                     ) = {
-                        let mut obd = obd.lock().unwrap();
-                        if !obd.is_connected() {
+                        let Some(mut obd) = live_session(&obd) else {
                             break;
-                        }
+                        };
 
                         (
                             obd.maf_air_flow_rate(),
@@ -145,7 +148,9 @@ pub fn high_frequency_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) 
                         fuel_rail_pressure,
                         fuel_rail_gauge_pressure,
                     ) = {
-                        let mut obd = obd.lock().unwrap();
+                        let Some(mut obd) = live_session(&obd) else {
+                            break;
+                        };
                         (
                             obd.engine_load(),
                             obd.reference_engine_torque(),
@@ -172,7 +177,9 @@ pub fn high_frequency_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) 
                         timing_advance,
                         boost_guage_pressure,
                     ) = {
-                        let mut obd = obd.lock().unwrap();
+                        let Some(mut obd) = live_session(&obd) else {
+                            break;
+                        };
                         (
                             obd.cylinder_fuel_rate(),
                             obd.max_air_flow_rate_from_maf(),
@@ -198,7 +205,9 @@ pub fn high_frequency_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) 
                         abs_throttle_c,
                         accel_pedal_d,
                     ) = {
-                        let mut obd = obd.lock().unwrap();
+                        let Some(mut obd) = live_session(&obd) else {
+                            break;
+                        };
                         (
                             obd.throttle_position(),
                             obd.relative_throttle_pos(),
@@ -220,7 +229,9 @@ pub fn high_frequency_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) 
                 4 => {
                     // Cycle 5
                     let (acc_pedal_pos_e, acc_pedal_pos_f, engine_torque_data) = {
-                        let mut obd = obd.lock().unwrap();
+                        let Some(mut obd) = live_session(&obd) else {
+                            break;
+                        };
                         (
                             obd.acc_pedal_position_e(),
                             obd.acc_pedal_position_f(),
@@ -261,10 +272,9 @@ pub fn frequent_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
             match cycles {
                 0 => {
                     let (stft_bank_1, intake_air_temp, intake_manifold_abs_pressure) = {
-                        let mut obd = obd.lock().unwrap();
-                        if !obd.is_connected() {
+                        let Some(mut obd) = live_session(&obd) else {
                             break;
-                        }
+                        };
                         (
                             obd.short_term_fuel_trim(&BankNumber::Bank1),
                             obd.intake_air_temp(),
@@ -280,7 +290,9 @@ pub fn frequent_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
                 }
                 1 => {
                     let stft_bank_2 = {
-                        let mut obd = obd.lock().unwrap();
+                        let Some(mut obd) = live_session(&obd) else {
+                            break;
+                        };
                         obd.short_term_fuel_trim(&BankNumber::Bank2)
                     };
 
@@ -320,10 +332,9 @@ pub fn less_frequent_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
                         engine_oil_temp_ext,
                         engine_oil_temp_sensors,
                     ) = {
-                        let mut obd = obd.lock().unwrap();
-                        if !obd.is_connected() {
+                        let Some(mut obd) = live_session(&obd) else {
                             break;
-                        }
+                        };
                         (
                             obd.long_term_fuel_trim(&BankNumber::Bank1),
                             obd.long_term_fuel_trim(&BankNumber::Bank2),
@@ -357,7 +368,9 @@ pub fn less_frequent_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
                         catalyst_temp_b2_s1,
                         catalyst_temp_b2_s2,
                     ) = {
-                        let mut obd = obd.lock().unwrap();
+                        let Some(mut obd) = live_session(&obd) else {
+                            break;
+                        };
                         (
                             obd.commanded_egr(),
                             obd.egr_error(),
@@ -385,7 +398,9 @@ pub fn less_frequent_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
                         max_values_for,
                         fuel_injection_timing,
                     ) = {
-                        let mut obd = obd.lock().unwrap();
+                        let Some(mut obd) = live_session(&obd) else {
+                            break;
+                        };
                         (
                             obd.abs_barometric_pressure(),
                             obd.ambient_air_temp(),
@@ -412,7 +427,9 @@ pub fn less_frequent_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
                         control_mod_voltage,
                         engine_runtime,
                     ) = {
-                        let mut obd = obd.lock().unwrap();
+                        let Some(mut obd) = live_session(&obd) else {
+                            break;
+                        };
                         (
                             obd.commanded_evap_purge(),
                             obd.evap_system_vapor_pressure(),
@@ -452,10 +469,9 @@ pub fn oxygen_sensors(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
             match cycles {
                 0 => {
                     let (o2_sensor_1, o2_sensor_2, o2_sensor_3, o2_sensor_4) = {
-                        let mut obd = obd.lock().unwrap();
-                        if !obd.is_connected() {
+                        let Some(mut obd) = live_session(&obd) else {
                             break;
-                        }
+                        };
                         (
                             obd.read_oxygen_sensor(&SensorNumber::Sensor1),
                             obd.read_oxygen_sensor(&SensorNumber::Sensor2),
@@ -483,7 +499,9 @@ pub fn oxygen_sensors(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
                         o2_sensor_af_ratio_3,
                         o2_sensor_af_ratio_4,
                     ) = {
-                        let mut obd = obd.lock().unwrap();
+                        let Some(mut obd) = live_session(&obd) else {
+                            break;
+                        };
                         (
                             obd.read_oxygen_sensor_abcd(&SensorNumber::Sensor1),
                             obd.read_oxygen_sensor_abcd(&SensorNumber::Sensor2),
@@ -506,7 +524,9 @@ pub fn oxygen_sensors(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
                 }
                 2 => {
                     let (o2_sensor_5, o2_sensor_6, o2_sensor_7, o2_sensor_8) = {
-                        let mut obd = obd.lock().unwrap();
+                        let Some(mut obd) = live_session(&obd) else {
+                            break;
+                        };
                         (
                             obd.read_oxygen_sensor(&SensorNumber::Sensor5),
                             obd.read_oxygen_sensor(&SensorNumber::Sensor6),
@@ -534,7 +554,9 @@ pub fn oxygen_sensors(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
                         o2_sensor_af_ratio_7,
                         o2_sensor_af_ratio_8,
                     ) = {
-                        let mut obd = obd.lock().unwrap();
+                        let Some(mut obd) = live_session(&obd) else {
+                            break;
+                        };
                         (
                             obd.read_oxygen_sensor_abcd(&SensorNumber::Sensor5),
                             obd.read_oxygen_sensor_abcd(&SensorNumber::Sensor6),
@@ -573,8 +595,12 @@ pub fn custom_pid_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
             }
 
             {
-                let mut obd = obd.lock().unwrap();
-                let pids = CUSTOM_PIDS_TRACKED.lock().unwrap();
+                let Some(mut obd) = live_session(&obd) else {
+                    break;
+                };
+                let Ok(pids) = CUSTOM_PIDS_TRACKED.lock() else {
+                    break;
+                };
                 for pid in pids.values() {
                     let response = obd.query(Command::new_arb(&pid.command));
                     if let Ok(scalar) =
@@ -593,7 +619,9 @@ pub fn once_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
     let window = Arc::clone(window);
     let obd = Arc::clone(obd);
     spawn(async move {
-        let mut obd = obd.lock().unwrap();
+        let Some(mut obd) = live_session(&obd) else {
+            return;
+        };
         let warm_ups = obd.warm_ups_since_codes_cleared();
         let dist_since = obd.distance_traveled_since_codes_cleared();
         let dist_with = obd.distance_traveled_with_mil();
