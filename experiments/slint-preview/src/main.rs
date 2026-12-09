@@ -3788,6 +3788,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         let now = Instant::now();
         let native_changed = timer_native.borrow_mut().poll();
+        // F23.01: the connection itself can start the identification. The
+        // notice is only set when a connection completes, so this runs once.
+        let just_connected = native_changed
+            && timer_native.borrow().notice() == DiagnosticSessionNotice::ConnectedNeedsProbe;
+        if just_connected
+            && ui.get_identify_after_connect()
+            && vehicle_scan.borrow().state() != ScanState::Running
+        {
+            let started = vehicle_scan
+                .borrow_mut()
+                .start(&mut timer_native.borrow_mut(), now);
+            if started.is_ok() {
+                cache_rows.borrow_mut().clear();
+                ui.set_capability_cache_status("".into());
+                ui.set_vehicle_scan_status_key(VehicleScanStatus::Running);
+            }
+        }
         let scan_advanced = vehicle_scan
             .borrow_mut()
             .advance(&mut timer_native.borrow_mut(), now);

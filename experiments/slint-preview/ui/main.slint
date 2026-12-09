@@ -384,6 +384,7 @@ export component PreviewWindow inherits Window {
     in property <string> vehicle-scan-age-value: "";
     in property <[OemRow]> vehicle-scan-rows: [];
     in-out property <bool> remember-capabilities: false;
+    in-out property <bool> identify-after-connect: false;
     in property <string> capability-cache-status: "";
     in property <string> recording-entry-count: "0";
     in property <string> recording-non-empty-response-count: "0";
@@ -2114,6 +2115,12 @@ export component PreviewWindow inherits Window {
                         Text {
                             text: root.vehicle-scan-status-text(root.vehicle-scan-status-key);
                             wrap: word-wrap;
+                        }
+                        CheckBox {
+                            text: @tr("Identify the vehicle automatically after connecting");
+                            checked <=> root.identify-after-connect;
+                            enabled: root.workbench-page == 3;
+                            accessible-label: self.text;
                         }
                         CheckBox {
                             text: @tr("Remember standard capabilities on this computer");

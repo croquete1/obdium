@@ -1081,3 +1081,6 @@ msgstr "Códigos de avaria confirmados"
 
 msgid "No confirmed trouble codes reported"
 msgstr "Nenhum código de avaria confirmado comunicado"
+
+msgid "Identify the vehicle automatically after connecting"
+msgstr "Identificar o veículo automaticamente depois de ligar"
