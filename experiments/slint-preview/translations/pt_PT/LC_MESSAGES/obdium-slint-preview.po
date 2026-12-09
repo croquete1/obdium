@@ -1072,3 +1072,6 @@ msgstr "Não foi possível usar a memória de capacidades; o diagnóstico contin
 
 msgid "Remembered capabilities were too old and were replaced"
 msgstr "As capacidades guardadas eram demasiado antigas e foram substituídas"
+
+msgid "OEM profiles changed since last time; remembered capabilities replaced"
+msgstr "Os perfis OEM mudaram desde a última vez; as capacidades guardadas foram substituídas"

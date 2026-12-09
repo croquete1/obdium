@@ -1823,7 +1823,11 @@ fn recording_error_status(error: RecordingImportError) -> UiStatus {
 
 /// Compare a completed scan with remembered capabilities, then remember it.
 /// Only called after the user opted in. Errors never block the diagnosis.
-fn remember_capabilities(scan: &VehicleScan, path: &std::path::Path) -> Vec<OemRow> {
+fn remember_capabilities(
+    scan: &VehicleScan,
+    package: Option<&OemPackage>,
+    path: &std::path::Path,
+) -> Vec<OemRow> {
     let report = scan.report();
     let (Some(vin), Some(protocol)) = (report.vin(), report.protocol) else {
         return Vec::new();
@@ -1832,6 +1836,7 @@ fn remember_capabilities(scan: &VehicleScan, path: &std::path::Path) -> Vec<OemR
         Ok(cache) => cache,
         Err(_) => return vec![oem_profiles::row(OemRowKind::CacheUnavailable, "", "")],
     };
+    cache.set_profiles(package.map_or("", OemPackage::registry_hash));
     let seen_at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs());
@@ -1847,6 +1852,7 @@ fn remember_capabilities(scan: &VehicleScan, path: &std::path::Path) -> Vec<OemR
                 CacheComparison::Unchanged => OemRowKind::CacheUnchanged,
                 CacheComparison::Changed => OemRowKind::CacheChanged,
                 CacheComparison::Expired => OemRowKind::CacheExpired,
+                CacheComparison::ProfilesChanged => OemRowKind::CacheProfilesChanged,
             };
             oem_profiles::row(kind, &diagnostic_view::source_text(source), "")
         })
@@ -3785,7 +3791,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             && vehicle_scan.borrow().state() == ScanState::Complete
             && ui.get_remember_capabilities()
         {
-            *cache_rows.borrow_mut() = remember_capabilities(&vehicle_scan.borrow(), &cache_path);
+            let package = oem_package.borrow();
+            let package = package.as_ref().or(built_in_package.as_ref());
+            *cache_rows.borrow_mut() =
+                remember_capabilities(&vehicle_scan.borrow(), package, &cache_path);
         }
         let age_refresh_due = {
             let session = timer_native.borrow();

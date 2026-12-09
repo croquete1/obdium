@@ -18,6 +18,7 @@ pub const BUILT_IN_REGISTRY: &[u8] = include_bytes!("../data/oem-registry.json")
 /// A registry and its definition files, indexed by their content hash.
 pub struct OemPackage {
     registry: OemRegistry,
+    registry_hash: String,
     definitions: BTreeMap<String, Vec<u8>>,
 }
 
@@ -151,11 +152,17 @@ impl OemPackage {
     pub fn new(registry: &[u8], definitions: Vec<Vec<u8>>) -> Result<Self, RegistryError> {
         Ok(Self {
             registry: OemRegistry::from_json(registry)?,
+            registry_hash: sha256_hex(registry),
             definitions: definitions
                 .into_iter()
                 .map(|bytes| (sha256_hex(&bytes), bytes))
                 .collect(),
         })
+    }
+
+    /// SHA-256 of the registry this package was built from.
+    pub fn registry_hash(&self) -> &str {
+        &self.registry_hash
     }
 
     /// Select the profile of one ECU from session evidence. Selecting a profile

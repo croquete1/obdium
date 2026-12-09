@@ -20,4 +20,4 @@ State: IN_PROGRESS (partial). Issue: #161. Stacked on #167.
 - Off by default. Each completed identification compares with the memory and shows new, unchanged or changed per ECU; every session still probes.
 - An invalid file is reported and left unchanged. Writes use a unique temporary file and a rename. "Forget remembered capabilities" empties the memory.
 - Observations older than 180 days are reported as expired and replaced. The file format is versioned; another version is rejected and left unchanged.
-- Not done: invalidation when an OEM profile changes.
+- Each entry records the hash of the OEM profile registry in use. A different registry replaces the entry and says so.

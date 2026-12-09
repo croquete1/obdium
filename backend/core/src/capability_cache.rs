@@ -32,6 +32,8 @@ pub enum CacheComparison {
     Unchanged,
     /// The remembered entry was older than `MAX_AGE_SECS` and was replaced.
     Expired,
+    /// The OEM profile registry changed since then; the entry was replaced.
+    ProfilesChanged,
     /// Different support than before: the remembered entry is replaced.
     Changed,
 }
@@ -52,6 +54,9 @@ struct Entry {
     ecu: String,
     pids: Vec<u8>,
     seen_at: u64,
+    /// Hash of the OEM profile registry in use when this was seen.
+    #[serde(default)]
+    profiles: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -64,6 +69,7 @@ struct File1 {
 #[derive(Debug, Default)]
 pub struct CapabilityCache {
     entries: Vec<Entry>,
+    profiles: String,
 }
 
 fn vehicle_key(vin: &str) -> String {
@@ -88,6 +94,8 @@ impl Entry {
             && (1..=9).contains(&self.protocol)
             && (5..=14).contains(&self.ecu.len())
             && self.pids.len() <= 256
+            && self.profiles.len() <= 64
+            && self.profiles.bytes().all(|byte| byte.is_ascii_hexdigit())
     }
 }
 
@@ -105,6 +113,7 @@ impl CapabilityCache {
         }
         Ok(Self {
             entries: file.entries,
+            profiles: String::new(),
         })
     }
 
@@ -149,6 +158,11 @@ impl CapabilityCache {
         Ok(result?)
     }
 
+    /// Name the OEM profile registry in use, as a SHA-256 hex digest.
+    pub fn set_profiles(&mut self, registry_hash: &str) {
+        self.profiles = registry_hash.to_owned();
+    }
+
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
@@ -175,7 +189,14 @@ impl CapabilityCache {
                 Some(entry) if now.saturating_sub(entry.seen_at) > MAX_AGE_SECS => {
                     entry.pids = pids;
                     entry.seen_at = now;
+                    entry.profiles = self.profiles.clone();
                     CacheComparison::Expired
+                }
+                Some(entry) if entry.profiles != self.profiles => {
+                    entry.pids = pids;
+                    entry.seen_at = now;
+                    entry.profiles = self.profiles.clone();
+                    CacheComparison::ProfilesChanged
                 }
                 Some(entry) if entry.pids == pids => {
                     entry.seen_at = now;
@@ -193,6 +214,7 @@ impl CapabilityCache {
                         ecu: key,
                         pids,
                         seen_at: now,
+                        profiles: self.profiles.clone(),
                     });
                     CacheComparison::New
                 }
@@ -254,6 +276,19 @@ mod tests {
         let expired = cache.compare_and_store(VIN, 6, &[ecu(&[0x0c])], later);
         assert_eq!(expired, [(source, CacheComparison::Expired)]);
         let next = cache.compare_and_store(VIN, 6, &[ecu(&[0x0c])], later + 1);
+        assert_eq!(next, [(source, CacheComparison::Unchanged)]);
+    }
+
+    #[test]
+    fn a_new_profile_registry_replaces_remembered_entries() {
+        let mut cache = CapabilityCache::default();
+        let source = EcuSource::Can11(0x7e8);
+        cache.set_profiles(&"a".repeat(64));
+        cache.compare_and_store(VIN, 6, &[ecu(&[0x0c])], 1);
+        cache.set_profiles(&"b".repeat(64));
+        let changed = cache.compare_and_store(VIN, 6, &[ecu(&[0x0c])], 2);
+        assert_eq!(changed, [(source, CacheComparison::ProfilesChanged)]);
+        let next = cache.compare_and_store(VIN, 6, &[ecu(&[0x0c])], 3);
         assert_eq!(next, [(source, CacheComparison::Unchanged)]);
     }
 
