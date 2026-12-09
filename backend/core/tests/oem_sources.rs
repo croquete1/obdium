@@ -94,7 +94,10 @@ fn bundled_recording_without_vin_selects_no_profile() {
         .collect();
     assert!(recording.len() > 1000);
     let package = OemPackage::new(BUILT_IN_REGISTRY, Vec::new()).unwrap();
-    assert!(matches!(package.evaluate(&recording), Err(OfflineError::NoVin)));
+    assert!(matches!(
+        package.evaluate(&recording),
+        Err(OfflineError::NoVin)
+    ));
 }
 
 #[test]
