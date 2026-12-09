@@ -63,6 +63,10 @@ jobs:
         os: [ubuntu-24.04, windows-latest]
     env:
       CARGO_TERM_COLOR: never
+      # CI builds once per job: incremental state is never reused.
+      CARGO_INCREMENTAL: 0
+      # Smaller test binaries; panics keep file and line numbers.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     defaults:
       run:
         working-directory: backend
@@ -77,6 +81,13 @@ jobs:
           rustup default 1.100.0
           rustc --version
           cargo --version
+      # Restores compiled dependencies only (workspace crates are pruned and
+      # always rebuilt); every check below still runs in full.
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: backend -> target
+          shared-key: rust-1.100.0
       - name: Install Linux prerequisites
         if: runner.os == 'Linux'
         # Worst case 3 x (150 s + 450 s) + 2 x (150 s dpkg repair + 15 s) = 35.5 min
