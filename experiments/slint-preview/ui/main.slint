@@ -11,6 +11,20 @@ struct EcuVinRow {
     value: string,
 }
 
+export enum DtcResultKind {
+    no-validated-replies,
+    zero-codes,
+    codes,
+    no-reply,
+}
+
+struct DtcResultRow {
+    source: string,
+    codes: string,
+    omitted: string,
+    kind: DtcResultKind,
+}
+
 export enum UiStatus {
     none,
     core-disconnected,
@@ -148,7 +162,18 @@ export component PreviewWindow inherits Window {
     in property <string> live-detail: "";
     in property <string> live-chart-detail: "";
     in property <[LiveTrend]> live-trends;
-    in property <string> native-dtc-detail: "";
+    in property <bool> native-dtc-result-present: false;
+    in property <int> native-dtc-service-index: -1;
+    in property <[DtcResultRow]> native-dtc-rows;
+    in property <bool> native-dtc-age-present: false;
+    in property <string> native-dtc-age-value: "";
+    in property <bool> native-dtc-age-singular: false;
+    out property <string> native-dtc-safety-heading: root.native-dtc-result-present ? @tr("OBSERVED RESPONSE — not a complete vehicle health report") : "";
+    out property <string> native-dtc-heading: dtc-heading-text(root.native-dtc-service-index);
+    out property <int> native-dtc-row-count: root.native-dtc-rows.length;
+    out property <string> native-dtc-row-zero: root.native-dtc-rows.length > 0 ? dtc-row-text(root.native-dtc-rows[0]) : "";
+    out property <string> native-dtc-row-one: root.native-dtc-rows.length > 1 ? dtc-row-text(root.native-dtc-rows[1]) : "";
+    out property <string> native-dtc-row-two: root.native-dtc-rows.length > 2 ? dtc-row-text(root.native-dtc-rows[2]) : "";
     in property <string> readiness-detail: "";
     in property <bool> vin-read-available: false;
     in property <bool> vin-result-present: false;
@@ -162,7 +187,14 @@ export component PreviewWindow inherits Window {
     in property <int> sensor-index: -1;
     in property <string> sensor-detail: "";
     callback inspect-sensor(int);
-    in property <string> dtc-detail: "";
+    in property <int> dtc-service-index: -1;
+    in property <[DtcResultRow]> dtc-rows;
+    out property <string> dtc-example-heading: root.demo-active && root.dtc-service-index >= 0 ? @tr("SYNTHETIC EXAMPLE — not vehicle data") : "";
+    out property <string> dtc-heading: dtc-heading-text(root.dtc-service-index);
+    out property <int> dtc-row-count: root.dtc-rows.length;
+    out property <string> dtc-row-zero: root.dtc-rows.length > 0 ? dtc-row-text(root.dtc-rows[0]) : "";
+    out property <string> dtc-row-one: root.dtc-rows.length > 1 ? dtc-row-text(root.dtc-rows[1]) : "";
+    out property <string> dtc-row-two: root.dtc-rows.length > 2 ? dtc-row-text(root.dtc-rows[2]) : "";
     callback inspect-dtc(int);
     in property <bool> port-scan-available: false;
     in property <UiStatus> port-status-key: UiStatus.port-not-scanned;
@@ -178,6 +210,38 @@ export component PreviewWindow inherits Window {
     in property <UiStatus> language-status-key: UiStatus.none;
     out property <string> language-status: language-status-text(root.language-status-key);
     out property <string> localization-probe: @tr("Native desktop migration preview");
+
+    pure function dtc-heading-text(service-index: int) -> string {
+        if (service-index == 0) {
+            return @tr("Confirmed DTCs — observed responses");
+        }
+        if (service-index == 1) {
+            return @tr("Pending DTCs — observed responses");
+        }
+        if (service-index == 2) {
+            return @tr("Permanent DTCs — observed responses");
+        }
+        return "";
+    }
+
+    pure function dtc-row-text(row: DtcResultRow) -> string {
+        if (row.kind == DtcResultKind.no-validated-replies) {
+            return @tr("No validated ECU replies");
+        }
+        if (row.kind == DtcResultKind.zero-codes) {
+            return @tr("{}: Zero codes reported", row.source);
+        }
+        if (row.kind == DtcResultKind.codes) {
+            if (row.omitted == "") {
+                return @tr("{}: {}", row.source, row.codes);
+            }
+            return @tr("{}: {} (+{} more)", row.source, row.codes, row.omitted);
+        }
+        if (row.kind == DtcResultKind.no-reply) {
+            return @tr("{}: no reply", row.source);
+        }
+        return "";
+    }
 
     pure function core-status-text(status: UiStatus) -> string {
         if (status == UiStatus.core-disconnected) {
@@ -618,9 +682,25 @@ export component PreviewWindow inherits Window {
                 accessible-label: self.text;
                 clicked => { root.read-dtcs(dtc-choice.current-index - 1); }
             }
-            Text {
-                text: root.native-dtc-detail;
-                wrap: word-wrap;
+            if root.native-dtc-result-present : VerticalBox {
+                spacing: 4px;
+                Text {
+                    text: root.native-dtc-safety-heading;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: root.native-dtc-heading;
+                    wrap: word-wrap;
+                }
+                for row in root.native-dtc-rows : Text {
+                    text: root.dtc-row-text(row);
+                    wrap: word-wrap;
+                }
+                if root.native-dtc-age-present : Text {
+                    text: root.native-dtc-age-singular
+                        ? @tr("Response batch completed {} second ago", root.native-dtc-age-value)
+                        : @tr("Response batch completed {} seconds ago", root.native-dtc-age-value);
+                }
             }
             Button {
                 text: @tr("Read readiness once");
@@ -676,9 +756,20 @@ export component PreviewWindow inherits Window {
                 accessible-label: @tr("Recorded DTC category");
                 selected(value) => { root.inspect-dtc(self.current-index - 1); }
             }
-            if root.demo-active : Text {
-                text: root.dtc-detail;
-                wrap: word-wrap;
+            if root.demo-active && root.dtc-service-index >= 0 : VerticalBox {
+                spacing: 4px;
+                Text {
+                    text: root.dtc-example-heading;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: root.dtc-heading;
+                    wrap: word-wrap;
+                }
+                for row in root.dtc-rows : Text {
+                    text: root.dtc-row-text(row);
+                    wrap: word-wrap;
+                }
             }
             Button {
                 text: root.demo-active ? @tr("End synthetic demo") : @tr("Start synthetic demo");
