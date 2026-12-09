@@ -89,6 +89,10 @@ jobs:
         working-directory: backend/core
     env:
       CARGO_TERM_COLOR: never
+      # CI builds once per job: incremental state is never reused.
+      CARGO_INCREMENTAL: 0
+      # Smaller test binaries; panics keep file and line numbers.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -97,6 +101,13 @@ jobs:
         run: |
           rustup toolchain install 1.100.0 --profile minimal --component clippy
           rustup default 1.100.0
+      # Restores compiled dependencies only (workspace crates are pruned and
+      # always rebuilt); every check below still runs in full.
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: backend/core -> target
+          shared-key: rust-1.100.0
       - name: Verify locked resolution
         run: cargo metadata --locked --format-version 1 --no-deps
       - name: Install serial prerequisites only
