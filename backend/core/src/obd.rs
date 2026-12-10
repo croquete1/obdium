@@ -385,6 +385,12 @@ pub struct OBD {
 
     pub(crate) requests_path: String,
     pub(crate) record_requests: bool,
+    /// Length and identity of the JSON Lines recording after the last append
+    /// by this writer (BUG-018); `None` until the file has been validated.
+    pub(crate) recording_state: Option<crate::replay::RecordingState>,
+    /// Exclusive OS lock on `<recording>.lock`, held for the whole recording
+    /// session so only one writer appends to or rewrites a destination.
+    pub(crate) recording_lock: Option<crate::replay::RecordingLock>,
     pub(crate) replay_requests: bool,
 
     pub(crate) unit_preferences: UnitPreferences,
@@ -398,6 +404,7 @@ impl OBD {
     pub fn new() -> Self {
         Self {
             requests_path: "./data/requests.json".to_string(),
+            recording_state: None,
             ..Default::default()
         }
     }
@@ -437,7 +444,7 @@ impl OBD {
         }
 
         self.replay_requests = false;
-        self.record_requests = false;
+        self.stop_recording();
 
         let selection =
             ProtocolSelection::try_from(protocol).map_err(|_| Error::InvalidProtocol(protocol))?;
