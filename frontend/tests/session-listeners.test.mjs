@@ -9,10 +9,10 @@ import { test } from "node:test";
 const bridge = readFileSync(new URL("../../backend/src/bridge/events.rs", import.meta.url), "utf8");
 
 // Session handlers block on the adapter, so they are registered through
-// listen_blocking (BUG-010) rather than a plain window.listen.
+// listen_blocking or listen_coalesced (BUG-010) rather than window.listen.
 const registrations = (name) =>
   bridge.split(`.listen("${name}"`).length - 1 +
-  (bridge.match(new RegExp(`listen_blocking\\([^,]+,\\s*"${name}"`, "g")) ?? []).length;
+  (bridge.match(new RegExp(`listen_(?:blocking|coalesced)\\([^,]+,\\s*"${name}"`, "g")) ?? []).length;
 
 const SESSION_EVENTS = [
   "get-dtcs",
@@ -47,7 +47,7 @@ test("each session event has exactly one listener", () => {
 
 test("session handlers run off the async executor", () => {
   for (const name of [...SESSION_EVENTS, "connect-elm"]) {
-    assert.match(bridge, new RegExp(`listen_blocking\\([^,]+,\\s*"${name}"`), name);
+    assert.match(bridge, new RegExp(`listen_(?:blocking|coalesced)\\([^,]+,\\s*"${name}"`), name);
     assert.doesNotMatch(bridge, new RegExp(`\\.listen\\("${name}"`), name);
   }
 });
@@ -69,4 +69,10 @@ test("each session starts one live polling scheduler, not one thread per group",
   const threads = stats.match(/\bspawn_polling_thread\(/g) ?? [];
   assert.equal(threads.length, 1, "live polling threads per session");
   assert.match(stats, /run_poll_schedule\(/);
+});
+
+test("idempotent read requests are coalesced, not queued per click", () => {
+  for (const name of ["get-dtcs", "get-readiness-tests", "get-connection-status", "get-serial-ports"]) {
+    assert.match(bridge, new RegExp(`listen_coalesced\\([^,]+,\\s*"${name}"`), name);
+  }
 });

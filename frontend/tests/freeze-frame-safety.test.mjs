@@ -31,5 +31,5 @@ test("normal connection, scan and DTC export remain available", () => {
   assert.match(html, /id="btn-connect"/);
   assert.match(html, /id="dtc-scan-button"/);
   assert.match(html, /id="dtc-log-file"/);
-  assert.match(bridge, /listen_blocking\(window, "get-dtcs"/);
+  assert.match(bridge, /listen_coalesced\(window, "get-dtcs"/);
 });

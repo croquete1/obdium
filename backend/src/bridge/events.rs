@@ -8,7 +8,9 @@ use super::{
     dtc_scan::{build_dtc_scan, SCAN_SERVICES},
     ConnectPaylod, ConnectionStatus, Setting, VehicleInfo, VehicleInfoExtended, ACTIVE_OBD,
 };
-use crate::blocking::{dispatch_blocking, listen_blocking, spawn_polling_thread, Ticker};
+use crate::blocking::{
+    dispatch_blocking, listen_blocking, listen_coalesced, spawn_polling_thread, Ticker,
+};
 use crate::bridge::{
     activate_and_publish, install_snapshot_if_current, read_active_session, retire_if_current,
     CustomPid, SessionSnapshot, CUSTOM_PIDS_TRACKED,
@@ -87,7 +89,7 @@ pub fn listen_track_custom_pid(window: &Arc<WebviewWindow>) {
 /// Installed once per window; reads only the active session.
 fn listen_send_readiness_test(window: &Arc<WebviewWindow>) {
     let window_arc = Arc::clone(window);
-    listen_blocking(window, "get-readiness-tests", move |_payload| {
+    listen_coalesced(window, "get-readiness-tests", move || {
         PAUSE_OBD_COUNT.fetch_add(1, Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(50));
         read_active_session(
@@ -104,7 +106,7 @@ fn listen_send_readiness_test(window: &Arc<WebviewWindow>) {
 pub fn listen_send_ports(window: &Arc<WebviewWindow>) {
     let window_arc = Arc::new(window.clone());
     let window_clone = Arc::clone(&window_arc);
-    listen_blocking(&window_clone, "get-serial-ports", move |_payload| {
+    listen_coalesced(&window_clone, "get-serial-ports", move || {
         println!("sending serial ports!");
         let _ = window_arc.emit("update-serial-ports", OBD::get_open_serial_ports());
     });
@@ -381,7 +383,7 @@ fn listen_change_obd_settings(window: &Arc<WebviewWindow>) {
 
 fn listen_send_dtcs(window: &Arc<WebviewWindow>) {
     let window_arc = Arc::clone(window);
-    listen_blocking(window, "get-dtcs", move |_payload| {
+    listen_coalesced(window, "get-dtcs", move || {
         read_active_session(
             &ACTIVE_OBD,
             |obd| {
@@ -403,7 +405,7 @@ fn listen_send_dtcs(window: &Arc<WebviewWindow>) {
 /// Installed once per window; reports only the active session.
 fn listen_send_connection_status(window: &Arc<WebviewWindow>) {
     let window_arc = Arc::clone(window);
-    listen_blocking(window, "get-connection-status", move |_payload| {
+    listen_coalesced(window, "get-connection-status", move || {
         read_active_session(
             &ACTIVE_OBD,
             |obd| connection_status(obd, String::new(), obd.is_connected()),

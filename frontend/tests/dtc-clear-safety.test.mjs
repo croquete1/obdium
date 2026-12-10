@@ -27,5 +27,5 @@ test("legacy optimistic clear flow cannot dispatch or mutate the list", () => {
 test("legacy backend clear event is not registered or dispatched", () => {
   assert.doesNotMatch(bridge, /\blisten_clear_dtcs\b|["']clear-dtcs["']/);
   assert.doesNotMatch(bridge, /\.clear_trouble_codes\s*\(/);
-  assert.match(bridge, /listen_blocking\(window, "get-dtcs"/);
+  assert.match(bridge, /listen_coalesced\(window, "get-dtcs"/);
 });
