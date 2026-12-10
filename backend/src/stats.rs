@@ -9,10 +9,9 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tauri::async_runtime::spawn;
 use tauri::{Emitter, WebviewWindow};
-use tokio::time;
 
+use crate::blocking::{spawn_polling_thread, Ticker};
 use crate::bridge::{lock_if_current, ACTIVE_OBD, CUSTOM_PIDS_TRACKED};
 
 /// Lock the session for one polling step only while it is still connected and
@@ -64,10 +63,10 @@ where
 pub fn critical_frequency_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
     let window = Arc::clone(window);
     let obd = Arc::clone(obd);
-    spawn(async move {
-        let mut interval = time::interval(Duration::from_millis(500));
+    spawn_polling_thread("obd-poll-critical", move || {
+        let mut ticker = Ticker::new(Duration::from_millis(500));
         loop {
-            interval.tick().await;
+            ticker.tick();
             if PAUSE_OBD_COUNT.load(Ordering::Relaxed) > 0 {
                 continue;
             }
@@ -96,11 +95,11 @@ pub fn high_frequency_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) 
     let window = Arc::clone(window);
     let obd = Arc::clone(obd);
 
-    spawn(async move {
-        let mut interval = time::interval(Duration::from_secs(1));
+    spawn_polling_thread("obd-poll-high", move || {
+        let mut ticker = Ticker::new(Duration::from_secs(1));
         let mut cycle = 0;
         loop {
-            interval.tick().await;
+            ticker.tick();
             if PAUSE_OBD_COUNT.load(Ordering::Relaxed) > 0 {
                 continue;
             }
@@ -259,11 +258,11 @@ pub fn high_frequency_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) 
 pub fn frequent_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
     let window = Arc::clone(window);
     let obd = Arc::clone(obd);
-    spawn(async move {
-        let mut interval = time::interval(Duration::from_secs(4));
+    spawn_polling_thread("obd-poll-frequent", move || {
+        let mut ticker = Ticker::new(Duration::from_secs(4));
         let mut cycles = 0;
         loop {
-            interval.tick().await;
+            ticker.tick();
             if PAUSE_OBD_COUNT.load(Ordering::Relaxed) > 0 {
                 continue;
             }
@@ -310,11 +309,11 @@ pub fn frequent_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
 pub fn less_frequent_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
     let window = Arc::clone(window);
     let obd = Arc::clone(obd);
-    spawn(async move {
-        let mut interval = time::interval(Duration::from_secs(3));
+    spawn_polling_thread("obd-poll-less-frequent", move || {
+        let mut ticker = Ticker::new(Duration::from_secs(3));
         let mut cycles = 0;
         loop {
-            interval.tick().await;
+            ticker.tick();
             if PAUSE_OBD_COUNT.load(Ordering::Relaxed) > 0 {
                 continue;
             }
@@ -455,11 +454,11 @@ pub fn less_frequent_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
 pub fn oxygen_sensors(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
     let window = Arc::clone(window);
     let obd = Arc::clone(obd);
-    spawn(async move {
-        let mut interval = time::interval(Duration::from_secs(6));
+    spawn_polling_thread("obd-poll-oxygen", move || {
+        let mut ticker = Ticker::new(Duration::from_secs(6));
         let mut cycles = 0;
         loop {
-            interval.tick().await;
+            ticker.tick();
             if PAUSE_OBD_COUNT.load(Ordering::Relaxed) > 0 {
                 continue;
             }
@@ -586,10 +585,10 @@ pub fn oxygen_sensors(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
 pub fn custom_pid_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
     let window = Arc::clone(window);
     let obd = Arc::clone(obd);
-    spawn(async move {
-        let mut interval = time::interval(Duration::from_secs(1));
+    spawn_polling_thread("obd-poll-custom-pids", move || {
+        let mut ticker = Ticker::new(Duration::from_secs(1));
         loop {
-            interval.tick().await;
+            ticker.tick();
             if PAUSE_OBD_COUNT.load(Ordering::Relaxed) > 0 {
                 continue;
             }
@@ -618,7 +617,7 @@ pub fn once_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
     // Once calls
     let window = Arc::clone(window);
     let obd = Arc::clone(obd);
-    spawn(async move {
+    spawn_polling_thread("obd-poll-once", move || {
         let Some(mut obd) = live_session(&obd) else {
             return;
         };

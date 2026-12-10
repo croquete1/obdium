@@ -8,6 +8,7 @@ use super::{
     dtc_scan::{build_dtc_scan, SCAN_SERVICES},
     ConnectPaylod, ConnectionStatus, Setting, VehicleInfo, VehicleInfoExtended, ACTIVE_OBD,
 };
+use crate::blocking::{dispatch_blocking, listen_blocking, spawn_polling_thread, Ticker};
 use crate::bridge::{
     activate_and_publish, install_snapshot_if_current, read_active_session, retire_if_current,
     CustomPid, SessionSnapshot, CUSTOM_PIDS_TRACKED,
@@ -20,9 +21,8 @@ use obdium::{Command, PAUSE_OBD_COUNT};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::{async_runtime::spawn, WebviewWindow};
+use tauri::WebviewWindow;
 use tauri::{Emitter, Listener};
-use tokio::time::sleep;
 
 // "Listen" events
 //
@@ -87,7 +87,7 @@ pub fn listen_track_custom_pid(window: &Arc<WebviewWindow>) {
 /// Installed once per window; reads only the active session.
 fn listen_send_readiness_test(window: &Arc<WebviewWindow>) {
     let window_arc = Arc::clone(window);
-    window.listen("get-readiness-tests", move |_| {
+    listen_blocking(window, "get-readiness-tests", move |_payload| {
         PAUSE_OBD_COUNT.fetch_add(1, Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(50));
         read_active_session(
@@ -104,7 +104,7 @@ fn listen_send_readiness_test(window: &Arc<WebviewWindow>) {
 pub fn listen_send_ports(window: &Arc<WebviewWindow>) {
     let window_arc = Arc::new(window.clone());
     let window_clone = Arc::clone(&window_arc);
-    window_clone.listen("get-serial-ports", move |_| {
+    listen_blocking(&window_clone, "get-serial-ports", move |_payload| {
         println!("sending serial ports!");
         let _ = window_arc.emit("update-serial-ports", OBD::get_open_serial_ports());
     });
@@ -114,9 +114,9 @@ pub fn listen_send_ports(window: &Arc<WebviewWindow>) {
 pub fn listen_decode_vin(window: &WebviewWindow) {
     let window_arc = Arc::new(window.clone());
     let window_clone = Arc::clone(&window_arc);
-    window_clone.listen("decode-vin", move |event| {
+    listen_blocking(&window_clone, "decode-vin", move |payload| {
         // Typed input is normalised here; the core validator stays strict.
-        let typed = event.payload().replace('"', "");
+        let typed = payload.replace('"', "");
         let vin = match VIN::new(typed.trim().to_ascii_uppercase()) {
             Ok(vin) => vin,
             Err(err) => {
@@ -230,8 +230,8 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>) {
     listen_send_connection_status(window);
     listen_run_user_command(window);
 
-    window_clone.listen("connect-elm", move |event| {
-        let payload = event.payload();
+    listen_blocking(&window_clone, "connect-elm", move |payload| {
+        let payload = payload.as_str();
         let connect_payload: ConnectPaylod = match serde_json::from_str(payload) {
             Ok(p) => p,
             Err(e) => {
@@ -273,12 +273,15 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>) {
             // Live tracking data
             track_data(&window_arc, &obd);
 
-            // spawn thread to keep checking if obd disconnects
+            // Dedicated thread: waiting for the session lock can take as long
+            // as an adapter request, which must not occupy an async worker.
             let window_arc_clone = Arc::clone(&window_arc);
             let obd_clone = Arc::clone(&obd);
-            spawn(async move {
+            spawn_polling_thread("obd-disconnect-watch", move || {
+                let mut ticker = Ticker::new(Duration::from_secs(1));
+                ticker.tick();
                 loop {
-                    sleep(Duration::from_secs(1)).await;
+                    ticker.tick();
                     let Ok(obd) = obd_clone.lock() else {
                         break;
                     };
@@ -326,7 +329,7 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>) {
 /// Installed once per window. Retires whichever session is active.
 fn listen_disconnect_elm(window: &Arc<WebviewWindow>) {
     let window_arc = Arc::clone(window);
-    window.listen("disconnect-elm", move |_| {
+    listen_blocking(window, "disconnect-elm", move |_payload| {
         PAUSE_OBD_COUNT.fetch_add(1, Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(50));
 
@@ -349,8 +352,8 @@ fn listen_disconnect_elm(window: &Arc<WebviewWindow>) {
 
 /// Installed once per window; applies only to the active session.
 fn listen_change_obd_settings(window: &Arc<WebviewWindow>) {
-    window.listen("settings-changed", move |event| {
-        let setting: Setting = match serde_json::from_str(event.payload()) {
+    listen_blocking(window, "settings-changed", move |payload| {
+        let setting: Setting = match serde_json::from_str(&payload) {
             Ok(p) => p,
             Err(e) => {
                 println!("Failed to parse setting payload: {e}");
@@ -378,7 +381,7 @@ fn listen_change_obd_settings(window: &Arc<WebviewWindow>) {
 
 fn listen_send_dtcs(window: &Arc<WebviewWindow>) {
     let window_arc = Arc::clone(window);
-    window.listen("get-dtcs", move |_| {
+    listen_blocking(window, "get-dtcs", move |_payload| {
         read_active_session(
             &ACTIVE_OBD,
             |obd| {
@@ -400,7 +403,7 @@ fn listen_send_dtcs(window: &Arc<WebviewWindow>) {
 /// Installed once per window; reports only the active session.
 fn listen_send_connection_status(window: &Arc<WebviewWindow>) {
     let window_arc = Arc::clone(window);
-    window.listen("get-connection-status", move |_| {
+    listen_blocking(window, "get-connection-status", move |_payload| {
         read_active_session(
             &ACTIVE_OBD,
             |obd| connection_status(obd, String::new(), obd.is_connected()),
@@ -414,11 +417,11 @@ fn listen_send_connection_status(window: &Arc<WebviewWindow>) {
 /// Installed once per window; sends only to the session active at request time.
 fn listen_run_user_command(window: &Arc<WebviewWindow>) {
     let window_arc = Arc::clone(window);
-    window.listen("terminal-command", move |event| {
+    listen_blocking(window, "terminal-command", move |payload| {
         PAUSE_OBD_COUNT.fetch_add(1, Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(50));
 
-        let command = event.payload();
+        let command = payload.as_str();
 
         let obd_arc = {
             let active = ACTIVE_OBD.lock().unwrap();
@@ -456,8 +459,8 @@ fn listen_run_user_command(window: &Arc<WebviewWindow>) {
 
 /// Installed once per window; applies only to the active session.
 fn listen_set_unit_preferences(window: &Arc<WebviewWindow>) {
-    window.listen("set-unit-preferences", move |event| {
-        let payload = event.payload();
+    listen_blocking(window, "set-unit-preferences", move |payload| {
+        let payload = payload.as_str();
         println!("Setting unit preference to {}", payload);
         let unit_preferences: UnitPreferences = match serde_json::from_str(payload) {
             Ok(unit_preferences) => unit_preferences,
@@ -487,10 +490,14 @@ pub fn do_send_command_output(window: &Arc<WebviewWindow>, msg: String) {
 pub fn do_send_vehicle_details(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
     let obd = Arc::clone(obd);
     let window = Arc::clone(window);
-    spawn(async move {
+    dispatch_blocking(move || {
         PAUSE_OBD_COUNT.fetch_add(1, Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(4000));
-        let mut obd = obd.lock().unwrap();
+        // A poisoned session must not leave live polling paused forever.
+        let Ok(mut obd) = obd.lock() else {
+            PAUSE_OBD_COUNT.fetch_sub(1, Ordering::Relaxed);
+            return;
+        };
 
         // send the vin and vehicle details to the frontend
         match obd.get_vin() {
@@ -525,7 +532,7 @@ pub fn do_send_vehicle_details(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>
                     model,
                 };
 
-                window.emit("vehicle-details", v_info).unwrap();
+                let _ = window.emit("vehicle-details", v_info);
             }
             None => {
                 println!("error: getting vin. vin is none.");
