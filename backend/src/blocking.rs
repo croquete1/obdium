@@ -8,7 +8,10 @@
 //! or to a dedicated named thread (long-running polling loops) instead.
 
 use std::{
-    sync::Arc,
+    sync::{
+        atomic::{AtomicU8, Ordering},
+        Arc,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -36,6 +39,80 @@ where
         let handler = Arc::clone(&handler);
         dispatch_blocking(move || handler(payload));
     });
+}
+
+/// Register a listener for an idempotent read request (it carries no
+/// payload that matters, such as "read DTCs again"). Repeated requests are
+/// coalesced: at most one runs and at most one more is queued behind it, so
+/// a user clicking ten times cannot queue ten adapter transactions.
+pub(crate) fn listen_coalesced<F>(window: &Arc<WebviewWindow>, event: &'static str, handler: F)
+where
+    F: Fn() + Send + Sync + 'static,
+{
+    let coalescer = Arc::new(Coalescer::new(handler));
+    window.listen(event, move |_| coalescer.request(dispatch_blocking));
+}
+
+const IDLE: u8 = 0;
+const RUNNING: u8 = 1;
+const RERUN: u8 = 2;
+
+/// At most one run in flight plus one pending rerun of the same request.
+pub(crate) struct Coalescer<F> {
+    state: AtomicU8,
+    handler: F,
+}
+
+impl<F> Coalescer<F>
+where
+    F: Fn() + Send + Sync + 'static,
+{
+    pub(crate) fn new(handler: F) -> Self {
+        Self {
+            state: AtomicU8::new(IDLE),
+            handler,
+        }
+    }
+
+    /// Ask for a run. Starts a worker through `dispatch` only when idle;
+    /// otherwise records a single rerun and returns at once.
+    pub(crate) fn request(self: &Arc<Self>, dispatch: impl FnOnce(Box<dyn FnOnce() + Send>)) {
+        let mut current = self.state.load(Ordering::Acquire);
+        loop {
+            let next = match current {
+                IDLE => RUNNING,
+                RUNNING => RERUN,
+                _ => return,
+            };
+            match self
+                .state
+                .compare_exchange(current, next, Ordering::AcqRel, Ordering::Acquire)
+            {
+                Ok(_) if current == IDLE => break,
+                Ok(_) => return,
+                Err(actual) => current = actual,
+            }
+        }
+        let this = Arc::clone(self);
+        dispatch(Box::new(move || this.drain()));
+    }
+
+    fn drain(&self) {
+        loop {
+            // A panicking handler must not leave the request stuck as running.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (self.handler)()));
+            if self
+                .state
+                .compare_exchange(RUNNING, IDLE, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                return;
+            }
+            // The only other state is RERUN, and only this worker leaves it:
+            // serve the rerun here instead of dispatching another worker.
+            self.state.store(RUNNING, Ordering::Release);
+        }
+    }
 }
 
 /// Run a long-lived polling loop on its own named OS thread. Failing to
@@ -88,9 +165,12 @@ pub(crate) fn next_deadline(scheduled: Instant, period: Duration, now: Instant) 
 
 #[cfg(test)]
 mod tests {
-    use super::{dispatch_blocking, next_deadline};
+    use super::{dispatch_blocking, next_deadline, Coalescer};
     use std::{
-        sync::mpsc,
+        sync::{
+            atomic::{AtomicUsize, Ordering},
+            mpsc, Arc, Mutex,
+        },
         thread,
         time::{Duration, Instant},
     };
@@ -158,5 +238,80 @@ mod tests {
         // Exactly on the boundary is already late: wait a full period.
         let boundary = start + period;
         assert_eq!(next_deadline(start, period, boundary), boundary + period);
+    }
+
+    type Job = Box<dyn FnOnce() + Send>;
+
+    /// Worker dispatch that queues jobs for the test to run explicitly, so
+    /// interleavings are deterministic.
+    #[derive(Clone, Default)]
+    struct ManualPool(Arc<Mutex<Vec<Job>>>);
+
+    impl ManualPool {
+        fn dispatch(&self) -> impl FnOnce(Job) + '_ {
+            move |job| self.0.lock().unwrap().push(job)
+        }
+        fn run_all(&self) {
+            loop {
+                let Some(job) = self.0.lock().unwrap().pop() else {
+                    return;
+                };
+                job();
+            }
+        }
+        fn queued(&self) -> usize {
+            self.0.lock().unwrap().len()
+        }
+    }
+
+    #[test]
+    fn repeated_requests_while_busy_run_at_most_once_more() {
+        let runs = Arc::new(AtomicUsize::new(0));
+        let pool = ManualPool::default();
+        let pool_inside = pool.clone();
+        let counter = Arc::clone(&runs);
+        // The first run receives ten more clicks while it talks to the adapter.
+        let coalescer: Arc<Coalescer<Box<dyn Fn() + Send + Sync>>> = Arc::new_cyclic(|weak| {
+            let weak = weak.clone();
+            let handler: Box<dyn Fn() + Send + Sync> = Box::new(move || {
+                if counter.fetch_add(1, Ordering::SeqCst) == 0 {
+                    let this: Arc<Coalescer<_>> = weak.upgrade().expect("coalescer alive");
+                    for _ in 0..10 {
+                        this.request(pool_inside.dispatch());
+                    }
+                }
+            });
+            Coalescer::new(handler)
+        });
+
+        coalescer.request(pool.dispatch());
+        assert_eq!(pool.queued(), 1, "first request starts one worker");
+        pool.run_all();
+
+        assert_eq!(
+            runs.load(Ordering::SeqCst),
+            2,
+            "one run plus one coalesced rerun"
+        );
+        assert_eq!(pool.queued(), 0, "no extra workers were dispatched");
+    }
+
+    #[test]
+    fn coalescer_accepts_new_requests_after_finishing_and_after_panic() {
+        let runs = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&runs);
+        let pool = ManualPool::default();
+        let coalescer = Arc::new(Coalescer::new(move || {
+            if counter.fetch_add(1, Ordering::SeqCst) == 0 {
+                panic!("simulated failure inside a request");
+            }
+        }));
+        coalescer.request(pool.dispatch());
+        pool.run_all();
+        coalescer.request(pool.dispatch());
+        pool.run_all();
+        coalescer.request(pool.dispatch());
+        pool.run_all();
+        assert_eq!(runs.load(Ordering::SeqCst), 3);
     }
 }
