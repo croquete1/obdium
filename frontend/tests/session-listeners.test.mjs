@@ -8,6 +8,12 @@ import { test } from "node:test";
 // accumulates on every reconnect.
 const bridge = readFileSync(new URL("../../backend/src/bridge/events.rs", import.meta.url), "utf8");
 
+// Session handlers block on the adapter, so they are registered through
+// listen_blocking (BUG-010) rather than a plain window.listen.
+const registrations = (name) =>
+  bridge.split(`.listen("${name}"`).length - 1 +
+  (bridge.match(new RegExp(`listen_blocking\\([^,]+,\\s*"${name}"`, "g")) ?? []).length;
+
 const SESSION_EVENTS = [
   "get-dtcs",
   "get-readiness-tests",
@@ -19,7 +25,7 @@ const SESSION_EVENTS = [
 ];
 
 function connectHandlerBody() {
-  const start = bridge.indexOf('.listen("connect-elm"');
+  const start = bridge.search(/listen_blocking\([^,]+,\s*"connect-elm"|\.listen\("connect-elm"/);
   assert.ok(start >= 0, "connect-elm listener not found");
   const next = bridge.indexOf("\nfn ", start);
   const nextPub = bridge.indexOf("\npub fn ", start);
@@ -35,11 +41,25 @@ test("connect-elm registers no listeners", () => {
 
 test("each session event has exactly one listener", () => {
   for (const name of SESSION_EVENTS) {
-    const count = bridge.split(`.listen("${name}"`).length - 1;
-    assert.equal(count, 1, name);
+    assert.equal(registrations(name), 1, name);
+  }
+});
+
+test("session handlers run off the async executor", () => {
+  for (const name of [...SESSION_EVENTS, "connect-elm"]) {
+    assert.match(bridge, new RegExp(`listen_blocking\\([^,]+,\\s*"${name}"`), name);
+    assert.doesNotMatch(bridge, new RegExp(`\\.listen\\("${name}"`), name);
   }
 });
 
 test("no listener takes a captured connection", () => {
   assert.doesNotMatch(bridge, /fn listen_\w+\([^)]*Arc<Mutex<OBD>>/);
+});
+
+test("live polling loops and the disconnect watcher do not run on async tasks", () => {
+  const stats = readFileSync(new URL("../../backend/src/stats.rs", import.meta.url), "utf8");
+  for (const [file, source] of [["stats.rs", stats], ["events.rs", bridge]]) {
+    assert.doesNotMatch(source, /\bspawn\(async\b/, file);
+    assert.doesNotMatch(source, /\.tick\(\)\.await/, file);
+  }
 });
