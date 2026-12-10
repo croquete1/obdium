@@ -3,6 +3,7 @@
 
 mod blocking;
 mod bridge;
+mod poll_schedule;
 mod stats;
 
 use bridge::events::{
@@ -12,10 +13,7 @@ use obdium::{
     vin::{prepare_vpic_database, vpic_db_path, VpicPreparation, APP_DATA_DIR},
     OBD,
 };
-use stats::{
-    critical_frequency_calls, custom_pid_calls, frequent_calls, high_frequency_calls,
-    less_frequent_calls, once_calls, oxygen_sensors,
-};
+use stats::start_live_polling;
 
 use std::{
     io::Error,
@@ -72,13 +70,7 @@ fn try_load_vpic_database(
 }
 
 fn track_data(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
-    critical_frequency_calls(window, obd);
-    high_frequency_calls(window, obd);
-    frequent_calls(window, obd);
-    less_frequent_calls(window, obd);
-    oxygen_sensors(window, obd);
-    once_calls(window, obd);
-    custom_pid_calls(window, obd);
+    start_live_polling(window, obd);
 }
 
 fn connect_obd(window: &WebviewWindow, port: String, baud_rate: u32, protocol: u8) -> Option<OBD> {

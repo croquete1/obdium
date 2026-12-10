@@ -11,8 +11,9 @@ use std::{
 };
 use tauri::{Emitter, WebviewWindow};
 
-use crate::blocking::{spawn_polling_thread, Ticker};
-use crate::bridge::{lock_if_current, ACTIVE_OBD, CUSTOM_PIDS_TRACKED};
+use crate::blocking::spawn_polling_thread;
+use crate::bridge::{lock_if_current, CustomPid, ACTIVE_OBD, CUSTOM_PIDS_TRACKED};
+use crate::poll_schedule::{run_poll_schedule, PollJob, PollSchedule, StepOutcome};
 
 /// Lock the session for one polling step only while it is still connected and
 /// is the active session. Any other state ends the polling task.
@@ -60,566 +61,532 @@ where
     let _ = window.emit("update-card", Card::from_scalar(name, scalar));
 }
 
-pub fn critical_frequency_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
-    let window = Arc::clone(window);
+/// Start live polling for a session: one thread and one schedule for every
+/// polling group, so at most one live request is in flight per session.
+/// The schedule ends when a group finds the session retired or disconnected.
+pub fn start_live_polling(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
+    let jobs = vec![
+        critical_frequency_calls(window),
+        high_frequency_calls(window),
+        frequent_calls(window),
+        less_frequent_calls(window),
+        oxygen_sensors(window),
+        once_calls(window),
+        custom_pid_calls(window),
+    ];
     let obd = Arc::clone(obd);
-    spawn_polling_thread("obd-poll-critical", move || {
-        let mut ticker = Ticker::new(Duration::from_millis(500));
-        loop {
-            ticker.tick();
-            if PAUSE_OBD_COUNT.load(Ordering::Relaxed) > 0 {
-                continue;
-            }
-
-            let Some(mut obd) = live_session(&obd) else {
-                break;
-            };
-
-            let rpm = obd.rpm();
-            let turbocharger_rpm = obd.turbocharger_rpm();
-            let vehicle_speed = obd.vehicle_speed();
-
-            drop(obd);
-
-            update!(
-                &window,
-                "Vehicle Speed" => vehicle_speed,
-                "Engine Speed" => rpm,
-                "Turbocharger RPM" => turbocharger_rpm,
-            );
-        }
+    spawn_polling_thread("obd-live-poll", move || {
+        let schedule = PollSchedule::new(jobs, std::time::Instant::now());
+        run_poll_schedule(obd, schedule, || {
+            PAUSE_OBD_COUNT.load(Ordering::Relaxed) > 0
+        });
     });
 }
 
-pub fn high_frequency_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
+fn critical_frequency_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> {
     let window = Arc::clone(window);
-    let obd = Arc::clone(obd);
+    PollJob::every(Duration::from_millis(500), move |obd| {
+        let Some(mut obd) = live_session(obd) else {
+            return StepOutcome::Stop;
+        };
 
-    spawn_polling_thread("obd-poll-high", move || {
-        let mut ticker = Ticker::new(Duration::from_secs(1));
-        let mut cycle = 0;
-        loop {
-            ticker.tick();
-            if PAUSE_OBD_COUNT.load(Ordering::Relaxed) > 0 {
-                continue;
-            }
+        let rpm = obd.rpm();
+        let turbocharger_rpm = obd.turbocharger_rpm();
+        let vehicle_speed = obd.vehicle_speed();
 
-            cycle = (cycle + 1) % 5;
+        drop(obd);
 
-            match cycle {
-                0 => {
-                    // Cycle 1
-                    let (
-                        maf_air_flow_rate,
-                        engine_fuel_rate,
-                        engine_oil_pressure,
-                        drivers_demand_engine_torque,
-                        actual_engine_torque,
-                    ) = {
-                        let Some(mut obd) = live_session(&obd) else {
-                            break;
-                        };
-
-                        (
-                            obd.maf_air_flow_rate(),
-                            obd.engine_fuel_rate(),
-                            obd.engine_oil_pressure(),
-                            obd.drivers_demand_engine_torque(),
-                            obd.actual_engine_torque(),
-                        )
-                    };
-
-                    update!(
-                        &window,
-                        "MAF Airflow Rate" => maf_air_flow_rate,
-                        "Engine Fuel Rate" => engine_fuel_rate,
-                        "Engine Oil Pressure" => engine_oil_pressure,
-                        "Drivers Demand Engine Torque" => drivers_demand_engine_torque,
-                        "Actual Engine Torque" => actual_engine_torque,
-                    );
-                }
-                1 => {
-                    // Cycle 2
-                    let (
-                        engine_load,
-                        ref_engine_torque,
-                        fuel_pressure,
-                        fuel_rail_pressure,
-                        fuel_rail_gauge_pressure,
-                    ) = {
-                        let Some(mut obd) = live_session(&obd) else {
-                            break;
-                        };
-                        (
-                            obd.engine_load(),
-                            obd.reference_engine_torque(),
-                            obd.fuel_pressure(),
-                            obd.fuel_rail_pressure(),
-                            obd.fuel_rail_guage_pressure(),
-                        )
-                    };
-
-                    update!(
-                        &window,
-                        "Engine Load" => engine_load,
-                        "Reference Engine Torque" => ref_engine_torque,
-                        "Fuel Pressure" => fuel_pressure,
-                        "Fuel Rail Pressure" => fuel_rail_pressure,
-                        "Fuel Rail Gauge Pressure" => fuel_rail_gauge_pressure,
-                    );
-                }
-                2 => {
-                    // Cycle 3
-                    let (
-                        cylinder_fuel_rate,
-                        max_air_flow_rate_maf,
-                        timing_advance,
-                        boost_guage_pressure,
-                    ) = {
-                        let Some(mut obd) = live_session(&obd) else {
-                            break;
-                        };
-                        (
-                            obd.cylinder_fuel_rate(),
-                            obd.max_air_flow_rate_from_maf(),
-                            obd.timing_advance(),
-                            obd.boost_guage_pressure(),
-                        )
-                    };
-
-                    update!(
-                        &window,
-                        "Cylinder Fuel Rate" => cylinder_fuel_rate,
-                        "MAF Maximum Airflow Rate" => max_air_flow_rate_maf,
-                        "Timing Advance" => timing_advance,
-                        "Boost Gauge Pressure" => boost_guage_pressure,
-                    );
-                }
-                3 => {
-                    // Cycle 4
-                    let (
-                        throttle_pos,
-                        rel_throttle_pos,
-                        abs_throttle_b,
-                        abs_throttle_c,
-                        accel_pedal_d,
-                    ) = {
-                        let Some(mut obd) = live_session(&obd) else {
-                            break;
-                        };
-                        (
-                            obd.throttle_position(),
-                            obd.relative_throttle_pos(),
-                            obd.abs_throttle_position_b(),
-                            obd.abs_throttle_position_c(),
-                            obd.acc_pedal_position_d(),
-                        )
-                    };
-
-                    update!(
-                        &window,
-                        "Throttle Pos." => throttle_pos,
-                        "Relative Throttle Pos." => rel_throttle_pos,
-                        "Abs. Throttle Pos. (D)" => abs_throttle_b,
-                        "Abs. Throttle Pos. (C)" => abs_throttle_c,
-                        "Accelerator Pedal Pos. (D)" => accel_pedal_d,
-                    );
-                }
-                4 => {
-                    // Cycle 5
-                    let (acc_pedal_pos_e, acc_pedal_pos_f, engine_torque_data) = {
-                        let Some(mut obd) = live_session(&obd) else {
-                            break;
-                        };
-                        (
-                            obd.acc_pedal_position_e(),
-                            obd.acc_pedal_position_f(),
-                            obd.engine_percent_torque_data(),
-                        )
-                    };
-
-                    update!(
-                        &window,
-                        "Idle Engine Torque" => engine_torque_data.0,
-                        "Engine Point 1 Torque" => engine_torque_data.1,
-                        "Engine Point 2 Torque" => engine_torque_data.2,
-                        "Engine Point 3 Torque" => engine_torque_data.3,
-                        "Engine Point 4 Torque" => engine_torque_data.4,
-                        "Accelerator Pedal Pos. (E)" => acc_pedal_pos_e,
-                        "Accelerator Pedal Pos. (F)" => acc_pedal_pos_f,
-                    );
-                }
-                _ => unreachable!(),
-            }
-        }
-    });
+        update!(
+            &window,
+            "Vehicle Speed" => vehicle_speed,
+            "Engine Speed" => rpm,
+            "Turbocharger RPM" => turbocharger_rpm,
+        );
+        StepOutcome::Continue
+    })
 }
 
-pub fn frequent_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
+fn high_frequency_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> {
     let window = Arc::clone(window);
-    let obd = Arc::clone(obd);
-    spawn_polling_thread("obd-poll-frequent", move || {
-        let mut ticker = Ticker::new(Duration::from_secs(4));
-        let mut cycles = 0;
-        loop {
-            ticker.tick();
-            if PAUSE_OBD_COUNT.load(Ordering::Relaxed) > 0 {
-                continue;
-            }
 
-            cycles = (cycles + 1) % 2;
-            match cycles {
-                0 => {
-                    let (stft_bank_1, intake_air_temp, intake_manifold_abs_pressure) = {
-                        let Some(mut obd) = live_session(&obd) else {
-                            break;
-                        };
-                        (
-                            obd.short_term_fuel_trim(&BankNumber::Bank1),
-                            obd.intake_air_temp(),
-                            obd.intake_manifold_abs_pressure(),
-                        )
+    let mut cycle = 0;
+    PollJob::every(Duration::from_secs(1), move |obd| {
+        cycle = (cycle + 1) % 5;
+
+        match cycle {
+            0 => {
+                // Cycle 1
+                let (
+                    maf_air_flow_rate,
+                    engine_fuel_rate,
+                    engine_oil_pressure,
+                    drivers_demand_engine_torque,
+                    actual_engine_torque,
+                ) = {
+                    let Some(mut obd) = live_session(obd) else {
+                        return StepOutcome::Stop;
                     };
 
-                    update!(&window,
-                        "Short Term Fuel Trim (Bank 1)" => stft_bank_1,
-                        "Intake Air Temp." => intake_air_temp,
-                        "Intake Manifold Abs. Pressure" => intake_manifold_abs_pressure
-                    );
-                }
-                1 => {
-                    let stft_bank_2 = {
-                        let Some(mut obd) = live_session(&obd) else {
-                            break;
-                        };
-                        obd.short_term_fuel_trim(&BankNumber::Bank2)
-                    };
+                    (
+                        obd.maf_air_flow_rate(),
+                        obd.engine_fuel_rate(),
+                        obd.engine_oil_pressure(),
+                        obd.drivers_demand_engine_torque(),
+                        obd.actual_engine_torque(),
+                    )
+                };
 
-                    update!(
-                        &window,
-                        "Short Term Fuel Trim (Bank 2)" => stft_bank_2,
-                    );
-                }
-                _ => unreachable!(),
+                update!(
+                    &window,
+                    "MAF Airflow Rate" => maf_air_flow_rate,
+                    "Engine Fuel Rate" => engine_fuel_rate,
+                    "Engine Oil Pressure" => engine_oil_pressure,
+                    "Drivers Demand Engine Torque" => drivers_demand_engine_torque,
+                    "Actual Engine Torque" => actual_engine_torque,
+                );
             }
+            1 => {
+                // Cycle 2
+                let (
+                    engine_load,
+                    ref_engine_torque,
+                    fuel_pressure,
+                    fuel_rail_pressure,
+                    fuel_rail_gauge_pressure,
+                ) = {
+                    let Some(mut obd) = live_session(obd) else {
+                        return StepOutcome::Stop;
+                    };
+                    (
+                        obd.engine_load(),
+                        obd.reference_engine_torque(),
+                        obd.fuel_pressure(),
+                        obd.fuel_rail_pressure(),
+                        obd.fuel_rail_guage_pressure(),
+                    )
+                };
+
+                update!(
+                    &window,
+                    "Engine Load" => engine_load,
+                    "Reference Engine Torque" => ref_engine_torque,
+                    "Fuel Pressure" => fuel_pressure,
+                    "Fuel Rail Pressure" => fuel_rail_pressure,
+                    "Fuel Rail Gauge Pressure" => fuel_rail_gauge_pressure,
+                );
+            }
+            2 => {
+                // Cycle 3
+                let (
+                    cylinder_fuel_rate,
+                    max_air_flow_rate_maf,
+                    timing_advance,
+                    boost_guage_pressure,
+                ) = {
+                    let Some(mut obd) = live_session(obd) else {
+                        return StepOutcome::Stop;
+                    };
+                    (
+                        obd.cylinder_fuel_rate(),
+                        obd.max_air_flow_rate_from_maf(),
+                        obd.timing_advance(),
+                        obd.boost_guage_pressure(),
+                    )
+                };
+
+                update!(
+                    &window,
+                    "Cylinder Fuel Rate" => cylinder_fuel_rate,
+                    "MAF Maximum Airflow Rate" => max_air_flow_rate_maf,
+                    "Timing Advance" => timing_advance,
+                    "Boost Gauge Pressure" => boost_guage_pressure,
+                );
+            }
+            3 => {
+                // Cycle 4
+                let (throttle_pos, rel_throttle_pos, abs_throttle_b, abs_throttle_c, accel_pedal_d) = {
+                    let Some(mut obd) = live_session(obd) else {
+                        return StepOutcome::Stop;
+                    };
+                    (
+                        obd.throttle_position(),
+                        obd.relative_throttle_pos(),
+                        obd.abs_throttle_position_b(),
+                        obd.abs_throttle_position_c(),
+                        obd.acc_pedal_position_d(),
+                    )
+                };
+
+                update!(
+                    &window,
+                    "Throttle Pos." => throttle_pos,
+                    "Relative Throttle Pos." => rel_throttle_pos,
+                    "Abs. Throttle Pos. (D)" => abs_throttle_b,
+                    "Abs. Throttle Pos. (C)" => abs_throttle_c,
+                    "Accelerator Pedal Pos. (D)" => accel_pedal_d,
+                );
+            }
+            4 => {
+                // Cycle 5
+                let (acc_pedal_pos_e, acc_pedal_pos_f, engine_torque_data) = {
+                    let Some(mut obd) = live_session(obd) else {
+                        return StepOutcome::Stop;
+                    };
+                    (
+                        obd.acc_pedal_position_e(),
+                        obd.acc_pedal_position_f(),
+                        obd.engine_percent_torque_data(),
+                    )
+                };
+
+                update!(
+                    &window,
+                    "Idle Engine Torque" => engine_torque_data.0,
+                    "Engine Point 1 Torque" => engine_torque_data.1,
+                    "Engine Point 2 Torque" => engine_torque_data.2,
+                    "Engine Point 3 Torque" => engine_torque_data.3,
+                    "Engine Point 4 Torque" => engine_torque_data.4,
+                    "Accelerator Pedal Pos. (E)" => acc_pedal_pos_e,
+                    "Accelerator Pedal Pos. (F)" => acc_pedal_pos_f,
+                );
+            }
+            _ => unreachable!(),
         }
-    });
+        StepOutcome::Continue
+    })
 }
 
-pub fn less_frequent_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
+fn frequent_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> {
     let window = Arc::clone(window);
-    let obd = Arc::clone(obd);
-    spawn_polling_thread("obd-poll-less-frequent", move || {
-        let mut ticker = Ticker::new(Duration::from_secs(3));
-        let mut cycles = 0;
-        loop {
-            ticker.tick();
-            if PAUSE_OBD_COUNT.load(Ordering::Relaxed) > 0 {
-                continue;
+    let mut cycles = 0;
+    PollJob::every(Duration::from_secs(4), move |obd| {
+        cycles = (cycles + 1) % 2;
+        match cycles {
+            0 => {
+                let (stft_bank_1, intake_air_temp, intake_manifold_abs_pressure) = {
+                    let Some(mut obd) = live_session(obd) else {
+                        return StepOutcome::Stop;
+                    };
+                    (
+                        obd.short_term_fuel_trim(&BankNumber::Bank1),
+                        obd.intake_air_temp(),
+                        obd.intake_manifold_abs_pressure(),
+                    )
+                };
+
+                update!(&window,
+                    "Short Term Fuel Trim (Bank 1)" => stft_bank_1,
+                    "Intake Air Temp." => intake_air_temp,
+                    "Intake Manifold Abs. Pressure" => intake_manifold_abs_pressure
+                );
             }
-
-            cycles = (cycles + 1) % 4;
-
-            match cycles {
-                0 => {
-                    let (
-                        ltft_bank_1,
-                        ltft_bank_2,
-                        coolant_temp,
-                        coolant_temp_sensors,
-                        engine_oil_temp,
-                        engine_oil_temp_ext,
-                        engine_oil_temp_sensors,
-                    ) = {
-                        let Some(mut obd) = live_session(&obd) else {
-                            break;
-                        };
-                        (
-                            obd.long_term_fuel_trim(&BankNumber::Bank1),
-                            obd.long_term_fuel_trim(&BankNumber::Bank2),
-                            obd.coolant_temp(),
-                            obd.coolant_temp_sensors(),
-                            obd.engine_oil_temp(Service::Mode01),
-                            obd.engine_oil_temp(Service::Mode22),
-                            obd.engine_oil_temp_sensors(),
-                        )
+            1 => {
+                let stft_bank_2 = {
+                    let Some(mut obd) = live_session(obd) else {
+                        return StepOutcome::Stop;
                     };
+                    obd.short_term_fuel_trim(&BankNumber::Bank2)
+                };
 
-                    update!(
-                        &window,
-                        "Long Term Fuel Trim (Bank 1)" => ltft_bank_1,
-                        "Long Term Fuel Trim (Bank 2)" => ltft_bank_2,
-                        "Coolant Temp." => coolant_temp,
-                        "Engine Oil Temp. (Mode 22)" => engine_oil_temp_ext,
-                        "Engine Oil Temp. (Mode 01)" => engine_oil_temp,
-                        "Coolant Temp. (Sensors: A)" => coolant_temp_sensors.0,
-                        "Coolant Temp. (Sensors: B)" => coolant_temp_sensors.1,
-                        "Engine Oil Temp. (Sensors: A)" => engine_oil_temp_sensors.0,
-                        "Engine Oil Temp. (Sensors: B)" => engine_oil_temp_sensors.1,
-                    );
-                }
-                1 => {
-                    let (
-                        commanded_egr,
-                        egr_error,
-                        catalyst_temp_b1_s1,
-                        catalyst_temp_b1_s2,
-                        catalyst_temp_b2_s1,
-                        catalyst_temp_b2_s2,
-                    ) = {
-                        let Some(mut obd) = live_session(&obd) else {
-                            break;
-                        };
-                        (
-                            obd.commanded_egr(),
-                            obd.egr_error(),
-                            obd.catalyst_temp(BankNumber::Bank1, SensorNumber::Sensor1),
-                            obd.catalyst_temp(BankNumber::Bank1, SensorNumber::Sensor2),
-                            obd.catalyst_temp(BankNumber::Bank2, SensorNumber::Sensor1),
-                            obd.catalyst_temp(BankNumber::Bank2, SensorNumber::Sensor2),
-                        )
-                    };
-
-                    update!(
-                        &window,
-                        "Catalyst Temp. (Bank 1: Sensor 1)" => catalyst_temp_b1_s1,
-                        "Catalyst Temp. (Bank 1: Sensor 2)" => catalyst_temp_b1_s2,
-                        "Catalyst Temp. (Bank 2: Sensor 1)" => catalyst_temp_b2_s1,
-                        "Catalyst Temp. (Bank 2: Sensor 2)" => catalyst_temp_b2_s2,
-                        "Commanded EGR" => commanded_egr,
-                        "EGR Error" => egr_error,
-                    );
-                }
-                2 => {
-                    let (
-                        barometric_pressure,
-                        ambient_air_temp,
-                        max_values_for,
-                        fuel_injection_timing,
-                    ) = {
-                        let Some(mut obd) = live_session(&obd) else {
-                            break;
-                        };
-                        (
-                            obd.abs_barometric_pressure(),
-                            obd.ambient_air_temp(),
-                            obd.max_values_for(),
-                            obd.fuel_injection_timing(),
-                        )
-                    };
-
-                    update!(
-                        &window,
-                        "Absolute Barometric Pressure" => barometric_pressure,
-                        "Ambient Air Temp." => ambient_air_temp,
-                        "Fuel Injection Timing" => fuel_injection_timing,
-                        "Maximum AFR Value" => max_values_for.0,
-                        "Maximum O2 Sensor Voltage" => max_values_for.1,
-                        "Maximum O2 Sensor Current" => max_values_for.2,
-                        "Maximum Intake Abs. Pressure" => max_values_for.3,
-                    );
-                }
-                3 => {
-                    let (
-                        commanded_evap_purge,
-                        evap_sys_vapor_pressure,
-                        control_mod_voltage,
-                        engine_runtime,
-                    ) = {
-                        let Some(mut obd) = live_session(&obd) else {
-                            break;
-                        };
-                        (
-                            obd.commanded_evap_purge(),
-                            obd.evap_system_vapor_pressure(),
-                            obd.control_module_voltage(),
-                            obd.engine_runtime(),
-                        )
-                    };
-
-                    update!(
-                        &window,
-                        "Commanded EVAP Purge" => commanded_evap_purge,
-                        "EVAP System Vapor Pressure" =>evap_sys_vapor_pressure,
-                        "Control Module Voltage" => control_mod_voltage,
-                        "Engine Runtime (Session)" => engine_runtime,
-                    );
-                }
-                _ => unreachable!(),
+                update!(
+                    &window,
+                    "Short Term Fuel Trim (Bank 2)" => stft_bank_2,
+                );
             }
+            _ => unreachable!(),
         }
-    });
+        StepOutcome::Continue
+    })
 }
 
-pub fn oxygen_sensors(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
+fn less_frequent_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> {
     let window = Arc::clone(window);
-    let obd = Arc::clone(obd);
-    spawn_polling_thread("obd-poll-oxygen", move || {
-        let mut ticker = Ticker::new(Duration::from_secs(6));
-        let mut cycles = 0;
-        loop {
-            ticker.tick();
-            if PAUSE_OBD_COUNT.load(Ordering::Relaxed) > 0 {
-                continue;
+    let mut cycles = 0;
+    PollJob::every(Duration::from_secs(3), move |obd| {
+        cycles = (cycles + 1) % 4;
+
+        match cycles {
+            0 => {
+                let (
+                    ltft_bank_1,
+                    ltft_bank_2,
+                    coolant_temp,
+                    coolant_temp_sensors,
+                    engine_oil_temp,
+                    engine_oil_temp_ext,
+                    engine_oil_temp_sensors,
+                ) = {
+                    let Some(mut obd) = live_session(obd) else {
+                        return StepOutcome::Stop;
+                    };
+                    (
+                        obd.long_term_fuel_trim(&BankNumber::Bank1),
+                        obd.long_term_fuel_trim(&BankNumber::Bank2),
+                        obd.coolant_temp(),
+                        obd.coolant_temp_sensors(),
+                        obd.engine_oil_temp(Service::Mode01),
+                        obd.engine_oil_temp(Service::Mode22),
+                        obd.engine_oil_temp_sensors(),
+                    )
+                };
+
+                update!(
+                    &window,
+                    "Long Term Fuel Trim (Bank 1)" => ltft_bank_1,
+                    "Long Term Fuel Trim (Bank 2)" => ltft_bank_2,
+                    "Coolant Temp." => coolant_temp,
+                    "Engine Oil Temp. (Mode 22)" => engine_oil_temp_ext,
+                    "Engine Oil Temp. (Mode 01)" => engine_oil_temp,
+                    "Coolant Temp. (Sensors: A)" => coolant_temp_sensors.0,
+                    "Coolant Temp. (Sensors: B)" => coolant_temp_sensors.1,
+                    "Engine Oil Temp. (Sensors: A)" => engine_oil_temp_sensors.0,
+                    "Engine Oil Temp. (Sensors: B)" => engine_oil_temp_sensors.1,
+                );
             }
-
-            cycles = (cycles + 1) % 4;
-
-            match cycles {
-                0 => {
-                    let (o2_sensor_1, o2_sensor_2, o2_sensor_3, o2_sensor_4) = {
-                        let Some(mut obd) = live_session(&obd) else {
-                            break;
-                        };
-                        (
-                            obd.read_oxygen_sensor(&SensorNumber::Sensor1),
-                            obd.read_oxygen_sensor(&SensorNumber::Sensor2),
-                            obd.read_oxygen_sensor(&SensorNumber::Sensor3),
-                            obd.read_oxygen_sensor(&SensorNumber::Sensor4),
-                        )
+            1 => {
+                let (
+                    commanded_egr,
+                    egr_error,
+                    catalyst_temp_b1_s1,
+                    catalyst_temp_b1_s2,
+                    catalyst_temp_b2_s1,
+                    catalyst_temp_b2_s2,
+                ) = {
+                    let Some(mut obd) = live_session(obd) else {
+                        return StepOutcome::Stop;
                     };
+                    (
+                        obd.commanded_egr(),
+                        obd.egr_error(),
+                        obd.catalyst_temp(BankNumber::Bank1, SensorNumber::Sensor1),
+                        obd.catalyst_temp(BankNumber::Bank1, SensorNumber::Sensor2),
+                        obd.catalyst_temp(BankNumber::Bank2, SensorNumber::Sensor1),
+                        obd.catalyst_temp(BankNumber::Bank2, SensorNumber::Sensor2),
+                    )
+                };
 
-                    update!(
-                        &window,
-                        "O2 Sensor (1) Voltage (1)" => o2_sensor_1.0,
-                        "O2 Sensor (1) STFT" => o2_sensor_1.1,
-                        "O2 Sensor (2) Voltage (1)" => o2_sensor_2.0,
-                        "O2 Sensor (2) STFT" => o2_sensor_2.1,
-                        "O2 Sensor (3) Voltage (1)" => o2_sensor_3.0,
-                        "O2 Sensor (3) STFT" => o2_sensor_3.1,
-                        "O2 Sensor (4) Voltage (1)" => o2_sensor_4.0,
-                        "O2 Sensor (4) STFT" => o2_sensor_4.1,
-                    );
-                }
-                1 => {
-                    let (
-                        o2_sensor_af_ratio_1,
-                        o2_sensor_af_ratio_2,
-                        o2_sensor_af_ratio_3,
-                        o2_sensor_af_ratio_4,
-                    ) = {
-                        let Some(mut obd) = live_session(&obd) else {
-                            break;
-                        };
-                        (
-                            obd.read_oxygen_sensor_abcd(&SensorNumber::Sensor1),
-                            obd.read_oxygen_sensor_abcd(&SensorNumber::Sensor2),
-                            obd.read_oxygen_sensor_abcd(&SensorNumber::Sensor3),
-                            obd.read_oxygen_sensor_abcd(&SensorNumber::Sensor4),
-                        )
-                    };
-
-                    update!(
-                        &window,
-                        "O2 Sensor (1) AFR" => o2_sensor_af_ratio_1.0,
-                        "O2 Sensor (1) Voltage (2)" => o2_sensor_af_ratio_1.1,
-                        "O2 Sensor (2) AFR" => o2_sensor_af_ratio_2.0,
-                        "O2 Sensor (2) Voltage (2)" => o2_sensor_af_ratio_2.1,
-                        "O2 Sensor (3) AFR" => o2_sensor_af_ratio_3.0,
-                        "O2 Sensor (3) Voltage (2)" => o2_sensor_af_ratio_3.1,
-                        "O2 Sensor (4) AFR" => o2_sensor_af_ratio_4.0,
-                        "O2 Sensor (4) Voltage (2)" => o2_sensor_af_ratio_4.1,
-                    );
-                }
-                2 => {
-                    let (o2_sensor_5, o2_sensor_6, o2_sensor_7, o2_sensor_8) = {
-                        let Some(mut obd) = live_session(&obd) else {
-                            break;
-                        };
-                        (
-                            obd.read_oxygen_sensor(&SensorNumber::Sensor5),
-                            obd.read_oxygen_sensor(&SensorNumber::Sensor6),
-                            obd.read_oxygen_sensor(&SensorNumber::Sensor7),
-                            obd.read_oxygen_sensor(&SensorNumber::Sensor8),
-                        )
-                    };
-
-                    update!(
-                        &window,
-                        "O2 Sensor (5) Voltage (1)" => o2_sensor_5.0,
-                        "O2 Sensor (5) STFT" => o2_sensor_5.1,
-                        "O2 Sensor (6) Voltage (1)" => o2_sensor_6.0,
-                        "O2 Sensor (6) STFT" => o2_sensor_6.1,
-                        "O2 Sensor (7) Voltage (1)" => o2_sensor_7.0,
-                        "O2 Sensor (7) STFT" => o2_sensor_7.1,
-                        "O2 Sensor (8) Voltage (1)" => o2_sensor_8.0,
-                        "O2 Sensor (8) STFT" => o2_sensor_8.1,
-                    );
-                }
-                3 => {
-                    let (
-                        o2_sensor_af_ratio_5,
-                        o2_sensor_af_ratio_6,
-                        o2_sensor_af_ratio_7,
-                        o2_sensor_af_ratio_8,
-                    ) = {
-                        let Some(mut obd) = live_session(&obd) else {
-                            break;
-                        };
-                        (
-                            obd.read_oxygen_sensor_abcd(&SensorNumber::Sensor5),
-                            obd.read_oxygen_sensor_abcd(&SensorNumber::Sensor6),
-                            obd.read_oxygen_sensor_abcd(&SensorNumber::Sensor7),
-                            obd.read_oxygen_sensor_abcd(&SensorNumber::Sensor8),
-                        )
-                    };
-
-                    update!(
-                        &window,
-                            "O2 Sensor (5) AFR" => o2_sensor_af_ratio_5.0,
-                            "O2 Sensor (5) Voltage (2)" => o2_sensor_af_ratio_5.1,
-                            "O2 Sensor (6) AFR" => o2_sensor_af_ratio_6.0,
-                            "O2 Sensor (6) Voltage (2)" => o2_sensor_af_ratio_6.1,
-                            "O2 Sensor (7) AFR" => o2_sensor_af_ratio_7.0,
-                            "O2 Sensor (7) Voltage (2)" => o2_sensor_af_ratio_7.1,
-                            "O2 Sensor (8) AFR" => o2_sensor_af_ratio_8.0,
-                            "O2 Sensor (8) Voltage (2)" => o2_sensor_af_ratio_8.1,
-                    );
-                }
-                _ => unreachable!(),
+                update!(
+                    &window,
+                    "Catalyst Temp. (Bank 1: Sensor 1)" => catalyst_temp_b1_s1,
+                    "Catalyst Temp. (Bank 1: Sensor 2)" => catalyst_temp_b1_s2,
+                    "Catalyst Temp. (Bank 2: Sensor 1)" => catalyst_temp_b2_s1,
+                    "Catalyst Temp. (Bank 2: Sensor 2)" => catalyst_temp_b2_s2,
+                    "Commanded EGR" => commanded_egr,
+                    "EGR Error" => egr_error,
+                );
             }
+            2 => {
+                let (barometric_pressure, ambient_air_temp, max_values_for, fuel_injection_timing) = {
+                    let Some(mut obd) = live_session(obd) else {
+                        return StepOutcome::Stop;
+                    };
+                    (
+                        obd.abs_barometric_pressure(),
+                        obd.ambient_air_temp(),
+                        obd.max_values_for(),
+                        obd.fuel_injection_timing(),
+                    )
+                };
+
+                update!(
+                    &window,
+                    "Absolute Barometric Pressure" => barometric_pressure,
+                    "Ambient Air Temp." => ambient_air_temp,
+                    "Fuel Injection Timing" => fuel_injection_timing,
+                    "Maximum AFR Value" => max_values_for.0,
+                    "Maximum O2 Sensor Voltage" => max_values_for.1,
+                    "Maximum O2 Sensor Current" => max_values_for.2,
+                    "Maximum Intake Abs. Pressure" => max_values_for.3,
+                );
+            }
+            3 => {
+                let (
+                    commanded_evap_purge,
+                    evap_sys_vapor_pressure,
+                    control_mod_voltage,
+                    engine_runtime,
+                ) = {
+                    let Some(mut obd) = live_session(obd) else {
+                        return StepOutcome::Stop;
+                    };
+                    (
+                        obd.commanded_evap_purge(),
+                        obd.evap_system_vapor_pressure(),
+                        obd.control_module_voltage(),
+                        obd.engine_runtime(),
+                    )
+                };
+
+                update!(
+                    &window,
+                    "Commanded EVAP Purge" => commanded_evap_purge,
+                    "EVAP System Vapor Pressure" =>evap_sys_vapor_pressure,
+                    "Control Module Voltage" => control_mod_voltage,
+                    "Engine Runtime (Session)" => engine_runtime,
+                );
+            }
+            _ => unreachable!(),
         }
-    });
+        StepOutcome::Continue
+    })
 }
 
-pub fn custom_pid_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
+fn oxygen_sensors(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> {
     let window = Arc::clone(window);
-    let obd = Arc::clone(obd);
-    spawn_polling_thread("obd-poll-custom-pids", move || {
-        let mut ticker = Ticker::new(Duration::from_secs(1));
-        loop {
-            ticker.tick();
-            if PAUSE_OBD_COUNT.load(Ordering::Relaxed) > 0 {
-                continue;
-            }
+    let mut cycles = 0;
+    PollJob::every(Duration::from_secs(6), move |obd| {
+        cycles = (cycles + 1) % 4;
 
+        match cycles {
+            0 => {
+                let (o2_sensor_1, o2_sensor_2, o2_sensor_3, o2_sensor_4) = {
+                    let Some(mut obd) = live_session(obd) else {
+                        return StepOutcome::Stop;
+                    };
+                    (
+                        obd.read_oxygen_sensor(&SensorNumber::Sensor1),
+                        obd.read_oxygen_sensor(&SensorNumber::Sensor2),
+                        obd.read_oxygen_sensor(&SensorNumber::Sensor3),
+                        obd.read_oxygen_sensor(&SensorNumber::Sensor4),
+                    )
+                };
+
+                update!(
+                    &window,
+                    "O2 Sensor (1) Voltage (1)" => o2_sensor_1.0,
+                    "O2 Sensor (1) STFT" => o2_sensor_1.1,
+                    "O2 Sensor (2) Voltage (1)" => o2_sensor_2.0,
+                    "O2 Sensor (2) STFT" => o2_sensor_2.1,
+                    "O2 Sensor (3) Voltage (1)" => o2_sensor_3.0,
+                    "O2 Sensor (3) STFT" => o2_sensor_3.1,
+                    "O2 Sensor (4) Voltage (1)" => o2_sensor_4.0,
+                    "O2 Sensor (4) STFT" => o2_sensor_4.1,
+                );
+            }
+            1 => {
+                let (
+                    o2_sensor_af_ratio_1,
+                    o2_sensor_af_ratio_2,
+                    o2_sensor_af_ratio_3,
+                    o2_sensor_af_ratio_4,
+                ) = {
+                    let Some(mut obd) = live_session(obd) else {
+                        return StepOutcome::Stop;
+                    };
+                    (
+                        obd.read_oxygen_sensor_abcd(&SensorNumber::Sensor1),
+                        obd.read_oxygen_sensor_abcd(&SensorNumber::Sensor2),
+                        obd.read_oxygen_sensor_abcd(&SensorNumber::Sensor3),
+                        obd.read_oxygen_sensor_abcd(&SensorNumber::Sensor4),
+                    )
+                };
+
+                update!(
+                    &window,
+                    "O2 Sensor (1) AFR" => o2_sensor_af_ratio_1.0,
+                    "O2 Sensor (1) Voltage (2)" => o2_sensor_af_ratio_1.1,
+                    "O2 Sensor (2) AFR" => o2_sensor_af_ratio_2.0,
+                    "O2 Sensor (2) Voltage (2)" => o2_sensor_af_ratio_2.1,
+                    "O2 Sensor (3) AFR" => o2_sensor_af_ratio_3.0,
+                    "O2 Sensor (3) Voltage (2)" => o2_sensor_af_ratio_3.1,
+                    "O2 Sensor (4) AFR" => o2_sensor_af_ratio_4.0,
+                    "O2 Sensor (4) Voltage (2)" => o2_sensor_af_ratio_4.1,
+                );
+            }
+            2 => {
+                let (o2_sensor_5, o2_sensor_6, o2_sensor_7, o2_sensor_8) = {
+                    let Some(mut obd) = live_session(obd) else {
+                        return StepOutcome::Stop;
+                    };
+                    (
+                        obd.read_oxygen_sensor(&SensorNumber::Sensor5),
+                        obd.read_oxygen_sensor(&SensorNumber::Sensor6),
+                        obd.read_oxygen_sensor(&SensorNumber::Sensor7),
+                        obd.read_oxygen_sensor(&SensorNumber::Sensor8),
+                    )
+                };
+
+                update!(
+                    &window,
+                    "O2 Sensor (5) Voltage (1)" => o2_sensor_5.0,
+                    "O2 Sensor (5) STFT" => o2_sensor_5.1,
+                    "O2 Sensor (6) Voltage (1)" => o2_sensor_6.0,
+                    "O2 Sensor (6) STFT" => o2_sensor_6.1,
+                    "O2 Sensor (7) Voltage (1)" => o2_sensor_7.0,
+                    "O2 Sensor (7) STFT" => o2_sensor_7.1,
+                    "O2 Sensor (8) Voltage (1)" => o2_sensor_8.0,
+                    "O2 Sensor (8) STFT" => o2_sensor_8.1,
+                );
+            }
+            3 => {
+                let (
+                    o2_sensor_af_ratio_5,
+                    o2_sensor_af_ratio_6,
+                    o2_sensor_af_ratio_7,
+                    o2_sensor_af_ratio_8,
+                ) = {
+                    let Some(mut obd) = live_session(obd) else {
+                        return StepOutcome::Stop;
+                    };
+                    (
+                        obd.read_oxygen_sensor_abcd(&SensorNumber::Sensor5),
+                        obd.read_oxygen_sensor_abcd(&SensorNumber::Sensor6),
+                        obd.read_oxygen_sensor_abcd(&SensorNumber::Sensor7),
+                        obd.read_oxygen_sensor_abcd(&SensorNumber::Sensor8),
+                    )
+                };
+
+                update!(
+                    &window,
+                        "O2 Sensor (5) AFR" => o2_sensor_af_ratio_5.0,
+                        "O2 Sensor (5) Voltage (2)" => o2_sensor_af_ratio_5.1,
+                        "O2 Sensor (6) AFR" => o2_sensor_af_ratio_6.0,
+                        "O2 Sensor (6) Voltage (2)" => o2_sensor_af_ratio_6.1,
+                        "O2 Sensor (7) AFR" => o2_sensor_af_ratio_7.0,
+                        "O2 Sensor (7) Voltage (2)" => o2_sensor_af_ratio_7.1,
+                        "O2 Sensor (8) AFR" => o2_sensor_af_ratio_8.0,
+                        "O2 Sensor (8) Voltage (2)" => o2_sensor_af_ratio_8.1,
+                );
+            }
+            _ => unreachable!(),
+        }
+        StepOutcome::Continue
+    })
+}
+
+fn custom_pid_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> {
+    let window = Arc::clone(window);
+    PollJob::every(Duration::from_secs(1), move |obd| {
+        // Copy the tracked list so add/remove requests never wait behind
+        // adapter I/O. A poisoned list only skips custom PIDs this round;
+        // it must not end the session's other polling groups.
+        let pids: Vec<CustomPid> = match CUSTOM_PIDS_TRACKED.lock() {
+            Ok(pids) => pids.values().cloned().collect(),
+            Err(_) => return StepOutcome::Continue,
+        };
+        if pids.is_empty() {
+            return StepOutcome::Continue;
+        }
+        let Some(mut obd) = live_session(obd) else {
+            return StepOutcome::Stop;
+        };
+        for pid in &pids {
+            let response = obd.query(Command::new_arb(&pid.command));
+            if let Ok(scalar) = obd.calculate_dynamic_equation(&pid.equation, &pid.unit, &response)
             {
-                let Some(mut obd) = live_session(&obd) else {
-                    break;
-                };
-                let Ok(pids) = CUSTOM_PIDS_TRACKED.lock() else {
-                    break;
-                };
-                for pid in pids.values() {
-                    let response = obd.query(Command::new_arb(&pid.command));
-                    if let Ok(scalar) =
-                        obd.calculate_dynamic_equation(&pid.equation, &pid.unit, &response)
-                    {
-                        update!(&window, &pid.name => scalar);
-                    }
-                }
+                update!(&window, &pid.name => scalar);
             }
         }
-    });
+        StepOutcome::Continue
+    })
 }
 
-pub fn once_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
+fn once_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> {
     // Once calls
     let window = Arc::clone(window);
-    let obd = Arc::clone(obd);
-    spawn_polling_thread("obd-poll-once", move || {
-        let Some(mut obd) = live_session(&obd) else {
-            return;
+    PollJob::once(move |obd| {
+        let Some(mut obd) = live_session(obd) else {
+            return StepOutcome::Stop;
         };
         let warm_ups = obd.warm_ups_since_codes_cleared();
         let dist_since = obd.distance_traveled_since_codes_cleared();
@@ -641,7 +608,8 @@ pub fn once_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
                 "Ethanol Fuel Percentage" => ethanol_fuel_percent,
                 "Engine Oil Life" => engine_oil_life,
         );
-    });
+        StepOutcome::Continue
+    })
 }
 
 #[cfg(test)]
