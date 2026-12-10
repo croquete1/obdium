@@ -77,7 +77,7 @@ impl Ticker {
     }
 }
 
-fn next_deadline(scheduled: Instant, period: Duration, now: Instant) -> Instant {
+pub(crate) fn next_deadline(scheduled: Instant, period: Duration, now: Instant) -> Instant {
     let on_schedule = scheduled + period;
     if on_schedule > now {
         on_schedule

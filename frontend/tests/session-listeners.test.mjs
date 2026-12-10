@@ -63,3 +63,10 @@ test("live polling loops and the disconnect watcher do not run on async tasks", 
     assert.doesNotMatch(source, /\.tick\(\)\.await/, file);
   }
 });
+
+test("each session starts one live polling scheduler, not one thread per group", () => {
+  const stats = readFileSync(new URL("../../backend/src/stats.rs", import.meta.url), "utf8");
+  const threads = stats.match(/\bspawn_polling_thread\(/g) ?? [];
+  assert.equal(threads.length, 1, "live polling threads per session");
+  assert.match(stats, /run_poll_schedule\(/);
+});
