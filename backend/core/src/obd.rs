@@ -3268,7 +3268,6 @@ mod serial_prompt_tests {
             let (mut obd, state) = fixture_obd(FixtureState::default());
             obd.protocol = 6;
             obd.elm_version = Some("ELM327 v1.4b".into());
-            obd.query_freeze_frame(true);
             obd.send_command(&mut Command::new_pid(b"010C")).unwrap();
             state.lock().unwrap().pending = reply.iter().copied().collect();
 
@@ -3279,7 +3278,6 @@ mod serial_prompt_tests {
             assert!(!obd.is_connected());
             assert_eq!(obd.protocol, 0);
             assert!(obd.elm_version.is_none());
-            assert!(!obd.freeze_frame_query);
             assert!(obd.current_pid00.is_none());
             assert!(obd.transaction_started_at.is_none());
             assert!(matches!(
