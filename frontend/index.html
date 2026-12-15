@@ -765,6 +765,17 @@
         <div id="settings-header" class="screen-label">PREFERENCES</div>
         <div class="connection-details">CONFIGURE SAVED SETTINGS, OPTIONS, AND PREFERENCES</div>
 
+        <section aria-labelledby="legacy-preferences-export-heading">
+          <h2 id="legacy-preferences-export-heading" class="screen-label">SLINT MIGRATION</h2>
+          <p class="connection-details">
+            Export an allowlisted snapshot for explicit import in the Slint preview. It includes saved connection preferences, but no VIN, logs, or recordings. Slint does not auto-connect from imported preferences.
+          </p>
+          <button type="button" class="btn" id="legacy-preferences-export">
+            EXPORT PREFERENCES FOR SLINT
+          </button>
+          <p id="legacy-preferences-export-status" role="status" aria-live="polite"></p>
+        </section>
+
         <div style="display: flex">
           <div>
             <div class="screen-label" style="margin-bottom: 8px">LOGGING</div>
