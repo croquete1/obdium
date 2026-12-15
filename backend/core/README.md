@@ -1,5 +1,17 @@
 # Diagnostic core extraction candidate — F22.03
 
+## Recording rollback copy
+
+Recordings written by the append-only JSON Lines writer can be exported to the
+legacy JSON-array format before rolling back to an older application build.
+The exporter writes a separate new file, refuses to overwrite an existing
+destination, enforces the 16 MiB limit, and leaves the source untouched. It
+rejects an incomplete final entry instead of silently dropping it.
+
+```sh
+cargo run --manifest-path backend/core/Cargo.toml --locked --example export_legacy_recording -- data/requests.json data/requests.legacy.json
+```
+
 Canonical source location for the diagnostic library. The legacy desktop package compiles `core/src/lib.rs` as its library target, and the native Slint preview depends on this package by path. Both consumers compile the same Rust sources; this crate has no Tauri or Slint dependency. Its package name `obdium-core-probe` remains in use by the preview manifest and lockfile. Changing that package identity is a separate Cargo migration. The dependency guard requires the core's declarations to exist in the desktop manifest while permitting desktop-only dependencies.
 
 Run `cargo test --locked` from this directory. Actual platform CI, resource lookup, production session ownership and installation acceptance remain required. No hardware or release validation is claimed. Historical feasibility evidence follows (paths refer to the old layout).
