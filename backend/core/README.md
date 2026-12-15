@@ -28,7 +28,7 @@ Two integration tests exercise the existing disconnected constructor and missing
 
 The first Linux run generated a candidate lockfile using Cargo. The exact verified lock is now committed; subsequent checks require --locked across Windows/Linux/macOS. No release until dependency/security/license review. Workflow verifies the actual normal/build dependency closure contains no Tauri, WebView or Slint crates. It does not prove the whole future binary is GUI-independent.
 
-Next after independent governance approval and integration of existing protocol fixes: replace the temporary manifest with one canonical core package, typed resource roots, explicit session ownership, and a native UI consumer. Avoid duplicating dependencies and data. No performance claim. 
+Next after independent governance approval and integration of existing protocol fixes: replace the temporary manifest with one canonical core package, typed resource roots, explicit session ownership, and a native UI consumer. Avoid duplicating dependencies and data. No performance claim.
 
 ## Locked core baseline — 2026-11-27
 
