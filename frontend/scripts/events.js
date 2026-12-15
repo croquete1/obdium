@@ -10,6 +10,7 @@ import {
 } from "./features.js";
 import { runConnectionQueries } from "./connection-lifecycle.mjs";
 import { replaceReadinessSnapshot, readinessLabels } from "./readiness-state.mjs";
+import { validateDtcScan, describeDtcScan } from "./dtc-scan.mjs";
 import {
   saveConnectionConfig,
   updateUnitConversionDropdowns,
@@ -145,6 +146,12 @@ function clearPidCatalog() {
   document.getElementById("pid-list-header").textContent = "VIEW PIDS (UNAVAILABLE)";
 }
 
+// Rows belong to one connection; never show them after a connection boundary.
+function clearDtcDisplay() {
+  document.getElementById("dtc-list").replaceChildren();
+  document.getElementById("dtc-header").textContent = "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)";
+}
+
 listen("connection-status", async (event) => {
   const protocolDropdown = document.getElementById("protocol-menu");
   const protocolSelected = document.getElementById("protocol-selected");
@@ -165,6 +172,7 @@ listen("connection-status", async (event) => {
     window.connected = true;
     replaceReadinessSnapshot([]);
     document.getElementById("readiness-tests-list").replaceChildren();
+    clearDtcDisplay();
     clearPidCatalog();
     const generation = ++connectionGeneration;
     resumeGraphTracking();
@@ -229,6 +237,7 @@ listen("connection-status", async (event) => {
     window.connected = false;
     replaceReadinessSnapshot([]);
     document.getElementById("readiness-tests-list").replaceChildren();
+    clearDtcDisplay();
     clearPidCatalog();
     connectionGeneration++;
     stopGraphTracking();
@@ -338,54 +347,55 @@ listen("update-pids", (event) => {
 const dtcList = document.getElementById("dtc-list");
 const dtcHeader = document.getElementById("dtc-header");
 
-listen("update-dtcs", (event) => {
-  const dtcs = event.payload;
-  if (!dtcs) {
-    dtcHeader.textContent = "DIAGNOSTIC TROUBLE CODES (0)";
-    return;
-  }
-
-  dtcHeader.textContent = "DIAGNOSTIC TROUBLE CODES (" + dtcs.length + ")";
-
-  // clear dtc list
-  dtcList.innerHTML = ``;
-
-  for (const troubleCode of dtcs) {
-    const description = troubleCode.permanant
-      ? troubleCode.description + " [PERMANANT CODE]"
-      : troubleCode.description + " [PENDING CODE]";
-
-    let dtcRow = document.createElement("div");
-    dtcRow.className = "info-row";
-    dtcRow.style = "height: 60px; position: relative;";
-    dtcRow.innerHTML = `
-          <div class="category" id="dtc-category" style="font-size: 40px; font-weight: 900; margin-left: 6px; min-width: 70px; text-align: center; display: inline-block;">
-              ${troubleCode.category}
-          </div>
+const DTC_ROW_TEMPLATE = `
+          <div class="category" id="dtc-category" style="font-size: 40px; font-weight: 900; margin-left: 6px; min-width: 70px; text-align: center; display: inline-block;"></div>
           <div class="name" style="display: inline-block; vertical-align: top;">
-              <span class="name" id="dtc-name" style="font-size: 25px; font-weight: 700;">${troubleCode.name}</span>
-              <div class="name" id="dtc-location" style="color: #BDBDBD; font-size: 15px; margin-top: -5px; font-weight: 600;">
-              ${troubleCode.location}
-              </div>
+              <span class="name" id="dtc-name" style="font-size: 25px; font-weight: 700;"></span>
+              <div class="name" id="dtc-location" style="color: #BDBDBD; font-size: 15px; margin-top: -5px; font-weight: 600;"></div>
           </div>
-          
           <svg xmlns="http://www.w3.org/2000/svg" width="40" height="30" viewBox="0 0 24 24" fill="none"
               stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"
               style="margin-left: 190px; position: absolute; top: 50%; transform: translateY(-50%);">
               <path d="M5 12h14" />
               <path d="m12 5 7 7-7 7" />
           </svg>
-          
           <div class="name" id="dtc-description"
-              style="position: absolute; color: #BDBDBD; left: 240px; top: 0; bottom: 0; max-width: 600px; overflow-wrap: break-word; display: flex; align-items: center; height: 100%;">
-              ${description}
-          </div>
+              style="position: absolute; color: #BDBDBD; left: 240px; top: 0; bottom: 0; max-width: 600px; overflow-wrap: break-word; display: flex; align-items: center; height: 100%;"></div>
           `;
 
-    dtcList.appendChild(dtcRow);
-  }
+// Static markup only; vehicle and database text is assigned as literal text.
+function createDtcRow(row) {
+  const dtcRow = document.createElement("div");
+  dtcRow.className = "info-row";
+  dtcRow.style = "height: 60px; position: relative;";
+  dtcRow.innerHTML = DTC_ROW_TEMPLATE;
+  dtcRow.querySelector("#dtc-category").textContent = row.category;
+  dtcRow.querySelector("#dtc-name").textContent = row.name;
+  dtcRow.querySelector("#dtc-location").textContent = row.location;
+  dtcRow.querySelector("#dtc-description").textContent = row.description;
+  return dtcRow;
+}
 
-  if (window.autoSaveCodes) {
+listen("update-dtcs", (event) => {
+  if (!window.connected) return;
+  const scan = validateDtcScan(event?.payload);
+  if (!scan) {
+    clearDtcDisplay();
+    addNotification("TROUBLE CODES", "Received an invalid trouble code result.");
+    return;
+  }
+  const { rows, header, complete, failed } = describeDtcScan(scan);
+  // Build the whole batch before exposing any row or count to export.
+  dtcList.replaceChildren(...rows.map(createDtcRow));
+  dtcHeader.textContent = header;
+  addNotification(
+    "TROUBLE CODES",
+    failed ? "Trouble code read failed for at least one service."
+      : complete ? "Trouble code scan completed."
+        : "Trouble code scan completed with services that returned no data.",
+  );
+
+  if (window.autoSaveCodes && complete) {
     exportDtcs(true);
   }
 });
