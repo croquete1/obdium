@@ -183,6 +183,32 @@ struct ParsedRecording {
     valid_len: usize,
 }
 
+/// A parsed recording and whether an incomplete final JSON Lines entry was
+/// skipped. Consumers that display a summary can surface partial recovery
+/// without duplicating the framing rules used by replay.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecordingReadResult {
+    entries: Vec<Value>,
+    incomplete_final_entry: bool,
+}
+
+impl RecordingReadResult {
+    /// Valid entries from the legacy array or JSON Lines recording.
+    pub fn entries(&self) -> &[Value] {
+        &self.entries
+    }
+
+    /// Consumes the result and returns its valid entries.
+    pub fn into_entries(self) -> Vec<Value> {
+        self.entries
+    }
+
+    /// Whether a truncated, unterminated final JSON Lines entry was skipped.
+    pub fn has_incomplete_final_entry(&self) -> bool {
+        self.incomplete_final_entry
+    }
+}
+
 /// Parses a recording in either format: the legacy JSON array or JSON Lines
 /// (one object per line). Blank content is an empty recording. In JSON Lines,
 /// only a final line without a terminating newline, after at least one valid
@@ -240,11 +266,22 @@ fn parse_recording_parts(contents: &[u8]) -> Result<ParsedRecording, String> {
     }
 }
 
+/// Parses a recording in either format and reports whether a torn final line
+/// was skipped. Public so that every consumer shares the same format and
+/// recovery rules.
+pub fn parse_recording_with_status(contents: &[u8]) -> Result<RecordingReadResult, String> {
+    let parsed = parse_recording_parts(contents)?;
+    Ok(RecordingReadResult {
+        entries: parsed.entries,
+        incomplete_final_entry: parsed.valid_len < contents.len(),
+    })
+}
+
 /// Parses a recording in either format (legacy JSON array or JSON Lines),
-/// ignoring only a torn final line. Public so that every consumer of
-/// recordings shares one reader for both formats.
+/// ignoring only a torn final line. Use `parse_recording_with_status` when the
+/// caller needs to tell the user that an incomplete final entry was skipped.
 pub fn parse_recording(contents: &[u8]) -> Result<Vec<Value>, String> {
-    parse_recording_parts(contents).map(|parsed| parsed.entries)
+    parse_recording_with_status(contents).map(RecordingReadResult::into_entries)
 }
 
 /// Exports a complete recording as the legacy JSON array format for a
@@ -1181,6 +1218,20 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn shared_reader_reports_when_it_skips_a_torn_final_entry() {
+        let valid = r#"{"request":"ATZ","request_type":"ATCommand","response":"ELM327"}"#;
+        let torn = format!("{valid}\n{{\"request\":");
+        let parsed = parse_recording_with_status(torn.as_bytes()).unwrap();
+        assert_eq!(parsed.entries().len(), 1);
+        assert!(parsed.has_incomplete_final_entry());
+
+        for complete in [format!("{valid}\n"), format!("[{valid}]")] {
+            let parsed = parse_recording_with_status(complete.as_bytes()).unwrap();
+            assert!(!parsed.has_incomplete_final_entry());
+        }
     }
 
     #[test]
