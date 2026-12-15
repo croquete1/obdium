@@ -1737,6 +1737,35 @@ mod tests {
     }
 
     #[test]
+    fn disconnect_invalidates_snapshot_before_the_next_session() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request": "ATI", "request_type": "ATCommand", "response": "first session"}
+        ]));
+        let path = root.join("requests.json");
+        let request = Command::new_at(b"ATI");
+        assert_eq!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("first session")
+        );
+
+        fs::write(
+            &path,
+            serde_json::to_vec(&json!([
+                {"request": "ATI", "request_type": "ATCommand", "response": "next session"}
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        obd.disconnect();
+
+        assert_eq!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("next session")
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn recorded_no_data_and_missing_response_are_distinct() {
         let (root, mut obd) = replay_fixture(json!([
             {"request": "010C", "request_type": "PIDCommand", "response": "NO DATA\r"}
