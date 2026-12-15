@@ -22,7 +22,7 @@ pub mod pid_support;
 pub mod preview_services;
 pub mod protocol;
 pub mod readiness;
-mod replay;
+pub mod replay;
 mod response;
 pub mod runtime_paths;
 pub mod scalar;
