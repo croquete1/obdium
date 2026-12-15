@@ -54,15 +54,12 @@ class CargoCacheIsolationTests(unittest.TestCase):
     def test_shared_key_reuse_is_rejected(self):
         root = Path(__file__).resolve().parents[2]
         workflows = {
-            path: (root / path).read_text(encoding="utf-8").replace(
-                f"shared-key: rust-1.100.0-{suffix}",
-                "shared-key: rust-1.100.0-shared",
+            path: re.sub(
+                r"(?m)^(          shared-key: ).+$",
+                r"\1rust-shared",
+                (root / path).read_text(encoding="utf-8"),
             )
-            for path, suffix in (
-                (".github/workflows/ci.yml", "tauri"),
-                (".github/workflows/core-probe.yml", "core"),
-                (".github/workflows/slint-preview.yml", "slint"),
-            )
+            for path in WORKSPACES
         }
         self.assertIn(
             "Cargo cache shared-key values must be unique per workspace",
