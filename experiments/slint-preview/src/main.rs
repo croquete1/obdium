@@ -271,6 +271,15 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     {
         return Err(io::Error::other("PT-PT dynamic status smoke failed"));
     }
+    ui.set_recording_status_key(UiStatus::RecordingPartiallyImported);
+    if ui.get_recording_status().as_str()
+        != "Resumo da gravação importado; uma última entrada incompleta foi ignorada."
+    {
+        return Err(io::Error::other(
+            "PT-PT partial recording status smoke failed",
+        ));
+    }
+    ui.set_recording_status_key(UiStatus::RecordingImported);
     ui.set_native_status_key(UiStatus::NativeUnresolvedLiveScale);
     if ui.get_native_status().as_str()
         != "A medição está indisponível até ser verificada a escala específica da ECU."
@@ -315,6 +324,14 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
             != "Entries with empty response: 1"
     {
         return Err(io::Error::other("English dynamic status smoke failed"));
+    }
+    ui.set_recording_status_key(UiStatus::RecordingPartiallyImported);
+    if ui.get_recording_status().as_str()
+        != "Recording summary imported; an incomplete final entry was skipped."
+    {
+        return Err(io::Error::other(
+            "English partial recording status smoke failed",
+        ));
     }
     ui.set_native_status_key(UiStatus::NativeUnresolvedLiveScale);
     if ui.get_native_status().as_str()
@@ -2869,7 +2886,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         match recording::import_recording(&path) {
             Ok(summary) => {
-                render_recording_summary(&ui, Some(summary), UiStatus::RecordingImported)
+                let status = if summary.incomplete_final_entry {
+                    UiStatus::RecordingPartiallyImported
+                } else {
+                    UiStatus::RecordingImported
+                };
+                render_recording_summary(&ui, Some(summary), status);
             }
             Err(error) => render_recording_summary(&ui, None, recording_error_status(error)),
         }
