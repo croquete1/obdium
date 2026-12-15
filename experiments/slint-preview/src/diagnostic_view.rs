@@ -542,60 +542,149 @@ pub(crate) fn observed_dtc_detail(read: &DtcRead) -> String {
     )
 }
 
-fn availability_text(availability: MonitorAvailability) -> &'static str {
-    match availability {
-        MonitorAvailability::Supported => "supported",
-        MonitorAvailability::Unsupported => "unsupported",
-        MonitorAvailability::Unknown => "unknown",
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReadinessDisplayStatus {
+    Observed,
+    NoData,
+    Unsupported,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReadinessDisplayKind {
+    NoValidatedReplies,
+    EcuSummary,
+    Monitor,
+    NoReply,
+    PidUnsupported,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReadinessMonitorName {
+    Components,
+    FuelSystem,
+    Misfire,
+    EgrVvtSystem,
+    OxygenSensorHeater,
+    OxygenSensor,
+    GasolineParticulateFilter,
+    SecondaryAirSystem,
+    EvaporativeSystem,
+    HeatedCatalyst,
+    Catalyst,
+    ParticulateMatterFilter,
+    ExhaustGasSensor,
+    Reserved,
+    BoostPressure,
+    NoxScrMonitor,
+    NmhcCatalyst,
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ReadinessDisplayRow {
+    pub source: String,
+    pub dtc_count: String,
+    pub mil_on: bool,
+    pub monitor: ReadinessMonitorName,
+    pub availability: MonitorAvailability,
+    pub completeness: MonitorCompleteness,
+    pub kind: ReadinessDisplayKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ReadinessDisplay {
+    pub status: ReadinessDisplayStatus,
+    pub rows: Vec<ReadinessDisplayRow>,
+}
+
+fn readiness_monitor_name(name: &str) -> ReadinessMonitorName {
+    match name {
+        "Components" => ReadinessMonitorName::Components,
+        "Fuel System" => ReadinessMonitorName::FuelSystem,
+        "Misfire" => ReadinessMonitorName::Misfire,
+        "EGR and/or VVT System" => ReadinessMonitorName::EgrVvtSystem,
+        "Oxygen Sensor Heater" => ReadinessMonitorName::OxygenSensorHeater,
+        "Oxygen Sensor" => ReadinessMonitorName::OxygenSensor,
+        "Gasoline Particulate Filter" => ReadinessMonitorName::GasolineParticulateFilter,
+        "Secondary Air System" => ReadinessMonitorName::SecondaryAirSystem,
+        "Evaporative System" => ReadinessMonitorName::EvaporativeSystem,
+        "Heated Catalyst" => ReadinessMonitorName::HeatedCatalyst,
+        "Catalyst" => ReadinessMonitorName::Catalyst,
+        "PM filter monitoring" => ReadinessMonitorName::ParticulateMatterFilter,
+        "Exhaust Gas Sensor" => ReadinessMonitorName::ExhaustGasSensor,
+        "Reserved" => ReadinessMonitorName::Reserved,
+        "Boost Pressure" => ReadinessMonitorName::BoostPressure,
+        "NOx/SCR Monitor" => ReadinessMonitorName::NoxScrMonitor,
+        "NMHC Catalyst" => ReadinessMonitorName::NmhcCatalyst,
+        _ => ReadinessMonitorName::Unknown,
     }
 }
 
-fn completeness_text(completeness: MonitorCompleteness) -> &'static str {
-    match completeness {
-        MonitorCompleteness::Complete => "complete",
-        MonitorCompleteness::Incomplete => "incomplete",
-        MonitorCompleteness::NotApplicable => "not applicable",
-        MonitorCompleteness::Unknown => "unknown",
-    }
-}
-
-pub(crate) fn observed_readiness_detail(read: &ReadinessRead) -> String {
-    let title = match read.status {
-        ReadinessReadStatus::Observed => {
-            "OBSERVED MODE 01 PID 01 — per-ECU readiness, not a vehicle-wide guarantee"
-        }
-        ReadinessReadStatus::NoData => "NO DATA — the adapter returned no readiness response",
-        ReadinessReadStatus::Unsupported => {
-            "UNSUPPORTED — no probed ECU advertised PID 01; no request was sent"
-        }
+pub(crate) fn readiness_display(read: &ReadinessRead) -> ReadinessDisplay {
+    let status = match read.status {
+        ReadinessReadStatus::Observed => ReadinessDisplayStatus::Observed,
+        ReadinessReadStatus::NoData => ReadinessDisplayStatus::NoData,
+        ReadinessReadStatus::Unsupported => ReadinessDisplayStatus::Unsupported,
     };
-    let mut lines = vec![title.to_owned()];
+    let mut rows = Vec::new();
     if read.replies.is_empty() && read.status == ReadinessReadStatus::Observed {
-        lines.push("No validated ECU readiness replies".into());
+        rows.push(ReadinessDisplayRow {
+            source: String::new(),
+            dtc_count: String::new(),
+            mil_on: false,
+            monitor: ReadinessMonitorName::Unknown,
+            availability: MonitorAvailability::Unknown,
+            completeness: MonitorCompleteness::Unknown,
+            kind: ReadinessDisplayKind::NoValidatedReplies,
+        });
     }
     for reply in &read.replies {
-        let mil = if reply.mil_on { "ON" } else { "OFF" };
-        lines.push(format!(
-            "{}: MIL {mil}; reported DTC count {}",
-            source_text(reply.source),
-            reply.reported_dtc_count
-        ));
-        for monitor in reply.monitors {
-            lines.push(format!(
-                "  {}: {}, {}",
-                monitor.name,
-                availability_text(monitor.availability),
-                completeness_text(monitor.completeness)
-            ));
-        }
+        rows.push(ReadinessDisplayRow {
+            source: source_text(reply.source),
+            dtc_count: reply.reported_dtc_count.to_string(),
+            mil_on: reply.mil_on,
+            monitor: ReadinessMonitorName::Unknown,
+            availability: MonitorAvailability::Unknown,
+            completeness: MonitorCompleteness::Unknown,
+            kind: ReadinessDisplayKind::EcuSummary,
+        });
+        rows.extend(reply.monitors.iter().map(|monitor| ReadinessDisplayRow {
+            source: source_text(reply.source),
+            dtc_count: String::new(),
+            mil_on: false,
+            monitor: readiness_monitor_name(monitor.name),
+            availability: monitor.availability,
+            completeness: monitor.completeness,
+            kind: ReadinessDisplayKind::Monitor,
+        }));
     }
-    for &source in &read.missing_sources {
-        lines.push(format!("{}: no reply", source_text(source)));
-    }
-    for &source in &read.unsupported_sources {
-        lines.push(format!("{}: PID 01 unsupported", source_text(source)));
-    }
-    lines.join("\n")
+    rows.extend(
+        read.missing_sources
+            .iter()
+            .map(|&source| ReadinessDisplayRow {
+                source: source_text(source),
+                dtc_count: String::new(),
+                mil_on: false,
+                monitor: ReadinessMonitorName::Unknown,
+                availability: MonitorAvailability::Unknown,
+                completeness: MonitorCompleteness::Unknown,
+                kind: ReadinessDisplayKind::NoReply,
+            }),
+    );
+    rows.extend(
+        read.unsupported_sources
+            .iter()
+            .map(|&source| ReadinessDisplayRow {
+                source: source_text(source),
+                dtc_count: String::new(),
+                mil_on: false,
+                monitor: ReadinessMonitorName::Unknown,
+                availability: MonitorAvailability::Unknown,
+                completeness: MonitorCompleteness::Unknown,
+                kind: ReadinessDisplayKind::PidUnsupported,
+            }),
+    );
+    ReadinessDisplay { status, rows }
 }
 
 pub(crate) struct SensorChoice {
@@ -909,7 +998,7 @@ mod tests {
     }
 
     #[test]
-    fn readiness_detail_keeps_zero_mil_and_monitor_states_per_ecu() {
+    fn readiness_display_keeps_mil_dtc_and_monitor_states_per_ecu() {
         let read = ReadinessRead {
             status: ReadinessReadStatus::Observed,
             replies: obdium::readiness::decode_can_readiness_transaction(
@@ -919,28 +1008,81 @@ mod tests {
             missing_sources: vec![EcuSource::Can11(0x7E9)],
             unsupported_sources: vec![EcuSource::Can11(0x7EA)],
         };
-        let text = observed_readiness_detail(&read);
-        assert!(text.starts_with("OBSERVED MODE 01 PID 01"));
-        assert!(text.contains("CAN 7E8: MIL OFF; reported DTC count 0"));
-        assert!(text.contains("Misfire: supported, complete"));
-        assert!(text.contains("CAN 7E9: no reply"));
-        assert!(text.contains("CAN 7EA: PID 01 unsupported"));
-        assert!(!text.contains("MIL ON"));
+        let display = readiness_display(&read);
+        assert_eq!(display.status, ReadinessDisplayStatus::Observed);
+        assert_eq!(display.rows.len(), 14);
+        assert_eq!(display.rows[0].kind, ReadinessDisplayKind::EcuSummary);
+        assert_eq!(display.rows[0].source, "CAN 7E8");
+        assert_eq!(display.rows[0].dtc_count, "0");
+        assert!(!display.rows[0].mil_on);
+        assert_eq!(display.rows[3].kind, ReadinessDisplayKind::Monitor);
+        assert_eq!(display.rows[3].monitor, ReadinessMonitorName::Misfire);
+        assert_eq!(display.rows[3].availability, MonitorAvailability::Supported);
+        assert_eq!(display.rows[3].completeness, MonitorCompleteness::Complete);
+        assert_eq!(display.rows[12].kind, ReadinessDisplayKind::NoReply);
+        assert_eq!(display.rows[12].source, "CAN 7E9");
+        assert_eq!(display.rows[13].kind, ReadinessDisplayKind::PidUnsupported);
+        assert_eq!(display.rows[13].source, "CAN 7EA");
     }
 
     #[test]
-    fn readiness_no_data_never_displays_zero_or_complete_state() {
+    fn readiness_no_data_has_no_ecu_summary_or_monitor_states() {
         let read = ReadinessRead {
             status: ReadinessReadStatus::NoData,
             replies: Vec::new(),
             missing_sources: vec![EcuSource::Can11(0x7E8)],
             unsupported_sources: Vec::new(),
         };
-        let text = observed_readiness_detail(&read);
-        assert!(text.starts_with("NO DATA"));
-        assert!(text.contains("CAN 7E8: no reply"));
-        assert!(!text.contains("reported DTC count 0"));
-        assert!(!text.contains("complete"));
+        let display = readiness_display(&read);
+        assert_eq!(display.status, ReadinessDisplayStatus::NoData);
+        assert_eq!(display.rows.len(), 1);
+        assert_eq!(display.rows[0].kind, ReadinessDisplayKind::NoReply);
+        assert_eq!(display.rows[0].source, "CAN 7E8");
+        assert_eq!(display.rows[0].dtc_count, "");
+        assert!(!display.rows[0].mil_on);
+        assert_eq!(display.rows[0].availability, MonitorAvailability::Unknown);
+        assert_eq!(display.rows[0].completeness, MonitorCompleteness::Unknown);
+    }
+
+    #[test]
+    fn readiness_monitor_names_map_to_localizable_variants() {
+        for (name, expected) in [
+            ("Components", ReadinessMonitorName::Components),
+            ("Fuel System", ReadinessMonitorName::FuelSystem),
+            ("Misfire", ReadinessMonitorName::Misfire),
+            ("EGR and/or VVT System", ReadinessMonitorName::EgrVvtSystem),
+            (
+                "Oxygen Sensor Heater",
+                ReadinessMonitorName::OxygenSensorHeater,
+            ),
+            ("Oxygen Sensor", ReadinessMonitorName::OxygenSensor),
+            (
+                "Gasoline Particulate Filter",
+                ReadinessMonitorName::GasolineParticulateFilter,
+            ),
+            (
+                "Secondary Air System",
+                ReadinessMonitorName::SecondaryAirSystem,
+            ),
+            (
+                "Evaporative System",
+                ReadinessMonitorName::EvaporativeSystem,
+            ),
+            ("Heated Catalyst", ReadinessMonitorName::HeatedCatalyst),
+            ("Catalyst", ReadinessMonitorName::Catalyst),
+            (
+                "PM filter monitoring",
+                ReadinessMonitorName::ParticulateMatterFilter,
+            ),
+            ("Exhaust Gas Sensor", ReadinessMonitorName::ExhaustGasSensor),
+            ("Reserved", ReadinessMonitorName::Reserved),
+            ("Boost Pressure", ReadinessMonitorName::BoostPressure),
+            ("NOx/SCR Monitor", ReadinessMonitorName::NoxScrMonitor),
+            ("NMHC Catalyst", ReadinessMonitorName::NmhcCatalyst),
+            ("Future monitor", ReadinessMonitorName::Unknown),
+        ] {
+            assert_eq!(readiness_monitor_name(name), expected, "{name}");
+        }
     }
 
     #[test]
