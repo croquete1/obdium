@@ -4,6 +4,9 @@
 //! a GUI callback. A configured adapter is not evidence of ECU communication.
 
 use crate::adapter_discovery::{ConnectionTarget, SerialPortInventory};
+use crate::custom_pid::{
+    decode_custom_pid_response, CustomPidDefinition, CustomPidRead, CustomPidReadError,
+};
 use crate::dtc_transaction::{
     decode_elm_dtc_transaction, DtcService, DtcTransactionError, EcuDtcReply,
 };
@@ -57,6 +60,8 @@ pub enum NativeReadError {
     Readiness(#[from] ReadinessDecodeError),
     #[error("VIN response failed validation: {0}")]
     Vin(#[from] VinTransactionError),
+    #[error("custom PID response failed validation: {0}")]
+    CustomPid(#[from] CustomPidReadError),
     #[error("Unexpected responding ECU: {0:?}")]
     UnexpectedSource(EcuSource),
 }
@@ -284,6 +289,29 @@ impl NativeAdapter {
         })
     }
 
+    /// Read one explicitly selected user-defined Mode 22 DID over classic CAN.
+    /// It uses only ECUs observed by this session's last probe and never retries.
+    pub fn read_can_custom_pid(
+        &mut self,
+        definition: &CustomPidDefinition,
+    ) -> Result<CustomPidRead, NativeReadError> {
+        if !self.is_adapter_configured() {
+            return Err(NativeReadError::Disconnected);
+        }
+        let expected = self
+            .read_capabilities
+            .as_ref()
+            .ok_or(NativeReadError::ProbeRequired)?
+            .expected_can_sources()?;
+        read_custom_pid(&expected, definition, |did| {
+            self.obd.send_command(&mut Command::new_mode22(did))?;
+            self.obd
+                .get_at_response()?
+                .raw_response
+                .ok_or(Error::InvalidResponse)
+        })
+    }
+
     pub fn disconnect(&mut self) {
         self.read_capabilities = None;
         self.obd.disconnect();
@@ -303,6 +331,18 @@ fn read_live(
     }
     let raw = request(pid.command()).map_err(NativeReadError::Transport)?;
     Ok(decode_can_read(&raw, pid, expected)?)
+}
+
+fn read_custom_pid(
+    expected: &[EcuSource],
+    definition: &CustomPidDefinition,
+    request: impl FnOnce(u16) -> Result<String, Error>,
+) -> Result<CustomPidRead, NativeReadError> {
+    if expected.is_empty() {
+        return Err(CustomPidReadError::NoExpectedSources.into());
+    }
+    let raw = request(definition.did()).map_err(NativeReadError::Transport)?;
+    Ok(decode_custom_pid_response(&raw, definition, expected)?)
 }
 
 fn read_readiness(
@@ -481,6 +521,15 @@ mod tests {
     #[test]
     fn disconnected_adapter_cannot_probe_or_read_dtcs() {
         let mut adapter = NativeAdapter::new();
+        let custom_pid = CustomPidDefinition::new(
+            "Oil temperature",
+            "F40D",
+            1,
+            "A - 40",
+            "°C",
+            "Workshop manual p. 12",
+        )
+        .expect("valid custom PID");
         assert!(matches!(
             adapter.probe_capabilities(),
             Err(NativeReadError::Disconnected)
@@ -499,6 +548,10 @@ mod tests {
         ));
         assert!(matches!(
             adapter.read_can_vin(),
+            Err(NativeReadError::Disconnected)
+        ));
+        assert!(matches!(
+            adapter.read_can_custom_pid(&custom_pid),
             Err(NativeReadError::Disconnected)
         ));
     }
@@ -551,6 +604,44 @@ mod tests {
             assert_eq!(result.readings[0].source, expected[0]);
             assert!(result.missing_sources.is_empty());
         }
+    }
+
+    #[test]
+    fn custom_pid_dispatches_only_one_typed_did_and_preserves_reply_status() {
+        let definition = CustomPidDefinition::new(
+            "Oil temperature",
+            "F40D",
+            1,
+            "A - 40",
+            "°C",
+            "Workshop manual p. 12",
+        )
+        .expect("valid custom PID");
+        let expected = [EcuSource::Can11(0x7E8), EcuSource::Can11(0x7E9)];
+        let mut calls = 0;
+        let read = read_custom_pid(&expected, &definition, |did| {
+            calls += 1;
+            assert_eq!(did, 0xF40D);
+            Ok("7E8 04 62 F4 0D 28\r7E9 03 7F 22 31\r".into())
+        })
+        .expect("one explicit Mode 22 read");
+
+        assert_eq!(calls, 1);
+        assert_eq!(read.replies.len(), 2);
+        assert_eq!(read.missing_sources, []);
+    }
+
+    #[test]
+    fn custom_pid_without_probe_sources_never_dispatches() {
+        let definition =
+            CustomPidDefinition::new("Oil temperature", "F40D", 1, "A", "°C", "manual")
+                .expect("valid custom PID");
+        assert!(matches!(
+            read_custom_pid(&[], &definition, |_| panic!("must not dispatch")),
+            Err(NativeReadError::CustomPid(
+                CustomPidReadError::NoExpectedSources
+            ))
+        ));
     }
 
     #[test]

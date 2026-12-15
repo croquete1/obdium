@@ -37,6 +37,22 @@ class SlintWorkbenchLayoutTests(unittest.TestCase):
         self.assertIn("control-height: 36px;", self.theme)
         self.assertIn("toolbar-height: 32px;", self.theme)
 
+    def test_custom_pid_form_controls_have_shared_height_and_read_gate(self):
+        for field in ("name", "did", "data-length", "formula", "source"):
+            with self.subTest(field=field):
+                self.assertRegex(
+                    self.source,
+                    rf"LineEdit \{{\s*preferred-height: WorkbenchTheme.control-height;\s*text <=> root.custom-pid-{field};",
+                )
+        self.assertRegex(
+            self.source,
+            r'ComboBox \{\s*preferred-height: WorkbenchTheme.control-height;\s*model: \[@tr\("Select unit"\)',
+        )
+        self.assertRegex(
+            self.source,
+            r'Button \{\s*preferred-height: WorkbenchTheme.control-height;\s*text: @tr\("Read custom PID once"\);\s*primary: true;\s*enabled: \(root.workbench-page == 2\) && root.custom-pid-read-available;',
+        )
+
     def test_window_body_expands_not_chrome(self):
         self.assertIn("default-font-size: WorkbenchTheme.body-font-size;", self.source)
         self.assertIn("body-font-size: 13px;", self.theme)
