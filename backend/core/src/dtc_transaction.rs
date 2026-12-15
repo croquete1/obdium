@@ -12,7 +12,16 @@ pub enum DtcService {
 }
 
 impl DtcService {
-    fn request(self) -> u8 {
+    /// SAE J1979 request service: 03, 07 or 0A. All three are read-only.
+    pub(crate) fn request(self) -> &'static [u8; 2] {
+        match self {
+            Self::Confirmed => b"03",
+            Self::Pending => b"07",
+            Self::Permanent => b"0A",
+        }
+    }
+
+    fn request_byte(self) -> u8 {
         match self {
             Self::Confirmed => 0x03,
             Self::Pending => 0x07,
@@ -21,7 +30,7 @@ impl DtcService {
     }
 
     fn response(self) -> u8 {
-        self.request() + 0x40
+        self.request_byte() + 0x40
     }
 }
 
@@ -52,6 +61,19 @@ pub enum DtcTransactionError {
     },
 }
 
+/// Failure of one explicit DTC service read. Never equivalent to "no codes".
+#[derive(Debug, thiserror::Error)]
+pub enum DtcReadError {
+    #[error("DTC reads are not available while replaying recorded responses")]
+    ReplayUnavailable,
+    #[error(transparent)]
+    Transport(#[from] crate::Error),
+    #[error("No ECU returned data for the requested DTC service")]
+    NoData,
+    #[error(transparent)]
+    Decode(#[from] DtcTransactionError),
+}
+
 /// Interpret a collected ELM transaction for exactly one requested DTC service.
 ///
 /// Keep empty successful replies per ECU, preserve original payloads and reject
@@ -69,7 +91,7 @@ pub fn decode_elm_dtc_transaction(
             // A negative response belongs to this request only when its
             // complete payload echoes the requested service.
             if let [0x7F, echoed, code] = reply.payload.as_slice() {
-                if *echoed == service.request() {
+                if *echoed == service.request_byte() {
                     return Err(DtcTransactionError::NegativeResponse {
                         ecu: reply.ecu,
                         service: *echoed,
