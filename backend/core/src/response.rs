@@ -1,4 +1,4 @@
-use crate::obd::OBD;
+use crate::obd::{ReplayError, OBD};
 use crate::scalar::Scalar;
 
 /// Recognizes only complete adapter no-data status lines.
@@ -90,6 +90,8 @@ pub struct Response {
     /// This above example would have a payload size of
     /// 2 bytes, 'a' and 'b'. (11 D0)
     pub(crate) payload_size: usize,
+
+    pub(crate) replay_error: Option<ReplayError>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -160,6 +162,7 @@ impl Response {
             service: [0u8; 2],
             payload_size: 0,
             responding_ecus: Vec::new(),
+            replay_error: None,
         }
     }
 
@@ -169,6 +172,18 @@ impl Response {
             raw_response: Some("NO DATA".to_string()),
             ..Default::default()
         }
+    }
+
+    pub(crate) fn with_replay_error(error: ReplayError) -> Self {
+        Self {
+            replay_error: Some(error),
+            ..Default::default()
+        }
+    }
+
+    /// Return the replay lookup failure, if this response does not represent an observation.
+    pub fn replay_error(&self) -> Option<ReplayError> {
+        self.replay_error
     }
 
     pub fn map_no_data<F>(self, op: F) -> Scalar
