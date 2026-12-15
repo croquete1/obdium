@@ -247,6 +247,7 @@ export enum UiStatus {
     preferences-write-failed,
     recording-not-imported,
     recording-imported,
+    recording-partially-imported,
     recording-file-too-large,
     recording-invalid,
     recording-read-failed,
@@ -795,6 +796,9 @@ export component PreviewWindow inherits Window {
         }
         if (status == UiStatus.recording-imported) {
             return @tr("Recording summary imported. Offline only; replay is disabled.");
+        }
+        if (status == UiStatus.recording-partially-imported) {
+            return @tr("Recording summary imported; an incomplete final entry was skipped.");
         }
         if (status == UiStatus.recording-file-too-large) {
             return @tr("The recording exceeds the 16 MiB import limit");

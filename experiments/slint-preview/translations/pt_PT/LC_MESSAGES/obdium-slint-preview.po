@@ -182,6 +182,9 @@ msgstr "Nenhuma gravação importada"
 msgid "Recording summary imported. Offline only; replay is disabled."
 msgstr "Resumo da gravação importado. Apenas offline; a reprodução está desativada."
 
+msgid "Recording summary imported; an incomplete final entry was skipped."
+msgstr "Resumo da gravação importado; uma última entrada incompleta foi ignorada."
+
 msgid "The recording exceeds the 16 MiB import limit"
 msgstr "A gravação excede o limite de importação de 16 MiB"
 
