@@ -13,6 +13,9 @@ slint = { version = "=1.19.1", default-features = false, features = ["std", "bac
 [build-dependencies]
 slint-build = "=1.19.1"
 
+[dev-dependencies]
+obdium = { package = "obdium-core-probe", path = "../../backend/core", features = ["test-support"] }
+
 [patch.crates-io]
 spin_on = { path = "vendor/spin_on" }
 i-slint-backend-winit = { path = "vendor/i-slint-backend-winit" }
