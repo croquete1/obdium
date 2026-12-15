@@ -13,6 +13,7 @@ on:
       - 'backend/Cargo.*'
       - 'scripts/check-core-source.sh'
       - 'scripts/tests/test-core-source.sh'
+      - 'scripts/capture_slint_visual_evidence.py'
   workflow_dispatch:
 
 permissions:
@@ -172,6 +173,19 @@ jobs:
         shell: bash
         run: |
           xvfb-run -a timeout --kill-after=5s 30s env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET ./target/release/obdium-slint-preview --smoke-test
+      - name: Capture isolated visual evidence (Linux X11)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          xvfb-run -a -s "-screen 0 2560x1800x24" env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET python3 ../../scripts/capture_slint_visual_evidence.py ./target/release/obdium-slint-preview "$RUNNER_TEMP/slint-visual-evidence"
+      - name: Upload visual evidence (Linux X11)
+        if: runner.os == 'Linux' && success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: slint-visual-evidence-linux
+          path: ${{ runner.temp }}/slint-visual-evidence
+          if-no-files-found: error
+          retention-days: 7
       - name: Verify tracked sources and manifests unchanged
         working-directory: .
         run: git diff --exit-code -- experiments/slint-preview backend/core backend/src
