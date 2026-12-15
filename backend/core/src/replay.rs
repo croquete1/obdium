@@ -11,6 +11,8 @@ use rand::seq::IndexedRandom;
 use serde_json::{json, Value};
 
 const MAX_REPLAY_BYTES: u64 = 16 * 1024 * 1024;
+/// Maximum size accepted by the recording reader and rollback exporter.
+pub const MAX_RECORDING_BYTES: u64 = MAX_REPLAY_BYTES;
 const MAX_LEGACY_BACKUPS: u32 = 100;
 
 /// Identifies the file a recording path resolved to, so that a replacement
@@ -113,21 +115,65 @@ fn append_line(sink: &mut impl RecordingSink, line: &[u8], valid_len: u64) -> Re
 /// versions; `torn` keeps the original of a recording whose final line was
 /// cut off by an interrupted write.
 fn back_up_recording(path: &str, kind: &str, contents: &[u8]) -> Result<(), String> {
+    let expected_len = contents.len() as u64;
+    if expected_len > MAX_RECORDING_BYTES {
+        return Err(format!(
+            "recording backup exceeds {MAX_RECORDING_BYTES} bytes"
+        ));
+    }
     for index in 0..MAX_LEGACY_BACKUPS {
         let backup = match index {
             0 => format!("{path}.{kind}.json"),
             n => format!("{path}.{kind}.{n}.json"),
         };
-        match fs::read(&backup) {
-            Ok(existing) if existing == contents => return Ok(()),
-            Ok(_) => continue,
+        match fs::File::open(&backup) {
+            Ok(file) => {
+                let metadata = file
+                    .metadata()
+                    .map_err(|error| format!("cannot inspect recording backup: {error}"))?;
+                if metadata.len() != expected_len {
+                    continue;
+                }
+
+                // A pre-existing backup is untrusted input. Read no more than
+                // the expected recording length plus one byte, even if it is
+                // replaced or grows after the metadata check.
+                if backup_matches(file, contents)? {
+                    return Ok(());
+                }
+            }
             Err(error) if error.kind() == ErrorKind::NotFound => {
-                return write_atomically(&backup, contents);
+                // Reserve the backup path without replacing an entry created
+                // concurrently by another process.
+                let mut file = match fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&backup)
+                {
+                    Ok(file) => file,
+                    Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+                    Err(error) => {
+                        return Err(format!("cannot create recording backup: {error}"));
+                    }
+                };
+                file.write_all(contents)
+                    .and_then(|()| file.sync_all())
+                    .map_err(|error| format!("cannot write recording backup: {error}"))?;
+                return Ok(());
             }
             Err(error) => return Err(format!("cannot inspect recording backup: {error}")),
         }
     }
     Err(format!("too many {kind} recording backups"))
+}
+
+fn backup_matches(reader: impl Read, contents: &[u8]) -> Result<bool, String> {
+    let mut existing = Vec::with_capacity(contents.len());
+    reader
+        .take(contents.len() as u64 + 1)
+        .read_to_end(&mut existing)
+        .map_err(|error| format!("cannot read recording backup: {error}"))?;
+    Ok(existing == contents)
 }
 
 /// A parsed recording. `valid_len` is the length of the content that parsed;
@@ -150,11 +196,17 @@ fn parse_recording_parts(contents: &[u8]) -> Result<ParsedRecording, String> {
             entries: Vec::new(),
             valid_len: contents.len(),
         }),
-        Some(b'[') => Ok(ParsedRecording {
-            entries: serde_json::from_slice(contents)
-                .map_err(|error| format!("recording is not valid: {error}"))?,
-            valid_len: contents.len(),
-        }),
+        Some(b'[') => {
+            let entries: Vec<Value> = serde_json::from_slice(contents)
+                .map_err(|error| format!("recording is not valid: {error}"))?;
+            if entries.iter().any(|entry| !entry.is_object()) {
+                return Err("recording array contains a non-object entry".into());
+            }
+            Ok(ParsedRecording {
+                entries,
+                valid_len: contents.len(),
+            })
+        }
         Some(_) => {
             let mut entries = Vec::new();
             let mut offset = 0;
@@ -163,9 +215,18 @@ fn parse_recording_parts(contents: &[u8]) -> Result<ParsedRecording, String> {
                 if !line.iter().all(u8::is_ascii_whitespace) {
                     match serde_json::from_slice::<Value>(line) {
                         Ok(value) if value.is_object() => entries.push(value),
-                        // A torn line is only plausible after a valid entry;
-                        // lone garbage is not a recording.
-                        _ if !terminated && !entries.is_empty() => break,
+                        Ok(_) => return Err("recording line is not an object entry".into()),
+                        // Only an unexpected end of input after a valid entry
+                        // is evidence of an interrupted append. Syntax errors
+                        // and valid non-object JSON are corruption, even when
+                        // the final line has no newline.
+                        Err(error)
+                            if !terminated
+                                && !entries.is_empty()
+                                && error.classify() == serde_json::error::Category::Eof =>
+                        {
+                            break;
+                        }
                         _ => return Err("recording line is not a valid entry".into()),
                     }
                 }
@@ -184,6 +245,28 @@ fn parse_recording_parts(contents: &[u8]) -> Result<ParsedRecording, String> {
 /// recordings shares one reader for both formats.
 pub fn parse_recording(contents: &[u8]) -> Result<Vec<Value>, String> {
     parse_recording_parts(contents).map(|parsed| parsed.entries)
+}
+
+/// Exports a complete recording as the legacy JSON array format for a
+/// reversible rollback to versions that cannot read JSON Lines. Incomplete
+/// final records are rejected so rollback never silently drops data.
+pub fn export_legacy_array(contents: &[u8]) -> Result<Vec<u8>, String> {
+    if contents.len() as u64 > MAX_RECORDING_BYTES {
+        return Err(format!("recording exceeds {MAX_RECORDING_BYTES} bytes"));
+    }
+    let parsed = parse_recording_parts(contents)?;
+    if parsed.valid_len != contents.len() {
+        return Err(
+            "recording has an incomplete final entry; repair or preserve it before export".into(),
+        );
+    }
+    let mut exported = serde_json::to_vec_pretty(&parsed.entries)
+        .map_err(|error| format!("cannot encode legacy recording: {error}"))?;
+    exported.push(b'\n');
+    if exported.len() as u64 > MAX_RECORDING_BYTES {
+        return Err(format!("legacy export exceeds {MAX_RECORDING_BYTES} bytes"));
+    }
+    Ok(exported)
 }
 
 /// Reads an existing recording within the size bound. A missing file is an
@@ -341,13 +424,16 @@ impl OBD {
     /// so the cost per request no longer grows with the recording. The first
     /// save after recording starts validates the existing file once; a legacy
     /// JSON array or a file without a trailing newline is converted to JSON
-    /// Lines through an atomic rename. Never panics and never replaces a
-    /// recording it cannot fully read and parse: on an unreadable, corrupted
-    /// or oversized file, or a failed write, recording is disabled and the
-    /// file is left as it was (BUG-019).
+    /// Lines through an atomic rename after preserving the original when
+    /// conversion is needed. Never panics and never replaces an unreadable,
+    /// corrupted or oversized recording. A failed append is rolled back when
+    /// possible; if its final state cannot be confirmed, recording stops and
+    /// the caller is told to inspect the file (BUG-019).
     pub(crate) fn save_request(&mut self, request: &Command, response: &Response) {
         if let Err(error) = self.try_save_request(request, response) {
-            println!("Recording requests stopped; recording left unchanged: {error}");
+            println!(
+                "Recording requests stopped after an error; verify the recording before using it: {error}"
+            );
             self.stop_recording();
         }
     }
@@ -473,6 +559,7 @@ impl OBD {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -1094,6 +1181,99 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn legacy_arrays_with_non_object_entries_are_rejected_without_rewriting() {
+        let invalid = b"[1]";
+        assert!(parse_recording(invalid).is_err());
+
+        let (root, _) = fixture(json!([]));
+        let path = root.join("requests.json");
+        fs::write(&path, invalid).unwrap();
+        let mut obd = recording_obd(&root);
+        let (command, response) = atz();
+        obd.save_request(&command, &response);
+
+        assert!(!obd.is_recording());
+        assert_eq!(fs::read(&path).unwrap(), invalid);
+        assert!(!root.join("requests.json.legacy-array.json").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn only_a_truncated_json_prefix_after_a_valid_entry_is_recovered() {
+        let valid_entry = r#"{"request":"ATZ","request_type":"ATCommand","response":"ELM327"}"#;
+        assert_eq!(
+            parse_recording(format!("{valid_entry}\n{{\"request\":").as_bytes())
+                .unwrap()
+                .len(),
+            1
+        );
+
+        for invalid in [
+            b"{}\n[]".as_slice(),
+            b"{}\nnull".as_slice(),
+            b"{}\nnot json".as_slice(),
+            b"{}\n{\"request\":}".as_slice(),
+            b"{\"request\":".as_slice(),
+        ] {
+            assert!(parse_recording(invalid).is_err(), "accepted {invalid:?}");
+        }
+    }
+
+    #[test]
+    fn backup_comparison_reads_at_most_one_byte_past_expected_length() {
+        struct EndlessReader<'a>(&'a Cell<usize>);
+
+        impl Read for EndlessReader<'_> {
+            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+                self.0.set(self.0.get() + buffer.len());
+                buffer.fill(b'x');
+                Ok(buffer.len())
+            }
+        }
+
+        let bytes_read = Cell::new(0);
+        assert!(!backup_matches(EndlessReader(&bytes_read), b"abc").unwrap());
+        assert!(bytes_read.get() <= 4);
+    }
+
+    #[test]
+    fn oversized_backup_collision_is_preserved_and_uses_a_new_name() {
+        let (root, _) = fixture(json!([]));
+        let path = root.join("requests.json").to_string_lossy().into_owned();
+        let existing = root.join("requests.json.legacy-array.json");
+        fs::File::create(&existing)
+            .unwrap()
+            .set_len(MAX_RECORDING_BYTES + 1)
+            .unwrap();
+
+        back_up_recording(&path, "legacy-array", b"{}").unwrap();
+
+        assert_eq!(
+            fs::metadata(&existing).unwrap().len(),
+            MAX_RECORDING_BYTES + 1
+        );
+        assert_eq!(
+            fs::read(root.join("requests.json.legacy-array.1.json")).unwrap(),
+            b"{}"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn legacy_export_round_trips_complete_recordings_and_rejects_torn_tail() {
+        let entries = vec![
+            json!({"request":"ATZ","request_type":"ATCommand","response":"ELM327"}),
+            json!({"request":"ATE0","request_type":"ATCommand","response":"OK"}),
+        ];
+        let source = to_json_lines(&entries).unwrap();
+        let exported = export_legacy_array(&source).unwrap();
+        let decoded: Vec<Value> = serde_json::from_slice(&exported).unwrap();
+        assert_eq!(decoded, entries);
+        assert_eq!(parse_recording(&exported).unwrap(), entries);
+        assert!(export_legacy_array(b"{}\n{\"request\":").is_err());
     }
 
     #[test]
