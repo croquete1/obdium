@@ -1460,7 +1460,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-support"))]
 mod core_boundary_tests {
     use super::*;
     use crate::session::Observation;

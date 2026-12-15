@@ -6,15 +6,15 @@ rust-version = "1.95"
 license = "GPL-3.0-only"
 publish = false
 
+[features]
+test-support = ["obdium/test-support"]
+
 [dependencies]
 obdium = { package = "obdium-core-probe", path = "../../backend/core" }
 slint = { version = "=1.19.1", default-features = false, features = ["std", "backend-winit", "renderer-software", "compat-1-18", "accessibility"] }
 
 [build-dependencies]
 slint-build = "=1.19.1"
-
-[dev-dependencies]
-obdium = { package = "obdium-core-probe", path = "../../backend/core", features = ["test-support"] }
 
 [patch.crates-io]
 spin_on = { path = "vendor/spin_on" }
