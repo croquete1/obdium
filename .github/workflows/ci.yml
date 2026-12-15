@@ -87,7 +87,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: backend -> target
-          shared-key: rust-1.100.0
+          shared-key: rust-1.100.0-tauri
       - name: Install Linux prerequisites
         if: runner.os == 'Linux'
         # Worst case 3 x (150 s + 450 s) + 2 x (150 s dpkg repair + 15 s) = 35.5 min
