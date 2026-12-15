@@ -1593,9 +1593,9 @@ mod core_boundary_tests {
     fn native_failure_presentation_tracks_disconnect_completion_and_reconnect_gate() {
         let (mut session, state, target) = failure_session_waiting_for_disconnect();
         let closing = native_session_status(&session);
-        assert!(closing.contains("0x7E8"));
-        assert!(closing.contains("code 0x12"));
-        assert!(closing.contains("result discarded."));
+        assert!(
+            closing.contains("CAN 7E8 returned a negative response (code 0x12); result discarded.")
+        );
         assert!(closing.ends_with("Disconnecting the adapter session…"));
         assert!(!closing.contains("Session closed."));
         assert!(!session.can_connect());
@@ -1612,8 +1612,9 @@ mod core_boundary_tests {
         assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
         assert!(session.can_connect());
         let closed = native_session_status(&session);
-        assert!(closed.contains("0x7E8"));
-        assert!(closed.contains("code 0x12"));
+        assert!(
+            closed.contains("CAN 7E8 returned a negative response (code 0x12); result discarded.")
+        );
         assert!(closed.ends_with("Session closed."));
     }
 
@@ -1633,8 +1634,9 @@ mod core_boundary_tests {
         );
 
         let closing = close_status;
-        assert!(closing.contains("0x7E8"));
-        assert!(closing.contains("code 0x12"));
+        assert!(
+            closing.contains("CAN 7E8 returned a negative response (code 0x12); result discarded.")
+        );
         assert!(closing.ends_with("Stopping the native worker…"));
         assert!(!closing.contains("Session closed."));
         assert!(!session.poll());
@@ -1647,8 +1649,9 @@ mod core_boundary_tests {
         assert!(session.close_ready());
         assert!(!session.can_connect());
         let closed = native_session_status(&session);
-        assert!(closed.contains("0x7E8"));
-        assert!(closed.contains("code 0x12"));
+        assert!(
+            closed.contains("CAN 7E8 returned a negative response (code 0x12); result discarded.")
+        );
         assert!(closed.ends_with("Session closed."));
     }
 
