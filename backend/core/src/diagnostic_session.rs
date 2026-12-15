@@ -121,6 +121,13 @@ pub enum DiagnosticSessionFailure {
         source: EcuSource,
         code: u8,
     },
+    /// Correlated `7F <service> <NRC>` for a DTC request: the echoed service
+    /// is kept so the DTC category that was refused can be reported.
+    DtcNegativeResponse {
+        source: EcuSource,
+        service: u8,
+        code: u8,
+    },
     UnexpectedSource(EcuSource),
     UnexpectedService {
         source: EcuSource,
@@ -906,6 +913,13 @@ fn read_failure(error: NativeReadError) -> DiagnosticSessionFailure {
             },
             DtcTransactionError::Payload { ecu, .. } => {
                 DiagnosticSessionFailure::InvalidPayload(source_from_can_id(ecu))
+            }
+            DtcTransactionError::NegativeResponse { ecu, service, code } => {
+                DiagnosticSessionFailure::DtcNegativeResponse {
+                    source: source_from_can_id(ecu),
+                    service,
+                    code,
+                }
             }
         },
         NativeReadError::Live(error) => match error {
@@ -1740,6 +1754,49 @@ mod tests {
             session.failure(),
             Some(DiagnosticSessionFailure::NegativeResponse { source, code: 0x12 })
         );
+    }
+
+    #[test]
+    fn dtc_negative_response_preserves_ecu_service_and_code_without_retry() {
+        let (mut session, state) = session_with_fake();
+        session.connect(target()).expect("connect request");
+        complete_connect(&mut session, &state);
+        session.probe().expect("explicit probe");
+        complete_probe(&mut session, &state);
+        session
+            .read_dtcs(DtcService::Confirmed)
+            .expect("explicit confirmed DTC request");
+
+        let failure = DiagnosticResult::Dtcs(Err(NativeReadError::Dtc(
+            DtcTransactionError::NegativeResponse {
+                ecu: CanId::Standard(0x7E8),
+                service: 0x03,
+                code: 0x78,
+            },
+        )));
+        complete(&state, last_sequence(&state), failure);
+        assert!(session.poll());
+        assert_eq!(session.notice(), DiagnosticSessionNotice::CleaningUp);
+        assert!(session.dtc_read().is_none());
+        assert!(matches!(
+            state.borrow().requests.last().map(|(_, request)| request),
+            Some(DiagnosticRequest::Disconnect)
+        ));
+        assert_eq!(state.borrow().requests.len(), 4);
+
+        let cleanup_sequence = last_sequence(&state);
+        complete(&state, cleanup_sequence, DiagnosticResult::Disconnected);
+        assert!(session.poll());
+        assert_eq!(
+            session.failure(),
+            Some(DiagnosticSessionFailure::DtcNegativeResponse {
+                source: EcuSource::Can11(0x7E8),
+                service: 0x03,
+                code: 0x78,
+            })
+        );
+        assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
+        assert_eq!(state.borrow().requests.len(), 4);
     }
 
     #[test]
