@@ -54,7 +54,7 @@ test("application scripts are local and do not require inline execution", () => 
     html.indexOf('src="scripts/bootstrap.js"'));
 });
 
-function runChartBootstrap(chartConstructor) {
+function runChartBootstrap(chartConstructor, { full = false, missingContext = false } = {}) {
   const end = bootstrap.indexOf("/// Search bar functionality");
   assert.ok(end > 0);
   const status = { textContent: "VISUALIZE VARIOUS OBD DATA OVER TIME" };
@@ -63,17 +63,31 @@ function runChartBootstrap(chartConstructor) {
     assert.equal(name, "resize");
     callback();
   } };
-  const document = {
-    getElementById: id => id === "graphs-status" ? status : { getContext: () => ({}) },
-    querySelectorAll: selector => {
-      assert.equal(selector, ".graph-dropdown-toggle");
-      return buttons;
-    },
+  const registered = [];
+  const node = {
+    addEventListener(name) { registered.push(name); },
+    querySelector() { return this; },
   };
-  const context = { window, document };
+  const document = {
+    getElementById(id) {
+      if (id === "graphs-status") return status;
+      if (id.startsWith("chart")) {
+        return { id, getContext: () => missingContext && id === "chart2" ? null : { id } };
+      }
+      return node;
+    },
+    querySelector: () => node,
+    querySelectorAll: selector => {
+      if (selector === ".graph-dropdown-toggle") return buttons;
+      assert.ok(full);
+      return [];
+    },
+    createElement: () => node,
+  };
+  const context = { window, document, console: { error() {} } };
   if (chartConstructor) context.Chart = chartConstructor;
-  runInNewContext(bootstrap.slice(0, end), context);
-  return { window, status, buttons };
+  runInNewContext(full ? bootstrap : bootstrap.slice(0, end), context);
+  return { window, status, buttons, registered };
 }
 
 test("missing chart library does not abort initialization or fabricate a graph", () => {
@@ -98,6 +112,71 @@ test("available chart library initializes and resizes all four charts", () => {
   assert.ok(buttons.every(button => !button.disabled));
 });
 
+test("constructor failure cleans even a partially registered chart and initializes other controls", () => {
+  const instances = new Map();
+  const destroyed = [];
+  class Chart {
+    constructor(ctx) {
+      this.id = ctx.id;
+      instances.set(this.id, this);
+      if (this.id === "chart2") throw new Error("simulated initialization failure");
+    }
+    static getChart(id) { return instances.get(id); }
+    destroy() { destroyed.push(this.id); instances.delete(this.id); }
+    resize() { assert.fail("unexpected resize of unavailable chart"); }
+  }
+  const { window, status, buttons, registered } = runChartBootstrap(Chart, { full: true });
+  assert.equal(window.graphsAvailable, false);
+  assert.equal(Object.keys(window.charts).length, 0);
+  assert.deepEqual(destroyed, ["chart1", "chart2"]);
+  assert.equal(instances.size, 0);
+  assert.match(status.textContent, /GRAPHS UNAVAILABLE/);
+  assert.ok(buttons.every(button => button.disabled));
+  assert.ok(registered.includes("input"));
+  assert.ok(registered.includes("click"));
+  assert.ok(registered.includes("animationend"));
+});
+
+test("a cleanup exception does not prevent remaining cleanup or other controls", () => {
+  const instances = new Map();
+  const attempted = [];
+  class Chart {
+    constructor(ctx) {
+      this.id = ctx.id;
+      instances.set(this.id, this);
+      if (this.id === "chart2") throw new Error("simulated initialization failure");
+    }
+    static getChart(id) { return instances.get(id); }
+    destroy() {
+      attempted.push(this.id);
+      if (this.id === "chart1") throw new Error("simulated cleanup failure");
+      instances.delete(this.id);
+    }
+    resize() { assert.fail("unexpected resize"); }
+  }
+  const { window, buttons, registered } = runChartBootstrap(Chart, { full: true });
+  assert.equal(window.graphsAvailable, false);
+  assert.equal(Object.keys(window.charts).length, 0);
+  assert.deepEqual(attempted, ["chart1", "chart2"]);
+  assert.ok(buttons.every(button => button.disabled));
+  assert.ok(registered.includes("animationend"));
+});
+
+test("missing canvas context disables graphs without aborting bootstrap", () => {
+  let destroyed = 0;
+  class Chart {
+    destroy() { destroyed++; }
+    resize() { assert.fail("unexpected resize"); }
+  }
+  const { window, buttons, registered } = runChartBootstrap(Chart, {
+    full: true, missingContext: true,
+  });
+  assert.equal(window.graphsAvailable, false);
+  assert.equal(destroyed, 1);
+  assert.ok(buttons.every(button => button.disabled));
+  assert.ok(registered.includes("input"));
+});
+
 test("graph requests fail closed without the library; cleanup still runs", async () => {
   const start = features.indexOf("export function stopGraphTracking()");
   const end = features.indexOf("export async function trackGraph", start);
@@ -115,4 +194,8 @@ test("graph requests fail closed without the library; cleanup still runs", async
   context.stop();
   assert.equal(graphSelections.size, 0);
   assert.equal(stopped, 1);
+  context.Chart = { getChart() { assert.fail("unexpected lookup"); } };
+  context.window = { graphsAvailable: false };
+  await context.track("chart1", "RPM", "rpm");
+  assert.equal(graphSelections.size, 0);
 });

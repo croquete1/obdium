@@ -7,6 +7,7 @@ function createChart(graphId) {
   if (!chart || typeof Chart !== "function") return;
 
   const ctx = chart.getContext("2d");
+  if (!ctx) return;
 
   return new Chart(ctx, {
     type: "line",
@@ -86,14 +87,36 @@ function createChart(graphId) {
   });
 }
 
+const graphIds = ["chart1", "chart2", "chart3", "chart4"];
+window.graphsAvailable = false;
+
 if (typeof Chart === "function") {
-  window.charts.chart1 = createChart("chart1");
-  window.charts.chart2 = createChart("chart2");
-  window.charts.chart3 = createChart("chart3");
-  window.charts.chart4 = createChart("chart4");
-} else {
+  try {
+    for (const graphId of graphIds) {
+      const chart = createChart(graphId);
+      if (!chart) throw new Error("Missing chart: " + graphId);
+      window.charts[graphId] = chart;
+    }
+    window.graphsAvailable = true;
+  } catch (error) {
+    console.error("Graph initialization failed", error);
+    // Chart.js can register an instance before its constructor throws.
+    // Clean up all partial instances, without blocking the other controls.
+    for (const graphId of graphIds) {
+      try {
+        const chart = window.charts[graphId] ?? Chart.getChart?.(graphId);
+        chart?.destroy();
+      } catch (cleanupError) {
+        console.error("Graph initialization cleanup failed", cleanupError);
+      }
+    }
+    window.charts = {};
+  }
+}
+
+if (!window.graphsAvailable) {
   document.getElementById("graphs-status").textContent =
-    "GRAPHS UNAVAILABLE — CHART LIBRARY COULD NOT BE LOADED";
+    "GRAPHS UNAVAILABLE — CHARTS COULD NOT BE INITIALIZED";
   document.querySelectorAll(".graph-dropdown-toggle").forEach((button) => {
     button.disabled = true;
   });

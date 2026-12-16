@@ -153,7 +153,7 @@ export function resumeGraphTracking() {
 }
 
 export async function trackGraph(graphId, name, unit) {
-  if (typeof Chart === "undefined") return;
+  if (typeof Chart === "undefined" || window.graphsAvailable === false) return;
   graphSelections.set(graphId, { name, unit });
   const ticket = activeTrackers.begin(graphId);
   const graph = Chart.getChart(graphId);
