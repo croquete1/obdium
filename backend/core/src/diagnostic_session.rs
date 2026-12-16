@@ -498,9 +498,9 @@ impl DiagnosticSession {
             return Err(DiagnosticSessionError::InvalidState);
         }
         self.generation = self.generation.saturating_add(1);
-        self.failure = None;
-        self.clear_results();
-        self.start_shutdown(DiagnosticSessionNotice::Disconnected);
+        // Cancelling failure cleanup must not erase the primary diagnostic cause.
+        let terminal_notice = self.terminal_shutdown_notice();
+        self.start_shutdown(terminal_notice);
         self.notice = DiagnosticSessionNotice::Cancelling;
         Ok(())
     }
@@ -512,9 +512,8 @@ impl DiagnosticSession {
         }
         self.closing = true;
         self.generation = self.generation.saturating_add(1);
-        self.clear_results();
-        self.pending = None;
-        self.start_shutdown(DiagnosticSessionNotice::Disconnected);
+        let terminal_notice = self.terminal_shutdown_notice();
+        self.start_shutdown(terminal_notice);
         if self.worker.is_some() {
             self.notice = DiagnosticSessionNotice::WaitingForShutdown;
         }
@@ -745,6 +744,16 @@ impl DiagnosticSession {
         self.dtc_observed_at = None;
         self.readiness_read = None;
         self.readiness_observed_at = None;
+    }
+
+    fn terminal_shutdown_notice(&self) -> DiagnosticSessionNotice {
+        if self.phase == DiagnosticSessionPhase::Stopping {
+            self.after_shutdown
+        } else if self.failure.is_some() {
+            DiagnosticSessionNotice::OperationFailed
+        } else {
+            DiagnosticSessionNotice::Disconnected
+        }
     }
 
     fn start_shutdown(&mut self, after_shutdown: DiagnosticSessionNotice) {
@@ -1251,6 +1260,58 @@ mod tests {
             session.failure(),
             Some(DiagnosticSessionFailure::NegativeResponse { source, code: 0x11 })
         );
+    }
+
+    #[test]
+    fn cancel_or_close_during_cleanup_preserves_primary_negative_response() {
+        for (cancel, close_window) in [(true, false), (true, true), (false, true)] {
+            let (mut session, state) = session_with_fake();
+            session.connect(target()).unwrap();
+            complete_connect(&mut session, &state);
+            session.probe().unwrap();
+            complete_probe(&mut session, &state);
+            session.read_live(LivePid::EngineSpeed).unwrap();
+            let source = EcuSource::Can11(0x7E8);
+            let failure = Some(DiagnosticSessionFailure::NegativeResponse { source, code: 0x11 });
+            complete(
+                &state,
+                last_sequence(&state),
+                DiagnosticResult::Live(Err(NativeReadError::Live(
+                    LiveReadError::NegativeResponse {
+                        source_ecu: source,
+                        code: 0x11,
+                    },
+                ))),
+            );
+            assert!(session.poll());
+            assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnecting);
+            assert_eq!(session.failure(), failure);
+            let cleanup_sequence = last_sequence(&state);
+
+            if cancel {
+                assert!(session.can_cancel());
+                session.cancel().unwrap();
+            }
+            if close_window {
+                session.begin_shutdown();
+            }
+            assert_eq!(session.phase(), DiagnosticSessionPhase::Stopping);
+            assert_eq!(session.failure(), failure);
+            assert!(!session.can_connect());
+            assert!(session.capabilities().is_none());
+            assert!(session.live_read().is_none());
+            assert!(state.borrow().shutdown_requested);
+
+            complete(&state, cleanup_sequence, DiagnosticResult::Disconnected);
+            assert!(!session.poll());
+            assert_eq!(session.failure(), failure);
+            state.borrow_mut().shutdown_complete = true;
+            assert!(session.poll());
+            assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
+            assert_eq!(session.notice(), DiagnosticSessionNotice::OperationFailed);
+            assert_eq!(session.failure(), failure);
+            assert_eq!(session.can_connect(), !close_window);
+        }
     }
 
     #[test]
