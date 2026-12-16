@@ -99,6 +99,26 @@ class ReleaseArtifactTests(unittest.TestCase):
         path.write_text(json.dumps(data))
         self.assert_rejected(self.verify())
 
+    def test_duplicate_manifest_source_key_is_rejected(self):
+        self.stage_all()
+        path = self.input / "artifacts-linux/manifest.json"
+        original = path.read_text(encoding="utf-8")
+        path.write_text('{"source_sha":"' + SHA + '",' + original[1:], encoding="utf-8")
+        result = self.verify()
+        self.assert_rejected(result)
+        self.assertIn("Duplicate manifest key: source_sha", result.stderr)
+
+    def test_duplicate_installer_key_is_rejected(self):
+        self.stage_all()
+        path = self.input / "artifacts-linux/manifest.json"
+        original = path.read_text(encoding="utf-8")
+        self.assertIn('"format": "deb"', original)
+        path.write_text(original.replace('"format": "deb"', '"format": "deb", "format": "deb"', 1),
+                        encoding="utf-8")
+        result = self.verify()
+        self.assert_rejected(result)
+        self.assertIn("Duplicate manifest key: format", result.stderr)
+
     def test_manifest_missing_format_is_rejected(self):
         self.stage_all()
         path = self.input / "artifacts-linux/manifest.json"

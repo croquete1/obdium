@@ -25,6 +25,14 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        require(key not in result, f"Duplicate manifest key: {key}")
+        result[key] = value
+    return result
+
+
 def digest(path):
     require(path.is_file() and not path.is_symlink(), f"Not a regular installer: {path}")
     require(path.stat().st_size > 0, f"Empty installer: {path}")
@@ -66,7 +74,8 @@ def verify_platform(directory, platform, sha):
     require(directory.is_dir() and not directory.is_symlink(), "Invalid artifact directory")
     manifest = directory / "manifest.json"
     require(manifest.is_file() and not manifest.is_symlink(), "Missing or invalid manifest")
-    data = json.loads(manifest.read_text(encoding="utf-8"))
+    data = json.loads(manifest.read_text(encoding="utf-8"),
+                      object_pairs_hook=unique_json_object)
     require(isinstance(data, dict) and set(data) == {"source_sha", "platform", "installers"},
             "Invalid manifest fields")
     require(data["source_sha"] == sha and data["platform"] == platform,

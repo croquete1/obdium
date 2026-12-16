@@ -1,4 +1,5 @@
 """Verify the legacy release build's lock contract without publishing."""
+import os
 import re
 import subprocess
 import tempfile
@@ -20,6 +21,11 @@ class PublishLockedBuildTests(unittest.TestCase):
         self.git("config", "core.autocrlf", "false")
         for name in ("Cargo.lock", "Cargo.toml"):
             self.write(name, "baseline\n")
+        (self.backend / "gen/schemas").mkdir(parents=True)
+        self.write("gen/schemas/desktop-schema.json", "{}\n")
+        (self.root / "frontend").mkdir()
+        (self.root / "frontend/index.html").write_text("baseline\n", encoding="utf-8")
+        (self.root / ".gitignore").write_text("target/\n", encoding="utf-8")
         self.git("add", ".")
         self.git("-c", "user.name=CI fixture", "-c", "user.email=ci@example.invalid",
                  "commit", "-qm", "baseline")
@@ -37,12 +43,13 @@ class PublishLockedBuildTests(unittest.TestCase):
             source,
         )
         self.assertIsNotNone(step)
-        self.assertIn("working-directory: backend", step.group(1))
+        self.assertNotIn("working-directory:", step.group(1))
         command = re.search(r"(?m)^      run: \|\n((?:        .*\n)+)", step.group(1))
         self.assertIsNotNone(command)
         script = "\n".join(line[8:] for line in command.group(1).splitlines())
         return subprocess.run(["bash", "-e", "-o", "pipefail", "-c", script],
-                              cwd=self.backend, capture_output=True, text=True)
+                              cwd=self.backend, capture_output=True, text=True,
+                              env={**os.environ, "GITHUB_WORKSPACE": str(self.root)})
 
     def test_build_uses_locked_application_graph_before_artifact_upload(self):
         source = WORKFLOW.read_text(encoding="utf-8")
@@ -58,6 +65,33 @@ class PublishLockedBuildTests(unittest.TestCase):
     def test_clean_manifests_pass(self):
         result = self.gate()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_ignored_build_output_does_not_fail(self):
+        (self.backend / "target").mkdir()
+        self.write("target/installer.deb", "fixture\n")
+        result = self.gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_generated_schema_change_fails(self):
+        self.write("gen/schemas/desktop-schema.json", '{"changed":true}\n')
+        result = self.gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("backend/gen/schemas/desktop-schema.json", result.stdout)
+
+    def test_staged_frontend_change_hidden_by_reversion_fails(self):
+        path = self.root / "frontend/index.html"
+        path.write_text("changed\n", encoding="utf-8")
+        self.git("add", "frontend/index.html")
+        path.write_text("baseline\n", encoding="utf-8")
+        result = self.gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("frontend/index.html", result.stdout)
+
+    def test_deleted_tracked_file_fails(self):
+        (self.root / "frontend/index.html").unlink()
+        result = self.gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("frontend/index.html", result.stdout)
 
     def test_unstaged_lock_change_fails(self):
         self.write("Cargo.lock", "changed\n")
