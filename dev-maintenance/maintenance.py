@@ -210,6 +210,11 @@ def run_job(root, command, disposable_build=False):
                    PYTHONPYCACHEPREFIX=str(temp / "pycache"))
     # No ready marker if execution is interrupted or cannot be confirmed terminated.
     result = subprocess.run(command, env=env, check=False)
+    # A signalled child may not have completed its foreground cleanup.
+    # Leave the job unconfirmed so later cleanup cannot remove its data.
+    if os.name == "posix" and result.returncode < 0:
+        print(f"Retained interrupted job: {job}", file=sys.stderr)
+        return 128 - result.returncode
     with (job / "ready").open("x", encoding="ascii") as marker:
         marker.write(job.name)
     try:
