@@ -1,0 +1,115 @@
+"""Regression tests for the strict RustSec CI orchestration (no network or Cargo)."""
+
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+
+SCRIPT = Path(__file__).resolve().parents[1] / "ci" / "audit-rustsec.sh"
+LOCKS = (
+    "backend/Cargo.lock",
+    "backend/core/Cargo.lock",
+    "experiments/slint-preview/Cargo.lock",
+)
+MOCK_CARGO = r'''#!/bin/bash
+set -eu
+[[ "$1" == +1.100.0 && "$2" == audit && "$3" == --file &&
+   "$5" == --db && "$7" == --no-fetch && "$8" == --deny &&
+   "$9" == warnings && "${10}" == --json ]]
+case "$4" in
+  */backend/core/*) name=core ;;
+  */slint-preview/*) name=slint ;;
+  *) name=tauri ;;
+esac
+printf '%s\n' "$name" >> "$RUNNER_TEMP/calls"
+if [[ "$name" == tauri && "$MODE" == bad_json ]]; then
+  echo 'bad JSON'
+  exit 0
+fi
+printf '%s\n' '{"vulnerabilities":{"found":false},"warnings":{}}'
+if [[ "$name" == tauri && "$MODE" == vulnerability ]]; then exit 1; fi
+if [[ "$name" == core && "$MODE" == operational ]]; then exit 2; fi
+if [[ "$name" == slint && "$MODE" == mutation ]]; then printf x >> "$4"; fi
+'''
+
+
+class RustSecOrchestrationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="rustsec-ci-")
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        self.repo = root / "repo with spaces"
+        self.repo.mkdir()
+        self.runner = root / "runner"
+        self.runner.mkdir()
+        self.report = self.runner / "rustsec-evidence"
+        self.report.mkdir()
+        (self.runner / "rustsec-advisory-db").mkdir()
+        binary_dir = root / "bin"
+        binary_dir.mkdir()
+        cargo = binary_dir / "cargo"
+        cargo.write_text(MOCK_CARGO, encoding="utf-8")
+        cargo.chmod(0o755)
+        self.env = dict(
+            os.environ,
+            RUNNER_TEMP=str(self.runner),
+            GITHUB_WORKSPACE=str(self.repo),
+            PATH=f"{binary_dir}:{os.environ['PATH']}",
+        )
+        self.git("init", "-q")
+        for lock in LOCKS:
+            path = self.repo / lock
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("# synthetic lock\n", encoding="utf-8")
+        self.git("add", ".")
+        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                 "commit", "-qm", "fixture")
+
+    def git(self, *args):
+        return subprocess.run(
+            ["git", "-C", str(self.repo), *args],
+            check=True, capture_output=True, text=True, timeout=10,
+        )
+
+    def run_audit(self, mode, *, success, calls=("tauri", "core", "slint")):
+        result = subprocess.run(
+            ["bash", str(SCRIPT)], cwd=self.runner,
+            env=dict(self.env, MODE=mode), capture_output=True, text=True,
+            timeout=10,
+        )
+        self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
+        self.assertEqual((self.runner / "calls").read_text().splitlines(), list(calls))
+        statuses = (self.report / "status.tsv").read_text().splitlines()
+        self.assertEqual(len(statuses), 3)
+        return statuses
+
+    def test_all_clean_locks_pass(self):
+        self.assertEqual(self.run_audit("clean", success=True),
+                         ["tauri\t0", "core\t0", "slint\t0"])
+
+    def test_finding_does_not_skip_other_targets(self):
+        self.assertEqual(self.run_audit("vulnerability", success=False),
+                         ["tauri\t1", "core\t0", "slint\t0"])
+
+    def test_operational_failure_does_not_skip_remaining_target(self):
+        self.assertEqual(self.run_audit("operational", success=False),
+                         ["tauri\t0", "core\t2", "slint\t0"])
+
+    def test_invalid_json_cannot_pass_even_with_zero_exit(self):
+        self.run_audit("bad_json", success=False)
+
+    def test_missing_lock_is_not_regenerated(self):
+        missing = self.repo / LOCKS[1]
+        missing.unlink()
+        self.assertEqual(self.run_audit("missing", success=False, calls=("tauri", "slint")),
+                         ["tauri\t0", "core\tmissing-lock", "slint\t0"])
+        self.assertFalse(missing.exists())
+
+    def test_lock_mutation_fails_hash_guard(self):
+        self.run_audit("mutation", success=False)
+
+
+if __name__ == "__main__":
+    unittest.main()
