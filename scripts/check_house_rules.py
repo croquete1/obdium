@@ -12,6 +12,25 @@ CRITERIA = (
 )
 
 
+def without_fenced_examples(policy: str) -> tuple[str, bool]:
+    """Ignore top-level Markdown fenced code, not actual engineering rules."""
+    lines = []
+    fence = None
+    for line in policy.splitlines(keepends=True):
+        match = re.match(r"^ {0,3}(`{3,}|~{3,})([^\r\n]*)", line)
+        if fence is not None:
+            if (match and match[1][0] == fence[0] and len(match[1]) >= len(fence)
+                    and not match[2].strip()):
+                fence = None
+            lines.append("\n")
+        elif match and (match[1][0] == "~" or "`" not in match[2]):
+            fence = match[1]
+            lines.append("\n")
+        else:
+            lines.append(line)
+    return "".join(lines), fence is not None
+
+
 def check(root: Path) -> list[str]:
     errors = []
     documents = {}
@@ -25,7 +44,9 @@ def check(root: Path) -> list[str]:
         errors.append("CLAUDE.md must contain only @AGENTS.md and a final newline.")
 
     if "AGENTS.md" in documents:
-        policy = documents["AGENTS.md"]
+        policy, unclosed = without_fenced_examples(documents["AGENTS.md"])
+        if unclosed:
+            errors.append("AGENTS.md contains an unclosed fenced code block.")
         if not policy.startswith("# OBDium"):
             errors.append("AGENTS.md must identify the OBDium policy.")
         if "(docs/ROADMAP.md)" not in policy:
