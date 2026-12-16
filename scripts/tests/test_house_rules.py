@@ -93,6 +93,37 @@ class HouseRulesTests(unittest.TestCase):
         self.write("docs/ROADMAP.md", "\n")
         self.assertTrue(any("must not be empty" in error for error in check(self.root)))
 
+    def test_fenced_criterion_cannot_replace_real_criterion(self):
+        for fence in ("```markdown", "~~~markdown", "  ````markdown"):
+            with self.subTest(fence=fence):
+                closing = fence.strip().removesuffix("markdown")
+                self.write("AGENTS.md", POLICY.replace(
+                    "- **Security:** validate input.",
+                    f"{fence}\n- **Security:** example only.\n{closing}",
+                ))
+                self.assertTrue(any("criterion 'Security'" in error for error in check(self.root)))
+
+    def test_fenced_rule_cannot_replace_real_rule(self):
+        self.write("AGENTS.md", POLICY.replace(
+            "2. Preserve evidence.", "```\n2. Example only.\n```\n3. A real rule."
+        ))
+        self.assertTrue(any("contiguous" in error for error in check(self.root)))
+
+    def test_fenced_roadmap_link_is_not_real_link(self):
+        self.write("AGENTS.md", POLICY.replace(
+            "Read [roadmap](docs/ROADMAP.md).", "~~~\nRead [roadmap](docs/ROADMAP.md).\n~~~"
+        ))
+        self.assertTrue(any("link to the canonical roadmap" in error for error in check(self.root)))
+
+    def test_examples_do_not_create_duplicate_rules_or_sections(self):
+        self.write("AGENTS.md", POLICY + "\n````markdown\n```\n## Mandatory engineering criteria\n"
+                   "1. Example.\n`````\n")
+        self.assertEqual(check(self.root), [])
+
+    def test_unclosed_fence_rejected(self):
+        self.write("AGENTS.md", POLICY + "\n~~~\nexample\n```")
+        self.assertTrue(any("unclosed fenced" in error for error in check(self.root)))
+
     def test_invalid_encoding(self):
         (self.root / "AGENTS.md").write_bytes(b"\xff")
         self.assertTrue(any("cannot read required file" in error for error in check(self.root)))
