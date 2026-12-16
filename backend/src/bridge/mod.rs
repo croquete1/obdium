@@ -24,6 +24,29 @@ pub(super) fn retire_if_current<T>(slot: &mut Option<Arc<T>>, expected: &Arc<T>)
     }
 }
 
+/// Retire the captured session only. Match the watchdog's lock order; release
+/// the active slot before closing the retired transport.
+pub(super) fn retire_owned_session<T>(
+    slot: &Mutex<Option<Arc<Mutex<T>>>>,
+    owner: &Arc<Mutex<T>>,
+    publish: impl FnOnce(&T),
+    close: impl FnOnce(&mut T),
+) {
+    let Ok(mut transport) = owner.lock() else {
+        return;
+    };
+    {
+        let Ok(mut active) = slot.lock() else {
+            return;
+        };
+        if !retire_if_current(&mut active, owner) {
+            return;
+        }
+        publish(&transport);
+    }
+    close(&mut transport);
+}
+
 /// A catalog belongs to the connection that produced it, not to an
 /// equal-valued replacement. A weak owner never keeps its transport alive.
 pub(super) struct SessionSnapshot<T, V> {
@@ -261,7 +284,7 @@ struct Setting {
 mod session_ownership_tests {
     use super::{
         activate_and_publish, install_snapshot_if_current, lock_if_current, read_active_session,
-        read_owned_session, retire_if_current, SessionSnapshot,
+        read_owned_session, retire_if_current, retire_owned_session, SessionSnapshot,
     };
     use std::sync::{Arc, Mutex};
 
@@ -274,6 +297,56 @@ mod session_ownership_tests {
         assert!(slot
             .as_ref()
             .is_some_and(|active| Arc::ptr_eq(active, &replacement)));
+    }
+
+    #[test]
+    fn queued_disconnect_never_retires_or_closes_a_replacement() {
+        let old = Arc::new(Mutex::new(1));
+        let replacement = Arc::new(Mutex::new(2));
+        let slot = Mutex::new(Some(Arc::clone(&old)));
+        let captured = Arc::clone(slot.lock().unwrap().as_ref().unwrap());
+        *slot.lock().unwrap() = Some(Arc::clone(&replacement));
+
+        retire_owned_session(
+            &slot,
+            &captured,
+            |_| panic!("retired session published"),
+            |_| panic!("retired session closed by stale request"),
+        );
+        assert!(Arc::ptr_eq(
+            slot.lock().unwrap().as_ref().unwrap(),
+            &replacement
+        ));
+        assert_eq!(*old.lock().unwrap(), 1);
+        assert_eq!(*replacement.lock().unwrap(), 2);
+    }
+
+    #[test]
+    fn current_disconnect_publishes_and_closes_once_without_active_lock() {
+        let owner = Arc::new(Mutex::new(1));
+        let slot = Mutex::new(Some(Arc::clone(&owner)));
+        let mut published = 0;
+        retire_owned_session(
+            &slot,
+            &owner,
+            |value| {
+                assert_eq!(*value, 1);
+                assert!(slot.try_lock().is_err());
+                published += 1;
+            },
+            |value| {
+                assert!(slot.try_lock().unwrap().is_none());
+                *value = 0;
+            },
+        );
+        retire_owned_session(
+            &slot,
+            &owner,
+            |_| panic!("duplicate publication"),
+            |_| panic!("duplicate close"),
+        );
+        assert_eq!(published, 1);
+        assert_eq!(*owner.lock().unwrap(), 0);
     }
 
     #[test]
