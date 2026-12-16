@@ -1,0 +1,90 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { runInNewContext } from "node:vm";
+
+const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+const config = JSON.parse(readFileSync(new URL("../../backend/tauri.conf.json", import.meta.url), "utf8"));
+const features = readFileSync(new URL("../scripts/features.js", import.meta.url), "utf8");
+
+test("legacy content policy restricts remote code and preserves local IPC", () => {
+  assert.equal(config.$schema, "https://schema.tauri.app/config/2");
+  const csp = config.app.security.csp;
+  assert.equal(csp["default-src"], "'self'");
+  assert.equal(csp["object-src"], "'none'");
+  assert.equal(csp["frame-src"], "'none'");
+  assert.equal(csp["base-uri"], "'none'");
+  assert.equal(csp["connect-src"], "ipc: http://ipc.localhost https://ipc.localhost");
+  const url = "https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js";
+  assert.equal(csp["script-src"], "'self' " + url);
+  assert.match(html, /integrity="sha384-[A-Za-z0-9+/]{64}" crossorigin="anonymous"/);
+  assert.ok(html.includes('src="' + url + '"'));
+  assert.ok(html.includes('integrity="sha384-jb8JQMbMoBUzgWatfe6COACi2ljcDdZQ2OxczGA3bGNeWe+6DChMTBJemed7ZnvJ"'));
+  assert.doesNotMatch(html, /fonts\.googleapis\.com/);
+  assert.doesNotMatch(csp["script-src"], /unsafe-inline|unsafe-eval|\*/);
+});
+
+function runChartBootstrap(chartConstructor) {
+  const script = html.match(/<script>\s*([\s\S]*?)<\/script>/)?.[1];
+  assert.ok(script);
+  const end = script.indexOf("/// Search bar functionality");
+  assert.ok(end > 0);
+  const status = { textContent: "VISUALIZE VARIOUS OBD DATA OVER TIME" };
+  const buttons = Array.from({ length: 4 }, () => ({ disabled: false }));
+  const window = { __TAURI__: { event: {} }, addEventListener(name, callback) {
+    assert.equal(name, "resize");
+    callback();
+  } };
+  const document = {
+    getElementById: id => id === "graphs-status" ? status : { getContext: () => ({}) },
+    querySelectorAll: selector => {
+      assert.equal(selector, ".graph-dropdown-toggle");
+      return buttons;
+    },
+  };
+  const context = { window, document };
+  if (chartConstructor) context.Chart = chartConstructor;
+  runInNewContext(script.slice(0, end), context);
+  return { window, status, buttons };
+}
+
+test("missing chart library does not abort initialization or fabricate a graph", () => {
+  const { window, status, buttons } = runChartBootstrap();
+  assert.equal(Object.keys(window.charts).length, 0);
+  assert.match(status.textContent, /GRAPHS UNAVAILABLE/);
+  assert.ok(buttons.every(button => button.disabled));
+});
+
+test("available chart library initializes and resizes all four charts", () => {
+  let created = 0;
+  let resized = 0;
+  class Chart {
+    constructor() { created++; }
+    resize() { resized++; }
+  }
+  const { window, status, buttons } = runChartBootstrap(Chart);
+  assert.equal(created, 4);
+  assert.equal(resized, 4);
+  assert.equal(Object.keys(window.charts).length, 4);
+  assert.equal(status.textContent, "VISUALIZE VARIOUS OBD DATA OVER TIME");
+  assert.ok(buttons.every(button => !button.disabled));
+});
+
+test("graph requests fail closed without the library; cleanup still runs", async () => {
+  const start = features.indexOf("export function stopGraphTracking()");
+  const end = features.indexOf("export async function trackGraph", start);
+  const trackEnd = features.indexOf("\nexport ", end + 1);
+  assert.ok(start >= 0 && end > start && trackEnd > end);
+  let stopped = 0;
+  const graphSelections = new Map();
+  const context = {
+    graphSelections,
+    activeTrackers: { stopAll() { stopped++; }, begin() { assert.fail("unexpected tracker"); } },
+  };
+  runInNewContext(features.slice(start, trackEnd).replaceAll("export ", "") +
+    "\nthis.track = trackGraph; this.stop = stopGraphTracking;", context);
+  await context.track("chart1", "RPM", "rpm");
+  context.stop();
+  assert.equal(graphSelections.size, 0);
+  assert.equal(stopped, 1);
+});
