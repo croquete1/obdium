@@ -42,9 +42,19 @@ else
     fi
 fi
 
-grep -qE '^obdium-core-probe v' "$tree"
+require_package() {
+    local package=$1 source=$2 status=0
+    shift 2
+    grep -q "$@" || status=$?
+    if [[ "$status" -eq 1 ]]; then
+        echo "Required package $package missing from $source" >&2
+    fi
+    return "$status"
+}
+
+require_package obdium-core-probe tree -E '^obdium-core-probe v' "$tree"
 if [[ "$mode" == native ]]; then
-    grep -qE '^slint v' "$tree"
+    require_package slint tree -E '^slint v' "$tree"
 fi
 
 # Cargo's generated lockfile records packages from every resolved platform,
@@ -92,8 +102,8 @@ PYLOCK
             exit "$status"
         fi
     fi
-    grep -qx 'obdium-core-probe' <<< "$names"
+    require_package obdium-core-probe Cargo.lock -x obdium-core-probe <<< "$names"
     if [[ "$mode" == native ]]; then
-        grep -qx 'slint' <<< "$names"
+        require_package slint Cargo.lock -x slint <<< "$names"
     fi
 fi
