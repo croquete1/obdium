@@ -231,5 +231,29 @@ class TargetGraphTests(unittest.TestCase):
         self.assertEqual(MODULE.target_roles(self.graph)[("child", "1", None)], {"build", "dev"})
 
 
+    def test_duplicate_identity_with_distinct_ids(self):
+        self.graph["packages"].append({**self.graph["packages"][1], "id": "alias"})
+        self.graph["resolve"]["nodes"].append({"id": "alias", "deps": []})
+        self.graph["resolve"]["nodes"][0]["deps"].append({"pkg": "alias", "dep_kinds": [{"kind": "dev"}]})
+        with self.assertRaisesRegex(ValueError, "ambiguous package identity"):
+            MODULE.target_roles(self.graph)
+
+    def test_distinct_versions_are_not_duplicates(self):
+        self.graph["packages"].append({**self.graph["packages"][1], "id": "other", "version": "2"})
+        self.graph["resolve"]["nodes"].append({"id": "other", "deps": []})
+        self.graph["resolve"]["nodes"][0]["deps"].append({"pkg": "other", "dep_kinds": [{"kind": "dev"}]})
+        self.assertEqual(MODULE.target_roles(self.graph)[("child", "2", None)], {"dev"})
+
+    def test_missing_graph_identity(self):
+        self.graph["packages"].pop()
+        with self.assertRaisesRegex(ValueError, "target graph node has no package"):
+            MODULE.target_roles(self.graph)
+
+    def test_dangling_edge(self):
+        self.graph["resolve"]["nodes"][0]["deps"][0]["pkg"] = "absent"
+        with self.assertRaisesRegex(ValueError, "dependency refers to missing target graph node"):
+            MODULE.target_roles(self.graph)
+
+
 if __name__ == "__main__":
     unittest.main()
