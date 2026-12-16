@@ -15,23 +15,49 @@ LOCKS = (
 )
 MOCK_CARGO = r'''#!/bin/bash
 set -eu
-[[ "$1" == +1.100.0 && "$2" == audit && "$3" == --file &&
-   "$5" == --db && "$7" == --no-fetch && "$8" == --deny &&
-   "$9" == warnings && "${10}" == --json ]]
+[[ "$1" == +1.100.0 ]]
 case "$4" in
   */backend/core/*) name=core ;;
   */slint-preview/*) name=slint ;;
   *) name=tauri ;;
 esac
-printf '%s\n' "$name" >> "$RUNNER_TEMP/calls"
-if [[ "$name" == tauri && "$MODE" == bad_json ]]; then
-  echo 'bad JSON'
+if [[ "$2" == fetch ]]; then
+  [[ "$3" == --locked && "$4" == --manifest-path ]]
+  case "$5" in
+    */backend/core/*) name=core ;;
+    */slint-preview/*) name=slint ;;
+    *) name=tauri ;;
+  esac
+  printf '%s\n' "$name" >> "$RUNNER_TEMP/fetch-calls"
+  if [[ "$name" == core && "$MODE" == fetch_failed ]]; then exit 2; fi
   exit 0
 fi
-printf '%s\n' '{"vulnerabilities":{"found":false},"warnings":{}}'
+[[ "$2" == audit && "$3" == --file &&
+   "$5" == --db && "$7" == --no-fetch && "$8" == --deny &&
+   "$9" == warnings ]]
+if [[ "${10}" == --format && "${11}" == terminal ]]; then
+  printf '%s\n' "$name" >> "$RUNNER_TEMP/terminal-calls"
+  if [[ "$name" == tauri && "$MODE" == index_missing ]]; then
+    echo "warning: couldn't open crates.io index: not found"
+  fi
+elif [[ "${10}" == --json ]]; then
+  printf '%s\n' "$name" >> "$RUNNER_TEMP/calls"
+  if [[ "$name" == tauri && "$MODE" == bad_json ]]; then
+    echo 'bad JSON'
+    exit 0
+  fi
+  if [[ "$name" == core && "$MODE" == yank_missing ]]; then
+    echo "error: couldn't check if the package is yanked: not found" >&2
+  fi
+  printf '%s\n' '{"vulnerabilities":{"found":false},"warnings":{}}'
+  if [[ "$name" == slint && "$MODE" == mutation ]]; then printf x >> "$4"; fi
+else
+  exit 3
+fi
 if [[ "$name" == tauri && "$MODE" == vulnerability ]]; then exit 1; fi
 if [[ "$name" == core && "$MODE" == operational ]]; then exit 2; fi
-if [[ "$name" == slint && "$MODE" == mutation ]]; then printf x >> "$4"; fi
+if [[ "$name" == tauri && "$MODE" == disagreement && "${10}" == --format ]]; then exit 1; fi
+exit 0
 '''
 
 
@@ -80,7 +106,8 @@ class RustSecOrchestrationTests(unittest.TestCase):
             timeout=10,
         )
         self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
-        self.assertEqual((self.runner / "calls").read_text().splitlines(), list(calls))
+        for log in ("calls", "fetch-calls", "terminal-calls"):
+            self.assertEqual((self.runner / log).read_text().splitlines(), list(calls))
         statuses = (self.report / "status.tsv").read_text().splitlines()
         self.assertEqual(len(statuses), 3)
         return statuses
@@ -109,6 +136,19 @@ class RustSecOrchestrationTests(unittest.TestCase):
 
     def test_lock_mutation_fails_hash_guard(self):
         self.run_audit("mutation", success=False)
+
+    def test_fetch_failure_keeps_auditing_and_fails(self):
+        self.run_audit("fetch_failed", success=False)
+        self.assertIn("core\t2", (self.report / "index-status.tsv").read_text())
+
+    def test_index_open_warning_is_fatal_even_with_clean_json(self):
+        self.run_audit("index_missing", success=False)
+
+    def test_yank_lookup_error_is_fatal_even_with_zero_exit(self):
+        self.run_audit("yank_missing", success=False)
+
+    def test_inconsistent_output_modes_are_fatal(self):
+        self.run_audit("disagreement", success=False)
 
 
 if __name__ == "__main__":
