@@ -386,8 +386,16 @@ listen("update-dtcs", (event) => {
   }
   const { rows, header, complete, failed } = describeDtcScan(scan);
   // Build the whole batch before exposing any row or count to export.
-  dtcList.replaceChildren(...rows.map(createDtcRow));
-  dtcHeader.textContent = header;
+  try {
+    dtcList.replaceChildren(...rows.map(createDtcRow));
+    dtcHeader.textContent = header;
+  } catch (error) {
+    // A previous snapshot must not survive a failed replacement.
+    clearDtcDisplay();
+    console.error("DTC display failed", error);
+    addNotification("TROUBLE CODES", "Could not display the trouble code result.");
+    return;
+  }
   addNotification(
     "TROUBLE CODES",
     failed ? "Trouble code read failed for at least one service."
@@ -395,7 +403,7 @@ listen("update-dtcs", (event) => {
         : "Trouble code scan completed with services that returned no data.",
   );
 
-  if (window.autoSaveCodes && complete) {
+  if (window.autoSaveCodes && complete && rows.length > 0) {
     exportDtcs(true);
   }
 });
