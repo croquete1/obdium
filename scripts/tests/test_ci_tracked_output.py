@@ -79,11 +79,47 @@ class TrackedOutputTests(unittest.TestCase):
 
     def test_filtered_workflows_trigger_on_helper_changes(self):
         for filename, expected in {
-            "core-probe.yml": 2, "slint-preview.yml": 1, "linux-package-install.yml": 2,
+            "core-probe.yml": 2, "slint-preview.yml": 2, "linux-package-install.yml": 2,
         }.items():
             with self.subTest(workflow=filename):
                 workflow = (ROOT / ".github/workflows" / filename).read_text(encoding="utf-8")
                 self.assertEqual(workflow.count(f"      - '{HELPER}'"), expected)
+
+    def workflow_paths(self, filename, event):
+        workflow = (ROOT / ".github/workflows" / filename).read_text(encoding="utf-8")
+        header = workflow.split("\npermissions:", 1)[0]
+        block = re.search(
+            rf"(?m)^  {event}:\n((?:    .*\n)+)", header,
+        )
+        self.assertIsNotNone(block, f"{filename}: missing {event}")
+        paths = re.findall(r"(?m)^      - '([^']+)'$", block.group(1))
+        self.assertEqual(len(paths), len(set(paths)), f"{filename}: duplicate paths")
+        if event == "push":
+            self.assertIn("    branches: [main]\n", block.group(1))
+        return set(paths)
+
+    def test_core_probe_runs_when_prerequisite_installer_changes(self):
+        for event in ("pull_request", "push"):
+            with self.subTest(event=event):
+                self.assertIn("scripts/ci/apt-install.sh",
+                              self.workflow_paths("core-probe.yml", event))
+
+    def test_slint_checks_its_license_and_accessibility_inputs(self):
+        required = {
+            "scripts/ci/apt-install.sh",
+            "scripts/dependencies/inventory_f22_licenses.py",
+            "scripts/tests/test_inventory_f22_licenses.py",
+            "scripts/tests/slint_atspi_smoke.py",
+        }
+        for event in ("pull_request", "push"):
+            with self.subTest(event=event):
+                self.assertLessEqual(required, self.workflow_paths("slint-preview.yml", event))
+
+    def test_native_push_filters_match_pull_request_filters(self):
+        for filename in ("core-probe.yml", "slint-preview.yml"):
+            with self.subTest(workflow=filename):
+                self.assertEqual(self.workflow_paths(filename, "push"),
+                                 self.workflow_paths(filename, "pull_request"))
 
     def test_package_gate_precedes_artifact_upload(self):
         workflow = (ROOT / ".github/workflows/linux-package-install.yml").read_text(encoding="utf-8")

@@ -8,11 +8,32 @@ on:
       - 'backend/src/**'
       - '.github/workflows/slint-preview.yml'
       - 'scripts/ci/check-tracked-output.sh'
+      - 'scripts/ci/apt-install.sh'
       - 'scripts/check-native-deps.sh'
       - 'scripts/tests/test-native-deps.sh'
       - 'backend/Cargo.*'
       - 'scripts/check-core-source.sh'
       - 'scripts/tests/test-core-source.sh'
+      - 'scripts/dependencies/inventory_f22_licenses.py'
+      - 'scripts/tests/test_inventory_f22_licenses.py'
+      - 'scripts/tests/slint_atspi_smoke.py'
+  push:
+    branches: [main]
+    paths:
+      - 'experiments/slint-preview/**'
+      - 'backend/core/**'
+      - 'backend/src/**'
+      - '.github/workflows/slint-preview.yml'
+      - 'scripts/ci/check-tracked-output.sh'
+      - 'scripts/ci/apt-install.sh'
+      - 'scripts/check-native-deps.sh'
+      - 'scripts/tests/test-native-deps.sh'
+      - 'backend/Cargo.*'
+      - 'scripts/check-core-source.sh'
+      - 'scripts/tests/test-core-source.sh'
+      - 'scripts/dependencies/inventory_f22_licenses.py'
+      - 'scripts/tests/test_inventory_f22_licenses.py'
+      - 'scripts/tests/slint_atspi_smoke.py'
   workflow_dispatch:
 
 permissions:
