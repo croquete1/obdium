@@ -7,6 +7,8 @@ on:
       - 'backend/src/**'
       - 'backend/Cargo.*'
       - '.github/workflows/core-probe.yml'
+      - 'scripts/ci/check-tracked-output.sh'
+      - 'scripts/ci/apt-install.sh'
       - 'scripts/check-native-deps.sh'
       - 'scripts/tests/test-native-deps.sh'
       - 'scripts/check-core-manifest.sh'
@@ -18,6 +20,8 @@ on:
       - 'backend/src/**'
       - 'backend/Cargo.*'
       - '.github/workflows/core-probe.yml'
+      - 'scripts/ci/check-tracked-output.sh'
+      - 'scripts/ci/apt-install.sh'
       - 'scripts/check-native-deps.sh'
       - 'scripts/tests/test-native-deps.sh'
       - 'scripts/check-core-manifest.sh'
@@ -134,4 +138,5 @@ jobs:
         run: cargo build --release --locked
       - name: Verify tracked manifests unchanged
         working-directory: .
-        run: git diff --exit-code -- backend/src backend/core
+        shell: bash
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/check-tracked-output.sh" "$GITHUB_WORKSPACE"

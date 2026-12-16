@@ -1,0 +1,190 @@
+"""Exercise shared tracked-output gates in isolated Git repositories."""
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+HELPER = "scripts/ci/check-tracked-output.sh"
+WORKFLOWS = {
+    "ci.yml": "Check tracked changes",
+    "core-probe.yml": "Verify tracked manifests unchanged",
+    "slint-preview.yml": "Verify tracked sources and manifests unchanged",
+    "linux-package-install.yml": "Verify tracked files unchanged before package upload",
+}
+
+
+class TrackedOutputTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.backend = self.root / "backend"
+        self.git("init", "-q")
+        self.git("config", "core.autocrlf", "false")
+        self.write("backend/Cargo.lock", "baseline\n")
+        self.write("backend/Cargo.toml", "baseline\n")
+        self.write("backend/gen/schemas/desktop-schema.json", "{}\n")
+        self.write("frontend/index.html", "baseline\n")
+        self.write(".gitignore", "target/\n")
+        (self.root / HELPER).parent.mkdir(parents=True)
+        shutil.copyfile(ROOT / HELPER, self.root / HELPER)
+        self.git("add", ".")
+        self.git("-c", "user.name=CI fixture", "-c", "user.email=ci@example.invalid", "commit", "-qm", "baseline")
+
+    def git(self, *args):
+        subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True)
+
+    def write(self, name, content):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    def gate(self, filename, step_name):
+        workflow = (ROOT / ".github/workflows" / filename).read_text(encoding="utf-8")
+        step = re.search(
+            rf"(?m)^      - name: {re.escape(step_name)}\n((?:        .*\n)+)",
+            workflow,
+        )
+        self.assertIsNotNone(step)
+        self.assertIn("shell: bash", step.group(1))
+        run = re.search(r"(?m)^        run: (.*)\n", step.group(1))
+        self.assertIsNotNone(run)
+        command = run.group(1)
+        self.assertEqual(command, f'bash "$GITHUB_WORKSPACE/{HELPER}" "$GITHUB_WORKSPACE"')
+        return subprocess.run(
+            ["bash", "-e", "-o", "pipefail", "-c", command],
+            cwd=self.backend,
+            env={**os.environ, "GITHUB_WORKSPACE": str(self.root)},
+            capture_output=True, text=True,
+        )
+
+    def assert_rejected(self, path):
+        for filename, step_name in WORKFLOWS.items():
+            with self.subTest(workflow=filename):
+                result = self.gate(filename, step_name)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(path, result.stdout + result.stderr)
+
+    def test_clean_and_ignored_build_output_pass(self):
+        self.write("backend/target/build-output", "generated\n")
+        for filename, step_name in WORKFLOWS.items():
+            with self.subTest(workflow=filename):
+                result = self.gate(filename, step_name)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_filtered_workflows_trigger_on_helper_changes(self):
+        for filename, expected in {
+            "core-probe.yml": 2, "slint-preview.yml": 2, "linux-package-install.yml": 2,
+        }.items():
+            with self.subTest(workflow=filename):
+                workflow = (ROOT / ".github/workflows" / filename).read_text(encoding="utf-8")
+                self.assertEqual(workflow.count(f"      - '{HELPER}'"), expected)
+
+    def workflow_paths(self, filename, event):
+        workflow = (ROOT / ".github/workflows" / filename).read_text(encoding="utf-8")
+        header = workflow.split("\npermissions:", 1)[0]
+        block = re.search(
+            rf"(?m)^  {event}:\n((?:    .*\n)+)", header,
+        )
+        self.assertIsNotNone(block, f"{filename}: missing {event}")
+        paths = re.findall(r"(?m)^      - '([^']+)'$", block.group(1))
+        self.assertEqual(len(paths), len(set(paths)), f"{filename}: duplicate paths")
+        if event == "push":
+            self.assertIn("    branches: [main]\n", block.group(1))
+        return set(paths)
+
+    def test_core_probe_runs_when_prerequisite_installer_changes(self):
+        for event in ("pull_request", "push"):
+            with self.subTest(event=event):
+                self.assertIn("scripts/ci/apt-install.sh",
+                              self.workflow_paths("core-probe.yml", event))
+
+    def test_slint_checks_its_license_and_accessibility_inputs(self):
+        required = {
+            "scripts/ci/apt-install.sh",
+            "scripts/dependencies/inventory_f22_licenses.py",
+            "scripts/tests/test_inventory_f22_licenses.py",
+            "scripts/tests/slint_atspi_smoke.py",
+        }
+        for event in ("pull_request", "push"):
+            with self.subTest(event=event):
+                self.assertLessEqual(required, self.workflow_paths("slint-preview.yml", event))
+
+    def test_native_push_filters_match_pull_request_filters(self):
+        for filename in ("core-probe.yml", "slint-preview.yml"):
+            with self.subTest(workflow=filename):
+                self.assertEqual(self.workflow_paths(filename, "push"),
+                                 self.workflow_paths(filename, "pull_request"))
+
+    def test_package_gate_precedes_artifact_upload(self):
+        workflow = (ROOT / ".github/workflows/linux-package-install.yml").read_text(encoding="utf-8")
+        self.assertLess(workflow.index("name: Verify tracked files unchanged before package upload"),
+                        workflow.index("name: Upload short-lived install fixtures"))
+
+    def test_both_index_and_worktree_drift_are_reported(self):
+        self.write("backend/Cargo.lock", "staged\n")
+        self.git("add", "backend/Cargo.lock")
+        self.write("frontend/index.html", "changed\n")
+        for filename, step_name in WORKFLOWS.items():
+            with self.subTest(workflow=filename):
+                result = self.gate(filename, step_name)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("backend/Cargo.lock", result.stdout)
+                self.assertIn("frontend/index.html", result.stdout)
+
+    def test_schema_diagnostics_do_not_relax_build_gate(self):
+        for filename in ("ci.yml", "linux-package-install.yml"):
+            with self.subTest(workflow=filename):
+                workflow = (ROOT / ".github/workflows" / filename).read_text(encoding="utf-8")
+                capture = re.search(
+                    r"(?m)^      - name: Capture generated schema drift\n((?:        .*\n)+)",
+                    workflow,
+                )
+                self.assertIsNotNone(capture)
+                self.assertIn("failure() && steps.tracked_output.outcome == 'failure'", capture.group(1))
+                self.assertIn("diff --no-ext-diff --binary HEAD -- backend/gen/schemas", capture.group(1))
+                self.assertNotIn("git restore", capture.group(1))
+                self.assertNotIn("continue-on-error", capture.group(1))
+                upload = re.search(
+                    r"(?m)^      - name: Upload generated schema drift for review\n((?:        .*\n)+)",
+                    workflow,
+                )
+                self.assertIsNotNone(upload)
+                self.assertIn("failure() && steps.schema_patch.outputs.available == 'true'", upload.group(1))
+                self.assertIn("retention-days: 7", upload.group(1))
+
+    def test_lockfile_drift_fails(self):
+        self.write("backend/Cargo.lock", "changed\n")
+        self.assert_rejected("Cargo.lock")
+
+    def test_tracked_schema_drift_fails(self):
+        self.write("backend/gen/schemas/desktop-schema.json", '{"changed":true}\n')
+        self.assert_rejected("backend/gen/schemas/desktop-schema.json")
+
+    def test_drift_outside_backend_fails(self):
+        self.write("frontend/index.html", "changed\n")
+        self.assert_rejected("frontend/index.html")
+
+    def test_staged_only_change_fails(self):
+        self.write("backend/gen/schemas/desktop-schema.json", '{"changed":true}\n')
+        self.git("add", "backend/gen/schemas/desktop-schema.json")
+        self.assert_rejected("backend/gen/schemas/desktop-schema.json")
+
+    def test_deleted_tracked_file_fails(self):
+        (self.root / "frontend/index.html").unlink()
+        self.assert_rejected("frontend/index.html")
+
+    def test_index_change_hidden_by_worktree_reversion_fails(self):
+        self.write("backend/Cargo.lock", "staged\n")
+        self.git("add", "backend/Cargo.lock")
+        self.write("backend/Cargo.lock", "baseline\n")
+        self.assert_rejected("Cargo.lock")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# A build must not modify committed files, either in the worktree or index.
+set -euo pipefail
+
+if (( $# != 1 )); then
+  echo 'Usage: check-tracked-output.sh REPOSITORY_ROOT' >&2
+  exit 2
+fi
+
+# Inspect both independently, including staged changes hidden by worktree
+# reversion. Report paths, not potentially huge generated schema contents.
+result=0
+git -C "$1" diff --no-ext-diff --exit-code --name-status -- || result=1
+git -C "$1" diff --no-ext-diff --cached --exit-code --name-status -- || result=1
+exit "$result"
