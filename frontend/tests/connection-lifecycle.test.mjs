@@ -272,19 +272,36 @@ function disconnectFixture(emit) {
   const notices = [];
   const dtcSession = createDtcSessionGuard();
   dtcSession.observe({ connected: true, sessionId: "1" });
+  const timers = new Map();
+  let nextTimer = 0;
   const context = {
     window, connectButton, disconnectButton, emit, dtcSession,
+    setTimeout: (callback, delay) => {
+      const id = ++nextTimer;
+      timers.set(id, { callback, delay });
+      return id;
+    },
+    clearTimeout: id => timers.delete(id),
     addNotification: (...args) => notices.push(args),
     console: { error() {} },
   };
   runInNewContext(
-    source.slice(start, end).replaceAll("export async function", "async function") +
-      "\nthis.connectElm = connectElm; this.disconnectElm = disconnectElm;",
+    source.slice(start, end).replaceAll("export async function", "async function")
+      .replaceAll("export function", "function") +
+      "\nthis.connectElm = connectElm; this.disconnectElm = disconnectElm; this.cancelDisconnectConfirmation = cancelDisconnectConfirmation;",
     context,
   );
   return {
     connect: context.connectElm, disconnect: context.disconnectElm,
-    window, connectButton, disconnectButton, notices, dtcSession,
+    window, connectButton, disconnectButton, notices, dtcSession, timers,
+    cancelConfirmation: context.cancelDisconnectConfirmation,
+    expireConfirmation() {
+      assert.equal(timers.size, 1);
+      const [id, timer] = timers.entries().next().value;
+      assert.equal(timer.delay, 30_000);
+      timers.delete(id);
+      timer.callback();
+    },
   };
 }
 
@@ -383,6 +400,70 @@ test("late disconnect rejection cannot unlock a replacement without a new connec
   await current;
   assert.equal(fixture.disconnectButton.disabled, false);
   assert.equal(fixture.notices.length, 1);
+});
+
+test("missing disconnect confirmation unlocks only a manual retry", async () => {
+  const events = [];
+  const fixture = disconnectFixture(async (event, id) => events.push([event, id]));
+  await fixture.disconnect();
+  assert.equal(fixture.disconnectButton.disabled, true);
+  fixture.expireConfirmation();
+  assert.equal(fixture.window.connected, true);
+  assert.equal(fixture.connectButton.disabled, true);
+  assert.equal(fixture.disconnectButton.disabled, false);
+  assert.equal(fixture.notices[0][0], "DISCONNECTION NOT CONFIRMED");
+  assert.deepEqual(events, [["disconnect-elm", "1"]]);
+  await fixture.disconnect();
+  assert.deepEqual(events, [["disconnect-elm", "1"], ["disconnect-elm", "1"]]);
+  assert.equal(fixture.timers.size, 1);
+});
+
+test("late dispatch rejection after deadline cannot unlock a retry of the same session", async () => {
+  const rejects = [];
+  const fixture = disconnectFixture(() => new Promise((_, reject) => rejects.push(reject)));
+  const first = fixture.disconnect();
+  fixture.expireConfirmation();
+  const second = fixture.disconnect();
+  rejects[0](new Error("late rejection"));
+  await first;
+  assert.equal(fixture.disconnectButton.disabled, true);
+  assert.equal(fixture.notices.length, 1);
+  assert.equal(fixture.timers.size, 1);
+  rejects[1](new Error("current rejection"));
+  await second;
+  assert.equal(fixture.disconnectButton.disabled, false);
+  assert.equal(fixture.notices.length, 2);
+  assert.equal(fixture.timers.size, 0);
+});
+
+test("accepted connection transition cancels the outstanding deadline", async () => {
+  const fixture = disconnectFixture(async () => {});
+  await fixture.disconnect();
+  const timer = fixture.timers.values().next().value;
+  fixture.dtcSession.observe({ connected: false, sessionId: "1" });
+  fixture.window.connected = false;
+  fixture.cancelConfirmation();
+  assert.equal(fixture.timers.size, 0);
+  // Even a callback already queued before cancellation is harmless.
+  timer.callback();
+  assert.equal(fixture.disconnectButton.disabled, true);
+  assert.equal(fixture.notices.length, 0);
+  const source = readFileSync(new URL("../scripts/events.js", import.meta.url), "utf8");
+  assert.match(source, /if \(transition === "ignore" \|\| transition === "duplicate"\) return;\s*cancelDisconnectConfirmation\(\);/);
+});
+
+test("stale deadline cannot modify a replacement session", async () => {
+  const fixture = disconnectFixture(async () => {});
+  await fixture.disconnect();
+  const old = fixture.timers.values().next().value;
+  fixture.dtcSession.observe({ connected: true, sessionId: "2" });
+  fixture.cancelConfirmation();
+  fixture.disconnectButton.disabled = false;
+  await fixture.disconnect();
+  old.callback();
+  assert.equal(fixture.disconnectButton.disabled, true);
+  assert.equal(fixture.notices.length, 0);
+  assert.equal(fixture.timers.size, 1);
 });
 
 test("notification messages are rendered as literal text, not HTML", () => {
