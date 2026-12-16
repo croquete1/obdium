@@ -29,6 +29,11 @@ def run(repo, commit, command, parent=None):
     try:
         git(repo, "worktree", "add", "--detach", str(worktree), commit)
         result = subprocess.run(command, cwd=worktree, env=git_env(), check=False)
+        # A signalled child may not have completed its foreground cleanup.
+        # Preserve its checkout before querying or removing anything else.
+        if os.name == "posix" and result.returncode < 0:
+            print(f"Retained interrupted worktree: {worktree}", file=sys.stderr)
+            return 128 - result.returncode
         head = git(worktree, "rev-parse", "HEAD").strip()
         branch = git(worktree, "rev-parse", "--abbrev-ref", "HEAD").strip()
         changes = git(worktree, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored", "--ignore-submodules=none")
