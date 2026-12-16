@@ -89,6 +89,20 @@ def docker_inventory(repo):
         if not rows or any(not isinstance(row, dict) for row in rows):
             raise ValueError("Unexpected Docker inventory")
         name = context["output"].decode("utf-8").strip()
+        if not name or len(name.splitlines()) != 1:
+            raise ValueError("Invalid Docker context name")
+        required = ("Type", "TotalCount", "Active", "Size", "Reclaimable")
+        types = set()
+        for row in rows:
+            if any(not isinstance(row.get(key), str) or not row[key].strip() for key in required):
+                raise ValueError("Incomplete Docker inventory row")
+            if row["Type"] in types:
+                raise ValueError("Duplicate Docker inventory type")
+            types.add(row["Type"])
+            if not all(row[key].isascii() and row[key].isdecimal() for key in ("TotalCount", "Active")):
+                raise ValueError("Invalid Docker inventory count")
+            if int(row["Active"]) > int(row["TotalCount"]):
+                raise ValueError("Contradictory Docker inventory count")
     except (UnicodeError, ValueError) as exc:
         return {"status": "unavailable", "reason": str(exc)}
     return {"status": "ok", "context": name, "rows": rows,
