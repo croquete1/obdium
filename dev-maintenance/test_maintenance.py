@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 import sys
+import signal
 import tempfile
 import unittest
 import uuid
@@ -62,6 +63,40 @@ class MaintenanceTests(unittest.TestCase):
             result = m.run_job(self.root, [sys.executable, "-c", "import os,pathlib,sys; pathlib.Path(os.environ['DEV_MAINT_TASK_DIR'],'x').write_text('temp'); sys.exit(int(sys.argv[1]))", str(code)])
             self.assertEqual(result, code)
             self.assertEqual(list(self.root.iterdir()), [])
+
+    @unittest.skipUnless(os.name == "posix", "POSIX process signal return codes required")
+    def test_signalled_child_retains_managed_data(self):
+        for disposable in (False, True):
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                with self.subTest(disposable=disposable, signal=sig):
+                    before = set(self.root.iterdir())
+                    code = (
+                        "import os,pathlib,sys; "
+                        "root=pathlib.Path(os.environ['DEV_MAINT_TASK_DIR']); "
+                        "(root/'payload').write_text('keep'); "
+                        "os.kill(os.getpid(),int(sys.argv[1]))"
+                    )
+                    result = m.run_job(self.root, [sys.executable, "-B", "-c", code, str(int(sig))],
+                                       disposable_build=disposable)
+                    self.assertEqual(result, 128 + int(sig))
+                    retained = set(self.root.iterdir()) - before
+                    self.assertEqual(len(retained), 1)
+                    job = retained.pop()
+                    self.assertFalse((job / "ready").exists())
+                    self.assertEqual((job / "temp" / "payload").read_text(), "keep")
+                    row = next(r for r in m.cleanup(self.root, True) if r["job"] == job.name)
+                    self.assertEqual(row["status"], "retained")
+                    self.assertEqual(row["reason"], "unconfirmed")
+                    self.assertEqual((job / "temp" / "payload").read_text(), "keep")
+
+    def test_normal_signal_like_exit_codes_still_clean_up(self):
+        for disposable in (False, True):
+            for code in (130, 137, 143):
+                with self.subTest(disposable=disposable, code=code):
+                    result = m.run_job(self.root, [sys.executable, "-B", "-c", f"raise SystemExit({code})"],
+                                       disposable_build=disposable)
+                    self.assertEqual(result, code)
+                    self.assertEqual(list(self.root.iterdir()), [])
 
     def test_interruption_retains_data(self):
         with patch.object(m.subprocess, "run", side_effect=KeyboardInterrupt):
