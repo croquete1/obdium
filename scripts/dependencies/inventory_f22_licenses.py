@@ -117,6 +117,8 @@ def registry_provenance(package, entry):
 
 def target_roles(metadata):
     packages = {package["id"]: identity(package) for package in metadata["packages"]}
+    if len(packages) != len(metadata["packages"]):
+        raise ValueError("duplicate target package ID")
     resolve = metadata["resolve"]
     nodes = {node["id"]: node for node in resolve["nodes"]}
     root = resolve["root"]
@@ -132,10 +134,16 @@ def target_roles(metadata):
         visited.add((package_id, role))
         roles.setdefault(packages[package_id], set()).add(role)
         for dependency in nodes[package_id]["deps"]:
-            for kind in dependency["dep_kinds"]:
-                edge = kind["kind"] or "normal"
-                if edge not in {"normal", "build", "dev"}:
-                    raise ValueError(f"unknown dependency kind: {edge}")
+            kinds = dependency.get("dep_kinds")
+            if not isinstance(kinds, list) or not kinds:
+                raise ValueError("missing or empty dependency kinds")
+            for kind in kinds:
+                if not isinstance(kind, dict) or "kind" not in kind:
+                    raise ValueError("missing dependency kind")
+                value = kind["kind"]
+                if value is not None and value not in ("build", "dev"):
+                    raise ValueError(f"unknown dependency kind: {value!r}")
+                edge = "normal" if value is None else value
                 child_role = "dev" if "dev" in (role, edge) else (
                     "build" if "build" in (role, edge) else "normal"
                 )
