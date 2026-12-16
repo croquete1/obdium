@@ -401,7 +401,7 @@ mod tests {
         let received = Arc::clone(&seen);
         type Handler = Box<dyn Fn(i32) + Send + Sync>;
         type TestCoalescer = ContextCoalescer<i32, Handler>;
-        let coalescer: Arc<TestCoalescer> = Arc::new_cyclic(|weak| {
+        let coalescer = Arc::<TestCoalescer>::new_cyclic(|weak| {
             let weak = weak.clone();
             let handler: Handler = Box::new(move |value| {
                 received.lock().unwrap().push(value);
