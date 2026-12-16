@@ -69,11 +69,35 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          baseline="$RUNNER_TEMP/committed-schema-reference"
+          # Own a unique scratch directory, separate from the candidate build
+          # and any shared Cargo cache. Keep only the schema and hash.
+          scratch="$(mktemp -d "$RUNNER_TEMP/committed-schema-reference.XXXXXX")"
+          baseline="$scratch/worktree"
+          reference_target="$scratch/target"
+          cleanup_reference() {
+            local status=$?
+            trap - EXIT
+            # Never force-remove a dirty worktree: preserve unexpected changes
+            # for diagnosis and fail closed if safe removal is impossible.
+            if [[ -e "$baseline" ]] && ! git worktree remove "$baseline"; then
+              echo "::error::Reference worktree retained for diagnosis: $baseline" >&2
+              if [[ "$status" -eq 0 ]]; then status=1; fi
+            fi
+            if ! rm -rf -- "$reference_target"; then
+              echo "::error::Could not remove owned reference target: $reference_target" >&2
+              if [[ "$status" -eq 0 ]]; then status=1; fi
+            fi
+            if ! rmdir -- "$scratch"; then
+              echo "::error::Reference scratch directory retained: $scratch" >&2
+              if [[ "$status" -eq 0 ]]; then status=1; fi
+            fi
+            exit "$status"
+          }
+          trap cleanup_reference EXIT
           git worktree add --detach "$baseline" HEAD
           (
             cd "$baseline/backend"
-            CARGO_TARGET_DIR="$RUNNER_TEMP/reference-target" cargo check --locked --all-targets
+            CARGO_TARGET_DIR="$reference_target" cargo check --locked --all-targets
           )
           git -C "$baseline" diff --exit-code
           git -C "$baseline" diff --cached --exit-code --name-status

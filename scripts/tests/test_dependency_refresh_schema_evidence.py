@@ -204,6 +204,8 @@ class DependencyRefreshSchemaEvidenceTests(unittest.TestCase):
         cargo.write_text("#!/bin/bash\nset -eu\n"
                          "test \"$*\" = 'check --locked --all-targets'\n"
                          "test \"$(cat Cargo.lock)\" = committed\n"
+                         "mkdir -p \"$CARGO_TARGET_DIR\"\n"
+                         "printf build > \"$CARGO_TARGET_DIR/output\"\n"
                          "printf '{\"reference\":true}\\n' > gen/schemas/linux-schema.json\n")
         cargo.chmod(0o755)
         result = self.step("Capture committed Linux schema reference")
@@ -212,6 +214,64 @@ class DependencyRefreshSchemaEvidenceTests(unittest.TestCase):
                          '{"reference":true}\n')
         self.assertEqual((self.repo / LOCKS[0]).read_text(), "candidate\n")
         self.assertFalse((self.repo / (SCHEMAS + "linux-schema.json")).exists())
+        self.assertEqual(list(self.runner.glob("committed-schema-reference.*")), [])
+        self.assertEqual(self.git("worktree", "list", "--porcelain").count("worktree "), 1)
+        self.assertTrue((self.runner / "committed-linux-schema.sha256").is_file())
+
+    def test_failed_reference_build_disposes_owned_resources(self):
+        cargo = self.bin / "cargo"
+        cargo.write_text("#!/bin/bash\nset -eu\n"
+                         "mkdir -p \"$CARGO_TARGET_DIR\"\n"
+                         "printf build > \"$CARGO_TARGET_DIR/output\"\n"
+                         "exit 17\n")
+        cargo.chmod(0o755)
+        result = self.step("Capture committed Linux schema reference")
+        self.assertEqual(result.returncode, 17, result.stdout + result.stderr)
+        self.assertEqual(list(self.runner.glob("committed-schema-reference.*")), [])
+        self.assertEqual(self.git("worktree", "list", "--porcelain").count("worktree "), 1)
+        self.assertFalse((self.runner / "committed-linux-schema.sha256").exists())
+
+    def test_dirty_reference_retains_worktree_but_removes_build_target(self):
+        cargo = self.bin / "cargo"
+        cargo.write_text("#!/bin/bash\nset -eu\n"
+                         "mkdir -p \"$CARGO_TARGET_DIR\"\n"
+                         "printf build > \"$CARGO_TARGET_DIR/output\"\n"
+                         "printf changed > Cargo.lock\n")
+        cargo.chmod(0o755)
+        result = self.step("Capture committed Linux schema reference")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Reference worktree retained", result.stderr)
+        scratch, = self.runner.glob("committed-schema-reference.*")
+        self.assertFalse((scratch / "target").exists())
+        self.assertEqual((scratch / "worktree/backend/Cargo.lock").read_text(), "changed")
+        self.assertEqual((self.repo / LOCKS[0]).read_text(), "candidate\n")
+        self.assertFalse((self.runner / "committed-linux-schema.sha256").exists())
+
+    def test_missing_reference_schema_disposes_owned_resources(self):
+        cargo = self.bin / "cargo"
+        cargo.write_text("#!/bin/bash\nset -eu\n"
+                         "mkdir -p \"$CARGO_TARGET_DIR\"\n"
+                         "printf build > \"$CARGO_TARGET_DIR/output\"\n")
+        cargo.chmod(0o755)
+        result = self.step("Capture committed Linux schema reference")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(list(self.runner.glob("committed-schema-reference.*")), [])
+        self.assertFalse((self.runner / "committed-linux-schema.sha256").exists())
+
+    def test_untracked_reference_file_prevents_unsafe_cleanup(self):
+        cargo = self.bin / "cargo"
+        cargo.write_text("#!/bin/bash\nset -eu\n"
+                         "mkdir -p \"$CARGO_TARGET_DIR\"\n"
+                         "printf build > \"$CARGO_TARGET_DIR/output\"\n"
+                         "printf '{}' > gen/schemas/linux-schema.json\n"
+                         "printf extra > unexpected\n")
+        cargo.chmod(0o755)
+        result = self.step("Capture committed Linux schema reference")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Reference worktree retained", result.stderr)
+        scratch, = self.runner.glob("committed-schema-reference.*")
+        self.assertFalse((scratch / "target").exists())
+        self.assertEqual((scratch / "worktree/backend/unexpected").read_text(), "extra")
 
     def test_identical_linux_schema_is_preserved_and_accepted(self):
         reference = self.linux_reference()
