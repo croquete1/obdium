@@ -1,0 +1,231 @@
+//! Presentation contract for one explicit DTC scan (services 03, 07 and 0A).
+//! Keeps each service outcome so the UI never shows a failed read as "no codes".
+
+use obdium::diagnostics::{DtcStatus, TroubleCode};
+use obdium::dtc_transaction::{DtcReadError, DtcService, EcuDtcReply};
+use serde::Serialize;
+
+/// Services in the order they are requested.
+pub(super) const SCAN_SERVICES: [DtcService; 3] = [
+    DtcService::Confirmed,
+    DtcService::Pending,
+    DtcService::Permanent,
+];
+
+#[derive(Serialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct DtcRow {
+    pub category: String,
+    pub description: String,
+    pub name: String,
+    pub location: String,
+    pub status: &'static str,
+    pub ecu: String,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ServiceOutcome {
+    pub service: &'static str,
+    /// `read`, `no-data`, `unavailable` or `failed`.
+    pub outcome: &'static str,
+    /// ECUs that answered a successful read.
+    pub ecus: usize,
+    pub detail: String,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct DtcScan {
+    pub codes: Vec<DtcRow>,
+    pub services: Vec<ServiceOutcome>,
+}
+
+fn service_name(service: DtcService) -> &'static str {
+    match service {
+        DtcService::Confirmed => "confirmed",
+        DtcService::Pending => "pending",
+        DtcService::Permanent => "permanent",
+    }
+}
+
+fn status_name(status: Option<DtcStatus>) -> &'static str {
+    match status {
+        Some(DtcStatus::Confirmed) => "confirmed",
+        Some(DtcStatus::Pending) => "pending",
+        Some(DtcStatus::Permanent) => "permanent",
+        None => "unknown",
+    }
+}
+
+fn row(code: TroubleCode) -> DtcRow {
+    DtcRow {
+        category: code.category.system_letter().to_string(),
+        location: code.category.as_str().to_string(),
+        status: status_name(code.status),
+        ecu: code.ecu.unwrap_or_default(),
+        name: code.dtc,
+        description: code.description,
+    }
+}
+
+/// Build the scan from one result per requested service, in request order.
+pub(super) fn build_dtc_scan(
+    results: Vec<(DtcService, Result<Vec<EcuDtcReply>, DtcReadError>)>,
+) -> DtcScan {
+    let mut codes = Vec::new();
+    let mut services = Vec::with_capacity(results.len());
+    for (service, result) in results {
+        let (outcome, ecus, detail) = match result {
+            Ok(replies) => {
+                let ecus = replies.len();
+                for reply in &replies {
+                    codes.extend(
+                        reply
+                            .codes
+                            .iter()
+                            .map(|code| row(TroubleCode::from_decoded(reply.ecu, code))),
+                    );
+                }
+                ("read", ecus, String::new())
+            }
+            Err(DtcReadError::NoData) => ("no-data", 0, String::new()),
+            Err(DtcReadError::ReplayUnavailable) => ("unavailable", 0, String::new()),
+            Err(error) => ("failed", 0, error.to_string()),
+        };
+        services.push(ServiceOutcome {
+            service: service_name(service),
+            outcome,
+            ecus,
+            detail,
+        });
+    }
+    DtcScan { codes, services }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use obdium::diagnostics::DecodedDtc;
+    use obdium::dtc_transaction::DtcTransactionError;
+    use obdium::isotp::CanId;
+
+    fn reply(ecu: u16, payload: &[u8], codes: &[(&str, DtcStatus)]) -> EcuDtcReply {
+        EcuDtcReply {
+            ecu: CanId::Standard(ecu),
+            payload: payload.to_vec(),
+            codes: codes
+                .iter()
+                .map(|(code, status)| DecodedDtc {
+                    code: (*code).to_string(),
+                    status: *status,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn same_code_in_three_services_keeps_each_status_and_ecu() {
+        let scan = build_dtc_scan(vec![
+            (
+                DtcService::Confirmed,
+                Ok(vec![reply(
+                    0x7E8,
+                    &[0x43, 1, 0x14, 0x3C],
+                    &[("P143C", DtcStatus::Confirmed)],
+                )]),
+            ),
+            (
+                DtcService::Pending,
+                Ok(vec![reply(
+                    0x7E9,
+                    &[0x47, 1, 0x14, 0x3C],
+                    &[("P143C", DtcStatus::Pending)],
+                )]),
+            ),
+            (
+                DtcService::Permanent,
+                Ok(vec![reply(
+                    0x7E8,
+                    &[0x4A, 1, 0x14, 0x3C],
+                    &[("P143C", DtcStatus::Permanent)],
+                )]),
+            ),
+        ]);
+        let summary: Vec<_> = scan
+            .codes
+            .iter()
+            .map(|code| (code.name.as_str(), code.status, code.ecu.as_str()))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("P143C", "confirmed", "7E8"),
+                ("P143C", "pending", "7E9"),
+                ("P143C", "permanent", "7E8"),
+            ]
+        );
+        assert!(scan
+            .services
+            .iter()
+            .all(|s| s.outcome == "read" && s.ecus == 1));
+        assert_eq!(scan.codes[0].category, "P");
+    }
+
+    #[test]
+    fn failures_are_reported_per_service_and_never_as_empty_reads() {
+        let scan = build_dtc_scan(vec![
+            (
+                DtcService::Confirmed,
+                Ok(vec![reply(0x7E8, &[0x43, 0], &[])]),
+            ),
+            (DtcService::Pending, Err(DtcReadError::NoData)),
+            (
+                DtcService::Permanent,
+                Err(DtcReadError::Decode(
+                    DtcTransactionError::UnexpectedService {
+                        ecu: CanId::Standard(0x7E8),
+                        expected: 0x4A,
+                        actual: 0x7F,
+                    },
+                )),
+            ),
+        ]);
+        assert!(scan.codes.is_empty());
+        let outcomes: Vec<_> = scan
+            .services
+            .iter()
+            .map(|s| (s.service, s.outcome, s.ecus))
+            .collect();
+        assert_eq!(
+            outcomes,
+            [
+                ("confirmed", "read", 1),
+                ("pending", "no-data", 0),
+                ("permanent", "failed", 0),
+            ]
+        );
+        assert!(scan.services[2].detail.contains("0x7f"));
+    }
+
+    #[test]
+    fn replay_is_unavailable_and_serializes_with_camel_case_contract() {
+        let scan = build_dtc_scan(vec![(
+            DtcService::Confirmed,
+            Err(DtcReadError::ReplayUnavailable),
+        )]);
+        let json = serde_json::to_value(&scan).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "codes": [],
+                "services": [{
+                    "service": "confirmed",
+                    "outcome": "unavailable",
+                    "ecus": 0,
+                    "detail": ""
+                }]
+            })
+        );
+    }
+}
