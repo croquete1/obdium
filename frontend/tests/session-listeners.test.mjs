@@ -62,12 +62,15 @@ test("terminal captures its owner and reserves one flight before blocking dispat
   const reception = body.slice(0, dispatch);
   const worker = body.slice(dispatch);
   assert.match(reception, /window\.listen\("terminal-command"/);
-  assert.match(reception, /terminal_payload_accepted\(payload\)/);
+  assert.match(reception, /let Some\(query\) = terminal_read_only_query\(payload\) else/);
+  assert.doesNotMatch(reception, /payload\.to_owned\(\)/);
   assert.match(reception, /ACTIVE_OBD\.lock\(\)/);
   assert.match(reception, /TerminalFlight::try_acquire\(&in_flight\)/);
   assert.doesNotMatch(reception, /send_command\(|get_pid_response|thread::sleep/);
   assert.match(worker, /read_owned_session\(\s*&ACTIVE_OBD,\s*&owner,/);
-  assert.match(worker, /send_then_read\(/);
+  assert.match(worker, /execute_terminal_query\(\s*obd,\s*query,\s*OBD::send_command,/);
+  assert.match(worker, /OBD::get_at_response/);
+  assert.doesNotMatch(worker, /Command::new_arb|event\.payload/);
   assert.match(worker, /OBD::get_pid_response/);
   assert.doesNotMatch(worker, /ACTIVE_OBD\.lock\(\)/);
 });
