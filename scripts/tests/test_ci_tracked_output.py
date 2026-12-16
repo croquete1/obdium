@@ -1,13 +1,21 @@
-"""Exercise the actual CI tracked-output gate in an isolated Git repository."""
+"""Exercise shared tracked-output gates in isolated Git repositories."""
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 
-WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
+ROOT = Path(__file__).resolve().parents[2]
+HELPER = "scripts/ci/check-tracked-output.sh"
+WORKFLOWS = {
+    "ci.yml": "Check tracked changes",
+    "core-probe.yml": "Verify tracked manifests unchanged",
+    "slint-preview.yml": "Verify tracked sources and manifests unchanged",
+    "linux-package-install.yml": "Verify tracked files unchanged before package upload",
+}
 
 
 class TrackedOutputTests(unittest.TestCase):
@@ -23,6 +31,8 @@ class TrackedOutputTests(unittest.TestCase):
         self.write("backend/gen/schemas/desktop-schema.json", "{}\n")
         self.write("frontend/index.html", "baseline\n")
         self.write(".gitignore", "target/\n")
+        (self.root / HELPER).parent.mkdir(parents=True)
+        shutil.copyfile(ROOT / HELPER, self.root / HELPER)
         self.git("add", ".")
         self.git("-c", "user.name=CI fixture", "-c", "user.email=ci@example.invalid", "commit", "-qm", "baseline")
 
@@ -34,13 +44,18 @@ class TrackedOutputTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
 
-    def gate(self):
-        workflow = WORKFLOW.read_text(encoding="utf-8")
-        step = re.search(r"(?m)^      - name: Check tracked changes\n((?:        .*\n)+)", workflow)
+    def gate(self, filename, step_name):
+        workflow = (ROOT / ".github/workflows" / filename).read_text(encoding="utf-8")
+        step = re.search(
+            rf"(?m)^      - name: {re.escape(step_name)}\n((?:        .*\n)+)",
+            workflow,
+        )
         self.assertIsNotNone(step)
-        run = re.search(r"(?m)^        run: (.*)\n((?:          .*\n)*)", step.group(1))
+        self.assertIn("shell: bash", step.group(1))
+        run = re.search(r"(?m)^        run: (.*)\n", step.group(1))
         self.assertIsNotNone(run)
-        command = run.group(2) if run.group(1) == "|" else run.group(1)
+        command = run.group(1)
+        self.assertEqual(command, f'bash "$GITHUB_WORKSPACE/{HELPER}" "$GITHUB_WORKSPACE"')
         return subprocess.run(
             ["bash", "-e", "-o", "pipefail", "-c", command],
             cwd=self.backend,
@@ -49,13 +64,42 @@ class TrackedOutputTests(unittest.TestCase):
         )
 
     def assert_rejected(self, path):
-        result = self.gate()
-        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn(path, result.stdout + result.stderr)
+        for filename, step_name in WORKFLOWS.items():
+            with self.subTest(workflow=filename):
+                result = self.gate(filename, step_name)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(path, result.stdout + result.stderr)
 
     def test_clean_and_ignored_build_output_pass(self):
         self.write("backend/target/build-output", "generated\n")
-        self.assertEqual(self.gate().returncode, 0)
+        for filename, step_name in WORKFLOWS.items():
+            with self.subTest(workflow=filename):
+                result = self.gate(filename, step_name)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_filtered_workflows_trigger_on_helper_changes(self):
+        for filename, expected in {
+            "core-probe.yml": 2, "slint-preview.yml": 1, "linux-package-install.yml": 2,
+        }.items():
+            with self.subTest(workflow=filename):
+                workflow = (ROOT / ".github/workflows" / filename).read_text(encoding="utf-8")
+                self.assertEqual(workflow.count(f"      - '{HELPER}'"), expected)
+
+    def test_package_gate_precedes_artifact_upload(self):
+        workflow = (ROOT / ".github/workflows/linux-package-install.yml").read_text(encoding="utf-8")
+        self.assertLess(workflow.index("name: Verify tracked files unchanged before package upload"),
+                        workflow.index("name: Upload short-lived install fixtures"))
+
+    def test_both_index_and_worktree_drift_are_reported(self):
+        self.write("backend/Cargo.lock", "staged\n")
+        self.git("add", "backend/Cargo.lock")
+        self.write("frontend/index.html", "changed\n")
+        for filename, step_name in WORKFLOWS.items():
+            with self.subTest(workflow=filename):
+                result = self.gate(filename, step_name)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("backend/Cargo.lock", result.stdout)
+                self.assertIn("frontend/index.html", result.stdout)
 
     def test_lockfile_drift_fails(self):
         self.write("backend/Cargo.lock", "changed\n")
