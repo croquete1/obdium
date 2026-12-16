@@ -121,9 +121,28 @@ jobs:
         if: ${{ !cancelled() && steps.metadata.outcome == 'success' }}
         run: cargo build --release --locked
       - name: Check tracked changes
+        id: tracked_output
         if: ${{ !cancelled() && steps.metadata.outcome == 'success' }}
         shell: bash
         run: bash "$GITHUB_WORKSPACE/scripts/ci/check-tracked-output.sh" "$GITHUB_WORKSPACE"
+      - name: Capture generated schema drift
+        id: schema_patch
+        if: ${{ failure() && steps.tracked_output.outcome == 'failure' }}
+        shell: bash
+        working-directory: .
+        run: |
+          git -C "$GITHUB_WORKSPACE" diff --no-ext-diff --binary HEAD -- backend/gen/schemas > "$RUNNER_TEMP/generated-schemas.patch"
+          if test -s "$RUNNER_TEMP/generated-schemas.patch"; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Upload generated schema drift for review
+        if: ${{ failure() && steps.schema_patch.outputs.available == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: generated-schemas-ci-${{ matrix.os }}
+          path: ${{ runner.temp }}/generated-schemas.patch
+          if-no-files-found: error
+          retention-days: 7
 
   frontend:
     name: Frontend JavaScript syntax

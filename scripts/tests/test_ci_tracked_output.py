@@ -137,6 +137,27 @@ class TrackedOutputTests(unittest.TestCase):
                 self.assertIn("backend/Cargo.lock", result.stdout)
                 self.assertIn("frontend/index.html", result.stdout)
 
+    def test_schema_diagnostics_do_not_relax_build_gate(self):
+        for filename in ("ci.yml", "linux-package-install.yml"):
+            with self.subTest(workflow=filename):
+                workflow = (ROOT / ".github/workflows" / filename).read_text(encoding="utf-8")
+                capture = re.search(
+                    r"(?m)^      - name: Capture generated schema drift\n((?:        .*\n)+)",
+                    workflow,
+                )
+                self.assertIsNotNone(capture)
+                self.assertIn("failure() && steps.tracked_output.outcome == 'failure'", capture.group(1))
+                self.assertIn("diff --no-ext-diff --binary HEAD -- backend/gen/schemas", capture.group(1))
+                self.assertNotIn("git restore", capture.group(1))
+                self.assertNotIn("continue-on-error", capture.group(1))
+                upload = re.search(
+                    r"(?m)^      - name: Upload generated schema drift for review\n((?:        .*\n)+)",
+                    workflow,
+                )
+                self.assertIsNotNone(upload)
+                self.assertIn("failure() && steps.schema_patch.outputs.available == 'true'", upload.group(1))
+                self.assertIn("retention-days: 7", upload.group(1))
+
     def test_lockfile_drift_fails(self):
         self.write("backend/Cargo.lock", "changed\n")
         self.assert_rejected("Cargo.lock")
