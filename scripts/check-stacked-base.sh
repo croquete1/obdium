@@ -9,6 +9,11 @@ if [[ $# != 2 || ! $1 =~ ^[0-9a-f]{40}$ || ! $2 =~ ^[0-9a-f]{40}$ ]]; then
 fi
 base=$1
 head=$2
+# An alternate shallow file can conceal the actual repository boundary.
+if [[ ${GIT_SHALLOW_FILE+x} == x ]]; then
+    echo 'Alternate shallow sources prevent raw ancestry certification.' >&2
+    exit 2
+fi
 if [[ $(git rev-parse --is-shallow-repository) != false ]]; then
     echo 'Full Git history is required; ancestry cannot be certified.' >&2
     exit 2
