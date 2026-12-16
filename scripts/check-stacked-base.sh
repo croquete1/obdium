@@ -13,7 +13,14 @@ if [[ $(git rev-parse --is-shallow-repository) != false ]]; then
     echo 'Full Git history is required; ancestry cannot be certified.' >&2
     exit 2
 fi
-if [[ -s $(git rev-parse --git-path info/grafts) ]]; then
+# Reject overrides and special files: a stream can contain grafts despite
+# reporting a size of zero. Only an absent or empty regular file is safe.
+if [[ ${GIT_GRAFT_FILE+x} == x ]]; then
+    echo 'Alternate graft sources prevent raw ancestry certification.' >&2
+    exit 2
+fi
+grafts=$(git rev-parse --git-path info/grafts)
+if [[ -L "$grafts" || ( -e "$grafts" && ( ! -f "$grafts" || -s "$grafts" ) ) ]]; then
     echo 'Legacy grafts prevent raw ancestry certification.' >&2
     exit 2
 fi
