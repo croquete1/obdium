@@ -1107,10 +1107,7 @@ mod tests {
             complete_probe(&mut session, &state);
             session.read_live(LivePid::EngineSpeed).unwrap();
             let source = EcuSource::Can11(0x7E8);
-            let failure = Some(DiagnosticSessionFailure::NegativeResponse {
-                source,
-                code: 0x11,
-            });
+            let failure = Some(DiagnosticSessionFailure::NegativeResponse { source, code: 0x11 });
             complete(
                 &state,
                 last_sequence(&state),
