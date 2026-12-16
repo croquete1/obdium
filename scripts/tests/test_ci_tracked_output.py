@@ -147,7 +147,8 @@ class TrackedOutputTests(unittest.TestCase):
                 )
                 self.assertIsNotNone(capture)
                 self.assertIn("failure() && steps.tracked_output.outcome == 'failure'", capture.group(1))
-                self.assertIn("diff --no-ext-diff --binary HEAD -- backend/gen/schemas", capture.group(1))
+                self.assertIn("diff --no-ext-diff --binary --cached HEAD -- backend/gen/schemas", capture.group(1))
+                self.assertIn("diff --no-ext-diff --binary -- backend/gen/schemas", capture.group(1))
                 self.assertNotIn("git restore", capture.group(1))
                 self.assertNotIn("continue-on-error", capture.group(1))
                 upload = re.search(
@@ -157,6 +158,66 @@ class TrackedOutputTests(unittest.TestCase):
                 self.assertIsNotNone(upload)
                 self.assertIn("failure() && steps.schema_patch.outputs.available == 'true'", upload.group(1))
                 self.assertIn("retention-days: 7", upload.group(1))
+
+    def capture_schema_drift(self, filename):
+        workflow = (ROOT / ".github/workflows" / filename).read_text(encoding="utf-8")
+        step = re.search(
+            r"(?m)^      - name: Capture generated schema drift\n((?:        .*\n)+)",
+            workflow,
+        )
+        self.assertIsNotNone(step)
+        command = re.search(r"(?m)^        run: \|\n((?:          .*\n)+)", step.group(1))
+        self.assertIsNotNone(command)
+        script = "\n".join(line[10:] for line in command.group(1).splitlines())
+        with tempfile.TemporaryDirectory() as temporary:
+            runner = Path(temporary)
+            output = runner / "output"
+            output.touch()
+            result = subprocess.run(
+                ["bash", "-e", "-o", "pipefail", "-c", script],
+                cwd=self.backend,
+                env={**os.environ, "GITHUB_WORKSPACE": str(self.root),
+                     "RUNNER_TEMP": str(runner), "GITHUB_OUTPUT": str(output)},
+                capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            directory = runner / "generated-schemas"
+            return (output.read_text(), (directory / "index.patch").read_text(),
+                    (directory / "worktree.patch").read_text())
+
+    def test_schema_capture_preserves_staged_and_reverted_worktree(self):
+        path = "backend/gen/schemas/desktop-schema.json"
+        self.write(path, '{"changed":true}\n')
+        self.git("add", path)
+        self.write(path, "{}\n")
+        for filename in ("ci.yml", "linux-package-install.yml"):
+            with self.subTest(workflow=filename):
+                output, index, worktree = self.capture_schema_drift(filename)
+                self.assertIn("available=true", output)
+                self.assertIn(path, index)
+                self.assertIn('+{"changed":true}', index)
+                self.assertIn('-{"changed":true}', worktree)
+                self.assertIn("+{}", worktree)
+        self.assert_rejected(path)
+
+    def test_schema_capture_preserves_unstaged_change(self):
+        path = "backend/gen/schemas/desktop-schema.json"
+        self.write(path, '{"changed":true}\n')
+        for filename in ("ci.yml", "linux-package-install.yml"):
+            with self.subTest(workflow=filename):
+                output, index, worktree = self.capture_schema_drift(filename)
+                self.assertIn("available=true", output)
+                self.assertEqual(index, "")
+                self.assertIn('+{"changed":true}', worktree)
+        self.assert_rejected(path)
+
+    def test_schema_capture_ignores_non_schema_drift(self):
+        self.write("frontend/index.html", "changed\n")
+        for filename in ("ci.yml", "linux-package-install.yml"):
+            with self.subTest(workflow=filename):
+                output, index, worktree = self.capture_schema_drift(filename)
+                self.assertEqual((output, index, worktree), ("", "", ""))
+        self.assert_rejected("frontend/index.html")
 
     def test_lockfile_drift_fails(self):
         self.write("backend/Cargo.lock", "changed\n")
