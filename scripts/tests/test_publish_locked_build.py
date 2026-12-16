@@ -29,6 +29,7 @@ class PublishLockedBuildTests(unittest.TestCase):
         self.git("add", ".")
         self.git("-c", "user.name=CI fixture", "-c", "user.email=ci@example.invalid",
                  "commit", "-qm", "baseline")
+        self.expected_sha = self.git("rev-parse", "HEAD").strip()
 
     def git(self, *args):
         return subprocess.check_output(["git", "-C", str(self.root), *args], text=True)
@@ -49,7 +50,8 @@ class PublishLockedBuildTests(unittest.TestCase):
         script = "\n".join(line[8:] for line in command.group(1).splitlines())
         return subprocess.run(["bash", "-e", "-o", "pipefail", "-c", script],
                               cwd=self.backend, capture_output=True, text=True,
-                              env={**os.environ, "GITHUB_WORKSPACE": str(self.root)})
+                              env={**os.environ, "GITHUB_WORKSPACE": str(self.root),
+                                   "GITHUB_SHA": self.expected_sha})
 
     def test_build_uses_locked_application_graph_before_artifact_upload(self):
         source = WORKFLOW.read_text(encoding="utf-8")
@@ -92,6 +94,43 @@ class PublishLockedBuildTests(unittest.TestCase):
         result = self.gate()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("frontend/index.html", result.stdout)
+
+    def test_assume_unchanged_does_not_hide_release_changes(self):
+        self.git("update-index", "--assume-unchanged", "frontend/index.html")
+        for changed in (False, True):
+            with self.subTest(changed=changed):
+                if changed:
+                    (self.root / "frontend/index.html").write_text("changed\n")
+                result = self.gate()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("frontend/index.html", result.stdout)
+                self.assertIn("index flags hide tracked files", result.stderr)
+
+    def test_skip_worktree_does_not_hide_release_changes(self):
+        self.git("update-index", "--skip-worktree", "frontend/index.html")
+        for changed in (False, True):
+            with self.subTest(changed=changed):
+                if changed:
+                    (self.root / "frontend/index.html").write_text("changed\n")
+                result = self.gate()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("frontend/index.html", result.stdout)
+                self.assertIn("index flags hide tracked files", result.stderr)
+
+    def test_clean_but_different_head_fails_before_upload(self):
+        self.git("-c", "user.name=CI fixture", "-c", "user.email=ci@example.invalid",
+                 "commit", "--allow-empty", "-qm", "other HEAD")
+        result = self.gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("HEAD differs from GITHUB_SHA", result.stderr)
+
+    def test_missing_or_invalid_event_sha_fails_before_upload(self):
+        for value in ("", "invalid"):
+            with self.subTest(value=value):
+                self.expected_sha = value
+                result = self.gate()
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("Missing or invalid GITHUB_SHA", result.stderr)
 
     def test_unstaged_lock_change_fails(self):
         self.write("Cargo.lock", "changed\n")

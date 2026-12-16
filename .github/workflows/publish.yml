@@ -73,8 +73,23 @@ jobs:
       shell: bash
       # Reject drift anywhere in the tracked tree, including generated ACLs.
       run: |
-        git -C "$GITHUB_WORKSPACE" diff --no-ext-diff --exit-code --name-status
-        git -C "$GITHUB_WORKSPACE" diff --no-ext-diff --cached --exit-code --name-status
+        if [[ ! "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
+          echo 'Missing or invalid GITHUB_SHA for release verification' >&2
+          exit 2
+        fi
+        if [[ "$(git -C "$GITHUB_WORKSPACE" rev-parse --verify HEAD)" != "$GITHUB_SHA" ]]; then
+          echo 'Release verification: HEAD differs from GITHUB_SHA' >&2
+          exit 1
+        fi
+        result=0
+        index_entries="$(git -C "$GITHUB_WORKSPACE" ls-files -v --)"
+        if grep -E '^[a-zS] ' <<< "$index_entries"; then
+          echo 'Release verification: index flags hide tracked files' >&2
+          result=1
+        fi
+        git -C "$GITHUB_WORKSPACE" diff --no-ext-diff --exit-code --name-status -- || result=1
+        git -C "$GITHUB_WORKSPACE" diff --no-ext-diff --cached --exit-code --name-status -- || result=1
+        exit "$result"
 
     - name: Stage and hash the expected installers
       shell: bash
