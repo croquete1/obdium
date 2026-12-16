@@ -10,7 +10,7 @@
 use std::{
     sync::{
         atomic::{AtomicU8, Ordering},
-        Arc,
+        Arc, Mutex,
     },
     thread,
     time::{Duration, Instant},
@@ -51,6 +51,84 @@ where
 {
     let coalescer = Arc::new(Coalescer::new(handler));
     window.listen(event, move |_| coalescer.request(dispatch_blocking));
+}
+
+/// Coalesce requests whose identity must be captured at event reception.
+pub(crate) fn listen_coalesced_context<C, P, F>(
+    window: &Arc<WebviewWindow>,
+    event: &'static str,
+    prepare: P,
+    handler: F,
+) where
+    C: Send + 'static,
+    P: Fn(&str) -> Option<C> + Send + Sync + 'static,
+    F: Fn(C) + Send + Sync + 'static,
+{
+    let coalescer = Arc::new(ContextCoalescer::new(handler));
+    window.listen(event, move |event| {
+        coalescer.request(|| prepare(event.payload()), dispatch_blocking);
+    });
+}
+
+/// One worker and one pending context. Preparation performs only bounded
+/// validation and owner capture; it must never perform transport I/O.
+struct ContextCoalescer<C, F> {
+    state: Mutex<(bool, Option<C>)>,
+    handler: F,
+}
+
+impl<C, F> ContextCoalescer<C, F>
+where
+    C: Send + 'static,
+    F: Fn(C) + Send + Sync + 'static,
+{
+    fn new(handler: F) -> Self {
+        Self {
+            state: Mutex::new((false, None)),
+            handler,
+        }
+    }
+
+    fn request(
+        self: &Arc<Self>,
+        prepare: impl FnOnce() -> Option<C>,
+        dispatch: impl FnOnce(Box<dyn FnOnce() + Send>),
+    ) {
+        let Ok(mut state) = self.state.lock() else {
+            return;
+        };
+        let Some(context) = prepare() else {
+            return;
+        };
+        state.1 = Some(context);
+        if state.0 {
+            return;
+        }
+        state.0 = true;
+        drop(state);
+        let this = Arc::clone(self);
+        dispatch(Box::new(move || this.drain()));
+    }
+
+    fn drain(&self) {
+        loop {
+            let context = {
+                let Ok(mut state) = self.state.lock() else {
+                    return;
+                };
+                match state.1.take() {
+                    Some(context) => context,
+                    None => {
+                        state.0 = false;
+                        return;
+                    }
+                }
+            };
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                (self.handler)(context);
+            }));
+        }
+    }
 }
 
 const IDLE: u8 = 0;
@@ -165,7 +243,7 @@ pub(crate) fn next_deadline(scheduled: Instant, period: Duration, now: Instant) 
 
 #[cfg(test)]
 mod tests {
-    use super::{dispatch_blocking, next_deadline, Coalescer};
+    use super::{dispatch_blocking, next_deadline, Coalescer, ContextCoalescer};
     use std::{
         sync::{
             atomic::{AtomicUsize, Ordering},
@@ -294,6 +372,53 @@ mod tests {
             "one run plus one coalesced rerun"
         );
         assert_eq!(pool.queued(), 0, "no extra workers were dispatched");
+    }
+
+    #[test]
+    fn context_coalescer_preserves_latest_valid_context_and_recovers() {
+        let pool = ManualPool::default();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let received = Arc::clone(&seen);
+        let coalescer = Arc::new(ContextCoalescer::new(move |value| {
+            received.lock().unwrap().push(value);
+        }));
+        coalescer.request(|| Some(1), pool.dispatch());
+        coalescer.request(|| Some(2), pool.dispatch());
+        coalescer.request(|| None, pool.dispatch());
+        assert_eq!(pool.queued(), 1);
+        pool.run_all();
+        assert_eq!(*seen.lock().unwrap(), vec![2]);
+        coalescer.request(|| Some(3), pool.dispatch());
+        pool.run_all();
+        assert_eq!(*seen.lock().unwrap(), vec![2, 3]);
+    }
+
+    #[test]
+    fn context_coalescer_keeps_one_pending_context_during_work() {
+        let pool = ManualPool::default();
+        let pool_inside = pool.clone();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let received = Arc::clone(&seen);
+        let coalescer: Arc<ContextCoalescer<i32, Box<dyn Fn(i32) + Send + Sync>>> =
+            Arc::new_cyclic(|weak| {
+                let weak = weak.clone();
+                let handler: Box<dyn Fn(i32) + Send + Sync> = Box::new(move |value| {
+                    received.lock().unwrap().push(value);
+                    if value == 1 {
+                        let this: Arc<ContextCoalescer<_, _>> =
+                            weak.upgrade().expect("coalescer alive");
+                        for next in 2..=10 {
+                            this.request(|| Some(next), pool_inside.dispatch());
+                        }
+                        panic!("simulated handler failure");
+                    }
+                });
+                ContextCoalescer::new(handler)
+            });
+        coalescer.request(|| Some(1), pool.dispatch());
+        pool.run_all();
+        assert_eq!(*seen.lock().unwrap(), vec![1, 10]);
+        assert_eq!(pool.queued(), 0);
     }
 
     #[test]
