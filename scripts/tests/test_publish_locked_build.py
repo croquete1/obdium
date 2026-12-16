@@ -64,6 +64,65 @@ class PublishLockedBuildTests(unittest.TestCase):
         self.assertLess(source.index("name: Verify release manifests unchanged before upload"),
                         source.index("uses: actions/upload-artifact@"))
 
+    def publication_gate(self):
+        source = WORKFLOW.read_text(encoding="utf-8")
+        step = re.search(
+            r"(?m)^      - name: Verify publication checkout\n((?:        .*\n)+)",
+            source,
+        )
+        self.assertIsNotNone(step)
+        command = re.search(r"(?m)^        run: \|\n((?:          .*\n)+)", step.group(1))
+        self.assertIsNotNone(command)
+        script = "\n".join(line[10:] for line in command.group(1).splitlines())
+        return subprocess.run(["bash", "-e", "-o", "pipefail", "-c", script],
+                              cwd=self.root, capture_output=True, text=True,
+                              env={**os.environ, "GITHUB_WORKSPACE": str(self.root),
+                                   "GITHUB_SHA": self.expected_sha}, timeout=10)
+
+    def test_publication_job_is_bounded_and_checks_checkout_before_transfer(self):
+        source = WORKFLOW.read_text(encoding="utf-8")
+        publish = source.split("\n  publish:\n", 1)[1]
+        self.assertIn("    timeout-minutes: 45\n", publish)
+        self.assertLess(publish.index("name: Verify publication checkout"),
+                        publish.index("uses: actions/download-artifact@"))
+        self.assertLess(publish.index("uses: actions/download-artifact@"),
+                        publish.index("name: Verify downloaded installers before release"))
+        self.assertLess(publish.index("name: Verify downloaded installers before release"),
+                        publish.index("uses: softprops/action-gh-release@"))
+
+    def test_publication_checkout_accepts_only_matching_event_sha(self):
+        result = self.publication_gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for sha in ("", "invalid", "0" * 40):
+            with self.subTest(sha=sha):
+                self.expected_sha = sha
+                result = self.publication_gate()
+                self.assertNotEqual(result.returncode, 0)
+
+    def test_publication_checkout_rejects_hidden_changes(self):
+        path = "frontend/index.html"
+        for flag, unset in (("--assume-unchanged", "--no-assume-unchanged"),
+                            ("--skip-worktree", "--no-skip-worktree")):
+            with self.subTest(flag=flag):
+                self.git("update-index", flag, path)
+                result = self.publication_gate()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("index flags hide tracked files", result.stderr)
+                self.git("update-index", unset, path)
+        (self.root / path).write_text("changed\n")
+        result = self.publication_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(path, result.stdout)
+
+    def test_publication_checkout_rejects_staged_reverted_change(self):
+        path = self.root / "frontend/index.html"
+        path.write_text("changed\n")
+        self.git("add", "frontend/index.html")
+        path.write_text("baseline\n")
+        result = self.publication_gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("frontend/index.html", result.stdout)
+
     def test_clean_manifests_pass(self):
         result = self.gate()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
