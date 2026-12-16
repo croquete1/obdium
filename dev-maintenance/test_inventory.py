@@ -11,7 +11,7 @@ import inventory as m
 class InventoryTests(unittest.TestCase):
     def test_records_and_spaces(self):
         path = os.fsencode(os.path.abspath("checkout with spaces"))
-        rows = m.parse_worktrees(b"worktree " + path + b"\0HEAD abc\0branch refs/heads/main\0\0worktree " + path + b"-two\0HEAD def\0detached\0locked reason\0\0")
+        rows = m.parse_worktrees(b"worktree " + path + b"\0HEAD " + b"a" * 40 + b"\0branch refs/heads/main\0\0worktree " + path + b"-two\0HEAD " + b"b" * 64 + b"\0detached\0locked reason\0\0")
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[1]["flags"], ["detached", "locked"])
         self.assertEqual(rows[0]["path"], os.fsdecode(path))
@@ -20,6 +20,43 @@ class InventoryTests(unittest.TestCase):
         for raw in (b"garbage\0\0", b"worktree relative\0\0", b"worktree /missing-terminator\0"):
             with self.subTest(raw=raw), self.assertRaises(ValueError):
                 m.parse_worktrees(raw)
+
+    def test_incomplete_or_contradictory_inventory_is_unavailable(self):
+        path = b"worktree " + os.fsencode(os.path.abspath("checkout")) + b"\0"
+        head = b"HEAD " + b"a" * 40 + b"\0"
+        branch = b"branch refs/heads/main\0"
+        valid = path + head + branch + b"\0"
+        cases = (b"", b"\0\0", path + b"\0", path + branch + b"\0",
+                 path + head + b"\0", path + head + branch + b"detached\0\0",
+                 path + head + b"bare\0\0", path + b"HEAD abc\0" + branch + b"\0",
+                 valid + valid, path + head + b"detached\0detached\0\0")
+        for raw in cases:
+            with self.subTest(raw=raw):
+                with patch.object(m, "command", return_value={"status": "ok", "output": raw}):
+                    result = m.worktree_inventory(".")
+                self.assertEqual(result["status"], "unavailable")
+                self.assertNotIn("worktrees", result)
+
+    def test_real_bare_and_unborn_repositories(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = m.git_env()
+            for bare in (False, True):
+                with self.subTest(bare=bare):
+                    root = Path(tmp) / ("bare" if bare else "unborn")
+                    args = ["git", "init", "-q", "--object-format=sha1"]
+                    if bare:
+                        args.append("--bare")
+                    subprocess.run([*args, str(root)], env=env, check=True, capture_output=True)
+                    result = m.worktree_inventory(root)
+                    self.assertEqual(result["status"], "ok")
+                    self.assertEqual(len(result["worktrees"]), 1)
+                    item = result["worktrees"][0]
+                    if bare:
+                        self.assertIn("bare", item["flags"])
+                        self.assertNotIn("HEAD", item)
+                    else:
+                        self.assertEqual(item["HEAD"], "0" * 40)
+                        self.assertTrue(item["branch"].startswith("refs/heads/"))
 
     def test_git_failure_not_empty_success(self):
         with patch.object(m, "command", return_value={"status": "unavailable"}):
