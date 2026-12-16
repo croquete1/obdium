@@ -18,6 +18,16 @@ if [ "$#" -eq 0 ]; then
   exit 2
 fi
 
+# This helper installs named prerequisites, not arbitrary apt expressions.
+# Reject options, local files, version/architecture selectors, patterns and
+# apt's trailing + / - operation modifiers before any privileged command.
+for package in "$@"; do
+  if [[ ! "$package" =~ ^[a-z0-9][a-z0-9.+-]*[a-z0-9.]$ ]]; then
+    echo "::error title=apt-install::Invalid package name; expected a literal Debian package name without operation modifiers" >&2
+    exit 2
+  fi
+done
+
 update_timeout="${APT_UPDATE_TIMEOUT-120}"
 install_timeout="${APT_INSTALL_TIMEOUT-420}"
 attempts="${APT_ATTEMPTS-3}"
