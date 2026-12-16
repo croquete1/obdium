@@ -1,0 +1,110 @@
+"""Check bounded APT retry behavior without invoking actual package tools."""
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+
+SCRIPT = Path(__file__).resolve().parents[2] / "scripts/ci/apt-install.sh"
+SETTINGS = ("APT_UPDATE_TIMEOUT", "APT_INSTALL_TIMEOUT", "APT_DPKG_TIMEOUT",
+            "APT_ATTEMPTS", "APT_RETRY_DELAY")
+
+
+class AptTimeoutContractTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.log = self.root / "calls"
+        self.env = {k: v for k, v in os.environ.items() if k not in SETTINGS}
+        self.env.update(PATH=str(self.root) + os.pathsep + os.environ["PATH"],
+                        CALL_LOG=str(self.log), APT_RETRY_DELAY="0")
+        # Never execute the supplied sudo/apt/dpkg arguments.
+        self.fake("timeout", """#!/bin/bash
+printf '%s\\n' "$*" >> "$CALL_LOG"
+case "$*" in
+  *'dpkg --configure -a'*) exit "$FAKE_REPAIR_STATUS" ;;
+  *'apt-get '*update)
+    if [[ "$FAKE_MODE" == retry && ! -f "$CALL_LOG.once" ]]; then
+      touch "$CALL_LOG.once"
+      exit 124
+    fi
+    if [[ "$FAKE_MODE" == fail ]]; then exit 124; fi ;;
+esac
+exit 0
+""")
+        for name in ("sudo", "apt-get", "dpkg"):
+            self.fake(name, "#!/bin/bash\nexit 99\n")
+        self.env.update(FAKE_MODE="success", FAKE_REPAIR_STATUS="0")
+
+    def fake(self, name, content):
+        path = self.root / name
+        path.write_text(content, encoding="utf-8")
+        path.chmod(0o755)
+
+    def invoke(self, **overrides):
+        self.log.unlink(missing_ok=True)
+        return subprocess.run(
+            ["bash", str(SCRIPT), "libudev-dev"],
+            env={**self.env, **overrides}, capture_output=True, text=True, timeout=5,
+        )
+
+    def calls(self):
+        return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def test_invalid_settings_fail_before_package_operations(self):
+        for name in SETTINGS:
+            for value in ("", "-1", "01", "999999999999999999999", "abc"):
+                with self.subTest(name=name, value=value):
+                    result = self.invoke(**{name: value})
+                    self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                    self.assertIn(name, result.stderr)
+                    self.assertEqual(self.calls(), [])
+
+    def test_zero_disallowed_except_retry_delay(self):
+        for name in SETTINGS[:-1]:
+            with self.subTest(name=name):
+                self.assertEqual(self.invoke(**{name: "0"}).returncode, 2)
+                self.assertEqual(self.calls(), [])
+        self.assertEqual(self.invoke(APT_RETRY_DELAY="0").returncode, 0)
+        self.assertEqual(len(self.calls()), 2)
+
+    def test_upper_bounds(self):
+        for name, value in zip(SETTINGS, ("901", "901", "901", "6", "61")):
+            with self.subTest(name=name):
+                self.assertEqual(self.invoke(**{name: value}).returncode, 2)
+                self.assertEqual(self.calls(), [])
+
+    def test_defaults_and_valid_overrides(self):
+        self.assertEqual(self.invoke().returncode, 0)
+        self.assertTrue(self.calls()[0].startswith("--kill-after=30 120 "))
+        self.assertTrue(self.calls()[1].startswith("--kill-after=30 420 "))
+        self.assertEqual(self.invoke(APT_UPDATE_TIMEOUT="1", APT_INSTALL_TIMEOUT="900").returncode, 0)
+        self.assertTrue(self.calls()[0].startswith("--kill-after=30 1 "))
+        self.assertTrue(self.calls()[1].startswith("--kill-after=30 900 "))
+
+    def test_retry_repairs_and_resumes(self):
+        result = self.invoke(FAKE_MODE="retry", APT_ATTEMPTS="2", APT_DPKG_TIMEOUT="60")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.calls()
+        self.assertEqual(len(calls), 4)
+        self.assertIn("--kill-after=30 60", calls[1])
+        self.assertIn("dpkg --configure -a", calls[1])
+        self.assertTrue(calls[3].endswith("install -y libudev-dev"))
+
+    def test_final_failure_is_not_success(self):
+        result = self.invoke(FAKE_MODE="fail", APT_ATTEMPTS="2")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("final attempt", result.stderr)
+        self.assertEqual(len(self.calls()), 3)
+
+    def test_failed_repair_stops_retry(self):
+        result = self.invoke(FAKE_MODE="fail", FAKE_REPAIR_STATUS="124")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no further attempt", result.stderr)
+        self.assertEqual(len(self.calls()), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

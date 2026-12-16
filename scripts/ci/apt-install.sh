@@ -10,6 +10,7 @@
 # Usage: apt-install.sh <package>...
 # Tunables (seconds / count): APT_UPDATE_TIMEOUT (120), APT_INSTALL_TIMEOUT
 # (420), APT_DPKG_TIMEOUT (120), APT_ATTEMPTS (3), APT_RETRY_DELAY (15).
+# Phase limits: 1–900 s; attempts: 1–5; retry delay: 0–60 s.
 set -euo pipefail
 
 if [ "$#" -eq 0 ]; then
@@ -17,20 +18,28 @@ if [ "$#" -eq 0 ]; then
   exit 2
 fi
 
-update_timeout="${APT_UPDATE_TIMEOUT:-120}"
-install_timeout="${APT_INSTALL_TIMEOUT:-420}"
-attempts="${APT_ATTEMPTS:-3}"
-retry_delay="${APT_RETRY_DELAY:-15}"
-dpkg_timeout="${APT_DPKG_TIMEOUT:-120}"
-for value in "$update_timeout" "$install_timeout" "$dpkg_timeout" "$attempts" "$retry_delay"; do
-  case "$value" in
-    ''|*[!0-9]*) echo "::error title=apt-install::Invalid numeric setting '$value'" >&2; exit 2 ;;
-  esac
-done
-if [ "$attempts" -lt 1 ] || [ "$attempts" -gt 5 ]; then
-  echo "::error title=apt-install::APT_ATTEMPTS must be between 1 and 5" >&2
-  exit 2
-fi
+update_timeout="${APT_UPDATE_TIMEOUT-120}"
+install_timeout="${APT_INSTALL_TIMEOUT-420}"
+attempts="${APT_ATTEMPTS-3}"
+retry_delay="${APT_RETRY_DELAY-15}"
+dpkg_timeout="${APT_DPKG_TIMEOUT-120}"
+
+# timeout 0 disables the deadline. Reject it, empty overrides, leading
+# zeroes and oversized values before arithmetic or any package operation.
+validate_setting() {
+  local name="$1" value="$2" minimum="$3" maximum="$4"
+  if [[ ! "$value" =~ ^(0|[1-9][0-9]{0,2})$ ]] ||
+    (( value < minimum || value > maximum )); then
+    echo "::error title=apt-install::$name must be a decimal integer between $minimum and $maximum" >&2
+    exit 2
+  fi
+}
+
+validate_setting APT_UPDATE_TIMEOUT "$update_timeout" 1 900
+validate_setting APT_INSTALL_TIMEOUT "$install_timeout" 1 900
+validate_setting APT_DPKG_TIMEOUT "$dpkg_timeout" 1 900
+validate_setting APT_ATTEMPTS "$attempts" 1 5
+validate_setting APT_RETRY_DELAY "$retry_delay" 0 60
 
 apt_options=(
   -o Acquire::Retries=3
