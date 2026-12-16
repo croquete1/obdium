@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -81,11 +82,57 @@ class InventoryTests(unittest.TestCase):
             self.assertEqual((other / "keep").read_text(), "preserve")
 
     def test_docker_read_only(self):
-        with patch.object(m, "command", side_effect=[{"status": "ok", "output": b"desktop-linux\n"}, {"status": "ok", "output": b'{"Type":"Images","Size":"2GB"}\n'}]) as call:
+        with patch.object(m, "command", side_effect=[{"status": "ok", "output": b"desktop-linux\n"}, {"status": "ok", "output": b'{"Type":"Images","TotalCount":"2","Active":"1","Size":"2GB","Reclaimable":"1GB"}\n'}]) as call:
             result = m.docker_inventory(".")
         self.assertEqual(result["context"], "desktop-linux")
         self.assertEqual(result["disposal"], "not_authorized_by_inventory")
         self.assertEqual(call.call_args_list[1].args[0], ["docker", "system", "df", "--format", "{{json .}}"])
+
+    def docker_rows(self, rows, context=b"default\n"):
+        output = b"\n".join(json.dumps(row).encode("utf-8") for row in rows)
+        with patch.object(m, "command", side_effect=[
+            {"status": "ok", "output": context},
+            {"status": "ok", "output": output},
+        ]) as call:
+            result = m.docker_inventory(".")
+        self.assertTrue(all(c.args[0][0] == "docker" for c in call.call_args_list))
+        return result
+
+    @staticmethod
+    def docker_row(kind):
+        return {"Type": kind, "TotalCount": "0", "Active": "0",
+                "Size": "0B", "Reclaimable": "0B"}
+
+    def test_complete_docker_rows(self):
+        rows = [self.docker_row(kind) for kind in
+                ("Images", "Containers", "Local Volumes", "Build Cache")]
+        self.assertEqual(self.docker_rows(rows)["rows"], rows)
+
+    def test_incomplete_or_contradictory_docker_rows(self):
+        row = self.docker_row("Images")
+        cases = ({}, {"Type": "Images", "Size": "2GB"}, {**row, "Active": None},
+                 {**row, "Size": " "}, {**row, "TotalCount": "-1"},
+                 {**row, "Active": "1"})
+        for case in cases:
+            with self.subTest(case=case):
+                self.assertEqual(self.docker_rows([case])["status"], "unavailable")
+
+    def test_duplicate_docker_type(self):
+        self.assertEqual(self.docker_rows([self.docker_row("Images")] * 2)["status"],
+                         "unavailable")
+
+    def test_invalid_docker_context(self):
+        for context in (b"", b"first\nsecond\n"):
+            with self.subTest(context=context):
+                self.assertEqual(self.docker_rows([self.docker_row("Images")], context)["status"],
+                                 "unavailable")
+
+    def test_docker_future_type_and_fields_preserved(self):
+        row = {**self.docker_row("Future type"), "Future": "value"}
+        self.assertEqual(self.docker_rows([row])["rows"], [row])
+
+    def test_empty_docker_inventory(self):
+        self.assertEqual(self.docker_rows([])["status"], "unavailable")
 
     def test_invalid_docker_output(self):
         with patch.object(m, "command", side_effect=[{"status": "ok", "output": b"default\n"}, {"status": "ok", "output": b"invalid"}]):
