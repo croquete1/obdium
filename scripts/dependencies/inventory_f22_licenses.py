@@ -119,11 +119,15 @@ def target_roles(metadata):
     packages = {package["id"]: identity(package) for package in metadata["packages"]}
     if len(packages) != len(metadata["packages"]):
         raise ValueError("duplicate target package ID")
+    # Different IDs must not collapse into the same locked package identity.
+    index_packages(metadata["packages"])
     resolve = metadata["resolve"]
     nodes = {node["id"]: node for node in resolve["nodes"]}
     root = resolve["root"]
     if root not in nodes or len(nodes) != len(resolve["nodes"]):
         raise ValueError("missing root or duplicate target graph node")
+    if not nodes.keys() <= packages.keys():
+        raise ValueError("target graph node has no package")
     pending = [(root, "normal")]
     visited = set()
     roles = {}
@@ -134,6 +138,8 @@ def target_roles(metadata):
         visited.add((package_id, role))
         roles.setdefault(packages[package_id], set()).add(role)
         for dependency in nodes[package_id]["deps"]:
+            if dependency["pkg"] not in nodes:
+                raise ValueError("dependency refers to missing target graph node")
             kinds = dependency.get("dep_kinds")
             if not isinstance(kinds, list) or not kinds:
                 raise ValueError("missing or empty dependency kinds")
