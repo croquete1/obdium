@@ -43,25 +43,29 @@ if [[ $# -eq 3 ]]; then
         echo 'Missing or empty Cargo.lock' >&2
         exit 2
     fi
-    names=$(awk '
-        /^\[\[package\]\][[:space:]]*$/ {
-            if (in_package && !named) exit 1
-            in_package = 1
-            named = 0
-            next
-        }
-        in_package && /^name[[:space:]]*=/ {
-            if (named || $0 !~ /^name = "[A-Za-z0-9_-]+"[[:space:]]*$/) exit 1
-            name = $0
-            sub(/^name = "/, "", name)
-            sub(/"[[:space:]]*$/, "", name)
-            print name
-            named = 1
-        }
-        END {
-            if (!in_package || !named) exit 1
-        }
-    ' "$lock")
+    # TOML allows comments, quoted keys and whitespace around package tables.
+    # Parse the complete document instead of silently missing noncanonical syntax.
+    names=$(python - "$lock" <<'PYLOCK'
+import re
+import sys
+import tomllib
+
+try:
+    with open(sys.argv[1], "rb") as stream:
+        data = tomllib.load(stream)
+    packages = data.get("package")
+    if not isinstance(packages, list) or not packages:
+        raise ValueError("Missing or empty package array")
+    for package in packages:
+        name = package.get("name") if isinstance(package, dict) else None
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+            raise ValueError("Invalid package name")
+        print(name)
+except (OSError, ValueError) as error:
+    print(f"Invalid Cargo.lock: {error}", file=sys.stderr)
+    sys.exit(1)
+PYLOCK
+    )
     if [[ -z "$names" ]]; then
         echo 'No package names in Cargo.lock' >&2
         exit 1
