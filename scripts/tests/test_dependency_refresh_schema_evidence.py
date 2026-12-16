@@ -42,6 +42,7 @@ class DependencyRefreshSchemaEvidenceTests(unittest.TestCase):
         for lock in LOCKS:
             self.write(lock, "committed\n")
         self.write("backend/Cargo.toml", "committed\n")
+        self.write(".gitignore", "backend/gen/schemas/ignored-*.json\n")
         self.git("add", ".")
         self.git("-c", "user.name=CI fixture", "-c", "user.email=ci@example.invalid",
                  "commit", "-qm", "baseline")
@@ -148,6 +149,46 @@ class DependencyRefreshSchemaEvidenceTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("changed after evidence capture", result.stdout + result.stderr)
         self.assertEqual((self.repo / path).read_text(), '{"changed":true}\n')
+
+    def test_untracked_and_ignored_schemas_are_inventoried_and_rejected(self):
+        for name in ("new.json", "ignored-new.json"):
+            self.write(SCHEMAS + name, '{"new":true}\n')
+        output, index, worktree = self.capture()
+        self.assertIn("changed=true", output)
+        self.assertEqual((index, worktree), ("", ""))
+        inventory = self.runner / "candidate-tauri-schemas" / "untracked.txt"
+        self.assertEqual(set(inventory.read_text().splitlines()),
+                         {SCHEMAS + "new.json", SCHEMAS + "ignored-new.json"})
+        result = self.step(VERIFY)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Unexpected untracked candidate schemas", result.stdout + result.stderr)
+        for name in ("new.json", "ignored-new.json"):
+            self.assertEqual((self.repo / (SCHEMAS + name)).read_text(), '{"new":true}\n')
+
+    def test_new_untracked_schema_after_capture_is_rejected(self):
+        self.assertEqual(self.capture(), ("changed=false\n", "", ""))
+        path = SCHEMAS + "new.json"
+        self.write(path, "{}\n")
+        result = self.step(VERIFY)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("inventory changed after evidence capture", result.stdout + result.stderr)
+        self.assertTrue((self.repo / path).exists())
+
+    def test_untracked_schema_removed_after_capture_is_rejected(self):
+        path = SCHEMAS + "new.json"
+        self.write(path, "{}\n")
+        self.assertIn("changed=true", self.capture()[0])
+        (self.repo / path).unlink()
+        result = self.step(VERIFY)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("inventory changed after evidence capture", result.stdout + result.stderr)
+
+    def test_missing_untracked_inventory_is_rejected(self):
+        self.assertEqual(self.capture(), ("changed=false\n", "", ""))
+        (self.runner / "candidate-tauri-schemas" / "untracked.txt").unlink()
+        result = self.step(VERIFY)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("inventory changed after evidence capture", result.stdout + result.stderr)
 
     def test_candidate_lock_hash_drift_is_rejected(self):
         self.assertEqual(self.capture(), ("changed=false\n", "", ""))

@@ -118,9 +118,12 @@ jobs:
           mkdir -p "$patch_dir"
           git diff --no-ext-diff --binary --cached HEAD -- backend/gen/schemas > "$patch_dir/index.patch"
           git diff --no-ext-diff --binary -- backend/gen/schemas > "$patch_dir/worktree.patch"
-          if [[ -s "$patch_dir/index.patch" || -s "$patch_dir/worktree.patch" ]]; then
+          # Include ignored files too: a new schema must not escape git diff.
+          git -c core.quotePath=true ls-files --others -- backend/gen/schemas > "$patch_dir/untracked.txt"
+          if [[ -s "$patch_dir/index.patch" || -s "$patch_dir/worktree.patch" || -s "$patch_dir/untracked.txt" ]]; then
             echo 'changed=true' >> "$GITHUB_OUTPUT"
-            echo '::notice::Candidate Tauri permission schemas changed; inspect both patches before adopting the lockfile.'
+            echo '::notice::Candidate Tauri permission schemas changed; inspect both patches and the new-file inventory before adopting the lockfile.'
+            cat "$patch_dir/untracked.txt"
             git diff --stat --cached HEAD -- backend/gen/schemas
             git diff --stat -- backend/gen/schemas
           else
@@ -151,6 +154,17 @@ jobs:
           if ! cmp -s "$patch_dir/index.patch" "$RUNNER_TEMP/current-schema-index.patch" ||
              ! cmp -s "$patch_dir/worktree.patch" "$RUNNER_TEMP/current-schema-worktree.patch"; then
             echo '::error::Candidate schema drift changed after evidence capture; refusing restoration.'
+            exit 1
+          fi
+          # A new schema is not an approved generated file, even if ignored or removed later.
+          git -c core.quotePath=true ls-files --others -- backend/gen/schemas > "$RUNNER_TEMP/current-schema-untracked.txt"
+          if ! cmp -s "$patch_dir/untracked.txt" "$RUNNER_TEMP/current-schema-untracked.txt"; then
+            echo '::error::Candidate untracked schema inventory changed after evidence capture.'
+            exit 1
+          fi
+          if [[ -s "$patch_dir/untracked.txt" ]]; then
+            echo '::error::Unexpected untracked candidate schemas require review; refusing restoration.'
+            cat "$patch_dir/untracked.txt"
             exit 1
           fi
           # Restore only the three known Linux-generated schemas after preserving evidence.
