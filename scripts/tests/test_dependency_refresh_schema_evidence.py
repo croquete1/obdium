@@ -125,6 +125,31 @@ class DependencyRefreshSchemaEvidenceTests(unittest.TestCase):
         self.write(LOCKS[0], "mutated after upload\n")
         self.assertNotEqual(self.step(VERIFY).returncode, 0)
 
+    def test_preview_triggers_cover_its_inputs(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        header = workflow.split("\npermissions:", 1)[0]
+        block = re.search(r"(?m)^  pull_request:\n((?:    .*\n)+)", header)
+        self.assertIsNotNone(block)
+        paths = re.findall(r"(?m)^      - '([^']+)'$", block.group(1))
+        self.assertEqual(len(paths), len(set(paths)))
+        required = {
+            "backend/Cargo.toml", "backend/Cargo.lock",
+            "backend/core/Cargo.toml", "backend/core/Cargo.lock",
+            "experiments/slint-preview/Cargo.toml",
+            "experiments/slint-preview/Cargo.lock",
+            "experiments/slint-preview/vendor/**/Cargo.toml",
+            "backend/build.rs", "backend/tauri.conf.json",
+            "backend/capabilities/**", "backend/gen/schemas/**",
+            "scripts/ci/apt-install.sh", "scripts/ci/audit-rustsec.sh",
+            "scripts/tests/test_apt_timeout_contract.py",
+            "scripts/tests/test_rustsec_audit.py",
+            "scripts/tests/test_dependency_refresh_schema_evidence.py",
+            ".github/workflows/dependency-refresh.yml",
+        }
+        self.assertLessEqual(required, set(paths))
+        self.assertNotIn("\n  push:", header)
+        self.assertIn("cancel-in-progress: false", workflow)
+
     def test_capture_is_available_after_candidate_failure(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("steps.candidate_check.outcome == 'failure'", workflow)

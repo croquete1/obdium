@@ -11,7 +11,15 @@ on:
       - 'experiments/slint-preview/Cargo.toml'
       - 'experiments/slint-preview/Cargo.lock'
       - 'experiments/slint-preview/vendor/**/Cargo.toml'
+      - 'backend/build.rs'
+      - 'backend/tauri.conf.json'
+      - 'backend/capabilities/**'
+      - 'backend/gen/schemas/**'
+      - 'scripts/ci/apt-install.sh'
       - 'scripts/ci/audit-rustsec.sh'
+      - 'scripts/tests/test_apt_timeout_contract.py'
+      - 'scripts/tests/test_rustsec_audit.py'
+      - 'scripts/tests/test_dependency_refresh_schema_evidence.py'
       - '.github/workflows/dependency-refresh.yml'
   workflow_dispatch:
 
