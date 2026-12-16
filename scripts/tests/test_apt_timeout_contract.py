@@ -67,17 +67,42 @@ exec "$@"
         path.write_text(content, encoding="utf-8")
         path.chmod(0o755)
 
-    def invoke(self, **overrides):
+    def invoke(self, packages=("libudev-dev",), **overrides):
         self.log.unlink(missing_ok=True)
         for suffix in (".once", ".install-once", ".partial-once"):
             self.log.with_name(self.log.name + suffix).unlink(missing_ok=True)
         return subprocess.run(
-            ["bash", str(SCRIPT), "libudev-dev"],
+            ["bash", str(SCRIPT), *packages],
             env={**self.env, **overrides}, capture_output=True, text=True, timeout=5,
         )
 
     def calls(self):
         return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def test_no_packages_fail_before_package_operations(self):
+        result = self.invoke(packages=())
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("No packages given", result.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_nonliteral_package_arguments_never_reach_sudo(self):
+        for package in ("", "-o", "--allow-unauthenticated", "./local.deb",
+                        "/tmp/local.deb", "libudev-dev-", "libudev-dev+",
+                        "libudev-dev=1", "libudev-dev:amd64", "lib*", "?installed",
+                        "lib[abc]", "libudev dev", "Libudev-dev", "x", "lib\nudev"):
+            with self.subTest(package=package):
+                result = self.invoke(packages=("libudev-dev", package))
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("Invalid package name", result.stderr)
+                self.assertEqual(self.calls(), [])
+
+    def test_literal_package_names_with_punctuation_are_accepted(self):
+        packages = ("libwebkit2gtk-4.1-dev", "libgtk-3-dev", "libx11-xcb-dev",
+                    "pkg-config", "g++-12", "file", "rpm")
+        result = self.invoke(packages=packages)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len(self.calls()), 2)
+        self.assertTrue(self.calls()[1].endswith("install -y " + " ".join(packages)))
 
     def test_invalid_settings_fail_before_package_operations(self):
         for name in SETTINGS:
