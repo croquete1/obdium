@@ -4,7 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>OBDII Dashboard</title>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js"
+      integrity="sha384-jb8JQMbMoBUzgWatfe6COACi2ljcDdZQ2OxczGA3bGNeWe+6DChMTBJemed7ZnvJ" crossorigin="anonymous"></script>
     <script type="module" src="scripts/events.js"></script>
     <script type="module" src="scripts/settings.js"></script>
     <script type="module" src="scripts/main.js"></script>
@@ -20,10 +21,6 @@
     <link rel="stylesheet" href="components/vin.css" />
     <link rel="stylesheet" href="components/buttons.css" />
 
-    <link
-      href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap"
-      rel="stylesheet"
-    />
   </head>
 
   <body>
@@ -498,7 +495,7 @@
 
       <div id="graphs" class="screen" style="display: none">
         <div id="graphs-header" class="screen-label">GRAPHS</div>
-        <div class="connection-details">VISUALIZE VARIOUS OBD DATA OVER TIME</div>
+        <div class="connection-details" id="graphs-status" role="status">VISUALIZE VARIOUS OBD DATA OVER TIME</div>
 
         <div class="graphs" style="padding-right: 10px">
           <div
@@ -977,7 +974,7 @@
 
     function createChart(graphId) {
       const chart = document.getElementById(graphId);
-      if (!chart) return;
+      if (!chart || typeof Chart !== "function") return;
 
       const ctx = chart.getContext("2d");
 
@@ -1059,14 +1056,22 @@
       });
     }
 
-    window.charts.chart1 = createChart("chart1");
-    window.charts.chart2 = createChart("chart2");
-    window.charts.chart3 = createChart("chart3");
-    window.charts.chart4 = createChart("chart4");
+    if (typeof Chart === "function") {
+      window.charts.chart1 = createChart("chart1");
+      window.charts.chart2 = createChart("chart2");
+      window.charts.chart3 = createChart("chart3");
+      window.charts.chart4 = createChart("chart4");
+    } else {
+      document.getElementById("graphs-status").textContent =
+        "GRAPHS UNAVAILABLE — CHART LIBRARY COULD NOT BE LOADED";
+      document.querySelectorAll(".graph-dropdown-toggle").forEach((button) => {
+        button.disabled = true;
+      });
+    }
 
     window.addEventListener("resize", function () {
       Object.values(window.charts).forEach((chart) => {
-        chart.resize();
+        chart?.resize();
       });
     });
 
