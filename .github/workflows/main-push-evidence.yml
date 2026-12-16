@@ -42,8 +42,8 @@ jobs:
                      status: .run.status, conclusion: .run.conclusion})
             ' "$RUNNER_TEMP/main-runs.jsonl" > "$RUNNER_TEMP/main-evidence.json"
             cat "$RUNNER_TEMP/main-evidence.json"
-            # Expose every observed push workflow for manual acceptance of path-filtered gates.
-            # This inventory is not a success verdict; the three required checks below stay intact.
+            # Check every observed push workflow, including path-filtered gates.
+            # Absence of a conditional workflow still requires manual applicability review.
             jq -s --arg sha "$BASE_SHA" '
               [.[] | select(.head_sha == $sha and .head_branch == "main" and .event == "push")
                 | {path, id, attempt: .run_attempt, head_sha, event, status, conclusion}]
@@ -60,30 +60,43 @@ jobs:
                 .status == "completed" and .conclusion == "success")
             ' "$RUNNER_TEMP/main-evidence.json" > /dev/null
           }
+          observed_evidence_passes() {
+            jq -e --arg sha "$BASE_SHA" '
+              length >= 3 and all(.[];
+                (.path | type) == "string" and (.path | length) > 0 and
+                (.id | type) == "number" and .id > 0 and
+                (.attempt | type) == "number" and .attempt > 0 and
+                .head_sha == $sha and .event == "push" and
+                .status == "completed" and .conclusion == "success")
+            ' "$RUNNER_TEMP/main-observed-push-runs.json" > /dev/null
+          }
           # Poll only incomplete/missing evidence. A terminal non-success or API error
           # fails immediately. Every iteration checks the actual current base.
           for attempt in $(seq 1 20); do
             test "$(current_main)" = "$BASE_SHA"
             echo "Checking main push CI for $BASE_SHA (attempt $attempt/20)"
             collect_main_evidence
-            if jq -e 'any(.[]; .status == "completed" and .conclusion != "success")' "$RUNNER_TEMP/main-evidence.json" > /dev/null; then
-              echo "Required main push workflow finished without success" >&2
+            if jq -e 'any(.[]; .status == "completed" and .conclusion != "success")' "$RUNNER_TEMP/main-observed-push-runs.json" > /dev/null; then
+              echo "Observed main push workflow finished without success" >&2
               exit 1
             fi
-            if required_evidence_passes; then
+            if required_evidence_passes && observed_evidence_passes; then
               # A rerun can supersede green evidence without advancing main.
               # Confirm the same successful run IDs/attempts and refresh the
               # observed inventory before returning a positive verdict.
               cp "$RUNNER_TEMP/main-evidence.json" "$RUNNER_TEMP/main-evidence-first.json"
+              cp "$RUNNER_TEMP/main-observed-push-runs.json" "$RUNNER_TEMP/main-observed-first.json"
               test "$(current_main)" = "$BASE_SHA"
               collect_main_evidence
-              if ! required_evidence_passes ||
-                ! cmp -s "$RUNNER_TEMP/main-evidence-first.json" "$RUNNER_TEMP/main-evidence.json"; then
+              if ! required_evidence_passes || ! observed_evidence_passes ||
+                ! cmp -s "$RUNNER_TEMP/main-evidence-first.json" "$RUNNER_TEMP/main-evidence.json" ||
+                ! cmp -s "$RUNNER_TEMP/main-observed-first.json" "$RUNNER_TEMP/main-observed-push-runs.json"; then
                 echo "Main push evidence changed during verification; validate again" >&2
                 exit 1
               fi
               test "$(current_main)" = "$BASE_SHA"
-              echo "Verified all three main push workflows on $BASE_SHA"
+              echo "Verified the three required and every observed main push workflow on $BASE_SHA"
+              echo "Confirm applicability of absent conditional workflows separately."
               exit 0
             fi
             if [[ "$attempt" -lt 20 ]]; then sleep 30; fi

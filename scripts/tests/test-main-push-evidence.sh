@@ -69,8 +69,25 @@ if [[ "$SCENARIO" == additional_runs ]]; then
     {path:".github/workflows/core-probe.yml",id:11,run_attempt:1,head_sha:"2222222222222222222222222222222222222222",head_branch:"main",event:"push",status:"completed",conclusion:"failure"},
     {path:".github/workflows/core-probe.yml",id:12,run_attempt:1,head_sha:$sha,head_branch:"main",event:"pull_request",status:"completed",conclusion:"failure"},
     {path:".github/workflows/core-probe.yml",id:13,run_attempt:1,head_sha:$sha,head_branch:"other",event:"push",status:"completed",conclusion:"failure"},
-    {path:".github/workflows/other-check.yml",id:14,run_attempt:1,head_sha:$sha,head_branch:"main",event:"push",status:"completed",conclusion:"failure"}'
+    {path:".github/workflows/other-check.yml",id:14,run_attempt:1,head_sha:$sha,head_branch:"main",event:"push",status:"completed",conclusion:"success"}'
 fi
+case "$SCENARIO" in
+  extra_failed|extra_cancelled|extra_queued|extra_timeout|extra_rerun|extra_new|extra_missing|extra_invalid_attempt|extra_failure_recheck)
+    status=completed conclusion=success id=20 attempt=1
+    case "$SCENARIO" in
+      extra_failed) conclusion=failure ;;
+      extra_cancelled) conclusion=cancelled ;;
+      extra_queued) if [[ "$n" -eq 1 ]]; then status=queued; conclusion=null; fi ;;
+      extra_timeout) status=in_progress; conclusion=null ;;
+      extra_rerun) if [[ "$n" -gt 1 ]]; then attempt=2; fi ;;
+      extra_new) if [[ "$n" -eq 1 ]]; then exit 0; fi ;;
+      extra_missing) if [[ "$n" -gt 1 ]]; then exit 0; fi ;;
+      extra_invalid_attempt) attempt=0 ;;
+      extra_failure_recheck) if [[ "$n" -gt 1 ]]; then conclusion=failure; fi ;;
+    esac
+    jq -nc --arg sha "$BASE_SHA" --arg status "$status" --arg conclusion "$conclusion" --argjson id "$id" --argjson attempt "$attempt" '{path:".github/workflows/linux-package-install.yml",id:$id,run_attempt:$attempt,head_sha:$sha,head_branch:"main",event:"push",status:$status,conclusion:(if $conclusion=="null" then null else $conclusion end)}'
+    ;;
+esac
 MOCK
 chmod +x "$tmp/bin/gh" "$tmp/bin/sleep"
 check() {
@@ -108,13 +125,23 @@ check wrong_sha fail 20
 check wrong_event fail 20
 check wrong_branch fail 20
 check additional_runs pass 2
-# The report retains extra failed workflows for manual review and ignores wrong SHA/event/branch.
+# The report retains successful extra workflows and ignores wrong SHA/event/branch.
 jq -e --arg sha "$BASE_SHA" '
   length == 5 and
   ([.[] | select(.path == ".github/workflows/core-probe.yml")] ==
     [{path:".github/workflows/core-probe.yml",id:10,attempt:2,head_sha:$sha,event:"push",status:"completed",conclusion:"success"}]) and
-  any(.[]; .path == ".github/workflows/other-check.yml" and .conclusion == "failure")
+  any(.[]; .path == ".github/workflows/other-check.yml" and .conclusion == "success")
 ' "$tmp/main-observed-push-runs.json" > /dev/null
+
+check extra_failed fail 1
+check extra_cancelled fail 1
+check extra_queued pass 3
+check extra_timeout fail 20
+check extra_rerun fail 2
+check extra_new fail 2
+check extra_missing fail 2
+check extra_invalid_attempt fail 20
+check extra_failure_recheck fail 2
 
 # The one-time exception expired when #93 merged. Even the historical
 # repository, PR number and base cannot accept a non-success aggregate.
