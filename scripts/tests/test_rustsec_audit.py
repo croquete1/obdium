@@ -30,6 +30,7 @@ if [[ "$2" == fetch ]]; then
   esac
   printf '%s\n' "$name" >> "$RUNNER_TEMP/fetch-calls"
   if [[ "$name" == core && "$MODE" == fetch_failed ]]; then exit 2; fi
+  if [[ "$name" == core && "$MODE" == fetch_mutation ]]; then printf x >> "${5%/*}/Cargo.lock"; fi
   exit 0
 fi
 [[ "$2" == audit && "$3" == --file &&
@@ -37,6 +38,7 @@ fi
    "$9" == warnings ]]
 if [[ "${10}" == --format && "${11}" == terminal ]]; then
   printf '%s\n' "$name" >> "$RUNNER_TEMP/terminal-calls"
+  if [[ "$name" == core && "$MODE" == terminal_mutation ]]; then printf x >> "$4"; fi
   if [[ "$name" == tauri && "$MODE" == index_missing ]]; then
     echo "warning: couldn't open crates.io index: not found"
   fi
@@ -75,10 +77,19 @@ elif [[ "${10}" == --json ]]; then
     esac
   fi
   printf '%s\n' "$clean"
+  if [[ "$name" == tauri && "$MODE" == early_mutation ]]; then
+    printf x >> "$GITHUB_WORKSPACE/backend/core/Cargo.lock"
+  fi
   if [[ "$name" == slint && "$MODE" == hidden_staged_change ]]; then
     printf 'staged\n' > "$GITHUB_WORKSPACE/audit-marker.txt"
     git -C "$GITHUB_WORKSPACE" add audit-marker.txt
     printf 'baseline\n' > "$GITHUB_WORKSPACE/audit-marker.txt"
+  fi
+  if [[ "$name" == slint && "$MODE" == late_symlink ]]; then
+    lock="$GITHUB_WORKSPACE/backend/Cargo.lock"
+    cp "$lock" "$RUNNER_TEMP/same.lock"
+    rm "$lock"
+    ln -s "$RUNNER_TEMP/same.lock" "$lock"
   fi
   if [[ "$name" == slint && "$MODE" == mutation ]]; then printf x >> "$4"; fi
 else
@@ -123,6 +134,7 @@ class RustSecOrchestrationTests(unittest.TestCase):
         self.git("add", ".")
         self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                  "commit", "-qm", "fixture")
+        self.env["GITHUB_SHA"] = self.git("rev-parse", "HEAD").stdout.strip()
 
     def git(self, *args):
         return subprocess.run(
@@ -130,15 +142,18 @@ class RustSecOrchestrationTests(unittest.TestCase):
             check=True, capture_output=True, text=True, timeout=10,
         )
 
-    def run_audit(self, mode, *, success, calls=("tauri", "core", "slint")):
+    def run_audit(self, mode, *, success, calls=("tauri", "core", "slint"),
+                  fetch_calls=None, terminal_calls=None):
         result = subprocess.run(
             ["bash", str(SCRIPT)], cwd=self.runner,
             env=dict(self.env, MODE=mode), capture_output=True, text=True,
             timeout=10,
         )
         self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
-        for log in ("calls", "fetch-calls", "terminal-calls"):
-            self.assertEqual((self.runner / log).read_text().splitlines(), list(calls))
+        for log, expected in (("calls", calls),
+                              ("fetch-calls", calls if fetch_calls is None else fetch_calls),
+                              ("terminal-calls", calls if terminal_calls is None else terminal_calls)):
+            self.assertEqual((self.runner / log).read_text().splitlines(), list(expected))
         statuses = (self.report / "status.tsv").read_text().splitlines()
         self.assertEqual(len(statuses), 3)
         return statuses
@@ -193,6 +208,51 @@ class RustSecOrchestrationTests(unittest.TestCase):
 
     def test_lock_mutation_fails_hash_guard(self):
         self.run_audit("mutation", success=False)
+
+    def test_earlier_target_cannot_change_later_reference_lock(self):
+        self.assertEqual(self.run_audit("early_mutation", success=False, calls=("tauri", "slint")),
+                         ["tauri\t0", "core\tinvalid-lock", "slint\t0"])
+        self.assertEqual(len((self.report / "locks.sha256").read_text().splitlines()), 3)
+
+    def test_fetch_mutation_is_rejected_before_both_audit_modes(self):
+        self.assertEqual(self.run_audit("fetch_mutation", success=False, calls=("tauri", "slint"),
+                                        fetch_calls=("tauri", "core", "slint")),
+                         ["tauri\t0", "core\tinvalid-lock", "slint\t0"])
+
+    def test_terminal_mutation_is_rejected_before_json_audit(self):
+        self.assertEqual(self.run_audit("terminal_mutation", success=False, calls=("tauri", "slint"),
+                                        fetch_calls=("tauri", "core", "slint"),
+                                        terminal_calls=("tauri", "core", "slint")),
+                         ["tauri\t0", "core\tinvalid-lock", "slint\t0"])
+
+    def test_hidden_preexisting_lock_change_is_not_audited(self):
+        self.git("update-index", "--assume-unchanged", LOCKS[1])
+        (self.repo / LOCKS[1]).write_text("different\n")
+        self.assertEqual(self.run_audit("clean", success=False, calls=("tauri", "slint")),
+                         ["tauri\t0", "core\tinvalid-lock", "slint\t0"])
+
+    def test_symlink_lock_with_matching_bytes_is_not_audited(self):
+        lock = self.repo / LOCKS[1]
+        copy = self.runner / "same.lock"
+        copy.write_bytes(lock.read_bytes())
+        lock.unlink()
+        lock.symlink_to(copy)
+        self.assertEqual(self.run_audit("clean", success=False, calls=("tauri", "slint")),
+                         ["tauri\t0", "core\tinvalid-lock", "slint\t0"])
+
+    def test_later_target_cannot_replace_already_audited_lock_with_symlink(self):
+        self.git("update-index", "--assume-unchanged", LOCKS[0])
+        self.run_audit("late_symlink", success=False)
+        self.assertTrue((self.repo / LOCKS[0]).is_symlink())
+
+    def test_checkout_sha_mismatch_stops_before_cargo(self):
+        self.env["GITHUB_SHA"] = "0" * 40
+        result = subprocess.run(["bash", str(SCRIPT)], cwd=self.runner,
+                                env=dict(self.env, MODE="clean"), capture_output=True,
+                                text=True, timeout=10)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("checkout does not match", result.stdout)
+        self.assertFalse((self.runner / "fetch-calls").exists())
 
     def test_fetch_failure_keeps_auditing_and_fails(self):
         self.run_audit("fetch_failed", success=False)
