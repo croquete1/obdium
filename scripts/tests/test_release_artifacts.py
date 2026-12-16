@@ -1,10 +1,13 @@
 """Release artifact fixtures; never invoke a build or publish action."""
+import importlib.util
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "ci" / "release-artifacts.py"
@@ -118,6 +121,76 @@ class ReleaseArtifactTests(unittest.TestCase):
         result = self.verify()
         self.assert_rejected(result)
         self.assertIn("Duplicate manifest key: format", result.stderr)
+
+    def load_helper(self):
+        spec = importlib.util.spec_from_file_location("release_artifacts", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def assert_no_temporary_outputs(self, parent):
+        self.assertEqual(list(parent.glob(".release-*")), [])
+
+    def test_stage_copy_corruption_leaves_no_output(self):
+        helper = self.load_helper()
+        output = self.input / "artifacts-linux"
+        real_copy = shutil.copyfile
+
+        def corrupt(source, destination):
+            real_copy(source, destination)
+            if Path(destination).suffix == ".deb":
+                Path(destination).write_bytes(b"corrupted")
+
+        with mock.patch.object(helper.shutil, "copyfile", side_effect=corrupt):
+            with self.assertRaises(ValueError):
+                helper.stage("linux", SHA, self.root / "linux", output)
+        self.assertFalse(output.exists())
+        self.assert_no_temporary_outputs(self.input)
+
+    def test_final_copy_corruption_is_rejected(self):
+        self.stage_all()
+        helper = self.load_helper()
+        real_copy = shutil.copyfile
+        for target in ("obdium.deb", "linux-manifest.json"):
+            with self.subTest(target=target):
+                def corrupt(source, destination):
+                    real_copy(source, destination)
+                    if Path(destination).name == target:
+                        path = Path(destination)
+                        path.write_bytes(b"x" * path.stat().st_size)
+
+                with mock.patch.object(helper.shutil, "copyfile", side_effect=corrupt):
+                    with self.assertRaisesRegex(ValueError, "Final release copy integrity"):
+                        helper.verify(self.input, SHA, self.output)
+                self.assertFalse(self.output.exists())
+                self.assert_no_temporary_outputs(self.root)
+
+    def test_interrupted_final_copy_leaves_no_partial_directory(self):
+        self.stage_all()
+        helper = self.load_helper()
+        real_copy = shutil.copyfile
+
+        def fail(source, destination):
+            real_copy(source, destination)
+            if Path(destination).suffix == ".rpm":
+                raise OSError("simulated copy failure")
+
+        with mock.patch.object(helper.shutil, "copyfile", side_effect=fail):
+            with self.assertRaisesRegex(OSError, "simulated copy failure"):
+                helper.verify(self.input, SHA, self.output)
+        self.assertFalse(self.output.exists())
+        self.assert_no_temporary_outputs(self.root)
+
+    def test_preexisting_output_is_preserved(self):
+        self.stage_all()
+        self.output.mkdir()
+        sentinel = self.output / "existing.txt"
+        sentinel.write_text("keep", encoding="utf-8")
+        result = self.verify()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(sentinel.read_text(encoding="utf-8"), "keep")
+        self.assertEqual(list(self.output.iterdir()), [sentinel])
+        self.assert_no_temporary_outputs(self.root)
 
     def test_manifest_missing_format_is_rejected(self):
         self.stage_all()

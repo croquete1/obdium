@@ -9,6 +9,8 @@ import json
 import re
 import shutil
 import sys
+import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 
@@ -46,6 +48,23 @@ def entry(path, kind):
             "sha256": digest(path)}
 
 
+@contextmanager
+def verified_output(output):
+    """Expose the final directory only after all copies have been checked."""
+    require(not output.exists() and not output.is_symlink(),
+            f"Output already exists: {output}")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    # A sibling temporary directory keeps the final rename on the same filesystem.
+    # The runner owns this directory; this is not a concurrent-writer protocol.
+    with tempfile.TemporaryDirectory(prefix=".release-", dir=output.parent) as temp:
+        directory = Path(temp) / "payload"
+        directory.mkdir()
+        yield directory
+        require(not output.exists() and not output.is_symlink(),
+                f"Output already exists: {output}")
+        directory.rename(output)
+
+
 def stage(platform, sha, bundle_dir, output):
     require(SHA.fullmatch(sha), "Invalid source SHA")
     records, sources = [], []
@@ -60,21 +79,22 @@ def stage(platform, sha, bundle_dir, output):
         sources.append(path)
     require(len({record["name"].casefold() for record in records}) == len(records),
             "Duplicate installer names")
-    output.mkdir(parents=True, exist_ok=False)
-    for path in sources:
-        shutil.copyfile(path, output / path.name)
-    manifest = {"source_sha": sha, "platform": platform, "installers": records}
-    (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n",
-                                          encoding="utf-8")
-    # Verify the staged bytes too, not just the source bundle directory.
-    verify_platform(output, platform, sha)
+    with verified_output(output) as directory:
+        for path in sources:
+            shutil.copyfile(path, directory / path.name)
+        manifest = {"source_sha": sha, "platform": platform, "installers": records}
+        (directory / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n",
+                                                 encoding="utf-8")
+        # Verify the staged bytes too, not just the source bundle directory.
+        verify_platform(directory, platform, sha)
 
 
 def verify_platform(directory, platform, sha):
     require(directory.is_dir() and not directory.is_symlink(), "Invalid artifact directory")
     manifest = directory / "manifest.json"
     require(manifest.is_file() and not manifest.is_symlink(), "Missing or invalid manifest")
-    data = json.loads(manifest.read_text(encoding="utf-8"),
+    manifest_bytes = manifest.read_bytes()
+    data = json.loads(manifest_bytes.decode("utf-8"),
                       object_pairs_hook=unique_json_object)
     require(isinstance(data, dict) and set(data) == {"source_sha", "platform", "installers"},
             "Invalid manifest fields")
@@ -102,7 +122,7 @@ def verify_platform(directory, platform, sha):
     require(kinds == set(FORMATS[platform]), "Missing installer format")
     require({path.name for path in directory.iterdir()} ==
             {"manifest.json", *(path.name for path in sources)}, "Unexpected artifact files")
-    return sources, manifest
+    return sources, records, manifest, manifest_bytes
 
 
 def verify(input_dir, sha, output):
@@ -112,14 +132,21 @@ def verify(input_dir, sha, output):
             {f"artifacts-{platform}" for platform in FORMATS}, "Unexpected or missing platform")
     files = []
     for platform in FORMATS:
-        sources, manifest = verify_platform(input_dir / f"artifacts-{platform}", platform, sha)
-        files.extend((path, path.name) for path in sources)
-        files.append((manifest, f"{platform}-manifest.json"))
-    require(len({name.casefold() for _, name in files}) == len(files), "Release asset collision")
-    # Do not expose a partial verified release directory if validation fails.
-    output.mkdir(parents=True, exist_ok=False)
-    for path, name in files:
-        shutil.copyfile(path, output / name)
+        sources, records, manifest, manifest_bytes = verify_platform(
+            input_dir / f"artifacts-{platform}", platform, sha)
+        files.extend((path, path.name, record["size"], record["sha256"])
+                     for path, record in zip(sources, records))
+        files.append((manifest, f"{platform}-manifest.json", len(manifest_bytes),
+                      hashlib.sha256(manifest_bytes).hexdigest()))
+    require(len({name.casefold() for _, name, _, _ in files}) == len(files),
+            "Release asset collision")
+    # Compare copies against the original validation, not a second read of the input.
+    with verified_output(output) as directory:
+        for path, name, size, checksum in files:
+            destination = directory / name
+            shutil.copyfile(path, destination)
+            require(digest(destination) == checksum and destination.stat().st_size == size,
+                    f"Final release copy integrity mismatch: {name}")
 
 
 def main():
