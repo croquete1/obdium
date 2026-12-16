@@ -1,6 +1,7 @@
 """Exercise the dependency preview's real schema capture and final integrity steps."""
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -314,6 +315,72 @@ class DependencyRefreshSchemaEvidenceTests(unittest.TestCase):
         self.assertIn("steps.candidate_check.outcome == 'failure'", workflow)
         self.assertIn("!cancelled() && steps.schemas.outputs.changed == 'true'", workflow)
         self.assertNotIn("continue-on-error", workflow)
+
+
+    def test_candidate_uploads_require_successful_checks_and_staging(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        preview = workflow.split("\n  # Audit committed locks", 1)[0]
+        stage = preview.index("name: Stage validated candidate artifacts")
+        self.assertLess(preview.index("name: Check candidate on Linux"), stage)
+        self.assertLess(preview.index("name: " + VERIFY), stage)
+        self.assertIn("id: candidate_integrity", preview)
+        stage_block = preview[stage:preview.index("name: Save candidate lockfile for review")]
+        self.assertIn("success() && steps.candidate_check.outcome == 'success' && "
+                      "steps.candidate_integrity.outcome == 'success'", stage_block)
+        for name in ("Save candidate lockfile for review",
+                     "Save headless core candidate lockfile for review",
+                     "Save Slint candidate lockfile for review",
+                     "Save candidate validation manifest"):
+            step = re.search(rf"(?m)^      - name: {re.escape(name)}\n((?:        .*\n)+)", preview)
+            self.assertIsNotNone(step)
+            self.assertGreater(step.start(), stage)
+            self.assertIn("success() && steps.candidate_artifacts.outcome == 'success'",
+                          step.group(1))
+            self.assertIn("/validated-candidates/", step.group(1))
+        self.assertNotIn("continue-on-error", preview)
+
+    def test_staged_candidates_match_original_hashes_and_record_scope(self):
+        self.capture()
+        result = self.step(VERIFY)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        result = self.step("Stage validated candidate artifacts")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        output = self.runner / "validated-candidates"
+        for lock in LOCKS:
+            self.assertEqual((output / lock).read_bytes(), (self.repo / lock).read_bytes())
+        self.assertEqual((output / "candidate-locks.sha256").read_bytes(),
+                         (self.runner / "candidate-locks.sha256").read_bytes())
+        scope = (output / "validation-scope.txt").read_text()
+        self.assertIn(self.git("rev-parse", "HEAD").strip(), scope)
+        self.assertIn("resolution only", scope)
+        self.assertIn("not these candidates", scope)
+
+    def test_staging_rejects_late_lock_mutation(self):
+        self.capture()
+        result = self.step(VERIFY)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.write(LOCKS[1], "mutated after verification\n")
+        result = self.step("Stage validated candidate artifacts")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.runner / "validated-candidates/validation-scope.txt").exists())
+
+    def test_staging_rejects_missing_or_symlink_lock(self):
+        for lock in LOCKS:
+            with self.subTest(lock=lock):
+                path = self.repo / lock
+                path.unlink()
+                result = self.step("Stage validated candidate artifacts")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse((self.runner / "validated-candidates/validation-scope.txt").exists())
+                shutil.rmtree(self.runner / "validated-candidates")
+                path.symlink_to(self.runner / "candidate-locks.sha256")
+                result = self.step("Stage validated candidate artifacts")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse((self.runner / "validated-candidates/validation-scope.txt").exists())
+                path.unlink()
+                self.write(lock, "candidate\n")
+                # The failed stage is never uploaded; reset only the fixture.
+                shutil.rmtree(self.runner / "validated-candidates")
 
 
 if __name__ == "__main__":
