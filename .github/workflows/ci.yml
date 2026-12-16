@@ -122,7 +122,10 @@ jobs:
         run: cargo build --release --locked
       - name: Check tracked changes
         if: ${{ !cancelled() && steps.metadata.outcome == 'success' }}
-        run: git diff --exit-code -- Cargo.lock Cargo.toml
+        shell: bash
+        run: |
+          git -C "$GITHUB_WORKSPACE" diff --exit-code --name-status --
+          git -C "$GITHUB_WORKSPACE" diff --cached --exit-code --name-status --
 
   frontend:
     name: Frontend JavaScript syntax
