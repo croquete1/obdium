@@ -3,6 +3,10 @@
 set -euo pipefail
 # Inspect stored commit objects, not local replacement history.
 export GIT_NO_REPLACE_OBJECTS=1
+# Never download missing objects while certifying local ancestry.
+export GIT_NO_LAZY_FETCH=1
+# Also deny transports on Git versions without the lazy-fetch switch.
+export GIT_ALLOW_PROTOCOL=""
 if [[ $# != 2 || ! $1 =~ ^[0-9a-f]{40}$ || ! $2 =~ ^[0-9a-f]{40}$ ]]; then
     echo 'Usage: bash scripts/check-stacked-base.sh <base commit SHA> <head commit SHA>' >&2
     exit 2
