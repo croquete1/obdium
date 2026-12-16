@@ -85,7 +85,10 @@ while :; do
   run_phase "$update_timeout" -o APT::Update::Error-Mode=any update || status=$?
   if [ "$status" -eq 0 ]; then
     phase=install limit="$install_timeout"
-    run_phase "$install_timeout" install -y "$@" || status=$?
+    # APT can fall back to a regex when a literal name containing '.' or '+'
+    # is absent. Pattern-Only permits only explicitly anchored regexes,
+    # which the package-name validation above already rejects.
+    run_phase "$install_timeout" -o APT::Cmd::Pattern-Only=true install -y "$@" || status=$?
   fi
   echo "::endgroup::"
 

@@ -1,5 +1,6 @@
-"""Check bounded APT retry behavior without invoking actual package tools."""
+"""Check bounded APT retries and literal selection without installing packages."""
 import os
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -103,6 +104,68 @@ exec "$@"
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(len(self.calls()), 2)
         self.assertTrue(self.calls()[1].endswith("install -y " + " ".join(packages)))
+
+    def test_literal_selection_is_required_on_every_install_attempt(self):
+        result = self.invoke(FAKE_MODE="install_retry", APT_ATTEMPTS="2")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = self.calls()
+        self.assertEqual(len(calls), 5)
+        for index in (1, 4):
+            self.assertIn("-o APT::Cmd::Pattern-Only=true install -y ", calls[index])
+        for index in (0, 2, 3):
+            self.assertNotIn("APT::Cmd::Pattern-Only", calls[index])
+
+    def test_real_apt_simulation_rejects_regex_fallback_and_accepts_literal_names(self):
+        # The installed catalogue is synthetic, and there are no sources,
+        # network downloads, real package changes or privileged commands.
+        catalogue = self.root / "catalogue"
+        catalogue.mkdir()
+        for directory in ("parts", "sources", "lists", "archives"):
+            (catalogue / directory).mkdir()
+        for name in ("apt-main.conf", "sources.list", "extended_states"):
+            (catalogue / name).touch()
+        (catalogue / "status").write_text("".join(
+            f"Package: {name}\nStatus: install ok installed\nPriority: optional\n"
+            "Section: misc\nInstalled-Size: 1\n"
+            "Maintainer: Fixture <fixture@example.invalid>\nArchitecture: all\n"
+            "Version: 1.0\nDescription: synthetic fixture\n\n"
+            for name in ("obdium-fixture-x", "obdium.real+1", "obdium-plain")
+        ), encoding="utf-8")
+        config = catalogue / "apt.conf"
+        settings = {
+            "Dir::Etc::main": catalogue / "apt-main.conf",
+            "Dir::Etc::parts": catalogue / "parts",
+            "Dir::Etc::sourcelist": catalogue / "sources.list",
+            "Dir::Etc::sourceparts": catalogue / "sources",
+            "Dir::State::status": catalogue / "status",
+            "Dir::State::extended_states": catalogue / "extended_states",
+            "Dir::State::lists": catalogue / "lists",
+            "Dir::Cache::archives": catalogue / "archives",
+            "Dir::Cache::pkgcache": "",
+            "Dir::Cache::srcpkgcache": "",
+        }
+        config.write_text("".join(f'{key} "{value}";\n'
+                                  for key, value in settings.items()), encoding="utf-8")
+        # Forward the actual apt-get arguments captured from the helper,
+        # bypassing the fake binaries only for this read-only simulation.
+        real_env = {**os.environ, "APT_CONFIG": str(config), "LC_ALL": "C"}
+        for package, exists in (("obdium.fixture.x", False),
+                                ("obdium.real+1", True),
+                                ("obdium-plain", True),
+                                ("obdium-absent", False)):
+            with self.subTest(package=package):
+                result = self.invoke(packages=(package,))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                command = shlex.split(self.calls()[1])
+                args = command[command.index("apt-get") + 1:]
+                result = subprocess.run(["apt-get", "-s", "--no-download", *args],
+                                        env=real_env, capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode == 0, exists,
+                                 result.stdout + result.stderr)
+                if exists:
+                    self.assertIn(package, result.stdout)
+                else:
+                    self.assertIn(package, result.stderr)
 
     def test_invalid_settings_fail_before_package_operations(self):
         for name in SETTINGS:
