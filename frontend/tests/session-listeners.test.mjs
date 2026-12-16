@@ -46,10 +46,30 @@ test("each session event has exactly one listener", () => {
 });
 
 test("session handlers run off the async executor", () => {
-  for (const name of [...SESSION_EVENTS, "connect-elm"]) {
+  for (const name of [...SESSION_EVENTS.filter(name => name !== "terminal-command"), "connect-elm"]) {
     assert.match(bridge, new RegExp(`listen_(?:blocking|coalesced(?:_context)?)\\([^,]+,\\s*"${name}"`), name);
     assert.doesNotMatch(bridge, new RegExp(`\\.listen\\("${name}"`), name);
   }
+});
+
+test("terminal captures its owner and reserves one flight before blocking dispatch", () => {
+  const start = bridge.indexOf("fn listen_run_user_command(");
+  const end = bridge.indexOf("\nfn listen_set_unit_preferences(", start);
+  assert.ok(start >= 0 && end > start);
+  const body = bridge.slice(start, end);
+  const dispatch = body.indexOf("dispatch_blocking(move ||");
+  assert.ok(dispatch > 0, "terminal must use blocking executor");
+  const reception = body.slice(0, dispatch);
+  const worker = body.slice(dispatch);
+  assert.match(reception, /window\.listen\("terminal-command"/);
+  assert.match(reception, /terminal_payload_accepted\(payload\)/);
+  assert.match(reception, /ACTIVE_OBD\.lock\(\)/);
+  assert.match(reception, /TerminalFlight::try_acquire\(&in_flight\)/);
+  assert.doesNotMatch(reception, /send_command\(|get_pid_response|thread::sleep/);
+  assert.match(worker, /read_owned_session\(\s*&ACTIVE_OBD,\s*&owner,/);
+  assert.match(worker, /send_then_read\(/);
+  assert.match(worker, /OBD::get_pid_response/);
+  assert.doesNotMatch(worker, /ACTIVE_OBD\.lock\(\)/);
 });
 
 test("no listener takes a captured connection", () => {

@@ -460,9 +460,8 @@ fn terminal_payload_accepted(payload: &str) -> bool {
     if payload.len() > 4096 {
         return false;
     }
-    serde_json::from_str::<String>(payload).is_ok_and(|command| {
-        !command.trim().is_empty() && !command.chars().any(char::is_control)
-    })
+    serde_json::from_str::<String>(payload)
+        .is_ok_and(|command| !command.trim().is_empty() && !command.chars().any(char::is_control))
 }
 
 fn send_then_read<T, R, E>(
@@ -513,7 +512,10 @@ fn listen_run_user_command(window: &Arc<WebviewWindow>) {
     window.listen("terminal-command", move |event| {
         let payload = event.payload();
         if !terminal_payload_accepted(payload) {
-            do_send_command_output(&window_arc, "Response: Invalid terminal command".to_string());
+            do_send_command_output(
+                &window_arc,
+                "Response: Invalid terminal command".to_string(),
+            );
             return;
         }
         let Some(owner) = ACTIVE_OBD.lock().ok().and_then(|active| active.clone()) else {
