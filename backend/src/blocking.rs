@@ -399,22 +399,22 @@ mod tests {
         let pool_inside = pool.clone();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let received = Arc::clone(&seen);
-        let coalescer: Arc<ContextCoalescer<i32, Box<dyn Fn(i32) + Send + Sync>>> =
-            Arc::new_cyclic(|weak| {
-                let weak = weak.clone();
-                let handler: Box<dyn Fn(i32) + Send + Sync> = Box::new(move |value| {
-                    received.lock().unwrap().push(value);
-                    if value == 1 {
-                        let this: Arc<ContextCoalescer<_, _>> =
-                            weak.upgrade().expect("coalescer alive");
-                        for next in 2..=10 {
-                            this.request(|| Some(next), pool_inside.dispatch());
-                        }
-                        panic!("simulated handler failure");
+        type Handler = Box<dyn Fn(i32) + Send + Sync>;
+        type TestCoalescer = ContextCoalescer<i32, Handler>;
+        let coalescer: Arc<TestCoalescer> = Arc::new_cyclic(|weak| {
+            let weak = weak.clone();
+            let handler: Handler = Box::new(move |value| {
+                received.lock().unwrap().push(value);
+                if value == 1 {
+                    let this = weak.upgrade().expect("coalescer alive");
+                    for next in 2..=10 {
+                        this.request(|| Some(next), pool_inside.dispatch());
                     }
-                });
-                ContextCoalescer::new(handler)
+                    panic!("simulated handler failure");
+                }
             });
+            ContextCoalescer::new(handler)
+        });
         coalescer.request(|| Some(1), pool.dispatch());
         pool.run_all();
         assert_eq!(*seen.lock().unwrap(), vec![1, 10]);

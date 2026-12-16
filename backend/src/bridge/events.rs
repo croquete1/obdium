@@ -263,7 +263,7 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>) {
                 let mut active = ACTIVE_OBD.lock().unwrap();
                 let Ok(previous) =
                     DTC_SESSION_ID
-                        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+                        .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
                 else {
                     eprintln!("Session identity exhausted; connection not installed");
                     return;
