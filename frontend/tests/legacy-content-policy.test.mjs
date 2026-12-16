@@ -7,6 +7,7 @@ import { runInNewContext } from "node:vm";
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const config = JSON.parse(readFileSync(new URL("../../backend/tauri.conf.json", import.meta.url), "utf8"));
 const features = readFileSync(new URL("../scripts/features.js", import.meta.url), "utf8");
+const bootstrap = readFileSync(new URL("../scripts/bootstrap.js", import.meta.url), "utf8");
 
 test("legacy content policy restricts remote code and preserves local IPC", () => {
   assert.equal(config.$schema, "https://schema.tauri.app/config/2");
@@ -38,10 +39,23 @@ test("bundled Chart.js bytes match published SRI and include both MIT licenses",
   assert.equal((notices.match(/Permission is hereby granted/g) ?? []).length, 2);
 });
 
+test("application scripts are local and do not require inline execution", () => {
+  const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
+  assert.ok(scripts.length > 0);
+  for (const [, attributes, body] of scripts) {
+    assert.match(attributes, /\bsrc\s*=\s*["'][^"'/:][^"']*["']/i);
+    assert.equal(body.trim(), "");
+  }
+  assert.doesNotMatch(html, /\son[a-z]+\s*=/i);
+  assert.match(html, /<script src="scripts\/bootstrap\.js"><\/script>/);
+  assert.ok(html.indexOf('src="scripts/bootstrap.js"') >
+    html.indexOf('id="refresh-serial-ports"'));
+  assert.ok(html.indexOf('src="vendor/chart.umd.min.js"') <
+    html.indexOf('src="scripts/bootstrap.js"'));
+});
+
 function runChartBootstrap(chartConstructor) {
-  const script = html.match(/<script>\s*([\s\S]*?)<\/script>/)?.[1];
-  assert.ok(script);
-  const end = script.indexOf("/// Search bar functionality");
+  const end = bootstrap.indexOf("/// Search bar functionality");
   assert.ok(end > 0);
   const status = { textContent: "VISUALIZE VARIOUS OBD DATA OVER TIME" };
   const buttons = Array.from({ length: 4 }, () => ({ disabled: false }));
@@ -58,7 +72,7 @@ function runChartBootstrap(chartConstructor) {
   };
   const context = { window, document };
   if (chartConstructor) context.Chart = chartConstructor;
-  runInNewContext(script.slice(0, end), context);
+  runInNewContext(bootstrap.slice(0, end), context);
   return { window, status, buttons };
 }
 
