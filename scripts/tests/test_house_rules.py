@@ -124,6 +124,40 @@ class HouseRulesTests(unittest.TestCase):
         self.write("AGENTS.md", POLICY + "\n~~~\nexample\n```")
         self.assertTrue(any("unclosed fenced" in error for error in check(self.root)))
 
+    def test_commented_criterion_cannot_replace_real_criterion(self):
+        self.write("AGENTS.md", POLICY.replace(
+            "- **Security:** validate input.", "<!--\n- **Security:** hidden.\n-->"
+        ))
+        self.assertTrue(any("criterion 'Security'" in error for error in check(self.root)))
+
+    def test_commented_roadmap_link_is_not_real_link(self):
+        self.write("AGENTS.md", POLICY.replace(
+            "Read [roadmap](docs/ROADMAP.md).", "<!-- [roadmap](docs/ROADMAP.md) -->"
+        ))
+        self.assertTrue(any("link to the canonical roadmap" in error for error in check(self.root)))
+
+    def test_commented_rule_cannot_replace_real_rule(self):
+        self.write("AGENTS.md", POLICY.replace(
+            "2. Preserve evidence.", "<!--\n2. Hidden.\n-->\n3. A real rule."
+        ))
+        self.assertTrue(any("contiguous" in error for error in check(self.root)))
+
+    def test_comment_with_fence_does_not_hide_visible_rules(self):
+        self.write("AGENTS.md", POLICY.replace(
+            "## Mandatory engineering criteria", "<!--\n```\n-->\n## Mandatory engineering criteria"
+        ))
+        self.assertEqual(check(self.root), [])
+
+    def test_fence_with_comment_does_not_hide_visible_rules(self):
+        self.write("AGENTS.md", POLICY.replace(
+            "## Mandatory engineering criteria", "```html\n<!--\n```\n## Mandatory engineering criteria"
+        ))
+        self.assertEqual(check(self.root), [])
+
+    def test_unclosed_html_comment_rejected(self):
+        self.write("AGENTS.md", POLICY + "\n<!-- hidden")
+        self.assertTrue(any("unclosed HTML comment" in error for error in check(self.root)))
+
     def test_invalid_encoding(self):
         (self.root / "AGENTS.md").write_bytes(b"\xff")
         self.assertTrue(any("cannot read required file" in error for error in check(self.root)))
