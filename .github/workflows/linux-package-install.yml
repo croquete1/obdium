@@ -79,16 +79,26 @@ jobs:
         run: |
           set -euo pipefail
           package_dir="$RUNNER_TEMP/obdium-linux-packages"
-          mkdir -p "$package_dir"
-          mapfile -t debs < <(find backend/target/release/bundle/deb -maxdepth 1 -type f -name '*.deb' -print | sort)
-          mapfile -t rpms < <(find backend/target/release/bundle/rpm -maxdepth 1 -type f -name '*.rpm' -print | sort)
+          [[ "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ ]]
+          shopt -s nullglob
+          debs=(backend/target/release/bundle/deb/*.deb)
+          rpms=(backend/target/release/bundle/rpm/*.rpm)
           if (( ${#debs[@]} != 1 || ${#rpms[@]} != 1 )); then
             echo "Expected one DEB and one RPM; found ${#debs[@]} DEB(s), ${#rpms[@]} RPM(s)" >&2
             exit 1
           fi
+          for package in "${debs[0]}" "${rpms[0]}"; do
+            [[ -f "$package" && ! -L "$package" && -s "$package" ]]
+          done
+          mkdir "$package_dir"
           cp -- "${debs[0]}" "$package_dir/obdium.deb"
           cp -- "${rpms[0]}" "$package_dir/obdium.rpm"
-          sha256sum "$package_dir/obdium.deb" "$package_dir/obdium.rpm"
+          (
+            cd "$package_dir"
+            sha256sum -- obdium.deb obdium.rpm > SHA256SUMS
+            printf '%s\n' "$GITHUB_SHA" > source-sha.txt
+            cat SHA256SUMS
+          )
       - name: Verify tracked files unchanged before package upload
         id: tracked_output
         working-directory: .
@@ -135,6 +145,27 @@ jobs:
         with:
           name: obdium-linux-packages
           path: ${{ runner.temp }}/obdium-linux-packages
+      - name: Verify package transfer before installation
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ ]]
+          package_dir="$RUNNER_TEMP/obdium-linux-packages"
+          [[ -d "$package_dir" && ! -L "$package_dir" ]]
+          cd "$package_dir"
+          shopt -s nullglob dotglob
+          entries=(*)
+          [[ "${#entries[@]}" -eq 4 ]]
+          for file in obdium.deb obdium.rpm SHA256SUMS source-sha.txt; do
+            [[ -f "$file" && ! -L "$file" && -s "$file" ]]
+          done
+          # Compare canonical output; never interpret paths supplied by a manifest.
+          cmp -s source-sha.txt <(printf '%s\n' "$GITHUB_SHA")
+          actual="$(sha256sum -- obdium.deb obdium.rpm)"
+          if ! cmp -s SHA256SUMS <(printf '%s\n' "$actual"); then
+            echo 'Package transfer SHA-256 mismatch' >&2
+            exit 1
+          fi
       - name: Install and verify the DEB package
         shell: bash
         run: |
@@ -165,6 +196,27 @@ jobs:
         with:
           name: obdium-linux-packages
           path: ${{ runner.temp }}/obdium-linux-packages
+      - name: Verify package transfer before installation
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ ]]
+          package_dir="$RUNNER_TEMP/obdium-linux-packages"
+          [[ -d "$package_dir" && ! -L "$package_dir" ]]
+          cd "$package_dir"
+          shopt -s nullglob dotglob
+          entries=(*)
+          [[ "${#entries[@]}" -eq 4 ]]
+          for file in obdium.deb obdium.rpm SHA256SUMS source-sha.txt; do
+            [[ -f "$file" && ! -L "$file" && -s "$file" ]]
+          done
+          # Compare canonical output; never interpret paths supplied by a manifest.
+          cmp -s source-sha.txt <(printf '%s\n' "$GITHUB_SHA")
+          actual="$(sha256sum -- obdium.deb obdium.rpm)"
+          if ! cmp -s SHA256SUMS <(printf '%s\n' "$actual"); then
+            echo 'Package transfer SHA-256 mismatch' >&2
+            exit 1
+          fi
       - name: Install and verify the RPM package
         shell: bash
         run: |
