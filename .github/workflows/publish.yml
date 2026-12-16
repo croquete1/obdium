@@ -23,8 +23,10 @@ jobs:
         platform:
           - os: ubuntu-24.04
             rust_target: x86_64-unknown-linux-gnu
+            package_platform: linux
           - os: windows-latest
             rust_target: x86_64-pc-windows-msvc
+            package_platform: windows
 
     runs-on: ${{ matrix.platform.os }}
     timeout-minutes: 90
@@ -74,10 +76,18 @@ jobs:
         git diff --no-ext-diff --exit-code --name-status -- Cargo.lock Cargo.toml
         git diff --no-ext-diff --cached --exit-code --name-status -- Cargo.lock Cargo.toml
 
+    - name: Stage and hash the expected installers
+      shell: bash
+      run: >-
+        python scripts/ci/release-artifacts.py stage
+        --platform ${{ matrix.platform.package_platform }} --sha "$GITHUB_SHA"
+        --bundle-dir "backend/target/${{ matrix.platform.rust_target }}/release/bundle"
+        --output "$RUNNER_TEMP/release-bundles"
+
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
-        name: artifacts-${{ matrix.platform.os }}
-        path: backend/target/${{ matrix.platform.rust_target }}/release/bundle/
+        name: artifacts-${{ matrix.platform.package_platform }}
+        path: ${{ runner.temp }}/release-bundles/
         if-no-files-found: error
 
   publish:
@@ -93,11 +103,18 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: artifacts-*
-          merge-multiple: true
-          path: artifacts
-      # And create a release with the artifacts attached
+          merge-multiple: false
+          path: ${{ runner.temp }}/release-input
+      - name: Verify downloaded installers before release
+        shell: bash
+        run: >-
+          python3 scripts/ci/release-artifacts.py verify
+          --sha "$GITHUB_SHA" --input "$RUNNER_TEMP/release-input"
+          --output "$RUNNER_TEMP/verified-release"
+      # Only verified installers and their manifests reach the release action.
       - name: 'create release'
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           draft: false
-          files: ./artifacts/**/*
+          files: ${{ runner.temp }}/verified-release/*
+          fail_on_unmatched_files: true
