@@ -166,10 +166,15 @@ test("actual status handler re-enables connection controls after failed connecti
     const window = { connected };
     let stopped = 0;
     let handler;
+    const dtcList = { children: ["stale row"], replaceChildren() { this.children = []; } };
+    const dtcHeader = { textContent: "DIAGNOSTIC TROUBLE CODES (1)" };
+    const elements = { "dtc-list": dtcList, "dtc-header": dtcHeader };
     runInNewContext(source.slice(start, end), {
       window, connectButton, disconnectButton, recordResponses, replayResponses,
       demoStatus, connectionLabel, connectionIcon,
-      document: { getElementById: () => ({ ...status, replaceChildren() {}, querySelectorAll: () => [] }) },
+      document: {
+        getElementById: (id) => elements[id] ?? ({ ...status, replaceChildren() {}, querySelectorAll: () => [] }),
+      },
       replaceReadinessSnapshot() {},
       stopGraphTracking() { stopped++; },
       addNotification: (...args) => notices.push(args),
@@ -187,6 +192,8 @@ test("actual status handler re-enables connection controls after failed connecti
     assert.equal(replayResponses.disabled, true);
     assert.equal(demoStatus.style.display, "none");
     assert.equal(stopped, 1);
+    assert.deepEqual(dtcList.children, []);
+    assert.equal(dtcHeader.textContent, "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)");
     assert.deepEqual(notices, [[connected ? "DISCONNECTED FROM ELM" : "CONNECTION NOT ESTABLISHED", "Connection ended"]]);
   }
 });

@@ -27,6 +27,7 @@ jobs:
             rust_target: x86_64-pc-windows-msvc
 
     runs-on: ${{ matrix.platform.os }}
+    timeout-minutes: 90
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -55,10 +56,23 @@ jobs:
       shell: bash
       run: cargo install tauri-cli --version 2.13.0 --locked
 
+    - name: Verify the locked application graph
+      shell: bash
+      working-directory: backend
+      run: cargo metadata --locked --format-version 1 --no-deps
+
     - name: Build release bundles
       shell: bash
       working-directory: backend
-      run: cargo tauri build --target ${{ matrix.platform.rust_target }}
+      # Pass --locked to the application build, not just the CLI installation.
+      run: cargo tauri build --target ${{ matrix.platform.rust_target }} -- --locked
+
+    - name: Verify release manifests unchanged before upload
+      shell: bash
+      working-directory: backend
+      run: |
+        git diff --no-ext-diff --exit-code --name-status -- Cargo.lock Cargo.toml
+        git diff --no-ext-diff --cached --exit-code --name-status -- Cargo.lock Cargo.toml
 
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
