@@ -31,12 +31,19 @@ case "$*" in
       exit 124
     fi
     if [[ "$FAKE_MODE" == fail ]]; then exit 124; fi ;;
+  *'apt-get '*"install -y "*)
+    if [[ "$FAKE_MODE" == install_retry && ! -f "$CALL_LOG.install-once" ]]; then
+      touch "$CALL_LOG.install-once"
+      exit "$FAKE_INSTALL_STATUS"
+    fi
+    if [[ "$FAKE_MODE" == install_fail ]]; then exit "$FAKE_INSTALL_STATUS"; fi ;;
 esac
 exit 0
 """)
         for name in ("sudo", "apt-get", "dpkg"):
             self.fake(name, "#!/bin/bash\nexit 99\n")
-        self.env.update(FAKE_MODE="success", FAKE_REPAIR_STATUS="0")
+        self.env.update(FAKE_MODE="success", FAKE_REPAIR_STATUS="0",
+                        FAKE_INSTALL_STATUS="124")
 
     def fake(self, name, content):
         path = self.root / name
@@ -45,6 +52,8 @@ exit 0
 
     def invoke(self, **overrides):
         self.log.unlink(missing_ok=True)
+        for suffix in (".once", ".install-once"):
+            self.log.with_name(self.log.name + suffix).unlink(missing_ok=True)
         return subprocess.run(
             ["bash", str(SCRIPT), "libudev-dev"],
             env={**self.env, **overrides}, capture_output=True, text=True, timeout=5,
@@ -92,6 +101,47 @@ exit 0
         self.assertIn("--kill-after=30 60", calls[1])
         self.assertIn("dpkg --configure -a", calls[1])
         self.assertTrue(calls[3].endswith("install -y libudev-dev"))
+
+    def test_install_timeout_or_kill_repairs_and_retries(self):
+        for status in ("124", "137"):
+            with self.subTest(status=status):
+                result = self.invoke(FAKE_MODE="install_retry", FAKE_INSTALL_STATUS=status,
+                                     APT_ATTEMPTS="2", APT_UPDATE_TIMEOUT="17",
+                                     APT_INSTALL_TIMEOUT="29", APT_DPKG_TIMEOUT="11")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                calls = self.calls()
+                self.assertEqual(len(calls), 5)
+                for index in (0, 3):
+                    self.assertTrue(calls[index].startswith("--kill-after=30 17 "))
+                    self.assertTrue(calls[index].endswith(" update"))
+                for index in (1, 4):
+                    self.assertTrue(calls[index].startswith("--kill-after=30 29 "))
+                    self.assertTrue(calls[index].endswith("install -y libudev-dev"))
+                self.assertTrue(calls[2].startswith("--kill-after=30 11 "))
+                self.assertTrue(calls[2].endswith("dpkg --configure -a"))
+                self.assertIn("apt-get install", result.stdout)
+
+    def test_install_final_failure_is_not_success(self):
+        for status in ("124", "137", "100"):
+            with self.subTest(status=status):
+                result = self.invoke(FAKE_MODE="install_fail", FAKE_INSTALL_STATUS=status,
+                                     APT_ATTEMPTS="2", APT_INSTALL_TIMEOUT="29")
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("apt-get install", result.stderr)
+                self.assertIn("final attempt", result.stderr)
+                calls = self.calls()
+                self.assertEqual(len(calls), 5)
+                self.assertTrue(calls[-1].startswith("--kill-after=30 29 "))
+                self.assertTrue(calls[-1].endswith("install -y libudev-dev"))
+
+    def test_install_failure_with_failed_repair_stops_retry(self):
+        result = self.invoke(FAKE_MODE="install_fail", FAKE_REPAIR_STATUS="124")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("no further attempt", result.stderr)
+        calls = self.calls()
+        self.assertEqual(len(calls), 3)
+        self.assertTrue(calls[1].endswith("install -y libudev-dev"))
+        self.assertTrue(calls[2].endswith("dpkg --configure -a"))
 
     def test_final_failure_is_not_success(self):
         result = self.invoke(FAKE_MODE="fail", APT_ATTEMPTS="2")
