@@ -1,0 +1,136 @@
+"""Exercise the dependency preview's real schema capture and final integrity steps."""
+import os
+import re
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+
+WORKFLOW = (Path(__file__).resolve().parents[2] /
+            ".github/workflows/dependency-refresh.yml")
+SCHEMAS = "backend/gen/schemas/"
+LOCKS = ("backend/Cargo.lock", "backend/core/Cargo.lock",
+         "experiments/slint-preview/Cargo.lock")
+KNOWN = ("acl-manifests.json", "desktop-schema.json", "capabilities.json")
+CAPTURE = "Capture candidate Tauri permission schema changes"
+VERIFY = "Verify candidate resolutions remain locked"
+
+
+class DependencyRefreshSchemaEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        self.repo = root / "repo"
+        self.repo.mkdir()
+        self.runner = root / "runner"
+        self.runner.mkdir()
+        self.output = self.runner / "output"
+        self.output.touch()
+        self.bin = root / "bin"
+        self.bin.mkdir()
+        cargo = self.bin / "cargo"
+        cargo.write_text("#!/bin/bash\n[[ \"$1\" == tree ]]\n")
+        cargo.chmod(0o755)
+        self.env = {**os.environ, "PATH": str(self.bin) + os.pathsep + os.environ["PATH"],
+                    "RUNNER_TEMP": str(self.runner), "GITHUB_OUTPUT": str(self.output)}
+        self.git("init", "-q")
+        self.git("config", "core.autocrlf", "false")
+        for schema in (*KNOWN, "windows-schema.json", "unexpected.json"):
+            self.write(SCHEMAS + schema, "{}\n")
+        for lock in LOCKS:
+            self.write(lock, "committed\n")
+        self.write("backend/Cargo.toml", "committed\n")
+        self.git("add", ".")
+        self.git("-c", "user.name=CI fixture", "-c", "user.email=ci@example.invalid",
+                 "commit", "-qm", "baseline")
+        for lock in LOCKS:
+            self.write(lock, "candidate\n")
+        hashes = subprocess.check_output(["sha256sum", *LOCKS], cwd=self.repo)
+        (self.runner / "candidate-locks.sha256").write_bytes(hashes)
+
+    def write(self, name, content):
+        path = self.repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    def git(self, *args):
+        return subprocess.check_output(["git", "-C", str(self.repo), *args], text=True)
+
+    def step(self, name):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        step = re.search(rf"(?m)^      - name: {re.escape(name)}\n((?:        .*\n)+)", workflow)
+        self.assertIsNotNone(step)
+        command = re.search(r"(?m)^        run: \|\n((?:          .*\n)+)", step.group(1))
+        self.assertIsNotNone(command)
+        script = "\n".join(line[10:] for line in command.group(1).splitlines())
+        return subprocess.run(["bash", "-e", "-o", "pipefail", "-c", script],
+                              cwd=self.repo, env=self.env, capture_output=True, text=True)
+
+    def capture(self):
+        result = self.step(CAPTURE)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        directory = self.runner / "candidate-tauri-schemas"
+        return (self.output.read_text(), (directory / "index.patch").read_text(),
+                (directory / "worktree.patch").read_text())
+
+    def test_known_linux_schema_is_preserved_then_restored(self):
+        for schema in KNOWN:
+            self.write(SCHEMAS + schema, '{"changed":true}\n')
+        output, index, worktree = self.capture()
+        self.assertIn("changed=true", output)
+        self.assertEqual(index, "")
+        for schema in KNOWN:
+            self.assertIn(SCHEMAS + schema, worktree)
+        result = self.step(VERIFY)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for schema in KNOWN:
+            self.assertEqual((self.repo / (SCHEMAS + schema)).read_text(), "{}\n")
+        self.assertEqual(set(self.git("diff", "--name-only").splitlines()), set(LOCKS))
+
+    def test_windows_and_unexpected_schema_changes_are_preserved_and_rejected(self):
+        for schema in ("windows-schema.json", "unexpected.json"):
+            self.write(SCHEMAS + schema, '{"changed":true}\n')
+        output, index, worktree = self.capture()
+        self.assertIn("changed=true", output)
+        self.assertEqual(index, "")
+        for schema in ("windows-schema.json", "unexpected.json"):
+            self.assertIn(SCHEMAS + schema, worktree)
+        self.assertNotEqual(self.step(VERIFY).returncode, 0)
+        for schema in ("windows-schema.json", "unexpected.json"):
+            self.assertEqual((self.repo / (SCHEMAS + schema)).read_text(), '{"changed":true}\n')
+
+    def test_staged_schema_reverted_in_worktree_is_not_hidden(self):
+        path = SCHEMAS + "desktop-schema.json"
+        self.write(path, '{"changed":true}\n')
+        self.git("add", path)
+        self.write(path, "{}\n")
+        output, index, worktree = self.capture()
+        self.assertIn("changed=true", output)
+        self.assertIn('+{"changed":true}', index)
+        self.assertIn('-{"changed":true}', worktree)
+        self.assertNotEqual(self.step(VERIFY).returncode, 0)
+        self.assertIn(path, self.git("diff", "--cached", "--name-only"))
+
+    def test_non_schema_staged_change_is_rejected(self):
+        self.write("backend/Cargo.toml", "staged\n")
+        self.git("add", "backend/Cargo.toml")
+        self.write("backend/Cargo.toml", "committed\n")
+        self.assertEqual(self.capture(), ("changed=false\n", "", ""))
+        self.assertNotEqual(self.step(VERIFY).returncode, 0)
+
+    def test_candidate_lock_hash_drift_is_rejected(self):
+        self.assertEqual(self.capture(), ("changed=false\n", "", ""))
+        self.write(LOCKS[0], "mutated after upload\n")
+        self.assertNotEqual(self.step(VERIFY).returncode, 0)
+
+    def test_capture_is_available_after_candidate_failure(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("steps.candidate_check.outcome == 'failure'", workflow)
+        self.assertIn("!cancelled() && steps.schemas.outputs.changed == 'true'", workflow)
+        self.assertNotIn("continue-on-error", workflow)
+
+
+if __name__ == "__main__":
+    unittest.main()
