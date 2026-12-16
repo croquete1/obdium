@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 import sys
+import signal
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -33,6 +34,23 @@ class WorktreeTests(unittest.TestCase):
         for code in (0, 7):
             self.assertEqual(self.run_code(f"raise SystemExit({code})"), code)
             self.assertEqual(list(self.pool.iterdir()), [])
+
+    @unittest.skipUnless(os.name == "posix", "POSIX process signal return codes required")
+    def test_signalled_child_retains_worktree(self):
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            with self.subTest(signal=sig):
+                before = set(self.pool.glob("*/checkout"))
+                code = f"import os; os.kill(os.getpid(), {int(sig)})"
+                self.assertEqual(self.run_code(code), 128 + int(sig))
+                retained = set(self.pool.glob("*/checkout")) - before
+                self.assertEqual(len(retained), 1)
+                self.assertEqual((retained.pop() / "tracked").read_text(), "original")
+
+    def test_normal_signal_like_exit_codes_still_clean_up(self):
+        for code in (130, 137, 143):
+            with self.subTest(code=code):
+                self.assertEqual(self.run_code(f"raise SystemExit({code})"), code)
+                self.assertEqual(list(self.pool.iterdir()), [])
 
     def test_dirty_and_ignored_preserved(self):
         for name in ("untracked", "ignored", "tracked"):
