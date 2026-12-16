@@ -155,18 +155,24 @@ test("actual status handler re-enables connection controls after failed connecti
   const end = source.indexOf('listen("update-pids",', start);
   assert.ok(start >= 0 && end > start);
   for (const connected of [false, true]) {
-    const notices = [];
-    const connectButton = { disabled: true };
-    const disconnectButton = { disabled: !connected };
+    const fixture = connected ? disconnectFixture(async () => {}) : null;
+    const notices = fixture?.notices ?? [];
+    const connectButton = fixture?.connectButton ?? { disabled: true };
+    const disconnectButton = fixture?.disconnectButton ?? { disabled: true };
     const recordResponses = { disabled: false };
     const replayResponses = { disabled: false };
     const demoStatus = { style: { display: "flex" } };
     const connectionLabel = { textContent: "" };
     const connectionIcon = { src: "" };
     const status = { textContent: "" };
-    const window = { connected };
-    const dtcSession = createDtcSessionGuard();
-    if (connected) dtcSession.observe({ connected: true, sessionId: "1" });
+    const window = fixture?.window ?? { connected };
+    const dtcSession = fixture?.dtcSession ?? createDtcSessionGuard();
+    if (fixture) {
+      dtcSession.observe({ connected: true, sessionId: "2" });
+      await fixture.disconnect();
+      assert.equal(fixture.timers.size, 1);
+    }
+    let cancelled = 0;
     let stopped = 0;
     let handler;
     const dtcList = { children: ["stale row"], replaceChildren() { this.children = []; } };
@@ -179,6 +185,10 @@ test("actual status handler re-enables connection controls after failed connecti
         getElementById: (id) => elements[id] ?? ({ ...status, replaceChildren() {}, querySelectorAll: () => [] }),
       },
       replaceReadinessSnapshot() {},
+      cancelDisconnectConfirmation() {
+        cancelled++;
+        fixture?.cancelConfirmation();
+      },
       stopGraphTracking() { stopped++; },
       addNotification: (...args) => notices.push(args),
       listen(name, callback) {
@@ -187,7 +197,16 @@ test("actual status handler re-enables connection controls after failed connecti
       },
     });
     assert.equal(typeof handler, "function");
-    await handler({ payload: { connected: false, sessionId: connected ? "1" : null, message: "Connection ended" } });
+    if (fixture) {
+      await handler({ payload: { connected: false, sessionId: "1", message: "Old session" } });
+      await handler({ payload: { connected: true, sessionId: "2", message: "Duplicate" } });
+      assert.equal(cancelled, 0);
+      assert.equal(fixture.timers.size, 1);
+      assert.equal(window.connected, true);
+    }
+    await handler({ payload: { connected: false, sessionId: connected ? "2" : null, message: "Connection ended" } });
+    assert.equal(cancelled, 1);
+    if (fixture) assert.equal(fixture.timers.size, 0);
     assert.equal(window.connected, false);
     assert.equal(connectButton.disabled, false);
     assert.equal(disconnectButton.disabled, true);
