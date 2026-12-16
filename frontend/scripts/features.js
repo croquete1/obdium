@@ -5,6 +5,7 @@ const invoke = window.__TAURI__.invoke;
 import { saveConnectionConfig } from "./settings.js";
 import { createGraphSampler } from "./graph-samples.mjs";
 import { createTrackerRegistry } from "./connection-lifecycle.mjs";
+import { dtcSession } from "./dtc-session.mjs";
 
 const connectButton = document.getElementById("btn-connect");
 const disconnectButton = document.getElementById("btn-disconnect");
@@ -75,13 +76,16 @@ export async function connectElm(baudRate, serialPort, protocol) {
 export async function disconnectElm() {
   if (!window.connected || disconnectButton.disabled) return;
 
+  const sessionId = dtcSession.activeSessionId();
+  if (sessionId === null) return;
   const attempt = connectionAttempt;
   disconnectButton.disabled = true;
   try {
-    await emit("disconnect-elm");
+    await emit("disconnect-elm", sessionId);
     // Only the backend connection-status event can confirm disconnection.
   } catch (error) {
-    if (attempt === connectionAttempt && window.connected) {
+    if (attempt === connectionAttempt && window.connected &&
+        dtcSession.activeSessionId() === sessionId) {
       disconnectButton.disabled = false;
       addNotification("DISCONNECTION REQUEST FAILED", "Could not send the disconnection request.");
     }
