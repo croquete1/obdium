@@ -1,7 +1,9 @@
 // Prevents additional console window on Windows in release, DO NOT REMOVE!!
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod blocking;
 mod bridge;
+mod poll_schedule;
 mod stats;
 
 use bridge::events::{
@@ -11,10 +13,7 @@ use obdium::{
     vin::{prepare_vpic_database, vpic_db_path, VpicPreparation, APP_DATA_DIR},
     OBD,
 };
-use stats::{
-    critical_frequency_calls, custom_pid_calls, frequent_calls, high_frequency_calls,
-    less_frequent_calls, once_calls, oxygen_sensors,
-};
+use stats::start_live_polling;
 
 use std::{
     io::Error,
@@ -71,13 +70,7 @@ fn try_load_vpic_database(
 }
 
 fn track_data(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
-    critical_frequency_calls(window, obd);
-    high_frequency_calls(window, obd);
-    frequent_calls(window, obd);
-    less_frequent_calls(window, obd);
-    oxygen_sensors(window, obd);
-    once_calls(window, obd);
-    custom_pid_calls(window, obd);
+    start_live_polling(window, obd);
 }
 
 fn connect_obd(window: &WebviewWindow, port: String, baud_rate: u32, protocol: u8) -> Option<OBD> {
@@ -85,19 +78,7 @@ fn connect_obd(window: &WebviewWindow, port: String, baud_rate: u32, protocol: u
     let mut obd = OBD::new();
 
     match obd.connect(&port, baud_rate, protocol) {
-        Ok(()) => {
-            let band = obd.serial_port_baud_rate().unwrap_or_default();
-            let port = obd.serial_port_name().unwrap_or_default();
-
-            do_send_connection_status(
-                window,
-                &obd,
-                format!("Connected to port {port} on {band} baud"),
-                true,
-            );
-
-            Some(obd)
-        }
+        Ok(()) => Some(obd),
         Err(error) => {
             do_send_connection_status(
                 window,
