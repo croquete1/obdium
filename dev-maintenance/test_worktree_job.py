@@ -43,6 +43,31 @@ class WorktreeTests(unittest.TestCase):
         for name in ("untracked", "ignored", "tracked"):
             self.assertTrue(any((p / name).is_file() and (p / name).read_text() == "keep" for p in retained))
 
+    def test_index_flags_preserve_modified_files(self):
+        for flag in ("assume-unchanged", "skip-worktree"):
+            with self.subTest(flag=flag):
+                code = (
+                    "import subprocess; from pathlib import Path; "
+                    f"subprocess.check_call(['git','update-index','--{flag}','tracked']); "
+                    "Path('tracked').write_text('keep')"
+                )
+                before = set(self.pool.glob("*/checkout"))
+                self.assertEqual(self.run_code(code), 1)
+                retained = set(self.pool.glob("*/checkout")) - before
+                self.assertEqual(len(retained), 1)
+                self.assertEqual((retained.pop() / "tracked").read_text(), "keep")
+        self.assertEqual((self.repo / "tracked").read_text(), "original")
+
+    def test_index_flags_alone_require_retention(self):
+        for flag in ("assume-unchanged", "skip-worktree"):
+            with self.subTest(flag=flag):
+                code = f"import subprocess; subprocess.check_call(['git','update-index','--{flag}','tracked'])"
+                before = set(self.pool.glob("*/checkout"))
+                self.assertEqual(self.run_code(code), 1)
+                retained = set(self.pool.glob("*/checkout")) - before
+                self.assertEqual(len(retained), 1)
+                self.assertEqual((retained.pop() / "tracked").read_text(), "original")
+
     def test_new_commit_preserved(self):
         code = "import subprocess; subprocess.check_call(['git','commit','--allow-empty','-qm','new'])"
         self.assertEqual(self.run_code(code), 1)
