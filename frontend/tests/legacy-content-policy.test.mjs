@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 
@@ -15,13 +16,26 @@ test("legacy content policy restricts remote code and preserves local IPC", () =
   assert.equal(csp["frame-src"], "'none'");
   assert.equal(csp["base-uri"], "'none'");
   assert.equal(csp["connect-src"], "ipc: http://ipc.localhost https://ipc.localhost");
-  const url = "https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js";
-  assert.equal(csp["script-src"], "'self' " + url);
-  assert.match(html, /integrity="sha384-[A-Za-z0-9+/]{64}" crossorigin="anonymous"/);
-  assert.ok(html.includes('src="' + url + '"'));
+  assert.equal(csp["script-src"], "'self'");
+  assert.match(html, /integrity="sha384-[A-Za-z0-9+/]{64}"/);
+  assert.ok(html.includes('src="vendor/chart.umd.min.js"'));
   assert.ok(html.includes('integrity="sha384-jb8JQMbMoBUzgWatfe6COACi2ljcDdZQ2OxczGA3bGNeWe+6DChMTBJemed7ZnvJ"'));
-  assert.doesNotMatch(html, /fonts\.googleapis\.com/);
+  assert.doesNotMatch(html, /<(?:script|link)\b[^>]*(?:src|href)\s*=\s*["'](?:https?:)?\/\//i);
   assert.doesNotMatch(csp["script-src"], /unsafe-inline|unsafe-eval|\*/);
+});
+
+test("bundled Chart.js bytes match published SRI and include both MIT licenses", () => {
+  const bundle = readFileSync(new URL("../vendor/chart.umd.min.js", import.meta.url));
+  assert.equal(createHash("sha384").update(bundle).digest("base64"),
+    "jb8JQMbMoBUzgWatfe6COACi2ljcDdZQ2OxczGA3bGNeWe+6DChMTBJemed7ZnvJ");
+  assert.equal(createHash("sha256").update(bundle).digest("hex"),
+    "48444a82d4edcb5bec0f1965faacdde18d9c17db3063d042abada2f705c9f54a");
+  assert.match(bundle.toString("utf8"), /Chart\.js v4\.5\.1/);
+  assert.match(bundle.toString("utf8"), /@kurkle\/color v0\.3\.2/);
+  const notices = readFileSync(new URL("../vendor/THIRD_PARTY_NOTICES.md", import.meta.url), "utf8");
+  assert.match(notices, /Chart\.js Contributors/);
+  assert.match(notices, /Jukka Kurkela/);
+  assert.equal((notices.match(/Permission is hereby granted/g) ?? []).length, 2);
 });
 
 function runChartBootstrap(chartConstructor) {
