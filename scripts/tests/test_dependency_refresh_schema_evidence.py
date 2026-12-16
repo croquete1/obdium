@@ -42,7 +42,8 @@ class DependencyRefreshSchemaEvidenceTests(unittest.TestCase):
         for lock in LOCKS:
             self.write(lock, "committed\n")
         self.write("backend/Cargo.toml", "committed\n")
-        self.write(".gitignore", "backend/gen/schemas/ignored-*.json\n")
+        self.write(".gitignore", "backend/gen/schemas/ignored-*.json\n"
+                                 "backend/gen/schemas/linux-schema.json\n")
         self.git("add", ".")
         self.git("-c", "user.name=CI fixture", "-c", "user.email=ci@example.invalid",
                  "commit", "-qm", "baseline")
@@ -190,6 +191,90 @@ class DependencyRefreshSchemaEvidenceTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("inventory changed after evidence capture", result.stdout + result.stderr)
 
+    def linux_reference(self, content='{"reference":true}\n'):
+        path = self.runner / "committed-linux-schema.json"
+        path.write_text(content, encoding="utf-8")
+        (self.runner / "committed-linux-schema.sha256").write_bytes(
+            subprocess.check_output(["sha256sum", str(path)]))
+        return path
+
+    def test_committed_reference_is_built_in_separate_worktree(self):
+        cargo = self.bin / "cargo"
+        cargo.write_text("#!/bin/bash\nset -eu\n"
+                         "test \"$*\" = 'check --locked --all-targets'\n"
+                         "test \"$(cat Cargo.lock)\" = committed\n"
+                         "printf '{\"reference\":true}\\n' > gen/schemas/linux-schema.json\n")
+        cargo.chmod(0o755)
+        result = self.step("Capture committed Linux schema reference")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.runner / "committed-linux-schema.json").read_text(),
+                         '{"reference":true}\n')
+        self.assertEqual((self.repo / LOCKS[0]).read_text(), "candidate\n")
+        self.assertFalse((self.repo / (SCHEMAS + "linux-schema.json")).exists())
+
+    def test_identical_linux_schema_is_preserved_and_accepted(self):
+        reference = self.linux_reference()
+        path = SCHEMAS + "linux-schema.json"
+        self.write(path, reference.read_text())
+        self.assertIn("changed=true", self.capture()[0])
+        directory = self.runner / "candidate-tauri-schemas"
+        self.assertEqual((directory / "candidate-linux-schema.json").read_bytes(),
+                         reference.read_bytes())
+        self.assertEqual((directory / "committed-linux-schema.json").read_bytes(),
+                         reference.read_bytes())
+        result = self.step(VERIFY)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.repo / path).read_bytes(), reference.read_bytes())
+
+    def test_changed_linux_schema_is_not_accepted(self):
+        self.linux_reference()
+        path = SCHEMAS + "linux-schema.json"
+        self.write(path, '{"different":true}\n')
+        self.assertIn("changed=true", self.capture()[0])
+        result = self.step(VERIFY)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("differs from committed reference", result.stdout + result.stderr)
+        self.assertEqual((self.repo / path).read_text(), '{"different":true}\n')
+
+    def test_linux_schema_mutated_after_capture_is_not_accepted(self):
+        reference = self.linux_reference()
+        path = SCHEMAS + "linux-schema.json"
+        self.write(path, '{"different":true}\n')
+        self.assertIn("changed=true", self.capture()[0])
+        self.write(path, reference.read_text())
+        result = self.step(VERIFY)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("differs from committed reference or capture", result.stdout + result.stderr)
+
+    def test_candidate_cannot_omit_schema_generated_by_committed_graph(self):
+        self.linux_reference()
+        self.assertIn("changed=true", self.capture()[0])
+        result = self.step(VERIFY)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("omitted the generated Linux schema", result.stdout + result.stderr)
+
+    def test_linux_schema_without_reference_is_not_accepted(self):
+        self.write(SCHEMAS + "linux-schema.json", "{}\n")
+        self.assertIn("changed=true", self.capture()[0])
+        self.assertNotEqual(self.step(VERIFY).returncode, 0)
+
+    def test_identical_linux_schema_does_not_allow_other_untracked_files(self):
+        reference = self.linux_reference()
+        self.write(SCHEMAS + "linux-schema.json", reference.read_text())
+        self.write(SCHEMAS + "extra.json", "{}\n")
+        self.assertIn("changed=true", self.capture()[0])
+        result = self.step(VERIFY)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Unexpected untracked candidate schemas", result.stdout + result.stderr)
+
+    def test_linux_schema_symlink_is_not_accepted(self):
+        reference = self.linux_reference()
+        path = self.repo / (SCHEMAS + "linux-schema.json")
+        path.symlink_to(reference)
+        self.assertIn("changed=true", self.capture()[0])
+        self.assertNotEqual(self.step(VERIFY).returncode, 0)
+        self.assertTrue(path.is_symlink())
+
     def test_candidate_lock_hash_drift_is_rejected(self):
         self.assertEqual(self.capture(), ("changed=false\n", "", ""))
         self.write(LOCKS[0], "mutated after upload\n")
@@ -219,6 +304,10 @@ class DependencyRefreshSchemaEvidenceTests(unittest.TestCase):
         self.assertLessEqual(required, set(paths))
         self.assertNotIn("\n  push:", header)
         self.assertIn("cancel-in-progress: false", workflow)
+        self.assertLess(workflow.index("name: Install Tauri 2 system prerequisites"),
+                        workflow.index("name: Capture committed Linux schema reference"))
+        self.assertLess(workflow.index("name: Capture committed Linux schema reference"),
+                        workflow.index("name: Resolve compatible registry versions"))
 
     def test_capture_is_available_after_candidate_failure(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")

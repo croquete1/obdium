@@ -33,8 +33,8 @@ concurrency:
 jobs:
   preview:
     runs-on: ubuntu-24.04
-    # Includes the existing bounded apt step (up to 35.5 min) and three resolutions.
-    timeout-minutes: 60
+    # Includes bounded apt (35.5 min), an isolated committed-graph build and candidate checks.
+    timeout-minutes: 75
     env:
       CARGO_TERM_COLOR: never
     steps:
@@ -58,6 +58,29 @@ jobs:
           done
           git diff --exit-code
           git diff --cached --exit-code --name-status
+      - name: Install Tauri 2 system prerequisites
+        # Worst case 3 x (150 s + 450 s) + 2 x (150 s dpkg repair + 15 s) = 35.5 min
+        # (kill grace included).
+        timeout-minutes: 40
+        run: >-
+          bash "$GITHUB_WORKSPACE/scripts/ci/apt-install.sh"
+          libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libudev-dev patchelf
+      - name: Capture committed Linux schema reference
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline="$RUNNER_TEMP/committed-schema-reference"
+          git worktree add --detach "$baseline" HEAD
+          (
+            cd "$baseline/backend"
+            CARGO_TARGET_DIR="$RUNNER_TEMP/reference-target" cargo check --locked --all-targets
+          )
+          git -C "$baseline" diff --exit-code
+          git -C "$baseline" diff --cached --exit-code --name-status
+          linux="$baseline/backend/gen/schemas/linux-schema.json"
+          [[ -f "$linux" && ! -L "$linux" && -s "$linux" ]]
+          cp -- "$linux" "$RUNNER_TEMP/committed-linux-schema.json"
+          sha256sum "$RUNNER_TEMP/committed-linux-schema.json" > "$RUNNER_TEMP/committed-linux-schema.sha256"
       - name: Resolve compatible registry versions for all three targets
         shell: bash
         run: |
@@ -95,13 +118,6 @@ jobs:
           retention-days: 7
       # Core/Slint candidates are resolution-only previews. Their full existing
       # Windows/Linux gates apply when reviewed lockfiles are proposed in a PR.
-      - name: Install Tauri 2 system prerequisites
-        # Worst case 3 x (150 s + 450 s) + 2 x (150 s dpkg repair + 15 s) = 35.5 min
-        # (kill grace included).
-        timeout-minutes: 40
-        run: >-
-          bash "$GITHUB_WORKSPACE/scripts/ci/apt-install.sh"
-          libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libudev-dev patchelf
       - name: Check candidate on Linux
         id: candidate_check
         working-directory: backend
@@ -120,7 +136,19 @@ jobs:
           git diff --no-ext-diff --binary -- backend/gen/schemas > "$patch_dir/worktree.patch"
           # Include ignored files too: a new schema must not escape git diff.
           git -c core.quotePath=true ls-files --others -- backend/gen/schemas > "$patch_dir/untracked.txt"
-          if [[ -s "$patch_dir/index.patch" || -s "$patch_dir/worktree.patch" || -s "$patch_dir/untracked.txt" ]]; then
+          linux=backend/gen/schemas/linux-schema.json
+          if grep -Fxq "$linux" "$patch_dir/untracked.txt"; then
+            if [[ -f "$linux" && ! -L "$linux" && -s "$linux" &&
+                  ! -L backend && ! -L backend/gen && ! -L backend/gen/schemas ]]; then
+              cp -- "$linux" "$patch_dir/candidate-linux-schema.json"
+            fi
+          fi
+          reference="$RUNNER_TEMP/committed-linux-schema.json"
+          if [[ -f "$reference" && ! -L "$reference" && -s "$reference" ]]; then
+            cp -- "$reference" "$patch_dir/committed-linux-schema.json"
+          fi
+          if [[ -s "$patch_dir/index.patch" || -s "$patch_dir/worktree.patch" || -s "$patch_dir/untracked.txt" ||
+                -e "$patch_dir/committed-linux-schema.json" ]]; then
             echo 'changed=true' >> "$GITHUB_OUTPUT"
             echo '::notice::Candidate Tauri permission schemas changed; inspect both patches and the new-file inventory before adopting the lockfile.'
             cat "$patch_dir/untracked.txt"
@@ -162,10 +190,35 @@ jobs:
             echo '::error::Candidate untracked schema inventory changed after evidence capture.'
             exit 1
           fi
+          # If the committed graph generated the schema, the candidate must not omit it.
+          if [[ -e "$RUNNER_TEMP/committed-linux-schema.sha256" ||
+                -e "$patch_dir/committed-linux-schema.json" ]]; then
+            if ! grep -Fxq 'backend/gen/schemas/linux-schema.json' "$patch_dir/untracked.txt"; then
+              echo '::error::Candidate omitted the generated Linux schema; refusing restoration.'
+              exit 1
+            fi
+          fi
           if [[ -s "$patch_dir/untracked.txt" ]]; then
-            echo '::error::Unexpected untracked candidate schemas require review; refusing restoration.'
-            cat "$patch_dir/untracked.txt"
-            exit 1
+            linux=backend/gen/schemas/linux-schema.json
+            # Only the single generated Linux schema may be present, and only
+            # when its bytes match both the isolated committed graph and the uploaded capture.
+            if ! cmp -s "$patch_dir/untracked.txt" <(printf '%s\n' "$linux"); then
+              echo '::error::Unexpected untracked candidate schemas require review; refusing restoration.'
+              cat "$patch_dir/untracked.txt"
+              exit 1
+            fi
+            reference="$RUNNER_TEMP/committed-linux-schema.json"
+            if [[ ! -f "$linux" || -L "$linux" || ! -s "$linux" ||
+                  -L backend || -L backend/gen || -L backend/gen/schemas ||
+                  ! -f "$reference" || -L "$reference" || ! -s "$reference" ]] ||
+               ! sha256sum --check "$RUNNER_TEMP/committed-linux-schema.sha256" ||
+               ! cmp -s "$reference" "$patch_dir/committed-linux-schema.json" ||
+               ! cmp -s "$linux" "$patch_dir/candidate-linux-schema.json" ||
+               ! cmp -s "$linux" "$reference"; then
+              echo '::error::Generated Linux schema differs from committed reference or capture; refusing restoration.'
+              exit 1
+            fi
+            echo '::notice::Generated Linux schema is byte-identical to the committed graph and capture.'
           fi
           # Restore only the three known Linux-generated schemas after preserving evidence.
           # Unexpected schema drift (including Windows) stays a failure requiring review.
