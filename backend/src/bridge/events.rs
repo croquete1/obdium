@@ -454,14 +454,36 @@ fn listen_send_connection_status(window: &Arc<WebviewWindow>) {
     });
 }
 
-// The existing terminal is an explicit user-operated route, not a discovery
-// mechanism. Narrow its accepted payloads without changing valid wire bytes.
-fn terminal_payload_accepted(payload: &str) -> bool {
-    if payload.len() > 4096 {
-        return false;
+// Only explicitly read-only standard OBD queries and adapter identification
+// are accepted here. Never forward the JSON envelope or arbitrary commands.
+struct TerminalQuery {
+    command: Command,
+    adapter_info: bool,
+}
+
+fn terminal_read_only_query(payload: &str) -> Option<TerminalQuery> {
+    // At most four ASCII command characters plus the two JSON quotes.
+    // Reject escapes, whitespace, extra fields and noncanonical envelopes.
+    if payload.len() > 6 {
+        return None;
     }
-    serde_json::from_str::<String>(payload)
-        .is_ok_and(|command| !command.trim().is_empty() && !command.chars().any(char::is_control))
+    let command = serde_json::from_str::<String>(payload).ok()?;
+    if !command.is_ascii() || payload.len() != command.len() + 2 {
+        return None;
+    }
+    let command = command.to_ascii_uppercase();
+    let adapter_info = command == "ATI";
+    let bytes = command.as_bytes();
+    let pid_read = bytes.len() == 4
+        && (bytes.starts_with(b"01") || bytes.starts_with(b"09"))
+        && bytes[2..].iter().all(u8::is_ascii_hexdigit);
+    if !adapter_info && !pid_read && !matches!(command.as_str(), "03" | "07" | "0A") {
+        return None;
+    }
+    Some(TerminalQuery {
+        command: Command::new_arb(&command),
+        adapter_info,
+    })
 }
 
 fn send_then_read<T, R, E>(
@@ -471,6 +493,30 @@ fn send_then_read<T, R, E>(
 ) -> Result<R, E> {
     send(transport)?;
     read(transport)
+}
+
+fn execute_terminal_query<T, R, E>(
+    transport: &mut T,
+    query: TerminalQuery,
+    send: impl FnOnce(&mut T, &mut Command) -> Result<(), E>,
+    read_at: impl FnOnce(&mut T) -> Result<R, E>,
+    read_pid: impl FnOnce(&mut T) -> Result<R, E>,
+) -> Result<R, E> {
+    let TerminalQuery {
+        mut command,
+        adapter_info,
+    } = query;
+    send_then_read(
+        transport,
+        |transport| send(transport, &mut command),
+        |transport| {
+            if adapter_info {
+                read_at(transport)
+            } else {
+                read_pid(transport)
+            }
+        },
+    )
 }
 
 struct TerminalFlight(Arc<AtomicBool>);
@@ -511,13 +557,13 @@ fn listen_run_user_command(window: &Arc<WebviewWindow>) {
     let in_flight = Arc::new(AtomicBool::new(false));
     window.listen("terminal-command", move |event| {
         let payload = event.payload();
-        if !terminal_payload_accepted(payload) {
+        let Some(query) = terminal_read_only_query(payload) else {
             do_send_command_output(
                 &window_arc,
-                "Response: Invalid terminal command".to_string(),
+                "Response: Only standard read-only terminal queries are supported".to_string(),
             );
             return;
-        }
+        };
         let Some(owner) = ACTIVE_OBD.lock().ok().and_then(|active| active.clone()) else {
             do_send_command_output(&window_arc, "Response: No active connection".to_string());
             return;
@@ -526,7 +572,6 @@ fn listen_run_user_command(window: &Arc<WebviewWindow>) {
             do_send_command_output(&window_arc, "Response: Terminal busy".to_string());
             return;
         };
-        let command = payload.to_owned();
         let window = Arc::clone(&window_arc);
         dispatch_blocking(move || {
             let _flight = flight;
@@ -536,9 +581,11 @@ fn listen_run_user_command(window: &Arc<WebviewWindow>) {
                 &ACTIVE_OBD,
                 &owner,
                 |obd| {
-                    send_then_read(
+                    execute_terminal_query(
                         obd,
-                        |obd| obd.send_command(&mut Command::new_arb(&command)),
+                        query,
+                        OBD::send_command,
+                        OBD::get_at_response,
                         OBD::get_pid_response,
                     )
                 },
@@ -679,7 +726,7 @@ mod terminal_request_tests {
     use super::*;
 
     #[test]
-    fn empty_malformed_and_control_payloads_are_rejected() {
+    fn terminal_rejects_noncanonical_and_non_read_only_payloads() {
         for payload in [
             "",
             "null",
@@ -691,13 +738,73 @@ mod terminal_request_tests {
             "\"\\t\"",
             "\"ATI\\r\\n\"",
             "\"ATI\\u0000\"",
+            "\"\\u0041TI\"",
+            " \"ATI\"",
+            "\"ATI\" ",
+            "\"ATZ\"",
+            "\"04\"",
+            "\"0800\"",
+            "\"2200\"",
+            "\"010G\"",
+            "\"010C0\"",
+            "\"01 0C\"",
+            "\"010C\r\"",
         ] {
-            assert!(!terminal_payload_accepted(payload), "{payload:?}");
+            assert!(terminal_read_only_query(payload).is_none(), "{payload:?}");
         }
         let oversized = serde_json::to_string(&"A".repeat(4096)).unwrap();
-        assert!(!terminal_payload_accepted(&oversized));
-        assert!(terminal_payload_accepted("\"ATI\""));
-        assert!(terminal_payload_accepted("\"010C\""));
+        assert!(terminal_read_only_query(&oversized).is_none());
+    }
+
+    #[test]
+    fn terminal_sends_validated_bytes_and_selects_the_matching_reader() {
+        for (payload, bytes, reader) in [
+            ("\"ati\"", "ATI", "AT"),
+            ("\"010c\"", "010C", "PID"),
+            ("\"0902\"", "0902", "PID"),
+            ("\"03\"", "03", "PID"),
+            ("\"07\"", "07", "PID"),
+            ("\"0A\"", "0A", "PID"),
+        ] {
+            let query = terminal_read_only_query(payload).unwrap();
+            let mut calls = Vec::new();
+            let result = execute_terminal_query(
+                &mut calls,
+                query,
+                |calls, command| {
+                    calls.push(command.as_bytes());
+                    Ok::<(), &str>(())
+                },
+                |calls| {
+                    calls.push(b"AT".to_vec());
+                    Ok("reply")
+                },
+                |calls| {
+                    calls.push(b"PID".to_vec());
+                    Ok("reply")
+                },
+            );
+            assert_eq!(result, Ok("reply"));
+            assert_eq!(calls, [bytes.as_bytes().to_vec(), reader.as_bytes().to_vec()]);
+        }
+    }
+
+    #[test]
+    fn terminal_query_does_not_read_after_rejected_send() {
+        let query = terminal_read_only_query("\"010C\"").unwrap();
+        let mut calls = Vec::new();
+        let result = execute_terminal_query(
+            &mut calls,
+            query,
+            |calls, command| {
+                calls.push(command.as_bytes());
+                Err::<(), _>("rejected")
+            },
+            |_| panic!("unexpected adapter read"),
+            |_| panic!("unexpected PID read"),
+        );
+        assert_eq!(result, Err::<(), _>("rejected"));
+        assert_eq!(calls, [b"010C".to_vec()]);
     }
 
     #[test]
