@@ -13,6 +13,19 @@ if [[ ! -f "$tree" || ! -s "$tree" ]]; then
     exit 2
 fi
 
+# Each record must start with the package and version emitted by Cargo's
+# --prefix none --format '{p}'. Refuse unexpected prefixes instead of
+# silently missing indented, decorated or otherwise malformed records.
+if LC_ALL=C grep -aEqv '^[A-Za-z0-9_-]+ v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?(\+[A-Za-z0-9.-]+)?([[:space:]]|$)' "$tree"; then
+    echo 'Unexpected Cargo dependency tree record' >&2
+    exit 1
+else
+    status=$?
+    if [[ "$status" -ne 1 ]]; then
+        exit "$status"
+    fi
+fi
+
 # Match whole package families, including bindings and runtime subcrates.
 forbidden='^(tauri|wry|webkit2gtk|webview2-com|javascriptcore-rs)([-[:space:]]|$)'
 if [[ "$mode" == core ]]; then
