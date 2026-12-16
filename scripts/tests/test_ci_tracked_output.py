@@ -35,6 +35,9 @@ class TrackedOutputTests(unittest.TestCase):
         shutil.copyfile(ROOT / HELPER, self.root / HELPER)
         self.git("add", ".")
         self.git("-c", "user.name=CI fixture", "-c", "user.email=ci@example.invalid", "commit", "-qm", "baseline")
+        self.expected_sha = subprocess.check_output(
+            ["git", "-C", str(self.root), "rev-parse", "HEAD"], text=True
+        ).strip()
 
     def git(self, *args):
         subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True)
@@ -59,7 +62,8 @@ class TrackedOutputTests(unittest.TestCase):
         return subprocess.run(
             ["bash", "-e", "-o", "pipefail", "-c", command],
             cwd=self.backend,
-            env={**os.environ, "GITHUB_WORKSPACE": str(self.root)},
+            env={**os.environ, "GITHUB_WORKSPACE": str(self.root),
+                 "GITHUB_SHA": self.expected_sha},
             capture_output=True, text=True,
         )
 
@@ -274,6 +278,32 @@ class TrackedOutputTests(unittest.TestCase):
         self.git("add", "backend/Cargo.lock")
         self.write("backend/Cargo.lock", "baseline\n")
         self.assert_rejected("Cargo.lock")
+
+
+    def test_assume_unchanged_cannot_hide_tracked_drift(self):
+        path = "frontend/index.html"
+        self.git("update-index", "--assume-unchanged", path)
+        self.assert_rejected(path)
+        self.write(path, "hidden change\n")
+        self.assert_rejected(path)
+
+    def test_skip_worktree_cannot_hide_tracked_drift(self):
+        path = "frontend/index.html"
+        self.git("update-index", "--skip-worktree", path)
+        self.assert_rejected(path)
+        self.write(path, "hidden change\n")
+        self.assert_rejected(path)
+
+    def test_clean_but_different_head_fails(self):
+        self.git("-c", "user.name=CI fixture", "-c", "user.email=ci@example.invalid",
+                 "commit", "--allow-empty", "-qm", "different HEAD")
+        self.assert_rejected("HEAD differs from GITHUB_SHA")
+
+    def test_missing_or_invalid_checkout_sha_fails(self):
+        for sha in ("", "invalid"):
+            with self.subTest(sha=sha):
+                self.expected_sha = sha
+                self.assert_rejected("Missing or invalid GITHUB_SHA")
 
 
 if __name__ == "__main__":
