@@ -22,6 +22,7 @@ class AptTimeoutContractTests(unittest.TestCase):
                         CALL_LOG=str(self.log), APT_RETRY_DELAY="0")
         # Never execute the supplied sudo/apt/dpkg arguments.
         self.fake("timeout", """#!/bin/bash
+[[ "$DEBIAN_FRONTEND" == noninteractive ]] || exit 97
 printf '%s\\n' "$*" >> "$CALL_LOG"
 case "$*" in
   *'dpkg --configure -a'*) exit "$FAKE_REPAIR_STATUS" ;;
@@ -40,7 +41,15 @@ case "$*" in
 esac
 exit 0
 """)
-        for name in ("sudo", "apt-get", "dpkg"):
+        # Assert the monitor runs inside non-interactive sudo, not outside it.
+        # This fake never elevates privileges.
+        self.fake("sudo", """#!/bin/bash
+[[ "$1" == -n && "$2" == env && "$3" == DEBIAN_FRONTEND=noninteractive &&
+   "$4" == timeout ]] || exit 98
+shift
+exec "$@"
+""")
+        for name in ("apt-get", "dpkg"):
             self.fake(name, "#!/bin/bash\nexit 99\n")
         self.env.update(FAKE_MODE="success", FAKE_REPAIR_STATUS="0",
                         FAKE_INSTALL_STATUS="124")
@@ -142,6 +151,28 @@ exit 0
         self.assertEqual(len(calls), 3)
         self.assertTrue(calls[1].endswith("install -y libudev-dev"))
         self.assertTrue(calls[2].endswith("dpkg --configure -a"))
+
+    def test_real_timeout_signals_simulated_apt_process(self):
+        # Use the runner's GNU timeout, fake sudo without elevation, and a
+        # cooperative child that records SIGTERM. No package tool is invoked.
+        (self.root / "timeout").unlink()
+        marker = self.root / "terminated"
+        self.fake("apt-get", """#!/bin/bash
+trap 'printf "term\\n" > "$TERM_MARKER"; exit 0' TERM
+while :; do sleep 0.1; done
+""")
+        result = self.invoke(APT_UPDATE_TIMEOUT="1", APT_ATTEMPTS="1",
+                             TERM_MARKER=str(marker))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("timed out after 1 s", result.stderr)
+        self.assertEqual(marker.read_text(), "term\n")
+
+    def test_unavailable_noninteractive_sudo_fails_without_apt(self):
+        self.fake("sudo", "#!/bin/bash\nexit 1\n")
+        result = self.invoke(APT_ATTEMPTS="1")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("final attempt", result.stderr)
+        self.assertEqual(self.calls(), [])
 
     def test_final_failure_is_not_success(self):
         result = self.invoke(FAKE_MODE="fail", APT_ATTEMPTS="2")

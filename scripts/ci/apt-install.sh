@@ -56,12 +56,13 @@ describe() {
   esac
 }
 
-# Runs one bounded phase; returns its exit status without aborting the script.
+# Run the monitor with the same privileges as apt/dpkg so timeout can
+# signal the monitored process group directly. Never prompt for a password.
 run_phase() {
   local limit="$1"
   shift
   local status=0
-  timeout --kill-after=30 "$limit" sudo env DEBIAN_FRONTEND=noninteractive \
+  sudo -n env DEBIAN_FRONTEND=noninteractive timeout --kill-after=30 "$limit" \
     apt-get "${apt_options[@]}" "$@" || status=$?
   return "$status"
 }
@@ -98,7 +99,7 @@ while :; do
   # The repair is bounded too: if it cannot finish, retrying would only meet
   # a locked or broken dpkg state, so stop with an explicit error.
   repair_status=0
-  timeout --kill-after=30 "$dpkg_timeout" sudo env DEBIAN_FRONTEND=noninteractive \
+  sudo -n env DEBIAN_FRONTEND=noninteractive timeout --kill-after=30 "$dpkg_timeout" \
     dpkg --configure -a || repair_status=$?
   if [ "$repair_status" -ne 0 ]; then
     echo "::error title=apt-install::dpkg --configure -a $(describe "$repair_status" "$dpkg_timeout") after attempt $attempt/$attempts; the package database could not be repaired, so no further attempt is made. Infrastructure failure, not a project result; do not treat it as passed." >&2
