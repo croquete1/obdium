@@ -31,7 +31,15 @@ case "$*" in
       touch "$CALL_LOG.once"
       exit 124
     fi
-    if [[ "$FAKE_MODE" == fail ]]; then exit 124; fi ;;
+    if [[ "$FAKE_MODE" == fail ]]; then exit 124; fi
+    if [[ "$FAKE_MODE" == partial_update || "$FAKE_MODE" == partial_update_retry ]]; then
+      if [[ "$FAKE_MODE" == partial_update || ! -f "$CALL_LOG.partial-once" ]]; then
+        touch "$CALL_LOG.partial-once"
+        echo "simulated partial index failure" >&2
+        # Model apt's default warning-only outcome versus strict error mode.
+        if [[ "$*" == *" -o APT::Update::Error-Mode=any update" ]]; then exit 100; fi
+      fi
+    fi ;;
   *'apt-get '*"install -y "*)
     if [[ "$FAKE_MODE" == install_retry && ! -f "$CALL_LOG.install-once" ]]; then
       touch "$CALL_LOG.install-once"
@@ -61,7 +69,7 @@ exec "$@"
 
     def invoke(self, **overrides):
         self.log.unlink(missing_ok=True)
-        for suffix in (".once", ".install-once"):
+        for suffix in (".once", ".install-once", ".partial-once"):
             self.log.with_name(self.log.name + suffix).unlink(missing_ok=True)
         return subprocess.run(
             ["bash", str(SCRIPT), "libudev-dev"],
@@ -101,6 +109,28 @@ exec "$@"
         self.assertEqual(self.invoke(APT_UPDATE_TIMEOUT="1", APT_INSTALL_TIMEOUT="900").returncode, 0)
         self.assertTrue(self.calls()[0].startswith("--kill-after=30 1 "))
         self.assertTrue(self.calls()[1].startswith("--kill-after=30 900 "))
+
+    def test_partial_index_failure_never_installs_from_stale_metadata(self):
+        result = self.invoke(FAKE_MODE="partial_update", APT_ATTEMPTS="2")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        calls = self.calls()
+        self.assertEqual(len(calls), 3)
+        for index in (0, 2):
+            self.assertTrue(calls[index].endswith("-o APT::Update::Error-Mode=any update"))
+        self.assertIn("dpkg --configure -a", calls[1])
+        self.assertFalse(any("install -y" in call for call in calls))
+        self.assertIn("apt-get update", result.stderr)
+
+    def test_partial_index_failure_can_recover_with_clean_update(self):
+        result = self.invoke(FAKE_MODE="partial_update_retry", APT_ATTEMPTS="2")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = self.calls()
+        self.assertEqual(len(calls), 4)
+        self.assertTrue(calls[0].endswith("-o APT::Update::Error-Mode=any update"))
+        self.assertIn("dpkg --configure -a", calls[1])
+        self.assertTrue(calls[2].endswith("-o APT::Update::Error-Mode=any update"))
+        self.assertTrue(calls[3].endswith("install -y libudev-dev"))
+        self.assertNotIn("APT::Update::Error-Mode", calls[3])
 
     def test_retry_repairs_and_resumes(self):
         result = self.invoke(FAKE_MODE="retry", APT_ATTEMPTS="2", APT_DPKG_TIMEOUT="60")
