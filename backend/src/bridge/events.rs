@@ -785,7 +785,10 @@ mod terminal_request_tests {
                 },
             );
             assert_eq!(result, Ok("reply"));
-            assert_eq!(calls, [bytes.as_bytes().to_vec(), reader.as_bytes().to_vec()]);
+            assert_eq!(
+                calls,
+                [bytes.as_bytes().to_vec(), reader.as_bytes().to_vec()]
+            );
         }
     }
 
