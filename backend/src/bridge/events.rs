@@ -261,11 +261,10 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>) {
                 // Match the watchdog's OBD -> active -> catalog lock order.
                 let transport = obd.lock().unwrap();
                 let mut active = ACTIVE_OBD.lock().unwrap();
-                let Ok(previous) = DTC_SESSION_ID.fetch_update(
-                    Ordering::Relaxed,
-                    Ordering::Relaxed,
-                    |id| id.checked_add(1),
-                ) else {
+                let Ok(previous) =
+                    DTC_SESSION_ID
+                        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+                else {
                     eprintln!("Session identity exhausted; connection not installed");
                     return;
                 };
