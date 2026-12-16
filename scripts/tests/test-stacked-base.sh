@@ -57,6 +57,16 @@ git replace -d "$divergent" >/dev/null
 printf '%s %s\n' "$divergent" "$base" > .git/info/grafts
 expect 2 legacy-graft "$base" "$divergent"
 rm .git/info/grafts
+# A pipe or symlink to a pipe has no useful file size, but Git reads grafts.
+printf '%s %s\n' "$divergent" "$base" | GIT_GRAFT_FILE=/dev/stdin expect 2 streamed-graft "$base" "$divergent"
+ln -s /dev/stdin .git/info/grafts
+printf '%s %s\n' "$divergent" "$base" | expect 2 symlink-graft "$base" "$divergent"
+rm .git/info/grafts
+: > .git/info/grafts
+expect 0 empty-graft-file "$base" "$head"
+rm .git/info/grafts
+: > "$tmp/alternate-grafts"
+GIT_GRAFT_FILE="$tmp/alternate-grafts" expect 2 alternate-graft-file "$base" "$head"
 cd "$tmp"
 expect 2 outside-repository "$base" "$head"
 cd "$tmp/repo"
