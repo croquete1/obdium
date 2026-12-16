@@ -12,6 +12,15 @@ pub enum DtcService {
 }
 
 impl DtcService {
+    /// SAE J1979 request service: 03, 07 or 0A. All three are read-only.
+    pub(crate) fn request(self) -> &'static [u8; 2] {
+        match self {
+            Self::Confirmed => b"03",
+            Self::Pending => b"07",
+            Self::Permanent => b"0A",
+        }
+    }
+
     fn response(self) -> u8 {
         match self {
             Self::Confirmed => 0x43,
@@ -44,6 +53,19 @@ pub enum DtcTransactionError {
         #[source]
         source: DtcPayloadError,
     },
+}
+
+/// Failure of one explicit DTC service read. Never equivalent to "no codes".
+#[derive(Debug, thiserror::Error)]
+pub enum DtcReadError {
+    #[error("DTC reads are not available while replaying recorded responses")]
+    ReplayUnavailable,
+    #[error(transparent)]
+    Transport(#[from] crate::Error),
+    #[error("No ECU returned data for the requested DTC service")]
+    NoData,
+    #[error(transparent)]
+    Decode(#[from] DtcTransactionError),
 }
 
 /// Interpret a collected ELM transaction for exactly one requested DTC service.

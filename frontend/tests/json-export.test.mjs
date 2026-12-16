@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { saveJsonExport } from "../scripts/json-export.mjs";
+import { validateDtcScan, describeDtcScan } from "../scripts/dtc-scan.mjs";
 
 test("manual export writes UTF-8 JSON to the selected path with Tauri 2 arguments", async () => {
   const writes = [];
@@ -113,18 +114,20 @@ test("production DTC export refuses disconnected and empty snapshots", async () 
 
 test("connection boundaries invalidate the DTC display", () => {
   const source = readFileSync(new URL("../scripts/events.js", import.meta.url), "utf8");
+  const helperStart = source.indexOf("function clearDtcDisplay() {");
+  const helperEnd = source.indexOf('listen("connection-status"', helperStart);
+  assert.ok(helperStart >= 0 && helperEnd > helperStart);
+  const helper = source.slice(helperStart, helperEnd);
   for (const connected of [true, false]) {
     const anchor = "window.connected = " + connected + ";";
     const start = source.indexOf(anchor);
     assert.ok(start >= 0);
     const end = source.indexOf("clearDtcDisplay();", start);
-    const helperStart = source.indexOf("function clearDtcDisplay()");
-    const helperEnd = source.indexOf('listen("connection-status"', helperStart);
-    assert.ok(end > start && helperStart >= 0 && helperEnd > helperStart);
-    const block = source.slice(helperStart, helperEnd) + source.slice(start, end + "clearDtcDisplay();".length);
+    assert.ok(end > start);
+    const block = source.slice(start, end + "clearDtcDisplay();".length);
     const list = { children: ["old code"], replaceChildren() { this.children = []; } };
     const header = { textContent: "old count" };
-    runInNewContext(block, {
+    runInNewContext(helper + "\n" + block, {
       window: {},
       replaceReadinessSnapshot() {},
       document: { getElementById: (id) => id === "dtc-list" ? list :
@@ -230,29 +233,29 @@ test("shared helper cancels stale manual and automatic exports", async () => {
   }
 });
 
-test("DTC listener rejects a partially malformed batch without showing or exporting earlier rows", () => {
+test("typed DTC listener rejects malformed batches and never autosaves partial scans", () => {
   const source = readFileSync(new URL("../scripts/events.js", import.meta.url), "utf8");
+  const helperStart = source.indexOf("function clearDtcDisplay() {");
+  const helperEnd = source.indexOf('listen("connection-status"', helperStart);
   const start = source.indexOf('const dtcList = document.getElementById("dtc-list")');
   const end = source.indexOf("const serialPortMenu", start);
-  assert.ok(start >= 0 && end > start);
+  assert.ok(helperStart >= 0 && helperEnd > helperStart && start >= 0 && end > start);
   const list = {
     children: ["old"],
     replaceChildren(...rows) { this.children = rows; },
-    appendChild(row) { this.children.push(row); },
   };
   const header = { textContent: "old" };
   const connection = { connected: true, autoSaveCodes: true };
   let handler, exports = 0;
-  const helperStart = source.indexOf("function clearDtcDisplay()");
-  const helperEnd = source.indexOf('listen("connection-status"', helperStart);
-  assert.ok(helperStart >= 0 && helperEnd > helperStart);
-  runInNewContext(source.slice(helperStart, helperEnd) + source.slice(start, end), {
+  runInNewContext(source.slice(helperStart, helperEnd) + "\n" + source.slice(start, end), {
     window: connection,
+    validateDtcScan, describeDtcScan,
     listen(name, callback) {
       assert.equal(name, "update-dtcs");
       handler = callback;
     },
     exportDtcs(auto) { assert.equal(auto, true); exports++; },
+    addNotification() {},
     document: {
       getElementById: (id) => id === "dtc-list" ? list : header,
       createElement: () => {
@@ -265,24 +268,40 @@ test("DTC listener rejects a partially malformed batch without showing or export
     },
   });
   const valid = { category: "P", name: "P0123", location: "fixture",
-    description: "<img src=x onerror=alert(1)>", permanant: false };
-  for (const malformed of [null, {}, { ...valid, name: "" }, { ...valid, permanant: "false" },
-    { ...valid, description: 123 }]) {
-    handler({ payload: [valid, malformed] });
+    description: "<img src=x onerror=alert(1)>", status: "confirmed", ecu: "7E8" };
+  const services = ["confirmed", "pending", "permanent"].map((service) =>
+    ({ service, outcome: "read", ecus: 1, detail: "" }));
+  const partial = [services[0], { ...services[1], outcome: "no-data", ecus: 0 }, services[2]];
+  const completeScan = { codes: [valid], services };
+  for (const malformed of [null, {}, { ...valid, name: "" }, { ...valid, status: "unknown" },
+    { ...valid, ecu: 7 }, { ...valid, description: 123 }]) {
+    handler({ payload: { codes: [valid, malformed], services } });
     assert.equal(list.children.length, 0);
     assert.equal(header.textContent, "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)");
     assert.equal(exports, 0);
   }
-  handler({ payload: [valid] });
+  for (const payload of [[valid], { codes: [valid], services: services.slice(0, 2) },
+    { codes: [{ ...valid, status: "pending" }], services: partial }]) {
+    handler({ payload });
+    assert.equal(list.children.length, 0);
+    assert.equal(header.textContent, "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)");
+    assert.equal(exports, 0);
+  }
+  handler({ payload: completeScan });
   assert.equal(list.children.length, 1);
   assert.equal(exports, 1);
   assert.doesNotMatch(list.children[0].innerHTML, /onerror/);
   assert.match(list.children[0].querySelector("#dtc-description").textContent, /onerror/);
+  assert.match(list.children[0].querySelector("#dtc-location").textContent, /7E8/);
+  handler({ payload: { codes: [valid], services: partial } });
+  assert.equal(list.children.length, 1);
+  assert.match(header.textContent, /PARTIAL: PENDING NO DATA/);
+  assert.equal(exports, 1);
   handler({ payload: null });
   assert.equal(list.children.length, 0);
   assert.equal(exports, 1);
   connection.connected = false;
-  handler({ payload: [valid] });
+  handler({ payload: completeScan });
   assert.equal(list.children.length, 0);
   assert.equal(exports, 1);
 });
