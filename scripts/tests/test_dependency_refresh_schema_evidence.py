@@ -120,6 +120,35 @@ class DependencyRefreshSchemaEvidenceTests(unittest.TestCase):
         self.assertEqual(self.capture(), ("changed=false\n", "", ""))
         self.assertNotEqual(self.step(VERIFY).returncode, 0)
 
+    def test_schema_created_after_capture_is_not_restored(self):
+        path = SCHEMAS + "desktop-schema.json"
+        self.assertEqual(self.capture(), ("changed=false\n", "", ""))
+        self.write(path, '{"late":true}\n')
+        result = self.step(VERIFY)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("changed after evidence capture", result.stdout + result.stderr)
+        self.assertEqual((self.repo / path).read_text(), '{"late":true}\n')
+
+    def test_schema_changed_again_after_capture_is_not_restored(self):
+        path = SCHEMAS + "capabilities.json"
+        self.write(path, '{"first":true}\n')
+        self.assertIn("changed=true", self.capture()[0])
+        self.write(path, '{"second":true}\n')
+        result = self.step(VERIFY)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("changed after evidence capture", result.stdout + result.stderr)
+        self.assertEqual((self.repo / path).read_text(), '{"second":true}\n')
+
+    def test_missing_capture_evidence_blocks_restoration(self):
+        path = SCHEMAS + "acl-manifests.json"
+        self.write(path, '{"changed":true}\n')
+        self.assertIn("changed=true", self.capture()[0])
+        (self.runner / "candidate-tauri-schemas" / "worktree.patch").unlink()
+        result = self.step(VERIFY)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("changed after evidence capture", result.stdout + result.stderr)
+        self.assertEqual((self.repo / path).read_text(), '{"changed":true}\n')
+
     def test_candidate_lock_hash_drift_is_rejected(self):
         self.assertEqual(self.capture(), ("changed=false\n", "", ""))
         self.write(LOCKS[0], "mutated after upload\n")

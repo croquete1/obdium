@@ -143,6 +143,16 @@ jobs:
           done
           # Never hide staged changes, including staged locks or schemas reverted in the worktree.
           git diff --cached --exit-code --name-status
+          # Refuse to restore anything that differs from the already uploaded evidence.
+          # The intervening cargo tree calls must not silently introduce schema changes.
+          patch_dir="$RUNNER_TEMP/candidate-tauri-schemas"
+          git diff --no-ext-diff --binary --cached HEAD -- backend/gen/schemas > "$RUNNER_TEMP/current-schema-index.patch"
+          git diff --no-ext-diff --binary -- backend/gen/schemas > "$RUNNER_TEMP/current-schema-worktree.patch"
+          if ! cmp -s "$patch_dir/index.patch" "$RUNNER_TEMP/current-schema-index.patch" ||
+             ! cmp -s "$patch_dir/worktree.patch" "$RUNNER_TEMP/current-schema-worktree.patch"; then
+            echo '::error::Candidate schema drift changed after evidence capture; refusing restoration.'
+            exit 1
+          fi
           # Restore only the three known Linux-generated schemas after preserving evidence.
           # Unexpected schema drift (including Windows) stays a failure requiring review.
           # The candidate is not an approval of any changed permission semantics.
