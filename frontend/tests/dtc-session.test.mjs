@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createDtcSessionGuard, requestDtcScan } from "../scripts/dtc-session.mjs";
+import { createDtcSessionGuard, nextDtcRequestId, requestDtcScan } from "../scripts/dtc-session.mjs";
 
 function fixture() {
   let next = 0;
@@ -77,4 +77,48 @@ test("a failed old dispatch cannot cancel the latest request", async () => {
 test("no request is dispatched before session identity is known", async () => {
   const guard = fixture();
   assert.equal(await requestDtcScan(() => assert.fail("unexpected read"), guard), false);
+});
+
+test("request IDs preserve issue order across reloads despite decreasing entropy", () => {
+  let saved = null;
+  const storage = {
+    getItem: () => saved,
+    setItem: (_, value) => { saved = value; },
+  };
+  const high = { getRandomValues: bytes => bytes.fill(255) };
+  const low = { getRandomValues: bytes => bytes.fill(0) };
+  const first = nextDtcRequestId(storage, high);
+  const second = nextDtcRequestId(storage, low);
+  assert.equal(first, "0000000000000001ffffffffffffffff");
+  assert.equal(second, "00000000000000020000000000000000");
+  assert.ok(BigInt("0x" + second) > BigInt("0x" + first));
+  assert.equal(saved, "2");
+});
+
+test("corrupt, exhausted or unavailable sequence storage cannot issue a request", async () => {
+  const entropy = { getRandomValues: bytes => bytes.fill(1) };
+  for (const saved of ["0", "01", "-1", "18446744073709551615", "18446744073709551616"]) {
+    assert.throws(() => nextDtcRequestId({
+      getItem: () => saved,
+      setItem: () => assert.fail("invalid counter must not be overwritten"),
+    }, entropy), /invalid or exhausted/);
+  }
+  const guard = createDtcSessionGuard(() => nextDtcRequestId({
+    getItem: () => null,
+    setItem: () => { throw new Error("storage unavailable"); },
+  }, entropy));
+  guard.observe(status("1"));
+  await assert.rejects(requestDtcScan(() => assert.fail("unexpected read"), guard), /storage unavailable/);
+});
+
+test("old successful dispatch does not report a newer request as its own", async () => {
+  const guard = fixture();
+  guard.observe(status("1"));
+  let finishOld;
+  const earlier = requestDtcScan(() => new Promise(resolve => { finishOld = resolve; }), guard);
+  let latest;
+  assert.equal(await requestDtcScan(async (_, request) => { latest = request; }, guard), true);
+  finishOld();
+  assert.equal(await earlier, false);
+  assert.equal(guard.accept(latest), true);
 });

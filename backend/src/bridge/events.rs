@@ -5,7 +5,7 @@
 /// to perform actions
 ///
 use super::{
-    dtc_scan::{build_dtc_scan, DtcRequest, DtcScanEnvelope, SCAN_SERVICES},
+    dtc_scan::{build_dtc_scan, DtcRequest, DtcRequestOrder, DtcScanEnvelope, SCAN_SERVICES},
     ConnectPaylod, ConnectionStatus, Setting, VehicleInfo, VehicleInfoExtended, ACTIVE_OBD,
 };
 use crate::blocking::{
@@ -402,16 +402,20 @@ fn listen_change_obd_settings(window: &Arc<WebviewWindow>) {
 
 fn listen_send_dtcs(window: &Arc<WebviewWindow>) {
     let window_arc = Arc::clone(window);
+    let order = Mutex::new(DtcRequestOrder::default());
     listen_coalesced_context(
         window,
         "get-dtcs",
-        |payload| {
+        move |payload| {
             let (session_id, request) = DtcRequest::parse(payload)?;
             let active = ACTIVE_OBD.lock().ok()?;
             if session_id != DTC_SESSION_ID.load(Ordering::Relaxed) {
                 return None;
             }
             let owner = Arc::clone(active.as_ref()?);
+            if !order.lock().ok()?.accept(session_id, &request) {
+                return None;
+            }
             Some((owner, request))
         },
         move |(owner, request)| {

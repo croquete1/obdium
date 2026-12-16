@@ -7,15 +7,33 @@ function parseSessionId(value) {
   return id <= MAX_SESSION_ID ? id : null;
 }
 
-function newRequestId() {
-  return Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)),
+const REQUEST_SEQUENCE_KEY = "obdium.dtc-request-sequence";
+
+// The high 64 bits order requests; the low 64 bits remain opaque correlation
+// entropy. Keep the sequence across reloads of this single main WebView.
+// A storage error or corrupt/exhausted counter fails closed, never wraps.
+export function nextDtcRequestId(storage, crypto) {
+  const saved = storage.getItem(REQUEST_SEQUENCE_KEY);
+  const previous = saved === null ? 0n : parseSessionId(saved);
+  if (previous === null || previous === MAX_SESSION_ID) {
+    throw new Error("DTC request sequence is invalid or exhausted");
+  }
+  const next = previous + 1n;
+  const entropy = Array.from(crypto.getRandomValues(new Uint8Array(8)),
     byte => byte.toString(16).padStart(2, "0")).join("");
+  storage.setItem(REQUEST_SEQUENCE_KEY, next.toString());
+  return next.toString(16).padStart(16, "0") + entropy;
+}
+
+function newRequestId() {
+  return nextDtcRequestId(globalThis.sessionStorage, globalThis.crypto);
 }
 
 export function createDtcSessionGuard(makeRequestId = newRequestId) {
   let highest = 0n;
   let active = null;
   let pending = null;
+  let latest = null;
   const matches = payload => pending !== null && active !== null &&
     parseSessionId(payload?.sessionId) === active && payload?.requestId === pending;
 
@@ -34,19 +52,23 @@ export function createDtcSessionGuard(makeRequestId = newRequestId) {
         highest = id;
         active = id;
         pending = null;
+        latest = null;
         return "connected";
       }
       if (id === highest && active === null) return "ignore";
       highest = id;
       active = null;
       pending = null;
+      latest = null;
       return "disconnected";
     },
     begin() {
       if (active === null) return null;
       const requestId = makeRequestId();
       if (typeof requestId !== "string" || !/^[a-f0-9]{32}$/.test(requestId)) return null;
+      if (requestId === "00000000000000000000000000000000") return null;
       pending = requestId;
+      latest = requestId;
       return { sessionId: active.toString(), requestId };
     },
     accept(payload) {
@@ -57,10 +79,12 @@ export function createDtcSessionGuard(makeRequestId = newRequestId) {
     cancel(request) {
       if (!matches(request)) return false;
       pending = null;
+      latest = null;
       return true;
     },
     isActive(request) {
-      return active !== null && parseSessionId(request?.sessionId) === active;
+      return active !== null && parseSessionId(request?.sessionId) === active &&
+        request?.requestId === latest;
     },
   };
 }

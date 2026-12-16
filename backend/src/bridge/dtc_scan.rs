@@ -59,6 +59,7 @@ impl DtcRequest {
         if session_id == 0
             || request.session_id != session_id.to_string()
             || request.request_id.len() != 32
+            || request.request_id == "00000000000000000000000000000000"
             || !request
                 .request_id
                 .bytes()
@@ -67,6 +68,28 @@ impl DtcRequest {
             return None;
         }
         Some((session_id, request))
+    }
+}
+
+/// Reject duplicate or reordered IPC delivery before it replaces pending work.
+/// Session IDs are allocated by the backend; request IDs are ordered by the
+/// issuing main WebView. Neither is authorization for vehicle I/O.
+#[derive(Default)]
+pub(super) struct DtcRequestOrder {
+    last: Option<(u64, u128)>,
+}
+
+impl DtcRequestOrder {
+    pub(super) fn accept(&mut self, session_id: u64, request: &DtcRequest) -> bool {
+        let Ok(request_id) = u128::from_str_radix(&request.request_id, 16) else {
+            return false;
+        };
+        let next = (session_id, request_id);
+        if session_id == 0 || request_id == 0 || self.last.is_some_and(|last| next <= last) {
+            return false;
+        }
+        self.last = Some(next);
+        true
     }
 }
 
@@ -189,6 +212,23 @@ mod tests {
                 "codes": [], "services": []
             })
         );
+    }
+
+    #[test]
+    fn delayed_or_duplicate_requests_cannot_replace_the_latest_work() {
+        let request = |session_id: u64, sequence: u64| DtcRequest {
+            session_id: session_id.to_string(),
+            request_id: format!("{sequence:016x}0000000000000001"),
+        };
+        let mut order = DtcRequestOrder::default();
+        assert!(order.accept(7, &request(7, 3)));
+        assert!(!order.accept(7, &request(7, 1)));
+        assert!(!order.accept(7, &request(7, 3)));
+        assert!(order.accept(7, &request(7, 4)));
+        assert!(order.accept(8, &request(8, 1)));
+        assert!(!order.accept(7, &request(7, u64::MAX)));
+        assert!(!order.accept(8, &request(8, 1)));
+        assert!(order.accept(8, &request(8, 2)));
     }
 
     #[test]
