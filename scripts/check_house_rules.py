@@ -12,10 +12,11 @@ CRITERIA = (
 )
 
 
-def without_fenced_examples(policy: str) -> tuple[str, bool]:
-    """Ignore top-level Markdown fenced code, not actual engineering rules."""
+def without_hidden_examples(policy: str) -> tuple[str, bool, bool]:
+    """Ignore fenced code and HTML comments in the policy Markdown."""
     lines = []
     fence = None
+    comment = False
     for line in policy.splitlines(keepends=True):
         match = re.match(r"^ {0,3}(`{3,}|~{3,})([^\r\n]*)", line)
         if fence is not None:
@@ -23,12 +24,22 @@ def without_fenced_examples(policy: str) -> tuple[str, bool]:
                     and not match[2].strip()):
                 fence = None
             lines.append("\n")
-        elif match and (match[1][0] == "~" or "`" not in match[2]):
+        elif not comment and match and (match[1][0] == "~" or "`" not in match[2]):
             fence = match[1]
             lines.append("\n")
         else:
-            lines.append(line)
-    return "".join(lines), fence is not None
+            # Keep comment contents from joining visible tokens or creating
+            # artificial headings; preserve line endings and fence precedence.
+            for part in re.split(r"(<!--|-->)", line):
+                if part == "<!--":
+                    comment = True
+                if comment:
+                    lines.append(re.sub(r"[^\r\n]", " ", part))
+                    if part == "-->":
+                        comment = False
+                else:
+                    lines.append(part)
+    return "".join(lines), fence is not None, comment
 
 
 def check(root: Path) -> list[str]:
@@ -44,7 +55,9 @@ def check(root: Path) -> list[str]:
         errors.append("CLAUDE.md must contain only @AGENTS.md and a final newline.")
 
     if "AGENTS.md" in documents:
-        policy, unclosed = without_fenced_examples(documents["AGENTS.md"])
+        policy, unclosed, unclosed_comment = without_hidden_examples(documents["AGENTS.md"])
+        if unclosed_comment:
+            errors.append("AGENTS.md contains an unclosed HTML comment.")
         if unclosed:
             errors.append("AGENTS.md contains an unclosed fenced code block.")
         if not policy.startswith("# OBDium"):
