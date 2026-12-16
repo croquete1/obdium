@@ -230,6 +230,42 @@ def require_combo_labels(application: object, required: set[str]) -> None:
         )
 
 
+def verify_transition_combo_labels(
+    application: object,
+    required: set[str],
+    deadline: float,
+    *,
+    desktop: object,
+    process: subprocess.Popen[bytes],
+    window_id: str,
+    budget: SnapshotBudget,
+) -> object:
+    """Discard only invalidated snapshots; never repeat the activating input."""
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError("Slint preview exited during combo verification")
+        try:
+            require_combo_labels(application, required)
+            return application
+        except DefunctDescendantError as failure:
+            if (
+                process.poll() is not None
+                or time.monotonic() >= deadline
+                or window_status(window_id) != "present"
+            ):
+                raise
+            fresh = find_registered_application(desktop, process.pid)
+            if (
+                fresh is None
+                or process.poll() is not None
+                or time.monotonic() >= deadline
+            ):
+                raise
+            budget.absorb(failure)
+            application = fresh
+    raise TimeoutError("AT-SPI combo verification exceeded the transition deadline")
+
+
 def _role_for_named_node(node: object, name: str) -> Atspi.Role:
     try:
         return node.get_role()
@@ -780,7 +816,15 @@ def run(executable: Path) -> int:
         )
         require_keyboard_focusable(end_demo, END_DEMO_NAME)
         stage = "verify active top combo box"
-        require_combo_labels(application, REQUIRED_ACTIVE_TOP_COMBO_NAMES)
+        application = verify_transition_combo_labels(
+            application,
+            REQUIRED_ACTIVE_TOP_COMBO_NAMES,
+            interaction_deadline,
+            desktop=desktop,
+            process=process,
+            window_id=window_id,
+            budget=demo_budget,
+        )
         active_controls_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS
         for name in sorted(REQUIRED_ACTIVE_BOTTOM_COMBO_NAMES):
             stage = f"find active lower combo box name {name!r}"

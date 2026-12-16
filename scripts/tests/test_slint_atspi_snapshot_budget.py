@@ -13,6 +13,7 @@ import time
 import types
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).with_name("slint_atspi_smoke.py")
 
@@ -141,6 +142,84 @@ class SnapshotBudgetTests(unittest.TestCase):
             smoke.wait_for_accessible_name(
                 _FlakyApplication(1), smoke.ACTIVE_DEMO_NAME, time.monotonic() + 2,
             )
+
+
+class TransitionComboTests(unittest.TestCase):
+    def setUp(self):
+        self.original = _Node("old")
+        self.fresh = _Node("fresh", [_Node("window")])
+        self.process = types.SimpleNamespace(pid=4242, poll=lambda: None)
+        self.failure = smoke.DefunctDescendantError("removed combo descendant")
+        self.budget = smoke.SnapshotBudget(3)
+
+    def verify(self, deadline=None):
+        return smoke.verify_transition_combo_labels(
+            self.original, {"Recorded sensor"},
+            time.monotonic() + 2 if deadline is None else deadline,
+            desktop=_Desktop(self.fresh), process=self.process,
+            window_id="0x1", budget=self.budget,
+        )
+
+    def test_removed_descendant_retries_fresh_registered_application(self):
+        with (
+            patch.object(smoke, "require_combo_labels",
+                         side_effect=[self.failure, None]) as labels,
+            patch.object(smoke, "window_status", return_value="present"),
+        ):
+            self.assertIs(self.verify(), self.fresh)
+        self.assertEqual(self.budget.remaining, 2)
+        self.assertEqual(labels.call_count, 2)
+        self.assertIs(labels.call_args_list[0].args[0], self.original)
+        self.assertIs(labels.call_args_list[1].args[0], self.fresh)
+        self.assertEqual(labels.call_args_list[1].args[1], {"Recorded sensor"})
+
+    def test_missing_label_is_never_reclassified_as_transient(self):
+        with (
+            patch.object(smoke, "require_combo_labels",
+                         side_effect=AssertionError("missing label")) as labels,
+            patch.object(smoke, "window_status") as window,
+        ):
+            with self.assertRaisesRegex(AssertionError, "missing label"):
+                self.verify()
+        labels.assert_called_once()
+        window.assert_not_called()
+        self.assertEqual(self.budget.remaining, 3)
+
+    def test_budget_exhaustion_preserves_original_failure(self):
+        self.budget = smoke.SnapshotBudget(0)
+        with (
+            patch.object(smoke, "require_combo_labels",
+                         side_effect=self.failure) as labels,
+            patch.object(smoke, "window_status", return_value="present"),
+        ):
+            with self.assertRaises(smoke.DefunctDescendantError) as raised:
+                self.verify()
+        self.assertIs(raised.exception, self.failure)
+        labels.assert_called_once()
+
+    def test_missing_window_or_registration_is_fatal(self):
+        for window, registered in [("missing", self.fresh), ("present", None)]:
+            with self.subTest(window=window, registered=registered):
+                with (
+                    patch.object(smoke, "require_combo_labels",
+                                 side_effect=self.failure) as labels,
+                    patch.object(smoke, "window_status", return_value=window),
+                    patch.object(smoke, "find_registered_application",
+                                 return_value=registered),
+                ):
+                    with self.assertRaises(smoke.DefunctDescendantError):
+                        self.verify()
+                labels.assert_called_once()
+        self.assertEqual(self.budget.remaining, 3)
+
+    def test_dead_process_and_expired_deadline_do_not_read_tree(self):
+        with patch.object(smoke, "require_combo_labels") as labels:
+            with self.assertRaises(TimeoutError):
+                self.verify(deadline=time.monotonic() - 1)
+            self.process.poll = lambda: 1
+            with self.assertRaisesRegex(RuntimeError, "exited"):
+                self.verify()
+        labels.assert_not_called()
 
 
 if __name__ == "__main__":
