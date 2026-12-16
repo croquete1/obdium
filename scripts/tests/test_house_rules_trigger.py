@@ -11,13 +11,23 @@ REQUIRED_TYPES = {"opened", "synchronize", "reopened", "edited"}
 def pull_request_types(workflow):
     # The repository uses a block event mapping and an inline activity list.
     # Fail closed if that contract changes; do not silently assume defaults.
+    # Blank lines and full-line comments do not end a YAML mapping.
+    workflow = "\n".join(line for line in workflow.splitlines()
+                         if line.strip() and not line.lstrip().startswith("#")) + "\n"
+    if len(re.findall(r"(?m)^on:", workflow)) != 1:
+        return set()
     match = re.search(r"(?m)^on:\n((?: +[^\n]*\n)+)", workflow)
     if match is None:
+        return set()
+    if len(re.findall(r"(?m)^  pull_request:", match[1])) != 1:
         return set()
     event = re.search(r"(?m)^  pull_request:\n((?: {4,}[^\n]*\n)+)", match[1])
     if event is None:
         return set()
-    types = re.search(r"(?m)^    types: \[([^\]\n]+)\][ \t]*$", event[1])
+    # House Rules is unconditional: additional keys may filter out a PR.
+    # Reject duplicate keys as well as filters; this is a narrow contract,
+    # not a general YAML parser.
+    types = re.fullmatch(r"    types: \[([^\]\n]+)\][ \t]*\n", event[1])
     return {item.strip() for item in types[1].split(",")} if types else set()
 
 
@@ -34,3 +44,29 @@ class HouseRulesTriggerTests(unittest.TestCase):
     def test_other_events_cannot_satisfy_pull_request_contract(self):
         config = "on:\n  pull_request:\n  other:\n    types: [opened, synchronize, reopened, edited]\n"
         self.assertFalse(REQUIRED_TYPES <= pull_request_types(config))
+
+    def test_branch_or_path_filters_cannot_hide_house_rules(self):
+        types = "    types: [opened, synchronize, reopened, edited]\n"
+        for restriction in ("    branches: [main]\n",
+                            "    branches-ignore: [main]\n",
+                            "    paths: ['backend/**']\n",
+                            "    paths-ignore: ['docs/**']\n"):
+            for body in (types + restriction, restriction + types,
+                         types + "\n    # still inside the event\n" + restriction):
+                with self.subTest(body=body):
+                    self.assertFalse(REQUIRED_TYPES <= pull_request_types(
+                        "on:\n  pull_request:\n" + body + "  push:\n"))
+
+    def test_duplicate_event_or_activity_key_is_rejected(self):
+        header = "on:\n  pull_request:\n"
+        types = "    types: [opened, synchronize, reopened, edited]\n"
+        for config in (header + types + "    types: [opened]\n",
+                       header + types + "  pull_request:\n    types: [opened]\n",
+                       header + types + "on:\n  pull_request:\n    types: [opened]\n",
+                       header + types + "\n  # duplicate event\n  pull_request:\n    types: [opened]\n"):
+            with self.subTest(config=config):
+                self.assertFalse(REQUIRED_TYPES <= pull_request_types(config))
+
+    def test_unfiltered_extra_activity_is_allowed(self):
+        config = "on:\n  pull_request:\n    types: [edited, opened, synchronize, reopened, ready_for_review]\n"
+        self.assertTrue(REQUIRED_TYPES <= pull_request_types(config))
