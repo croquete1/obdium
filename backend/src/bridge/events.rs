@@ -21,7 +21,7 @@ use obdium::dicts::{PidInfo, PID_INFOS};
 use obdium::scalar::UnitPreferences;
 use obdium::vin::VIN;
 use obdium::{Command, PAUSE_OBD_COUNT};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::WebviewWindow;
@@ -454,46 +454,107 @@ fn listen_send_connection_status(window: &Arc<WebviewWindow>) {
     });
 }
 
-/// Installed once per window; sends only to the session active at request time.
+// The existing terminal is an explicit user-operated route, not a discovery
+// mechanism. Narrow its accepted payloads without changing valid wire bytes.
+fn terminal_payload_accepted(payload: &str) -> bool {
+    if payload.len() > 4096 {
+        return false;
+    }
+    serde_json::from_str::<String>(payload).is_ok_and(|command| {
+        !command.trim().is_empty() && !command.chars().any(char::is_control)
+    })
+}
+
+fn send_then_read<T, R, E>(
+    transport: &mut T,
+    send: impl FnOnce(&mut T) -> Result<(), E>,
+    read: impl FnOnce(&mut T) -> Result<R, E>,
+) -> Result<R, E> {
+    send(transport)?;
+    read(transport)
+}
+
+struct TerminalFlight(Arc<AtomicBool>);
+
+impl TerminalFlight {
+    fn try_acquire(flag: &Arc<AtomicBool>) -> Option<Self> {
+        flag.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| Self(Arc::clone(flag)))
+    }
+}
+
+impl Drop for TerminalFlight {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+struct TerminalPause<'a>(&'a AtomicUsize);
+
+impl<'a> TerminalPause<'a> {
+    fn new(count: &'a AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::Relaxed);
+        Self(count)
+    }
+}
+
+impl Drop for TerminalPause<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Installed once per window; capture the owner at reception, never after
+/// queuing. Arbitrary commands are not idempotent and must not be coalesced.
 fn listen_run_user_command(window: &Arc<WebviewWindow>) {
     let window_arc = Arc::clone(window);
-    listen_blocking(window, "terminal-command", move |payload| {
-        PAUSE_OBD_COUNT.fetch_add(1, Ordering::Relaxed);
-        std::thread::sleep(Duration::from_millis(50));
-
-        let command = payload.as_str();
-
-        let obd_arc = {
-            let active = ACTIVE_OBD.lock().unwrap();
-            active.clone()
+    let in_flight = Arc::new(AtomicBool::new(false));
+    window.listen("terminal-command", move |event| {
+        let payload = event.payload();
+        if !terminal_payload_accepted(payload) {
+            do_send_command_output(&window_arc, "Response: Invalid terminal command".to_string());
+            return;
+        }
+        let Some(owner) = ACTIVE_OBD.lock().ok().and_then(|active| active.clone()) else {
+            do_send_command_output(&window_arc, "Response: No active connection".to_string());
+            return;
         };
-
-        if let Some(obd_arc) = obd_arc {
-            let mut obd = obd_arc.lock().unwrap();
-            if let Err(err) = obd.send_command(&mut Command::new_arb(command)) {
-                do_send_command_output(&window_arc, format!("Response: {}", err));
-            }
-
-            match obd.get_pid_response() {
-                Ok(response) => {
-                    do_send_command_output(
-                        &window_arc,
-                        format!(
+        let Some(flight) = TerminalFlight::try_acquire(&in_flight) else {
+            do_send_command_output(&window_arc, "Response: Terminal busy".to_string());
+            return;
+        };
+        let command = payload.to_owned();
+        let window = Arc::clone(&window_arc);
+        dispatch_blocking(move || {
+            let _flight = flight;
+            let _pause = TerminalPause::new(&PAUSE_OBD_COUNT);
+            std::thread::sleep(Duration::from_millis(50));
+            read_owned_session(
+                &ACTIVE_OBD,
+                &owner,
+                |obd| {
+                    send_then_read(
+                        obd,
+                        |obd| obd.send_command(&mut Command::new_arb(&command)),
+                        OBD::get_pid_response,
+                    )
+                },
+                |result| {
+                    let message = match result {
+                        Ok(response) => format!(
                             "Response: {}",
                             response
                                 .raw_response()
-                                .unwrap_or("n/a".to_string())
-                                .replace("\n", " ")
+                                .unwrap_or_else(|| "n/a".to_string())
+                                .replace('\n', " ")
                         ),
-                    );
-                }
-                Err(err) => {
-                    do_send_command_output(&window_arc, format!("Response: {}", err));
-                }
-            }
-        }
-
-        PAUSE_OBD_COUNT.fetch_sub(1, Ordering::Relaxed);
+                        Err(error) => format!("Response: {error}"),
+                    };
+                    do_send_command_output(&window, message);
+                },
+            );
+        });
     });
 }
 
@@ -608,5 +669,86 @@ fn connection_status(
         serial_port: obd.serial_port_name().unwrap_or_default(),
         baud_rate: obd.serial_port_baud_rate().unwrap_or_default(),
         protocol: obd.get_protocol_number(),
+    }
+}
+
+#[cfg(test)]
+mod terminal_request_tests {
+    use super::*;
+
+    #[test]
+    fn empty_malformed_and_control_payloads_are_rejected() {
+        for payload in [
+            "",
+            "null",
+            "{}",
+            "[]",
+            "42",
+            "\"\"",
+            "\"   \"",
+            "\"\\t\"",
+            "\"ATI\\r\\n\"",
+            "\"ATI\\u0000\"",
+        ] {
+            assert!(!terminal_payload_accepted(payload), "{payload:?}");
+        }
+        let oversized = serde_json::to_string(&"A".repeat(4096)).unwrap();
+        assert!(!terminal_payload_accepted(&oversized));
+        assert!(terminal_payload_accepted("\"ATI\""));
+        assert!(terminal_payload_accepted("\"010C\""));
+    }
+
+    #[test]
+    fn rejected_send_never_reads_or_reports_an_unrelated_response() {
+        let mut calls = Vec::new();
+        let result = send_then_read(
+            &mut calls,
+            |calls| {
+                calls.push("send");
+                Err::<(), _>("rejected")
+            },
+            |calls| {
+                calls.push("read");
+                Ok("unrelated")
+            },
+        );
+        assert_eq!(result, Err("rejected"));
+        assert_eq!(calls, ["send"]);
+    }
+
+    #[test]
+    fn accepted_send_reads_once_and_preserves_read_failure() {
+        for response in [Ok("reply"), Err("read failed")] {
+            let mut calls = Vec::new();
+            let result = send_then_read(
+                &mut calls,
+                |calls| {
+                    calls.push("send");
+                    Ok(())
+                },
+                |calls| {
+                    calls.push("read");
+                    response
+                },
+            );
+            assert_eq!(result, response);
+            assert_eq!(calls, ["send", "read"]);
+        }
+    }
+
+    #[test]
+    fn terminal_busy_and_pause_guards_release_on_unwind() {
+        let busy = Arc::new(AtomicBool::new(false));
+        let count = AtomicUsize::new(2);
+        let result = std::panic::catch_unwind(|| {
+            let _flight = TerminalFlight::try_acquire(&busy).unwrap();
+            let _pause = TerminalPause::new(&count);
+            assert!(TerminalFlight::try_acquire(&busy).is_none());
+            assert_eq!(count.load(Ordering::Relaxed), 3);
+            panic!("synthetic unwind");
+        });
+        assert!(result.is_err());
+        assert_eq!(count.load(Ordering::Relaxed), 2);
+        assert!(TerminalFlight::try_acquire(&busy).is_some());
     }
 }
