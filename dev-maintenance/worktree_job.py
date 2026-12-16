@@ -33,7 +33,13 @@ def run(repo, commit, command, parent=None):
         branch = git(worktree, "rev-parse", "--abbrev-ref", "HEAD").strip()
         changes = git(worktree, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored", "--ignore-submodules=none")
         history = git(worktree, "reflog", "show", "--format=%H", "HEAD").splitlines()
-        if head != commit.encode("ascii") or branch != b"HEAD" or changes or history != [head]:
+        # Status and non-forced worktree removal can both ignore modifications
+        # hidden by assume-unchanged or skip-worktree. Retain any checkout
+        # whose index cannot certify ordinary tracked entries.
+        index_entries = git(worktree, "ls-files", "-v", "-z").split(b"\0")
+        uncertain_index = any(not entry.startswith(b"H ") for entry in index_entries if entry)
+        if (head != commit.encode("ascii") or branch != b"HEAD" or changes
+                or history != [head] or uncertain_index):
             print(f"Retained worktree: {worktree}", file=sys.stderr)
             return result.returncode or 1
         git(repo, "worktree", "remove", str(worktree))
