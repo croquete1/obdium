@@ -82,3 +82,15 @@ GIT_SHALLOW_FILE= expect 2 shallow-empty-override "$synchronized" "$synchronized
 GIT_SHALLOW_FILE="$tmp/missing-shallow" expect 2 shallow-missing-override "$synchronized" "$synchronized"
 rm .git/shallow
 expect 0 full-after-shallow-removed "$base" "$head"
+# A promisor remote must not turn a read-only check into a lazy fetch.
+git init -q -b main "$tmp/promisor"
+cd "$tmp/promisor"
+git config remote.origin.url "file://$tmp/repo"
+git config remote.origin.promisor true
+git config remote.origin.partialclonefilter blob:none
+objects_before=$(git count-objects -v)
+expect 2 promisor-missing "$base" "$head"
+test "$(git count-objects -v)" = "$objects_before"
+# Once explicitly fetched by the operator, locally available commits are valid.
+git fetch -q origin "$head"
+expect 0 promisor-local "$base" "$head"
