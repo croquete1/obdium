@@ -20,6 +20,11 @@ FORMATS = {
 }
 SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,199}")
 SHA = re.compile(r"[0-9a-f]{40}")
+CHECKSUM = re.compile(r"[0-9a-f]{64}")
+# At most three records with names of at most 200 ASCII characters.
+# This generous ceiling bounds memory before parsing untrusted transfer data.
+MAX_MANIFEST_BYTES = 16 * 1024
+MAX_MANIFEST_DEPTH = 8
 
 
 def require(condition, message):
@@ -33,6 +38,32 @@ def unique_json_object(pairs):
         require(key not in result, f"Duplicate manifest key: {key}")
         result[key] = value
     return result
+
+
+def reject_json_constant(value):
+    raise ValueError(f"Invalid JSON constant: {value}")
+
+
+def read_manifest(path):
+    require(path.is_file() and not path.is_symlink(), "Missing or invalid manifest")
+    with path.open("rb") as stream:
+        raw = stream.read(MAX_MANIFEST_BYTES + 1)
+    require(0 < len(raw) <= MAX_MANIFEST_BYTES, "Invalid manifest byte length")
+    try:
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_json_object,
+                          parse_constant=reject_json_constant)
+    except RecursionError as error:
+        raise ValueError("Manifest nesting exceeds limit") from error
+    # Use an iterative walk, independent of Python's recursion limit.
+    pending = [(data, 0)]
+    while pending:
+        value, depth = pending.pop()
+        require(depth <= MAX_MANIFEST_DEPTH, "Manifest nesting exceeds limit")
+        if isinstance(value, dict):
+            pending.extend((child, depth + 1) for child in value.values())
+        elif isinstance(value, list):
+            pending.extend((child, depth + 1) for child in value)
+    return data, raw
 
 
 def digest(path):
@@ -92,10 +123,7 @@ def stage(platform, sha, bundle_dir, output):
 def verify_platform(directory, platform, sha):
     require(directory.is_dir() and not directory.is_symlink(), "Invalid artifact directory")
     manifest = directory / "manifest.json"
-    require(manifest.is_file() and not manifest.is_symlink(), "Missing or invalid manifest")
-    manifest_bytes = manifest.read_bytes()
-    data = json.loads(manifest_bytes.decode("utf-8"),
-                      object_pairs_hook=unique_json_object)
+    data, manifest_bytes = read_manifest(manifest)
     require(isinstance(data, dict) and set(data) == {"source_sha", "platform", "installers"},
             "Invalid manifest fields")
     require(data["source_sha"] == sha and data["platform"] == platform,
@@ -114,7 +142,11 @@ def verify_platform(directory, platform, sha):
         require(name.endswith(FORMATS[platform][kind]), "Installer extension mismatch")
         require(name.casefold() not in names, "Duplicate installer names")
         require(type(record["size"]) is int and record["size"] > 0, "Invalid installer size")
+        require(isinstance(record["sha256"], str) and CHECKSUM.fullmatch(record["sha256"]),
+                "Invalid installer SHA-256")
         path = directory / name
+        require(path.is_file() and not path.is_symlink(), f"Not a regular installer: {path}")
+        require(path.stat().st_size == record["size"], f"Installer size mismatch: {name}")
         require(entry(path, kind) == record, f"Installer integrity mismatch: {name}")
         names.add(name.casefold())
         kinds.add(kind)

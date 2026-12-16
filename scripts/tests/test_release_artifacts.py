@@ -201,5 +201,67 @@ class ReleaseArtifactTests(unittest.TestCase):
         self.assert_rejected(self.verify())
 
 
+    def test_manifest_read_is_bounded_and_rejects_empty_data(self):
+        self.stage_all()
+        helper = self.load_helper()
+        path = self.input / "artifacts-linux/manifest.json"
+        for raw in (b"", b" " * (helper.MAX_MANIFEST_BYTES + 1)):
+            with self.subTest(length=len(raw)):
+                path.write_bytes(raw)
+                result = self.verify()
+                self.assert_rejected(result)
+                self.assertIn("Invalid manifest byte length", result.stderr)
+
+    def test_manifest_exact_byte_limit_is_accepted(self):
+        self.stage_all()
+        helper = self.load_helper()
+        path = self.input / "artifacts-linux/manifest.json"
+        raw = path.read_bytes()
+        path.write_bytes(raw + b" " * (helper.MAX_MANIFEST_BYTES - len(raw)))
+        result = self.verify()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_nonstandard_json_constants_are_rejected(self):
+        self.stage_all()
+        path = self.input / "artifacts-linux/manifest.json"
+        original = path.read_text()
+        for constant in ("NaN", "Infinity", "-Infinity"):
+            with self.subTest(constant=constant):
+                path.write_text(original.replace('"source_sha": "' + SHA + '"',
+                                                 '"source_sha": ' + constant, 1))
+                result = self.verify()
+                self.assert_rejected(result)
+                self.assertIn("Invalid JSON constant", result.stderr)
+
+    def test_deeply_nested_manifest_is_rejected_without_traceback(self):
+        self.stage_all()
+        path = self.input / "artifacts-linux/manifest.json"
+        path.write_text("[" * 4000 + "0" + "]" * 4000)
+        result = self.verify()
+        self.assert_rejected(result)
+        self.assertIn("Manifest nesting exceeds limit", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_bad_checksum_and_size_fail_before_hashing_installer(self):
+        self.stage_all()
+        helper = self.load_helper()
+        path = self.input / "artifacts-linux/manifest.json"
+        original = json.loads(path.read_text())
+        for field, value, message in (
+            ("sha256", "z" * 64, "Invalid installer SHA-256"),
+            ("sha256", 123, "Invalid installer SHA-256"),
+            ("sha256", "a" * 63, "Invalid installer SHA-256"),
+            ("size", 1, "Installer size mismatch"),
+        ):
+            with self.subTest(field=field, value=value):
+                data = json.loads(json.dumps(original))
+                data["installers"][0][field] = value
+                path.write_text(json.dumps(data))
+                with mock.patch.object(helper, "digest", side_effect=AssertionError("unexpected hashing")):
+                    with self.assertRaisesRegex(ValueError, message):
+                        helper.verify(self.input, SHA, self.output)
+                self.assertFalse(self.output.exists())
+
+
 if __name__ == "__main__":
     unittest.main()
