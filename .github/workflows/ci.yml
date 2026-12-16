@@ -123,9 +123,7 @@ jobs:
       - name: Check tracked changes
         if: ${{ !cancelled() && steps.metadata.outcome == 'success' }}
         shell: bash
-        run: |
-          git -C "$GITHUB_WORKSPACE" diff --exit-code --name-status --
-          git -C "$GITHUB_WORKSPACE" diff --cached --exit-code --name-status --
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/check-tracked-output.sh" "$GITHUB_WORKSPACE"
 
   frontend:
     name: Frontend JavaScript syntax
