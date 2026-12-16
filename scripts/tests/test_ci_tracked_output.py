@@ -121,6 +121,35 @@ class TrackedOutputTests(unittest.TestCase):
                 self.assertEqual(self.workflow_paths(filename, "push"),
                                  self.workflow_paths(filename, "pull_request"))
 
+    def test_native_linux_job_reserves_time_after_apt(self):
+        cases = (
+            ("core-probe.yml", "core", "Install serial prerequisites only", 25, 13),
+            ("slint-preview.yml", "native", "Install Linux native window prerequisites", 45, 20),
+        )
+        for filename, job, step_name, windows_limit, reserve in cases:
+            with self.subTest(workflow=filename):
+                workflow = (ROOT / ".github/workflows" / filename).read_text(encoding="utf-8")
+                job_block = re.search(
+                    rf"(?ms)^  {job}:\n(.*?)(?=^  [\w-]+:\n|\Z)", workflow,
+                )
+                self.assertIsNotNone(job_block)
+                deadline = re.search(
+                    r"(?m)^    timeout-minutes: \$\{\{ matrix\.os == 'ubuntu-24\.04' && (\d+) \|\| (\d+) \}\}$",
+                    job_block.group(1),
+                )
+                self.assertIsNotNone(deadline)
+                apt_step = re.search(
+                    rf"(?m)^      - name: {re.escape(step_name)}\n((?:        .*\n)+)",
+                    job_block.group(1),
+                )
+                self.assertIsNotNone(apt_step)
+                apt_limit = re.search(r"(?m)^        timeout-minutes: (\d+)$", apt_step.group(1))
+                self.assertIsNotNone(apt_limit)
+                self.assertEqual(int(deadline.group(2)), windows_limit)
+                self.assertGreaterEqual(
+                    int(deadline.group(1)) - int(apt_limit.group(1)), reserve,
+                )
+
     def test_package_gate_precedes_artifact_upload(self):
         workflow = (ROOT / ".github/workflows/linux-package-install.yml").read_text(encoding="utf-8")
         self.assertLess(workflow.index("name: Verify tracked files unchanged before package upload"),

@@ -83,7 +83,9 @@ jobs:
     name: Core probe / ${{ matrix.os }}
     needs: format
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    # Linux APT may consume up to 22 min; reserve 13 min for remaining checks.
+    # Keep the existing Windows bound; no change to APT or test deadlines.
+    timeout-minutes: ${{ matrix.os == 'ubuntu-24.04' && 35 || 25 }}
     strategy:
       fail-fast: false
       matrix:
