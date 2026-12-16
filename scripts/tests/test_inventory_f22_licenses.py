@@ -181,5 +181,55 @@ class ProvenanceTests(unittest.TestCase):
         self.assertEqual(self.provenance()["status"], "invalid_vcs_metadata")
 
 
+class TargetGraphTests(unittest.TestCase):
+    def setUp(self):
+        self.graph = {
+            "packages": [
+                {"id": "root", "name": "app", "version": "1"},
+                {"id": "child", "name": "child", "version": "1"},
+            ],
+            "resolve": {
+                "root": "root",
+                "nodes": [
+                    {"id": "root", "deps": [{"pkg": "child", "dep_kinds": [{"kind": None}]}]},
+                    {"id": "child", "deps": []},
+                ],
+            },
+        }
+
+    def test_valid(self):
+        self.assertEqual(MODULE.target_roles(self.graph), {
+            ("app", "1", None): {"normal"}, ("child", "1", None): {"normal"},
+        })
+
+    def test_duplicate_package_id(self):
+        self.graph["packages"].append({"id": "child", "name": "wrong", "version": "1"})
+        with self.assertRaises(ValueError):
+            MODULE.target_roles(self.graph)
+
+    def test_invalid_kind(self):
+        for kind in ("", False, 0, "normal"):
+            with self.subTest(kind=kind):
+                self.graph["resolve"]["nodes"][0]["deps"][0]["dep_kinds"] = [{"kind": kind}]
+                with self.assertRaises(ValueError):
+                    MODULE.target_roles(self.graph)
+
+    def test_empty_kinds(self):
+        self.graph["resolve"]["nodes"][0]["deps"][0]["dep_kinds"] = []
+        with self.assertRaises(ValueError):
+            MODULE.target_roles(self.graph)
+
+    def test_missing_kind(self):
+        self.graph["resolve"]["nodes"][0]["deps"][0]["dep_kinds"] = [{}]
+        with self.assertRaises(ValueError):
+            MODULE.target_roles(self.graph)
+
+    def test_roles(self):
+        self.graph["resolve"]["nodes"][0]["deps"][0]["dep_kinds"] = [
+            {"kind": "build"}, {"kind": "dev"},
+        ]
+        self.assertEqual(MODULE.target_roles(self.graph)[("child", "1", None)], {"build", "dev"})
+
+
 if __name__ == "__main__":
     unittest.main()
