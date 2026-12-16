@@ -131,8 +131,12 @@ jobs:
         shell: bash
         working-directory: .
         run: |
-          git -C "$GITHUB_WORKSPACE" diff --no-ext-diff --binary HEAD -- backend/gen/schemas > "$RUNNER_TEMP/generated-schemas.patch"
-          if test -s "$RUNNER_TEMP/generated-schemas.patch"; then
+          patch_dir="$RUNNER_TEMP/generated-schemas"
+          mkdir -p "$patch_dir"
+          # Preserve both directions; HEAD vs worktree can hide staged changes.
+          git -C "$GITHUB_WORKSPACE" diff --no-ext-diff --binary --cached HEAD -- backend/gen/schemas > "$patch_dir/index.patch"
+          git -C "$GITHUB_WORKSPACE" diff --no-ext-diff --binary -- backend/gen/schemas > "$patch_dir/worktree.patch"
+          if test -s "$patch_dir/index.patch" || test -s "$patch_dir/worktree.patch"; then
             echo "available=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Upload generated schema drift for review
@@ -140,7 +144,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: generated-schemas-ci-${{ matrix.os }}
-          path: ${{ runner.temp }}/generated-schemas.patch
+          path: ${{ runner.temp }}/generated-schemas/
           if-no-files-found: error
           retention-days: 7
 

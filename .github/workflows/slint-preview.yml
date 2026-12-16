@@ -92,7 +92,9 @@ jobs:
     name: Slint preview / ${{ matrix.os }}
     needs: format
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # Linux APT may consume up to 40 min; reserve 20 min for remaining checks.
+    # Keep the existing Windows bound; no change to APT or test deadlines.
+    timeout-minutes: ${{ matrix.os == 'ubuntu-24.04' && 60 || 45 }}
     strategy:
       fail-fast: false
       matrix:
