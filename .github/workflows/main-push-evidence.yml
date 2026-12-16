@@ -3,7 +3,8 @@ name: Main push evidence
 on:
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review]
+    # A retarget changes the base even when the raw PR head is unchanged.
+    types: [opened, synchronize, reopened, ready_for_review, edited]
 
 permissions:
   contents: read
@@ -75,11 +76,7 @@ jobs:
             echo "Platform transition evidence: active Windows/Linux and frontend jobs, core, format and House Rules passed; old macOS status above is deferred, not a passing aggregate. Human final-diff review and repository protections still apply."
             exit 0
           fi
-          # Poll only incomplete/missing evidence. A terminal non-success or API error
-          # fails immediately. Every iteration checks the actual current base.
-          for attempt in $(seq 1 20); do
-            test "$(current_main)" = "$BASE_SHA"
-            echo "Checking main push CI for $BASE_SHA (attempt $attempt/20)"
+          collect_main_evidence() {
             gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs" \
               -f head_sha="$BASE_SHA" -f event=push -f branch=main \
               -F per_page=100 --paginate --jq '.workflow_runs[]' > "$RUNNER_TEMP/main-runs.jsonl"
@@ -103,15 +100,37 @@ jobs:
             ' "$RUNNER_TEMP/main-runs.jsonl" > "$RUNNER_TEMP/main-observed-push-runs.json"
             echo "Observed push workflows (additional applicable gates require review)"
             cat "$RUNNER_TEMP/main-observed-push-runs.json"
+          }
+          required_evidence_passes() {
+            jq -e --arg sha "$BASE_SHA" '
+              length == 3 and all(.[]; (.id | type) == "number" and
+                .id > 0 and (.attempt | type) == "number" and .attempt > 0 and
+                .head_sha == $sha and .event == "push" and
+                .status == "completed" and .conclusion == "success")
+            ' "$RUNNER_TEMP/main-evidence.json" > /dev/null
+          }
+          # Poll only incomplete/missing evidence. A terminal non-success or API error
+          # fails immediately. Every iteration checks the actual current base.
+          for attempt in $(seq 1 20); do
+            test "$(current_main)" = "$BASE_SHA"
+            echo "Checking main push CI for $BASE_SHA (attempt $attempt/20)"
+            collect_main_evidence
             if jq -e 'any(.[]; .status == "completed" and .conclusion != "success")' "$RUNNER_TEMP/main-evidence.json" > /dev/null; then
               echo "Required main push workflow finished without success" >&2
               exit 1
             fi
-            if jq -e --arg sha "$BASE_SHA" '
-              length == 3 and all(.[]; (.id | type) == "number" and
-                .head_sha == $sha and .event == "push" and
-                .status == "completed" and .conclusion == "success")
-            ' "$RUNNER_TEMP/main-evidence.json" > /dev/null; then
+            if required_evidence_passes; then
+              # A rerun can supersede green evidence without advancing main.
+              # Confirm the same successful run IDs/attempts and refresh the
+              # observed inventory before returning a positive verdict.
+              cp "$RUNNER_TEMP/main-evidence.json" "$RUNNER_TEMP/main-evidence-first.json"
+              test "$(current_main)" = "$BASE_SHA"
+              collect_main_evidence
+              if ! required_evidence_passes ||
+                ! cmp -s "$RUNNER_TEMP/main-evidence-first.json" "$RUNNER_TEMP/main-evidence.json"; then
+                echo "Main push evidence changed during verification; validate again" >&2
+                exit 1
+              fi
               test "$(current_main)" = "$BASE_SHA"
               echo "Verified all three main push workflows on $BASE_SHA"
               exit 0

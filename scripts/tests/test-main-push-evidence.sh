@@ -64,7 +64,7 @@ fi
 [[ "$*" == *head_sha="$BASE_SHA"* && "$*" == *event=push* && "$*" == *branch=main* ]]
 n=$(($(cat "$RUNNER_TEMP/count")+1))
 echo "$n" > "$RUNNER_TEMP/count"
-if [[ "$SCENARIO" == api_error ]]; then exit 22; fi
+if [[ "$SCENARIO" == api_error || ( "$SCENARIO" == recheck_api_error && "$n" -gt 1 ) ]]; then exit 22; fi
 paths=(ci house-rules rust-format-preflight)
 if [[ "$SCENARIO" == transition_* ]]; then paths+=(core-probe); fi
 for path in "${paths[@]}"; do
@@ -83,6 +83,11 @@ for path in "${paths[@]}"; do
       newer_failure)
         jq -nc --arg sha "$sha" '{path:".github/workflows/ci.yml",id:1,run_attempt:1,head_sha:$sha,head_branch:"main",event:"push",status:"completed",conclusion:"success"}'
         id=2; conclusion=failure ;;
+      rerun_during_validation) if [[ "$n" -gt 1 ]]; then attempt=2; status=in_progress; conclusion=null; fi ;;
+      new_run_during_validation) if [[ "$n" -gt 1 ]]; then id=2; fi ;;
+      missing_recheck) if [[ "$n" -gt 1 ]]; then continue; fi ;;
+      failure_on_recheck) if [[ "$n" -gt 1 ]]; then conclusion=failure; fi ;;
+      invalid_attempt) attempt=0 ;;
       rerun_success)
         jq -nc --arg sha "$sha" '{path:".github/workflows/ci.yml",id:1,run_attempt:1,head_sha:$sha,head_branch:"main",event:"push",status:"completed",conclusion:"failure"}'
         attempt=2 ;;
@@ -131,10 +136,16 @@ check() {
   fi
   echo "$SCENARIO: $2 (expected; $3 API samples)"
 }
-check success pass 1
-check queued pass 2
-check missing pass 2
-check rerun_success pass 1
+check success pass 2
+check queued pass 3
+check missing pass 3
+check rerun_success pass 2
+check rerun_during_validation fail 2
+check new_run_during_validation fail 2
+check missing_recheck fail 2
+check failure_on_recheck fail 2
+check recheck_api_error fail 2
+check invalid_attempt fail 20
 check failed fail 1
 check cancelled fail 1
 check fmt_failed fail 1
@@ -146,7 +157,7 @@ check missing_forever fail 20
 check wrong_sha fail 20
 check wrong_event fail 20
 check wrong_branch fail 20
-check additional_runs pass 1
+check additional_runs pass 2
 # The report retains extra failed workflows for manual review and ignores wrong SHA/event/branch.
 jq -e --arg sha "$BASE_SHA" '
   length == 5 and
