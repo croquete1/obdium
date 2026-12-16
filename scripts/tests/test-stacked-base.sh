@@ -73,3 +73,12 @@ cd "$tmp/repo"
 git -c advice.detachedHead=false clone -q --depth 1 "file://$tmp/repo" "$tmp/shallow"
 cd "$tmp/shallow"
 expect 2 shallow "$synchronized" "$synchronized"
+# A shallow boundary can exist even if all parents remain available locally.
+# Git must not certify that checkout after an environment override hides it.
+cd "$tmp/repo"
+printf '%s\n' "$synchronized" > .git/shallow
+expect 2 shallow-with-parents "$synchronized" "$synchronized"
+GIT_SHALLOW_FILE= expect 2 shallow-empty-override "$synchronized" "$synchronized"
+GIT_SHALLOW_FILE="$tmp/missing-shallow" expect 2 shallow-missing-override "$synchronized" "$synchronized"
+rm .git/shallow
+expect 0 full-after-shallow-removed "$base" "$head"
