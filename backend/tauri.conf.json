@@ -39,7 +39,7 @@
     "security": {
       "csp": {
         "default-src": "'self'",
-        "script-src": "'self' https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js",
+        "script-src": "'self'",
         "connect-src": "ipc: http://ipc.localhost https://ipc.localhost",
         "style-src": "'self' 'unsafe-inline'",
         "img-src": "'self' data: blob:",
