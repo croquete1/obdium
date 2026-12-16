@@ -61,4 +61,39 @@ printf '%s\n' 'version = 4' '[[package]]' 'name = "obdium-core-probe"' \
 bash "$check" core "$tree" "$lock"
 printf '%s\n' '[[package]]' 'name = "slint-build"' 'version = "1.19.1"' >> "$lock"
 reject core "$tree" "$lock"
+# TOML syntax must not conceal packages absent from the current target tree.
+printf '%s\n' 'obdium-core-probe v0.1.0' 'slint v1.19.1' > "$tree"
+for header in '[[package]] # inactive platform' ' [[package]]' '[["package"]]'; do
+    printf '%s\n' 'version = 4' "$header" 'name = "tauri-runtime-wry"' \
+        'version = "1.0.0"' > "$lock"
+    tail -n +2 "$tmp/clean.lock" >> "$lock"
+    reject native "$tree" "$lock"
+done
+for name in '  name = "wry"' '"name" = "wry"' 'name = "wry" # hidden'; do
+    cp "$tmp/clean.lock" "$lock"
+    printf '%s\n' '[[package]]' "$name" 'version = "1.0.0"' >> "$lock"
+    reject native "$tree" "$lock"
+done
+# Positive control: valid noncanonical TOML with an allowed dependency.
+cp "$tmp/clean.lock" "$lock"
+printf '%s\n' '[["package"]] # allowed' '  "name" = "serialport"' \
+    'version = "4.10.1"' >> "$lock"
+bash "$check" native "$tree" "$lock"
+# Fail closed on invalid TOML, even if the package names otherwise look clean.
+for extra in 'name = "slint"' 'invalid TOML' 'version = "2.0.0"'; do
+    cp "$tmp/clean.lock" "$lock"
+    printf '%s\n' "$extra" >> "$lock"
+    reject native "$tree" "$lock"
+done
+# Reject invalid structures and non-string names.
+for declaration in 'package = []' 'package = "slint"' 'package = [{name = 1}]'; do
+    printf '%s\n' 'version = 4' "$declaration" > "$lock"
+    reject native "$tree" "$lock"
+done
+# Core must reject Slint from an inactive platform as well.
+printf '%s\n' 'obdium-core-probe v0.1.0' > "$tree"
+printf '%s\n' 'version = 4' '[[package]] # inactive platform' \
+    'name = "i-slint-core"' 'version = "1.19.1"' '[[package]]' \
+    'name = "obdium-core-probe"' 'version = "0.1.0"' > "$lock"
+reject core "$tree" "$lock"
 echo 'Native dependency boundary fixtures passed'
