@@ -270,8 +270,10 @@ function disconnectFixture(emit) {
   const connectButton = { disabled: true };
   const disconnectButton = { disabled: false };
   const notices = [];
+  const dtcSession = createDtcSessionGuard();
+  dtcSession.observe({ connected: true, sessionId: "1" });
   const context = {
-    window, connectButton, disconnectButton, emit,
+    window, connectButton, disconnectButton, emit, dtcSession,
     addNotification: (...args) => notices.push(args),
     console: { error() {} },
   };
@@ -282,18 +284,18 @@ function disconnectFixture(emit) {
   );
   return {
     connect: context.connectElm, disconnect: context.disconnectElm,
-    window, connectButton, disconnectButton, notices,
+    window, connectButton, disconnectButton, notices, dtcSession,
   };
 }
 
 test("disconnect rejection restores retry controls without claiming disconnection", async () => {
   const events = [];
-  const fixture = disconnectFixture(async (event) => {
-    events.push(event);
+  const fixture = disconnectFixture(async (event, sessionId) => {
+    events.push([event, sessionId]);
     throw new Error("IPC rejected");
   });
   await fixture.disconnect();
-  assert.deepEqual(events, ["disconnect-elm"]);
+  assert.deepEqual(events, [["disconnect-elm", "1"]]);
   assert.equal(fixture.window.connected, true);
   assert.equal(fixture.connectButton.disabled, true);
   assert.equal(fixture.disconnectButton.disabled, false);
@@ -303,14 +305,14 @@ test("disconnect rejection restores retry controls without claiming disconnectio
 test("successful disconnect dispatch waits for backend and blocks duplicates", async () => {
   const events = [];
   let resolveDispatch;
-  const fixture = disconnectFixture((event) => {
-    events.push(event);
+  const fixture = disconnectFixture((event, sessionId) => {
+    events.push([event, sessionId]);
     return new Promise((resolve) => { resolveDispatch = resolve; });
   });
   const pending = fixture.disconnect();
   assert.equal(fixture.disconnectButton.disabled, true);
   await fixture.disconnect();
-  assert.deepEqual(events, ["disconnect-elm"]);
+  assert.deepEqual(events, [["disconnect-elm", "1"]]);
   resolveDispatch();
   await pending;
   assert.equal(fixture.window.connected, true);
@@ -341,6 +343,7 @@ test("late disconnect rejection cannot unlock a newer session's pending disconne
   fixture.window.connected = false;
   await fixture.connect("38400", "COM2", "0");
   fixture.window.connected = true;
+  fixture.dtcSession.observe({ connected: true, sessionId: "2" });
   fixture.disconnectButton.disabled = false;
   const current = fixture.disconnect();
   rejects[0](new Error("old request rejected"));
@@ -348,6 +351,35 @@ test("late disconnect rejection cannot unlock a newer session's pending disconne
   assert.equal(fixture.disconnectButton.disabled, true);
   assert.equal(fixture.notices.length, 0);
   rejects[1](new Error("current request rejected"));
+  await current;
+  assert.equal(fixture.disconnectButton.disabled, false);
+  assert.equal(fixture.notices.length, 1);
+});
+
+test("disconnect without an accepted session never dispatches", async () => {
+  const fixture = disconnectFixture(() => assert.fail("unexpected disconnect"));
+  fixture.dtcSession.observe({ connected: false, sessionId: "1" });
+  await fixture.disconnect();
+  assert.equal(fixture.disconnectButton.disabled, false);
+});
+
+test("late disconnect rejection cannot unlock a replacement without a new connect attempt", async () => {
+  const events = [];
+  const rejects = [];
+  const fixture = disconnectFixture((event, sessionId) => {
+    events.push([event, sessionId]);
+    return new Promise((_, reject) => rejects.push(reject));
+  });
+  const old = fixture.disconnect();
+  fixture.dtcSession.observe({ connected: true, sessionId: "2" });
+  fixture.disconnectButton.disabled = false;
+  const current = fixture.disconnect();
+  assert.deepEqual(events, [["disconnect-elm", "1"], ["disconnect-elm", "2"]]);
+  rejects[0](new Error("old rejection"));
+  await old;
+  assert.equal(fixture.disconnectButton.disabled, true);
+  assert.equal(fixture.notices.length, 0);
+  rejects[1](new Error("current rejection"));
   await current;
   assert.equal(fixture.disconnectButton.disabled, false);
   assert.equal(fixture.notices.length, 1);
