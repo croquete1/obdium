@@ -30,9 +30,11 @@ def license_files(package):
     prefixes = ("license", "licence", "copying", "notice", "copyright")
     for item in root.iterdir():
         if item.name.lower().startswith(prefixes):
-            if item.is_dir() and not item.is_symlink():
-                candidates.update(p for p in item.rglob("*") if p.is_file())
-            elif item.is_file():
+            if item.is_symlink():
+                candidates.add(item)
+            elif item.is_dir():
+                candidates.update(p for p in item.rglob("*") if p.is_symlink() or not p.is_dir())
+            else:
                 candidates.add(item)
     declared = package.get("license_file")
     if declared:
@@ -40,12 +42,16 @@ def license_files(package):
     files = []
     unresolved = False
     for path in sorted(candidates):
-        try:
-            relative = path.resolve().relative_to(root)
-        except ValueError:
+        # Do not resolve links, including dangling or cyclic ones.
+        if path.is_symlink():
             unresolved = True
             continue
-        if path.is_symlink() or not path.is_file() or path.stat().st_size > 4 * 1024 * 1024:
+        try:
+            relative = path.resolve().relative_to(root)
+        except (OSError, RuntimeError, ValueError):
+            unresolved = True
+            continue
+        if not path.is_file() or path.stat().st_size > 4 * 1024 * 1024:
             unresolved = True
             continue
         files.append({"path": relative.as_posix(), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
