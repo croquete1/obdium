@@ -75,6 +75,12 @@ class TauriCoreAclTests(unittest.TestCase):
         for namespace, expected in EXPECTED.items():
             self.assertEqual(commands_for(capability, manifest, namespace), expected)
 
+    def test_generated_capability_matches_authoritative_source(self):
+        generated = json.loads(
+            (ROOT / "backend/gen/schemas/capabilities.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(generated, {self.capability["identifier"]: self.capability})
+
     def test_explicit_grants_match_reviewed_baseline(self):
         self.assertNotIn("core:default", self.capability["permissions"])
         for namespace in EXPECTED:
