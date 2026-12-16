@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -23,18 +24,20 @@ def command(args, cwd):
 
 
 def parse_worktrees(raw):
-    if raw and not raw.endswith(b"\0\0"):
+    if not raw or not raw.endswith(b"\0\0"):
         raise ValueError("Incomplete worktree inventory")
     records = []
-    for record in raw.split(b"\0\0"):
-        if not record:
-            continue
+    paths = set()
+    for record in raw[:-2].split(b"\0\0"):
         fields = record.split(b"\0")
         if not fields[0].startswith(b"worktree "):
             raise ValueError("Missing worktree identity")
         item = {"path": os.fsdecode(fields[0][9:]), "flags": []}
         if not item["path"] or not os.path.isabs(item["path"]):
             raise ValueError("Invalid worktree path")
+        if item["path"] in paths:
+            raise ValueError("Duplicate worktree path")
+        paths.add(item["path"])
         for field in fields[1:]:
             key, _, value = field.partition(b" ")
             if key in (b"HEAD", b"branch"):
@@ -43,9 +46,19 @@ def parse_worktrees(raw):
                     raise ValueError("Duplicate or missing worktree metadata")
                 item[name] = os.fsdecode(value)
             elif key in (b"detached", b"bare", b"locked", b"prunable"):
-                item["flags"].append(key.decode("ascii"))
+                flag = key.decode("ascii")
+                if flag in item["flags"]:
+                    raise ValueError("Duplicate worktree flag")
+                item["flags"].append(flag)
             else:
                 item["flags"].append("unknown")
+        flags = item["flags"]
+        if "bare" in flags:
+            if "HEAD" in item or "branch" in item or "detached" in flags:
+                raise ValueError("Contradictory bare worktree metadata")
+        elif (not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", item.get("HEAD", ""))
+              or ("branch" in item) == ("detached" in flags)):
+            raise ValueError("Incomplete or contradictory worktree metadata")
         records.append(item)
     return records
 
