@@ -9,6 +9,7 @@ result=0
 : > "$report/status.tsv"
 : > "$report/index-status.tsv"
 : > "$report/terminal-status.tsv"
+: > "$report/locks.sha256"
 git -C "$GITHUB_WORKSPACE" rev-parse HEAD > "$report/checkout.txt"
 cd "$RUNNER_TEMP"
 for i in "${!locks[@]}"; do
@@ -52,8 +53,13 @@ for i in "${!locks[@]}"; do
     echo "::error::Incomplete registry/yank evidence for $name"
     result=1
   fi
-  if ! jq -e 'type == "object" and (.vulnerabilities | type) == "object" and (.warnings | type) == "object"' "$report/$name.json" > /dev/null; then
-    echo "::error::Missing or invalid RustSec report for $name"
+  # A zero exit code alone is not sufficient evidence. Require one complete,
+  # explicitly clean report; an empty stream or a later clean document must
+  # not hide an earlier finding.
+  if ! jq -e -s 'length == 1 and (.[0] | type == "object" and
+      .vulnerabilities.found == false and .vulnerabilities.count == 0 and
+      .vulnerabilities.list == [] and .warnings == {})' "$report/$name.json" > /dev/null; then
+    echo "::error::Missing, malformed or non-clean RustSec report for $name"
     result=1
   fi
   if (( rc != terminal_rc )); then
@@ -68,5 +74,7 @@ done
 if [[ -s "$report/locks.sha256" ]]; then
   sha256sum --check "$report/locks.sha256"
 fi
-git -C "$GITHUB_WORKSPACE" diff --exit-code HEAD -- .
+# HEAD versus worktree alone can miss staged changes hidden by reversion.
+git -C "$GITHUB_WORKSPACE" diff --no-ext-diff --exit-code --name-status -- || result=1
+git -C "$GITHUB_WORKSPACE" diff --no-ext-diff --cached --exit-code --name-status -- || result=1
 exit "$result"

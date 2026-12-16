@@ -49,7 +49,37 @@ elif [[ "${10}" == --json ]]; then
   if [[ "$name" == core && "$MODE" == yank_missing ]]; then
     echo "error: couldn't check if the package is yanked: not found" >&2
   fi
-  printf '%s\n' '{"vulnerabilities":{"found":false},"warnings":{}}'
+  clean='{"vulnerabilities":{"found":false,"count":0,"list":[]},"warnings":{}}'
+  if [[ "$name" == tauri ]]; then
+    case "$MODE" in
+      contradictory_finding)
+        printf '%s\n' '{"vulnerabilities":{"found":true,"count":1,"list":[{}]},"warnings":{}}'
+        exit 0 ;;
+      contradictory_count)
+        printf '%s\n' '{"vulnerabilities":{"found":false,"count":1,"list":[]},"warnings":{}}'
+        exit 0 ;;
+      contradictory_list)
+        printf '%s\n' '{"vulnerabilities":{"found":false,"count":0,"list":[{}]},"warnings":{}}'
+        exit 0 ;;
+      warning_with_zero_exit)
+        printf '%s\n' '{"vulnerabilities":{"found":false,"count":0,"list":[]},"warnings":{"yanked":[{}]}}'
+        exit 0 ;;
+      incomplete_json)
+        printf '%s\n' '{"vulnerabilities":{"found":false},"warnings":{}}'
+        exit 0 ;;
+      multiple_documents)
+        printf '%s\n' '{"vulnerabilities":{"found":true,"count":1,"list":[{}]},"warnings":{}}' "$clean"
+        exit 0 ;;
+      empty_json)
+        exit 0 ;;
+    esac
+  fi
+  printf '%s\n' "$clean"
+  if [[ "$name" == slint && "$MODE" == hidden_staged_change ]]; then
+    printf 'staged\n' > "$GITHUB_WORKSPACE/audit-marker.txt"
+    git -C "$GITHUB_WORKSPACE" add audit-marker.txt
+    printf 'baseline\n' > "$GITHUB_WORKSPACE/audit-marker.txt"
+  fi
   if [[ "$name" == slint && "$MODE" == mutation ]]; then printf x >> "$4"; fi
 else
   exit 3
@@ -89,6 +119,7 @@ class RustSecOrchestrationTests(unittest.TestCase):
             path = self.repo / lock
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("# synthetic lock\n", encoding="utf-8")
+        (self.repo / "audit-marker.txt").write_text("baseline\n", encoding="utf-8")
         self.git("add", ".")
         self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                  "commit", "-qm", "fixture")
@@ -126,6 +157,32 @@ class RustSecOrchestrationTests(unittest.TestCase):
 
     def test_invalid_json_cannot_pass_even_with_zero_exit(self):
         self.run_audit("bad_json", success=False)
+
+    def test_finding_with_zero_exit_cannot_pass(self):
+        self.run_audit("contradictory_finding", success=False)
+
+    def test_inconsistent_vulnerability_count_cannot_pass(self):
+        self.run_audit("contradictory_count", success=False)
+
+    def test_nonempty_vulnerability_list_cannot_pass(self):
+        self.run_audit("contradictory_list", success=False)
+
+    def test_warning_with_zero_exit_cannot_pass(self):
+        self.run_audit("warning_with_zero_exit", success=False)
+
+    def test_incomplete_json_cannot_pass(self):
+        self.run_audit("incomplete_json", success=False)
+
+    def test_later_clean_document_cannot_hide_finding(self):
+        self.run_audit("multiple_documents", success=False)
+
+    def test_empty_json_cannot_pass(self):
+        self.run_audit("empty_json", success=False)
+
+    def test_staged_change_hidden_by_worktree_reversion_fails(self):
+        self.run_audit("hidden_staged_change", success=False)
+        self.assertEqual(self.git("diff", "HEAD", "--", "audit-marker.txt").stdout, "")
+        self.assertIn("audit-marker.txt", self.git("diff", "--cached", "--name-only").stdout)
 
     def test_missing_lock_is_not_regenerated(self):
         missing = self.repo / LOCKS[1]
