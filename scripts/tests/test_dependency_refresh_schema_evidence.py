@@ -36,6 +36,7 @@ class DependencyRefreshSchemaEvidenceTests(unittest.TestCase):
         cargo.chmod(0o755)
         self.env = {**os.environ, "PATH": str(self.bin) + os.pathsep + os.environ["PATH"],
                     "RUNNER_TEMP": str(self.runner), "GITHUB_OUTPUT": str(self.output)}
+        self.env["GITHUB_WORKSPACE"] = str(self.repo)
         self.git("init", "-q")
         self.git("config", "core.autocrlf", "false")
         for schema in (*KNOWN, "windows-schema.json", "unexpected.json"):
@@ -45,9 +46,13 @@ class DependencyRefreshSchemaEvidenceTests(unittest.TestCase):
         self.write("backend/Cargo.toml", "committed\n")
         self.write(".gitignore", "backend/gen/schemas/ignored-*.json\n"
                                  "backend/gen/schemas/linux-schema.json\n")
+        helper = self.repo / "scripts/ci/check-checkout-identity.sh"
+        helper.parent.mkdir(parents=True)
+        shutil.copyfile(WORKFLOW.parents[2] / "scripts/ci/check-checkout-identity.sh", helper)
         self.git("add", ".")
         self.git("-c", "user.name=CI fixture", "-c", "user.email=ci@example.invalid",
                  "commit", "-qm", "baseline")
+        self.env["GITHUB_SHA"] = self.git("rev-parse", "HEAD").strip()
         for lock in LOCKS:
             self.write(lock, "candidate\n")
         hashes = subprocess.check_output(["sha256sum", *LOCKS], cwd=self.repo)
@@ -336,6 +341,57 @@ class DependencyRefreshSchemaEvidenceTests(unittest.TestCase):
         self.assertNotEqual(self.step(VERIFY).returncode, 0)
         self.assertTrue(path.is_symlink())
 
+    def test_hidden_non_candidate_drift_blocks_final_gate_and_staging(self):
+        path = "backend/Cargo.toml"
+        for flag, unset in (("--assume-unchanged", "--no-assume-unchanged"),
+                            ("--skip-worktree", "--no-skip-worktree")):
+            with self.subTest(flag=flag):
+                self.git("update-index", flag, path)
+                self.write(path, "hidden\n")
+                self.capture()
+                for step in (VERIFY, "Stage validated candidate artifacts"):
+                    result = self.step(step)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("index flags hide tracked files", result.stderr)
+                self.assertEqual((self.repo / path).read_text(), "hidden\n")
+                self.assertFalse((self.runner / "validated-candidates").exists())
+                self.git("update-index", unset, path)
+                self.write(path, "committed\n")
+
+    def test_wrong_checkout_stops_preview_before_cargo(self):
+        self.env["GITHUB_SHA"] = "0" * 40
+        cargo = self.bin / "cargo"
+        cargo.write_text("#!/bin/bash\ntouch \"$RUNNER_TEMP/cargo-called\"\nexit 0\n")
+        for step in ("Verify committed resolutions before previewing updates",
+                     "Resolve compatible registry versions for all three targets",
+                     VERIFY, "Stage validated candidate artifacts"):
+            with self.subTest(step=step):
+                result = self.step(step)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("HEAD differs from GITHUB_SHA", result.stderr)
+        self.assertFalse((self.runner / "cargo-called").exists())
+
+    def test_cargo_tree_cannot_hide_new_schema_drift(self):
+        self.capture()
+        cargo = self.bin / "cargo"
+        cargo.write_text("#!/bin/bash\nset -eu\n"
+                         "git update-index --assume-unchanged backend/gen/schemas/windows-schema.json\n"
+                         "printf changed > backend/gen/schemas/windows-schema.json\n")
+        result = self.step(VERIFY)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("index flags hide tracked files", result.stderr)
+        self.assertEqual((self.repo / (SCHEMAS + "windows-schema.json")).read_text(),
+                         "changed")
+
+    def test_late_non_candidate_change_blocks_staging(self):
+        self.capture()
+        result = self.step(VERIFY)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.write("backend/Cargo.toml", "late\n")
+        result = self.step("Stage validated candidate artifacts")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.runner / "validated-candidates").exists())
+
     def test_candidate_lock_hash_drift_is_rejected(self):
         self.assertEqual(self.capture(), ("changed=false\n", "", ""))
         self.write(LOCKS[0], "mutated after upload\n")
@@ -357,6 +413,7 @@ class DependencyRefreshSchemaEvidenceTests(unittest.TestCase):
             "backend/build.rs", "backend/tauri.conf.json",
             "backend/capabilities/**", "backend/gen/schemas/**",
             "scripts/ci/apt-install.sh", "scripts/ci/audit-rustsec.sh",
+            "scripts/ci/check-checkout-identity.sh",
             "scripts/tests/test_apt_timeout_contract.py",
             "scripts/tests/test_rustsec_audit.py",
             "scripts/tests/test_dependency_refresh_schema_evidence.py",

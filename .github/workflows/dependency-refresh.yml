@@ -16,6 +16,7 @@ on:
       - 'backend/capabilities/**'
       - 'backend/gen/schemas/**'
       - 'scripts/ci/apt-install.sh'
+      - 'scripts/ci/check-checkout-identity.sh'
       - 'scripts/ci/audit-rustsec.sh'
       - 'scripts/tests/test_apt_timeout_contract.py'
       - 'scripts/tests/test_rustsec_audit.py'
@@ -52,10 +53,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          bash "$GITHUB_WORKSPACE/scripts/ci/check-checkout-identity.sh" "$GITHUB_WORKSPACE"
           for directory in backend backend/core experiments/slint-preview; do
             git ls-files --error-unmatch "$directory/Cargo.lock"
             cargo metadata --manifest-path "$directory/Cargo.toml" --locked --format-version 1 > /dev/null
           done
+          bash "$GITHUB_WORKSPACE/scripts/ci/check-checkout-identity.sh" "$GITHUB_WORKSPACE"
           git diff --exit-code
           git diff --cached --exit-code --name-status
       - name: Install Tauri 2 system prerequisites
@@ -94,11 +97,14 @@ jobs:
             exit "$status"
           }
           trap cleanup_reference EXIT
-          git worktree add --detach "$baseline" HEAD
+          bash "$GITHUB_WORKSPACE/scripts/ci/check-checkout-identity.sh" "$GITHUB_WORKSPACE"
+          git worktree add --detach "$baseline" "$GITHUB_SHA"
+          bash "$GITHUB_WORKSPACE/scripts/ci/check-checkout-identity.sh" "$baseline"
           (
             cd "$baseline/backend"
             CARGO_TARGET_DIR="$reference_target" cargo check --locked --all-targets
           )
+          bash "$GITHUB_WORKSPACE/scripts/ci/check-checkout-identity.sh" "$baseline"
           git -C "$baseline" diff --exit-code
           git -C "$baseline" diff --cached --exit-code --name-status
           linux="$baseline/backend/gen/schemas/linux-schema.json"
@@ -109,6 +115,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          bash "$GITHUB_WORKSPACE/scripts/ci/check-checkout-identity.sh" "$GITHUB_WORKSPACE"
           for directory in backend backend/core experiments/slint-preview; do
             echo "::group::Candidate resolution: $directory"
             cargo update --manifest-path "$directory/Cargo.toml"
@@ -116,6 +123,7 @@ jobs:
             git diff -- "$directory/Cargo.lock"
             echo '::endgroup::'
           done
+          bash "$GITHUB_WORKSPACE/scripts/ci/check-checkout-identity.sh" "$GITHUB_WORKSPACE"
           git diff --exit-code -- . ':!backend/Cargo.lock' ':!backend/core/Cargo.lock' ':!experiments/slint-preview/Cargo.lock'
           git diff --cached --exit-code --name-status
           sha256sum backend/Cargo.lock backend/core/Cargo.lock experiments/slint-preview/Cargo.lock > "$RUNNER_TEMP/candidate-locks.sha256"
@@ -173,9 +181,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          bash "$GITHUB_WORKSPACE/scripts/ci/check-checkout-identity.sh" "$GITHUB_WORKSPACE"
           for directory in backend backend/core experiments/slint-preview; do
             cargo tree --manifest-path "$directory/Cargo.toml" --locked --depth 1
           done
+          bash "$GITHUB_WORKSPACE/scripts/ci/check-checkout-identity.sh" "$GITHUB_WORKSPACE"
           # Never hide staged changes, including staged locks or schemas reverted in the worktree.
           git diff --cached --exit-code --name-status
           # Refuse to restore anything that differs from the already uploaded evidence.
@@ -237,6 +247,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          bash "$GITHUB_WORKSPACE/scripts/ci/check-checkout-identity.sh" "$GITHUB_WORKSPACE"
+          # Recheck non-candidate drift immediately before staging, too.
+          git diff --cached --exit-code --name-status
+          git diff --exit-code HEAD -- . ':!backend/Cargo.lock' ':!backend/core/Cargo.lock' ':!experiments/slint-preview/Cargo.lock'
           output="$RUNNER_TEMP/validated-candidates"
           # Stage immutable-by-convention copies; upload only after all copies
           # match the hashes recorded immediately after candidate resolution.
