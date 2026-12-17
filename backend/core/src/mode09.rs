@@ -111,7 +111,9 @@ pub enum InfoTypeSupportError {
 
 /// Decode collected replies to 0900, without issuing any adapter command.
 /// Do not combine different ECUs' bitmaps or infer support from silence.
-pub fn parse_can_info_type_support(raw: &str) -> Result<Vec<InfoTypeSupport>, InfoTypeSupportError> {
+pub fn parse_can_info_type_support(
+    raw: &str,
+) -> Result<Vec<InfoTypeSupport>, InfoTypeSupportError> {
     if matches!(raw.trim_ascii(), "NO DATA" | "NODATA") {
         return Err(InfoTypeSupportError::NoData);
     }
@@ -315,7 +317,11 @@ mod tests {
             parse_can_info_type_support(&negative),
             Err(InfoTypeSupportError::NegativeResponse { ecu: B, code: 0x11 })
         );
-        for raw in ["7E8 02 49 00", "7E8 05 49 00 54 40 00", "7E8 07 49 00 54 40 00 01 00"] {
+        for raw in [
+            "7E8 02 49 00",
+            "7E8 05 49 00 54 40 00",
+            "7E8 07 49 00 54 40 00 01 00",
+        ] {
             assert_eq!(
                 parse_can_info_type_support(raw),
                 Err(InfoTypeSupportError::InvalidLength(A))
