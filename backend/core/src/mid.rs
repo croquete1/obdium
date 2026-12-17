@@ -288,6 +288,39 @@ pub struct MonitorObservation {
     pub read: MonitorReadEvidence,
 }
 
+/// No query is implied by an advertised MID. A collection may be incomplete.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MonitorBatchRead {
+    NotCollected,
+    Collected(Vec<MonitorObservation>),
+}
+
+/// Combined discovery and read evidence for a single MID. Additional observed
+/// MIDs are retained even when no inventoried ECU advertised them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MonitorBatchEntry {
+    pub mid: u8,
+    pub advertised_ecus: Vec<CanId>,
+    pub read: MonitorBatchRead,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum MonitorBatchError {
+    #[error("Too many Mode 06 transactions: {0}")]
+    TooManyTransactions(usize),
+    #[error("Duplicate monitor transaction for MID {0:#04x}")]
+    DuplicateMid(u8),
+    #[error("Monitor transaction for MID {mid:#04x}: {source}")]
+    Transaction {
+        mid: u8,
+        #[source]
+        source: Mode06ParseError,
+    },
+}
+
+// Eight bitmap pages, each with 31 monitor positions and one continuation.
+const MAX_MONITOR_MIDS: usize = 8 * 31;
+
 /// Bounded, sequential Mode 06 CAN capability collection. The caller must
 /// ensure same-session provenance and discard this evidence on session change.
 /// This does not send requests or establish that a monitor has completed.
@@ -383,6 +416,81 @@ impl MonitorInventory {
                 }
             })
             .collect())
+    }
+
+    /// Offline candidate list: only explicitly advertised monitor IDs.
+    /// Continuation markers and unobserved pages are never treated as tests.
+    /// This is not authorization or a command scheduler.
+    pub fn advertised_monitors(&self) -> Vec<MonitorBatchEntry> {
+        let mut advertised: BTreeMap<u8, Vec<CanId>> = BTreeMap::new();
+        for page in &self.pages {
+            for distance in 1..32 {
+                if let Some(mid) = page.base().checked_add(distance) {
+                    if page.reports_monitor(mid) == Some(true) {
+                        advertised.entry(mid).or_default().push(page.ecu());
+                    }
+                }
+            }
+        }
+        advertised
+            .into_iter()
+            .map(|(mid, mut advertised_ecus)| {
+                advertised_ecus.sort_unstable();
+                advertised_ecus.dedup();
+                MonitorBatchEntry {
+                    mid,
+                    advertised_ecus,
+                    read: MonitorBatchRead::NotCollected,
+                }
+            })
+            .collect()
+    }
+
+    /// Build a deterministic offline report from at most one collected
+    /// transaction per MID. Include all advertised but uncollected monitors.
+    /// Explicit NO DATA remains distinct from NotCollected or ECU silence.
+    /// Additional observed MIDs are preserved without inferring support.
+    /// The caller establishes the same session and addressing profile.
+    /// Any invalid transaction rejects the entire report; the inventory
+    /// is never modified, and no requests are sent.
+    pub fn correlate_batch(
+        &self,
+        transactions: &[(u8, &str)],
+    ) -> Result<Vec<MonitorBatchEntry>, MonitorBatchError> {
+        if transactions.len() > MAX_MONITOR_MIDS {
+            return Err(MonitorBatchError::TooManyTransactions(transactions.len()));
+        }
+        let mut collected = BTreeMap::new();
+        for &(mid, raw) in transactions {
+            if mid & 0x1F == 0 {
+                return Err(MonitorBatchError::Transaction {
+                    mid,
+                    source: Mode06ParseError::SupportBitmap(mid),
+                });
+            }
+            if collected.insert(mid, raw).is_some() {
+                return Err(MonitorBatchError::DuplicateMid(mid));
+            }
+        }
+        let mut report: BTreeMap<u8, MonitorBatchEntry> = self
+            .advertised_monitors()
+            .into_iter()
+            .map(|entry| (entry.mid, entry))
+            .collect();
+        for (mid, raw) in collected {
+            let observations = self
+                .correlate_results(raw, mid)
+                .map_err(|source| MonitorBatchError::Transaction { mid, source })?;
+            report
+                .entry(mid)
+                .or_insert_with(|| MonitorBatchEntry {
+                    mid,
+                    advertised_ecus: Vec::new(),
+                    read: MonitorBatchRead::NotCollected,
+                })
+                .read = MonitorBatchRead::Collected(observations);
+        }
+        Ok(report.into_values().collect())
     }
 
     /// Accept only the next advertised page and exactly its expected ECUs.
@@ -1146,6 +1254,114 @@ mod tests {
         assert_eq!(inventory.next_base(), Some(0x20));
         assert_eq!(inventory.reports_monitor(ECU_A, 0x21), None);
         assert_eq!(inventory.correlate_results(MONITOR, 0x21).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn batch_retains_uncollected_no_data_and_additional_observed_mids() {
+        let mut inventory = MonitorInventory::from_initial_reply(
+            "7E8 06 46 00 C0 00 00 01\r000007E8 06 46 00 A0 00 00 00",
+        )
+        .unwrap();
+        inventory.append_reply("7E8 06 46 20 80 00 00 00").unwrap();
+        let other = MONITOR.replace("46 21", "46 22");
+        let report = inventory
+            .correlate_batch(&[(0x22, &other), (0x21, MONITOR), (1, "NO DATA")])
+            .unwrap();
+        let extended = CanId::Extended(0x7E8);
+        assert_eq!(
+            report.iter().map(|entry| entry.mid).collect::<Vec<_>>(),
+            [1, 2, 3, 0x21, 0x22]
+        );
+        assert_eq!(report[0].advertised_ecus, [ECU_A, extended]);
+        let MonitorBatchRead::Collected(no_data) = &report[0].read else {
+            panic!("expected collected NO DATA");
+        };
+        assert_eq!(no_data.len(), 2);
+        assert!(no_data.iter().all(|entry| entry.read == MonitorReadEvidence::AdapterNoData));
+        assert_eq!(report[1].advertised_ecus, [ECU_A]);
+        assert_eq!(report[2].advertised_ecus, [extended]);
+        assert_eq!(report[1].read, MonitorBatchRead::NotCollected);
+        assert_eq!(report[2].read, MonitorBatchRead::NotCollected);
+        let MonitorBatchRead::Collected(observed) = &report[3].read else {
+            panic!("expected collected monitor");
+        };
+        assert_eq!(report[3].advertised_ecus, [ECU_A]);
+        assert_eq!(observed[0].support, MonitorSupportEvidence::Advertised);
+        assert!(matches!(&observed[0].read, MonitorReadEvidence::Reported(records) if records[0].value_raw == 100));
+        assert_eq!(observed[1].read, MonitorReadEvidence::NotObserved);
+        assert!(report[4].advertised_ecus.is_empty());
+        let MonitorBatchRead::Collected(additional) = &report[4].read else {
+            panic!("expected unadvertised observation");
+        };
+        assert_eq!(additional[0].support, MonitorSupportEvidence::NotAdvertised);
+        assert_eq!(additional[1].support, MonitorSupportEvidence::PageNotObserved);
+        assert_eq!(inventory.reports_monitor(ECU_A, 0x22), Some(false));
+    }
+
+    #[test]
+    fn monitor_batch_rejects_invalid_or_duplicate_transactions_atomically() {
+        let inventory = MonitorInventory::from_initial_reply("7E8 06 46 00 80 00 00 01").unwrap();
+        let original = inventory.advertised_monitors();
+        assert_eq!(
+            inventory.correlate_batch(&[(1, "NO DATA"), (1, "")]),
+            Err(MonitorBatchError::DuplicateMid(1))
+        );
+        assert_eq!(
+            inventory.correlate_batch(&[(0x20, "NO DATA")]),
+            Err(MonitorBatchError::Transaction {
+                mid: 0x20,
+                source: Mode06ParseError::SupportBitmap(0x20),
+            })
+        );
+        assert_eq!(
+            inventory.correlate_batch(&[(1, "NO DATA"), (0x21, "7E8 03 7F 06 78")]),
+            Err(MonitorBatchError::Transaction {
+                mid: 0x21,
+                source: Mode06ParseError::NegativeResponse {
+                    ecu: ECU_A,
+                    code: 0x78,
+                },
+            })
+        );
+        assert_eq!(
+            inventory.correlate_batch(&[(1, "NO DATA"), (0x21, "")]),
+            Err(MonitorBatchError::Transaction {
+                mid: 0x21,
+                source: Mode06ParseError::Transport(IsoTpError::NoFrames),
+            })
+        );
+        assert_eq!(inventory.advertised_monitors(), original);
+        assert_eq!(inventory.next_base(), Some(0x20));
+    }
+
+    #[test]
+    fn monitor_batch_bounds_discovery_to_all_248_non_bitmap_positions() {
+        let mut inventory =
+            MonitorInventory::from_initial_reply("7E8 06 46 00 FF FF FF FF").unwrap();
+        for base in (0x20..=0xE0).step_by(0x20) {
+            inventory
+                .append_reply(&format!("7E8 06 46 {base:02X} FF FF FF FF"))
+                .unwrap();
+        }
+        let report = inventory.correlate_batch(&[]).unwrap();
+        let expected = (1..=u8::MAX)
+            .filter(|mid| mid & 0x1F != 0)
+            .collect::<Vec<_>>();
+        assert_eq!(report.len(), 248);
+        assert_eq!(report.iter().map(|entry| entry.mid).collect::<Vec<_>>(), expected);
+        assert!(report.iter().all(|entry| entry.advertised_ecus == [ECU_A]
+            && entry.read == MonitorBatchRead::NotCollected));
+        let oversized = vec![(1, "NO DATA"); 249];
+        assert_eq!(
+            inventory.correlate_batch(&oversized),
+            Err(MonitorBatchError::TooManyTransactions(249))
+        );
+        let all: Vec<_> = expected.into_iter().map(|mid| (mid, "NO DATA")).collect();
+        let collected = inventory.correlate_batch(&all).unwrap();
+        assert_eq!(collected.len(), 248);
+        assert!(collected.iter().all(|entry| matches!(&entry.read,
+            MonitorBatchRead::Collected(rows) if rows.len() == 1
+                && rows[0].read == MonitorReadEvidence::AdapterNoData)));
     }
 
     #[test]
