@@ -96,6 +96,118 @@ fn decode_payload(
     })
 }
 
+/// Monitor group labels for the explicitly selected historical 2011 layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IuprMonitor {
+    CatalystBank1,
+    CatalystBank2,
+    PrimaryOxygenBank1,
+    PrimaryOxygenBank2,
+    EgrOrVvt,
+    SecondaryAir,
+    Evap,
+    SecondaryOxygenBank1,
+    SecondaryOxygenBank2,
+    NmhcCatalyst,
+    NoxScrCatalyst,
+    NoxAdsorber,
+    ParticulateFilter,
+    ExhaustGasSensor,
+    BoostPressure,
+    FuelSystem,
+}
+
+const INFO08_MONITORS: [IuprMonitor; 9] = [
+    IuprMonitor::CatalystBank1,
+    IuprMonitor::CatalystBank2,
+    IuprMonitor::PrimaryOxygenBank1,
+    IuprMonitor::PrimaryOxygenBank2,
+    IuprMonitor::EgrOrVvt,
+    IuprMonitor::SecondaryAir,
+    IuprMonitor::Evap,
+    IuprMonitor::SecondaryOxygenBank1,
+    IuprMonitor::SecondaryOxygenBank2,
+];
+const INFO0B_MONITORS: [IuprMonitor; 8] = [
+    IuprMonitor::NmhcCatalyst,
+    IuprMonitor::NoxScrCatalyst,
+    IuprMonitor::NoxAdsorber,
+    IuprMonitor::ParticulateFilter,
+    IuprMonitor::ExhaustGasSensor,
+    IuprMonitor::EgrOrVvt,
+    IuprMonitor::BoostPressure,
+    IuprMonitor::FuelSystem,
+];
+
+/// One reported numerator/denominator pair, not a pass/fail result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IuprMonitorCounts {
+    pub monitor: IuprMonitor,
+    pub numerator: u16,
+    pub denominator: u16,
+}
+
+impl IuprMonitorCounts {
+    /// Arithmetic ratio only. Zero values do not establish monitor support.
+    /// No regulatory threshold is applied; zero denominator is undefined.
+    pub fn arithmetic_ratio(&self) -> Option<f64> {
+        counter_ratio(self.numerator, self.denominator)
+    }
+}
+
+/// A projection of the historical G8/G11 layout. The first two words are
+/// global counts, never a numerator/denominator pair. Omitted trailing
+/// groups remain absent rather than being synthesized as zero.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoricalIuprProfile {
+    pub ecu: CanId,
+    pub info_type: IuprInfoType,
+    pub general_denominator: u16,
+    pub ignition_cycles: u16,
+    pub monitors: Vec<IuprMonitorCounts>,
+}
+
+impl IuprCounters {
+    /// Interpret only the accepted lengths of the SAE J1979-DA OCT2011
+    /// G8/G11 layouts. The caller must establish profile applicability.
+    /// Revalidate the public raw fields; unsupported lengths return None.
+    /// No vehicle type, model year or monitor support is inferred.
+    pub fn historical_profile(&self) -> Option<HistoricalIuprProfile> {
+        let count = u8::try_from(self.counters.len()).ok()?;
+        if !self.info_type.accepts_count(count) {
+            return None;
+        }
+        let [general_denominator, ignition_cycles, pairs @ ..] = self.counters.as_slice() else {
+            return None;
+        };
+        let labels: &[IuprMonitor] = match self.info_type {
+            IuprInfoType::Info08 => &INFO08_MONITORS,
+            IuprInfoType::Info0B => &INFO0B_MONITORS,
+        };
+        let (pairs, remainder) = pairs.as_chunks::<2>();
+        if !remainder.is_empty() || pairs.len() > labels.len() {
+            return None;
+        }
+        let monitors = labels
+            .iter()
+            .copied()
+            .zip(pairs.iter().copied())
+            .map(|(monitor, [numerator, denominator])| IuprMonitorCounts {
+                monitor,
+                numerator,
+                denominator,
+            })
+            .collect();
+        Some(HistoricalIuprProfile {
+            ecu: self.ecu,
+            info_type: self.info_type,
+            general_denominator: *general_denominator,
+            ignition_cycles: *ignition_cycles,
+            monitors,
+        })
+    }
+}
+
 /// Independent observations for one ECU; no engine type is inferred from
 /// the presence or absence of either InfoType.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -412,6 +524,87 @@ mod tests {
                 A
             )))
         );
+    }
+
+    #[test]
+    fn historical_profiles_map_every_pair_without_inventing_optional_groups() {
+        use IuprMonitor::*;
+        let spark = [
+            CatalystBank1,
+            CatalystBank2,
+            PrimaryOxygenBank1,
+            PrimaryOxygenBank2,
+            EgrOrVvt,
+            SecondaryAir,
+            Evap,
+            SecondaryOxygenBank1,
+            SecondaryOxygenBank2,
+        ];
+        let compression = [
+            NmhcCatalyst,
+            NoxScrCatalyst,
+            NoxAdsorber,
+            ParticulateFilter,
+            ExhaustGasSensor,
+            EgrOrVvt,
+            BoostPressure,
+            FuelSystem,
+        ];
+        let compression_16 = SPARK_16.replace("49 08", "49 0B");
+        for (raw, info_type, expected) in [
+            (SPARK_16, IuprInfoType::Info08, &spark[..7]),
+            (SPARK_20, IuprInfoType::Info08, &spark[..]),
+            (compression_16.as_str(), IuprInfoType::Info0B, &compression[..7]),
+            (COMPRESSION_18, IuprInfoType::Info0B, &compression[..]),
+        ] {
+            let decoded = parse_can_iupr(raw, info_type).unwrap();
+            let profile = decoded[0].historical_profile().unwrap();
+            assert_eq!(profile.ecu, A);
+            assert_eq!(profile.info_type, info_type);
+            assert_eq!(profile.general_denominator, 0);
+            assert_eq!(profile.ignition_cycles, 1);
+            assert_eq!(profile.monitors.len(), expected.len());
+            for (index, (counts, label)) in profile.monitors.iter().zip(expected).enumerate() {
+                assert_eq!(counts.monitor, *label);
+                assert_eq!(counts.numerator, VALUES[2 + index * 2]);
+                assert_eq!(counts.denominator, VALUES[3 + index * 2]);
+            }
+        }
+    }
+
+    #[test]
+    fn historical_profile_revalidates_public_counter_lengths() {
+        for (info_type, invalid) in [
+            (IuprInfoType::Info08, [0, 15, 18, 21, 272]),
+            (IuprInfoType::Info0B, [0, 15, 20, 21, 272]),
+        ] {
+            for length in invalid {
+                let counters = IuprCounters {
+                    ecu: B,
+                    info_type,
+                    counters: vec![0; length],
+                };
+                assert!(counters.historical_profile().is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn historical_profile_ratios_are_arithmetic_not_monitor_verdicts() {
+        let mut counters = IuprCounters {
+            ecu: B,
+            info_type: IuprInfoType::Info08,
+            counters: vec![0; 16],
+        };
+        counters.counters[2..6].copy_from_slice(&[0, 5, 6, 4]);
+        counters.counters[6..10].copy_from_slice(&[u16::MAX, 1, 1, 0]);
+        let profile = counters.historical_profile().unwrap();
+        assert_eq!(profile.ecu, B);
+        assert_eq!(profile.monitors[0].arithmetic_ratio(), Some(0.0));
+        assert_eq!(profile.monitors[1].arithmetic_ratio(), Some(1.5));
+        assert_eq!(profile.monitors[2].arithmetic_ratio(), Some(65535.0));
+        assert_eq!(profile.monitors[3].arithmetic_ratio(), None);
+        assert_eq!(profile.monitors[4].arithmetic_ratio(), None);
     }
 
     #[test]
