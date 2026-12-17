@@ -554,7 +554,11 @@ mod tests {
         for (raw, info_type, expected) in [
             (SPARK_16, IuprInfoType::Info08, &spark[..7]),
             (SPARK_20, IuprInfoType::Info08, &spark[..]),
-            (compression_16.as_str(), IuprInfoType::Info0B, &compression[..7]),
+            (
+                compression_16.as_str(),
+                IuprInfoType::Info0B,
+                &compression[..7],
+            ),
             (COMPRESSION_18, IuprInfoType::Info0B, &compression[..]),
         ] {
             let decoded = parse_can_iupr(raw, info_type).unwrap();
