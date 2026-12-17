@@ -2,6 +2,8 @@
 //! Lengths follow the historical SAE J1979-DA OCT2011 profile (G8/G11).
 //! No live requests, monitor support inference or compliance verdict.
 
+use std::collections::BTreeMap;
+
 use crate::isotp::{parse_elm_classic_can_reply, CanId, IsoTpError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +93,81 @@ fn decode_payload(
         ecu,
         info_type,
         counters: words.iter().copied().map(u16::from_be_bytes).collect(),
+    })
+}
+
+/// Independent observations for one ECU; no engine type is inferred from
+/// the presence or absence of either InfoType.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IuprObservation {
+    pub ecu: CanId,
+    pub info08: Option<Vec<u16>>,
+    pub info0b: Option<Vec<u16>>,
+}
+
+/// Adapter-wide NO DATA flags are distinct from an individual ECU not
+/// responding. A report containing neither InfoType invents no ECUs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IuprObservationReport {
+    pub info08_adapter_no_data: bool,
+    pub info0b_adapter_no_data: bool,
+    pub ecus: Vec<IuprObservation>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum IuprObservationError {
+    #[error("Mode 09 InfoType 08 transaction: {0}")]
+    Info08(IuprError),
+    #[error("Mode 09 InfoType 0B transaction: {0}")]
+    Info0B(IuprError),
+}
+
+/// Combine two already collected transactions from the same vehicle,
+/// session and addressing profile. The caller establishes provenance.
+/// Preserve each InfoType independently, with original counter order;
+/// do not compare or combine their counters or infer monitor support.
+/// Malformed or negative responses reject the report, never yielding
+/// partial success. An isolated adapter NO DATA is an observation.
+pub fn collect_can_iupr_observations(
+    info08_raw: &str,
+    info0b_raw: &str,
+) -> Result<IuprObservationReport, IuprObservationError> {
+    let (info08, info08_adapter_no_data) = match parse_can_iupr(info08_raw, IuprInfoType::Info08) {
+        Ok(records) => (records, false),
+        Err(IuprError::NoData) => (Vec::new(), true),
+        Err(error) => return Err(IuprObservationError::Info08(error)),
+    };
+    let (info0b, info0b_adapter_no_data) = match parse_can_iupr(info0b_raw, IuprInfoType::Info0B) {
+        Ok(records) => (records, false),
+        Err(IuprError::NoData) => (Vec::new(), true),
+        Err(error) => return Err(IuprObservationError::Info0B(error)),
+    };
+    let mut ecus: BTreeMap<CanId, IuprObservation> = info08
+        .into_iter()
+        .map(|record| {
+            (
+                record.ecu,
+                IuprObservation {
+                    ecu: record.ecu,
+                    info08: Some(record.counters),
+                    info0b: None,
+                },
+            )
+        })
+        .collect();
+    for record in info0b {
+        ecus.entry(record.ecu)
+            .or_insert(IuprObservation {
+                ecu: record.ecu,
+                info08: None,
+                info0b: None,
+            })
+            .info0b = Some(record.counters);
+    }
+    Ok(IuprObservationReport {
+        info08_adapter_no_data,
+        info0b_adapter_no_data,
+        ecus: ecus.into_values().collect(),
     })
 }
 
@@ -258,6 +335,81 @@ mod tests {
                 Err(IuprError::Transport(error))
             );
         }
+    }
+
+    #[test]
+    fn observations_preserve_profiles_and_can_width() {
+        let extended = SPARK_20.replace("7E8", "000007E8");
+        let info08 = format!("{extended}\r{SPARK_16}");
+        let other = COMPRESSION_18.replace("7E8", "7E9");
+        let info0b = format!("{other}\r{COMPRESSION_18}");
+        let report = collect_can_iupr_observations(&info08, &info0b).unwrap();
+        assert!(!report.info08_adapter_no_data);
+        assert!(!report.info0b_adapter_no_data);
+        assert_eq!(report.ecus.len(), 3);
+        assert_eq!(report.ecus[0].ecu, A);
+        assert_eq!(report.ecus[0].info08.as_deref(), Some(&VALUES[..16]));
+        assert_eq!(report.ecus[0].info0b.as_deref(), Some(&VALUES[..18]));
+        assert_eq!(report.ecus[1].ecu, CanId::Standard(0x7E9));
+        assert_eq!(report.ecus[1].info08, None);
+        assert_eq!(report.ecus[1].info0b.as_deref(), Some(&VALUES[..18]));
+        assert_eq!(report.ecus[2].ecu, B);
+        assert_eq!(report.ecus[2].info08.as_deref(), Some(&VALUES[..20]));
+        assert_eq!(report.ecus[2].info0b, None);
+    }
+
+    #[test]
+    fn observations_keep_no_data_distinct_from_ecu_silence() {
+        for raw in ["NO DATA", " NODATA\r\n"] {
+            let report = collect_can_iupr_observations(SPARK_16, raw).unwrap();
+            assert!(!report.info08_adapter_no_data);
+            assert!(report.info0b_adapter_no_data);
+            assert_eq!(report.ecus.len(), 1);
+            assert_eq!(report.ecus[0].info08.as_deref(), Some(&VALUES[..16]));
+            assert_eq!(report.ecus[0].info0b, None);
+            let report = collect_can_iupr_observations(raw, COMPRESSION_18).unwrap();
+            assert!(report.info08_adapter_no_data);
+            assert!(!report.info0b_adapter_no_data);
+            assert_eq!(report.ecus.len(), 1);
+            assert_eq!(report.ecus[0].info08, None);
+            assert_eq!(report.ecus[0].info0b.as_deref(), Some(&VALUES[..18]));
+            let report = collect_can_iupr_observations(raw, raw).unwrap();
+            assert!(report.info08_adapter_no_data && report.info0b_adapter_no_data);
+            assert!(report.ecus.is_empty());
+        }
+    }
+
+    #[test]
+    fn observations_reject_invalid_transactions_without_partial_report() {
+        assert_eq!(
+            collect_can_iupr_observations("", COMPRESSION_18),
+            Err(IuprObservationError::Info08(IuprError::Transport(
+                IsoTpError::NoFrames
+            )))
+        );
+        assert_eq!(
+            collect_can_iupr_observations(SPARK_16, "7E8 03 7F 09 78"),
+            Err(IuprObservationError::Info0B(IuprError::NegativeResponse {
+                ecu: A,
+                code: 0x78,
+            }))
+        );
+        let mixed = format!("{COMPRESSION_18}\rNO DATA");
+        assert!(matches!(
+            collect_can_iupr_observations(SPARK_16, &mixed),
+            Err(IuprObservationError::Info0B(IuprError::Transport(_)))
+        ));
+        let oversized = format!("{}NO DATA", " ".repeat(64 * 1024));
+        assert_eq!(
+            collect_can_iupr_observations(&oversized, "NO DATA"),
+            Err(IuprObservationError::Info08(IuprError::Transport(
+                IsoTpError::ReplyTooLarge
+            )))
+        );
+        assert_eq!(
+            collect_can_iupr_observations(SPARK_16, SPARK_16),
+            Err(IuprObservationError::Info0B(IuprError::UnexpectedResponse(A)))
+        );
     }
 
     #[test]
