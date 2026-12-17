@@ -1065,8 +1065,14 @@ mod tests {
         let initial = "7E8 06 46 00 80 00 00 01\r7E9 06 46 00 00 00 00";
         let mut inventory = MonitorInventory::from_initial_reply(initial).unwrap();
         for raw in ["NO DATA", " NODATA\r\n"] {
-            assert_eq!(parse_can_monitor_results(raw, 1), Err(Mode06ParseError::NoData));
-            assert_eq!(parse_can_monitor_support(raw, 0), Err(Mode06ParseError::NoData));
+            assert_eq!(
+                parse_can_monitor_results(raw, 1),
+                Err(Mode06ParseError::NoData)
+            );
+            assert_eq!(
+                parse_can_monitor_support(raw, 0),
+                Err(Mode06ParseError::NoData)
+            );
             assert!(matches!(
                 MonitorInventory::from_initial_reply(raw),
                 Err(MonitorDiscoveryError::Parse(Mode06ParseError::NoData))
