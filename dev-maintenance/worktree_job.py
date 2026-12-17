@@ -34,6 +34,12 @@ def run(repo, commit, command, parent=None):
         if os.name == "posix" and result.returncode < 0:
             print(f"Retained interrupted worktree: {worktree}", file=sys.stderr)
             return 128 - result.returncode
+        # With ctime checks disabled, a same-size modification with an
+        # unchanged mtime can evade both status and non-forced removal.
+        if git(worktree, "config", "--type=bool", "--default=true", "--get",
+               "core.trustctime").strip() != b"true":
+            print(f"Retained worktree (ctime checks disabled): {worktree}", file=sys.stderr)
+            return result.returncode or 1
         head = git(worktree, "rev-parse", "HEAD").strip()
         branch = git(worktree, "rev-parse", "--abbrev-ref", "HEAD").strip()
         changes = git(worktree, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored", "--ignore-submodules=none")
