@@ -66,6 +66,74 @@ fn parse_records<const N: usize>(
         .collect()
 }
 
+/// Initial Mode 09 InfoType support page reported by one ECU.
+/// A cleared bit is evidence only for this ECU and this observed page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InfoTypeSupport {
+    pub ecu: CanId,
+    bitmap: [u8; 4],
+}
+
+impl InfoTypeSupport {
+    pub fn bitmap(&self) -> [u8; 4] {
+        self.bitmap
+    }
+
+    /// The initial page covers data InfoTypes 01 through 1F.
+    /// 20 is a continuation marker; later or unqueried types are unknown.
+    pub fn reports_info_type(&self, info_type: u8) -> Option<bool> {
+        if !(1..0x20).contains(&info_type) {
+            return None;
+        }
+        let bitmap = u32::from_be_bytes(self.bitmap);
+        Some(bitmap & (1u32 << (32 - info_type)) != 0)
+    }
+
+    /// This marker alone proves nothing about individual later InfoTypes.
+    pub fn next_page_advertised(&self) -> bool {
+        self.bitmap[3] & 1 != 0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum InfoTypeSupportError {
+    #[error("ISO-TP vehicle information support reply: {0}")]
+    Transport(#[from] IsoTpError),
+    #[error("Adapter explicitly reported no vehicle information data")]
+    NoData,
+    #[error("Unexpected vehicle information support response from {0:?}")]
+    UnexpectedResponse(CanId),
+    #[error("Negative Mode 09 response from {ecu:?}: {code:#04x}")]
+    NegativeResponse { ecu: CanId, code: u8 },
+    #[error("Invalid vehicle information support bitmap from {0:?}")]
+    InvalidLength(CanId),
+}
+
+/// Decode collected replies to 0900, without issuing any adapter command.
+/// Do not combine different ECUs' bitmaps or infer support from silence.
+pub fn parse_can_info_type_support(raw: &str) -> Result<Vec<InfoTypeSupport>, InfoTypeSupportError> {
+    if matches!(raw.trim_ascii(), "NO DATA" | "NODATA") {
+        return Err(InfoTypeSupportError::NoData);
+    }
+    parse_elm_classic_can_reply(raw)?
+        .iter()
+        .map(|reply| {
+            let ecu = reply.ecu;
+            match reply.payload.as_slice() {
+                [0x7F, 0x09, code] => {
+                    Err(InfoTypeSupportError::NegativeResponse { ecu, code: *code })
+                }
+                [0x49, 0x00, a, b, c, d] => Ok(InfoTypeSupport {
+                    ecu,
+                    bitmap: [*a, *b, *c, *d],
+                }),
+                [0x49, 0x00, ..] => Err(InfoTypeSupportError::InvalidLength(ecu)),
+                _ => Err(InfoTypeSupportError::UnexpectedResponse(ecu)),
+            }
+        })
+        .collect()
+}
+
 /// An ECU name reported through Mode 09 InfoType 0A, not verified identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EcuName {
