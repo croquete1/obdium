@@ -86,6 +86,31 @@ class WorktreeTests(unittest.TestCase):
                 self.assertEqual(len(retained), 1)
                 self.assertEqual((retained.pop() / "tracked").read_text(), "original")
 
+    def test_relaxed_ctime_preserves_same_size_modified_file(self):
+        m.git(self.repo, "config", "core.trustctime", "false")
+        code = (
+            "import os,subprocess; from pathlib import Path; "
+            "p=Path('tracked'); os.utime(p,(1000000000,1000000000)); "
+            "subprocess.check_call(['git','update-index','--refresh']); "
+            "s=p.stat(); p.write_text('modified'); "
+            "os.utime(p,ns=(s.st_atime_ns,s.st_mtime_ns))"
+        )
+        self.assertEqual(self.run_code(code), 1)
+        retained = list(self.pool.glob("*/checkout"))
+        self.assertEqual(len(retained), 1)
+        self.assertEqual((retained[0] / "tracked").read_text(), "modified")
+        self.assertEqual((self.repo / "tracked").read_text(), "original")
+
+    def test_relaxed_ctime_retains_clean_worktree(self):
+        m.git(self.repo, "config", "core.trustctime", "no")
+        self.assertEqual(self.run_code("raise SystemExit(7)"), 7)
+        self.assertEqual(len(list(self.pool.glob("*/checkout"))), 1)
+
+    def test_explicit_trusted_ctime_allows_clean_removal(self):
+        m.git(self.repo, "config", "core.trustctime", "true")
+        self.assertEqual(self.run_code("pass"), 0)
+        self.assertEqual(list(self.pool.iterdir()), [])
+
     def test_new_commit_preserved(self):
         code = "import subprocess; subprocess.check_call(['git','commit','--allow-empty','-qm','new'])"
         self.assertEqual(self.run_code(code), 1)
