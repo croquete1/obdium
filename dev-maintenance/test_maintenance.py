@@ -125,6 +125,53 @@ class MaintenanceTests(unittest.TestCase):
                 self.assertEqual(self.simulate_windows_exit(status), status)
                 self.assertEqual(list(self.root.iterdir()), [])
 
+    @unittest.skipUnless(sys.platform == "win32", "Native Windows process exit status required")
+    def test_native_windows_uncertain_exit_retains_managed_data(self):
+        # Exercise the actual subprocess boundary rather than a mocked
+        # CompletedProcess. ExitProcess emits an exact 32-bit status without
+        # causing a real access violation or launching an interactive dialog.
+        code = (
+            "import ctypes,os,pathlib,sys; "
+            "root=pathlib.Path(os.environ['DEV_MAINT_TASK_DIR']); "
+            "(root/'payload').write_text('keep'); "
+            "ctypes.windll.kernel32.ExitProcess(ctypes.c_uint32(int(sys.argv[1])))"
+        )
+        for disposable in (False, True):
+            for status in (0x80000000, 0xC000013A, 0xC0000005, 0xFFFFFFFF):
+                with self.subTest(disposable=disposable, status=status):
+                    before = set(self.root.iterdir())
+                    result = m.run_job(
+                        self.root, [sys.executable, "-B", "-c", code, str(status)],
+                        disposable_build=disposable,
+                    )
+                    self.assertEqual(result, status)
+                    retained = set(self.root.iterdir()) - before
+                    self.assertEqual(len(retained), 1)
+                    job = retained.pop()
+                    self.assertFalse((job / "ready").exists())
+                    row = next(r for r in m.cleanup(self.root, True) if r["job"] == job.name)
+                    self.assertEqual(row["status"], "retained")
+                    self.assertEqual(row["reason"], "unconfirmed")
+                    self.assertEqual((job / "temp" / "payload").read_text(), "keep")
+
+    @unittest.skipUnless(sys.platform == "win32", "Native Windows process exit status required")
+    def test_native_windows_normal_exit_still_cleans_managed_data(self):
+        code = (
+            "import ctypes,os,pathlib,sys; "
+            "root=pathlib.Path(os.environ['DEV_MAINT_TASK_DIR']); "
+            "(root/'payload').write_text('temporary'); "
+            "ctypes.windll.kernel32.ExitProcess(ctypes.c_uint32(int(sys.argv[1])))"
+        )
+        for disposable in (False, True):
+            for status in (0, 7, 143, 0x7FFFFFFF):
+                with self.subTest(disposable=disposable, status=status):
+                    result = m.run_job(
+                        self.root, [sys.executable, "-B", "-c", code, str(status)],
+                        disposable_build=disposable,
+                    )
+                    self.assertEqual(result, status)
+                    self.assertEqual(list(self.root.iterdir()), [])
+
     def test_interruption_retains_data(self):
         with patch.object(m.subprocess, "run", side_effect=KeyboardInterrupt):
             with self.assertRaises(KeyboardInterrupt):
