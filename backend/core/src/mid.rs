@@ -996,8 +996,14 @@ mod tests {
             assert_eq!(records[0].ecu, observations[index].ecu);
             assert_eq!(records[0].value_raw, value);
         }
-        assert_eq!(inventory.reports_monitor(CanId::Standard(0x7EA), 0x21), Some(false));
-        assert_eq!(inventory.reports_monitor(CanId::Extended(0x7EB), 0x21), None);
+        assert_eq!(
+            inventory.reports_monitor(CanId::Standard(0x7EA), 0x21),
+            Some(false)
+        );
+        assert_eq!(
+            inventory.reports_monitor(CanId::Extended(0x7EB), 0x21),
+            None
+        );
     }
 
     #[test]
@@ -1036,8 +1042,7 @@ mod tests {
 
     #[test]
     fn invalid_monitor_transaction_does_not_create_absence_or_modify_inventory() {
-        let inventory =
-            MonitorInventory::from_initial_reply("7E8 06 46 00 00 00 00 01").unwrap();
+        let inventory = MonitorInventory::from_initial_reply("7E8 06 46 00 00 00 00 01").unwrap();
         assert_eq!(
             inventory.correlate_results("", 0x21),
             Err(Mode06ParseError::Transport(IsoTpError::NoFrames))
