@@ -2,7 +2,7 @@
 //! Lengths follow the historical SAE J1979-DA OCT2011 profile (G8/G11).
 //! No live requests, monitor support inference or compliance verdict.
 
-use std::collections::{BTreeMap, btree_map::Entry};
+use std::collections::{btree_map::Entry, BTreeMap};
 
 use crate::isotp::{parse_elm_classic_can_reply, CanId, IsoTpError};
 
