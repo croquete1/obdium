@@ -2,9 +2,21 @@
 //! Lengths follow the historical SAE J1979-DA OCT2011 profile (G8/G11).
 //! No live requests, monitor support inference or compliance verdict.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, btree_map::Entry};
 
 use crate::isotp::{parse_elm_classic_can_reply, CanId, IsoTpError};
+
+// Match the existing ISO-TP responder limit per collected transaction.
+// A report combines two independent transactions, so their union may be larger.
+const MAX_TRANSACTION_ECUS: usize = 32;
+const MAX_REPORT_ECUS: usize = 2 * MAX_TRANSACTION_ECUS;
+
+fn valid_ecu(ecu: CanId) -> bool {
+    match ecu {
+        CanId::Standard(id) => id <= 0x7ff,
+        CanId::Extended(id) => id <= 0x1fff_ffff,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IuprInfoType {
@@ -170,7 +182,7 @@ pub struct HistoricalIuprProfile {
 impl IuprCounters {
     /// Interpret only the accepted lengths of the SAE J1979-DA OCT2011
     /// G8/G11 layouts. The caller must establish profile applicability.
-    /// Revalidate the public raw fields; unsupported lengths return None.
+    /// Revalidate public addresses and counter lengths; invalid fields return None.
     /// No vehicle type, model year or monitor support is inferred.
     pub fn historical_profile(&self) -> Option<HistoricalIuprProfile> {
         project_historical_profile(self.ecu, self.info_type, &self.counters)
@@ -182,6 +194,9 @@ fn project_historical_profile(
     info_type: IuprInfoType,
     counters: &[u16],
 ) -> Option<HistoricalIuprProfile> {
+    if !valid_ecu(ecu) {
+        return None;
+    }
     let count = u8::try_from(counters.len()).ok()?;
     if !info_type.accepts_count(count) {
         return None;
@@ -268,6 +283,10 @@ pub enum IuprProjectionError {
     },
     #[error("Adapter NO DATA conflicts with {info_type:?} counters from {ecu:?}")]
     ConflictingNoData { ecu: CanId, info_type: IuprInfoType },
+    #[error("Too many ECUs in IUPR report: {0}")]
+    TooManyEcus(usize),
+    #[error("Too many responding ECUs for {0:?}")]
+    TooManyResponders(IuprInfoType),
     #[error("Invalid CAN identifier in IUPR report: {0:?}")]
     InvalidEcu(CanId),
     #[error("Duplicate ECU in IUPR report: {0:?}")]
@@ -284,19 +303,20 @@ impl IuprObservationReport {
     /// Revalidate address widths, counts and report consistency atomically.
     /// The caller still establishes session provenance and profile applicability.
     pub fn historical_profiles(&self) -> Result<HistoricalIuprReport, IuprProjectionError> {
+        if self.ecus.len() > MAX_REPORT_ECUS {
+            return Err(IuprProjectionError::TooManyEcus(self.ecus.len()));
+        }
         let mut ecus = BTreeMap::new();
-        let mut observed08 = false;
-        let mut observed0b = false;
+        let mut observed08 = 0;
+        let mut observed0b = 0;
         for observation in &self.ecus {
             let ecu = observation.ecu;
-            if matches!(ecu, CanId::Standard(id) if id > 0x7ff)
-                || matches!(ecu, CanId::Extended(id) if id > 0x1fff_ffff)
-            {
+            if !valid_ecu(ecu) {
                 return Err(IuprProjectionError::InvalidEcu(ecu));
             }
-            if ecus.contains_key(&ecu) {
+            let Entry::Vacant(entry) = ecus.entry(ecu) else {
                 return Err(IuprProjectionError::DuplicateEcu(ecu));
-            }
+            };
             if observation.info08.is_none() && observation.info0b.is_none() {
                 return Err(IuprProjectionError::MissingCounters(ecu));
             }
@@ -325,23 +345,26 @@ impl IuprObservationReport {
                 observation.info0b.as_deref(),
                 self.info0b_adapter_no_data,
             )?;
-            observed08 |= info08.is_some();
-            observed0b |= info0b.is_some();
-            ecus.insert(
+            observed08 += usize::from(info08.is_some());
+            observed0b += usize::from(info0b.is_some());
+            if observed08 > MAX_TRANSACTION_ECUS {
+                return Err(IuprProjectionError::TooManyResponders(IuprInfoType::Info08));
+            }
+            if observed0b > MAX_TRANSACTION_ECUS {
+                return Err(IuprProjectionError::TooManyResponders(IuprInfoType::Info0B));
+            }
+            entry.insert(HistoricalIuprObservation {
                 ecu,
-                HistoricalIuprObservation {
-                    ecu,
-                    info08,
-                    info0b,
-                },
-            );
+                info08,
+                info0b,
+            });
         }
-        if !observed08 && !self.info08_adapter_no_data {
+        if observed08 == 0 && !self.info08_adapter_no_data {
             return Err(IuprProjectionError::MissingTransaction(
                 IuprInfoType::Info08,
             ));
         }
-        if !observed0b && !self.info0b_adapter_no_data {
+        if observed0b == 0 && !self.info0b_adapter_no_data {
             return Err(IuprProjectionError::MissingTransaction(
                 IuprInfoType::Info0B,
             ));
@@ -820,6 +843,74 @@ mod tests {
                 invalid.historical_profiles(),
                 Err(IuprProjectionError::InvalidEcu(ecu))
             );
+        }
+    }
+
+    #[test]
+    fn individual_projection_checks_can_width() {
+        for ecu in [CanId::Standard(0x7ff), CanId::Extended(0x1fff_ffff)] {
+            let raw = IuprCounters {
+                ecu,
+                info_type: IuprInfoType::Info08,
+                counters: vec![0; 16],
+            };
+            assert_eq!(raw.historical_profile().unwrap().ecu, ecu);
+        }
+        for ecu in [CanId::Standard(0x800), CanId::Extended(0x2000_0000)] {
+            let raw = IuprCounters {
+                ecu,
+                info_type: IuprInfoType::Info08,
+                counters: vec![0; 16],
+            };
+            assert!(raw.historical_profile().is_none());
+        }
+    }
+
+    #[test]
+    fn report_projection_limits_each_transaction_and_the_union() {
+        // Derive genuine parsed transactions with disjoint ECU identities.
+        let transaction = |raw: &str, start: u16, count: u16| {
+            (start..start + count)
+                .map(|id| raw.replace("7E8", &format!("{id:03X}")))
+                .collect::<Vec<_>>()
+                .join("\r")
+        };
+        let info08 = transaction(SPARK_16, 0x700, 32);
+        let info0b = transaction(COMPRESSION_18, 0x740, 32);
+        let valid = collect_can_iupr_observations(&info08, &info0b).unwrap();
+        assert_eq!(valid.ecus.len(), 64);
+        assert_eq!(valid.historical_profiles().unwrap().ecus.len(), 64);
+
+        let mut oversized = valid.clone();
+        oversized.ecus.push(IuprObservation {
+            ecu: CanId::Standard(0x780),
+            info08: Some(vec![0; 16]),
+            info0b: None,
+        });
+        assert_eq!(
+            oversized.historical_profiles(),
+            Err(IuprProjectionError::TooManyEcus(65))
+        );
+        let mut invalid = valid.clone();
+        invalid.ecus[32].info08 = Some(vec![0; 16]);
+        assert_eq!(
+            invalid.historical_profiles(),
+            Err(IuprProjectionError::TooManyResponders(IuprInfoType::Info08))
+        );
+        let mut invalid = valid.clone();
+        invalid.ecus[0].info0b = Some(vec![0; 16]);
+        assert_eq!(
+            invalid.historical_profiles(),
+            Err(IuprProjectionError::TooManyResponders(IuprInfoType::Info0B))
+        );
+        for (raw, info_type) in [
+            (transaction(SPARK_16, 0x700, 33), IuprInfoType::Info08),
+            (transaction(COMPRESSION_18, 0x740, 33), IuprInfoType::Info0B),
+        ] {
+            assert!(matches!(
+                parse_can_iupr(&raw, info_type),
+                Err(IuprError::Transport(_))
+            ));
         }
     }
 
