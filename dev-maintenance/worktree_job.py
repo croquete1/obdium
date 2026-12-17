@@ -34,6 +34,9 @@ def run(repo, commit, command, parent=None):
         if os.name == "posix" and result.returncode < 0:
             print(f"Retained interrupted worktree: {worktree}", file=sys.stderr)
             return 128 - result.returncode
+        if sys.platform == "win32" and 0x80000000 <= result.returncode <= 0xFFFFFFFF:
+            print(f"Retained uncertain Windows worktree: {worktree}", file=sys.stderr)
+            return result.returncode
         # With ctime checks disabled, a same-size modification with an
         # unchanged mtime can evade both status and non-forced removal.
         if git(worktree, "config", "--type=bool", "--default=true", "--get",
