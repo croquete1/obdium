@@ -459,10 +459,7 @@ mod tests {
 
     #[test]
     fn identification_retains_missing_conflicting_and_additional_responders() {
-        let support = concat!(
-            "7E8 06 49 00 00 00 00 00\r",
-            "7E9 06 49 00 00 40 00 00"
-        );
+        let support = concat!("7E8 06 49 00 00 00 00 00\r", "7E9 06 49 00 00 40 00 00");
         let extended = NAME_A.replace("7E8", "000007E8");
         let raw = format!("{NAME_A}\r{extended}");
         let evidence = correlate_can_ecu_identification(support, &raw).unwrap();
@@ -523,14 +520,15 @@ mod tests {
         let negative = format!("{NAME_A}\r7E9 03 7F 09 78");
         assert_eq!(
             correlate_can_ecu_identification(support, &negative),
-            Err(EcuIdentificationError::Name(EcuNameError::NegativeResponse {
-                ecu: B,
-                code: 0x78,
-            }))
+            Err(EcuIdentificationError::Name(
+                EcuNameError::NegativeResponse { ecu: B, code: 0x78 }
+            ))
         );
         assert_eq!(
             correlate_can_ecu_identification("NO DATA", NAME_A),
-            Err(EcuIdentificationError::Support(InfoTypeSupportError::NoData))
+            Err(EcuIdentificationError::Support(
+                InfoTypeSupportError::NoData
+            ))
         );
     }
 
