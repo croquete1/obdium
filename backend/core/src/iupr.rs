@@ -173,39 +173,47 @@ impl IuprCounters {
     /// Revalidate the public raw fields; unsupported lengths return None.
     /// No vehicle type, model year or monitor support is inferred.
     pub fn historical_profile(&self) -> Option<HistoricalIuprProfile> {
-        let count = u8::try_from(self.counters.len()).ok()?;
-        if !self.info_type.accepts_count(count) {
-            return None;
-        }
-        let [general_denominator, ignition_cycles, pairs @ ..] = self.counters.as_slice() else {
-            return None;
-        };
-        let labels: &[IuprMonitor] = match self.info_type {
-            IuprInfoType::Info08 => &INFO08_MONITORS,
-            IuprInfoType::Info0B => &INFO0B_MONITORS,
-        };
-        let (pairs, remainder) = pairs.as_chunks::<2>();
-        if !remainder.is_empty() || pairs.len() > labels.len() {
-            return None;
-        }
-        let monitors = labels
-            .iter()
-            .copied()
-            .zip(pairs.iter().copied())
-            .map(|(monitor, [numerator, denominator])| IuprMonitorCounts {
-                monitor,
-                numerator,
-                denominator,
-            })
-            .collect();
-        Some(HistoricalIuprProfile {
-            ecu: self.ecu,
-            info_type: self.info_type,
-            general_denominator: *general_denominator,
-            ignition_cycles: *ignition_cycles,
-            monitors,
-        })
+        project_historical_profile(self.ecu, self.info_type, &self.counters)
     }
+}
+
+fn project_historical_profile(
+    ecu: CanId,
+    info_type: IuprInfoType,
+    counters: &[u16],
+) -> Option<HistoricalIuprProfile> {
+    let count = u8::try_from(counters.len()).ok()?;
+    if !info_type.accepts_count(count) {
+        return None;
+    }
+    let [general_denominator, ignition_cycles, pairs @ ..] = counters else {
+        return None;
+    };
+    let labels: &[IuprMonitor] = match info_type {
+        IuprInfoType::Info08 => &INFO08_MONITORS,
+        IuprInfoType::Info0B => &INFO0B_MONITORS,
+    };
+    let (pairs, remainder) = pairs.as_chunks::<2>();
+    if !remainder.is_empty() || pairs.len() > labels.len() {
+        return None;
+    }
+    let monitors = labels
+        .iter()
+        .copied()
+        .zip(pairs.iter().copied())
+        .map(|(monitor, [numerator, denominator])| IuprMonitorCounts {
+            monitor,
+            numerator,
+            denominator,
+        })
+        .collect();
+    Some(HistoricalIuprProfile {
+        ecu,
+        info_type,
+        general_denominator: *general_denominator,
+        ignition_cycles: *ignition_cycles,
+        monitors,
+    })
 }
 
 /// Independent observations for one ECU; no engine type is inferred from
@@ -232,6 +240,107 @@ pub enum IuprObservationError {
     Info08(IuprError),
     #[error("Mode 09 InfoType 0B transaction: {0}")]
     Info0B(IuprError),
+}
+
+/// Historical monitor evidence for one ECU, with each InfoType independent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoricalIuprObservation {
+    pub ecu: CanId,
+    pub info08: Option<HistoricalIuprProfile>,
+    pub info0b: Option<HistoricalIuprProfile>,
+}
+
+/// Typed projection for a consumer that needs named monitor groups.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoricalIuprReport {
+    pub info08_adapter_no_data: bool,
+    pub info0b_adapter_no_data: bool,
+    pub ecus: Vec<HistoricalIuprObservation>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum IuprProjectionError {
+    #[error("Invalid historical counter count {count} for {info_type:?} from {ecu:?}")]
+    InvalidCount {
+        ecu: CanId,
+        info_type: IuprInfoType,
+        count: usize,
+    },
+    #[error("Adapter NO DATA conflicts with {info_type:?} counters from {ecu:?}")]
+    ConflictingNoData { ecu: CanId, info_type: IuprInfoType },
+    #[error("Invalid CAN identifier in IUPR report: {0:?}")]
+    InvalidEcu(CanId),
+    #[error("Duplicate ECU in IUPR report: {0:?}")]
+    DuplicateEcu(CanId),
+    #[error("No counters for ECU {0:?}")]
+    MissingCounters(CanId),
+    #[error("No transaction evidence for {0:?}")]
+    MissingTransaction(IuprInfoType),
+}
+
+impl IuprObservationReport {
+    /// Explicitly select the historical G8/G11 projection. Preserve missing
+    /// observations and adapter-wide NO DATA without synthesizing counters.
+    /// Revalidate address widths, counts and report consistency atomically.
+    /// The caller still establishes session provenance and profile applicability.
+    pub fn historical_profiles(&self) -> Result<HistoricalIuprReport, IuprProjectionError> {
+        let mut ecus = BTreeMap::new();
+        let mut observed08 = false;
+        let mut observed0b = false;
+        for observation in &self.ecus {
+            let ecu = observation.ecu;
+            if matches!(ecu, CanId::Standard(id) if id > 0x7ff)
+                || matches!(ecu, CanId::Extended(id) if id > 0x1fff_ffff)
+            {
+                return Err(IuprProjectionError::InvalidEcu(ecu));
+            }
+            if ecus.contains_key(&ecu) {
+                return Err(IuprProjectionError::DuplicateEcu(ecu));
+            }
+            if observation.info08.is_none() && observation.info0b.is_none() {
+                return Err(IuprProjectionError::MissingCounters(ecu));
+            }
+            let project = |info_type, counters: Option<&[u16]>, no_data: bool| {
+                let Some(counters) = counters else {
+                    return Ok(None);
+                };
+                if no_data {
+                    return Err(IuprProjectionError::ConflictingNoData { ecu, info_type });
+                }
+                project_historical_profile(ecu, info_type, counters)
+                    .map(Some)
+                    .ok_or(IuprProjectionError::InvalidCount {
+                        ecu,
+                        info_type,
+                        count: counters.len(),
+                    })
+            };
+            let info08 = project(
+                IuprInfoType::Info08,
+                observation.info08.as_deref(),
+                self.info08_adapter_no_data,
+            )?;
+            let info0b = project(
+                IuprInfoType::Info0B,
+                observation.info0b.as_deref(),
+                self.info0b_adapter_no_data,
+            )?;
+            observed08 |= info08.is_some();
+            observed0b |= info0b.is_some();
+            ecus.insert(ecu, HistoricalIuprObservation { ecu, info08, info0b });
+        }
+        if !observed08 && !self.info08_adapter_no_data {
+            return Err(IuprProjectionError::MissingTransaction(IuprInfoType::Info08));
+        }
+        if !observed0b && !self.info0b_adapter_no_data {
+            return Err(IuprProjectionError::MissingTransaction(IuprInfoType::Info0B));
+        }
+        Ok(HistoricalIuprReport {
+            info08_adapter_no_data: self.info08_adapter_no_data,
+            info0b_adapter_no_data: self.info0b_adapter_no_data,
+            ecus: ecus.into_values().collect(),
+        })
+    }
 }
 
 /// Combine two already collected transactions from the same vehicle,
@@ -609,6 +718,96 @@ mod tests {
         assert_eq!(profile.monitors[2].arithmetic_ratio(), Some(65535.0));
         assert_eq!(profile.monitors[3].arithmetic_ratio(), None);
         assert_eq!(profile.monitors[4].arithmetic_ratio(), None);
+    }
+
+    #[test]
+    fn report_projection_preserves_ecu_width_and_independent_profiles() {
+        let extended = SPARK_20.replace("7E8", "000007E8");
+        let report =
+            collect_can_iupr_observations(&format!("{extended}\r{SPARK_16}"), COMPRESSION_18)
+                .unwrap();
+        let projected = report.historical_profiles().unwrap();
+        assert_eq!(projected.ecus.len(), 2);
+        assert_eq!(projected.ecus[0].ecu, A);
+        let a = &projected.ecus[0];
+        let spark = a.info08.as_ref().unwrap();
+        let compression = a.info0b.as_ref().unwrap();
+        assert_eq!(spark.monitors.len(), 7);
+        assert_eq!(compression.monitors.len(), 8);
+        assert_eq!(spark.info_type, IuprInfoType::Info08);
+        assert_eq!(compression.info_type, IuprInfoType::Info0B);
+        assert_eq!(projected.ecus[1].ecu, B);
+        assert_eq!(projected.ecus[1].info08.as_ref().unwrap().monitors.len(), 9);
+        assert!(projected.ecus[1].info0b.is_none());
+        assert_eq!(report.ecus[0].info08.as_deref(), Some(&VALUES[..16]));
+    }
+
+    #[test]
+    fn report_projection_keeps_global_no_data_and_missing_profiles() {
+        let report = collect_can_iupr_observations("NO DATA", COMPRESSION_18).unwrap();
+        let projected = report.historical_profiles().unwrap();
+        assert!(projected.info08_adapter_no_data);
+        assert!(!projected.info0b_adapter_no_data);
+        assert_eq!(projected.ecus.len(), 1);
+        assert!(projected.ecus[0].info08.is_none());
+        assert!(projected.ecus[0].info0b.is_some());
+        let empty = collect_can_iupr_observations("NO DATA", "NO DATA")
+            .unwrap()
+            .historical_profiles()
+            .unwrap();
+        assert!(empty.info08_adapter_no_data && empty.info0b_adapter_no_data);
+        assert!(empty.ecus.is_empty());
+    }
+
+    #[test]
+    fn report_projection_rejects_malformed_public_observations() {
+        let valid = collect_can_iupr_observations(SPARK_16, COMPRESSION_18).unwrap();
+        let mut invalid = valid.clone();
+        invalid.ecus[0].info08 = Some(vec![0; 15]);
+        assert_eq!(
+            invalid.historical_profiles(),
+            Err(IuprProjectionError::InvalidCount {
+                ecu: A,
+                info_type: IuprInfoType::Info08,
+                count: 15,
+            })
+        );
+        let mut invalid = valid.clone();
+        invalid.info0b_adapter_no_data = true;
+        assert_eq!(
+            invalid.historical_profiles(),
+            Err(IuprProjectionError::ConflictingNoData {
+                ecu: A,
+                info_type: IuprInfoType::Info0B,
+            })
+        );
+        let mut invalid = valid.clone();
+        invalid.ecus.push(valid.ecus[0].clone());
+        assert_eq!(
+            invalid.historical_profiles(),
+            Err(IuprProjectionError::DuplicateEcu(A))
+        );
+        let mut invalid = valid.clone();
+        invalid.ecus[0].info08 = None;
+        invalid.ecus[0].info0b = None;
+        assert_eq!(
+            invalid.historical_profiles(),
+            Err(IuprProjectionError::MissingCounters(A))
+        );
+        let mut invalid = valid.clone();
+        invalid.ecus[0].info0b = None;
+        assert_eq!(
+            invalid.historical_profiles(),
+            Err(IuprProjectionError::MissingTransaction(IuprInfoType::Info0B))
+        );
+        for ecu in [CanId::Standard(0x800), CanId::Extended(0x2000_0000)] {
+            let mut invalid = valid.clone();
+            invalid.ecus[0].ecu = ecu;
+            assert_eq!(
+                invalid.historical_profiles(),
+                Err(IuprProjectionError::InvalidEcu(ecu))
+            );
+        }
     }
 
     #[test]
