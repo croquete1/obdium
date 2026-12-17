@@ -1,5 +1,7 @@
 //! Offline CAN Mode 09 calibration and ECU name evidence. No live acquisition or trust verdict.
 
+use std::collections::BTreeMap;
+
 use crate::isotp::{parse_elm_classic_can_reply, CanId, IsoTpError};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,10 +116,13 @@ pub enum InfoTypeSupportError {
 pub fn parse_can_info_type_support(
     raw: &str,
 ) -> Result<Vec<InfoTypeSupport>, InfoTypeSupportError> {
-    if matches!(raw.trim_ascii(), "NO DATA" | "NODATA") {
-        return Err(InfoTypeSupportError::NoData);
-    }
-    parse_elm_classic_can_reply(raw)?
+    let replies = match parse_elm_classic_can_reply(raw) {
+        Err(IsoTpError::InvalidElmLine(_)) if matches!(raw.trim_ascii(), "NO DATA" | "NODATA") => {
+            return Err(InfoTypeSupportError::NoData);
+        }
+        result => result?,
+    };
+    replies
         .iter()
         .map(|reply| {
             let ecu = reply.ecu;
@@ -165,6 +170,8 @@ impl EcuName {
 pub enum EcuNameError {
     #[error("ISO-TP ECU name reply: {0}")]
     Transport(#[from] IsoTpError),
+    #[error("Adapter explicitly reported no ECU name data")]
+    NoData,
     #[error("Unexpected ECU name response from {0:?}")]
     UnexpectedResponse(CanId),
     #[error("Negative Mode 09 response from {ecu:?}: {code:#04x}")]
@@ -178,7 +185,13 @@ pub enum EcuNameError {
 /// and every name byte; do not infer ECU type from its name or address.
 /// No vehicle I/O, retries, or session association are performed here.
 pub fn parse_can_ecu_names(raw: &str) -> Result<Vec<EcuName>, EcuNameError> {
-    parse_elm_classic_can_reply(raw)?
+    let replies = match parse_elm_classic_can_reply(raw) {
+        Err(IsoTpError::InvalidElmLine(_)) if matches!(raw.trim_ascii(), "NO DATA" | "NODATA") => {
+            return Err(EcuNameError::NoData);
+        }
+        result => result?,
+    };
+    replies
         .iter()
         .map(|reply| {
             let ecu = reply.ecu;
@@ -195,6 +208,72 @@ pub fn parse_can_ecu_names(raw: &str) -> Result<Vec<EcuName>, EcuNameError> {
             }
         })
         .collect()
+}
+
+/// Keep name acquisition separate from the observed capability bitmap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EcuNameObservation {
+    NotObserved,
+    /// The adapter reported no data for the entire name transaction.
+    AdapterNoData,
+    /// Raw bytes can be present without a usable text projection.
+    Reported(EcuName),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EcuIdentificationEvidence {
+    pub ecu: CanId,
+    /// None means this ECU did not occur in the observed 0900 page.
+    pub name_advertised: Option<bool>,
+    pub name: EcuNameObservation,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum EcuIdentificationError {
+    #[error("Mode 09 support transaction: {0}")]
+    Support(#[from] InfoTypeSupportError),
+    #[error("Mode 09 name transaction: {0}")]
+    Name(#[from] EcuNameError),
+}
+
+/// Correlate two collected transactions from the same verified session,
+/// vehicle and addressing profile. The caller establishes this provenance.
+/// Retain additional responders and missing observations; a returned name
+/// does not rewrite a cleared capability bit or authenticate an ECU.
+pub fn correlate_can_ecu_identification(
+    support_raw: &str,
+    name_raw: &str,
+) -> Result<Vec<EcuIdentificationEvidence>, EcuIdentificationError> {
+    let pages = parse_can_info_type_support(support_raw)?;
+    let (names, missing) = match parse_can_ecu_names(name_raw) {
+        Ok(names) => (names, EcuNameObservation::NotObserved),
+        Err(EcuNameError::NoData) => (Vec::new(), EcuNameObservation::AdapterNoData),
+        Err(error) => return Err(error.into()),
+    };
+    let mut evidence: BTreeMap<CanId, EcuIdentificationEvidence> = pages
+        .into_iter()
+        .map(|page| {
+            (
+                page.ecu,
+                EcuIdentificationEvidence {
+                    ecu: page.ecu,
+                    name_advertised: page.reports_info_type(0x0A),
+                    name: missing,
+                },
+            )
+        })
+        .collect();
+    for name in names {
+        evidence
+            .entry(name.ecu)
+            .or_insert(EcuIdentificationEvidence {
+                ecu: name.ecu,
+                name_advertised: None,
+                name: EcuNameObservation::NotObserved,
+            })
+            .name = EcuNameObservation::Reported(name);
+    }
+    Ok(evidence.into_values().collect())
 }
 
 /// CALIDs and CVNs reported by one ECU, with matching record counts.
@@ -375,6 +454,83 @@ mod tests {
         assert_eq!(
             extended.reported_text().as_deref(),
             Some("TCM -TEST GEARBOX")
+        );
+    }
+
+    #[test]
+    fn identification_retains_missing_conflicting_and_additional_responders() {
+        let support = concat!(
+            "7E8 06 49 00 00 00 00 00\r",
+            "7E9 06 49 00 00 40 00 00"
+        );
+        let extended = NAME_A.replace("7E8", "000007E8");
+        let raw = format!("{NAME_A}\r{extended}");
+        let evidence = correlate_can_ecu_identification(support, &raw).unwrap();
+        assert_eq!(evidence.len(), 3);
+        assert_eq!(evidence[0].ecu, A);
+        assert_eq!(evidence[0].name_advertised, Some(false));
+        assert_eq!(evidence[1].ecu, B);
+        assert_eq!(evidence[1].name_advertised, Some(true));
+        assert_eq!(evidence[1].name, EcuNameObservation::NotObserved);
+        assert_eq!(evidence[2].ecu, CanId::Extended(0x7E8));
+        assert_eq!(evidence[2].name_advertised, None);
+        for index in [0, 2] {
+            let EcuNameObservation::Reported(name) = evidence[index].name else {
+                panic!("expected name evidence");
+            };
+            assert_eq!(name.ecu, evidence[index].ecu);
+            assert_eq!(name.raw, *b"ECM\0-TEST ENGINE\0\0\0\0");
+        }
+    }
+
+    #[test]
+    fn explicit_no_data_is_not_empty_or_malformed_transport() {
+        let support = "7E8 06 49 00 00 40 00 00";
+        for raw in ["NO DATA", " NODATA\r\n"] {
+            assert_eq!(parse_can_ecu_names(raw), Err(EcuNameError::NoData));
+            let evidence = correlate_can_ecu_identification(support, raw).unwrap();
+            assert_eq!(evidence.len(), 1);
+            assert_eq!(evidence[0].name_advertised, Some(true));
+            assert_eq!(evidence[0].name, EcuNameObservation::AdapterNoData);
+        }
+        assert_eq!(
+            correlate_can_ecu_identification(support, ""),
+            Err(EcuIdentificationError::Name(EcuNameError::Transport(
+                IsoTpError::NoFrames
+            )))
+        );
+        let mixed = format!("{NAME_A}\rNO DATA");
+        assert_eq!(
+            correlate_can_ecu_identification(support, &mixed),
+            Err(EcuIdentificationError::Name(EcuNameError::Transport(
+                IsoTpError::InvalidElmLine(5)
+            )))
+        );
+        let oversized = format!("{}NO DATA", " ".repeat(64 * 1024));
+        assert_eq!(
+            parse_can_ecu_names(&oversized),
+            Err(EcuNameError::Transport(IsoTpError::ReplyTooLarge))
+        );
+        assert_eq!(
+            parse_can_info_type_support(&oversized),
+            Err(InfoTypeSupportError::Transport(IsoTpError::ReplyTooLarge))
+        );
+    }
+
+    #[test]
+    fn identification_rejects_negative_name_and_invalid_support_transactions() {
+        let support = "7E8 06 49 00 00 40 00 00";
+        let negative = format!("{NAME_A}\r7E9 03 7F 09 78");
+        assert_eq!(
+            correlate_can_ecu_identification(support, &negative),
+            Err(EcuIdentificationError::Name(EcuNameError::NegativeResponse {
+                ecu: B,
+                code: 0x78,
+            }))
+        );
+        assert_eq!(
+            correlate_can_ecu_identification("NO DATA", NAME_A),
+            Err(EcuIdentificationError::Support(InfoTypeSupportError::NoData))
         );
     }
 
