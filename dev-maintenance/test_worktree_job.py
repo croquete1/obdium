@@ -52,6 +52,32 @@ class WorktreeTests(unittest.TestCase):
                 self.assertEqual(self.run_code(f"raise SystemExit({code})"), code)
                 self.assertEqual(list(self.pool.iterdir()), [])
 
+    def simulate_windows_exit(self, status):
+        real_run = m.subprocess.run
+
+        def dispatch(args, *pos, **kwargs):
+            if args == ["fixture"]:
+                return m.subprocess.CompletedProcess(args, status)
+            return real_run(args, *pos, **kwargs)
+
+        with patch.object(m.sys, "platform", "win32"), patch.object(m.subprocess, "run", side_effect=dispatch):
+            return m.run(self.repo, self.sha, ["fixture"], self.pool)
+
+    def test_windows_uncertain_exit_retains_worktree(self):
+        for status in (0xC000013A, 0xC0000005, 0xC0000144, 0x80000003):
+            with self.subTest(status=status):
+                before = set(self.pool.glob("*/checkout"))
+                self.assertEqual(self.simulate_windows_exit(status), status)
+                retained = set(self.pool.glob("*/checkout")) - before
+                self.assertEqual(len(retained), 1)
+                self.assertEqual((retained.pop() / "tracked").read_text(), "original")
+
+    def test_windows_normal_exit_still_cleans_worktree(self):
+        for status in (0, 7, 130, 137, 143):
+            with self.subTest(status=status):
+                self.assertEqual(self.simulate_windows_exit(status), status)
+                self.assertEqual(list(self.pool.iterdir()), [])
+
     def test_dirty_and_ignored_preserved(self):
         for name in ("untracked", "ignored", "tracked"):
             self.assertEqual(self.run_code(f"from pathlib import Path; Path({name!r}).write_text('keep')"), 1)
