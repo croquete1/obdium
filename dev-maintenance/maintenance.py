@@ -215,6 +215,9 @@ def run_job(root, command, disposable_build=False):
     if os.name == "posix" and result.returncode < 0:
         print(f"Retained interrupted job: {job}", file=sys.stderr)
         return 128 - result.returncode
+    if sys.platform == "win32" and 0x80000000 <= result.returncode <= 0xFFFFFFFF:
+        print(f"Retained uncertain Windows job: {job}", file=sys.stderr)
+        return result.returncode
     with (job / "ready").open("x", encoding="ascii") as marker:
         marker.write(job.name)
     try:
