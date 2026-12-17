@@ -1,0 +1,257 @@
+//! Offline Mode 09 in-use performance counters for classic CAN normal addressing.
+//! Lengths follow the historical SAE J1979-DA OCT2011 profile (G8/G11).
+//! No live requests, monitor support inference or compliance verdict.
+
+use crate::isotp::{parse_elm_classic_can_reply, CanId, IsoTpError};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IuprInfoType {
+    Info08,
+    Info0B,
+}
+
+impl IuprInfoType {
+    fn code(self) -> u8 {
+        match self {
+            Self::Info08 => 0x08,
+            Self::Info0B => 0x0B,
+        }
+    }
+
+    fn accepts_count(self, count: u8) -> bool {
+        match self {
+            Self::Info08 => matches!(count, 16 | 20),
+            Self::Info0B => matches!(count, 16 | 18),
+        }
+    }
+}
+
+/// Ordered counters reported by one responder; zero is a value, not proof
+/// that its monitor is implemented. No engine type is inferred.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IuprCounters {
+    pub ecu: CanId,
+    pub info_type: IuprInfoType,
+    pub counters: Vec<u16>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum IuprError {
+    #[error("ISO-TP IUPR reply: {0}")]
+    Transport(#[from] IsoTpError),
+    #[error("Adapter explicitly reported no IUPR data")]
+    NoData,
+    #[error("Negative Mode 09 response from {ecu:?}: {code:#04x}")]
+    NegativeResponse { ecu: CanId, code: u8 },
+    #[error("Unexpected IUPR response from {0:?}")]
+    UnexpectedResponse(CanId),
+    #[error("Unsupported IUPR counter count {count} from {ecu:?}")]
+    InvalidCount { ecu: CanId, count: u8 },
+    #[error("Invalid IUPR payload length from {0:?}")]
+    InvalidLength(CanId),
+}
+
+/// Decode an already collected reply to the requested InfoType. All responders
+/// must validate; never return a partial batch as a successful observation.
+/// The caller establishes the session, adapter configuration and transaction.
+pub fn parse_can_iupr(raw: &str, info_type: IuprInfoType) -> Result<Vec<IuprCounters>, IuprError> {
+    // Let ISO-TP enforce its resource bounds before interpreting standalone
+    // adapter text. Mixed responses remain framing errors.
+    let replies = match parse_elm_classic_can_reply(raw) {
+        Err(IsoTpError::InvalidElmLine(_)) if matches!(raw.trim_ascii(), "NO DATA" | "NODATA") => {
+            return Err(IuprError::NoData);
+        }
+        result => result?,
+    };
+    replies
+        .into_iter()
+        .map(|reply| decode_payload(reply.ecu, info_type, &reply.payload))
+        .collect()
+}
+
+fn decode_payload(
+    ecu: CanId,
+    info_type: IuprInfoType,
+    payload: &[u8],
+) -> Result<IuprCounters, IuprError> {
+    let (count, data) = match payload {
+        [0x7F, 0x09, code] => return Err(IuprError::NegativeResponse { ecu, code: *code }),
+        [0x49, actual, count, data @ ..] if *actual == info_type.code() => (*count, data),
+        [0x49, actual] if *actual == info_type.code() => return Err(IuprError::InvalidLength(ecu)),
+        _ => return Err(IuprError::UnexpectedResponse(ecu)),
+    };
+    if !info_type.accepts_count(count) {
+        return Err(IuprError::InvalidCount { ecu, count });
+    }
+    if data.len() != usize::from(count) * 2 {
+        return Err(IuprError::InvalidLength(ecu));
+    }
+    let (words, _) = data.as_chunks::<2>();
+    Ok(IuprCounters {
+        ecu,
+        info_type,
+        counters: words.iter().copied().map(u16::from_be_bytes).collect(),
+    })
+}
+
+/// Arithmetic only: the caller must establish the correct numerator and
+/// denominator for a supported monitor. A zero denominator is undefined.
+pub fn counter_ratio(numerator: u16, denominator: u16) -> Option<f64> {
+    (denominator != 0).then(|| f64::from(numerator) / f64::from(denominator))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const A: CanId = CanId::Standard(0x7E8);
+    const B: CanId = CanId::Extended(0x7E8);
+    const VALUES: [u16; 20] = [
+        0, 1, 0x1234, 0xFFFF, 0x0102, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
+    ];
+    const SPARK_16: &str = concat!(
+        "7E8 10 23 49 08 10 00 00 00\r",
+        "7E8 21 01 12 34 FF FF 01 02\r",
+        "7E8 22 00 03 00 04 00 05 00\r",
+        "7E8 23 06 00 07 00 08 00 09\r",
+        "7E8 24 00 0A 00 0B 00 0C 00\r",
+        "7E8 25 0D"
+    );
+    const SPARK_20: &str = concat!(
+        "7E8 10 2B 49 08 14 00 00 00\r",
+        "7E8 21 01 12 34 FF FF 01 02\r",
+        "7E8 22 00 03 00 04 00 05 00\r",
+        "7E8 23 06 00 07 00 08 00 09\r",
+        "7E8 24 00 0A 00 0B 00 0C 00\r",
+        "7E8 25 0D 00 0E 00 0F 00 10\r",
+        "7E8 26 00 11"
+    );
+    const COMPRESSION_18: &str = concat!(
+        "7E8 10 27 49 0B 12 00 00 00\r",
+        "7E8 21 01 12 34 FF FF 01 02\r",
+        "7E8 22 00 03 00 04 00 05 00\r",
+        "7E8 23 06 00 07 00 08 00 09\r",
+        "7E8 24 00 0A 00 0B 00 0C 00\r",
+        "7E8 25 0D 00 0E 00 0F"
+    );
+
+    #[test]
+    fn all_historical_lengths_preserve_order_and_unsigned_values() {
+        let compression_16 = SPARK_16.replace("49 08", "49 0B");
+        for (raw, info_type, count) in [
+            (SPARK_16, IuprInfoType::Info08, 16),
+            (SPARK_20, IuprInfoType::Info08, 20),
+            (compression_16.as_str(), IuprInfoType::Info0B, 16),
+            (COMPRESSION_18, IuprInfoType::Info0B, 18),
+        ] {
+            let records = parse_can_iupr(raw, info_type).unwrap();
+            assert_eq!(records.len(), 1);
+            assert_eq!(records[0].ecu, A);
+            assert_eq!(records[0].info_type, info_type);
+            assert_eq!(records[0].counters, VALUES[..count]);
+        }
+    }
+
+    #[test]
+    fn interleaved_addresses_keep_distinct_widths_and_values() {
+        let extended = SPARK_16
+            .replace("7E8", "000007E8")
+            .replace("49 08 10 00 00 00", "49 08 10 00 2A 00");
+        let mut lines = Vec::new();
+        for (a, b) in SPARK_16.split('\r').zip(extended.split('\r')) {
+            lines.extend([b, a]);
+        }
+        let records = parse_can_iupr(&lines.join("\r"), IuprInfoType::Info08).unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].ecu, A);
+        assert_eq!(records[1].ecu, B);
+        assert_eq!(records[0].counters, VALUES[..16]);
+        let mut expected = VALUES[..16].to_vec();
+        expected[0] = 42;
+        assert_eq!(records[1].counters, expected);
+    }
+
+    #[test]
+    fn rejects_unsupported_count_and_inconsistent_length() {
+        for count in ["00", "0F", "12", "FF"] {
+            let raw = SPARK_16.replace("49 08 10", &format!("49 08 {count}"));
+            assert_eq!(
+                parse_can_iupr(&raw, IuprInfoType::Info08),
+                Err(IuprError::InvalidCount {
+                    ecu: A,
+                    count: u8::from_str_radix(count, 16).unwrap(),
+                })
+            );
+        }
+        let wrong_compression = SPARK_20.replace("49 08", "49 0B");
+        assert_eq!(
+            parse_can_iupr(&wrong_compression, IuprInfoType::Info0B),
+            Err(IuprError::InvalidCount { ecu: A, count: 20 })
+        );
+        let wrong_count = SPARK_16.replace("49 08 10", "49 08 14");
+        let short_payload = SPARK_16
+            .replace("10 23", "10 22")
+            .replace("\r7E8 25 0D", "");
+        let long_payload = SPARK_16.replace("10 23", "10 24").replace("25 0D", "25 0D 00");
+        for raw in [
+            wrong_count.as_str(),
+            short_payload.as_str(),
+            long_payload.as_str(),
+            "7E8 02 49 08",
+        ] {
+            assert_eq!(
+                parse_can_iupr(raw, IuprInfoType::Info08),
+                Err(IuprError::InvalidLength(A))
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_wrong_service_and_negative_responder_in_a_batch() {
+        for raw in ["7E8 03 41 08 10", "7E8 03 49 0B 10", "7E8 03 7F 01 11"] {
+            assert_eq!(
+                parse_can_iupr(raw, IuprInfoType::Info08),
+                Err(IuprError::UnexpectedResponse(A))
+            );
+        }
+        let negative = format!("{SPARK_16}\r7E9 03 7F 09 78");
+        assert_eq!(
+            parse_can_iupr(&negative, IuprInfoType::Info08),
+            Err(IuprError::NegativeResponse {
+                ecu: CanId::Standard(0x7E9),
+                code: 0x78,
+            })
+        );
+    }
+
+    #[test]
+    fn preserves_no_data_and_framing_failures() {
+        for raw in ["NO DATA", " NODATA\r\n"] {
+            assert_eq!(
+                parse_can_iupr(raw, IuprInfoType::Info08),
+                Err(IuprError::NoData)
+            );
+        }
+        for (raw, error) in [
+            (String::new(), IsoTpError::NoFrames),
+            ("7E8 10 23 49 08 10 00 00 00".to_owned(), IsoTpError::Incomplete(A)),
+            (SPARK_16.replace("7E8 21", "7E8 22"), IsoTpError::Sequence(A)),
+            (format!("{SPARK_16}\rNO DATA"), IsoTpError::InvalidElmLine(7)),
+            (format!("{}NO DATA", " ".repeat(64 * 1024)), IsoTpError::ReplyTooLarge),
+        ] {
+            assert_eq!(
+                parse_can_iupr(&raw, IuprInfoType::Info08),
+                Err(IuprError::Transport(error))
+            );
+        }
+    }
+
+    #[test]
+    fn ratio_is_undefined_for_zero_denominator_and_not_clamped() {
+        assert_eq!(counter_ratio(0, 0), None);
+        assert_eq!(counter_ratio(1, 0), None);
+        assert_eq!(counter_ratio(0, 5), Some(0.0));
+        assert_eq!(counter_ratio(6, 4), Some(1.5));
+        assert_eq!(counter_ratio(u16::MAX, 1), Some(65535.0));
+    }
+}
