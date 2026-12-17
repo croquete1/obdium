@@ -753,8 +753,14 @@ mod tests {
         assert!(!report.cvn_adapter_no_data);
         assert_eq!(report.ecus.len(), 3);
         assert_eq!(report.ecus[0].ecu, A);
-        assert_eq!(report.ecus[0].ids.as_deref(), Some(&[*b"ABCDEFGHIJKLMN \0"][..]));
-        assert_eq!(report.ecus[0].cvns.as_deref(), Some(&[[0, 1, 2, 3], [0; 4]][..]));
+        assert_eq!(
+            report.ecus[0].ids.as_deref(),
+            Some(&[*b"ABCDEFGHIJKLMN \0"][..])
+        );
+        assert_eq!(
+            report.ecus[0].cvns.as_deref(),
+            Some(&[[0, 1, 2, 3], [0; 4]][..])
+        );
         assert_eq!(report.ecus[1].ecu, B);
         assert!(report.ecus[1].ids.is_some());
         assert_eq!(report.ecus[1].cvns, None);
@@ -798,27 +804,28 @@ mod tests {
         let oversized = format!("{}NO DATA", " ".repeat(64 * 1024));
         assert_eq!(
             collect_can_calibration_observations(&oversized, CVN_A),
-            Err(CalibrationAssociationError::Calid(CalibrationError::Transport(
-                IsoTpError::ReplyTooLarge
-            )))
+            Err(CalibrationAssociationError::Calid(
+                CalibrationError::Transport(IsoTpError::ReplyTooLarge)
+            ))
         );
         assert_eq!(
             collect_can_calibration_observations(CALID_A, ""),
-            Err(CalibrationAssociationError::Cvn(CalibrationError::Transport(
-                IsoTpError::NoFrames
-            )))
+            Err(CalibrationAssociationError::Cvn(
+                CalibrationError::Transport(IsoTpError::NoFrames)
+            ))
         );
         assert_eq!(
             collect_can_calibration_observations("NO DATA", "7E8 03 7F 09 78"),
-            Err(CalibrationAssociationError::Cvn(CalibrationError::NegativeResponse {
-                ecu: A,
-                code: 0x78,
-            }))
+            Err(CalibrationAssociationError::Cvn(
+                CalibrationError::NegativeResponse { ecu: A, code: 0x78 }
+            ))
         );
         let mixed = format!("{CVN_A}\rNO DATA");
         assert!(matches!(
             collect_can_calibration_observations(CALID_A, &mixed),
-            Err(CalibrationAssociationError::Cvn(CalibrationError::Transport(_)))
+            Err(CalibrationAssociationError::Cvn(
+                CalibrationError::Transport(_)
+            ))
         ));
     }
 
