@@ -197,6 +197,85 @@ mod tests {
     const A: CanId = CanId::Standard(0x7E8);
     const B: CanId = CanId::Standard(0x7E9);
 
+    const NAME_A: &str = concat!(
+        "7E8 10 17 49 0A 01 45 43 4D\r",
+        "7E8 21 00 2D 54 45 53 54 20\r",
+        "7E8 22 45 4E 47 49 4E 45 00\r",
+        "7E8 23 00 00 00"
+    );
+    const NAME_B: &str = concat!(
+        "18DAF110 10 17 49 0A 01 54 43 4D\r",
+        "18DAF110 21 00 2D 54 45 53 54 20\r",
+        "18DAF110 22 47 45 41 52 42 4F 58\r",
+        "18DAF110 23 00 00 00"
+    );
+
+    #[test]
+    fn ecu_names_keep_raw_bytes_and_distinct_address_widths() {
+        let raw = format!("{NAME_A}\r{NAME_B}");
+        let names = parse_can_ecu_names(&raw).unwrap();
+        assert_eq!(names.len(), 2);
+        let standard = names.iter().find(|name| name.ecu == A).unwrap();
+        assert_eq!(standard.raw, *b"ECM\0-TEST ENGINE\0\0\0\0");
+        assert_eq!(standard.reported_text().as_deref(), Some("ECM -TEST ENGINE"));
+        let extended = names
+            .iter()
+            .find(|name| name.ecu == CanId::Extended(0x18DAF110))
+            .unwrap();
+        assert_eq!(extended.raw, *b"TCM\0-TEST GEARBOX\0\0\0");
+        assert_eq!(
+            extended.reported_text().as_deref(),
+            Some("TCM -TEST GEARBOX")
+        );
+    }
+
+    #[test]
+    fn ecu_name_requires_one_complete_item() {
+        for raw in [
+            "7E8 02 49 0A",
+            "7E8 03 49 0A 01",
+            "7E8 04 49 0A 01 41",
+        ] {
+            assert_eq!(parse_can_ecu_names(raw), Err(EcuNameError::InvalidLength(A)));
+        }
+        for count in ["00", "02"] {
+            let raw = NAME_A.replace("49 0A 01", &format!("49 0A {count}"));
+            assert_eq!(parse_can_ecu_names(&raw), Err(EcuNameError::InvalidLength(A)));
+        }
+    }
+
+    #[test]
+    fn ecu_name_failure_preserves_responder_and_rejects_batch() {
+        let raw = format!("{NAME_A}\r7E9 03 7F 09 78");
+        assert_eq!(
+            parse_can_ecu_names(&raw),
+            Err(EcuNameError::NegativeResponse { ecu: B, code: 0x78 })
+        );
+        assert_eq!(
+            parse_can_ecu_names("7E8 03 49 04 01"),
+            Err(EcuNameError::UnexpectedResponse(A))
+        );
+        assert_eq!(
+            parse_can_ecu_names("7E8 10 17 49 0A 01 45 43 4D"),
+            Err(EcuNameError::Transport(IsoTpError::Incomplete(A)))
+        );
+        assert_eq!(
+            parse_can_ecu_names(""),
+            Err(EcuNameError::Transport(IsoTpError::NoFrames))
+        );
+    }
+
+    #[test]
+    fn ecu_name_display_does_not_invent_or_decode_unsafe_text() {
+        for raw in [[0; 20], [b' '; 20], [0x1b; 20], [0xff; 20]] {
+            let name = EcuName { ecu: A, raw };
+            assert_eq!(name.reported_text(), None);
+            assert_eq!(name.raw, raw);
+        }
+        let name = EcuName { ecu: A, raw: *b"  MODULE-ABC   \0\0\0\0\0" };
+        assert_eq!(name.reported_text().as_deref(), Some("MODULE-ABC"));
+    }
+
     #[test]
     fn calibration_id_keeps_all_sixteen_bytes() {
         let raw = concat!(
