@@ -1,4 +1,4 @@
-//! Offline CAN Mode 09 calibration evidence. No live acquisition or trust verdict.
+//! Offline CAN Mode 09 calibration and ECU name evidence. No live acquisition or trust verdict.
 
 use crate::isotp::{parse_elm_classic_can_reply, CanId, IsoTpError};
 
@@ -62,6 +62,67 @@ fn parse_records<const N: usize>(
                 ecu,
                 records: records.to_vec(),
             })
+        })
+        .collect()
+}
+
+/// An ECU name reported through Mode 09 InfoType 0A, not verified identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EcuName {
+    pub ecu: CanId,
+    pub raw: [u8; 20],
+}
+
+impl EcuName {
+    /// Optional plain-text projection. Keep raw evidence independently.
+    /// NUL padding becomes spaces; other control and non-ASCII bytes are
+    /// not interpreted as text. An entirely blank name remains unknown.
+    pub fn reported_text(&self) -> Option<String> {
+        if !self.raw.iter().all(|byte| matches!(*byte, 0 | 0x20..=0x7e)) {
+            return None;
+        }
+        let text: String = self
+            .raw
+            .iter()
+            .map(|&byte| if byte == 0 { ' ' } else { char::from(byte) })
+            .collect();
+        let text = text.trim();
+        (!text.is_empty()).then(|| text.to_owned())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum EcuNameError {
+    #[error("ISO-TP ECU name reply: {0}")]
+    Transport(#[from] IsoTpError),
+    #[error("Unexpected ECU name response from {0:?}")]
+    UnexpectedResponse(CanId),
+    #[error("Negative Mode 09 response from {ecu:?}: {code:#04x}")]
+    NegativeResponse { ecu: CanId, code: u8 },
+    #[error("ECU name item count or length mismatch from {0:?}")]
+    InvalidLength(CanId),
+}
+
+/// Decode collected header-on classic CAN Mode 09 InfoType 0A replies.
+/// Each responder reports exactly one 20-byte item. Preserve address width
+/// and every name byte; do not infer ECU type from its name or address.
+/// No vehicle I/O, retries, or session association are performed here.
+pub fn parse_can_ecu_names(raw: &str) -> Result<Vec<EcuName>, EcuNameError> {
+    parse_elm_classic_can_reply(raw)?
+        .iter()
+        .map(|reply| {
+            let ecu = reply.ecu;
+            match reply.payload.as_slice() {
+                [0x7F, 0x09, code] => {
+                    Err(EcuNameError::NegativeResponse { ecu, code: *code })
+                }
+                [0x49, 0x0A, 1, data @ ..] => {
+                    let raw = data.try_into().map_err(|_| EcuNameError::InvalidLength(ecu))?;
+                    Ok(EcuName { ecu, raw })
+                }
+                [0x49, 0x0A, ..] => Err(EcuNameError::InvalidLength(ecu)),
+                _ => Err(EcuNameError::UnexpectedResponse(ecu)),
+            }
         })
         .collect()
 }
