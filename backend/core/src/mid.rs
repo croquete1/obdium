@@ -1062,7 +1062,7 @@ mod tests {
 
     #[test]
     fn adapter_no_data_preserves_inventory_and_is_not_individual_silence() {
-        let initial = "7E8 06 46 00 80 00 00 01\r7E9 06 46 00 00 00 00";
+        let initial = "7E8 06 46 00 80 00 00 01\r7E9 06 46 00 00 00 00 00";
         let mut inventory = MonitorInventory::from_initial_reply(initial).unwrap();
         for raw in ["NO DATA", " NODATA\r\n"] {
             assert_eq!(
