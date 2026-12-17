@@ -327,13 +327,24 @@ impl IuprObservationReport {
             )?;
             observed08 |= info08.is_some();
             observed0b |= info0b.is_some();
-            ecus.insert(ecu, HistoricalIuprObservation { ecu, info08, info0b });
+            ecus.insert(
+                ecu,
+                HistoricalIuprObservation {
+                    ecu,
+                    info08,
+                    info0b,
+                },
+            );
         }
         if !observed08 && !self.info08_adapter_no_data {
-            return Err(IuprProjectionError::MissingTransaction(IuprInfoType::Info08));
+            return Err(IuprProjectionError::MissingTransaction(
+                IuprInfoType::Info08,
+            ));
         }
         if !observed0b && !self.info0b_adapter_no_data {
-            return Err(IuprProjectionError::MissingTransaction(IuprInfoType::Info0B));
+            return Err(IuprProjectionError::MissingTransaction(
+                IuprInfoType::Info0B,
+            ));
         }
         Ok(HistoricalIuprReport {
             info08_adapter_no_data: self.info08_adapter_no_data,
@@ -798,7 +809,9 @@ mod tests {
         invalid.ecus[0].info0b = None;
         assert_eq!(
             invalid.historical_profiles(),
-            Err(IuprProjectionError::MissingTransaction(IuprInfoType::Info0B))
+            Err(IuprProjectionError::MissingTransaction(
+                IuprInfoType::Info0B
+            ))
         );
         for ecu in [CanId::Standard(0x800), CanId::Extended(0x2000_0000)] {
             let mut invalid = valid.clone();
