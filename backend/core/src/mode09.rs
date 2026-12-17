@@ -113,11 +113,11 @@ pub fn parse_can_ecu_names(raw: &str) -> Result<Vec<EcuName>, EcuNameError> {
         .map(|reply| {
             let ecu = reply.ecu;
             match reply.payload.as_slice() {
-                [0x7F, 0x09, code] => {
-                    Err(EcuNameError::NegativeResponse { ecu, code: *code })
-                }
+                [0x7F, 0x09, code] => Err(EcuNameError::NegativeResponse { ecu, code: *code }),
                 [0x49, 0x0A, 1, data @ ..] => {
-                    let raw = data.try_into().map_err(|_| EcuNameError::InvalidLength(ecu))?;
+                    let raw = data
+                        .try_into()
+                        .map_err(|_| EcuNameError::InvalidLength(ecu))?;
                     Ok(EcuName { ecu, raw })
                 }
                 [0x49, 0x0A, ..] => Err(EcuNameError::InvalidLength(ecu)),
@@ -217,7 +217,10 @@ mod tests {
         assert_eq!(names.len(), 2);
         let standard = names.iter().find(|name| name.ecu == A).unwrap();
         assert_eq!(standard.raw, *b"ECM\0-TEST ENGINE\0\0\0\0");
-        assert_eq!(standard.reported_text().as_deref(), Some("ECM -TEST ENGINE"));
+        assert_eq!(
+            standard.reported_text().as_deref(),
+            Some("ECM -TEST ENGINE")
+        );
         let extended = names
             .iter()
             .find(|name| name.ecu == CanId::Extended(0x18DAF110))
@@ -231,16 +234,18 @@ mod tests {
 
     #[test]
     fn ecu_name_requires_one_complete_item() {
-        for raw in [
-            "7E8 02 49 0A",
-            "7E8 03 49 0A 01",
-            "7E8 04 49 0A 01 41",
-        ] {
-            assert_eq!(parse_can_ecu_names(raw), Err(EcuNameError::InvalidLength(A)));
+        for raw in ["7E8 02 49 0A", "7E8 03 49 0A 01", "7E8 04 49 0A 01 41"] {
+            assert_eq!(
+                parse_can_ecu_names(raw),
+                Err(EcuNameError::InvalidLength(A))
+            );
         }
         for count in ["00", "02"] {
             let raw = NAME_A.replace("49 0A 01", &format!("49 0A {count}"));
-            assert_eq!(parse_can_ecu_names(&raw), Err(EcuNameError::InvalidLength(A)));
+            assert_eq!(
+                parse_can_ecu_names(&raw),
+                Err(EcuNameError::InvalidLength(A))
+            );
         }
     }
 
@@ -272,7 +277,10 @@ mod tests {
             assert_eq!(name.reported_text(), None);
             assert_eq!(name.raw, raw);
         }
-        let name = EcuName { ecu: A, raw: *b"  MODULE-ABC   \0\0\0\0\0" };
+        let name = EcuName {
+            ecu: A,
+            raw: *b"  MODULE-ABC   \0\0\0\0\0",
+        };
         assert_eq!(name.reported_text().as_deref(), Some("MODULE-ABC"));
     }
 
