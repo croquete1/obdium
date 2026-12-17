@@ -97,6 +97,8 @@ impl RawMonitorResult {
 pub enum Mode06ParseError {
     #[error("ISO-TP monitor response: {0}")]
     Transport(#[from] IsoTpError),
+    #[error("Adapter explicitly reported no monitor data")]
+    NoData,
     #[error("MID {0:#04x} is a support-bitmap request, not a monitor test")]
     SupportBitmap(u8),
     #[error("MID {0:#04x} is not a support-bitmap request")]
@@ -109,6 +111,17 @@ pub enum Mode06ParseError {
     InvalidLength(CanId),
     #[error("Unexpected monitor ID from {ecu:?}: {actual:#04x}")]
     UnexpectedMid { ecu: CanId, actual: u8 },
+}
+
+// Apply the transport's resource bounds before interpreting adapter text.
+// Only an isolated, exact no-data status is recognized.
+fn parse_monitor_reply(raw: &str) -> Result<Vec<CanReply>, Mode06ParseError> {
+    match parse_elm_classic_can_reply(raw) {
+        Err(IsoTpError::InvalidElmLine(_)) if matches!(raw.trim_ascii(), "NO DATA" | "NODATA") => {
+            Err(Mode06ParseError::NoData)
+        }
+        result => Ok(result?),
+    }
 }
 
 /// Decode already collected, header-on CAN ELM text for one requested MID.
@@ -124,7 +137,7 @@ pub fn parse_can_monitor_results(
         return Err(Mode06ParseError::SupportBitmap(requested_mid));
     }
 
-    let replies = parse_elm_classic_can_reply(raw)?;
+    let replies = parse_monitor_reply(raw)?;
     let mut results = Vec::new();
     for reply in &replies {
         decode_monitor_records(reply, requested_mid, &mut results)?;
@@ -212,7 +225,7 @@ pub fn parse_can_monitor_support(
     if base & 0x1F != 0 {
         return Err(Mode06ParseError::NotSupportBitmap(base));
     }
-    parse_elm_classic_can_reply(raw)?
+    parse_monitor_reply(raw)?
         .iter()
         .map(|reply| {
             let ecu = reply.ecu;
@@ -259,6 +272,8 @@ pub enum MonitorSupportEvidence {
 pub enum MonitorReadEvidence {
     /// No record from this ECU in an otherwise valid collected transaction.
     NotObserved,
+    /// Adapter reported no data for the entire transaction, not per ECU.
+    AdapterNoData,
     /// Preserve all records, including repeated TIDs and unknown scaling IDs.
     Reported(Vec<RawMonitorResult>),
 }
@@ -320,14 +335,19 @@ impl MonitorInventory {
     /// The caller must establish the same session, vehicle and addressing
     /// profile. Include every inventoried ECU and any additional responder.
     /// A valid partial response is not evidence that missing ECUs lack
-    /// support. Malformed or negative transactions remain parser errors;
-    /// neither they nor observations mutate the capability inventory.
+    /// support. An explicit adapter-wide NO DATA status is retained separately.
+    /// Malformed or negative transactions remain parser errors. Neither they
+    /// nor observations mutate the capability inventory.
     pub fn correlate_results(
         &self,
         raw: &str,
         requested_mid: u8,
     ) -> Result<Vec<MonitorObservation>, Mode06ParseError> {
-        let records = parse_can_monitor_results(raw, requested_mid)?;
+        let (records, missing) = match parse_can_monitor_results(raw, requested_mid) {
+            Ok(records) => (records, MonitorReadEvidence::NotObserved),
+            Err(Mode06ParseError::NoData) => (Vec::new(), MonitorReadEvidence::AdapterNoData),
+            Err(error) => return Err(error),
+        };
         let mut grouped: BTreeMap<CanId, Vec<RawMonitorResult>> = self
             .pages
             .iter()
@@ -351,7 +371,7 @@ impl MonitorInventory {
                     None => MonitorSupportEvidence::EcuNotInventoried,
                 };
                 let read = if records.is_empty() {
-                    MonitorReadEvidence::NotObserved
+                    missing.clone()
                 } else {
                     MonitorReadEvidence::Reported(records)
                 };
@@ -1038,6 +1058,64 @@ mod tests {
         };
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].value_raw, 1);
+    }
+
+    #[test]
+    fn adapter_no_data_preserves_inventory_and_is_not_individual_silence() {
+        let initial = "7E8 06 46 00 80 00 00 01\r7E9 06 46 00 00 00 00";
+        let mut inventory = MonitorInventory::from_initial_reply(initial).unwrap();
+        for raw in ["NO DATA", " NODATA\r\n"] {
+            assert_eq!(parse_can_monitor_results(raw, 1), Err(Mode06ParseError::NoData));
+            assert_eq!(parse_can_monitor_support(raw, 0), Err(Mode06ParseError::NoData));
+            assert!(matches!(
+                MonitorInventory::from_initial_reply(raw),
+                Err(MonitorDiscoveryError::Parse(Mode06ParseError::NoData))
+            ));
+            let evidence = inventory.correlate_results(raw, 1).unwrap();
+            assert_eq!(evidence.len(), 2);
+            assert_eq!(evidence[0].ecu, ECU_A);
+            assert_eq!(evidence[0].support, MonitorSupportEvidence::Advertised);
+            assert_eq!(evidence[1].ecu, ECU_B);
+            assert_eq!(evidence[1].support, MonitorSupportEvidence::NotAdvertised);
+            for observation in evidence {
+                assert_eq!(observation.read, MonitorReadEvidence::AdapterNoData);
+            }
+            assert_eq!(
+                inventory.append_reply(raw),
+                Err(MonitorDiscoveryError::Parse(Mode06ParseError::NoData))
+            );
+            assert_eq!(inventory.next_base(), Some(0x20));
+            assert_eq!(inventory.expected_ecus(), &[ECU_A]);
+        }
+        inventory.append_reply("7E8 06 46 20 80 00 00 00").unwrap();
+        assert_eq!(inventory.reports_monitor(ECU_A, 0x21), Some(true));
+    }
+
+    #[test]
+    fn no_data_cannot_bypass_request_validation_or_transport_bounds() {
+        assert_eq!(
+            parse_can_monitor_results("NO DATA", 0x20),
+            Err(Mode06ParseError::SupportBitmap(0x20))
+        );
+        assert_eq!(
+            parse_can_monitor_support("NO DATA", 0x21),
+            Err(Mode06ParseError::NotSupportBitmap(0x21))
+        );
+        let oversized = format!("{}NO DATA", " ".repeat(64 * 1024));
+        for raw in [&oversized, &format!("{MONITOR}\rNO DATA")] {
+            assert!(matches!(
+                parse_can_monitor_results(raw, 0x21),
+                Err(Mode06ParseError::Transport(_))
+            ));
+        }
+        assert_eq!(
+            parse_can_monitor_support(&oversized, 0),
+            Err(Mode06ParseError::Transport(IsoTpError::ReplyTooLarge))
+        );
+        assert_eq!(
+            parse_can_monitor_results(&oversized, 0x21),
+            Err(Mode06ParseError::Transport(IsoTpError::ReplyTooLarge))
+        );
     }
 
     #[test]
