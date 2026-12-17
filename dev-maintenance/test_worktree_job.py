@@ -171,6 +171,42 @@ class WorktreeTests(unittest.TestCase):
         self.assertEqual(self.run_code("pass"), 0)
         self.assertEqual(list(self.pool.iterdir()), [])
 
+    @unittest.skipUnless(os.name == "posix", "POSIX fsmonitor hook fixture required")
+    def test_fsmonitor_hook_cannot_hide_modified_file_from_retention(self):
+        hook = self.root / "monitor-hook"
+        hook.write_text('#!/bin/sh\nprintf "token\\000"\n')
+        hook.chmod(0o700)
+        code = (
+            "import subprocess; from pathlib import Path; "
+            f"subprocess.check_call(['git','config','core.fsmonitor',{str(hook)!r}]); "
+            "subprocess.check_call(['git','config','core.fsmonitorHookVersion','2']); "
+            "subprocess.check_call(['git','status','--porcelain']); "
+            "subprocess.check_call(['git','status','--porcelain']); "
+            "Path('tracked').write_text('modified')"
+        )
+        self.assertEqual(self.run_code(code), 1)
+        retained = list(self.pool.glob("*/checkout"))
+        self.assertEqual(len(retained), 1)
+        self.assertEqual((retained[0] / "tracked").read_text(), "modified")
+        self.assertEqual((self.repo / "tracked").read_text(), "original")
+
+    def test_enabled_fsmonitor_retains_even_clean_worktrees(self):
+        for setting in ("true", " false "):
+            with self.subTest(setting=setting):
+                before = set(self.pool.glob("*/checkout"))
+                code = (
+                    "import subprocess; "
+                    f"subprocess.check_call(['git','config','core.fsmonitor',{setting!r}]); "
+                    "raise SystemExit(7)"
+                )
+                self.assertEqual(self.run_code(code), 7)
+                self.assertEqual(len(set(self.pool.glob("*/checkout")) - before), 1)
+
+    def test_disabled_fsmonitor_allows_clean_removal(self):
+        m.git(self.repo, "config", "core.fsmonitor", "false")
+        self.assertEqual(self.run_code("pass"), 0)
+        self.assertEqual(list(self.pool.iterdir()), [])
+
     def test_explicit_trusted_ctime_allows_clean_removal(self):
         m.git(self.repo, "config", "core.trustctime", "true")
         self.assertEqual(self.run_code("pass"), 0)

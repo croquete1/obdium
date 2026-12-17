@@ -55,6 +55,12 @@ def run(repo, commit, command, parent=None):
                                        "--default=true", "--get", "core.filemode").strip() != b"true":
             print(f"Retained worktree (filemode checks disabled): {worktree}", file=sys.stderr)
             return result.returncode or 1
+        # A filesystem monitor can mark changed entries as clean if its
+        # event stream is incomplete. Do not trust it to certify deletion.
+        if git(worktree, "config", "--null", "--default=false", "--get",
+               "core.fsmonitor").lower() != b"false\0":
+            print(f"Retained worktree (filesystem monitor configured): {worktree}", file=sys.stderr)
+            return result.returncode or 1
         head = git(worktree, "rev-parse", "HEAD").strip()
         branch = git(worktree, "rev-parse", "--abbrev-ref", "HEAD").strip()
         changes = git(worktree, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored", "--ignore-submodules=none")
