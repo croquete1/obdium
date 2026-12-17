@@ -14,9 +14,44 @@ def git_env():
     return env
 
 
-def git(repo, *args):
+def git(repo, *args, input=None):
     return subprocess.run(["git", "-C", str(repo), *args], env=git_env(),
-                          check=True, stdout=subprocess.PIPE).stdout
+                          input=input, check=True, stdout=subprocess.PIPE).stdout
+
+
+def ordinary_index_without_transforms(worktree):
+    """Reject index flags or explicit conversions before asking Git for status."""
+    raw = git(worktree, "ls-files", "-v", "-z")
+    if raw and not raw.endswith(b"\0"):
+        return False
+    entries = raw[:-1].split(b"\0") if raw else []
+    paths = []
+    for entry in entries:
+        if not entry.startswith(b"H ") or len(entry) <= 2:
+            return False
+        paths.append(entry[2:])
+    tracked = set(paths)
+    if len(tracked) != len(paths):
+        return False
+    if not paths:
+        return True
+    payload = b"\0".join(paths) + b"\0"
+    dangerous = {b"filter", b"ident", b"working-tree-encoding"}
+    for options in ((), ("--cached",)):
+        attributes = git(worktree, "check-attr", *options, "--all", "-z", "--stdin", input=payload)
+        if not attributes:
+            continue
+        parts = attributes.split(b"\0")
+        if parts[-1] != b"" or (len(parts) - 1) % 3:
+            return False
+        seen = set()
+        for path, attribute, _value in zip(parts[0:-1:3], parts[1:-1:3], parts[2:-1:3]):
+            if path not in tracked or not attribute or (path, attribute) in seen:
+                return False
+            seen.add((path, attribute))
+            if attribute in dangerous:
+                return False
+    return True
 
 
 def run(repo, commit, command, parent=None):
@@ -61,17 +96,16 @@ def run(repo, commit, command, parent=None):
                "core.fsmonitor").lower() != b"false\0":
             print(f"Retained worktree (filesystem monitor configured): {worktree}", file=sys.stderr)
             return result.returncode or 1
+        # A Git clean filter can make modified bytes appear identical to the
+        # index. Check both worktree and index attributes before status runs.
+        if not ordinary_index_without_transforms(worktree):
+            print(f"Retained worktree (index flags or content transforms): {worktree}", file=sys.stderr)
+            return result.returncode or 1
         head = git(worktree, "rev-parse", "HEAD").strip()
         branch = git(worktree, "rev-parse", "--abbrev-ref", "HEAD").strip()
         changes = git(worktree, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored", "--ignore-submodules=none")
         history = git(worktree, "reflog", "show", "--format=%H", "HEAD").splitlines()
-        # Status and non-forced worktree removal can both ignore modifications
-        # hidden by assume-unchanged or skip-worktree. Retain any checkout
-        # whose index cannot certify ordinary tracked entries.
-        index_entries = git(worktree, "ls-files", "-v", "-z").split(b"\0")
-        uncertain_index = any(not entry.startswith(b"H ") for entry in index_entries if entry)
-        if (head != commit.encode("ascii") or branch != b"HEAD" or changes
-                or history != [head] or uncertain_index):
+        if head != commit.encode("ascii") or branch != b"HEAD" or changes or history != [head]:
             print(f"Retained worktree: {worktree}", file=sys.stderr)
             return result.returncode or 1
         git(repo, "worktree", "remove", str(worktree))
