@@ -265,6 +265,78 @@ mod tests {
     const A: CanId = CanId::Standard(0x7E8);
     const B: CanId = CanId::Standard(0x7E9);
 
+    #[test]
+    fn info_type_support_keeps_per_ecu_bitmaps() {
+        let pages = parse_can_info_type_support(concat!(
+            "7E8 06 49 00 54 40 00 01\r",
+            "7E9 06 49 00 40 00 00 00\r",
+            "18DAF110 06 49 00 00 00 00 00"
+        ))
+        .unwrap();
+        assert_eq!(pages.len(), 3);
+        let a = pages.iter().find(|page| page.ecu == A).unwrap();
+        let b = pages.iter().find(|page| page.ecu == B).unwrap();
+        assert_eq!(a.bitmap(), [0x54, 0x40, 0, 1]);
+        for info_type in [2, 4, 6, 10] {
+            assert_eq!(a.reports_info_type(info_type), Some(true));
+        }
+        assert_eq!(b.reports_info_type(2), Some(true));
+        for info_type in [4, 6, 10] {
+            assert_eq!(b.reports_info_type(info_type), Some(false));
+        }
+        assert!(a.next_page_advertised());
+        assert!(!b.next_page_advertised());
+        let extended = pages
+            .iter()
+            .find(|page| page.ecu == CanId::Extended(0x18DAF110))
+            .unwrap();
+        assert_eq!(extended.reports_info_type(10), Some(false));
+        assert_eq!(extended.bitmap(), [0; 4]);
+    }
+
+    #[test]
+    fn info_type_support_distinguishes_page_boundaries_and_continuation() {
+        let pages = parse_can_info_type_support("7E8 06 49 00 80 00 00 03").unwrap();
+        let page = &pages[0];
+        assert_eq!(page.reports_info_type(1), Some(true));
+        assert_eq!(page.reports_info_type(2), Some(false));
+        assert_eq!(page.reports_info_type(0x1F), Some(true));
+        for info_type in [0, 0x20, 0x21, 0xFF] {
+            assert_eq!(page.reports_info_type(info_type), None);
+        }
+        assert!(page.next_page_advertised());
+    }
+
+    #[test]
+    fn info_type_support_errors_do_not_become_empty_capabilities() {
+        let good = "7E8 06 49 00 54 40 00 01";
+        let negative = format!("{good}\r7E9 03 7F 09 11");
+        assert_eq!(
+            parse_can_info_type_support(&negative),
+            Err(InfoTypeSupportError::NegativeResponse { ecu: B, code: 0x11 })
+        );
+        for raw in ["7E8 02 49 00", "7E8 05 49 00 54 40 00", "7E8 07 49 00 54 40 00 01 00"] {
+            assert_eq!(
+                parse_can_info_type_support(raw),
+                Err(InfoTypeSupportError::InvalidLength(A))
+            );
+        }
+        assert_eq!(
+            parse_can_info_type_support("7E8 06 49 20 00 00 00 00"),
+            Err(InfoTypeSupportError::UnexpectedResponse(A))
+        );
+        for raw in ["NO DATA", " NODATA\r\n"] {
+            assert_eq!(
+                parse_can_info_type_support(raw),
+                Err(InfoTypeSupportError::NoData)
+            );
+        }
+        assert_eq!(
+            parse_can_info_type_support(""),
+            Err(InfoTypeSupportError::Transport(IsoTpError::NoFrames))
+        );
+    }
+
     const NAME_A: &str = concat!(
         "7E8 10 17 49 0A 01 45 43 4D\r",
         "7E8 21 00 2D 54 45 53 54 20\r",
