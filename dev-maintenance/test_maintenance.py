@@ -98,6 +98,33 @@ class MaintenanceTests(unittest.TestCase):
                     self.assertEqual(result, code)
                     self.assertEqual(list(self.root.iterdir()), [])
 
+    def simulate_windows_exit(self, status):
+        def dispatch(args, *, env, check):
+            (Path(env["DEV_MAINT_TASK_DIR"]) / "payload").write_text("keep")
+            return m.subprocess.CompletedProcess(args, status)
+
+        with patch.object(m.sys, "platform", "win32"), patch.object(m.subprocess, "run", side_effect=dispatch):
+            return m.run_job(self.root, ["fixture"])
+
+    def test_windows_uncertain_exit_retains_managed_data(self):
+        for status in (0xC000013A, 0xC0000005, 0xC0000144, 0x80000003):
+            with self.subTest(status=status):
+                before = set(self.root.iterdir())
+                self.assertEqual(self.simulate_windows_exit(status), status)
+                retained = set(self.root.iterdir()) - before
+                self.assertEqual(len(retained), 1)
+                job = retained.pop()
+                self.assertFalse((job / "ready").exists())
+                row = next(r for r in m.cleanup(self.root, True) if r["job"] == job.name)
+                self.assertEqual(row["reason"], "unconfirmed")
+                self.assertEqual((job / "temp" / "payload").read_text(), "keep")
+
+    def test_windows_normal_exit_still_cleans_managed_data(self):
+        for status in (0, 7, 130, 137, 143):
+            with self.subTest(status=status):
+                self.assertEqual(self.simulate_windows_exit(status), status)
+                self.assertEqual(list(self.root.iterdir()), [])
+
     def test_interruption_retains_data(self):
         with patch.object(m.subprocess, "run", side_effect=KeyboardInterrupt):
             with self.assertRaises(KeyboardInterrupt):
