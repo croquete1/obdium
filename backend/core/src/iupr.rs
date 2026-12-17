@@ -408,7 +408,9 @@ mod tests {
         );
         assert_eq!(
             collect_can_iupr_observations(SPARK_16, SPARK_16),
-            Err(IuprObservationError::Info0B(IuprError::UnexpectedResponse(A)))
+            Err(IuprObservationError::Info0B(IuprError::UnexpectedResponse(
+                A
+            )))
         );
     }
 
