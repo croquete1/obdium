@@ -192,7 +192,9 @@ mod tests {
         let short_payload = SPARK_16
             .replace("10 23", "10 22")
             .replace("\r7E8 25 0D", "");
-        let long_payload = SPARK_16.replace("10 23", "10 24").replace("25 0D", "25 0D 00");
+        let long_payload = SPARK_16
+            .replace("10 23", "10 24")
+            .replace("25 0D", "25 0D 00");
         for raw in [
             wrong_count.as_str(),
             short_payload.as_str(),
@@ -234,10 +236,22 @@ mod tests {
         }
         for (raw, error) in [
             (String::new(), IsoTpError::NoFrames),
-            ("7E8 10 23 49 08 10 00 00 00".to_owned(), IsoTpError::Incomplete(A)),
-            (SPARK_16.replace("7E8 21", "7E8 22"), IsoTpError::Sequence(A)),
-            (format!("{SPARK_16}\rNO DATA"), IsoTpError::InvalidElmLine(7)),
-            (format!("{}NO DATA", " ".repeat(64 * 1024)), IsoTpError::ReplyTooLarge),
+            (
+                "7E8 10 23 49 08 10 00 00 00".to_owned(),
+                IsoTpError::Incomplete(A),
+            ),
+            (
+                SPARK_16.replace("7E8 21", "7E8 22"),
+                IsoTpError::Sequence(A),
+            ),
+            (
+                format!("{SPARK_16}\rNO DATA"),
+                IsoTpError::InvalidElmLine(7),
+            ),
+            (
+                format!("{}NO DATA", " ".repeat(64 * 1024)),
+                IsoTpError::ReplyTooLarge,
+            ),
         ] {
             assert_eq!(
                 parse_can_iupr(&raw, IuprInfoType::Info08),
