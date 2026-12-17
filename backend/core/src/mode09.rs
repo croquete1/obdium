@@ -17,6 +17,8 @@ pub type CalibrationVerificationNumbers = CalibrationRecords<4>;
 pub enum CalibrationError {
     #[error("ISO-TP calibration reply: {0}")]
     Transport(#[from] IsoTpError),
+    #[error("Adapter explicitly reported no calibration data")]
+    NoData,
     #[error("Unexpected calibration response from {0:?}")]
     UnexpectedResponse(CanId),
     #[error("Negative Mode 09 response from {ecu:?}: {code:#04x}")]
@@ -40,7 +42,13 @@ fn parse_records<const N: usize>(
     raw: &str,
     info_type: u8,
 ) -> Result<Vec<CalibrationRecords<N>>, CalibrationError> {
-    parse_elm_classic_can_reply(raw)?
+    let replies = match parse_elm_classic_can_reply(raw) {
+        Err(IsoTpError::InvalidElmLine(_)) if matches!(raw.trim_ascii(), "NO DATA" | "NODATA") => {
+            return Err(CalibrationError::NoData);
+        }
+        result => result?,
+    };
+    replies
         .iter()
         .map(|reply| {
             let ecu = reply.ecu;
@@ -331,6 +339,72 @@ pub fn compare_can_calibration_evidence(
         return Err(CalibrationAssociationError::MissingCalid(extra.ecu));
     }
     Ok(evidence)
+}
+
+/// Independent observations, not positional CALID/CVN pairs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CalibrationObservation {
+    pub ecu: CanId,
+    pub ids: Option<Vec<[u8; 16]>>,
+    pub cvns: Option<Vec<[u8; 4]>>,
+}
+
+/// The adapter-wide absence flags are independent of per-ECU silence.
+/// If both transactions report NO DATA, the ECU list is empty; no ECU is
+/// invented. A matching count is not evidence of firmware authenticity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CalibrationObservationReport {
+    pub calid_adapter_no_data: bool,
+    pub cvn_adapter_no_data: bool,
+    pub ecus: Vec<CalibrationObservation>,
+}
+
+/// Preserve incomplete but valid calibration observations. The caller must
+/// establish common session, vehicle and addressing provenance. A malformed
+/// or negative transaction rejects the report; explicit adapter NO DATA is
+/// retained separately. The strict comparison API remains available for
+/// consumers requiring matching responders and counts.
+pub fn collect_can_calibration_observations(
+    calid_raw: &str,
+    cvn_raw: &str,
+) -> Result<CalibrationObservationReport, CalibrationAssociationError> {
+    let (ids, calid_adapter_no_data) = match parse_can_calibration_ids(calid_raw) {
+        Ok(ids) => (ids, false),
+        Err(CalibrationError::NoData) => (Vec::new(), true),
+        Err(error) => return Err(CalibrationAssociationError::Calid(error)),
+    };
+    let (cvns, cvn_adapter_no_data) = match parse_can_cvns(cvn_raw) {
+        Ok(cvns) => (cvns, false),
+        Err(CalibrationError::NoData) => (Vec::new(), true),
+        Err(error) => return Err(CalibrationAssociationError::Cvn(error)),
+    };
+    let mut ecus: BTreeMap<CanId, CalibrationObservation> = ids
+        .into_iter()
+        .map(|id| {
+            (
+                id.ecu,
+                CalibrationObservation {
+                    ecu: id.ecu,
+                    ids: Some(id.records),
+                    cvns: None,
+                },
+            )
+        })
+        .collect();
+    for cvn in cvns {
+        ecus.entry(cvn.ecu)
+            .or_insert(CalibrationObservation {
+                ecu: cvn.ecu,
+                ids: None,
+                cvns: None,
+            })
+            .cvns = Some(cvn.records);
+    }
+    Ok(CalibrationObservationReport {
+        calid_adapter_no_data,
+        cvn_adapter_no_data,
+        ecus: ecus.into_values().collect(),
+    })
 }
 
 /// Preserve leading zeroes; this is a reported verification number, not
@@ -667,6 +741,86 @@ mod tests {
     );
     const CVN_A: &str = "7E8 07 49 06 01 00 01 02 03";
     const CVN_B: &str = "7E9 07 49 06 01 00 00 00 02";
+
+    #[test]
+    fn calibration_observations_keep_unmatched_counts_and_address_width() {
+        let cvns = "7E8 10 0B 49 06 02 00 01 02\r7E8 21 03 00 00 00 00";
+        let extended = CVN_A.replace("7E8", "000007E8");
+        let ids = format!("{CALID_A}\r{}", CALID_A.replace("7E8", "7E9"));
+        let raw = format!("{cvns}\r{extended}");
+        let report = collect_can_calibration_observations(&ids, &raw).unwrap();
+        assert!(!report.calid_adapter_no_data);
+        assert!(!report.cvn_adapter_no_data);
+        assert_eq!(report.ecus.len(), 3);
+        assert_eq!(report.ecus[0].ecu, A);
+        assert_eq!(report.ecus[0].ids.as_deref(), Some(&[*b"ABCDEFGHIJKLMN \0"][..]));
+        assert_eq!(report.ecus[0].cvns.as_deref(), Some(&[[0, 1, 2, 3], [0; 4]][..]));
+        assert_eq!(report.ecus[1].ecu, B);
+        assert!(report.ecus[1].ids.is_some());
+        assert_eq!(report.ecus[1].cvns, None);
+        assert_eq!(report.ecus[2].ecu, CanId::Extended(0x7E8));
+        assert_eq!(report.ecus[2].ids, None);
+        assert_eq!(report.ecus[2].cvns.as_deref(), Some(&[[0, 1, 2, 3]][..]));
+        assert_eq!(
+            compare_can_calibration_evidence(&ids, &raw),
+            Err(CalibrationAssociationError::CountMismatch(A))
+        );
+    }
+
+    #[test]
+    fn calibration_observations_keep_adapter_no_data_distinct_from_silence() {
+        for raw in ["NO DATA", " NODATA\r\n"] {
+            let report = collect_can_calibration_observations(CALID_A, raw).unwrap();
+            assert!(!report.calid_adapter_no_data);
+            assert!(report.cvn_adapter_no_data);
+            assert_eq!(report.ecus.len(), 1);
+            assert!(report.ecus[0].ids.is_some());
+            assert_eq!(report.ecus[0].cvns, None);
+
+            let report = collect_can_calibration_observations(raw, CVN_A).unwrap();
+            assert!(report.calid_adapter_no_data);
+            assert!(!report.cvn_adapter_no_data);
+            assert_eq!(report.ecus[0].ids, None);
+            assert!(report.ecus[0].cvns.is_some());
+
+            let report = collect_can_calibration_observations(raw, raw).unwrap();
+            assert!(report.calid_adapter_no_data && report.cvn_adapter_no_data);
+            assert!(report.ecus.is_empty());
+            assert_eq!(
+                compare_can_calibration_evidence(CALID_A, raw),
+                Err(CalibrationAssociationError::Cvn(CalibrationError::NoData))
+            );
+        }
+    }
+
+    #[test]
+    fn calibration_observations_reject_malformed_or_negative_transactions() {
+        let oversized = format!("{}NO DATA", " ".repeat(64 * 1024));
+        assert_eq!(
+            collect_can_calibration_observations(&oversized, CVN_A),
+            Err(CalibrationAssociationError::Calid(CalibrationError::Transport(
+                IsoTpError::ReplyTooLarge
+            )))
+        );
+        assert_eq!(
+            collect_can_calibration_observations(CALID_A, ""),
+            Err(CalibrationAssociationError::Cvn(CalibrationError::Transport(
+                IsoTpError::NoFrames
+            )))
+        );
+        assert_eq!(
+            collect_can_calibration_observations("NO DATA", "7E8 03 7F 09 78"),
+            Err(CalibrationAssociationError::Cvn(CalibrationError::NegativeResponse {
+                ecu: A,
+                code: 0x78,
+            }))
+        );
+        let mixed = format!("{CVN_A}\rNO DATA");
+        assert!(matches!(
+            collect_can_calibration_observations(CALID_A, &mixed),
+            Err(CalibrationAssociationError::Cvn(CalibrationError::Transport(_)))
+        ));
+    }
 
     #[test]
     fn calibration_evidence_matches_ecu_not_response_order() {
