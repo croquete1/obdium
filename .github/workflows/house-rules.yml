@@ -2,6 +2,7 @@ name: House Rules
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
   workflow_dispatch:
@@ -31,3 +32,15 @@ jobs:
         run: bash scripts/tests/test-stacked-base.sh
       - name: Validate repository governance
         run: python3 scripts/check_house_rules.py
+
+  maintenance-windows:
+    name: Local maintenance / Windows
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test local development maintenance
+        run: python -B -m unittest discover -s dev-maintenance -p 'test_*.py' -v
