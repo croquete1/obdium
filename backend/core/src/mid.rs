@@ -1277,7 +1277,9 @@ mod tests {
             panic!("expected collected NO DATA");
         };
         assert_eq!(no_data.len(), 2);
-        assert!(no_data.iter().all(|entry| entry.read == MonitorReadEvidence::AdapterNoData));
+        assert!(no_data
+            .iter()
+            .all(|entry| entry.read == MonitorReadEvidence::AdapterNoData));
         assert_eq!(report[1].advertised_ecus, [ECU_A]);
         assert_eq!(report[2].advertised_ecus, [extended]);
         assert_eq!(report[1].read, MonitorBatchRead::NotCollected);
@@ -1287,14 +1289,19 @@ mod tests {
         };
         assert_eq!(report[3].advertised_ecus, [ECU_A]);
         assert_eq!(observed[0].support, MonitorSupportEvidence::Advertised);
-        assert!(matches!(&observed[0].read, MonitorReadEvidence::Reported(records) if records[0].value_raw == 100));
+        assert!(
+            matches!(&observed[0].read, MonitorReadEvidence::Reported(records) if records[0].value_raw == 100)
+        );
         assert_eq!(observed[1].read, MonitorReadEvidence::NotObserved);
         assert!(report[4].advertised_ecus.is_empty());
         let MonitorBatchRead::Collected(additional) = &report[4].read else {
             panic!("expected unadvertised observation");
         };
         assert_eq!(additional[0].support, MonitorSupportEvidence::NotAdvertised);
-        assert_eq!(additional[1].support, MonitorSupportEvidence::PageNotObserved);
+        assert_eq!(
+            additional[1].support,
+            MonitorSupportEvidence::PageNotObserved
+        );
         assert_eq!(inventory.reports_monitor(ECU_A, 0x22), Some(false));
     }
 
@@ -1348,7 +1355,10 @@ mod tests {
             .filter(|mid| mid & 0x1F != 0)
             .collect::<Vec<_>>();
         assert_eq!(report.len(), 248);
-        assert_eq!(report.iter().map(|entry| entry.mid).collect::<Vec<_>>(), expected);
+        assert_eq!(
+            report.iter().map(|entry| entry.mid).collect::<Vec<_>>(),
+            expected
+        );
         assert!(report.iter().all(|entry| entry.advertised_ecus == [ECU_A]
             && entry.read == MonitorBatchRead::NotCollected));
         let oversized = vec![(1, "NO DATA"); 249];
