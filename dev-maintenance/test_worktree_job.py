@@ -132,6 +132,45 @@ class WorktreeTests(unittest.TestCase):
         self.assertEqual(self.run_code("raise SystemExit(7)"), 7)
         self.assertEqual(len(list(self.pool.glob("*/checkout"))), 1)
 
+    def test_minimal_stat_checks_preserve_modified_content(self):
+        m.git(self.repo, "config", "core.checkStat", "minimal")
+        code = (
+            "import os,subprocess; from pathlib import Path; "
+            "p=Path('tracked'); os.utime(p,(1000000000,1000000000)); "
+            "subprocess.check_call(['git','update-index','--refresh']); "
+            "s=p.stat(); p.write_text('modified'); "
+            "os.utime(p,ns=(s.st_atime_ns,s.st_mtime_ns))"
+        )
+        self.assertEqual(self.run_code(code), 1)
+        retained = list(self.pool.glob("*/checkout"))
+        self.assertEqual(len(retained), 1)
+        self.assertEqual((retained[0] / "tracked").read_text(), "modified")
+        self.assertEqual((self.repo / "tracked").read_text(), "original")
+
+    def test_minimal_stat_checks_retain_even_clean_worktrees(self):
+        m.git(self.repo, "config", "core.checkStat", "minimal")
+        for status in (0, 7):
+            with self.subTest(status=status):
+                before = set(self.pool.glob("*/checkout"))
+                self.assertEqual(self.run_code(f"raise SystemExit({status})"), status or 1)
+                retained = set(self.pool.glob("*/checkout")) - before
+                self.assertEqual(len(retained), 1)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX executable bit required")
+    def test_disabled_filemode_preserves_mode_only_change(self):
+        m.git(self.repo, "config", "core.filemode", "false")
+        self.assertEqual(self.run_code("from pathlib import Path; p=Path('tracked'); p.chmod(p.stat().st_mode | 0o100)"), 1)
+        retained = list(self.pool.glob("*/checkout"))
+        self.assertEqual(len(retained), 1)
+        self.assertTrue((retained[0] / "tracked").stat().st_mode & 0o100)
+        self.assertEqual((retained[0] / "tracked").read_text(), "original")
+        self.assertFalse((self.repo / "tracked").stat().st_mode & 0o100)
+
+    def test_default_stat_checks_allow_clean_removal(self):
+        m.git(self.repo, "config", "core.checkStat", "default")
+        self.assertEqual(self.run_code("pass"), 0)
+        self.assertEqual(list(self.pool.iterdir()), [])
+
     def test_explicit_trusted_ctime_allows_clean_removal(self):
         m.git(self.repo, "config", "core.trustctime", "true")
         self.assertEqual(self.run_code("pass"), 0)

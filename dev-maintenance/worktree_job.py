@@ -43,6 +43,18 @@ def run(repo, commit, command, parent=None):
                "core.trustctime").strip() != b"true":
             print(f"Retained worktree (ctime checks disabled): {worktree}", file=sys.stderr)
             return result.returncode or 1
+        # Minimal stat checks ignore subsecond timestamps, permitting a
+        # same-size rewrite within a second to escape the index checks.
+        if git(worktree, "config", "--default=default", "--get",
+               "core.checkStat").strip().lower() != b"default":
+            print(f"Retained worktree (relaxed stat checks): {worktree}", file=sys.stderr)
+            return result.returncode or 1
+        # On POSIX, the executable bit is user data. Windows normally
+        # disables Git filemode checks because its filesystem model differs.
+        if os.name == "posix" and git(worktree, "config", "--type=bool",
+                                       "--default=true", "--get", "core.filemode").strip() != b"true":
+            print(f"Retained worktree (filemode checks disabled): {worktree}", file=sys.stderr)
+            return result.returncode or 1
         head = git(worktree, "rev-parse", "HEAD").strip()
         branch = git(worktree, "rev-parse", "--abbrev-ref", "HEAD").strip()
         changes = git(worktree, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored", "--ignore-submodules=none")
