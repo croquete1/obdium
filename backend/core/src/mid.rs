@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::{engine::CylinderNumber, BankNumber, SensorNumber, OBD};
 
@@ -245,6 +245,34 @@ pub enum MonitorDiscoveryError {
     MissingEcu(CanId),
 }
 
+/// Advertised capability and actual observations are independent evidence.
+/// A positive record does not rewrite a previously observed bitmap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MonitorSupportEvidence {
+    Advertised,
+    NotAdvertised,
+    PageNotObserved,
+    EcuNotInventoried,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MonitorReadEvidence {
+    /// No record from this ECU in an otherwise valid collected transaction.
+    NotObserved,
+    /// Preserve all records, including repeated TIDs and unknown scaling IDs.
+    Reported(Vec<RawMonitorResult>),
+}
+
+/// Evidence for one ECU and requested MID, without inferring completion or
+/// a diagnostic pass/fail from either the bitmap or the numerical values.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MonitorObservation {
+    pub ecu: CanId,
+    pub mid: u8,
+    pub support: MonitorSupportEvidence,
+    pub read: MonitorReadEvidence,
+}
+
 /// Bounded, sequential Mode 06 CAN capability collection. The caller must
 /// ensure same-session provenance and discard this evidence on session change.
 /// This does not send requests or establish that a monitor has completed.
@@ -285,6 +313,56 @@ impl MonitorInventory {
             .iter()
             .filter(|page| page.ecu() == ecu)
             .find_map(|page| page.reports_monitor(mid))
+    }
+
+    /// Correlate an already collected monitor reply with this inventory.
+    ///
+    /// The caller must establish the same session, vehicle and addressing
+    /// profile. Include every inventoried ECU and any additional responder.
+    /// A valid partial response is not evidence that missing ECUs lack
+    /// support. Malformed or negative transactions remain parser errors;
+    /// neither they nor observations mutate the capability inventory.
+    pub fn correlate_results(
+        &self,
+        raw: &str,
+        requested_mid: u8,
+    ) -> Result<Vec<MonitorObservation>, Mode06ParseError> {
+        let records = parse_can_monitor_results(raw, requested_mid)?;
+        let mut grouped: BTreeMap<CanId, Vec<RawMonitorResult>> = self
+            .pages
+            .iter()
+            .filter(|page| page.base() == 0)
+            .map(|page| (page.ecu(), Vec::new()))
+            .collect();
+
+        for record in records {
+            grouped.entry(record.ecu).or_default().push(record);
+        }
+
+        Ok(grouped
+            .into_iter()
+            .map(|(ecu, records)| {
+                let support = match self.reports_monitor(ecu, requested_mid) {
+                    Some(true) => MonitorSupportEvidence::Advertised,
+                    Some(false) => MonitorSupportEvidence::NotAdvertised,
+                    None if self.pages.iter().any(|page| page.ecu() == ecu) => {
+                        MonitorSupportEvidence::PageNotObserved
+                    }
+                    None => MonitorSupportEvidence::EcuNotInventoried,
+                };
+                let read = if records.is_empty() {
+                    MonitorReadEvidence::NotObserved
+                } else {
+                    MonitorReadEvidence::Reported(records)
+                };
+                MonitorObservation {
+                    ecu,
+                    mid: requested_mid,
+                    support,
+                    read,
+                }
+            })
+            .collect())
     }
 
     /// Accept only the next advertised page and exactly its expected ECUs.
@@ -865,6 +943,120 @@ mod tests {
             .unwrap();
         assert_eq!(inventory.reports_monitor(ECU_A, 0x21), Some(true));
         assert_eq!(inventory.reports_monitor(ECU_B, 0x21), Some(false));
+    }
+
+    #[test]
+    fn correlated_monitor_results_preserve_missing_unknown_and_conflicting_evidence() {
+        use MonitorReadEvidence::{NotObserved, Reported};
+        use MonitorSupportEvidence::*;
+
+        let initial = concat!(
+            "7E8 06 46 00 00 00 00 01\r",
+            "7E9 06 46 00 00 00 00 01\r",
+            "7EA 06 46 00 00 00 00 01\r",
+            "000007E8 06 46 00 00 00 00 00"
+        );
+        let mut inventory = MonitorInventory::from_initial_reply(initial).unwrap();
+        inventory
+            .append_reply(concat!(
+                "7E8 06 46 20 80 00 00 00\r",
+                "7E9 06 46 20 80 00 00 00\r",
+                "7EA 06 46 20 00 00 00 00"
+            ))
+            .unwrap();
+        let raw = concat!(
+            "7E8 10 0A 46 21 80 24 00 64\r",
+            "7EA 10 0A 46 21 81 24 00 00\r",
+            "000007EB 10 0A 46 21 82 FE FF FF\r",
+            "7EA 21 00 00 00 00\r",
+            "000007EB 21 00 00 FF FF\r",
+            "7E8 21 00 00 00 C8"
+        );
+        let observations = inventory.correlate_results(raw, 0x21).unwrap();
+        assert_eq!(observations.len(), 5);
+        let expected = [
+            (ECU_A, Advertised),
+            (ECU_B, Advertised),
+            (CanId::Standard(0x7EA), NotAdvertised),
+            (CanId::Extended(0x7E8), PageNotObserved),
+            (CanId::Extended(0x7EB), EcuNotInventoried),
+        ];
+        for (observation, (ecu, support)) in observations.iter().zip(expected) {
+            assert_eq!(observation.ecu, ecu);
+            assert_eq!(observation.mid, 0x21);
+            assert_eq!(observation.support, support);
+        }
+        assert_eq!(observations[1].read, NotObserved);
+        assert_eq!(observations[3].read, NotObserved);
+        for (index, value) in [(0, 100), (2, 0), (4, 0xFFFF)] {
+            let Reported(records) = &observations[index].read else {
+                panic!("expected reported evidence");
+            };
+            assert_eq!(records.len(), 1);
+            assert_eq!(records[0].ecu, observations[index].ecu);
+            assert_eq!(records[0].value_raw, value);
+        }
+        assert_eq!(inventory.reports_monitor(CanId::Standard(0x7EA), 0x21), Some(false));
+        assert_eq!(inventory.reports_monitor(CanId::Extended(0x7EB), 0x21), None);
+    }
+
+    #[test]
+    fn correlated_monitor_results_preserve_repeated_tids_and_can_width() {
+        let inventory = MonitorInventory::from_initial_reply(
+            "7E8 06 46 00 00 00 00 01\r000007E8 06 46 00 00 00 00 00",
+        )
+        .unwrap();
+        let raw = concat!(
+            "7E8 10 13 46 21 80 FE FF FF\r",
+            "000007E8 10 0A 46 21 80 24 00 01\r",
+            "7E8 21 80 00 7F FF 21 80 FD\r",
+            "000007E8 21 00 00 00 02\r",
+            "7E8 22 00 00 00 00 00 00"
+        );
+        let observations = inventory.correlate_results(raw, 0x21).unwrap();
+        assert_eq!(observations.len(), 2);
+        for observation in &observations {
+            assert_eq!(observation.support, MonitorSupportEvidence::PageNotObserved);
+        }
+        assert_eq!(observations[0].ecu, ECU_A);
+        assert_eq!(observations[1].ecu, CanId::Extended(0x7E8));
+        let MonitorReadEvidence::Reported(records) = &observations[0].read else {
+            panic!("expected repeated records");
+        };
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].tid, records[1].tid);
+        assert_eq!(records[0].scaling_id, 0xFE);
+        assert_eq!(records[1].scaling_id, 0xFD);
+        let MonitorReadEvidence::Reported(records) = &observations[1].read else {
+            panic!("expected extended responder");
+        };
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].value_raw, 1);
+    }
+
+    #[test]
+    fn invalid_monitor_transaction_does_not_create_absence_or_modify_inventory() {
+        let inventory =
+            MonitorInventory::from_initial_reply("7E8 06 46 00 00 00 00 01").unwrap();
+        assert_eq!(
+            inventory.correlate_results("", 0x21),
+            Err(Mode06ParseError::Transport(IsoTpError::NoFrames))
+        );
+        let negative = format!("{MONITOR}\r7E9 03 7F 06 78");
+        assert_eq!(
+            inventory.correlate_results(&negative, 0x21),
+            Err(Mode06ParseError::NegativeResponse {
+                ecu: ECU_B,
+                code: 0x78,
+            })
+        );
+        assert_eq!(
+            inventory.correlate_results(MONITOR, 0x20),
+            Err(Mode06ParseError::SupportBitmap(0x20))
+        );
+        assert_eq!(inventory.next_base(), Some(0x20));
+        assert_eq!(inventory.reports_monitor(ECU_A, 0x21), None);
+        assert_eq!(inventory.correlate_results(MONITOR, 0x21).unwrap().len(), 1);
     }
 
     #[test]
