@@ -91,10 +91,13 @@ function runChartBootstrap(chartConstructor, { full = false, missingContext = fa
 }
 
 test("missing chart library does not abort initialization or fabricate a graph", () => {
-  const { window, status, buttons } = runChartBootstrap();
+  const { window, status, buttons, registered } = runChartBootstrap(undefined, { full: true });
   assert.equal(Object.keys(window.charts).length, 0);
   assert.match(status.textContent, /GRAPHS UNAVAILABLE/);
   assert.ok(buttons.every(button => button.disabled));
+  assert.ok(registered.includes("input"));
+  assert.ok(registered.includes("click"));
+  assert.ok(registered.includes("animationend"));
 });
 
 test("available chart library initializes and resizes all four charts", () => {
