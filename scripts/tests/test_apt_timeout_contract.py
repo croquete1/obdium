@@ -329,11 +329,16 @@ while :; do sleep 0.1; done
             "-o APT::Update::Error-Mode=any update") for call in calls))
         self.assertFalse(any("dpkg --configure -a" in call for call in calls))
 
-    def test_update_final_failure_is_not_success(self):
-        result = self.invoke(FAKE_MODE="fail", APT_ATTEMPTS="2")
-        self.assertEqual(result.returncode, 1)
+    def test_single_update_failure_is_final_without_install(self):
+        result = self.invoke(FAKE_MODE="fail", APT_ATTEMPTS="1")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("final attempt", result.stderr)
-        self.assertEqual(len(self.calls()), 2)
+        calls = self.calls()
+        self.assertEqual(len(calls), 1, result.stdout + result.stderr)
+        self.assertTrue(calls[0].endswith(
+            "-o APT::Update::Error-Mode=any update"))
+        self.assertFalse(any("install -y" in call for call in calls))
+        self.assertFalse(any("dpkg --configure -a" in call for call in calls))
 
 
 if __name__ == "__main__":
