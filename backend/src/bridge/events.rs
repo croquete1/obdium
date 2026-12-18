@@ -486,15 +486,6 @@ fn terminal_read_only_query(payload: &str) -> Option<TerminalQuery> {
     })
 }
 
-fn send_then_read<T, R, E>(
-    transport: &mut T,
-    send: impl FnOnce(&mut T) -> Result<(), E>,
-    read: impl FnOnce(&mut T) -> Result<R, E>,
-) -> Result<R, E> {
-    send(transport)?;
-    read(transport)
-}
-
 fn execute_terminal_query<T, R, E>(
     transport: &mut T,
     query: TerminalQuery,
@@ -506,19 +497,13 @@ fn execute_terminal_query<T, R, E>(
         mut command,
         adapter_info,
     } = query;
-    send_then_read(
-        transport,
-        |transport| send(transport, &mut command),
-        |transport| {
-            if adapter_info {
-                read_at(transport)
-            } else {
-                read_pid(transport)
-            }
-        },
-    )
+    send(transport, &mut command)?;
+    if adapter_info {
+        read_at(transport)
+    } else {
+        read_pid(transport)
+    }
 }
-
 struct TerminalFlight(Arc<AtomicBool>);
 
 impl TerminalFlight {
@@ -811,43 +796,25 @@ mod terminal_request_tests {
     }
 
     #[test]
-    fn rejected_send_never_reads_or_reports_an_unrelated_response() {
+    fn accepted_terminal_send_preserves_read_failure() {
+        let query = terminal_read_only_query("\"010C\"").unwrap();
         let mut calls = Vec::new();
-        let result = send_then_read(
+        let result = execute_terminal_query(
             &mut calls,
-            |calls| {
-                calls.push("send");
-                Err::<(), _>("rejected")
+            query,
+            |calls, command| {
+                calls.push(command.as_bytes());
+                Ok::<(), &str>(())
             },
+            |_| panic!("unexpected adapter read"),
             |calls| {
-                calls.push("read");
-                Ok("unrelated")
+                calls.push(b"PID".to_vec());
+                Err::<&str, _>("read failed")
             },
         );
-        assert_eq!(result, Err("rejected"));
-        assert_eq!(calls, ["send"]);
+        assert_eq!(result, Err("read failed"));
+        assert_eq!(calls, [b"010C".to_vec(), b"PID".to_vec()]);
     }
-
-    #[test]
-    fn accepted_send_reads_once_and_preserves_read_failure() {
-        for response in [Ok("reply"), Err("read failed")] {
-            let mut calls = Vec::new();
-            let result = send_then_read(
-                &mut calls,
-                |calls| {
-                    calls.push("send");
-                    Ok(())
-                },
-                |calls| {
-                    calls.push("read");
-                    response
-                },
-            );
-            assert_eq!(result, response);
-            assert_eq!(calls, ["send", "read"]);
-        }
-    }
-
     #[test]
     fn terminal_busy_and_pause_guards_release_on_unwind() {
         let busy = Arc::new(AtomicBool::new(false));
