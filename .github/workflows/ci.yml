@@ -150,6 +150,17 @@ jobs:
           printf 'Running %s frontend regression files\n' "${#tests[@]}"
           node --test "${tests[@]}"
 
+  frontend-windows-integrity:
+    name: Frontend asset integrity / Windows
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the bundled script bytes in a Windows checkout
+        run: node --test frontend/tests/legacy-content-policy.test.mjs
+
   documentation:
     name: Documentation / Markdown
     runs-on: ubuntu-24.04
