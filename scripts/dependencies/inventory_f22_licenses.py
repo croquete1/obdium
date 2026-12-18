@@ -30,9 +30,11 @@ def license_files(package):
     prefixes = ("license", "licence", "copying", "notice", "copyright")
     for item in root.iterdir():
         if item.name.lower().startswith(prefixes):
-            if item.is_dir() and not item.is_symlink():
-                candidates.update(p for p in item.rglob("*") if p.is_file())
-            elif item.is_file():
+            if item.is_symlink():
+                candidates.add(item)
+            elif item.is_dir():
+                candidates.update(p for p in item.rglob("*") if p.is_symlink() or not p.is_dir())
+            else:
                 candidates.add(item)
     declared = package.get("license_file")
     if declared:
@@ -40,12 +42,16 @@ def license_files(package):
     files = []
     unresolved = False
     for path in sorted(candidates):
-        try:
-            relative = path.resolve().relative_to(root)
-        except ValueError:
+        # Do not resolve links, including dangling or cyclic ones.
+        if path.is_symlink():
             unresolved = True
             continue
-        if path.is_symlink() or not path.is_file() or path.stat().st_size > 4 * 1024 * 1024:
+        try:
+            relative = path.resolve().relative_to(root)
+        except (OSError, RuntimeError, ValueError):
+            unresolved = True
+            continue
+        if not path.is_file() or path.stat().st_size > 4 * 1024 * 1024:
             unresolved = True
             continue
         files.append({"path": relative.as_posix(), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
@@ -117,11 +123,17 @@ def registry_provenance(package, entry):
 
 def target_roles(metadata):
     packages = {package["id"]: identity(package) for package in metadata["packages"]}
+    if len(packages) != len(metadata["packages"]):
+        raise ValueError("duplicate target package ID")
+    # Different IDs must not collapse into the same locked package identity.
+    index_packages(metadata["packages"])
     resolve = metadata["resolve"]
     nodes = {node["id"]: node for node in resolve["nodes"]}
     root = resolve["root"]
     if root not in nodes or len(nodes) != len(resolve["nodes"]):
         raise ValueError("missing root or duplicate target graph node")
+    if not nodes.keys() <= packages.keys():
+        raise ValueError("target graph node has no package")
     pending = [(root, "normal")]
     visited = set()
     roles = {}
@@ -132,10 +144,18 @@ def target_roles(metadata):
         visited.add((package_id, role))
         roles.setdefault(packages[package_id], set()).add(role)
         for dependency in nodes[package_id]["deps"]:
-            for kind in dependency["dep_kinds"]:
-                edge = kind["kind"] or "normal"
-                if edge not in {"normal", "build", "dev"}:
-                    raise ValueError(f"unknown dependency kind: {edge}")
+            if dependency["pkg"] not in nodes:
+                raise ValueError("dependency refers to missing target graph node")
+            kinds = dependency.get("dep_kinds")
+            if not isinstance(kinds, list) or not kinds:
+                raise ValueError("missing or empty dependency kinds")
+            for kind in kinds:
+                if not isinstance(kind, dict) or "kind" not in kind:
+                    raise ValueError("missing dependency kind")
+                value = kind["kind"]
+                if value is not None and value not in ("build", "dev"):
+                    raise ValueError(f"unknown dependency kind: {value!r}")
+                edge = "normal" if value is None else value
                 child_role = "dev" if "dev" in (role, edge) else (
                     "build" if "build" in (role, edge) else "normal"
                 )
