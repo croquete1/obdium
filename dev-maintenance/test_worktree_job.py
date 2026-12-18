@@ -21,6 +21,7 @@ class WorktreeTests(unittest.TestCase):
         m.git(self.repo, "init", "-q")
         m.git(self.repo, "config", "user.name", "Test")
         m.git(self.repo, "config", "user.email", "test@example.invalid")
+        m.git(self.repo, "config", "core.autocrlf", "false")
         (self.repo / ".gitignore").write_text("ignored\n")
         (self.repo / "tracked").write_text("original")
         m.git(self.repo, "add", ".")
@@ -86,6 +87,90 @@ class WorktreeTests(unittest.TestCase):
         self.assertEqual((self.repo / "tracked").read_text(), "original")
         for name in ("untracked", "ignored", "tracked"):
             self.assertTrue(any((p / name).is_file() and (p / name).read_text() == "keep" for p in retained))
+
+    def test_clean_filter_cannot_hide_modified_file_from_retention(self):
+        # A real Git clean filter consumes the input but always emits the
+        # committed bytes, making both status and non-forced removal unsafe.
+        helper = self.root / "mask.py"
+        marker = self.root / "clean-ran"
+        helper.write_text("import sys\nfrom pathlib import Path\n"
+                          f"Path({str(marker)!r}).write_bytes(b'called')\n"
+                          "sys.stdin.buffer.read()\n"
+                          "sys.stdout.buffer.write(b'original')\n", encoding="utf-8")
+        executable = Path(sys.executable).as_posix()
+        m.git(self.repo, "config", "filter.mask.clean", f'"{executable}" "{helper.as_posix()}"')
+        (self.repo / ".gitattributes").write_bytes(b"tracked filter=mask\n")
+        m.git(self.repo, "add", ".gitattributes", "tracked")
+        m.git(self.repo, "commit", "-qm", "filter fixture")
+        self.sha = m.git(self.repo, "rev-parse", "HEAD").decode().strip()
+        marker.unlink(missing_ok=True)
+        self.assertEqual(self.run_code("from pathlib import Path; Path('tracked').write_bytes(b'modified')"), 1)
+        retained = list(self.pool.glob("*/checkout"))
+        self.assertEqual(len(retained), 1)
+        self.assertEqual((retained[0] / "tracked").read_bytes(), b"modified")
+        self.assertEqual((self.repo / "tracked").read_bytes(), b"original")
+        self.assertFalse(marker.exists(), "checking for cleanup must not run the clean filter")
+
+    def test_line_ending_change_cannot_be_removed_as_clean(self):
+        (self.repo / ".gitattributes").write_bytes(b"endings.txt text eol=crlf\n")
+        (self.repo / "endings.txt").write_bytes(b"first\nsecond\n")
+        m.git(self.repo, "add", ".gitattributes", "endings.txt")
+        m.git(self.repo, "commit", "-qm", "line ending fixture")
+        self.sha = m.git(self.repo, "rev-parse", "HEAD").decode().strip()
+        code = ("from pathlib import Path; p=Path('endings.txt'); "
+                "assert p.read_bytes() == b'first\\r\\nsecond\\r\\n'; "
+                "p.write_bytes(b'first\\nsecond\\n')")
+        self.assertEqual(self.run_code(code), 1)
+        retained = list(self.pool.glob("*/checkout"))
+        self.assertEqual(len(retained), 1)
+        self.assertEqual((retained[0] / "endings.txt").read_bytes(), b"first\nsecond\n")
+
+    def test_explicit_transformations_retain_even_clean_worktrees(self):
+        for attribute in ("filter=unset", "filter=unspecified", "-filter", "ident",
+                          "working-tree-encoding=UTF-8"):
+            with self.subTest(attribute=attribute):
+                (self.repo / ".gitattributes").write_bytes(f"tracked {attribute}\n".encode("ascii"))
+                m.git(self.repo, "add", ".gitattributes")
+                m.git(self.repo, "commit", "-qm", "attribute fixture")
+                self.sha = m.git(self.repo, "rev-parse", "HEAD").decode().strip()
+                before = set(self.pool.glob("*/checkout"))
+                self.assertEqual(self.run_code("pass"), 1)
+                self.assertEqual(len(set(self.pool.glob("*/checkout")) - before), 1)
+
+    def test_clean_worktree_with_crlf_conversion_is_removed(self):
+        (self.repo / ".gitattributes").write_bytes(b"endings.txt text eol=crlf\n")
+        (self.repo / "endings.txt").write_bytes(b"first\nsecond\n")
+        m.git(self.repo, "add", ".gitattributes", "endings.txt")
+        m.git(self.repo, "commit", "-qm", "line ending fixture")
+        self.sha = m.git(self.repo, "rev-parse", "HEAD").decode().strip()
+        self.assertEqual(self.run_code("pass"), 0)
+        self.assertEqual(list(self.pool.iterdir()), [])
+
+    def test_staged_attributes_are_checked_when_worktree_attributes_are_absent(self):
+        attributes = self.repo / ".gitattributes"
+        attributes.write_bytes(b"")
+        m.git(self.repo, "add", ".gitattributes")
+        m.git(self.repo, "commit", "-qm", "attributes fixture")
+        attributes.write_bytes(b"tracked filter=mask\n")
+        m.git(self.repo, "add", ".gitattributes")
+        attributes.write_bytes(b"")
+        self.assertEqual(m.git(self.repo, "check-attr", "--all", "--", "tracked"), b"")
+        self.assertIn(b"filter: mask", m.git(self.repo, "check-attr", "--cached", "--all", "--", "tracked"))
+        self.assertFalse(m.ordinary_index_without_transforms(self.repo))
+
+    def test_incomplete_attribute_inventory_retains_worktree(self):
+        real_git = m.git
+
+        def malformed(repo, *args, **kwargs):
+            if args[0] == "check-attr":
+                return b"tracked\0filter\0"
+            return real_git(repo, *args, **kwargs)
+
+        with patch.object(m, "git", side_effect=malformed):
+            self.assertEqual(self.run_code("pass"), 1)
+        retained = list(self.pool.glob("*/checkout"))
+        self.assertEqual(len(retained), 1)
+        self.assertEqual((retained[0] / "tracked").read_bytes(), b"original")
 
     def test_index_flags_preserve_modified_files(self):
         for flag in ("assume-unchanged", "skip-worktree"):
