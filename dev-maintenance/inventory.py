@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -23,19 +24,23 @@ def command(args, cwd):
 
 
 def parse_worktrees(raw):
-    if raw and not raw.endswith(b"\0\0"):
+    if not raw or not raw.endswith(b"\0\0"):
         raise ValueError("Incomplete worktree inventory")
     records = []
-    for record in raw.split(b"\0\0"):
-        if not record:
-            continue
+    paths = set()
+    for record in raw[:-2].split(b"\0\0"):
         fields = record.split(b"\0")
         if not fields[0].startswith(b"worktree "):
             raise ValueError("Missing worktree identity")
         item = {"path": os.fsdecode(fields[0][9:]), "flags": []}
         if not item["path"] or not os.path.isabs(item["path"]):
             raise ValueError("Invalid worktree path")
+        if item["path"] in paths:
+            raise ValueError("Duplicate worktree path")
+        paths.add(item["path"])
         for field in fields[1:]:
+            if not field:
+                raise ValueError("Empty worktree field")
             key, _, value = field.partition(b" ")
             if key in (b"HEAD", b"branch"):
                 name = key.decode("ascii")
@@ -43,9 +48,19 @@ def parse_worktrees(raw):
                     raise ValueError("Duplicate or missing worktree metadata")
                 item[name] = os.fsdecode(value)
             elif key in (b"detached", b"bare", b"locked", b"prunable"):
-                item["flags"].append(key.decode("ascii"))
+                flag = key.decode("ascii")
+                if flag in item["flags"]:
+                    raise ValueError("Duplicate worktree flag")
+                item["flags"].append(flag)
             else:
                 item["flags"].append("unknown")
+        flags = item["flags"]
+        if "bare" in flags:
+            if "HEAD" in item or "branch" in item or "detached" in flags:
+                raise ValueError("Contradictory bare worktree metadata")
+        elif (not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", item.get("HEAD", ""))
+              or ("branch" in item) == ("detached" in flags)):
+            raise ValueError("Incomplete or contradictory worktree metadata")
         records.append(item)
     return records
 
@@ -76,6 +91,20 @@ def docker_inventory(repo):
         if not rows or any(not isinstance(row, dict) for row in rows):
             raise ValueError("Unexpected Docker inventory")
         name = context["output"].decode("utf-8").strip()
+        if not name or len(name.splitlines()) != 1:
+            raise ValueError("Invalid Docker context name")
+        required = ("Type", "TotalCount", "Active", "Size", "Reclaimable")
+        types = set()
+        for row in rows:
+            if any(not isinstance(row.get(key), str) or not row[key].strip() for key in required):
+                raise ValueError("Incomplete Docker inventory row")
+            if row["Type"] in types:
+                raise ValueError("Duplicate Docker inventory type")
+            types.add(row["Type"])
+            if not all(row[key].isascii() and row[key].isdecimal() for key in ("TotalCount", "Active")):
+                raise ValueError("Invalid Docker inventory count")
+            if int(row["Active"]) > int(row["TotalCount"]):
+                raise ValueError("Contradictory Docker inventory count")
     except (UnicodeError, ValueError) as exc:
         return {"status": "unavailable", "reason": str(exc)}
     return {"status": "ok", "context": name, "rows": rows,
