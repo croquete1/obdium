@@ -801,17 +801,33 @@ mod tests {
 
     static NEXT_REPLAY_FIXTURE: AtomicU64 = AtomicU64::new(0);
 
-    fn replay_fixture(entries: serde_json::Value) -> (PathBuf, OBD) {
-        let id = NEXT_REPLAY_FIXTURE.fetch_add(1, Ordering::Relaxed);
-        let root =
-            std::env::temp_dir().join(format!("obdium-mode06-replay-{}-{id}", std::process::id()));
-        fs::create_dir(&root).unwrap();
-        let path = root.join("requests.json");
-        fs::write(&path, serde_json::to_vec(&entries).unwrap()).unwrap();
-        let mut obd = OBD::new();
-        obd.requests_path = path.to_string_lossy().into_owned();
-        obd.replay_requests = true;
-        (root, obd)
+    struct ReplayFixture {
+        root: PathBuf,
+        obd: OBD,
+    }
+
+    impl ReplayFixture {
+        fn new(entries: serde_json::Value) -> Self {
+            let id = NEXT_REPLAY_FIXTURE.fetch_add(1, Ordering::Relaxed);
+            let root = std::env::temp_dir()
+                .join(format!("obdium-mode06-replay-{}-{id}", std::process::id()));
+            fs::create_dir(&root).unwrap();
+            let mut fixture = Self {
+                root,
+                obd: OBD::new(),
+            };
+            let path = fixture.root.join("requests.json");
+            fs::write(&path, serde_json::to_vec(&entries).unwrap()).unwrap();
+            fixture.obd.requests_path = path.to_string_lossy().into_owned();
+            fixture.obd.replay_requests = true;
+            fixture
+        }
+    }
+
+    impl Drop for ReplayFixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
     }
 
     #[test]
@@ -921,7 +937,7 @@ mod tests {
 
     #[test]
     fn live_mode06_discovery_and_selected_read_use_session_bound_raw_evidence() {
-        let (root, mut obd) = replay_fixture(serde_json::json!([
+        let mut fixture = ReplayFixture::new(serde_json::json!([
             {"request": "0600", "request_type": "Arbitrary",
              "response": "0600\r7E8 06 46 00 00 00 00 01\r>"},
             {"request": "0620", "request_type": "Arbitrary",
@@ -930,9 +946,9 @@ mod tests {
              "response": "0621\r7E8 10 0A 46 21 80 24 00 64\r7E8 21 00 00 00 C8\r>"}
         ]));
 
-        let inventory = obd.discover_mode06_inventory().unwrap();
+        let inventory = fixture.obd.discover_mode06_inventory().unwrap();
         assert_eq!(inventory.reports_monitor(ECU_A, 0x21), Some(true));
-        let observations = obd.read_mode06_monitor(&inventory, 0x21).unwrap();
+        let observations = fixture.obd.read_mode06_monitor(&inventory, 0x21).unwrap();
         assert_eq!(
             observations,
             [MonitorObservation {
@@ -950,29 +966,26 @@ mod tests {
                 }]),
             }]
         );
-
-        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn mode06_read_refuses_unadvertised_and_stale_inventory_without_querying() {
-        let (root, mut obd) = replay_fixture(serde_json::json!([
+        let mut fixture = ReplayFixture::new(serde_json::json!([
             {"request": "0600", "request_type": "Arbitrary",
              "response": "7E8 06 46 00 00 00 00 00\r"}
         ]));
 
-        let inventory = obd.discover_mode06_inventory().unwrap();
+        let inventory = fixture.obd.discover_mode06_inventory().unwrap();
         assert_eq!(
-            obd.read_mode06_monitor(&inventory, 0x21),
+            fixture.obd.read_mode06_monitor(&inventory, 0x21),
             Err(Mode06ReadError::NotAdvertised(0x21))
         );
 
-        obd.disconnect();
+        fixture.obd.disconnect();
         assert_eq!(
-            obd.read_mode06_monitor(&inventory, 0x01),
+            fixture.obd.read_mode06_monitor(&inventory, 0x01),
             Err(Mode06ReadError::InventorySessionMismatch)
         );
-        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
