@@ -582,18 +582,19 @@ impl OBD {
     }
 
     pub fn get_test_results(&mut self) {
-        // TODO. Test and get a mode 06 response
-        if let Err(err) = self.send_command(&mut Command::new_svc(b"06")) {
-            println!("when sending test results. mode 06: {err}");
-        }
-
-        match self.read_until(b'>') {
-            Ok(raw_response) => {
-                println!("< {}", raw_response.escape_default());
+        match self.discover_mode06_inventory() {
+            Ok(inventory) => {
+                let advertised = inventory.advertised_monitors();
+                println!("Mode 06 inventory: {} advertised monitor IDs; values and limits were not read.",
+                         advertised.len());
+                for monitor in advertised {
+                    println!(
+                        "MID {:#04x} advertised by {:?}; use read_mode06_monitor(&inventory, mid) for one selected MID.",
+                        monitor.mid, monitor.advertised_ecus
+                    );
+                }
             }
-            Err(err) => {
-                println!("when getting test results. mode 06: {err}");
-            }
+            Err(error) => println!("when discovering Mode 06 monitors: {error}"),
         }
     }
 

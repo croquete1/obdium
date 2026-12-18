@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 
-use crate::{engine::CylinderNumber, BankNumber, SensorNumber, OBD};
+use crate::{engine::CylinderNumber, BankNumber, Command, SensorNumber, OBD};
 
 use crate::isotp::{parse_elm_classic_can_reply, CanId, CanReply, IsoTpError};
 
@@ -320,6 +320,8 @@ pub enum MonitorBatchError {
 
 // Eight bitmap pages, each with 31 monitor positions and one continuation.
 const MAX_MONITOR_MIDS: usize = 8 * 31;
+const MAX_MONITOR_SUPPORT_PAGES: usize = 8;
+const MAX_MODE06_REPLY_BYTES: usize = 64 * 1024;
 
 /// Bounded, sequential Mode 06 CAN capability collection. The caller must
 /// ensure same-session provenance and discard this evidence on session change.
@@ -329,6 +331,7 @@ pub struct MonitorInventory {
     pages: Vec<MonitorSupportPage>,
     next_base: Option<u8>,
     expected: Vec<CanId>,
+    session_generation: Option<u64>,
 }
 
 impl MonitorInventory {
@@ -344,6 +347,7 @@ impl MonitorInventory {
             pages,
             next_base,
             expected,
+            session_generation: None,
         })
     }
 
@@ -353,6 +357,12 @@ impl MonitorInventory {
 
     pub fn expected_ecus(&self) -> &[CanId] {
         &self.expected
+    }
+
+    fn advertises(&self, mid: u8) -> bool {
+        self.pages
+            .iter()
+            .any(|page| page.reports_monitor(mid) == Some(true))
     }
 
     /// Missing or unqueried positions return None, never false.
@@ -562,7 +572,97 @@ impl MonitorTest {
 #[error("Mode 06 monitor tests are not implemented")]
 pub struct Mode06Unavailable;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum Mode06ReadError {
+    #[error("Mode 06 adapter response is unavailable")]
+    NoResponse,
+    #[error("Mode 06 adapter response exceeds the safe parsing limit")]
+    ReplyTooLarge,
+    #[error("Mode 06 monitor MID {0:#04x} was not advertised by this inventory")]
+    NotAdvertised(u8),
+    #[error("Mode 06 inventory belongs to a different or unverified adapter session")]
+    InventorySessionMismatch,
+    #[error("Mode 06 support discovery exceeded its page bound")]
+    TooManySupportPages,
+    #[error("Mode 06 monitor response: {0}")]
+    Parse(#[from] Mode06ParseError),
+    #[error("Mode 06 support discovery: {0}")]
+    Discovery(#[from] MonitorDiscoveryError),
+}
+
+fn read_mode06_reply(obd: &mut OBD, mid: u8) -> Result<String, Mode06ReadError> {
+    let request = format!("06{mid:02X}");
+    let response = obd.query(Command::new_arb(&request));
+    let raw = response.raw_response().ok_or(Mode06ReadError::NoResponse)?;
+    if raw.len() > MAX_MODE06_REPLY_BYTES {
+        return Err(Mode06ReadError::ReplyTooLarge);
+    }
+
+    let mut lines = Vec::new();
+    for line in raw.split(['\r', '\n']) {
+        let mut line = line.trim_ascii();
+        if line.is_empty() || line.eq_ignore_ascii_case(&request) {
+            continue;
+        }
+        if let Some(without_prompt) = line.strip_suffix('>') {
+            line = without_prompt.trim_ascii();
+        }
+        if !line.is_empty() {
+            lines.push(line);
+        }
+    }
+    if lines.is_empty() {
+        return Err(Mode06ReadError::NoResponse);
+    }
+    Ok(lines.join("\r"))
+}
+
 impl OBD {
+    /// Discover bounded CAN Mode 06 support pages in the current adapter session.
+    /// The inventory is session-bound and is discarded by callers after reconnect.
+    pub fn discover_mode06_inventory(&mut self) -> Result<MonitorInventory, Mode06ReadError> {
+        let initial_reply = read_mode06_reply(self, 0)?;
+        let mut inventory = MonitorInventory::from_initial_reply(&initial_reply)?;
+        let mut pages_read = 1;
+
+        while let Some(base) = inventory.next_base() {
+            if pages_read >= MAX_MONITOR_SUPPORT_PAGES {
+                return Err(Mode06ReadError::TooManySupportPages);
+            }
+            let reply = read_mode06_reply(self, base)?;
+            inventory.append_reply(&reply)?;
+            pages_read += 1;
+        }
+
+        inventory.session_generation = Some(self.session_generation());
+        Ok(inventory)
+    }
+
+    /// Read one explicitly advertised monitor MID from the same session.
+    /// Raw values and limits are returned without guessing unverified scaling,
+    /// monitor completion or pass/fail semantics. The caller must keep the
+    /// vehicle and adapter addressing profile unchanged within that session.
+    pub fn read_mode06_monitor(
+        &mut self,
+        inventory: &MonitorInventory,
+        mid: u8,
+    ) -> Result<Vec<MonitorObservation>, Mode06ReadError> {
+        if inventory.session_generation != Some(self.session_generation()) {
+            return Err(Mode06ReadError::InventorySessionMismatch);
+        }
+        if mid & 0x1F == 0 {
+            return Err(Mode06ReadError::Parse(Mode06ParseError::SupportBitmap(mid)));
+        }
+        if !inventory.advertises(mid) {
+            return Err(Mode06ReadError::NotAdvertised(mid));
+        }
+
+        let reply = read_mode06_reply(self, mid)?;
+        inventory
+            .correlate_results(&reply, mid)
+            .map_err(Mode06ReadError::Parse)
+    }
+
     pub fn get_supported_mids(
         &mut self,
     ) -> Result<HashMap<String, Vec<String>>, Mode06Unavailable> {
@@ -683,6 +783,26 @@ impl OBD {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{
+        fs,
+        path::PathBuf,
+        sync::atomic::{AtomicU64, Ordering},
+    };
+
+    static NEXT_REPLAY_FIXTURE: AtomicU64 = AtomicU64::new(0);
+
+    fn replay_fixture(entries: serde_json::Value) -> (PathBuf, OBD) {
+        let id = NEXT_REPLAY_FIXTURE.fetch_add(1, Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("obdium-mode06-replay-{}-{id}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let path = root.join("requests.json");
+        fs::write(&path, serde_json::to_vec(&entries).unwrap()).unwrap();
+        let mut obd = OBD::new();
+        obd.requests_path = path.to_string_lossy().into_owned();
+        obd.replay_requests = true;
+        (root, obd)
+    }
 
     #[test]
     fn unavailable_mode06_never_reports_success_or_panics() {
@@ -771,6 +891,62 @@ mod tests {
     const ECU_A: CanId = CanId::Standard(0x7E8);
     const ECU_B: CanId = CanId::Standard(0x7E9);
     const MONITOR: &str = "7E8 10 0A 46 21 80 24 00 64\r7E8 21 00 00 00 C8";
+
+    #[test]
+    fn live_mode06_discovery_and_selected_read_use_session_bound_raw_evidence() {
+        let (root, mut obd) = replay_fixture(serde_json::json!([
+            {"request": "0600", "request_type": "Arbitrary",
+             "response": "0600\r7E8 06 46 00 00 00 00 01\r>"},
+            {"request": "0620", "request_type": "Arbitrary",
+             "response": "0620\r7E8 06 46 20 80 00 00 00\r>"},
+            {"request": "0621", "request_type": "Arbitrary",
+             "response": "0621\r7E8 10 0A 46 21 80 24 00 64\r7E8 21 00 00 00 C8\r>"}
+        ]));
+
+        let inventory = obd.discover_mode06_inventory().unwrap();
+        assert_eq!(inventory.reports_monitor(ECU_A, 0x21), Some(true));
+        let observations = obd.read_mode06_monitor(&inventory, 0x21).unwrap();
+        assert_eq!(
+            observations,
+            [MonitorObservation {
+                ecu: ECU_A,
+                mid: 0x21,
+                support: MonitorSupportEvidence::Advertised,
+                read: MonitorReadEvidence::Reported(vec![RawMonitorResult {
+                    ecu: ECU_A,
+                    mid: 0x21,
+                    tid: 0x80,
+                    scaling_id: 0x24,
+                    value_raw: 100,
+                    min_raw: 0,
+                    max_raw: 200,
+                }]),
+            }]
+        );
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn mode06_read_refuses_unadvertised_and_stale_inventory_without_querying() {
+        let (root, mut obd) = replay_fixture(serde_json::json!([
+            {"request": "0600", "request_type": "Arbitrary",
+             "response": "7E8 06 46 00 00 00 00 00\r"}
+        ]));
+
+        let inventory = obd.discover_mode06_inventory().unwrap();
+        assert_eq!(
+            obd.read_mode06_monitor(&inventory, 0x21),
+            Err(Mode06ReadError::NotAdvertised(0x21))
+        );
+
+        obd.disconnect();
+        assert_eq!(
+            obd.read_mode06_monitor(&inventory, 0x01),
+            Err(Mode06ReadError::InventorySessionMismatch)
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn can_monitor_decodes_reassembled_raw_fields() {
