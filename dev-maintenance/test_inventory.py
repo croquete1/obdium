@@ -30,7 +30,7 @@ class InventoryTests(unittest.TestCase):
         cases = (b"", b"\0\0", path + b"\0", path + branch + b"\0",
                  path + head + b"\0", path + head + branch + b"detached\0\0",
                  path + head + b"bare\0\0", path + b"HEAD abc\0" + branch + b"\0",
-                 valid + valid, path + head + b"detached\0detached\0\0")
+                 valid + valid, valid + b"\0", path + head + b"detached\0detached\0\0")
         for raw in cases:
             with self.subTest(raw=raw):
                 with patch.object(m, "command", return_value={"status": "ok", "output": raw}):
