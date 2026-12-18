@@ -105,6 +105,30 @@ class PublishLockedBuildTests(unittest.TestCase):
                               env={**os.environ, "GITHUB_WORKSPACE": str(self.root),
                                    "GITHUB_SHA": self.expected_sha}, timeout=10)
 
+    def test_publication_requires_a_protected_tag_and_explicit_authorization(self):
+        source = WORKFLOW.read_text(encoding="utf-8")
+        trigger = source.split("\nconcurrency:", 1)[0]
+        build = source.split("\n  build-binaries:\n", 1)[1].split("\n  publish:\n", 1)[0]
+        publish = source.split("\n  publish:\n", 1)[1]
+        self.assertIn("workflow_dispatch:", trigger)
+        self.assertNotIn("\n  push:", trigger)
+        self.assertIn("authorize_publication:", trigger)
+        self.assertIn("default: false", trigger)
+        self.assertIn("if: ${{ inputs.authorize_publication == true }}", build)
+        self.assertIn("if: ${{ inputs.authorize_publication == true }}", publish)
+        self.assertEqual(source.count("python scripts/ci/release-target.py"), 2)
+        self.assertIn("tag_name: ${{ inputs.release_tag }}", publish)
+        self.assertIn("overwrite_files: false", publish)
+        self.assertIn("RELEASE_REF_PROTECTED: ${{ github.ref_protected }}", source)
+        self.assertIn("timeout-minutes: 5", source)
+        self.assertLess(source.index("name: Validate protected release tag and source SHA"),
+                        source.index("name: install dependencies (ubuntu only)"))
+        self.assertLess(publish.index("name: Verify downloaded installers before release"),
+                        publish.index("name: Revalidate protected release tag before publication"))
+        self.assertLess(publish.index("name: Revalidate protected release tag before publication"),
+                        publish.index("uses: softprops/action-gh-release@"))
+        self.assertIn("cancel-in-progress: false", source)
+
     def test_publication_job_is_bounded_and_checks_checkout_before_transfer(self):
         source = WORKFLOW.read_text(encoding="utf-8")
         publish = source.split("\n  publish:\n", 1)[1]

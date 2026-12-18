@@ -1,22 +1,52 @@
-# Release workflow (legacy Tauri desktop). Triggered only by a push to `release`.
+# Release workflow (legacy Tauri desktop). Manual dispatch requires a protected version tag.
 # Third-party actions are pinned by reviewed commit SHA (AGENTS.md rule 26).
 
 name: 'publish'
 
 on:
-  push:
-    branches:
-      - release
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Protected vMAJOR.MINOR.PATCH tag for this release
+        required: true
+        type: string
+      authorize_publication:
+        description: Publish only after explicitly authorizing this exact tag
+        required: true
+        default: false
+        type: boolean
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
+  validate-release-target:
+    name: Validate protected release tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ github.sha }}
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Validate protected release tag and source SHA
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        RELEASE_TAG: ${{ inputs.release_tag }}
+        RELEASE_REF_PROTECTED: ${{ github.ref_protected }}
+      run: python scripts/ci/release-target.py
+
   build-binaries:
+    needs: validate-release-target
+    if: ${{ inputs.authorize_publication == true }}
     strategy:
       fail-fast: false
       matrix:
@@ -33,6 +63,8 @@ jobs:
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
+        ref: ${{ github.sha }}
+        fetch-depth: 0
         persist-credentials: false
 
     # Same toolchain as ci.yml; replaces the archived actions-rs/toolchain.
@@ -107,6 +139,7 @@ jobs:
 
   publish:
     needs: build-binaries
+    if: ${{ inputs.authorize_publication == true }}
     runs-on: ubuntu-24.04
     # Bound transfer, verification and the release API call as one job.
     timeout-minutes: 45
@@ -115,6 +148,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - name: Verify publication checkout
         shell: bash
@@ -148,10 +183,20 @@ jobs:
           python3 scripts/ci/release-artifacts.py verify
           --sha "$GITHUB_SHA" --input "$RUNNER_TEMP/release-input"
           --output "$RUNNER_TEMP/verified-release"
+      - name: Revalidate protected release tag before publication
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_REF_PROTECTED: ${{ github.ref_protected }}
+        run: python scripts/ci/release-target.py
       # Only verified installers and their manifests reach the release action.
       - name: 'create release'
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
+          tag_name: ${{ inputs.release_tag }}
+          target_commitish: ${{ github.sha }}
           draft: false
+          overwrite_files: false
           files: ${{ runner.temp }}/verified-release/*
           fail_on_unmatched_files: true
