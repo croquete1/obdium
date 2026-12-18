@@ -202,10 +202,10 @@ exec "$@"
         result = self.invoke(FAKE_MODE="partial_update", APT_ATTEMPTS="2")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         calls = self.calls()
-        self.assertEqual(len(calls), 3)
-        for index in (0, 2):
+        self.assertEqual(len(calls), 2)
+        for index in (0, 1):
             self.assertTrue(calls[index].endswith("-o APT::Update::Error-Mode=any update"))
-        self.assertIn("dpkg --configure -a", calls[1])
+        self.assertFalse(any("dpkg --configure -a" in call for call in calls))
         self.assertFalse(any("install -y" in call for call in calls))
         self.assertIn("apt-get update", result.stderr)
 
@@ -213,21 +213,23 @@ exec "$@"
         result = self.invoke(FAKE_MODE="partial_update_retry", APT_ATTEMPTS="2")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         calls = self.calls()
-        self.assertEqual(len(calls), 4)
+        self.assertEqual(len(calls), 3)
         self.assertTrue(calls[0].endswith("-o APT::Update::Error-Mode=any update"))
-        self.assertIn("dpkg --configure -a", calls[1])
-        self.assertTrue(calls[2].endswith("-o APT::Update::Error-Mode=any update"))
-        self.assertTrue(calls[3].endswith("install -y libudev-dev"))
-        self.assertNotIn("APT::Update::Error-Mode", calls[3])
+        self.assertTrue(calls[1].endswith("-o APT::Update::Error-Mode=any update"))
+        self.assertTrue(calls[2].endswith("install -y libudev-dev"))
+        self.assertFalse(any("dpkg --configure -a" in call for call in calls))
+        self.assertNotIn("APT::Update::Error-Mode", calls[2])
 
-    def test_retry_repairs_and_resumes(self):
+    def test_update_timeout_retries_without_repair(self):
         result = self.invoke(FAKE_MODE="retry", APT_ATTEMPTS="2", APT_DPKG_TIMEOUT="60")
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self.calls()
-        self.assertEqual(len(calls), 4)
-        self.assertIn("--kill-after=30 60", calls[1])
-        self.assertIn("dpkg --configure -a", calls[1])
-        self.assertTrue(calls[3].endswith("install -y libudev-dev"))
+        self.assertEqual(len(calls), 3)
+        for index in (0, 1):
+            self.assertTrue(calls[index].endswith("update"))
+            self.assertIn("APT::Update::Error-Mode=any", calls[index])
+        self.assertFalse(any("dpkg --configure -a" in call for call in calls))
+        self.assertTrue(calls[2].endswith("install -y libudev-dev"))
 
     def test_install_timeout_or_kill_repairs_and_retries(self):
         for status in ("124", "137"):
@@ -292,16 +294,10 @@ while :; do sleep 0.1; done
         self.assertIn("final attempt", result.stderr)
         self.assertEqual(self.calls(), [])
 
-    def test_final_failure_is_not_success(self):
+    def test_update_final_failure_is_not_success(self):
         result = self.invoke(FAKE_MODE="fail", APT_ATTEMPTS="2")
         self.assertEqual(result.returncode, 1)
         self.assertIn("final attempt", result.stderr)
-        self.assertEqual(len(self.calls()), 3)
-
-    def test_failed_repair_stops_retry(self):
-        result = self.invoke(FAKE_MODE="fail", FAKE_REPAIR_STATUS="124")
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("no further attempt", result.stderr)
         self.assertEqual(len(self.calls()), 2)
 
 
