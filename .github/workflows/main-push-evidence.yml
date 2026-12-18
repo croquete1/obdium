@@ -60,6 +60,18 @@ jobs:
                 .status == "completed" and .conclusion == "success")
             ' "$RUNNER_TEMP/main-evidence.json" > /dev/null
           }
+          observed_evidence_is_invalid() {
+            jq -e --arg sha "$BASE_SHA" '
+              any(.[];
+                (.path | type) != "string" or (.path | length) == 0 or
+                (.id | type) != "number" or .id <= 0 or
+                (.attempt | type) != "number" or .attempt <= 0 or
+                .head_sha != $sha or .event != "push" or
+                ((.status != "queued") and (.status != "in_progress") and
+                 (.status != "pending") and (.status != "waiting") and
+                 (.status != "requested") and (.status != "completed")))
+            ' "$RUNNER_TEMP/main-observed-push-runs.json" > /dev/null
+          }
           observed_evidence_passes() {
             jq -e --arg sha "$BASE_SHA" '
               length >= 3 and all(.[];
@@ -76,6 +88,10 @@ jobs:
             test "$(current_main)" = "$BASE_SHA"
             echo "Checking main push CI for $BASE_SHA (attempt $attempt/20)"
             collect_main_evidence
+            if observed_evidence_is_invalid; then
+              echo "Observed main push workflow returned invalid run metadata" >&2
+              exit 1
+            fi
             if jq -e 'any(.[]; .status == "completed" and .conclusion != "success")' "$RUNNER_TEMP/main-observed-push-runs.json" > /dev/null; then
               echo "Observed main push workflow finished without success" >&2
               exit 1
