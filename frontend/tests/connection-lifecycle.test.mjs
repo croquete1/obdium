@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { createTrackerRegistry, runConnectionQueries } from "../scripts/connection-lifecycle.mjs";
+import { createDtcSessionGuard } from "../scripts/dtc-session.mjs";
 
 test("a late listener registration is disposed and cannot replace its successor", () => {
   const registry = createTrackerRegistry();
@@ -164,13 +165,15 @@ test("actual status handler re-enables connection controls after failed connecti
     const connectionIcon = { src: "" };
     const status = { textContent: "" };
     const window = { connected };
+    const dtcSession = createDtcSessionGuard();
+    if (connected) dtcSession.observe({ connected: true, sessionId: "1" });
     let stopped = 0;
     let handler;
     const dtcList = { children: ["stale row"], replaceChildren() { this.children = []; } };
     const dtcHeader = { textContent: "DIAGNOSTIC TROUBLE CODES (1)" };
     const elements = { "dtc-list": dtcList, "dtc-header": dtcHeader };
     runInNewContext(source.slice(start, end), {
-      window, connectButton, disconnectButton, recordResponses, replayResponses,
+      window, dtcSession, connectButton, disconnectButton, recordResponses, replayResponses,
       demoStatus, connectionLabel, connectionIcon,
       document: {
         getElementById: (id) => elements[id] ?? ({ ...status, replaceChildren() {}, querySelectorAll: () => [] }),
@@ -184,7 +187,7 @@ test("actual status handler re-enables connection controls after failed connecti
       },
     });
     assert.equal(typeof handler, "function");
-    await handler({ payload: { connected: false, message: "Connection ended" } });
+    await handler({ payload: { connected: false, sessionId: connected ? "1" : null, message: "Connection ended" } });
     assert.equal(window.connected, false);
     assert.equal(connectButton.disabled, false);
     assert.equal(disconnectButton.disabled, true);

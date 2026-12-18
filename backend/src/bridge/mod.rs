@@ -85,6 +85,17 @@ pub(super) fn read_active_session<T, V>(
         };
         Arc::clone(owner)
     };
+    read_owned_session(slot, &owner, read, publish);
+}
+
+/// Use the owner captured when the request was received, never resolve a
+/// replacement transport after a request has waited in a queue.
+pub(super) fn read_owned_session<T, V>(
+    slot: &Mutex<Option<Arc<Mutex<T>>>>,
+    owner: &Arc<Mutex<T>>,
+    read: impl FnOnce(&mut T) -> V,
+    publish: impl FnOnce(V),
+) {
     let value = {
         let Ok(mut transport) = owner.lock() else {
             return;
@@ -95,7 +106,7 @@ pub(super) fn read_active_session<T, V>(
             };
             if !active
                 .as_ref()
-                .is_some_and(|current| Arc::ptr_eq(current, &owner))
+                .is_some_and(|current| Arc::ptr_eq(current, owner))
             {
                 return;
             }
@@ -107,7 +118,7 @@ pub(super) fn read_active_session<T, V>(
     };
     if active
         .as_ref()
-        .is_some_and(|current| Arc::ptr_eq(current, &owner))
+        .is_some_and(|current| Arc::ptr_eq(current, owner))
     {
         publish(value);
     }
@@ -220,6 +231,7 @@ struct VehicleInfoExtended {
 #[serde(rename_all = "camelCase")]
 struct ConnectionStatus {
     connected: bool,
+    session_id: Option<String>,
     message: String,
     serial_port: String,
     baud_rate: u32,
@@ -249,7 +261,7 @@ struct Setting {
 mod session_ownership_tests {
     use super::{
         activate_and_publish, install_snapshot_if_current, lock_if_current, read_active_session,
-        retire_if_current, SessionSnapshot,
+        read_owned_session, retire_if_current, SessionSnapshot,
     };
     use std::sync::{Arc, Mutex};
 
@@ -365,6 +377,30 @@ mod session_ownership_tests {
             |_| panic!("unexpected read"),
             |_: i32| panic!("unexpected publication"),
         );
+    }
+
+    #[test]
+    fn queued_owner_never_reads_a_replacement_transport() {
+        let old = Arc::new(Mutex::new(1));
+        let replacement = Arc::new(Mutex::new(2));
+        let slot = Mutex::new(Some(Arc::clone(&replacement)));
+        read_owned_session(
+            &slot,
+            &old,
+            |_| panic!("retired transport read"),
+            |_: i32| panic!("retired transport published"),
+        );
+        assert_eq!(*old.lock().unwrap(), 1);
+        assert_eq!(*replacement.lock().unwrap(), 2);
+
+        let mut published = None;
+        read_owned_session(
+            &slot,
+            &replacement,
+            |value| *value,
+            |value| published = Some(value),
+        );
+        assert_eq!(published, Some(2));
     }
 
     #[test]
