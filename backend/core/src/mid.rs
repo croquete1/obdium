@@ -590,31 +590,41 @@ pub enum Mode06ReadError {
     Discovery(#[from] MonitorDiscoveryError),
 }
 
-fn read_mode06_reply(obd: &mut OBD, mid: u8) -> Result<String, Mode06ReadError> {
-    let request = format!("06{mid:02X}");
-    let response = obd.query(Command::new_arb(&request));
-    let raw = response.raw_response().ok_or(Mode06ReadError::NoResponse)?;
+fn normalize_mode06_reply(raw: &str, request: &str) -> Result<String, Mode06ReadError> {
     if raw.len() > MAX_MODE06_REPLY_BYTES {
         return Err(Mode06ReadError::ReplyTooLarge);
     }
 
-    let mut lines = Vec::new();
+    let mut normalized = String::with_capacity(raw.len());
     for line in raw.split(['\r', '\n']) {
         let mut line = line.trim_ascii();
-        if line.is_empty() || line.eq_ignore_ascii_case(&request) {
+        if line.is_empty() || line.eq_ignore_ascii_case(request) {
             continue;
         }
         if let Some(without_prompt) = line.strip_suffix('>') {
             line = without_prompt.trim_ascii();
         }
         if !line.is_empty() {
-            lines.push(line);
+            if !normalized.is_empty() {
+                normalized.push('\r');
+            }
+            normalized.push_str(line);
         }
     }
-    if lines.is_empty() {
+    if normalized.is_empty() {
         return Err(Mode06ReadError::NoResponse);
     }
-    Ok(lines.join("\r"))
+    Ok(normalized)
+}
+
+fn read_mode06_reply(obd: &mut OBD, mid: u8) -> Result<String, Mode06ReadError> {
+    let request = format!("06{mid:02X}");
+    let response = obd.query(Command::new_arb(&request));
+    let raw = response
+        .raw_response
+        .as_deref()
+        .ok_or(Mode06ReadError::NoResponse)?;
+    normalize_mode06_reply(raw, &request)
 }
 
 impl OBD {
@@ -891,6 +901,23 @@ mod tests {
     const ECU_A: CanId = CanId::Standard(0x7E8);
     const ECU_B: CanId = CanId::Standard(0x7E9);
     const MONITOR: &str = "7E8 10 0A 46 21 80 24 00 64\r7E8 21 00 00 00 C8";
+
+    #[test]
+    fn mode06_reply_normalization_preserves_lines_and_enforces_bound() {
+        let raw = "  0621 \r\n  7E8 10 0A 46 21 80 24 00 64  \r\n7E8 21 00 00 00 C8\r>";
+        assert_eq!(
+            normalize_mode06_reply(raw, "0621").unwrap(),
+            "7E8 10 0A 46 21 80 24 00 64\r7E8 21 00 00 00 C8"
+        );
+        assert_eq!(
+            normalize_mode06_reply("0621\r>\r", "0621"),
+            Err(Mode06ReadError::NoResponse)
+        );
+        assert_eq!(
+            normalize_mode06_reply(&"X".repeat(MAX_MODE06_REPLY_BYTES + 1), "0621"),
+            Err(Mode06ReadError::ReplyTooLarge)
+        );
+    }
 
     #[test]
     fn live_mode06_discovery_and_selected_read_use_session_bound_raw_evidence() {
