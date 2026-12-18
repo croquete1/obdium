@@ -5,26 +5,31 @@
 /// to perform actions
 ///
 use super::{
-    dtc_scan::{build_dtc_scan, SCAN_SERVICES},
+    dtc_scan::{build_dtc_scan, DtcRequest, DtcRequestOrder, DtcScanEnvelope, SCAN_SERVICES},
     ConnectPaylod, ConnectionStatus, Setting, VehicleInfo, VehicleInfoExtended, ACTIVE_OBD,
 };
 use crate::blocking::{
-    dispatch_blocking, listen_blocking, listen_coalesced, spawn_polling_thread, Ticker,
+    dispatch_blocking, listen_blocking, listen_coalesced, listen_coalesced_context,
+    spawn_polling_thread, Ticker,
 };
 use crate::bridge::{
-    activate_and_publish, install_snapshot_if_current, read_active_session, retire_if_current,
-    CustomPid, SessionSnapshot, CUSTOM_PIDS_TRACKED,
+    activate_and_publish, install_snapshot_if_current, read_active_session, read_owned_session,
+    retire_if_current, CustomPid, SessionSnapshot, CUSTOM_PIDS_TRACKED,
 };
 use crate::{connect_obd, track_data, OBD};
 use obdium::dicts::{PidInfo, PID_INFOS};
 use obdium::scalar::UnitPreferences;
 use obdium::vin::VIN;
 use obdium::{Command, PAUSE_OBD_COUNT};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::WebviewWindow;
 use tauri::{Emitter, Listener};
+
+// Access the counter while holding ACTIVE_OBD: the identity and owner are
+// published and captured together. Zero is reserved for no accepted session.
+static DTC_SESSION_ID: AtomicU64 = AtomicU64::new(0);
 
 // "Listen" events
 //
@@ -256,6 +261,14 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>) {
                 // Match the watchdog's OBD -> active -> catalog lock order.
                 let transport = obd.lock().unwrap();
                 let mut active = ACTIVE_OBD.lock().unwrap();
+                let Ok(previous) =
+                    DTC_SESSION_ID
+                        .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+                else {
+                    eprintln!("Session identity exhausted; connection not installed");
+                    return;
+                };
+                let session_id = previous + 1;
                 *catalog.lock().unwrap() = None;
                 activate_and_publish(&mut active, &obd, || {
                     let band = transport.serial_port_baud_rate().unwrap_or_default();
@@ -265,6 +278,7 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>) {
                         &transport,
                         format!("Connected to port {port} on {band} baud"),
                         true,
+                        Some(session_id),
                     );
                 });
             }
@@ -307,6 +321,7 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>) {
                                 &obd,
                                 "Connection dropped".to_string(),
                                 false,
+                                Some(DTC_SESSION_ID.load(Ordering::Relaxed)),
                             );
                         }
                         break;
@@ -335,14 +350,18 @@ fn listen_disconnect_elm(window: &Arc<WebviewWindow>) {
         PAUSE_OBD_COUNT.fetch_add(1, Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(50));
 
-        let maybe_obd = ACTIVE_OBD.lock().ok().and_then(|mut active| active.take());
-        if let Some(obd_arc) = maybe_obd {
+        let maybe_obd = ACTIVE_OBD.lock().ok().and_then(|mut active| {
+            let session_id = DTC_SESSION_ID.load(Ordering::Relaxed);
+            active.take().map(|owner| (owner, session_id))
+        });
+        if let Some((obd_arc, session_id)) = maybe_obd {
             if let Ok(mut obd) = obd_arc.lock() {
                 do_send_connection_status(
                     &window_arc,
                     &obd,
                     "Connection dropped".to_string(),
                     false,
+                    Some(session_id),
                 );
                 obd.disconnect();
             }
@@ -383,23 +402,40 @@ fn listen_change_obd_settings(window: &Arc<WebviewWindow>) {
 
 fn listen_send_dtcs(window: &Arc<WebviewWindow>) {
     let window_arc = Arc::clone(window);
-    listen_coalesced(window, "get-dtcs", move || {
-        read_active_session(
-            &ACTIVE_OBD,
-            |obd| {
-                std::thread::sleep(Duration::from_secs(1));
-                // Read-only services 03, 07 and 0A; each outcome is kept separately.
-                let results = SCAN_SERVICES
-                    .into_iter()
-                    .map(|service| (service, obd.read_trouble_codes(service)))
-                    .collect();
-                build_dtc_scan(results)
-            },
-            |scan| {
-                let _ = window_arc.emit("update-dtcs", scan);
-            },
-        );
-    });
+    let order = Mutex::new(DtcRequestOrder::default());
+    listen_coalesced_context(
+        window,
+        "get-dtcs",
+        move |payload| {
+            let (session_id, request) = DtcRequest::parse(payload)?;
+            let active = ACTIVE_OBD.lock().ok()?;
+            if session_id != DTC_SESSION_ID.load(Ordering::Relaxed) {
+                return None;
+            }
+            let owner = Arc::clone(active.as_ref()?);
+            if !order.lock().ok()?.accept(session_id, &request) {
+                return None;
+            }
+            Some((owner, request))
+        },
+        move |(owner, request)| {
+            read_owned_session(
+                &ACTIVE_OBD,
+                &owner,
+                |obd| {
+                    // Read-only services 03, 07 and 0A; keep each outcome.
+                    let results = SCAN_SERVICES
+                        .into_iter()
+                        .map(|service| (service, obd.read_trouble_codes(service)))
+                        .collect();
+                    build_dtc_scan(results)
+                },
+                |scan| {
+                    let _ = window_arc.emit("update-dtcs", DtcScanEnvelope { request, scan });
+                },
+            );
+        },
+    );
 }
 
 /// Installed once per window; reports only the active session.
@@ -408,8 +444,10 @@ fn listen_send_connection_status(window: &Arc<WebviewWindow>) {
     listen_coalesced(window, "get-connection-status", move || {
         read_active_session(
             &ACTIVE_OBD,
-            |obd| connection_status(obd, String::new(), obd.is_connected()),
-            |status| {
+            |obd| connection_status(obd, String::new(), obd.is_connected(), None),
+            |mut status| {
+                // read_active_session holds the active-slot lock here.
+                status.session_id = Some(DTC_SESSION_ID.load(Ordering::Relaxed).to_string());
                 let _ = window_arc.emit("connection-status", status);
             },
         );
@@ -550,15 +588,22 @@ pub fn do_send_connection_status(
     obd: &OBD,
     message: String,
     connected: bool,
+    session_id: Option<u64>,
 ) {
-    let conn_status = connection_status(obd, message, connected);
+    let conn_status = connection_status(obd, message, connected, session_id);
     println!("connection status: {conn_status:?}");
     let _ = window.emit("connection-status", conn_status);
 }
 
-fn connection_status(obd: &OBD, message: String, connected: bool) -> ConnectionStatus {
+fn connection_status(
+    obd: &OBD,
+    message: String,
+    connected: bool,
+    session_id: Option<u64>,
+) -> ConnectionStatus {
     ConnectionStatus {
         connected,
+        session_id: session_id.map(|id| id.to_string()),
         message,
         serial_port: obd.serial_port_name().unwrap_or_default(),
         baud_rate: obd.serial_port_baud_rate().unwrap_or_default(),

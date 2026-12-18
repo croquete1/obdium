@@ -11,6 +11,7 @@ import {
 import { runConnectionQueries } from "./connection-lifecycle.mjs";
 import { replaceReadinessSnapshot, readinessLabels } from "./readiness-state.mjs";
 import { validateDtcScan, describeDtcScan } from "./dtc-scan.mjs";
+import { dtcSession, requestDtcScan } from "./dtc-session.mjs";
 import {
   saveConnectionConfig,
   updateUnitConversionDropdowns,
@@ -153,12 +154,14 @@ function clearDtcDisplay() {
 }
 
 listen("connection-status", async (event) => {
+  const transition = dtcSession.observe(event?.payload);
+  if (transition === "ignore" || transition === "duplicate") return;
   const protocolDropdown = document.getElementById("protocol-menu");
   const protocolSelected = document.getElementById("protocol-selected");
   const status = document.getElementById("connection-details");
 
   if (event.payload.connected) {
-    if (window.connected) return;
+    if (window.connected) stopGraphTracking();
 
     const serialPort = event.payload.serialPort;
     const baudRate = event.payload.baudRate;
@@ -181,9 +184,12 @@ listen("connection-status", async (event) => {
     if (serialPort !== "DEMO MODE") {
       recordResponses.disabled = false;
       replayResponses.disabled = false;
-    } else
-      // show demo mode status
+      demoStatus.style.display = "none";
+    } else {
+      recordResponses.disabled = true;
+      replayResponses.disabled = true;
       demoStatus.style.display = "flex";
+    }
 
     connectButton.disabled = true;
     disconnectButton.disabled = false;
@@ -206,7 +212,10 @@ listen("connection-status", async (event) => {
     saveConnectionConfig();
 
     if (window.autoCheckCodes) {
-      emit("get-dtcs");
+      requestDtcScan(emit).catch(error => {
+        addNotification("DIAGNOSTIC REQUEST FAILED", "Could not request trouble codes.");
+        console.error("DTC request failed", error);
+      });
     }
 
     if (window.unitPreferences) {
@@ -377,7 +386,7 @@ function createDtcRow(row) {
 }
 
 listen("update-dtcs", (event) => {
-  if (!window.connected) return;
+  if (!window.connected || !dtcSession.accept(event?.payload)) return;
   const scan = validateDtcScan(event?.payload);
   if (!scan) {
     clearDtcDisplay();
