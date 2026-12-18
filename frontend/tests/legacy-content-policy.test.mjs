@@ -12,17 +12,22 @@ const bootstrap = readFileSync(new URL("../scripts/bootstrap.js", import.meta.ur
 test("legacy content policy restricts remote code and preserves local IPC", () => {
   assert.equal(config.$schema, "https://schema.tauri.app/config/2");
   const csp = config.app.security.csp;
-  assert.equal(csp["default-src"], "'self'");
-  assert.equal(csp["object-src"], "'none'");
-  assert.equal(csp["frame-src"], "'none'");
-  assert.equal(csp["base-uri"], "'none'");
-  assert.equal(csp["connect-src"], "ipc: http://ipc.localhost https://ipc.localhost");
-  assert.equal(csp["script-src"], "'self'");
+  assert.deepEqual(csp, {
+    "base-uri": "'none'",
+    "connect-src": "ipc: http://ipc.localhost https://ipc.localhost",
+    "default-src": "'self'",
+    "font-src": "'self'",
+    "form-action": "'none'",
+    "frame-src": "'none'",
+    "img-src": "'self' data: blob:",
+    "object-src": "'none'",
+    "script-src": "'self'",
+    "style-src": "'self' 'unsafe-inline'",
+  });
   assert.match(html, /integrity="sha384-[A-Za-z0-9+/]{64}"/);
   assert.ok(html.includes('src="vendor/chart.umd.min.js"'));
   assert.ok(html.includes('integrity="sha384-jb8JQMbMoBUzgWatfe6COACi2ljcDdZQ2OxczGA3bGNeWe+6DChMTBJemed7ZnvJ"'));
   assert.doesNotMatch(html, /<(?:script|link)\b[^>]*(?:src|href)\s*=\s*["'](?:https?:)?\/\//i);
-  assert.doesNotMatch(csp["script-src"], /unsafe-inline|unsafe-eval|\*/);
 });
 
 test("bundled Chart.js bytes match published SRI and include both MIT licenses", () => {
