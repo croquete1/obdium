@@ -1,6 +1,7 @@
 """Verify the legacy release build's lock contract without publishing."""
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -10,7 +11,32 @@ from pathlib import Path
 WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/publish.yml"
 
 
+def resolve_bash():
+    candidates = []
+    located = shutil.which("bash")
+    if located:
+        candidates.append(Path(located))
+    for key in ("ProgramFiles", "ProgramFiles(x86)"):
+        root = os.environ.get(key)
+        if root:
+            candidates.append(Path(root) / "Git" / "bin" / "bash.exe")
+
+    for candidate in dict.fromkeys(candidates):
+        try:
+            result = subprocess.run([str(candidate), "--version"], capture_output=True,
+                                     text=True, timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if result.returncode == 0 and result.stdout.startswith("GNU bash"):
+            return str(candidate)
+    raise RuntimeError("GNU Bash is required to validate the release workflow")
+
+
 class PublishLockedBuildTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.bash = resolve_bash()
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -48,7 +74,7 @@ class PublishLockedBuildTests(unittest.TestCase):
         command = re.search(r"(?m)^      run: \|\n((?:        .*\n)+)", step.group(1))
         self.assertIsNotNone(command)
         script = "\n".join(line[8:] for line in command.group(1).splitlines())
-        return subprocess.run(["bash", "-e", "-o", "pipefail", "-c", script],
+        return subprocess.run([self.bash, "-e", "-o", "pipefail", "-c", script],
                               cwd=self.backend, capture_output=True, text=True,
                               env={**os.environ, "GITHUB_WORKSPACE": str(self.root),
                                    "GITHUB_SHA": self.expected_sha})
@@ -74,7 +100,7 @@ class PublishLockedBuildTests(unittest.TestCase):
         command = re.search(r"(?m)^        run: \|\n((?:          .*\n)+)", step.group(1))
         self.assertIsNotNone(command)
         script = "\n".join(line[10:] for line in command.group(1).splitlines())
-        return subprocess.run(["bash", "-e", "-o", "pipefail", "-c", script],
+        return subprocess.run([self.bash, "-e", "-o", "pipefail", "-c", script],
                               cwd=self.root, capture_output=True, text=True,
                               env={**os.environ, "GITHUB_WORKSPACE": str(self.root),
                                    "GITHUB_SHA": self.expected_sha}, timeout=10)
