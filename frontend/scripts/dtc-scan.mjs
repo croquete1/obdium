@@ -28,7 +28,8 @@ export function validateDtcScan(payload) {
       !entry ||
       entry.service !== SERVICES[index] ||
       !OUTCOMES.includes(entry.outcome) ||
-      !Number.isInteger(entry.ecus) || entry.ecus < 0 ||
+      !Number.isSafeInteger(entry.ecus) || entry.ecus < 0 ||
+      (entry.outcome === "read" ? entry.ecus === 0 : entry.ecus !== 0) ||
       !isText(entry.detail))
   ) {
     return null;
@@ -36,10 +37,18 @@ export function validateDtcScan(payload) {
   const codesValid = payload.codes.every((code) =>
     code &&
     ["category", "name", "location", "description", "ecu"].every((key) => isText(code[key])) &&
-    code.name.trim().length > 0 &&
+    code.name.trim().length > 0 && code.ecu.trim().length > 0 &&
     Object.hasOwn(STATUS_LABELS, code.status) &&
     services.some((entry) => entry.service === code.status && entry.outcome === "read"));
-  return codesValid ? payload : null;
+  if (!codesValid) return null;
+  // The number of distinct origins with codes cannot exceed the number of
+  // responding ECUs for that service. Several codes may belong to one ECU.
+  for (const entry of services) {
+    const origins = new Set(payload.codes.filter(code => code.status === entry.service)
+      .map(code => code.ecu));
+    if (origins.size > entry.ecus) return null;
+  }
+  return payload;
 }
 
 /** Plain-text rows and header for a validated scan. */
@@ -52,14 +61,16 @@ export function describeDtcScan(scan) {
   }));
   const incomplete = scan.services.filter((entry) => entry.outcome !== "read");
   const complete = incomplete.length === 0;
-  const responding = Math.max(0, ...scan.services.map((entry) => entry.ecus));
+  // Counts alone cannot identify the union of ECUs across services.
+  const responding = scan.services.map((entry, index) =>
+    ["03", "07", "0A"][index] + "=" + entry.ecus).join(", ");
 
   let header;
   if (incomplete.length === scan.services.length) {
     header = "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE — NO SERVICE READ)";
   } else {
     const count = rows.length === 0 && complete
-      ? "0 — NONE REPORTED BY " + responding + " ECU" + (responding === 1 ? "" : "S")
+      ? "0 — NONE REPORTED; ECUS: " + responding
       : String(rows.length);
     const partial = complete
       ? ""
