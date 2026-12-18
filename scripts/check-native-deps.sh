@@ -26,13 +26,14 @@ else
     fi
 fi
 
+# Cargo permits uppercase and underscore names; treat both as family boundaries.
 # Match whole package families, including bindings and runtime subcrates.
-forbidden='^(tauri|wry|webkit2gtk|webview2-com|javascriptcore-rs)([-[:space:]]|$)'
+forbidden='^(tauri|wry|webkit2gtk|webview2-com|javascriptcore-rs)([-_[:space:]]|$)'
 if [[ "$mode" == core ]]; then
-    forbidden='^(tauri|wry|webkit2gtk|webview2-com|javascriptcore-rs|slint|i-slint)([-[:space:]]|$)'
+    forbidden='^(tauri|wry|webkit2gtk|webview2-com|javascriptcore-rs|slint|i-slint)([-_[:space:]]|$)'
 fi
 
-if grep -E "$forbidden" "$tree"; then
+if LC_ALL=C grep -aiE "$forbidden" "$tree"; then
     echo 'Forbidden GUI or legacy WebView dependency' >&2
     exit 1
 else
@@ -93,7 +94,7 @@ PYLOCK
         echo 'No package names in Cargo.lock' >&2
         exit 1
     fi
-    if grep -E "$forbidden" <<< "$names"; then
+    if LC_ALL=C grep -aiE "$forbidden" <<< "$names"; then
         echo 'Forbidden GUI or legacy WebView package in Cargo.lock' >&2
         exit 1
     else

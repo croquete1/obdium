@@ -24,7 +24,8 @@ printf '%s\n' 'slint v1.19.1' 'i-slint-core v1.19.1' >> "$tree"
 bash "$check" native "$tree"
 reject 1 "Forbidden GUI or legacy WebView dependency" core "$tree"
 
-for package in tauri tauri-runtime tauri-plugin-shell wry webkit2gtk-sys webview2-com-sys javascriptcore-rs-sys; do
+for package in tauri tauri-runtime tauri-plugin-shell wry webkit2gtk-sys webview2-com-sys \
+    javascriptcore-rs-sys TAURI-runtime-WRY tauri_runtime_wry; do
     printf '%s\n' 'obdium-core-probe v0.1.0' 'slint v1.19.1' "$package v1.0.0" > "$tree"
     reject 1 "Forbidden GUI or legacy WebView dependency" native "$tree"
     printf '%s\n' 'obdium-core-probe v0.1.0' "$package v1.0.0" > "$tree"
@@ -70,7 +71,8 @@ printf '%s\n' 'version = 4' '[[package]]' 'name = "slint"' 'version = "1.19.1"' 
 reject 1 "Required package obdium-core-probe missing from Cargo.lock" native "$tree" "$lock"
 printf '%s\n' 'version = 4' '[[package]]' 'name = "obdium-core-probe"' 'version = "0.1.0"' > "$lock"
 reject 1 "Required package slint missing from Cargo.lock" native "$tree" "$lock"
-for package in tauri tauri-plugin-shell tauri-runtime-wry wry webkit2gtk-sys webview2-com-sys; do
+for package in tauri tauri-plugin-shell tauri-runtime-wry wry webkit2gtk-sys webview2-com-sys \
+    TAURI-runtime-WRY tauri_runtime_wry; do
     cp "$tmp/clean.lock" "$lock"
     printf '%s\n' '[[package]]' "name = \"$package\"" 'version = "1.0.0"' >> "$lock"
     reject 1 "Forbidden GUI or legacy WebView package in Cargo.lock" native "$tree" "$lock"
