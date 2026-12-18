@@ -1003,6 +1003,25 @@ mod tests {
                 max_raw: 200,
             }]
         );
+
+        // ELM327-emulator v4.0.0, scenario "car", ATSP6 request 0621.
+        let emulator_reply = normalize_mode06_reply(
+            "7E8 10 0A 46 21 A9 86 02 E5 \r7E8 21 02 D0 7F FF 00 00 00 \r\r>",
+            "0621",
+        )
+        .unwrap();
+        assert_eq!(
+            parse_can_monitor_results(&emulator_reply, 0x21).unwrap(),
+            [RawMonitorResult {
+                ecu: ECU_A,
+                mid: 0x21,
+                tid: 0xA9,
+                scaling_id: 0x86,
+                value_raw: 0x02E5,
+                min_raw: 0x02D0,
+                max_raw: 0x7FFF,
+            }]
+        );
     }
 
     #[test]
@@ -1145,6 +1164,10 @@ mod tests {
         assert_eq!(
             parse_can_monitor_support(&raw, 0),
             Err(Mode06ParseError::InvalidLength(ECU_B))
+        );
+        assert_eq!(
+            parse_can_monitor_support("7E8 05 46 C0 00 00 01", 0),
+            Err(Mode06ParseError::InvalidLength(ECU_A))
         );
         let raw = format!("{good}\r7E9 03 7F 06 11");
         assert_eq!(
