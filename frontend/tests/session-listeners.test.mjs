@@ -75,6 +75,26 @@ test("terminal captures its owner and reserves one flight before blocking dispat
   assert.doesNotMatch(worker, /ACTIVE_OBD\.lock\(\)/);
 });
 
+test("disconnect validates generation and captures owner before queued work", () => {
+  const start = bridge.indexOf("fn listen_disconnect_elm(");
+  const end = bridge.indexOf("\nfn listen_change_obd_settings(", start);
+  assert.ok(start >= 0 && end > start);
+  const body = bridge.slice(start, end);
+  const workerStart = body.indexOf("move |(owner, session_id)|");
+  assert.ok(workerStart > 0);
+  const reception = body.slice(0, workerStart);
+  const worker = body.slice(workerStart);
+  assert.match(reception, /parse_disconnect_session_id\(payload\)/);
+  assert.match(reception, /session_id != DTC_SESSION_ID\.load/);
+  assert.match(reception, /Arc::clone\(active\.as_ref\(\)\?\)/);
+  assert.doesNotMatch(reception, /thread::sleep|OBD::disconnect/);
+  assert.match(worker, /PollingPause::new\(&PAUSE_OBD_COUNT\)/);
+  assert.match(worker, /retire_owned_session\(\s*&ACTIVE_OBD,\s*&owner,/);
+  assert.match(worker, /OBD::disconnect/);
+  assert.doesNotMatch(worker, /thread::sleep/);
+  assert.doesNotMatch(worker, /active\.take\(|ACTIVE_OBD\.lock\(\)/);
+});
+
 test("no listener takes a captured connection", () => {
   assert.doesNotMatch(bridge, /fn listen_\w+\([^)]*Arc<Mutex<OBD>>/);
 });

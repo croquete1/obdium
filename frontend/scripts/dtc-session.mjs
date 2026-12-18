@@ -38,6 +38,9 @@ export function createDtcSessionGuard(makeRequestId = newRequestId) {
     parseSessionId(payload?.sessionId) === active && payload?.requestId === pending;
 
   return {
+    activeSessionId() {
+      return active === null ? null : active.toString();
+    },
     observe(status) {
       if (typeof status?.connected !== "boolean") return "ignore";
       const id = parseSessionId(status.sessionId);

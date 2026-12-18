@@ -14,7 +14,7 @@ use crate::blocking::{
 };
 use crate::bridge::{
     activate_and_publish, install_snapshot_if_current, read_active_session, read_owned_session,
-    retire_if_current, CustomPid, SessionSnapshot, CUSTOM_PIDS_TRACKED,
+    retire_if_current, retire_owned_session, CustomPid, SessionSnapshot, CUSTOM_PIDS_TRACKED,
 };
 use crate::{connect_obd, track_data, OBD};
 use obdium::dicts::{PidInfo, PID_INFOS};
@@ -343,32 +343,49 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>) {
     });
 }
 
-/// Installed once per window. Retires whichever session is active.
+// Disconnect requests carry the session seen by the UI. Reject an absent,
+// malformed or noncanonical identity before capturing any transport.
+fn parse_disconnect_session_id(payload: &str) -> Option<u64> {
+    if payload.len() > 22 {
+        return None;
+    }
+    let id: String = serde_json::from_str(payload).ok()?;
+    let value = id.parse::<u64>().ok()?;
+    (value != 0 && id == value.to_string()).then_some(value)
+}
+
+/// Capture the requested owner before queueing; never retire a replacement.
 fn listen_disconnect_elm(window: &Arc<WebviewWindow>) {
     let window_arc = Arc::clone(window);
-    listen_blocking(window, "disconnect-elm", move |_payload| {
-        PAUSE_OBD_COUNT.fetch_add(1, Ordering::Relaxed);
-        std::thread::sleep(Duration::from_millis(50));
-
-        let maybe_obd = ACTIVE_OBD.lock().ok().and_then(|mut active| {
-            let session_id = DTC_SESSION_ID.load(Ordering::Relaxed);
-            active.take().map(|owner| (owner, session_id))
-        });
-        if let Some((obd_arc, session_id)) = maybe_obd {
-            if let Ok(mut obd) = obd_arc.lock() {
-                do_send_connection_status(
-                    &window_arc,
-                    &obd,
-                    "Connection dropped".to_string(),
-                    false,
-                    Some(session_id),
-                );
-                obd.disconnect();
+    listen_coalesced_context(
+        window,
+        "disconnect-elm",
+        |payload| {
+            let session_id = parse_disconnect_session_id(payload)?;
+            let active = ACTIVE_OBD.lock().ok()?;
+            if session_id != DTC_SESSION_ID.load(Ordering::Relaxed) {
+                return None;
             }
-        }
-
-        PAUSE_OBD_COUNT.fetch_sub(1, Ordering::Relaxed);
-    });
+            Some((Arc::clone(active.as_ref()?), session_id))
+        },
+        move |(owner, session_id)| {
+            let _pause = PollingPause::new(&PAUSE_OBD_COUNT);
+            retire_owned_session(
+                &ACTIVE_OBD,
+                &owner,
+                |obd| {
+                    do_send_connection_status(
+                        &window_arc,
+                        obd,
+                        "Connection dropped".to_string(),
+                        false,
+                        Some(session_id),
+                    );
+                },
+                OBD::disconnect,
+            );
+        },
+    );
 }
 
 /// Installed once per window; applies only to the active session.
@@ -520,16 +537,16 @@ impl Drop for TerminalFlight {
     }
 }
 
-struct TerminalPause<'a>(&'a AtomicUsize);
+struct PollingPause<'a>(&'a AtomicUsize);
 
-impl<'a> TerminalPause<'a> {
+impl<'a> PollingPause<'a> {
     fn new(count: &'a AtomicUsize) -> Self {
         count.fetch_add(1, Ordering::Relaxed);
         Self(count)
     }
 }
 
-impl Drop for TerminalPause<'_> {
+impl Drop for PollingPause<'_> {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::Relaxed);
     }
@@ -560,7 +577,7 @@ fn listen_run_user_command(window: &Arc<WebviewWindow>) {
         let window = Arc::clone(&window_arc);
         dispatch_blocking(move || {
             let _flight = flight;
-            let _pause = TerminalPause::new(&PAUSE_OBD_COUNT);
+            let _pause = PollingPause::new(&PAUSE_OBD_COUNT);
             std::thread::sleep(Duration::from_millis(50));
             read_owned_session(
                 &ACTIVE_OBD,
@@ -711,6 +728,27 @@ mod terminal_request_tests {
     use super::*;
 
     #[test]
+    fn disconnect_requires_a_canonical_nonzero_session_identity() {
+        for payload in [
+            "",
+            "null",
+            "{}",
+            "1",
+            "\"0\"",
+            "\"01\"",
+            "\"-1\"",
+            "\"18446744073709551616\"",
+        ] {
+            assert_eq!(parse_disconnect_session_id(payload), None, "{payload:?}");
+        }
+        assert_eq!(parse_disconnect_session_id("\"1\""), Some(1));
+        assert_eq!(
+            parse_disconnect_session_id("\"18446744073709551615\""),
+            Some(u64::MAX)
+        );
+    }
+
+    #[test]
     fn terminal_rejects_noncanonical_and_non_read_only_payloads() {
         for payload in [
             "",
@@ -821,7 +859,7 @@ mod terminal_request_tests {
         let count = AtomicUsize::new(2);
         let result = std::panic::catch_unwind(|| {
             let _flight = TerminalFlight::try_acquire(&busy).unwrap();
-            let _pause = TerminalPause::new(&count);
+            let _pause = PollingPause::new(&count);
             assert!(TerminalFlight::try_acquire(&busy).is_none());
             assert_eq!(count.load(Ordering::Relaxed), 3);
             panic!("synthetic unwind");
