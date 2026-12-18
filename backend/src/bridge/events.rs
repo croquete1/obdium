@@ -370,7 +370,6 @@ fn listen_disconnect_elm(window: &Arc<WebviewWindow>) {
         },
         move |(owner, session_id)| {
             let _pause = PollingPause::new(&PAUSE_OBD_COUNT);
-            std::thread::sleep(Duration::from_millis(50));
             retire_owned_session(
                 &ACTIVE_OBD,
                 &owner,

@@ -91,6 +91,7 @@ test("disconnect validates generation and captures owner before queued work", ()
   assert.match(worker, /PollingPause::new\(&PAUSE_OBD_COUNT\)/);
   assert.match(worker, /retire_owned_session\(\s*&ACTIVE_OBD,\s*&owner,/);
   assert.match(worker, /OBD::disconnect/);
+  assert.doesNotMatch(worker, /thread::sleep/);
   assert.doesNotMatch(worker, /active\.take\(|ACTIVE_OBD\.lock\(\)/);
 });
 
