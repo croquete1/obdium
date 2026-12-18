@@ -72,9 +72,31 @@ exec "$@"
         self.log.unlink(missing_ok=True)
         for suffix in (".once", ".install-once", ".partial-once"):
             self.log.with_name(self.log.name + suffix).unlink(missing_ok=True)
+        environment = {**self.env, **overrides}
+        bash = environment.get("OBDIUM_TEST_BASH") or "bash"
+        # MSYS prepends its tools; keep test doubles ahead of them.
+        if os.name == "nt" and bash != "bash":
+            command = [
+                bash,
+                "-c",
+                (
+                    'root="$(cygpath -u "$1")"; '
+                    'script="$(cygpath -u "$2")"; '
+                    'CALL_LOG="$(cygpath -u "$CALL_LOG")"; export CALL_LOG; '
+                    'if [[ -n "$TERM_MARKER" ]]; then '
+                    'TERM_MARKER="$(cygpath -u "$TERM_MARKER")"; export TERM_MARKER; fi; '
+                    'PATH="$root:$PATH"; export PATH; '
+                    'shift 2; exec bash "$script" "$@"'
+                ),
+                "apt-test",
+                str(self.root),
+                str(SCRIPT),
+                *packages,
+            ]
+        else:
+            command = ["bash", str(SCRIPT), *packages]
         return subprocess.run(
-            ["bash", str(SCRIPT), *packages],
-            env={**self.env, **overrides}, capture_output=True, text=True, timeout=5,
+            command, env=environment, capture_output=True, text=True, timeout=5,
         )
 
     def calls(self):
@@ -293,6 +315,19 @@ while :; do sleep 0.1; done
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("final attempt", result.stderr)
         self.assertEqual(self.calls(), [])
+
+    def test_update_failure_skips_dpkg_repair_and_keeps_retrying(self):
+        result = self.invoke(FAKE_MODE="fail", FAKE_REPAIR_STATUS="124",
+                             APT_ATTEMPTS="2")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("apt-get update", result.stderr)
+        self.assertIn("final attempt", result.stderr)
+        self.assertNotIn("no further attempt", result.stderr)
+        calls = self.calls()
+        self.assertEqual(len(calls), 2, result.stdout + result.stderr)
+        self.assertTrue(all(call.endswith(
+            "-o APT::Update::Error-Mode=any update") for call in calls))
+        self.assertFalse(any("dpkg --configure -a" in call for call in calls))
 
     def test_update_final_failure_is_not_success(self):
         result = self.invoke(FAKE_MODE="fail", APT_ATTEMPTS="2")
