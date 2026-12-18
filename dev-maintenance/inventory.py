@@ -39,6 +39,8 @@ def parse_worktrees(raw):
             raise ValueError("Duplicate worktree path")
         paths.add(item["path"])
         for field in fields[1:]:
+            if not field:
+                raise ValueError("Empty worktree field")
             key, _, value = field.partition(b" ")
             if key in (b"HEAD", b"branch"):
                 name = key.decode("ascii")
