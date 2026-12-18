@@ -7,6 +7,7 @@ import {
   listenExpandPID,
   stopGraphTracking,
   resumeGraphTracking,
+  cancelDisconnectConfirmation,
 } from "./features.js";
 import { runConnectionQueries } from "./connection-lifecycle.mjs";
 import { replaceReadinessSnapshot, readinessLabels } from "./readiness-state.mjs";
@@ -156,6 +157,7 @@ function clearDtcDisplay() {
 listen("connection-status", async (event) => {
   const transition = dtcSession.observe(event?.payload);
   if (transition === "ignore" || transition === "duplicate") return;
+  cancelDisconnectConfirmation();
   const protocolDropdown = document.getElementById("protocol-menu");
   const protocolSelected = document.getElementById("protocol-selected");
   const status = document.getElementById("connection-details");

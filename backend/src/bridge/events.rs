@@ -14,14 +14,14 @@ use crate::blocking::{
 };
 use crate::bridge::{
     activate_and_publish, install_snapshot_if_current, read_active_session, read_owned_session,
-    retire_if_current, CustomPid, SessionSnapshot, CUSTOM_PIDS_TRACKED,
+    retire_if_current, retire_owned_session, CustomPid, SessionSnapshot, CUSTOM_PIDS_TRACKED,
 };
 use crate::{connect_obd, track_data, OBD};
 use obdium::dicts::{PidInfo, PID_INFOS};
 use obdium::scalar::UnitPreferences;
 use obdium::vin::VIN;
 use obdium::{Command, PAUSE_OBD_COUNT};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::WebviewWindow;
@@ -343,32 +343,49 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>) {
     });
 }
 
-/// Installed once per window. Retires whichever session is active.
+// Disconnect requests carry the session seen by the UI. Reject an absent,
+// malformed or noncanonical identity before capturing any transport.
+fn parse_disconnect_session_id(payload: &str) -> Option<u64> {
+    if payload.len() > 22 {
+        return None;
+    }
+    let id: String = serde_json::from_str(payload).ok()?;
+    let value = id.parse::<u64>().ok()?;
+    (value != 0 && id == value.to_string()).then_some(value)
+}
+
+/// Capture the requested owner before queueing; never retire a replacement.
 fn listen_disconnect_elm(window: &Arc<WebviewWindow>) {
     let window_arc = Arc::clone(window);
-    listen_blocking(window, "disconnect-elm", move |_payload| {
-        PAUSE_OBD_COUNT.fetch_add(1, Ordering::Relaxed);
-        std::thread::sleep(Duration::from_millis(50));
-
-        let maybe_obd = ACTIVE_OBD.lock().ok().and_then(|mut active| {
-            let session_id = DTC_SESSION_ID.load(Ordering::Relaxed);
-            active.take().map(|owner| (owner, session_id))
-        });
-        if let Some((obd_arc, session_id)) = maybe_obd {
-            if let Ok(mut obd) = obd_arc.lock() {
-                do_send_connection_status(
-                    &window_arc,
-                    &obd,
-                    "Connection dropped".to_string(),
-                    false,
-                    Some(session_id),
-                );
-                obd.disconnect();
+    listen_coalesced_context(
+        window,
+        "disconnect-elm",
+        |payload| {
+            let session_id = parse_disconnect_session_id(payload)?;
+            let active = ACTIVE_OBD.lock().ok()?;
+            if session_id != DTC_SESSION_ID.load(Ordering::Relaxed) {
+                return None;
             }
-        }
-
-        PAUSE_OBD_COUNT.fetch_sub(1, Ordering::Relaxed);
-    });
+            Some((Arc::clone(active.as_ref()?), session_id))
+        },
+        move |(owner, session_id)| {
+            let _pause = PollingPause::new(&PAUSE_OBD_COUNT);
+            retire_owned_session(
+                &ACTIVE_OBD,
+                &owner,
+                |obd| {
+                    do_send_connection_status(
+                        &window_arc,
+                        obd,
+                        "Connection dropped".to_string(),
+                        false,
+                        Some(session_id),
+                    );
+                },
+                OBD::disconnect,
+            );
+        },
+    );
 }
 
 /// Installed once per window; applies only to the active session.
@@ -454,46 +471,141 @@ fn listen_send_connection_status(window: &Arc<WebviewWindow>) {
     });
 }
 
-/// Installed once per window; sends only to the session active at request time.
+// Only explicitly read-only standard OBD queries and adapter identification
+// are accepted here. Never forward the JSON envelope or arbitrary commands.
+struct TerminalQuery {
+    command: Command,
+    adapter_info: bool,
+}
+
+fn terminal_read_only_query(payload: &str) -> Option<TerminalQuery> {
+    // At most four ASCII command characters plus the two JSON quotes.
+    // Reject escapes, whitespace, extra fields and noncanonical envelopes.
+    if payload.len() > 6 {
+        return None;
+    }
+    let command = serde_json::from_str::<String>(payload).ok()?;
+    if !command.is_ascii() || payload.len() != command.len() + 2 {
+        return None;
+    }
+    let command = command.to_ascii_uppercase();
+    let adapter_info = command == "ATI";
+    let bytes = command.as_bytes();
+    let pid_read = bytes.len() == 4
+        && (bytes.starts_with(b"01") || bytes.starts_with(b"09"))
+        && bytes[2..].iter().all(u8::is_ascii_hexdigit);
+    if !adapter_info && !pid_read && !matches!(command.as_str(), "03" | "07" | "0A") {
+        return None;
+    }
+    Some(TerminalQuery {
+        command: Command::new_arb(&command),
+        adapter_info,
+    })
+}
+
+fn execute_terminal_query<T, R, E>(
+    transport: &mut T,
+    query: TerminalQuery,
+    send: impl FnOnce(&mut T, &mut Command) -> Result<(), E>,
+    read_at: impl FnOnce(&mut T) -> Result<R, E>,
+    read_pid: impl FnOnce(&mut T) -> Result<R, E>,
+) -> Result<R, E> {
+    let TerminalQuery {
+        mut command,
+        adapter_info,
+    } = query;
+    send(transport, &mut command)?;
+    if adapter_info {
+        read_at(transport)
+    } else {
+        read_pid(transport)
+    }
+}
+struct TerminalFlight(Arc<AtomicBool>);
+
+impl TerminalFlight {
+    fn try_acquire(flag: &Arc<AtomicBool>) -> Option<Self> {
+        flag.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| Self(Arc::clone(flag)))
+    }
+}
+
+impl Drop for TerminalFlight {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+struct PollingPause<'a>(&'a AtomicUsize);
+
+impl<'a> PollingPause<'a> {
+    fn new(count: &'a AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::Relaxed);
+        Self(count)
+    }
+}
+
+impl Drop for PollingPause<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Installed once per window; capture the owner at reception, never after
+/// queuing. Arbitrary commands are not idempotent and must not be coalesced.
 fn listen_run_user_command(window: &Arc<WebviewWindow>) {
     let window_arc = Arc::clone(window);
-    listen_blocking(window, "terminal-command", move |payload| {
-        PAUSE_OBD_COUNT.fetch_add(1, Ordering::Relaxed);
-        std::thread::sleep(Duration::from_millis(50));
-
-        let command = payload.as_str();
-
-        let obd_arc = {
-            let active = ACTIVE_OBD.lock().unwrap();
-            active.clone()
+    let in_flight = Arc::new(AtomicBool::new(false));
+    window.listen("terminal-command", move |event| {
+        let payload = event.payload();
+        let Some(query) = terminal_read_only_query(payload) else {
+            do_send_command_output(
+                &window_arc,
+                "Response: Only standard read-only terminal queries are supported".to_string(),
+            );
+            return;
         };
-
-        if let Some(obd_arc) = obd_arc {
-            let mut obd = obd_arc.lock().unwrap();
-            if let Err(err) = obd.send_command(&mut Command::new_arb(command)) {
-                do_send_command_output(&window_arc, format!("Response: {}", err));
-            }
-
-            match obd.get_pid_response() {
-                Ok(response) => {
-                    do_send_command_output(
-                        &window_arc,
-                        format!(
+        let Some(owner) = ACTIVE_OBD.lock().ok().and_then(|active| active.clone()) else {
+            do_send_command_output(&window_arc, "Response: No active connection".to_string());
+            return;
+        };
+        let Some(flight) = TerminalFlight::try_acquire(&in_flight) else {
+            do_send_command_output(&window_arc, "Response: Terminal busy".to_string());
+            return;
+        };
+        let window = Arc::clone(&window_arc);
+        dispatch_blocking(move || {
+            let _flight = flight;
+            let _pause = PollingPause::new(&PAUSE_OBD_COUNT);
+            std::thread::sleep(Duration::from_millis(50));
+            read_owned_session(
+                &ACTIVE_OBD,
+                &owner,
+                |obd| {
+                    execute_terminal_query(
+                        obd,
+                        query,
+                        OBD::send_command,
+                        OBD::get_at_response,
+                        OBD::get_pid_response,
+                    )
+                },
+                |result| {
+                    let message = match result {
+                        Ok(response) => format!(
                             "Response: {}",
                             response
                                 .raw_response()
-                                .unwrap_or("n/a".to_string())
-                                .replace("\n", " ")
+                                .unwrap_or_else(|| "n/a".to_string())
+                                .replace('\n', " ")
                         ),
-                    );
-                }
-                Err(err) => {
-                    do_send_command_output(&window_arc, format!("Response: {}", err));
-                }
-            }
-        }
-
-        PAUSE_OBD_COUNT.fetch_sub(1, Ordering::Relaxed);
+                        Err(error) => format!("Response: {error}"),
+                    };
+                    do_send_command_output(&window, message);
+                },
+            );
+        });
     });
 }
 
@@ -608,5 +720,152 @@ fn connection_status(
         serial_port: obd.serial_port_name().unwrap_or_default(),
         baud_rate: obd.serial_port_baud_rate().unwrap_or_default(),
         protocol: obd.get_protocol_number(),
+    }
+}
+
+#[cfg(test)]
+mod terminal_request_tests {
+    use super::*;
+
+    #[test]
+    fn disconnect_requires_a_canonical_nonzero_session_identity() {
+        for payload in [
+            "",
+            "null",
+            "{}",
+            "1",
+            "\"0\"",
+            "\"01\"",
+            "\"-1\"",
+            "\"18446744073709551616\"",
+        ] {
+            assert_eq!(parse_disconnect_session_id(payload), None, "{payload:?}");
+        }
+        assert_eq!(parse_disconnect_session_id("\"1\""), Some(1));
+        assert_eq!(
+            parse_disconnect_session_id("\"18446744073709551615\""),
+            Some(u64::MAX)
+        );
+    }
+
+    #[test]
+    fn terminal_rejects_noncanonical_and_non_read_only_payloads() {
+        for payload in [
+            "",
+            "null",
+            "{}",
+            "[]",
+            "42",
+            "\"\"",
+            "\"   \"",
+            "\"\\t\"",
+            "\"ATI\\r\\n\"",
+            "\"ATI\\u0000\"",
+            "\"\\u0041TI\"",
+            " \"ATI\"",
+            "\"ATI\" ",
+            "\"ATZ\"",
+            "\"04\"",
+            "\"0800\"",
+            "\"2200\"",
+            "\"010G\"",
+            "\"010C0\"",
+            "\"01 0C\"",
+            "\"010C\r\"",
+        ] {
+            assert!(terminal_read_only_query(payload).is_none(), "{payload:?}");
+        }
+        let oversized = serde_json::to_string(&"A".repeat(4096)).unwrap();
+        assert!(terminal_read_only_query(&oversized).is_none());
+    }
+
+    #[test]
+    fn terminal_sends_validated_bytes_and_selects_the_matching_reader() {
+        for (payload, bytes, reader) in [
+            ("\"ati\"", "ATI", "AT"),
+            ("\"010c\"", "010C", "PID"),
+            ("\"0902\"", "0902", "PID"),
+            ("\"03\"", "03", "PID"),
+            ("\"07\"", "07", "PID"),
+            ("\"0A\"", "0A", "PID"),
+        ] {
+            let query = terminal_read_only_query(payload).unwrap();
+            let mut calls = Vec::new();
+            let result = execute_terminal_query(
+                &mut calls,
+                query,
+                |calls, command| {
+                    calls.push(command.as_bytes());
+                    Ok::<(), &str>(())
+                },
+                |calls| {
+                    calls.push(b"AT".to_vec());
+                    Ok("reply")
+                },
+                |calls| {
+                    calls.push(b"PID".to_vec());
+                    Ok("reply")
+                },
+            );
+            assert_eq!(result, Ok("reply"));
+            assert_eq!(
+                calls,
+                [bytes.as_bytes().to_vec(), reader.as_bytes().to_vec()]
+            );
+        }
+    }
+
+    #[test]
+    fn terminal_query_does_not_read_after_rejected_send() {
+        let query = terminal_read_only_query("\"010C\"").unwrap();
+        let mut calls = Vec::new();
+        let result = execute_terminal_query(
+            &mut calls,
+            query,
+            |calls, command| {
+                calls.push(command.as_bytes());
+                Err::<(), _>("rejected")
+            },
+            |_| panic!("unexpected adapter read"),
+            |_| panic!("unexpected PID read"),
+        );
+        assert_eq!(result, Err::<(), _>("rejected"));
+        assert_eq!(calls, [b"010C".to_vec()]);
+    }
+
+    #[test]
+    fn accepted_terminal_send_preserves_read_failure() {
+        let query = terminal_read_only_query("\"010C\"").unwrap();
+        let mut calls = Vec::new();
+        let result = execute_terminal_query(
+            &mut calls,
+            query,
+            |calls, command| {
+                calls.push(command.as_bytes());
+                Ok::<(), &str>(())
+            },
+            |_| panic!("unexpected adapter read"),
+            |calls| {
+                calls.push(b"PID".to_vec());
+                Err::<&str, _>("read failed")
+            },
+        );
+        assert_eq!(result, Err("read failed"));
+        assert_eq!(calls, [b"010C".to_vec(), b"PID".to_vec()]);
+    }
+    #[test]
+    fn terminal_busy_and_pause_guards_release_on_unwind() {
+        let busy = Arc::new(AtomicBool::new(false));
+        let count = AtomicUsize::new(2);
+        let result = std::panic::catch_unwind(|| {
+            let _flight = TerminalFlight::try_acquire(&busy).unwrap();
+            let _pause = PollingPause::new(&count);
+            assert!(TerminalFlight::try_acquire(&busy).is_none());
+            assert_eq!(count.load(Ordering::Relaxed), 3);
+            panic!("synthetic unwind");
+        });
+        assert!(result.is_err());
+        assert_eq!(count.load(Ordering::Relaxed), 2);
+        assert!(TerminalFlight::try_acquire(&busy).is_some());
     }
 }
