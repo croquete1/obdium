@@ -2,7 +2,11 @@ mod diagnostic_view;
 mod ports;
 
 use obdium::adapter_connection::NativeReadError;
-use obdium::adapter_discovery::SerialPortInventory;
+use obdium::adapter_discovery::{ConnectionTarget, SerialPortInventory};
+use obdium::diagnostic_session::{
+    DiagnosticSession, DiagnosticSessionError, DiagnosticSessionFailure, DiagnosticSessionNotice,
+    DiagnosticSessionPhase,
+};
 use obdium::diagnostic_worker::{DiagnosticRequest, DiagnosticResult, DiagnosticWorker};
 use obdium::dtc_transaction::DtcService;
 use obdium::live_data::LivePid;
@@ -48,6 +52,279 @@ fn render_session(ui: &PreviewWindow, state: &PreviewSession) {
         String::new()
     };
     ui.set_diagnostic_preview(preview.into());
+}
+
+fn native_session_status(session: &DiagnosticSession) -> String {
+    if let Some(failure) = session.failure() {
+        let cause = failure_status(failure);
+        return match session.phase() {
+            DiagnosticSessionPhase::Disconnecting | DiagnosticSessionPhase::Stopping => {
+                closure_status(&cause, session.phase())
+            }
+            DiagnosticSessionPhase::Disconnected
+                if session.is_closing()
+                    || session.notice() == DiagnosticSessionNotice::OperationFailed =>
+            {
+                closure_status(&cause, session.phase())
+            }
+            _ => cause,
+        };
+    }
+    notice_status(session.notice())
+}
+
+fn begin_native_shutdown(session: &mut DiagnosticSession) -> Option<String> {
+    session.begin_shutdown();
+    (!session.close_ready()).then(|| native_session_status(session))
+}
+
+/// Report the cleanup phase without replacing the original diagnostic cause.
+fn closure_status(base: &str, phase: DiagnosticSessionPhase) -> String {
+    match phase {
+        DiagnosticSessionPhase::Disconnecting => {
+            format!("{base} Disconnecting the adapter session…")
+        }
+        DiagnosticSessionPhase::Stopping => {
+            format!("{base} Stopping the native worker…")
+        }
+        DiagnosticSessionPhase::Disconnected => format!("{base} Session closed."),
+        _ => base.to_owned(),
+    }
+}
+
+fn failure_status(failure: DiagnosticSessionFailure) -> String {
+    match failure {
+        DiagnosticSessionFailure::ConnectionFailed => {
+            "Adapter connection failed; ECU communication was not established.".into()
+        }
+        DiagnosticSessionFailure::InvalidConnection => {
+            "Adapter connection request was rejected; validate the selection again.".into()
+        }
+        DiagnosticSessionFailure::AdapterUnavailable => {
+            "Selected adapter is no longer available.".into()
+        }
+        DiagnosticSessionFailure::Disconnected => {
+            "Adapter is disconnected; probe capabilities before reading.".into()
+        }
+        DiagnosticSessionFailure::ProbeRequired => {
+            "Capability probe required; no diagnostic result was accepted.".into()
+        }
+        DiagnosticSessionFailure::UnsupportedProtocol => {
+            "Native reads support classic CAN only.".into()
+        }
+        DiagnosticSessionFailure::UnsupportedMeasurement => {
+            "This ECU did not report the measurement as supported.".into()
+        }
+        DiagnosticSessionFailure::NoData => {
+            "Adapter or ECU reported NO DATA; no zero value was recorded.".into()
+        }
+        DiagnosticSessionFailure::TransportFailure => {
+            "Diagnostic transport failed; the result was discarded.".into()
+        }
+        DiagnosticSessionFailure::NegativeResponse { source, code } => format!(
+            "{} returned a negative response (code 0x{code:02X}); result discarded.",
+            diagnostic_view::source_text(source)
+        ),
+        DiagnosticSessionFailure::UnexpectedSource(source) => format!(
+            "Unexpected ECU {}; response rejected.",
+            diagnostic_view::source_text(source)
+        ),
+        DiagnosticSessionFailure::UnexpectedService {
+            source,
+            expected,
+            actual,
+        } => format!(
+            "{} returned service 0x{actual:02X}; expected 0x{expected:02X}. Response rejected.",
+            diagnostic_view::source_text(source)
+        ),
+        DiagnosticSessionFailure::InvalidPayload(source) => format!(
+            "{} response payload failed validation; result discarded.",
+            diagnostic_view::source_text(source)
+        ),
+        DiagnosticSessionFailure::InvalidResponse => {
+            "Diagnostic response could not be validated; result discarded.".into()
+        }
+        DiagnosticSessionFailure::TimedOut => {
+            "Diagnostic operation timed out; result discarded.".into()
+        }
+        DiagnosticSessionFailure::WorkerUnavailable => {
+            "Native diagnostic worker unavailable; no result is current.".into()
+        }
+        DiagnosticSessionFailure::WorkerBusy => "Native diagnostic worker was busy.".into(),
+        DiagnosticSessionFailure::RequestLimitReached => {
+            "Diagnostic request limit reached; reconnect required.".into()
+        }
+        DiagnosticSessionFailure::StaleResponse => "Late or mismatched response discarded.".into(),
+    }
+}
+
+fn notice_status(notice: DiagnosticSessionNotice) -> String {
+    match notice {
+        DiagnosticSessionNotice::Idle | DiagnosticSessionNotice::Disconnected => {
+            "Native session: disconnected; no vehicle communication observed".into()
+        }
+        DiagnosticSessionNotice::Connecting => {
+            "Connecting to the selected adapter; ECU communication is not verified".into()
+        }
+        DiagnosticSessionNotice::ConnectedNeedsProbe => {
+            "Adapter configured; ECU communication is not verified. Probe explicitly.".into()
+        }
+        DiagnosticSessionNotice::Probing => "Reading protocol and PID capabilities once…".into(),
+        DiagnosticSessionNotice::ProbeComplete => {
+            "Capability responses observed; this does not guarantee current vehicle liveness".into()
+        }
+        DiagnosticSessionNotice::ProtocolUnsupported => {
+            "Capability responses observed; native live reads support classic CAN only".into()
+        }
+        DiagnosticSessionNotice::Reading => "Waiting for the requested read-only response…".into(),
+        DiagnosticSessionNotice::ReadComplete => {
+            "Response observed; probe again before another read. This is not a complete vehicle health report".into()
+        }
+        DiagnosticSessionNotice::Disconnecting | DiagnosticSessionNotice::CleaningUp => {
+            "Closing adapter session and clearing observed results…".into()
+        }
+        DiagnosticSessionNotice::OperationFailed => {
+            "Operation failed; results cleared and the adapter session is closed".into()
+        }
+        DiagnosticSessionNotice::Cancelling => {
+            "Cancelling the operation and closing the adapter session…".into()
+        }
+        DiagnosticSessionNotice::WaitingForShutdown => {
+            "Stopping the native worker before closing; please wait…".into()
+        }
+        DiagnosticSessionNotice::WorkerUnavailable => {
+            "Native diagnostic worker unavailable; no result is current".into()
+        }
+    }
+}
+
+fn has_port_targets(inventory: &Option<SerialPortInventory>) -> bool {
+    inventory
+        .as_ref()
+        .is_some_and(|inventory| !inventory.names().is_empty())
+}
+
+fn with_observation_age(mut detail: String, observed_at: Option<Instant>, now: Instant) -> String {
+    if let Some(observed_at) = observed_at {
+        let seconds = now.saturating_duration_since(observed_at).as_secs();
+        let unit = if seconds == 1 { "second" } else { "seconds" };
+        detail.push_str(&format!("\nResponse batch completed {seconds} {unit} ago"));
+    }
+    detail
+}
+
+fn session_error_status(error: DiagnosticSessionError) -> &'static str {
+    match error {
+        DiagnosticSessionError::InvalidState => "Request rejected in the current session state",
+        DiagnosticSessionError::Busy => "Native diagnostic worker is busy",
+        DiagnosticSessionError::WorkerUnavailable => "Native diagnostic worker unavailable",
+        DiagnosticSessionError::SequenceExhausted => {
+            "Session request limit reached; reconnect required"
+        }
+        DiagnosticSessionError::MissingCapabilitySnapshot => "Probe capabilities before reading",
+        DiagnosticSessionError::CapabilityProbeRequired => {
+            "Probe capabilities again before another read"
+        }
+        DiagnosticSessionError::UnsupportedProtocol => "Native live reads support classic CAN only",
+        DiagnosticSessionError::UnsupportedMeasurement => {
+            "Measurement was not reported as supported"
+        }
+    }
+}
+
+fn dtc_service_at(index: i32) -> Option<DtcService> {
+    match index {
+        0 => Some(DtcService::Confirmed),
+        1 => Some(DtcService::Pending),
+        2 => Some(DtcService::Permanent),
+        _ => None,
+    }
+}
+
+fn render_native_session(
+    ui: &PreviewWindow,
+    session: &DiagnosticSession,
+    has_target: bool,
+    demo_active: bool,
+    ports_available: bool,
+    scan_pending: bool,
+    scanning_enabled: bool,
+) {
+    let now = Instant::now();
+    let phase = session.phase();
+    let active = phase != DiagnosticSessionPhase::Disconnected || session.is_closing();
+    let supported = session
+        .capabilities()
+        .map(diagnostic_view::supported_live_pids)
+        .unwrap_or_default();
+    let mut names = vec![SharedString::from(
+        "Select a reported-supported measurement",
+    )];
+    names.extend(
+        supported
+            .iter()
+            .map(|&pid| SharedString::from(diagnostic_view::live_pid_label(pid))),
+    );
+    ui.set_live_names(ModelRc::new(VecModel::from(names)));
+    let selected_index = usize::try_from(ui.get_live_index()).ok();
+    if session.capabilities().is_none()
+        || selected_index.is_none_or(|index| index > supported.len())
+    {
+        ui.set_live_index(0);
+    }
+    ui.set_native_active(active);
+    ui.set_native_status(native_session_status(session).into());
+    ui.set_capability_detail(
+        with_observation_age(
+            session
+                .capabilities()
+                .map(diagnostic_view::observed_capability_detail)
+                .unwrap_or_default(),
+            session.capabilities_observed_at(),
+            now,
+        )
+        .into(),
+    );
+    ui.set_live_detail(
+        with_observation_age(
+            session
+                .live_read()
+                .map(diagnostic_view::observed_live_detail)
+                .unwrap_or_default(),
+            session.live_observed_at(),
+            now,
+        )
+        .into(),
+    );
+    ui.set_native_dtc_detail(
+        with_observation_age(
+            session
+                .dtc_read()
+                .map(diagnostic_view::observed_dtc_detail)
+                .unwrap_or_default(),
+            session.dtc_observed_at(),
+            now,
+        )
+        .into(),
+    );
+    let selected_pid = ui.get_live_index().checked_sub(1).and_then(|index| {
+        session
+            .capabilities()
+            .and_then(|snapshot| diagnostic_view::live_pid_at(snapshot, index))
+    });
+    ui.set_connection_ready(has_target && session.can_connect() && !demo_active);
+    ui.set_probe_available(session.can_probe());
+    ui.set_live_selection_available(
+        supported
+            .first()
+            .is_some_and(|pid| session.can_read_live(*pid)),
+    );
+    ui.set_live_read_available(selected_pid.is_some_and(|pid| session.can_read_live(pid)));
+    ui.set_dtc_read_available(session.can_read_dtcs());
+    ui.set_disconnect_available(session.can_disconnect());
+    ui.set_cancel_available(session.can_cancel());
+    ui.set_selection_available(ports_available && session.can_connect());
+    ui.set_port_scan_available(scanning_enabled && !scan_pending && session.can_connect());
 }
 
 // Refresh even if a rejected reply changed the visible request state.
@@ -740,21 +1017,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let port_scan = Rc::new(RefCell::new(None::<PortScan>));
     let port_inventory = Rc::new(RefCell::new(None::<SerialPortInventory>));
+    let prepared_target = Rc::new(RefCell::new(None::<ConnectionTarget>));
+    let native_session = Rc::new(RefCell::new(DiagnosticSession::new()));
     // Automated window smoke must not access host hardware discovery.
     ui.set_port_scan_available(!smoke);
     let weak = ui.as_weak();
     let callback_scan = Rc::clone(&port_scan);
     let callback_inventory = Rc::clone(&port_inventory);
+    let callback_prepared = Rc::clone(&prepared_target);
+    let callback_session = Rc::clone(&native_session);
     ui.on_scan_ports(move || {
         let Some(ui) = weak.upgrade() else {
             return;
         };
         let mut pending = callback_scan.borrow_mut();
-        if smoke || pending.is_some() {
+        if smoke
+            || pending.is_some()
+            || !ui.get_port_scan_available()
+            || !callback_session.borrow().can_connect()
+        {
             return;
         }
         // Revoke the old snapshot before a refresh, even if spawning fails.
+        callback_prepared.borrow_mut().take();
         callback_inventory.borrow_mut().take();
+        ui.set_connection_ready(false);
         ui.set_port_index(-1);
         ui.set_port_names(ModelRc::new(VecModel::<SharedString>::default()));
         ui.set_selection_available(false);
@@ -767,17 +1054,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             Err(_) => {
                 ui.set_port_status("Could not start port discovery".into());
+                ui.set_port_scan_available(!smoke);
             }
         }
     });
 
     let weak = ui.as_weak();
     let callback_inventory = Rc::clone(&port_inventory);
+    let callback_prepared = Rc::clone(&prepared_target);
+    let callback_session = Rc::clone(&native_session);
     ui.on_prepare_connection(move |port, baud, protocol| {
         let Some(ui) = weak.upgrade() else {
             return;
         };
+        callback_prepared.borrow_mut().take();
         if smoke {
+            return;
+        }
+        if !callback_session.borrow().can_connect() {
+            ui.set_selection_status(
+                "Disconnect the active adapter before selecting another".into(),
+            );
             return;
         }
         let inventory = callback_inventory.borrow();
@@ -785,14 +1082,216 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .as_ref()
             .and_then(|inventory| prepare_target(inventory, port, baud, protocol));
         match target {
-            Some(target) => ui.set_selection_status(format_target(&target).into()),
-            None => ui.set_selection_status("Invalid or unavailable selection".into()),
+            Some(target) => {
+                ui.set_selection_status(format_target(&target).into());
+                *callback_prepared.borrow_mut() = Some(target);
+                ui.set_connection_ready(!ui.get_demo_active());
+            }
+            None => {
+                ui.set_selection_status("Invalid or unavailable selection".into());
+                ui.set_connection_ready(false);
+            }
+        }
+    });
+
+    let weak = ui.as_weak();
+    let callback_prepared = Rc::clone(&prepared_target);
+    ui.on_invalidate_connection_selection(move || {
+        callback_prepared.borrow_mut().take();
+        if let Some(ui) = weak.upgrade() {
+            ui.set_connection_ready(false);
+        }
+    });
+
+    let weak = ui.as_weak();
+    let callback_prepared = Rc::clone(&prepared_target);
+    let callback_session = Rc::clone(&native_session);
+    let callback_inventory = Rc::clone(&port_inventory);
+    let callback_scan = Rc::clone(&port_scan);
+    ui.on_connect_adapter(move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        let target = callback_prepared.borrow_mut().take();
+        let mut session = callback_session.borrow_mut();
+        let outcome = match target {
+            Some(target) if !ui.get_demo_active() => session.connect(target),
+            Some(_) => {
+                ui.set_selection_status(
+                    "Stop the synthetic demo, then validate the selection again".into(),
+                );
+                ui.set_connection_ready(false);
+                return;
+            }
+            None => {
+                ui.set_selection_status(
+                    "Validate the current port selection before connecting".into(),
+                );
+                ui.set_connection_ready(false);
+                return;
+            }
+        };
+        if outcome.is_ok() {
+            ui.set_selection_status(
+                "Adapter connection requested; ECU communication is not verified".into(),
+            );
+        }
+        let error = outcome.err().map(session_error_status);
+        render_native_session(
+            &ui,
+            &session,
+            callback_prepared.borrow().is_some(),
+            ui.get_demo_active(),
+            has_port_targets(&callback_inventory.borrow()),
+            callback_scan.borrow().is_some(),
+            !smoke,
+        );
+        if let Some(error) = error {
+            ui.set_native_status(error.into());
+        }
+    });
+
+    let weak = ui.as_weak();
+    let callback_session = Rc::clone(&native_session);
+    let callback_prepared = Rc::clone(&prepared_target);
+    let callback_inventory = Rc::clone(&port_inventory);
+    let callback_scan = Rc::clone(&port_scan);
+    ui.on_probe_adapter(move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        let mut session = callback_session.borrow_mut();
+        let error = session.probe().err().map(session_error_status);
+        render_native_session(
+            &ui,
+            &session,
+            callback_prepared.borrow().is_some(),
+            ui.get_demo_active(),
+            has_port_targets(&callback_inventory.borrow()),
+            callback_scan.borrow().is_some(),
+            !smoke,
+        );
+        if let Some(error) = error {
+            ui.set_native_status(error.into());
+        }
+    });
+
+    let weak = ui.as_weak();
+    let callback_session = Rc::clone(&native_session);
+    let callback_prepared = Rc::clone(&prepared_target);
+    let callback_inventory = Rc::clone(&port_inventory);
+    let callback_scan = Rc::clone(&port_scan);
+    ui.on_read_live(move |index| {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        let mut session = callback_session.borrow_mut();
+        let pid = index.checked_sub(1).and_then(|index| {
+            session
+                .capabilities()
+                .and_then(|snapshot| diagnostic_view::live_pid_at(snapshot, index))
+        });
+        let outcome = pid.map_or(Err(DiagnosticSessionError::UnsupportedMeasurement), |pid| {
+            session.read_live(pid)
+        });
+        let error = outcome.err().map(session_error_status);
+        render_native_session(
+            &ui,
+            &session,
+            callback_prepared.borrow().is_some(),
+            ui.get_demo_active(),
+            has_port_targets(&callback_inventory.borrow()),
+            callback_scan.borrow().is_some(),
+            !smoke,
+        );
+        if let Some(error) = error {
+            ui.set_native_status(error.into());
+        }
+    });
+
+    let weak = ui.as_weak();
+    let callback_session = Rc::clone(&native_session);
+    let callback_prepared = Rc::clone(&prepared_target);
+    let callback_inventory = Rc::clone(&port_inventory);
+    let callback_scan = Rc::clone(&port_scan);
+    ui.on_read_dtcs(move |index| {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        let mut session = callback_session.borrow_mut();
+        let outcome = dtc_service_at(index)
+            .map_or(Err(DiagnosticSessionError::InvalidState), |service| {
+                session.read_dtcs(service)
+            });
+        let error = outcome.err().map(session_error_status);
+        render_native_session(
+            &ui,
+            &session,
+            callback_prepared.borrow().is_some(),
+            ui.get_demo_active(),
+            has_port_targets(&callback_inventory.borrow()),
+            callback_scan.borrow().is_some(),
+            !smoke,
+        );
+        if let Some(error) = error {
+            ui.set_native_status(error.into());
+        }
+    });
+
+    let weak = ui.as_weak();
+    let callback_session = Rc::clone(&native_session);
+    let callback_prepared = Rc::clone(&prepared_target);
+    let callback_inventory = Rc::clone(&port_inventory);
+    let callback_scan = Rc::clone(&port_scan);
+    ui.on_disconnect_adapter(move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        let mut session = callback_session.borrow_mut();
+        let error = session.disconnect().err().map(session_error_status);
+        render_native_session(
+            &ui,
+            &session,
+            callback_prepared.borrow().is_some(),
+            ui.get_demo_active(),
+            has_port_targets(&callback_inventory.borrow()),
+            callback_scan.borrow().is_some(),
+            !smoke,
+        );
+        if let Some(error) = error {
+            ui.set_native_status(error.into());
+        }
+    });
+
+    let weak = ui.as_weak();
+    let callback_session = Rc::clone(&native_session);
+    let callback_prepared = Rc::clone(&prepared_target);
+    let callback_inventory = Rc::clone(&port_inventory);
+    let callback_scan = Rc::clone(&port_scan);
+    ui.on_cancel_operation(move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        let mut session = callback_session.borrow_mut();
+        let error = session.cancel().err().map(session_error_status);
+        render_native_session(
+            &ui,
+            &session,
+            callback_prepared.borrow().is_some(),
+            ui.get_demo_active(),
+            has_port_targets(&callback_inventory.borrow()),
+            callback_scan.borrow().is_some(),
+            !smoke,
+        );
+        if let Some(error) = error {
+            ui.set_native_status(error.into());
         }
     });
 
     let weak = ui.as_weak();
     let callback_state = Rc::clone(&state);
     let callback_worker = Rc::clone(&worker);
+    let callback_session = Rc::clone(&native_session);
     ui.on_toggle_demo(move || {
         if let Some(ui) = weak.upgrade() {
             let mut state = callback_state.borrow_mut();
@@ -800,6 +1299,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if state.is_active() {
                 state.stop();
                 ui.set_demo_status(stopped_demo_feedback(worker_slot.is_some()).into());
+            } else if !callback_session.borrow().can_connect() {
+                ui.set_demo_status("Disconnect the adapter before starting synthetic demo".into());
             } else if worker_slot.is_some() {
                 if state.start() {
                     request_demo_sample(&ui, &mut state, &mut worker_slot);
@@ -828,15 +1329,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let timer_worker = Rc::clone(&worker);
     let timer_scan = Rc::clone(&port_scan);
     let timer_inventory = Rc::clone(&port_inventory);
+    let timer_prepared = Rc::clone(&prepared_target);
+    let timer_native = Rc::clone(&native_session);
+    let mut last_age_refresh = Instant::now();
     timer.start(TimerMode::Repeated, Duration::from_millis(50), move || {
         let Some(ui) = weak.upgrade() else {
             return;
         };
+        let mut scan_changed = false;
         {
             let mut pending = timer_scan.borrow_mut();
             if let Some(scan) = pending.as_ref() {
                 if let ScanPoll::Finished(result) = scan.poll() {
                     pending.take();
+                    scan_changed = true;
                     match result {
                         Ok(inventory) => {
                             let names: Vec<SharedString> = inventory
@@ -850,7 +1356,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             ui.set_port_status(format_names(inventory.names()).into());
                             *timer_inventory.borrow_mut() = Some(inventory);
                         }
-                        Err(message) => ui.set_port_status(message.into()),
+                        Err(message) => {
+                            ui.set_selection_available(false);
+                            ui.set_port_status(message.into());
+                        }
                     }
                     ui.set_port_scan_available(!smoke);
                 }
@@ -877,6 +1386,51 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ui.set_demo_status("".into());
             }
             render_session(&ui, &state);
+        }
+        drop(worker_slot);
+        drop(state);
+
+        let now = Instant::now();
+        let native_changed = timer_native.borrow_mut().poll();
+        let age_refresh_due = {
+            let session = timer_native.borrow();
+            (session.capabilities().is_some()
+                || session.live_read().is_some()
+                || session.dtc_read().is_some())
+                && now.saturating_duration_since(last_age_refresh) >= Duration::from_secs(1)
+        };
+        if native_changed || scan_changed || age_refresh_due {
+            let session = timer_native.borrow();
+            let inventory = timer_inventory.borrow();
+            render_native_session(
+                &ui,
+                &session,
+                timer_prepared.borrow().is_some(),
+                ui.get_demo_active(),
+                inventory
+                    .as_ref()
+                    .is_some_and(|inventory| !inventory.names().is_empty()),
+                timer_scan.borrow().is_some(),
+                !smoke,
+            );
+            last_age_refresh = now;
+        }
+        if timer_native.borrow().close_ready() && slint::quit_event_loop().is_err() {
+            ui.set_native_status("Worker stopped; retrying desktop shutdown safely…".into());
+        }
+    });
+
+    let close_session = Rc::clone(&native_session);
+    let close_weak = ui.as_weak();
+    ui.window().on_close_requested(move || {
+        let mut session = close_session.borrow_mut();
+        if let Some(status) = begin_native_shutdown(&mut session) {
+            if let Some(ui) = close_weak.upgrade() {
+                ui.set_native_status(status.into());
+            }
+            slint::CloseRequestResponse::KeepWindowShown
+        } else {
+            slint::CloseRequestResponse::HideWindow
         }
     });
 
@@ -906,11 +1460,200 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-support"))]
 mod core_boundary_tests {
     use super::*;
     use crate::session::Observation;
+    use obdium::adapter_discovery::ConnectionTarget;
+    use obdium::diagnostic_session::DiagnosticSessionTestWorker;
+    use obdium::diagnostic_worker::{CapabilitySnapshot, DiagnosticCompletion, SubmitError};
+    use obdium::live_data::LiveReadError;
     use obdium::scalar::{Scalar, Unit};
+    use std::collections::VecDeque;
+    use std::io;
+
+    #[derive(Default)]
+    struct FailureSessionWorkerState {
+        sequence: u64,
+        submitted_requests: usize,
+        completions: VecDeque<DiagnosticCompletion>,
+        shutdown_requested: bool,
+        shutdown_complete: bool,
+    }
+
+    struct FailureSessionWorker(Rc<RefCell<FailureSessionWorkerState>>);
+
+    impl DiagnosticSessionTestWorker for FailureSessionWorker {
+        fn submit(&mut self, _request: DiagnosticRequest) -> Result<u64, SubmitError> {
+            let mut state = self.0.borrow_mut();
+            state.sequence = state
+                .sequence
+                .checked_add(1)
+                .ok_or(SubmitError::Exhausted)?;
+            state.submitted_requests += 1;
+            Ok(state.sequence)
+        }
+
+        fn poll(&mut self) -> Result<Option<DiagnosticCompletion>, SubmitError> {
+            Ok(self.0.borrow_mut().completions.pop_front())
+        }
+
+        fn begin_shutdown(&mut self) {
+            self.0.borrow_mut().shutdown_requested = true;
+        }
+
+        fn poll_shutdown(&mut self) -> io::Result<bool> {
+            Ok(self.0.borrow().shutdown_complete)
+        }
+    }
+
+    fn queue_session_result(
+        state: &Rc<RefCell<FailureSessionWorkerState>>,
+        result: DiagnosticResult,
+    ) {
+        let mut state = state.borrow_mut();
+        let sequence = state.sequence;
+        let now = Instant::now();
+        state.completions.push_back(DiagnosticCompletion {
+            sequence,
+            started: now,
+            finished: now,
+            result,
+        });
+    }
+
+    fn failure_session_waiting_for_disconnect() -> (
+        DiagnosticSession,
+        Rc<RefCell<FailureSessionWorkerState>>,
+        ConnectionTarget,
+    ) {
+        let state = Rc::new(RefCell::new(FailureSessionWorkerState::default()));
+        let factory_state = Rc::clone(&state);
+        let mut session = DiagnosticSession::with_test_worker_factory(move || {
+            Ok(Box::new(FailureSessionWorker(Rc::clone(&factory_state))))
+        });
+        let target = ConnectionTarget::test_fixture().expect("synthetic connection target");
+
+        session.connect(target.clone()).expect("connect request");
+        queue_session_result(&state, DiagnosticResult::Connect(Ok(())));
+        assert!(session.poll());
+
+        session.probe().expect("capability probe");
+        let capabilities =
+            CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 18 00 00")
+                .expect("synthetic CAN capability evidence");
+        queue_session_result(&state, DiagnosticResult::Probe(Ok(capabilities)));
+        assert!(session.poll());
+        assert!(session.can_read_live(LivePid::EngineSpeed));
+
+        session
+            .read_live(LivePid::EngineSpeed)
+            .expect("explicit live read");
+        queue_session_result(
+            &state,
+            DiagnosticResult::Live(Err(NativeReadError::Live(
+                LiveReadError::NegativeResponse {
+                    source_ecu: obdium::pid_support::EcuSource::Can11(0x7E8),
+                    code: 0x12,
+                },
+            ))),
+        );
+        assert!(session.poll());
+        assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnecting);
+        assert_eq!(session.notice(), DiagnosticSessionNotice::CleaningUp);
+        assert_eq!(
+            session.failure(),
+            Some(DiagnosticSessionFailure::NegativeResponse {
+                source: obdium::pid_support::EcuSource::Can11(0x7E8),
+                code: 0x12,
+            })
+        );
+        (session, state, target)
+    }
+
+    #[test]
+    fn failure_cause_formatting_does_not_decide_cleanup_state() {
+        let closing_failures = [
+            DiagnosticSessionFailure::TransportFailure,
+            DiagnosticSessionFailure::TimedOut,
+            DiagnosticSessionFailure::WorkerBusy,
+            DiagnosticSessionFailure::StaleResponse,
+        ];
+        for failure in closing_failures {
+            let cause = failure_status(failure);
+            assert!(
+                !cause.contains("Closing the adapter session")
+                    && !cause.contains("Session closed."),
+                "{failure:?} mixed cleanup state into the primary cause: {cause}"
+            );
+        }
+    }
+
+    #[test]
+    fn native_failure_presentation_tracks_disconnect_completion_and_reconnect_gate() {
+        let (mut session, state, target) = failure_session_waiting_for_disconnect();
+        let closing = native_session_status(&session);
+        assert!(
+            closing.contains("CAN 7E8 returned a negative response (code 0x12); result discarded.")
+        );
+        assert!(closing.ends_with("Disconnecting the adapter session…"));
+        assert!(!closing.contains("Session closed."));
+        assert!(!session.can_connect());
+
+        let requests_before_reconnect = state.borrow().submitted_requests;
+        assert_eq!(
+            session.connect(target.clone()),
+            Err(DiagnosticSessionError::InvalidState)
+        );
+        assert_eq!(state.borrow().submitted_requests, requests_before_reconnect);
+
+        queue_session_result(&state, DiagnosticResult::Disconnected);
+        assert!(session.poll());
+        assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
+        assert!(session.can_connect());
+        let closed = native_session_status(&session);
+        assert!(
+            closed.contains("CAN 7E8 returned a negative response (code 0x12); result discarded.")
+        );
+        assert!(closed.ends_with("Session closed."));
+    }
+
+    #[test]
+    fn native_failure_presentation_survives_pending_shutdown_until_worker_stops() {
+        let (mut session, state, target) = failure_session_waiting_for_disconnect();
+        let close_status = begin_native_shutdown(&mut session)
+            .expect("window close remains pending until worker shutdown completes");
+
+        assert_eq!(session.phase(), DiagnosticSessionPhase::Stopping);
+        assert!(state.borrow().shutdown_requested);
+        assert!(!session.can_connect());
+        assert!(!session.close_ready());
+        assert_eq!(
+            session.connect(target),
+            Err(DiagnosticSessionError::InvalidState)
+        );
+
+        let closing = close_status;
+        assert!(
+            closing.contains("CAN 7E8 returned a negative response (code 0x12); result discarded.")
+        );
+        assert!(closing.ends_with("Stopping the native worker…"));
+        assert!(!closing.contains("Session closed."));
+        assert!(!session.poll());
+        assert_eq!(native_session_status(&session), closing);
+        assert!(!session.close_ready());
+
+        state.borrow_mut().shutdown_complete = true;
+        assert!(session.poll());
+        assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
+        assert!(session.close_ready());
+        assert!(!session.can_connect());
+        let closed = native_session_status(&session);
+        assert!(
+            closed.contains("CAN 7E8 returned a negative response (code 0x12); result discarded.")
+        );
+        assert!(closed.ends_with("Session closed."));
+    }
 
     #[test]
     fn demo_feedback_does_not_claim_connection_or_sample_success() {
