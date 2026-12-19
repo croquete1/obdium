@@ -7,6 +7,7 @@ from pathlib import Path
 WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/house-rules.yml"
 JOB = """  maintenance-windows:
     name: Local maintenance / Windows
+    if: github.event.action != 'edited' || github.event.changes.base.ref != null
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
@@ -46,6 +47,7 @@ class MaintenanceWindowsCITests(unittest.TestCase):
 
     def test_wrong_platform_or_weakened_job_is_rejected(self):
         for job in (JOB.replace("windows-latest", "ubuntu-24.04"),
+                    JOB.replace("github.event.changes.base.ref != null", "false"),
                     JOB.replace("    steps:", "    if: false\n    steps:"),
                     JOB.replace("    steps:", "    continue-on-error: true\n    steps:"),
                     JOB.replace("test_*.py", "test_inventory.py"),
