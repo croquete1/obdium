@@ -2,6 +2,7 @@
 //! Selection is offline only, not a transport authorization boundary.
 
 use crate::ddt_field::{DecodeError, ReadProfile};
+use crate::isotp::CanId;
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use serde_json::{json, Value};
@@ -37,13 +38,6 @@ pub enum ObdbError {
     NonFinite,
     #[error("Normalized profile: {0}")]
     Profile(#[from] DecodeError),
-}
-
-/// 11-bit and 29-bit identifiers are distinct even when numerically equal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CanId {
-    Standard(u16),
-    Extended(u32),
 }
 
 /// CAN identifier plus the ISO-TP extended-addressing byte, when used.
@@ -91,6 +85,12 @@ pub struct YearFilter {
 }
 
 impl YearFilter {
+    /// A closed range shorter than one 30-year VIN year cycle.
+    pub fn is_bounded(&self) -> bool {
+        matches!((self.from, self.to), (Some(from), Some(to)) if from <= to && to - from < 30)
+            && self.years.is_empty()
+    }
+
     pub fn contains(&self, year: u16) -> bool {
         let in_range = match (self.from, self.to) {
             (Some(from), Some(to)) if from <= to => (from..=to).contains(&year),
