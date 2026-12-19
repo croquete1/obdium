@@ -4,7 +4,8 @@
 
 use crate::ddt_field::{DecodeError, Measurement, ReadProfile};
 use quick_xml::events::{BytesStart, Event};
-use quick_xml::Reader;
+use quick_xml::name::{NamespaceResolver, ResolveResult};
+use quick_xml::reader::NsReader;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
@@ -14,6 +15,7 @@ const MAX_DOCUMENT_BYTES: usize = 64 * 1024 * 1024;
 const MAX_ARCHIVE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_NODES: usize = 1_000_000;
 const MAX_DEPTH: usize = 64;
+const XSI_NAMESPACE: &str = "http://www.w3.org/2001/XMLSchema-instance";
 const LAYERS: [&str; 5] = [
     "PROTOCOL",
     "FUNCTIONAL-GROUP",
@@ -49,11 +51,40 @@ struct Node {
 }
 
 impl Node {
-    fn from_start(start: &BytesStart<'_>) -> Result<Self, OdxError> {
+    // ODX elements/fields are unqualified in this supported profile; `xsi:type`
+    // supplies the one namespaced attribute the importer interprets.
+    fn from_start(start: &BytesStart<'_>, resolver: &NamespaceResolver) -> Result<Self, OdxError> {
         let mut attributes = Vec::new();
+        let mut names = BTreeSet::new();
         for attribute in start.attributes() {
             let attribute = attribute.map_err(|_| OdxError::InvalidXml)?;
-            let key = attribute.key.local_name().into_inner().to_owned();
+            if attribute.key.as_namespace_binding().is_some() {
+                continue;
+            }
+            let (namespace, local_name) = resolver.resolve_attribute(attribute.key);
+            let key = match namespace {
+                ResolveResult::Unbound if local_name.as_ref() != "type" => local_name,
+                ResolveResult::Bound(namespace)
+                    if namespace.as_ref() == XSI_NAMESPACE && local_name.as_ref() == "type" =>
+                {
+                    local_name
+                }
+                ResolveResult::Bound(namespace)
+                    if namespace.as_ref() == XSI_NAMESPACE
+                        && matches!(
+                            local_name.as_ref(),
+                            "schemaLocation" | "noNamespaceSchemaLocation"
+                        ) =>
+                {
+                    continue;
+                }
+                _ => return Err(OdxError::InvalidXml),
+            }
+            .as_ref()
+            .to_owned();
+            if !names.insert(key.clone()) {
+                return Err(OdxError::InvalidXml);
+            }
             attributes.push((key, attribute.value.into_owned()));
         }
         Ok(Self {
@@ -93,15 +124,73 @@ impl Node {
     }
 }
 
+// These fields are read through single-value accessors. Repeated ODX lists,
+// including PARAM, V, and POS-RESPONSE-REF, are deliberately excluded.
+fn is_singleton_child(name: &str) -> bool {
+    matches!(
+        name,
+        "BASE-VARIANTS"
+            | "BIT-LENGTH"
+            | "BIT-MASK"
+            | "BIT-POSITION"
+            | "BYTE-LENGTH"
+            | "BYTE-POSITION"
+            | "CATEGORY"
+            | "CODED-VALUE"
+            | "COMPU-DENOMINATOR"
+            | "COMPU-INTERNAL-TO-PHYS"
+            | "COMPU-METHOD"
+            | "COMPU-NUMERATOR"
+            | "COMPU-RATIONAL-COEFFS"
+            | "COMPU-SCALES"
+            | "DATA-OBJECT-PROPS"
+            | "DIAG-CODED-TYPE"
+            | "DIAG-COMMS"
+            | "DIAG-DATA-DICTIONARY-SPEC"
+            | "DISPLAY-NAME"
+            | "DOP-REF"
+            | "INTERNAL-CONSTR"
+            | "LOWER-LIMIT"
+            | "PARAMS"
+            | "POS-RESPONSE-REFS"
+            | "PRE-CONDITION-STATE-REFS"
+            | "REQUEST-BYTE-POS"
+            | "REQUEST-REF"
+            | "SCALE-CONSTRS"
+            | "SHORT-NAME"
+            | "STATE-TRANSITION-REFS"
+            | "UNIT-REF"
+            | "UNIT-SPEC"
+            | "UNITS"
+            | "UPPER-LIMIT"
+    )
+}
+
+fn validate_unambiguous_children(node: &Node) -> Result<(), OdxError> {
+    if node.children.len() > 1 {
+        let mut seen = BTreeSet::new();
+        for child in &node.children {
+            if is_singleton_child(&child.name) && !seen.insert(child.name.as_str()) {
+                return Err(OdxError::InvalidXml);
+            }
+        }
+    }
+    node.children
+        .iter()
+        .try_for_each(validate_unambiguous_children)
+}
+
 fn parse_xml(xml: &str) -> Result<Node, OdxError> {
     if xml.len() > MAX_DOCUMENT_BYTES {
         return Err(OdxError::TooLarge);
     }
-    let mut reader = Reader::from_str(xml.trim_start_matches('\u{feff}'));
+    let mut reader = NsReader::from_str(xml.trim_start_matches('\u{feff}'));
     let mut stack = vec![Node::default()];
     let mut nodes = 0;
     loop {
-        let event = reader.read_event().map_err(|_| OdxError::InvalidXml)?;
+        let (namespace, event) = reader
+            .read_resolved_event()
+            .map_err(|_| OdxError::InvalidXml)?;
         if matches!(event, Event::Start(_) | Event::Empty(_)) {
             nodes += 1;
             if nodes > MAX_NODES || stack.len() > MAX_DEPTH {
@@ -111,9 +200,16 @@ fn parse_xml(xml: &str) -> Result<Node, OdxError> {
         let Some(current) = stack.last_mut() else {
             return Err(OdxError::InvalidXml);
         };
+        if matches!(event, Event::Start(_) | Event::Empty(_) | Event::End(_))
+            && !matches!(&namespace, ResolveResult::Unbound)
+        {
+            return Err(OdxError::InvalidXml);
+        }
         match event {
-            Event::Start(start) => stack.push(Node::from_start(&start)?),
-            Event::Empty(start) => current.children.push(Node::from_start(&start)?),
+            Event::Start(start) => stack.push(Node::from_start(&start, reader.resolver())?),
+            Event::Empty(start) => current
+                .children
+                .push(Node::from_start(&start, reader.resolver())?),
             Event::End(_) => {
                 let node = stack.pop().ok_or(OdxError::InvalidXml)?;
                 let parent = stack.last_mut().ok_or(OdxError::InvalidXml)?;
@@ -139,8 +235,15 @@ fn parse_xml(xml: &str) -> Result<Node, OdxError> {
         }
     }
     match (stack.pop(), stack.is_empty()) {
-        (Some(mut root), true) if root.children.len() == 1 => {
-            root.children.pop().ok_or(OdxError::InvalidXml)
+        (Some(mut wrapper), true)
+            if wrapper.children.len() == 1 && wrapper.text.trim().is_empty() =>
+        {
+            let root = wrapper.children.pop().ok_or(OdxError::InvalidXml)?;
+            if root.name != "ODX" {
+                return Err(OdxError::InvalidXml);
+            }
+            validate_unambiguous_children(&root)?;
+            Ok(root)
         }
         _ => Err(OdxError::InvalidXml),
     }
@@ -177,16 +280,28 @@ fn params(node: &Node) -> impl Iterator<Item = &Node> {
         .flat_map(|params| params.named("PARAM"))
 }
 
+fn little_endian(value: Option<&str>) -> Option<bool> {
+    let value = value
+        .unwrap_or("true")
+        .trim_matches(|character| matches!(character, ' ' | '\t' | '\r' | '\n'));
+    match value {
+        "true" | "1" => Some(false),
+        "false" | "0" => Some(true),
+        _ => None,
+    }
+}
+
 /// Byte position and big-endian bytes of a constant parameter.
 fn constant(param: &Node) -> Option<(usize, Vec<u8>)> {
     let coded = param.child("DIAG-CODED-TYPE")?;
     let bits: usize = coded.number("BIT-LENGTH")?;
     let value: u32 = param.number("CODED-VALUE")?;
+    let little = little_endian(coded.attribute("IS-HIGHLOW-BYTE-ORDER"))?;
     if param.attribute("type") != Some("CODED-CONST")
         || !matches!(bits, 8 | 16 | 24)
         || value >> bits != 0
         || param.value("BIT-POSITION").is_some_and(|bit| bit != "0")
-        || (bits > 8 && coded.attribute("IS-HIGHLOW-BYTE-ORDER") == Some("false"))
+        || (bits > 8 && little)
     {
         return None;
     }
@@ -490,7 +605,8 @@ fn field(
             .ok_or(OdxError::Unsupported)?,
     };
     let scaling = scaling(dop)?;
-    let little = coded.attribute("IS-HIGHLOW-BYTE-ORDER") == Some("false");
+    let little =
+        little_endian(coded.attribute("IS-HIGHLOW-BYTE-ORDER")).ok_or(OdxError::Unsupported)?;
     let field = json!({
         "name": short_name(param), "unit": unit,
         "first_byte": position.checked_add(1).ok_or(OdxError::Unsupported)?,
@@ -576,6 +692,14 @@ fn little(bytes: &[u8], at: usize, width: usize) -> Result<usize, OdxError> {
         .fold(0, |value, byte| (value << 8) | usize::from(*byte)))
 }
 
+struct ArchiveDocument<'a> {
+    name: &'a str,
+    data: &'a [u8],
+    method: usize,
+    checksum: usize,
+    size: usize,
+}
+
 /// Restricted single-disk PDX subset. Nothing is written to disk.
 pub fn pdx_documents(bytes: &[u8]) -> Result<Vec<(String, String)>, OdxError> {
     if bytes.len() > MAX_ARCHIVE_BYTES {
@@ -610,6 +734,7 @@ pub fn pdx_documents(bytes: &[u8]) -> Result<Vec<(String, String)>, OdxError> {
     let mut at = 0;
     let mut budget = MAX_DOCUMENT_BYTES;
     let mut documents = Vec::new();
+    let mut archived_documents = Vec::new();
     let mut names = BTreeSet::new();
     let mut spans = Vec::new();
     for _ in 0..entries {
@@ -681,15 +806,31 @@ pub fn pdx_documents(bytes: &[u8]) -> Result<Vec<(String, String)>, OdxError> {
             local.checked_add(finish).ok_or(OdxError::InvalidArchive)?,
         ));
         if lower.ends_with(".odx-d") || lower.ends_with(".odx") {
-            let content = extract(data, method, checksum, size, budget)?;
-            budget -= content.len();
-            let text = String::from_utf8(content).map_err(|_| OdxError::InvalidXml)?;
-            documents.push((name.to_owned(), text));
+            archived_documents.push(ArchiveDocument {
+                name,
+                data,
+                method,
+                checksum,
+                size,
+            });
         }
     }
     spans.sort_unstable();
     if at != central.len() || spans.windows(2).any(|pair| pair[0].1 > pair[1].0) {
         return Err(OdxError::InvalidArchive);
+    }
+
+    for archived in archived_documents {
+        let content = extract(
+            archived.data,
+            archived.method,
+            archived.checksum,
+            archived.size,
+            budget,
+        )?;
+        budget -= content.len();
+        let text = String::from_utf8(content).map_err(|_| OdxError::InvalidXml)?;
+        documents.push((archived.name.to_owned(), text));
     }
     Ok(documents)
 }
@@ -734,7 +875,7 @@ mod tests {
     use std::io::Write;
 
     const DOCUMENT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
-<ODX xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<ODX xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="odx.xsd">
 <DIAG-LAYER-CONTAINER ID="C"><BASE-VARIANTS><BASE-VARIANT ID="L">
 <SHORT-NAME>Synthetic</SHORT-NAME>
 <DIAG-DATA-DICTIONARY-SPEC><DATA-OBJECT-PROPS><DATA-OBJECT-PROP ID="DOP">
@@ -764,7 +905,10 @@ mod tests {
 </BASE-VARIANT></BASE-VARIANTS></DIAG-LAYER-CONTAINER></ODX>"#;
 
     fn select(xml: &str) -> OdxSelection {
-        OdxDocument::parse(xml).unwrap().reads("Synthetic").unwrap()
+        OdxDocument::parse(xml)
+            .unwrap_or_else(|error| panic!("ODX parse failed: {error:?}"))
+            .reads("Synthetic")
+            .unwrap()
     }
 
     fn changed(from: &str, to: &str) -> String {
@@ -777,6 +921,7 @@ mod tests {
         let document = OdxDocument::parse(DOCUMENT).unwrap();
         assert_eq!(document.layer_names(), ["Synthetic"]);
         let selection = select(DOCUMENT);
+        assert!(!selection.reads.is_empty(), "{:?}", selection.rejected);
         assert!(selection.rejected.is_empty());
         let read = &selection.reads[0];
         assert_eq!((read.did, read.response_bytes), (0x1234, 5));
@@ -785,6 +930,100 @@ mod tests {
         assert_eq!(values[0].name, "Temperature");
         assert_eq!(values[0].unit, "\u{b0}C");
         assert_eq!(values[0].value, 20.0);
+    }
+
+    #[test]
+    fn byte_order_uses_xml_boolean_values_and_rejects_malformed_values() {
+        let declaration =
+            "<DIAG-CODED-TYPE BASE-DATA-TYPE=\"A_UINT32\" xsi:type=\"STANDARD-LENGTH-TYPE\">";
+        for (value, little_endian) in [
+            ("false", true),
+            ("0", true),
+            (" false ", true),
+            ("true", false),
+            ("1", false),
+            (" 1 ", false),
+        ] {
+            let replacement = format!(
+                "<DIAG-CODED-TYPE BASE-DATA-TYPE=\"A_UINT32\" IS-HIGHLOW-BYTE-ORDER=\"{value}\" xsi:type=\"STANDARD-LENGTH-TYPE\">"
+            );
+            let document = changed(declaration, &replacement);
+            let selection = select(&document);
+            assert!(selection.rejected.is_empty(), "{value}");
+            let decoded = selection.reads[0]
+                .decode(&[0x62, 0x12, 0x34, 0x58, 0x02])
+                .unwrap();
+            assert_eq!(
+                decoded[0].value,
+                if little_endian { 20.0 } else { 2_213.0 },
+                "{value}"
+            );
+        }
+
+        for value in ["maybe", "TRUE", ""] {
+            let replacement = format!(
+                "<DIAG-CODED-TYPE BASE-DATA-TYPE=\"A_UINT32\" IS-HIGHLOW-BYTE-ORDER=\"{value}\" xsi:type=\"STANDARD-LENGTH-TYPE\">"
+            );
+            let document = changed(declaration, &replacement);
+            let selection = select(&document);
+            assert!(selection.reads.is_empty(), "{value}");
+            assert_eq!(selection.rejected[0].1, OdxError::Unsupported, "{value}");
+        }
+    }
+
+    #[test]
+    fn request_constants_reject_malformed_or_little_endian_flags() {
+        let declaration = r#"<PARAM xsi:type="CODED-CONST"><BYTE-POSITION>1</BYTE-POSITION><CODED-VALUE>4660</CODED-VALUE>
+<DIAG-CODED-TYPE><BIT-LENGTH>16</BIT-LENGTH></DIAG-CODED-TYPE></PARAM>"#;
+
+        for value in ["maybe", "TRUE", "", "false", "0"] {
+            let replacement = declaration.replace(
+                "<DIAG-CODED-TYPE>",
+                &format!("<DIAG-CODED-TYPE IS-HIGHLOW-BYTE-ORDER=\"{value}\">"),
+            );
+            let document = changed(declaration, &replacement);
+            let selection = select(&document);
+            assert!(selection.reads.is_empty(), "{value}");
+            assert_eq!(selection.rejected[0].1, OdxError::Unsupported, "{value}");
+        }
+    }
+
+    #[test]
+    fn xml_rejects_foreign_namespaces_duplicate_fields_and_outside_text() {
+        for (from, to) in [
+            (
+                "<SHORT-NAME>Synthetic</SHORT-NAME>",
+                "<foreign:SHORT-NAME xmlns:foreign=\"urn:attacker\">Synthetic</foreign:SHORT-NAME>",
+            ),
+            (
+                "xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"",
+                "xmlns:xsi=\"urn:attacker\"",
+            ),
+            (
+                "xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"",
+                "xmlns=\"urn:attacker\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"",
+            ),
+            (
+                "<PARAM xsi:type=\"CODED-CONST\">",
+                "<PARAM xsi:type=\"CODED-CONST\" xmlns:foreign=\"urn:attacker\" foreign:type=\"CODED-CONST\">",
+            ),
+            (
+                "<BIT-LENGTH>16</BIT-LENGTH>",
+                "<BIT-LENGTH>16</BIT-LENGTH><BIT-LENGTH>8</BIT-LENGTH>",
+            ),
+        ] {
+            let document = changed(from, to);
+            assert_eq!(
+                OdxDocument::parse(&document).unwrap_err(),
+                OdxError::InvalidXml,
+                "{to}"
+            );
+        }
+
+        assert_eq!(
+            OdxDocument::parse(&format!("unexpected text{DOCUMENT}")).unwrap_err(),
+            OdxError::InvalidXml
+        );
     }
 
     #[test]
@@ -916,6 +1155,83 @@ mod tests {
         archive
     }
 
+    fn overlapping_pdx() -> Vec<u8> {
+        fn local_entry(name: &[u8], data: &[u8], method: u16, checksum: u32, size: u32) -> Vec<u8> {
+            let mut entry = b"PK\x03\x04\x14\x00".to_vec();
+            entry.extend([0, 0]);
+            entry.extend(method.to_le_bytes());
+            entry.extend([0; 4]);
+            entry.extend(checksum.to_le_bytes());
+            entry.extend((data.len() as u32).to_le_bytes());
+            entry.extend(size.to_le_bytes());
+            entry.extend((name.len() as u16).to_le_bytes());
+            entry.extend([0, 0]);
+            entry.extend(name);
+            entry.extend(data);
+            entry
+        }
+
+        fn central_entry(
+            archive: &mut Vec<u8>,
+            name: &[u8],
+            method: u16,
+            checksum: u32,
+            compressed: u32,
+            size: u32,
+            local: u32,
+        ) {
+            archive.extend(b"PK\x01\x02\x14\x00\x14\x00");
+            archive.extend([0, 0]);
+            archive.extend(method.to_le_bytes());
+            archive.extend([0; 4]);
+            archive.extend(checksum.to_le_bytes());
+            archive.extend(compressed.to_le_bytes());
+            archive.extend(size.to_le_bytes());
+            archive.extend((name.len() as u16).to_le_bytes());
+            archive.extend([0; 6]);
+            archive.extend([0; 2]);
+            archive.extend([0; 4]);
+            archive.extend(local.to_le_bytes());
+            archive.extend(name);
+        }
+
+        let nested_name = b"nested.odx-d";
+        let nested_data = [0xff];
+        let nested_size = (MAX_DOCUMENT_BYTES + 1) as u32;
+        let nested = local_entry(nested_name, &nested_data, 8, 0, nested_size);
+        let outer_name = b"outer.bin";
+        let mut crc = flate2::Crc::new();
+        crc.update(&nested);
+        let outer_crc = crc.sum();
+        let mut archive = local_entry(outer_name, &nested, 0, outer_crc, nested.len() as u32);
+
+        let central_start = archive.len() as u32;
+        central_entry(
+            &mut archive,
+            outer_name,
+            0,
+            outer_crc,
+            nested.len() as u32,
+            nested.len() as u32,
+            0,
+        );
+        central_entry(
+            &mut archive,
+            nested_name,
+            8,
+            0,
+            nested_data.len() as u32,
+            nested_size,
+            (30 + outer_name.len()) as u32,
+        );
+        let central_size = archive.len() as u32 - central_start;
+        archive.extend(b"PK\x05\x06\x00\x00\x00\x00\x02\x00\x02\x00");
+        archive.extend(central_size.to_le_bytes());
+        archive.extend(central_start.to_le_bytes());
+        archive.extend([0, 0]);
+        archive
+    }
+
     #[test]
     fn reads_documents_from_a_compressed_archive() {
         let documents = pdx_documents(&pdx(DOCUMENT.len())).unwrap();
@@ -945,6 +1261,14 @@ mod tests {
         stored[8] = 0;
         stored[central + 10] = 0;
         assert_eq!(pdx_documents(&stored), Err(OdxError::InvalidArchive));
+    }
+
+    #[test]
+    fn overlapping_pdx_spans_are_rejected_before_decompression() {
+        assert_eq!(
+            pdx_documents(&overlapping_pdx()),
+            Err(OdxError::InvalidArchive)
+        );
     }
 
     #[test]
