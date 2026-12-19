@@ -124,9 +124,15 @@ impl Node {
     }
 }
 
-// These fields are read through single-value accessors. Repeated ODX lists,
-// including PARAM, V, and POS-RESPONSE-REF, are deliberately excluded.
-fn is_singleton_child(name: &str) -> bool {
+// These fields are read through single-value accessors. List members are
+// exempted only under their ODX list container.
+fn is_singleton_child(parent: &str, name: &str) -> bool {
+    if matches!(
+        (parent, name),
+        ("UNIT-REFS", "UNIT-REF") | ("CODED-VALUES", "CODED-VALUE")
+    ) {
+        return false;
+    }
     matches!(
         name,
         "BASE-VARIANTS"
@@ -170,7 +176,7 @@ fn validate_unambiguous_children(node: &Node) -> Result<(), OdxError> {
     if node.children.len() > 1 {
         let mut seen = BTreeSet::new();
         for child in &node.children {
-            if is_singleton_child(&child.name) && !seen.insert(child.name.as_str()) {
+            if is_singleton_child(&node.name, &child.name) && !seen.insert(child.name.as_str()) {
                 return Err(OdxError::InvalidXml);
             }
         }
@@ -1025,6 +1031,19 @@ mod tests {
                 OdxDocument::parse(&document).unwrap_err(),
                 OdxError::InvalidXml
             );
+        }
+    }
+
+    #[test]
+    fn xml_accepts_repeated_members_only_inside_odx_list_containers() {
+        let valid = r#"<ODX><UNIT-REFS><UNIT-REF ID-REF="a"/><UNIT-REF ID-REF="b"/></UNIT-REFS><CODED-VALUES><CODED-VALUE>1</CODED-VALUE><CODED-VALUE>2</CODED-VALUE></CODED-VALUES></ODX>"#;
+        assert!(parse_xml(valid).is_ok());
+
+        for invalid in [
+            r#"<ODX><WRAPPER><UNIT-REF ID-REF="a"/><UNIT-REF ID-REF="b"/></WRAPPER></ODX>"#,
+            r#"<ODX><WRAPPER><CODED-VALUE>1</CODED-VALUE><CODED-VALUE>2</CODED-VALUE></WRAPPER></ODX>"#,
+        ] {
+            assert!(matches!(parse_xml(invalid), Err(OdxError::InvalidXml)));
         }
     }
 

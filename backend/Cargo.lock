@@ -2155,7 +2155,6 @@ dependencies = [
  "tauri-plugin-fs",
  "tauri-plugin-shell",
  "thiserror 2.0.21",
- "time",
  "tokio",
  "xz2",
 ]
