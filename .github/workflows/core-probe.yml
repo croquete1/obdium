@@ -7,6 +7,8 @@ on:
       - 'backend/src/**'
       - 'backend/Cargo.*'
       - '.github/workflows/core-probe.yml'
+      - 'scripts/ci/check-tracked-output.sh'
+      - 'scripts/ci/apt-install.sh'
       - 'scripts/check-native-deps.sh'
       - 'scripts/tests/test-native-deps.sh'
       - 'scripts/check-core-manifest.sh'
@@ -18,6 +20,8 @@ on:
       - 'backend/src/**'
       - 'backend/Cargo.*'
       - '.github/workflows/core-probe.yml'
+      - 'scripts/ci/check-tracked-output.sh'
+      - 'scripts/ci/apt-install.sh'
       - 'scripts/check-native-deps.sh'
       - 'scripts/tests/test-native-deps.sh'
       - 'scripts/check-core-manifest.sh'
@@ -79,7 +83,9 @@ jobs:
     name: Core probe / ${{ matrix.os }}
     needs: format
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    # Linux APT may consume up to 22 min; reserve 13 min for remaining checks.
+    # Keep the existing Windows bound; no change to APT or test deadlines.
+    timeout-minutes: ${{ matrix.os == 'ubuntu-24.04' && 35 || 25 }}
     strategy:
       fail-fast: false
       matrix:
@@ -134,4 +140,5 @@ jobs:
         run: cargo build --release --locked
       - name: Verify tracked manifests unchanged
         working-directory: .
-        run: git diff --exit-code -- backend/src backend/core
+        shell: bash
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/check-tracked-output.sh" "$GITHUB_WORKSPACE"
