@@ -5,6 +5,7 @@ const invoke = window.__TAURI__.invoke;
 import { saveConnectionConfig } from "./settings.js";
 import { createGraphSampler } from "./graph-samples.mjs";
 import { createTrackerRegistry } from "./connection-lifecycle.mjs";
+import { dtcSession } from "./dtc-session.mjs";
 
 const connectButton = document.getElementById("btn-connect");
 const disconnectButton = document.getElementById("btn-disconnect");
@@ -47,6 +48,9 @@ export async function exportDtcs(autoSave) {
 }
 
 let connectionAttempt = 0;
+// UI acknowledgement deadline only: it never implies that the transport closed.
+const DISCONNECT_CONFIRMATION_TIMEOUT_MS = 30_000;
+let pendingDisconnect = null;
 
 export async function connectElm(baudRate, serialPort, protocol) {
   if (window.connected) {
@@ -75,18 +79,44 @@ export async function connectElm(baudRate, serialPort, protocol) {
 export async function disconnectElm() {
   if (!window.connected || disconnectButton.disabled) return;
 
+  const sessionId = dtcSession.activeSessionId();
+  if (sessionId === null) return;
+  cancelDisconnectConfirmation();
   const attempt = connectionAttempt;
+  const request = { timer: null };
+  pendingDisconnect = request;
+  const isCurrent = () => pendingDisconnect === request &&
+    attempt === connectionAttempt && window.connected &&
+    dtcSession.activeSessionId() === sessionId;
   disconnectButton.disabled = true;
+  request.timer = setTimeout(() => {
+    const current = isCurrent();
+    if (pendingDisconnect === request) cancelDisconnectConfirmation();
+    if (current) {
+      disconnectButton.disabled = false;
+      addNotification("DISCONNECTION NOT CONFIRMED",
+        "No confirmation was received. The connection status is uncertain; you may request disconnection again.");
+    }
+  }, DISCONNECT_CONFIRMATION_TIMEOUT_MS);
   try {
-    await emit("disconnect-elm");
+    await emit("disconnect-elm", sessionId);
     // Only the backend connection-status event can confirm disconnection.
   } catch (error) {
-    if (attempt === connectionAttempt && window.connected) {
+    const current = isCurrent();
+    if (pendingDisconnect === request) cancelDisconnectConfirmation();
+    if (current) {
       disconnectButton.disabled = false;
       addNotification("DISCONNECTION REQUEST FAILED", "Could not send the disconnection request.");
     }
     console.error("Disconnection request dispatch failed", error);
   }
+}
+
+// Called only for an accepted backend connection transition, never stale events.
+export function cancelDisconnectConfirmation() {
+  if (pendingDisconnect === null) return;
+  clearTimeout(pendingDisconnect.timer);
+  pendingDisconnect = null;
 }
 
 export function clearObdView() {
@@ -129,6 +159,20 @@ const graphSelections = new Map();
 
 export function stopGraphTracking() {
   activeTrackers.stopAll();
+  for (const graphId of graphSelections.keys()) {
+    try {
+      const graph = Chart.getChart(graphId);
+      if (!graph) continue;
+      graph.data.labels = [];
+      graph.data.datasets.forEach((dataset) => {
+        dataset.data = [];
+      });
+      graph.update();
+    } catch (error) {
+      // A broken chart must not prevent the remaining disconnect cleanup.
+      console.error("Graph cleanup failed", error);
+    }
+  }
 }
 
 export function resumeGraphTracking() {
@@ -153,6 +197,8 @@ export async function trackGraph(graphId, name, unit) {
   });
 
   graph.options.scales.x.title.text = "TIME";
+  // Mostrar a unidade do sensor selecionado mesmo antes da primeira amostra.
+  graph.options.scales.y.title.text = unit.trim().toUpperCase();
   graph.startTime = performance.now();
   graph.update();
 
