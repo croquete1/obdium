@@ -125,7 +125,9 @@ pub(crate) fn decode_can_read(
     if expected.is_empty() {
         return Err(LiveReadError::NotReportedSupported);
     }
-    if matches!(raw.trim_ascii(), "NO DATA" | "NODATA") {
+    let response_text = raw.trim_ascii();
+    if response_text.eq_ignore_ascii_case("NO DATA") || response_text.eq_ignore_ascii_case("NODATA")
+    {
         return Err(LiveReadError::NoData);
     }
     let mut readings = Vec::new();
