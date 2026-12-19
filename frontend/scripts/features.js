@@ -159,6 +159,7 @@ const graphSelections = new Map();
 
 export function stopGraphTracking() {
   activeTrackers.stopAll();
+  if (typeof Chart === "undefined") return;
   for (const graphId of graphSelections.keys()) {
     try {
       const graph = Chart.getChart(graphId);
@@ -182,6 +183,7 @@ export function resumeGraphTracking() {
 }
 
 export async function trackGraph(graphId, name, unit) {
+  if (typeof Chart === "undefined" || window.graphsAvailable === false) return;
   graphSelections.set(graphId, { name, unit });
   const ticket = activeTrackers.begin(graphId);
   const graph = Chart.getChart(graphId);
