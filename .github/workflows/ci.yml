@@ -19,6 +19,8 @@ concurrency:
 jobs:
   format:
     name: Rust / format gate
+    # Retargeting changes the merge commit; title/body edits do not.
+    if: github.event.action != 'edited' || github.event.changes.base.ref != null
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
@@ -54,6 +56,7 @@ jobs:
 
   rust:
     name: Rust / ${{ matrix.os }}
+    if: github.event.action != 'edited' || github.event.changes.base.ref != null
     needs: format
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -121,11 +124,36 @@ jobs:
         if: ${{ !cancelled() && steps.metadata.outcome == 'success' }}
         run: cargo build --release --locked
       - name: Check tracked changes
+        id: tracked_output
         if: ${{ !cancelled() && steps.metadata.outcome == 'success' }}
-        run: git diff --exit-code -- Cargo.lock Cargo.toml
+        shell: bash
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/check-tracked-output.sh" "$GITHUB_WORKSPACE"
+      - name: Capture generated schema drift
+        id: schema_patch
+        if: ${{ failure() && steps.tracked_output.outcome == 'failure' }}
+        shell: bash
+        working-directory: .
+        run: |
+          patch_dir="$RUNNER_TEMP/generated-schemas"
+          mkdir -p "$patch_dir"
+          # Preserve both directions; HEAD vs worktree can hide staged changes.
+          git -C "$GITHUB_WORKSPACE" diff --no-ext-diff --binary --cached HEAD -- backend/gen/schemas > "$patch_dir/index.patch"
+          git -C "$GITHUB_WORKSPACE" diff --no-ext-diff --binary -- backend/gen/schemas > "$patch_dir/worktree.patch"
+          if test -s "$patch_dir/index.patch" || test -s "$patch_dir/worktree.patch"; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Upload generated schema drift for review
+        if: ${{ failure() && steps.schema_patch.outputs.available == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: generated-schemas-ci-${{ matrix.os }}
+          path: ${{ runner.temp }}/generated-schemas/
+          if-no-files-found: error
+          retention-days: 7
 
   frontend:
     name: Frontend JavaScript syntax
+    if: github.event.action != 'edited' || github.event.changes.base.ref != null
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -150,8 +178,20 @@ jobs:
           printf 'Running %s frontend regression files\n' "${#tests[@]}"
           node --test "${tests[@]}"
 
+  frontend-windows-integrity:
+    name: Frontend asset integrity / Windows
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the bundled script bytes in a Windows checkout
+        run: node --test frontend/tests/legacy-content-policy.test.mjs
+
   documentation:
     name: Documentation / Markdown
+    if: github.event.action != 'edited' || github.event.changes.base.ref != null
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
