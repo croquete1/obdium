@@ -877,8 +877,10 @@ mod tests {
     use super::*;
     use std::io::Write;
 
-    const DOCUMENT: &str =
-        include_str!("../../../tests/fixtures/odx/synthetic-positive-read.odx-d");
+    fn document() -> String {
+        include_str!("../../../tests/fixtures/odx/synthetic-positive-read.odx-d")
+            .replace("\r\n", "\n")
+    }
 
     fn select(xml: &str) -> OdxSelection {
         OdxDocument::parse(xml)
@@ -888,15 +890,17 @@ mod tests {
     }
 
     fn changed(from: &str, to: &str) -> String {
-        assert!(DOCUMENT.contains(from), "{from}");
-        DOCUMENT.replacen(from, to, 1)
+        let document = document();
+        assert!(document.contains(from), "{from}");
+        document.replacen(from, to, 1)
     }
 
     #[test]
     fn imports_one_scaled_read_with_its_exact_layout() {
-        let document = OdxDocument::parse(DOCUMENT).unwrap();
+        let xml = document();
+        let document = OdxDocument::parse(&xml).unwrap();
         assert_eq!(document.layer_names(), ["Synthetic"]);
-        let selection = select(DOCUMENT);
+        let selection = select(&xml);
         assert!(!selection.reads.is_empty(), "{:?}", selection.rejected);
         assert!(selection.rejected.is_empty());
         let read = &selection.reads[0];
@@ -997,8 +1001,8 @@ mod tests {
         }
 
         for document in [
-            format!("unexpected text{DOCUMENT}"),
-            format!("{DOCUMENT}unexpected text"),
+            format!("unexpected text{}", document()),
+            format!("{}unexpected text", document()),
         ] {
             assert_eq!(
                 OdxDocument::parse(&document).unwrap_err(),
@@ -1022,7 +1026,7 @@ mod tests {
 
     #[test]
     fn declared_limits_and_negative_responses_are_errors() {
-        let selection = select(DOCUMENT);
+        let selection = select(&document());
         let read = &selection.reads[0];
         assert_eq!(
             read.decode(&[0x62, 0x12, 0x34, 0xff, 0xff]),
@@ -1119,10 +1123,11 @@ mod tests {
         let name = b"synthetic.odx-d";
         let mut encoder =
             flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
-        encoder.write_all(DOCUMENT.as_bytes()).unwrap();
+        let document = document();
+        encoder.write_all(document.as_bytes()).unwrap();
         let data = encoder.finish().unwrap();
         let mut crc = flate2::Crc::new();
-        crc.update(DOCUMENT.as_bytes());
+        crc.update(document.as_bytes());
 
         // Fields shared by the local and central headers, from flags onwards.
         let mut shared = vec![0, 0, 8, 0, 0, 0, 0, 0];
@@ -1233,7 +1238,7 @@ mod tests {
         assert_eq!(documents.len(), 1);
         let (name, xml) = &documents[0];
         assert_eq!(name, "synthetic-positive-read.odx-d");
-        assert_eq!(xml.as_str(), DOCUMENT);
+        assert_eq!(xml.as_str(), document());
 
         let selection = select(xml);
         assert!(selection.rejected.is_empty(), "{:?}", selection.rejected);
@@ -1251,7 +1256,7 @@ mod tests {
 
     #[test]
     fn inconsistent_archive_headers_are_rejected() {
-        let archive = pdx(DOCUMENT.len());
+        let archive = pdx(document().len());
         let end = archive.len() - 22;
         let central = little(&archive, end + 16, 4).unwrap();
         for (at, value) in [
@@ -1287,7 +1292,7 @@ mod tests {
             pdx_documents(&pdx(MAX_DOCUMENT_BYTES + 1)),
             Err(OdxError::TooLarge)
         );
-        let archive = pdx(DOCUMENT.len());
+        let archive = pdx(document().len());
         for length in 0..archive.len() {
             assert!(pdx_documents(&archive[..length]).is_err());
         }
