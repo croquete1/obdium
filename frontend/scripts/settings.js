@@ -23,14 +23,32 @@ const defaultUserSettings = {
       },
     };
 
-function importSettings() {
-  let settings = JSON.parse(localStorage.getItem("userSettings"));
-  if (!settings)
-    settings = defaultUserSettings 
-
-  if (!settings.connectionConfig) {
-    settings.connectionConfig = window.connectionConfig;
+function readSettings() {
+  let saved;
+  try {
+    saved = JSON.parse(localStorage.getItem("userSettings"));
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    // Do not write during startup; defaults keep auto-connect disabled.
   }
+  const settings = saved && typeof saved === "object" && !Array.isArray(saved)
+    ? saved : {};
+  const units = settings.unitPreferences;
+  return {
+    ...defaultUserSettings,
+    ...settings,
+    autoConnect: settings.autoConnect === true,
+    connectionConfig: settings.connectionConfig ?? window.connectionConfig
+      ?? { ...defaultUserSettings.connectionConfig },
+    unitPreferences: {
+      ...defaultUserSettings.unitPreferences,
+      ...(units && typeof units === "object" && !Array.isArray(units) ? units : {}),
+    },
+  };
+}
+
+function importSettings() {
+  const settings = readSettings();
 
   // read from connectionConfig
   // if empty, we cannot connect
@@ -61,10 +79,7 @@ function importSettings() {
 }
 
 export function saveConnectionConfig() {
-  let settings = JSON.parse(localStorage.getItem("userSettings"));
-  if (!settings) {
-    return;
-  }
+  const settings = readSettings();
 
   if (window.connectionConfig) {
     settings.connectionConfig = window.connectionConfig;
@@ -78,8 +93,7 @@ export async function saveUnitPreference(unitType, unit) {
   emit("set-unit-preferences", window.unitPreferences);
 
   // save setting
-  let settings = JSON.parse(localStorage.getItem("userSettings"));
-  if (!settings) settings = defaultUserSettings;
+  const settings = readSettings();
 
   settings.unitPreferences = window.unitPreferences;
   localStorage.setItem("userSettings", JSON.stringify(settings));
@@ -113,8 +127,7 @@ export async function updateUnitConversionDropdowns() {
 
 async function settingChange(event) {
   // get existing settings
-  let settings = JSON.parse(localStorage.getItem("userSettings"));
-  if (!settings) settings = defaultUserSettings;
+  const settings = readSettings();
 
   // settings to save to localStorage
   // save dtcs

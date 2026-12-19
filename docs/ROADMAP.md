@@ -206,6 +206,7 @@ Dependências: nenhuma. Erros 008,011–013,017,026,029.
 - [ ] F06.03 TCP/Wi-Fi com host/porta configuráveis, timeout e reconexão; descoberta opcional limitada, comunicação apenas com dispositivo escolhido.
 - [ ] F06.04 ELM327, STN/OBDLink EX/MX+/CX, Vgate/vLinker e clones testados individualmente; identificar firmware/capacidades sem prometer universalidade.
 - [ ] F06.05 Assistente de ligação, diagnóstico de erros, teste de latência, log redigido, perfis guardados e matriz adaptador/OS/protocolo.
+  - F06.05 / #248: candidato Tauri recupera preferências locais inválidas e preenche unidades em falta; regressões frontend no Windows, sem fechar o critério nem validar adaptador físico.
 **Aceitação:** testes fake por transporte; ensaios físicos por método e SO antes de rotular como suportado; desligar adaptador/ignição não deixa tarefas ou UI bloqueadas.
 
 ### F07 — Interface e acessibilidade (P1; contratos F03/F04)
