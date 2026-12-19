@@ -71,24 +71,34 @@ pub enum AdapterFailureKind {
     Stopped,
 }
 
-fn read_failure_notice(error: &NativeReadError) -> DiagnosticSessionNotice {
+fn adapter_failure_notice(error: &AdapterError) -> DiagnosticSessionNotice {
     let kind = match error {
-        NativeReadError::Transport(AdapterError::AdapterReset(_)) => AdapterFailureKind::Reset,
-        NativeReadError::Transport(AdapterError::AdapterBufferFull) => {
-            AdapterFailureKind::BufferFull
-        }
-        NativeReadError::Transport(AdapterError::AdapterBusBusy) => AdapterFailureKind::BusBusy,
-        NativeReadError::Transport(AdapterError::AdapterBusError) => AdapterFailureKind::BusError,
-        NativeReadError::Transport(AdapterError::AdapterCanError) => AdapterFailureKind::CanError,
-        NativeReadError::Transport(AdapterError::AdapterDataError) => AdapterFailureKind::DataError,
-        NativeReadError::Transport(AdapterError::AdapterRxError) => AdapterFailureKind::RxError,
-        NativeReadError::Transport(AdapterError::AdapterFeedbackError) => {
-            AdapterFailureKind::FeedbackError
-        }
-        NativeReadError::Transport(AdapterError::AdapterStopped) => AdapterFailureKind::Stopped,
+        AdapterError::AdapterReset(_) => AdapterFailureKind::Reset,
+        AdapterError::AdapterBufferFull => AdapterFailureKind::BufferFull,
+        AdapterError::AdapterBusBusy => AdapterFailureKind::BusBusy,
+        AdapterError::AdapterBusError => AdapterFailureKind::BusError,
+        AdapterError::AdapterCanError => AdapterFailureKind::CanError,
+        AdapterError::AdapterDataError => AdapterFailureKind::DataError,
+        AdapterError::AdapterRxError => AdapterFailureKind::RxError,
+        AdapterError::AdapterFeedbackError => AdapterFailureKind::FeedbackError,
+        AdapterError::AdapterStopped => AdapterFailureKind::Stopped,
         _ => return DiagnosticSessionNotice::OperationFailed,
     };
     DiagnosticSessionNotice::AdapterFailure(kind)
+}
+
+fn read_failure_notice(error: &NativeReadError) -> DiagnosticSessionNotice {
+    match error {
+        NativeReadError::Transport(error) => adapter_failure_notice(error),
+        _ => DiagnosticSessionNotice::OperationFailed,
+    }
+}
+
+fn connect_failure_notice(error: &AdapterConnectionError) -> DiagnosticSessionNotice {
+    match error {
+        AdapterConnectionError::Initialization(error) => adapter_failure_notice(error),
+        _ => DiagnosticSessionNotice::OperationFailed,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -706,8 +716,9 @@ impl DiagnosticSession {
                 self.notice = DiagnosticSessionNotice::ConnectedNeedsProbe;
             }
             (Operation::Connect, DiagnosticResult::Connect(Err(error))) => {
+                let notice = connect_failure_notice(&error);
                 self.failure = Some(connection_failure(error));
-                self.cleanup_failure(DiagnosticSessionNotice::OperationFailed);
+                self.cleanup_failure(notice);
             }
             (Operation::Probe, DiagnosticResult::Probe(Ok(snapshot))) => {
                 self.failure = None;
@@ -2032,6 +2043,51 @@ mod tests {
             assert_eq!(state.borrow().requests.len(), 3);
             assert!(session.connect(target()).is_ok());
             assert_eq!(session.notice(), DiagnosticSessionNotice::Connecting);
+        }
+    }
+
+    #[test]
+    fn adapter_initialization_fault_survives_correlated_cleanup() {
+        for (error, expected) in [
+            (
+                AdapterError::AdapterReset("ERR94"),
+                Some(AdapterFailureKind::Reset),
+            ),
+            (
+                AdapterError::AdapterBufferFull,
+                Some(AdapterFailureKind::BufferFull),
+            ),
+            (
+                AdapterError::AdapterBusBusy,
+                Some(AdapterFailureKind::BusBusy),
+            ),
+            (AdapterError::ConnectionFailed, None),
+        ] {
+            let (mut session, state) = session_with_fake();
+            session.connect(target()).unwrap();
+            let sequence = last_sequence(&state);
+            complete(
+                &state,
+                sequence,
+                DiagnosticResult::Connect(Err(AdapterConnectionError::Initialization(error))),
+            );
+
+            assert!(session.poll());
+            assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnecting);
+            assert_eq!(session.notice(), DiagnosticSessionNotice::CleaningUp);
+            assert!(!session.can_connect());
+
+            let sequence = last_sequence(&state);
+            complete(&state, sequence, DiagnosticResult::Disconnected);
+            assert!(session.poll());
+            assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
+            assert_eq!(
+                session.notice(),
+                expected.map_or(DiagnosticSessionNotice::OperationFailed, |kind| {
+                    DiagnosticSessionNotice::AdapterFailure(kind)
+                })
+            );
+            assert_eq!(state.borrow().requests.len(), 2);
         }
     }
 
