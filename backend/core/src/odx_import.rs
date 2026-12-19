@@ -877,35 +877,8 @@ mod tests {
     use super::*;
     use std::io::Write;
 
-    const DOCUMENT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
-<ODX xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="odx.xsd">
-<DIAG-LAYER-CONTAINER ID="C"><BASE-VARIANTS><BASE-VARIANT ID="L">
-<SHORT-NAME>Synthetic</SHORT-NAME>
-<DIAG-DATA-DICTIONARY-SPEC><DATA-OBJECT-PROPS><DATA-OBJECT-PROP ID="DOP">
-<COMPU-METHOD><CATEGORY>LINEAR</CATEGORY><COMPU-INTERNAL-TO-PHYS><COMPU-SCALES><COMPU-SCALE>
-<COMPU-RATIONAL-COEFFS><COMPU-NUMERATOR><V>-400</V><V>1</V></COMPU-NUMERATOR>
-<COMPU-DENOMINATOR><V>10</V></COMPU-DENOMINATOR></COMPU-RATIONAL-COEFFS>
-</COMPU-SCALE></COMPU-SCALES></COMPU-INTERNAL-TO-PHYS></COMPU-METHOD>
-<DIAG-CODED-TYPE BASE-DATA-TYPE="A_UINT32" xsi:type="STANDARD-LENGTH-TYPE"><BIT-LENGTH>16</BIT-LENGTH></DIAG-CODED-TYPE>
-<INTERNAL-CONSTR><UPPER-LIMIT INTERVAL-TYPE="OPEN">65535</UPPER-LIMIT></INTERNAL-CONSTR>
-<UNIT-REF ID-REF="U"/></DATA-OBJECT-PROP></DATA-OBJECT-PROPS>
-<UNIT-SPEC><UNITS><UNIT ID="U"><DISPLAY-NAME>&#176;C</DISPLAY-NAME></UNIT></UNITS></UNIT-SPEC>
-</DIAG-DATA-DICTIONARY-SPEC>
-<DIAG-COMMS><DIAG-SERVICE ID="S"><SHORT-NAME>Read_Temperature</SHORT-NAME><REQUEST-REF ID-REF="RQ"/>
-<POS-RESPONSE-REFS><POS-RESPONSE-REF ID-REF="PR"/></POS-RESPONSE-REFS></DIAG-SERVICE></DIAG-COMMS>
-<REQUESTS><REQUEST ID="RQ"><PARAMS>
-<PARAM xsi:type="CODED-CONST"><BYTE-POSITION>0</BYTE-POSITION><CODED-VALUE>34</CODED-VALUE>
-<DIAG-CODED-TYPE><BIT-LENGTH>8</BIT-LENGTH></DIAG-CODED-TYPE></PARAM>
-<PARAM xsi:type="CODED-CONST"><BYTE-POSITION>1</BYTE-POSITION><CODED-VALUE>4660</CODED-VALUE>
-<DIAG-CODED-TYPE><BIT-LENGTH>16</BIT-LENGTH></DIAG-CODED-TYPE></PARAM>
-</PARAMS></REQUEST></REQUESTS>
-<POS-RESPONSES><POS-RESPONSE ID="PR"><PARAMS>
-<PARAM xsi:type="CODED-CONST"><BYTE-POSITION>0</BYTE-POSITION><CODED-VALUE>98</CODED-VALUE>
-<DIAG-CODED-TYPE><BIT-LENGTH>8</BIT-LENGTH></DIAG-CODED-TYPE></PARAM>
-<PARAM xsi:type="MATCHING-REQUEST-PARAM"><BYTE-POSITION>1</BYTE-POSITION><REQUEST-BYTE-POS>1</REQUEST-BYTE-POS><BYTE-LENGTH>2</BYTE-LENGTH></PARAM>
-<PARAM xsi:type="VALUE"><SHORT-NAME>Temperature</SHORT-NAME><BYTE-POSITION>3</BYTE-POSITION><DOP-REF ID-REF="DOP"/></PARAM>
-</PARAMS></POS-RESPONSE></POS-RESPONSES>
-</BASE-VARIANT></BASE-VARIANTS></DIAG-LAYER-CONTAINER></ODX>"#;
+    const DOCUMENT: &str =
+        include_str!("../../../tests/fixtures/odx/synthetic-positive-read.odx-d");
 
     fn select(xml: &str) -> OdxSelection {
         OdxDocument::parse(xml)
@@ -1254,11 +1227,26 @@ mod tests {
     }
 
     #[test]
-    fn reads_documents_from_a_compressed_archive() {
-        let documents = pdx_documents(&pdx(DOCUMENT.len())).unwrap();
+    fn licensed_positive_pdx_fixture_decodes_expected_value() {
+        let archive = include_bytes!("../../../tests/fixtures/odx/synthetic-positive-read.pdx");
+        let documents = pdx_documents(archive).unwrap();
         assert_eq!(documents.len(), 1);
-        assert_eq!(documents[0].0, "synthetic.odx-d");
-        assert_eq!(select(&documents[0].1).reads.len(), 1);
+        let (name, xml) = &documents[0];
+        assert_eq!(name, "synthetic-positive-read.odx-d");
+        assert_eq!(xml.as_str(), DOCUMENT);
+
+        let selection = select(xml);
+        assert!(selection.rejected.is_empty(), "{:?}", selection.rejected);
+        let [read] = selection.reads.as_slice() else {
+            panic!("expected one supported positive read");
+        };
+        assert_eq!((read.did, read.response_bytes), (0x1234, 5));
+
+        let decoded = read.decode(&[0x62, 0x12, 0x34, 0x02, 0x58]).unwrap();
+        assert_eq!(decoded.len(), 1);
+        assert_eq!(decoded[0].name, "Temperature");
+        assert_eq!(decoded[0].unit, "\u{b0}C");
+        assert_eq!(decoded[0].value, 20.0);
     }
 
     #[test]
