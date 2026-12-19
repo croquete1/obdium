@@ -35,3 +35,9 @@ Require complete nonoverlapping coverage of 62/DID from matching constants or ex
 - The MIT-licensed sample referenced by #167 contains a `0x22` service byte but no supported two-byte DID/known decoded value. It is useful for archive interoperability, not sufficient for positive ODX read-decoding acceptance; no OEM data was copied into this PR.
 - Added an original MIT-licensed synthetic PDX fixture under `tests/fixtures/odx/`. The focused test opens the checked-in archive, verifies its ODX-D payload, imports DID `0x1234`, and decodes the expected positive response to `20.0 °C`. This validates the supported parser path without asserting OEM compatibility or using a vehicle.
 - Owner authorization in the 2026-12-19 PR-maintenance request covers integration of this bounded offline importer after the final technical review and exact-head CI. F23.04 remains open: no OEM registry, OEM source/rights/hash record, real manufacturer file or hardware acceptance is claimed.
+
+## Fixture positivo e validação sobre a `main` atual — 2026-12-19
+
+- O fixture XML passou a ser a fonte única dos testes sintéticos, evitando duplicar a mesma definição no código. Um teste PDX substitui o teste de arquivo comprimido construído em memória e percorre a fixture versionada até ao valor descodificado esperado.
+- Depois de incluir a `main` atual por merge normal, `cargo test --manifest-path backend/Cargo.toml --locked` passou (562 testes core, 41 da aplicação e 0 doc tests). Os 14 testes focados de `odx_import`, Clippy com `-D warnings`, Rust format check, House Rules e `git diff --check origin/main...HEAD` também passaram em Windows.
+- Não houve dados OEM, ligação a ECU ou veículo real. F23.04 continua aberto; a fixture só prova a semântica sintética suportada e a leitura do arquivo PDX.
