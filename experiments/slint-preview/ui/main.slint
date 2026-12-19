@@ -169,6 +169,15 @@ export enum UiStatus {
     native-read-complete,
     native-disconnecting,
     native-operation-failed,
+    native-adapter-reset,
+    native-adapter-buffer-full,
+    native-adapter-bus-busy,
+    native-adapter-bus-error,
+    native-adapter-can-error,
+    native-adapter-data-error,
+    native-adapter-rx-error,
+    native-adapter-feedback-error,
+    native-adapter-stopped,
     native-cancelling,
     native-waiting-for-shutdown,
     native-worker-unavailable,
@@ -888,6 +897,33 @@ export component PreviewWindow inherits Window {
         }
         if (status == UiStatus.native-operation-failed) {
             return @tr("Operation failed; results cleared and the adapter session is closed");
+        }
+        if (status == UiStatus.native-adapter-reset) {
+            return @tr("The adapter reset. Reconnect before reading again.");
+        }
+        if (status == UiStatus.native-adapter-buffer-full) {
+            return @tr("Adapter buffer full; incomplete response discarded. Session closed.");
+        }
+        if (status == UiStatus.native-adapter-bus-busy) {
+            return @tr("Vehicle bus busy. Session closed.");
+        }
+        if (status == UiStatus.native-adapter-bus-error) {
+            return @tr("Vehicle bus communication error. Session closed.");
+        }
+        if (status == UiStatus.native-adapter-can-error) {
+            return @tr("CAN communication error. Session closed.");
+        }
+        if (status == UiStatus.native-adapter-data-error) {
+            return @tr("Invalid received data. Session closed.");
+        }
+        if (status == UiStatus.native-adapter-rx-error) {
+            return @tr("CAN receive error. Session closed.");
+        }
+        if (status == UiStatus.native-adapter-feedback-error) {
+            return @tr("Adapter electrical feedback error. Session closed.");
+        }
+        if (status == UiStatus.native-adapter-stopped) {
+            return @tr("Adapter operation interrupted. Session closed.");
         }
         if (status == UiStatus.native-cancelling) {
             return @tr("Cancelling the operation and closing the adapter session…");
