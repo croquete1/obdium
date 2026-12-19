@@ -9,4 +9,4 @@ Sources: [J1979 PID listing](https://www.dashlogic.com/docs/technical/obdii_pids
 - PID 32 EVAP signedness is excluded from this correction. Keep it open until normative evidence or a verified fixture establishes the decoder. Do not mark F03.08 complete from this change.
 - No runtime dependencies, vehicle commands, transport, UI or persistence changes. Exact payload validation does not establish ECU/session provenance; broader response-parser and presentation limits remain under #21.
 - Wideband PID 4F scaling, Mode 06/09, ISO-TP padding, and reset/freshness work remain separate.
-- Validation of the synchronized candidate is pending.
+- The oxygen correction was validated on code SHA `3729abecaa7be5ba98c76c3e0a8f845f66828bfc` against `main` `6da4000c417db8290e77d095f80a881548b79fd3`: Windows `cargo test --locked --manifest-path backend/Cargo.toml --quiet` passed (566 core, 41 application); strict Clippy, Rust format, House Rules and `git diff --check` passed. The published final SHA still requires exact-head GitHub CI.
