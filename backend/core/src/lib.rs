@@ -9,6 +9,7 @@ pub mod diagnostic_worker;
 pub mod dicts;
 pub mod dtc_transaction;
 pub mod isotp;
+pub mod iupr;
 pub mod live_data;
 pub mod mid;
 pub mod mode09;
