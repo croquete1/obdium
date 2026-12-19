@@ -4,6 +4,7 @@ mod cmd;
 pub mod ddt_catalog;
 pub mod ddt_field;
 pub mod ddt_import;
+pub mod diagnostic_session;
 pub mod diagnostic_worker;
 pub mod dicts;
 pub mod dtc_transaction;
