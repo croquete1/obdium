@@ -10,10 +10,20 @@ State: IN_PROGRESS (partial). Issue: #161. Stacked on #160; carries #152, #153, 
 | Physical validation | None. BLOCKED on #28 |
 
 - The evaluator has no transport. No OEM request is sent to a vehicle, and live reads through these profiles do not exist.
-- Missing or conflicting VIN or software evidence selects no profile.
+- Missing or conflicting VIN evidence selects no profile. Missing software version is accepted only by a profile that explicitly declares `"*"` (all versions); conflicting software versions always produce incomplete evidence.
 - A model year is taken from the VIN only for North American VINs.
 - No OEM definitions are distributed. The built-in registry references 327 OBDb models of 33 makes (every OBDb repository whose model has vPIC patterns), including 29-bit CAN ECUs (Honda, Acura), 21 of them electric or hybrid, 32 of them with European VIN rules. The generator removes patterns that overlap between profiles in the same years, and the user supplies the files.
 - Built-in VIN patterns come from NHTSA vPIC. North American VINs give the model year directly. For VW, Audi and Porsche, European rules use the model code at positions 7-8 and the model year at position 10, each declared per rule; the profile year range resolves the 30-year cycle. Other European VINs select no profile yet.
 - OBDb does not restrict software versions, so those entries declare every version. Selection is not proof of compatibility.
 - Known gaps: extended addressing (BMW), 29-bit commands with a non-default priority or tester, and makes without vPIC patterns (Renault, Dacia, Peugeot, Citroën).
 - Only replies recorded with CAN headers and spaces are readable. Extended addressing is not.
+
+## Robustness review — 2026-12-19
+
+- **ODX/PDX parser:** reused the hardened parser from #166. XML boolean byte-order values are interpreted as `true`, `false`, `1` and `0`; malformed values, ambiguous XML fields/namespaces and overlapping PDX spans are rejected before decompression.
+- **Profile folder:** canonicalizes the user-selected root, bounds the directory entry count as well as file count/bytes, rejects symlinks and opens regular files without following Unix symlinks or Windows reparse points. Unix opens are nonblocking so a replaced FIFO cannot stall import.
+- **Software evidence:** an explicit `"*"` profile covers a missing version, but conflicting versions from one ECU are rejected before wildcard matching. Version-specific profiles still require one exact version.
+- **Presentation:** the offline table now stops traversing after the row cap and only builds rows that fit; a truncation marker occupies the final available row.
+- **Local validation:** `cargo test --manifest-path backend/Cargo.toml --locked` passed (562 core, 12 app); preview tests reported 89 passed; Clippy with `-D warnings` and Rustfmt passed for the core and preview; House Rules and 94 Python tests passed.
+- **Platform limitation:** the Windows host lacks the privilege to create symlinks (Win32 error 1314), so the preview symlink fixture returned early despite the test harness reporting it as passed. Linux CI must execute the real symlink assertions; the Windows run validates the other cases.
+- **Acceptance:** remains IN_PROGRESS and draft. The PR is stacked on #160, independent review and the parent chain remain outstanding, and physical validation remains blocked on #28. No transport or vehicle-write behavior is added.

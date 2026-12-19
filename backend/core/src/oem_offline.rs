@@ -248,10 +248,10 @@ impl OemPackage {
     ) -> Result<(String, Vec<OemReading>), RegistryError> {
         let response = response_id(source)?;
         // Two versions in one recording do not identify the ECU.
-        let software = match evidence.software.len() {
-            1 => evidence.software.first().map(String::as_str),
-            _ => None,
-        };
+        if evidence.software.len() > 1 {
+            return Err(RegistryError::IncompleteEvidence);
+        }
+        let software = evidence.software.first().map(String::as_str);
         let (profile, found) =
             self.registry
                 .find_responder(vin, model_year(vin), response, software)?;
@@ -369,6 +369,39 @@ mod tests {
             );
             assert!(report.ecus[0].readings.is_empty());
         }
+    }
+
+    #[test]
+    fn wildcard_profile_accepts_missing_but_not_conflicting_software_evidence() {
+        let registry = json!({
+            "version": 1,
+            "profiles": [profile("any-version", "*")]
+        });
+        let package =
+            OemPackage::new(&serde_json::to_vec(&registry).unwrap(), vec![signalset()]).unwrap();
+        let reading = ("221234", "7E8 04 62 12 34 05");
+
+        let without_version = evaluate(&package, &[("0902", VIN_REPLY), reading]).unwrap();
+        assert_eq!(
+            without_version.ecus[0].profile,
+            Ok("any-version".to_owned())
+        );
+
+        let conflicting = evaluate(
+            &package,
+            &[
+                ("0902", VIN_REPLY),
+                ("22F189", "7E8 07 62 F1 89 30 31 30 30"),
+                NEW_SOFTWARE,
+                reading,
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            conflicting.ecus[0].profile,
+            Err(RegistryError::IncompleteEvidence)
+        );
+        assert!(conflicting.ecus[0].readings.is_empty());
     }
 
     #[test]
