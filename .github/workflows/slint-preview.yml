@@ -7,12 +7,33 @@ on:
       - 'backend/core/**'
       - 'backend/src/**'
       - '.github/workflows/slint-preview.yml'
+      - 'scripts/ci/check-tracked-output.sh'
+      - 'scripts/ci/apt-install.sh'
       - 'scripts/check-native-deps.sh'
       - 'scripts/tests/test-native-deps.sh'
       - 'scripts/tests/slint_atspi_smoke.py'
       - 'backend/Cargo.*'
       - 'scripts/check-core-source.sh'
       - 'scripts/tests/test-core-source.sh'
+      - 'scripts/dependencies/inventory_f22_licenses.py'
+      - 'scripts/tests/test_inventory_f22_licenses.py'
+  push:
+    branches: [main]
+    paths:
+      - 'experiments/slint-preview/**'
+      - 'backend/core/**'
+      - 'backend/src/**'
+      - '.github/workflows/slint-preview.yml'
+      - 'scripts/ci/check-tracked-output.sh'
+      - 'scripts/ci/apt-install.sh'
+      - 'scripts/check-native-deps.sh'
+      - 'scripts/tests/test-native-deps.sh'
+      - 'backend/Cargo.*'
+      - 'scripts/check-core-source.sh'
+      - 'scripts/tests/test-core-source.sh'
+      - 'scripts/dependencies/inventory_f22_licenses.py'
+      - 'scripts/tests/test_inventory_f22_licenses.py'
+      - 'scripts/tests/slint_atspi_smoke.py'
   workflow_dispatch:
 
 permissions:
@@ -71,7 +92,9 @@ jobs:
     name: Slint preview / ${{ matrix.os }}
     needs: format
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # Linux APT may consume up to 40 min; reserve 20 min for remaining checks.
+    # Keep the existing Windows bound; no change to APT or test deadlines.
+    timeout-minutes: ${{ matrix.os == 'ubuntu-24.04' && 60 || 45 }}
     strategy:
       fail-fast: false
       matrix:
@@ -185,4 +208,5 @@ jobs:
           xvfb-run -a timeout --kill-after=5s 30s env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET ./target/release/obdium-slint-preview --smoke-test
       - name: Verify tracked sources and manifests unchanged
         working-directory: .
-        run: git diff --exit-code -- experiments/slint-preview backend/core backend/src
+        shell: bash
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/check-tracked-output.sh" "$GITHUB_WORKSPACE"
