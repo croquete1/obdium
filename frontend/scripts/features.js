@@ -199,6 +199,8 @@ export async function trackGraph(graphId, name, unit) {
   });
 
   graph.options.scales.x.title.text = "TIME";
+  // Mostrar a unidade do sensor selecionado mesmo antes da primeira amostra.
+  graph.options.scales.y.title.text = unit.trim().toUpperCase();
   graph.startTime = performance.now();
   graph.update();
 
