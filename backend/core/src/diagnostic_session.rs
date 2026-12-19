@@ -15,6 +15,7 @@ use crate::diagnostic_worker::{
 use crate::dtc_transaction::{DtcService, DtcTransactionError};
 use crate::isotp::CanId;
 use crate::live_data::{LivePid, LiveRead, LiveReadError};
+use crate::live_history::LiveHistory;
 use crate::pid_support::{EcuSource, PidSupport};
 use crate::readiness::{ReadinessDecodeError, ReadinessRead};
 use std::io;
@@ -190,6 +191,7 @@ pub struct DiagnosticSession {
     capabilities_observed_at: Option<Instant>,
     live_read: Option<LiveRead>,
     live_observed_at: Option<Instant>,
+    live_history: LiveHistory,
     dtc_read: Option<DtcRead>,
     dtc_observed_at: Option<Instant>,
     readiness_read: Option<ReadinessRead>,
@@ -222,6 +224,7 @@ impl DiagnosticSession {
             capabilities_observed_at: None,
             live_read: None,
             live_observed_at: None,
+            live_history: LiveHistory::default(),
             dtc_read: None,
             dtc_observed_at: None,
             readiness_read: None,
@@ -270,6 +273,10 @@ impl DiagnosticSession {
 
     pub fn live_observed_at(&self) -> Option<Instant> {
         self.live_observed_at
+    }
+
+    pub fn live_history(&self) -> &LiveHistory {
+        &self.live_history
     }
 
     pub fn dtc_read(&self) -> Option<&DtcRead> {
@@ -381,7 +388,9 @@ impl DiagnosticSession {
     pub fn probe(&mut self) -> Result<(), DiagnosticSessionError> {
         self.require_phase(DiagnosticSessionPhase::Connected)?;
         self.failure = None;
-        self.clear_results();
+        self.clear_capabilities();
+        self.clear_read_results();
+        // Keep ECU-scoped trend samples visible until this adapter session ends.
         self.dispatch(
             DiagnosticRequest::Probe,
             Operation::Probe,
@@ -662,6 +671,7 @@ impl DiagnosticSession {
             (Operation::Live(pid), DiagnosticResult::Live(Ok(read))) if read.pid == pid => {
                 self.failure = None;
                 self.capability_checkpoint_available = false;
+                self.live_history.record(&read, observed_at);
                 self.live_read = Some(read);
                 self.live_observed_at = Some(observed_at);
                 self.phase = DiagnosticSessionPhase::Connected;
@@ -729,6 +739,7 @@ impl DiagnosticSession {
     fn clear_results(&mut self) {
         self.clear_capabilities();
         self.clear_read_results();
+        self.live_history.clear();
     }
 
     fn clear_capabilities(&mut self) {
@@ -1050,6 +1061,18 @@ mod tests {
         }
     }
 
+    fn speed_read() -> LiveRead {
+        LiveRead {
+            pid: LivePid::VehicleSpeed,
+            readings: vec![EcuLiveReading {
+                source: EcuSource::Can11(0x7E8),
+                value: Scalar::new(0.0, Unit::KilometersPerHour, None),
+                payload: vec![0x41, 0x0D, 0],
+            }],
+            missing_sources: Vec::new(),
+        }
+    }
+
     fn complete_connect(session: &mut DiagnosticSession, state: &Rc<RefCell<FakeState>>) {
         let sequence = last_sequence(state);
         complete(state, sequence, DiagnosticResult::Connect(Ok(())));
@@ -1110,6 +1133,14 @@ mod tests {
         assert_eq!(session.phase(), DiagnosticSessionPhase::Connected);
         assert!(session.live_read().is_some());
         assert!(session.live_observed_at().is_some());
+        assert_eq!(
+            session
+                .live_history()
+                .series_for(LivePid::EngineSpeed)
+                .next()
+                .map(|series| series.samples().count()),
+            Some(1)
+        );
         assert!(session.capabilities().is_some());
         assert!(session.capabilities_observed_at().is_some());
         assert!(session.can_probe());
@@ -1122,11 +1153,29 @@ mod tests {
         session.probe().expect("fresh explicit capability probe");
         complete_probe(&mut session, &state);
         assert!(session.can_read_live(LivePid::VehicleSpeed));
+        assert_eq!(
+            session
+                .live_history()
+                .series_for(LivePid::EngineSpeed)
+                .next()
+                .map(|series| series.samples().count()),
+            Some(1),
+            "re-probe retains aged trend samples in this connection"
+        );
         session
             .read_live(LivePid::VehicleSpeed)
             .expect("second explicitly selected measurement");
         assert!(session.live_read().is_none());
         assert!(session.live_observed_at().is_none());
+        assert_eq!(
+            session
+                .live_history()
+                .series_for(LivePid::EngineSpeed)
+                .next()
+                .map(|series| series.samples().count()),
+            Some(1),
+            "a new one-shot read keeps earlier trend samples"
+        );
         assert!(session.capabilities().is_some());
         assert!(session.capabilities_observed_at().is_some());
         assert!(matches!(
@@ -1137,6 +1186,36 @@ mod tests {
             &state.borrow().requests[4].1,
             DiagnosticRequest::ReadLive(LivePid::VehicleSpeed)
         ));
+        let sequence = last_sequence(&state);
+        complete(&state, sequence, DiagnosticResult::Live(Ok(speed_read())));
+        assert!(session.poll());
+        assert_eq!(
+            session
+                .live_history()
+                .series_for(LivePid::VehicleSpeed)
+                .next()
+                .and_then(|series| series.samples().next())
+                .map(|sample| sample.value),
+            Some(0.0),
+            "a real zero is retained in history"
+        );
+        assert_eq!(
+            session
+                .live_history()
+                .series_for(LivePid::EngineSpeed)
+                .count(),
+            1
+        );
+
+        session.probe().expect("explicit re-probe");
+        assert_eq!(
+            session
+                .live_history()
+                .series_for(LivePid::EngineSpeed)
+                .count(),
+            1,
+            "an explicit re-probe retains history within this connection"
+        );
     }
 
     #[test]
@@ -1544,7 +1623,30 @@ mod tests {
         complete_probe(&mut session, &state);
         session
             .read_live(LivePid::EngineSpeed)
-            .expect("read request");
+            .expect("first read request");
+        let sequence = last_sequence(&state);
+        complete(&state, sequence, DiagnosticResult::Live(Ok(rpm_read())));
+        assert!(session.poll());
+        assert_eq!(
+            session
+                .live_history()
+                .series_for(LivePid::EngineSpeed)
+                .count(),
+            1
+        );
+        session.probe().expect("fresh probe before second read");
+        complete_probe(&mut session, &state);
+        assert_eq!(
+            session
+                .live_history()
+                .series_for(LivePid::EngineSpeed)
+                .count(),
+            1,
+            "successful re-probe preserves chart history"
+        );
+        session
+            .read_live(LivePid::EngineSpeed)
+            .expect("second read request");
         let sequence = last_sequence(&state);
         complete(
             &state,
@@ -1555,8 +1657,13 @@ mod tests {
         assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnecting);
         assert!(session.capabilities().is_none());
         assert!(session.live_read().is_none());
+        assert!(session
+            .live_history()
+            .series_for(LivePid::EngineSpeed)
+            .next()
+            .is_none());
         assert!(matches!(
-            &state.borrow().requests[3].1,
+            &state.borrow().requests[5].1,
             DiagnosticRequest::Disconnect
         ));
         let cleanup_sequence = last_sequence(&state);
@@ -1616,9 +1723,21 @@ mod tests {
         );
         assert!(session.poll());
         assert!(session.live_read().is_some());
+        assert_eq!(
+            session
+                .live_history()
+                .series_for(LivePid::EngineSpeed)
+                .count(),
+            1
+        );
 
         session.disconnect().expect("explicit disconnect");
         assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnecting);
+        assert!(session
+            .live_history()
+            .series_for(LivePid::EngineSpeed)
+            .next()
+            .is_none());
         assert!(session.live_read().is_none());
         assert!(session.live_observed_at().is_none());
         assert!(session.capabilities_observed_at().is_none());
