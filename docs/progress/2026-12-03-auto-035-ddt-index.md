@@ -59,8 +59,8 @@ and concatenation collision between distinct identity tuples.
 
 ## Next decoder slice — source behavior and independent acceptance
 
-Pinned ecu_data.py getDisplayValue applies (raw * step + offset) /
-divideby, not raw * step / divideby + offset. Signed handling in the
+Pinned ecu_data.py getDisplayValue applies `(raw * step + offset) / divideby`,
+not `raw * step / divideby + offset`. Signed handling in the
 reference only implements byte widths one and two; do not silently
 extend to arbitrary signed bitfields without evidence. Validate even
 hex length before converting pairs; malformed input must not yield a
