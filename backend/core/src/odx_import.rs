@@ -239,9 +239,6 @@ fn parse_xml(xml: &str) -> Result<Node, OdxError> {
             if wrapper.children.len() == 1 && wrapper.text.trim().is_empty() =>
         {
             let root = wrapper.children.pop().ok_or(OdxError::InvalidXml)?;
-            if root.name != "ODX" {
-                return Err(OdxError::InvalidXml);
-            }
             validate_unambiguous_children(&root)?;
             Ok(root)
         }
@@ -1020,10 +1017,15 @@ mod tests {
             );
         }
 
-        assert_eq!(
-            OdxDocument::parse(&format!("unexpected text{DOCUMENT}")).unwrap_err(),
-            OdxError::InvalidXml
-        );
+        for document in [
+            format!("unexpected text{DOCUMENT}"),
+            format!("{DOCUMENT}unexpected text"),
+        ] {
+            assert_eq!(
+                OdxDocument::parse(&document).unwrap_err(),
+                OdxError::InvalidXml
+            );
+        }
     }
 
     #[test]
