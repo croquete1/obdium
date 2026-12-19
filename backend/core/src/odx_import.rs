@@ -125,8 +125,14 @@ impl Node {
 }
 
 // These fields are read through single-value accessors. Repeated ODX lists,
-// including PARAM, V, and POS-RESPONSE-REF, are deliberately excluded.
-fn is_singleton_child(name: &str) -> bool {
+// including UNIT-REF under UNIT-REFS and CODED-VALUE under CODED-VALUES, are excluded.
+fn is_singleton_child(parent: &str, name: &str) -> bool {
+    if matches!(
+        (parent, name),
+        ("UNIT-REFS", "UNIT-REF") | ("CODED-VALUES", "CODED-VALUE")
+    ) {
+        return false;
+    }
     matches!(
         name,
         "BASE-VARIANTS"
@@ -170,7 +176,7 @@ fn validate_unambiguous_children(node: &Node) -> Result<(), OdxError> {
     if node.children.len() > 1 {
         let mut seen = BTreeSet::new();
         for child in &node.children {
-            if is_singleton_child(&child.name) && !seen.insert(child.name.as_str()) {
+            if is_singleton_child(&node.name, &child.name) && !seen.insert(child.name.as_str()) {
                 return Err(OdxError::InvalidXml);
             }
         }
