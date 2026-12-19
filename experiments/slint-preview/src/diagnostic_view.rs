@@ -71,9 +71,18 @@ fn format_live_read(read: &LiveRead) -> String {
     let (label, unit) = match read.pid {
         LivePid::EngineLoad => ("Engine load", Unit::Percent),
         LivePid::CoolantTemperature => ("Coolant temperature", Unit::Celsius),
+        LivePid::ManifoldAbsolutePressure => {
+            ("Intake manifold absolute pressure", Unit::KiloPascal)
+        }
         LivePid::EngineSpeed => ("Engine speed", Unit::RPM),
         LivePid::VehicleSpeed => ("Vehicle speed", Unit::KilometersPerHour),
+        LivePid::IntakeAirTemperature => ("Intake air temperature", Unit::Celsius),
+        LivePid::MassAirFlow => ("Mass air flow", Unit::GramsPerSecond),
+        LivePid::ThrottlePosition => ("Throttle position", Unit::Percent),
     };
+    if read.pid.requires_verified_ecu_scale() {
+        return format!("{label} — unavailable: per-ECU scale has not been verified");
+    }
     let mut lines = vec![format!("{label} — observed responses")];
     if read.readings.is_empty() {
         lines.push("No validated ECU readings".into());
@@ -93,11 +102,18 @@ fn format_live_read(read: &LiveRead) -> String {
     lines.join("\n")
 }
 
-const SENSOR_OPTIONS: [(&str, LivePid); 4] = [
+const SENSOR_OPTIONS: [(&str, LivePid); 8] = [
     ("Load", LivePid::EngineLoad),
     ("Coolant", LivePid::CoolantTemperature),
     ("RPM", LivePid::EngineSpeed),
     ("Speed", LivePid::VehicleSpeed),
+    ("Intake air temperature", LivePid::IntakeAirTemperature),
+    (
+        "Intake manifold absolute pressure",
+        LivePid::ManifoldAbsolutePressure,
+    ),
+    ("Mass air flow", LivePid::MassAirFlow),
+    ("Throttle position", LivePid::ThrottlePosition),
 ];
 
 pub(crate) fn supported_live_pids(snapshot: &CapabilitySnapshot) -> Vec<LivePid> {
@@ -106,6 +122,7 @@ pub(crate) fn supported_live_pids(snapshot: &CapabilitySnapshot) -> Vec<LivePid>
     }
     SENSOR_OPTIONS
         .into_iter()
+        .filter(|&(_, pid)| !pid.requires_verified_ecu_scale())
         .filter_map(|(_, pid)| {
             snapshot
                 .sources()
@@ -347,9 +364,10 @@ fn sensor_choices(snapshot: &CapabilitySnapshot) -> Vec<SensorChoice> {
     SENSOR_OPTIONS
         .into_iter()
         .filter(|&(_, pid)| {
-            snapshot.sources().any(|source| {
-                snapshot.reported_support(source, pid) == PidSupport::ReportedSupported
-            })
+            !pid.requires_verified_ecu_scale()
+                && snapshot.sources().any(|source| {
+                    snapshot.reported_support(source, pid) == PidSupport::ReportedSupported
+                })
         })
         .map(|(label, pid)| {
             let sources: Vec<_> = snapshot
@@ -405,6 +423,9 @@ fn format_capabilities(snapshot: &CapabilitySnapshot, label: &str) -> String {
         let mut fields = Vec::new();
         for (label, pid) in SENSOR_OPTIONS {
             let status = match snapshot.reported_support(source, pid) {
+                PidSupport::ReportedSupported if pid.requires_verified_ecu_scale() => {
+                    "yes (scale unresolved; unavailable)"
+                }
                 PidSupport::ReportedSupported => "yes",
                 PidSupport::ReportedUnsupported => "no",
                 PidSupport::Unknown => "unknown",
@@ -421,7 +442,7 @@ fn format_capabilities(snapshot: &CapabilitySnapshot, label: &str) -> String {
 }
 
 fn synthetic_capability_snapshot() -> Result<CapabilitySnapshot, obdium::protocol::ProtocolError> {
-    let raw = "7E8 06 41 00 00 18 00 00\r7E9 06 41 00 00 08 00 00";
+    let raw = "7E8 06 41 00 00 3B 80 00\r7E9 06 41 00 00 08 00 00";
     CapabilitySnapshot::from_offline_automatic_probe("A6", raw)
 }
 
@@ -514,7 +535,15 @@ mod tests {
     fn selector_lists_only_reported_supported_native_measurements() {
         let choices = synthetic_sensor_choices();
         let labels: Vec<_> = choices.iter().map(|choice| choice.label).collect();
-        assert_eq!(labels, ["RPM", "Speed"]);
+        assert_eq!(
+            labels,
+            [
+                "RPM",
+                "Speed",
+                "Intake air temperature",
+                "Throttle position"
+            ]
+        );
         assert_eq!(
             sensor_detail(&choices, true, 0),
             "SYNTHETIC recorded RPM support: CAN 7E8=yes, CAN 7E9=no"
@@ -523,7 +552,11 @@ mod tests {
             sensor_detail(&choices, true, 1),
             "SYNTHETIC recorded Speed support: CAN 7E8=yes, CAN 7E9=yes"
         );
-        for index in [-1, 2, i32::MAX] {
+        assert_eq!(
+            sensor_detail(&choices, true, 2),
+            "SYNTHETIC recorded Intake air temperature support: CAN 7E8=yes, CAN 7E9=no"
+        );
+        for index in [-1, 4, i32::MAX] {
             assert!(sensor_detail(&choices, true, index).is_empty());
         }
         assert!(sensor_detail(&choices, false, 0).is_empty());
@@ -534,14 +567,54 @@ mod tests {
         let snapshot = synthetic_capability_snapshot().unwrap();
         assert_eq!(
             supported_live_pids(&snapshot),
-            [LivePid::EngineSpeed, LivePid::VehicleSpeed]
+            [
+                LivePid::EngineSpeed,
+                LivePid::VehicleSpeed,
+                LivePid::IntakeAirTemperature,
+                LivePid::ThrottlePosition,
+            ]
         );
         assert_eq!(live_pid_at(&snapshot, 0), Some(LivePid::EngineSpeed));
         assert_eq!(live_pid_at(&snapshot, 1), Some(LivePid::VehicleSpeed));
-        for index in [-1, 2, i32::MAX] {
+        assert_eq!(
+            live_pid_at(&snapshot, 2),
+            Some(LivePid::IntakeAirTemperature)
+        );
+        for index in [-1, 4, i32::MAX] {
             assert_eq!(live_pid_at(&snapshot, index), None);
         }
         assert_eq!(live_pid_label(LivePid::EngineSpeed), "RPM");
+    }
+
+    #[test]
+    fn native_selector_requires_reported_support_for_each_added_pid() {
+        let snapshot =
+            CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 23 80 00")
+                .unwrap();
+        assert_eq!(
+            supported_live_pids(&snapshot),
+            [LivePid::IntakeAirTemperature, LivePid::ThrottlePosition,]
+        );
+    }
+
+    #[test]
+    fn native_selector_hides_measurements_with_unresolved_ecu_scale() {
+        let snapshot =
+            CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 23 80 00")
+                .unwrap();
+
+        let choices = supported_live_pids(&snapshot);
+        assert!(!choices.contains(&LivePid::ManifoldAbsolutePressure));
+        assert!(!choices.contains(&LivePid::MassAirFlow));
+        assert!(choices.contains(&LivePid::IntakeAirTemperature));
+        assert!(choices.contains(&LivePid::ThrottlePosition));
+        let synthetic = sensor_choices(&snapshot);
+        let labels: Vec<_> = synthetic.iter().map(|choice| choice.label).collect();
+        assert_eq!(labels, ["Intake air temperature", "Throttle position"]);
+        let detail = observed_capability_detail(&snapshot);
+        assert!(detail
+            .contains("Intake manifold absolute pressure=yes (scale unresolved; unavailable)"));
+        assert!(detail.contains("Mass air flow=yes (scale unresolved; unavailable)"));
     }
 
     #[test]
@@ -640,6 +713,8 @@ mod tests {
                 0.0,
                 "0 km/h",
             ),
+            (LivePid::IntakeAirTemperature, Unit::Celsius, 24.0, "24 °C"),
+            (LivePid::ThrottlePosition, Unit::Percent, 50.0, "50 %"),
         ] {
             let read = LiveRead {
                 pid,
@@ -651,6 +726,28 @@ mod tests {
                 missing_sources: Vec::new(),
             };
             assert!(format_live_read(&read).contains(&format!("CAN 18DAF110: {expected}")));
+        }
+    }
+
+    #[test]
+    fn live_reads_with_unverified_ecu_scale_never_publish_numeric_values() {
+        for (pid, value, unit) in [
+            (LivePid::ManifoldAbsolutePressure, 100.0, Unit::KiloPascal),
+            (LivePid::MassAirFlow, 50.0, Unit::GramsPerSecond),
+        ] {
+            let read = LiveRead {
+                pid,
+                readings: vec![EcuLiveReading {
+                    source: EcuSource::Can11(0x7E8),
+                    value: Scalar::new(value, unit, None),
+                    payload: Vec::new(),
+                }],
+                missing_sources: Vec::new(),
+            };
+            let detail = format_live_read(&read);
+            assert!(detail.contains("unavailable: per-ECU scale has not been verified"));
+            assert!(!detail.contains("100 kPa"));
+            assert!(!detail.contains("50 g/s"));
         }
     }
 
