@@ -7,6 +7,7 @@ pub mod ddt_import;
 pub mod diagnostic_session;
 pub mod diagnostic_worker;
 pub mod dicts;
+pub mod doip;
 pub mod dtc_transaction;
 pub mod isotp;
 pub mod iupr;
