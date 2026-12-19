@@ -17,6 +17,8 @@ concurrency:
 jobs:
   governance:
     name: Governance contract
+    # Retargeting changes the merge commit; title/body edits do not.
+    if: github.event.action != 'edited' || github.event.changes.base.ref != null
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -35,6 +37,7 @@ jobs:
 
   maintenance-windows:
     name: Local maintenance / Windows
+    if: github.event.action != 'edited' || github.event.changes.base.ref != null
     runs-on: windows-latest
     timeout-minutes: 10
     steps:

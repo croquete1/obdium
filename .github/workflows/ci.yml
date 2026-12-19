@@ -19,6 +19,8 @@ concurrency:
 jobs:
   format:
     name: Rust / format gate
+    # Retargeting changes the merge commit; title/body edits do not.
+    if: github.event.action != 'edited' || github.event.changes.base.ref != null
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
@@ -54,6 +56,7 @@ jobs:
 
   rust:
     name: Rust / ${{ matrix.os }}
+    if: github.event.action != 'edited' || github.event.changes.base.ref != null
     needs: format
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -150,6 +153,7 @@ jobs:
 
   frontend:
     name: Frontend JavaScript syntax
+    if: github.event.action != 'edited' || github.event.changes.base.ref != null
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -176,6 +180,7 @@ jobs:
 
   documentation:
     name: Documentation / Markdown
+    if: github.event.action != 'edited' || github.event.changes.base.ref != null
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
