@@ -27,3 +27,5 @@ State: IN_PROGRESS (partial). Issue: #161. Stacked on #167.
 ## 22/12/2026 — F23.06 / F22.06 · IN_PROGRESS
 
 [PR #168](https://github.com/croquete1/obdium/pull/168) · [#26](https://github.com/croquete1/obdium/issues/26#issuecomment-7966449221). O formatador da bancada passa a abranger os valores em tempo real, os PID personalizados, as tendências, a amplitude e as marcas dos gráficos. A verificação bilingue distingue -2,50 de -2.50 e preserva N.m, o identificador CAN e os bytes brutos. Windows passou 89 testes Slint, Clippy, rustfmt, build debug e smoke nativo. Linux offline passou 94 testes Python. Sem hardware, revisão independente ou aceitação visual completa.
+
+[Atualização F22.06](https://github.com/croquete1/obdium/issues/26#issuecomment-7967694057) em 22/12/2026 · A bancada partilha frases completas para a idade da identificação e do VIN, distingue 1 resultado dos restantes na pesquisa de portas e apresenta filtros de preferências e gravações em PT-PT e inglês. O seletor inclui JSON Lines. Passaram 89 testes Slint, Clippy, rustfmt, smoke bilingue Windows e 94 testes Python Linux. Os diálogos nativos não foram abertos pelo smoke. CI e revisão pendentes.

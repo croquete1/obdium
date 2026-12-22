@@ -289,6 +289,30 @@ fn verify_bundled_translation(
     Ok(())
 }
 
+fn verify_observation_labels(ui: &PreviewWindow, language: UiLanguage) -> io::Result<()> {
+    let (port, zero, one, many) = match language {
+        UiLanguage::PortuguesePortugal => ("Pesquisa de portas série concluída com 1 resultado. O adaptador e o veículo ainda não foram verificados.", "Observado há 0 segundos", "Observado há 1 segundo", "Observado há 2 segundos"),
+        UiLanguage::English => ("Serial-port scan complete: 1 result. Adapter and vehicle remain unverified.", "Observed 0 seconds ago", "Observed 1 second ago", "Observed 2 seconds ago"),
+    };
+    ui.set_port_count(1);
+    if ui.get_port_status().as_str() != port {
+        return Err(io::Error::other("Serial port singular smoke failed"));
+    }
+    ui.set_port_count(2);
+    for (age, expected) in [("0", zero), ("1", one), ("2", many), ("", "")] {
+        ui.set_vin_age_value(age.into());
+        ui.set_vehicle_scan_age_value(age.into());
+        if ui.get_vin_age_description().as_str() != expected
+            || ui.get_scan_age_description().as_str() != expected
+        {
+            return Err(io::Error::other(
+                "Observation age localization smoke failed",
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Error> {
     apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
     ui.set_native_status_key(UiStatus::NativeDisconnected);
@@ -308,7 +332,7 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
         || ui.get_preferences_status().as_str() != "Conjunto de preferências carregado"
         || ui.get_language_status().as_str() != "Idioma guardado: Português (Portugal)"
         || ui.get_port_status().as_str()
-            != "Pesquisa de portas série concluída: 2 resultado(s); adaptador e veículo não verificados."
+            != "Pesquisa de portas série concluída com 2 resultados. O adaptador e o veículo ainda não foram verificados."
         || ui.get_recording_status().as_str()
             != "Resumo da gravação importado. Apenas offline; a reprodução está desativada."
         || ui.get_recording_safety_note().as_str()
@@ -318,9 +342,12 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
             != "Registos com resposta não vazia: 1"
         || ui.get_recording_empty_response_summary().as_str()
             != "Registos com resposta vazia: 1"
+        || ui.get_recording_filter_label().as_str() != "Gravações em JSON e JSON Lines"
+        || ui.get_preferences_filter_label().as_str() != "Preferências em JSON"
     {
         return Err(io::Error::other("PT-PT dynamic status smoke failed"));
     }
+    verify_observation_labels(ui, UiLanguage::PortuguesePortugal)?;
     ui.set_native_status_key(UiStatus::NativeUnresolvedLiveScale);
     if ui.get_native_status().as_str()
         != "A medição está indisponível até ser verificada a escala específica da ECU."
@@ -368,7 +395,7 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
         || ui.get_preferences_status().as_str() != "Preference snapshot loaded"
         || ui.get_language_status().as_str() != "Language saved: Portuguese (Portugal)"
         || ui.get_port_status().as_str()
-            != "Serial-port scan complete: 2 result(s); adapter and vehicle remain unverified."
+            != "Serial-port scan complete: 2 results. Adapter and vehicle remain unverified."
         || ui.get_recording_status().as_str()
             != "Recording summary imported. Offline only; replay is disabled."
         || ui.get_recording_safety_note().as_str()
@@ -378,9 +405,12 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
             != "Entries with non-empty response: 1"
         || ui.get_recording_empty_response_summary().as_str()
             != "Entries with empty response: 1"
+        || ui.get_recording_filter_label().as_str() != "JSON and JSON Lines recordings"
+        || ui.get_preferences_filter_label().as_str() != "JSON preferences"
     {
         return Err(io::Error::other("English dynamic status smoke failed"));
     }
+    verify_observation_labels(ui, UiLanguage::English)?;
     ui.set_native_status_key(UiStatus::NativeUnresolvedLiveScale);
     if ui.get_native_status().as_str()
         != "Measurement is unavailable until its ECU-specific scale is verified"
@@ -2292,10 +2322,8 @@ fn render_native_session(
     if let Some(observed_at) = session.vin_observed_at() {
         let age_seconds = now.saturating_duration_since(observed_at).as_secs();
         ui.set_vin_age_value(age_seconds.to_string().into());
-        ui.set_vin_age_singular(age_seconds == 1);
     } else {
         ui.set_vin_age_value("".into());
-        ui.set_vin_age_singular(false);
     }
     ui.set_connection_ready(has_target && session.can_connect() && !demo_active);
     ui.set_probe_available(session.can_probe());
@@ -3179,7 +3207,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return;
         };
         let selected_file = rfd::FileDialog::new()
-            .add_filter("JSON preferences", &["json"])
+            .add_filter(ui.get_preferences_filter_label().as_str(), &["json"])
             .pick_file();
         let Some(path) = selected_file else {
             return;
@@ -3229,7 +3257,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return;
         }
         let Some(path) = rfd::FileDialog::new()
-            .add_filter("JSON recordings", &["json"])
+            .add_filter(ui.get_recording_filter_label().as_str(), &["json", "jsonl"])
             .pick_file()
         else {
             return;

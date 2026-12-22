@@ -490,7 +490,16 @@ export component PreviewWindow inherits Window {
     in property <bool> vin-result-present: false;
     in property <bool> vin-no-data: false;
     in property <string> vin-age-value: "";
-    in property <bool> vin-age-singular: false;
+    out property <string> vin-age-description: observation-age(root.vin-age-value);
+    out property <string> scan-age-description: observation-age(root.vehicle-scan-age-value);
+    out property <string> preferences-filter-label: @tr("JSON preferences");
+    out property <string> recording-filter-label: @tr("JSON and JSON Lines recordings");
+
+    pure function observation-age(value: string) -> string {
+        if (value == "") { return ""; }
+        if (value == "1") { return @tr("Observed {} second ago", value); }
+        return @tr("Observed {} seconds ago", value);
+    }
     in property <[EcuVinRow]> vin-replies;
     in property <[string]> vin-missing-sources;
     in-out property <string> custom-pid-name: "";
@@ -1326,7 +1335,8 @@ export component PreviewWindow inherits Window {
             return @tr("No serial ports reported");
         }
         if (status == UiStatus.port-scan-complete) {
-            return @tr("Serial-port scan complete: {} result(s); adapter and vehicle remain unverified.", port-count);
+            if (port-count == 1) { return @tr("Serial-port scan complete: 1 result. Adapter and vehicle remain unverified."); }
+            return @tr("Serial-port scan complete: {} results. Adapter and vehicle remain unverified.", port-count);
         }
         if (status == UiStatus.port-enumeration-failed) {
             return @tr("Could not enumerate serial ports");
@@ -2162,7 +2172,7 @@ export component PreviewWindow inherits Window {
                             wrap: word-wrap;
                         }
                         if root.vehicle-scan-age-present : Text {
-                            text: @tr("Observation age") + ": " + root.vehicle-scan-age-value + " " + (root.vehicle-scan-age-value == "1" ? @tr("second ago") : @tr("seconds ago"));
+                            text: root.scan-age-description;
                             wrap: word-wrap;
                         }
                         Text { text: @tr("ECU capabilities"); color: WorkbenchTheme.foreground; font-weight: 600; wrap: word-wrap; }
@@ -2210,7 +2220,7 @@ export component PreviewWindow inherits Window {
                         }
                         Text {
                             visible: root.vin-result-present;
-                            text: @tr("Observation age") + ": " + root.vin-age-value + " " + (root.vin-age-singular ? @tr("second ago") : @tr("seconds ago"));
+                            text: root.vin-age-description;
                             wrap: word-wrap;
                         }
                     }
