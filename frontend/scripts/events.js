@@ -360,12 +360,12 @@ listen("update-dtcs", (event) => {
     dtcRow.style = "height: 60px; position: relative;";
     dtcRow.innerHTML = `
           <div class="category" id="dtc-category" style="font-size: 40px; font-weight: 900; margin-left: 6px; min-width: 70px; text-align: center; display: inline-block;">
-              
+
           </div>
           <div class="name" style="display: inline-block; vertical-align: top;">
               <span class="name" id="dtc-name" style="font-size: 25px; font-weight: 700;"></span>
               <div class="name" id="dtc-location" style="color: #BDBDBD; font-size: 15px; margin-top: -5px; font-weight: 600;">
-              
+
               </div>
           </div>
           
@@ -378,7 +378,7 @@ listen("update-dtcs", (event) => {
           
           <div class="name" id="dtc-description"
               style="position: absolute; color: #BDBDBD; left: 240px; top: 0; bottom: 0; max-width: 600px; overflow-wrap: break-word; display: flex; align-items: center; height: 100%;">
-              
+
           </div>
           `;
 
