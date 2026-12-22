@@ -1017,6 +1017,7 @@ export component PreviewWindow inherits Window {
         return "";
     }
 
+    pure callback measurement-text(string, int) -> string;
     public pure function oem-row-text(row: OemRow) -> string {
         if (row.kind == OemRowKind.cache-new) {
             return row.label + ": " + @tr("First time these capabilities were seen");
@@ -1079,7 +1080,7 @@ export component PreviewWindow inherits Window {
             return row.label + " | " + @tr("The definition file is missing, changed or unsupported");
         }
         if (row.kind == OemRowKind.unverified-value) {
-            return row.label + ": " + row.value + " | " + @tr("Response length not verified");
+            return row.label + ": " + root.measurement-text(row.value, root.language-index) + " | " + @tr("Response length not verified");
         }
         if (row.kind == OemRowKind.no-value) {
             return row.label + ": " + @tr("No value reported");
@@ -1092,6 +1093,9 @@ export component PreviewWindow inherits Window {
         }
         if (row.kind == OemRowKind.truncated) {
             return @tr("More results are not shown");
+        }
+        if (row.kind == OemRowKind.value) {
+            return row.label + ": " + root.measurement-text(row.value, root.language-index);
         }
         return row.label + ": " + row.value;
     }

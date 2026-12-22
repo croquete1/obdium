@@ -134,6 +134,7 @@ pub(super) fn run(
         return Err(io::Error::other("invalid visual evidence case").into());
     }
     let ui = PreviewWindow::new()?;
+    super::configure_measurements(&ui);
     apply_ui_language(&ui, language)?;
     ui.set_demo_available(true);
     ui.set_demo_status_key(super::UiStatus::DemoStopped);

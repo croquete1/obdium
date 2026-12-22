@@ -232,12 +232,40 @@ fn language_load_status(error: PreferencesError) -> UiStatus {
     }
 }
 
+fn configure_measurements(ui: &PreviewWindow) {
+    ui.on_measurement_text(|text, index| {
+        if UiLanguage::from_index(index) == Some(UiLanguage::PortuguesePortugal) {
+            // OEM units can contain punctuation. Only localize the numeric prefix.
+            let number = text.split(' ').next().unwrap_or_default();
+            if number.contains('.') && number.parse::<f64>().is_ok() {
+                return text.replacen('.', ",", 1).into();
+            }
+        }
+        text
+    });
+}
+
 fn verify_bundled_translation(
     ui: &PreviewWindow,
     language: UiLanguage,
     expected: &str,
 ) -> Result<(), std::io::Error> {
     apply_ui_language(ui, language).map_err(std::io::Error::other)?;
+    let (reading, warning) = match language {
+        UiLanguage::PortuguesePortugal => ("-2,50", "Comprimento da resposta não verificado"),
+        UiLanguage::English => ("-2.50", "Response length not verified"),
+    };
+    for (kind, suffix) in [
+        (OemRowKind::Value, String::new()),
+        (OemRowKind::UnverifiedValue, format!(" | {warning}")),
+    ] {
+        let row = oem_profiles::row(kind, "ECU 1.2", "-2.50 N.m");
+        if ui.invoke_oem_row_text(row).as_str() != format!("ECU 1.2: {reading} N.m{suffix}") {
+            return Err(io::Error::other(
+                "OEM measurement localization smoke failed",
+            ));
+        }
+    }
     if ui.get_localization_probe().as_str() != expected {
         return Err(std::io::Error::other("bundled translation smoke failed"));
     }
@@ -2980,6 +3008,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         runtime_paths.ensure_app_data_dir()?;
     }
     let ui = PreviewWindow::new()?;
+    configure_measurements(&ui);
     let preferences_store = Rc::new(if smoke {
         None
     } else {
