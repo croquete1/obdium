@@ -461,6 +461,7 @@ export component PreviewWindow inherits Window {
     out property <string> live-chart-conversion-warning: root.live-chart-conversion-failed ? @tr("A trend was omitted because its stored unit or converted value was invalid.") : "";
     in property <[LiveTrend]> live-trends;
     out property <int> live-trend-count: root.live-trends.length;
+    out property <string> live-range-zero: root.live-trends.length > 0 ? chart-range(root.live-trends[0]) : "";
     out property <string> live-trend-zero: root.live-trends.length > 0 ? live-trend-summary(root.live-trends[0]) : "";
     in property <bool> native-dtc-result-present: false;
     in property <int> native-dtc-service-index: -1;
@@ -739,9 +740,9 @@ export component PreviewWindow inherits Window {
         return "";
     }
 
-    pure function custom-pid-result-row-text(row: CustomPidResultRow) -> string {
+    public pure function custom-pid-result-row-text(row: CustomPidResultRow) -> string {
         if (row.kind == CustomPidResultKind.value) {
-            return @tr("{}: {} {} — raw: {}", row.source, row.value, row.unit, row.payload);
+            return @tr("{}: {} {} — raw: {}", row.source, root.measurement-text(row.value, root.language-index), row.unit, row.payload);
         }
         if (row.kind == CustomPidResultKind.negative-response) {
             return @tr("{}: negative response NRC 0x{} — raw: {}", row.source, row.negative-response, row.payload);
@@ -862,7 +863,7 @@ export component PreviewWindow inherits Window {
             return @tr("No validated ECU readings");
         }
         if (row.kind == LiveResultKind.value) {
-            return @tr("{}: {} {}", row.source, row.value, row.unit);
+            return @tr("{}: {} {}", row.source, root.measurement-text(row.value, root.language-index), row.unit);
         }
         if (row.kind == LiveResultKind.invalid-measurement) {
             return @tr("{}: invalid measurement", row.source);
@@ -906,11 +907,15 @@ export component PreviewWindow inherits Window {
         return @tr("{} seconds ago", trend.age-seconds);
     }
 
+    pure function chart-range(trend: LiveTrend) -> string {
+        return @tr("Observed range: {} to {} {}", root.measurement-text(trend.minimum, root.language-index), root.measurement-text(trend.maximum, root.language-index), trend.unit);
+    }
+
     pure function live-trend-summary(trend: LiveTrend) -> string {
         if (trend.sample-singular) {
-            return @tr("1 sample; min {}; max {}; latest {} {} ({})", trend.minimum, trend.maximum, trend.latest, trend.unit, live-trend-age-text(trend));
+            return @tr("1 sample; min {}; max {}; latest {} {} ({})", root.measurement-text(trend.minimum, root.language-index), root.measurement-text(trend.maximum, root.language-index), root.measurement-text(trend.latest, root.language-index), trend.unit, live-trend-age-text(trend));
         }
-        return @tr("{} samples; min {}; max {}; latest {} {} ({})", trend.sample-count, trend.minimum, trend.maximum, trend.latest, trend.unit, live-trend-age-text(trend));
+        return @tr("{} samples; min {}; max {}; latest {} {} ({})", trend.sample-count, root.measurement-text(trend.minimum, root.language-index), root.measurement-text(trend.maximum, root.language-index), root.measurement-text(trend.latest, root.language-index), trend.unit, live-trend-age-text(trend));
     }
 
     pure function core-status-text(status: UiStatus) -> string {
@@ -1844,7 +1849,7 @@ export component PreviewWindow inherits Window {
                                     wrap: char-wrap;
                                 }
                                 Text {
-                                    text: @tr("Observed range: {} to {} {}", trend.minimum, trend.maximum, trend.unit);
+                                    text: root.chart-range(trend);
                                     color: WorkbenchTheme.foreground;
                                     wrap: word-wrap;
                                 }
@@ -1854,9 +1859,9 @@ export component PreviewWindow inherits Window {
                                 }
                                 WorkbenchChart {
                                     commands: trend.commands;
-                                    tick-top: trend.tick-top;
-                                    tick-middle: trend.tick-middle;
-                                    tick-bottom: trend.tick-bottom;
+                                    tick-top: root.measurement-text(trend.tick-top, root.language-index);
+                                    tick-middle: root.measurement-text(trend.tick-middle, root.language-index);
+                                    tick-bottom: root.measurement-text(trend.tick-bottom, root.language-index);
                                 }
                                 if !trend.sample-singular : HorizontalBox {
                                     Text { text: @tr("Oldest"); }

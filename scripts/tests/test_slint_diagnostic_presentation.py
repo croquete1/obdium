@@ -15,7 +15,8 @@ class SlintDiagnosticPresentationTests(unittest.TestCase):
         self.theme = THEME.read_text(encoding="utf-8")
 
     def test_chart_labels_describe_actual_data_not_axis_bounds(self):
-        self.assertIn('@tr("Observed range: {} to {} {}", trend.minimum, trend.maximum, trend.unit)', self.ui)
+        self.assertIn("text: root.chart-range(trend);", self.ui)
+        self.assertIn('@tr("Observed range: {} to {} {}", root.measurement-text(trend.minimum, root.language-index), root.measurement-text(trend.maximum, root.language-index), trend.unit)', self.ui)
         self.assertIn('@tr("Independent automatic vertical scale for each ECU ({}). Axis labels are rounded.", trend.unit)', self.ui)
         self.assertIn('@tr("Samples in read order (not elapsed time).")', self.ui)
         self.assertIn('@tr("Single observed sample; no time axis.")', self.ui)

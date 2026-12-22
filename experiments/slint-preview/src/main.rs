@@ -255,6 +255,23 @@ fn verify_bundled_translation(
         UiLanguage::PortuguesePortugal => ("-2,50", "Comprimento da resposta não verificado"),
         UiLanguage::English => ("-2.50", "Response length not verified"),
     };
+    let raw_label = match language {
+        UiLanguage::PortuguesePortugal => "bruto",
+        UiLanguage::English => "raw",
+    };
+    let row = CustomPidResultRow {
+        source: "CAN 7E8".into(),
+        value: "-2.50".into(),
+        unit: "N.m".into(),
+        payload: "62 F1 00 01".into(),
+        negative_response: "".into(),
+        kind: CustomPidResultKind::Value,
+    };
+    if ui.invoke_custom_pid_result_row_text(row).as_str()
+        != format!("CAN 7E8: {reading} N.m — {raw_label}: 62 F1 00 01")
+    {
+        return Err(io::Error::other("Custom PID localization smoke failed"));
+    }
     for (kind, suffix) in [
         (OemRowKind::Value, String::new()),
         (OemRowKind::UnverifiedValue, format!(" | {warning}")),
@@ -1133,8 +1150,9 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
     if ui.get_live_chart_instruction().as_str()
         != "Tendência baseada em leituras explícitas, executadas uma vez. Cada ECU tem escala vertical própria; os pontos vão do mais antigo ao mais recente."
         || ui.get_live_trend_count() != 1
+        || ui.get_live_range_zero().as_str() != "Amplitude observada: 0,0 a 62,2 km/h"
         || ui.get_live_trend_zero().as_str()
-            != "2 amostras; mín. 0.0; máx. 62.2; mais recente 62.2 km/h (há 8 segundos)"
+            != "2 amostras; mín. 0,0; máx. 62,2; mais recente 62,2 km/h (há 8 segundos)"
     {
         return Err(io::Error::other("PT-PT live trend translation smoke failed"));
     }
@@ -1155,7 +1173,7 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         tick_bottom: "-0.0543".into(),
     }])));
     if ui.get_live_trend_zero().as_str()
-        != "1 amostra; mín. 0.0; máx. 0.0; mais recente 0.0 RPM (há 1 segundo)"
+        != "1 amostra; mín. 0,0; máx. 0,0; mais recente 0,0 RPM (há 1 segundo)"
     {
         return Err(io::Error::other(
             "PT-PT singular live trend translation smoke failed",

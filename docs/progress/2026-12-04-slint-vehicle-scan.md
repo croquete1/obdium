@@ -23,3 +23,7 @@ State: IN_PROGRESS (partial). Issue: #161. Stacked on #167.
 - An invalid file is reported and left unchanged. Writes use a unique temporary file and a rename. "Forget remembered capabilities" empties the memory.
 - Observations older than 180 days are reported as expired and replaced. The file format is versioned; another version is rejected and left unchanged.
 - Each entry records the hash of the OEM profile registry in use. A different registry replaces the entry and says so.
+
+## 22/12/2026 — F23.06 / F22.06 · IN_PROGRESS
+
+[PR #168](https://github.com/croquete1/obdium/pull/168) · [#26](https://github.com/croquete1/obdium/issues/26#issuecomment-7966449221). O formatador da bancada passa a abranger os valores em tempo real, os PID personalizados, as tendências, a amplitude e as marcas dos gráficos. A verificação bilingue distingue -2,50 de -2.50 e preserva N.m, o identificador CAN e os bytes brutos. Windows passou 89 testes Slint, Clippy, rustfmt, build debug e smoke nativo. Linux offline passou 94 testes Python. Sem hardware, revisão independente ou aceitação visual completa.

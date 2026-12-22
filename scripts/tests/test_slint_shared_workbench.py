@@ -52,7 +52,7 @@ class SlintSharedWorkbenchTests(unittest.TestCase):
         self.assertIn("commands: root.commands;", chart)
         self.assertIn("commands: trend.commands;", self.ui)
         for label, y in (("top", "0.25"), ("middle", "0.5"), ("bottom", "0.75")):
-            self.assertIn(f"tick-{label}: trend.tick-{label};", self.ui)
+            self.assertIn(f"tick-{label}: root.measurement-text(trend.tick-{label}, root.language-index);", self.ui)
             self.assertIn(f"text: root.tick-{label};", chart)
             self.assertIn(f"y: 8px + (parent.height - 16px) * {y} - self.height / 2;", chart)
         self.assertEqual(chart.count("x: root.tick-gutter;"), 2)
