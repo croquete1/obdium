@@ -471,7 +471,7 @@ export component PreviewWindow inherits Window {
     in property <bool> native-capability-age-present: false;
     in property <string> native-capability-age-value: "";
     in property <bool> native-capability-age-singular: false;
-    out property <string> native-capability-age-description: readiness-age-text(root.native-capability-age-present, root.native-capability-age-value, root.native-capability-age-singular);
+    out property <string> native-capability-age-description: response-age-text(root.native-capability-age-present, root.native-capability-age-value, root.native-capability-age-singular);
     in property <[CapabilityDetailRow]> demo-capability-rows;
     out property <int> demo-capability-row-count: root.demo-capability-rows.length;
     out property <string> demo-capability-row-zero: root.demo-capability-rows.length > 0 ? capability-detail-row-text(root.demo-capability-rows[0]) : "";
@@ -503,7 +503,7 @@ export component PreviewWindow inherits Window {
     in property <bool> live-age-present: false;
     in property <string> live-age-value: "";
     in property <bool> live-age-singular: false;
-    out property <string> live-age-description: live-age-text(root.live-age-present, root.live-age-value, root.live-age-singular);
+    out property <string> live-age-description: response-age-text(root.live-age-present, root.live-age-value, root.live-age-singular);
     in property <LiveChartInstructionKind> live-chart-instruction-key: LiveChartInstructionKind.select-measurement;
     in property <bool> live-chart-capacity-reached: false;
     in property <bool> live-chart-conversion-failed: false;
@@ -520,6 +520,7 @@ export component PreviewWindow inherits Window {
     in property <bool> native-dtc-age-present: false;
     in property <string> native-dtc-age-value: "";
     in property <bool> native-dtc-age-singular: false;
+    out property <string> native-dtc-age-description: response-age-text(root.native-dtc-age-present, root.native-dtc-age-value, root.native-dtc-age-singular);
     out property <string> native-dtc-safety-heading: root.native-dtc-result-present ? @tr("OBSERVED RESPONSE — not a complete vehicle health report") : "";
     out property <string> native-dtc-heading: dtc-heading-text(root.native-dtc-service-index);
     out property <int> native-dtc-row-count: root.native-dtc-rows.length;
@@ -536,7 +537,7 @@ export component PreviewWindow inherits Window {
     out property <string> native-readiness-row-zero: root.native-readiness-rows.length > 0 ? readiness-row-text(root.native-readiness-rows[0]) : "";
     out property <string> native-readiness-row-one: root.native-readiness-rows.length > 1 ? readiness-row-text(root.native-readiness-rows[1]) : "";
     out property <string> native-readiness-row-three: root.native-readiness-rows.length > 3 ? readiness-row-text(root.native-readiness-rows[3]) : "";
-    out property <string> native-readiness-age-description: readiness-age-text(root.native-readiness-age-present, root.native-readiness-age-value, root.native-readiness-age-singular);
+    out property <string> native-readiness-age-description: response-age-text(root.native-readiness-age-present, root.native-readiness-age-value, root.native-readiness-age-singular);
     in property <bool> vin-read-available: false;
     in property <bool> vin-result-present: false;
     in property <bool> vin-no-data: false;
@@ -578,7 +579,7 @@ export component PreviewWindow inherits Window {
     in property <bool> custom-pid-age-present: false;
     in property <string> custom-pid-age-value: "";
     in property <bool> custom-pid-age-singular: false;
-    out property <string> custom-pid-age-description: readiness-age-text(root.custom-pid-age-present, root.custom-pid-age-value, root.custom-pid-age-singular);
+    out property <string> custom-pid-age-description: response-age-text(root.custom-pid-age-present, root.custom-pid-age-value, root.custom-pid-age-singular);
     in property <[string]> sensor-names;
     in property <int> sensor-index: -1;
     in property <CapabilityPidName> sensor-pid-name: CapabilityPidName.none;
@@ -661,8 +662,11 @@ export component PreviewWindow inherits Window {
             return @tr("{}: Zero codes reported", row.source);
         }
         if (row.kind == DtcResultKind.codes) {
-            if (row.omitted == "") {
+            if (row.omitted == "0") {
                 return @tr("{}: {}", row.source, row.codes);
+            }
+            if (row.omitted == "1") {
+                return @tr("{}: {} (+1 more)", row.source, row.codes);
             }
             return @tr("{}: {} (+{} more)", row.source, row.codes, row.omitted);
         }
@@ -837,7 +841,7 @@ export component PreviewWindow inherits Window {
         return @tr("{}: no reply", row.source);
     }
 
-    pure function readiness-age-text(present: bool, value: string, singular: bool) -> string {
+    pure function response-age-text(present: bool, value: string, singular: bool) -> string {
         if (!present) {
             return "";
         }
@@ -964,15 +968,6 @@ export component PreviewWindow inherits Window {
         return "";
     }
 
-    pure function live-age-text(present: bool, value: string, singular: bool) -> string {
-        if (!present) {
-            return "";
-        }
-        if (singular) {
-            return @tr("Response batch completed {} second ago", value);
-        }
-        return @tr("Response batch completed {} seconds ago", value);
-    }
 
     pure function live-chart-instruction-text(instruction: LiveChartInstructionKind) -> string {
         if (instruction == LiveChartInstructionKind.select-measurement) {
@@ -2025,9 +2020,7 @@ export component PreviewWindow inherits Window {
                                 wrap: word-wrap;
                             }
                             if root.native-dtc-age-present : Text {
-                                text: root.native-dtc-age-singular
-                                    ? @tr("Response batch completed {} second ago", root.native-dtc-age-value)
-                                    : @tr("Response batch completed {} seconds ago", root.native-dtc-age-value);
+                                text: root.native-dtc-age-description;
                                 wrap: word-wrap;
                             }
                         }

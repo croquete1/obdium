@@ -518,6 +518,9 @@ msgstr "{}: Zero códigos comunicados"
 msgid "{}: {}"
 msgstr "{}: {}"
 
+msgid "{}: {} (+1 more)"
+msgstr "{}: {} (+1 adicional)"
+
 msgid "{}: {} (+{} more)"
 msgstr "{}: {} (+{} adicionais)"
 

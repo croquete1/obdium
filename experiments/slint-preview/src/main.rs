@@ -873,7 +873,7 @@ fn slint_dtc_rows(read: &DtcRead) -> Vec<DtcResultRow> {
         .map(|row| DtcResultRow {
             source: row.source.into(),
             codes: row.codes.into(),
-            omitted: row.omitted.into(),
+            omitted: row.omitted.to_string().into(),
             kind: match row.kind {
                 diagnostic_view::DtcDisplayKind::NoValidatedReplies => {
                     DtcResultKind::NoValidatedReplies
@@ -1149,6 +1149,55 @@ fn set_synthetic_dtc_read(ui: &PreviewWindow, read: Option<DtcRead>) {
     ui.set_dtc_rows(ModelRc::new(VecModel::from(slint_dtc_rows(&read))));
 }
 
+fn verify_dtc_counts(ui: &PreviewWindow, language: UiLanguage) -> io::Result<()> {
+    use obdium::{diagnostics::decode_can_dtc_payload, dtc_transaction::EcuDtcReply, isotp::CanId};
+    let (one, many, second, seconds) = match language {
+        UiLanguage::PortuguesePortugal => (
+            " (+1 adicional)",
+            " (+2 adicionais)",
+            "Conjunto de respostas concluído há 1 segundo",
+            "Conjunto de respostas concluído há 2 segundos",
+        ),
+        UiLanguage::English => (
+            " (+1 more)",
+            " (+2 more)",
+            "Response batch completed 1 second ago",
+            "Response batch completed 2 seconds ago",
+        ),
+    };
+    for (count, suffix) in [(4u8, ""), (5, one), (6, many)] {
+        let mut payload = vec![0x47, count, 0x14, 0x3C];
+        for code in 1..count {
+            payload.extend([0, code]);
+        }
+        let codes = decode_can_dtc_payload(&payload)
+            .map_err(|_| io::Error::other("Invalid synthetic DTC payload"))?;
+        let read = DtcRead {
+            service: DtcService::Pending,
+            replies: vec![EcuDtcReply {
+                ecu: CanId::Standard(0x7E8),
+                codes,
+                payload,
+            }],
+            missing_sources: Vec::new(),
+        };
+        ui.set_dtc_rows(ModelRc::new(VecModel::from(slint_dtc_rows(&read))));
+        if ui.get_dtc_row_zero().as_str() != format!("CAN 7E8: P143C, P0001, P0002, P0003{suffix}")
+        {
+            return Err(io::Error::other("Omitted DTC count translation failed"));
+        }
+    }
+    for (value, expected) in [("1", second), ("2", seconds), ("", "")] {
+        ui.set_native_dtc_age_present(!value.is_empty());
+        ui.set_native_dtc_age_singular(value == "1");
+        ui.set_native_dtc_age_value(value.into());
+        if ui.get_native_dtc_age_description().as_str() != expected {
+            return Err(io::Error::other("DTC age translation failed"));
+        }
+    }
+    Ok(())
+}
+
 fn verify_bundled_dtc_translations(ui: &PreviewWindow) -> Result<(), io::Error> {
     let mut read = diagnostic_view::synthetic_dtc_read(true, 1)
         .ok_or_else(|| io::Error::other("synthetic DTC translation fixture was rejected"))?;
@@ -1182,17 +1231,7 @@ fn verify_bundled_dtc_translations(ui: &PreviewWindow) -> Result<(), io::Error> 
         ));
     }
 
-    ui.set_dtc_rows(ModelRc::new(VecModel::from(vec![DtcResultRow {
-        source: "CAN 7E8".into(),
-        codes: "P143C, P0001, P0002, P0003".into(),
-        omitted: "1".into(),
-        kind: DtcResultKind::Codes,
-    }])));
-    if ui.get_dtc_row_zero().as_str() != "CAN 7E8: P143C, P0001, P0002, P0003 (+1 adicionais)" {
-        return Err(io::Error::other(
-            "PT-PT omitted DTC count translation smoke failed",
-        ));
-    }
+    verify_dtc_counts(ui, UiLanguage::PortuguesePortugal)?;
     ui.set_dtc_rows(ModelRc::new(VecModel::from(vec![DtcResultRow {
         source: "".into(),
         codes: "".into(),
@@ -1219,17 +1258,7 @@ fn verify_bundled_dtc_translations(ui: &PreviewWindow) -> Result<(), io::Error> 
             "English DTC result translation smoke failed",
         ));
     }
-    ui.set_dtc_rows(ModelRc::new(VecModel::from(vec![DtcResultRow {
-        source: "CAN 7E8".into(),
-        codes: "P143C, P0001, P0002, P0003".into(),
-        omitted: "1".into(),
-        kind: DtcResultKind::Codes,
-    }])));
-    if ui.get_dtc_row_zero().as_str() != "CAN 7E8: P143C, P0001, P0002, P0003 (+1 more)" {
-        return Err(io::Error::other(
-            "English omitted DTC count translation smoke failed",
-        ));
-    }
+    verify_dtc_counts(ui, UiLanguage::English)?;
 
     ui.set_demo_active(false);
     ui.set_dtc_service_index(-1);

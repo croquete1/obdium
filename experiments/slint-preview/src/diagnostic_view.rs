@@ -149,7 +149,7 @@ pub(crate) enum DtcDisplayKind {
 pub(crate) struct DtcDisplayRow {
     pub source: String,
     pub codes: String,
-    pub omitted: String,
+    pub omitted: usize,
     pub kind: DtcDisplayKind,
 }
 
@@ -167,7 +167,7 @@ pub(crate) fn dtc_display_rows(read: &DtcRead) -> Vec<DtcDisplayRow> {
         rows.push(DtcDisplayRow {
             source: String::new(),
             codes: String::new(),
-            omitted: String::new(),
+            omitted: 0,
             kind: DtcDisplayKind::NoValidatedReplies,
         });
     }
@@ -180,7 +180,7 @@ pub(crate) fn dtc_display_rows(read: &DtcRead) -> Vec<DtcDisplayRow> {
             rows.push(DtcDisplayRow {
                 source: source_text(source),
                 codes: String::new(),
-                omitted: String::new(),
+                omitted: 0,
                 kind: DtcDisplayKind::ZeroCodes,
             });
             continue;
@@ -195,18 +195,14 @@ pub(crate) fn dtc_display_rows(read: &DtcRead) -> Vec<DtcDisplayRow> {
         rows.push(DtcDisplayRow {
             source: source_text(source),
             codes: displayed_codes.join(", "),
-            omitted: if omitted > 0 {
-                omitted.to_string()
-            } else {
-                String::new()
-            },
+            omitted,
             kind: DtcDisplayKind::Codes,
         });
     }
     rows.extend(read.missing_sources.iter().map(|&source| DtcDisplayRow {
         source: source_text(source),
         codes: String::new(),
-        omitted: String::new(),
+        omitted: 0,
         kind: DtcDisplayKind::NoReply,
     }));
     rows
@@ -224,7 +220,7 @@ fn format_dtc_read(read: &DtcRead) -> String {
             DtcDisplayKind::ZeroCodes => {
                 lines.push(format!("{}: Zero codes reported", row.source));
             }
-            DtcDisplayKind::Codes if row.omitted.is_empty() => {
+            DtcDisplayKind::Codes if row.omitted == 0 => {
                 lines.push(format!("{}: {}", row.source, row.codes));
             }
             DtcDisplayKind::Codes => lines.push(format!(
@@ -1917,7 +1913,7 @@ mod tests {
         assert_eq!(rows[0].kind, DtcDisplayKind::Codes);
         assert_eq!(rows[0].source, "CAN 7E8");
         assert_eq!(rows[0].codes, "P143C, P0001, P0002, P0003");
-        assert_eq!(rows[0].omitted, "1");
+        assert_eq!(rows[0].omitted, 1);
         assert_eq!(rows[1].kind, DtcDisplayKind::NoReply);
         assert_eq!(rows[1].source, "CAN 7E9");
         assert!(rows[1].codes.is_empty());

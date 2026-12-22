@@ -49,3 +49,7 @@ State: IN_PROGRESS (partial). Issue: #161. Stacked on #167.
 ## F22.06 · Seletores e unidades · IN_PROGRESS
 
 [PR #168](https://github.com/croquete1/obdium/pull/168) · [#26](https://github.com/croquete1/obdium/issues/26#issuecomment-7971062086). A apresentação usava diretamente os nomes internos das unidades. O teste nativo falhou antes da correção e passou com o catálogo Slint. As 26 posições do seletor de unidades e as quatro opções CAN são verificadas em PT-PT e inglês. Os resultados personalizados, medições e gráficos usam a mesma função de apresentação. O conteúdo bruto e a configuração permanecem inalterados. Windows passou 89 testes Slint, rustfmt, Clippy e smoke. Linux offline passou 94 testes Python. Sem hardware. CI remota e revisão pendentes.
+
+## F22.06 · Contagem de DTC e idade das respostas · IN_PROGRESS
+
+[PR #168](https://github.com/croquete1/obdium/pull/168) · [#26](https://github.com/croquete1/obdium/issues/26#issuecomment-7971529953). O teste PT-PT reproduziu «+1 adicionais». A contagem permanece numérica até à apresentação. O teste nativo passou em ambos os idiomas com respostas sintéticas de quatro, cinco e seis códigos pendentes. DTC, capacidades, prontidão, medições e PID personalizados usam uma função Slint comum para o tempo decorrido. Windows passou 89 testes Slint, rustfmt, Clippy e smoke. Linux offline passou 94 testes Python. Sem hardware. CI remota e revisão pendentes.
