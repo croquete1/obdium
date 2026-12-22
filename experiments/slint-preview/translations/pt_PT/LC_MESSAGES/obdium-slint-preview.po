@@ -1093,3 +1093,39 @@ msgstr "Nenhum código de avaria confirmado comunicado"
 
 msgid "Identify the vehicle automatically after connecting"
 msgstr "Identificar o veículo automaticamente depois de ligar"
+
+msgid "Waiting for sample"
+msgstr "A aguardar a amostra"
+
+msgid "Timed out"
+msgstr "Tempo de espera esgotado"
+
+msgid "Invalid request clock"
+msgstr "Referência temporal do pedido inválida"
+
+msgid "Stale sample — request again"
+msgstr "Amostra desatualizada — volte a pedir uma leitura"
+
+msgid "No data"
+msgstr "Sem dados"
+
+msgid "Invalid measurement"
+msgstr "Medição inválida"
+
+msgid "Source read timed out"
+msgstr "Tempo de espera pela leitura da fonte esgotado"
+
+msgid "Source disconnected"
+msgstr "Fonte desligada"
+
+msgid "Unsupported observation"
+msgstr "Observação não suportada"
+
+msgid "Source read failed"
+msgstr "Falha na leitura da fonte"
+
+msgid "{} rpm (synthetic)"
+msgstr "{} rpm (simulação)"
+
+msgid "Synthetic sample #{}"
+msgstr "Amostra sintética n.º {}"

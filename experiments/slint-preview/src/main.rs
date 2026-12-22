@@ -26,7 +26,7 @@ use obdium::{RuntimePaths, OBD};
 use ports::{format_names, format_target, prepare_target, PortScan, PortScanError, ScanPoll};
 use preferences::{PreferencesError, PreferencesStore, UiLanguage};
 use recording::{RecordingImportError, RecordingSummary};
-use session::{Permit, PreviewSession};
+use session::{Permit, PreviewSession, SampleDisplay};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
 use std::io;
@@ -310,6 +310,65 @@ fn verify_observation_labels(ui: &PreviewWindow, language: UiLanguage) -> io::Re
             ));
         }
     }
+    Ok(())
+}
+
+fn verify_demo_translations(ui: &PreviewWindow) -> io::Result<()> {
+    use session::Observation;
+    render_demo_preview(ui, true);
+    render_demo_reading(ui, SampleDisplay::Observed(Observation::Rpm(0.5)), Some(42));
+    for (language, rpm, identity, heading, missing) in [
+        (
+            UiLanguage::PortuguesePortugal,
+            "0,5 rpm (simulação)",
+            "Amostra sintética n.º 42",
+            "Velocidade do veículo — respostas observadas",
+            "CAN 7E9: sem resposta",
+        ),
+        (
+            UiLanguage::English,
+            "0.5 rpm (synthetic)",
+            "Synthetic sample #42",
+            "Vehicle speed — observed responses",
+            "CAN 7E9: no reply",
+        ),
+    ] {
+        apply_ui_language(ui, language).map_err(io::Error::other)?;
+        let rows = ui.get_demo_live_rows();
+        if ui.get_rpm_text().as_str() != rpm
+            || ui.get_sample_identity().as_str() != identity
+            || ui.get_demo_live_heading().as_str() != heading
+            || rows.row_count() != 2
+            || !rows.row_data(0).is_some_and(|row| {
+                ui.invoke_live_result_row_text(row).as_str() == "CAN 7E8: 0 km/h"
+            })
+            || !rows
+                .row_data(1)
+                .is_some_and(|row| ui.invoke_live_result_row_text(row).as_str() == missing)
+        {
+            return Err(io::Error::other("Synthetic sample language switch failed"));
+        }
+    }
+    apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
+    for (display, expected) in [
+        (SampleDisplay::Pending, "A aguardar a amostra"),
+        (
+            SampleDisplay::Stale,
+            "Amostra desatualizada — volte a pedir uma leitura",
+        ),
+        (SampleDisplay::Observed(Observation::NoData), "Sem dados"),
+        (
+            SampleDisplay::Observed(Observation::SourceDisconnected),
+            "Fonte desligada",
+        ),
+        (SampleDisplay::Unavailable, "Indisponível"),
+    ] {
+        render_demo_reading(ui, display, None);
+        if ui.get_rpm_text().as_str() != expected || !ui.get_sample_identity().is_empty() {
+            return Err(io::Error::other("Synthetic reading status smoke failed"));
+        }
+    }
+    render_demo_preview(ui, false);
     Ok(())
 }
 
@@ -1651,6 +1710,47 @@ fn resolve_resource_data_dir() -> Result<PathBuf, io::Error> {
     ))
 }
 
+fn render_demo_reading(ui: &PreviewWindow, display: SampleDisplay, sequence: Option<u64>) {
+    use session::Observation;
+    let mut rpm = String::new();
+    let kind = match display {
+        SampleDisplay::Unavailable => DemoReading::Unavailable,
+        SampleDisplay::Pending => DemoReading::Pending,
+        SampleDisplay::Timeout => DemoReading::Timeout,
+        SampleDisplay::InvalidClock => DemoReading::InvalidClock,
+        SampleDisplay::Stale => DemoReading::Stale,
+        SampleDisplay::Observed(sample) => match sample {
+            Observation::Rpm(value) => {
+                rpm = value.to_string();
+                DemoReading::Rpm
+            }
+            Observation::NoData => DemoReading::NoData,
+            Observation::Invalid => DemoReading::Invalid,
+            Observation::SourceTimeout => DemoReading::SourceTimeout,
+            Observation::SourceDisconnected => DemoReading::Disconnected,
+            Observation::Unsupported => DemoReading::Unsupported,
+            Observation::SourceFailure => DemoReading::Failed,
+        },
+    };
+    ui.set_demo_rpm(rpm.into());
+    ui.set_sample_sequence(sequence.map(|n| n.to_string()).unwrap_or_default().into());
+    ui.set_demo_reading(kind);
+}
+
+fn render_demo_preview(ui: &PreviewWindow, active: bool) {
+    if active {
+        let read = diagnostic_view::synthetic_diagnostic_preview();
+        ui.set_demo_live_pid(diagnostic_view::live_pid_index(read.pid));
+        ui.set_demo_live_rows(ModelRc::new(VecModel::from(slint_live_rows(
+            &read,
+            UnitPreferences::default(),
+        ))));
+    } else {
+        ui.set_demo_live_pid(-1);
+        ui.set_demo_live_rows(ModelRc::default());
+    }
+}
+
 fn render_session(ui: &PreviewWindow, state: &PreviewSession) {
     ui.set_demo_active(state.is_active());
     if !state.is_active() {
@@ -1660,19 +1760,8 @@ fn render_session(ui: &PreviewWindow, state: &PreviewSession) {
         set_synthetic_dtc_read(ui, None);
     }
     ui.set_sample_available(state.can_request());
-    ui.set_rpm_text(state.rpm_text().into());
-    let identity = state
-        .observed_rpm_sequence()
-        .map_or_else(String::new, |sequence| {
-            format!("Synthetic sample #{sequence}")
-        });
-    ui.set_sample_identity(identity.into());
-    let preview = if state.is_active() {
-        diagnostic_view::synthetic_diagnostic_preview()
-    } else {
-        String::new()
-    };
-    ui.set_diagnostic_preview(preview.into());
+    render_demo_reading(ui, state.sample_display(), state.observed_rpm_sequence());
+    render_demo_preview(ui, state.is_active());
     let capability_rows = if state.is_active() {
         diagnostic_view::synthetic_capability_rows()
     } else {
@@ -2375,10 +2464,10 @@ fn render_native_session(
 
 // Refresh even if a rejected reply changed the visible request state.
 fn accept_completion(state: &mut PreviewSession, reply: Completion, now: Instant) -> bool {
-    let previous = state.rpm_text();
+    let previous = state.sample_display();
     let expired = state.expire(now);
     let accepted = state.complete(reply.ticket, reply.sample, now);
-    expired || accepted || state.rpm_text() != previous
+    expired || accepted || state.sample_display() != previous
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -2511,7 +2600,7 @@ fn smoke_idle(ui: &PreviewWindow) -> bool {
         && !ui.get_sample_available()
         && ui.get_rpm_text().as_str() == "Unavailable"
         && ui.get_sample_identity().is_empty()
-        && ui.get_diagnostic_preview().is_empty()
+        && ui.get_demo_live_rows().row_count() == 0
         && model_string_at(&ui.get_live_names(), 0).as_deref()
             == Some("Select a reported-supported measurement")
         && ui.get_sensor_index() == -1
@@ -2534,7 +2623,10 @@ fn smoke_sample(ui: &PreviewWindow, sequence: u64) -> bool {
         && ui.get_sample_available()
         && ui.get_rpm_text().as_str() == "1726 rpm (synthetic)"
         && ui.get_sample_identity().as_str() == format!("Synthetic sample #{sequence}").as_str()
-        && ui.get_diagnostic_preview().contains("CAN 7E8: 0 km/h")
+        && ui
+            .get_demo_live_rows()
+            .row_data(0)
+            .is_some_and(|row| ui.invoke_live_result_row_text(row).as_str() == "CAN 7E8: 0 km/h")
         && ui.get_demo_capability_row_count() == 20
         && ui.get_demo_capability_row_zero().as_str()
             == "SYNTHETIC — recorded PID 00 capabilities; example only"
@@ -3108,6 +3200,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             UiLanguage::PortuguesePortugal,
             "Pré-visualização da migração da aplicação desktop nativa",
         )?;
+        verify_demo_translations(&ui)?;
         verify_forget_status_translations(&ui)?;
         verify_bundled_status_translations(&ui)?;
         verify_bundled_dtc_translations(&ui)?;

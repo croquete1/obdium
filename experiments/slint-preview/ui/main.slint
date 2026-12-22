@@ -245,6 +245,8 @@ export struct OemRow {
     value: string,
 }
 
+export enum DemoReading { unavailable, pending, timeout, invalid-clock, stale, no-data, invalid, source-timeout, disconnected, unsupported, failed, rpm }
+
 export enum UiStatus {
     none,
     core-disconnected,
@@ -362,8 +364,29 @@ export component PreviewWindow inherits Window {
     in property <bool> demo-active: false;
     in property <bool> demo-available: false;
     in property <bool> sample-available: false;
-    in property <string> rpm-text: @tr("Unavailable");
-    in property <string> sample-identity: "";
+    in property <DemoReading> demo-reading: DemoReading.unavailable;
+    in property <string> demo-rpm;
+    in property <string> sample-sequence;
+    out property <string> rpm-text: demo-reading-text(root.demo-reading);
+    out property <string> sample-identity: root.demo-reading == DemoReading.rpm && root.sample-sequence != "" ? @tr("Synthetic sample #{}", root.sample-sequence) : "";
+    in property <[LiveResultRow]> demo-live-rows;
+    in property <int> demo-live-pid: -1;
+    out property <string> demo-live-heading: live-result-heading-text(root.demo-live-pid);
+
+    pure function demo-reading-text(reading: DemoReading) -> string {
+        if (reading == DemoReading.pending) { return @tr("Waiting for sample"); }
+        if (reading == DemoReading.timeout) { return @tr("Timed out"); }
+        if (reading == DemoReading.invalid-clock) { return @tr("Invalid request clock"); }
+        if (reading == DemoReading.stale) { return @tr("Stale sample — request again"); }
+        if (reading == DemoReading.no-data) { return @tr("No data"); }
+        if (reading == DemoReading.invalid) { return @tr("Invalid measurement"); }
+        if (reading == DemoReading.source-timeout) { return @tr("Source read timed out"); }
+        if (reading == DemoReading.disconnected) { return @tr("Source disconnected"); }
+        if (reading == DemoReading.unsupported) { return @tr("Unsupported observation"); }
+        if (reading == DemoReading.failed) { return @tr("Source read failed"); }
+        if (reading == DemoReading.rpm) { return @tr("{} rpm (synthetic)", root.measurement-text(root.demo-rpm, root.language-index)); }
+        return @tr("Unavailable");
+    }
     in property <int> port-count: 0;
     in property <UiStatus> core-status-key: UiStatus.core-disconnected;
     out property <string> core-status: core-status-text(root.core-status-key);
@@ -532,7 +555,6 @@ export component PreviewWindow inherits Window {
     in property <string> custom-pid-age-value: "";
     in property <bool> custom-pid-age-singular: false;
     out property <string> custom-pid-age-description: readiness-age-text(root.custom-pid-age-present, root.custom-pid-age-value, root.custom-pid-age-singular);
-    in property <string> diagnostic-preview: "";
     in property <[string]> sensor-names;
     in property <int> sensor-index: -1;
     in property <CapabilityPidName> sensor-pid-name: CapabilityPidName.none;
@@ -871,7 +893,7 @@ export component PreviewWindow inherits Window {
         return "";
     }
 
-    pure function live-result-row-text(row: LiveResultRow) -> string {
+    public pure function live-result-row-text(row: LiveResultRow) -> string {
         if (row.kind == LiveResultKind.no-validated-readings) {
             return @tr("No validated ECU readings");
         }
@@ -2257,7 +2279,11 @@ export component PreviewWindow inherits Window {
                                 text: root.sample-identity;
                             }
                             Text {
-                                text: root.diagnostic-preview;
+                                text: root.demo-live-heading;
+                                wrap: word-wrap;
+                            }
+                            for row in root.demo-live-rows : Text {
+                                text: root.live-result-row-text(row);
                                 wrap: word-wrap;
                             }
                         }

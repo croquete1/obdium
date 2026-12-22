@@ -145,7 +145,11 @@ pub(super) fn run(
     if page == 4 {
         ui.set_demo_status_key(super::UiStatus::None);
         ui.set_demo_active(true);
-        ui.set_rpm_text("1726 rpm (synthetic)".into());
+        super::render_demo_reading(
+            &ui,
+            super::SampleDisplay::Observed(super::session::Observation::Rpm(1726.0)),
+            None,
+        );
     }
     if chart_fixture {
         populate_chart(&ui);

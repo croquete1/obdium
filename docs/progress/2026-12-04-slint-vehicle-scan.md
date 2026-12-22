@@ -33,3 +33,7 @@ State: IN_PROGRESS (partial). Issue: #161. Stacked on #167.
 ## 22/12/2026 — F23.07 · IN_PROGRESS
 
 [PR #168](https://github.com/croquete1/obdium/pull/168) · [#161](https://github.com/croquete1/obdium/issues/161#issuecomment-7968108425). O estado de remoção das capacidades guardadas acompanha a mudança de idioma sem duplicar mensagens nas linhas da ECU. O aviso de falha distingue a remoção não confirmada. A regressão de colisão do ficheiro temporário falhou antes da correção e passou depois. Windows passou 582 testes core, 89 Slint, Clippy, rustfmt e smoke bilingue. Linux offline passou 94 testes Python. Pendentes CI do candidato e revisão independente. Sem hardware.
+
+## F22.06 · Demonstração Slint · IN_PROGRESS
+
+[PR #168](https://github.com/croquete1/obdium/pull/168) · [#26](https://github.com/croquete1/obdium/issues/26#issuecomment-7969337190). A demonstração recebe o estado da amostra e a sequência separadamente. A mudança de idioma atualiza a indicação de simulação, as rotações e as respostas por ECU sem nova leitura. A pré-visualização usa as mesmas linhas da apresentação em tempo real. O teste bilingue distingue zero de ausência de resposta e verifica a remoção da identidade da amostra quando esta deixa de estar disponível. Windows passou 582 testes core, 89 Slint, Clippy, rustfmt e smoke bilingue. Linux offline passou 94 testes Python. Pendentes CI do novo SHA, acessibilidade nativa e revisão independente. Sem hardware.

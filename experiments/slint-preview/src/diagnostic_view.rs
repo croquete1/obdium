@@ -352,43 +352,6 @@ pub(crate) fn live_display_rows(
     rows
 }
 
-fn format_synthetic_live_read(read: &LiveRead, preferences: UnitPreferences) -> String {
-    let label = match read.pid {
-        LivePid::EngineLoad => "Engine load",
-        LivePid::CoolantTemperature => "Coolant temperature",
-        LivePid::ManifoldAbsolutePressure => "Intake manifold absolute pressure",
-        LivePid::EngineSpeed => "Engine speed",
-        LivePid::VehicleSpeed => "Vehicle speed",
-        LivePid::IntakeAirTemperature => "Intake air temperature",
-        LivePid::MassAirFlow => "Mass air flow",
-        LivePid::ThrottlePosition => "Throttle position",
-    };
-    if read.pid.requires_verified_ecu_scale() {
-        return format!("{label} — unavailable: per-ECU scale has not been verified");
-    }
-    let mut lines = vec![format!("{label} — observed responses")];
-    for row in live_display_rows(read, preferences) {
-        match row.kind {
-            LiveDisplayKind::NoValidatedReadings => {
-                lines.push("No validated ECU readings".into());
-            }
-            LiveDisplayKind::Value => {
-                lines.push(format!("{}: {} {}", row.source, row.value, row.unit));
-            }
-            LiveDisplayKind::InvalidMeasurement => {
-                lines.push(format!("{}: invalid measurement", row.source));
-            }
-            LiveDisplayKind::NoReply => lines.push(format!("{}: no reply", row.source)),
-            LiveDisplayKind::UnverifiedScale => {
-                lines.push(
-                    "Measurement unavailable until its ECU-specific scale is verified".into(),
-                );
-            }
-        }
-    }
-    lines.join("\n")
-}
-
 #[cfg(test)]
 fn format_live_read(read: &LiveRead, preferences: UnitPreferences) -> String {
     let label = match read.pid {
@@ -955,9 +918,9 @@ fn synthetic_capability_snapshot() -> Result<CapabilitySnapshot, obdium::protoco
     CapabilitySnapshot::from_offline_automatic_probe("A6", raw)
 }
 
-pub(crate) fn synthetic_diagnostic_preview() -> String {
+pub(crate) fn synthetic_diagnostic_preview() -> LiveRead {
     // Static fixture, not a sample from the demo worker or a physical ECU.
-    let read = LiveRead {
+    LiveRead {
         pid: LivePid::VehicleSpeed,
         readings: vec![EcuLiveReading {
             source: EcuSource::Can11(0x7E8),
@@ -965,8 +928,7 @@ pub(crate) fn synthetic_diagnostic_preview() -> String {
             payload: vec![0x41, 0x0D, 0],
         }],
         missing_sources: vec![EcuSource::Can11(0x7E9)],
-    };
-    format_synthetic_live_read(&read, UnitPreferences::default())
+    }
 }
 
 /// Explicit, static fixtures only. Selecting a category never dispatches a request.
@@ -1068,7 +1030,7 @@ mod tests {
 
     #[test]
     fn synthetic_preview_preserves_zero_and_missing_sources() {
-        let text = synthetic_diagnostic_preview();
+        let text = format_live_read(&synthetic_diagnostic_preview(), UnitPreferences::default());
         assert!(text.contains("Vehicle speed"));
         assert!(text.contains("CAN 7E8: 0 km/h"));
         assert!(text.contains("CAN 7E9: no reply"));
