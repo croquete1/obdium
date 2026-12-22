@@ -152,6 +152,14 @@ class TransitionRecoveryBoundTests(unittest.TestCase):
             reader.read(deadline=float("inf"))
         self.assertEqual(reader.remaining, 3)
 
+    def test_no_recovery_to_missing_or_unregistered_application(self):
+        for fresh in (None, _Node("app", [])):
+            with self.subTest(fresh=fresh):
+                reader = self._reader(_defunct_tree(), [fresh], recoveries=3)
+                with self.assertRaises(smoke.DefunctDescendantError):
+                    reader.read(deadline=float("inf"))
+                self.assertEqual(reader.remaining, 3)
+
     def test_no_recovery_after_the_deadline(self):
         reader = self._reader(_defunct_tree(), [_healthy_tree()], recoveries=3)
         with self.assertRaises(smoke.DefunctDescendantError):

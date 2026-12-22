@@ -27,7 +27,7 @@ msgid "No connection target selected"
 msgstr "Nenhum destino de ligação selecionado"
 
 msgid "Native desktop migration preview"
-msgstr "Pré-visualização da migração da aplicação desktop nativa"
+msgstr "Pré-visualização da aplicação nativa"
 
 msgid "Language"
 msgstr "Idioma"
@@ -114,7 +114,7 @@ msgid "Recorded sensor"
 msgstr "Sensor registado"
 
 msgid "Recorded diagnostic trouble codes"
-msgstr "Códigos de avaria de diagnóstico registados"
+msgstr "Códigos de avaria registados"
 
 msgid "Select a DTC category"
 msgstr "Selecionar uma categoria de DTC"
@@ -162,10 +162,10 @@ msgid "Preference migration"
 msgstr "Migração de preferências"
 
 msgid "Import a legacy settings export explicitly. Speed and temperature units apply to native readings and charts. Other legacy settings remain informational; Slint never auto-connects from imported preferences."
-msgstr "Importe explicitamente uma exportação de definições legadas. As unidades de velocidade e temperatura aplicam-se às leituras nativas e aos gráficos. As restantes definições legadas são apenas informativas; o Slint nunca estabelece ligação automaticamente com base nas preferências importadas."
+msgstr "Selecione o ficheiro de preferências exportado da versão anterior. As unidades de velocidade e temperatura aplicam-se às leituras e aos gráficos. As restantes definições são apenas informativas. As preferências importadas nunca iniciam uma ligação automática."
 
 msgid "Import legacy preferences…"
-msgstr "Importar preferências legadas…"
+msgstr "Importar preferências da versão anterior…"
 
 msgid "Offline recording summary"
 msgstr "Resumo da gravação offline"
@@ -180,10 +180,10 @@ msgid "No recording imported"
 msgstr "Nenhuma gravação importada"
 
 msgid "Recording summary imported. Offline only; replay is disabled."
-msgstr "Resumo da gravação importado. Apenas offline; a reprodução está desativada."
+msgstr "Resumo da gravação importado. Apenas para consulta offline. A reprodução está desativada."
 
 msgid "Recording summary imported; an incomplete final entry was skipped."
-msgstr "Resumo da gravação importado; uma última entrada incompleta foi ignorada."
+msgstr "Resumo da gravação importado. O último registo estava incompleto e foi ignorado."
 
 msgid "The recording exceeds the 16 MiB import limit"
 msgstr "A gravação excede o limite de importação de 16 MiB"
@@ -193,6 +193,12 @@ msgstr "A gravação é inválida ou usa um formato não suportado"
 
 msgid "The selected recording could not be read"
 msgstr "Não foi possível ler a gravação selecionada"
+
+msgid "JSON preferences"
+msgstr "Preferências em JSON"
+
+msgid "JSON and JSON Lines recordings"
+msgstr "Gravações em JSON e JSON Lines"
 
 msgid "Entries"
 msgstr "Registos"
@@ -204,10 +210,10 @@ msgid "Entries with empty response"
 msgstr "Registos com resposta vazia"
 
 msgid "I understand that restoring replaces the current preference snapshot"
-msgstr "Compreendo que o restauro substitui o instantâneo atual de preferências"
+msgstr "Compreendo que o restauro substitui as preferências atuais"
 
 msgid "Restore previous preference snapshot"
-msgstr "Restaurar o instantâneo de preferências anterior"
+msgstr "Restaurar as preferências anteriores"
 
 msgid "Connect selected adapter"
 msgstr "Ligar ao adaptador selecionado"
@@ -222,7 +228,7 @@ msgid "Cancel operation and close session"
 msgstr "Cancelar operação e terminar sessão"
 
 msgid "Vehicle access starts only after Connect. Reads are explicit and one-shot. No automatic polling, retry, ECU writes or database writes."
-msgstr "O acesso ao veículo só começa após selecionar Ligar. As leituras são explícitas e executadas uma vez. Sem consulta automática, tentativas repetidas, escritas na ECU ou na base de dados."
+msgstr "O acesso ao veículo só começa quando seleciona «Ligar ao adaptador selecionado». Cada pedido faz uma única leitura. Não há consultas automáticas, novas tentativas nem escritas na ECU ou na base de dados."
 
 msgid "Core: initialized, disconnected"
 msgstr "Núcleo: inicializado, desligado"
@@ -296,9 +302,6 @@ msgstr "Nenhuma ECU respondente indicou o PID 01 de prontidão como suportado"
 msgid "Worker stopped; retrying desktop shutdown safely…"
 msgstr "O trabalhador parou; a encerrar a aplicação em segurança…"
 
-msgid "Stopping the native worker before closing; please wait…"
-msgstr "A parar o trabalhador nativo antes de fechar; aguarde…"
-
 msgid "Enumerating serial ports…"
 msgstr "A enumerar portas série…"
 
@@ -308,8 +311,8 @@ msgstr "Não foi possível iniciar a descoberta de portas"
 msgid "No serial ports reported"
 msgstr "Não foram detetadas portas série"
 
-msgid "Serial-port scan complete: {} result(s); adapter and vehicle remain unverified."
-msgstr "Pesquisa de portas série concluída: {} resultado(s); adaptador e veículo não verificados."
+msgid "Serial-port scan complete: {} results. Adapter and vehicle remain unverified."
+msgstr "Pesquisa de portas série concluída com {} resultados. O adaptador e o veículo ainda não foram verificados."
 
 msgid "Could not enumerate serial ports"
 msgstr "Não foi possível enumerar as portas série"
@@ -443,11 +446,8 @@ msgstr "A medição está indisponível até ser verificada a escala específica
 msgid "Adapter or ECU reported NO DATA; no zero value was recorded."
 msgstr "O adaptador ou a ECU indicou NO DATA; não foi registado um valor zero."
 
-msgid "Diagnostic transport failed; the result was discarded. Session closed."
-msgstr "Falha no transporte de diagnóstico; o resultado foi descartado. Sessão encerrada."
-
-msgid "Diagnostic transport failed; the result was discarded. Closing the adapter session…"
-msgstr "Falha no transporte de diagnóstico; o resultado foi descartado. A encerrar a sessão do adaptador…"
+msgid "Diagnostic transport failed; the result was discarded."
+msgstr "Falha no transporte de diagnóstico; o resultado foi descartado."
 
 msgid "{} returned a negative response (code {}); result discarded."
 msgstr "{} devolveu uma resposta negativa (código {}); resultado descartado."
@@ -464,29 +464,20 @@ msgstr "Os dados da resposta de {} não passaram na validação; resultado desca
 msgid "Diagnostic response could not be validated; result discarded."
 msgstr "Não foi possível validar a resposta de diagnóstico; resultado descartado."
 
-msgid "Diagnostic operation timed out; result discarded. Session closed."
-msgstr "Tempo limite da operação de diagnóstico excedido; resultado descartado. Sessão encerrada."
-
-msgid "Diagnostic operation timed out; result discarded. Closing the adapter session…"
-msgstr "Tempo limite da operação de diagnóstico excedido; resultado descartado. A encerrar a sessão do adaptador…"
+msgid "Diagnostic operation timed out; result discarded."
+msgstr "Tempo limite da operação de diagnóstico excedido; resultado descartado."
 
 msgid "Native diagnostic worker unavailable; no result is current."
 msgstr "O processo de diagnóstico nativo está indisponível; nenhum resultado está atualizado."
 
-msgid "Native diagnostic worker was busy. Session closed."
-msgstr "O processo de diagnóstico nativo estava ocupado. Sessão encerrada."
-
-msgid "Native diagnostic worker was busy. Closing the adapter session…"
-msgstr "O processo de diagnóstico nativo estava ocupado. A encerrar a sessão do adaptador…"
+msgid "Native diagnostic worker was busy."
+msgstr "O processo de diagnóstico nativo estava ocupado."
 
 msgid "Diagnostic request limit reached; reconnect required."
 msgstr "Limite de pedidos de diagnóstico atingido; é necessário voltar a ligar."
 
-msgid "Late or mismatched response discarded. Session closed."
-msgstr "Resposta tardia ou não correspondente descartada. Sessão encerrada."
-
-msgid "Late or mismatched response discarded. Closing the adapter session…"
-msgstr "Resposta tardia ou não correspondente descartada. A encerrar a sessão do adaptador…"
+msgid "Late or mismatched response discarded."
+msgstr "Resposta tardia ou não correspondente descartada."
 
 msgid "Probe capabilities again before another read"
 msgstr "Verifique novamente as capacidades antes de efetuar outra leitura"
@@ -508,6 +499,9 @@ msgstr "{}: Zero códigos comunicados"
 
 msgid "{}: {}"
 msgstr "{}: {}"
+
+msgid "{}: {} (+1 more)"
+msgstr "{}: {} (+1 adicional)"
 
 msgid "{}: {} (+{} more)"
 msgstr "{}: {} (+{} adicionais)"
@@ -607,6 +601,9 @@ msgstr "Não foi validada nenhuma resposta de prontidão da ECU"
 
 msgid "{}: MIL {}; reported DTC count {}"
 msgstr "{}: MIL {}; número de DTC comunicados: {}"
+
+msgid "{}: {}, {}"
+msgstr "{}: {}, {}"
 
 msgid "ON"
 msgstr "ATIVA"
@@ -735,13 +732,13 @@ msgid "Protocol {}: {}"
 msgstr "Protocolo {}: {}"
 
 msgid "Native live reads are not implemented for this protocol"
-msgstr "As leituras live nativas não estão implementadas para este protocolo"
+msgstr "A aplicação nativa ainda não permite leituras em tempo real com este protocolo"
 
 msgid "{}: {} — {}"
 msgstr "{}: {} — {}"
 
 msgid "Synthetic capability fixture rejected"
-msgstr "Fixture sintética de capacidades rejeitada"
+msgstr "Os dados simulados de capacidades foram rejeitados"
 
 msgid "SYNTHETIC recorded {} support"
 msgstr "SINTÉTICO — suporte registado de {}"
@@ -750,7 +747,7 @@ msgid "The adapter reset. Reconnect before reading again."
 msgstr "O adaptador reiniciou. Volte a ligar antes de efetuar nova leitura."
 
 msgid "Adapter buffer full; incomplete response discarded. Session closed."
-msgstr "Buffer do adaptador cheio; resposta incompleta descartada. Sessão encerrada."
+msgstr "A memória intermédia do adaptador ficou cheia. A resposta incompleta foi descartada. Sessão encerrada."
 
 msgid "Vehicle bus busy. Session closed."
 msgstr "Barramento do veículo ocupado. Sessão encerrada."
@@ -772,3 +769,15 @@ msgstr "Erro de realimentação elétrica do adaptador. Sessão encerrada."
 
 msgid "Adapter operation interrupted. Session closed."
 msgstr "Operação do adaptador interrompida. Sessão encerrada."
+
+msgid "Serial-port scan complete: 1 result. Adapter and vehicle remain unverified."
+msgstr "Pesquisa de portas série concluída com 1 resultado. O adaptador e o veículo ainda não foram verificados."
+
+msgid "Disconnecting the adapter session…"
+msgstr "A desligar o adaptador…"
+
+msgid "Stopping the native worker…"
+msgstr "A parar o processo de diagnóstico nativo…"
+
+msgid "Session closed."
+msgstr "Sessão encerrada."
