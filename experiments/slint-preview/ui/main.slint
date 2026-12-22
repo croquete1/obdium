@@ -253,6 +253,7 @@ export enum UiStatus {
     recording-not-imported,
     recording-loading,
     recording-imported,
+    recording-partially-imported,
     recording-file-too-large,
     recording-invalid,
     recording-read-failed,
@@ -299,6 +300,8 @@ export component PreviewWindow inherits Window {
     in-out property <bool> restore-preferences-confirmed: false;
     in property <bool> recording-import-available: false;
     in property <UiStatus> recording-status-key: UiStatus.recording-not-imported;
+    out property <string> preferences-filter-label: @tr("JSON preferences");
+    out property <string> recording-filter-label: @tr("JSON and JSON Lines recordings");
     out property <string> recording-status: recording-status-text(root.recording-status-key);
     in property <bool> recording-replay-available: false;
     in property <bool> recording-replay-pending: false;
@@ -821,6 +824,9 @@ export component PreviewWindow inherits Window {
         }
         if (status == UiStatus.recording-imported) {
             return @tr("Recording loaded for offline replay");
+        }
+        if (status == UiStatus.recording-partially-imported) {
+            return @tr("Recording loaded for offline replay. The incomplete final entry was skipped.");
         }
         if (status == UiStatus.recording-file-too-large) {
             return @tr("The recording exceeds the 16 MiB import limit");

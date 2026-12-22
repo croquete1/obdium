@@ -1,6 +1,8 @@
 mod diagnostic_view;
 mod ports;
 mod preferences;
+#[cfg(test)]
+mod recording;
 mod replay_worker;
 mod visual_evidence;
 
@@ -323,6 +325,16 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     {
         return Err(io::Error::other("PT-PT dynamic status smoke failed"));
     }
+    ui.set_recording_status_key(UiStatus::RecordingPartiallyImported);
+    if ui.get_recording_filter_label().as_str() != "Gravações em JSON e JSON Lines"
+        || ui.get_recording_status().as_str()
+        != "Gravação carregada para reprodução offline. O último registo estava incompleto e foi ignorado."
+    {
+        return Err(io::Error::other(
+            "PT-PT partial recording status smoke failed",
+        ));
+    }
+    ui.set_recording_status_key(UiStatus::RecordingImported);
     ui.set_native_status_key(UiStatus::NativeUnresolvedLiveScale);
     if ui.get_native_status().as_str()
         != "A medição está indisponível até ser verificada a escala específica da ECU."
@@ -388,6 +400,15 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
             != "Entries with empty response: 1"
     {
         return Err(io::Error::other("English dynamic status smoke failed"));
+    }
+    ui.set_recording_status_key(UiStatus::RecordingPartiallyImported);
+    if ui.get_recording_filter_label().as_str() != "JSON and JSON Lines recordings"
+        || ui.get_recording_status().as_str()
+            != "Recording loaded for offline replay. The incomplete final entry was skipped."
+    {
+        return Err(io::Error::other(
+            "English partial recording status smoke failed",
+        ));
     }
     ui.set_native_status_key(UiStatus::NativeUnresolvedLiveScale);
     if ui.get_native_status().as_str()
@@ -1906,7 +1927,12 @@ fn render_recording_summary(ui: &PreviewWindow, summary: Option<ReplaySummary>, 
 fn render_replay_event(ui: &PreviewWindow, event: ReplayEvent) {
     match event {
         ReplayEvent::Ready(Ok(summary)) => {
-            render_recording_summary(ui, Some(summary), UiStatus::RecordingImported);
+            let status = if summary.incomplete_final_entry {
+                UiStatus::RecordingPartiallyImported
+            } else {
+                UiStatus::RecordingImported
+            };
+            render_recording_summary(ui, Some(summary), status);
             ui.set_recording_replay_available(true);
             ui.set_recording_replay_pending(false);
             ui.set_recording_replay_status_key(UiStatus::RecordingReplayReady);
@@ -3022,7 +3048,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return;
         };
         let selected_file = rfd::FileDialog::new()
-            .add_filter("JSON preferences", &["json"])
+            .add_filter(ui.get_preferences_filter_label().as_str(), &["json"])
             .pick_file();
         let Some(path) = selected_file else {
             return;
@@ -3076,7 +3102,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return;
         }
         let Some(path) = rfd::FileDialog::new()
-            .add_filter("JSON recordings", &["json"])
+            .add_filter(ui.get_recording_filter_label().as_str(), &["json", "jsonl"])
             .pick_file()
         else {
             return;

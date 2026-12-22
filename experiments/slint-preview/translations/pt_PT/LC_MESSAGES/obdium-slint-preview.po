@@ -185,6 +185,9 @@ msgstr "A carregar a gravação selecionada em modo offline"
 msgid "Recording loaded for offline replay"
 msgstr "Gravação carregada para reprodução offline"
 
+msgid "Recording loaded for offline replay. The incomplete final entry was skipped."
+msgstr "Gravação carregada para reprodução offline. O último registo estava incompleto e foi ignorado."
+
 msgid "The recording exceeds the 16 MiB import limit"
 msgstr "A gravação excede o limite de importação de 16 MiB"
 
@@ -907,3 +910,9 @@ msgstr "Amostras por ordem de leitura (não por tempo decorrido)."
 
 msgid "Navigation shortcuts: Ctrl+1 to Ctrl+6"
 msgstr "Atalhos de navegação: Ctrl+1 a Ctrl+6"
+
+msgid "JSON preferences"
+msgstr "Preferências em JSON"
+
+msgid "JSON and JSON Lines recordings"
+msgstr "Gravações em JSON e JSON Lines"
