@@ -239,6 +239,22 @@ export enum OemRowKind {
     no-reply,
 }
 
+export struct PreferenceSummary {
+    loaded: bool,
+    save-dtcs: bool,
+    auto-check-codes: bool,
+    hide-notifications: bool,
+    show-partial-vin: bool,
+    delete-logs-on-exit: bool,
+    auto-connect: bool,
+    speed: string,
+    distance: string,
+    temperature: string,
+    torque: string,
+    pressure: string,
+    flow-rate: string,
+}
+
 export struct OemRow {
     kind: OemRowKind,
     label: string,
@@ -396,7 +412,16 @@ export component PreviewWindow inherits Window {
     in property <bool> preferences-backup-available: false;
     in property <UiStatus> preferences-status-key: UiStatus.preferences-storage-unavailable;
     out property <string> preferences-status: preferences-status-text(root.preferences-status-key);
-    in property <string> preferences-detail: "";
+    in property <PreferenceSummary> preference-summary;
+    pure function preference-answer(value: bool) -> string {
+        return value ? @tr("yes") : @tr("no");
+    }
+    out property <string> preferences-detail: !root.preference-summary.loaded ? "" :
+        @tr("Save DTCs: {}. Check codes automatically: {}.", root.preference-answer(root.preference-summary.save-dtcs), root.preference-answer(root.preference-summary.auto-check-codes)) + "\n" +
+        @tr("Hide notifications: {}. Show partial VIN: {}. Delete logs on exit: {}.", root.preference-answer(root.preference-summary.hide-notifications), root.preference-answer(root.preference-summary.show-partial-vin), root.preference-answer(root.preference-summary.delete-logs-on-exit)) + "\n" +
+        @tr("Units: speed {}, distance {}, temperature {}, torque {}, pressure {}, flow rate {}.", root.preference-summary.speed, root.preference-summary.distance, root.preference-summary.temperature, root.preference-summary.torque, root.preference-summary.pressure, root.preference-summary.flow-rate) + "\n" +
+        @tr("Speed and temperature units apply to native values and charts. Other imported settings remain informational.") + "\n" +
+        @tr("Legacy auto-connect requested: {}. Native auto-connect remains disabled. Connection settings are stored locally. The serial port is hidden.", root.preference-answer(root.preference-summary.auto-connect));
     in-out property <bool> restore-preferences-confirmed: false;
     in property <bool> recording-import-available: false;
     in property <UiStatus> recording-status-key: UiStatus.recording-not-imported;

@@ -313,6 +313,45 @@ fn verify_observation_labels(ui: &PreviewWindow, language: UiLanguage) -> io::Re
     Ok(())
 }
 
+fn verify_preference_translations(ui: &PreviewWindow) -> io::Result<()> {
+    ui.set_preference_summary(PreferenceSummary {
+        loaded: true,
+        save_dtcs: true,
+        auto_connect: true,
+        speed: "mph".into(),
+        pressure: "PSI".into(),
+        ..Default::default()
+    });
+    for (language, diagnostics, safety) in [
+        (
+            UiLanguage::PortuguesePortugal,
+            "Guardar DTC: sim. Verificar códigos automaticamente: não.",
+            "A ligação automática na aplicação nativa continua desativada.",
+        ),
+        (
+            UiLanguage::English,
+            "Save DTCs: yes. Check codes automatically: no.",
+            "Native auto-connect remains disabled.",
+        ),
+    ] {
+        apply_ui_language(ui, language).map_err(io::Error::other)?;
+        let text = ui.get_preferences_detail();
+        if ![diagnostics, safety, "mph", "PSI"]
+            .iter()
+            .all(|part| text.contains(*part))
+        {
+            return Err(io::Error::other(
+                "Preference summary language switch failed",
+            ));
+        }
+    }
+    ui.set_preference_summary(PreferenceSummary::default());
+    if !ui.get_preferences_detail().is_empty() {
+        return Err(io::Error::other("Stale preference summary"));
+    }
+    Ok(())
+}
+
 fn verify_demo_translations(ui: &PreviewWindow) -> io::Result<()> {
     use session::Observation;
     render_demo_preview(ui, true);
@@ -1966,7 +2005,7 @@ fn render_preferences(
         ui.set_preferences_import_available(false);
         ui.set_preferences_backup_available(false);
         ui.set_preferences_status_key(UiStatus::PreferencesStorageUnavailable);
-        ui.set_preferences_detail("".into());
+        ui.set_preference_summary(PreferenceSummary::default());
         return;
     };
 
@@ -1979,19 +2018,28 @@ fn render_preferences(
         }
         Ok(None) => {
             unit_preferences.set(UnitPreferences::default());
-            (UiStatus::PreferencesSnapshotMissing, String::new())
+            (
+                UiStatus::PreferencesSnapshotMissing,
+                PreferenceSummary::default(),
+            )
         }
         Err(PreferencesError::CorruptSavedState) => {
             unit_preferences.set(UnitPreferences::default());
-            (UiStatus::PreferencesSnapshotCorrupt, String::new())
+            (
+                UiStatus::PreferencesSnapshotCorrupt,
+                PreferenceSummary::default(),
+            )
         }
         Err(_) => {
             unit_preferences.set(UnitPreferences::default());
-            (UiStatus::PreferencesReadFailed, String::new())
+            (
+                UiStatus::PreferencesReadFailed,
+                PreferenceSummary::default(),
+            )
         }
     };
     ui.set_preferences_status_key(status);
-    ui.set_preferences_detail(detail.into());
+    ui.set_preference_summary(detail);
 }
 
 fn preferences_error_status(error: PreferencesError) -> UiStatus {
@@ -3200,6 +3248,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             UiLanguage::PortuguesePortugal,
             "Pré-visualização da migração da aplicação desktop nativa",
         )?;
+        verify_preference_translations(&ui)?;
         verify_demo_translations(&ui)?;
         verify_forget_status_translations(&ui)?;
         verify_bundled_status_translations(&ui)?;
@@ -3327,7 +3376,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let Some(store) = callback_preferences_store.as_ref() else {
             ui.set_preferences_status_key(UiStatus::PreferencesStorageUnavailable);
-            ui.set_preferences_detail("".into());
+            ui.set_preference_summary(PreferenceSummary::default());
             return;
         };
         let selected_file = rfd::FileDialog::new()
@@ -3340,7 +3389,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Ok(_) => render_preferences(&ui, Some(store), true, &callback_unit_preferences),
             Err(error) => {
                 ui.set_preferences_status_key(preferences_error_status(error));
-                ui.set_preferences_detail("".into());
+                ui.set_preference_summary(PreferenceSummary::default());
             }
         }
     });
@@ -3358,7 +3407,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ui.set_restore_preferences_confirmed(false);
         let Some(store) = callback_preferences_store.as_ref() else {
             ui.set_preferences_status_key(UiStatus::PreferencesStorageUnavailable);
-            ui.set_preferences_detail("".into());
+            ui.set_preference_summary(PreferenceSummary::default());
             return;
         };
         match store.restore_backup() {

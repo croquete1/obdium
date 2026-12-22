@@ -37,3 +37,7 @@ State: IN_PROGRESS (partial). Issue: #161. Stacked on #167.
 ## F22.06 · Demonstração Slint · IN_PROGRESS
 
 [PR #168](https://github.com/croquete1/obdium/pull/168) · [#26](https://github.com/croquete1/obdium/issues/26#issuecomment-7969337190). A demonstração recebe o estado da amostra e a sequência separadamente. A mudança de idioma atualiza a indicação de simulação, as rotações e as respostas por ECU sem nova leitura. A pré-visualização usa as mesmas linhas da apresentação em tempo real. O teste bilingue distingue zero de ausência de resposta e verifica a remoção da identidade da amostra quando esta deixa de estar disponível. Windows passou 582 testes core, 89 Slint, Clippy, rustfmt e smoke bilingue. Linux offline passou 94 testes Python. Pendentes CI do novo SHA, acessibilidade nativa e revisão independente. Sem hardware.
+
+## F22.06 · Preferências importadas · IN_PROGRESS
+
+[PR #168](https://github.com/croquete1/obdium/pull/168) · [#26](https://github.com/croquete1/obdium/issues/26#issuecomment-7969533807). O resumo em inglês fixo passou a usar o catálogo Slint. A mudança PT-PT/EN preserva as unidades e distingue o pedido de ligação automática da aplicação anterior da ligação nativa desativada. O modelo exclui a porta série. O teste nativo verifica a mudança de idioma e a remoção de dados obsoletos. Windows passou 89 testes Slint, rustfmt, Clippy e smoke. Linux offline passou 94 testes Python. Sem hardware. CI remota e revisão pendentes.

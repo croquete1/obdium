@@ -1129,3 +1129,24 @@ msgstr "{} rpm (simulação)"
 
 msgid "Synthetic sample #{}"
 msgstr "Amostra sintética n.º {}"
+
+msgid "yes"
+msgstr "sim"
+
+msgid "no"
+msgstr "não"
+
+msgid "Save DTCs: {}. Check codes automatically: {}."
+msgstr "Guardar DTC: {}. Verificar códigos automaticamente: {}."
+
+msgid "Hide notifications: {}. Show partial VIN: {}. Delete logs on exit: {}."
+msgstr "Ocultar notificações: {}. Mostrar parte do VIN: {}. Eliminar registos ao sair: {}."
+
+msgid "Units: speed {}, distance {}, temperature {}, torque {}, pressure {}, flow rate {}."
+msgstr "Unidades: velocidade {}, distância {}, temperatura {}, binário {}, pressão {}, caudal {}."
+
+msgid "Speed and temperature units apply to native values and charts. Other imported settings remain informational."
+msgstr "As unidades de velocidade e temperatura aplicam-se aos valores e gráficos da aplicação nativa. As restantes definições importadas são apenas informativas."
+
+msgid "Legacy auto-connect requested: {}. Native auto-connect remains disabled. Connection settings are stored locally. The serial port is hidden."
+msgstr "Ligação automática pedida na aplicação anterior: {}. A ligação automática na aplicação nativa continua desativada. As definições de ligação são guardadas localmente. A porta série está oculta."
