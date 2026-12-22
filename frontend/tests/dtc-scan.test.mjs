@@ -23,12 +23,12 @@ test("same code in three states keeps each status label and ECU", () => {
   assert.equal(rows[1].location, "Powertrain · ECU 7E9");
 });
 
-test("verified absence names the responding ECUs", () => {
+test("verified absence reports per-service counts without inventing a unique ECU total", () => {
   const scan = validateDtcScan({
     codes: [],
     services: [service("confirmed", "read", 2), service("pending", "read", 2), service("permanent", "read", 1)],
   });
-  assert.equal(describeDtcScan(scan).header, "DIAGNOSTIC TROUBLE CODES (0 — NONE REPORTED BY 2 ECUS)");
+  assert.equal(describeDtcScan(scan).header, "DIAGNOSTIC TROUBLE CODES (0 — NONE REPORTED; ECUS: 03=2, 07=2, 0A=1)");
 });
 
 test("a failed or unanswered service is partial, never none reported", () => {
@@ -77,4 +77,31 @@ test("hostile text stays literal data", () => {
   const [row] = describeDtcScan(scan).rows;
   assert.equal(row.name, hostile);
   assert.equal(row.description, hostile + " [CONFIRMED]");
+});
+
+
+test("service outcomes require coherent safe ECU counts", () => {
+  const invalid = [
+    service("confirmed", "read", 0),
+    service("confirmed", "read", Number.MAX_SAFE_INTEGER + 1),
+    ...["failed", "no-data", "unavailable"].map(outcome => service("confirmed", outcome, 1)),
+  ];
+  for (const entry of invalid) {
+    assert.equal(validateDtcScan({ codes: [], services: [entry, ...allRead.slice(1)] }), null);
+  }
+  const verified = { codes: [], services: allRead };
+  assert.equal(validateDtcScan(verified), verified);
+});
+
+test("every reported code needs ECU provenance consistent with the service count", () => {
+  for (const codes of [
+    [code("P0300", "confirmed", "")],
+    [code("P0300", "confirmed", " ")],
+    [code("P0300", "confirmed", "7E8"), code("P0301", "confirmed", "7E9")],
+  ]) {
+    assert.equal(validateDtcScan({ codes, services: allRead }), null);
+  }
+  const valid = { codes: [code("P0300", "confirmed"), code("P0301", "confirmed"),
+    code("P0302", "pending", "7E9")], services: allRead };
+  assert.equal(validateDtcScan(valid), valid);
 });

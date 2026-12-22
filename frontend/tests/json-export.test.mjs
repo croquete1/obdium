@@ -1,3 +1,4 @@
+import { createDtcSessionGuard, requestDtcScan } from "../scripts/dtc-session.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
@@ -246,10 +247,16 @@ test("typed DTC listener rejects malformed batches and never autosaves partial s
   };
   const header = { textContent: "old" };
   const connection = { connected: true, autoSaveCodes: true };
+  let sequence = 0;
+  const dtcSession = createDtcSessionGuard(() => (++sequence).toString(16).padStart(32, "0"));
+  dtcSession.observe({ connected: true, sessionId: "1" });
   let handler, exports = 0;
+  function deliver(payload) {
+    handler({ payload: Object.assign(payload, dtcSession.begin()) });
+  }
   runInNewContext(source.slice(helperStart, helperEnd) + "\n" + source.slice(start, end), {
     window: connection,
-    validateDtcScan, describeDtcScan,
+    dtcSession, validateDtcScan, describeDtcScan,
     listen(name, callback) {
       assert.equal(name, "update-dtcs");
       handler = callback;
@@ -275,33 +282,35 @@ test("typed DTC listener rejects malformed batches and never autosaves partial s
   const completeScan = { codes: [valid], services };
   for (const malformed of [null, {}, { ...valid, name: "" }, { ...valid, status: "unknown" },
     { ...valid, ecu: 7 }, { ...valid, description: 123 }]) {
-    handler({ payload: { codes: [valid, malformed], services } });
+    deliver({ codes: [valid, malformed], services });
     assert.equal(list.children.length, 0);
     assert.equal(header.textContent, "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)");
     assert.equal(exports, 0);
   }
   for (const payload of [[valid], { codes: [valid], services: services.slice(0, 2) },
     { codes: [{ ...valid, status: "pending" }], services: partial }]) {
-    handler({ payload });
+    deliver(payload);
     assert.equal(list.children.length, 0);
     assert.equal(header.textContent, "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)");
     assert.equal(exports, 0);
   }
-  handler({ payload: completeScan });
+  deliver({ ...completeScan });
   assert.equal(list.children.length, 1);
   assert.equal(exports, 1);
   assert.doesNotMatch(list.children[0].innerHTML, /onerror/);
   assert.match(list.children[0].querySelector("#dtc-description").textContent, /onerror/);
   assert.match(list.children[0].querySelector("#dtc-location").textContent, /7E8/);
-  handler({ payload: { codes: [valid], services: partial } });
+  deliver({ codes: [valid], services: partial });
   assert.equal(list.children.length, 1);
   assert.match(header.textContent, /PARTIAL: PENDING NO DATA/);
   assert.equal(exports, 1);
   handler({ payload: null });
+  assert.equal(list.children.length, 1);
+  deliver({});
   assert.equal(list.children.length, 0);
   assert.equal(exports, 1);
   connection.connected = false;
-  handler({ payload: completeScan });
+  deliver({ ...completeScan });
   assert.equal(list.children.length, 0);
   assert.equal(exports, 1);
 });
@@ -372,7 +381,11 @@ test("production connection listener invalidates a pending DTC export across rec
   const handlers = new Map();
   const writes = [];
   let choosePath;
+  let session = 0;
+  const dtcSession = createDtcSessionGuard(() => "a".repeat(32));
   const context = {
+    dtcSession, cancelDisconnectConfirmation() {},
+    requestDtcScan: (emit) => requestDtcScan(emit, dtcSession),
     dtcList,
     window: { connected: false, __TAURI__: { path: { BaseDirectory: { AppData: 14 } } } },
     document: { getElementById(id) {
@@ -399,7 +412,7 @@ test("production connection listener invalidates a pending DTC export across rec
   const status = handlers.get("connection-status");
   assert.equal(typeof status, "function");
   const connect = () => status({ payload: {
-    connected: true, serialPort: "DEMO MODE", baudRate: 0, protocol: 6, message: "fixture",
+    connected: true, sessionId: String(++session), serialPort: "DEMO MODE", baudRate: 0, protocol: 6, message: "fixture",
   } });
   addCatalogRow();
   await connect();
@@ -409,7 +422,7 @@ test("production connection listener invalidates a pending DTC export across rec
   addCatalogRow();
   pidHeader.textContent = "VIEW PIDS (1)";
   const pending = context.exportDtcs(false);
-  await status({ payload: { connected: false, message: "fixture disconnect" } });
+  await status({ payload: { connected: false, sessionId: String(session), message: "fixture disconnect" } });
   assert.equal(dtcList.childNodes.length, 0);
   assert.equal(catalogRows.length, 0);
   assert.equal(pidHeader.textContent, "VIEW PIDS (UNAVAILABLE)");

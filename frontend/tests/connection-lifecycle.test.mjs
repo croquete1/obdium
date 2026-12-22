@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { createTrackerRegistry, runConnectionQueries } from "../scripts/connection-lifecycle.mjs";
 import { validateDtcScan, describeDtcScan } from "../scripts/dtc-scan.mjs";
+import { createDtcSessionGuard } from "../scripts/dtc-session.mjs";
 
 test("a late listener registration is disposed and cannot replace its successor", () => {
   const registry = createTrackerRegistry();
@@ -155,28 +156,40 @@ test("actual status handler re-enables connection controls after failed connecti
   const end = source.indexOf('listen("update-pids",', start);
   assert.ok(start >= 0 && end > start);
   for (const connected of [false, true]) {
-    const notices = [];
-    const connectButton = { disabled: true };
-    const disconnectButton = { disabled: !connected };
+    const fixture = connected ? disconnectFixture(async () => {}) : null;
+    const notices = fixture?.notices ?? [];
+    const connectButton = fixture?.connectButton ?? { disabled: true };
+    const disconnectButton = fixture?.disconnectButton ?? { disabled: true };
     const recordResponses = { disabled: false };
     const replayResponses = { disabled: false };
     const demoStatus = { style: { display: "flex" } };
     const connectionLabel = { textContent: "" };
     const connectionIcon = { src: "" };
     const status = { textContent: "" };
-    const window = { connected };
+    const window = fixture?.window ?? { connected };
+    const dtcSession = fixture?.dtcSession ?? createDtcSessionGuard();
+    if (fixture) {
+      dtcSession.observe({ connected: true, sessionId: "2" });
+      await fixture.disconnect();
+      assert.equal(fixture.timers.size, 1);
+    }
+    let cancelled = 0;
     let stopped = 0;
     let handler;
     const dtcList = { children: ["stale row"], replaceChildren() { this.children = []; } };
     const dtcHeader = { textContent: "DIAGNOSTIC TROUBLE CODES (1)" };
     const elements = { "dtc-list": dtcList, "dtc-header": dtcHeader };
     runInNewContext(source.slice(start, end), {
-      window, connectButton, disconnectButton, recordResponses, replayResponses,
+      window, dtcSession, connectButton, disconnectButton, recordResponses, replayResponses,
       demoStatus, connectionLabel, connectionIcon,
       document: {
         getElementById: (id) => elements[id] ?? ({ ...status, replaceChildren() {}, querySelectorAll: () => [] }),
       },
       replaceReadinessSnapshot() {},
+      cancelDisconnectConfirmation() {
+        cancelled++;
+        fixture?.cancelConfirmation();
+      },
       stopGraphTracking() { stopped++; },
       addNotification: (...args) => notices.push(args),
       listen(name, callback) {
@@ -185,7 +198,16 @@ test("actual status handler re-enables connection controls after failed connecti
       },
     });
     assert.equal(typeof handler, "function");
-    await handler({ payload: { connected: false, message: "Connection ended" } });
+    if (fixture) {
+      await handler({ payload: { connected: false, sessionId: "1", message: "Old session" } });
+      await handler({ payload: { connected: true, sessionId: "2", message: "Duplicate" } });
+      assert.equal(cancelled, 0);
+      assert.equal(fixture.timers.size, 1);
+      assert.equal(window.connected, true);
+    }
+    await handler({ payload: { connected: false, sessionId: connected ? "2" : null, message: "Connection ended" } });
+    assert.equal(cancelled, 1);
+    if (fixture) assert.equal(fixture.timers.size, 0);
     assert.equal(window.connected, false);
     assert.equal(connectButton.disabled, false);
     assert.equal(disconnectButton.disabled, true);
@@ -268,30 +290,49 @@ function disconnectFixture(emit) {
   const connectButton = { disabled: true };
   const disconnectButton = { disabled: false };
   const notices = [];
+  const dtcSession = createDtcSessionGuard();
+  dtcSession.observe({ connected: true, sessionId: "1" });
+  const timers = new Map();
+  let nextTimer = 0;
   const context = {
-    window, connectButton, disconnectButton, emit,
+    window, connectButton, disconnectButton, emit, dtcSession,
+    setTimeout: (callback, delay) => {
+      const id = ++nextTimer;
+      timers.set(id, { callback, delay });
+      return id;
+    },
+    clearTimeout: id => timers.delete(id),
     addNotification: (...args) => notices.push(args),
     console: { error() {} },
   };
   runInNewContext(
-    source.slice(start, end).replaceAll("export async function", "async function") +
-      "\nthis.connectElm = connectElm; this.disconnectElm = disconnectElm;",
+    source.slice(start, end).replaceAll("export async function", "async function")
+      .replaceAll("export function", "function") +
+      "\nthis.connectElm = connectElm; this.disconnectElm = disconnectElm; this.cancelDisconnectConfirmation = cancelDisconnectConfirmation;",
     context,
   );
   return {
     connect: context.connectElm, disconnect: context.disconnectElm,
-    window, connectButton, disconnectButton, notices,
+    window, connectButton, disconnectButton, notices, dtcSession, timers,
+    cancelConfirmation: context.cancelDisconnectConfirmation,
+    expireConfirmation() {
+      assert.equal(timers.size, 1);
+      const [id, timer] = timers.entries().next().value;
+      assert.equal(timer.delay, 30_000);
+      timers.delete(id);
+      timer.callback();
+    },
   };
 }
 
 test("disconnect rejection restores retry controls without claiming disconnection", async () => {
   const events = [];
-  const fixture = disconnectFixture(async (event) => {
-    events.push(event);
+  const fixture = disconnectFixture(async (event, sessionId) => {
+    events.push([event, sessionId]);
     throw new Error("IPC rejected");
   });
   await fixture.disconnect();
-  assert.deepEqual(events, ["disconnect-elm"]);
+  assert.deepEqual(events, [["disconnect-elm", "1"]]);
   assert.equal(fixture.window.connected, true);
   assert.equal(fixture.connectButton.disabled, true);
   assert.equal(fixture.disconnectButton.disabled, false);
@@ -301,14 +342,14 @@ test("disconnect rejection restores retry controls without claiming disconnectio
 test("successful disconnect dispatch waits for backend and blocks duplicates", async () => {
   const events = [];
   let resolveDispatch;
-  const fixture = disconnectFixture((event) => {
-    events.push(event);
+  const fixture = disconnectFixture((event, sessionId) => {
+    events.push([event, sessionId]);
     return new Promise((resolve) => { resolveDispatch = resolve; });
   });
   const pending = fixture.disconnect();
   assert.equal(fixture.disconnectButton.disabled, true);
   await fixture.disconnect();
-  assert.deepEqual(events, ["disconnect-elm"]);
+  assert.deepEqual(events, [["disconnect-elm", "1"]]);
   resolveDispatch();
   await pending;
   assert.equal(fixture.window.connected, true);
@@ -339,6 +380,7 @@ test("late disconnect rejection cannot unlock a newer session's pending disconne
   fixture.window.connected = false;
   await fixture.connect("38400", "COM2", "0");
   fixture.window.connected = true;
+  fixture.dtcSession.observe({ connected: true, sessionId: "2" });
   fixture.disconnectButton.disabled = false;
   const current = fixture.disconnect();
   rejects[0](new Error("old request rejected"));
@@ -349,6 +391,99 @@ test("late disconnect rejection cannot unlock a newer session's pending disconne
   await current;
   assert.equal(fixture.disconnectButton.disabled, false);
   assert.equal(fixture.notices.length, 1);
+});
+
+test("disconnect without an accepted session never dispatches", async () => {
+  const fixture = disconnectFixture(() => assert.fail("unexpected disconnect"));
+  fixture.dtcSession.observe({ connected: false, sessionId: "1" });
+  await fixture.disconnect();
+  assert.equal(fixture.disconnectButton.disabled, false);
+});
+
+test("late disconnect rejection cannot unlock a replacement without a new connect attempt", async () => {
+  const events = [];
+  const rejects = [];
+  const fixture = disconnectFixture((event, sessionId) => {
+    events.push([event, sessionId]);
+    return new Promise((_, reject) => rejects.push(reject));
+  });
+  const old = fixture.disconnect();
+  fixture.dtcSession.observe({ connected: true, sessionId: "2" });
+  fixture.disconnectButton.disabled = false;
+  const current = fixture.disconnect();
+  assert.deepEqual(events, [["disconnect-elm", "1"], ["disconnect-elm", "2"]]);
+  rejects[0](new Error("old rejection"));
+  await old;
+  assert.equal(fixture.disconnectButton.disabled, true);
+  assert.equal(fixture.notices.length, 0);
+  rejects[1](new Error("current rejection"));
+  await current;
+  assert.equal(fixture.disconnectButton.disabled, false);
+  assert.equal(fixture.notices.length, 1);
+});
+
+test("missing disconnect confirmation unlocks only a manual retry", async () => {
+  const events = [];
+  const fixture = disconnectFixture(async (event, id) => events.push([event, id]));
+  await fixture.disconnect();
+  assert.equal(fixture.disconnectButton.disabled, true);
+  fixture.expireConfirmation();
+  assert.equal(fixture.window.connected, true);
+  assert.equal(fixture.connectButton.disabled, true);
+  assert.equal(fixture.disconnectButton.disabled, false);
+  assert.equal(fixture.notices[0][0], "DISCONNECTION NOT CONFIRMED");
+  assert.deepEqual(events, [["disconnect-elm", "1"]]);
+  await fixture.disconnect();
+  assert.deepEqual(events, [["disconnect-elm", "1"], ["disconnect-elm", "1"]]);
+  assert.equal(fixture.timers.size, 1);
+});
+
+test("late dispatch rejection after deadline cannot unlock a retry of the same session", async () => {
+  const rejects = [];
+  const fixture = disconnectFixture(() => new Promise((_, reject) => rejects.push(reject)));
+  const first = fixture.disconnect();
+  fixture.expireConfirmation();
+  const second = fixture.disconnect();
+  rejects[0](new Error("late rejection"));
+  await first;
+  assert.equal(fixture.disconnectButton.disabled, true);
+  assert.equal(fixture.notices.length, 1);
+  assert.equal(fixture.timers.size, 1);
+  rejects[1](new Error("current rejection"));
+  await second;
+  assert.equal(fixture.disconnectButton.disabled, false);
+  assert.equal(fixture.notices.length, 2);
+  assert.equal(fixture.timers.size, 0);
+});
+
+test("accepted connection transition cancels the outstanding deadline", async () => {
+  const fixture = disconnectFixture(async () => {});
+  await fixture.disconnect();
+  const timer = fixture.timers.values().next().value;
+  fixture.dtcSession.observe({ connected: false, sessionId: "1" });
+  fixture.window.connected = false;
+  fixture.cancelConfirmation();
+  assert.equal(fixture.timers.size, 0);
+  // Even a callback already queued before cancellation is harmless.
+  timer.callback();
+  assert.equal(fixture.disconnectButton.disabled, true);
+  assert.equal(fixture.notices.length, 0);
+  const source = readFileSync(new URL("../scripts/events.js", import.meta.url), "utf8");
+  assert.match(source, /if \(transition === "ignore" \|\| transition === "duplicate"\) return;\s*cancelDisconnectConfirmation\(\);/);
+});
+
+test("stale deadline cannot modify a replacement session", async () => {
+  const fixture = disconnectFixture(async () => {});
+  await fixture.disconnect();
+  const old = fixture.timers.values().next().value;
+  fixture.dtcSession.observe({ connected: true, sessionId: "2" });
+  fixture.cancelConfirmation();
+  fixture.disconnectButton.disabled = false;
+  await fixture.disconnect();
+  old.callback();
+  assert.equal(fixture.disconnectButton.disabled, true);
+  assert.equal(fixture.notices.length, 0);
+  assert.equal(fixture.timers.size, 1);
 });
 
 test("notification messages are rendered as literal text, not HTML", () => {
@@ -521,10 +656,16 @@ test("typed DTC rendering failure invalidates the previous batch and permits rec
   const failure = new Error("synthetic row construction failure");
   let created = 0;
   let failAt = -1;
+  let sequence = 0;
+  const dtcSession = createDtcSessionGuard(() => (++sequence).toString(16).padStart(32, "0"));
+  dtcSession.observe({ connected: true, sessionId: "1" });
   let handler;
+  function deliver(scan) {
+    handler({ payload: { ...scan, ...dtcSession.begin() } });
+  }
   runInNewContext(source.slice(helper, helperEnd) + "\n" + source.slice(start, end), {
     window: { connected: true, autoSaveCodes: true },
-    validateDtcScan, describeDtcScan,
+    dtcSession, validateDtcScan, describeDtcScan,
     document: {
       getElementById: id => id === "dtc-list" ? list : header,
       createElement() {
@@ -548,13 +689,13 @@ test("typed DTC rendering failure invalidates the previous batch and permits rec
     ({ service, outcome: "read", ecus: 1, detail: "" }));
   const payload = { codes: [code, { ...code, name: "P0124" }], services };
 
-  handler({ payload: { codes: [code], services } });
+  deliver({ codes: [code], services });
   assert.equal(rows.length, 1);
   assert.deepEqual(exports, [true]);
 
   // A failure in the second row must invalidate even an older valid snapshot.
   failAt = created + 2;
-  assert.doesNotThrow(() => handler({ payload }));
+  assert.doesNotThrow(() => deliver(payload));
   assert.equal(rows.length, 0);
   assert.equal(header.textContent, "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)");
   assert.deepEqual(exports, [true]);
@@ -563,16 +704,16 @@ test("typed DTC rendering failure invalidates the previous batch and permits rec
   assert.deepEqual(notices.at(-1), ["TROUBLE CODES", "Could not display the trouble code result."]);
 
   failAt = -1;
-  handler({ payload });
+  deliver(payload);
   assert.equal(rows.length, 2);
   assert.equal(header.textContent, "DIAGNOSTIC TROUBLE CODES (2)");
   assert.equal(rows[1].querySelector("#dtc-location").textContent, "Powertrain · ECU 7E8");
   assert.deepEqual(exports, [true, true]);
 
   // Verified absence is displayable but must not overwrite an existing log.
-  handler({ payload: { codes: [], services } });
+  deliver({ codes: [], services });
   assert.equal(rows.length, 0);
-  assert.equal(header.textContent, "DIAGNOSTIC TROUBLE CODES (0 — NONE REPORTED BY 1 ECU)");
+  assert.equal(header.textContent, "DIAGNOSTIC TROUBLE CODES (0 — NONE REPORTED; ECUS: 03=1, 07=1, 0A=1)");
   assert.deepEqual(exports, [true, true]);
   assert.equal(errors.length, 1);
 });
