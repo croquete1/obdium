@@ -253,3 +253,91 @@ test("a chart redraw failure cannot interrupt disconnect cleanup", () => {
     assert.deepEqual(Array.from(chart.data.datasets[0].data), []);
   }
 });
+
+for (const stage of ["selection", "tick", "resize", "disconnect", "pending", "disposed"]) {
+  test(`chart failure during ${stage} isolates the failed canvas and releases tracking`, async () => {
+    const read = file => readFileSync(new URL("../scripts/" + file, import.meta.url), "utf8");
+    const bootstrap = read("bootstrap.js");
+    const source = read("features.js");
+    const nodes = new Map();
+    const timers = new Set();
+    const listeners = new Set();
+    let resize;
+    let fail = false;
+    const window = {
+      connected: true,
+      __TAURI__: { event: {} },
+      addEventListener(name, callback) {
+        assert.equal(name, "resize");
+        resize = callback;
+      },
+    };
+    class Chart {
+      static getChart(id) { return window.charts[id]; }
+      constructor(id, config) {
+        this.id = id;
+        this.config = config;
+        this.options = config.options;
+        this.data = config.data;
+      }
+      update() {
+        if (fail && this.id === "chart1") throw new Error("render failed");
+      }
+      resize() { this.update(); }
+      destroy() {
+        this.destroyed = true;
+        if (stage === "disposed") throw new Error("already disposed");
+      }
+    }
+    const context = {
+      Chart, window, createTrackerRegistry, createGraphSampler,
+      performance: { now: () => 1000 },
+      document: {
+        getElementById(id) {
+          if (!nodes.has(id)) nodes.set(id, { style: {}, getContext: () => id });
+          return nodes.get(id);
+        },
+      },
+      listen: async (_, callback) => {
+        listeners.add(callback);
+        return () => listeners.delete(callback);
+      },
+      setInterval(callback) { timers.add(callback); return callback; },
+      clearInterval(callback) { timers.delete(callback); },
+    };
+    window.__TAURI__.event.listen = context.listen;
+    runInNewContext(bootstrap.split("/// Search bar functionality")[0], context);
+    const start = source.indexOf("const activeTrackers = createTrackerRegistry();");
+    const end = source.indexOf("export function appendTerminalOutput", start);
+    runInNewContext(source.slice(start, end).replaceAll("export ", "") +
+      "\nthis.track = trackGraph; this.stop = stopGraphTracking;", context);
+    const failed = window.charts.chart1;
+    await context.track("chart2", "RPM", "rpm");
+    fail = stage === "selection";
+    const registration = context.track("chart1", "RPM", "rpm");
+    if (stage === "pending") {
+      fail = true;
+      resize();
+    }
+    await registration;
+    fail = true;
+    if (stage === "disposed") failed.config = null;
+    if (stage === "resize") resize();
+    if (stage === "tick" || stage === "disposed") {
+      for (const tick of timers) tick();
+    }
+    if (stage === "disconnect") context.stop();
+    assert.equal(failed.destroyed, true);
+    assert.equal(nodes.get("chart1-selected").disabled, true);
+    assert.equal(nodes.get("chart1").style.visibility, "hidden");
+    assert.match(nodes.get("graphs-status").textContent, /UNAVAILABLE/);
+    assert.ok(window.charts.chart2);
+    await context.track("chart1", "RPM", "rpm");
+    resize();
+    const remaining = stage === "disconnect" ? 0 : 1;
+    assert.equal(timers.size, remaining);
+    assert.equal(listeners.size, remaining);
+    context.stop();
+    assert.equal(timers.size + listeners.size, 0);
+  });
+}
