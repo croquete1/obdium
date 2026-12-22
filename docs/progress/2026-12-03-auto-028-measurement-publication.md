@@ -29,7 +29,7 @@ unchanged here to avoid breaking graph selection and historical data.
 Migrate semantic labels separately, preserve stable IDs and mark old
 rounded samples as historical rather than reconstructing them.
 Do not infer AFR from lambda without fuel-specific stoichiometry.
-#104 already implements detached profile-specific ratio/voltage/current
+PR #104 already implements detached profile-specific ratio/voltage/current
 scaling; #124 adds scale-evidence contracts for MAP/MAF. No duplicate
 decoder or new automatic probes. Physical sensor topology and native
 live activation remain gated.
