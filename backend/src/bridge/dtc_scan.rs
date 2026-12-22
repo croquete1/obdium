@@ -3,7 +3,7 @@
 
 use obdium::diagnostics::{DtcStatus, TroubleCode};
 use obdium::dtc_transaction::{DtcReadError, DtcService, EcuDtcReply};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Services in the order they are requested.
 pub(super) const SCAN_SERVICES: [DtcService; 3] = [
@@ -39,6 +39,66 @@ pub(super) struct ServiceOutcome {
 pub(super) struct DtcScan {
     pub codes: Vec<DtcRow>,
     pub services: Vec<ServiceOutcome>,
+}
+
+/// Opaque request identity is used for correlation, not authorization.
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct DtcRequest {
+    pub session_id: String,
+    pub request_id: String,
+}
+
+impl DtcRequest {
+    pub(super) fn parse(payload: &str) -> Option<(u64, Self)> {
+        if payload.len() > 256 {
+            return None;
+        }
+        let request: Self = serde_json::from_str(payload).ok()?;
+        let session_id = request.session_id.parse::<u64>().ok()?;
+        if session_id == 0
+            || request.session_id != session_id.to_string()
+            || request.request_id.len() != 32
+            || request.request_id == "00000000000000000000000000000000"
+            || !request
+                .request_id
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        {
+            return None;
+        }
+        Some((session_id, request))
+    }
+}
+
+/// Reject duplicate or reordered IPC delivery before it replaces pending work.
+/// Session IDs are allocated by the backend; request IDs are ordered by the
+/// issuing main WebView. Neither is authorization for vehicle I/O.
+#[derive(Default)]
+pub(super) struct DtcRequestOrder {
+    last: Option<(u64, u128)>,
+}
+
+impl DtcRequestOrder {
+    pub(super) fn accept(&mut self, session_id: u64, request: &DtcRequest) -> bool {
+        let Ok(request_id) = u128::from_str_radix(&request.request_id, 16) else {
+            return false;
+        };
+        let next = (session_id, request_id);
+        if session_id == 0 || request_id == 0 || self.last.is_some_and(|last| next <= last) {
+            return false;
+        }
+        self.last = Some(next);
+        true
+    }
+}
+
+#[derive(Serialize, Debug, Clone)]
+pub(super) struct DtcScanEnvelope {
+    #[serde(flatten)]
+    pub request: DtcRequest,
+    #[serde(flatten)]
+    pub scan: DtcScan,
 }
 
 fn service_name(service: DtcService) -> &'static str {
@@ -122,6 +182,53 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn request_identity_is_bounded_canonical_and_required() {
+        let request_id = "00000000000000000000000000000001";
+        let payload = |session_id: &str, request_id: &str| {
+            serde_json::json!({"sessionId": session_id, "requestId": request_id}).to_string()
+        };
+        let (id, request) = DtcRequest::parse(&payload("7", request_id)).unwrap();
+        assert_eq!(id, 7);
+        assert_eq!(request.request_id, request_id);
+        for id in ["0", "07", "-1", "18446744073709551616"] {
+            assert!(DtcRequest::parse(&payload(id, request_id)).is_none());
+        }
+        for request_id in ["", "xyz", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"] {
+            assert!(DtcRequest::parse(&payload("7", request_id)).is_none());
+        }
+        assert!(DtcRequest::parse("{}").is_none());
+        assert!(DtcRequest::parse(&" ".repeat(257)).is_none());
+        let envelope = DtcScanEnvelope {
+            request,
+            scan: build_dtc_scan(Vec::new()),
+        };
+        assert_eq!(
+            serde_json::to_value(envelope).unwrap(),
+            serde_json::json!({
+                "sessionId": "7", "requestId": request_id,
+                "codes": [], "services": []
+            })
+        );
+    }
+
+    #[test]
+    fn delayed_or_duplicate_requests_cannot_replace_the_latest_work() {
+        let request = |session_id: u64, sequence: u64| DtcRequest {
+            session_id: session_id.to_string(),
+            request_id: format!("{sequence:016x}0000000000000001"),
+        };
+        let mut order = DtcRequestOrder::default();
+        assert!(order.accept(7, &request(7, 3)));
+        assert!(!order.accept(7, &request(7, 1)));
+        assert!(!order.accept(7, &request(7, 3)));
+        assert!(order.accept(7, &request(7, 4)));
+        assert!(order.accept(8, &request(8, 1)));
+        assert!(!order.accept(7, &request(7, u64::MAX)));
+        assert!(!order.accept(8, &request(8, 1)));
+        assert!(order.accept(8, &request(8, 2)));
     }
 
     #[test]

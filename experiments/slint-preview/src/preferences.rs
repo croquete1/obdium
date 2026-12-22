@@ -3,7 +3,10 @@
 //! This module never connects an adapter or performs a diagnostic operation.
 
 use obdium::scalar::{Unit, UnitPreferences};
-use serde::{Deserialize, Serialize};
+use serde::de::{
+    value::MapAccessDeserializer, DeserializeOwned, IntoDeserializer, MapAccess, Visitor,
+};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -61,6 +64,7 @@ impl std::error::Error for PreferencesError {}
 pub(crate) struct ExportedPreferences {
     format: String,
     version: u32,
+    #[serde(deserialize_with = "named_fields")]
     settings: LegacyPreferences,
 }
 
@@ -71,9 +75,11 @@ pub(crate) struct LegacyPreferences {
     auto_check_codes: bool,
     auto_connect: bool,
     hide_notifications: bool,
+    #[serde(deserialize_with = "named_fields")]
     connection_config: LegacyConnectionConfig,
     show_partial_vin: bool,
     delete_logs_on_exit: bool,
+    #[serde(deserialize_with = "named_fields")]
     unit_preferences: LegacyUnitPreferences,
 }
 
@@ -88,11 +94,17 @@ struct LegacyConnectionConfig {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct LegacyUnitPreferences {
+    #[serde(deserialize_with = "string_choice")]
     speed: LegacySpeedUnit,
+    #[serde(deserialize_with = "string_choice")]
     distance: LegacyDistanceUnit,
+    #[serde(deserialize_with = "string_choice")]
     temperature: LegacyTemperatureUnit,
+    #[serde(deserialize_with = "string_choice")]
     torque: LegacyTorqueUnit,
+    #[serde(deserialize_with = "string_choice")]
     pressure: LegacyPressureUnit,
+    #[serde(deserialize_with = "string_choice")]
     flow_rate: LegacyFlowRateUnit,
 }
 
@@ -149,7 +161,48 @@ pub(crate) enum UiLanguage {
 struct SavedUiLanguage {
     format: String,
     version: u32,
+    #[serde(deserialize_with = "string_choice")]
     language: UiLanguage,
+}
+
+// Serde also accepts positional structs and externally tagged unit variants.
+// The versioned JSON files require named objects and plain string choices.
+fn named_fields<'de, D: Deserializer<'de>, T: Deserialize<'de>>(input: D) -> Result<T, D::Error> {
+    struct Object<T>(std::marker::PhantomData<T>);
+
+    impl<'de, T: Deserialize<'de>> Visitor<'de> for Object<T> {
+        type Value = T;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a JSON object")
+        }
+
+        fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<T, M::Error> {
+            T::deserialize(MapAccessDeserializer::new(map))
+        }
+    }
+
+    input.deserialize_map(Object(std::marker::PhantomData))
+}
+
+fn string_choice<'de, D: Deserializer<'de>, T: Deserialize<'de>>(input: D) -> Result<T, D::Error> {
+    T::deserialize(String::deserialize(input)?.into_deserializer())
+}
+
+fn parse_document<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, PreferencesError> {
+    if bytes.len() as u64 > MAX_PREFERENCES_BYTES {
+        return Err(PreferencesError::TooLarge);
+    }
+    let mut input = serde_json::Deserializer::from_slice(bytes);
+    let value = named_fields(&mut input).map_err(|error| {
+        if error.classify() == serde_json::error::Category::Data {
+            PreferencesError::InvalidValues
+        } else {
+            PreferencesError::Malformed
+        }
+    })?;
+    input.end().map_err(|_| PreferencesError::Malformed)?;
+    Ok(value)
 }
 
 impl SavedUiLanguage {
@@ -162,16 +215,7 @@ impl SavedUiLanguage {
     }
 
     fn parse(bytes: &[u8]) -> Result<Self, PreferencesError> {
-        if bytes.len() as u64 > MAX_PREFERENCES_BYTES {
-            return Err(PreferencesError::TooLarge);
-        }
-        let saved: Self = serde_json::from_slice(bytes).map_err(|error| {
-            if error.classify() == serde_json::error::Category::Data {
-                PreferencesError::InvalidValues
-            } else {
-                PreferencesError::Malformed
-            }
-        })?;
+        let saved: Self = parse_document(bytes)?;
         if saved.format != UI_LANGUAGE_FORMAT || saved.version != UI_LANGUAGE_VERSION {
             return Err(PreferencesError::UnsupportedVersion);
         }
@@ -181,16 +225,7 @@ impl SavedUiLanguage {
 
 impl ExportedPreferences {
     pub(crate) fn parse(bytes: &[u8]) -> Result<Self, PreferencesError> {
-        if bytes.len() as u64 > MAX_PREFERENCES_BYTES {
-            return Err(PreferencesError::TooLarge);
-        }
-        let imported: Self = serde_json::from_slice(bytes).map_err(|error| {
-            if error.classify() == serde_json::error::Category::Data {
-                PreferencesError::InvalidValues
-            } else {
-                PreferencesError::Malformed
-            }
-        })?;
+        let imported: Self = parse_document(bytes)?;
         imported.validate()?;
         Ok(imported)
     }
@@ -718,6 +753,61 @@ mod tests {
         assert_eq!(
             fs::read(path).expect("read preserved corrupt state"),
             corrupt
+        );
+    }
+
+    #[test]
+    fn invalid_language_shapes_are_preserved_on_selection() {
+        let directory = TestDirectory::new();
+        let store = store(&directory);
+        let path = directory.0.join(UI_LANGUAGE_FILE);
+        for invalid in [
+            r#"["obdium-ui-language",1,"english"]"#,
+            r#"{"format":"obdium-ui-language","version":1,"language":{"english":null}}"#,
+            r#"{"format":"obdium-ui-language","version":1,"language":"english","language":"portuguese_portugal"}"#,
+        ] {
+            fs::write(&path, invalid).expect("write invalid language");
+            let loaded = store.load_ui_language();
+            let saved = store.save_ui_language(UiLanguage::PortuguesePortugal);
+            assert_eq!(fs::read(&path).expect("preserved file"), invalid.as_bytes());
+            assert_eq!(loaded, Err(PreferencesError::CorruptSavedState));
+            assert_eq!(saved, Err(PreferencesError::CorruptSavedState));
+        }
+    }
+
+    #[test]
+    fn preference_import_requires_named_fields() {
+        let settings = serde_json::to_value(exported_settings()).expect("valid preferences");
+        let positional = serde_json::json!([EXPORT_FORMAT, EXPORT_VERSION, settings["settings"]]);
+        assert_eq!(
+            ExportedPreferences::parse(positional.to_string().as_bytes()),
+            Err(PreferencesError::InvalidValues)
+        );
+    }
+
+    #[test]
+    fn rejects_positional_connection_tagged_units_and_trailing_documents() {
+        let valid = serde_json::to_value(exported_settings()).expect("valid preferences");
+        for (field, invalid) in [
+            (
+                "/settings/connectionConfig",
+                serde_json::json!([6, "38400", "COM4"]),
+            ),
+            (
+                "/settings/unitPreferences/speed",
+                serde_json::json!({"MilesPerHour":null}),
+            ),
+        ] {
+            let mut document = valid.clone();
+            *document.pointer_mut(field).expect("fixture field") = invalid;
+            assert_eq!(
+                ExportedPreferences::parse(document.to_string().as_bytes()),
+                Err(PreferencesError::InvalidValues)
+            );
+        }
+        assert_eq!(
+            ExportedPreferences::parse(format!("{valid} {{}}").as_bytes()),
+            Err(PreferencesError::Malformed)
         );
     }
 
