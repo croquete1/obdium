@@ -272,6 +272,28 @@ exec "$@"
                 self.assertTrue(calls[2].endswith("dpkg --configure -a"))
                 self.assertIn("apt-get install", result.stdout)
 
+    def test_wait_precedes_repair_even_when_the_lock_persists(self):
+        self.fake("sleep", '#!/bin/bash\necho "wait $1" >> "$CALL_LOG"\n')
+        for repair_status in ("0", "2"):
+            with self.subTest(repair=repair_status):
+                result = self.invoke(FAKE_MODE="install_retry", FAKE_INSTALL_STATUS="124",
+                                     FAKE_REPAIR_STATUS=repair_status, APT_ATTEMPTS="2",
+                                     APT_RETRY_DELAY="15")
+                calls = self.calls()
+                self.assertEqual(calls.count("wait 15"), 1)
+                self.assertTrue(calls[1].endswith("install -y libudev-dev"))
+                self.assertEqual(calls[2], "wait 15")
+                self.assertTrue(calls[3].endswith("dpkg --configure -a"))
+                if repair_status == "2":
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(len(calls), 4)
+                    self.assertIn("no further attempt", result.stderr)
+                else:
+                    self.assertEqual(result.returncode, 0)
+                    self.assertEqual(len(calls), 6)
+                    self.assertTrue(calls[4].endswith(" update"))
+                    self.assertTrue(calls[5].endswith("install -y libudev-dev"))
+
     def test_install_final_failure_is_not_success(self):
         for status in ("124", "137", "100"):
             with self.subTest(status=status):
