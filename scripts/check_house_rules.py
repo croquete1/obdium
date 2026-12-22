@@ -12,6 +12,36 @@ CRITERIA = (
 )
 
 
+def without_hidden_examples(policy: str) -> tuple[str, bool, bool]:
+    """Ignore fenced code and HTML comments in the policy Markdown."""
+    lines = []
+    fence = None
+    comment = False
+    for line in policy.splitlines(keepends=True):
+        match = re.match(r"^ {0,3}(`{3,}|~{3,})([^\r\n]*)", line)
+        if fence is not None:
+            if (match and match[1][0] == fence[0] and len(match[1]) >= len(fence)
+                    and not match[2].strip()):
+                fence = None
+            lines.append("\n")
+        elif not comment and match and (match[1][0] == "~" or "`" not in match[2]):
+            fence = match[1]
+            lines.append("\n")
+        else:
+            # Keep comment contents from joining visible tokens or creating
+            # artificial headings; preserve line endings and fence precedence.
+            for part in re.split(r"(<!--|-->)", line):
+                if part == "<!--":
+                    comment = True
+                if comment:
+                    lines.append(re.sub(r"[^\r\n]", " ", part))
+                    if part == "-->":
+                        comment = False
+                else:
+                    lines.append(part)
+    return "".join(lines), fence is not None, comment
+
+
 def check(root: Path) -> list[str]:
     errors = []
     documents = {}
@@ -25,7 +55,11 @@ def check(root: Path) -> list[str]:
         errors.append("CLAUDE.md must contain only @AGENTS.md and a final newline.")
 
     if "AGENTS.md" in documents:
-        policy = documents["AGENTS.md"]
+        policy, unclosed, unclosed_comment = without_hidden_examples(documents["AGENTS.md"])
+        if unclosed_comment:
+            errors.append("AGENTS.md contains an unclosed HTML comment.")
+        if unclosed:
+            errors.append("AGENTS.md contains an unclosed fenced code block.")
         if not policy.startswith("# OBDium"):
             errors.append("AGENTS.md must identify the OBDium policy.")
         if "(docs/ROADMAP.md)" not in policy:
