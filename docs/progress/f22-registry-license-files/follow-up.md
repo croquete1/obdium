@@ -85,7 +85,7 @@ Skia's root MIT text is not evidence that the bundled native Skia libraries, the
 
 - Exact upstream manifests unavailable for drm-fourcc 2.2.0 and gl_generator 0.14.0 / khronos_api 3.1.0 at the archive-indicated commits. Android's upstream mirror https://android.googlesource.com/platform/external/rust/crates/drm-fourcc/%2B/refs/tags/android-15.0.0_r11/.cargo_vcs_info.json corroborates the drm-fourcc VCS hint but does not prove the complete source or copyright notices. Continue with checksum-verified crate contents and verified upstream origins; no inferred replacement licence text.
 - skia-bindings 0.157.0 archive VCS metadata dirty/unknown; winapi-i686-pc-windows-gnu and winapi-x86_64-pc-windows-gnu 0.4.0 lack VCS metadata. All three archived hashes matched the lock. No guessed tags or inherited source claims.
-- Full exact-file review, notices and corresponding source, actual distribution composition (including native libraries, embedded fonts/assets and licensed datasets), legal/human acceptance, installation/update/recovery, Wayland and physical acceptance remain unresolved. No F22.08 or F22.09 completion. No release or cutover. 
+- Full exact-file review, notices and corresponding source, actual distribution composition (including native libraries, embedded fonts/assets and licensed datasets), legal/human acceptance, installation/update/recovery, Wayland and physical acceptance remain unresolved. No F22.08 or F22.09 completion. No release or cutover.
 
 ## 07/12 — follow-up de manifestos e notices (IN_PROGRESS)
 

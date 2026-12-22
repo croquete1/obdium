@@ -16,6 +16,7 @@ import {
 import { saveUnitPreference } from "./settings.js";
 import { getReadinessSnapshot, getReadinessSnapshotGuard } from "./readiness-state.mjs";
 import { serializeLegacyPreferences } from "./legacy-preferences-export.mjs";
+import { requestDtcScan } from "./dtc-session.mjs";
 
 // ELM connection
 // Changes when connection-status is fired
@@ -129,11 +130,15 @@ disconnectButton.addEventListener("click", disconnectElm);
 
 const dtcScanButton = document.getElementById("dtc-scan-button");
 dtcScanButton.addEventListener("click", async () => {
-  await new Promise((r) => setTimeout(r, 500));
-
-  addNotification("TROUBLE CODES", "Requested a diagnostic trouble code scan.");
-
-  emit("get-dtcs");
+  if (!window.connected) return;
+  try {
+    if (await requestDtcScan(emit)) {
+      addNotification("TROUBLE CODES", "Requested a diagnostic trouble code scan.");
+    }
+  } catch (error) {
+    addNotification("DIAGNOSTIC REQUEST FAILED", "Could not request trouble codes.");
+    console.error("DTC request failed", error);
+  }
 });
 
 const dtcLogButton = document.getElementById("dtc-log-file");
@@ -232,7 +237,7 @@ legacyPreferencesExportButton.addEventListener("click", async () => {
       legacyPreferencesExportStatus.textContent = "Export cancelled.";
       return;
     }
-    await writeFile({ path, contents });
+    await writeFile(path, new TextEncoder().encode(contents));
     legacyPreferencesExportStatus.textContent =
       "Export complete. The file contains saved connection settings and preferences, but no VIN, logs, or recordings.";
   } catch {

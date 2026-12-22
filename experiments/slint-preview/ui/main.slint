@@ -56,6 +56,7 @@ export component PreviewWindow inherits Window {
     in-out property <string> selection-status: @tr("No connection target selected");
     in-out property <int> language-index: 0;
     in property <string> language-status: "";
+    out property <string> language-label: @tr("Language");
     out property <string> localization-probe: @tr("Native desktop migration preview");
     callback prepare-connection(int, int, int);
     callback invalidate-connection-selection();
@@ -361,12 +362,12 @@ export component PreviewWindow inherits Window {
                 text: root.preferences-status;
                 wrap: word-wrap;
             }
-            Text { text: @tr("Language"); }
+            Text { text: root.language-label; }
             ComboBox {
                 model: ["English", "Português (Portugal)"];
                 current-index <=> root.language-index;
                 accessible-role: combobox;
-                accessible-label: @tr("Language");
+                accessible-label: root.language-label;
                 selected(value) => { root.select-language(self.current-index); }
             }
             Text {
