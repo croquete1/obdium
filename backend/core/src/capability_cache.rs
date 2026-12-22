@@ -143,15 +143,14 @@ impl CapabilityCache {
         let mut temporary = path.as_os_str().to_owned();
         temporary.push(format!(".{}.tmp", std::process::id()));
         let temporary = Path::new(&temporary);
-        let result = OpenOptions::new()
+        // A failed exclusive create gives us no ownership of the existing path.
+        let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(temporary)
-            .and_then(|mut file| {
-                file.write_all(&bytes)?;
-                file.sync_all()
-            })
-            .and_then(|()| fs::rename(temporary, path));
+            .open(temporary)?;
+        let written = file.write_all(&bytes).and_then(|()| file.sync_all());
+        drop(file);
+        let result = written.and_then(|()| fs::rename(temporary, path));
         if result.is_err() {
             let _ = fs::remove_file(temporary);
         }
@@ -315,6 +314,28 @@ mod tests {
         }
         let oversized = vec![b' '; MAX_FILE_BYTES as usize + 1];
         assert!(CapabilityCache::parse(&oversized).is_err());
+    }
+
+    #[test]
+    fn failed_save_preserves_the_cache_and_an_existing_temporary_file() {
+        let pid = std::process::id();
+        let folder = std::env::temp_dir().join(format!("obdium-cache-collision-{pid}"));
+        fs::create_dir(&folder).unwrap();
+        let path = folder.join("capabilities.json");
+        let temporary = folder.join(format!("capabilities.json.{pid}.tmp"));
+        let mut original = CapabilityCache::default();
+        original.compare_and_store(VIN, 6, &[ecu(&[0x0c])], 1);
+        original.save(&path).unwrap();
+        fs::write(&temporary, b"other writer").unwrap();
+
+        let result = CapabilityCache::default().save(&path);
+        let retained = fs::read(&path);
+        let pending = fs::read(&temporary);
+        fs::remove_dir_all(&folder).unwrap();
+
+        assert!(result.is_err());
+        assert_eq!(retained.unwrap(), original.to_bytes().unwrap());
+        assert_eq!(pending.unwrap(), b"other writer");
     }
 
     #[test]
