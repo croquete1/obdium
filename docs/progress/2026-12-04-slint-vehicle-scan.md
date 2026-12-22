@@ -41,3 +41,7 @@ State: IN_PROGRESS (partial). Issue: #161. Stacked on #167.
 ## F22.06 · Preferências importadas · IN_PROGRESS
 
 [PR #168](https://github.com/croquete1/obdium/pull/168) · [#26](https://github.com/croquete1/obdium/issues/26#issuecomment-7969533807). O resumo em inglês fixo passou a usar o catálogo Slint. A mudança PT-PT/EN preserva as unidades e distingue o pedido de ligação automática da aplicação anterior da ligação nativa desativada. O modelo exclui a porta série. O teste nativo verifica a mudança de idioma e a remoção de dados obsoletos. Windows passou 89 testes Slint, rustfmt, Clippy e smoke. Linux offline passou 94 testes Python. Sem hardware. CI remota e revisão pendentes.
+
+## F22.06 · Protocolos · IN_PROGRESS
+
+[PR #168](https://github.com/croquete1/obdium/pull/168) · [#26](https://github.com/croquete1/obdium/issues/26#issuecomment-7970637242). O resumo de capacidades mantinha o identificador CAN em inglês. O teste nativo PT-PT falhou antes da correção e passou com o mesmo catálogo Slint para a seleção e as capacidades. A cobertura inclui o modo automático, os nove protocolos em ambos os idiomas, a velocidade da porta independente da rede e a limpeza da seleção. Windows passou 89 testes Slint, rustfmt, Clippy e smoke. Linux offline passou 94 testes Python. Sem hardware. CI remota e revisão pendentes.

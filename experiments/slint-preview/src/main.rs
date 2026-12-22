@@ -23,7 +23,7 @@ use obdium::readiness::{ReadinessRead, ReadinessReadStatus};
 use obdium::scalar::UnitPreferences;
 use obdium::vin_transaction::VinReadStatus;
 use obdium::{RuntimePaths, OBD};
-use ports::{format_names, format_target, prepare_target, PortScan, PortScanError, ScanPoll};
+use ports::{format_names, prepare_target, selection_number, PortScan, PortScanError, ScanPoll};
 use preferences::{PreferencesError, PreferencesStore, UiLanguage};
 use recording::{RecordingImportError, RecordingSummary};
 use session::{Permit, PreviewSession, SampleDisplay};
@@ -153,8 +153,7 @@ fn slint_capability_detail_rows(
                 }
             },
             source: row.source.into(),
-            protocol_number: row.protocol_number.into(),
-            protocol_name: row.protocol_name.into(),
+            protocol_number: row.protocol_number,
             pid: match row.pid {
                 diagnostic_view::CapabilityPidName::Readiness => CapabilityPidName::Readiness,
                 diagnostic_view::CapabilityPidName::EngineLoad => CapabilityPidName::EngineLoad,
@@ -309,6 +308,55 @@ fn verify_observation_labels(ui: &PreviewWindow, language: UiLanguage) -> io::Re
                 "Observation age localization smoke failed",
             ));
         }
+    }
+    Ok(())
+}
+
+fn verify_protocol_translations(ui: &PreviewWindow) -> io::Result<()> {
+    ui.set_selection_host("COM4 · 115200 Bd".into());
+    for (language, labels) in [
+        (
+            UiLanguage::PortuguesePortugal,
+            [
+                "Automático",
+                "SAE J1850 PWM (41,6 kbit/s)",
+                "SAE J1850 VPW (10,4 kbit/s)",
+                "ISO 9141-2 (inicialização a 5 baud, 10,4 kbit/s)",
+                "ISO 14230-4 KWP (inicialização a 5 baud, 10,4 kbit/s)",
+                "ISO 14230-4 KWP (inicialização rápida, 10,4 kbit/s)",
+                "ISO 15765-4 CAN (ID de 11 bits, 500 kbit/s)",
+                "ISO 15765-4 CAN (ID de 29 bits, 500 kbit/s)",
+                "ISO 15765-4 CAN (ID de 11 bits, 250 kbit/s)",
+                "ISO 15765-4 CAN (ID de 29 bits, 250 kbit/s)",
+            ],
+        ),
+        (
+            UiLanguage::English,
+            [
+                "Automatic",
+                "SAE J1850 PWM (41.6 kbit/s)",
+                "SAE J1850 VPW (10.4 kbit/s)",
+                "ISO 9141-2 (5-baud init, 10.4 kbit/s)",
+                "ISO 14230-4 KWP (5-baud init, 10.4 kbit/s)",
+                "ISO 14230-4 KWP (fast init, 10.4 kbit/s)",
+                "ISO 15765-4 CAN (11-bit ID, 500 kbit/s)",
+                "ISO 15765-4 CAN (29-bit ID, 500 kbit/s)",
+                "ISO 15765-4 CAN (11-bit ID, 250 kbit/s)",
+                "ISO 15765-4 CAN (29-bit ID, 250 kbit/s)",
+            ],
+        ),
+    ] {
+        apply_ui_language(ui, language).map_err(io::Error::other)?;
+        for (number, label) in (0..).zip(labels) {
+            ui.set_selection_protocol(number);
+            if ui.get_selection_detail().as_str() != format!("COM4 · 115200 Bd · {label}") {
+                return Err(io::Error::other("Protocol selection localization failed"));
+            }
+        }
+    }
+    ui.set_selection_host("".into());
+    if !ui.get_selection_detail().is_empty() {
+        return Err(io::Error::other("Stale protocol selection"));
     }
     Ok(())
 }
@@ -628,16 +676,14 @@ fn verify_bundled_capability_translations(ui: &PreviewWindow) -> Result<(), io::
     observed_rows.push(diagnostic_view::CapabilityDetailRow {
         kind: diagnostic_view::CapabilityDetailKind::UnsupportedProtocol,
         source: String::new(),
-        protocol_number: String::new(),
-        protocol_name: String::new(),
+        protocol_number: -1,
         pid: diagnostic_view::CapabilityPidName::Readiness,
         status: diagnostic_view::CapabilitySupportStatus::Unknown,
     });
     observed_rows.push(diagnostic_view::CapabilityDetailRow {
         kind: diagnostic_view::CapabilityDetailKind::EcuSupport,
         source: "CAN 7EA".into(),
-        protocol_number: String::new(),
-        protocol_name: String::new(),
+        protocol_number: -1,
         pid: diagnostic_view::CapabilityPidName::VehicleSpeed,
         status: diagnostic_view::CapabilitySupportStatus::Unknown,
     });
@@ -645,8 +691,7 @@ fn verify_bundled_capability_translations(ui: &PreviewWindow) -> Result<(), io::
         vec![diagnostic_view::CapabilityDetailRow {
             kind: diagnostic_view::CapabilityDetailKind::EcuSupport,
             source: "CAN 7E8".into(),
-            protocol_number: String::new(),
-            protocol_name: String::new(),
+            protocol_number: -1,
             pid: diagnostic_view::CapabilityPidName::ManifoldAbsolutePressure,
             status: diagnostic_view::CapabilitySupportStatus::ScaleUnverified,
         }]
@@ -685,7 +730,7 @@ fn verify_bundled_capability_translations(ui: &PreviewWindow) -> Result<(), io::
     refresh_live_pid_names(ui, &live_pids);
     if ui.get_native_capability_row_zero().as_str() != "Respostas de suporte do PID 00 observadas"
         || ui.get_native_capability_row_one().as_str()
-            != "Protocolo 6: ISO 15765-4 CAN (11-bit ID, 500 kbit/s)"
+            != "Protocolo 6: ISO 15765-4 CAN (ID de 11 bits, 500 kbit/s)"
         || ui.get_native_capability_row_last().as_str()
             != "CAN 7EA: Velocidade do veículo — desconhecido"
         || ui.get_native_capability_row_penultimate().as_str()
@@ -3248,6 +3293,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             UiLanguage::PortuguesePortugal,
             "Pré-visualização da migração da aplicação desktop nativa",
         )?;
+        verify_protocol_translations(&ui)?;
         verify_preference_translations(&ui)?;
         verify_demo_translations(&ui)?;
         verify_forget_status_translations(&ui)?;
@@ -3510,7 +3556,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ui.set_port_names(ModelRc::new(VecModel::<SharedString>::default()));
         ui.set_selection_available(false);
         ui.set_selection_status_key(UiStatus::SelectionNone);
-        ui.set_selection_detail("".into());
+        ui.set_selection_host("".into());
         ui.set_port_count(0);
         ui.set_port_detail("".into());
         match PortScan::start() {
@@ -3540,7 +3586,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         if !callback_session.borrow().can_connect() {
             ui.set_selection_status_key(UiStatus::SelectionDisconnectBeforeSelect);
-            ui.set_selection_detail("".into());
+            ui.set_selection_host("".into());
             return;
         }
         let inventory = callback_inventory.borrow();
@@ -3550,13 +3596,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         match target {
             Some(target) => {
                 ui.set_selection_status_key(UiStatus::SelectionValidated);
-                ui.set_selection_detail(format_target(&target).into());
+                ui.set_selection_protocol(selection_number(target.protocol()));
+                ui.set_selection_host(
+                    format!("{} · {} Bd", target.port(), target.baud_rate()).into(),
+                );
                 *callback_prepared.borrow_mut() = Some(target);
                 ui.set_connection_ready(!ui.get_demo_active());
             }
             None => {
                 ui.set_selection_status_key(UiStatus::SelectionInvalid);
-                ui.set_selection_detail("".into());
+                ui.set_selection_host("".into());
                 ui.set_connection_ready(false);
             }
         }
@@ -3568,7 +3617,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         callback_prepared.borrow_mut().take();
         if let Some(ui) = weak.upgrade() {
             ui.set_connection_ready(false);
-            ui.set_selection_detail("".into());
+            ui.set_selection_host("".into());
         }
     });
 

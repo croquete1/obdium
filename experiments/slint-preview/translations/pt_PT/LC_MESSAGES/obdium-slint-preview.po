@@ -1150,3 +1150,30 @@ msgstr "As unidades de velocidade e temperatura aplicam-se aos valores e gráfic
 
 msgid "Legacy auto-connect requested: {}. Native auto-connect remains disabled. Connection settings are stored locally. The serial port is hidden."
 msgstr "Ligação automática pedida na aplicação anterior: {}. A ligação automática na aplicação nativa continua desativada. As definições de ligação são guardadas localmente. A porta série está oculta."
+
+msgid "SAE J1850 PWM (41.6 kbit/s)"
+msgstr "SAE J1850 PWM (41,6 kbit/s)"
+
+msgid "SAE J1850 VPW (10.4 kbit/s)"
+msgstr "SAE J1850 VPW (10,4 kbit/s)"
+
+msgid "ISO 9141-2 (5-baud init, 10.4 kbit/s)"
+msgstr "ISO 9141-2 (inicialização a 5 baud, 10,4 kbit/s)"
+
+msgid "ISO 14230-4 KWP (5-baud init, 10.4 kbit/s)"
+msgstr "ISO 14230-4 KWP (inicialização a 5 baud, 10,4 kbit/s)"
+
+msgid "ISO 14230-4 KWP (fast init, 10.4 kbit/s)"
+msgstr "ISO 14230-4 KWP (inicialização rápida, 10,4 kbit/s)"
+
+msgid "ISO 15765-4 CAN (11-bit ID, 500 kbit/s)"
+msgstr "ISO 15765-4 CAN (ID de 11 bits, 500 kbit/s)"
+
+msgid "ISO 15765-4 CAN (29-bit ID, 500 kbit/s)"
+msgstr "ISO 15765-4 CAN (ID de 29 bits, 500 kbit/s)"
+
+msgid "ISO 15765-4 CAN (11-bit ID, 250 kbit/s)"
+msgstr "ISO 15765-4 CAN (ID de 11 bits, 250 kbit/s)"
+
+msgid "ISO 15765-4 CAN (29-bit ID, 250 kbit/s)"
+msgstr "ISO 15765-4 CAN (ID de 29 bits, 250 kbit/s)"

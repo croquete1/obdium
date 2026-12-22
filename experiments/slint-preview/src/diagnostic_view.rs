@@ -1,7 +1,6 @@
 //! Diagnostic presentation independent of serial access and Slint widgets.
 //! The preview only renders explicitly labelled synthetic fixtures.
 
-use crate::ports::protocol_label;
 use obdium::adapter_connection::DtcRead;
 use obdium::custom_pid::{CustomPidEcuStatus, CustomPidRead};
 use obdium::diagnostic_worker::CapabilitySnapshot;
@@ -50,8 +49,7 @@ pub(crate) enum CapabilitySupportStatus {
 pub(crate) struct CapabilityDetailRow {
     pub kind: CapabilityDetailKind,
     pub source: String,
-    pub protocol_number: String,
-    pub protocol_name: String,
+    pub protocol_number: i32,
     pub pid: CapabilityPidName,
     pub status: CapabilitySupportStatus,
 }
@@ -825,16 +823,14 @@ fn capability_detail_rows(
     let mut rows = vec![CapabilityDetailRow {
         kind: heading,
         source: String::new(),
-        protocol_number: String::new(),
-        protocol_name: String::new(),
+        protocol_number: -1,
         pid: CapabilityPidName::Readiness,
         status: CapabilitySupportStatus::Unknown,
     }];
     rows.push(CapabilityDetailRow {
         kind: CapabilityDetailKind::Protocol,
         source: String::new(),
-        protocol_number: (snapshot.protocol as u8).to_string(),
-        protocol_name: protocol_label(snapshot.protocol).to_owned(),
+        protocol_number: i32::from(snapshot.protocol as u8),
         pid: CapabilityPidName::Readiness,
         status: CapabilitySupportStatus::Unknown,
     });
@@ -842,8 +838,7 @@ fn capability_detail_rows(
         rows.push(CapabilityDetailRow {
             kind: CapabilityDetailKind::UnsupportedProtocol,
             source: String::new(),
-            protocol_number: String::new(),
-            protocol_name: String::new(),
+            protocol_number: -1,
             pid: CapabilityPidName::Readiness,
             status: CapabilitySupportStatus::Unknown,
         });
@@ -852,8 +847,7 @@ fn capability_detail_rows(
         rows.push(CapabilityDetailRow {
             kind: CapabilityDetailKind::EcuSupport,
             source: source_text(source),
-            protocol_number: String::new(),
-            protocol_name: String::new(),
+            protocol_number: -1,
             pid: CapabilityPidName::Readiness,
             status: support_status(snapshot.reported_pid_support(source, 0x01)),
         });
@@ -861,8 +855,7 @@ fn capability_detail_rows(
             rows.push(CapabilityDetailRow {
                 kind: CapabilityDetailKind::EcuSupport,
                 source: source_text(source),
-                protocol_number: String::new(),
-                protocol_name: String::new(),
+                protocol_number: -1,
                 pid: capability_pid_name(pid),
                 status: support_status_for_pid(pid, snapshot.reported_support(source, pid)),
             });
@@ -905,8 +898,7 @@ pub(crate) fn synthetic_capability_rows() -> Vec<CapabilityDetailRow> {
         Err(_) => vec![CapabilityDetailRow {
             kind: CapabilityDetailKind::SyntheticFixtureError,
             source: String::new(),
-            protocol_number: String::new(),
-            protocol_name: String::new(),
+            protocol_number: -1,
             pid: CapabilityPidName::Readiness,
             status: CapabilitySupportStatus::Unknown,
         }],
@@ -1042,11 +1034,7 @@ mod tests {
         assert_eq!(rows.len(), 20);
         assert_eq!(rows[0].kind, CapabilityDetailKind::SyntheticHeading);
         assert_eq!(rows[1].kind, CapabilityDetailKind::Protocol);
-        assert_eq!(rows[1].protocol_number, "6");
-        assert_eq!(
-            rows[1].protocol_name,
-            "ISO 15765-4 CAN (11-bit ID, 500 kbit/s)"
-        );
+        assert_eq!(rows[1].protocol_number, 6);
         assert!(rows.iter().any(|row| {
             row.kind == CapabilityDetailKind::EcuSupport
                 && row.source == "CAN 7E8"
