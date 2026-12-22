@@ -58,6 +58,8 @@ test("write failure is propagated instead of reporting success", async () => {
 
 test("filesystem capability is limited to text writes and fixed automatic log scope", () => {
   const config = JSON.parse(readFileSync(new URL("../../backend/capabilities/migrated.json", import.meta.url), "utf8"));
+  const generated = JSON.parse(readFileSync(new URL("../../backend/gen/schemas/capabilities.json", import.meta.url), "utf8"));
+  assert.deepEqual(generated.migrated, config, "generated Tauri capability must match the export policy");
   const fsPermissions = config.permissions.filter((p) => typeof p === "string" ? p.startsWith("fs:") : p.identifier.startsWith("fs:"));
   assert.deepEqual(fsPermissions, [
     { identifier: "fs:allow-write-text-file", allow: [{ path: "$APPDATA/dtc_log.json" }] },
