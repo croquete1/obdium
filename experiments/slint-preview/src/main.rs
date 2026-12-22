@@ -59,98 +59,108 @@ fn render_session(ui: &PreviewWindow, state: &PreviewSession) {
 
 fn native_session_status(session: &DiagnosticSession) -> String {
     if let Some(failure) = session.failure() {
-        // A failure starts fail-closed cleanup; the session is closed only
-        // once the worker has stopped and the phase is Disconnected.
-        let closed = session.phase() == DiagnosticSessionPhase::Disconnected;
-        return failure_status(failure, closed);
+        let cause = failure_status(failure);
+        return match session.phase() {
+            DiagnosticSessionPhase::Disconnecting | DiagnosticSessionPhase::Stopping => {
+                closure_status(&cause, session.phase())
+            }
+            DiagnosticSessionPhase::Disconnected
+                if session.is_closing()
+                    || session.notice() == DiagnosticSessionNotice::OperationFailed =>
+            {
+                closure_status(&cause, session.phase())
+            }
+            _ => cause,
+        };
     }
     notice_status(session.notice())
 }
 
-/// Close-state suffix for failures that end the session. Never claims a
-/// closed session before shutdown has been observed.
-fn closure_status(base: &str, session_closed: bool) -> String {
-    if session_closed {
-        format!("{base} Session closed.")
-    } else {
-        format!("{base} Closing the adapter session…")
+fn begin_native_shutdown(session: &mut DiagnosticSession) -> Option<String> {
+    session.begin_shutdown();
+    (!session.close_ready()).then(|| native_session_status(session))
+}
+
+/// Report the cleanup phase without replacing the original diagnostic cause.
+fn closure_status(base: &str, phase: DiagnosticSessionPhase) -> String {
+    match phase {
+        DiagnosticSessionPhase::Disconnecting => {
+            format!("{base} Disconnecting the adapter session…")
+        }
+        DiagnosticSessionPhase::Stopping => {
+            format!("{base} Stopping the native worker…")
+        }
+        DiagnosticSessionPhase::Disconnected => format!("{base} Session closed."),
+        _ => base.to_owned(),
     }
 }
 
-fn failure_status(failure: DiagnosticSessionFailure, session_closed: bool) -> String {
-    {
-        match failure {
-            DiagnosticSessionFailure::ConnectionFailed => {
-                "Adapter connection failed; ECU communication was not established.".into()
-            }
-            DiagnosticSessionFailure::InvalidConnection => {
-                "Adapter connection request was rejected; validate the selection again.".into()
-            }
-            DiagnosticSessionFailure::AdapterUnavailable => {
-                "Selected adapter is no longer available.".into()
-            }
-            DiagnosticSessionFailure::Disconnected => {
-                "Adapter is disconnected; probe capabilities before reading.".into()
-            }
-            DiagnosticSessionFailure::ProbeRequired => {
-                "Capability probe required; no diagnostic result was accepted.".into()
-            }
-            DiagnosticSessionFailure::UnsupportedProtocol => {
-                "Native reads support classic CAN only.".into()
-            }
-            DiagnosticSessionFailure::UnsupportedMeasurement => {
-                "This ECU did not report the measurement as supported.".into()
-            }
-            DiagnosticSessionFailure::UnresolvedLiveScale => {
-                "Measurement is unavailable until its ECU-specific scale is verified.".into()
-            }
-            DiagnosticSessionFailure::NoData => {
-                "Adapter or ECU reported NO DATA; no zero value was recorded.".into()
-            }
-            DiagnosticSessionFailure::TransportFailure => closure_status(
-                "Diagnostic transport failed; the result was discarded.",
-                session_closed,
-            ),
-            DiagnosticSessionFailure::NegativeResponse { source, code } => format!(
-                "{} returned a negative response (code 0x{code:02X}); result discarded.",
-                diagnostic_view::source_text(source)
-            ),
-            DiagnosticSessionFailure::UnexpectedSource(source) => format!(
-                "Unexpected ECU {}; response rejected.",
-                diagnostic_view::source_text(source)
-            ),
-            DiagnosticSessionFailure::UnexpectedService {
-                source,
-                expected,
-                actual,
-            } => format!(
-                "{} returned service 0x{actual:02X}; expected 0x{expected:02X}. Response rejected.",
-                diagnostic_view::source_text(source)
-            ),
-            DiagnosticSessionFailure::InvalidPayload(source) => format!(
-                "{} response payload failed validation; result discarded.",
-                diagnostic_view::source_text(source)
-            ),
-            DiagnosticSessionFailure::InvalidResponse => {
-                "Diagnostic response could not be validated; result discarded.".into()
-            }
-            DiagnosticSessionFailure::TimedOut => closure_status(
-                "Diagnostic operation timed out; result discarded.",
-                session_closed,
-            ),
-            DiagnosticSessionFailure::WorkerUnavailable => {
-                "Native diagnostic worker unavailable; no result is current.".into()
-            }
-            DiagnosticSessionFailure::WorkerBusy => {
-                closure_status("Native diagnostic worker was busy.", session_closed)
-            }
-            DiagnosticSessionFailure::RequestLimitReached => {
-                "Diagnostic request limit reached; reconnect required.".into()
-            }
-            DiagnosticSessionFailure::StaleResponse => {
-                closure_status("Late or mismatched response discarded.", session_closed)
-            }
+fn failure_status(failure: DiagnosticSessionFailure) -> String {
+    match failure {
+        DiagnosticSessionFailure::ConnectionFailed => {
+            "Adapter connection failed; ECU communication was not established.".into()
         }
+        DiagnosticSessionFailure::InvalidConnection => {
+            "Adapter connection request was rejected; validate the selection again.".into()
+        }
+        DiagnosticSessionFailure::AdapterUnavailable => {
+            "Selected adapter is no longer available.".into()
+        }
+        DiagnosticSessionFailure::Disconnected => {
+            "Adapter is disconnected; probe capabilities before reading.".into()
+        }
+        DiagnosticSessionFailure::ProbeRequired => {
+            "Capability probe required; no diagnostic result was accepted.".into()
+        }
+        DiagnosticSessionFailure::UnsupportedProtocol => {
+            "Native reads support classic CAN only.".into()
+        }
+        DiagnosticSessionFailure::UnsupportedMeasurement => {
+            "This ECU did not report the measurement as supported.".into()
+        }
+        DiagnosticSessionFailure::UnresolvedLiveScale => {
+            "Measurement is unavailable until its ECU-specific scale is verified.".into()
+        }
+        DiagnosticSessionFailure::NoData => {
+            "Adapter or ECU reported NO DATA; no zero value was recorded.".into()
+        }
+        DiagnosticSessionFailure::TransportFailure => {
+            "Diagnostic transport failed; the result was discarded.".into()
+        }
+        DiagnosticSessionFailure::NegativeResponse { source, code } => format!(
+            "{} returned a negative response (code 0x{code:02X}); result discarded.",
+            diagnostic_view::source_text(source)
+        ),
+        DiagnosticSessionFailure::UnexpectedSource(source) => format!(
+            "Unexpected ECU {}; response rejected.",
+            diagnostic_view::source_text(source)
+        ),
+        DiagnosticSessionFailure::UnexpectedService {
+            source,
+            expected,
+            actual,
+        } => format!(
+            "{} returned service 0x{actual:02X}; expected 0x{expected:02X}. Response rejected.",
+            diagnostic_view::source_text(source)
+        ),
+        DiagnosticSessionFailure::InvalidPayload(source) => format!(
+            "{} response payload failed validation; result discarded.",
+            diagnostic_view::source_text(source)
+        ),
+        DiagnosticSessionFailure::InvalidResponse => {
+            "Diagnostic response could not be validated; result discarded.".into()
+        }
+        DiagnosticSessionFailure::TimedOut => {
+            "Diagnostic operation timed out; result discarded.".into()
+        }
+        DiagnosticSessionFailure::WorkerUnavailable => {
+            "Native diagnostic worker unavailable; no result is current.".into()
+        }
+        DiagnosticSessionFailure::WorkerBusy => "Native diagnostic worker was busy.".into(),
+        DiagnosticSessionFailure::RequestLimitReached => {
+            "Diagnostic request limit reached; reconnect required.".into()
+        }
+        DiagnosticSessionFailure::StaleResponse => "Late or mismatched response discarded.".into(),
     }
 }
 
@@ -186,7 +196,7 @@ fn notice_status(notice: DiagnosticSessionNotice) -> String {
             "Cancelling the operation and closing the adapter session…".into()
         }
         DiagnosticSessionNotice::WaitingForShutdown => {
-            "Waiting for the native worker to stop before closing…".into()
+            "Stopping the native worker before closing; please wait…".into()
         }
         DiagnosticSessionNotice::WorkerUnavailable => {
             "Native diagnostic worker unavailable; no result is current".into()
@@ -1658,16 +1668,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let close_weak = ui.as_weak();
     ui.window().on_close_requested(move || {
         let mut session = close_session.borrow_mut();
-        session.begin_shutdown();
-        if session.close_ready() {
-            slint::CloseRequestResponse::HideWindow
-        } else {
+        if let Some(status) = begin_native_shutdown(&mut session) {
             if let Some(ui) = close_weak.upgrade() {
-                ui.set_native_status(
-                    "Stopping the native worker before closing; please wait…".into(),
-                );
+                ui.set_native_status(status.into());
             }
             slint::CloseRequestResponse::KeepWindowShown
+        } else {
+            slint::CloseRequestResponse::HideWindow
         }
     });
 
@@ -1697,14 +1704,119 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-support"))]
 mod core_boundary_tests {
     use super::*;
     use crate::session::Observation;
+    use obdium::adapter_discovery::ConnectionTarget;
+    use obdium::diagnostic_session::DiagnosticSessionTestWorker;
+    use obdium::diagnostic_worker::{CapabilitySnapshot, DiagnosticCompletion, SubmitError};
+    use obdium::live_data::LiveReadError;
     use obdium::scalar::{Scalar, Unit};
+    use std::collections::VecDeque;
+    use std::io;
+
+    #[derive(Default)]
+    struct FailureSessionWorkerState {
+        sequence: u64,
+        submitted_requests: usize,
+        completions: VecDeque<DiagnosticCompletion>,
+        shutdown_requested: bool,
+        shutdown_complete: bool,
+    }
+
+    struct FailureSessionWorker(Rc<RefCell<FailureSessionWorkerState>>);
+
+    impl DiagnosticSessionTestWorker for FailureSessionWorker {
+        fn submit(&mut self, _request: DiagnosticRequest) -> Result<u64, SubmitError> {
+            let mut state = self.0.borrow_mut();
+            state.sequence = state
+                .sequence
+                .checked_add(1)
+                .ok_or(SubmitError::Exhausted)?;
+            state.submitted_requests += 1;
+            Ok(state.sequence)
+        }
+
+        fn poll(&mut self) -> Result<Option<DiagnosticCompletion>, SubmitError> {
+            Ok(self.0.borrow_mut().completions.pop_front())
+        }
+
+        fn begin_shutdown(&mut self) {
+            self.0.borrow_mut().shutdown_requested = true;
+        }
+
+        fn poll_shutdown(&mut self) -> io::Result<bool> {
+            Ok(self.0.borrow().shutdown_complete)
+        }
+    }
+
+    fn queue_session_result(
+        state: &Rc<RefCell<FailureSessionWorkerState>>,
+        result: DiagnosticResult,
+    ) {
+        let mut state = state.borrow_mut();
+        let sequence = state.sequence;
+        let now = Instant::now();
+        state.completions.push_back(DiagnosticCompletion {
+            sequence,
+            started: now,
+            finished: now,
+            result,
+        });
+    }
+
+    fn failure_session_waiting_for_disconnect() -> (
+        DiagnosticSession,
+        Rc<RefCell<FailureSessionWorkerState>>,
+        ConnectionTarget,
+    ) {
+        let state = Rc::new(RefCell::new(FailureSessionWorkerState::default()));
+        let factory_state = Rc::clone(&state);
+        let mut session = DiagnosticSession::with_test_worker_factory(move || {
+            Ok(Box::new(FailureSessionWorker(Rc::clone(&factory_state))))
+        });
+        let target = ConnectionTarget::test_fixture().expect("synthetic connection target");
+
+        session.connect(target.clone()).expect("connect request");
+        queue_session_result(&state, DiagnosticResult::Connect(Ok(())));
+        assert!(session.poll());
+
+        session.probe().expect("capability probe");
+        let capabilities =
+            CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 18 00 00")
+                .expect("synthetic CAN capability evidence");
+        queue_session_result(&state, DiagnosticResult::Probe(Ok(capabilities)));
+        assert!(session.poll());
+        assert!(session.can_read_live(LivePid::EngineSpeed));
+
+        session
+            .read_live(LivePid::EngineSpeed)
+            .expect("explicit live read");
+        queue_session_result(
+            &state,
+            DiagnosticResult::Live(Err(NativeReadError::Live(
+                LiveReadError::NegativeResponse {
+                    source_ecu: obdium::pid_support::EcuSource::Can11(0x7E8),
+                    code: 0x12,
+                },
+            ))),
+        );
+        assert!(session.poll());
+        assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnecting);
+        assert_eq!(session.notice(), DiagnosticSessionNotice::CleaningUp);
+        assert_eq!(
+            session.failure(),
+            Some(DiagnosticSessionFailure::NegativeResponse {
+                source: obdium::pid_support::EcuSource::Can11(0x7E8),
+                code: 0x12,
+            })
+        );
+        (session, state, target)
+    }
 
     #[test]
-    fn failure_status_never_claims_a_closed_session_before_shutdown() {
+    fn failure_cause_formatting_does_not_decide_cleanup_state() {
         let closing_failures = [
             DiagnosticSessionFailure::TransportFailure,
             DiagnosticSessionFailure::TimedOut,
@@ -1712,18 +1824,79 @@ mod core_boundary_tests {
             DiagnosticSessionFailure::StaleResponse,
         ];
         for failure in closing_failures {
-            let closing = failure_status(failure, false);
+            let cause = failure_status(failure);
             assert!(
-                !closing.to_lowercase().contains("closed"),
-                "{failure:?} claimed closure during cleanup: {closing}"
+                !cause.contains("Closing the adapter session")
+                    && !cause.contains("Session closed."),
+                "{failure:?} mixed cleanup state into the primary cause: {cause}"
             );
-            assert!(
-                closing.ends_with("Closing the adapter session…"),
-                "{closing}"
-            );
-            let closed = failure_status(failure, true);
-            assert!(closed.ends_with("Session closed."), "{closed}");
         }
+    }
+
+    #[test]
+    fn native_failure_presentation_tracks_disconnect_completion_and_reconnect_gate() {
+        let (mut session, state, target) = failure_session_waiting_for_disconnect();
+        let closing = native_session_status(&session);
+        assert!(
+            closing.contains("CAN 7E8 returned a negative response (code 0x12); result discarded.")
+        );
+        assert!(closing.ends_with("Disconnecting the adapter session…"));
+        assert!(!closing.contains("Session closed."));
+        assert!(!session.can_connect());
+
+        let requests_before_reconnect = state.borrow().submitted_requests;
+        assert_eq!(
+            session.connect(target.clone()),
+            Err(DiagnosticSessionError::InvalidState)
+        );
+        assert_eq!(state.borrow().submitted_requests, requests_before_reconnect);
+
+        queue_session_result(&state, DiagnosticResult::Disconnected);
+        assert!(session.poll());
+        assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
+        assert!(session.can_connect());
+        let closed = native_session_status(&session);
+        assert!(
+            closed.contains("CAN 7E8 returned a negative response (code 0x12); result discarded.")
+        );
+        assert!(closed.ends_with("Session closed."));
+    }
+
+    #[test]
+    fn native_failure_presentation_survives_pending_shutdown_until_worker_stops() {
+        let (mut session, state, target) = failure_session_waiting_for_disconnect();
+        let close_status = begin_native_shutdown(&mut session)
+            .expect("window close remains pending until worker shutdown completes");
+
+        assert_eq!(session.phase(), DiagnosticSessionPhase::Stopping);
+        assert!(state.borrow().shutdown_requested);
+        assert!(!session.can_connect());
+        assert!(!session.close_ready());
+        assert_eq!(
+            session.connect(target),
+            Err(DiagnosticSessionError::InvalidState)
+        );
+
+        let closing = close_status;
+        assert!(
+            closing.contains("CAN 7E8 returned a negative response (code 0x12); result discarded.")
+        );
+        assert!(closing.ends_with("Stopping the native worker…"));
+        assert!(!closing.contains("Session closed."));
+        assert!(!session.poll());
+        assert_eq!(native_session_status(&session), closing);
+        assert!(!session.close_ready());
+
+        state.borrow_mut().shutdown_complete = true;
+        assert!(session.poll());
+        assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
+        assert!(session.close_ready());
+        assert!(!session.can_connect());
+        let closed = native_session_status(&session);
+        assert!(
+            closed.contains("CAN 7E8 returned a negative response (code 0x12); result discarded.")
+        );
+        assert!(closed.ends_with("Session closed."));
     }
 
     #[test]
