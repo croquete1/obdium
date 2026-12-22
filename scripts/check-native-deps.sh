@@ -13,13 +13,27 @@ if [[ ! -f "$tree" || ! -s "$tree" ]]; then
     exit 2
 fi
 
-# Match whole package families, including bindings and runtime subcrates.
-forbidden='^(tauri|wry|webkit2gtk|webview2-com|javascriptcore-rs)([-[:space:]]|$)'
-if [[ "$mode" == core ]]; then
-    forbidden='^(tauri|wry|webkit2gtk|webview2-com|javascriptcore-rs|slint|i-slint)([-[:space:]]|$)'
+# Each record must start with the package and version emitted by Cargo's
+# --prefix none --format '{p}'. Refuse unexpected prefixes instead of
+# silently missing indented, decorated or otherwise malformed records.
+if LC_ALL=C grep -aEqv '^[A-Za-z0-9_-]+ v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?(\+[A-Za-z0-9.-]+)?([[:space:]]|$)' "$tree"; then
+    echo 'Unexpected Cargo dependency tree record' >&2
+    exit 1
+else
+    status=$?
+    if [[ "$status" -ne 1 ]]; then
+        exit "$status"
+    fi
 fi
 
-if grep -E "$forbidden" "$tree"; then
+# Cargo permits uppercase and underscore names; treat both as family boundaries.
+# Match whole package families, including bindings and runtime subcrates.
+forbidden='^(tauri|wry|webkit2gtk|webview2-com|javascriptcore-rs)([-_[:space:]]|$)'
+if [[ "$mode" == core ]]; then
+    forbidden='^(tauri|wry|webkit2gtk|webview2-com|javascriptcore-rs|slint|i-slint)([-_[:space:]]|$)'
+fi
+
+if LC_ALL=C grep -aiE "$forbidden" "$tree"; then
     echo 'Forbidden GUI or legacy WebView dependency' >&2
     exit 1
 else
@@ -29,9 +43,19 @@ else
     fi
 fi
 
-grep -qE '^obdium-core-probe v' "$tree"
+require_package() {
+    local package=$1 source=$2 status=0
+    shift 2
+    grep -q "$@" || status=$?
+    if [[ "$status" -eq 1 ]]; then
+        echo "Required package $package missing from $source" >&2
+    fi
+    return "$status"
+}
+
+require_package obdium-core-probe tree -E '^obdium-core-probe v' "$tree"
 if [[ "$mode" == native ]]; then
-    grep -qE '^slint v' "$tree"
+    require_package slint tree -E '^slint v' "$tree"
 fi
 
 # Cargo's generated lockfile records packages from every resolved platform,
@@ -43,30 +67,34 @@ if [[ $# -eq 3 ]]; then
         echo 'Missing or empty Cargo.lock' >&2
         exit 2
     fi
-    names=$(awk '
-        /^\[\[package\]\][[:space:]]*$/ {
-            if (in_package && !named) exit 1
-            in_package = 1
-            named = 0
-            next
-        }
-        in_package && /^name[[:space:]]*=/ {
-            if (named || $0 !~ /^name = "[A-Za-z0-9_-]+"[[:space:]]*$/) exit 1
-            name = $0
-            sub(/^name = "/, "", name)
-            sub(/"[[:space:]]*$/, "", name)
-            print name
-            named = 1
-        }
-        END {
-            if (!in_package || !named) exit 1
-        }
-    ' "$lock")
+    # TOML allows comments, quoted keys and whitespace around package tables.
+    # Parse the complete document instead of silently missing noncanonical syntax.
+    names=$(python - "$lock" <<'PYLOCK'
+import re
+import sys
+import tomllib
+
+try:
+    with open(sys.argv[1], "rb") as stream:
+        data = tomllib.load(stream)
+    packages = data.get("package")
+    if not isinstance(packages, list) or not packages:
+        raise ValueError("Missing or empty package array")
+    for package in packages:
+        name = package.get("name") if isinstance(package, dict) else None
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+            raise ValueError("Invalid package name")
+        print(name)
+except (OSError, ValueError) as error:
+    print(f"Invalid Cargo.lock: {error}", file=sys.stderr)
+    sys.exit(1)
+PYLOCK
+    )
     if [[ -z "$names" ]]; then
         echo 'No package names in Cargo.lock' >&2
         exit 1
     fi
-    if grep -E "$forbidden" <<< "$names"; then
+    if LC_ALL=C grep -aiE "$forbidden" <<< "$names"; then
         echo 'Forbidden GUI or legacy WebView package in Cargo.lock' >&2
         exit 1
     else
@@ -75,8 +103,8 @@ if [[ $# -eq 3 ]]; then
             exit "$status"
         fi
     fi
-    grep -qx 'obdium-core-probe' <<< "$names"
+    require_package obdium-core-probe Cargo.lock -x obdium-core-probe <<< "$names"
     if [[ "$mode" == native ]]; then
-        grep -qx 'slint' <<< "$names"
+        require_package slint Cargo.lock -x slint <<< "$names"
     fi
 fi

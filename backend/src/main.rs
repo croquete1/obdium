@@ -91,6 +91,7 @@ fn connect_obd(
                 &obd,
                 format!("Failed to connect. Error: {error}"),
                 false,
+                None,
             );
 
             None

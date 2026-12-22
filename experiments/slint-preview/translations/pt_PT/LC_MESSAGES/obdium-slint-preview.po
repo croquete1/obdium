@@ -27,7 +27,7 @@ msgid "No connection target selected"
 msgstr "Nenhum destino de ligação selecionado"
 
 msgid "Native desktop migration preview"
-msgstr "Pré-visualização da migração da aplicação desktop nativa"
+msgstr "Pré-visualização da aplicação nativa"
 
 msgid "Language"
 msgstr "Idioma"
@@ -81,7 +81,7 @@ msgid "Recorded sensor"
 msgstr "Sensor registado"
 
 msgid "Recorded diagnostic trouble codes"
-msgstr "Códigos de avaria de diagnóstico registados"
+msgstr "Códigos de avaria registados"
 
 msgid "Select a DTC category"
 msgstr "Selecionar uma categoria de DTC"
@@ -129,16 +129,16 @@ msgid "Preference migration"
 msgstr "Migração de preferências"
 
 msgid "Import a legacy settings export explicitly. Speed and temperature units apply to native readings and charts. Other legacy settings remain informational; Slint never auto-connects from imported preferences."
-msgstr "Importe explicitamente uma exportação de definições legadas. As unidades de velocidade e temperatura aplicam-se às leituras nativas e aos gráficos. As restantes definições legadas são apenas informativas; o Slint nunca estabelece ligação automaticamente com base nas preferências importadas."
+msgstr "Selecione o ficheiro de preferências exportado da versão anterior. As unidades de velocidade e temperatura aplicam-se às leituras e aos gráficos. As restantes definições são apenas informativas. As preferências importadas nunca iniciam uma ligação automática."
 
 msgid "Import legacy preferences…"
-msgstr "Importar preferências legadas…"
+msgstr "Importar preferências da versão anterior…"
 
 msgid "I understand that restoring replaces the current preference snapshot"
-msgstr "Compreendo que o restauro substitui o instantâneo atual de preferências"
+msgstr "Compreendo que o restauro substitui as preferências atuais"
 
 msgid "Restore previous preference snapshot"
-msgstr "Restaurar o instantâneo de preferências anterior"
+msgstr "Restaurar as preferências anteriores"
 
 msgid "Connect selected adapter"
 msgstr "Ligar ao adaptador selecionado"
@@ -153,4 +153,4 @@ msgid "Cancel operation and close session"
 msgstr "Cancelar operação e terminar sessão"
 
 msgid "Vehicle access starts only after Connect. Reads are explicit and one-shot. No automatic polling, retry, ECU writes or database writes."
-msgstr "O acesso ao veículo só começa após selecionar Ligar. As leituras são explícitas e executadas uma vez. Sem consulta automática, tentativas repetidas, escritas na ECU ou na base de dados."
+msgstr "O acesso ao veículo só começa quando seleciona «Ligar ao adaptador selecionado». Cada pedido faz uma única leitura. Não há consultas automáticas, novas tentativas nem escritas na ECU ou na base de dados."
