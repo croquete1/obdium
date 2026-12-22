@@ -53,3 +53,7 @@ State: IN_PROGRESS (partial). Issue: #161. Stacked on #167.
 ## F22.06 · Contagem de DTC e idade das respostas · IN_PROGRESS
 
 [PR #168](https://github.com/croquete1/obdium/pull/168) · [#26](https://github.com/croquete1/obdium/issues/26#issuecomment-7971529953). O teste PT-PT reproduziu «+1 adicionais». A contagem permanece numérica até à apresentação. O teste nativo passou em ambos os idiomas com respostas sintéticas de quatro, cinco e seis códigos pendentes. DTC, capacidades, prontidão, medições e PID personalizados usam uma função Slint comum para o tempo decorrido. Windows passou 89 testes Slint, rustfmt, Clippy e smoke. Linux offline passou 94 testes Python. Sem hardware. CI remota e revisão pendentes.
+
+## F22.06 · Gravações JSON Lines · IN_PROGRESS
+
+[PR #168](https://github.com/croquete1/obdium/pull/168) · [#26](https://github.com/croquete1/obdium/issues/26#issuecomment-7972186462). A análise OEM aceitava apenas listas JSON após validar o resumo JSON Lines. O teste de leitura offline falhou antes e passou com o leitor comum. Os limites de 16 MiB e 100 000 entradas mantêm-se. Uma última linha truncada após entradas válidas permite apenas um resumo parcial com aviso PT-PT/EN. A análise rejeita dados parciais e a importação rejeita linhas inválidas completas. Sem alterações nos ficheiros do utilizador ou comandos ao veículo. Windows passou 90 testes Slint, rustfmt, Clippy e smoke bilingue. Linux offline passou 94 testes Python. Sem hardware. CI remota e revisão pendentes.

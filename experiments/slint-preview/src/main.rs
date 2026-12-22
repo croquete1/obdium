@@ -543,11 +543,16 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     ui.set_language_status_key(UiStatus::LanguagePortugueseSaved);
     ui.set_port_count(2);
     ui.set_port_status_key(UiStatus::PortScanComplete);
-    ui.set_recording_status_key(UiStatus::RecordingImported);
-    ui.set_recording_summary_present(true);
-    ui.set_recording_entry_count("2".into());
-    ui.set_recording_non_empty_response_count("1".into());
-    ui.set_recording_empty_response_count("1".into());
+    render_recording_summary(
+        ui,
+        Some(RecordingSummary {
+            entry_count: 2,
+            non_empty_response_count: 1,
+            empty_response_count: 1,
+            incomplete: false,
+        }),
+        UiStatus::RecordingImported,
+    );
     if ui.get_native_status().as_str()
         != "Sessão nativa: desligada; não foi observada comunicação com o veículo"
         || ui.get_demo_status().as_str() != "Demonstração parada"
@@ -705,11 +710,38 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     ui.set_language_status_key(UiStatus::None);
     ui.set_port_count(0);
     ui.set_port_status_key(UiStatus::PortNotScanned);
-    ui.set_recording_status_key(UiStatus::RecordingNotImported);
-    ui.set_recording_summary_present(false);
-    ui.set_recording_entry_count("0".into());
-    ui.set_recording_non_empty_response_count("0".into());
-    ui.set_recording_empty_response_count("0".into());
+    render_recording_summary(
+        ui,
+        Some(RecordingSummary {
+            entry_count: 1,
+            non_empty_response_count: 1,
+            empty_response_count: 0,
+            incomplete: true,
+        }),
+        UiStatus::RecordingImported,
+    );
+    for (language, warning) in [
+        (
+            UiLanguage::PortuguesePortugal,
+            "Resumo parcial. A última linha está incompleta. A análise OEM está indisponível.",
+        ),
+        (
+            UiLanguage::English,
+            "Partial summary. The last line is incomplete. OEM analysis is unavailable.",
+        ),
+    ] {
+        apply_ui_language(ui, language).map_err(io::Error::other)?;
+        if ui.get_recording_status().as_str() != warning
+            || !ui.get_recording_incomplete()
+            || !ui.get_recording_summary_present()
+        {
+            return Err(io::Error::other("Partial recording warning failed"));
+        }
+    }
+    render_recording_summary(ui, None, UiStatus::RecordingNotImported);
+    if ui.get_recording_incomplete() || ui.get_recording_summary_present() {
+        return Err(io::Error::other("Stale recording summary"));
+    }
     Ok(())
 }
 
@@ -2345,6 +2377,8 @@ fn render_recording_summary(
     summary: Option<RecordingSummary>,
     status: UiStatus,
 ) {
+    let incomplete = summary.is_some_and(|summary| summary.incomplete);
+    ui.set_recording_incomplete(incomplete);
     if let Some(summary) = summary {
         ui.set_recording_summary_present(true);
         ui.set_recording_entry_count(summary.entry_count.to_string().into());
@@ -2358,7 +2392,11 @@ fn render_recording_summary(
         ui.set_recording_non_empty_response_count("0".into());
         ui.set_recording_empty_response_count("0".into());
     }
-    ui.set_recording_status_key(status);
+    ui.set_recording_status_key(if incomplete {
+        UiStatus::RecordingPartial
+    } else {
+        status
+    });
 }
 
 #[derive(Clone, Copy)]
@@ -3561,7 +3599,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         match recording::import_recording(&path) {
             Ok(summary) => {
                 render_recording_summary(&ui, Some(summary), UiStatus::RecordingImported);
-                *callback_recording_path.borrow_mut() = Some(path);
+                *callback_recording_path.borrow_mut() = (!summary.incomplete).then_some(path);
             }
             Err(error) => {
                 render_recording_summary(&ui, None, recording_error_status(error));

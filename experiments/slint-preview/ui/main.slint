@@ -355,6 +355,7 @@ export enum UiStatus {
     preferences-write-failed,
     recording-not-imported,
     recording-imported,
+    recording-partial,
     recording-file-too-large,
     recording-invalid,
     recording-read-failed,
@@ -425,6 +426,7 @@ export component PreviewWindow inherits Window {
     in property <bool> recording-import-available: false;
     in property <UiStatus> recording-status-key: UiStatus.recording-not-imported;
     out property <string> recording-status: recording-status-text(root.recording-status-key);
+    in property <bool> recording-incomplete: false;
     in property <bool> recording-summary-present: false;
     in property <OemStatus> oem-status-key: OemStatus.none;
     in property <[OemRow]> oem-rows: [];
@@ -1051,6 +1053,7 @@ export component PreviewWindow inherits Window {
         if (status == UiStatus.recording-not-imported) {
             return @tr("No recording imported");
         }
+        if (status == UiStatus.recording-partial) { return @tr("Partial summary. The last line is incomplete. OEM analysis is unavailable."); }
         if (status == UiStatus.recording-imported) {
             return @tr("Recording summary imported. Offline only; replay is disabled.");
         }
@@ -2449,7 +2452,7 @@ export component PreviewWindow inherits Window {
                         Button {
                             preferred-height: WorkbenchTheme.control-height;
                             text: @tr("Apply OEM profiles…");
-                            enabled: (root.workbench-page == 5) && root.recording-import-available && root.recording-summary-present;
+                            enabled: (root.workbench-page == 5) && root.recording-import-available && root.recording-summary-present && !root.recording-incomplete;
                             accessible-role: button;
                             accessible-label: self.text;
                             clicked => { root.apply-oem-profiles(); }

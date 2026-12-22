@@ -1204,3 +1204,6 @@ msgstr "CAN 29 bits 500 kbit/s"
 
 msgid "CAN 29-bit 250k"
 msgstr "CAN 29 bits 250 kbit/s"
+
+msgid "Partial summary. The last line is incomplete. OEM analysis is unavailable."
+msgstr "Resumo parcial. A última linha está incompleta. A análise OEM está indisponível."
