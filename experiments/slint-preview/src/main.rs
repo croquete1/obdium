@@ -266,6 +266,26 @@ fn verify_bundled_translation(
         negative_response: "".into(),
         kind: CustomPidResultKind::Value,
     };
+    for (unit, localized) in [
+        ("ratio", "relação"),
+        ("mg/stroke", "mg/curso"),
+        ("mins", "min"),
+        ("Kg/s", "kg/s"),
+    ] {
+        let expected_unit = match language {
+            UiLanguage::PortuguesePortugal => localized,
+            UiLanguage::English => unit,
+        };
+        let sample = CustomPidResultRow {
+            unit: unit.into(),
+            ..row.clone()
+        };
+        if ui.invoke_custom_pid_result_row_text(sample).as_str()
+            != format!("CAN 7E8: {reading} {expected_unit} — {raw_label}: 62 F1 00 01")
+        {
+            return Err(io::Error::other("Custom unit localization failed"));
+        }
+    }
     if ui.invoke_custom_pid_result_row_text(row).as_str()
         != format!("CAN 7E8: {reading} N.m — {raw_label}: 62 F1 00 01")
     {
@@ -347,6 +367,32 @@ fn verify_protocol_translations(ui: &PreviewWindow) -> io::Result<()> {
         ),
     ] {
         apply_ui_language(ui, language).map_err(io::Error::other)?;
+        let choices = ui.get_protocol_choices();
+        for (index, bits, rate) in [(6, 11, 500), (7, 29, 500), (8, 11, 250), (9, 29, 250)] {
+            let expected = match language {
+                UiLanguage::PortuguesePortugal => format!("CAN {bits} bits {rate} kbit/s"),
+                UiLanguage::English => format!("CAN {bits}-bit {rate}k"),
+            };
+            if choices.row_data(index).as_deref() != Some(expected.as_str()) {
+                return Err(io::Error::other("CAN selector localization failed"));
+            }
+        }
+        let units = ui.get_unit_choices();
+        if units.row_count() != CUSTOM_PID_UNITS.len() + 1 {
+            return Err(io::Error::other("Custom unit count changed"));
+        }
+        for (index, unit) in CUSTOM_PID_UNITS.iter().copied().enumerate() {
+            let expected = match (language, unit) {
+                (UiLanguage::PortuguesePortugal, "ratio") => "relação",
+                (UiLanguage::PortuguesePortugal, "mg/stroke") => "mg/curso",
+                (UiLanguage::PortuguesePortugal, "mins") => "min",
+                (UiLanguage::PortuguesePortugal, "Kg/s") => "kg/s",
+                _ => unit,
+            };
+            if units.row_data(index + 1).as_deref() != Some(expected) {
+                return Err(io::Error::other("Custom unit selector mismatch"));
+            }
+        }
         for (number, label) in (0..).zip(labels) {
             ui.set_selection_protocol(number);
             if ui.get_selection_detail().as_str() != format!("COM4 · 115200 Bd · {label}") {

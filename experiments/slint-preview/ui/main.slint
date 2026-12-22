@@ -611,6 +611,17 @@ export component PreviewWindow inherits Window {
     out property <string> selection-detail: root.selection-host == "" ? "" :
         root.selection-host + " · " + root.protocol-label(root.selection-protocol);
 
+    pure function unit-text(unit: string) -> string {
+        if (unit == "ratio") { return @tr("ratio"); }
+        if (unit == "mg/stroke") { return @tr("mg/stroke"); }
+        if (unit == "mins") { return @tr("mins"); }
+        if (unit == "Kg/s") { return @tr("Kg/s"); }
+        return unit;
+    }
+
+    out property <[string]> unit-choices: [@tr("Select unit"), "RPM", "°C", "°F", "km/h", "mph", "kPa", "Pa", "V", "%", root.unit-text("ratio"), "s", "h", root.unit-text("mins"), "km", "m", "mA", "L/h", "Nm", root.unit-text("Kg/s"), "ppm", root.unit-text("mg/stroke"), "PSI", "mi", "ft", "gal/h", "ft-lb"];
+    out property <[string]> protocol-choices: [@tr("Automatic"), "J1850 PWM", "J1850 VPW", "ISO 9141-2", @tr("KWP slow"), @tr("KWP fast"), @tr("CAN 11-bit 500k"), @tr("CAN 29-bit 500k"), @tr("CAN 11-bit 250k"), @tr("CAN 29-bit 250k")];
+
     pure function protocol-label(number: int) -> string {
         if (number == 0) { return @tr("Automatic"); }
         if (number == 1) { return @tr("SAE J1850 PWM (41.6 kbit/s)"); }
@@ -818,7 +829,7 @@ export component PreviewWindow inherits Window {
 
     public pure function custom-pid-result-row-text(row: CustomPidResultRow) -> string {
         if (row.kind == CustomPidResultKind.value) {
-            return @tr("{}: {} {} — raw: {}", row.source, root.measurement-text(row.value, root.language-index), row.unit, row.payload);
+            return @tr("{}: {} {} — raw: {}", row.source, root.measurement-text(row.value, root.language-index), root.unit-text(row.unit), row.payload);
         }
         if (row.kind == CustomPidResultKind.negative-response) {
             return @tr("{}: negative response NRC 0x{} — raw: {}", row.source, row.negative-response, row.payload);
@@ -939,7 +950,7 @@ export component PreviewWindow inherits Window {
             return @tr("No validated ECU readings");
         }
         if (row.kind == LiveResultKind.value) {
-            return @tr("{}: {} {}", row.source, root.measurement-text(row.value, root.language-index), row.unit);
+            return @tr("{}: {} {}", row.source, root.measurement-text(row.value, root.language-index), root.unit-text(row.unit));
         }
         if (row.kind == LiveResultKind.invalid-measurement) {
             return @tr("{}: invalid measurement", row.source);
@@ -984,14 +995,14 @@ export component PreviewWindow inherits Window {
     }
 
     pure function chart-range(trend: LiveTrend) -> string {
-        return @tr("Observed range: {} to {} {}", root.measurement-text(trend.minimum, root.language-index), root.measurement-text(trend.maximum, root.language-index), trend.unit);
+        return @tr("Observed range: {} to {} {}", root.measurement-text(trend.minimum, root.language-index), root.measurement-text(trend.maximum, root.language-index), root.unit-text(trend.unit));
     }
 
     pure function live-trend-summary(trend: LiveTrend) -> string {
         if (trend.sample-singular) {
-            return @tr("1 sample; min {}; max {}; latest {} {} ({})", root.measurement-text(trend.minimum, root.language-index), root.measurement-text(trend.maximum, root.language-index), root.measurement-text(trend.latest, root.language-index), trend.unit, live-trend-age-text(trend));
+            return @tr("1 sample; min {}; max {}; latest {} {} ({})", root.measurement-text(trend.minimum, root.language-index), root.measurement-text(trend.maximum, root.language-index), root.measurement-text(trend.latest, root.language-index), root.unit-text(trend.unit), live-trend-age-text(trend));
         }
-        return @tr("{} samples; min {}; max {}; latest {} {} ({})", trend.sample-count, root.measurement-text(trend.minimum, root.language-index), root.measurement-text(trend.maximum, root.language-index), root.measurement-text(trend.latest, root.language-index), trend.unit, live-trend-age-text(trend));
+        return @tr("{} samples; min {}; max {}; latest {} {} ({})", trend.sample-count, root.measurement-text(trend.minimum, root.language-index), root.measurement-text(trend.maximum, root.language-index), root.measurement-text(trend.latest, root.language-index), root.unit-text(trend.unit), live-trend-age-text(trend));
     }
 
     pure function core-status-text(status: UiStatus) -> string {
@@ -1778,7 +1789,7 @@ export component PreviewWindow inherits Window {
                             label: @tr("Vehicle-side OBD protocol");
                             protocol-choice := ComboBox {
                                 preferred-height: WorkbenchTheme.control-height;
-                                model: [@tr("Automatic"), "J1850 PWM", "J1850 VPW", "ISO 9141-2", @tr("KWP slow"), @tr("KWP fast"), "CAN 11-bit 500k", "CAN 29-bit 500k", "CAN 11-bit 250k", "CAN 29-bit 250k"];
+                                model: root.protocol-choices;
                                 enabled: (root.workbench-connection-open) && (root.selection-available);
                                 accessible-role: combobox;
                                 accessible-label: @tr("Vehicle-side OBD protocol");
@@ -1928,7 +1939,7 @@ export component PreviewWindow inherits Window {
                                     wrap: word-wrap;
                                 }
                                 Text {
-                                    text: @tr("Independent automatic vertical scale for each ECU ({}). Axis labels are rounded.", trend.unit);
+                                    text: @tr("Independent automatic vertical scale for each ECU ({}). Axis labels are rounded.", root.unit-text(trend.unit));
                                     wrap: word-wrap;
                                 }
                                 WorkbenchChart {
@@ -2108,7 +2119,7 @@ export component PreviewWindow inherits Window {
                                 label: @tr("Output unit");
                                 ComboBox {
                                     preferred-height: WorkbenchTheme.control-height;
-                                    model: [@tr("Select unit"), "RPM", "°C", "°F", "km/h", "mph", "kPa", "Pa", "V", "%", "ratio", "s", "h", "mins", "km", "m", "mA", "L/h", "Nm", "Kg/s", "ppm", "mg/stroke", "PSI", "mi", "ft", "gal/h", "ft-lb"];
+                                    model: root.unit-choices;
                                     current-index <=> root.custom-pid-unit-index;
                                     accessible-role: combobox;
                                     accessible-label: @tr("Custom PID output unit");

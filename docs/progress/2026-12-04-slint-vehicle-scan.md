@@ -45,3 +45,7 @@ State: IN_PROGRESS (partial). Issue: #161. Stacked on #167.
 ## F22.06 · Protocolos · IN_PROGRESS
 
 [PR #168](https://github.com/croquete1/obdium/pull/168) · [#26](https://github.com/croquete1/obdium/issues/26#issuecomment-7970637242). O resumo de capacidades mantinha o identificador CAN em inglês. O teste nativo PT-PT falhou antes da correção e passou com o mesmo catálogo Slint para a seleção e as capacidades. A cobertura inclui o modo automático, os nove protocolos em ambos os idiomas, a velocidade da porta independente da rede e a limpeza da seleção. Windows passou 89 testes Slint, rustfmt, Clippy e smoke. Linux offline passou 94 testes Python. Sem hardware. CI remota e revisão pendentes.
+
+## F22.06 · Seletores e unidades · IN_PROGRESS
+
+[PR #168](https://github.com/croquete1/obdium/pull/168) · [#26](https://github.com/croquete1/obdium/issues/26#issuecomment-7971062086). A apresentação usava diretamente os nomes internos das unidades. O teste nativo falhou antes da correção e passou com o catálogo Slint. As 26 posições do seletor de unidades e as quatro opções CAN são verificadas em PT-PT e inglês. Os resultados personalizados, medições e gráficos usam a mesma função de apresentação. O conteúdo bruto e a configuração permanecem inalterados. Windows passou 89 testes Slint, rustfmt, Clippy e smoke. Linux offline passou 94 testes Python. Sem hardware. CI remota e revisão pendentes.

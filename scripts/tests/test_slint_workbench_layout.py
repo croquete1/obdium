@@ -38,6 +38,7 @@ class SlintWorkbenchLayoutTests(unittest.TestCase):
         self.assertIn("toolbar-height: 32px;", self.theme)
 
     def test_custom_pid_form_controls_have_shared_height_and_read_gate(self):
+        self.assertIn('out property <[string]> unit-choices: [@tr("Select unit"),', self.source)
         for field in ("name", "did", "data-length", "formula", "source"):
             with self.subTest(field=field):
                 self.assertRegex(
@@ -46,7 +47,7 @@ class SlintWorkbenchLayoutTests(unittest.TestCase):
                 )
         self.assertRegex(
             self.source,
-            r'ComboBox \{\s*preferred-height: WorkbenchTheme.control-height;\s*model: \[@tr\("Select unit"\)',
+            r'ComboBox \{\s*preferred-height: WorkbenchTheme.control-height;\s*model: root\.unit-choices;',
         )
         self.assertRegex(
             self.source,

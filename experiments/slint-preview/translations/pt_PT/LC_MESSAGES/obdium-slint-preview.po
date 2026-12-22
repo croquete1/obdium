@@ -1177,3 +1177,27 @@ msgstr "ISO 15765-4 CAN (ID de 11 bits, 250 kbit/s)"
 
 msgid "ISO 15765-4 CAN (29-bit ID, 250 kbit/s)"
 msgstr "ISO 15765-4 CAN (ID de 29 bits, 250 kbit/s)"
+
+msgid "ratio"
+msgstr "relação"
+
+msgid "mg/stroke"
+msgstr "mg/curso"
+
+msgid "mins"
+msgstr "min"
+
+msgid "Kg/s"
+msgstr "kg/s"
+
+msgid "CAN 11-bit 500k"
+msgstr "CAN 11 bits 500 kbit/s"
+
+msgid "CAN 11-bit 250k"
+msgstr "CAN 11 bits 250 kbit/s"
+
+msgid "CAN 29-bit 500k"
+msgstr "CAN 29 bits 500 kbit/s"
+
+msgid "CAN 29-bit 250k"
+msgstr "CAN 29 bits 250 kbit/s"
