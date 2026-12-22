@@ -1071,7 +1071,10 @@ msgid "Capabilities changed since last time"
 msgstr "As capacidades mudaram desde a última vez"
 
 msgid "Remembered capabilities were forgotten"
-msgstr "As capacidades guardadas foram esquecidas"
+msgstr "As capacidades guardadas foram removidas."
+
+msgid "Could not forget the saved capabilities. They may still be stored."
+msgstr "Não foi possível remover as capacidades. Podem continuar guardadas."
 
 msgid "The capability memory could not be used; the diagnosis continues"
 msgstr "Não foi possível usar a memória de capacidades; o diagnóstico continua"

@@ -313,6 +313,36 @@ fn verify_observation_labels(ui: &PreviewWindow, language: UiLanguage) -> io::Re
     Ok(())
 }
 
+fn verify_forget_status_translations(ui: &PreviewWindow) -> io::Result<()> {
+    for (status, pt, en) in [
+        (
+            ForgetStatus::Forgotten,
+            "As capacidades guardadas foram removidas.",
+            "Remembered capabilities were forgotten",
+        ),
+        (
+            ForgetStatus::Failed,
+            "Não foi possível remover as capacidades. Podem continuar guardadas.",
+            "Could not forget the saved capabilities. They may still be stored.",
+        ),
+        (ForgetStatus::None, "", ""),
+    ] {
+        ui.set_forget_status(status);
+        for (language, expected) in [
+            (UiLanguage::PortuguesePortugal, pt),
+            (UiLanguage::English, en),
+        ] {
+            apply_ui_language(ui, language).map_err(io::Error::other)?;
+            if ui.get_capability_cache_status().as_str() != expected {
+                return Err(io::Error::other(
+                    "Capability removal language switch failed",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Error> {
     apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
     ui.set_native_status_key(UiStatus::NativeDisconnected);
@@ -3078,6 +3108,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             UiLanguage::PortuguesePortugal,
             "Pré-visualização da migração da aplicação desktop nativa",
         )?;
+        verify_forget_status_translations(&ui)?;
         verify_bundled_status_translations(&ui)?;
         verify_bundled_dtc_translations(&ui)?;
         verify_bundled_live_translations(&ui)?;
@@ -3790,12 +3821,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let Some(ui) = weak.upgrade() else {
             return;
         };
-        let kind = match CapabilityCache::default().save(&callback_cache_path) {
-            Ok(()) => OemRowKind::CacheForgotten,
-            Err(_) => OemRowKind::CacheUnavailable,
+        let status = match CapabilityCache::default().save(&callback_cache_path) {
+            Ok(()) => {
+                callback_cache_rows.borrow_mut().clear();
+                ForgetStatus::Forgotten
+            }
+            Err(_) => ForgetStatus::Failed,
         };
-        *callback_cache_rows.borrow_mut() = vec![oem_profiles::row(kind, "", "")];
-        ui.set_capability_cache_status(ui.invoke_oem_row_text(oem_profiles::row(kind, "", "")));
+        ui.set_forget_status(status);
     });
     // Profile names need no definition files; reads stay disabled either way.
     let built_in_package = OemPackage::new(BUILT_IN_REGISTRY, Vec::new()).ok();
@@ -3813,7 +3846,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Ok(()) => {
                 // Never show the memory comparison of a previous vehicle.
                 callback_cache_rows.borrow_mut().clear();
-                ui.set_capability_cache_status("".into());
+                ui.set_forget_status(ForgetStatus::None);
                 ui.set_vehicle_scan_status_key(VehicleScanStatus::Running);
             }
             Err(error) => ui.set_native_status_key(session_error_status(error)),
@@ -3915,7 +3948,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .start(&mut timer_native.borrow_mut(), now);
             if started.is_ok() {
                 cache_rows.borrow_mut().clear();
-                ui.set_capability_cache_status("".into());
+                ui.set_forget_status(ForgetStatus::None);
                 ui.set_vehicle_scan_status_key(VehicleScanStatus::Running);
             }
         }
@@ -3928,6 +3961,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         {
             let package = oem_package.borrow();
             let package = package.as_ref().or(built_in_package.as_ref());
+            ui.set_forget_status(ForgetStatus::None);
             *cache_rows.borrow_mut() =
                 remember_capabilities(&vehicle_scan.borrow(), package, &cache_path);
         }

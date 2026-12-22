@@ -191,6 +191,8 @@ struct SensorSupportRow {
     status: CapabilitySupportStatus,
 }
 
+export enum ForgetStatus { none, forgotten, failed }
+
 export enum VehicleScanStatus {
     none,
     running,
@@ -233,7 +235,6 @@ export enum OemRowKind {
     cache-changed,
     cache-expired,
     cache-profiles-changed,
-    cache-forgotten,
     cache-unavailable,
     no-reply,
 }
@@ -386,7 +387,10 @@ export component PreviewWindow inherits Window {
     in property <[OemRow]> vehicle-scan-rows: [];
     in-out property <bool> remember-capabilities: false;
     in-out property <bool> identify-after-connect: false;
-    in property <string> capability-cache-status: "";
+    in property <ForgetStatus> forget-status: ForgetStatus.none;
+    out property <string> capability-cache-status: root.forget-status == ForgetStatus.forgotten
+        ? @tr("Remembered capabilities were forgotten")
+        : root.forget-status == ForgetStatus.failed ? @tr("Could not forget the saved capabilities. They may still be stored.") : "";
     in property <string> recording-entry-count: "0";
     in property <string> recording-non-empty-response-count: "0";
     in property <string> recording-empty-response-count: "0";
@@ -1047,9 +1051,6 @@ export component PreviewWindow inherits Window {
         }
         if (row.kind == OemRowKind.cache-profiles-changed) {
             return row.label + ": " + @tr("OEM profiles changed since last time; remembered capabilities replaced");
-        }
-        if (row.kind == OemRowKind.cache-forgotten) {
-            return @tr("Remembered capabilities were forgotten");
         }
         if (row.kind == OemRowKind.cache-unavailable) {
             return @tr("The capability memory could not be used; the diagnosis continues");
