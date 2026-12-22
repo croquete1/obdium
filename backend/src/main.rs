@@ -85,6 +85,7 @@ fn connect_obd(window: &WebviewWindow, port: String, baud_rate: u32, protocol: u
                 &obd,
                 format!("Failed to connect. Error: {error}"),
                 false,
+                None,
             );
 
             None

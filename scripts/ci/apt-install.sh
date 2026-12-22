@@ -85,7 +85,10 @@ while :; do
   run_phase "$update_timeout" -o APT::Update::Error-Mode=any update || status=$?
   if [ "$status" -eq 0 ]; then
     phase=install limit="$install_timeout"
-    run_phase "$install_timeout" install -y "$@" || status=$?
+    # APT can fall back to a regex when a literal name containing '.' or '+'
+    # is absent. Pattern-Only permits only explicitly anchored regexes,
+    # which the package-name validation above already rejects.
+    run_phase "$install_timeout" -o APT::Cmd::Pattern-Only=true install -y "$@" || status=$?
   fi
   echo "::endgroup::"
 
@@ -105,16 +108,18 @@ while :; do
     exit 1
   fi
   echo "::warning title=apt-install::apt-get $phase $reason (attempt $attempt/$attempts); retrying in ${retry_delay} s"
-  # An interrupted unpack must be completed before retrying; downloaded
-  # archives are kept so the next attempt resumes instead of starting over.
-  # The repair is bounded too: if it cannot finish, retrying would only meet
-  # a locked or broken dpkg state, so stop with an explicit error.
-  repair_status=0
-  sudo -n env DEBIAN_FRONTEND=noninteractive timeout --kill-after=30 "$dpkg_timeout" \
-    dpkg --configure -a || repair_status=$?
-  if [ "$repair_status" -ne 0 ]; then
-    echo "::error title=apt-install::dpkg --configure -a $(describe "$repair_status" "$dpkg_timeout") after attempt $attempt/$attempts; the package database could not be repaired, so no further attempt is made. Infrastructure failure, not a project result; do not treat it as passed." >&2
-    exit 1
+  if [ "$phase" = install ]; then
+    # An interrupted unpack must be completed before retrying; downloaded
+    # archives are kept so the next attempt resumes instead of starting over.
+    # The repair is bounded too: if it cannot finish, retrying would only meet
+    # a locked or broken dpkg state, so stop with an explicit error.
+    repair_status=0
+    sudo -n env DEBIAN_FRONTEND=noninteractive timeout --kill-after=30 "$dpkg_timeout" \
+      dpkg --configure -a || repair_status=$?
+    if [ "$repair_status" -ne 0 ]; then
+      echo "::error title=apt-install::dpkg --configure -a $(describe "$repair_status" "$dpkg_timeout") after attempt $attempt/$attempts; the package database could not be repaired, so no further attempt is made. Infrastructure failure, not a project result; do not treat it as passed." >&2
+      exit 1
+    fi
   fi
   sleep "$retry_delay"
   attempt=$((attempt + 1))

@@ -1,5 +1,6 @@
-"""Check bounded APT retry behavior without invoking actual package tools."""
+"""Check bounded APT retries and literal selection without installing packages."""
 import os
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -71,9 +72,31 @@ exec "$@"
         self.log.unlink(missing_ok=True)
         for suffix in (".once", ".install-once", ".partial-once"):
             self.log.with_name(self.log.name + suffix).unlink(missing_ok=True)
+        environment = {**self.env, **overrides}
+        bash = environment.get("OBDIUM_TEST_BASH") or "bash"
+        # MSYS prepends its tools; keep test doubles ahead of them.
+        if os.name == "nt" and bash != "bash":
+            command = [
+                bash,
+                "-c",
+                (
+                    'root="$(cygpath -u "$1")"; '
+                    'script="$(cygpath -u "$2")"; '
+                    'CALL_LOG="$(cygpath -u "$CALL_LOG")"; export CALL_LOG; '
+                    'if [[ -n "$TERM_MARKER" ]]; then '
+                    'TERM_MARKER="$(cygpath -u "$TERM_MARKER")"; export TERM_MARKER; fi; '
+                    'PATH="$root:$PATH"; export PATH; '
+                    'shift 2; exec bash "$script" "$@"'
+                ),
+                "apt-test",
+                str(self.root),
+                str(SCRIPT),
+                *packages,
+            ]
+        else:
+            command = ["bash", str(SCRIPT), *packages]
         return subprocess.run(
-            ["bash", str(SCRIPT), *packages],
-            env={**self.env, **overrides}, capture_output=True, text=True, timeout=5,
+            command, env=environment, capture_output=True, text=True, timeout=5,
         )
 
     def calls(self):
@@ -103,6 +126,68 @@ exec "$@"
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(len(self.calls()), 2)
         self.assertTrue(self.calls()[1].endswith("install -y " + " ".join(packages)))
+
+    def test_literal_selection_is_required_on_every_install_attempt(self):
+        result = self.invoke(FAKE_MODE="install_retry", APT_ATTEMPTS="2")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = self.calls()
+        self.assertEqual(len(calls), 5)
+        for index in (1, 4):
+            self.assertIn("-o APT::Cmd::Pattern-Only=true install -y ", calls[index])
+        for index in (0, 2, 3):
+            self.assertNotIn("APT::Cmd::Pattern-Only", calls[index])
+
+    def test_real_apt_simulation_rejects_regex_fallback_and_accepts_literal_names(self):
+        # The installed catalogue is synthetic, and there are no sources,
+        # network downloads, real package changes or privileged commands.
+        catalogue = self.root / "catalogue"
+        catalogue.mkdir()
+        for directory in ("parts", "sources", "lists", "archives"):
+            (catalogue / directory).mkdir()
+        for name in ("apt-main.conf", "sources.list", "extended_states"):
+            (catalogue / name).touch()
+        (catalogue / "status").write_text("".join(
+            f"Package: {name}\nStatus: install ok installed\nPriority: optional\n"
+            "Section: misc\nInstalled-Size: 1\n"
+            "Maintainer: Fixture <fixture@example.invalid>\nArchitecture: all\n"
+            "Version: 1.0\nDescription: synthetic fixture\n\n"
+            for name in ("obdium-fixture-x", "obdium.real+1", "obdium-plain")
+        ), encoding="utf-8")
+        config = catalogue / "apt.conf"
+        settings = {
+            "Dir::Etc::main": catalogue / "apt-main.conf",
+            "Dir::Etc::parts": catalogue / "parts",
+            "Dir::Etc::sourcelist": catalogue / "sources.list",
+            "Dir::Etc::sourceparts": catalogue / "sources",
+            "Dir::State::status": catalogue / "status",
+            "Dir::State::extended_states": catalogue / "extended_states",
+            "Dir::State::lists": catalogue / "lists",
+            "Dir::Cache::archives": catalogue / "archives",
+            "Dir::Cache::pkgcache": "",
+            "Dir::Cache::srcpkgcache": "",
+        }
+        config.write_text("".join(f'{key} "{value}";\n'
+                                  for key, value in settings.items()), encoding="utf-8")
+        # Forward the actual apt-get arguments captured from the helper,
+        # bypassing the fake binaries only for this read-only simulation.
+        real_env = {**os.environ, "APT_CONFIG": str(config), "LC_ALL": "C"}
+        for package, exists in (("obdium.fixture.x", False),
+                                ("obdium.real+1", True),
+                                ("obdium-plain", True),
+                                ("obdium-absent", False)):
+            with self.subTest(package=package):
+                result = self.invoke(packages=(package,))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                command = shlex.split(self.calls()[1])
+                args = command[command.index("apt-get") + 1:]
+                result = subprocess.run(["apt-get", "-s", "--no-download", *args],
+                                        env=real_env, capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode == 0, exists,
+                                 result.stdout + result.stderr)
+                if exists:
+                    self.assertIn(package, result.stdout)
+                else:
+                    self.assertIn(package, result.stderr)
 
     def test_invalid_settings_fail_before_package_operations(self):
         for name in SETTINGS:
@@ -139,10 +224,10 @@ exec "$@"
         result = self.invoke(FAKE_MODE="partial_update", APT_ATTEMPTS="2")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         calls = self.calls()
-        self.assertEqual(len(calls), 3)
-        for index in (0, 2):
+        self.assertEqual(len(calls), 2)
+        for index in (0, 1):
             self.assertTrue(calls[index].endswith("-o APT::Update::Error-Mode=any update"))
-        self.assertIn("dpkg --configure -a", calls[1])
+        self.assertFalse(any("dpkg --configure -a" in call for call in calls))
         self.assertFalse(any("install -y" in call for call in calls))
         self.assertIn("apt-get update", result.stderr)
 
@@ -150,21 +235,23 @@ exec "$@"
         result = self.invoke(FAKE_MODE="partial_update_retry", APT_ATTEMPTS="2")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         calls = self.calls()
-        self.assertEqual(len(calls), 4)
+        self.assertEqual(len(calls), 3)
         self.assertTrue(calls[0].endswith("-o APT::Update::Error-Mode=any update"))
-        self.assertIn("dpkg --configure -a", calls[1])
-        self.assertTrue(calls[2].endswith("-o APT::Update::Error-Mode=any update"))
-        self.assertTrue(calls[3].endswith("install -y libudev-dev"))
-        self.assertNotIn("APT::Update::Error-Mode", calls[3])
+        self.assertTrue(calls[1].endswith("-o APT::Update::Error-Mode=any update"))
+        self.assertTrue(calls[2].endswith("install -y libudev-dev"))
+        self.assertFalse(any("dpkg --configure -a" in call for call in calls))
+        self.assertNotIn("APT::Update::Error-Mode", calls[2])
 
-    def test_retry_repairs_and_resumes(self):
+    def test_update_timeout_retries_without_repair(self):
         result = self.invoke(FAKE_MODE="retry", APT_ATTEMPTS="2", APT_DPKG_TIMEOUT="60")
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self.calls()
-        self.assertEqual(len(calls), 4)
-        self.assertIn("--kill-after=30 60", calls[1])
-        self.assertIn("dpkg --configure -a", calls[1])
-        self.assertTrue(calls[3].endswith("install -y libudev-dev"))
+        self.assertEqual(len(calls), 3)
+        for index in (0, 1):
+            self.assertTrue(calls[index].endswith("update"))
+            self.assertIn("APT::Update::Error-Mode=any", calls[index])
+        self.assertFalse(any("dpkg --configure -a" in call for call in calls))
+        self.assertTrue(calls[2].endswith("install -y libudev-dev"))
 
     def test_install_timeout_or_kill_repairs_and_retries(self):
         for status in ("124", "137"):
@@ -229,17 +316,29 @@ while :; do sleep 0.1; done
         self.assertIn("final attempt", result.stderr)
         self.assertEqual(self.calls(), [])
 
-    def test_final_failure_is_not_success(self):
-        result = self.invoke(FAKE_MODE="fail", APT_ATTEMPTS="2")
-        self.assertEqual(result.returncode, 1)
+    def test_update_failure_skips_dpkg_repair_and_keeps_retrying(self):
+        result = self.invoke(FAKE_MODE="fail", FAKE_REPAIR_STATUS="124",
+                             APT_ATTEMPTS="2")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("apt-get update", result.stderr)
         self.assertIn("final attempt", result.stderr)
-        self.assertEqual(len(self.calls()), 3)
+        self.assertNotIn("no further attempt", result.stderr)
+        calls = self.calls()
+        self.assertEqual(len(calls), 2, result.stdout + result.stderr)
+        self.assertTrue(all(call.endswith(
+            "-o APT::Update::Error-Mode=any update") for call in calls))
+        self.assertFalse(any("dpkg --configure -a" in call for call in calls))
 
-    def test_failed_repair_stops_retry(self):
-        result = self.invoke(FAKE_MODE="fail", FAKE_REPAIR_STATUS="124")
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("no further attempt", result.stderr)
-        self.assertEqual(len(self.calls()), 2)
+    def test_single_update_failure_is_final_without_install(self):
+        result = self.invoke(FAKE_MODE="fail", APT_ATTEMPTS="1")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("final attempt", result.stderr)
+        calls = self.calls()
+        self.assertEqual(len(calls), 1, result.stdout + result.stderr)
+        self.assertTrue(calls[0].endswith(
+            "-o APT::Update::Error-Mode=any update"))
+        self.assertFalse(any("install -y" in call for call in calls))
+        self.assertFalse(any("dpkg --configure -a" in call for call in calls))
 
 
 if __name__ == "__main__":

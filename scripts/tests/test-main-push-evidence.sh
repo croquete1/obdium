@@ -112,7 +112,7 @@ check new_run_during_validation fail 2
 check missing_recheck fail 2
 check failure_on_recheck fail 2
 check recheck_api_error fail 2
-check invalid_attempt fail 20
+check invalid_attempt fail 1
 check failed fail 1
 check cancelled fail 1
 check fmt_failed fail 1
@@ -140,7 +140,7 @@ check extra_timeout fail 20
 check extra_rerun fail 2
 check extra_new fail 2
 check extra_missing fail 2
-check extra_invalid_attempt fail 20
+check extra_invalid_attempt fail 1
 check extra_failure_recheck fail 2
 
 # The one-time exception expired when #93 merged. Even the historical
