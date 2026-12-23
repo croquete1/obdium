@@ -2,6 +2,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import tarfile
 import tempfile
@@ -179,6 +180,138 @@ class ProvenanceTests(unittest.TestCase):
     def test_nonobject_json(self):
         self.write_vcs([])
         self.assertEqual(self.provenance()["status"], "invalid_vcs_metadata")
+
+
+class TargetGraphTests(unittest.TestCase):
+    def setUp(self):
+        self.graph = {
+            "packages": [
+                {"id": "root", "name": "app", "version": "1"},
+                {"id": "child", "name": "child", "version": "1"},
+            ],
+            "resolve": {
+                "root": "root",
+                "nodes": [
+                    {"id": "root", "deps": [{"pkg": "child", "dep_kinds": [{"kind": None}]}]},
+                    {"id": "child", "deps": []},
+                ],
+            },
+        }
+
+    def test_valid(self):
+        self.assertEqual(MODULE.target_roles(self.graph), {
+            ("app", "1", None): {"normal"}, ("child", "1", None): {"normal"},
+        })
+
+    def test_duplicate_package_id(self):
+        self.graph["packages"].append({"id": "child", "name": "wrong", "version": "1"})
+        with self.assertRaises(ValueError):
+            MODULE.target_roles(self.graph)
+
+    def test_invalid_kind(self):
+        for kind in ("", False, 0, "normal"):
+            with self.subTest(kind=kind):
+                self.graph["resolve"]["nodes"][0]["deps"][0]["dep_kinds"] = [{"kind": kind}]
+                with self.assertRaises(ValueError):
+                    MODULE.target_roles(self.graph)
+
+    def test_empty_kinds(self):
+        self.graph["resolve"]["nodes"][0]["deps"][0]["dep_kinds"] = []
+        with self.assertRaises(ValueError):
+            MODULE.target_roles(self.graph)
+
+    def test_missing_kind(self):
+        self.graph["resolve"]["nodes"][0]["deps"][0]["dep_kinds"] = [{}]
+        with self.assertRaises(ValueError):
+            MODULE.target_roles(self.graph)
+
+    def test_roles(self):
+        self.graph["resolve"]["nodes"][0]["deps"][0]["dep_kinds"] = [
+            {"kind": "build"}, {"kind": "dev"},
+        ]
+        self.assertEqual(MODULE.target_roles(self.graph)[("child", "1", None)], {"build", "dev"})
+
+
+    def test_duplicate_identity_with_distinct_ids(self):
+        self.graph["packages"].append({**self.graph["packages"][1], "id": "alias"})
+        self.graph["resolve"]["nodes"].append({"id": "alias", "deps": []})
+        self.graph["resolve"]["nodes"][0]["deps"].append({"pkg": "alias", "dep_kinds": [{"kind": "dev"}]})
+        with self.assertRaisesRegex(ValueError, "ambiguous package identity"):
+            MODULE.target_roles(self.graph)
+
+    def test_distinct_versions_are_not_duplicates(self):
+        self.graph["packages"].append({**self.graph["packages"][1], "id": "other", "version": "2"})
+        self.graph["resolve"]["nodes"].append({"id": "other", "deps": []})
+        self.graph["resolve"]["nodes"][0]["deps"].append({"pkg": "other", "dep_kinds": [{"kind": "dev"}]})
+        self.assertEqual(MODULE.target_roles(self.graph)[("child", "2", None)], {"dev"})
+
+    def test_missing_graph_identity(self):
+        self.graph["packages"].pop()
+        with self.assertRaisesRegex(ValueError, "target graph node has no package"):
+            MODULE.target_roles(self.graph)
+
+    def test_dangling_edge(self):
+        self.graph["resolve"]["nodes"][0]["deps"][0]["pkg"] = "absent"
+        with self.assertRaisesRegex(ValueError, "dependency refers to missing target graph node"):
+            MODULE.target_roles(self.graph)
+
+
+class LicenseCandidateTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name) / "crate"
+        self.root.mkdir()
+        self.package = {"manifest_path": str(self.root / "Cargo.toml")}
+        (self.root / "LICENSE").write_text("fixture license", encoding="utf-8")
+        self.expected = [{"path": "LICENSE", "sha256": hashlib.sha256(b"fixture license").hexdigest()}]
+        self.outside = self.root.parent / "outside"
+        self.outside.mkdir()
+        (self.outside / "NOTICE").write_text("private fixture", encoding="utf-8")
+
+    def assert_unresolved(self):
+        self.assertEqual(MODULE.license_files(self.package), (self.expected, True))
+
+    @unittest.skipIf(os.name == "nt", "POSIX symlink fixture; Windows creation requires privileges")
+    def test_external_directory_link(self):
+        (self.root / "LICENSES").symlink_to(self.outside, target_is_directory=True)
+        self.assert_unresolved()
+
+    @unittest.skipIf(os.name == "nt", "POSIX symlink fixture; Windows creation requires privileges")
+    def test_nested_directory_link(self):
+        folder = self.root / "LICENSES"
+        folder.mkdir()
+        (folder / "external").symlink_to(self.outside, target_is_directory=True)
+        self.assert_unresolved()
+
+    @unittest.skipIf(os.name == "nt", "POSIX symlink fixture; Windows creation requires privileges")
+    def test_dangling_license_link(self):
+        (self.root / "NOTICE").symlink_to(self.root / "missing")
+        self.assert_unresolved()
+
+    @unittest.skipIf(os.name == "nt", "POSIX symlink fixture; Windows creation requires privileges")
+    def test_cyclic_license_link(self):
+        link = self.root / "COPYING"
+        link.symlink_to(link)
+        self.package["license_file"] = "COPYING"
+        self.assert_unresolved()
+
+    def test_valid_nested_file(self):
+        folder = self.root / "LICENSES"
+        folder.mkdir()
+        (folder / "font.txt").write_text("font", encoding="utf-8")
+        files, unresolved = MODULE.license_files(self.package)
+        self.assertFalse(unresolved)
+        self.assertEqual([x["path"] for x in files], ["LICENSE", "LICENSES/font.txt"])
+
+    def test_external_declared_path(self):
+        self.package["license_file"] = "../outside/NOTICE"
+        self.assert_unresolved()
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "POSIX FIFO required")
+    def test_fifo_not_read(self):
+        os.mkfifo(self.root / "NOTICE")
+        self.assert_unresolved()
 
 
 if __name__ == "__main__":

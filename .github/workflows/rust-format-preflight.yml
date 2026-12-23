@@ -18,6 +18,8 @@ concurrency:
 jobs:
   format:
     name: Rust format / preflight
+    # Retargeting changes the merge commit; title/body edits do not.
+    if: github.event.action != 'edited' || github.event.changes.base.ref != null
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:

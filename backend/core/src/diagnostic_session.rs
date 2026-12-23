@@ -71,24 +71,34 @@ pub enum AdapterFailureKind {
     Stopped,
 }
 
-fn read_failure_notice(error: &NativeReadError) -> DiagnosticSessionNotice {
+fn adapter_failure_notice(error: &AdapterError) -> DiagnosticSessionNotice {
     let kind = match error {
-        NativeReadError::Transport(AdapterError::AdapterReset(_)) => AdapterFailureKind::Reset,
-        NativeReadError::Transport(AdapterError::AdapterBufferFull) => {
-            AdapterFailureKind::BufferFull
-        }
-        NativeReadError::Transport(AdapterError::AdapterBusBusy) => AdapterFailureKind::BusBusy,
-        NativeReadError::Transport(AdapterError::AdapterBusError) => AdapterFailureKind::BusError,
-        NativeReadError::Transport(AdapterError::AdapterCanError) => AdapterFailureKind::CanError,
-        NativeReadError::Transport(AdapterError::AdapterDataError) => AdapterFailureKind::DataError,
-        NativeReadError::Transport(AdapterError::AdapterRxError) => AdapterFailureKind::RxError,
-        NativeReadError::Transport(AdapterError::AdapterFeedbackError) => {
-            AdapterFailureKind::FeedbackError
-        }
-        NativeReadError::Transport(AdapterError::AdapterStopped) => AdapterFailureKind::Stopped,
+        AdapterError::AdapterReset(_) => AdapterFailureKind::Reset,
+        AdapterError::AdapterBufferFull => AdapterFailureKind::BufferFull,
+        AdapterError::AdapterBusBusy => AdapterFailureKind::BusBusy,
+        AdapterError::AdapterBusError => AdapterFailureKind::BusError,
+        AdapterError::AdapterCanError => AdapterFailureKind::CanError,
+        AdapterError::AdapterDataError => AdapterFailureKind::DataError,
+        AdapterError::AdapterRxError => AdapterFailureKind::RxError,
+        AdapterError::AdapterFeedbackError => AdapterFailureKind::FeedbackError,
+        AdapterError::AdapterStopped => AdapterFailureKind::Stopped,
         _ => return DiagnosticSessionNotice::OperationFailed,
     };
     DiagnosticSessionNotice::AdapterFailure(kind)
+}
+
+fn read_failure_notice(error: &NativeReadError) -> DiagnosticSessionNotice {
+    match error {
+        NativeReadError::Transport(error) => adapter_failure_notice(error),
+        _ => DiagnosticSessionNotice::OperationFailed,
+    }
+}
+
+fn connect_failure_notice(error: &AdapterConnectionError) -> DiagnosticSessionNotice {
+    match error {
+        AdapterConnectionError::Initialization(error) => adapter_failure_notice(error),
+        _ => DiagnosticSessionNotice::OperationFailed,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -148,6 +158,38 @@ trait DiagnosticWorkerClient {
     fn poll(&mut self) -> Result<Option<DiagnosticCompletion>, SubmitError>;
     fn begin_shutdown(&mut self);
     fn poll_shutdown(&mut self) -> io::Result<bool>;
+}
+
+/// Worker contract exposed only to deterministic downstream test harnesses.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub trait DiagnosticSessionTestWorker {
+    fn submit(&mut self, request: DiagnosticRequest) -> Result<u64, SubmitError>;
+    fn poll(&mut self) -> Result<Option<DiagnosticCompletion>, SubmitError>;
+    fn begin_shutdown(&mut self);
+    fn poll_shutdown(&mut self) -> io::Result<bool>;
+}
+
+#[cfg(feature = "test-support")]
+struct TestWorkerAdapter(Box<dyn DiagnosticSessionTestWorker>);
+
+#[cfg(feature = "test-support")]
+impl DiagnosticWorkerClient for TestWorkerAdapter {
+    fn submit(&mut self, request: DiagnosticRequest) -> Result<u64, SubmitError> {
+        self.0.submit(request)
+    }
+
+    fn poll(&mut self) -> Result<Option<DiagnosticCompletion>, SubmitError> {
+        self.0.poll()
+    }
+
+    fn begin_shutdown(&mut self) {
+        self.0.begin_shutdown();
+    }
+
+    fn poll_shutdown(&mut self) -> io::Result<bool> {
+        self.0.poll_shutdown()
+    }
 }
 
 impl DiagnosticWorkerClient for DiagnosticWorker {
@@ -259,6 +301,19 @@ impl DiagnosticSession {
             after_shutdown: DiagnosticSessionNotice::Disconnected,
             closing: false,
         }
+    }
+
+    /// Construct a session with an injected worker for deterministic tests.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn with_test_worker_factory(
+        mut worker_factory: impl FnMut() -> io::Result<Box<dyn DiagnosticSessionTestWorker>> + 'static,
+    ) -> Self {
+        Self::with_factory(move || {
+            worker_factory().map(|worker| {
+                Box::new(TestWorkerAdapter(worker)) as Box<dyn DiagnosticWorkerClient>
+            })
+        })
     }
 
     pub fn phase(&self) -> DiagnosticSessionPhase {
@@ -570,9 +625,9 @@ impl DiagnosticSession {
             return Err(DiagnosticSessionError::InvalidState);
         }
         self.generation = self.generation.saturating_add(1);
-        self.failure = None;
-        self.clear_results();
-        self.start_shutdown(DiagnosticSessionNotice::Disconnected);
+        // Cancelling failure cleanup must not erase the primary diagnostic cause.
+        let terminal_notice = self.terminal_shutdown_notice();
+        self.start_shutdown(terminal_notice);
         self.notice = DiagnosticSessionNotice::Cancelling;
         Ok(())
     }
@@ -584,9 +639,8 @@ impl DiagnosticSession {
         }
         self.closing = true;
         self.generation = self.generation.saturating_add(1);
-        self.clear_results();
-        self.pending = None;
-        self.start_shutdown(DiagnosticSessionNotice::Disconnected);
+        let terminal_notice = self.terminal_shutdown_notice();
+        self.start_shutdown(terminal_notice);
         if self.worker.is_some() {
             self.notice = DiagnosticSessionNotice::WaitingForShutdown;
         }
@@ -713,8 +767,9 @@ impl DiagnosticSession {
                 self.notice = DiagnosticSessionNotice::ConnectedNeedsProbe;
             }
             (Operation::Connect, DiagnosticResult::Connect(Err(error))) => {
+                let notice = connect_failure_notice(&error);
                 self.failure = Some(connection_failure(error));
-                self.cleanup_failure(DiagnosticSessionNotice::OperationFailed);
+                self.cleanup_failure(notice);
             }
             (Operation::Probe, DiagnosticResult::Probe(Ok(snapshot))) => {
                 self.failure = None;
@@ -836,6 +891,16 @@ impl DiagnosticSession {
         self.readiness_observed_at = None;
         self.vin_read = None;
         self.vin_observed_at = None;
+    }
+
+    fn terminal_shutdown_notice(&self) -> DiagnosticSessionNotice {
+        if self.phase == DiagnosticSessionPhase::Stopping {
+            self.after_shutdown
+        } else if self.failure.is_some() {
+            DiagnosticSessionNotice::OperationFailed
+        } else {
+            DiagnosticSessionNotice::Disconnected
+        }
     }
 
     fn start_shutdown(&mut self, after_shutdown: DiagnosticSessionNotice) {
@@ -1603,6 +1668,58 @@ mod tests {
     }
 
     #[test]
+    fn cancel_or_close_during_cleanup_preserves_primary_negative_response() {
+        for (cancel, close_window) in [(true, false), (true, true), (false, true)] {
+            let (mut session, state) = session_with_fake();
+            session.connect(target()).unwrap();
+            complete_connect(&mut session, &state);
+            session.probe().unwrap();
+            complete_probe(&mut session, &state);
+            session.read_live(LivePid::EngineSpeed).unwrap();
+            let source = EcuSource::Can11(0x7E8);
+            let failure = Some(DiagnosticSessionFailure::NegativeResponse { source, code: 0x11 });
+            complete(
+                &state,
+                last_sequence(&state),
+                DiagnosticResult::Live(Err(NativeReadError::Live(
+                    LiveReadError::NegativeResponse {
+                        source_ecu: source,
+                        code: 0x11,
+                    },
+                ))),
+            );
+            assert!(session.poll());
+            assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnecting);
+            assert_eq!(session.failure(), failure);
+            let cleanup_sequence = last_sequence(&state);
+
+            if cancel {
+                assert!(session.can_cancel());
+                session.cancel().unwrap();
+            }
+            if close_window {
+                session.begin_shutdown();
+            }
+            assert_eq!(session.phase(), DiagnosticSessionPhase::Stopping);
+            assert_eq!(session.failure(), failure);
+            assert!(!session.can_connect());
+            assert!(session.capabilities().is_none());
+            assert!(session.live_read().is_none());
+            assert!(state.borrow().shutdown_requested);
+
+            complete(&state, cleanup_sequence, DiagnosticResult::Disconnected);
+            assert!(!session.poll());
+            assert_eq!(session.failure(), failure);
+            state.borrow_mut().shutdown_complete = true;
+            assert!(session.poll());
+            assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
+            assert_eq!(session.notice(), DiagnosticSessionNotice::OperationFailed);
+            assert_eq!(session.failure(), failure);
+            assert_eq!(session.can_connect(), !close_window);
+        }
+    }
+
+    #[test]
     fn primary_negative_response_survives_cleanup_submit_failure() {
         for error in [
             SubmitError::Busy,
@@ -2089,6 +2206,51 @@ mod tests {
             assert_eq!(state.borrow().requests.len(), 3);
             assert!(session.connect(target()).is_ok());
             assert_eq!(session.notice(), DiagnosticSessionNotice::Connecting);
+        }
+    }
+
+    #[test]
+    fn adapter_initialization_fault_survives_correlated_cleanup() {
+        for (error, expected) in [
+            (
+                AdapterError::AdapterReset("ERR94"),
+                Some(AdapterFailureKind::Reset),
+            ),
+            (
+                AdapterError::AdapterBufferFull,
+                Some(AdapterFailureKind::BufferFull),
+            ),
+            (
+                AdapterError::AdapterBusBusy,
+                Some(AdapterFailureKind::BusBusy),
+            ),
+            (AdapterError::ConnectionFailed, None),
+        ] {
+            let (mut session, state) = session_with_fake();
+            session.connect(target()).unwrap();
+            let sequence = last_sequence(&state);
+            complete(
+                &state,
+                sequence,
+                DiagnosticResult::Connect(Err(AdapterConnectionError::Initialization(error))),
+            );
+
+            assert!(session.poll());
+            assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnecting);
+            assert_eq!(session.notice(), DiagnosticSessionNotice::CleaningUp);
+            assert!(!session.can_connect());
+
+            let sequence = last_sequence(&state);
+            complete(&state, sequence, DiagnosticResult::Disconnected);
+            assert!(session.poll());
+            assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
+            assert_eq!(
+                session.notice(),
+                expected.map_or(DiagnosticSessionNotice::OperationFailed, |kind| {
+                    DiagnosticSessionNotice::AdapterFailure(kind)
+                })
+            );
+            assert_eq!(state.borrow().requests.len(), 2);
         }
     }
 

@@ -7,12 +7,34 @@ on:
       - 'backend/core/**'
       - 'backend/src/**'
       - '.github/workflows/slint-preview.yml'
+      - 'scripts/ci/check-tracked-output.sh'
+      - 'scripts/ci/apt-install.sh'
       - 'scripts/check-native-deps.sh'
       - 'scripts/tests/test-native-deps.sh'
       - 'scripts/tests/slint_atspi_smoke.py'
       - 'backend/Cargo.*'
       - 'scripts/check-core-source.sh'
       - 'scripts/tests/test-core-source.sh'
+      - 'scripts/capture_slint_visual_evidence.py'
+      - 'scripts/dependencies/inventory_f22_licenses.py'
+      - 'scripts/tests/test_inventory_f22_licenses.py'
+  push:
+    branches: [main]
+    paths:
+      - 'experiments/slint-preview/**'
+      - 'backend/core/**'
+      - 'backend/src/**'
+      - '.github/workflows/slint-preview.yml'
+      - 'scripts/ci/check-tracked-output.sh'
+      - 'scripts/ci/apt-install.sh'
+      - 'scripts/check-native-deps.sh'
+      - 'scripts/tests/test-native-deps.sh'
+      - 'backend/Cargo.*'
+      - 'scripts/check-core-source.sh'
+      - 'scripts/tests/test-core-source.sh'
+      - 'scripts/dependencies/inventory_f22_licenses.py'
+      - 'scripts/tests/test_inventory_f22_licenses.py'
+      - 'scripts/tests/slint_atspi_smoke.py'
       - 'scripts/capture_slint_visual_evidence.py'
   workflow_dispatch:
 
@@ -72,7 +94,9 @@ jobs:
     name: Slint preview / ${{ matrix.os }}
     needs: format
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # Linux APT may consume up to 40 min; reserve 20 min for remaining checks.
+    # Keep the existing Windows bound; no change to APT or test deadlines.
+    timeout-minutes: ${{ matrix.os == 'ubuntu-24.04' && 60 || 45 }}
     strategy:
       fail-fast: false
       matrix:
@@ -82,6 +106,10 @@ jobs:
         working-directory: experiments/slint-preview
     env:
       CARGO_TERM_COLOR: never
+      # CI builds once per job: incremental state is never reused.
+      CARGO_INCREMENTAL: 0
+      # Smaller test binaries; panics keep file and line numbers.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -90,6 +118,13 @@ jobs:
         run: |
           rustup toolchain install 1.100.0 --profile minimal --component clippy
           rustup default 1.100.0
+      # Restores compiled dependencies only (workspace crates are pruned and
+      # always rebuilt); every check below still runs in full.
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: experiments/slint-preview -> target
+          shared-key: rust-1.100.0-slint
       - name: Verify locked resolution
         run: cargo metadata --locked --format-version 1 --no-deps
       - name: Collect locked license evidence (inventory only)
@@ -147,7 +182,7 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Tests
-        run: cargo test --locked
+        run: cargo test --locked --features test-support
       - name: Release build (no publishing)
         run: cargo build --release --locked
       - name: Smoke test actual native window (Windows)
@@ -188,4 +223,5 @@ jobs:
           retention-days: 7
       - name: Verify tracked sources and manifests unchanged
         working-directory: .
-        run: git diff --exit-code -- experiments/slint-preview backend/core backend/src
+        shell: bash
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/check-tracked-output.sh" "$GITHUB_WORKSPACE"
