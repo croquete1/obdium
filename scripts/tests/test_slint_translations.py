@@ -49,6 +49,15 @@ def read_catalog(path: Path) -> dict[str, str]:
 
 
 class SlintTranslationTests(unittest.TestCase):
+    def test_dtc_selector_agrees_with_results_and_accessible_names(self):
+        catalog = read_catalog(CATALOG_PATH)
+        for key in ("Confirmed", "Pending", "Permanent"):
+            with self.subTest(category=key):
+                heading = catalog[f"{key} DTCs — observed responses"]
+                self.assertIn(f" {catalog[key].lower()} —", heading)
+        for key in ("DTC category", "Recorded DTC category"):
+            self.assertIn("códigos de avaria", catalog[key])
+
     def test_dtc_headings_keep_the_category_in_pt_pt(self):
         catalog = read_catalog(CATALOG_PATH)
         for category, label in (
