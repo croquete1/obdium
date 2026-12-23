@@ -624,11 +624,11 @@ fn verify_partial_scan_translations(ui: &PreviewWindow) -> io::Result<()> {
     for (language, status) in [
         (
             UiLanguage::PortuguesePortugal,
-            "Identificação concluída com resultados parciais. Faltam respostas de algumas ECU.",
+            "Identificação concluída com resultados parciais. Algumas leituras previstas estão indisponíveis.",
         ),
         (
             UiLanguage::English,
-            "Identification finished with partial results. Some ECU replies are missing.",
+            "Identification finished with partial results. Some planned readings are unavailable.",
         ),
     ] {
         apply_ui_language(ui, language).map_err(io::Error::other)?;
@@ -2718,12 +2718,9 @@ fn render_vehicle_scan(
     }
     rows.add_sources(&report.missing_vin_sources, OemRowKind::VinNoReply);
     rows.add_sources(&report.missing_dtc_sources, OemRowKind::DtcNoReply);
-    let mut partial =
-        !report.missing_vin_sources.is_empty() || !report.missing_dtc_sources.is_empty();
     if let Some(read) = &report.readiness {
         rows.add_sources(&read.missing_sources, OemRowKind::ReadinessNoReply);
         rows.add_sources(&read.unsupported_sources, OemRowKind::ReadinessUnsupported);
-        partial |= !read.missing_sources.is_empty();
     }
     for ecu in report.readiness.iter().flat_map(|read| &read.replies) {
         let kind = if ecu.mil_on {
@@ -2744,7 +2741,6 @@ fn render_vehicle_scan(
         );
     }
     for read in &report.live {
-        partial |= !read.missing_sources.is_empty() || read.readings.is_empty();
         let name = localized_live_pid_name(ui, read.pid);
         for value in diagnostic_view::live_display_rows(read, preferences) {
             let label = format!("{name} | {}", value.source);
@@ -2761,7 +2757,7 @@ fn render_vehicle_scan(
     ui.set_vehicle_scan_status_key(match scan.state() {
         ScanState::Idle => VehicleScanStatus::None,
         ScanState::Running => VehicleScanStatus::Running,
-        ScanState::Complete if partial => VehicleScanStatus::Partial,
+        ScanState::Complete if report.is_partial() => VehicleScanStatus::Partial,
         ScanState::Complete => VehicleScanStatus::Complete,
         ScanState::Interrupted => VehicleScanStatus::Interrupted,
         ScanState::TimedOut => VehicleScanStatus::TimedOut,

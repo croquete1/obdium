@@ -1124,7 +1124,7 @@ export component PreviewWindow inherits Window {
         if (status == VehicleScanStatus.running) {
             return @tr("Identifying the vehicle…");
         }
-        if (status == VehicleScanStatus.partial) { return @tr("Identification finished with partial results. Some ECU replies are missing."); }
+        if (status == VehicleScanStatus.partial) { return @tr("Identification finished with partial results. Some planned readings are unavailable."); }
         if (status == VehicleScanStatus.complete) {
             return @tr("Identification complete. This is not a complete vehicle health report.");
         }

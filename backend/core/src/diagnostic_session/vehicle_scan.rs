@@ -77,10 +77,27 @@ pub struct ScanReport {
     pub live: Vec<LiveRead>,
     /// Confirmed codes per ECU; `None` when they were not read.
     pub trouble_codes: Option<Vec<(EcuSource, Vec<String>)>>,
+    /// A planned read was skipped or returned no usable result.
+    pub incomplete_read: bool,
     pub updated_at: Option<Instant>,
 }
 
 impl ScanReport {
+    /// Completeness of planned reads, independent of the scan lifecycle.
+    pub fn is_partial(&self) -> bool {
+        self.incomplete_read
+            || !self.missing_vin_sources.is_empty()
+            || !self.missing_dtc_sources.is_empty()
+            || self
+                .readiness
+                .as_ref()
+                .is_some_and(|read| !read.missing_sources.is_empty())
+            || self
+                .live
+                .iter()
+                .any(|read| !read.missing_sources.is_empty() || read.readings.is_empty())
+    }
+
     /// `None` when no ECU reported a VIN or when ECUs disagree.
     pub fn vin(&self) -> Option<&str> {
         let (_, first) = self.vins.first()?;
@@ -202,6 +219,7 @@ impl VehicleScan {
                         })
                         .collect();
                 }
+                self.report.incomplete_read |= self.report.ecus.is_empty();
                 if session.can_read_vin() {
                     self.queue.push_back(Step::Vin);
                 }
@@ -221,9 +239,15 @@ impl VehicleScan {
                         .map(|reply| (reply.source(), reply.vin().clone()))
                         .collect();
                 }
+                self.report.incomplete_read |= self.report.vins.is_empty();
             }
             Some(Step::Readiness) => {
                 self.report.readiness = session.readiness_read().cloned();
+                self.report.incomplete_read |= self
+                    .report
+                    .readiness
+                    .as_ref()
+                    .is_none_or(|read| read.replies.is_empty());
                 let replies = self.report.readiness.iter().flat_map(|read| &read.replies);
                 // Read codes last, so a refusal cannot cost the earlier reads.
                 if replies.into_iter().any(|ecu| ecu.reported_dtc_count > 0) {
@@ -247,12 +271,21 @@ impl VehicleScan {
                         })
                         .collect()
                 });
+                self.report.incomplete_read |=
+                    self.report.trouble_codes.as_ref().is_none_or(Vec::is_empty);
             }
-            Some(Step::Live(_)) => self.report.live.extend(session.live_read().cloned()),
+            Some(Step::Live(_)) => {
+                if let Some(read) = session.live_read() {
+                    self.report.live.push(read.clone());
+                } else {
+                    self.report.incomplete_read = true;
+                }
+            }
             Some(Step::Reprobe) => {
                 // Never probe twice for the same read.
                 let readable = |step: &Step| step.is_available(session);
                 if !self.queue.front().is_some_and(readable) {
+                    self.report.incomplete_read = true;
                     self.queue.pop_front();
                 }
             }
@@ -443,6 +476,7 @@ mod tests {
             scan.advance(&mut session, now);
         }
         assert_eq!(scan.state(), ScanState::Complete);
+        assert!(!scan.report().is_partial());
         // The simulated ECU supports only PIDs 01, 0C and 0D. The session
         // consumes capability evidence on every read, so the scan re-probes
         // once before each read; it never reads on stale evidence.
@@ -602,6 +636,7 @@ mod tests {
         let report = scan.report();
         let missing = EcuSource::Can11(0x7e9);
         assert_eq!(scan.state(), ScanState::Complete);
+        assert!(report.is_partial());
         assert_eq!(report.ecus, [ECU, missing]);
         assert_eq!(report.vins[0].0, ECU);
         assert_eq!(report.missing_vin_sources, [missing]);
@@ -679,6 +714,29 @@ mod tests {
         assert_eq!(*requests.borrow(), ["probe", "vin"]);
         assert_eq!(scan.report().ecus, [ECU]);
         assert_eq!(scan.report().vin(), None);
+    }
+
+    #[test]
+    fn skipped_readiness_after_reprobe_keeps_later_measurements_partial() {
+        let (mut session, requests) = connected(false);
+        let mut scan = VehicleScan::default();
+        let now = Instant::now();
+        scan.start(&mut session, now).unwrap();
+        for _ in 0..12 {
+            session.poll();
+            if requests.borrow().len() == 3 {
+                session.capabilities = None;
+            }
+            scan.advance(&mut session, now);
+        }
+        assert_eq!(scan.state(), ScanState::Complete);
+        assert_eq!(
+            *requests.borrow(),
+            ["probe", "vin", "probe", "probe", "live", "probe", "live"]
+        );
+        assert!(scan.report().readiness.is_none());
+        assert_eq!(scan.report().live.len(), 2);
+        assert!(scan.report().is_partial());
     }
 
     #[test]

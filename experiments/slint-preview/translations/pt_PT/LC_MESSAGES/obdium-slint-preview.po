@@ -1220,8 +1220,8 @@ msgstr "{}: sem resposta ao pedido de prontidão"
 msgid "{}: no reply for confirmed trouble codes"
 msgstr "{}: sem resposta ao pedido de códigos de avaria confirmados"
 
-msgid "Identification finished with partial results. Some ECU replies are missing."
-msgstr "Identificação concluída com resultados parciais. Faltam respostas de algumas ECU."
+msgid "Identification finished with partial results. Some planned readings are unavailable."
+msgstr "Identificação concluída com resultados parciais. Algumas leituras previstas estão indisponíveis."
 
 msgid "ECUs detected: {} · Unique OEM matches: {} · Generic OBD only: {}"
 msgstr "ECU detetadas: {} · Correspondências OEM únicas: {} · Apenas OBD genérico: {}"
