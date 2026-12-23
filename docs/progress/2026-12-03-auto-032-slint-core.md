@@ -1,4 +1,6 @@
-# AUTO-032 — Decoder EGT no core Slint
+# AUTO-032 — EGT decoder in the Slint core
+
+[Português (Portugal)](2026-12-03-auto-032-slint-core.pt-PT.md)
 
 2026-12-03. IN_PROGRESS (PR draft #150). F22.03/F22.05, #26/#33.
 

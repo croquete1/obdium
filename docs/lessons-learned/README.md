@@ -28,6 +28,14 @@
 
 ## 2026-12-03
 
+- [Calibrated graph labels — 2026-12-03](2026-12-03-calibrated-chart-labels.md)
+- [Compact workbench layout — 2026-12-03](2026-12-03-compact-workbench-layout.md)
+- [Honest chart labels and diagnostic result consistency — 2026-12-03](2026-12-03-diagnostic-presentation.md)
+- [Native visual evidence — 2026-12-03](2026-12-03-native-visual-evidence.md)
+- [Responsive workbench slice — 2026-12-03](2026-12-03-responsive-workbench.md)
+- [Result presentation and chart contrast — 2026-12-03](2026-12-03-result-presentation.md)
+- [Workbench shared navigation, fields and chart — 2026-12-03](2026-12-03-shared-workbench.md)
+- [Workbench navigation focus — 2026-12-03](2026-12-03-workbench-navigation-focus.md)
 - [AUTO-021 — Engine fuel mass rate, run-time semantics and counter precision](2026-12-03-engine-rate-counter-integrity.md)
 - [AUTO-022 — OEM DID provenance and false oil-life readings](2026-12-03-oem-did-provenance.md)
 - [AUTO-020 — Distinguish valid PID values, unavailable fields and missing replies](2026-12-03-pid-value-state-integrity.md)
