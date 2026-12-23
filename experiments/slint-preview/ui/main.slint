@@ -159,6 +159,8 @@ struct SensorSupportRow {
     status: CapabilitySupportStatus,
 }
 
+export enum CleanupPhase { none, disconnecting, stopping, closed }
+
 export enum UiStatus {
     none,
     core-disconnected,
@@ -216,7 +218,6 @@ export enum UiStatus {
     native-failure-stale-response,
     native-capability-probe-required,
     native-shutdown-retrying,
-    native-shutdown-stopping,
     port-not-scanned,
     port-scanning,
     port-start-failed,
@@ -326,8 +327,8 @@ export component PreviewWindow inherits Window {
     in property <string> native-status-expected: "";
     // True only after shutdown was observed (phase Disconnected); failures
     // must not claim a closed session while cleanup is still running.
-    in property <bool> native-session-closed: false;
-    out property <string> native-status: native-status-text(root.native-status-key, root.native-status-source, root.native-status-code, root.native-status-expected, root.native-session-closed);
+    in property <CleanupPhase> cleanup-phase: CleanupPhase.none;
+    out property <string> native-status: native-status-text(root.native-status-key, root.native-status-source, root.native-status-code, root.native-status-expected) + cleanup-text(root.cleanup-phase);
     in property <bool> native-active: false;
     in property <bool> connection-ready: false;
     in property <bool> probe-available: false;
@@ -387,6 +388,7 @@ export component PreviewWindow inherits Window {
     out property <string> live-chart-conversion-warning: root.live-chart-conversion-failed ? @tr("A trend was omitted because its stored unit or converted value was invalid.") : "";
     in property <[LiveTrend]> live-trends;
     out property <int> live-trend-count: root.live-trends.length;
+    out property <string> live-range-zero: root.live-trends.length > 0 ? chart-range(root.live-trends[0]) : "";
     out property <string> live-trend-zero: root.live-trends.length > 0 ? live-trend-summary(root.live-trends[0]) : "";
     in property <bool> native-dtc-result-present: false;
     in property <int> native-dtc-service-index: -1;
@@ -394,6 +396,9 @@ export component PreviewWindow inherits Window {
     in property <bool> native-dtc-age-present: false;
     in property <string> native-dtc-age-value: "";
     in property <bool> native-dtc-age-singular: false;
+    out property <string> native-dtc-age-text: root.native-dtc-age-singular
+        ? @tr("Response batch completed {} second ago", root.native-dtc-age-value)
+        : @tr("Response batch completed {} seconds ago", root.native-dtc-age-value);
     out property <string> native-dtc-safety-heading: root.native-dtc-result-present ? @tr("OBSERVED RESPONSE — not a complete vehicle health report") : "";
     out property <string> native-dtc-heading: dtc-heading-text(root.native-dtc-service-index);
     out property <int> native-dtc-row-count: root.native-dtc-rows.length;
@@ -448,8 +453,10 @@ export component PreviewWindow inherits Window {
     out property <string> selection-status: selection-status-text(root.selection-status-key);
     in-out property <string> selection-detail: "";
     in-out property <int> language-index: 0;
+    pure callback display-number(string, int) -> string;
     in property <UiStatus> language-status-key: UiStatus.none;
     out property <string> language-status: language-status-text(root.language-status-key);
+    out property <string> language-label: @tr("Language");
     out property <string> localization-probe: @tr("Native desktop migration preview");
 
     pure function dtc-heading-text(service-index: int) -> string {
@@ -475,6 +482,9 @@ export component PreviewWindow inherits Window {
         if (row.kind == DtcResultKind.codes) {
             if (row.omitted == "") {
                 return @tr("{}: {}", row.source, row.codes);
+            }
+            if (row.omitted == "1") {
+                return @tr("{}: {} (+1 more)", row.source, row.codes);
             }
             return @tr("{}: {} (+{} more)", row.source, row.codes, row.omitted);
         }
@@ -717,7 +727,7 @@ export component PreviewWindow inherits Window {
             return @tr("No validated ECU readings");
         }
         if (row.kind == LiveResultKind.value) {
-            return @tr("{}: {} {}", row.source, row.value, row.unit);
+            return @tr("{}: {} {}", row.source, root.display-number(row.value, root.language-index), row.unit);
         }
         if (row.kind == LiveResultKind.invalid-measurement) {
             return @tr("{}: invalid measurement", row.source);
@@ -761,11 +771,15 @@ export component PreviewWindow inherits Window {
         return @tr("{} seconds ago", trend.age-seconds);
     }
 
+    pure function chart-range(trend: LiveTrend) -> string {
+        return @tr("Observed range: {} to {} {}", root.display-number(trend.minimum, root.language-index), root.display-number(trend.maximum, root.language-index), trend.unit);
+    }
+
     pure function live-trend-summary(trend: LiveTrend) -> string {
         if (trend.sample-singular) {
-            return @tr("1 sample; min {}; max {}; latest {} {} ({})", trend.minimum, trend.maximum, trend.latest, trend.unit, live-trend-age-text(trend));
+            return @tr("1 sample; min {}; max {}; latest {} {} ({})", root.display-number(trend.minimum, root.language-index), root.display-number(trend.maximum, root.language-index), root.display-number(trend.latest, root.language-index), trend.unit, live-trend-age-text(trend));
         }
-        return @tr("{} samples; min {}; max {}; latest {} {} ({})", trend.sample-count, trend.minimum, trend.maximum, trend.latest, trend.unit, live-trend-age-text(trend));
+        return @tr("{} samples; min {}; max {}; latest {} {} ({})", trend.sample-count, root.display-number(trend.minimum, root.language-index), root.display-number(trend.maximum, root.language-index), root.display-number(trend.latest, root.language-index), trend.unit, live-trend-age-text(trend));
     }
 
     pure function core-status-text(status: UiStatus) -> string {
@@ -896,7 +910,20 @@ export component PreviewWindow inherits Window {
         return "";
     }
 
-    pure function native-status-text(status: UiStatus, source: string, code: string, expected: string, session-closed: bool) -> string {
+    pure function cleanup-text(phase: CleanupPhase) -> string {
+        if (phase == CleanupPhase.disconnecting) {
+            return " " + @tr("Disconnecting the adapter session…");
+        }
+        if (phase == CleanupPhase.stopping) {
+            return " " + @tr("Stopping the native worker…");
+        }
+        if (phase == CleanupPhase.closed) {
+            return " " + @tr("Session closed.");
+        }
+        return "";
+    }
+
+    pure function native-status-text(status: UiStatus, source: string, code: string, expected: string) -> string {
         if (status == UiStatus.native-failure-connection) {
             return @tr("Adapter connection failed; ECU communication was not established.");
         }
@@ -925,7 +952,7 @@ export component PreviewWindow inherits Window {
             return @tr("Adapter or ECU reported NO DATA; no zero value was recorded.");
         }
         if (status == UiStatus.native-failure-transport) {
-            return session-closed ? @tr("Diagnostic transport failed; the result was discarded. Session closed.") : @tr("Diagnostic transport failed; the result was discarded. Closing the adapter session…");
+            return @tr("Diagnostic transport failed; the result was discarded.");
         }
         if (status == UiStatus.native-failure-negative-response) {
             return @tr("{} returned a negative response (code {}); result discarded.", source, code);
@@ -943,19 +970,19 @@ export component PreviewWindow inherits Window {
             return @tr("Diagnostic response could not be validated; result discarded.");
         }
         if (status == UiStatus.native-failure-timed-out) {
-            return session-closed ? @tr("Diagnostic operation timed out; result discarded. Session closed.") : @tr("Diagnostic operation timed out; result discarded. Closing the adapter session…");
+            return @tr("Diagnostic operation timed out; result discarded.");
         }
         if (status == UiStatus.native-failure-worker-unavailable) {
             return @tr("Native diagnostic worker unavailable; no result is current.");
         }
         if (status == UiStatus.native-failure-worker-busy) {
-            return session-closed ? @tr("Native diagnostic worker was busy. Session closed.") : @tr("Native diagnostic worker was busy. Closing the adapter session…");
+            return @tr("Native diagnostic worker was busy.");
         }
         if (status == UiStatus.native-failure-request-limit) {
             return @tr("Diagnostic request limit reached; reconnect required.");
         }
         if (status == UiStatus.native-failure-stale-response) {
-            return session-closed ? @tr("Late or mismatched response discarded. Session closed.") : @tr("Late or mismatched response discarded. Closing the adapter session…");
+            return @tr("Late or mismatched response discarded.");
         }
         if (status == UiStatus.native-capability-probe-required) {
             return @tr("Probe capabilities again before another read");
@@ -991,17 +1018,7 @@ export component PreviewWindow inherits Window {
             return @tr("Operation failed; results cleared and the adapter session is closed");
         }
         if (status == UiStatus.native-dtc-negative-response) {
-            return session-closed ? @tr(
-                "{} returned a negative response for DTC service {} (NRC {}). No DTC result is current; session closed without retry.",
-                source,
-                expected,
-                code
-            ) : @tr(
-                "{} returned a negative response for DTC service {} (NRC {}). No DTC result is current; closing the adapter session without retry…",
-                source,
-                expected,
-                code
-            );
+            return @tr("{} returned a negative response for DTC service {} (NRC {}). No DTC result is current. No automatic retry.", source, expected, code);
         }
         if (status == UiStatus.native-adapter-reset) {
             return @tr("The adapter reset. Reconnect before reading again.");
@@ -1066,9 +1083,6 @@ export component PreviewWindow inherits Window {
         if (status == UiStatus.native-shutdown-retrying) {
             return @tr("Worker stopped; retrying desktop shutdown safely…");
         }
-        if (status == UiStatus.native-shutdown-stopping) {
-            return @tr("Stopping the native worker before closing; please wait…");
-        }
         return "";
     }
 
@@ -1086,7 +1100,10 @@ export component PreviewWindow inherits Window {
             return @tr("No serial ports reported");
         }
         if (status == UiStatus.port-scan-complete) {
-            return @tr("Serial-port scan complete: {} result(s); adapter and vehicle remain unverified.", port-count);
+            if (port-count == 1) {
+                return @tr("Serial-port scan complete: 1 result. Adapter and vehicle remain unverified.");
+            }
+            return @tr("Serial-port scan complete: {} results. Adapter and vehicle remain unverified.", port-count);
         }
         if (status == UiStatus.port-enumeration-failed) {
             return @tr("Could not enumerate serial ports");
@@ -1206,7 +1223,7 @@ export component PreviewWindow inherits Window {
     }
     private property <brush> workbench-status-color:
         (root.native-status-key == UiStatus.native-operation-failed || root.native-status-key == UiStatus.native-worker-unavailable || root.native-status-key == UiStatus.native-adapter-reset || root.native-status-key == UiStatus.native-adapter-buffer-full || root.native-status-key == UiStatus.native-adapter-bus-error || root.native-status-key == UiStatus.native-adapter-can-error || root.native-status-key == UiStatus.native-adapter-data-error || root.native-status-key == UiStatus.native-adapter-rx-error || root.native-status-key == UiStatus.native-adapter-feedback-error || root.native-status-key == UiStatus.native-adapter-stopped) ? WorkbenchTheme.error
-        : (root.demo-active || (root.native-status-key == UiStatus.native-connecting || root.native-status-key == UiStatus.native-probing || root.native-status-key == UiStatus.native-reading || root.native-status-key == UiStatus.native-disconnecting || root.native-status-key == UiStatus.native-cancelling || root.native-status-key == UiStatus.native-waiting-for-shutdown || root.native-status-key == UiStatus.native-shutdown-retrying || root.native-status-key == UiStatus.native-shutdown-stopping || root.native-status-key == UiStatus.native-adapter-bus-busy)) ? WorkbenchTheme.warning
+        : (root.demo-active || (root.native-status-key == UiStatus.native-connecting || root.native-status-key == UiStatus.native-probing || root.native-status-key == UiStatus.native-reading || root.native-status-key == UiStatus.native-disconnecting || root.native-status-key == UiStatus.native-cancelling || root.native-status-key == UiStatus.native-waiting-for-shutdown || root.native-status-key == UiStatus.native-shutdown-retrying || root.cleanup-phase == CleanupPhase.stopping || root.native-status-key == UiStatus.native-adapter-bus-busy)) ? WorkbenchTheme.warning
         : (root.native-status-key == UiStatus.native-probe-complete || root.native-status-key == UiStatus.native-read-complete) ? WorkbenchTheme.observed
         : WorkbenchTheme.foreground;
     background: WorkbenchTheme.surface;
@@ -1606,7 +1623,7 @@ export component PreviewWindow inherits Window {
                                     wrap: char-wrap;
                                 }
                                 Text {
-                                    text: @tr("Observed range: {} to {} {}", trend.minimum, trend.maximum, trend.unit);
+                                    text: root.chart-range(trend);
                                     color: WorkbenchTheme.foreground;
                                     wrap: word-wrap;
                                 }
@@ -1616,9 +1633,9 @@ export component PreviewWindow inherits Window {
                                 }
                                 WorkbenchChart {
                                     commands: trend.commands;
-                                    tick-top: trend.tick-top;
-                                    tick-middle: trend.tick-middle;
-                                    tick-bottom: trend.tick-bottom;
+                                    tick-top: root.display-number(trend.tick-top, root.language-index);
+                                    tick-middle: root.display-number(trend.tick-middle, root.language-index);
+                                    tick-bottom: root.display-number(trend.tick-bottom, root.language-index);
                                 }
                                 if !trend.sample-singular : HorizontalBox {
                                     Text { text: @tr("Oldest"); }
@@ -1697,9 +1714,7 @@ export component PreviewWindow inherits Window {
                                 wrap: word-wrap;
                             }
                             if root.native-dtc-age-present : Text {
-                                text: root.native-dtc-age-singular
-                                    ? @tr("Response batch completed {} second ago", root.native-dtc-age-value)
-                                    : @tr("Response batch completed {} seconds ago", root.native-dtc-age-value);
+                                text: root.native-dtc-age-text;
                                 wrap: word-wrap;
                             }
                         }
@@ -1997,14 +2012,14 @@ export component PreviewWindow inherits Window {
                             }
                         }
                         WorkbenchFormField {
-                            label: @tr("Language");
+                            label: root.language-label;
                             ComboBox {
                                 preferred-height: WorkbenchTheme.control-height;
                                 enabled: root.workbench-page == 6;
                                 model: ["English", "Português (Portugal)"];
                                 current-index <=> root.language-index;
                                 accessible-role: combobox;
-                                accessible-label: @tr("Language");
+                                accessible-label: root.language-label;
                                 selected(value) => { root.select-language(self.current-index); }
                             }
                         }

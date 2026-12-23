@@ -240,10 +240,9 @@ class TransitionSnapshots:
                     or time.monotonic() >= deadline
                 ):
                     raise
-                fresh = find_application(self.desktop, self.process.pid)
+                fresh = find_registered_application(self.desktop, self.process.pid)
                 if (
                     fresh is None
-                    or fresh.get_child_count() < 1
                     or self.process.poll() is not None
                     or time.monotonic() >= deadline
                 ):
@@ -455,10 +454,9 @@ def wait_for_transition_button(
         # allow one fresh traversal of the same process, and require uniqueness.
         if process.poll() is not None or time.monotonic() >= deadline:
             raise
-        fresh = find_application(desktop, process.pid)
+        fresh = find_registered_application(desktop, process.pid)
         if (
             fresh is None
-            or fresh.get_child_count() < 1
             or process.poll() is not None
             or time.monotonic() >= deadline
         ):
