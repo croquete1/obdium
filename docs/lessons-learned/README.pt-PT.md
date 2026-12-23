@@ -4,30 +4,30 @@
 
 ## 2026-12-16
 
-- [Correlação entre pedidos de DTC e sessões — 2026-12-16](2026-12-16-dtc-session-correlation.md)
+- [Correlação entre pedidos de DTC e sessões — 2026-12-16](2026-12-16-dtc-session-correlation.pt-PT.md)
 
 ## 2026-12-10
 
-- [Transferência do trabalho bloqueante da sessão para fora do executor assíncrono — 2026-12-10](2026-12-10-blocking-io-off-executor.md)
-- [Agrupamento de pedidos de leitura idempotentes — 2026-12-10](2026-12-10-coalesce-read-requests.md)
-- [Um único agendador de leituras em tempo real por sessão — 2026-12-10](2026-12-10-single-live-poll-scheduler.md)
+- [Transferência do trabalho bloqueante da sessão para fora do executor assíncrono — 2026-12-10](2026-12-10-blocking-io-off-executor.pt-PT.md)
+- [Agrupamento de pedidos de leitura idempotentes — 2026-12-10](2026-12-10-coalesce-read-requests.pt-PT.md)
+- [Um único agendador de leituras em tempo real por sessão — 2026-12-10](2026-12-10-single-live-poll-scheduler.pt-PT.md)
 
 ## 2026-12-09
 
-- [Resultados da leitura de DTC por serviço na interface anterior — 2026-12-09](2026-12-09-dtc-scan-outcomes.md)
-- [Leitura de DTC com o descodificador tipado por ECU na interface anterior — 2026-12-09](2026-12-09-legacy-dtc-typed-path.md)
-- [Tarefas de leitura em tempo real associadas à sessão ativa — 2026-12-09](2026-12-09-live-polling-ownership.md)
-- [Registo único dos recetores de pedidos de sessão — 2026-12-09](2026-12-09-session-listeners-once.md)
+- [Resultados da leitura de DTC por serviço na interface anterior — 2026-12-09](2026-12-09-dtc-scan-outcomes.pt-PT.md)
+- [Leitura de DTC com o descodificador tipado por ECU na interface anterior — 2026-12-09](2026-12-09-legacy-dtc-typed-path.pt-PT.md)
+- [Tarefas de leitura em tempo real associadas à sessão ativa — 2026-12-09](2026-12-09-live-polling-ownership.pt-PT.md)
+- [Registo único dos recetores de pedidos de sessão — 2026-12-09](2026-12-09-session-listeners-once.pt-PT.md)
 
 ## 2026-12-05
 
-- [Evidência da repetição de leituras com AT-SPI](2026-12-05-atspi-repeat-sample-evidence.md)
-- [Inicialização nativa e controlo da atualidade dos dados do processo de trabalho](2026-12-05-native-reset-and-worker-bound.md)
+- [Evidência da repetição de leituras com AT-SPI](2026-12-05-atspi-repeat-sample-evidence.pt-PT.md)
+- [Inicialização nativa e controlo da atualidade dos dados do processo de trabalho](2026-12-05-native-reset-and-worker-bound.pt-PT.md)
 
 ## 2026-12-03
 
-- [AUTO-021 — Caudal mássico de combustível, significado do tempo de funcionamento e precisão dos contadores](2026-12-03-engine-rate-counter-integrity.md)
-- [AUTO-022 — Proveniência dos DID do fabricante e leituras incorretas da vida útil do óleo](2026-12-03-oem-did-provenance.md)
+- [AUTO-021 — Caudal mássico de combustível, significado do tempo de funcionamento e precisão dos contadores](2026-12-03-engine-rate-counter-integrity.pt-PT.md)
+- [AUTO-022 — Proveniência dos DID do fabricante e leituras incorretas da vida útil do óleo](2026-12-03-oem-did-provenance.pt-PT.md)
 - [AUTO-020 — Distinção entre valores de PID válidos, campos indisponíveis e respostas em falta](2026-12-03-pid-value-state-integrity.md)
 
 ## 2026-12-02
