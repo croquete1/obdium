@@ -1532,7 +1532,7 @@ fn verify_bundled_readiness_translations(ui: &PreviewWindow) -> Result<(), io::E
     };
     set_native_readiness_read(ui, Some(&no_data), None, now);
     if ui.get_native_readiness_heading().as_str()
-        != "SEM DADOS — o adaptador não devolveu resposta de prontidão"
+        != "NO DATA — o adaptador não devolveu resposta de prontidão"
         || ui.get_native_readiness_row_count() != 1
         || ui.get_native_readiness_row_zero().as_str() != "CAN 7E8: sem resposta"
     {
@@ -1540,6 +1540,15 @@ fn verify_bundled_readiness_translations(ui: &PreviewWindow) -> Result<(), io::E
             "PT-PT no-data readiness translation smoke failed",
         ));
     }
+
+    apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
+    if ui.get_native_readiness_heading().as_str()
+        != "NO DATA — the adapter returned no readiness response"
+        || ui.get_native_readiness_row_zero().as_str() != "CAN 7E8: no reply"
+    {
+        return Err(io::Error::other("English no-data readiness smoke failed"));
+    }
+    apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
 
     let unsupported = ReadinessRead {
         status: ReadinessReadStatus::Unsupported,

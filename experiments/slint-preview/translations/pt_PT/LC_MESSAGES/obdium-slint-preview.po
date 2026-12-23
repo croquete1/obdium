@@ -641,7 +641,7 @@ msgid "OBSERVED MODE 01 PID 01 — per-ECU readiness; not a vehicle-wide guarant
 msgstr "OBSERVADO MODE 01 PID 01 — prontidão por ECU; não é uma garantia para todo o veículo"
 
 msgid "NO DATA — the adapter returned no readiness response"
-msgstr "SEM DADOS — o adaptador não devolveu resposta de prontidão"
+msgstr "NO DATA — o adaptador não devolveu resposta de prontidão"
 
 msgid "UNSUPPORTED — no probed ECU advertised PID 01; no request was sent"
 msgstr "NÃO SUPORTADO — nenhuma ECU sondada anunciou suporte para o PID 01; não foi enviado qualquer pedido"
