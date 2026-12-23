@@ -1,0 +1,402 @@
+# OBDium development roadmap and technical audit
+
+[Português (Portugal) · Canonical roadmap](ROADMAP.md) · [Operational roadmap](#6-operational-roadmap) · [Slint migration](#f22--native-slint-migration) · [Delivery gates](#7-delivery-and-gates) · [History](roadmap-history.md)
+
+**Baseline** 2026-11-25 · **Repository** `croquete1/obdium` · **Licence** GPL-3.0
+
+**Upstream** https://github.com/provrb/obdium · **Audited SHA** `fdaef0a3bdc293b1621e1b2f96b482fba7e4ee69`
+
+This plan alone completes no implementation item. The aim is an open-source alternative to OBD Auto Doctor Premium, starting with reliable standard OBD-II/EOBD diagnostics and progressing to workshop functions. This does not imply universal parity with OEM equipment.
+
+## 1. Principles and limits
+
+- Retain Rust, Tauri 2, SQLite, offline VIN lookup, custom PIDs, demo mode and GPL-3.0. Windows and Linux remain active. Since 1 December 2026, macOS Intel/ARM is **BLOCKED**. Preserve portable code and historical evidence. Suspend new mandatory tests, dedicated development and distribution for macOS until a reviewed decision and fresh platform acceptance. Preserve upstream authorship and history and comply with dependency and data licences.
+- Improve incrementally. Avoid a full rewrite. TypeScript/Vite and React were proposals subject to an architecture decision. Engine fixes do not depend on them.
+- Default to offline use. Users own their data. No required account, telemetry, AI or subscription. Paid services require explicit authorisation.
+- Separate generic OBD capabilities from OEM/UDS functions. Availability depends on vehicle, ECU, protocol, adapter and platform. Require evidence before claiming PID or ECU support.
+- Default to reads. Writes and activations require explicit confirmation, documented preconditions, backend authorisation, mutual exclusion, audit and physical tests. Exclude odometer manipulation, immobiliser or gateway bypass, emissions defeat and unrestricted programming.
+- Failure, timeout and missing data never mean zero or a pass. A DTC alone cannot prove component failure. Alerts cannot replace technical assessment.
+- Obtain standards and OEM information from legitimate licensed sources. Do not copy proprietary databases, code, wording or interfaces from reference products.
+
+## 2. Verified baseline
+
+- Last release found: [v1.5.1](https://github.com/provrb/obdium/releases/tag/v1.5.1), published 9 June 2026. The [author](https://github.com/provrb/obdium/issues/37#issuecomment-5622965294) reported updating macOS assets in September.
+- Latest [main commit inspected](https://github.com/provrb/obdium/commit/fdaef0a3bdc293b1621e1b2f96b482fba7e4ee69) dated 10 September 2026. Latest [author comment reviewed](https://github.com/provrb/obdium/issues/41#issuecomment-6103409841) dated 10 October 2026. The project was unarchived, with recent activity mainly from the community. Do not assume abandonment.
+- The three most recent runs failed: [run 34507299894](https://github.com/provrb/obdium/actions/runs/34507299894) · [run 34505664605](https://github.com/provrb/obdium/actions/runs/34505664605) · [run 34505066945](https://github.com/provrb/obdium/actions/runs/34505066945). Job causes still require investigation.
+- The tree contained `backend/src` (engine, PID, bridge, replay and VIN), `frontend/` (HTML/CSS/JS), `.github/workflows/publish.yml`, SQLite databases and demo data. No dedicated PR workflow or test directory was identified. Inventory inline tests before concluding that tests are absent.
+- Upstream [#42](https://github.com/provrb/obdium/pull/42) and [#43](https://github.com/provrb/obdium/pull/43) were open at audit time. The author of #42 reported BMW F30/OBDLink EX tests. Independent verification remains outstanding. Review the patches themselves, preserve authorship and add regressions. Never automatically integrate UDS writes.
+
+## 3. Feature comparison
+
+OBDium: **E** identified or documented implementation without physical certification, **P** partial, faulty or unverified coverage, **N** absent from audit findings, **?** insufficient information. Auto Doctor: **F/P** Free and Premium, **P** Premium, **L/P** limited Free and Premium, **?** unconfirmed. Features vary by platform and vehicle. Fxx refers to the phases below.
+
+| Feature | OBDium at baseline | OBD Auto Doctor | Phase |
+| --- | --- | --- | --- |
+| Confirmed DTCs (03) | P | F/P | F04 |
+| Pending DTCs (07) | N | F/P | F04 |
+| Permanent DTCs (0A) | P | F/P | F04 |
+| Clear DTCs/MIL (04) | P | P | F04 |
+| Freeze Frame (02) | P | P | F04 |
+| Share/export diagnosis | E (JSON) | F/P | F08 |
+| DTC search | P (description database, global search unverified) | F/P | F04 |
+| Manufacturer-specific DTCs | P (coverage unverified) | P | F10 |
+| Readiness since reset | P | F/P | F05 |
+| Current cycle readiness | N | F/P | F05 |
+| Oxygen tests (05 where applicable) | N | P | F05 |
+| On-board monitor results (06) | N (stubs) | P | F05 |
+| Service activation (08) | N | P | F11 |
+| IUPR counters (09) | N | P | F05 |
+| Live sensors (01) | E/P (coverage to measure) | L/P | F03/F05 |
+| Live charts | E | L/P | F07/F08 |
+| Chart grid | P | P | F08 |
+| Histograms | N | P | F08 |
+| Export charts as images | N | P | F08 |
+| Timestamped sensor logs and CSV | N | P | F08 |
+| OBD protocol and requirements | E/P | F/P | F05 |
+| ECU name and description | P | F/P | F03/F05 |
+| VIN (09) | P (parser needs correction) | P | F05 |
+| CALID (09) | N | P | F05 |
+| CVN (09) | N | P | F05 |
+| Engine serial number | N | P | F05 |
+| Emissions approval/standard | N | P | F05 |
+| Multiple standard OBD ECUs | P | F/P | F03 |
+| Petrol/diesel | E/P | F/P | F05 |
+| Metric/imperial units | E | F/P | F07 |
+| Technical console | E (restrict writes) | P | F06/F11 |
+| Data/communication log | E (replay JSON) | P | F08 |
+| USB/serial | E/P | Yes | F06 |
+| Bluetooth Classic via virtual COM | P (reported issues) | Yes | F06 |
+| Native Bluetooth Classic | N | Yes, depending on OS | F06 |
+| BLE | N | Yes, depending on OS/adapter | F06 |
+| Wi-Fi/TCP | N | Yes | F06 |
+| Windows | E/P | Yes | F01/F12 |
+| macOS Intel/ARM | E/P | BLOCKED — temporarily suspended | F01/F12 |
+| Linux | E/P | Yes — active platform | F01/F12 |
+| Android/iOS | N | Yes (features vary) | F13 |
+| PT-PT and internationalisation | N | Languages unconfirmed | F07 |
+| Detailed offline VIN (vPIC) | E/P | ? | F09 |
+| Custom PIDs/Mode 22 | E/P | ? | F10 |
+| Deterministic offline replay | P (random) | ? | F02/F08 |
+| Open source | GPL-3.0 | Commercial/proprietary | All |
+| Vehicle history and workshop PDF reports | N | ? | F09 |
+| Before/after session comparison | N | ? | F09 |
+| Alerts, statistics and dashboard profiles | N/P | ? | F08 |
+| API/CLI and plugins | N | ? | F12 |
+
+Comparison sources checked on 25 November 2026: [plans](https://www.obdautodoctor.com/pricing/), [features](https://www.obdautodoctor.com/features/), [parameters](https://www.obdautodoctor.com/help/articles/supported-obd-parameters/), [protocols](https://www.obdautodoctor.com/help/articles/supported-obd-protocols/), [adapters](https://www.obdautodoctor.com/help/articles/supported-obd-adapters/), [system requirements](https://www.obdautodoctor.com/help/articles/system-requirements/), [Linux history](https://www.obdautodoctor.com/release-notes/linux/), [IUPR counters](https://www.obdautodoctor.com/tutorials/understanding-in-use-performance-tracking-counters/). The product documents over 126 powertrain parameters, up to six overlaid series and four independent charts. Measure coverage, quality and performance instead of chasing counts. A question mark does not imply absence.
+
+## 4. Defects and risks
+
+All open at baseline. **C** confirmed by code inspection, **R** risk requiring reproduction, **U** upstream or community report. P0 blocks reliable releases, P1 is important and P2 covers enhancements. Links target the baseline SHA. Where applicable each test must fail before the fix and pass afterwards.
+
+| ID | Priority/evidence | Problem and location | Fix and acceptance |
+| --- | --- | --- | --- |
+| BUG-001 | P0 C/U  | [`obd.rs:655-701`](https://github.com/provrb/obdium/blob/fdaef0a3bdc293b1621e1b2f96b482fba7e4ee69/backend/src/obd.rs#L655-L701) Clearing RX after sending loses fast responses (#42). | Clear only before a new transaction where appropriate. Test immediate, late and partial responses with a fake transport. |
+| BUG-002 | P0 C/U  | [`diagnostics.rs:424-529`](https://github.com/provrb/obdium/blob/fdaef0a3bdc293b1621e1b2f96b482fba7e4ee69/backend/src/pid/diagnostics.rs#L424-L529) Text splitting on 43/4A, trimming and concatenation are incorrect. P143C appears as C0A01 (#43). | Parse binary data by protocol, ECU and service. Validate count and padding. Test embedded 43, multiple codes and ECUs, legitimate zeros and incomplete frames. |
+| BUG-003 | P0 C  | `bridge/events.rs:339-363` `frontend/scripts/events.js:281-329` Only 03/0A are queried. The frontend calls the rest pending. | Use Confirmed/Pending/Permanent types. Query 07 separately and retain ECU and status. Test one DTC in all three states. |
+| BUG-004 | P0 C  | `frontend/scripts/features.js:15-33` `bridge/events.rs:365-371` The UI announces clearing before the response and the bridge ignores the result. | Require explicit confirmation and a valid ACK per ECU. Show failure, timeout and partial results, then reread. Never clear the UI or report success early. |
+| BUG-005 | P0 C/R  | `response.rs` Payload extraction drops later replies and combines ECU information. | Structure frames by address, service, PID, timestamp and quality. Keep ECU identity on every sample and DTC. |
+| BUG-006 | P0 C  | `response.rs:get_component` Missing bytes become zero and invalid hex triggers panics. | Typed Result/Option, explicit limits and errors. Fuzz bytes and distinguish absence from zero. |
+| BUG-007 | P1 C  | `mid.rs` `todo!()` Several Mode 06 placeholders remain. | Implement reading and decoding or return Unsupported without panicking. Validate limits and scaling. |
+| BUG-008 | P0 C  | `tauri.conf.json` Null CSP, v1 schema with Tauri 2 and dynamic HTML in scripts. | Restrictive CSP, correct schema, safe rendering and injection tests. |
+| BUG-009 | P1 C/U  | `obd.rs` SerialPort coupling, Bluetooth failures (#19/#39/#45) and virtual ports (#38). | Abstract Transport, manual and automatic detection, permission diagnostics. Test USB, SPP, BLE and TCP. |
+| BUG-010 | P0 R  | `stats.rs` Multiple loops share a mutex and tasks use synchronous I/O. Contention and cancellation remain unverified. | One worker per session with queue, priorities, deadlines and backpressure. Prevent starvation and stress-test disconnects. |
+| BUG-011 | P0 C  | `.github/workflows/publish.yml` Old actions, v3 upload/download and publishing tied to release. CI failed. | Pin maintained actions by SHA. Check OS-specific Tauri 2 dependencies, logs and builds. Diagnose before fixing. |
+| BUG-012 | P0 C  | No dedicated PR workflow found. | Run format, Clippy, tests, builds, frontend lint and tests and security audit on PRs and pushes. Block unvalidated code merges. |
+| BUG-013 | P1 C  | README 1.5.1 differs from Cargo/tauri.conf 1.5.0. | Use one source, check consistency and synchronise tags and manifests. |
+| BUG-014 | P0 R  | `bridge/events.rs:206-338` `bridge/mod.rs` Each connection creates listeners but only two are explicitly removed. Old sessions may persist. | One lifecycle with session generations and RAII cleanup. Run 100 connection cycles without duplicate callbacks or stale commands. |
+| BUG-015 | P0 C  | `obd.rs:655-701` read_until stops on errors and may return partial Ok without a prompt. | Set an overall deadline and maximum size. Distinguish timeout, disconnect and truncation. Test incomplete streams and zero-byte reads. |
+| BUG-016 | P0 C/R  | `obd.rs:813-846` `response.rs:get_payload_components` 01 redirects to 02. Payload parsing accepts 41/62 but not 42. The observed path lacks a frame index. | Use explicit Mode 02 per ECU and frame, parsing 42 and PID 02 according to protocol. Keep live and snapshot data separate. |
+| BUG-017 | P0 C  | `backend/capabilities/migrated.json` File write and removal permissions have scope `*/**`. | Limit privileges to selected authorised paths and app data. Forbid arbitrary deletion and add negative tests. |
+| BUG-018 | P1 C  | `replay.rs:save_request` Every request reads, deserialises and rewrites all JSON. | Batch append-only or SQLite writes with quotas and flushing. Avoid quadratic cost. |
+| BUG-019 | P1 C  | `replay.rs` Uses expect and turns invalid JSON into an empty vector, risking overwrite. | Preserve originals, write atomically, recover and return typed errors. Test full disk, permissions and corrupt JSON. |
+| BUG-020 | P1 C  | `replay.rs:get_recorded_response` Randomly chooses a reply per command. | Deterministic chronological replay with optional seed, virtual clock and fixtures. Retain random demo separately if useful. |
+| BUG-021 | P2 C  | `main.rs:try_load_vpic_database` Requires about 1.45 GB unpacked. | Measure storage and startup. Offer optional lazy loading, disclose requirements and consider compression, sharding and lossless migration. |
+| BUG-022 | P1 C  | `main.rs:try_load_vpic_database` Checks size, writes directly and returns Ok after copy failure. | Verify hash, version, SQLite and free space. Use temporary files and atomic rename, propagate errors and recover from interruption. |
+| BUG-023 | P0 C/R  | `diagnostics.rs:408-422` Skips Mode 03 when PID 0101 indicates zero despite a warning about more than three DTCs. | Query per service and ECU without shortcuts. Distinguish zero from unavailable. Test multiple ECUs and more than three codes. |
+| BUG-024 | P0 U/R  | #42 concerns ECU filtering, STN initialisation, STOPPED and ISO-TP/VIN assembly. | Validate patches independently with 11/29-bit CAN, sequence, length and timeout checks. Compare with known captures and hardware. |
+| BUG-025 | P1 C  | `frontend/scripts/events.js:384-389` Monitor availability is displayed as COMPLETE/NOT COMPLETE. | Distinguish unsupported, incomplete, complete and unknown. Check petrol and diesel readiness. |
+| BUG-026 | P1 R  | `lib.rs` Relative DTC/Mode22 database paths resolve differently in bundles. | Resolve Tauri resources and app data. Test installed builds from arbitrary working directories on three operating systems. |
+| BUG-027 | P1 R  | `obd.rs:get_vin` Hex parsing uses expect. | Validate messages and VINs. Never panic on external replies. Test invalid and partial VINs and multiple ECUs. |
+| BUG-028 | P1 R  | [#21](https://github.com/provrb/obdium/issues/21) DTC and custom PID data may conflate manufacturers or engines. | Resolve by context and provenance. Leave ambiguous descriptions unknown. |
+| BUG-029 | P1 U  | [#46](https://github.com/provrb/obdium/issues/46) [#16](https://github.com/provrb/obdium/issues/16) Fedora AppImage (#46) and libgcrypt incompatibility (#16). | Reproduce on a supported distribution, fix packaging, verify installation and startup and document limits. |
+| BUG-030 | P1 U  | [#41](https://github.com/provrb/obdium/issues/41) Incomplete documentation. | Base the manual and compatibility matrix on actual tests. |
+
+## 5. Incremental target architecture
+
+```text
+Tauri 2 desktop (typed UI, i18n, charts)
+  -> Typed internal API (commands, responses and events with session_id)
+     -> Session manager / scheduler / safety policy
+        -> Protocol core: OBD-II, ELM/STN, ISO-TP, restricted UDS extensions
+           -> Transport: Serial/USB, SPP, BLE, TCP, Mock/Replay
+        -> Diagnostics: DTC, readiness, MID, VIN, PID registry
+        -> Storage: SQLite, migrations, sessions, samples, reports
+        -> Rules: explainable alerts, no fabricated diagnosis
+```
+
+Possible Rust workspace: `obd-core`, `obd-protocols`, `obd-transport`, `obd-diagnostics`, `obd-storage`, `obd-simulator`, `obd-reports`; `apps/desktop`, `packages/ui`, `packages/shared-types`, `tests/{fixtures,integration,hardware,regression}`. Avoid empty crates. Extract after defining contracts and tests. Models: `Session`, `AdapterCapabilities`, `EcuId`, `Request`, `Frame`, `DiagnosticResult<T>`, `Measurement{timestamp,ecu,pid,value,unit,quality}`, `Dtc{service,status,ecu,code,description,source}`, `Vehicle`, `DiagnosticSession`, `FreezeFrame`, `MonitorResult`. Stable IDs, typed errors and canonical units.
+
+## 6. Operational roadmap
+
+**States** TODO / IN_PROGRESS / REVIEW / BLOCKED / DONE. Items start at TODO. P0 comes first, P1 follows a reliable engine and P2 covers extensions. Closure requires acceptance criteria, a PR and evidence. Use stable IDs for issues and observe phase dependencies.
+
+### Caruspex — priorities and acceptance criteria
+
+[Issue #260](https://github.com/croquete1/obdium/issues/260) · [Fixed reference 97115b6a](https://github.com/SenseiIssei/Caruspex/tree/97115b6ab43f94383686fbc4d403c981ad47bf1c). The increments below are **TODO**, ordered for assessment within each priority. Track work and evidence against the existing IDs. Preserve states, dependencies and priorities, including F01 and F22. Use the existing catalogue, diagnostic engine and implementation queue.
+
+**Before reuse (F01.05, F10.02)** consult the [project licence](https://github.com/SenseiIssei/Caruspex/blob/97115b6ab43f94383686fbc4d403c981ad47bf1c/LICENSE) and [third-party notices](https://github.com/SenseiIssei/Caruspex/blob/97115b6ab43f94383686fbc4d403c981ad47bf1c/THIRD_PARTY_NOTICES.md). For each file or homogeneous set record primary source, revision, hash, authorship, transformations, licence, GPL-3.0 compatibility and distribution terms. Document the decision and review.
+
+- Individually verified MIT code and tests may be considered with notices and licence intact. Prefer original synthetic cases and independent validation.
+- Assess OBDb and CC BY-SA 4.0 adaptations separately, including attribution, change notices and share-alike obligations. Check each OVMS, evDash, opendbc and DBC contribution, DTC text, translation, font, image and OEM datum. Inclusion remains **BLOCKED** until rights and obligations are resolved. Use original alternatives where necessary.
+- Reconcile data and decoders with [#13](https://github.com/croquete1/obdium/pull/13) and discovery with [#161](https://github.com/croquete1/obdium/issues/161) and [#162](https://github.com/croquete1/obdium/pull/162). F14–F21 and F23 remain proposals. Check the integrated diff before claiming gaps. PR references indicate overlap without implying acceptance.
+
+#### P0 — establish reliability before optimising
+
+| Order and scope | Increment | Acceptance evidence |
+| --- | --- | --- |
+| 1 · F02.02–04 | Extend simulated transport with virtual time, ELM/STN, byte and baud costs, resets, ECU delays, ISO-TP intervals and prompts. Reuse #133 and #154 replay when available. | Replay identical sequences with immediate, late and truncated responses, NO DATA, overload and disconnection. Compare commands, virtual times and published events. No old data after reconnect. |
+| 2 · F03.01–03, F03.05, F03.07 | Separate advertised firmware, observed behaviour, confirmed protocol and per-ECU inventory in the Rust core from #99. Correlate errors with #118–122 and #125. | Simulate conflicting versions, negative replies, echo and multiple sources. Retain partial results by service, source and time. Silence establishes neither authenticity nor module absence. |
+| 3 · F03.04, F08.03, F01.03 | Measure single requests before assessing batching, per-PID rates and learned response counts on supported reads. Invalidate learning on configuration or session changes. | Compare request counts, median and p95 latency, valid samples per second, CPU and memory under identical load. Introduce late or additional ECUs and adapters that reject or truncate requests. Require equivalent sources, values and errors. Disable optimisation if completeness cannot be assured. |
+
+Test references: [serial simulation](https://github.com/SenseiIssei/Caruspex/blob/97115b6ab43f94383686fbc4d403c981ad47bf1c/crates/caruspex-demo/src/serial_sim.rs), [response count tests](https://github.com/SenseiIssei/Caruspex/blob/97115b6ab43f94383686fbc4d403c981ad47bf1c/crates/caruspex-link/tests/count_hint.rs) and [reproducible measurements](https://github.com/SenseiIssei/Caruspex/blob/97115b6ab43f94383686fbc4d403c981ad47bf1c/docs/performance.md).
+
+#### P1 — useful, verifiable results
+
+| Order and scope | Increment | Acceptance evidence |
+| --- | --- | --- |
+| 4 · F03.05.09–11, F06.01–05 | Slint assistant for observed capabilities, latency, stability and compatibility mode across ELM/STN, USB, SPP, BLE and TCP. | Distinguish tested, unknown and rejected features. Report successes over total attempts. Verify cancellation and recovery without persistent adapter changes. |
+| 5 · F09.01–03, F12.02 | Link VIN/vPIC, generation, year, engine, transmission, OBD socket and dimensions to the local catalogue. Report coverage by region, source and version. | Publish denominators, gaps and conflicts. Distinguish catalogue presence, simulated decoding and physical compatibility. Retain generic diagnostics on ambiguous VINs (#113, #168). |
+| 6 · F04.01–05, F05.02–06, F08.07 | Explainable offline rules for DTCs, Freeze Frame (#258/#259), readiness (#102), drive cycles, Mode 06 and time series. Correlate misfires, bank trims, lambda, catalyst, MAF/MAP, cooling and 12 V voltage. | Show sources, conditions, units, time, limits and next checks per hypothesis. Test contradictory, expired and absent evidence. Abstain when insufficient. Never automatically conclude part failure, safe driving or legal approval. |
+| 7 · F09.04–06 | Used vehicle inspection and workshop comparisons. Cross-check VIN, mileage, distance and cycles since clearing, permanent codes, monitors, battery and unread modules. | Local PT-PT/EN PDFs with Unicode, pagination, charts, notes, scope and verifiable anonymisation. Test replaced modules and missing sources. Discrepancies cannot prove fraud or intentional clearing. |
+| 8 · F08.04–07, F12.01 | Analyse trips, idle time, consumption, estimated cost, efficiency and trends using bounded recordings from #253. Share calculations across UI, export and CLI. | Replay missing samples and unit changes. Exclude invalid intervals, disclose prices and assumptions and compare replay, JSON and CSV totals. |
+
+#### P2 — extensions subject to demonstrated coverage
+
+| Order and scope | Increment | Acceptance evidence |
+| --- | --- | --- |
+| 9 · F10.01–04, F10.06 | Link OBDb, ODX and DDT profiles to the existing registry (#156, #160, #166, #167). Inventory modules by exact profile. Assess OBDonUDS separately. | Reject unbounded formulas, incompatible profiles and ambiguous addresses. Start with synthetic recordings. Imported profiles cannot authorise traffic. |
+| 10 · F10.05, F09.04 | Diesel and hybrid/EV. Correlate DPF, EGR, SCR, turbo and EGT with #150/#151. Show SoC, reported SoH, capacity, power, temperatures, cell voltages and spread, counters and battery trends. | Validate scale, sign, units and conditions per variant. Separate measurements, estimates and BMS values. Flag missing cells and prevent unsupported aggregate conclusions. |
+| 11 · F06, F10.03, F12.04 | Evaluate DoIP with #165, SocketCAN, SLCAN, BMW ENET, KKL/KWP1281, VAG TP 2.0 and J2534. Assess isolated processes, verified origins and restricted IPC for 32-bit Windows drivers. | Matrix by transport, protocol, service, adapter, firmware and OS. Test driver failures, limits and disconnection. Review before loading external native code. |
+| 12 · F08.06, F10.01–02 | Decode passive CAN recordings with authorised DBCs, including EV profiles. | Check 11/29-bit identifiers, multiplexing, byte order, bounds and overlap. Demonstrate replay without opening physical transport or transmitting. |
+| 13 · F07, F22.05–06 | Original Slint topology view with connector and approximate module locations and per-ECU diagnostics. | Distinguish documented locations from illustrations. Provide an equivalent list, keyboard and screen reader access, PT-PT/EN text and colour-independent states. |
+| 14 · F10.04, F12.04 | Study J1939 heavy vehicles separately, covering DM1/DM2, SPN/FMI, source, multipacket transport and fleet history. | Begin with passive replay of multiple sources and incomplete packets. Require scope approval and specific validation before physical support. |
+
+**Lowest priority, outside delivery commitments** — assess in F08.06 whether an educational mechanical simulator could compare recordings with a documented model. Require a scope decision, assumptions, measured error and offline execution without transport, writes or ECU maps.
+
+**Common acceptance** — use Rust session and cancellation contracts. Restrict discovery to authorised reads with explicit service, destination and parameter allowlists, deadlines and resource bounds. Exclude sensitive commands from discovery, retries and recovery. Keep F11 separate. Run synthetic and negative cases on Windows/Linux. Physical acceptance required by F03.05.12 or F12.04 remains **BLOCKED** until authorised human evidence under safe conditions. Never publish personal identifiers or captures.
+
+### F01 — Foundation, CI/CD and security (P0)
+
+No dependencies. Defects 008, 011–013, 017, 026 and 029.
+
+- [ ] F01.01 Record upstream SHA, full fork, remotes, licence and synchronisation strategy. Preserve history.
+- [ ] F01.02 Reproduce local and CI builds and diagnose the three failed runs. Fix system, GTK and WebKit dependencies and Tauri 2 packaging. Pin Rust and respect the lockfile.
+- [ ] F01.03 PR and push CI with fmt, Clippy, cargo test --locked and release build. Active Windows x64/Linux x64 matrix, Fedora/Ubuntu installation, frontend checks and Markdown lint. Intel and ARM macOS BLOCKED until scope resumes.
+- [ ] F01.04 Update supported actions, minimise permissions, pin SHAs, protect secrets and main. Never run untrusted code with write tokens.
+- [ ] F01.05 Rust, dependency and licence audits (cargo audit/deny), Dependabot or equivalent, SBOM, checksums and tagged releases. Never misrepresent signing.
+- [ ] F01.06 Fix CSP, IPC/HTML and capability scopes. Validate paths, imports, parameters and commands.
+- [ ] F01.07 Unify versions, resolve app-data resources and verify clean installation, upgrades and documented rollback.
+- [ ] F01.08 Configure CodeRabbit OSS only with verified eligibility and free use. No payment or extra consumption. Manual review and CI remain available. Tool output alone cannot establish correctness.
+- [ ] F01.09 Create issue and PR templates, CONTRIBUTING, security policy, ADRs, publishing rules and a compatibility matrix.
+
+**Acceptance** — green CI on target systems, verified release candidate installation and launch, negative IPC/filesystem tests, no implied spending approval, reproducible documentation and baseline.
+
+### F02 — Upstream review, tests and simulator (P0 after F01.01)
+
+- [ ] F02.01 Review actual #42/#43 patches, divergence and write risks. Split changes, retain authorship and test before integration. Require clear scope for upstream PRs.
+- [ ] F02.02 Golden fixtures for ELM/STN, echo on/off, headers, prompts, NO DATA, STOPPED, errors, fast and slow replies, multiple ECUs, 11/29-bit CAN and legacy protocols.
+- [ ] F02.03 Mock Transport and virtual clock, ordered timestamp replay, reproducible scenarios and optional seed. Test disconnects, latency, dropped frames and corruption.
+- [ ] F02.04 Unit, integration, property, fuzz and regression tests. Remove VINs and identifiers from fixtures and disable automatic sharing.
+- [ ] F02.05 Reproduce DTC P143C, multiframe VIN, immediate replies and clear confirmation without a real vehicle. Separate opt-in hardware runner from CI.
+
+**Acceptance** — deterministic defect reproduction, typed errors for invalid bytes without panics and a working demo.
+
+### F03 — Communication and session engine (P0, F01/F02)
+
+- [ ] F03.01 Transport interface with open/read/write/close, cancellation, deadlines, buffer bounds and error classification. Retain the serial backend.
+- [ ] F03.02 Fix RX clearing and prompt parsing. Require complete transactions, absolute timeouts and bounded retries only for idempotent operations. Distinguish adapter connection from ECU communication.
+- [ ] F03.03 Single session with disconnected/connecting/ready/degraded/disconnecting states. Cancel queues and listeners, reject stale events by session_id and reconnect without repeating writes.
+- [ ] F03.04 One scheduler with priorities, fairness, per-PID rates, supported batches, backpressure and latency metrics. Keep the UI responsive.
+- [ ] F03.05 Protocol negotiation, automatic/manual selection, ELM/STN initialisation and firmware quirks. Distinguish 11/29-bit replies, ISO 9141-2, ISO 14230-4, SAE J1850 and ISO 15765-4 according to capabilities.
+  - [ ] F03.05.01 (P0) Model automatic selection 0 and protocols 1–9 with Rust types. Verify AT SP acknowledgement and clear failed sessions. First module and tests under development.
+  - [ ] F03.05.02 (P0) Query AT DPN after a positive OBD response. Distinguish request, reported configuration and confirmed ECU communication. Reject manual mismatches without inventing a fallback.
+  - [ ] F03.05.03 (P1) SAE J1850 PWM 41.6 kbit/s and VPW 10.4 kbit/s. Parse by source, verify integrity and applicable services.
+  - [ ] F03.05.04 (P1) ISO 9141-2, 5-baud initialisation, 10.4 kbit/s. Verify real responses and timing.
+  - [ ] F03.05.05 (P1) ISO 14230-4 KWP, slow/fast initialisation, 10.4 kbit/s. Check format, length, source and errors.
+  - [ ] F03.05.06 (P0) ISO 15765-4, 11/29-bit CAN at 500 kbit/s. Integrate F03.06 and existing PRs.
+  - [ ] F03.05.07 (P0) ISO 15765-4, 11/29-bit CAN at 250 kbit/s. Same guarantees without assuming host speed.
+  - [ ] F03.05.08 (P0) Deterministic fixtures for nine protocols and auto mode, initialisation failures, timeout, missing data, negative replies and multiple ECUs.
+  - [ ] F03.05.09 (P1) Establish ELM/STN capabilities through evidence beyond version claims. Separate adapter, transport and bus.
+  - [ ] F03.05.10 (P1) Connection panel with selection, reported protocol, ECU confirmation, measured latency, errors and explicit unknowns.
+  - [ ] F03.05.11 (P1) Matrix by protocol, adapter, OS and service (01/02/03/04/06/07/09/0A where applicable). Distinguish unsupported, simulated, CI and physical evidence.
+  - [ ] F03.05.12 (P0) Physically validate all nine protocols on appropriate vehicles or benches. Read only by default, no new writes. Mode 04 follows F04/F11.
+  - Reference: [ELM327DSL](https://elmelectronics.com/wp-content/uploads/2020/05/ELM327DSL.pdf), AT SP, AT DP/DPN. Reported configuration cannot prove ECU communication. J1939, UDS/OBDonUDS, DoIP, CAN FD, J2534 and KWP1281 remain separate future extensions outside equivalent ELM selections.
+- [ ] F03.06 Binary ISO-TP parser with sequence, length, timeout and source ECU. Keep frames separate. Distinguish transport errors, negative responses, unsupported, unavailable and malformed replies.
+- [ ] F03.07 Discover standard OBD ECUs and supported PIDs per ECU. Cache per session and avoid indiscriminate OEM probing.
+- [ ] F03.08 Fix missing values and panics (BUG-005/006/010/014/015/024/027). Test reconnection, stress and memory.
+
+**Acceptance** — 100 simulator reconnect cycles without duplication, correct fast responses, ECU isolation, bounded queues and USB ELM/STN validation before claiming physical support.
+
+### F04 — DTC and Freeze Frame (P0, F03)
+
+- [ ] F04.01 Decode 03/07/0A by service and ECU, retaining status, timestamps and raw evidence. Never skip queries based on the 0101 count.
+- [ ] F04.02 Resolve generic P/B/C/U descriptions locally. Separate OEM codes by context, source, version and language. Codes alone cannot establish diagnoses.
+- [ ] F04.03 Mode 02 with frame index, ECU, associated DTC and original data. Keep snapshots separate from live values.
+- [ ] F04.04 Mode 04 requires saving diagnostics, warning about Freeze Frame/readiness loss, explicit confirmation, per-ECU ACK, partial/error reporting and rereading. Never promise permanent code removal or retry automatically.
+- [ ] F04.05 DTC filters, state, description, ECU, context, typed export and comparisons. Causes, symptoms and checks require validated licensed sources.
+
+**Acceptance** — fixtures with embedded 43, more than three codes, multiple modules, duplicates and valid zeros. Separate Mode 07, validated Freeze Frame 42, no premature success and controlled physical testing for writes.
+
+### F05 — Standard diagnostic parity (P1, F03/F04)
+
+- [ ] F05.01 Compare supported SAE J1979/DA PIDs with the reference. Record service, bytes, units, scaling, limits and bitmaps. Extend without duplication for petrol, diesel and additional supported parameters.
+- [ ] F05.02 Readiness since reset and this cycle (01/01 and 01/41), spark/compression differences, MIL, distance and time since reset, warmups. Distinguish unsupported, incomplete, complete and unknown.
+- [ ] F05.03 Mode 05 where applicable. Use relevant Mode 06 monitors on CAN.
+- [ ] F05.04 Mode 06 MID/TID discovery, results, limits, units, scaling and signedness. Include available catalyst, misfire, O2, EGR, EVAP, NOx and particulate tests. Remove stubs or explicitly identify unsupported cases.
+- [ ] F05.05 Mode 09 VIN, ECU name, CALID, CVN, IUPR and other available standard items including engine serial and approval where supported. Include protocol and OBD standard. Assemble ISO-TP before decoding.
+- [ ] F05.06 Emissions and inspection page with monitors, DPF/EGR/SCR/NOx context, supported values and OEM/generic distinction. No certification of legal compliance.
+
+**Acceptance** — positive, negative, unsupported and truncated fixtures per service. Check scales against authorised specifications and reference measurements. Publish the coverage and comparison matrix.
+
+### F06 — Adapters and transports (P1, F03)
+
+- [ ] F06.01 USB/serial Windows COM and Linux tty/udev. macOS BLOCKED pending resumption. Manual selection, baud rate, virtual ports, permissions and diagnostics (#19/#38/#45).
+- [ ] F06.02 Bluetooth Classic SPP native or virtual port, guided discovery and pairing. BLE GATT with adapter-specific profiles, MTU and fragmentation.
+- [ ] F06.03 TCP/Wi-Fi with configurable host and port, timeout and reconnect. Limit optional discovery and communicate only with the selected device.
+- [ ] F06.04 Test ELM327, STN/OBDLink EX/MX+/CX, Vgate/vLinker and clones individually. Identify firmware and capabilities without universal claims.
+- [ ] F06.05 Connection assistant, error diagnosis, latency test, redacted log, saved profiles and adapter/OS/protocol matrix.
+  - F06.05 / #248: IN_PROGRESS in [#249](https://github.com/croquete1/obdium/pull/249). Tauri startup recovers invalid preferences, checks port and speed before auto-connect and corrects kPa without rewriting settings on startup. Simulated frontend tests on Windows. Physical validation pending.
+
+**Acceptance** — fake tests per transport, physical trials per method and OS before claiming support. Disconnecting the adapter or ignition must not block tasks or UI.
+
+### F07 — Interface and accessibility (P1, F03/F04 contracts)
+
+- [ ] F07.01 UX audit and original design system. Connection/Dashboard/DTC/Readiness/Monitors/ECU/VIN/History/Reports/Settings navigation with clear identity and actions.
+- [ ] F07.02 Original proposal: migrate JavaScript incrementally to TypeScript and Vite and decide on React or an alternative by ADR. Avoid a full rewrite. Use typed IPC and contract tests. See [the migration decision](#f22--native-slint-migration) for the native direction.
+- [ ] F07.03 Responsive desktop layout, light and dark themes, keyboard, visible focus, labels and contrast. Reduce minimum width and never communicate status through colour alone.
+- [ ] F07.04 Prioritise PT-PT and English, metric/imperial units per category and local number and date formats. Allow further community translations.
+- [ ] F07.05 Editable dashboard with cards, digital and analogue indicators, per-ECU PID selection, saved profiles and full screen. Show data quality and staleness.
+- [ ] F07.06 Simulator end-to-end coverage of connection, navigation, disconnection, DTC, readiness, export, accessibility and screenshots.
+
+**Acceptance** — critical flows work without a mouse. Preserve existing functionality, validate the 1024×768 target, label simulated data clearly and perform visual and end-to-end checks.
+
+### F08 — Monitoring, recordings and analysis (P1, F03/F07)
+
+- [ ] F08.01 Live charts targeting at least six overlaid series and four independent panels. Per-ECU selection, units, axes, zoom, pause and cursors.
+- [ ] F08.02 Histograms, minimum, mean, maximum and optional percentiles. Exclude invalid samples and make timestamps and intervals clear.
+- [ ] F08.03 Per-sensor rates, display downsampling without altering raw data, bounded buffers and long sessions. Measure polling and latency per adapter.
+- [ ] F08.04 Persistent batched append-only/SQLite logs with timestamps, quality, crash recovery, quotas and rotation. Import legacy requests.json without destroying originals.
+- [ ] F08.05 Export sensor CSV, structured JSON, TXT logs and PNG charts with units, ECU, timestamps and metadata. Test escaping, CSV injection protection and large exports.
+- [ ] F08.06 Chronological replay, speed, seeking, series comparison and simulation without physical transport. Anonymise before sharing.
+- [ ] F08.07 Configurable alerts with hysteresis, debounce, explainable rules and context. Only calculate trip statistics and consumption estimates from valid inputs. Show uncertainty.
+
+**Acceptance** — bounded memory over a long session (two-hour target), exports matching original samples, preserved corrupt sessions, reproducible demos and published hardware-specific benchmarks.
+
+**Partial progress — issue #246 / PR #247 (19 December 2026).** `trackGraph()` resets values on sensor changes and immediately sets the expected axis unit. A different observed unit replaces the title and clears incompatible data. `frontend/tests/graph-samples.test.mjs` passed 11/11 on Windows/Node 24.22.3 at functional commit `895b0f6`. [CI 50443766172](https://github.com/croquete1/obdium/actions/runs/50443766172), [Linux packages 50443766158](https://github.com/croquete1/obdium/actions/runs/50443766158), [format 50443766126](https://github.com/croquete1/obdium/actions/runs/50443766126), [House Rules 50443766169](https://github.com/croquete1/obdium/actions/runs/50443766169) and [main evidence 50443766167](https://github.com/croquete1/obdium/actions/runs/50443766167) passed on that SHA. The regression uses the real listener with a simulated Chart. Manual desktop test NOT_RUN. F08.01 remains open for two-hour sessions, full parity and hardware benchmarks.
+
+### F09 — Vehicles, storage and workshop mode (P1, F04/F08)
+
+- [ ] F09.01 SQLite with transactional migrations, indexes and Vehicle/Session/ECU/DTC/Sample/Report schema. Enable backup, restore and user-controlled deletion and export.
+- [ ] F09.02 Local garage with VIN, make, model, engine, year, optional registration, manual or supported mileage, notes and profiles. Distinguish inferred, manual and ECU values.
+- [ ] F09.03 Offline vPIC VIN lookup with regional format validation, explicit US/European coverage, source, version, safe import and lazy loading. Check hashes, space, integrity and atomic installation. Do not impose the North American check digit on all European VINs.
+- [ ] F09.04 Vehicle history with sessions, faults, snapshots and technical notes. Compare before and after by ECU and timestamp, accounting for context changes.
+- [ ] F09.05 Custom PDF reports with workshop logo and details, identification, scan scope, DTCs, readiness, sensors, charts, limits, date and technician. Readable multipage layout, A4 printing and complementary CSV/JSON.
+- [ ] F09.06 Multi-vehicle workshop mode with search, filters, archive and profiles. Configurable retention and no mandatory personal information.
+
+**Acceptance** — create, edit and archive a vehicle. Compare two sessions, verify backup and restore, validate a multipage report and export without automatic external transmission.
+
+### F10 — OEM, custom PIDs, diesel, hybrids and EVs (P2, F03/F05)
+
+- [ ] F10.01 Declarative PID/DID registry with bounded safe formulas, types, endianness, bytes, units and provenance. Validate expressions and limits. Reject imported write commands.
+- [ ] F10.02 Profile import/export and versioned community library with review, licences, signatures/hashes and compatibility matrix. No unauthorised proprietary redistribution.
+- [ ] F10.03 Read-only Mode 22/UDS by documented profile, permitted addressing and discovery. Separate generic OBD and OEM diagnosis. Do not assume 7E0–7E3 cover all modules.
+- [ ] F10.04 Additional modules (TCM, ABS, SRS, BCM, EPS, HVAC, BMS, TPMS, gateway) require legitimate documentation, hardware and test evidence. DPF is a system and may lack a dedicated ECU.
+- [ ] F10.05 Diesel profiles (DPF differential pressure, load and regeneration state, EGR, SCR/AdBlue, NOx, turbo, fuel and EGT) and hybrid/EV profiles (SoC, temperatures, voltages and available SoH). Label estimates and limits.
+- [ ] F10.06 Investigate OBDonUDS/J1979-2 and WWH-OBD/ISO 27145 separately, subject to documentation and testing. No universal claims.
+
+**Acceptance** — at least one profile per selected family with licensed fixtures, validated vehicle and adapter, read-only defaults, explicit unsupported fallback and documented limitations.
+
+### F11 — Active services and operational safety (P2, F04/F05/F10)
+
+- [ ] F11.01 Mode 08 allowlist of supported standard operations, specific confirmation and documented preconditions. Separate command and result.
+- [ ] F11.02 Risk model, permissions, concurrent polling exclusion, explicit session, timeouts, cancellation and per-ECU audit. Never repeat an active operation without consent.
+- [ ] F11.03 Assess OEM operations individually with lawful documentation, controlled conditions, safety assessment and physical validation. DPF regeneration, adaptations and other potentially hazardous routines remain blocked pending specific assessment. No promises of support.
+- [ ] F11.04 Technical console with permitted reads, validation and warnings for unknown operations. Writes disabled by default. Terminal, IPC and plugins cannot bypass policy.
+
+**Acceptance** — reject unauthorised operations and unknown conditions. No execution in demo or reconnect. Preserve audit records and require approved physical testing per operation. Do not claim professional equivalence without validation.
+
+### F12 — Ecosystem, documentation and release (P1/P2, F01–F11 as applicable)
+
+- [ ] F12.01 Read-only CLI with JSON/CSV and simulation. Authenticated, limited opt-in local API if justified. Isolated declarative plugins without arbitrary hardware or filesystem access. ADR before SDK.
+- [ ] F12.02 PT-PT/English manual, installation, adapters, troubleshooting, safety and compatibility. Resume upstream documentation #41 and community contributions.
+- [ ] F12.03 Windows MSI/NSIS and Linux AppImage/deb/rpm installers according to support. macOS DMG Intel/ARM BLOCKED pending resumption. Checksums, SBOM, licences, updates and rollback. Sign only with available infrastructure.
+- [ ] F12.04 Hardware-in-the-loop matrix for USB ELM, STN, SPP, BLE, TCP, petrol/diesel, 11/29-bit CAN and available legacy protocols. Record protocol, firmware, anonymised vehicle, build and limitations. Never test writes in motion.
+- [ ] F12.05 Close P0 regressions, pass CI and minimum physical tests and prepare release notes. Beta precedes stable. Only contribute reviewed compatible changes upstream and maintain fork independence.
+- [ ] F12.06 Preserve the project through a Git mirror, copies of releases, docs and issues as needed, synchronisation plan, attribution and parity matrix updates.
+
+**Acceptance** — documented reproducible releases for supported OSs, no open in-scope P0, CI and hardware reports and audit. Do not claim support while hardware remains a blocker.
+
+### F13 — Mobile applications (optional P2 after desktop stability)
+
+- [ ] F13.01 ADR comparing Tauri 2 mobile with alternatives. Consider Rust core reuse, Android/iOS permissions, iOS Bluetooth Classic limitations, BLE/Wi-Fi, background operation and battery.
+- [ ] F13.02 Touch interface, dashboards, DTCs, history and local export. Desktop parity where feasible.
+- [ ] F13.03 Physical validation, store requirements, signing and distribution. No paid accounts or automatic publication without approval.
+
+**Acceptance** — test on real devices and supported transports. Document limitations. Mobile work must not block desktop parity.
+
+### F22 — Native Slint migration
+
+**IN_PROGRESS** · [ADR-001](decisions/ADR-001-slint-migration.md) · [Preview](../experiments/slint-preview/README.md) · [Evidence](roadmap-history.md)
+
+Prioritise F01 and F22 while keeping Tauri operational. F14–F21 and F23 remain proposals in [#13](https://github.com/croquete1/obdium/pull/13) and [#162](https://github.com/croquete1/obdium/pull/162).
+
+| Scope | Gate |
+| --- | --- |
+| F22.01–03 | Architecture decision, isolated compilation and Rust core extraction with verified parity |
+| F22.04–06 | Typed session and worker, reads and demo, files, local databases, translations and accessibility |
+| F22.07 | Keep sensitive operations blocked until specific review and validation |
+| F22.08 | Clean installation, upgrade, offline startup, performance and rollback on Windows and Linux |
+| F22.09 | Replace the previous UI only after parity, data preservation and independent acceptance under the ADR |
+
+## 7. Delivery and gates
+
+| Milestone | Scope | Acceptance |
+| --- | --- | --- |
+| M0 baseline | F01/F02 | Reproducible build and CI, fixtures and initial security |
+| M1 reliable diagnostics | F03/F04 | Engine/DTC P0 issues closed, regressions and minimum physical tests |
+| M2 desktop parity | F05–F08 | Demonstrated coverage per comparison item and validated transports and UI. Mode 08 pending if blocked |
+| M3 workshop mode | F09 | History, PDF, backup, sessions and privacy |
+| M4 extensions | F10/F11/F12 | Individual approval of OEM profiles and active operations, verified releases |
+| M5 optional mobile | F13 | Demonstrated platform compatibility |
+
+Full Premium parity requires implementation of all applicable reference rows, including safe Mode 08, or explicit disclosure of exclusions. Feature counts alone cannot establish technical equivalence. Do not invent dates or percentages.
+
+## 8. Execution process for Codex/Claude
+
+1. Read the roadmap and `git status`, confirm the actual branch, HEAD and upstream, and search for existing implementations and PRs.
+2. Select the highest-priority unblocked item. Create or link an issue with ID, scope, evidence, dependencies and criteria. Keep PRs small and atomic. Parallelise only independent work without conflicts.
+3. Reproduce the defect, add a test, implement and validate lint, tests, builds and security. Preserve coverage, fix observed errors and add regressions.
+4. Review diffs and CI, CodeRabbit and reviewer comments. Resolve valid findings, explain false positives and rerun checks. Do not spend credits or subscribe.
+5. Merge only with successful checks and satisfied item criteria. Missing hardware means BLOCKED or pending validation. Documentation may proceed independently.
+6. Record actual progress, status, issue/PR, merge SHA, commands, results, limitations, applicable hardware evidence, risks and next tasks. Estimated percentages cannot close phases.
+7. Do not modify upstream without authorisation, delete other contributors’ code or branches, or publish VINs or identifiable captures. Preserve licences and data sources.
+
+### Definition of Done
+
+- [ ] Specific criteria met, regression tests added and results attached.
+- [ ] Required CI passed on the PR SHA and post-merge status verified. No new panics or suppressed errors.
+- [ ] Independent review, critical/high findings resolved, documentation, localisation, compatibility and licences updated as applicable.
+- [ ] Physical tests where required. Explicit blockers and unverified capabilities.
+- [ ] Roadmap and issue linked to the commit/PR. All support claims backed by evidence.
+
+## 9. Execution history
+
+See [delivery records](progress/) and [engineering lessons](lessons-learned/). Previous milestones remain in the archive.
+
+- [9. Initial state and limitations](roadmap-history.md#9-estado-inicial-e-limitações)
+- [Consolidated status — 29 November 2026](roadmap-history.md#estado-consolidado--29112026)
+- [Verified progress — 26 November 2026](roadmap-history.md#progresso-verificado--26112026)
+- [Sequential integration — 26 November 2026](roadmap-history.md#integração-sequencial--26112026)
+- [F22 — Native Slint migration governance proposal](roadmap-history.md#f22--migração-nativa-slint-proposta-de-governação)
+- [F22.03 extraction and synchronisation](roadmap-history.md#f2203-extraction-and-synchronization)

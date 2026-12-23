@@ -15,9 +15,9 @@
 
 | Pergunta | Onde começar |
 | --- | --- |
-| Como compilar e testar? | [Guia de desenvolvimento](development.pt-PT.md) e [formatação](ci-format-preflight.md) |
+| Como compilar e testar? | [Guia de desenvolvimento](development.pt-PT.md) e [formatação](ci-format-preflight.pt-PT.md) |
 | Onde está a lógica de diagnóstico? | [Núcleo Rust](../backend/core/README.md) e [referências técnicas](references/) |
-| Como está a evoluir a interface? | [Decisão de arquitetura](decisions/ADR-001-slint-migration.md) e [pré-visualização Slint](../experiments/slint-preview/README.md) |
+| Como está a evoluir a interface? | [Decisão de arquitetura](decisions/ADR-001-slint-migration.pt-PT.md) e [pré-visualização Slint](../experiments/slint-preview/README.md) |
 | Onde consultar resultados? | [Registos de execução](progress/) e [CI](https://github.com/croquete1/obdium/actions) |
 | Qual a origem de um teste de regressão? | [Lições de engenharia](lessons-learned/) |
 | Como contribuir? | [Guia de contribuição](../CONTRIBUTING.pt-PT.md) e [regras do projeto](../AGENTS.md) |

@@ -24,7 +24,7 @@ Para criar um pacote local, executa `cargo tauri build` em `backend/`. Por prede
 | [backend/core](../backend/core/) | Sessões, interpretação de respostas, medições, gravações e consulta do VIN |
 | [backend/src](../backend/src/) | Aplicação Tauri e comunicação com a interface |
 | [frontend](../frontend/) | Interface atual em HTML, CSS e JavaScript |
-| [experiments/slint-preview](../experiments/slint-preview/) | Interface nativa abrangida pela [decisão de migração](decisions/ADR-001-slint-migration.md) |
+| [experiments/slint-preview](../experiments/slint-preview/) | Interface nativa abrangida pela [decisão de migração](decisions/ADR-001-slint-migration.pt-PT.md) |
 | [scripts](../scripts/) e [tests](../tests/) | Ferramentas de validação e testes de regressão |
 | [dev-maintenance](../dev-maintenance/) | Manutenção do ambiente local |
 
@@ -36,7 +36,7 @@ A [consulta do VIN](../backend/core/src/vin/) usa dados SQLite locais derivados 
 
 ## Verificar alterações
 
-Começa na raiz do repositório. Consulta o [guia de formatação](ci-format-preflight.md) e as regras do projeto para determinar as restantes verificações aplicáveis.
+Começa na raiz do repositório. Consulta o [guia de formatação](ci-format-preflight.pt-PT.md) e as regras do projeto para determinar as restantes verificações aplicáveis.
 
 ```sh
 cargo fmt --manifest-path backend/Cargo.toml --all -- --check

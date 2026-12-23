@@ -9,7 +9,7 @@
 - [Vehicle and adapter compatibility](compatibility.md) — distinguish simulated coverage from physical evidence.
 - [Desktop guide](desktop.md) — run the demo, connect an adapter and interpret the panels.
 - [Native Slint preview](desktop.md#screenshots) — inspect the disconnected workspace in both themes.
-- [Roadmap](ROADMAP.md#6-roadmap-operacional) — check planned work and acceptance criteria. An entry here does not guarantee vehicle support.
+- [Roadmap](ROADMAP.en.md#6-operational-roadmap) — check planned work and acceptance criteria. An entry here does not guarantee vehicle support.
 
 ## Working on OBDium
 

@@ -1,5 +1,7 @@
 # OBDium — Roadmap de desenvolvimento e auditoria técnica
 
+[English](ROADMAP.en.md)
+
 [Plano operacional](#6-roadmap-operacional) · [Migração Slint](#f22--migração-nativa-slint) · [Entregas](#7-entregas-e-gates) · [Histórico](roadmap-history.md)
 
 **Baseline:** 2026-11-25 · **Repositório:** `croquete1/obdium` · **Licença:** GPL-3.0  
