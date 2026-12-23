@@ -1,0 +1,11 @@
+# AUTO-025/026 — Conjunto de evidências de diagnóstico (2026-12-03)
+
+[English](2026-12-03-auto-025-026-diagnostic-evidence.md)
+
+IN_PROGRESS, F04.01/F04.03/F03.07/F05.01, #20/#21/#23/#26/#33. Base b661da9930f1db7d139c3de1d0a53bee8aa0ff92. Evidência nos comentários 7373631130 e 7373745433 de #33.
+
+Freeze frame — descodificador CAN clássico para o formato histórico exato 41 02 e o formato indexado 42 02, dados originais por origem, sentinela zero explícita e erros de correspondência e transporte. O consumidor anterior 0102 usa esse descodificador para uma única resposta observada, sem pedido indexado implícito nem recurso à reprodução. A interface existente permanece desativada. Aquisição tipada completa, aplicabilidade por protocolo, dados da captura e apresentação nativa Slint em aberto. A leitura de DTC confirmados deixou de ser omitida com base numa contagem não validada do PID 01. A descodificação anterior de listas e a perda de distinção entre erros ainda exigem #20/#122. Sem escritas no veículo ou novos comandos de diagnóstico.
+
+Capacidades — substituir a divisão anterior do texto pela função validada collect_pid_inventory e pela projeção por origem. Eliminar continuação incondicional, truncagem de 29 bits e divisão de cabeçalhos incorporados. Apenas se verificou o modo 01 em tempo real. Outros serviços e o inventário de demonstração devolvem um mapa de compatibilidade vazio sem envio. Por precaução, o catálogo da demonstração anterior deixa de anunciar capacidades. A interface booleana anterior ainda não distingue desconhecido de sem suporte. Descoberta tipada dos serviços 05/06/09 e evidência própria da demonstração em aberto. Preservam-se os problemas de recolha tipada e a confirmação de protocolo existentes.
+
+Cinco novas funções de regressão — dois testes da identidade de freeze frame, dois da projeção anterior de capacidades e um do envio explícito de DTC. Testes escritos, sem execução local. Rust 1.100.0, rustfmt e Docker indisponíveis. Usar a verificação prévia e CI remotas existentes como alternativa pela regra 22. Manter o rascunho até às verificações na revisão exata e à revisão técnica. Sem alegações de hardware ou integração. Transportar para a extração nativa sem alterar #122/#133 ativos. Para reverter, desfazer o commit funcional. A evidência mantém-se em #33.

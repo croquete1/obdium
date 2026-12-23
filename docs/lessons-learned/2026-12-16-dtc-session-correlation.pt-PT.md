@@ -1,0 +1,13 @@
+# Correlação entre pedidos de DTC e sessões — 2026-12-16
+
+[English](2026-12-16-dtc-session-correlation.md)
+
+Parte de #21 (F03.03 / BUG-010/014). Antes, uma pesquisa idempotente em fila só identificava o transporte quando o processo de trabalho a executava. O evento não incluía identidade. Uma nova ligação podia receber a pesquisa em fila ou a interface podia aceitar um resultado tardio da ligação anterior.
+
+Atribuir no backend uma identidade de sessão monotónica sob o bloqueio da posição ativa e incluí-la nos eventos de ligação. Validar e guardar o titular solicitado antes de agrupar a pesquisa por contexto com capacidade limitada. O processo de trabalho verifica o titular antes da E/S de transporte e da publicação. Associar as respostas ao identificador opaco do último pedido explícito da interface. Ignorar notificações de ligação anteriores, resultados desatualizados e entregas duplicadas. Foram removidas as esperas de 500 ms na interface e de 1 s no processo de trabalho, sem acrescentar comandos de diagnóstico, privilégios ou dependências. Os identificadores permitem correlacionar os pedidos, sem conceder autorização. Os testes cobrem identidade inválida, substituição, cancelamento de envio, agrupamento e serialização do invólucro tipado. Neste ponto não é possível interromper uma leitura em curso no sistema operativo. A confirmação e o prazo do pedido, os restantes consumidores de eventos e a validação física ficam separados. Antes da integração é necessário conciliar as salvaguardas de exportação e apresentação de #48/#70. Para repor o estado anterior, reverter o PR.
+
+## Reconciliação da base — 2026-12-18
+
+A main avançou de `6d54ef5c4732372b9d5dbd1eb4573fab34d999fb` para `ebc473d5fcd9fd96c5512ef9c7aeb37e45a39850` (27 commits). Os 11 caminhos alterados pertencem a `backend/core` e `dev-maintenance`. Nenhum coincide com os 14 caminhos do PR de sessão. O commit de integração `6aad2003e8b2779401f001a0c2495333f8c59491` mantém a main atual como primeiro ascendente e a revisão anterior do PR como segundo. A comparação com a main contém exatamente os 14 caminhos do PR. A comparação com a revisão anterior contém exatamente os 11 caminhos da main.
+
+A base do PR foi atualizada para o SHA atual da main. A verificação prévia da formatação Rust e as House Rules passaram no commit de integração. A primeira execução de Main push evidence `50281950949` falhou porque o evento registou o SHA da base anterior. Esta evidência desatualizada foi rejeitada. A CI, a verificação do núcleo, a pré-visualização Slint e a instalação Linux ainda decorriam. A atualização documental exige nova execução no HEAD exato. Este registo não autoriza a integração.
