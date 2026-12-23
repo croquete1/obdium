@@ -124,6 +124,20 @@ test("actual graph listener ignores malformed identities and uses monotonic elap
   tick();
   assert.deepEqual(Array.from(graph.data.labels), []);
   assert.deepEqual(Array.from(graph.data.datasets[0].data), []);
+
+  await context.trackGraph("rpm", "speed", " km/h ");
+  assert.equal(graph.options.scales.y.title.text, "KM/H");
+  monotonic = 6100;
+  tick();
+  assert.deepEqual(Array.from(graph.data.datasets[0].data), [null]);
+  listener({ payload: { name: "speed", value: 42, unit: "mph" } });
+  monotonic = 7100;
+  tick();
+  assert.equal(graph.options.scales.y.title.text, "MPH");
+  assert.deepEqual(Array.from(graph.data.datasets[0].data), [42]);
+  await context.trackGraph("rpm", "ratio", "");
+  assert.equal(graph.options.scales.y.title.text, "");
+  assert.deepEqual(Array.from(graph.data.datasets[0].data), []);
 });
 
 test("queued measurement expires at the exclusive age boundary", () => {

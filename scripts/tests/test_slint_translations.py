@@ -11,7 +11,7 @@ CATALOG_PATH = (
     ROOT
     / "experiments/slint-preview/translations/pt_PT/LC_MESSAGES/obdium-slint-preview.po"
 )
-TRANSLATED_STRING = re.compile(r'@tr\("((?:[^"\\]|\\.)*)"\)')
+TRANSLATED_STRING = re.compile(r'@tr\(\s*"((?:[^"\\]|\\.)*)"\s*[,)]')
 
 
 def quoted_value(value: str) -> str:
@@ -49,6 +49,10 @@ def read_catalog(path: Path) -> dict[str, str]:
 
 
 class SlintTranslationTests(unittest.TestCase):
+    def test_dynamic_messages_are_included_in_the_catalog_check(self):
+        sample = '@tr("Unexpected ECU {}; response rejected.", source)'
+        self.assertEqual(TRANSLATED_STRING.findall(sample), ["Unexpected ECU {}; response rejected."])
+
     def test_every_slint_translation_has_nonempty_pt_pt_text(self):
         source = UI_PATH.read_text(encoding="utf-8")
         keys = {
@@ -58,6 +62,10 @@ class SlintTranslationTests(unittest.TestCase):
         catalog = read_catalog(CATALOG_PATH)
 
         self.assertTrue(keys)
+        for key in keys:
+            with self.subTest(message=key):
+                self.assertEqual(key.count("{}"), catalog.get(key, "").count("{}"),
+                                 "PT-PT must preserve dynamic values")
         self.assertFalse(keys - catalog.keys(), "missing PT-PT translation")
         self.assertFalse(
             [key for key in keys if not catalog[key].strip()],
