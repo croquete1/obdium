@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The type of command to send via OBD
-#[derive(Serialize, Deserialize, Debug, PartialEq, Default)]
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, Eq, Hash, PartialEq, Default)]
 pub(crate) enum CommandType {
     /// Regular PID command, e.g 010C
     PIDCommand,
