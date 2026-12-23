@@ -150,7 +150,7 @@ Possível workspace Rust: `obd-core`, `obd-protocols`, `obd-transport`, `obd-dia
 
 - Código e testes MIT confirmados individualmente podem ser candidatos com preservação dos avisos e da licença. Preferir casos sintéticos próprios e validar resultados por fontes independentes.
 - Avaliar separadamente OBDb e adaptações CC BY-SA 4.0, incluindo atribuição, indicação de alterações e partilha nos mesmos termos. Verificar também cada contribuição OVMS, evDash, opendbc, DBC, texto DTC, tradução, fonte, imagem e dado OEM. **BLOCKED** para inclusão enquanto faltarem direitos ou obrigações por resolver. Usar alternativas originais quando necessário.
-- Reconciliar dados e descodificadores com [#13](https://github.com/croquete1/obdium/pull/13) e descoberta com [#161](https://github.com/croquete1/obdium/issues/161) e [#162](https://github.com/croquete1/obdium/pull/162). F14–F21 e F23 são propostas. Confirmar o diff integrado antes de reclamar lacunas. As referências a PRs indicam sobreposição, sem presumir aceitação.
+- Reconciliar dados e descodificadores com [#13](https://github.com/croquete1/obdium/pull/13) e descoberta com [#161](https://github.com/croquete1/obdium/issues/161) e [#162](https://github.com/croquete1/obdium/pull/162). F14–F21 são propostas. F23 está em curso. Confirmar o diff integrado antes de reclamar lacunas. As referências a PRs indicam sobreposição, sem presumir aceitação.
 
 #### P0 — provar a fiabilidade antes de otimizar
 
@@ -323,7 +323,7 @@ Dependências: nenhuma. Erros 008,011–013,017,026,029.
 
 **IN_PROGRESS** · [ADR-001](decisions/ADR-001-slint-migration.md) · [Pré-visualização](../experiments/slint-preview/README.md) · [Evidência](roadmap-history.md)
 
-A prioridade é consolidar F01 e F22 mantendo a aplicação Tauri operacional. F14–F21 e F23 continuam propostas em [#13](https://github.com/croquete1/obdium/pull/13) e [#162](https://github.com/croquete1/obdium/pull/162).
+A prioridade é consolidar F01 e F22 mantendo a aplicação Tauri operacional. F14–F21 continuam propostas em [#13](https://github.com/croquete1/obdium/pull/13). O plano F23 foi integrado no [#162](https://github.com/croquete1/obdium/pull/162).
 
 | Âmbito | Critério de passagem |
 | --- | --- |
