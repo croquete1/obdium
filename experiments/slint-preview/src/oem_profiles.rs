@@ -155,6 +155,9 @@ pub(crate) fn profile_row(source: EcuSource, profile: Result<&str, &RegistryErro
         Ok(profile) => (OemRowKind::Selected, profile),
         Err(RegistryError::NotFound) => (OemRowKind::NotFound, ""),
         Err(RegistryError::IncompleteEvidence) => (OemRowKind::IncompleteEvidence, ""),
+        Err(RegistryError::InvalidSoftware) => (OemRowKind::InvalidSoftware, ""),
+        Err(RegistryError::ConflictingSoftware) => (OemRowKind::ConflictingSoftware, ""),
+        Err(RegistryError::SoftwareNegativeResponse) => (OemRowKind::SoftwareNegativeResponse, ""),
         Err(RegistryError::Ambiguous) => (OemRowKind::Ambiguous, ""),
         Err(_) => (OemRowKind::DefinitionUnavailable, ""),
     };

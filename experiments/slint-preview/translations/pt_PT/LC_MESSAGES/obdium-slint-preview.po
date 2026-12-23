@@ -1240,3 +1240,18 @@ msgstr "ECU detetadas: {} · Correspondências OEM únicas: {} · Apenas OBD gen
 
 msgid "OEM registry unavailable. Generic OBD values only."
 msgstr "Registo OEM indisponível. Apenas valores OBD genéricos."
+
+msgid "ECUs with OEM profiles: {} · Without a profile: {} · Unreadable replies: {}"
+msgstr "ECU com perfil OEM: {} · Sem perfil: {} · Respostas ilegíveis: {}"
+
+msgid "No ECU supplied usable OEM identification data."
+msgstr "Nenhuma ECU forneceu dados utilizáveis para identificação OEM."
+
+msgid "Invalid software version reply"
+msgstr "Resposta de versão de software inválida"
+
+msgid "Conflicting software versions"
+msgstr "Versões de software contraditórias"
+
+msgid "Negative response to the software version request"
+msgstr "Resposta negativa ao pedido de versão de software"

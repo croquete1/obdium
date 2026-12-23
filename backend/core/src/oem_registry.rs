@@ -31,6 +31,12 @@ pub enum RegistryError {
     NotFound,
     #[error("Model year or ECU software version is missing for an exact match")]
     IncompleteEvidence,
+    #[error("Invalid ECU software version reply")]
+    InvalidSoftware,
+    #[error("Conflicting ECU software versions")]
+    ConflictingSoftware,
+    #[error("Negative response to the software version request")]
+    SoftwareNegativeResponse,
     #[error("More than one profile matches this vehicle and ECU")]
     Ambiguous,
     #[error("Definition file differs from the registered content")]

@@ -50,6 +50,7 @@ class SlintResultPresentationTests(unittest.TestCase):
 
     def test_result_cards_follow_existing_observation_conditions(self):
         for predicate in (
+            'if root.offline-coverage-text != "" :',
             'if root.scan-coverage-text != "" :',
             "if root.live-result-present :", "if root.native-dtc-result-present :",
             "if root.native-readiness-status-key != ReadinessDisplayStatus.none :",
@@ -58,7 +59,7 @@ class SlintResultPresentationTests(unittest.TestCase):
             self.assertIn(f"{predicate} WorkbenchResultCard {{", self.ui)
         self.assertIn("for trend in root.live-trends: WorkbenchResultCard {", self.ui)
         self.assertIn("if root.custom-pid-result-present : WorkbenchResultCard {", self.ui)
-        self.assertEqual(self.ui.count("WorkbenchResultCard {"), 13)
+        self.assertEqual(self.ui.count("WorkbenchResultCard {"), 14)
         self.assertIn("export component WorkbenchResultCard inherits Rectangle", self.theme)
         self.assertIn("@children", self.theme)
 

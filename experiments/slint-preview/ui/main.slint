@@ -192,6 +192,13 @@ struct SensorSupportRow {
 
 export enum ForgetStatus { none, forgotten, failed }
 
+export struct OfflineCoverage {
+    matched: string,
+    unmatched: string,
+    unreadable: string,
+    empty: bool,
+}
+
 export struct ScanCoverage {
     total: string,
     matched: string,
@@ -217,6 +224,9 @@ export enum OemStatus {
 }
 
 export enum OemRowKind {
+    invalid-software,
+    conflicting-software,
+    software-negative-response,
     selected,
     not-found,
     incomplete-evidence,
@@ -443,6 +453,10 @@ export component PreviewWindow inherits Window {
     in property <bool> recording-incomplete: false;
     in property <bool> recording-summary-present: false;
     in property <OemStatus> oem-status-key: OemStatus.none;
+    in property <OfflineCoverage> offline-coverage;
+    out property <string> offline-coverage-text: root.offline-coverage.matched == "" ? "" :
+        root.offline-coverage.empty ? @tr("No ECU supplied usable OEM identification data.") :
+        @tr("ECUs with OEM profiles: {} · Without a profile: {} · Unreadable replies: {}", root.offline-coverage.matched, root.offline-coverage.unmatched, root.offline-coverage.unreadable);
     in property <[OemRow]> oem-rows: [];
     in property <VehicleScanStatus> vehicle-scan-status-key: VehicleScanStatus.none;
     in property <bool> vehicle-scan-age-present: false;
@@ -1189,6 +1203,9 @@ export component PreviewWindow inherits Window {
         if (row.kind == OemRowKind.incomplete-evidence) {
             return row.label + " | " + @tr("Model year or software version is missing");
         }
+        if (row.kind == OemRowKind.invalid-software) { return row.label + " | " + @tr("Invalid software version reply"); }
+        if (row.kind == OemRowKind.conflicting-software) { return row.label + " | " + @tr("Conflicting software versions"); }
+        if (row.kind == OemRowKind.software-negative-response) { return row.label + " | " + @tr("Negative response to the software version request"); }
         if (row.kind == OemRowKind.ambiguous) {
             return row.label + " | " + @tr("More than one profile matches");
         }
@@ -2511,6 +2528,16 @@ export component PreviewWindow inherits Window {
                         Text {
                             text: root.oem-status-text(root.oem-status-key);
                             wrap: word-wrap;
+                        }
+                        if root.offline-coverage-text != "" : WorkbenchResultCard {
+                            Text {
+                                text: root.offline-coverage-text;
+                                color: WorkbenchTheme.foreground;
+                                font-weight: 600;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
                         }
                         for row in root.oem-rows : Text {
                             text: root.oem-row-text(row);

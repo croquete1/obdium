@@ -505,6 +505,80 @@ fn verify_demo_translations(ui: &PreviewWindow) -> io::Result<()> {
     Ok(())
 }
 
+fn verify_offline_coverage(ui: &PreviewWindow) -> io::Result<()> {
+    use obdium::oem_offline::{EcuReport, OfflineReport};
+    use obdium::oem_registry::RegistryError;
+    use obdium::pid_support::EcuSource;
+    let mut report = OfflineReport {
+        ecus: vec![
+            EcuReport {
+                source: EcuSource::Can11(0x7e8),
+                profile: Ok("synthetic".into()),
+                readings: Vec::new(),
+            },
+            EcuReport {
+                source: EcuSource::Can11(0x7e9),
+                profile: Err(RegistryError::InvalidSoftware),
+                readings: Vec::new(),
+            },
+        ],
+        unreadable: 3,
+    };
+    render_oem_report(ui, OemStatus::Evaluated, Some(&report));
+    for (language, expected) in [
+        (
+            UiLanguage::PortuguesePortugal,
+            "ECU com perfil OEM: 1 · Sem perfil: 1 · Respostas ilegíveis: 3",
+        ),
+        (
+            UiLanguage::English,
+            "ECUs with OEM profiles: 1 · Without a profile: 1 · Unreadable replies: 3",
+        ),
+    ] {
+        apply_ui_language(ui, language).map_err(io::Error::other)?;
+        if ui.get_offline_coverage_text().as_str() != expected {
+            return Err(io::Error::other("Offline coverage translation failed"));
+        }
+        for (error, pt, en) in [
+            (
+                RegistryError::InvalidSoftware,
+                "Resposta de versão de software inválida",
+                "Invalid software version reply",
+            ),
+            (
+                RegistryError::ConflictingSoftware,
+                "Versões de software contraditórias",
+                "Conflicting software versions",
+            ),
+            (
+                RegistryError::SoftwareNegativeResponse,
+                "Resposta negativa ao pedido de versão de software",
+                "Negative response to the software version request",
+            ),
+        ] {
+            let row = oem_profiles::profile_row(EcuSource::Can11(0x7e9), Err(&error));
+            let reason = match language {
+                UiLanguage::PortuguesePortugal => pt,
+                UiLanguage::English => en,
+            };
+            if ui.invoke_oem_row_text(row).as_str() != format!("CAN 7E9 | {reason}") {
+                return Err(io::Error::other("Software evidence translation failed"));
+            }
+        }
+    }
+    report.ecus.clear();
+    render_oem_report(ui, OemStatus::Evaluated, Some(&report));
+    if ui.get_offline_coverage_text().as_str() != "No ECU supplied usable OEM identification data."
+    {
+        return Err(io::Error::other("Empty OEM evidence not reported"));
+    }
+    render_oem_report(ui, OemStatus::None, None);
+    if !ui.get_offline_coverage_text().is_empty() || ui.get_oem_rows().row_count() != 0 {
+        return Err(io::Error::other("Stale offline coverage"));
+    }
+    Ok(())
+}
+
 fn verify_scan_coverage(ui: &PreviewWindow) -> io::Result<()> {
     for (language, expected, unavailable) in [
         (
@@ -2530,7 +2604,25 @@ fn render_vehicle_scan(
     ui.set_vehicle_scan_rows(ModelRc::new(VecModel::from(rows.into_rows())));
 }
 
-fn render_oem_report(ui: &PreviewWindow, status: OemStatus, rows: Vec<OemRow>) {
+fn render_oem_report(
+    ui: &PreviewWindow,
+    status: OemStatus,
+    report: Option<&obdium::oem_offline::OfflineReport>,
+) {
+    // Count the original report, not the bounded list of visible rows.
+    let coverage = report
+        .map(|report| {
+            let matched = report.ecus.iter().filter(|ecu| ecu.profile.is_ok()).count();
+            OfflineCoverage {
+                matched: matched.to_string().into(),
+                unmatched: (report.ecus.len() - matched).to_string().into(),
+                unreadable: report.unreadable.to_string().into(),
+                empty: report.ecus.is_empty(),
+            }
+        })
+        .unwrap_or_default();
+    ui.set_offline_coverage(coverage);
+    let rows = report.map(oem_profiles::rows).unwrap_or_default();
     ui.set_oem_status_key(status);
     ui.set_oem_rows(ModelRc::new(VecModel::from(rows)));
 }
@@ -3572,6 +3664,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         verify_protocol_translations(&ui)?;
         verify_preference_translations(&ui)?;
         verify_demo_translations(&ui)?;
+        verify_offline_coverage(&ui)?;
         verify_scan_coverage(&ui)?;
         verify_partial_scan_translations(&ui)?;
         verify_forget_status_translations(&ui)?;
@@ -3749,7 +3842,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ui.on_close_recording(move || {
         clear_entries.borrow_mut().take();
         if let Some(ui) = weak.upgrade() {
-            render_oem_report(&ui, OemStatus::None, Vec::new());
+            render_oem_report(&ui, OemStatus::None, None);
             render_recording_summary(&ui, None, UiStatus::RecordingNotImported);
         }
     });
@@ -3820,16 +3913,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let package = match oem_profiles::load(&folder) {
             Ok(package) => package,
-            Err(status) => return render_oem_report(&ui, status, Vec::new()),
+            Err(status) => return render_oem_report(&ui, status, None),
         };
         let report = oem_profiles::evaluate(&package, &entries);
         // The same profiles identify the ECUs of a connected vehicle.
         *callback_package.borrow_mut() = Some(package);
         match report {
             Ok(report) => {
-                render_oem_report(&ui, OemStatus::Evaluated, oem_profiles::rows(&report));
+                render_oem_report(&ui, OemStatus::Evaluated, Some(&report));
             }
-            Err(status) => render_oem_report(&ui, status, Vec::new()),
+            Err(status) => render_oem_report(&ui, status, None),
         }
     });
 
