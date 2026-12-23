@@ -1625,10 +1625,51 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         unit: "°C".into(),
         kind: LiveResultKind::Value,
     }])));
+    let original_identification = ui.get_identify_after_connect();
+    ui.set_identify_after_connect(false);
+    if !ui
+        .get_vehicle_access_note()
+        .as_str()
+        .starts_with("Após a ligação, inicie a identificação do veículo manualmente.")
+    {
+        return Err(io::Error::other(
+            "PT-PT identification notice failed (False)",
+        ));
+    }
+    ui.set_identify_after_connect(true);
+    if !ui
+        .get_vehicle_access_note()
+        .as_str()
+        .starts_with("A identificação do veículo começa automaticamente após a ligação.")
+    {
+        return Err(io::Error::other(
+            "PT-PT identification notice failed (True)",
+        ));
+    }
     if ui.get_live_result_row_zero().as_str() != "CAN 7E8: -2,5 °C" {
         return Err(io::Error::other("PT-PT decimal display failed"));
     }
     apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
+    if !ui
+        .get_vehicle_access_note()
+        .as_str()
+        .starts_with("Vehicle identification starts automatically after connecting.")
+    {
+        return Err(io::Error::other(
+            "English identification notice failed (True)",
+        ));
+    }
+    ui.set_identify_after_connect(false);
+    if !ui
+        .get_vehicle_access_note()
+        .as_str()
+        .starts_with("After connecting, start vehicle identification manually.")
+    {
+        return Err(io::Error::other(
+            "English identification notice failed (False)",
+        ));
+    }
+    ui.set_identify_after_connect(original_identification);
     if ui.get_live_result_row_zero().as_str() != "CAN 7E8: -2.5 °C" {
         return Err(io::Error::other("English decimal display failed"));
     }
