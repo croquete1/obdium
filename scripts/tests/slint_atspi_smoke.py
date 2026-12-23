@@ -61,11 +61,11 @@ WORKBENCH_PAGES = {
     6: "Settings",
 }
 RECORDING_IMPORT_NAME = "Import request recording…"
-# The Offline recordings page is evidence only: never replay or vehicle commands.
+# Offline recordings: replay is local and read-only, never an adapter (#154).
 REQUIRED_RECORDING_PAGE_NAMES = {
     "Offline recording summary",
-    "Imported recordings are offline evidence only. This preview does not "
-    "replay them or send vehicle commands.",
+    "Replay is local and read-only. It does not open an adapter. Each PID "
+    "advances independently; no global recording chronology is reconstructed.",
     "No recording imported",
 }
 TAB_TRAVERSAL_LIMIT = 24

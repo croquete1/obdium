@@ -1,125 +1,6 @@
-//! Bounded, read-only summaries for user-selected request recordings.
-//!
-//! This module never replays requests or connects an adapter. Recorded entries
-//! are only returned for offline decoding, never for display as raw data.
-
-use serde::Deserialize;
-use std::fs::File;
-use std::io::Read;
-use std::path::Path;
-
-const MAX_RECORDING_BYTES: u64 = 16 * 1024 * 1024;
-const MAX_RECORDING_ENTRIES: usize = 100_000;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct RecordingSummary {
-    pub(crate) entry_count: usize,
-    pub(crate) non_empty_response_count: usize,
-    pub(crate) empty_response_count: usize,
-    pub(crate) incomplete: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RecordingImportError {
-    TooLarge,
-    Read,
-    Invalid,
-}
-
-/// Keep the summary and offline analysis tied to the same bounded input.
-pub(crate) struct ImportedRecording {
-    pub(crate) summary: RecordingSummary,
-    pub(crate) entries: Option<Vec<RecordingEntry>>,
-}
-
-pub(crate) fn import_recording(path: &Path) -> Result<ImportedRecording, RecordingImportError> {
-    let contents = read_recording(path)?;
-    let mut entries = Vec::new();
-    let summary = visit_entries(&contents, |entry| entries.push(entry))?;
-    Ok(ImportedRecording {
-        summary,
-        entries: (!summary.incomplete).then_some(entries),
-    })
-}
-
-fn read_recording(path: &Path) -> Result<Vec<u8>, RecordingImportError> {
-    let file = File::open(path).map_err(|_| RecordingImportError::Read)?;
-    let metadata = file.metadata().map_err(|_| RecordingImportError::Read)?;
-    if !metadata.file_type().is_file() {
-        return Err(RecordingImportError::Read);
-    }
-    if metadata.len() > MAX_RECORDING_BYTES {
-        return Err(RecordingImportError::TooLarge);
-    }
-
-    let mut contents = Vec::new();
-    file.take(MAX_RECORDING_BYTES + 1)
-        .read_to_end(&mut contents)
-        .map_err(|_| RecordingImportError::Read)?;
-    if contents.len() as u64 > MAX_RECORDING_BYTES {
-        return Err(RecordingImportError::TooLarge);
-    }
-
-    Ok(contents)
-}
-
-#[cfg(test)]
-fn summarize_bytes(contents: &[u8]) -> Result<RecordingSummary, RecordingImportError> {
-    visit_entries(contents, |_| {})
-}
-
-fn visit_entries(
-    contents: &[u8],
-    mut visit: impl FnMut(RecordingEntry),
-) -> Result<RecordingSummary, RecordingImportError> {
-    if contents.len() as u64 > MAX_RECORDING_BYTES {
-        return Err(RecordingImportError::TooLarge);
-    }
-
-    let parsed = obdium::replay::parse_recording_with_status(contents)
-        .map_err(|_| RecordingImportError::Invalid)?;
-    let incomplete = parsed.has_incomplete_final_entry();
-    let entries = parsed.into_entries();
-    if entries.len() > MAX_RECORDING_ENTRIES {
-        return Err(RecordingImportError::Invalid);
-    }
-
-    let mut summary = RecordingSummary {
-        incomplete,
-        ..RecordingSummary::default()
-    };
-    for value in entries {
-        let entry: RecordingEntry =
-            serde_json::from_value(value).map_err(|_| RecordingImportError::Invalid)?;
-        let _ = (&entry.request, &entry.request_type);
-        summary.entry_count += 1;
-        if entry.response.is_empty() {
-            summary.empty_response_count += 1;
-        } else {
-            summary.non_empty_response_count += 1;
-        }
-        visit(entry);
-    }
-
-    Ok(summary)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct RecordingEntry {
-    pub(crate) request: String,
-    request_type: Option<RecordedCommandType>,
-    pub(crate) response: String,
-}
-
-#[derive(Deserialize)]
-enum RecordedCommandType {
-    PIDCommand,
-    ATCommand,
-    ServiceQuery,
-    Arbitrary,
-    Default,
-}
+//! Offline views share the same immutable snapshot as ordered replay.
+pub(crate) use obdium::{replay::ReplayEntry as RecordingEntry, ReplaySummary as RecordingSummary};
+pub(crate) type Entries = std::sync::Arc<[RecordingEntry]>;
 
 const MAX_FRAME_ROWS: usize = 32;
 
@@ -201,7 +82,7 @@ pub(crate) fn recorded_frames(entries: &[RecordingEntry]) -> (Vec<crate::Recorde
             entry: (index + 1).to_string().into(),
             ..Default::default()
         };
-        if !matches!(entry.request_type, Some(RecordedCommandType::Arbitrary))
+        if !entry.is_arbitrary()
             || suffix.len() != 2
             || !suffix.bytes().all(|b| b.is_ascii_hexdigit())
         {
@@ -236,10 +117,44 @@ pub(crate) fn recorded_frames(entries: &[RecordingEntry]) -> (Vec<crate::Recorde
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        import_recording, summarize_bytes, RecordingImportError, RecordingSummary,
-        MAX_RECORDING_BYTES, MAX_RECORDING_ENTRIES,
-    };
+    use super::RecordingSummary;
+    use obdium::{ReplayError, OBD};
+    struct ImportedRecording {
+        summary: RecordingSummary,
+        entries: Option<super::Entries>,
+    }
+    fn summarize_bytes(contents: &[u8]) -> Result<RecordingSummary, RecordingImportError> {
+        import_recording(&TemporaryRecording::new(contents).0).map(|i| i.summary)
+    }
+    use std::path::Path;
+
+    const MAX_RECORDING_BYTES: u64 = 16 * 1024 * 1024;
+    const MAX_RECORDING_ENTRIES: usize = 100_000;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum RecordingImportError {
+        TooLarge,
+        Read,
+        Invalid,
+    }
+
+    fn import_recording(path: &Path) -> Result<ImportedRecording, RecordingImportError> {
+        let mut core = OBD::new();
+        core.start_ordered_replay_from(path)
+            .map(|summary| ImportedRecording {
+                summary,
+                entries: core.complete_ordered_entries(),
+            })
+            .map_err(|err| match err {
+                ReplayError::RecordingTooLarge => RecordingImportError::TooLarge,
+                ReplayError::RecordingIo(_) => RecordingImportError::Read,
+                ReplayError::InvalidRecording | ReplayError::InvalidSchema => {
+                    RecordingImportError::Invalid
+                }
+                other => panic!("unexpected replay error: {other:?}"),
+            })
+    }
+
     use std::fs::{self, OpenOptions};
     use std::io::Write;
     use std::path::PathBuf;
@@ -262,11 +177,10 @@ mod tests {
     }
 
     fn frame_entry(request: &str, response: &str) -> super::RecordingEntry {
-        super::RecordingEntry {
-            request: request.into(),
-            response: response.into(),
-            request_type: Some(super::RecordedCommandType::Arbitrary),
-        }
+        serde_json::from_value(
+            serde_json::json!({"request":request,"response":response,"request_type":"Arbitrary"}),
+        )
+        .expect("fixture")
     }
 
     #[test]
@@ -279,10 +193,10 @@ mod tests {
             frame_entry("020200", "7E8 04 42 02 00 03"),
             frame_entry("0202+0", reply),
             frame_entry("020200", ""),
-            super::RecordingEntry {
-                request_type: Some(super::RecordedCommandType::ATCommand),
-                ..frame_entry("020200", reply)
-            },
+            serde_json::from_value(
+                serde_json::json!({"request":"020200","response":reply,"request_type":"ATCommand"}),
+            )
+            .expect("fixture"),
         ];
         let (rows, limited) = super::recorded_frames(&entries);
         assert!(!limited);
@@ -398,7 +312,7 @@ mod tests {
                 entry_count: 2,
                 non_empty_response_count: 1,
                 empty_response_count: 1,
-                incomplete: false,
+                incomplete_final_entry: false,
             }
         );
         let visible_summary = format!("{summary:?}");
@@ -424,7 +338,7 @@ mod tests {
                 entry_count: 3,
                 non_empty_response_count: 0,
                 empty_response_count: 3,
-                incomplete: false,
+                incomplete_final_entry: false,
             })
         );
     }
@@ -443,7 +357,7 @@ mod tests {
         assert_eq!(summary.entry_count, 2);
         assert_eq!(summary.non_empty_response_count, 1);
         assert_eq!(summary.empty_response_count, 1);
-        assert!(!summary.incomplete);
+        assert!(!summary.incomplete_final_entry);
         assert_eq!(
             fs::read(&path.0).expect("recording remains readable"),
             contents
@@ -490,12 +404,12 @@ mod tests {
 
         assert_eq!(summary.entry_count, 1);
         assert_eq!(summary.empty_response_count, 1);
-        assert!(!summary.incomplete);
+        assert!(!summary.incomplete_final_entry);
     }
 
     #[test]
     fn entry_count_is_bounded() {
-        let entry = r#"{"request":"","request_type":"Default","response":""}"#;
+        let entry = r#"{"request":"X","request_type":"Default","response":""}"#;
         let contents = format!(
             "[{}]",
             std::iter::repeat_n(entry, MAX_RECORDING_ENTRIES + 1)
@@ -595,7 +509,7 @@ mod tests {
         }
         let partial = TemporaryRecording::new(format!("{ENTRY_WITH_RESPONSE}\n{{").as_bytes());
         let imported = import_recording(&partial.0).unwrap();
-        assert!(imported.summary.incomplete);
+        assert!(imported.summary.incomplete_final_entry);
         assert!(imported.entries.is_none());
     }
 
@@ -615,7 +529,7 @@ mod tests {
         let torn = format!("{ENTRY_WITH_RESPONSE}\n{{\"request\":\"01");
         let summary = summarize_bytes(torn.as_bytes()).expect("only the EOF tail is skipped");
         assert_eq!(summary.entry_count, 1);
-        assert!(summary.incomplete);
+        assert!(summary.incomplete_final_entry);
         let corrupt_middle = format!("{ENTRY_WITH_RESPONSE}\nnot json\n{ENTRY_WITH_RESPONSE}\n");
         assert_eq!(
             summarize_bytes(corrupt_middle.as_bytes()),
