@@ -4,6 +4,7 @@
 
 ## Using OBDium
 
+- [Vehicle and adapter compatibility](compatibility.md) — distinguish simulated coverage from physical evidence.
 - [Desktop guide](desktop.md) — run the demo, connect an adapter and interpret the panels.
 - [Screenshot gallery](desktop.md#screenshots) — see the upstream interface before trying it.
 - [Roadmap](ROADMAP.md#6-roadmap-operacional) — check planned work and acceptance criteria. An entry here does not guarantee vehicle support.
