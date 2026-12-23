@@ -121,6 +121,64 @@ enum RecordedCommandType {
     Default,
 }
 
+const MAX_FRAME_ROWS: usize = 32;
+
+/// Only explicit, indexed Mode 02 PID 02 requests in complete recordings.
+/// Never infer the frame from a reply or treat a recorded code as a live DTC.
+pub(crate) fn recorded_frames(entries: &[RecordingEntry]) -> (Vec<crate::RecordedFrame>, bool) {
+    use crate::diagnostic_view::{can_source, source_text};
+    use obdium::diagnostics::decode_freeze_frame_identity;
+    let mut rows = Vec::new();
+    for (index, entry) in entries.iter().enumerate() {
+        let Some(suffix) = entry.request.strip_prefix("0202") else {
+            continue;
+        };
+        if rows.len() == MAX_FRAME_ROWS {
+            return (rows, true);
+        }
+        let mut row = crate::RecordedFrame {
+            entry: (index + 1).to_string().into(),
+            ..Default::default()
+        };
+        if !matches!(entry.request_type, Some(RecordedCommandType::Arbitrary))
+            || suffix.len() != 2
+            || !suffix.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            rows.push(row);
+            continue;
+        }
+        let Ok(frame) = u8::from_str_radix(suffix, 16) else {
+            rows.push(row);
+            continue;
+        };
+        row.frame = format!("{frame:02X}").into();
+        if entry.response.is_empty() {
+            row.empty_response = true;
+            rows.push(row);
+            continue;
+        }
+        let Ok(replies) = decode_freeze_frame_identity(&entry.response, Some(frame)) else {
+            rows.push(row);
+            continue;
+        };
+        if replies.is_empty() {
+            rows.push(row);
+            continue;
+        }
+        if replies.len() > MAX_FRAME_ROWS - rows.len() {
+            return (rows, true);
+        }
+        for reply in replies {
+            rows.push(crate::RecordedFrame {
+                source: source_text(can_source(reply.ecu)).into(),
+                code: reply.code.unwrap_or_default().into(),
+                ..row.clone()
+            });
+        }
+    }
+    (rows, false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -131,6 +189,79 @@ mod tests {
     use std::io::Write;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
+
+    #[test]
+    fn indexed_mode_two_import_uses_the_exporters_six_character_command_type() {
+        let data =
+            r#"{"request":"02020A","request_type":"Arbitrary","response":"7E8 05 42 02 0A 03 00"}"#;
+        for contents in [format!("[{data}]"), format!("{data}\n")] {
+            let path = TemporaryRecording::new(contents.as_bytes());
+            let imported = import_recording(&path.0).expect("recorded transaction");
+            let entries = imported.entries.expect("complete recording");
+            let (rows, limited) = super::recorded_frames(&entries);
+            assert!(!limited);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].frame.as_str(), "0A");
+            assert_eq!(rows[0].code.as_str(), "P0300");
+        }
+    }
+
+    fn frame_entry(request: &str, response: &str) -> super::RecordingEntry {
+        super::RecordingEntry {
+            request: request.into(),
+            response: response.into(),
+            request_type: Some(super::RecordedCommandType::Arbitrary),
+        }
+    }
+
+    #[test]
+    fn recorded_frames_keep_ecu_code_absence_and_request_identity_separate() {
+        let reply = "7E8 05 42 02 00 43 4A\r7E9 05 42 02 00 00 00";
+        let entries = [
+            frame_entry("0102", reply),
+            frame_entry("020200", reply),
+            frame_entry("020201", reply),
+            frame_entry("020200", "7E8 04 42 02 00 03"),
+            frame_entry("0202+0", reply),
+            frame_entry("020200", ""),
+            super::RecordingEntry {
+                request_type: Some(super::RecordedCommandType::ATCommand),
+                ..frame_entry("020200", reply)
+            },
+        ];
+        let (rows, limited) = super::recorded_frames(&entries);
+        assert!(!limited);
+        assert_eq!(rows.len(), 7);
+        assert!(rows[5].empty_response);
+        assert!(!rows[2].empty_response);
+        assert_eq!(rows[0].entry.as_str(), "2");
+        assert_eq!(rows[0].frame.as_str(), "00");
+        assert_eq!(rows[0].source.as_str(), "CAN 7E8");
+        assert_eq!(rows[0].code.as_str(), "C034A");
+        assert_eq!(rows[1].source.as_str(), "CAN 7E9");
+        assert!(rows[1].code.is_empty());
+        assert!(rows[2..]
+            .iter()
+            .all(|row| row.source.is_empty() && row.code.is_empty()));
+    }
+
+    #[test]
+    fn recorded_frames_never_split_an_entry_at_the_display_limit() {
+        let mut entries: Vec<_> = (0..31)
+            .map(|_| frame_entry("020200", "7E8 05 42 02 00 03 00"))
+            .collect();
+        entries.push(frame_entry(
+            "020200",
+            "7E8 05 42 02 00 43 4A\r7E9 05 42 02 00 00 00",
+        ));
+        let (rows, limited) = super::recorded_frames(&entries);
+        assert!(limited);
+        assert_eq!(rows.len(), 31);
+        entries[31] = frame_entry("020200", "7E8 05 42 02 00 03 00");
+        let (rows, limited) = super::recorded_frames(&entries);
+        assert!(!limited);
+        assert_eq!(rows.len(), 32);
+    }
 
     static NEXT_TEST_FILE: AtomicU64 = AtomicU64::new(0);
 

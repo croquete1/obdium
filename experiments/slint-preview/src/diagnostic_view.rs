@@ -60,6 +60,13 @@ pub(crate) struct CapabilitySupportRow {
     pub status: CapabilitySupportStatus,
 }
 
+pub(crate) fn can_source(id: CanId) -> EcuSource {
+    match id {
+        CanId::Standard(id) => EcuSource::Can11(id),
+        CanId::Extended(id) => EcuSource::Can29(id),
+    }
+}
+
 pub(crate) fn source_text(source: EcuSource) -> String {
     match source {
         EcuSource::Can11(id) => format!("CAN {id:03X}"),
@@ -172,10 +179,7 @@ pub(crate) fn dtc_display_rows(read: &DtcRead) -> Vec<DtcDisplayRow> {
         });
     }
     for reply in &read.replies {
-        let source = match reply.ecu {
-            CanId::Standard(id) => EcuSource::Can11(id),
-            CanId::Extended(id) => EcuSource::Can29(id),
-        };
+        let source = can_source(reply.ecu);
         if reply.codes.is_empty() {
             rows.push(DtcDisplayRow {
                 source: source_text(source),
