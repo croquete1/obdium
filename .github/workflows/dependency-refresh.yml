@@ -3,6 +3,7 @@ name: Dependency refresh preview
 # Resolve registry updates on an isolated runner without pushing code or publishing.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited]
     paths:
       - 'backend/Cargo.toml'
       - 'backend/Cargo.lock'
@@ -13,11 +14,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: dependency-refresh-${{ github.ref }}
+  # A text edit must not displace a queued validation of the same PR.
+  group: dependency-refresh-${{ github.event.action == 'edited' && github.event.changes.base.ref == null && github.run_id || github.ref }}
   cancel-in-progress: false
 
 jobs:
   preview:
+    if: github.event.action != 'edited' || github.event.changes.base.ref != null
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
