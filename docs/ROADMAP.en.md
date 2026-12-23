@@ -1,6 +1,6 @@
 # OBDium development roadmap and technical audit
 
-[Português (Portugal) · Canonical roadmap](ROADMAP.md) · [Operational roadmap](#6-operational-roadmap) · [Slint migration](#f22--native-slint-migration) · [Delivery gates](#7-delivery-and-gates) · [History](roadmap-history.md)
+[Português (Portugal) · Canonical roadmap](ROADMAP.md) · [Operational roadmap](#6-operational-roadmap) · [Slint migration](#f22--native-slint-migration) · [Delivery gates](#7-delivery-and-gates) · [History (partial English translation)](roadmap-history.en.md)
 
 **Baseline** 2026-11-25 · **Repository** `croquete1/obdium` · **Licence** GPL-3.0
 
@@ -394,9 +394,9 @@ Full Premium parity requires implementation of all applicable reference rows, in
 
 See [delivery records](progress/) and [engineering lessons](lessons-learned/). Previous milestones remain in the archive.
 
-- [9. Initial state and limitations](roadmap-history.md#9-estado-inicial-e-limitações)
-- [Consolidated status — 29 November 2026](roadmap-history.md#estado-consolidado--29112026)
-- [Verified progress — 26 November 2026](roadmap-history.md#progresso-verificado--26112026)
-- [Sequential integration — 26 November 2026](roadmap-history.md#integração-sequencial--26112026)
+- [9. Initial state and limitations](roadmap-history.en.md#9-initial-state-and-limitations)
+- [Consolidated status — 29 November 2026](roadmap-history.en.md#consolidated-status--29-november-2026)
+- [Verified progress — 26 November 2026](roadmap-history.en.md#verified-progress--26-november-2026)
+- [Sequential integration — 26 November 2026](roadmap-history.en.md#sequential-integration--26-november-2026)
 - [F22 — Native Slint migration governance proposal](roadmap-history.md#f22--migração-nativa-slint-proposta-de-governação)
 - [F22.03 extraction and synchronisation](roadmap-history.md#f2203-extraction-and-synchronization)
