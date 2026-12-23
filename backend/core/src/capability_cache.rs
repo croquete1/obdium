@@ -30,6 +30,8 @@ pub enum CacheComparison {
     /// Nothing was remembered for this vehicle, protocol and ECU.
     New,
     Unchanged,
+    /// A saved observation is in the future. No entry was compared or updated.
+    ClockRollback,
     /// The remembered entry was older than `MAX_AGE_SECS` and was replaced.
     Expired,
     /// The OEM profile registry changed since then; the entry was replaced.
@@ -174,6 +176,13 @@ impl CapabilityCache {
         observed: &[ObservedEcu],
         now: u64,
     ) -> Vec<(EcuSource, CacheComparison)> {
+        // Check before mutation: eviction also depends on the order of all timestamps.
+        if self.entries.iter().any(|entry| entry.seen_at > now) {
+            return observed
+                .iter()
+                .map(|ecu| (ecu.source, CacheComparison::ClockRollback))
+                .collect();
+        }
         let vehicle = vehicle_key(vin);
         let mut results = Vec::with_capacity(observed.len());
         for ecu in observed {
@@ -263,6 +272,32 @@ mod tests {
         assert_eq!(
             cache.compare_and_store(VIN, 7, &[ecu(&[0x0c])], 5),
             [(source, CacheComparison::New)]
+        );
+    }
+
+    #[test]
+    fn clock_rollback_preserves_all_entries_and_never_confirms_support() {
+        let mut cache = CapabilityCache::default();
+        let observed = ecu(&[0x0c]);
+        cache.compare_and_store(VIN, 6, std::slice::from_ref(&observed), 100);
+        let before = cache.to_bytes().unwrap();
+        let result = cache.compare_and_store(VIN, 6, std::slice::from_ref(&observed), 99);
+        assert_eq!(result, [(observed.source, CacheComparison::ClockRollback)]);
+        let other = ObservedEcu {
+            source: EcuSource::Can11(0x7e9),
+            supported_pids: vec![0x05],
+        };
+        assert_eq!(
+            cache.compare_and_store(VIN, 6, &[other.clone(), observed.clone()], 99),
+            [
+                (other.source, CacheComparison::ClockRollback),
+                (observed.source, CacheComparison::ClockRollback)
+            ]
+        );
+        assert_eq!(cache.to_bytes().unwrap(), before);
+        assert_eq!(
+            cache.compare_and_store(VIN, 6, &[observed], 100)[0].1,
+            CacheComparison::Unchanged
         );
     }
 

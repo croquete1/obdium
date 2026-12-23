@@ -233,6 +233,9 @@ export enum OemRowKind {
     cache-changed,
     cache-expired,
     cache-profiles-changed,
+    cache-clock-invalid,
+    cache-no-identity,
+    cache-no-probe,
     cache-unavailable,
     no-reply,
 }
@@ -1119,6 +1122,15 @@ export component PreviewWindow inherits Window {
         }
         if (row.kind == OemRowKind.cache-profiles-changed) {
             return row.label + ": " + @tr("OEM profiles changed since last time; remembered capabilities replaced");
+        }
+        if (row.kind == OemRowKind.cache-clock-invalid) {
+            return @tr("Capabilities were not saved. Check the system date and time.");
+        }
+        if (row.kind == OemRowKind.cache-no-identity) {
+            return @tr("Capabilities were not saved because no unique VIN was available.");
+        }
+        if (row.kind == OemRowKind.cache-no-probe) {
+            return @tr("Capabilities were not saved because the protocol or capability data was missing.");
         }
         if (row.kind == OemRowKind.cache-unavailable) {
             return @tr("The capability memory could not be used; the diagnosis continues");

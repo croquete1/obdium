@@ -506,6 +506,19 @@ fn verify_demo_translations(ui: &PreviewWindow) -> io::Result<()> {
 }
 
 fn verify_forget_status_translations(ui: &PreviewWindow) -> io::Result<()> {
+    for (kind, pt, en) in [
+        (OemRowKind::CacheClockInvalid, "As capacidades não foram guardadas. Verifique a data e a hora do sistema.", "Capabilities were not saved. Check the system date and time."),
+        (OemRowKind::CacheNoIdentity, "As capacidades não foram guardadas porque não foi possível determinar um VIN único.", "Capabilities were not saved because no unique VIN was available."),
+        (OemRowKind::CacheNoProbe, "As capacidades não foram guardadas por falta de dados do protocolo ou das capacidades.", "Capabilities were not saved because the protocol or capability data was missing."),
+    ] {
+        for (language, expected) in [(UiLanguage::PortuguesePortugal, pt), (UiLanguage::English, en)] {
+            apply_ui_language(ui, language).map_err(io::Error::other)?;
+            let row = oem_profiles::row(kind, "", "");
+            if ui.invoke_oem_row_text(row).as_str() != expected {
+                return Err(io::Error::other("Capability storage translation failed"));
+            }
+        }
+    }
     for (status, pt, en) in [
         (
             ForgetStatus::Forgotten,
@@ -2224,18 +2237,27 @@ fn remember_capabilities(
     path: &std::path::Path,
 ) -> Vec<OemRow> {
     let report = scan.report();
-    let (Some(vin), Some(protocol)) = (report.vin(), report.protocol) else {
-        return Vec::new();
+    let Some(vin) = report.vin() else {
+        return vec![oem_profiles::row(OemRowKind::CacheNoIdentity, "", "")];
+    };
+    let Some(protocol) = report.protocol.filter(|_| !report.capabilities.is_empty()) else {
+        return vec![oem_profiles::row(OemRowKind::CacheNoProbe, "", "")];
+    };
+    let Ok(elapsed) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else {
+        return vec![oem_profiles::row(OemRowKind::CacheClockInvalid, "", "")];
     };
     let mut cache = match CapabilityCache::load(path) {
         Ok(cache) => cache,
         Err(_) => return vec![oem_profiles::row(OemRowKind::CacheUnavailable, "", "")],
     };
     cache.set_profiles(package.map_or("", OemPackage::registry_hash));
-    let seen_at = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs());
-    let results = cache.compare_and_store(vin, protocol, &report.capabilities, seen_at);
+    let results = cache.compare_and_store(vin, protocol, &report.capabilities, elapsed.as_secs());
+    if results
+        .iter()
+        .any(|(_, comparison)| *comparison == CacheComparison::ClockRollback)
+    {
+        return vec![oem_profiles::row(OemRowKind::CacheClockInvalid, "", "")];
+    }
     if cache.save(path).is_err() {
         return vec![oem_profiles::row(OemRowKind::CacheUnavailable, "", "")];
     }
@@ -2243,6 +2265,7 @@ fn remember_capabilities(
         .into_iter()
         .map(|(source, comparison)| {
             let kind = match comparison {
+                CacheComparison::ClockRollback => OemRowKind::CacheClockInvalid,
                 CacheComparison::New => OemRowKind::CacheNew,
                 CacheComparison::Unchanged => OemRowKind::CacheUnchanged,
                 CacheComparison::Changed => OemRowKind::CacheChanged,

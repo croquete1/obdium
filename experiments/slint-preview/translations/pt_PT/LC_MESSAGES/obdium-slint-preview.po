@@ -1213,3 +1213,12 @@ msgstr "Fechar gravação"
 
 msgid "Complete recordings stay in memory until closed, replaced or the application exits. Closing does not delete the file."
 msgstr "As gravações completas ficam em memória até fechar a gravação, importar outra ou sair da aplicação. Fechar a gravação não elimina o ficheiro."
+
+msgid "Capabilities were not saved. Check the system date and time."
+msgstr "As capacidades não foram guardadas. Verifique a data e a hora do sistema."
+
+msgid "Capabilities were not saved because no unique VIN was available."
+msgstr "As capacidades não foram guardadas porque não foi possível determinar um VIN único."
+
+msgid "Capabilities were not saved because the protocol or capability data was missing."
+msgstr "As capacidades não foram guardadas por falta de dados do protocolo ou das capacidades."
