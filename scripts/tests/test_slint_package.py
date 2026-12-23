@@ -1,0 +1,47 @@
+"""Regression tests for the native installation fixtures."""
+from pathlib import Path
+import tempfile
+import unittest
+
+from scripts.ci import slint_package as package
+
+
+class PackageTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.binary = package.NAME + ".exe"
+        for name in [
+            "LICENSE", "backend/data/private.log",
+            "experiments/slint-preview/target/release/" + self.binary,
+            *("backend/data/" + item for item in package.DATA),
+        ]:
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"fixture")
+        self.files = package.inventory(self.root, self.binary)
+
+    def test_portable_roundtrip_excludes_unrelated_files(self):
+        installed = package.portable(self.root, self.files)
+        package.verify(installed, self.files)
+        self.assertFalse((installed / "data/private.log").exists())
+        self.assertEqual((installed / self.binary).read_bytes(), b"fixture")
+
+    def test_rejects_same_length_corruption_after_first_check(self):
+        installed = package.portable(self.root, self.files)
+        package.verify(installed, self.files)
+        (installed / "data/model-pids.sqlite").write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "mismatch"):
+            package.verify(installed, self.files)
+
+    def test_rejects_missing_database(self):
+        (self.root / "backend/data/vpic.sqlite.xz").unlink()
+        with self.assertRaisesRegex(ValueError, "vpic"):
+            package.inventory(self.root, self.binary)
+
+    def test_rejects_unexpected_output(self):
+        installed = package.portable(self.root, self.files)
+        (installed / "settings.json").write_bytes(b"{}")
+        with self.assertRaisesRegex(ValueError, "Unexpected"):
+            package.verify(installed, self.files)

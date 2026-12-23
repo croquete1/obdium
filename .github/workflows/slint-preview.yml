@@ -4,6 +4,10 @@ on:
   pull_request:
     paths:
       - 'experiments/slint-preview/**'
+      - 'scripts/ci/slint_package.py'
+      - 'scripts/tests/test_slint_package.py'
+      - 'backend/data/**'
+      - 'LICENSE'
       - 'backend/core/**'
       - 'backend/src/**'
       - '.github/workflows/slint-preview.yml'
@@ -22,6 +26,10 @@ on:
     branches: [main]
     paths:
       - 'experiments/slint-preview/**'
+      - 'scripts/ci/slint_package.py'
+      - 'scripts/tests/test_slint_package.py'
+      - 'backend/data/**'
+      - 'LICENSE'
       - 'backend/core/**'
       - 'backend/src/**'
       - '.github/workflows/slint-preview.yml'
@@ -185,6 +193,13 @@ jobs:
         run: cargo test --locked --features test-support
       - name: Release build (no publishing)
         run: cargo build --release --locked
+      - name: Check native packaging regressions
+        working-directory: .
+        run: python -B -m unittest discover -s scripts/tests -p test_slint_package.py
+      - name: Verify native package contents and launch extracted preview
+        timeout-minutes: 5
+        working-directory: .
+        run: python -B scripts/ci/slint_package.py
       - name: Smoke test actual native window (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

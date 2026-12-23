@@ -157,3 +157,20 @@ Windows local verification for vector rendering: Slint preview tests (36), stric
 ## 2026-12-01 — Expanded standard live measurements
 
 The explicit classic-CAN live reader makes six standard Mode 01 PIDs available: engine load, coolant temperature, engine speed, vehicle speed, intake air temperature and throttle position. The MAP (0B) and MAF (10) default decoders remain covered by arithmetic tests, but their values are withheld from native selection, display and chart history until same-session per-ECU scale evidence is integrated; PID 00 support alone does not establish that scale. Readiness detail reports the readings as unavailable while scale is unresolved. Reads remain user-triggered and one-shot; no polling, retry, database write, transport change or new dependency was added. This remains a staged preview, not full parity or cutover acceptance.
+
+## F22.08 — Native package verification (IN_PROGRESS)
+
+Part of [#26](https://github.com/croquete1/obdium/issues/26), based on #168 at
+`2133a57`. After the locked release build, run
+`python -B scripts/ci/slint_package.py` from the repository root with Python
+3.11+ on Windows x64 or Ubuntu x64 with dpkg-deb, Xvfb and the preview runtime
+dependencies. The script creates a temporary Windows portable ZIP or Ubuntu
+DEB, extracts it into a fresh path, verifies the binary, licence and four
+bundled data files against their SHA-256 digests, runs the native synthetic
+window smoke from another directory and verifies the files again.
+
+These private fixtures are deleted after use. This verifies extraction and
+launch on a prepared host. It does not establish clean-machine dependencies,
+installer registration, upgrade, recovery of user data, signing, distribution
+rights, Wayland support or physical acceptance. The development resource
+fallback remains available. Tauri stays the production desktop.
