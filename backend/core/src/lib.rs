@@ -1,6 +1,8 @@
 pub mod adapter_connection;
 pub mod adapter_discovery;
 pub mod capability_cache;
+/// Single implementation in `pid::aftertreatment` (from #149, on main); public path kept for #151.
+pub use pid::aftertreatment;
 mod cmd;
 pub mod custom_pid;
 pub mod ddt_catalog;
@@ -10,6 +12,7 @@ pub mod diagnostic_session;
 pub mod diagnostic_worker;
 pub mod dicts;
 pub mod dtc_transaction;
+pub mod exhaust_temperature;
 pub mod isotp;
 pub mod iupr;
 pub mod live_data;
