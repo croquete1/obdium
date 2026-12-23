@@ -149,7 +149,7 @@ Possible Rust workspace: `obd-core`, `obd-protocols`, `obd-transport`, `obd-diag
 
 - Individually verified MIT code and tests may be considered with notices and licence intact. Prefer original synthetic cases and independent validation.
 - Assess OBDb and CC BY-SA 4.0 adaptations separately, including attribution, change notices and share-alike obligations. Check each OVMS, evDash, opendbc and DBC contribution, DTC text, translation, font, image and OEM datum. Inclusion remains **BLOCKED** until rights and obligations are resolved. Use original alternatives where necessary.
-- Reconcile data and decoders with [#13](https://github.com/croquete1/obdium/pull/13) and discovery with [#161](https://github.com/croquete1/obdium/issues/161) and [#162](https://github.com/croquete1/obdium/pull/162). F14–F21 and F23 remain proposals. Check the integrated diff before claiming gaps. PR references indicate overlap without implying acceptance.
+- Reconcile data and decoders with [#13](https://github.com/croquete1/obdium/pull/13) and discovery with [#161](https://github.com/croquete1/obdium/issues/161) and [#162](https://github.com/croquete1/obdium/pull/162). F14–F21 remain proposals. F23 is in progress. Check the integrated diff before claiming gaps. PR references indicate overlap without implying acceptance.
 
 #### P0 — establish reliability before optimising
 
@@ -349,7 +349,7 @@ No dependencies. Defects 008, 011–013, 017, 026 and 029.
 
 **IN_PROGRESS** · [ADR-001](decisions/ADR-001-slint-migration.md) · [Preview](../experiments/slint-preview/README.md) · [Evidence](roadmap-history.en.md)
 
-Prioritise F01 and F22 while keeping Tauri operational. F14–F21 and F23 remain proposals in [#13](https://github.com/croquete1/obdium/pull/13) and [#162](https://github.com/croquete1/obdium/pull/162).
+Prioritise F01 and F22 while keeping Tauri operational. F14–F21 remain proposals in [#13](https://github.com/croquete1/obdium/pull/13). The F23 plan was merged in [#162](https://github.com/croquete1/obdium/pull/162).
 
 | Scope | Gate |
 | --- | --- |
@@ -358,6 +358,40 @@ Prioritise F01 and F22 while keeping Tauri operational. F14–F21 and F23 remain
 | F22.07 | Keep sensitive operations blocked until specific review and validation |
 | F22.08 | Clean installation, upgrade, offline startup, performance and rollback on Windows and Linux |
 | F22.09 | Replace the previous UI only after parity, data preservation and independent acceptance under the ADR |
+
+### F23 — Automatic multi-brand diagnostics (P1, F01/F03/F22, OEM subject to F10)
+
+**Goal** — One “Connect to vehicle” action in the native Rust/Slint app should identify the vehicle with verifiable evidence, discover capabilities, select compatible profiles and adapt the read-only workspace. Keep generic OBD-II/EOBD available where supported if no OEM profile is validated. Never promise universal coverage. See [#161](https://github.com/croquete1/obdium/issues/161) and the [specification and acceptance criteria](automatic-multibrand-diagnostics.md). Status IN_PROGRESS (partial). Inclusion in the plan does not establish implementation or PR approval.
+
+- [ ] F23.01 Typed, cancellable, bounded orchestration reusing F03/F22.04.
+- [ ] F23.02 Identify adapter, protocol, VIN and ECU with confidence evidence.
+- [ ] F23.03 Inventory standard capabilities and take initial readings per ECU.
+- [ ] F23.04 Neutral OEM registry and unique validated profile selection with source, version, hash, licence and identity.
+- [ ] F23.05 Bounded read plan with explicit generic fallback. Additional OEM operations require verification and consent.
+- [ ] F23.06 Adaptive Slint dashboard with status, source, quality, age, progress and cancellation.
+- [ ] F23.07 Optional local cache per vehicle and ECU with session revalidation, invalidation and privacy.
+- [ ] F23.08 End-to-end acceptance with fake transport, replay, native Windows/Linux tests and an authorised hardware matrix.
+
+**Acceptance** — Demonstrate the integrated flow from connection through fallback, partial failures, absence of unauthorised commands, stale cache and replaced sessions. Preserve every AGENTS.md gate. Prioritise generic diagnosis and Slint integration. Reuse F03/F04/F05/F07/F09/F10/F22 and F14–F21 as their respective work is accepted (PR #13 remains frozen). Avoid duplicating parsers, orchestrators or active work. Sensitive operations remain in F11/F22.07.
+
+**Evidence on 09/12/2026** — IN_PROGRESS, partial, no completed items. Passing CI alone cannot establish acceptance. Unless marked as merged into main, these PRs were drafts without independent review.
+
+| Item | Implementation | Integration | Simulated validation | Physical validation |
+| --- | --- | --- | --- | --- |
+| F23.01 | One action probes, reads VIN, readiness, supported standard measurements and confirmed DTCs when reported, with a deadline and cancellation. Starting immediately after connection is opt-in ([#168](https://github.com/croquete1/obdium/pull/168)). | Existing Slint session without OEM requests | Simulated vehicle. Full CI passed for #168 `f60e1a1` and #167 `e736c93` (327-model registry), with rule 33 author audits published for both, including Rust tests, core and Slint preview on Linux and Windows. | None |
+| F23.02 | VIN and ECU address in sessions and recordings. Software version (DID F189) in recordings only ([#167](https://github.com/croquete1/obdium/pull/167)). | Slint | Synthetic tests | None |
+| F23.03 | Per-ECU capabilities and supported standard values (#168) | Slint | Simulated vehicle, CI passed | None |
+| F23.04 | OBDb (#163), DDT (#152, #153, #155, #159) and registry ([#164](https://github.com/croquete1/obdium/pull/164)) merged into main. ODX/PDX ([#166](https://github.com/croquete1/obdium/pull/166)) subsequently merged in `d65298c6`. Shared registry with SHA-256, explicit software rule and exact length (#167). | Shared core (#167). Registry references 327 models across 33 brands (all OBDb models with vPIC patterns), including Honda and Acura 29-bit CAN ECUs and 21 electric or hybrid models. Definitions are excluded from distribution. European VIN rules also cover 32 VW, Audi and Porsche models. Shared patterns in overlapping years select neither model. Overlapping profile patterns are removed. | 16 values from real responses published by OBDb and one third-party PDX | None |
+| F23.06 | Rows grouped by ECU according to vehicle responses, with age and status (#168) | “Vehicle and ECUs” page | OEM row test | None |
+| DoIP (F23.02) | Read-only client with per-phase and overall deadlines ([#165](https://github.com/croquete1/obdium/pull/165)) | None | Simulated connection. Message formats compared with python-doipclient (MIT). No comparison against the ISO 13400-2 text. | None |
+
+F23.05 and F23.07 IN_PROGRESS (partial, #168). Without a VIN the page explains why and retains generic OBD values. Optional capability memory keyed by VIN hash, protocol and ECU is off by default, revalidated every session, expires after 180 days and is replaced when the OEM registry changes. F23.08 IN_PROGRESS (partial). An end-to-end simulated vehicle test covers identification, profile selection and memory (#168). The bundled recording without VIN selects no profile (#167). Identification replay still depends on deterministic per-request replay in [#133](https://github.com/croquete1/obdium/pull/133) to avoid duplicate work. Hardware evidence remains pending (#28). Security work in [#199](https://github.com/croquete1/obdium/pull/199) complements #188 with serde_json 1.0.157 in the core and Slint lockfiles. Dependencies include the Slint stack (#26), synchronised with main via #99, independent review and the hardware matrix (#28). Vehicle OEM reads through these profiles remain unimplemented and blocked.
+
+Registry limits — VIN patterns come from NHTSA vPIC. European VINs select VW, Audi and Porsche profiles only, using model codes in positions 7–8 and the year in position 10 as declared by each rule. Skoda, Seat and Cupra are absent from vPIC. Catalogue references to 29-bit CAN do not establish physical communication with Honda or Acura vehicles. BMW extended addressing and Renault, Dacia, Peugeot and Citroën VIN patterns still require validation. Manufacturer ODX/PDX definitions with usage rights are missing. OBDb requests contact before launching a product using its data.
+
+22/12/2026 — F23.06 **IN_PROGRESS** · [#161](https://github.com/croquete1/obdium/issues/161) · [#168](https://github.com/croquete1/obdium/pull/168) at ba1dafc. Identification and OEM profile values in PT-PT and English preserve units and identifiers. Passed 89 Slint tests, Clippy, bilingual Windows smoke and 94 offline Linux Python tests. [#154](https://github.com/croquete1/obdium/pull/154) at a528368 preserves the incomplete recording warning during replay. CI confirmed on previous bases [#131](https://github.com/croquete1/obdium/pull/131) (5de111c, 12/12) and [#122](https://github.com/croquete1/obdium/pull/122) (e932760, 18/18). New candidate validation, independent review and hardware acceptance pending.
+
+23/12/2026 — F23.06/08 **IN_PROGRESS** · [#168](https://github.com/croquete1/obdium/pull/168) at `2133a57` distinguishes invalid measurements, unverified scale, missing responses and absence of validated readings. OEM units follow the selected language in summaries and offline analysis. [Slint CI](https://github.com/croquete1/obdium/actions/runs/51326809302) passed on Windows and Linux. The [#28 matrix](https://github.com/croquete1/obdium/issues/28#issuecomment-7992613658) records simulations of nine protocols separately for #99 at `d3ab66a`. Hardware tests and integration into `main` remain pending.
 
 ## 7. Delivery and gates
 
