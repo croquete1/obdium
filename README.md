@@ -1,6 +1,5 @@
 ![AppImage](/docs/banner2.jpg)
 
-
 <div align="center">
   <h1>OBDium</h1>
   <b>Open-source vehicle diagnostics, with an offline-first design.</b>
@@ -71,7 +70,7 @@ Consult the roadmap and exact commit's validation evidence before relying on any
 - [About](#about)
 - [Features](#features)
 - [Download](#download)
-- [Quick Start](#quick-start) 
+- [Quick Start](#quick-start)
 - [Build from Source](#build-from-source)
 - [Implementation & Logic](#implementation-and-logic)
 - [Contributing](#contributing)
@@ -95,10 +94,12 @@ The existing desktop application provides the following capabilities; see the ro
 - **Platform scope:** Windows and Linux are active development and acceptance targets. Historical upstream macOS builds are not evidence of current fork support.
 
 ## Download
+
 [Browse historical upstream releases.](https://github.com/provrb/obdium/releases) These are upstream artifacts, not builds of this fork. Development commits and draft PRs are not release assets.
 
 ## Quick Start
-For a full user manual, view the docs [here.](https://provrb.github.io/obdium/)
+
+For a full user manual, read the [upstream OBDium documentation](https://provrb.github.io/obdium/).
 
 ### Connecting to a vehicle
 
@@ -123,12 +124,14 @@ For a full user manual, view the docs [here.](https://provrb.github.io/obdium/)
 - Add a custom PID to track in the **PID List** panel.
 
 ### Demo mode
+
 Demo mode simulates diagnostic responses locally from an OBDium `requests.json` file. Simulated readings are not current measurements from a connected vehicle. Use trusted, sanitized fixtures; preserve original recordings before experimenting with replay.
 
 You can record your own requests when connected to an actual vehicle by navigating to the **Settings** panel and toggling the **Record OBD Responses** option. By default, the file containing your recorded responses will be in a subfolder called `data` in the directory the app is ran in. You can change this by clicking the **Choose a File** button below.
 
 To replay already recorded requests simply:
-1. Download an existing recorded requests file. You can use another OBDium users requests file or use the one [here](https://github.com/provrb/obdium/blob/main/backend/data/requests.json)
+
+1. Download an existing recorded requests file. You can use another OBDium users requests file or use the [upstream sample recording](https://github.com/provrb/obdium/blob/main/backend/data/requests.json).
    - Recordings can include VINs and other identifying or sensitive vehicle data. Use synthetic fixtures for public reports; do not upload raw customer or vehicle recordings. Redact identifying fields and obtain appropriate consent before any authorized sharing.
 2. Drag and drop the file into your data directory
    - This allows you to use your own recorded requests from your vehicle at a later time without having to be hooked up
@@ -139,11 +142,11 @@ To replay already recorded requests simply:
 Data will start popping up and simulate a real vehicle.
 
 ## Build from Source
+
 These instructions build the operational legacy application from this fork, not a released native Slint product. Install the platform prerequisites listed in the [CI workflow](.github/workflows/ci.yml). The current CI uses Rust 1.100.0. Use a disposable development worktree for experiments and consult the [migration ADR](docs/decisions/ADR-001-slint-migration.md) before changing architecture.
 
 <details>
    <summary><b>Command-Line Installation</b></summary>
-
 
    1. **Install Rust**  
       Download and install from [rust-lang.org](https://www.rust-lang.org/tools/install).
@@ -192,11 +195,10 @@ These instructions build the operational legacy application from this fork, not 
 
 This project required extensive research into concepts like ELM327, the OBD-II protocol, and response decoding. Below is a brief explanation of the implementation and logic behind OBDium.
 
-
 <details>
    <summary><b>Implementation Logic</b></summary>
 
-   1. **All real-time vehicle communication** is done through the [OBD](backend/core/src/obd.rs) struct. To initiate communication, OBDium establishes a serial port connection to the ELM327 adapter. Vehicle data is requested using PIDs (Parameter IDs) and service numbers. An example request to get the Engine Coolant Temperature would look as such: `0105`. A full list of standard OBD-II PIDs can be found [here](https://en.wikipedia.org/wiki/OBD-II_PIDs).
+   1. **All real-time vehicle communication** is done through the [OBD](backend/core/src/obd.rs) struct. To initiate communication, OBDium establishes a serial port connection to the ELM327 adapter. Vehicle data is requested using PIDs (Parameter IDs) and service numbers. An example request to get the Engine Coolant Temperature would look as such: `0105`. See [Wikipedia's OBD-II PID reference](https://en.wikipedia.org/wiki/OBD-II_PIDs) for a list of standard PIDs.
 
    2. **Responses** can include hexadecimal application data, framing, ECU identifiers or adapter status messages. After validating the response and extracting its data bytes, 'A' refers to the first data byte; the number and meaning of bytes depend on the service and PID. Finally, a specific equation is used alongside these special bytes (A, B, C, D, E) to calculate the expected result. See the implementation of the response logic at ['src/response.rs'](backend/core/src/response.rs). For Engine Coolant Temperature it would be `A - 40`.
 
@@ -205,9 +207,10 @@ This project required extensive research into concepts like ELM327, the OBD-II p
    For any questions about the implementation or logic behind OBDium, feel free to create a Discussion or open an Issue!
 </details>
 
-
 ## Contributing
+
 Please view the [CONTRIBUTING](CONTRIBUTING.md) file for more information.
 
 ## License
+
 This project is licensed under GPL-3.0. See [`LICENSE`](LICENSE) for details.
