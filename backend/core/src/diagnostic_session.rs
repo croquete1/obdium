@@ -201,6 +201,7 @@ struct Pending {
 /// Owns the native worker and gates request ordering and result publication.
 /// The worker is created lazily after an explicit connection request.
 pub struct DiagnosticSession {
+    identity: std::sync::Arc<()>,
     worker_factory: Box<dyn FnMut() -> io::Result<Box<dyn DiagnosticWorkerClient>>>,
     worker: Option<Box<dyn DiagnosticWorkerClient>>,
     phase: DiagnosticSessionPhase,
@@ -249,6 +250,7 @@ impl DiagnosticSession {
             worker: None,
             phase: DiagnosticSessionPhase::Disconnected,
             notice: DiagnosticSessionNotice::Idle,
+            identity: std::sync::Arc::new(()),
             generation: 0,
             pending: None,
             failure: None,

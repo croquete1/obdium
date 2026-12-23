@@ -1222,3 +1222,15 @@ msgstr "As capacidades não foram guardadas porque não foi possível determinar
 
 msgid "Capabilities were not saved because the protocol or capability data was missing."
 msgstr "As capacidades não foram guardadas por falta de dados do protocolo ou das capacidades."
+
+msgid "{}: no VIN reply"
+msgstr "{}: sem resposta ao pedido de VIN"
+
+msgid "{}: no readiness reply"
+msgstr "{}: sem resposta ao pedido de prontidão"
+
+msgid "{}: no reply for confirmed trouble codes"
+msgstr "{}: sem resposta ao pedido de códigos de avaria confirmados"
+
+msgid "Identification finished with partial results. Some ECU replies are missing."
+msgstr "Identificação concluída com resultados parciais. Faltam respostas de algumas ECU."

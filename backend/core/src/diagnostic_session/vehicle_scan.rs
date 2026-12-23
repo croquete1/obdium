@@ -2,7 +2,9 @@
 //! It only calls the session's existing read operations: no OEM request, no
 //! retry and no repeated polling.
 
-use super::{DiagnosticSession, DiagnosticSessionError, DiagnosticSessionPhase};
+use super::{
+    DiagnosticSession, DiagnosticSessionError, DiagnosticSessionNotice, DiagnosticSessionPhase,
+};
 use crate::capability_cache::ObservedEcu;
 use crate::dtc_transaction::DtcService;
 use crate::isotp::CanId;
@@ -68,6 +70,8 @@ pub struct ScanReport {
     /// Protocol number and Mode 01 support (PIDs 01 to 20) from the probe.
     pub protocol: Option<u8>,
     pub capabilities: Vec<ObservedEcu>,
+    pub missing_vin_sources: Vec<EcuSource>,
+    pub missing_dtc_sources: Vec<EcuSource>,
     pub vins: Vec<(EcuSource, VinValue)>,
     pub readiness: Option<ReadinessRead>,
     pub live: Vec<LiveRead>,
@@ -90,6 +94,8 @@ pub struct VehicleScan {
     state: ScanState,
     current: Option<Step>,
     queue: VecDeque<Step>,
+    owner: std::sync::Weak<()>,
+    generation: u64,
     deadline: Option<Instant>,
     report: ScanReport,
 }
@@ -113,6 +119,8 @@ impl VehicleScan {
         *self = Self {
             state: ScanState::Running,
             current: Some(Step::Probe),
+            owner: std::sync::Arc::downgrade(&session.identity),
+            generation: session.generation,
             deadline: now.checked_add(SCAN_TIMEOUT),
             ..Self::default()
         };
@@ -124,7 +132,23 @@ impl VehicleScan {
         if self.state != ScanState::Running {
             return false;
         }
+        if self.generation != session.generation
+            || !self
+                .owner
+                .ptr_eq(&std::sync::Arc::downgrade(&session.identity))
+        {
+            self.state = ScanState::Interrupted;
+            return true;
+        }
+        let expired = self.deadline.is_none_or(|deadline| now >= deadline);
         match session.phase() {
+            DiagnosticSessionPhase::Connected if expired => {
+                // poll() may already have published a late completion. Discard it
+                // without collecting it or issuing the next request.
+                session.start_shutdown(DiagnosticSessionNotice::Disconnected);
+                self.state = ScanState::TimedOut;
+                true
+            }
             DiagnosticSessionPhase::Connected => {
                 self.collect(session, now);
                 self.state = match self.next(session) {
@@ -139,7 +163,7 @@ impl VehicleScan {
             | DiagnosticSessionPhase::ReadingReadiness
             | DiagnosticSessionPhase::ReadingLive
             | DiagnosticSessionPhase::ReadingDtcs => {
-                if self.deadline.is_some_and(|deadline| now < deadline) {
+                if !expired {
                     return false;
                 }
                 // Cancelling also suppresses the late result.
@@ -191,6 +215,7 @@ impl VehicleScan {
             }
             Some(Step::Vin) => {
                 if let Some(read) = session.vin_read() {
+                    self.report.missing_vin_sources = read.missing_sources().to_vec();
                     let replies = read.replies().iter();
                     self.report.vins = replies
                         .map(|reply| (reply.source(), reply.vin().clone()))
@@ -207,6 +232,9 @@ impl VehicleScan {
             }
             Some(Step::Dtcs) => {
                 self.report.trouble_codes = session.dtc_read().map(|read| {
+                    self.report
+                        .missing_dtc_sources
+                        .clone_from(&read.missing_sources);
                     read.replies
                         .iter()
                         .map(|reply| {
@@ -281,22 +309,40 @@ mod tests {
         requests: Rc<RefCell<Vec<&'static str>>>,
         pending: Option<DiagnosticResult>,
         silent_vin: bool,
+        multi: bool,
         readiness: &'static str,
         sequence: u64,
     }
 
     impl DiagnosticWorkerClient for Vehicle {
         fn submit(&mut self, request: DiagnosticRequest) -> Result<u64, SubmitError> {
+            let missing = if self.multi {
+                vec![EcuSource::Can11(0x7e9)]
+            } else {
+                Vec::new()
+            };
             let (name, result) = match request {
                 DiagnosticRequest::Probe => {
                     let snapshot = CapabilitySnapshot::from_offline_automatic_probe(
                         "A6",
-                        "7E8 06 41 00 80 18 00 00",
+                        if self.multi {
+                            "7E8 06 41 00 80 18 00 00\r7E9 06 41 00 80 00 00 00"
+                        } else {
+                            "7E8 06 41 00 80 18 00 00"
+                        },
                     );
                     ("probe", DiagnosticResult::Probe(Ok(snapshot.unwrap())))
                 }
                 DiagnosticRequest::ReadVin => {
-                    let read = decode_elm_vin_transaction(VIN_REPLY, &[ECU]).unwrap();
+                    let read = decode_elm_vin_transaction(
+                        VIN_REPLY,
+                        if self.multi {
+                            &[ECU, EcuSource::Can11(0x7e9)]
+                        } else {
+                            &[ECU]
+                        },
+                    )
+                    .unwrap();
                     ("vin", DiagnosticResult::Vin(Ok(read)))
                 }
                 DiagnosticRequest::ReadReadiness => {
@@ -304,7 +350,7 @@ mod tests {
                     let read = ReadinessRead {
                         status: ReadinessReadStatus::Observed,
                         replies: decode_can_readiness_transaction(raw).unwrap(),
-                        missing_sources: Vec::new(),
+                        missing_sources: missing,
                         unsupported_sources: Vec::new(),
                     };
                     ("readiness", DiagnosticResult::Readiness(Ok(read)))
@@ -327,7 +373,7 @@ mod tests {
                     let read = DtcRead {
                         service: DtcService::Confirmed,
                         replies: replies.unwrap(),
-                        missing_sources: Vec::new(),
+                        missing_sources: missing,
                     };
                     ("dtcs", DiagnosticResult::Dtcs(Ok(read)))
                 }
@@ -364,12 +410,21 @@ mod tests {
         silent_vin: bool,
         readiness: &'static str,
     ) -> (DiagnosticSession, Rc<RefCell<Vec<&'static str>>>) {
+        simulated_session(silent_vin, readiness, false)
+    }
+
+    fn simulated_session(
+        silent_vin: bool,
+        readiness: &'static str,
+        multi: bool,
+    ) -> (DiagnosticSession, Rc<RefCell<Vec<&'static str>>>) {
         let requests = Rc::new(RefCell::new(Vec::new()));
         let mut session = DiagnosticSession::new();
         session.worker = Some(Box::new(Vehicle {
             requests: Rc::clone(&requests),
             pending: None,
             silent_vin,
+            multi,
             readiness,
             sequence: 0,
         }));
@@ -477,6 +532,81 @@ mod tests {
         }
         assert!(!requests.borrow().contains(&"dtcs"));
         assert!(scan.report().trouble_codes.is_none());
+    }
+
+    #[test]
+    fn scan_preserves_missing_ecus_alongside_valid_replies() {
+        let (mut session, _) = simulated_session(false, "7E8 06 41 01 81 01 01 00", true);
+        let mut scan = VehicleScan::default();
+        let now = Instant::now();
+        scan.start(&mut session, now).unwrap();
+        for _ in 0..20 {
+            session.poll();
+            scan.advance(&mut session, now);
+        }
+        let report = scan.report();
+        let missing = EcuSource::Can11(0x7e9);
+        assert_eq!(scan.state(), ScanState::Complete);
+        assert_eq!(report.ecus, [ECU, missing]);
+        assert_eq!(report.vins[0].0, ECU);
+        assert_eq!(report.missing_vin_sources, [missing]);
+        assert_eq!(
+            report.readiness.as_ref().unwrap().missing_sources,
+            [missing]
+        );
+        assert_eq!(report.missing_dtc_sources, [missing]);
+        assert_eq!(report.trouble_codes.as_ref().unwrap()[0].1, ["P0133"]);
+    }
+
+    #[test]
+    fn completed_vin_at_deadline_is_discarded_before_next_request() {
+        let (mut session, requests) = connected(false);
+        let mut scan = VehicleScan::default();
+        let now = Instant::now();
+        scan.start(&mut session, now).unwrap();
+        session.poll();
+        assert!(scan.advance(&mut session, now));
+        session.poll();
+        assert!(session.vin_read().is_some());
+        assert!(scan.advance(&mut session, now + SCAN_TIMEOUT));
+        assert_eq!(scan.state(), ScanState::TimedOut);
+        assert_eq!(session.phase(), DiagnosticSessionPhase::Stopping);
+        assert!(session.vin_read().is_none());
+        assert_eq!(scan.report().ecus, [ECU]);
+        assert_eq!(scan.report().updated_at, Some(now));
+        assert_eq!(scan.report().vin(), None);
+        assert_eq!(*requests.borrow(), ["probe", "vin"]);
+    }
+
+    #[test]
+    fn replacement_with_same_generation_cannot_advance_or_cancel_the_new_session() {
+        let (mut session, requests) = connected(false);
+        let mut scan = VehicleScan::default();
+        let now = Instant::now();
+        scan.start(&mut session, now).unwrap();
+        let (mut replacement, replacement_requests) = connected(false);
+        assert_eq!(replacement.generation, session.generation);
+        replacement.probe().unwrap();
+        assert!(scan.advance(&mut replacement, now + SCAN_TIMEOUT));
+        assert_eq!(scan.state(), ScanState::Interrupted);
+        assert_eq!(replacement.phase(), DiagnosticSessionPhase::Probing);
+        assert_eq!(*requests.borrow(), ["probe"]);
+        assert_eq!(*replacement_requests.borrow(), ["probe"]);
+    }
+
+    #[test]
+    fn new_generation_is_not_cancelled_at_an_old_deadline() {
+        let (mut session, requests) = connected(false);
+        let mut scan = VehicleScan::default();
+        let now = Instant::now();
+        scan.start(&mut session, now).unwrap();
+        session.poll();
+        session.advance_generation().unwrap();
+        session.probe().unwrap();
+        assert!(scan.advance(&mut session, now + SCAN_TIMEOUT));
+        assert_eq!(scan.state(), ScanState::Interrupted);
+        assert_eq!(session.phase(), DiagnosticSessionPhase::Probing);
+        assert_eq!(*requests.borrow(), ["probe", "probe"]);
     }
 
     #[test]

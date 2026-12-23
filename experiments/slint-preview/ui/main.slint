@@ -196,6 +196,7 @@ export enum VehicleScanStatus {
     none,
     running,
     complete,
+    partial,
     interrupted,
     timed-out,
 }
@@ -233,6 +234,10 @@ export enum OemRowKind {
     cache-changed,
     cache-expired,
     cache-profiles-changed,
+    vin-no-reply,
+    readiness-no-reply,
+    dtc-no-reply,
+    readiness-unsupported,
     cache-clock-invalid,
     cache-no-identity,
     cache-no-probe,
@@ -1090,10 +1095,11 @@ export component PreviewWindow inherits Window {
         return "";
     }
 
-    pure function vehicle-scan-status-text(status: VehicleScanStatus) -> string {
+    public pure function vehicle-scan-status-text(status: VehicleScanStatus) -> string {
         if (status == VehicleScanStatus.running) {
             return @tr("Identifying the vehicle…");
         }
+        if (status == VehicleScanStatus.partial) { return @tr("Identification finished with partial results. Some ECU replies are missing."); }
         if (status == VehicleScanStatus.complete) {
             return @tr("Identification complete. This is not a complete vehicle health report.");
         }
@@ -1123,6 +1129,10 @@ export component PreviewWindow inherits Window {
         if (row.kind == OemRowKind.cache-profiles-changed) {
             return row.label + ": " + @tr("OEM profiles changed since last time; remembered capabilities replaced");
         }
+        if (row.kind == OemRowKind.vin-no-reply) { return @tr("{}: no VIN reply", row.label); }
+        if (row.kind == OemRowKind.readiness-no-reply) { return @tr("{}: no readiness reply", row.label); }
+        if (row.kind == OemRowKind.dtc-no-reply) { return @tr("{}: no reply for confirmed trouble codes", row.label); }
+        if (row.kind == OemRowKind.readiness-unsupported) { return @tr("{}: PID 01 unsupported", row.label); }
         if (row.kind == OemRowKind.cache-clock-invalid) {
             return @tr("Capabilities were not saved. Check the system date and time.");
         }

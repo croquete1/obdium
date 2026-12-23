@@ -505,6 +505,60 @@ fn verify_demo_translations(ui: &PreviewWindow) -> io::Result<()> {
     Ok(())
 }
 
+fn verify_partial_scan_translations(ui: &PreviewWindow) -> io::Result<()> {
+    for (language, status) in [
+        (
+            UiLanguage::PortuguesePortugal,
+            "Identificação concluída com resultados parciais. Faltam respostas de algumas ECU.",
+        ),
+        (
+            UiLanguage::English,
+            "Identification finished with partial results. Some ECU replies are missing.",
+        ),
+    ] {
+        apply_ui_language(ui, language).map_err(io::Error::other)?;
+        if ui
+            .invoke_vehicle_scan_status_text(VehicleScanStatus::Partial)
+            .as_str()
+            != status
+        {
+            return Err(io::Error::other("Partial scan translation failed"));
+        }
+        for (kind, pt, en) in [
+            (
+                OemRowKind::VinNoReply,
+                "CAN 7E9: sem resposta ao pedido de VIN",
+                "CAN 7E9: no VIN reply",
+            ),
+            (
+                OemRowKind::ReadinessNoReply,
+                "CAN 7E9: sem resposta ao pedido de prontidão",
+                "CAN 7E9: no readiness reply",
+            ),
+            (
+                OemRowKind::DtcNoReply,
+                "CAN 7E9: sem resposta ao pedido de códigos de avaria confirmados",
+                "CAN 7E9: no reply for confirmed trouble codes",
+            ),
+            (
+                OemRowKind::ReadinessUnsupported,
+                "CAN 7E9: PID 01 não suportado",
+                "CAN 7E9: PID 01 unsupported",
+            ),
+        ] {
+            let expected = match language {
+                UiLanguage::PortuguesePortugal => pt,
+                UiLanguage::English => en,
+            };
+            let row = oem_profiles::row(kind, "CAN 7E9", "");
+            if ui.invoke_oem_row_text(row).as_str() != expected {
+                return Err(io::Error::other("ECU response translation failed"));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn verify_forget_status_translations(ui: &PreviewWindow) -> io::Result<()> {
     for (kind, pt, en) in [
         (OemRowKind::CacheClockInvalid, "As capacidades não foram guardadas. Verifique a data e a hora do sistema.", "Capabilities were not saved. Check the system date and time."),
@@ -2295,6 +2349,13 @@ impl EcuGroups {
         }
     }
 
+    fn add_sources(&mut self, sources: &[obdium::pid_support::EcuSource], kind: OemRowKind) {
+        for &source in sources {
+            let ecu = diagnostic_view::source_text(source);
+            self.add(&ecu, oem_profiles::row(kind, &ecu, ""));
+        }
+    }
+
     fn into_rows(self) -> Vec<OemRow> {
         let mut rows = self.general;
         for (ecu, group) in self.groups {
@@ -2345,6 +2406,15 @@ fn render_vehicle_scan(
     for row in cache_rows {
         rows.add(&row.label, row.clone());
     }
+    rows.add_sources(&report.missing_vin_sources, OemRowKind::VinNoReply);
+    rows.add_sources(&report.missing_dtc_sources, OemRowKind::DtcNoReply);
+    let mut partial =
+        !report.missing_vin_sources.is_empty() || !report.missing_dtc_sources.is_empty();
+    if let Some(read) = &report.readiness {
+        rows.add_sources(&read.missing_sources, OemRowKind::ReadinessNoReply);
+        rows.add_sources(&read.unsupported_sources, OemRowKind::ReadinessUnsupported);
+        partial |= !read.missing_sources.is_empty();
+    }
     for ecu in report.readiness.iter().flat_map(|read| &read.replies) {
         let kind = if ecu.mil_on {
             OemRowKind::WarningLampOn
@@ -2364,6 +2434,7 @@ fn render_vehicle_scan(
         );
     }
     for read in &report.live {
+        partial |= !read.missing_sources.is_empty() || read.readings.is_empty();
         let name = localized_live_pid_name(ui, read.pid);
         for value in diagnostic_view::live_display_rows(read, preferences) {
             let label = format!("{name} | {}", value.source);
@@ -2380,6 +2451,7 @@ fn render_vehicle_scan(
     ui.set_vehicle_scan_status_key(match scan.state() {
         ScanState::Idle => VehicleScanStatus::None,
         ScanState::Running => VehicleScanStatus::Running,
+        ScanState::Complete if partial => VehicleScanStatus::Partial,
         ScanState::Complete => VehicleScanStatus::Complete,
         ScanState::Interrupted => VehicleScanStatus::Interrupted,
         ScanState::TimedOut => VehicleScanStatus::TimedOut,
@@ -3432,6 +3504,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         verify_protocol_translations(&ui)?;
         verify_preference_translations(&ui)?;
         verify_demo_translations(&ui)?;
+        verify_partial_scan_translations(&ui)?;
         verify_forget_status_translations(&ui)?;
         verify_bundled_status_translations(&ui)?;
         verify_bundled_dtc_translations(&ui)?;
