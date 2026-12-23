@@ -1,5 +1,7 @@
 # Contributing to OBDium
 
+**English** · [Português (Portugal)](CONTRIBUTING.pt-PT.md)
+
 [Build and test](docs/development.md) · [Roadmap](docs/ROADMAP.md) · [Engineering and safety rules](AGENTS.md)
 
 ## Choose a change

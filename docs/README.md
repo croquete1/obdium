@@ -1,11 +1,14 @@
 # OBDium documentation
 
+**English** · [Português (Portugal)](README.pt-PT.md)
+
 [Project home](../README.md) · [Changelog · Novidades](../changelog/README.md)
 
 ## Using OBDium
 
+- [Vehicle and adapter compatibility](compatibility.md) — distinguish simulated coverage from physical evidence.
 - [Desktop guide](desktop.md) — run the demo, connect an adapter and interpret the panels.
-- [Screenshot gallery](desktop.md#screenshots) — see the upstream interface before trying it.
+- [Native Slint preview](desktop.md#screenshots) — inspect the disconnected workspace in both themes.
 - [Roadmap](ROADMAP.md#6-roadmap-operacional) — check planned work and acceptance criteria. An entry here does not guarantee vehicle support.
 
 ## Working on OBDium
