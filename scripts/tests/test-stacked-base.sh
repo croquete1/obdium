@@ -57,9 +57,40 @@ git replace -d "$divergent" >/dev/null
 printf '%s %s\n' "$divergent" "$base" > .git/info/grafts
 expect 2 legacy-graft "$base" "$divergent"
 rm .git/info/grafts
+# A pipe or symlink to a pipe has no useful file size, but Git reads grafts.
+printf '%s %s\n' "$divergent" "$base" | GIT_GRAFT_FILE=/dev/stdin expect 2 streamed-graft "$base" "$divergent"
+ln -s /dev/stdin .git/info/grafts
+printf '%s %s\n' "$divergent" "$base" | expect 2 symlink-graft "$base" "$divergent"
+rm .git/info/grafts
+: > .git/info/grafts
+expect 0 empty-graft-file "$base" "$head"
+rm .git/info/grafts
+: > "$tmp/alternate-grafts"
+GIT_GRAFT_FILE="$tmp/alternate-grafts" expect 2 alternate-graft-file "$base" "$head"
 cd "$tmp"
 expect 2 outside-repository "$base" "$head"
 cd "$tmp/repo"
 git -c advice.detachedHead=false clone -q --depth 1 "file://$tmp/repo" "$tmp/shallow"
 cd "$tmp/shallow"
 expect 2 shallow "$synchronized" "$synchronized"
+# A shallow boundary can exist even if all parents remain available locally.
+# Git must not certify that checkout after an environment override hides it.
+cd "$tmp/repo"
+printf '%s\n' "$synchronized" > .git/shallow
+expect 2 shallow-with-parents "$synchronized" "$synchronized"
+GIT_SHALLOW_FILE= expect 2 shallow-empty-override "$synchronized" "$synchronized"
+GIT_SHALLOW_FILE="$tmp/missing-shallow" expect 2 shallow-missing-override "$synchronized" "$synchronized"
+rm .git/shallow
+expect 0 full-after-shallow-removed "$base" "$head"
+# A promisor remote must not turn a read-only check into a lazy fetch.
+git init -q -b main "$tmp/promisor"
+cd "$tmp/promisor"
+git config remote.origin.url "file://$tmp/repo"
+git config remote.origin.promisor true
+git config remote.origin.partialclonefilter blob:none
+objects_before=$(git count-objects -v)
+expect 2 promisor-missing "$base" "$head"
+test "$(git count-objects -v)" = "$objects_before"
+# Once explicitly fetched by the operator, locally available commits are valid.
+git fetch -q origin "$head"
+expect 0 promisor-local "$base" "$head"

@@ -23,6 +23,8 @@ pub enum RuntimePathsError {
     RelativeAppDataDirectory,
     #[error("resource and application data directories must not overlap")]
     OverlappingResourceAndAppDataDirectory,
+    #[error("runtime paths must be representable as UTF-8")]
+    InvalidPathEncoding,
     #[error("application data directory is unavailable")]
     AppDataUnavailable,
 }
@@ -41,7 +43,15 @@ impl RuntimePaths {
         if !app_data_dir.is_absolute() {
             return Err(RuntimePathsError::RelativeAppDataDirectory);
         }
-        if paths_overlap(&resource_data_dir, &app_data_dir) {
+        // The recording API accepts strings. Never redirect a file by replacing
+        // invalid bytes or unpaired surrogates during path conversion.
+        let resource = resource_data_dir
+            .to_str()
+            .ok_or(RuntimePathsError::InvalidPathEncoding)?;
+        let writable = app_data_dir
+            .to_str()
+            .ok_or(RuntimePathsError::InvalidPathEncoding)?;
+        if paths_overlap(resource, writable) {
             return Err(RuntimePathsError::OverlappingResourceAndAppDataDirectory);
         }
 
@@ -99,9 +109,12 @@ impl RuntimePaths {
     }
 }
 
-fn paths_overlap(left: &Path, right: &Path) -> bool {
-    let left = normalize_absolute_path(left);
-    let right = normalize_absolute_path(right);
+fn paths_overlap(left: &str, right: &str) -> bool {
+    // Fold only comparison keys. Never change the actual paths used for I/O.
+    #[cfg(windows)]
+    let (left, right) = (left.to_uppercase(), right.to_uppercase());
+    let left = normalize_absolute_path(Path::new(&left));
+    let right = normalize_absolute_path(Path::new(&right));
     left.starts_with(&right) || right.starts_with(&left)
 }
 
@@ -185,6 +198,48 @@ mod tests {
         );
         assert_eq!(
             RuntimePaths::new(&absolute, &absolute),
+            Err(RuntimePathsError::OverlappingResourceAndAppDataDirectory)
+        );
+    }
+
+    #[cfg(any(windows, unix))]
+    #[test]
+    fn rejects_roots_that_would_change_when_converted_to_recording_strings() {
+        #[cfg(windows)]
+        let invalid = {
+            use std::os::windows::ffi::OsStringExt;
+            std::ffi::OsString::from_wide(&[0xD800])
+        };
+        #[cfg(unix)]
+        let invalid = {
+            use std::os::unix::ffi::OsStringExt;
+            std::ffi::OsString::from_vec(vec![0xFF])
+        };
+        let root = std::env::temp_dir();
+        let bad = root.join(invalid);
+        let valid = root.join("dados");
+        assert_eq!(
+            RuntimePaths::new(&bad, &valid),
+            Err(RuntimePathsError::InvalidPathEncoding)
+        );
+        assert_eq!(
+            RuntimePaths::new(&valid, &bad),
+            Err(RuntimePathsError::InvalidPathEncoding)
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rejects_windows_case_aliases_of_bundled_resources() {
+        let root = std::env::temp_dir();
+        let resources = root.join("OBDium").join("Data");
+        let nested = root.join("obdium").join("DATA").join("logs");
+        assert_eq!(
+            RuntimePaths::new(&resources, &nested),
+            Err(RuntimePathsError::OverlappingResourceAndAppDataDirectory)
+        );
+        assert_eq!(
+            RuntimePaths::new(&nested, &resources),
             Err(RuntimePathsError::OverlappingResourceAndAppDataDirectory)
         );
     }

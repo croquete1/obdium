@@ -15,7 +15,6 @@ Strict selected-command JSON only, explicit 11-bit source/target identifiers, on
 
 No local official Rust toolchain or vehicle used, no RED/GREEN claimed. Hosted Rustfmt/Clippy/tests and independent review required. No merge to main or bypass of #153/#155. Rollback by reverting the isolated importer and registration commits.
 
-
 ## Follow-up — bounded full signalset envelope and multibrand survey
 
 Initial importer HEAD 016ec9ee702228d8d3dce170a309582c7f1980eb: hosted core probe [47226090490](https://github.com/croquete1/obdium/actions/runs/47226090490), Rustfmt [47226090432](https://github.com/croquete1/obdium/actions/runs/47226090432) and House Rules [47226090462](https://github.com/croquete1/obdium/actions/runs/47226090462) passed. Full CI 47226090545 was still in progress at observation. New source commit c934cb1b9e8a7fa93855001db5ec29c824eb9692 requires fresh exact-head checks.

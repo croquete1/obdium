@@ -36,9 +36,12 @@ function legacyExportHandler({ selectedPath, writeError } = {}) {
       },
     },
     save: async () => selectedPath,
-    writeFile: async (options) => {
+    TextEncoder,
+    writeFile: async (path, bytes) => {
+      assert.equal(typeof path, "string");
+      assert.ok(bytes instanceof Uint8Array);
       if (writeError) throw writeError;
-      writes.push(options);
+      writes.push({ path, contents: new TextDecoder("utf-8", { fatal: true }).decode(bytes) });
     },
     serializeLegacyPreferences,
   });
