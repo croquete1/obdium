@@ -123,6 +123,33 @@ enum RecordedCommandType {
 
 const MAX_FRAME_ROWS: usize = 32;
 
+fn recorded_measurement(
+    reply: obdium::diagnostics::RecordedMeasurement,
+    pid: obdium::live_data::LivePid,
+    row: &crate::RecordedFrame,
+) -> crate::RecordedFrame {
+    use crate::diagnostic_view::{can_source, source_text};
+    use obdium::scalar::Unit;
+    let mut result = crate::RecordedFrame {
+        source: source_text(can_source(reply.ecu)).into(),
+        pid: crate::slint_capability_pid_name(pid),
+        value: reply.value.value.to_string().into(),
+        unit: reply.value.unit.as_str().into(),
+        ..row.clone()
+    };
+    // Derive both displays from the original sample, never from a rounded value.
+    let (target, decimals) = match reply.value.unit {
+        Unit::KilometersPerHour => (Unit::MilesPerHour, 2),
+        Unit::Celsius => (Unit::Fahrenheit, 1),
+        _ => return result,
+    };
+    if let Some(converted) = reply.value.convert(target) {
+        result.alternate_value = format!("{:.*}", decimals, converted.value).into();
+        result.alternate_unit = converted.unit.as_str().into();
+    }
+    result
+}
+
 fn decode_frame_rows(
     response: &str,
     frame: u8,
@@ -134,13 +161,7 @@ fn decode_frame_rows(
     if let Some(pid) = pid {
         return Ok(decode_recorded_measurements(response, pid, frame)?
             .into_iter()
-            .map(|reply| crate::RecordedFrame {
-                source: source_text(can_source(reply.ecu)).into(),
-                pid: crate::slint_capability_pid_name(pid),
-                value: reply.value.value.to_string().into(),
-                unit: reply.value.unit.as_str().into(),
-                ..row.clone()
-            })
+            .map(|reply| recorded_measurement(reply, pid, row))
             .collect());
     }
     Ok(decode_freeze_frame_identity(response, Some(frame))?
@@ -331,7 +352,14 @@ mod tests {
             assert_eq!(row.unit.as_str(), unit);
             assert!(row.code.is_empty());
         }
+        assert!(rows[0].alternate_unit.is_empty());
+        assert_eq!(rows[2].alternate_value.as_str(), "62.14");
+        assert_eq!(rows[2].alternate_unit.as_str(), "mph");
+        assert_eq!(rows[3].alternate_value.as_str(), "-40.0");
+        assert_eq!(rows[4].alternate_value.as_str(), "32.0");
+        assert_eq!(rows[4].alternate_unit.as_str(), "°F");
         assert!(rows[5].value.is_empty() && rows[5].source.is_empty());
+        assert!(rows[5].alternate_value.is_empty() && rows[5].alternate_unit.is_empty());
     }
 
     #[test]
