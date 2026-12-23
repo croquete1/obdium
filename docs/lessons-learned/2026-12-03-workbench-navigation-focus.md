@@ -1,5 +1,7 @@
 # Workbench navigation focus — 2026-12-03
 
+[Português (Portugal)](2026-12-03-workbench-navigation-focus.pt-PT.md)
+
 F22.06 / #26 / PR #131. User-reported Windows screenshot: activate Diagnostics, then click Vehicle and ECUs. The latter is blue and the main content changes, but the former retains a black focus outline. Selection is already single-valued (workbench-page); keyboard focus is separate.
 
 Slint 1.19.1 Fluent Button forwards focus to its FocusScope; that scope has zero width so pointer clicks do not automatically focus it. The clicked callback previously set only workbench-page. Assign stable element IDs to the six navigation buttons and call the activated button's focus() in its clicked callback after updating the page. Keyboard/accessibility activation uses the same callback. Do not remove the native focus border or disable Tab traversal. A later intentional Tab movement may focus an unselected button; that is valid keyboard navigation, not a second selection.

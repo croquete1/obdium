@@ -2,7 +2,26 @@
 
 [English](README.md) · [Documentação](../README.pt-PT.md) · [Plano](../ROADMAP.md)
 
+## Registos Slint
+
+- [Landmarks acessíveis Slint — iniciado em 2026-12-02, atualizado em 2026-12-03](2026-12-02-slint-accessibility-landmarks.md)
+- [F22.05 — leitura Mode 22 definida pelo utilizador](2026-12-02-slint-custom-pid-read.md)
+- [Resposta negativa DTC na sessão Slint (#122) — 2026-12-02](2026-12-02-slint-dtc-nrc-122.md)
+- [Importação de gravações no Slint — 2026-12-02](2026-12-02-slint-recording-import.md)
+- [Bancada Slint nativa (#131) — 2026-12-02](2026-12-02-slint-workbench-131.md)
+- [AUTO-027 — preferência Fahrenheit na linha IAT Slint](2026-12-03-auto-027-iat-fahrenheit.md)
+- [AUTO-029 — descodificação de torque no core partilhado](2026-12-03-auto-029-native-torque.md)
+- [AUTO-031 — Transposição do descodificador nativo de combustível](2026-12-03-auto-031-native-fuel.pt-PT.md)
+- [AUTO-032 — Descodificador EGT no núcleo Slint](2026-12-03-auto-032-slint-core.pt-PT.md)
+- [AUTO-033/034 — carry-forward para o core Slint](2026-12-03-auto-033-034-native-core.md)
+- [Replay cronológico determinístico — F22.04 (03/12/2026)](2026-12-03-slint-deterministic-replay.md)
+- [Replay offline na UI Slint — F22.05 (03/12/2026)](2026-12-03-slint-replay-ui.md)
+- [F23.02/04/06/08 — Perfis OEM com evidência gravada no Slint](2026-12-04-slint-oem-profiles.pt-PT.md)
+- [F23.01/02/03/05/06 — Identificação do veículo numa única ação](2026-12-04-slint-vehicle-scan.pt-PT.md)
+
 ## Material de apoio
+
+- [F23.08 — Identificação parcial do veículo](f23-08-partial-identification.pt-PT.md)
 
 - [f22-accesskit-license-files](f22-accesskit-license-files/README.pt-PT.md)
 - [f22-registry-license-files](f22-registry-license-files/README.pt-PT.md)

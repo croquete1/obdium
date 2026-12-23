@@ -21,11 +21,21 @@
 
 ## 2026-12-05
 
+- [Preservar a falha de diagnóstico durante o encerramento](2026-12-05-session-primary-failure.pt-PT.md)
+
 - [Evidência da repetição de leituras com AT-SPI](2026-12-05-atspi-repeat-sample-evidence.pt-PT.md)
 - [Inicialização nativa e controlo da atualidade dos dados do processo de trabalho](2026-12-05-native-reset-and-worker-bound.pt-PT.md)
 
 ## 2026-12-03
 
+- [Legendas calibradas do gráfico — 2026-12-03](2026-12-03-calibrated-chart-labels.pt-PT.md)
+- [Disposição compacta da bancada — 2026-12-03](2026-12-03-compact-workbench-layout.pt-PT.md)
+- [Legendas fiéis e resultados de diagnóstico coerentes — 2026-12-03](2026-12-03-diagnostic-presentation.pt-PT.md)
+- [Evidência visual nativa — 2026-12-03](2026-12-03-native-visual-evidence.pt-PT.md)
+- [Adaptação da bancada ao tamanho da janela — 2026-12-03](2026-12-03-responsive-workbench.pt-PT.md)
+- [Apresentação dos resultados e contraste do gráfico — 2026-12-03](2026-12-03-result-presentation.pt-PT.md)
+- [Navegação, campos e gráfico partilhados da bancada — 2026-12-03](2026-12-03-shared-workbench.pt-PT.md)
+- [Foco da navegação na bancada — 2026-12-03](2026-12-03-workbench-navigation-focus.pt-PT.md)
 - [AUTO-021 — Caudal mássico de combustível, significado do tempo de funcionamento e precisão dos contadores](2026-12-03-engine-rate-counter-integrity.pt-PT.md)
 - [AUTO-022 — Proveniência dos DID do fabricante e leituras incorretas da vida útil do óleo](2026-12-03-oem-did-provenance.pt-PT.md)
 - [AUTO-020 — Distinção entre valores de PID válidos, campos indisponíveis e respostas em falta](2026-12-03-pid-value-state-integrity.pt-PT.md)

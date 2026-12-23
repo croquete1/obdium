@@ -9,6 +9,7 @@
 - [Compatibilidade de veículos e adaptadores](compatibility.pt-PT.md) — distingue testes simulados e validação física.
 - [Guia da aplicação](desktop.pt-PT.md) — experimenta a demonstração, liga o adaptador e consulta os painéis.
 - [Pré-visualização Slint](desktop.pt-PT.md#capturas-da-interface) — consulta a bancada desligada nos temas claro e escuro.
+- [OBDium — bancada técnica nativa](design/obdium-workbench.md)
 - [Plano de desenvolvimento](ROADMAP.md#6-roadmap-operacional) — consulta o trabalho previsto e os critérios de aceitação. Uma entrada no plano não comprova compatibilidade.
 
 ## Desenvolver o OBDium

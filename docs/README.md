@@ -10,6 +10,7 @@
 - [Desktop guide](desktop.md) — run the demo, connect an adapter and interpret the panels.
 - [Native Slint preview](desktop.md#screenshots) — inspect the disconnected workspace in both themes.
 - [Roadmap](ROADMAP.en.md#6-operational-roadmap) — check planned work and acceptance criteria. An entry here does not guarantee vehicle support.
+- [OBDium — native technical workbench](design/obdium-workbench.en.md)
 
 ## Working on OBDium
 
