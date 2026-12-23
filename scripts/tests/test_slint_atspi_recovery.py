@@ -13,6 +13,7 @@ import sys
 import time
 import types
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 SCRIPT = Path(__file__).with_name("slint_atspi_smoke.py")
@@ -137,6 +138,50 @@ class TransitionRecoveryBoundTests(unittest.TestCase):
         return smoke.TransitionSnapshots(
             application, _Desktop(fresh_apps), _Process(alive), recoveries=recoveries,
         )
+
+    def test_active_combos_share_snapshot_recovery_without_scrolling(self):
+        first, second = smoke.REQUIRED_ACTIVE_COMBO_NAMES
+        combo_role = object()
+        combo = _Node(first)
+        combo.get_role = lambda: combo_role
+        fresh = _Node("app", [_Node("window", [combo])])
+        initial = _defunct_tree()
+        reader = self._reader(initial, [fresh, _healthy_tree()], recoveries=1)
+        with (
+            patch.object(smoke.Atspi, "Role", types.SimpleNamespace(COMBO_BOX=combo_role), create=True),
+            patch.object(smoke, "scroll_view") as scroll,
+            patch.object(smoke.time, "monotonic", side_effect=[1.0] * 100),
+        ):
+            smoke.require_combo_labels_after_transition(
+                initial, {first}, 2.0, reader=reader, process=reader.process, scroll_window="synthetic",
+            )
+            self.assertEqual(reader.remaining, 0)
+            # The replacement tree also becomes stale before the next control.
+            combo.count = -1
+            with self.assertRaises(smoke.DefunctDescendantError):
+                smoke.require_combo_labels_after_transition(
+                    initial, {second}, 2.0, reader=reader, process=reader.process, scroll_window="synthetic",
+                )
+            scroll.assert_not_called()
+
+    def test_active_combo_rejects_matching_text_with_wrong_role(self):
+        name = smoke.REQUIRED_ACTIVE_COMBO_NAMES[0]
+        label = _Node(name)
+        label.get_role = lambda: "label"
+        app = _Node("app", [_Node("window", [label])])
+        reader = self._reader(app, [], recoveries=1)
+        with (
+            patch.object(smoke.Atspi, "Role", types.SimpleNamespace(COMBO_BOX="combo"), create=True),
+            patch.object(smoke, "scroll_view") as scroll,
+            patch.object(smoke.time, "monotonic", side_effect=[1.0] * 100),
+        ):
+            with self.assertRaisesRegex(AssertionError, name):
+                smoke.require_combo_labels_after_transition(
+                    app, {name}, 2.0, reader=reader, process=reader.process, scroll_window="synthetic",
+                )
+            steps = sum(call.kwargs["steps"] for call in scroll.call_args_list)
+            self.assertEqual(steps, smoke.SCROLL_STEP_COUNT)
+            self.assertEqual(reader.remaining, 1)
 
     def test_recovers_from_repeated_invalidation_within_the_bound(self):
         reader = self._reader(
