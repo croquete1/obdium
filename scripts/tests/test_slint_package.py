@@ -1,6 +1,7 @@
 """Regression tests for the native installation fixtures."""
 from pathlib import Path
 import tempfile
+import xml.etree.ElementTree as ET
 import unittest
 
 from scripts.ci import slint_package as package
@@ -45,3 +46,14 @@ class PackageTests(unittest.TestCase):
         (installed / "settings.json").write_bytes(b"{}")
         with self.assertRaisesRegex(ValueError, "Unexpected"):
             package.verify(installed, self.files)
+
+    def test_windows_installers_share_the_portable_manifest(self):
+        ci = package.ROOT / "scripts/ci"
+        wix = ET.parse(ci / "slint-preview.wxs")
+        sources = [item.attrib["Source"] for item in wix.findall(".//{*}File")]
+        nsis = (ci / "slint-preview.nsi").read_text(encoding="utf-8")
+        directives = [line.strip()[6:-1] for line in nsis.splitlines()
+                      if line.strip().startswith('File "')]
+        expected = ["payload/" + name for name in self.files]
+        for files in (sources, directives):
+            self.assertCountEqual([path.replace(chr(92), "/") for path in files], expected)

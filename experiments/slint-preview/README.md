@@ -174,3 +174,10 @@ launch on a prepared host. It does not establish clean-machine dependencies,
 installer registration, upgrade, recovery of user data, signing, distribution
 rights, Wayland support or physical acceptance. The development resource
 fallback remains available. Tauri stays the production desktop.
+
+The Windows CI runner uses its WiX 3 toolset for an MSI administrative image
+and the SHA-256 pinned NSIS 3.13 compiler from the Tauri binary mirror for a
+per-user extraction into an empty temporary directory. Both copies run the
+synthetic window check and must preserve the portable manifest byte for byte.
+These unsigned test packages are disposable. MSI registration, upgrades,
+uninstall, rollback and distribution acceptance remain outstanding.

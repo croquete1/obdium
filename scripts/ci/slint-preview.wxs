@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="OBDium Slint Preview" Language="1033" Version="0.1.0"
+           Manufacturer="OBDium" UpgradeCode="F5064123-785D-4704-9D87-8E27F96398B6">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" />
+    <MajorUpgrade DowngradeErrorMessage="A newer OBDium Slint Preview is installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="OBDium Slint Preview">
+          <Component Id="Native" Guid="A208A061-51C8-43AA-8D26-2D8ACEBB751E">
+            <File Source="payload\obdium-slint-preview.exe" KeyPath="yes" />
+            <File Source="payload\LICENSE" />
+          </Component>
+          <Directory Id="DataDir" Name="data">
+            <Component Id="Resources" Guid="1842DC12-BDA0-47EF-87B8-69D47612213A">
+              <File Source="payload\data\code-descriptions.sqlite" KeyPath="yes" />
+              <File Source="payload\data\model-pids.sqlite" />
+              <File Source="payload\data\requests.json" />
+              <File Source="payload\data\vpic.sqlite.xz" />
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="Preview" Title="OBDium Slint Preview" Level="1">
+      <ComponentRef Id="Native" />
+      <ComponentRef Id="Resources" />
+    </Feature>
+  </Product>
+</Wix>
