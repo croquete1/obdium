@@ -15,7 +15,7 @@ class SlintDiagnosticPresentationTests(unittest.TestCase):
         self.theme = THEME.read_text(encoding="utf-8")
 
     def test_chart_labels_describe_actual_data_not_axis_bounds(self):
-        self.assertIn('@tr("Observed range: {} to {} {}", trend.minimum, trend.maximum, trend.unit)', self.ui)
+        self.assertIn('@tr("Observed range: {} to {} {}", root.display-number(trend.minimum, root.language-index), root.display-number(trend.maximum, root.language-index), trend.unit)', self.ui)
         self.assertIn('@tr("Independent automatic vertical scale for each ECU ({}). Axis labels are rounded.", trend.unit)', self.ui)
         self.assertIn('@tr("Samples in read order (not elapsed time).")', self.ui)
         self.assertIn('@tr("Single observed sample; no time axis.")', self.ui)
@@ -43,8 +43,10 @@ class SlintDiagnosticPresentationTests(unittest.TestCase):
         self.assertEqual(self.ui.count("text: root.rpm-text;"), 1)
 
     def test_shared_form_labels_and_restore_gate(self):
-        for label in ("Appearance", "Language"):
-            self.assertIn(f'label: @tr("{label}");', self.ui)
+        self.assertIn('label: @tr("Appearance");', self.ui)
+        self.assertIn('out property <string> language-label: @tr("Language");', self.ui)
+        self.assertIn('text: root.chart-range(trend);', self.ui)
+        self.assertIn('text: root.native-dtc-age-text;', self.ui)
         self.assertIn("root.preferences-backup-available && root.restore-preferences-confirmed", self.ui)
         self.assertIn('accessible-label: @tr("I understand that restoring replaces the current preference snapshot");', self.ui)
 
