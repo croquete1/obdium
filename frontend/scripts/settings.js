@@ -1,26 +1,70 @@
 import { connectElm } from "./features.js";
-import { createDefaultLegacySettings } from "./legacy-preferences-export.mjs";
 const { emit } = window.__TAURI__.event;
 
-const defaultUserSettings = createDefaultLegacySettings();
+// First choice is the Rust UnitPreferences default for each quantity.
+const unitChoices = {
+  speed: ["KilometersPerHour", "MilesPerHour"],
+  distance: ["Kilometers", "Meters", "Miles", "Feet"],
+  temperature: ["Celsius", "Fahrenheit"],
+  torque: ["NewtonMeters", "FootPounds"],
+  pressure: ["KiloPascal", "Pascal", "PSI"],
+  flowRate: ["LitresPerHour", "GallonsPerHour"],
+};
+
+function readUnits(saved) {
+  const units = {};
+  for (const [key, choices] of Object.entries(unitChoices)) {
+    const value = saved?.[key];
+    // Older menus stored "Kilopascal", which also falls back to KiloPascal.
+    units[key] = choices.includes(value) ? value : choices[0];
+  }
+  return units;
+}
+
+const supportedBaudRates = new Set([38400, 9600, 115200, 57600, 230400, 4800]);
+
+function canAutoConnect(config) {
+  const { serialPort, baudRate } = config ?? {};
+  if (typeof serialPort !== "string" || !serialPort.trim() || serialPort.trim() === "0") {
+    return false;
+  }
+  if (/[\x00-\x1f\x7f]/.test(serialPort)) return false;
+  // Accept both legacy decimal strings and the numeric connection event.
+  const decimal = typeof baudRate === "string" && /^[0-9]{1,10}$/.test(baudRate);
+  if (typeof baudRate !== "number" && !decimal) return false;
+  const rate = Number(baudRate);
+  if (serialPort === "DEMO MODE") return rate === 0;
+  return supportedBaudRates.has(rate);
+}
+
+function readSettings() {
+  let saved;
+  try {
+    saved = JSON.parse(localStorage.getItem("userSettings"));
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    // Do not write during startup; defaults keep auto-connect disabled.
+  }
+  const settings = saved && typeof saved === "object" && !Array.isArray(saved)
+    ? saved : {};
+  return {
+    ...settings,
+    autoConnect: settings.autoConnect === true,
+    saveDtcs: settings.saveDtcs === true,
+    autoCheckCodes: settings.autoCheckCodes === true,
+    showPartialVin: settings.showPartialVin === true,
+    deleteLogsOnExit: settings.deleteLogsOnExit === true,
+    hideNotifications: settings.hideNotifications === true,
+    unitPreferences: readUnits(settings.unitPreferences),
+  };
+}
 
 function importSettings() {
-  let settings = JSON.parse(localStorage.getItem("userSettings"));
-  if (!settings)
-    settings = defaultUserSettings 
+  const settings = readSettings();
 
-  if (!settings.connectionConfig) {
-    settings.connectionConfig = window.connectionConfig;
-  }
-
-  // read from connectionConfig
-  // if empty, we cannot connect
-  if (settings.autoConnect && !window.connected && settings.connectionConfig) {
-    connectElm(
-      settings.connectionConfig.baudRate,
-      settings.connectionConfig.serialPort,
-      0,
-    );
+  if (settings.autoConnect && !window.connected && canAutoConnect(settings.connectionConfig)) {
+    const { baudRate, serialPort } = settings.connectionConfig;
+    connectElm(baudRate, serialPort, 0);
   }
 
   window.hideVin = settings.showPartialVin;
@@ -42,10 +86,7 @@ function importSettings() {
 }
 
 export function saveConnectionConfig() {
-  let settings = JSON.parse(localStorage.getItem("userSettings"));
-  if (!settings) {
-    return;
-  }
+  const settings = readSettings();
 
   if (window.connectionConfig) {
     settings.connectionConfig = window.connectionConfig;
@@ -54,13 +95,12 @@ export function saveConnectionConfig() {
 }
 
 export async function saveUnitPreference(unitType, unit) {
-  if (!unitType || !window.unitPreferences[unitType]) return;
+  if (!Object.hasOwn(unitChoices, unitType) || !unitChoices[unitType].includes(unit)) return;
   window.unitPreferences[unitType] = unit;
   emit("set-unit-preferences", window.unitPreferences);
 
   // save setting
-  let settings = JSON.parse(localStorage.getItem("userSettings"));
-  if (!settings) settings = defaultUserSettings;
+  const settings = readSettings();
 
   settings.unitPreferences = window.unitPreferences;
   localStorage.setItem("userSettings", JSON.stringify(settings));
@@ -94,8 +134,7 @@ export async function updateUnitConversionDropdowns() {
 
 async function settingChange(event) {
   // get existing settings
-  let settings = JSON.parse(localStorage.getItem("userSettings"));
-  if (!settings) settings = defaultUserSettings;
+  const settings = readSettings();
 
   // settings to save to localStorage
   // save dtcs
