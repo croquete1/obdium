@@ -1,4 +1,6 @@
-# OBDium
+<a id="obdium"></a>
+
+# ![OBDium](docs/brand/banner.svg)
 
 <a id="about"></a>
 
@@ -6,7 +8,7 @@ Offline-first OBD-II diagnostics for Windows and Linux. Connect a compatible ELM
 
 [Try the demo](docs/desktop.md) · [What's changed · Novidades](changelog/README.md) · [Documentation](docs/README.md) · [Build from source](docs/development.md)
 
-![Upstream OBDium desktop showing the OBD overview](examples/obd-overview-screen.png)
+[Connection and VIN previews](docs/desktop.md#fork-preview) · [Upstream gallery](docs/desktop.md#screenshots)
 
 <a id="demo-mode"></a>
 

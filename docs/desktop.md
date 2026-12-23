@@ -31,6 +31,14 @@ Keep the vehicle stationary and follow the manufacturer's diagnostic and ignitio
 
 Recordings may contain VINs and other identifiers. Keep originals private, obtain consent for authorised sharing and use synthetic examples for public reports.
 
+## Fork preview
+
+These views use the frontend at [adce734b](https://github.com/croquete1/obdium/commit/adce734b6f0fe4d30adc24b5710f695e281e3bf2) in Edge with a simulated Tauri bridge. The controls show their initial state before any adapter or vehicle data arrives.
+
+![Connection settings with demo mode selected and no active session](brand/connection.png)
+
+![VIN decoding panel with an empty input](brand/vin.png)
+
 ## Screenshots
 
 These images show the original upstream desktop. Available controls can differ in this fork.
