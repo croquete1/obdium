@@ -2,13 +2,15 @@
 
 # ![OBDium](docs/brand/banner.svg)
 
+**English** · [Português (Portugal)](README.pt-PT.md)
+
 <a id="about"></a>
 
 Offline-first OBD-II diagnostics for Windows and Linux. Connect a compatible ELM327 serial adapter to read fault codes and plot live sensor data. Look up a VIN locally without an adapter.
 
 [Try the demo](docs/desktop.md) · [What's changed · Novidades](changelog/README.md) · [Documentation](docs/README.md) · [Build from source](docs/development.md)
 
-[Native Slint workbench design](https://github.com/croquete1/obdium/blob/04c40d484bbe52410009426cc1727ce5d3ec53b6/docs/design/obdium-workbench.md) · [Current Tauri desktop](docs/desktop.md#tauri-desktop-preview) · [Upstream gallery](docs/desktop.md#screenshots)
+[Native Slint workbench design](https://github.com/croquete1/obdium/blob/04c40d484bbe52410009426cc1727ce5d3ec53b6/docs/design/obdium-workbench.md) · [Slint screenshots](docs/desktop.md#screenshots)
 
 <a id="demo-mode"></a>
 
@@ -31,7 +33,7 @@ Explore the desktop without a vehicle. Open **Connection**, select **DEMO MODE**
 
 ## Download
 
-This is the [croquete1 development fork](https://github.com/croquete1/obdium) of [provrb/obdium](https://github.com/provrb/obdium). Check [fork releases](https://github.com/croquete1/obdium/releases) for published builds. [Original releases](https://github.com/provrb/obdium/releases), [screenshots](docs/desktop.md#screenshots) and the [original manual](https://provrb.github.io/obdium/) describe the upstream application.
+This is the [croquete1 development fork](https://github.com/croquete1/obdium) of [provrb/obdium](https://github.com/provrb/obdium). Check [fork releases](https://github.com/croquete1/obdium/releases) for published builds. [Original releases](https://github.com/provrb/obdium/releases) and the [original manual](https://provrb.github.io/obdium/) describe the upstream application.
 
 ## Fork development status
 
