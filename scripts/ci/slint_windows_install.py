@@ -38,6 +38,11 @@ def install_nsis(work: Path, compiler: Path) -> Path:
     setup = work / "preview-setup.exe"
     subprocess.run(f'"{setup}" /S /D={destination}', executable=setup,
                    cwd=work, check=True, timeout=90)
+    # A second install must refuse even when every existing file is identical.
+    retry = subprocess.run(f'"{setup}" /S /D={destination}', executable=setup,
+                           cwd=work, check=False, timeout=90)
+    if retry.returncode != 2:
+        raise ValueError("NSIS did not reject an occupied destination")
     return destination
 
 
