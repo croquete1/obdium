@@ -21,6 +21,8 @@ function readUnits(saved) {
   return units;
 }
 
+const supportedBaudRates = new Set([38400, 9600, 115200, 57600, 230400, 4800]);
+
 function canAutoConnect(config) {
   const { serialPort, baudRate } = config ?? {};
   if (typeof serialPort !== "string" || !serialPort.trim() || serialPort.trim() === "0") {
@@ -32,7 +34,7 @@ function canAutoConnect(config) {
   if (typeof baudRate !== "number" && !decimal) return false;
   const rate = Number(baudRate);
   if (serialPort === "DEMO MODE") return rate === 0;
-  return Number.isInteger(rate) && rate > 0 && rate <= 0xffffffff;
+  return supportedBaudRates.has(rate);
 }
 
 function readSettings() {

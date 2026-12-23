@@ -54,6 +54,8 @@ test("startup never connects using incomplete or malformed settings", async () =
     { serialPort: "COM3", baudRate: "38400junk" },
     { serialPort: "COM3", baudRate: 4294967296 },
     { serialPort: "COM3", baudRate: 0 },
+    { serialPort: "COM3", baudRate: 1234 },
+    { serialPort: "COM3", baudRate: "1" },
     { serialPort: "  ", baudRate: 38400 },
     { serialPort: "COM3\n", baudRate: 38400 },
   ]) {
