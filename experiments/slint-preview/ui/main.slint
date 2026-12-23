@@ -631,6 +631,8 @@ export component PreviewWindow inherits Window {
     out property <string> native-readiness-age-description: response-age-text(root.native-readiness-age-present, root.native-readiness-age-value, root.native-readiness-age-singular);
     in property <bool> vin-read-available: false;
     in property <bool> vin-result-present: false;
+    out property <string> vin-no-data-message: root.vin-result-present && root.vin-no-data
+        ? @tr("NO DATA — the adapter returned no VIN data") : "";
     in property <bool> vin-no-data: false;
     in property <string> vin-age-value: "";
     out property <string> vin-age-description: observation-age(root.vin-age-value);
@@ -915,7 +917,7 @@ export component PreviewWindow inherits Window {
             return @tr("ECU responses observed");
         }
         if (status == CustomPidDisplayStatus.adapter-no-data) {
-            return @tr("Adapter reported no data");
+            return @tr("NO DATA — the adapter returned no data for this custom PID");
         }
         if (status == CustomPidDisplayStatus.no-ecu-reply) {
             return @tr("No ECU replied");
@@ -2447,8 +2449,8 @@ export component PreviewWindow inherits Window {
                             accessible-label: self.text;
                             clicked => { root.read-vin(); }
                         }
-                        if root.vin-result-present && root.vin-no-data : WorkbenchAlert {
-                            text: @tr("No VIN data reported by the adapter");
+                        if root.vin-no-data-message != "" : WorkbenchAlert {
+                            text: root.vin-no-data-message;
                         }
                         if !root.vin-result-present : WorkbenchEmptyState {
                             text: @tr("No VIN read in this session");

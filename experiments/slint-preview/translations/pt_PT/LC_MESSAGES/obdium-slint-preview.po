@@ -83,8 +83,8 @@ msgstr "A leitura do VIN é explícita e o resultado permanece apenas nesta sess
 msgid "Read VIN once"
 msgstr "Ler o VIN uma vez"
 
-msgid "No VIN data reported by the adapter"
-msgstr "O adaptador não comunicou dados de VIN"
+msgid "NO DATA — the adapter returned no VIN data"
+msgstr "NO DATA — o adaptador não devolveu dados do VIN"
 
 msgid "No VIN read in this session"
 msgstr "Ainda não foi lido qualquer VIN nesta sessão"
@@ -898,8 +898,8 @@ msgstr "Indique a fonte ou referência desta definição."
 msgid "ECU responses observed"
 msgstr "Respostas de ECU observadas"
 
-msgid "Adapter reported no data"
-msgstr "O adaptador indicou ausência de dados"
+msgid "NO DATA — the adapter returned no data for this custom PID"
+msgstr "NO DATA — o adaptador não devolveu dados para este PID personalizado"
 
 msgid "No ECU replied"
 msgstr "Nenhuma ECU respondeu"
