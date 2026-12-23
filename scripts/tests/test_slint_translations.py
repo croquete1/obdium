@@ -49,6 +49,19 @@ def read_catalog(path: Path) -> dict[str, str]:
 
 
 class SlintTranslationTests(unittest.TestCase):
+    def test_dtc_headings_keep_the_category_in_pt_pt(self):
+        catalog = read_catalog(CATALOG_PATH)
+        for category, label in (
+            ("Confirmed", catalog["Confirmed trouble codes"]),
+            ("Pending", "Códigos de avaria pendentes"),
+            ("Permanent", "Códigos de avaria permanentes"),
+        ):
+            with self.subTest(category=category):
+                self.assertEqual(
+                    catalog[f"{category} DTCs — observed responses"],
+                    f"{label} — respostas observadas",
+                )
+
     def test_pt_pt_preserves_adapter_no_data_token(self):
         catalog = read_catalog(CATALOG_PATH)
         messages = [key for key in catalog if "NO DATA" in key]

@@ -1713,15 +1713,30 @@ fn verify_bundled_dtc_translations(ui: &PreviewWindow) -> Result<(), io::Error> 
     ui.set_native_dtc_rows(ModelRc::new(VecModel::from(rows)));
 
     apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
+    for (index, expected) in [
+        (0, "Códigos de avaria confirmados — respostas observadas"),
+        (2, "Códigos de avaria permanentes — respostas observadas"),
+    ] {
+        ui.set_dtc_service_index(index);
+        ui.set_native_dtc_service_index(index);
+        if ui.get_dtc_heading().as_str() != expected
+            || ui.get_native_dtc_heading().as_str() != expected
+        {
+            return Err(io::Error::other("PT-PT DTC category mismatch"));
+        }
+    }
+    ui.set_dtc_service_index(service_index);
+    ui.set_native_dtc_service_index(service_index);
     if ui.get_dtc_example_heading().as_str() != "EXEMPLO SINTÉTICO — não são dados do veículo"
-        || ui.get_dtc_heading().as_str() != "DTCs pendentes — respostas observadas"
+        || ui.get_dtc_heading().as_str() != "Códigos de avaria pendentes — respostas observadas"
         || ui.get_dtc_row_count() != 3
         || ui.get_dtc_row_zero().as_str() != "CAN 7E8: Zero códigos comunicados"
         || ui.get_dtc_row_one().as_str() != "CAN 7E9: P143C"
         || ui.get_dtc_row_two().as_str() != "CAN 7EA: sem resposta"
         || ui.get_native_dtc_safety_heading().as_str()
             != "RESPOSTA OBSERVADA — não constitui um relatório completo do estado do veículo"
-        || ui.get_native_dtc_heading().as_str() != "DTCs pendentes — respostas observadas"
+        || ui.get_native_dtc_heading().as_str()
+            != "Códigos de avaria pendentes — respostas observadas"
         || ui.get_native_dtc_row_zero().as_str() != "CAN 7E8: Zero códigos comunicados"
         || ui.get_native_dtc_row_one().as_str() != "CAN 7E9: P143C"
         || ui.get_native_dtc_row_two().as_str() != "CAN 7EA: sem resposta"
