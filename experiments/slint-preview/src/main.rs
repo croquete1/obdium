@@ -3578,9 +3578,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    let recording_path = Rc::new(RefCell::new(None::<PathBuf>));
+    let recording_entries = Rc::new(RefCell::new(None::<Rc<Vec<recording::RecordingEntry>>>));
+    let clear_entries = Rc::clone(&recording_entries);
     let weak = ui.as_weak();
-    let callback_recording_path = Rc::clone(&recording_path);
+    ui.on_close_recording(move || {
+        clear_entries.borrow_mut().take();
+        if let Some(ui) = weak.upgrade() {
+            render_oem_report(&ui, OemStatus::None, Vec::new());
+            render_recording_summary(&ui, None, UiStatus::RecordingNotImported);
+        }
+    });
+    let weak = ui.as_weak();
+    let imported_entries = Rc::clone(&recording_entries);
     ui.on_import_recording(move || {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -3595,18 +3604,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return;
         };
 
-        render_oem_report(&ui, OemStatus::None, Vec::new());
+        ui.invoke_close_recording();
         match recording::import_recording(&path) {
-            Ok(summary) => {
-                render_recording_summary(&ui, Some(summary), UiStatus::RecordingImported);
-                *callback_recording_path.borrow_mut() = (!summary.incomplete).then_some(path);
+            Ok(imported) => {
+                *imported_entries.borrow_mut() = imported.entries.map(Rc::new);
+                render_recording_summary(&ui, Some(imported.summary), UiStatus::RecordingImported);
             }
-            Err(error) => {
-                render_recording_summary(&ui, None, recording_error_status(error));
-                *callback_recording_path.borrow_mut() = None;
-            }
+            Err(error) => render_recording_summary(&ui, None, recording_error_status(error)),
         }
     });
+
+    if smoke {
+        render_recording_summary(
+            &ui,
+            Some(RecordingSummary::default()),
+            UiStatus::RecordingImported,
+        );
+        ui.set_oem_status_key(OemStatus::Evaluated);
+        ui.invoke_close_recording();
+        if ui.get_recording_summary_present()
+            || ui.get_oem_status_key() != OemStatus::None
+            || ui.get_recording_status_key() != UiStatus::RecordingNotImported
+        {
+            return Err(
+                io::Error::other("Closing the recording left stale offline results").into(),
+            );
+        }
+    }
 
     let oem_package = Rc::new(RefCell::new(None::<OemPackage>));
     let callback_package = Rc::clone(&oem_package);
@@ -3615,19 +3639,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let Some(ui) = weak.upgrade() else {
             return;
         };
-        let Some(path) = recording_path.borrow().clone() else {
+        let Some(entries) = recording_entries.borrow().clone() else {
             return;
         };
         let Some(folder) = rfd::FileDialog::new().pick_folder() else {
             return;
         };
+        // The native folder picker can run a nested event loop.
+        if !recording_entries
+            .borrow()
+            .as_ref()
+            .is_some_and(|active| Rc::ptr_eq(active, &entries))
+        {
+            return;
+        }
         let package = match oem_profiles::load(&folder) {
             Ok(package) => package,
             Err(status) => return render_oem_report(&ui, status, Vec::new()),
         };
-        let report = recording::read_entries(&path)
-            .map_err(|_| OemStatus::RecordingUnreadable)
-            .and_then(|entries| oem_profiles::evaluate(&package, &entries));
+        let report = oem_profiles::evaluate(&package, &entries);
         // The same profiles identify the ECUs of a connected vehicle.
         *callback_package.borrow_mut() = Some(package);
         match report {

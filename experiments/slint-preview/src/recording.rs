@@ -27,19 +27,20 @@ pub(crate) enum RecordingImportError {
     Invalid,
 }
 
-pub(crate) fn import_recording(path: &Path) -> Result<RecordingSummary, RecordingImportError> {
-    summarize_bytes(&read_recording(path)?)
+/// Keep the summary and offline analysis tied to the same bounded input.
+pub(crate) struct ImportedRecording {
+    pub(crate) summary: RecordingSummary,
+    pub(crate) entries: Option<Vec<RecordingEntry>>,
 }
 
-/// Entries for in-process offline decoding. Never shown as raw text.
-pub(crate) fn read_entries(path: &Path) -> Result<Vec<RecordingEntry>, RecordingImportError> {
+pub(crate) fn import_recording(path: &Path) -> Result<ImportedRecording, RecordingImportError> {
     let contents = read_recording(path)?;
     let mut entries = Vec::new();
     let summary = visit_recording(&contents, &mut |entry| entries.push(entry))?;
-    if summary.incomplete {
-        return Err(RecordingImportError::Invalid);
-    }
-    Ok(entries)
+    Ok(ImportedRecording {
+        summary,
+        entries: (!summary.incomplete).then_some(entries),
+    })
 }
 
 fn read_recording(path: &Path) -> Result<Vec<u8>, RecordingImportError> {
@@ -63,6 +64,7 @@ fn read_recording(path: &Path) -> Result<Vec<u8>, RecordingImportError> {
     Ok(contents)
 }
 
+#[cfg(test)]
 fn summarize_bytes(contents: &[u8]) -> Result<RecordingSummary, RecordingImportError> {
     visit_recording(contents, &mut |_| {})
 }
@@ -248,7 +250,9 @@ mod tests {
         let contents = format!("[{ENTRY_WITH_RESPONSE},{ENTRY_WITHOUT_RESPONSE}]").into_bytes();
         let path = TemporaryRecording::new(&contents);
 
-        let summary = import_recording(&path.0).expect("synthetic recording can be read");
+        let summary = import_recording(&path.0)
+            .expect("synthetic recording can be read")
+            .summary;
 
         assert_eq!(summary.entry_count, 2);
         assert_eq!(summary.non_empty_response_count, 1);
@@ -264,7 +268,7 @@ mod tests {
         let path = TemporaryRecording::new(&vec![b' '; MAX_RECORDING_BYTES as usize + 1]);
 
         assert_eq!(
-            import_recording(&path.0),
+            import_recording(&path.0).map(|recording| recording.summary),
             Err(RecordingImportError::TooLarge)
         );
     }
@@ -347,13 +351,28 @@ mod tests {
     }
 
     #[test]
+    fn offline_analysis_uses_the_imported_recording_even_after_replacement() {
+        let path = TemporaryRecording::new(ENTRY_WITH_RESPONSE.as_bytes());
+        let imported = import_recording(&path.0).unwrap();
+        let summary = imported.summary;
+        assert_eq!(summary.non_empty_response_count, 1);
+        fs::write(&path.0, ENTRY_WITHOUT_RESPONSE).unwrap();
+        let entries = imported.entries.unwrap();
+        assert_eq!(entries[0].request, "0902");
+        assert_eq!(entries[0].response, "VIN-SYNTHETIC-123");
+    }
+
+    #[test]
     fn offline_entries_accept_both_formats_and_reject_partial_data() {
         for data in [
             format!("[{ENTRY_WITH_RESPONSE},{ENTRY_WITHOUT_RESPONSE}]"),
             format!("{ENTRY_WITH_RESPONSE}\r\n\n{ENTRY_WITHOUT_RESPONSE}"),
         ] {
             let path = TemporaryRecording::new(data.as_bytes());
-            let entries = super::read_entries(&path.0).expect("complete recording");
+            let entries = import_recording(&path.0)
+                .unwrap()
+                .entries
+                .expect("complete recording");
             assert_eq!(entries.len(), 2);
             assert_eq!(entries[0].request, "0902");
             assert_eq!(entries[0].response, "VIN-SYNTHETIC-123");
@@ -362,10 +381,9 @@ mod tests {
             assert_eq!(fs::read(&path.0).unwrap(), data.as_bytes());
         }
         let partial = TemporaryRecording::new(format!("{ENTRY_WITH_RESPONSE}\n{{").as_bytes());
-        assert!(matches!(
-            super::read_entries(&partial.0),
-            Err(RecordingImportError::Invalid)
-        ));
+        let imported = import_recording(&partial.0).unwrap();
+        assert!(imported.summary.incomplete);
+        assert!(imported.entries.is_none());
     }
 
     #[test]

@@ -974,8 +974,8 @@ msgstr "Atalhos de navegação: Ctrl+1 a Ctrl+6"
 msgid "Offline OEM profiles"
 msgstr "Perfis OEM offline"
 
-msgid "Select a folder with definition files. A registry.json there replaces the built-in registry. Profiles only decode this recording; no vehicle request is sent."
-msgstr "Selecione uma pasta com ficheiros de definição. Um registry.json nessa pasta substitui o registo incluído. Os perfis só descodificam esta gravação; não é enviado nenhum pedido ao veículo."
+msgid "Select a folder with definition files. A registry.json there replaces the built-in registry. Loaded profiles also identify ECUs during vehicle scans. Applying profiles sends no vehicle request."
+msgstr "Selecione uma pasta com ficheiros de definição. Um registry.json nessa pasta substitui o registo incluído. Os perfis carregados também identificam as ECU durante a análise do veículo. A aplicação dos perfis não envia pedidos ao veículo."
 
 msgid "Apply OEM profiles…"
 msgstr "Aplicar perfis OEM…"
@@ -1207,3 +1207,9 @@ msgstr "CAN 29 bits 250 kbit/s"
 
 msgid "Partial summary. The last line is incomplete. OEM analysis is unavailable."
 msgstr "Resumo parcial. A última linha está incompleta. A análise OEM está indisponível."
+
+msgid "Close recording"
+msgstr "Fechar gravação"
+
+msgid "Complete recordings stay in memory until closed, replaced or the application exits. Closing does not delete the file."
+msgstr "As gravações completas ficam em memória até fechar a gravação, importar outra ou sair da aplicação. Fechar a gravação não elimina o ficheiro."

@@ -203,7 +203,6 @@ export enum VehicleScanStatus {
 export enum OemStatus {
     none,
     evaluated,
-    recording-unreadable,
     folder-unreadable,
     registry-invalid,
     no-vin,
@@ -1073,9 +1072,6 @@ export component PreviewWindow inherits Window {
         if (status == OemStatus.evaluated) {
             return @tr("Profiles evaluated from recorded evidence only. Not validated on a vehicle.");
         }
-        if (status == OemStatus.recording-unreadable) {
-            return @tr("The selected recording could not be read");
-        }
         if (status == OemStatus.folder-unreadable) {
             return @tr("The profile folder or one of its files could not be read");
         }
@@ -1493,6 +1489,7 @@ export component PreviewWindow inherits Window {
     callback request-sample();
     callback import-preferences();
     callback import-recording();
+    callback close-recording();
     callback apply-oem-profiles();
     callback scan-vehicle();
     callback forget-capabilities();
@@ -2432,6 +2429,17 @@ export component PreviewWindow inherits Window {
                             accessible-label: self.text;
                             clicked => { root.import-recording(); }
                         }
+                        if root.recording-summary-present : Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("Close recording");
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.close-recording(); }
+                        }
+                        Text {
+                            text: @tr("Complete recordings stay in memory until closed, replaced or the application exits. Closing does not delete the file.");
+                            wrap: word-wrap;
+                        }
                         Text {
                             text: root.recording-status;
                             wrap: word-wrap;
@@ -2446,7 +2454,7 @@ export component PreviewWindow inherits Window {
                             font-size: 18px;
                         }
                         Text {
-                            text: @tr("Select a folder with definition files. A registry.json there replaces the built-in registry. Profiles only decode this recording; no vehicle request is sent.");
+                            text: @tr("Select a folder with definition files. A registry.json there replaces the built-in registry. Loaded profiles also identify ECUs during vehicle scans. Applying profiles sends no vehicle request.");
                             wrap: word-wrap;
                         }
                         Button {
