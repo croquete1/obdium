@@ -639,6 +639,20 @@ fn verify_partial_scan_translations(ui: &PreviewWindow) -> io::Result<()> {
         {
             return Err(io::Error::other("Partial scan translation failed"));
         }
+        for (state, pt, en) in [
+            (diagnostic_view::LiveDisplayKind::InvalidMeasurement, "medição inválida", "invalid measurement"),
+            (diagnostic_view::LiveDisplayKind::NoValidatedReadings, "Não foram validadas leituras da ECU", "No validated ECU readings"),
+            (diagnostic_view::LiveDisplayKind::UnverifiedScale, "Medição indisponível até ser verificada a escala específica da ECU", "Measurement unavailable until its ECU-specific scale is verified"),
+        ] {
+            let expected = match language {
+                UiLanguage::PortuguesePortugal => pt,
+                UiLanguage::English => en,
+            };
+            let row = oem_profiles::row(scan_measurement_kind(state), "MAP | CAN 7E8", "");
+            if ui.invoke_oem_row_text(row).as_str() != format!("MAP | CAN 7E8: {expected}") {
+                return Err(io::Error::other("Scan measurement translation failed"));
+            }
+        }
         for (kind, pt, en) in [
             (
                 OemRowKind::VinNoReply,
@@ -2658,6 +2672,17 @@ fn clear_scan_display(ui: &PreviewWindow, status: VehicleScanStatus) {
     ui.set_vehicle_scan_status_key(status);
 }
 
+fn scan_measurement_kind(kind: diagnostic_view::LiveDisplayKind) -> OemRowKind {
+    use diagnostic_view::LiveDisplayKind;
+    match kind {
+        LiveDisplayKind::Value => OemRowKind::Value,
+        LiveDisplayKind::NoReply => OemRowKind::NoReply,
+        LiveDisplayKind::NoValidatedReadings => OemRowKind::NoValidatedReadings,
+        LiveDisplayKind::InvalidMeasurement => OemRowKind::InvalidMeasurement,
+        LiveDisplayKind::UnverifiedScale => OemRowKind::UnverifiedScale,
+    }
+}
+
 fn render_vehicle_scan(
     ui: &PreviewWindow,
     scan: &VehicleScan,
@@ -2743,14 +2768,13 @@ fn render_vehicle_scan(
     for read in &report.live {
         let name = localized_live_pid_name(ui, read.pid);
         for value in diagnostic_view::live_display_rows(read, preferences) {
-            let label = format!("{name} | {}", value.source);
-            let text = format!("{} {}", value.value, value.unit);
-            let kind = match value.kind {
-                diagnostic_view::LiveDisplayKind::Value => OemRowKind::Value,
-                diagnostic_view::LiveDisplayKind::NoReply
-                | diagnostic_view::LiveDisplayKind::NoValidatedReadings => OemRowKind::NoReply,
-                _ => OemRowKind::NotDecoded,
+            let label = if value.source.is_empty() {
+                name.to_string()
+            } else {
+                format!("{name} | {}", value.source)
             };
+            let text = format!("{} {}", value.value, value.unit);
+            let kind = scan_measurement_kind(value.kind);
             rows.add(&value.source, oem_profiles::row(kind, &label, &text));
         }
     }

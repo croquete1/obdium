@@ -260,6 +260,9 @@ export enum OemRowKind {
     cache-no-probe,
     cache-unavailable,
     no-reply,
+    invalid-measurement,
+    no-validated-readings,
+    unverified-scale,
 }
 
 export struct PreferenceSummary {
@@ -1191,6 +1194,15 @@ export component PreviewWindow inherits Window {
         }
         if (row.kind == OemRowKind.warning-lamp-off) {
             return row.label + " | " + @tr("Warning lamp off; trouble codes reported") + ": " + row.value;
+        }
+        if (row.kind == OemRowKind.invalid-measurement) {
+            return @tr("{}: invalid measurement", row.label);
+        }
+        if (row.kind == OemRowKind.no-validated-readings) {
+            return row.label + ": " + @tr("No validated ECU readings");
+        }
+        if (row.kind == OemRowKind.unverified-scale) {
+            return row.label + ": " + @tr("Measurement unavailable until its ECU-specific scale is verified");
         }
         if (row.kind == OemRowKind.no-reply) {
             return row.label + ": " + @tr("No reply");
