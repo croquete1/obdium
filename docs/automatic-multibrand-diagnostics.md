@@ -17,7 +17,7 @@ Uma ação explícita «Ligar ao veículo» inicia a sessão de leitura. Se houv
 | Capacidades | Inventário normalizado por ECU, evidência de suporte e qualidade | Desconhecido não é não suportado; sem sondagem OEM indiscriminada |
 | Perfil | Correspondência única por identidade, protocolo, endereçamento, versão e fonte validada | Ausente, ambíguo, incompatível ou não validado: OBD genérico e motivo |
 | Leitura | Plano limitado, comandos tipados permitidos, resposta correlacionada, escala/unidade verificadas | Timeout, erro, pendente, ausência e zero reais distintos; continuar apenas se seguro |
-| Apresentação | Dashboard adaptativo, DTC, readiness e medições por ECU com idade e fonte | Sem dados inventados nem indicadores verdes enganosos |
+| Apresentação | Painel adaptativo, códigos de avaria, prontidão e medições por ECU com idade e fonte | Sem dados inventados nem indicadores verdes enganosos |
 
 O orquestrador deve reutilizar o worker/sessão e os descodificadores existentes, nunca criar um segundo motor de protocolo na UI. Modelar transições explicitamente (desligado, ligação, identificação, descoberta, seleção, leitura, concluído/parcial/erro/cancelado); exigir geração de sessão em toda resposta publicada. Impor limites de fila, memória, pedidos, deadlines monotónicos por etapa e global, backpressure e cancelamento. Serializar transações por ligação; não repetir pedidos automaticamente após resposta pendente ou efeito incerto. Usar as políticas verificadas por protocolo. Leituras OBD suportadas podem seguir a ação de ligação; sondagens OEM adicionais só quando perfil, alvo, operação e condições forem validados e consentidos no âmbito explícito. Nunca converter uma definição importada em autorização de transporte.
 
@@ -38,11 +38,11 @@ Guardar, se o utilizador optar por isso, observações de capacidades (não infe
 | F23.01 | Orquestrador genérico tipado e cancelável com fake transport | F03, F22.04; #23, #26 |
 | F23.02 | Identificação adaptador/protocolo/VIN/ECU e confiança | F03.05/07, F05.05, F09.03, F22.05 |
 | F23.03 | Inventário normalizado de capacidades e leitura inicial | F04/F05, #20/#21/#26 |
-| F23.04 | Registry OEM neutro, correspondência exata e validação de origem | F10.01–03, #24/#33; #152–155/#159; F14–F20 quando aceites |
-| F23.05 | Plano de leitura bounded e fallback por motivo | F23.01–04; #125/#156/#160 sem expandir autorização implicitamente |
-| F23.06 | Dashboard Slint adaptativo PT-PT/EN, progresso, cancelamento e origem | F07, F22.05/06; #131 e componentes existentes |
+| F23.04 | Registo OEM neutro, correspondência exata e validação de origem | F10.01–03, #24/#33; #152–155/#159; F14–F20 quando aceites |
+| F23.05 | Plano de leitura limitado e motivo da seleção do modo genérico | F23.01–04; #125/#156/#160 sem expandir autorização implicitamente |
+| F23.06 | Painel Slint adaptativo PT-PT/EN, progresso, cancelamento e origem | F07, F22.05/06; #131 e componentes existentes |
 | F23.07 | Cache local versionada, revalidação e privacidade | F09, F23.02–05 |
-| F23.08 | Aceitação end-to-end, simulador/replay e matriz física | F02, F06, F22.08/09, #28; F21 quando aceite |
+| F23.08 | Aceitação de ponta a ponta, simulador/replay e matriz física | F02, F06, F22.08/09, #28; F21 quando aceite |
 
 Prioridade P1 para o fluxo genérico e UX integrados após a fundação F01/F03/F22; expansão OEM dependente da evidência de F10 e perfis específicos. Não bloquear o fluxo genérico por falta de OEM. Não criar oito PRs simultâneos: reclamar slices independentes e respeitar o limite e serialização do AGENTS.md. F14–F21 estão em #13, não em main, e não são aprovados por esta especificação. Reconciliar roadmap com #13 e PRs Slint sem substituir históricos nem IDs.
 
