@@ -116,20 +116,6 @@ fn localized_live_pid_name(ui: &PreviewWindow, pid: LivePid) -> SharedString {
     }
 }
 
-fn recording_replay_response_live_pid(ui: &PreviewWindow) -> Option<LivePid> {
-    let response_name = ui.get_recording_replay_response_pid();
-    REPLAY_LIVE_PIDS
-        .iter()
-        .copied()
-        .find(|pid| localized_live_pid_name(ui, *pid).as_str() == response_name.as_str())
-}
-
-fn refresh_recording_replay_response_pid(ui: &PreviewWindow, pid: Option<LivePid>) {
-    if let Some(pid) = pid {
-        ui.set_recording_replay_response_pid(localized_live_pid_name(ui, pid));
-    }
-}
-
 fn refresh_demo_sensor_names(ui: &PreviewWindow, choices: &[diagnostic_view::SensorChoice]) {
     let mut names = vec![ui.get_demo_sensor_select_label()];
     names.extend(
@@ -887,8 +873,13 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     ui.set_port_count(2);
     ui.set_port_status_key(UiStatus::PortScanComplete);
     ui.set_recording_replay_available(true);
+    ui.set_recording_replay_status_key(UiStatus::RecordingReplayUnavailable);
+    if ui.get_recording_replay_status().as_str() != "Serviço de reprodução offline indisponível"
+    {
+        return Err(io::Error::other("PT-PT unavailable replay message failed"));
+    }
     ui.set_recording_replay_status_key(UiStatus::RecordingReplayReady);
-    ui.set_recording_replay_response_pid("Rotação do motor".into());
+    ui.set_recording_replay_pid(CapabilityPidName::EngineSpeed);
     ui.set_recording_replay_response("41 0C 1A F8".into());
     render_recording_summary(
         ui,
@@ -994,10 +985,8 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     ui.set_cleanup_phase(CleanupPhase::None);
     ui.set_native_status_key(UiStatus::NativeDisconnected);
 
-    let response_pid = recording_replay_response_live_pid(ui);
     apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
     refresh_recording_replay_names(ui);
-    refresh_recording_replay_response_pid(ui, response_pid);
     if ui.get_native_status().as_str()
         != "Native session: disconnected; no vehicle communication observed"
         || ui.get_demo_status().as_str() != "Demo stopped"
@@ -3113,6 +3102,14 @@ fn render_recording_summary(
     });
 }
 
+fn show_replay_unavailable(ui: &PreviewWindow) {
+    ui.set_recording_replay_available(false);
+    ui.set_recording_replay_pending(false);
+    ui.set_recording_replay_response("".into());
+    ui.set_recording_replay_pid(CapabilityPidName::None);
+    ui.set_recording_replay_status_key(UiStatus::RecordingReplayUnavailable);
+}
+
 fn render_replay_event(
     ui: &PreviewWindow,
     event: ReplayEvent,
@@ -3136,12 +3133,12 @@ fn render_replay_event(
             ui.set_recording_replay_available(false);
             ui.set_recording_replay_pending(false);
             ui.set_recording_replay_response("".into());
-            ui.set_recording_replay_response_pid("".into());
+            ui.set_recording_replay_pid(CapabilityPidName::None);
             ui.set_recording_replay_status_key(UiStatus::None);
         }
         ReplayEvent::Response { pid, result } => {
             ui.set_recording_replay_pending(false);
-            ui.set_recording_replay_response_pid(localized_live_pid_name(ui, pid));
+            ui.set_recording_replay_pid(slint_capability_pid_name(pid));
             match result {
                 Ok(response) => {
                     ui.set_recording_replay_response(response.into());
@@ -3154,9 +3151,7 @@ fn render_replay_event(
             }
         }
         ReplayEvent::Unavailable => {
-            ui.set_recording_replay_available(false);
-            ui.set_recording_replay_pending(false);
-            ui.set_recording_replay_status_key(UiStatus::RecordingReplayUnavailable);
+            show_replay_unavailable(ui);
         }
     }
 }
@@ -4196,7 +4191,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ui.set_language_index(callback_active_language.get().index());
             return;
         };
-        let response_pid = recording_replay_response_live_pid(&ui);
         match apply_ui_language(&ui, language) {
             Ok(()) => {
                 callback_active_language.set(language);
@@ -4208,7 +4202,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .unwrap_or_default();
                 refresh_live_pid_names(&ui, &supported);
                 refresh_recording_replay_names(&ui);
-                refresh_recording_replay_response_pid(&ui, response_pid);
                 let saved = callback_preferences_store
                     .as_ref()
                     .as_ref()
@@ -4353,7 +4346,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ui.set_recording_replay_pending(false);
             ui.set_recording_replay_index(0);
             ui.set_recording_replay_response("".into());
-            ui.set_recording_replay_response_pid("".into());
+            ui.set_recording_replay_pid(CapabilityPidName::None);
             ui.set_recording_replay_status_key(UiStatus::None);
             ui.set_recording_import_available(!smoke);
             render_recording_summary(&ui, None, UiStatus::RecordingNotImported);
@@ -4396,7 +4389,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Ok(worker) => *replay_slot = Some(worker),
             Err(_) => {
                 render_recording_summary(&ui, None, UiStatus::RecordingReadFailed);
-                ui.set_recording_replay_status_key(UiStatus::RecordingReplayUnavailable);
+                show_replay_unavailable(&ui);
                 ui.set_recording_import_available(true);
             }
         }
@@ -4418,7 +4411,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         ui.set_recording_replay_pending(true);
         ui.set_recording_replay_response("".into());
-        ui.set_recording_replay_response_pid(localized_live_pid_name(&ui, pid));
+        ui.set_recording_replay_pid(slint_capability_pid_name(pid));
         ui.set_recording_replay_status_key(UiStatus::RecordingReplayReading);
         let result = callback_replay_worker
             .borrow_mut()
@@ -4430,9 +4423,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ui.set_recording_replay_status_key(UiStatus::RecordingReplayReading);
             }
             Some(Err(ReplaySubmitError::Unavailable)) | None => {
-                ui.set_recording_replay_available(false);
-                ui.set_recording_replay_pending(false);
-                ui.set_recording_replay_status_key(UiStatus::RecordingReplayUnavailable);
+                show_replay_unavailable(&ui);
             }
         }
     });
@@ -4462,6 +4453,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err(io::Error::other("Replay and historical evidence diverged").into());
         }
         ui.set_oem_status_key(OemStatus::Evaluated);
+        render_replay_event(
+            &ui,
+            ReplayEvent::Response {
+                pid: LivePid::EngineSpeed,
+                result: Ok("41 0C 1A F8".into()),
+            },
+            &imported_entries,
+        );
+        ui.set_recording_replay_pending(true);
+        render_replay_event(&ui, ReplayEvent::Unavailable, &imported_entries);
+        if ui.get_recording_replay_available()
+            || ui.get_recording_replay_pending()
+            || !ui.get_recording_replay_response().is_empty()
+            || !ui.get_recording_replay_response_pid().is_empty()
+            || ui.get_recording_replay_status().as_str() != "Offline replay worker is unavailable"
+            || ui.get_recorded_frames().row_count() != 1
+        {
+            return Err(io::Error::other(
+                "Unavailable replay retained a stale response or lost historical data",
+            )
+            .into());
+        }
         ui.set_recording_replay_response("41 0C 1A F8".into());
         ui.set_recorded_frames_limited(true);
         ui.invoke_close_recording();

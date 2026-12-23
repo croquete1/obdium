@@ -504,7 +504,8 @@ export component PreviewWindow inherits Window {
     in property <UiStatus> recording-replay-status-key: UiStatus.none;
     out property <string> recording-replay-status: recording-replay-status-text(root.recording-replay-status-key);
     in property <string> recording-replay-response: "";
-    in property <string> recording-replay-response-pid: "";
+    in property <CapabilityPidName> recording-replay-pid: CapabilityPidName.none;
+    out property <string> recording-replay-response-pid: root.recording-replay-pid == CapabilityPidName.none ? "" : root.capability-pid-name-text(root.recording-replay-pid);
     in property <bool> recording-summary-present: false;
     in property <OemStatus> oem-status-key: OemStatus.none;
     in property <OfflineCoverage> offline-coverage;
@@ -2622,6 +2623,12 @@ export component PreviewWindow inherits Window {
                             Text { text: root.recording-non-empty-response-summary; wrap: word-wrap; }
                             Text { text: root.recording-empty-response-summary; wrap: word-wrap; }
                         }
+                        if root.recording-replay-status != "" : Text {
+                            text: root.recording-replay-status;
+                            wrap: word-wrap;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                        }
                         if root.recording-replay-available : VerticalBox {
                             alignment: start;
                             spacing: 8px;
@@ -2642,7 +2649,6 @@ export component PreviewWindow inherits Window {
                                 accessible-label: self.text;
                                 clicked => { root.read-next-recorded-response(root.recording-replay-index); }
                             }
-                            Text { text: root.recording-replay-status; wrap: word-wrap; }
                             if root.recording-replay-response != "" : VerticalBox {
                                 alignment: start;
                                 spacing: 3px;

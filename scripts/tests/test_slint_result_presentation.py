@@ -48,6 +48,14 @@ class SlintResultPresentationTests(unittest.TestCase):
                     with self.subTest(token=token, background=background, foreground=foreground):
                         self.assertGreaterEqual(contrast(foreground, fill), 4.5)
 
+    def test_replay_error_remains_accessible_without_replay_controls(self):
+        notice, controls = self.ui.split("if root.recording-replay-available : VerticalBox {")
+        self.assertIn('if root.recording-replay-status != "" : Text {', notice)
+        alert = notice.split('if root.recording-replay-status != "" : Text {')[1].split("}")[0]
+        self.assertIn("text: root.recording-replay-status;", alert)
+        self.assertIn("accessible-label: self.text;", alert)
+        self.assertNotIn("text: root.recording-replay-status;", controls)
+
     def test_result_cards_follow_existing_observation_conditions(self):
         for predicate in (
             'if root.offline-coverage-text != "" :',
