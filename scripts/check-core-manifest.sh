@@ -17,9 +17,14 @@ jq -n -e --slurpfile desktop "$1" --slurpfile core "$2" '
           else .packages[0] end
         | if (.dependencies | type) != "array" then fail("Missing dependency declarations")
           else .dependencies end;
+    # Cargo metadata v1 uses explicit null for absent kind/source/rename/target.
+    # Path and registry may be absent; validate their types when supplied.
+    def nullable_string: . == null or type == "string";
     def normal:
         map(
-            if (.name | type) != "string" or (.req | type) != "string"
+            if type != "object" or (has("kind") and has("source") and has("rename") and has("target")) != true
+               or ([.source, .rename, .target, .registry, .path] | all(nullable_string)) != true
+               or (.name | type) != "string" or (.req | type) != "string"
                or (.features | type) != "array"
                or (.features | all(type == "string")) != true
                or (.optional | type) != "boolean"
