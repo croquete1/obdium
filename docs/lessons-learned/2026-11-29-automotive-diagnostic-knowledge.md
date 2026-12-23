@@ -1,5 +1,7 @@
 # Automotive diagnostic engineering knowledge — 2026-11-29
 
+[Português (Portugal)](2026-11-29-automotive-diagnostic-knowledge.pt-PT.md)
+
 Tracking #33, PR #34; priority clarification from maintainer: automotive diagnostic repositories are primary, general Storytold engineering lessons are complementary. Previously discussed reference list recovered: DDT4All, python-OBD, opendbc, SavvyCAN, udsoncan, Scapy, can-utils, PyRen. Exact original four not conclusively recovered; this batch prioritizes the first four, with udsoncan as additional reference. No assertion that the other references have already been audited. Public issue reports were inspected on 2026-11-29; issue closure is not proof of a fix. No third-party source, proprietary OEM data, raw vehicle traces, or runtime dependencies imported. No physical operation. The following stable AUTO IDs complement EXT-001–013 in the general register. Status denotes evidence, not production acceptance.
 
 | ID / priority | Source and observation | Prevention and deterministic acceptance | Local mapping / status |

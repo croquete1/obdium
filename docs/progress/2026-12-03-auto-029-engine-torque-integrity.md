@@ -1,5 +1,7 @@
 # AUTO-029 — Engine torque integrity
 
+[Português (Portugal)](2026-12-03-auto-029-engine-torque-integrity.pt-PT.md)
+
 2026-12-03. IN_PROGRESS. F03.08/F05.01, #21/#26/#33.
 Base main b661da9930f1db7d139c3de1d0a53bee8aa0ff92.
 

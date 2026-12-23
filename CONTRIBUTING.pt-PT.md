@@ -21,7 +21,7 @@ Começa por dados sintéticos, reprodução de gravações ou um [emulador ELM32
 
 ## Preparar a revisão
 
-Usa o [modelo de PR](.github/pull_request_template.md) e o [guia de formatação](docs/ci-format-preflight.md). Indica as verificações executadas, as plataformas e o que ficou por validar. Para a interface, inclui resultados de navegação por teclado, acessibilidade e capturas sem dados pessoais. Para dados ou dependências, regista origem, revisão, licença e direitos de redistribuição.
+Usa o [modelo de PR](.github/pull_request_template.md) e o [guia de formatação](docs/ci-format-preflight.pt-PT.md). Indica as verificações executadas, as plataformas e o que ficou por validar. Para a interface, inclui resultados de navegação por teclado, acessibilidade e capturas sem dados pessoais. Para dados ou dependências, regista origem, revisão, licença e direitos de redistribuição.
 
 ## Leituras complementares
 

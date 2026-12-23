@@ -1,5 +1,7 @@
 # External engineering knowledge — 2026-11-29
 
+[Português (Portugal)](2026-11-29-external-engineering-knowledge.pt-PT.md)
+
 Tracking: [#33](https://github.com/croquete1/obdium/issues/33). This is a dated learning record, not a new agent policy or replacement roadmap. Baseline main: `314fa378b4de35cd9c44a6bc2df2aab9dddefa11`. Related active branches: #4 `39cce23`, #11 `e7cf0f3`, #12 `43b8a5d`, #32 `9a614e1` (validation only); #13–#16 as listed in the roadmap/PRs. Read AGENTS.md and docs/ROADMAP.md before acting. No source code, datasets, binaries, runtime dependency, policy change or physical vehicle operations imported.
 
 ## Source selection and evidence rules

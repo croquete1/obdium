@@ -1,5 +1,7 @@
 # F23 catalogue and identification lessons — 2026-12-09
 
+[Português (Portugal)](2026-12-09-f23-catalogue-lessons.pt-PT.md)
+
 Tracking: [#161](https://github.com/croquete1/obdium/issues/161), [#33](https://github.com/croquete1/obdium/issues/33). Dated learning record from PRs #163–#168 and #199, not a policy change. Each lesson was observed in this repository's CI or review, unless marked otherwise.
 
 ## Sources used and what each supports

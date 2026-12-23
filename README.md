@@ -39,7 +39,7 @@ This is the [croquete1 development fork](https://github.com/croquete1/obdium) of
 
 The [native Rust and Slint preview](experiments/slint-preview/README.md) is under development. The planned workbench keeps compact navigation, a collapsible connection panel and native controls. The Tauri 2 desktop remains available during the transition. Windows and Linux are active validation targets. New macOS builds and acceptance are deferred. Compatibility depends on the adapter, protocol and vehicle.
 
-[Roadmap](docs/ROADMAP.md) · [Build checks](https://github.com/croquete1/obdium/actions) · [Pull requests](https://github.com/croquete1/obdium/pulls)
+[Roadmap](docs/ROADMAP.en.md) · [Build checks](https://github.com/croquete1/obdium/actions) · [Pull requests](https://github.com/croquete1/obdium/pulls)
 
 <a id="build-from-source"></a>
 
