@@ -234,7 +234,7 @@ export async function trackGraph(graphId, name, unit) {
     unlisten = await listen("update-graphs", listener);
   } catch (error) {
     console.error("Graph listener registration failed", error);
-    window.disableGraph(graphId);
+    if (ticket.isCurrent()) window.disableGraph(graphId);
     return;
   }
   if (!ticket.attach(unlisten)) return;

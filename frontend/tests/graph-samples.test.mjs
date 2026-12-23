@@ -254,8 +254,11 @@ test("a chart redraw failure cannot interrupt disconnect cleanup", () => {
   }
 });
 
-for (const stage of ["selection", "tick", "resize", "disconnect", "pending", "disposed", "listener"]) {
-  test(`chart failure during ${stage} isolates the failed canvas and releases tracking`, async () => {
+for (const stage of ["selection", "tick", "resize", "disconnect", "pending", "disposed", "listener", "stale-listener"]) {
+  const title = stage === "stale-listener"
+    ? "a stale listener rejection cannot disable a newer graph selection"
+    : `chart failure during ${stage} isolates the failed canvas and releases tracking`;
+  test(title, async () => {
     const read = file => readFileSync(new URL("../scripts/" + file, import.meta.url), "utf8");
     const bootstrap = read("bootstrap.js");
     const source = read("features.js");
@@ -265,6 +268,8 @@ for (const stage of ["selection", "tick", "resize", "disconnect", "pending", "di
     let resize;
     let fail = false;
     let failListener = false;
+    let listenerCalls = 0;
+    let rejectPendingListener;
     const window = {
       connected: true,
       __TAURI__: { event: {} },
@@ -300,6 +305,12 @@ for (const stage of ["selection", "tick", "resize", "disconnect", "pending", "di
         },
       },
       listen: async (_, callback) => {
+        listenerCalls++;
+        if (stage === "stale-listener" && listenerCalls === 2) {
+          return new Promise((_resolve, reject) => {
+            rejectPendingListener = reject;
+          });
+        }
         if (failListener) {
           failListener = false;
           throw new Error("event listener unavailable");
@@ -318,6 +329,21 @@ for (const stage of ["selection", "tick", "resize", "disconnect", "pending", "di
       "\nthis.track = trackGraph; this.stop = stopGraphTracking;", context);
     const failed = window.charts.chart1;
     await context.track("chart2", "RPM", "rpm");
+    if (stage === "stale-listener") {
+      const stale = context.track("chart1", "RPM", "rpm");
+      assert.equal(typeof rejectPendingListener, "function");
+      await context.track("chart1", "Speed", "km/h");
+      rejectPendingListener(new Error("old subscription failed"));
+      await stale;
+      assert.ok(window.charts.chart1);
+      assert.equal(nodes.has("chart1-selected"), false);
+      assert.notEqual(context.document.getElementById("chart1").style.visibility, "hidden");
+      assert.equal(timers.size, 2);
+      assert.equal(listeners.size, 2);
+      context.stop();
+      assert.equal(timers.size + listeners.size, 0);
+      return;
+    }
     fail = stage === "selection";
     failListener = stage === "listener";
     const registration = context.track("chart1", "RPM", "rpm");
