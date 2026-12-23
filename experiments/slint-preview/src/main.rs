@@ -277,6 +277,16 @@ fn verify_bundled_translation(
             return Err(io::Error::other("Recorded frame translation failed"));
         }
     }
+    recorded.pid = CapabilityPidName::EngineSpeed;
+    recorded.value = "1726.25".into();
+    recorded.unit = "RPM".into();
+    let rpm = match language {
+        UiLanguage::PortuguesePortugal => "Rotação do motor: 1726,25 RPM",
+        UiLanguage::English => "Engine speed: 1726.25 RPM",
+    };
+    if ui.invoke_recorded_frame_text(recorded).as_str() != format!("{frame_label}{rpm}") {
+        return Err(io::Error::other("Recorded measurement translation failed"));
+    }
     let raw_label = match language {
         UiLanguage::PortuguesePortugal => "bruto",
         UiLanguage::English => "raw",
@@ -811,7 +821,7 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     }
     ui.set_recording_status_key(UiStatus::RecordingPartial);
     if ui.get_recording_status().as_str()
-        != "Resumo parcial. A última linha está incompleta. A análise OEM está indisponível."
+        != "Resumo parcial. A última linha está incompleta. Os quadros congelados e a análise OEM estão indisponíveis."
     {
         return Err(io::Error::other("Partial recording translation failed"));
     }
@@ -902,7 +912,7 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     }
     ui.set_recording_status_key(UiStatus::RecordingPartial);
     if ui.get_recording_status().as_str()
-        != "Partial summary. The last line is incomplete. OEM analysis is unavailable."
+        != "Partial summary. The last line is incomplete. Freeze frames and OEM analysis are unavailable."
     {
         return Err(io::Error::other("Partial recording translation failed"));
     }
@@ -999,11 +1009,11 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     for (language, warning) in [
         (
             UiLanguage::PortuguesePortugal,
-            "Resumo parcial. A última linha está incompleta. A análise OEM está indisponível.",
+            "Resumo parcial. A última linha está incompleta. Os quadros congelados e a análise OEM estão indisponíveis.",
         ),
         (
             UiLanguage::English,
-            "Partial summary. The last line is incomplete. OEM analysis is unavailable.",
+            "Partial summary. The last line is incomplete. Freeze frames and OEM analysis are unavailable.",
         ),
     ] {
         apply_ui_language(ui, language).map_err(io::Error::other)?;

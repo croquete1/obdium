@@ -123,15 +123,55 @@ enum RecordedCommandType {
 
 const MAX_FRAME_ROWS: usize = 32;
 
-/// Only explicit, indexed Mode 02 PID 02 requests in complete recordings.
-/// Never infer the frame from a reply or treat a recorded code as a live DTC.
-pub(crate) fn recorded_frames(entries: &[RecordingEntry]) -> (Vec<crate::RecordedFrame>, bool) {
+fn decode_frame_rows(
+    response: &str,
+    frame: u8,
+    pid: Option<obdium::live_data::LivePid>,
+    row: &crate::RecordedFrame,
+) -> Result<Vec<crate::RecordedFrame>, obdium::diagnostics::FreezeFrameError> {
     use crate::diagnostic_view::{can_source, source_text};
-    use obdium::diagnostics::decode_freeze_frame_identity;
+    use obdium::diagnostics::{decode_freeze_frame_identity, decode_recorded_measurements};
+    if let Some(pid) = pid {
+        return Ok(decode_recorded_measurements(response, pid, frame)?
+            .into_iter()
+            .map(|reply| crate::RecordedFrame {
+                source: source_text(can_source(reply.ecu)).into(),
+                pid: crate::slint_capability_pid_name(pid),
+                value: reply.value.value.to_string().into(),
+                unit: reply.value.unit.as_str().into(),
+                ..row.clone()
+            })
+            .collect());
+    }
+    Ok(decode_freeze_frame_identity(response, Some(frame))?
+        .into_iter()
+        .map(|reply| crate::RecordedFrame {
+            source: source_text(can_source(reply.ecu)).into(),
+            code: reply.code.unwrap_or_default().into(),
+            ..row.clone()
+        })
+        .collect())
+}
+
+/// Only indexed Mode 02 requests in complete recordings. Never associate
+/// different transactions by frame number or infer an index from the reply.
+pub(crate) fn recorded_frames(entries: &[RecordingEntry]) -> (Vec<crate::RecordedFrame>, bool) {
+    use obdium::live_data::LivePid;
     let mut rows = Vec::new();
     for (index, entry) in entries.iter().enumerate() {
-        let Some(suffix) = entry.request.strip_prefix("0202") else {
+        let Some(("02", rest)) = entry.request.split_at_checked(2) else {
             continue;
+        };
+        let Some((number, suffix)) = rest.split_at_checked(2) else {
+            continue;
+        };
+        let pid = match number {
+            "02" => None,
+            "05" => Some(LivePid::CoolantTemperature),
+            "0C" | "0c" => Some(LivePid::EngineSpeed),
+            "0D" | "0d" => Some(LivePid::VehicleSpeed),
+            "0F" | "0f" => Some(LivePid::IntakeAirTemperature),
+            _ => continue,
         };
         if rows.len() == MAX_FRAME_ROWS {
             return (rows, true);
@@ -157,7 +197,7 @@ pub(crate) fn recorded_frames(entries: &[RecordingEntry]) -> (Vec<crate::Recorde
             rows.push(row);
             continue;
         }
-        let Ok(replies) = decode_freeze_frame_identity(&entry.response, Some(frame)) else {
+        let Ok(replies) = decode_frame_rows(&entry.response, frame, pid, &row) else {
             rows.push(row);
             continue;
         };
@@ -168,13 +208,7 @@ pub(crate) fn recorded_frames(entries: &[RecordingEntry]) -> (Vec<crate::Recorde
         if replies.len() > MAX_FRAME_ROWS - rows.len() {
             return (rows, true);
         }
-        for reply in replies {
-            rows.push(crate::RecordedFrame {
-                source: source_text(can_source(reply.ecu)).into(),
-                code: reply.code.unwrap_or_default().into(),
-                ..row.clone()
-            });
-        }
+        rows.extend(replies);
     }
     (rows, false)
 }
@@ -243,6 +277,61 @@ mod tests {
         assert!(rows[2..]
             .iter()
             .all(|row| row.source.is_empty() && row.code.is_empty()));
+    }
+
+    #[test]
+    fn historical_values_keep_transaction_source_zero_and_units() {
+        use crate::CapabilityPidName;
+        let entries = [
+            frame_entry("020C0A", "7E8 05 42 0C 0A 1A F9\r7E9 05 42 0C 0A 00 00"),
+            frame_entry("020d0a", "7E8 04 42 0D 0A 64"),
+            frame_entry("02050A", "7E8 04 42 05 0A 00"),
+            frame_entry("020F0A", "7E8 04 42 0F 0A 28"),
+            frame_entry("020C00", "7E8 05 42 0C 0A 1A F9"),
+            frame_entry("010C", "7E8 04 41 0C 1A F9"),
+        ];
+        let (rows, limited) = super::recorded_frames(&entries);
+        assert!(!limited);
+        assert_eq!(rows.len(), 6);
+        for (row, (entry, source, pid, value, unit)) in rows.iter().zip([
+            (
+                "1",
+                "CAN 7E8",
+                CapabilityPidName::EngineSpeed,
+                "1726.25",
+                "RPM",
+            ),
+            ("1", "CAN 7E9", CapabilityPidName::EngineSpeed, "0", "RPM"),
+            (
+                "2",
+                "CAN 7E8",
+                CapabilityPidName::VehicleSpeed,
+                "100",
+                "km/h",
+            ),
+            (
+                "3",
+                "CAN 7E8",
+                CapabilityPidName::CoolantTemperature,
+                "-40",
+                "°C",
+            ),
+            (
+                "4",
+                "CAN 7E8",
+                CapabilityPidName::IntakeAirTemperature,
+                "0",
+                "°C",
+            ),
+        ]) {
+            assert_eq!(row.entry.as_str(), entry);
+            assert_eq!(row.source.as_str(), source);
+            assert_eq!(row.pid, pid);
+            assert_eq!(row.value.as_str(), value);
+            assert_eq!(row.unit.as_str(), unit);
+            assert!(row.code.is_empty());
+        }
+        assert!(rows[5].value.is_empty() && rows[5].source.is_empty());
     }
 
     #[test]
