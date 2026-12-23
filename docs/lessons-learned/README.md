@@ -1,6 +1,6 @@
 # Engineering lessons
 
-[Documentation](../README.md) · [Roadmap](../ROADMAP.md)
+[Português (Portugal)](README.pt-PT.md) · [Documentation](../README.md) · [Roadmap](../ROADMAP.en.md)
 
 ## 2026-12-16
 

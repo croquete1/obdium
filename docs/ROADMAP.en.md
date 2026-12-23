@@ -1,6 +1,6 @@
 # OBDium development roadmap and technical audit
 
-[Português (Portugal) · Canonical roadmap](ROADMAP.md) · [Operational roadmap](#6-operational-roadmap) · [Slint migration](#f22--native-slint-migration) · [Delivery gates](#7-delivery-and-gates) · [History (partial English translation)](roadmap-history.en.md)
+[Português (Portugal) · Canonical roadmap](ROADMAP.md) · [Operational roadmap](#6-operational-roadmap) · [Slint migration](#f22--native-slint-migration) · [Delivery gates](#7-delivery-and-gates) · [History](roadmap-history.en.md)
 
 **Baseline** 2026-11-25 · **Repository** `croquete1/obdium` · **Licence** GPL-3.0
 
@@ -347,7 +347,7 @@ No dependencies. Defects 008, 011–013, 017, 026 and 029.
 
 ### F22 — Native Slint migration
 
-**IN_PROGRESS** · [ADR-001](decisions/ADR-001-slint-migration.md) · [Preview](../experiments/slint-preview/README.md) · [Evidence](roadmap-history.md)
+**IN_PROGRESS** · [ADR-001](decisions/ADR-001-slint-migration.md) · [Preview](../experiments/slint-preview/README.md) · [Evidence](roadmap-history.en.md)
 
 Prioritise F01 and F22 while keeping Tauri operational. F14–F21 and F23 remain proposals in [#13](https://github.com/croquete1/obdium/pull/13) and [#162](https://github.com/croquete1/obdium/pull/162).
 
@@ -398,5 +398,5 @@ See [delivery records](progress/) and [engineering lessons](lessons-learned/). P
 - [Consolidated status — 29 November 2026](roadmap-history.en.md#consolidated-status--29-november-2026)
 - [Verified progress — 26 November 2026](roadmap-history.en.md#verified-progress--26-november-2026)
 - [Sequential integration — 26 November 2026](roadmap-history.en.md#sequential-integration--26-november-2026)
-- [F22 — Native Slint migration governance proposal](roadmap-history.md#f22--migração-nativa-slint-proposta-de-governação)
-- [F22.03 extraction and synchronisation](roadmap-history.md#f2203-extraction-and-synchronization)
+- [F22 — Native Slint migration governance proposal](roadmap-history.en.md#f22--native-slint-migration-governance-proposal)
+- [F22.03 extraction and synchronisation](roadmap-history.en.md#f2203-extraction-and-synchronization)
