@@ -4,6 +4,13 @@ on:
   pull_request:
     paths:
       - 'experiments/slint-preview/**'
+      - 'scripts/ci/slint_package.py'
+      - 'scripts/ci/slint_windows_install.py'
+      - 'scripts/ci/slint-preview.nsi'
+      - 'scripts/ci/slint-preview.wxs'
+      - 'scripts/tests/test_slint_package.py'
+      - 'backend/data/**'
+      - 'LICENSE'
       - 'backend/core/**'
       - 'backend/src/**'
       - '.github/workflows/slint-preview.yml'
@@ -22,6 +29,13 @@ on:
     branches: [main]
     paths:
       - 'experiments/slint-preview/**'
+      - 'scripts/ci/slint_package.py'
+      - 'scripts/ci/slint_windows_install.py'
+      - 'scripts/ci/slint-preview.nsi'
+      - 'scripts/ci/slint-preview.wxs'
+      - 'scripts/tests/test_slint_package.py'
+      - 'backend/data/**'
+      - 'LICENSE'
       - 'backend/core/**'
       - 'backend/src/**'
       - '.github/workflows/slint-preview.yml'
@@ -184,7 +198,35 @@ jobs:
       - name: Tests
         run: cargo test --locked --features test-support
       - name: Release build (no publishing)
+        id: native-build
         run: cargo build --release --locked
+      - name: Check native packaging regressions
+        working-directory: .
+        run: python -B -m unittest discover -s scripts/tests -p test_slint_package.py
+      - name: Verify native package contents and launch extracted preview
+        timeout-minutes: 5
+        working-directory: .
+        run: python -B scripts/ci/slint_package.py
+      - name: Verify Windows NSIS installation
+        if: runner.os == 'Windows'
+        working-directory: .
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'nsis-3.13.zip'
+          $toolsDir = Join-Path $env:RUNNER_TEMP 'nsis-tools'
+          Invoke-WebRequest -Uri 'https://github.com/tauri-apps/binary-releases/releases/download/nsis-3.13/nsis-3.13.zip' -OutFile $archive -TimeoutSec 60
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8') {
+            throw 'Unexpected NSIS compiler archive'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $toolsDir
+          $env:NSIS_COMPILER = Join-Path $toolsDir 'nsis-3.13/makensis.exe'
+          python -B scripts/ci/slint_windows_install.py nsis
+      - name: Verify Windows MSI installation and removal
+        if: runner.os == 'Windows' && !cancelled() && steps.native-build.outcome == 'success'
+        working-directory: .
+        timeout-minutes: 10
+        run: python -B scripts/ci/slint_windows_install.py msi
       - name: Smoke test actual native window (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
