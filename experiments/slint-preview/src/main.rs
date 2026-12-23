@@ -4439,16 +4439,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if smoke {
         verify_restore_confirmation(&ui)?;
-        render_recording_summary(
+        let entries: Vec<recording::RecordingEntry> = serde_json::from_str(
+            r#"[{"request":"020200","request_type":"Arbitrary","response":"7E8 05 42 02 00 03 00"}]"#,
+        )?;
+        let summary = RecordingSummary {
+            entry_count: 1,
+            non_empty_response_count: 1,
+            ..Default::default()
+        };
+        render_replay_event(
             &ui,
-            Some(RecordingSummary::default()),
-            UiStatus::RecordingImported,
+            ReplayEvent::Ready(Ok((summary, Some(entries.into())))),
+            &imported_entries,
         );
+        if !ui.get_recording_replay_available()
+            || imported_entries.borrow().is_none()
+            || ui
+                .get_recorded_frames()
+                .row_data(0)
+                .is_none_or(|row| row.code != "P0300")
+        {
+            return Err(io::Error::other("Replay and historical evidence diverged").into());
+        }
         ui.set_oem_status_key(OemStatus::Evaluated);
-        ui.set_recorded_frames(ModelRc::new(VecModel::from(vec![RecordedFrame::default()])));
+        ui.set_recording_replay_response("41 0C 1A F8".into());
         ui.set_recorded_frames_limited(true);
         ui.invoke_close_recording();
         if ui.get_recording_summary_present()
+            || ui.get_recording_replay_available()
+            || !ui.get_recording_replay_response().is_empty()
+            || imported_entries.borrow().is_some()
             || ui.get_recorded_frames().row_count() != 0
             || ui.get_recorded_frames_limited()
             || ui.get_oem_status_key() != OemStatus::None
