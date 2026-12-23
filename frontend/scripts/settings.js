@@ -1,27 +1,39 @@
 import { connectElm } from "./features.js";
 const { emit } = window.__TAURI__.event;
 
-const defaultUserSettings = {
-      saveDtcs: false,
-      autoCheckCodes: false,
-      autoConnect: false,
-      hideNotifications: false,
-      connectionConfig: {
-        protocol: 0,
-        baudRate: "0",
-        serialPort: "0",
-      },
-      showPartialVin: false,
-      deleteLogsOnExit: false,
-      unitPreferences: {
-        speed: "KilometersPerHour",
-        distance: "Kilometers",
-        temperature: "Celsius",
-        torque: "NewtonMeters",
-        pressure: "KiloPascal",
-        flowRate: "LitresPerHour",
-      },
-    };
+// First choice is the Rust UnitPreferences default for each quantity.
+const unitChoices = {
+  speed: ["KilometersPerHour", "MilesPerHour"],
+  distance: ["Kilometers", "Meters", "Miles", "Feet"],
+  temperature: ["Celsius", "Fahrenheit"],
+  torque: ["NewtonMeters", "FootPounds"],
+  pressure: ["KiloPascal", "Pascal", "PSI"],
+  flowRate: ["LitresPerHour", "GallonsPerHour"],
+};
+
+function readUnits(saved) {
+  const units = {};
+  for (const [key, choices] of Object.entries(unitChoices)) {
+    const value = saved?.[key];
+    // Older menus stored "Kilopascal", which also falls back to KiloPascal.
+    units[key] = choices.includes(value) ? value : choices[0];
+  }
+  return units;
+}
+
+function canAutoConnect(config) {
+  const { serialPort, baudRate } = config ?? {};
+  if (typeof serialPort !== "string" || !serialPort.trim() || serialPort.trim() === "0") {
+    return false;
+  }
+  if (/[\x00-\x1f\x7f]/.test(serialPort)) return false;
+  // Accept both legacy decimal strings and the numeric connection event.
+  const decimal = typeof baudRate === "string" && /^[0-9]{1,10}$/.test(baudRate);
+  if (typeof baudRate !== "number" && !decimal) return false;
+  const rate = Number(baudRate);
+  if (serialPort === "DEMO MODE") return rate === 0;
+  return Number.isInteger(rate) && rate > 0 && rate <= 0xffffffff;
+}
 
 function readSettings() {
   let saved;
@@ -33,31 +45,24 @@ function readSettings() {
   }
   const settings = saved && typeof saved === "object" && !Array.isArray(saved)
     ? saved : {};
-  const units = settings.unitPreferences;
   return {
-    ...defaultUserSettings,
     ...settings,
     autoConnect: settings.autoConnect === true,
-    connectionConfig: settings.connectionConfig ?? window.connectionConfig
-      ?? { ...defaultUserSettings.connectionConfig },
-    unitPreferences: {
-      ...defaultUserSettings.unitPreferences,
-      ...(units && typeof units === "object" && !Array.isArray(units) ? units : {}),
-    },
+    saveDtcs: settings.saveDtcs === true,
+    autoCheckCodes: settings.autoCheckCodes === true,
+    showPartialVin: settings.showPartialVin === true,
+    deleteLogsOnExit: settings.deleteLogsOnExit === true,
+    hideNotifications: settings.hideNotifications === true,
+    unitPreferences: readUnits(settings.unitPreferences),
   };
 }
 
 function importSettings() {
   const settings = readSettings();
 
-  // read from connectionConfig
-  // if empty, we cannot connect
-  if (settings.autoConnect && !window.connected && settings.connectionConfig) {
-    connectElm(
-      settings.connectionConfig.baudRate,
-      settings.connectionConfig.serialPort,
-      0,
-    );
+  if (settings.autoConnect && !window.connected && canAutoConnect(settings.connectionConfig)) {
+    const { baudRate, serialPort } = settings.connectionConfig;
+    connectElm(baudRate, serialPort, 0);
   }
 
   window.hideVin = settings.showPartialVin;
@@ -88,7 +93,7 @@ export function saveConnectionConfig() {
 }
 
 export async function saveUnitPreference(unitType, unit) {
-  if (!unitType || !window.unitPreferences[unitType]) return;
+  if (!Object.hasOwn(unitChoices, unitType) || !unitChoices[unitType].includes(unit)) return;
   window.unitPreferences[unitType] = unit;
   emit("set-unit-preferences", window.unitPreferences);
 

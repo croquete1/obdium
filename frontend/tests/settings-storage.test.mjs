@@ -8,15 +8,17 @@ const source = readFileSync(new URL("../scripts/settings.js", import.meta.url), 
 
 function boot(raw) {
   const elements = new Map();
+  const events = [];
+  const saved = [];
   let start, writes = 0, connections = 0;
   const window = {
-    __TAURI__: { event: { emit() {} } },
+    __TAURI__: { event: { emit(name, data) { events.push([name, structuredClone(data)]); } } },
     addEventListener(_type, callback) { start = callback; },
   };
-  runInNewContext(source, {
+  const saveUnit = runInNewContext(source + '\nsaveUnitPreference;', {
     window, setTimeout: (callback) => callback(),
     connectElm() { connections++; },
-    localStorage: { getItem: () => raw, setItem() { writes++; } },
+    localStorage: { getItem: () => raw, setItem(key, value) { writes++; saved.push([key, JSON.parse(value)]); } },
     document: {
       querySelectorAll: () => [],
       getElementById(id) {
@@ -25,7 +27,7 @@ function boot(raw) {
       },
     },
   });
-  return { window, elements, start, writes: () => writes, connections: () => connections };
+  return { window, elements, start, events, saved, saveUnit, writes: () => writes, connections: () => connections };
 }
 
 test("Tauri settings start with safe defaults after malformed storage", async () => {
@@ -44,4 +46,74 @@ test("older settings preserve custom units and fill missing defaults", async () 
   assert.equal(app.window.unitPreferences.temperature, "Celsius");
   assert.equal(app.elements.get("save-dtcs").checked, true);
   assert.equal(app.writes(), 0);
+});
+
+test("startup never connects using incomplete or malformed settings", async () => {
+  for (const connectionConfig of [
+    undefined, null, [], {}, { serialPort: "0", baudRate: "0" },
+    { serialPort: "COM3", baudRate: "38400junk" },
+    { serialPort: "COM3", baudRate: 4294967296 },
+    { serialPort: "COM3", baudRate: 0 },
+    { serialPort: "  ", baudRate: 38400 },
+    { serialPort: "COM3\n", baudRate: 38400 },
+  ]) {
+    const app = boot(JSON.stringify({ autoConnect: true, connectionConfig }));
+    await app.start();
+    assert.equal(app.connections(), 0, JSON.stringify(connectionConfig));
+    assert.equal(app.writes(), 0);
+  }
+});
+
+test("valid saved serial and demo connections still start once", async () => {
+  for (const connectionConfig of [
+    { serialPort: "COM3", baudRate: 38400 },
+    { serialPort: "/dev/ttyUSB0", baudRate: "115200" },
+    { serialPort: "DEMO MODE", baudRate: 0 },
+  ]) {
+    const app = boot(JSON.stringify({ autoConnect: true, connectionConfig }));
+    await app.start();
+    assert.equal(app.connections(), 1);
+    assert.equal(app.writes(), 0);
+  }
+});
+
+test("non-boolean options never enable automatic actions", async () => {
+  const app = boot(JSON.stringify({
+    deleteLogsOnExit: "false", autoCheckCodes: 1, saveDtcs: [],
+    hideNotifications: {}, showPartialVin: "false",
+  }));
+  await app.start();
+  for (const key of ["deleteLogsOnExit", "autoCheckCodes", "autoSaveCodes", "hideNotifications", "hideVin"]) {
+    assert.equal(app.window[key], false, key);
+  }
+  assert.equal(app.writes(), 0);
+});
+
+test("legacy pressure spelling migrates in memory and malformed units stay isolated", async () => {
+  const app = boot(JSON.stringify({
+    unitPreferences: { pressure: "Kilopascal", speed: "Celsius", temperature: "Fahrenheit", torque: null },
+  }));
+  await app.start();
+  assert.equal(app.window.unitPreferences.pressure, "KiloPascal");
+  assert.equal(app.window.unitPreferences.speed, "KilometersPerHour");
+  assert.equal(app.window.unitPreferences.temperature, "Fahrenheit");
+  assert.equal(app.window.unitPreferences.torque, "NewtonMeters");
+  assert.equal(app.writes(), 0);
+});
+
+test("the pressure menu sends and saves the Rust unit only after explicit selection", async () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const [, kpa] = html.match(/<li data-value="([^"]+)">KPA<\/li>/);
+  const app = boot('{"unitPreferences":{"pressure":"PSI"}}');
+  await app.start();
+  await app.saveUnit("pressure", "Fahrenheit");
+  assert.equal(app.events.length, 0);
+  assert.equal(app.writes(), 0);
+  await app.saveUnit("pressure", kpa);
+  assert.equal(app.events.length, 1);
+  assert.equal(app.events[0][0], "set-unit-preferences");
+  assert.equal(app.events[0][1].pressure, "KiloPascal");
+  assert.equal(app.writes(), 1);
+  assert.equal(app.saved[0][0], "userSettings");
+  assert.equal(app.saved[0][1].unitPreferences.pressure, "KiloPascal");
 });
