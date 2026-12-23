@@ -11,11 +11,14 @@ from slint_package import NAME, inventory, ROOT, verify
 BINARY = NAME + ".exe"
 
 
-def compile_msi(work: Path, wix: Path) -> Path:
+def compile_msi(work: Path, wix: Path, version: str, *, fail_upgrade: bool = False) -> Path:
     source = Path(__file__).with_name("slint-preview.wxs").resolve()
-    subprocess.run([wix / "candle.exe", "-nologo", "-arch", "x64", source],
+    flags = [f"-dPreviewVersion={version}"]
+    if fail_upgrade:
+        flags.append("-dFailUpgrade=1")
+    subprocess.run([wix / "candle.exe", "-nologo", "-arch", "x64", *flags, source],
                    cwd=work, check=True, timeout=60)
-    package = work / "preview.msi"
+    package = work / ("aborted.msi" if fail_upgrade else f"preview-{version}.msi")
     subprocess.run([wix / "light.exe", "-nologo", "-out", package,
                     "slint-preview.wixobj"], cwd=work, check=True, timeout=120)
     return package
@@ -56,15 +59,49 @@ def smoke(work: Path, installed: Path, files: dict[str, Path]) -> None:
 
 
 def check_msi(work: Path, files: dict[str, Path]) -> None:
-    package = compile_msi(work, Path(os.environ["WIX"]) / "bin")
+    wix = Path(os.environ["WIX"]) / "bin"
+    # Distinguish the old payload without touching any tracked resource.
+    old_license = work / "previous-license"
+    old_license.write_bytes(files["LICENSE"].read_bytes() + b"\n")
+    staged = work / "payload/LICENSE"
+    shutil.copyfile(old_license, staged)
+    previous = compile_msi(work, wix, "0.0.9")
+    shutil.copyfile(files["LICENSE"], staged)
+    interrupted = compile_msi(work, wix, "0.1.0", fail_upgrade=True)
+    package = compile_msi(work, wix, "0.1.0")
+
     installed = work / "MSI installation"
+    expected_marker = work / "expected-marker"
+    expected_marker.write_bytes(b"unmanaged")
+    marker = installed / "preserve.txt"
     run_msi(work, package, "install")
     try:
         smoke(work, installed, files)
-        marker = installed / "preserve.txt"
-        marker.write_bytes(b"unmanaged")
     finally:
         run_msi(work, package, "remove")
+    current = previous
+    run_msi(work, previous, "install")
+    try:
+        verify(installed, {**files, "LICENSE": old_license})
+        shutil.copyfile(expected_marker, marker)
+        expected = {**files, "preserve.txt": expected_marker}
+        (work / "install.log").unlink()
+        try:
+            run_msi(work, interrupted, "install")
+        except subprocess.CalledProcessError:
+            with (work / "install.log").open("rb") as log:
+                if not any(b"OBDIUM_TEST_UPGRADE_ABORT" in line.replace(b"\x00", b"")
+                           for line in log):
+                    raise
+        else:
+            current = interrupted
+            raise ValueError("The simulated MSI failure did not fire")
+        smoke(work, installed, {**expected, "LICENSE": old_license})
+        run_msi(work, package, "install")
+        current = package
+        smoke(work, installed, expected)
+    finally:
+        run_msi(work, current, "remove")
     if marker.read_bytes() != b"unmanaged" or any((installed / f).exists() for f in files):
         raise ValueError("MSI uninstall did not preserve the expected file ownership")
 

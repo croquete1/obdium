@@ -179,5 +179,9 @@ The Windows CI runner uses its WiX 3 toolset for MSI installation, removal and a
 and the SHA-256 pinned NSIS 3.13 compiler from the Tauri binary mirror for a
 per-user extraction into an empty temporary directory. Both copies run the
 synthetic window check and must preserve the portable manifest byte for byte.
-These unsigned test packages are disposable. The MSI removal check must preserve an unmanaged file. Upgrades,
-rollback and distribution acceptance remain outstanding.
+These unsigned test packages are disposable. The MSI removal check must preserve an unmanaged file. A synthetic 0.0.9 package carries a distinguishable licence copy. The CI-only
+failure package interrupts its replacement after removal of the prior product
+inside the MSI transaction. CI must detect that specific error, verify the
+restored payload and launch it, then upgrade to 0.1.0 and verify it again.
+Both versions use the same binary. This does not establish compatibility
+with a historical release, migration of real user data or distribution acceptance.

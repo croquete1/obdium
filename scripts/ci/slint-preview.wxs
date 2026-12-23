@@ -1,9 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
-  <Product Id="*" Name="OBDium Slint Preview" Language="1033" Version="0.1.0"
+  <Product Id="*" Name="OBDium Slint Preview" Language="1033" Version="$(var.PreviewVersion)"
            Manufacturer="OBDium" UpgradeCode="F5064123-785D-4704-9D87-8E27F96398B6">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" />
-    <MajorUpgrade DowngradeErrorMessage="A newer OBDium Slint Preview is installed." />
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer OBDium Slint Preview is installed." />
+    <?ifdef FailUpgrade ?>
+    <CustomAction Id="SimulateUpgradeFailure" Error="OBDIUM_TEST_UPGRADE_ABORT" />
+    <InstallExecuteSequence>
+      <Custom Action="SimulateUpgradeFailure" After="RemoveExistingProducts">WIX_UPGRADE_DETECTED</Custom>
+    </InstallExecuteSequence>
+    <?endif?>
     <MediaTemplate EmbedCab="yes" />
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramFiles64Folder">
