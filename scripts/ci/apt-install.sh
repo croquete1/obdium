@@ -108,6 +108,9 @@ while :; do
     exit 1
   fi
   echo "::warning title=apt-install::apt-get $phase $reason (attempt $attempt/$attempts); retrying in ${retry_delay} s"
+  # A timed-out apt process may leave dpkg finishing an unpack. Give it
+  # the existing retry interval to release its lock before attempting repair.
+  sleep "$retry_delay"
   if [ "$phase" = install ]; then
     # An interrupted unpack must be completed before retrying; downloaded
     # archives are kept so the next attempt resumes instead of starting over.
@@ -121,6 +124,5 @@ while :; do
       exit 1
     fi
   fi
-  sleep "$retry_delay"
   attempt=$((attempt + 1))
 done
