@@ -21,20 +21,28 @@ def compile_msi(work: Path, wix: Path) -> Path:
     return package
 
 
-def run_msi(work: Path, package: Path, operation: str, *properties: str) -> None:
-    log = work / {"/a": "admin.log", "/i": "install.log", "/x": "remove.log"}[operation]
-    executable = Path(os.environ["SystemRoot"]) / "System32/msiexec.exe"
-    try:
-        subprocess.run([executable, operation, package, "/qn", "/norestart",
-                        "/l*v!", log, *properties], check=True, timeout=90, cwd=work)
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-        # MSI properties can contain environment data. Print only action identifiers.
-        if log.exists():
-            actions = [line.split(": ")[-1].split(".")[0] for line in
-                       log.read_text(encoding="utf-16-le", errors="replace").splitlines()
-                       if line.startswith("Action start ")]
-            print("Last MSI actions:", [a for a in actions[-5:] if a.isidentifier()])
-        raise
+def run_msi(work: Path, package: Path, action: str) -> None:
+    """Use Windows Installer automation with no interactive UI or restart."""
+    properties = {
+        "install": 'INSTALLDIR="{}"'.format(work / "MSI installation"),
+        "remove": "REMOVE=ALL",
+        "admin": 'ACTION=ADMIN TARGETDIR="{}"'.format(work / "Administrative image"),
+    }
+    env = os.environ.copy()
+    env["PREVIEW_MSI"] = str(package)
+    env["PREVIEW_PROPERTIES"] = properties[action] + " REBOOT=ReallySuppress"
+    env["PREVIEW_LOG"] = str(work / f"{action}.log")
+    print(f"Windows Installer: {action}", flush=True)
+    script = """
+        $ErrorActionPreference = 'Stop'
+        $installer = New-Object -ComObject WindowsInstaller.Installer
+        $type = $installer.GetType()
+        $type.InvokeMember('UILevel', 'SetProperty', $null, $installer, @(2))
+        $type.InvokeMember('EnableLog', 'InvokeMethod', $null, $installer, @('voicewarmup', $env:PREVIEW_LOG))
+        $type.InvokeMember('InstallProduct', 'InvokeMethod', $null, $installer, @($env:PREVIEW_MSI, $env:PREVIEW_PROPERTIES))
+    """
+    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                   cwd=work, env=env, check=True, timeout=90)
 
 
 def smoke(work: Path, installed: Path, files: dict[str, Path]) -> None:
@@ -50,18 +58,18 @@ def smoke(work: Path, installed: Path, files: dict[str, Path]) -> None:
 def check_msi(work: Path, files: dict[str, Path]) -> None:
     package = compile_msi(work, Path(os.environ["WIX"]) / "bin")
     installed = work / "MSI installation"
-    run_msi(work, package, "/i", f"INSTALLDIR={installed}")
+    run_msi(work, package, "install")
     try:
         smoke(work, installed, files)
         marker = installed / "preserve.txt"
         marker.write_bytes(b"unmanaged")
     finally:
-        run_msi(work, package, "/x")
+        run_msi(work, package, "remove")
     if marker.read_bytes() != b"unmanaged" or any((installed / f).exists() for f in files):
         raise ValueError("MSI uninstall did not preserve the expected file ownership")
 
     image = work / "Administrative image"
-    run_msi(work, package, "/a", f"TARGETDIR={image}")
+    run_msi(work, package, "admin")
     binaries = list(image.rglob(BINARY))
     if len(binaries) != 1:
         raise ValueError("Expected one native executable in the MSI image")
