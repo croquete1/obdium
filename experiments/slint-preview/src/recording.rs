@@ -3,8 +3,7 @@
 //! This module never replays requests or connects an adapter. Recorded entries
 //! are only returned for offline decoding, never for display as raw data.
 
-use serde::de::{Deserialize, Deserializer, SeqAccess, Visitor};
-use std::fmt;
+use serde::Deserialize;
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
@@ -17,6 +16,7 @@ pub(crate) struct RecordingSummary {
     pub(crate) entry_count: usize,
     pub(crate) non_empty_response_count: usize,
     pub(crate) empty_response_count: usize,
+    pub(crate) incomplete_final_entry: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,11 +33,13 @@ pub(crate) fn import_recording(path: &Path) -> Result<RecordingSummary, Recordin
 /// Entries for in-process offline decoding. Never shown as raw text.
 pub(crate) fn read_entries(path: &Path) -> Result<Vec<RecordingEntry>, RecordingImportError> {
     let contents = read_recording(path)?;
-    // Apply the entry limit before allocating the entries.
-    if summarize_bytes(&contents)?.entry_count == 0 {
-        return Ok(Vec::new());
+    let mut entries = Vec::new();
+    let summary = visit_entries(&contents, |entry| entries.push(entry))?;
+    // OEM evaluation requires a complete recording, even when a summary is available.
+    if summary.incomplete_final_entry {
+        return Err(RecordingImportError::Invalid);
     }
-    serde_json::from_slice(&contents).map_err(|_| RecordingImportError::Invalid)
+    Ok(entries)
 }
 
 fn read_recording(path: &Path) -> Result<Vec<u8>, RecordingImportError> {
@@ -62,48 +64,32 @@ fn read_recording(path: &Path) -> Result<Vec<u8>, RecordingImportError> {
 }
 
 fn summarize_bytes(contents: &[u8]) -> Result<RecordingSummary, RecordingImportError> {
+    visit_entries(contents, |_| {})
+}
+
+fn visit_entries(
+    contents: &[u8],
+    mut visit: impl FnMut(RecordingEntry),
+) -> Result<RecordingSummary, RecordingImportError> {
     if contents.len() as u64 > MAX_RECORDING_BYTES {
         return Err(RecordingImportError::TooLarge);
     }
-    if contents.iter().all(u8::is_ascii_whitespace) {
-        return Ok(RecordingSummary::default());
+
+    let parsed = obdium::replay::parse_recording_with_status(contents)
+        .map_err(|_| RecordingImportError::Invalid)?;
+    let incomplete_final_entry = parsed.has_incomplete_final_entry();
+    let entries = parsed.into_entries();
+    if entries.len() > MAX_RECORDING_ENTRIES {
+        return Err(RecordingImportError::Invalid);
     }
 
-    let first = contents.iter().find(|byte| !byte.is_ascii_whitespace());
-    if first != Some(&b'[') {
-        return summarize_json_lines(contents);
-    }
-
-    let mut deserializer = serde_json::Deserializer::from_slice(contents);
-    let summary = RecordingSummary::deserialize(&mut deserializer)
-        .map_err(|_| RecordingImportError::Invalid)?;
-    deserializer
-        .end()
-        .map_err(|_| RecordingImportError::Invalid)?;
-    Ok(summary)
-}
-
-/// JSON Lines recordings (written by the core since BUG-018, #173): one entry
-/// per line. Mirrors `obdium::replay::parse_recording`: only a final line
-/// without a terminating newline, after at least one valid entry, may be
-/// invalid (an interrupted append) and is ignored; any other invalid content
-/// rejects the whole recording.
-/// Replace with that shared reader once this chain is reconciled with main.
-fn summarize_json_lines(contents: &[u8]) -> Result<RecordingSummary, RecordingImportError> {
-    let mut summary = RecordingSummary::default();
-    for line in contents.split_inclusive(|byte| *byte == b'\n') {
-        if line.iter().all(u8::is_ascii_whitespace) {
-            continue;
-        }
-        let terminated = line.last() == Some(&b'\n');
-        let entry = match serde_json::from_slice::<RecordingEntry>(line) {
-            Ok(entry) => entry,
-            Err(_) if !terminated && summary.entry_count > 0 => break,
-            Err(_) => return Err(RecordingImportError::Invalid),
-        };
-        if summary.entry_count == MAX_RECORDING_ENTRIES {
-            return Err(RecordingImportError::Invalid);
-        }
+    let mut summary = RecordingSummary {
+        incomplete_final_entry,
+        ..RecordingSummary::default()
+    };
+    for value in entries {
+        let entry: RecordingEntry =
+            serde_json::from_value(value).map_err(|_| RecordingImportError::Invalid)?;
         let _ = (&entry.request, &entry.request_type);
         summary.entry_count += 1;
         if entry.response.is_empty() {
@@ -111,66 +97,27 @@ fn summarize_json_lines(contents: &[u8]) -> Result<RecordingSummary, RecordingIm
         } else {
             summary.non_empty_response_count += 1;
         }
+        visit(entry);
     }
+
     Ok(summary)
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RecordingEntry {
     pub(crate) request: String,
-    request_type: RecordedCommandType,
+    request_type: Option<RecordedCommandType>,
     pub(crate) response: String,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Deserialize)]
 enum RecordedCommandType {
     PIDCommand,
     ATCommand,
     ServiceQuery,
     Arbitrary,
     Default,
-}
-
-impl<'de> Deserialize<'de> for RecordingSummary {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        struct RecordingSummaryVisitor;
-
-        impl<'de> Visitor<'de> for RecordingSummaryVisitor {
-            type Value = RecordingSummary;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("a bounded list of OBDium recording entries")
-            }
-
-            fn visit_seq<A>(self, mut sequence: A) -> Result<Self::Value, A::Error>
-            where
-                A: SeqAccess<'de>,
-            {
-                let mut summary = RecordingSummary::default();
-                while let Some(entry) = sequence.next_element::<RecordingEntry>()? {
-                    if summary.entry_count == MAX_RECORDING_ENTRIES {
-                        return Err(serde::de::Error::custom(
-                            "recording contains too many entries",
-                        ));
-                    }
-                    let _ = (&entry.request, &entry.request_type);
-                    summary.entry_count += 1;
-                    if entry.response.is_empty() {
-                        summary.empty_response_count += 1;
-                    } else {
-                        summary.non_empty_response_count += 1;
-                    }
-                }
-                Ok(summary)
-            }
-        }
-
-        deserializer.deserialize_seq(RecordingSummaryVisitor)
-    }
 }
 
 #[cfg(test)]
@@ -202,6 +149,7 @@ mod tests {
                 entry_count: 2,
                 non_empty_response_count: 1,
                 empty_response_count: 1,
+                incomplete_final_entry: false,
             }
         );
         let visible_summary = format!("{summary:?}");
@@ -227,13 +175,16 @@ mod tests {
                 entry_count: 3,
                 non_empty_response_count: 0,
                 empty_response_count: 3,
+                incomplete_final_entry: false,
             })
         );
     }
 
     #[test]
     fn file_import_is_read_only_and_returns_only_the_bounded_summary() {
-        let contents = format!("[{ENTRY_WITH_RESPONSE},{ENTRY_WITHOUT_RESPONSE}]").into_bytes();
+        let mut contents = Vec::new();
+        append_writer_entry(&mut contents, "0902", "ServiceQuery", "VIN-SYNTHETIC-123");
+        append_writer_entry(&mut contents, "010C", "PIDCommand", "");
         let path = TemporaryRecording::new(&contents);
 
         let summary = import_recording(&path.0).expect("synthetic recording can be read");
@@ -241,6 +192,7 @@ mod tests {
         assert_eq!(summary.entry_count, 2);
         assert_eq!(summary.non_empty_response_count, 1);
         assert_eq!(summary.empty_response_count, 1);
+        assert!(!summary.incomplete_final_entry);
         assert_eq!(
             fs::read(&path.0).expect("recording remains readable"),
             contents
@@ -281,6 +233,16 @@ mod tests {
     }
 
     #[test]
+    fn legacy_entries_without_request_type_remain_supported() {
+        let contents = br#"[{"request":"010C","response":""}]"#;
+        let summary = summarize_bytes(contents).expect("legacy entry omits request type");
+
+        assert_eq!(summary.entry_count, 1);
+        assert_eq!(summary.empty_response_count, 1);
+        assert!(!summary.incomplete_final_entry);
+    }
+
+    #[test]
     fn entry_count_is_bounded() {
         let entry = r#"{"request":"","request_type":"Default","response":""}"#;
         let contents = format!(
@@ -307,6 +269,22 @@ mod tests {
     }
 
     struct TemporaryRecording(PathBuf);
+
+    fn append_writer_entry(
+        contents: &mut Vec<u8>,
+        request: &str,
+        request_type: &str,
+        response: &str,
+    ) {
+        let mut line = serde_json::to_vec(&serde_json::json!({
+            "request": request,
+            "request_type": request_type,
+            "response": response,
+        }))
+        .expect("serialize production writer shape");
+        line.push(b'\n');
+        contents.extend(line);
+    }
 
     impl TemporaryRecording {
         fn new(contents: &[u8]) -> Self {
@@ -335,6 +313,26 @@ mod tests {
     }
 
     #[test]
+    fn oem_entries_preserve_order_and_reject_partial_recordings() {
+        let lines = format!("{ENTRY_WITH_RESPONSE}\n{ENTRY_WITHOUT_RESPONSE}\n");
+        let array = format!("[{ENTRY_WITH_RESPONSE},{ENTRY_WITHOUT_RESPONSE}]");
+        for input in [&lines, &array] {
+            let file = TemporaryRecording::new(input.as_bytes());
+            let entries = super::read_entries(&file.0).expect("complete recording");
+            assert_eq!(entries.len(), 2);
+            assert_eq!(entries[0].request, "0902");
+            assert_eq!(entries[1].request, "010C");
+            assert!(entries[1].response.is_empty());
+        }
+        let torn = TemporaryRecording::new(format!("{lines}{{\"request\":").as_bytes());
+        assert!(import_recording(&torn.0).unwrap().incomplete_final_entry);
+        assert!(matches!(
+            super::read_entries(&torn.0),
+            Err(RecordingImportError::Invalid)
+        ));
+    }
+
+    #[test]
     fn json_lines_recordings_are_summarized_like_arrays() {
         let lines = format!("{ENTRY_WITH_RESPONSE}\n{ENTRY_WITHOUT_RESPONSE}\n");
         let array = format!("[{ENTRY_WITH_RESPONSE},{ENTRY_WITHOUT_RESPONSE}]");
@@ -348,10 +346,27 @@ mod tests {
     #[test]
     fn json_lines_ignore_only_a_torn_final_line() {
         let torn = format!("{ENTRY_WITH_RESPONSE}\n{{\"request\":\"01");
-        assert_eq!(summarize_bytes(torn.as_bytes()).unwrap().entry_count, 1);
+        let summary = summarize_bytes(torn.as_bytes()).expect("only the EOF tail is skipped");
+        assert_eq!(summary.entry_count, 1);
+        assert!(summary.incomplete_final_entry);
         let corrupt_middle = format!("{ENTRY_WITH_RESPONSE}\nnot json\n{ENTRY_WITH_RESPONSE}\n");
         assert_eq!(
             summarize_bytes(corrupt_middle.as_bytes()),
+            Err(RecordingImportError::Invalid)
+        );
+    }
+
+    #[test]
+    fn final_valid_non_object_and_arbitrary_syntax_error_are_rejected() {
+        let valid_non_object = format!("{ENTRY_WITH_RESPONSE}\n42");
+        assert_eq!(
+            summarize_bytes(valid_non_object.as_bytes()),
+            Err(RecordingImportError::Invalid)
+        );
+
+        let syntax_error = format!("{ENTRY_WITH_RESPONSE}\n{{\"request\": }}");
+        assert_eq!(
+            summarize_bytes(syntax_error.as_bytes()),
             Err(RecordingImportError::Invalid)
         );
     }
