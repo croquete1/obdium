@@ -269,6 +269,7 @@ fn verify_bundled_translation(
         kind: CustomPidResultKind::Value,
     };
     for (unit, localized) in [
+        ("N.m", "N.m"),
         ("ratio", "relação"),
         ("mg/stroke", "mg/curso"),
         ("mins", "min"),
@@ -278,6 +279,17 @@ fn verify_bundled_translation(
             UiLanguage::PortuguesePortugal => localized,
             UiLanguage::English => unit,
         };
+        for (kind, suffix) in [
+            (OemRowKind::Value, String::new()),
+            (OemRowKind::UnverifiedValue, format!(" | {warning}")),
+        ] {
+            let sample = oem_profiles::measurement_row(kind, "ECU 1.2", "-2.50", unit);
+            if ui.invoke_oem_row_text(sample).as_str()
+                != format!("ECU 1.2: {reading} {expected_unit}{suffix}")
+            {
+                return Err(io::Error::other("OEM unit localization failed"));
+            }
+        }
         let sample = CustomPidResultRow {
             unit: unit.into(),
             ..row.clone()
@@ -292,17 +304,6 @@ fn verify_bundled_translation(
         != format!("CAN 7E8: {reading} N.m — {raw_label}: 62 F1 00 01")
     {
         return Err(io::Error::other("Custom PID localization smoke failed"));
-    }
-    for (kind, suffix) in [
-        (OemRowKind::Value, String::new()),
-        (OemRowKind::UnverifiedValue, format!(" | {warning}")),
-    ] {
-        let row = oem_profiles::row(kind, "ECU 1.2", "-2.50 N.m");
-        if ui.invoke_oem_row_text(row).as_str() != format!("ECU 1.2: {reading} N.m{suffix}") {
-            return Err(io::Error::other(
-                "OEM measurement localization smoke failed",
-            ));
-        }
     }
     if ui.get_language_index() != language.index()
         || ui.get_localization_probe().as_str() != heading
@@ -2773,9 +2774,11 @@ fn render_vehicle_scan(
             } else {
                 format!("{name} | {}", value.source)
             };
-            let text = format!("{} {}", value.value, value.unit);
             let kind = scan_measurement_kind(value.kind);
-            rows.add(&value.source, oem_profiles::row(kind, &label, &text));
+            rows.add(
+                &value.source,
+                oem_profiles::measurement_row(kind, &label, &value.value, &value.unit),
+            );
         }
     }
     ui.set_vehicle_scan_status_key(match scan.state() {

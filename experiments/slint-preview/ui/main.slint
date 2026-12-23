@@ -283,6 +283,7 @@ export struct PreferenceSummary {
 
 export struct OemRow {
     kind: OemRowKind,
+    unit: string,
     label: string,
     value: string,
 }
@@ -1225,8 +1226,10 @@ export component PreviewWindow inherits Window {
         if (row.kind == OemRowKind.definition-unavailable) {
             return row.label + " | " + @tr("The definition file is missing, changed or unsupported");
         }
-        if (row.kind == OemRowKind.unverified-value) {
-            return row.label + ": " + root.measurement-text(row.value, root.language-index) + " | " + @tr("Response length not verified");
+        if (row.kind == OemRowKind.value || row.kind == OemRowKind.unverified-value) {
+            return row.label + ": " + root.measurement-text(row.value, root.language-index)
+                + (row.unit == "" ? "" : " " + root.unit-text(row.unit))
+                + (row.kind == OemRowKind.unverified-value ? " | " + @tr("Response length not verified") : "");
         }
         if (row.kind == OemRowKind.no-value) {
             return row.label + ": " + @tr("No value reported");
@@ -1239,9 +1242,6 @@ export component PreviewWindow inherits Window {
         }
         if (row.kind == OemRowKind.truncated) {
             return @tr("More results are not shown");
-        }
-        if (row.kind == OemRowKind.value) {
-            return row.label + ": " + root.measurement-text(row.value, root.language-index);
         }
         return row.label + ": " + row.value;
     }

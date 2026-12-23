@@ -132,19 +132,26 @@ pub(crate) fn row(kind: OemRowKind, label: &str, value: &str) -> OemRow {
         kind,
         label: label.into(),
         value: value.into(),
+        unit: Default::default(),
+    }
+}
+
+pub(crate) fn measurement_row(kind: OemRowKind, label: &str, value: &str, unit: &str) -> OemRow {
+    OemRow {
+        unit: unit.into(),
+        ..row(kind, label, value)
     }
 }
 
 fn value_row(value: &OemValue, length_verified: bool) -> OemRow {
     match value.value {
         Some(number) => {
-            let text = format!("{number} {}", value.unit);
             let kind = if length_verified {
                 OemRowKind::Value
             } else {
                 OemRowKind::UnverifiedValue
             };
-            row(kind, &value.name, &text)
+            measurement_row(kind, &value.name, &number.to_string(), &value.unit)
         }
         None => row(OemRowKind::NoValue, &value.name, ""),
     }
@@ -294,7 +301,8 @@ mod tests {
                 OemRowKind::IncompleteEvidence,
             ]
         );
-        assert_eq!(rows[1].value.as_str(), "0 V");
+        assert_eq!(rows[1].value.as_str(), "0");
+        assert_eq!(rows[1].unit.as_str(), "V");
     }
 
     #[test]
