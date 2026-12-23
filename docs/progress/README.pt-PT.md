@@ -4,6 +4,8 @@
 
 ## Material de apoio
 
+- [F23.08 — Identificação parcial do veículo](f23-08-partial-identification.pt-PT.md)
+
 - [f22-accesskit-license-files](f22-accesskit-license-files/README.pt-PT.md)
 - [f22-registry-license-files](f22-registry-license-files/README.pt-PT.md)
 - [slint-chrono-jiff-candidate](slint-chrono-jiff-candidate/)

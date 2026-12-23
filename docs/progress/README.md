@@ -4,6 +4,8 @@
 
 ## Supporting material
 
+- [F23.08 — Partial vehicle identification](f23-08-partial-identification.md)
+
 - [f22-accesskit-license-files](f22-accesskit-license-files/)
 - [f22-registry-license-files](f22-registry-license-files/)
 - [slint-chrono-jiff-candidate](slint-chrono-jiff-candidate/)
