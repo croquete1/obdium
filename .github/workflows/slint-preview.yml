@@ -198,6 +198,7 @@ jobs:
       - name: Tests
         run: cargo test --locked --features test-support
       - name: Release build (no publishing)
+        id: native-build
         run: cargo build --release --locked
       - name: Check native packaging regressions
         working-directory: .
@@ -206,7 +207,7 @@ jobs:
         timeout-minutes: 5
         working-directory: .
         run: python -B scripts/ci/slint_package.py
-      - name: Verify Windows MSI image and NSIS installation
+      - name: Verify Windows NSIS installation
         if: runner.os == 'Windows'
         working-directory: .
         timeout-minutes: 10
@@ -220,7 +221,12 @@ jobs:
           }
           Expand-Archive -LiteralPath $archive -DestinationPath $toolsDir
           $env:NSIS_COMPILER = Join-Path $toolsDir 'nsis-3.13/makensis.exe'
-          python -B scripts/ci/slint_windows_install.py
+          python -B scripts/ci/slint_windows_install.py nsis
+      - name: Verify Windows MSI installation and removal
+        if: runner.os == 'Windows' && !cancelled() && steps.native-build.outcome == 'success'
+        working-directory: .
+        timeout-minutes: 10
+        run: python -B scripts/ci/slint_windows_install.py msi
       - name: Smoke test actual native window (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
