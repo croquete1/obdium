@@ -1,6 +1,6 @@
 # Histórico de execução do OBDium
 
-[Voltar ao plano](ROADMAP.md) · [Registos por entrega](progress/)
+[Voltar ao plano](ROADMAP.md) · [Registos por entrega](progress/) · [English](roadmap-history.en.md)
 
 Arquivo da secção 9 em adce734b. Os estados, bloqueios e resultados abaixo referem-se às revisões indicadas. As decisões atuais estão no plano e nos PRs correspondentes.
 

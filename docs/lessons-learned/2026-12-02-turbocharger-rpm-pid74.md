@@ -1,5 +1,7 @@
 # AUTO-019 — PID 74 turbocharger RPM and field support
 
+[Português (Portugal)](2026-12-02-turbocharger-rpm-pid74.pt-PT.md)
+
 Date: 2026-12-02. Status: REVIEW (knowledge only); runtime correction remains
 IN_PROGRESS under F03.08/F05.01, #21/#33, coordinate #96 and #26/#122.
 Priority P0 for diagnostic integrity; not a claim of vehicle safety or coverage.

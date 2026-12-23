@@ -1,6 +1,6 @@
 # Engineering lessons
 
-[Documentation](../README.md) · [Roadmap](../ROADMAP.md)
+[Português (Portugal)](README.pt-PT.md) · [Documentation](../README.md) · [Roadmap](../ROADMAP.en.md)
 
 ## 2026-12-16
 
@@ -85,3 +85,5 @@
 - [Checked PID measurements — 26 November 2026](2026-11-26-checked-pid-values.md)
 - [Freeze-frame presentation safety — 26 November 2026](2026-11-26-freeze-frame-safety.md)
 - [Absolute adapter receive deadline — 26 November 2026](2026-11-26-serial-receive-deadline.md)
+
+- [F23 catalogue and identification lessons — 2026-12-09](2026-12-09-f23-catalogue-lessons.md)

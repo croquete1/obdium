@@ -1,5 +1,7 @@
 # AUTO-022 — OEM DID provenance and false oil-life readings
 
+[Português (Portugal)](2026-12-03-oem-did-provenance.pt-PT.md)
+
 Date: 2026-12-03. Status: REVIEW (knowledge only). P0 diagnostic-integrity
 finding, F03.07/F05.01/F10.01–03; related #21/#24/#26/#33.
 Runtime mitigation and applicable vehicle/profile validation remain open.
