@@ -192,6 +192,12 @@ struct SensorSupportRow {
 
 export enum ForgetStatus { none, forgotten, failed }
 
+export struct ScanCoverage {
+    total: string,
+    matched: string,
+    generic: string,
+}
+
 export enum VehicleScanStatus {
     none,
     running,
@@ -226,6 +232,7 @@ export enum OemRowKind {
     conflicting-vin,
     warning-lamp-on,
     warning-lamp-off,
+    registry-unavailable,
     generic-no-vin,
     trouble-codes,
     ecu-heading,
@@ -440,6 +447,9 @@ export component PreviewWindow inherits Window {
     in property <VehicleScanStatus> vehicle-scan-status-key: VehicleScanStatus.none;
     in property <bool> vehicle-scan-age-present: false;
     in property <string> vehicle-scan-age-value: "";
+    in property <ScanCoverage> scan-coverage;
+    out property <string> scan-coverage-text: root.scan-coverage.total == "" ? "" :
+        @tr("ECUs detected: {} · Unique OEM matches: {} · Generic OBD only: {}", root.scan-coverage.total, root.scan-coverage.matched, root.scan-coverage.generic);
     in property <[OemRow]> vehicle-scan-rows: [];
     in-out property <bool> remember-capabilities: false;
     in-out property <bool> identify-after-connect: false;
@@ -1154,6 +1164,7 @@ export component PreviewWindow inherits Window {
         if (row.kind == OemRowKind.trouble-codes) {
             return row.value == "" ? row.label + " | " + @tr("No confirmed trouble codes reported") : row.label + " | " + @tr("Confirmed trouble codes") + ": " + row.value;
         }
+        if (row.kind == OemRowKind.registry-unavailable) { return @tr("OEM registry unavailable. Generic OBD values only."); }
         if (row.kind == OemRowKind.generic-no-vin) {
             return @tr("No VIN was reported, so no OEM profile can be selected. Generic OBD values only.");
         }
@@ -2256,6 +2267,16 @@ export component PreviewWindow inherits Window {
                         if root.capability-cache-status != "" : Text {
                             text: root.capability-cache-status;
                             wrap: word-wrap;
+                        }
+                        if root.scan-coverage-text != "" : WorkbenchResultCard {
+                            Text {
+                                text: root.scan-coverage-text;
+                                color: WorkbenchTheme.foreground;
+                                font-weight: 600;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
                         }
                         for row in root.vehicle-scan-rows : Text {
                             text: root.oem-row-text(row);

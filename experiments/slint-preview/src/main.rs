@@ -505,6 +505,40 @@ fn verify_demo_translations(ui: &PreviewWindow) -> io::Result<()> {
     Ok(())
 }
 
+fn verify_scan_coverage(ui: &PreviewWindow) -> io::Result<()> {
+    for (language, expected, unavailable) in [
+        (
+            UiLanguage::PortuguesePortugal,
+            "ECU detetadas: 2 · Correspondências OEM únicas: 1 · Apenas OBD genérico: 1",
+            "Registo OEM indisponível. Apenas valores OBD genéricos.",
+        ),
+        (
+            UiLanguage::English,
+            "ECUs detected: 2 · Unique OEM matches: 1 · Generic OBD only: 1",
+            "OEM registry unavailable. Generic OBD values only.",
+        ),
+    ] {
+        apply_ui_language(ui, language).map_err(io::Error::other)?;
+        ui.set_scan_coverage(scan_coverage(2, 1));
+        let row = oem_profiles::row(OemRowKind::RegistryUnavailable, "", "");
+        if ui.get_scan_coverage_text().as_str() != expected
+            || ui.invoke_oem_row_text(row.clone()).as_str() != unavailable
+        {
+            return Err(io::Error::other("OEM coverage translation failed"));
+        }
+        ui.set_vehicle_scan_rows(ModelRc::new(VecModel::from(vec![row])));
+        ui.set_vehicle_scan_age_present(true);
+        clear_scan_display(ui, VehicleScanStatus::None);
+        if !ui.get_scan_coverage_text().is_empty()
+            || ui.get_vehicle_scan_rows().row_count() != 0
+            || ui.get_vehicle_scan_age_present()
+        {
+            return Err(io::Error::other("Previous vehicle remained visible"));
+        }
+    }
+    Ok(())
+}
+
 fn verify_partial_scan_translations(ui: &PreviewWindow) -> io::Result<()> {
     for (language, status) in [
         (
@@ -2366,6 +2400,22 @@ impl EcuGroups {
     }
 }
 
+fn scan_coverage(total: usize, matched: usize) -> ScanCoverage {
+    ScanCoverage {
+        total: total.to_string().into(),
+        matched: matched.to_string().into(),
+        generic: (total - matched).to_string().into(),
+    }
+}
+
+fn clear_scan_display(ui: &PreviewWindow, status: VehicleScanStatus) {
+    ui.set_scan_coverage(ScanCoverage::default());
+    ui.set_vehicle_scan_rows(ModelRc::default());
+    ui.set_vehicle_scan_age_present(false);
+    ui.set_vehicle_scan_age_value("".into());
+    ui.set_vehicle_scan_status_key(status);
+}
+
 fn render_vehicle_scan(
     ui: &PreviewWindow,
     scan: &VehicleScan,
@@ -2389,20 +2439,38 @@ fn render_vehicle_scan(
     if report.vins.len() > 1 && report.vin().is_none() {
         rows.add("", oem_profiles::row(OemRowKind::ConflictingVin, "", ""));
     }
-    match (package, report.vin()) {
+    let mut matched = 0;
+    let vin = report.vin();
+    match (package, vin) {
         (Some(package), Some(vin)) => {
             for &source in &report.ecus {
                 let profile = package.select(vin, source, None);
+                matched += usize::from(profile.is_ok());
                 let ecu = diagnostic_view::source_text(source);
                 rows.add(&ecu, oem_profiles::profile_row(source, profile.as_deref()));
             }
         }
-        // Without one VIN no OEM profile can be selected: generic OBD only.
-        (_, None) if !report.ecus.is_empty() && report.vins.len() <= 1 => {
+        (None, Some(_)) if !report.ecus.is_empty() => {
+            rows.add(
+                "",
+                oem_profiles::row(OemRowKind::RegistryUnavailable, "", ""),
+            );
+        }
+        (_, None)
+            if !report.ecus.is_empty()
+                && report.vins.len() <= 1
+                && scan.state() != ScanState::Running =>
+        {
             rows.add("", oem_profiles::row(OemRowKind::GenericNoVin, "", ""));
         }
         _ => {}
     }
+    let coverage = if scan.state() == ScanState::Running || report.ecus.is_empty() {
+        ScanCoverage::default()
+    } else {
+        scan_coverage(report.ecus.len(), matched)
+    };
+    ui.set_scan_coverage(coverage);
     for row in cache_rows {
         rows.add(&row.label, row.clone());
     }
@@ -3504,6 +3572,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         verify_protocol_translations(&ui)?;
         verify_preference_translations(&ui)?;
         verify_demo_translations(&ui)?;
+        verify_scan_coverage(&ui)?;
         verify_partial_scan_translations(&ui)?;
         verify_forget_status_translations(&ui)?;
         verify_bundled_status_translations(&ui)?;
@@ -4277,7 +4346,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // Never show the memory comparison of a previous vehicle.
                 callback_cache_rows.borrow_mut().clear();
                 ui.set_forget_status(ForgetStatus::None);
-                ui.set_vehicle_scan_status_key(VehicleScanStatus::Running);
+                clear_scan_display(&ui, VehicleScanStatus::Running);
             }
             Err(error) => ui.set_native_status_key(session_error_status(error)),
         }
@@ -4369,6 +4438,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // notice is only set when a connection completes, so this runs once.
         let just_connected = native_changed
             && timer_native.borrow().notice() == DiagnosticSessionNotice::ConnectedNeedsProbe;
+        if just_connected && vehicle_scan.borrow().state() != ScanState::Running {
+            *vehicle_scan.borrow_mut() = VehicleScan::default();
+            cache_rows.borrow_mut().clear();
+            ui.set_forget_status(ForgetStatus::None);
+            clear_scan_display(&ui, VehicleScanStatus::None);
+        }
         if just_connected
             && ui.get_identify_after_connect()
             && vehicle_scan.borrow().state() != ScanState::Running
@@ -4379,7 +4454,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if started.is_ok() {
                 cache_rows.borrow_mut().clear();
                 ui.set_forget_status(ForgetStatus::None);
-                ui.set_vehicle_scan_status_key(VehicleScanStatus::Running);
+                clear_scan_display(&ui, VehicleScanStatus::Running);
             }
         }
         let scan_advanced = vehicle_scan

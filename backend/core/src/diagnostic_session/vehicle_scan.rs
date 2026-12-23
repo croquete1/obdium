@@ -535,6 +535,61 @@ mod tests {
     }
 
     #[test]
+    fn simulated_scan_matches_only_the_responder_with_sufficient_evidence() {
+        use crate::oem_offline::OemPackage;
+        use crate::oem_registry::RegistryError;
+        let profile = |id: &str, response: &str, version: &str| {
+            serde_json::json!({
+                "id": id, "source": "synthetic", "revision": "1", "license": "GPL-3.0",
+                "sha256": "0".repeat(64), "vins": [{"patterns": ["TSTZZZAB?????????"]}],
+                "ecus": [{"request": "7E0", "response": response, "software": [version]}]
+            })
+        };
+        let registry = serde_json::json!({"version": 1, "profiles": [
+            profile("engine", "7E8", "*"), profile("gearbox", "7E9", "0100")
+        ]});
+        let package = OemPackage::new(&serde_json::to_vec(&registry).unwrap(), Vec::new()).unwrap();
+        let (mut session, requests) = simulated_session(false, "7E8 06 41 01 00 01 01 00", true);
+        let mut scan = VehicleScan::default();
+        let now = Instant::now();
+        scan.start(&mut session, now).unwrap();
+        for _ in 0..20 {
+            session.poll();
+            scan.advance(&mut session, now);
+        }
+        assert_eq!(scan.state(), ScanState::Complete);
+        let report = scan.report();
+        let vin = report.vin().unwrap();
+        assert_eq!(report.ecus, [ECU, EcuSource::Can11(0x7e9)]);
+        assert_eq!(package.select(vin, report.ecus[0], None), Ok("engine"));
+        assert_eq!(
+            package.select(vin, report.ecus[1], None),
+            Err(RegistryError::IncompleteEvidence)
+        );
+        assert_eq!(
+            package.select(vin, report.ecus[1], Some("0100")),
+            Ok("gearbox")
+        );
+        assert_eq!(
+            package.select(vin, EcuSource::Can11(0x7ea), None),
+            Err(RegistryError::NotFound)
+        );
+        assert_eq!(
+            *requests.borrow(),
+            [
+                "probe",
+                "vin",
+                "probe",
+                "readiness",
+                "probe",
+                "live",
+                "probe",
+                "live"
+            ]
+        );
+    }
+
+    #[test]
     fn scan_preserves_missing_ecus_alongside_valid_replies() {
         let (mut session, _) = simulated_session(false, "7E8 06 41 01 81 01 01 00", true);
         let mut scan = VehicleScan::default();

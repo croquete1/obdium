@@ -1234,3 +1234,9 @@ msgstr "{}: sem resposta ao pedido de códigos de avaria confirmados"
 
 msgid "Identification finished with partial results. Some ECU replies are missing."
 msgstr "Identificação concluída com resultados parciais. Faltam respostas de algumas ECU."
+
+msgid "ECUs detected: {} · Unique OEM matches: {} · Generic OBD only: {}"
+msgstr "ECU detetadas: {} · Correspondências OEM únicas: {} · Apenas OBD genérico: {}"
+
+msgid "OEM registry unavailable. Generic OBD values only."
+msgstr "Registo OEM indisponível. Apenas valores OBD genéricos."
