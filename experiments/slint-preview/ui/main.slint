@@ -606,6 +606,7 @@ export component PreviewWindow inherits Window {
     out property <string> live-range-zero: root.live-trends.length > 0 ? chart-range(root.live-trends[0]) : "";
     out property <string> live-trend-zero: root.live-trends.length > 0 ? live-trend-summary(root.live-trends[0]) : "";
     in property <bool> native-dtc-result-present: false;
+    out property <[string]> dtc-categories: [@tr("Select a DTC category"), @tr("Confirmed"), @tr("Pending"), @tr("Permanent")];
     in property <int> native-dtc-service-index: -1;
     in property <[DtcResultRow]> native-dtc-rows;
     in property <bool> native-dtc-age-present: false;
@@ -2151,7 +2152,7 @@ export component PreviewWindow inherits Window {
                             spacing: 8px;
                             dtc-choice := ComboBox {
                                 preferred-height: WorkbenchTheme.control-height;
-                                model: [@tr("Select DTC category"), @tr("Confirmed"), @tr("Pending"), @tr("Permanent")];
+                                model: root.dtc-categories;
                                 current-index: 0;
                                 enabled: (root.workbench-page == 2) && (root.dtc-read-available);
                                 accessible-role: combobox;
@@ -2540,7 +2541,7 @@ export component PreviewWindow inherits Window {
                         if root.demo-active : ComboBox {
                             preferred-height: WorkbenchTheme.control-height;
                             enabled: root.workbench-page == 4;
-                            model: [@tr("Select a DTC category"), @tr("Confirmed"), @tr("Pending"), @tr("Permanent")];
+                            model: root.dtc-categories;
                             current-index: 0;
                             accessible-role: combobox;
                             accessible-label: @tr("Recorded DTC category");
