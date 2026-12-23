@@ -254,7 +254,7 @@ test("a chart redraw failure cannot interrupt disconnect cleanup", () => {
   }
 });
 
-for (const stage of ["selection", "tick", "resize", "disconnect", "pending", "disposed"]) {
+for (const stage of ["selection", "tick", "resize", "disconnect", "pending", "disposed", "listener"]) {
   test(`chart failure during ${stage} isolates the failed canvas and releases tracking`, async () => {
     const read = file => readFileSync(new URL("../scripts/" + file, import.meta.url), "utf8");
     const bootstrap = read("bootstrap.js");
@@ -264,6 +264,7 @@ for (const stage of ["selection", "tick", "resize", "disconnect", "pending", "di
     const listeners = new Set();
     let resize;
     let fail = false;
+    let failListener = false;
     const window = {
       connected: true,
       __TAURI__: { event: {} },
@@ -299,6 +300,10 @@ for (const stage of ["selection", "tick", "resize", "disconnect", "pending", "di
         },
       },
       listen: async (_, callback) => {
+        if (failListener) {
+          failListener = false;
+          throw new Error("event listener unavailable");
+        }
         listeners.add(callback);
         return () => listeners.delete(callback);
       },
@@ -314,6 +319,7 @@ for (const stage of ["selection", "tick", "resize", "disconnect", "pending", "di
     const failed = window.charts.chart1;
     await context.track("chart2", "RPM", "rpm");
     fail = stage === "selection";
+    failListener = stage === "listener";
     const registration = context.track("chart1", "RPM", "rpm");
     if (stage === "pending") {
       fail = true;
