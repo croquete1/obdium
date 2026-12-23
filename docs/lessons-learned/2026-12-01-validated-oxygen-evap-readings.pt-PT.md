@@ -1,0 +1,14 @@
+# Leituras de sondas de oxigénio de banda estreita — 2026-12-01
+
+[English](2026-12-01-validated-oxygen-evap-readings.md)
+
+Parte de #21 / #33, AUTO-012. A correção foi adaptada ao módulo canónico de PID `backend/core` durante a sincronização do PR #95 com a `main` atual.
+
+Fontes — [J1979 PID listing](https://www.dashlogic.com/docs/technical/obdii_pids), [CSS Electronics PID table](https://www.csselectronics.com/pages/obd2-pid-table-on-board-diagnostics-j1979). Apenas dados sintéticos de regressão, sem código de terceiros ou dados de veículos.
+
+- Os PID 14–1B do modo 01 devolvem a tensão da sonda de oxigénio de banda estreita e a correção de combustível a curto prazo. Quando a correção é `FF`, preservar a tensão válida e indicar correção indisponível. Exigir serviço positivo, PID e comprimento exatos. Não aplicar esta sentinela a PID sem relação.
+- Quatro regressões abrangem o analisador real, a sentinela da correção, zero válido e limites, dados malformados ou parciais e as oito posições de PID.
+- O sinal do PID 32 EVAP fica fora da correção. Manter a questão aberta até existir evidência normativa ou dados de teste verificados que fundamentem o descodificador. Esta alteração não conclui F03.08.
+- Sem alterações às dependências de execução, comandos do veículo, transporte, interface ou persistência. A validação exata dos dados não comprova a origem na ECU e sessão. As limitações gerais do analisador e da apresentação continuam em #21.
+- A escala de banda larga do PID 4F, os modos 06/09, o preenchimento ISO-TP e a reinicialização e atualidade dos dados continuam separados.
+- A correção da sonda foi validada no SHA `3729abecaa7be5ba98c76c3e0a8f845f66828bfc` contra `main` `6da4000c417db8290e77d095f80a881548b79fd3`. Em Windows, `cargo test --locked --manifest-path backend/Cargo.toml --quiet` passou (566 testes do núcleo, 41 da aplicação). Clippy estrito, Rust format, House Rules e `git diff --check` passaram. A proposta sincronizada `6ecc0aa848f2f11149a63f7d98d7e3568165d852` passou depois nas verificações da revisão exata [CI](https://github.com/croquete1/obdium/actions/runs/50455922964), [Headless core](https://github.com/croquete1/obdium/actions/runs/50455922972), [House Rules, attempt 2](https://github.com/croquete1/obdium/actions/runs/50455922968/attempts/2), [Rust format](https://github.com/croquete1/obdium/actions/runs/50455922975), [Slint preview](https://github.com/croquete1/obdium/actions/runs/50455922970) e [Linux package installation](https://github.com/croquete1/obdium/actions/runs/50455923142). [Main push evidence](https://github.com/croquete1/obdium/actions/runs/50455923148) confirmou as execuções de envio da base atual. Este registo refere-se à proposta de código. Cada commit documental posterior exige verificações próprias na revisão exata antes da integração.
