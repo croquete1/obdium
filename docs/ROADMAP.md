@@ -138,6 +138,51 @@ Possível workspace Rust: `obd-core`, `obd-protocols`, `obd-transport`, `obd-dia
 
 **Estados:** TODO / IN_PROGRESS / REVIEW / BLOCKED / DONE. Todos os itens abaixo começam TODO. P0 primeiro; P1 após motor fiável; P2 extensões. Um item só fecha com critérios de aceitação, PR e evidências. IDs estáveis para futuras issues; dependências entre fases indicadas.
 
+### Caruspex — prioridades e critérios de aceitação
+
+[Issue #260](https://github.com/croquete1/obdium/issues/260) · Referência fixa [Caruspex 97115b6a](https://github.com/SenseiIssei/Caruspex/tree/97115b6ab43f94383686fbc4d403c981ad47bf1c). **TODO** para os incrementos abaixo. A ordem indica o que avaliar primeiro dentro de cada prioridade. O trabalho e a evidência ficam nos IDs indicados. Mantêm-se os estados, dependências e prioridades originais, incluindo F01 e F22. Não se cria outro catálogo, motor de diagnóstico ou fila de implementação.
+
+**Antes de reutilizar qualquer recurso (F01.05, F10.02).** Consultar a [licença do projeto](https://github.com/SenseiIssei/Caruspex/blob/97115b6ab43f94383686fbc4d403c981ad47bf1c/LICENSE) e os [avisos de terceiros](https://github.com/SenseiIssei/Caruspex/blob/97115b6ab43f94383686fbc4d403c981ad47bf1c/THIRD_PARTY_NOTICES.md). Registar por ficheiro ou conjunto homogéneo a origem primária, revisão, hash, autoria, transformações, licença, compatibilidade com GPL-3.0 e condições de distribuição. Documentar a decisão e a revisão.
+
+- Código e testes MIT confirmados individualmente podem ser candidatos com preservação dos avisos e da licença. Preferir casos sintéticos próprios e validar resultados por fontes independentes.
+- Avaliar separadamente OBDb e adaptações CC BY-SA 4.0, incluindo atribuição, indicação de alterações e partilha nos mesmos termos. Verificar também cada contribuição OVMS, evDash, opendbc, DBC, texto DTC, tradução, fonte, imagem e dado OEM. **BLOCKED** para inclusão enquanto faltarem direitos ou obrigações por resolver. Usar alternativas originais quando necessário.
+- Reconciliar dados e descodificadores com [#13](https://github.com/croquete1/obdium/pull/13) e descoberta com [#161](https://github.com/croquete1/obdium/issues/161) e [#162](https://github.com/croquete1/obdium/pull/162). F14–F21 e F23 são propostas. Confirmar o diff integrado antes de reclamar lacunas. As referências a PRs indicam sobreposição, sem presumir aceitação.
+
+#### P0 — provar a fiabilidade antes de otimizar
+
+| Ordem e destino | Incremento | Evidência para aceitar |
+| --- | --- | --- |
+| 1 · F02.02–04 | Estender o transporte simulado com relógio virtual, ELM/STN, custo por byte e baud rate, reset, atrasos por ECU, intervalos ISO-TP e prompt. Reutilizar o replay de #133 e #154 quando disponível. | Repetir a mesma sequência com respostas imediatas, tardias, truncadas, NO DATA, saturação e quebra de ligação. Comparar comandos, tempos virtuais e eventos publicados. Zero dados da sessão anterior após reconexão. |
+| 2 · F03.01–03, F03.05, F03.07 | Separar firmware anunciado, comportamento observado, protocolo confirmado e inventário por ECU no núcleo Rust de #99. Correlacionar erros com #118–122 e #125. | Simular versões contraditórias, resposta negativa, eco e várias origens. Conservar resultados parciais por serviço, origem e instante. Não inferir autenticidade nem ausência de módulo por silêncio. |
+| 3 · F03.04, F08.03, F01.03 | Medir pedidos individuais antes de avaliar agrupamento, frequência por PID e contagem aprendida de respostas em leituras suportadas. Invalidar a aprendizagem ao mudar configuração ou sessão. | Comparar pedidos, latência mediana e p95, amostras válidas por segundo, CPU e memória com a mesma carga. Injetar uma ECU tardia ou adicional e adaptadores que rejeitam ou truncam pedidos. Exigir equivalência de origens, valores e erros. Desativar a otimização se não for possível garantir completude. |
+
+Referências para os ensaios — [simulação série](https://github.com/SenseiIssei/Caruspex/blob/97115b6ab43f94383686fbc4d403c981ad47bf1c/crates/caruspex-demo/src/serial_sim.rs), [testes de contagem](https://github.com/SenseiIssei/Caruspex/blob/97115b6ab43f94383686fbc4d403c981ad47bf1c/crates/caruspex-link/tests/count_hint.rs) e [medições reproduzíveis](https://github.com/SenseiIssei/Caruspex/blob/97115b6ab43f94383686fbc4d403c981ad47bf1c/docs/performance.md).
+
+#### P1 — tornar os resultados úteis e verificáveis
+
+| Ordem e destino | Incremento | Evidência para aceitar |
+| --- | --- | --- |
+| 4 · F03.05.09–11, F06.01–05 | Assistente Slint com capacidades observadas, latência, estabilidade e modo compatível para ELM/STN, USB, SPP, BLE e TCP. | Mostrar o que foi testado, desconhecido ou recusado. Medir sucesso sobre total de tentativas. Confirmar cancelamento e recuperação sem alterações persistentes no adaptador. |
+| 5 · F09.01–03, F12.02 | Relacionar VIN/vPIC, geração, ano, motor, transmissão, ficha OBD e dimensões com o catálogo local. Gerar um relatório de cobertura por região, fonte e versão. | Publicar denominadores, lacunas e conflitos. Distinguir presença no catálogo, descodificação simulada e compatibilidade física. Com VIN ambíguo manter diagnóstico genérico (#113, #168). |
+| 6 · F04.01–05, F05.02–06, F08.07 | Regras offline explicáveis para DTC, Freeze Frame (#258/#259), readiness (#102), ciclos de condução, Mode 06 e séries temporais. Correlacionar falhas de combustão, correções por banco, lambda, catalisador, MAF/MAP, refrigeração e tensão de 12 V. | Cada hipótese mostra fontes, condições, unidades, instante, limitações e próxima verificação. Testar dados contraditórios, expirados e ausentes. Abster-se quando insuficientes. Nenhuma conclusão automática sobre peça avariada, circulação segura ou aprovação legal. |
+| 7 · F09.04–06 | Inspeção de usados e relatório de oficina antes/depois. Confrontar VIN, quilometragens, distância e ciclos desde limpeza, permanentes, monitores, bateria e módulos não lidos. | PDF local PT-PT/EN com Unicode, paginação, gráficos, observações, âmbito e anonimização verificável. Testar módulos substituídos e fontes ausentes. Divergência não prova fraude ou limpeza intencional. |
+| 8 · F08.04–07, F12.01 | Analisar viagens, ralenti, consumo, custo estimado, eficiência e tendências sobre as mesmas gravações limitadas de #253. Partilhar cálculos entre UI, exportação e CLI. | Reproduzir perdas de amostras e mudanças de unidades. Excluir intervalos inválidos, explicitar preço e pressupostos e comparar totais em replay, JSON e CSV. |
+
+#### P2 — extensões condicionadas à cobertura comprovada
+
+| Ordem e destino | Incremento | Evidência para aceitar |
+| --- | --- | --- |
+| 9 · F10.01–04, F10.06 | Associar perfis OBDb, ODX e DDT ao registo existente (#156, #160, #166, #167). Inventariar módulos por perfil exato. Avaliar OBDonUDS separadamente. | Rejeitar fórmulas sem limites, perfis incompatíveis e endereços ambíguos. Testar primeiro gravações sintéticas. Nenhum perfil importado autoriza tráfego por si só. |
+| 10 · F10.05, F09.04 | Diesel e híbridos/EV. Correlacionar DPF, EGR, SCR, turbo e EGT com #150/#151. Apresentar SoC, SoH reportado, capacidade, potência, temperaturas, tensões e dispersão por célula, contadores e evolução da bateria. | Validar escala, sinal, unidade e condições por variante. Separar medições, estimativas e valores do BMS. Com células em falta indicar cobertura parcial e impedir conclusões globais indevidas. |
+| 11 · F06, F10.03, F12.04 | Avaliar DoIP com #165, SocketCAN, SLCAN, BMW ENET, KKL/KWP1281, VAG TP 2.0 e J2534. Para drivers Windows de 32 bits avaliar processo isolado, origem verificada e IPC restrito. | Matriz por transporte, protocolo, serviço, adaptador, firmware e SO. Testar falhas do driver, limites e desconexão. Exigir revisão específica antes de carregar código nativo externo. |
+| 12 · F08.06, F10.01–02 | Descodificar sinais CAN passivos em gravações com DBC autorizados, incluindo perfis EV. | Validar identificadores 11/29 bits, multiplexagem, ordem dos bytes, limites e sobreposições. Demonstrar reprodução sem abrir transporte físico nem transmitir. |
+| 13 · F07, F22.05–06 | Vista Slint original da topologia, ficha e localização aproximada dos módulos, com acesso ao diagnóstico por ECU. | Distinguir localização documentada de ilustração. Oferecer lista equivalente, teclado, leitor de ecrã, texto PT-PT/EN e estados independentes da cor. |
+| 14 · F10.04, F12.04 | Estudar pesados J1939 em âmbito próprio, com DM1/DM2, SPN/FMI, origem, transporte multipacote e histórico de frota. | Começar com replay passivo de várias origens e pacotes incompletos. Exigir decisão de âmbito e validação específica antes de suporte físico. |
+
+**Última prioridade, fora do compromisso de entrega** — avaliar em F08.06 se há valor num simulador mecânico educativo para comparar gravações com um modelo documentado. Exigir decisão de âmbito, pressupostos, erro medido e execução offline sem acesso ao transporte, escrita ou mapas de ECU.
+
+**Aceitação transversal** — usar os contratos de sessão e cancelamento do núcleo Rust. Limitar a descoberta a leituras autorizadas, com lista explícita de serviços, destinos e parâmetros, prazos e limites de recursos. Excluir comandos sensíveis de descoberta, repetição e recuperação. Preservar F11 separado. Testar com dados sintéticos e negativos em Windows/Linux. Qualquer validação física exigida por F03.05.12 ou F12.04 fica **BLOCKED** até evidência humana autorizada em condições seguras. Não publicar identificadores ou capturas pessoais.
+
 ### F01 — Fundação, CI/CD e segurança (P0)
 Dependências: nenhuma. Erros 008,011–013,017,026,029.
 - [ ] F01.01 Registar upstream SHA, fork completo, remotes, licença e estratégia de sincronização; não reescrever histórico.
