@@ -44,8 +44,10 @@ class SlintDiagnosticPresentationTests(unittest.TestCase):
         self.assertEqual(self.ui.count("text: root.rpm-text;"), 1)
 
     def test_shared_form_labels_and_restore_gate(self):
-        for label in ("Appearance", "Language"):
-            self.assertIn(f'label: @tr("{label}");', self.ui)
+        self.assertIn('label: @tr("Appearance");', self.ui)
+        self.assertIn('out property <string> language-label: @tr("Language");', self.ui)
+        self.assertIn('text: root.chart-range(trend);', self.ui)
+        self.assertIn('text: root.native-dtc-age-description;', self.ui)
         self.assertIn("root.preferences-backup-available && root.restore-preferences-confirmed", self.ui)
         self.assertIn('accessible-label: @tr("I understand that restoring replaces the current preference snapshot");', self.ui)
 

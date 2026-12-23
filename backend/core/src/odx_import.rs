@@ -124,8 +124,8 @@ impl Node {
     }
 }
 
-// These fields are read through single-value accessors. Repeated ODX lists,
-// including UNIT-REF under UNIT-REFS and CODED-VALUE under CODED-VALUES, are excluded.
+// These fields are read through single-value accessors. List members are
+// exempted only under their ODX list container.
 fn is_singleton_child(parent: &str, name: &str) -> bool {
     if matches!(
         (parent, name),
@@ -873,42 +873,14 @@ fn extract(
 }
 
 #[cfg(test)]
-pub(crate) use tests::DOCUMENT as SYNTHETIC_DOCUMENT;
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Write;
 
-    pub(crate) const DOCUMENT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
-<ODX xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="odx.xsd">
-<DIAG-LAYER-CONTAINER ID="C"><BASE-VARIANTS><BASE-VARIANT ID="L">
-<SHORT-NAME>Synthetic</SHORT-NAME>
-<DIAG-DATA-DICTIONARY-SPEC><DATA-OBJECT-PROPS><DATA-OBJECT-PROP ID="DOP">
-<COMPU-METHOD><CATEGORY>LINEAR</CATEGORY><COMPU-INTERNAL-TO-PHYS><COMPU-SCALES><COMPU-SCALE>
-<COMPU-RATIONAL-COEFFS><COMPU-NUMERATOR><V>-400</V><V>1</V></COMPU-NUMERATOR>
-<COMPU-DENOMINATOR><V>10</V></COMPU-DENOMINATOR></COMPU-RATIONAL-COEFFS>
-</COMPU-SCALE></COMPU-SCALES></COMPU-INTERNAL-TO-PHYS></COMPU-METHOD>
-<DIAG-CODED-TYPE BASE-DATA-TYPE="A_UINT32" xsi:type="STANDARD-LENGTH-TYPE"><BIT-LENGTH>16</BIT-LENGTH></DIAG-CODED-TYPE>
-<INTERNAL-CONSTR><UPPER-LIMIT INTERVAL-TYPE="OPEN">65535</UPPER-LIMIT></INTERNAL-CONSTR>
-<UNIT-REF ID-REF="U"/></DATA-OBJECT-PROP></DATA-OBJECT-PROPS>
-<UNIT-SPEC><UNITS><UNIT ID="U"><DISPLAY-NAME>&#176;C</DISPLAY-NAME></UNIT></UNITS></UNIT-SPEC>
-</DIAG-DATA-DICTIONARY-SPEC>
-<DIAG-COMMS><DIAG-SERVICE ID="S"><SHORT-NAME>Read_Temperature</SHORT-NAME><REQUEST-REF ID-REF="RQ"/>
-<POS-RESPONSE-REFS><POS-RESPONSE-REF ID-REF="PR"/></POS-RESPONSE-REFS></DIAG-SERVICE></DIAG-COMMS>
-<REQUESTS><REQUEST ID="RQ"><PARAMS>
-<PARAM xsi:type="CODED-CONST"><BYTE-POSITION>0</BYTE-POSITION><CODED-VALUE>34</CODED-VALUE>
-<DIAG-CODED-TYPE><BIT-LENGTH>8</BIT-LENGTH></DIAG-CODED-TYPE></PARAM>
-<PARAM xsi:type="CODED-CONST"><BYTE-POSITION>1</BYTE-POSITION><CODED-VALUE>4660</CODED-VALUE>
-<DIAG-CODED-TYPE><BIT-LENGTH>16</BIT-LENGTH></DIAG-CODED-TYPE></PARAM>
-</PARAMS></REQUEST></REQUESTS>
-<POS-RESPONSES><POS-RESPONSE ID="PR"><PARAMS>
-<PARAM xsi:type="CODED-CONST"><BYTE-POSITION>0</BYTE-POSITION><CODED-VALUE>98</CODED-VALUE>
-<DIAG-CODED-TYPE><BIT-LENGTH>8</BIT-LENGTH></DIAG-CODED-TYPE></PARAM>
-<PARAM xsi:type="MATCHING-REQUEST-PARAM"><BYTE-POSITION>1</BYTE-POSITION><REQUEST-BYTE-POS>1</REQUEST-BYTE-POS><BYTE-LENGTH>2</BYTE-LENGTH></PARAM>
-<PARAM xsi:type="VALUE"><SHORT-NAME>Temperature</SHORT-NAME><BYTE-POSITION>3</BYTE-POSITION><DOP-REF ID-REF="DOP"/></PARAM>
-</PARAMS></POS-RESPONSE></POS-RESPONSES>
-</BASE-VARIANT></BASE-VARIANTS></DIAG-LAYER-CONTAINER></ODX>"#;
+    fn document() -> String {
+        include_str!("../../../tests/fixtures/odx/synthetic-positive-read.odx-d")
+            .replace("\r\n", "\n")
+    }
 
     fn select(xml: &str) -> OdxSelection {
         OdxDocument::parse(xml)
@@ -918,15 +890,17 @@ mod tests {
     }
 
     fn changed(from: &str, to: &str) -> String {
-        assert!(DOCUMENT.contains(from), "{from}");
-        DOCUMENT.replacen(from, to, 1)
+        let document = document();
+        assert!(document.contains(from), "{from}");
+        document.replacen(from, to, 1)
     }
 
     #[test]
     fn imports_one_scaled_read_with_its_exact_layout() {
-        let document = OdxDocument::parse(DOCUMENT).unwrap();
+        let xml = document();
+        let document = OdxDocument::parse(&xml).unwrap();
         assert_eq!(document.layer_names(), ["Synthetic"]);
-        let selection = select(DOCUMENT);
+        let selection = select(&xml);
         assert!(!selection.reads.is_empty(), "{:?}", selection.rejected);
         assert!(selection.rejected.is_empty());
         let read = &selection.reads[0];
@@ -1027,8 +1001,8 @@ mod tests {
         }
 
         for document in [
-            format!("unexpected text{DOCUMENT}"),
-            format!("{DOCUMENT}unexpected text"),
+            format!("unexpected text{}", document()),
+            format!("{}unexpected text", document()),
         ] {
             assert_eq!(
                 OdxDocument::parse(&document).unwrap_err(),
@@ -1038,8 +1012,21 @@ mod tests {
     }
 
     #[test]
+    fn xml_accepts_repeated_members_only_inside_odx_list_containers() {
+        let valid = r#"<ODX><UNIT-REFS><UNIT-REF ID-REF="a"/><UNIT-REF ID-REF="b"/></UNIT-REFS><CODED-VALUES><CODED-VALUE>1</CODED-VALUE><CODED-VALUE>2</CODED-VALUE></CODED-VALUES></ODX>"#;
+        assert!(parse_xml(valid).is_ok());
+
+        for invalid in [
+            r#"<ODX><WRAPPER><UNIT-REF ID-REF="a"/><UNIT-REF ID-REF="b"/></WRAPPER></ODX>"#,
+            r#"<ODX><WRAPPER><CODED-VALUE>1</CODED-VALUE><CODED-VALUE>2</CODED-VALUE></WRAPPER></ODX>"#,
+        ] {
+            assert!(matches!(parse_xml(invalid), Err(OdxError::InvalidXml)));
+        }
+    }
+
+    #[test]
     fn declared_limits_and_negative_responses_are_errors() {
-        let selection = select(DOCUMENT);
+        let selection = select(&document());
         let read = &selection.reads[0];
         assert_eq!(
             read.decode(&[0x62, 0x12, 0x34, 0xff, 0xff]),
@@ -1136,10 +1123,11 @@ mod tests {
         let name = b"synthetic.odx-d";
         let mut encoder =
             flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
-        encoder.write_all(DOCUMENT.as_bytes()).unwrap();
+        let document = document();
+        encoder.write_all(document.as_bytes()).unwrap();
         let data = encoder.finish().unwrap();
         let mut crc = flate2::Crc::new();
-        crc.update(DOCUMENT.as_bytes());
+        crc.update(document.as_bytes());
 
         // Fields shared by the local and central headers, from flags onwards.
         let mut shared = vec![0, 0, 8, 0, 0, 0, 0, 0];
@@ -1244,16 +1232,31 @@ mod tests {
     }
 
     #[test]
-    fn reads_documents_from_a_compressed_archive() {
-        let documents = pdx_documents(&pdx(DOCUMENT.len())).unwrap();
+    fn licensed_positive_pdx_fixture_decodes_expected_value() {
+        let archive = include_bytes!("../../../tests/fixtures/odx/synthetic-positive-read.pdx");
+        let documents = pdx_documents(archive).unwrap();
         assert_eq!(documents.len(), 1);
-        assert_eq!(documents[0].0, "synthetic.odx-d");
-        assert_eq!(select(&documents[0].1).reads.len(), 1);
+        let (name, xml) = &documents[0];
+        assert_eq!(name, "synthetic-positive-read.odx-d");
+        assert_eq!(xml.as_str(), document());
+
+        let selection = select(xml);
+        assert!(selection.rejected.is_empty(), "{:?}", selection.rejected);
+        let [read] = selection.reads.as_slice() else {
+            panic!("expected one supported positive read");
+        };
+        assert_eq!((read.did, read.response_bytes), (0x1234, 5));
+
+        let decoded = read.decode(&[0x62, 0x12, 0x34, 0x02, 0x58]).unwrap();
+        assert_eq!(decoded.len(), 1);
+        assert_eq!(decoded[0].name, "Temperature");
+        assert_eq!(decoded[0].unit, "\u{b0}C");
+        assert_eq!(decoded[0].value, 20.0);
     }
 
     #[test]
     fn inconsistent_archive_headers_are_rejected() {
-        let archive = pdx(DOCUMENT.len());
+        let archive = pdx(document().len());
         let end = archive.len() - 22;
         let central = little(&archive, end + 16, 4).unwrap();
         for (at, value) in [
@@ -1289,7 +1292,7 @@ mod tests {
             pdx_documents(&pdx(MAX_DOCUMENT_BYTES + 1)),
             Err(OdxError::TooLarge)
         );
-        let archive = pdx(DOCUMENT.len());
+        let archive = pdx(document().len());
         for length in 0..archive.len() {
             assert!(pdx_documents(&archive[..length]).is_err());
         }

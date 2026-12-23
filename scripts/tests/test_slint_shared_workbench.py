@@ -37,10 +37,11 @@ class SlintSharedWorkbenchTests(unittest.TestCase):
             "Host serial baud rate",
             "Vehicle-side OBD protocol",
             "Appearance",
-            "Language",
         ):
             self.assertRegex(self.ui, rf'WorkbenchFormField \{{\s*label: @tr\("{re.escape(label)}"\);')
             self.assertIn(f'accessible-label: @tr("{label}");', self.ui)
+        self.assertRegex(self.ui, r'WorkbenchFormField \{\s*label: root\.language-label;')
+        self.assertIn('accessible-label: root.language-label;', self.ui)
         self.assertIn("baud-choice.current-index, protocol-choice.current-index", self.ui)
 
     def test_chart_preserves_two_paths_and_original_normalized_geometry(self):

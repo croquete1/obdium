@@ -37,4 +37,14 @@ done
 jq 'del(.packages[0].dependencies[0].target)' "$tmp/native" > "$tmp/bad"
 reject "$tmp/desktop" "$tmp/core" "$tmp/bad"
 reject "$tmp/desktop" "$tmp/core" "$tmp/missing"
+# Missing dependency kind is not equivalent to explicit null.
+jq 'del(.packages[0].dependencies[0].kind)' "$tmp/native" > "$tmp/bad"
+reject "$tmp/desktop" "$tmp/core" "$tmp/bad"
+# jq iterates objects as well as arrays; metadata collections must be arrays.
+jq '.packages[0].dependencies |= {dep: .[0]}' "$tmp/native" > "$tmp/bad"
+reject "$tmp/desktop" "$tmp/core" "$tmp/bad"
+jq '.packages[0].targets |= {lib: .[0]}' "$tmp/desktop" > "$tmp/bad"
+reject "$tmp/bad" "$tmp/core" "$tmp/native"
+jq '.packages[0].targets |= {lib: .[0]}' "$tmp/core" > "$tmp/bad"
+reject "$tmp/desktop" "$tmp/bad" "$tmp/native"
 echo 'Core source positive and negative controls passed'

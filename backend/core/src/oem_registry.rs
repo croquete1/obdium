@@ -776,7 +776,7 @@ mod tests {
 
     #[test]
     fn odx_profile_decodes_its_registered_layer() {
-        let document = crate::odx_import::SYNTHETIC_DOCUMENT;
+        let document = include_str!("../../../tests/fixtures/odx/synthetic-positive-read.odx-d");
         let mut odx = profile("odx");
         odx["sha256"] = json!(sha256_hex(document.as_bytes()));
         odx["format"] = json!({"odx": {"layer": "Synthetic"}});

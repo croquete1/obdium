@@ -285,6 +285,7 @@ export struct OemRow {
 }
 
 export enum DemoReading { unavailable, pending, timeout, invalid-clock, stale, no-data, invalid, source-timeout, disconnected, unsupported, failed, rpm }
+export enum CleanupPhase { none, disconnecting, stopping, closed }
 
 export enum UiStatus {
     none,
@@ -343,7 +344,6 @@ export enum UiStatus {
     native-failure-stale-response,
     native-capability-probe-required,
     native-shutdown-retrying,
-    native-shutdown-stopping,
     port-not-scanned,
     port-scanning,
     port-start-failed,
@@ -484,8 +484,8 @@ export component PreviewWindow inherits Window {
     in property <string> native-status-expected: "";
     // True only after shutdown was observed (phase Disconnected); failures
     // must not claim a closed session while cleanup is still running.
-    in property <bool> native-session-closed: false;
-    out property <string> native-status: native-status-text(root.native-status-key, root.native-status-source, root.native-status-code, root.native-status-expected, root.native-session-closed);
+    in property <CleanupPhase> cleanup-phase: CleanupPhase.none;
+    out property <string> native-status: native-status-text(root.native-status-key, root.native-status-source, root.native-status-code, root.native-status-expected) + cleanup-text(root.cleanup-phase);
     in property <bool> native-active: false;
     in property <bool> connection-ready: false;
     in property <bool> probe-available: false;
@@ -672,6 +672,7 @@ export component PreviewWindow inherits Window {
     in-out property <int> language-index: 0;
     in property <UiStatus> language-status-key: UiStatus.none;
     out property <string> language-status: language-status-text(root.language-status-key);
+    out property <string> language-label: @tr("Language");
     out property <string> localization-probe: @tr("Native desktop migration preview");
 
     pure function dtc-heading-text(service-index: int) -> string {
@@ -1264,7 +1265,20 @@ export component PreviewWindow inherits Window {
         return "";
     }
 
-    pure function native-status-text(status: UiStatus, source: string, code: string, expected: string, session-closed: bool) -> string {
+    pure function cleanup-text(phase: CleanupPhase) -> string {
+        if (phase == CleanupPhase.disconnecting) {
+            return " " + @tr("Disconnecting the adapter session…");
+        }
+        if (phase == CleanupPhase.stopping) {
+            return " " + @tr("Stopping the native worker…");
+        }
+        if (phase == CleanupPhase.closed) {
+            return " " + @tr("Session closed.");
+        }
+        return "";
+    }
+
+    pure function native-status-text(status: UiStatus, source: string, code: string, expected: string) -> string {
         if (status == UiStatus.native-failure-connection) {
             return @tr("Adapter connection failed; ECU communication was not established.");
         }
@@ -1293,7 +1307,7 @@ export component PreviewWindow inherits Window {
             return @tr("Adapter or ECU reported NO DATA; no zero value was recorded.");
         }
         if (status == UiStatus.native-failure-transport) {
-            return session-closed ? @tr("Diagnostic transport failed; the result was discarded. Session closed.") : @tr("Diagnostic transport failed; the result was discarded. Closing the adapter session…");
+            return @tr("Diagnostic transport failed; the result was discarded.");
         }
         if (status == UiStatus.native-failure-negative-response) {
             return @tr("{} returned a negative response (code {}); result discarded.", source, code);
@@ -1311,19 +1325,19 @@ export component PreviewWindow inherits Window {
             return @tr("Diagnostic response could not be validated; result discarded.");
         }
         if (status == UiStatus.native-failure-timed-out) {
-            return session-closed ? @tr("Diagnostic operation timed out; result discarded. Session closed.") : @tr("Diagnostic operation timed out; result discarded. Closing the adapter session…");
+            return @tr("Diagnostic operation timed out; result discarded.");
         }
         if (status == UiStatus.native-failure-worker-unavailable) {
             return @tr("Native diagnostic worker unavailable; no result is current.");
         }
         if (status == UiStatus.native-failure-worker-busy) {
-            return session-closed ? @tr("Native diagnostic worker was busy. Session closed.") : @tr("Native diagnostic worker was busy. Closing the adapter session…");
+            return @tr("Native diagnostic worker was busy.");
         }
         if (status == UiStatus.native-failure-request-limit) {
             return @tr("Diagnostic request limit reached; reconnect required.");
         }
         if (status == UiStatus.native-failure-stale-response) {
-            return session-closed ? @tr("Late or mismatched response discarded. Session closed.") : @tr("Late or mismatched response discarded. Closing the adapter session…");
+            return @tr("Late or mismatched response discarded.");
         }
         if (status == UiStatus.native-capability-probe-required) {
             return @tr("Probe capabilities again before another read");
@@ -1359,17 +1373,7 @@ export component PreviewWindow inherits Window {
             return @tr("Operation failed; results cleared and the adapter session is closed");
         }
         if (status == UiStatus.native-dtc-negative-response) {
-            return session-closed ? @tr(
-                "{} returned a negative response for DTC service {} (NRC {}). No DTC result is current; session closed without retry.",
-                source,
-                expected,
-                code
-            ) : @tr(
-                "{} returned a negative response for DTC service {} (NRC {}). No DTC result is current; closing the adapter session without retry…",
-                source,
-                expected,
-                code
-            );
+            return @tr("{} returned a negative response for DTC service {} (NRC {}). No DTC result is current. No automatic retry.", source, expected, code);
         }
         if (status == UiStatus.native-adapter-reset) {
             return @tr("The adapter reset. Reconnect before reading again.");
@@ -1433,9 +1437,6 @@ export component PreviewWindow inherits Window {
         }
         if (status == UiStatus.native-shutdown-retrying) {
             return @tr("Worker stopped; retrying desktop shutdown safely…");
-        }
-        if (status == UiStatus.native-shutdown-stopping) {
-            return @tr("Stopping the native worker before closing; please wait…");
         }
         return "";
     }
@@ -1579,7 +1580,7 @@ export component PreviewWindow inherits Window {
     }
     private property <brush> workbench-status-color:
         (root.native-status-key == UiStatus.native-operation-failed || root.native-status-key == UiStatus.native-worker-unavailable || root.native-status-key == UiStatus.native-adapter-reset || root.native-status-key == UiStatus.native-adapter-buffer-full || root.native-status-key == UiStatus.native-adapter-bus-error || root.native-status-key == UiStatus.native-adapter-can-error || root.native-status-key == UiStatus.native-adapter-data-error || root.native-status-key == UiStatus.native-adapter-rx-error || root.native-status-key == UiStatus.native-adapter-feedback-error || root.native-status-key == UiStatus.native-adapter-stopped) ? WorkbenchTheme.error
-        : (root.demo-active || (root.native-status-key == UiStatus.native-connecting || root.native-status-key == UiStatus.native-probing || root.native-status-key == UiStatus.native-reading || root.native-status-key == UiStatus.native-disconnecting || root.native-status-key == UiStatus.native-cancelling || root.native-status-key == UiStatus.native-waiting-for-shutdown || root.native-status-key == UiStatus.native-shutdown-retrying || root.native-status-key == UiStatus.native-shutdown-stopping || root.native-status-key == UiStatus.native-adapter-bus-busy)) ? WorkbenchTheme.warning
+        : (root.demo-active || (root.native-status-key == UiStatus.native-connecting || root.native-status-key == UiStatus.native-probing || root.native-status-key == UiStatus.native-reading || root.native-status-key == UiStatus.native-disconnecting || root.native-status-key == UiStatus.native-cancelling || root.native-status-key == UiStatus.native-waiting-for-shutdown || root.native-status-key == UiStatus.native-shutdown-retrying || root.cleanup-phase == CleanupPhase.stopping || root.native-status-key == UiStatus.native-adapter-bus-busy)) ? WorkbenchTheme.warning
         : (root.native-status-key == UiStatus.native-probe-complete || root.native-status-key == UiStatus.native-read-complete) ? WorkbenchTheme.observed
         : WorkbenchTheme.foreground;
     background: WorkbenchTheme.surface;
@@ -2571,14 +2572,14 @@ export component PreviewWindow inherits Window {
                             }
                         }
                         WorkbenchFormField {
-                            label: @tr("Language");
+                            label: root.language-label;
                             ComboBox {
                                 preferred-height: WorkbenchTheme.control-height;
                                 enabled: root.workbench-page == 6;
                                 model: ["English", "Português (Portugal)"];
                                 current-index <=> root.language-index;
                                 accessible-role: combobox;
-                                accessible-label: @tr("Language");
+                                accessible-label: root.language-label;
                                 selected(value) => { root.select-language(self.current-index); }
                             }
                         }
