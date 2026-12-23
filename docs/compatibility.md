@@ -1,5 +1,7 @@
 # Vehicle and adapter compatibility
 
+**English** · [Português (Portugal)](compatibility.pt-PT.md)
+
 [Desktop guide](desktop.md) · [Roadmap](ROADMAP.md#6-roadmap-operacional) · [Report a result](https://github.com/croquete1/obdium/issues/new)
 
 **Can I use my adapter?** The desktop targets serial ELM327-compatible adapters on Windows and Linux. A visible port establishes only that the operating system can enumerate it. Confirm the adapter, protocol and individual service separately. No specific vehicle and firmware combination has a physical validation record in this table yet.
