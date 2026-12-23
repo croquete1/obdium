@@ -1,4 +1,4 @@
-# Leituras de sondas de oxigénio de banda estreita — 2026-12-01
+# Leituras de sondas de oxigénio de banda estreita — 2026-12-19
 
 [English](2026-12-01-validated-oxygen-evap-readings.md)
 

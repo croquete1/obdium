@@ -85,3 +85,5 @@
 - [Medições de PID com validação](2026-11-26-checked-pid-values.pt-PT.md)
 - [Segurança na apresentação dos dados de freeze frame](2026-11-26-freeze-frame-safety.pt-PT.md)
 - [Prazo absoluto de receção do adaptador](2026-11-26-serial-receive-deadline.pt-PT.md)
+
+- [Lições sobre o catálogo e a identificação F23 — 2026-12-09](2026-12-09-f23-catalogue-lessons.pt-PT.md)

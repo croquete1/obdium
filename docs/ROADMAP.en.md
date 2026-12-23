@@ -361,7 +361,7 @@ Prioritise F01 and F22 while keeping Tauri operational. F14–F21 remain proposa
 
 ### F23 — Automatic multi-brand diagnostics (P1, F01/F03/F22, OEM subject to F10)
 
-**Goal** — One “Connect to vehicle” action in the native Rust/Slint app should identify the vehicle with verifiable evidence, discover capabilities, select compatible profiles and adapt the read-only workspace. Keep generic OBD-II/EOBD available where supported if no OEM profile is validated. Never promise universal coverage. See [#161](https://github.com/croquete1/obdium/issues/161) and the [specification and acceptance criteria](automatic-multibrand-diagnostics.md). Status IN_PROGRESS (partial). Inclusion in the plan does not establish implementation or PR approval.
+**Goal** — One “Connect to vehicle” action in the native Rust/Slint app should identify the vehicle with verifiable evidence, discover capabilities, select compatible profiles and adapt the read-only workspace. Keep generic OBD-II/EOBD available where supported if no OEM profile is validated. Never promise universal coverage. See [#161](https://github.com/croquete1/obdium/issues/161) and the [specification and acceptance criteria](automatic-multibrand-diagnostics.en.md). Status IN_PROGRESS (partial). Inclusion in the plan does not establish implementation or PR approval.
 
 - [ ] F23.01 Typed, cancellable, bounded orchestration reusing F03/F22.04.
 - [ ] F23.02 Identify adapter, protocol, VIN and ECU with confidence evidence.
