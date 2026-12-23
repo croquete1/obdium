@@ -1572,6 +1572,9 @@ export component PreviewWindow inherits Window {
     function select-workbench-page(page: int) {
         if (page >= 1 && page <= 6) {
             root.workbench-navigation-open = true;
+            if page != root.workbench-page {
+                root.restore-preferences-confirmed = false;
+            }
             root.workbench-page = page;
             if (page == 1) { nav-live.focus(); }
             else if (page == 2) { nav-diagnostics.focus(); }
@@ -2625,7 +2628,7 @@ export component PreviewWindow inherits Window {
                             text: @tr("Confirm restore");
                             checked <=> root.restore-preferences-confirmed;
                             enabled: (root.workbench-page == 6) && (root.preferences-backup-available);
-                            accessible-label: @tr("I understand that restoring replaces the current preference snapshot");
+                            accessible-label: self.text + ". " + @tr("I understand that restoring replaces the current preference snapshot");
                         }
                         Button {
                             preferred-height: WorkbenchTheme.control-height;

@@ -971,6 +971,16 @@ def run(executable: Path) -> int:
             application, REQUIRED_BOTTOM_COMBO_NAMES, reader=reader, deadline=page_deadline,
         )
 
+        stage = "verify restore confirmation name and role"
+        restore_name = (
+            "Confirm restore. I understand that restoring replaces the current preference snapshot"
+        )
+        restore_nodes = wait_for_visible_name(
+            application, window_id, restore_name, page_deadline, down=True, reader=reader,
+        )
+        if len(restore_nodes) != 1 or _role_for_named_node(restore_nodes[0], restore_name) != Atspi.Role.CHECK_BOX:
+            raise AssertionError("Expected one labelled restore confirmation checkbox")
+
         stage = "navigate to Synthetic demo with Ctrl+4"
         interaction_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS
         reader = navigate_to_page(

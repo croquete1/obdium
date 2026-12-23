@@ -415,6 +415,23 @@ fn verify_protocol_translations(ui: &PreviewWindow) -> io::Result<()> {
     Ok(())
 }
 
+fn verify_restore_confirmation(ui: &PreviewWindow) -> io::Result<()> {
+    ui.invoke_prepare_visual_evidence(6, 0, true, true, false);
+    ui.set_restore_preferences_confirmed(true);
+    ui.invoke_prepare_visual_evidence(1, 0, true, true, false);
+    if ui.get_restore_preferences_confirmed() {
+        return Err(io::Error::other("Restore confirmation survived navigation"));
+    }
+    ui.set_restore_preferences_confirmed(true);
+    ui.invoke_import_preferences();
+    if ui.get_restore_preferences_confirmed() {
+        return Err(io::Error::other(
+            "Restore confirmation survived import request",
+        ));
+    }
+    Ok(())
+}
+
 fn verify_preference_translations(ui: &PreviewWindow) -> io::Result<()> {
     ui.set_preference_summary(PreferenceSummary {
         loaded: true,
@@ -4011,6 +4028,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let Some(ui) = weak.upgrade() else {
             return;
         };
+        ui.set_restore_preferences_confirmed(false);
         if !ui.get_preferences_import_available() {
             return;
         }
@@ -4096,6 +4114,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     if smoke {
+        verify_restore_confirmation(&ui)?;
         render_recording_summary(
             &ui,
             Some(RecordingSummary::default()),

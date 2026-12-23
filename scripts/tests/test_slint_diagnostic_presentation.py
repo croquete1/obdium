@@ -49,7 +49,7 @@ class SlintDiagnosticPresentationTests(unittest.TestCase):
         self.assertIn('text: root.chart-range(trend);', self.ui)
         self.assertIn('text: root.native-dtc-age-description;', self.ui)
         self.assertIn("root.preferences-backup-available && root.restore-preferences-confirmed", self.ui)
-        self.assertIn('accessible-label: @tr("I understand that restoring replaces the current preference snapshot");', self.ui)
+        self.assertIn('accessible-label: self.text + ". " + @tr("I understand that restoring replaces the current preference snapshot");', self.ui)
 
 
 if __name__ == "__main__":
