@@ -471,6 +471,9 @@ export component PreviewWindow inherits Window {
     in property <[OemRow]> vehicle-scan-rows: [];
     in-out property <bool> remember-capabilities: false;
     in-out property <bool> identify-after-connect: false;
+    out property <string> vehicle-access-note: (root.identify-after-connect
+        ? @tr("Vehicle identification starts automatically after connecting.")
+        : @tr("After connecting, start vehicle identification manually.")) + " " + @tr("Vehicle access requires Connect. No continuous polling, automatic retries, ECU writes or database writes.");
     in property <ForgetStatus> forget-status: ForgetStatus.none;
     out property <string> capability-cache-status: root.forget-status == ForgetStatus.forgotten
         ? @tr("Remembered capabilities were forgotten")
@@ -2653,7 +2656,7 @@ export component PreviewWindow inherits Window {
                 padding: 6px;
                 spacing: 3px;
                 Text {
-                    text: @tr("Vehicle access starts only after Connect. Reads are explicit and one-shot. No automatic polling, retry, ECU writes or database writes.");
+                    text: root.vehicle-access-note;
                     wrap: word-wrap;
                 }
             }

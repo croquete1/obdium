@@ -226,8 +226,14 @@ msgstr "Desligar adaptador"
 msgid "Cancel operation and close session"
 msgstr "Cancelar operação e terminar sessão"
 
-msgid "Vehicle access starts only after Connect. Reads are explicit and one-shot. No automatic polling, retry, ECU writes or database writes."
-msgstr "O acesso ao veículo só começa quando seleciona «Ligar ao adaptador selecionado». Cada pedido faz uma única leitura. Não há consultas automáticas, novas tentativas nem escritas na ECU ou na base de dados."
+msgid "Vehicle identification starts automatically after connecting."
+msgstr "A identificação do veículo começa automaticamente após a ligação."
+
+msgid "After connecting, start vehicle identification manually."
+msgstr "Após a ligação, inicie a identificação do veículo manualmente."
+
+msgid "Vehicle access requires Connect. No continuous polling, automatic retries, ECU writes or database writes."
+msgstr "O acesso ao veículo requer uma ligação. Sem consultas contínuas, novas tentativas automáticas ou escritas na ECU ou na base de dados."
 
 msgid "Core: initialized, disconnected"
 msgstr "Núcleo: inicializado, desligado"
