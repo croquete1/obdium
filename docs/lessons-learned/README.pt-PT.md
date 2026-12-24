@@ -52,6 +52,7 @@
 - [Registos de monitorização em CAN bruto no modo 06 — 2026-12-01](2026-12-01-mode06-raw-monitor-records.pt-PT.md)
 - [Evidência de calibração CAN no modo 09 — 2026-12-01](2026-12-01-mode09-calibration-evidence.pt-PT.md)
 - [AUTO-013 — Escalas dos sensores na aplicação nativa e identificação da ECU de origem](2026-12-01-native-sensor-scale-provenance.pt-PT.md)
+- [AUTO-013 — Escalas dos sensores por ECU](2026-12-01-configured-sensor-scaling.pt-PT.md)
 - [Integridade da configuração dos sensores e das leituras dos pedais — 2026-12-01](2026-12-01-sensor-configuration-integrity.pt-PT.md)
 - [Leituras de sondas de oxigénio de banda estreita — 2026-12-19](2026-12-01-validated-oxygen-evap-readings.pt-PT.md)
 
@@ -63,6 +64,7 @@
 - [Separação entre capacidades registadas e leituras em tempo real (F22.05)](2026-11-30-native-capability-presentation.pt-PT.md)
 - [Preservação das capacidades por ECU na interface nativa (F22.05)](2026-11-30-native-capability-snapshot.pt-PT.md)
 - [Filtragem dos sensores disponíveis com base nas capacidades registadas da ECU (F22.05)](2026-11-30-native-offline-sensor-selection.pt-PT.md)
+- [Verificação local do VIN em Slint (F22.06)](2026-11-30-native-offline-vin.pt-PT.md)
 - [Nova verificação do prazo no momento da receção (F22.05)](2026-11-30-native-worker-receipt-deadline.pt-PT.md)
 - [Apresentação idempotente do catálogo de PID — 2026-11-30](2026-11-30-pid-catalog-idempotent-render.pt-PT.md)
 - [Publicação do estado de disponibilidade do catálogo de PID — 2026-11-30](2026-11-30-pid-catalog-ready-publication.pt-PT.md)

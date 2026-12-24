@@ -52,6 +52,7 @@
 - [Mode 06 raw CAN monitor records — 2026-12-01](2026-12-01-mode06-raw-monitor-records.md)
 - [Mode 09 CAN calibration evidence — 2026-12-01](2026-12-01-mode09-calibration-evidence.md)
 - [AUTO-013 — Native sensor scaling and ECU provenance](2026-12-01-native-sensor-scale-provenance.md)
+- [AUTO-013 — Configured sensor scaling per ECU](2026-12-01-configured-sensor-scaling.md)
 - [Sensor configuration and pedal reading integrity — 2026-12-01](2026-12-01-sensor-configuration-integrity.md)
 - [Narrowband oxygen readings — 2026-12-19](2026-12-01-validated-oxygen-evap-readings.md)
 
@@ -63,6 +64,7 @@
 - [Keep recorded capability evidence separate from live readings (F22.05)](2026-11-30-native-capability-presentation.md)
 - [Preserve per-ECU capability evidence at the native boundary (F22.05)](2026-11-30-native-capability-snapshot.md)
 - [Filter native sensor choices by recorded ECU capabilities (F22.05)](2026-11-30-native-offline-sensor-selection.md)
+- [Offline VIN inspection in Slint (F22.06)](2026-11-30-native-offline-vin.md)
 - [Recheck the deadline at the actual receipt boundary (F22.05)](2026-11-30-native-worker-receipt-deadline.md)
 - [PID catalog idempotent rendering — 2026-11-30](2026-11-30-pid-catalog-idempotent-render.md)
 - [PID catalog readiness publication — 2026-11-30](2026-11-30-pid-catalog-ready-publication.md)
