@@ -1,5 +1,7 @@
 # Replay offline na UI Slint — F22.05 (03/12/2026)
 
+[English](2026-12-03-slint-replay-ui.en.md)
+
 - **Estado:** IN_PROGRESS (PR draft #154).
 - **Claim:** [issue #26](https://github.com/croquete1/obdium/issues/26#issuecomment-7379658749).
 - **Branch:** `codex/slint-replay-ui`.

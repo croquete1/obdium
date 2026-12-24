@@ -1,5 +1,7 @@
 # AUTO-025/026 — Diagnostic evidence batch (2026-12-03)
 
+[Português (Portugal)](2026-12-03-auto-025-026-diagnostic-evidence.pt-PT.md)
+
 IN_PROGRESS, F04.01/F04.03/F03.07/F05.01, #20/#21/#23/#26/#33.
 Base b661da9930f1db7d139c3de1d0a53bee8aa0ff92.
 Evidence: #33 comments 7373631130 and 7373745433.

@@ -2,6 +2,15 @@
 pub(crate) use obdium::{replay::ReplayEntry as RecordingEntry, ReplaySummary as RecordingSummary};
 pub(crate) type Entries = std::sync::Arc<[RecordingEntry]>;
 
+pub(crate) fn start_replay(
+    core: &mut obdium::OBD,
+    path: &std::path::Path,
+) -> Result<RecordingSummary, obdium::ReplayError> {
+    let file = crate::oem_profiles::open_regular_file(path)
+        .map_err(|error| obdium::ReplayError::RecordingIo(error.kind()))?;
+    core.start_ordered_replay_file(file)
+}
+
 const MAX_FRAME_ROWS: usize = 32;
 
 fn recorded_measurement(
@@ -140,7 +149,7 @@ mod tests {
 
     fn import_recording(path: &Path) -> Result<ImportedRecording, RecordingImportError> {
         let mut core = OBD::new();
-        core.start_ordered_replay_from(path)
+        super::start_replay(&mut core, path)
             .map(|summary| ImportedRecording {
                 summary,
                 entries: core.complete_ordered_entries(),
@@ -361,6 +370,23 @@ mod tests {
         assert_eq!(
             fs::read(&path.0).expect("recording remains readable"),
             contents
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_import_rejects_indirect_recordings() {
+        let recording = TemporaryRecording::new(b"[]");
+        let link_path = recording.0.with_extension("link");
+        std::os::unix::fs::symlink(&recording.0, &link_path).expect("link synthetic recording");
+        let link = TemporaryRecording(link_path);
+        assert_eq!(
+            import_recording(&link.0).map(|recording| recording.summary),
+            Err(RecordingImportError::Read)
+        );
+        assert_eq!(
+            import_recording(&recording.0).map(|recording| recording.summary),
+            Ok(RecordingSummary::default())
         );
     }
 

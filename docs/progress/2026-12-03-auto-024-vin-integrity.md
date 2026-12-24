@@ -1,5 +1,7 @@
 # AUTO-024 — VIN resolution integrity
 
+[Português (Portugal)](2026-12-03-auto-024-vin-integrity.pt-PT.md)
+
 IN_PROGRESS, F10/F14/F22.06, #24/#26/#33. Base b661da99.
 Replaced premature percent success with bounded ASCII full matching,
 validated bracket grammar, detected conflicting attribute/schema
