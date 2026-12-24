@@ -1,0 +1,9 @@
+# Navegação, campos e gráfico partilhados da bancada — 2026-12-03
+
+[English](2026-12-03-shared-workbench.md)
+
+F22.06 / PR #131. Usar as API KeyBinding e FocusScope do Slint 1.19.1 fixado para Ctrl+1–Ctrl+6. Encaminhar a ativação por ponteiro e teclado para uma única função de seleção com limites. Reabrir a navegação pelo atalho para mostrar e focar o controlo selecionado. O âmbito não acrescenta paragens de foco por clique ou Tab. Sem atalhos para ligação, diagnóstico, cancelamento, restauro ou outras operações. Confirmar Ctrl+número, Tab/Shift+Tab, foco de janelas emergentes, disposições de teclado e painel fechado em Windows/Linux.
+
+Extrair componentes comuns de linha de navegação, barra, campo de formulário, gráfico e âmbito de atalhos. Reutilizar o texto de estado vazio em mais quatro condições existentes. Manter condições de observação e ativação nativas, modelos, tratamento da seleção, nomes acessíveis, geometria e comandos do gráfico e ações de diagnóstico. Manter a paleta nativa como alternativa sem substituir paletas do SO ou personalizadas por inferência de modo claro/escuro. Acrescentaram-se regressões dos componentes e atualizaram-se asserções estruturais. A comparação integral verificou proteções, ações, modelos, API pública e cobertura de tradução. Sem testes Python ou nativos locais. Exigem-se nova CI no HEAD exato e capturas.
+
+As marcas numéricas exatas ficam para trabalho Rust separado. Usar lower/range sem arredondamento e as coordenadas normalizadas de chart_path (topo 4, fundo 96, guias 25/50/75), evitando extremos observados arredondados. Formatar com as ferramentas Rust oficiais configuradas e testar constantes, zero, negativos, extremos, conversão de unidades e amostra única. Sem Rustfmt local, não se publicou Rust por formatar. Falta aceitação do DPI nativo. Sem novas dependências, operações de execução ou integração.

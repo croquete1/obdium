@@ -15,8 +15,9 @@ class SlintDiagnosticPresentationTests(unittest.TestCase):
         self.theme = THEME.read_text(encoding="utf-8")
 
     def test_chart_labels_describe_actual_data_not_axis_bounds(self):
-        self.assertIn('@tr("Observed range: {} to {} {}", root.display-number(trend.minimum, root.language-index), root.display-number(trend.maximum, root.language-index), trend.unit)', self.ui)
-        self.assertIn('@tr("Independent automatic vertical scale for each ECU ({}). Axis labels are rounded.", trend.unit)', self.ui)
+        self.assertIn("text: root.chart-range(trend);", self.ui)
+        self.assertIn('@tr("Observed range: {} to {} {}", root.measurement-text(trend.minimum, root.language-index), root.measurement-text(trend.maximum, root.language-index), root.unit-text(trend.unit))', self.ui)
+        self.assertIn('@tr("Independent automatic vertical scale for each ECU ({}). Axis labels are rounded.", root.unit-text(trend.unit))', self.ui)
         self.assertIn('@tr("Samples in read order (not elapsed time).")', self.ui)
         self.assertIn('@tr("Single observed sample; no time axis.")', self.ui)
         self.assertIn("if !trend.sample-singular : HorizontalBox {", self.ui)
@@ -31,7 +32,8 @@ class SlintDiagnosticPresentationTests(unittest.TestCase):
     def test_vin_no_read_no_data_and_missing_sources_remain_distinct(self):
         self.assertIn("for reply in root.vin-replies: WorkbenchResultCard {", self.ui)
         self.assertIn("for source in root.vin-missing-sources: WorkbenchAlert {", self.ui)
-        self.assertIn('if root.vin-result-present && root.vin-no-data : WorkbenchAlert {', self.ui)
+        self.assertIn("vin-no-data-message: root.vin-result-present && root.vin-no-data", self.ui)
+        self.assertIn('if root.vin-no-data-message != "" : WorkbenchAlert {', self.ui)
         self.assertIn('if !root.vin-result-present : WorkbenchEmptyState {', self.ui)
         self.assertIn('Text { text: @tr("VIN") + ": " + reply.value; wrap: char-wrap; }', self.ui)
         self.assertIn('visible: root.vin-result-present;', self.ui)
@@ -46,9 +48,9 @@ class SlintDiagnosticPresentationTests(unittest.TestCase):
         self.assertIn('label: @tr("Appearance");', self.ui)
         self.assertIn('out property <string> language-label: @tr("Language");', self.ui)
         self.assertIn('text: root.chart-range(trend);', self.ui)
-        self.assertIn('text: root.native-dtc-age-text;', self.ui)
+        self.assertIn('text: root.native-dtc-age-description;', self.ui)
         self.assertIn("root.preferences-backup-available && root.restore-preferences-confirmed", self.ui)
-        self.assertIn('accessible-label: @tr("I understand that restoring replaces the current preference snapshot");', self.ui)
+        self.assertIn('accessible-label: self.text + ". " + @tr("I understand that restoring replaces the current preference snapshot");', self.ui)
 
 
 if __name__ == "__main__":

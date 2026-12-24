@@ -49,6 +49,38 @@ def read_catalog(path: Path) -> dict[str, str]:
 
 
 class SlintTranslationTests(unittest.TestCase):
+    def test_dtc_selector_agrees_with_results_and_accessible_names(self):
+        catalog = read_catalog(CATALOG_PATH)
+        for key in ("Confirmed", "Pending", "Permanent"):
+            with self.subTest(category=key):
+                heading = catalog[f"{key} DTCs — observed responses"]
+                self.assertIn(f" {catalog[key].lower()} —", heading)
+        for key in ("DTC category", "Recorded DTC category"):
+            self.assertIn("códigos de avaria", catalog[key])
+
+    def test_dtc_headings_keep_the_category_in_pt_pt(self):
+        catalog = read_catalog(CATALOG_PATH)
+        for category, label in (
+            ("Confirmed", catalog["Confirmed trouble codes"]),
+            ("Pending", "Códigos de avaria pendentes"),
+            ("Permanent", "Códigos de avaria permanentes"),
+        ):
+            with self.subTest(category=category):
+                self.assertEqual(
+                    catalog[f"{category} DTCs — observed responses"],
+                    f"{label} — respostas observadas",
+                )
+
+    def test_pt_pt_preserves_adapter_no_data_token(self):
+        catalog = read_catalog(CATALOG_PATH)
+        messages = [key for key in catalog if "NO DATA" in key]
+        for subject in ("VIN", "custom PID", "readiness"):
+            with self.subTest(subject=subject):
+                self.assertTrue(any(subject in key for key in messages))
+        for key in messages:
+            with self.subTest(message=key):
+                self.assertIn("NO DATA", catalog[key])
+
     def test_dynamic_messages_are_included_in_the_catalog_check(self):
         sample = '@tr("Unexpected ECU {}; response rejected.", source)'
         self.assertEqual(TRANSLATED_STRING.findall(sample), ["Unexpected ECU {}; response rejected."])
