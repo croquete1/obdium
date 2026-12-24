@@ -305,19 +305,27 @@ fn verify_bundled_translation(
     };
     let (frame_label, absent) = match language {
         UiLanguage::PortuguesePortugal => (
-            "Registo 3 · Quadro 0x0A · CAN 7E8 · ",
+            "Registo 3 · Quadro 0x0A · CAN 7E8 · Bytes originais ",
             "Sem código associado",
         ),
-        UiLanguage::English => ("Entry 3 · Frame 0x0A · CAN 7E8 · ", "No associated code"),
+        UiLanguage::English => (
+            "Entry 3 · Frame 0x0A · CAN 7E8 · Raw bytes ",
+            "No associated code",
+        ),
     };
-    for (code, expected) in [("P0300", "P0300"), ("", absent)] {
+    for (code, expected, bytes) in [
+        ("P0300", "P0300", "42 02 0A 03 00"),
+        ("", absent, "42 02 0A 00 00"),
+    ] {
+        recorded.payload = bytes.into();
         recorded.code = code.into();
         if ui.invoke_recorded_frame_text(recorded.clone()).as_str()
-            != format!("{frame_label}{expected}")
+            != format!("{frame_label}{bytes} · {expected}")
         {
             return Err(io::Error::other("Recorded frame translation failed"));
         }
     }
+    recorded.payload = "42 0C 0A 1A F9".into();
     recorded.pid = CapabilityPidName::EngineSpeed;
     recorded.value = "1726.25".into();
     recorded.unit = "RPM".into();
@@ -325,7 +333,9 @@ fn verify_bundled_translation(
         UiLanguage::PortuguesePortugal => "Rotação do motor: 1726,25 RPM",
         UiLanguage::English => "Engine speed: 1726.25 RPM",
     };
-    if ui.invoke_recorded_frame_text(recorded).as_str() != format!("{frame_label}{rpm}") {
+    if ui.invoke_recorded_frame_text(recorded).as_str()
+        != format!("{frame_label}42 0C 0A 1A F9 · {rpm}")
+    {
         return Err(io::Error::other("Recorded measurement translation failed"));
     }
     verify_recorded_units(ui, language)?;
