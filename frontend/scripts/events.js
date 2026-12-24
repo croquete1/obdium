@@ -488,12 +488,17 @@ listen("update-command-output", (event) => {
 const exportButton = document.getElementById("vin-export");
 const vinInput = document.querySelector(".vin-input");
 const vinContainer = document.getElementById("vin-container");
+const vinStatus = document.getElementById("vin-request-status");
+const VIN_RESPONSE_TIMEOUT_MS = 10000;
+const VIN_TIMEOUT_MESSAGE = "VIN request timed out. Try again.";
 let pendingVin = null;
 
 function invalidateVinExport() {
+  if (pendingVin) clearTimeout(pendingVin.timer);
   pendingVin = null;
   exportButton.disabled = true;
   vinContainer.replaceChildren();
+  vinStatus.textContent = "Enter a VIN to begin.";
 }
 
 invalidateVinExport();
@@ -502,34 +507,47 @@ document.getElementById("vin-decode-start").addEventListener("click", async () =
   invalidateVinExport();
   const typed = vinInput.value.trim();
   if (!/^[A-HJ-NPR-Z0-9]{17}$/i.test(typed)) {
-    addNotification("VIN DECODING", "Enter a 17-character VIN without I, O or Q.");
+    vinStatus.textContent = "Enter a 17-character VIN without I, O or Q.";
     return;
   }
   let request = null;
   try {
-    request = { requestId: nextVinRequestId(), vin: typed.toUpperCase() };
+    const started = performance.now();
+    if (!Number.isFinite(started)) throw new Error("Missing monotonic clock");
+    const lookup = { requestId: nextVinRequestId(), vin: typed.toUpperCase() };
+    request = { ...lookup, started };
     pendingVin = request;
-    await emit("decode-vin", request);
+    vinStatus.textContent = "Decoding VIN…";
+    request.timer = setTimeout(() => {
+      if (pendingVin !== request) return;
+      invalidateVinExport();
+      vinStatus.textContent = VIN_TIMEOUT_MESSAGE;
+    }, VIN_RESPONSE_TIMEOUT_MS);
+    await emit("decode-vin", lookup);
   } catch {
     if (pendingVin !== request) return;
     invalidateVinExport();
-    addNotification("VIN DECODING", "Could not start the offline lookup.");
+    vinStatus.textContent = "Could not start the offline lookup.";
   }
 });
 
 listen("decode-vin-result", (event) => {
   const request = pendingVin;
   if (!request || event?.payload?.requestId !== request.requestId) return;
+  clearTimeout(request.timer);
   pendingVin = null;
-  const data = event.payload.data;
-  if (vinInput.value.trim().toUpperCase() !== request.vin) return;
-  if (data?.vin !== request.vin) {
-    addNotification("VIN DECODING", "VIN information unavailable.");
+  // A blocked event loop may deliver the result before its overdue timer.
+  const elapsed = performance.now() - request.started;
+  if (!Number.isFinite(elapsed) || elapsed < 0 || elapsed >= VIN_RESPONSE_TIMEOUT_MS) {
+    vinStatus.textContent = VIN_TIMEOUT_MESSAGE;
     return;
   }
-  if (typeof data.error_msg === "string" && data.error_msg) {
-    addNotification("VIN DECODING", data.error_msg);
-  }
+  const data = event.payload.data;
+  vinStatus.textContent = "VIN information unavailable.";
+  if (vinInput.value.trim().toUpperCase() !== request.vin) return;
+  if (data?.vin !== request.vin) return;
+  vinStatus.textContent = typeof data.error_msg === "string" && data.error_msg
+    ? data.error_msg : "VIN details available.";
 
   // show all fields
   for (const [key, value] of Object.entries(data)) {

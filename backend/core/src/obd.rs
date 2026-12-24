@@ -76,6 +76,8 @@ pub enum ReplayError {
     InvalidResponse,
     #[error("Recorded adapter fault ({0:?})")]
     AdapterFailure(AdapterFailureKind),
+    #[error("The adapter could not establish a protocol in this recording")]
+    ProtocolUnavailable,
     #[error("Replay cannot start while another session, recording, or replay is active")]
     SessionBusy,
     #[error("Ordered replay is not active")]
@@ -224,7 +226,34 @@ pub(crate) fn adapter_reply_error(response: &str) -> Option<Error> {
     if lines.clone().any(is_buffer_full_line) {
         return Some(Error::AdapterBufferFull);
     }
-    lines.find_map(adapter_communication_error)
+    if let Some(error) = lines.clone().find_map(adapter_communication_error) {
+        return Some(error);
+    }
+    const UNAVAILABLE: &str = "UNABLE TO CONNECT";
+    if lines.any(|line| line.trim_ascii().eq_ignore_ascii_case(UNAVAILABLE)) {
+        return Some(Error::VehicleProtocolUnavailable);
+    }
+    // An embedded failure marker is ambiguous. It must not turn into a valid AT reply.
+    response
+        .as_bytes()
+        .windows(UNAVAILABLE.len())
+        .any(|part| part.eq_ignore_ascii_case(UNAVAILABLE.as_bytes()))
+        .then_some(Error::InvalidResponse)
+}
+
+fn diagnostic_reply_data(raw: &str) -> Result<std::borrow::Cow<'_, str>, Error> {
+    let reply = crate::response::strip_searching_status_lines(raw);
+    if crate::response::is_explicit_no_data(&reply) {
+        return Err(Error::NoData);
+    }
+    if reply.trim_ascii().is_empty()
+        || !reply
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() || byte.is_ascii_whitespace())
+    {
+        return Err(Error::InvalidResponse);
+    }
+    Ok(reply)
 }
 
 /// Validate the complete reset reply, not a substring or a formatted fragment.
@@ -1023,24 +1052,19 @@ impl OBD {
     }
 
     pub(crate) fn parse_pid_response(&self, raw_response: &str) -> Result<Response, Error> {
-        let mut response = raw_response.replace("SEARCHING...", "").replace("\r", "\n");
+        let mut response = diagnostic_reply_data(raw_response)?.replace('\r', "\n");
 
         let payload_size = OBD::extract_payload_size(&response);
         let ecu_names = OBD::extract_ecu_names(&response);
         let escaped = response.clone();
 
-        response = response.replace(" ", "").replace("\n", "").replacen(
-            format!("{:02X}", payload_size).as_str(),
-            "",
-            1,
-        );
+        response.retain(|ch| !ch.is_ascii_whitespace());
+        response = response.replacen(format!("{:02X}", payload_size).as_str(), "", 1);
 
         OBD::strip_ecu_names(&mut response, ecu_names.as_slice());
 
         if response.len() < 2 {
             return Err(Error::InvalidResponse);
-        } else if response.contains("NODATA") {
-            return Err(Error::NoData);
         }
 
         let parsed = Self::format_response(&response);
@@ -1164,13 +1188,7 @@ impl OBD {
             }
             return Err(error);
         }
-        if response.contains("UNABLE TO CONNECT") {
-            // A complete prompt proves the adapter replied, not that the vehicle did.
-            // Keep the synchronized serial transport available for explicit follow-up.
-            Err(Error::VehicleProtocolUnavailable)
-        } else {
-            Ok(response)
-        }
+        Ok(response)
     }
 
     fn read_iso_tp_response_checked(&mut self) -> Result<Vec<String>, Error> {
@@ -1195,17 +1213,14 @@ impl OBD {
         let mut payload = Vec::new();
 
         // Parsing
-        let mut response = self.read_until(b'>')?;
-        response = response.replace("SEARCHING...", "");
-        if response.trim() == "NO DATA" {
-            return Err(Error::NoData);
-        }
+        let raw = self.read_until(b'>')?;
+        let mut response = diagnostic_reply_data(&raw)?.into_owned();
 
         let ecu_names = OBD::extract_ecu_names(&response);
         OBD::strip_ecu_names(&mut response, ecu_names.as_slice());
 
         let stack_frames: Vec<&str> = response
-            .split('\r')
+            .split(['\r', '\n'])
             .filter(|l| !l.trim().is_empty())
             .collect();
 
@@ -3864,6 +3879,73 @@ mod serial_prompt_tests {
         assert_eq!(zero.value, 0.0);
         assert_eq!(obd.odometer().unit, Unit::NoData);
         assert_eq!(state.lock().unwrap().written, b"01A6\r01A6\r01A6\r01A6\r");
+    }
+
+    #[test]
+    fn pid_query_requires_a_complete_no_data_status_and_never_uses_partial_bytes() {
+        for reply in [
+            "7E8 04 41 0C 00 00\rNO DATA",
+            "NO DATA\r7E8 04 41 0C 00 00",
+            "NO DATA ERROR",
+            "NODATA?",
+            "NO SEARCHING...DATA",
+            "no data\rno data",
+        ] {
+            let (mut obd, state) = dtc_fixture(format!("{reply}\r>").as_bytes());
+            let result = obd.query(Command::new_pid(b"010C"));
+            assert!(
+                matches!(result.query_error(), Some(Error::InvalidResponse)),
+                "{reply:?}"
+            );
+            assert!(result.raw_response().is_none());
+            assert!(result.get_payload().is_none());
+            assert!(obd.is_connected());
+            assert_eq!(state.lock().unwrap().written, b"010C\r");
+        }
+        for reply in [
+            "nO dAta",
+            "NODATA",
+            "SEARCHING...\rNO DATA",
+            " searchING...\rno data",
+        ] {
+            let (mut obd, _) = dtc_fixture(format!("{reply}\r>").as_bytes());
+            let result = obd.query(Command::new_pid(b"010C"));
+            assert!(result.query_error().is_none());
+            assert_eq!(result.raw_response().as_deref(), Some("NO DATA"));
+        }
+    }
+
+    #[test]
+    fn protocol_unavailable_requires_an_exact_line_even_for_at_commands() {
+        for (reply, complete) in [
+            ("searching...\runable to connect", true),
+            ("7E8 04 41 0C 00 00\rUNABLE TO CONNECT", true),
+            ("NOT UNABLE TO CONNECT", false),
+            ("not unable to connect", false),
+            ("UNABLE TO CONNECT ERROR", false),
+        ] {
+            let (mut obd, state) = dtc_fixture(format!("{reply}\r>").as_bytes());
+            obd.send_command(&mut Command::new_at(b"ATI")).unwrap();
+            let result = obd.get_at_response();
+            if complete {
+                assert!(matches!(result, Err(Error::VehicleProtocolUnavailable)));
+            } else {
+                assert!(matches!(result, Err(Error::InvalidResponse)));
+            }
+            assert!(obd.is_connected());
+            assert_eq!(state.lock().unwrap().written, b"ATI\r");
+        }
+    }
+
+    #[test]
+    fn vin_query_rejects_mixed_no_data_and_keeps_standalone_status() {
+        for reply in ["NODATA", "searching...\rno data"] {
+            let (mut obd, state) = dtc_fixture(format!("{reply}\r>").as_bytes());
+            assert!(matches!(obd.get_vin_checked(), Err(Error::NoData)));
+            assert_eq!(state.lock().unwrap().written, b"0902\r");
+        }
+        let (mut obd, _) = dtc_fixture(b"NO SEARCHING...DATA\r>");
+        assert!(matches!(obd.get_vin_checked(), Err(Error::InvalidResponse)));
     }
 
     #[test]

@@ -356,9 +356,20 @@ test("actual VIN listener requires the latest lookup even for identical input an
   let handler;
   const requests = [];
   const notifications = [];
+  const status = { textContent: "" };
+  let now = 100;
+  const timers = new Map();
+  let lastTimer = 0;
   let sequence = 0;
   let rejectOld;
   runInNewContext(source.slice(start, end), {
+    performance: { now: () => now },
+    setTimeout(callback, ms) {
+      assert.equal(ms, 10000);
+      timers.set(++lastTimer, callback);
+      return lastTimer;
+    },
+    clearTimeout(id) { timers.delete(id); },
     listen(name, callback) { assert.equal(name, "decode-vin-result"); handler = callback; },
     nextVinRequestId: () => (++sequence).toString(16).padStart(32, "0"),
     emit(name, request) {
@@ -368,7 +379,8 @@ test("actual VIN listener requires the latest lookup even for identical input an
     },
     addNotification(...args) { notifications.push(args); },
     document: {
-      getElementById: (id) => id === "vin-export" ? button : id === "vin-decode-start" ? decode : container,
+      getElementById: (id) => id === "vin-export" ? button : id === "vin-decode-start" ? decode :
+        id === "vin-request-status" ? status : container,
       querySelector: () => input,
       createElement: () => ({ children: [], style: {}, textContent: "",
         appendChild(child) { this.children.push(child); } }),
@@ -418,6 +430,39 @@ test("actual VIN listener requires the latest lookup even for identical input an
   reply(5, { vin: first, make: "Changed input" });
   assert.equal(button.disabled, true);
   assert.equal(container.children.length, 0);
+  input.value = first;
+  for (const invalid of [99, 10100, 10101, NaN]) {
+    now = 100;
+    await submit();
+    now = invalid;
+    reply(requests.length - 1, { vin: first, make: "Late" });
+    assert.equal(button.disabled, true);
+    assert.equal(container.children.length, 0);
+    assert.equal(timers.size, 0);
+    assert.match(status.textContent, /timed out/);
+  }
+  now = 100;
+  await submit();
+  const oldTimeout = timers.get(lastTimer);
+  await submit();
+  oldTimeout();
+  assert.equal(timers.size, 1);
+  now = 10099;
+  reply(requests.length - 1, { vin: first, make: "Just in time" });
+  assert.equal(button.disabled, false);
+  assert.equal(timers.size, 0);
+  await submit();
+  timers.get(lastTimer)();
+  reply(requests.length - 1, { vin: first, make: "After timeout" });
+  assert.equal(button.disabled, true);
+  assert.equal(container.children.length, 0);
+  assert.match(status.textContent, /timed out/);
+  now = NaN;
+  const count = requests.length;
+  await submit();
+  assert.equal(requests.length, count);
+  assert.equal(timers.size, 0);
+  assert.match(status.textContent, /could not/i);
 });
 
 test("production connection listener invalidates a pending DTC export across reconnect", async () => {
