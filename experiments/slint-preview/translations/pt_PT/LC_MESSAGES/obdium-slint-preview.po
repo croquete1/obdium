@@ -1357,3 +1357,21 @@ msgstr "Vista parcial. Os registos seguintes excedem o limite de 32 linhas."
 
 msgid "Entry {} · Frame 0x{} · Empty recorded response"
 msgstr "Registo {} · Quadro 0x{} · Resposta gravada vazia"
+
+msgid "Entry {} · Empty recorded response"
+msgstr "Registo {} · Resposta gravada vazia"
+
+msgid "Entry {} · Adapter reported NO DATA"
+msgstr "Registo {} · O adaptador indicou NO DATA"
+
+msgid "Entry {} · {} · {} · Raw bytes {}"
+msgstr "Registo {} · {} · {} · Bytes originais {}"
+
+msgid "Source not recorded"
+msgstr "Origem não registada"
+
+msgid "Negative response NRC 0x{}"
+msgstr "Resposta negativa NRC 0x{}"
+
+msgid "Unverified ECU scale"
+msgstr "Escala da ECU por confirmar"

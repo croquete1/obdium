@@ -43,3 +43,7 @@ The first run at HEAD `fd98c788837352d9000f765881558f10dfcf4c46` ([run 471206524
 PR #154 remains a draft awaiting independent review. No visual/manual smoke, keyboard or accessibility tree inspection, screen reader validation or local Linux run. Hosted Linux and Windows CI passed. Overall parity, data migration, installation/rollback and final F22 acceptance still require evidence.
 
 Per-PID replay has no global chronology, virtual timestamp or seed. BUG-020 and F22.04/F22.05 remain partial. Mode 02 awaits authorised SAE/ISO fixtures. No adapter connected or vehicle used. Tauri stays operational without cutover or legacy removal.
+
+## Update on 24 December 2026
+
+PR #154 uses the typed reads from #133 to show the file position, CAN source, value and bytes for each reply. A negative response retains its NRC. The view distinguishes empty entries from NO DATA and labels missing sources. Changing units or language does not reread the file. Selection remains limited to six PIDs with known scales. Windows smoke coverage includes switching languages with two ECUs and clearing results when closing a recording. Physical validation remains pending.

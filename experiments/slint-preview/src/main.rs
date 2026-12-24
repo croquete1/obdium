@@ -116,20 +116,6 @@ fn localized_live_pid_name(ui: &PreviewWindow, pid: LivePid) -> SharedString {
     }
 }
 
-fn recording_replay_response_live_pid(ui: &PreviewWindow) -> Option<LivePid> {
-    let response_name = ui.get_recording_replay_response_pid();
-    REPLAY_LIVE_PIDS
-        .iter()
-        .copied()
-        .find(|pid| localized_live_pid_name(ui, *pid).as_str() == response_name.as_str())
-}
-
-fn refresh_recording_replay_response_pid(ui: &PreviewWindow, pid: Option<LivePid>) {
-    if let Some(pid) = pid {
-        ui.set_recording_replay_response_pid(localized_live_pid_name(ui, pid));
-    }
-}
-
 fn refresh_demo_sensor_names(ui: &PreviewWindow, choices: &[diagnostic_view::SensorChoice]) {
     let mut names = vec![ui.get_demo_sensor_select_label()];
     names.extend(
@@ -510,16 +496,41 @@ fn verify_restore_confirmation(ui: &PreviewWindow) -> io::Result<()> {
     Ok(())
 }
 
+fn smoke_intake_replay() -> io::Result<ReplayRow> {
+    use obdium::replay::{
+        RecordedLiveOutcome, RecordedLiveRead, RecordedLiveReply, RecordedLiveValue,
+    };
+    use obdium::scalar::{Scalar, Unit};
+    let pid = LivePid::IntakeAirTemperature;
+    let read = RecordedLiveRead {
+        entry: 4,
+        pid,
+        outcome: RecordedLiveOutcome::Replies(vec![RecordedLiveReply {
+            source: Some(obdium::isotp::CanId::Standard(0x7E9)),
+            payload: vec![0x41, 0x0F, 0x27],
+            value: RecordedLiveValue::Measurement(Scalar {
+                value: -1.0,
+                unit: Unit::Celsius,
+            }),
+        }]),
+    };
+    recording::replay_rows(pid, read)
+        .map_err(io::Error::other)?
+        .pop()
+        .ok_or_else(|| io::Error::other("Missing recorded intake temperature"))
+}
+
 fn verify_recorded_units(ui: &PreviewWindow, language: UiLanguage) -> io::Result<()> {
     use obdium::scalar::Unit;
     let entries: Vec<recording::RecordingEntry> = serde_json::from_str(
         r#"[
         {"request":"020D01","request_type":"Arbitrary","response":"7E8 04 42 0D 01 64"},
-        {"request":"020501","request_type":"Arbitrary","response":"7E8 04 42 05 01 29"}
+        {"request":"020501","request_type":"Arbitrary","response":"7E8 04 42 05 01 29"},
+        {"request":"020F01","request_type":"Arbitrary","response":"7E9 04 42 0F 01 27"}
     ]"#,
     )?;
     let (rows, limited) = recording::recorded_frames(&entries);
-    let [speed, temperature] = rows.as_slice() else {
+    let [speed, temperature, intake] = rows.as_slice() else {
         return Err(io::Error::other("Missing recorded unit fixtures"));
     };
     let (mph, fahrenheit) = match language {
@@ -529,6 +540,17 @@ fn verify_recorded_units(ui: &PreviewWindow, language: UiLanguage) -> io::Result
         ),
         UiLanguage::English => ("Vehicle speed: 62.14 mph", "Coolant temperature: 33.8 °F"),
     };
+    let (intake_f, replay_f) = match language {
+        UiLanguage::PortuguesePortugal => (
+            "Temperatura do ar de admissão: 30,2 °F",
+            "Registo 4 · CAN 7E9 · 30,2 °F · Bytes originais 41 0F 27",
+        ),
+        UiLanguage::English => (
+            "Intake air temperature: 30.2 °F",
+            "Entry 4 · CAN 7E9 · 30.2 °F · Raw bytes 41 0F 27",
+        ),
+    };
+    let replay = smoke_intake_replay()?;
     let mut preferences = UnitPreferences::default();
     preferences.set_speed(Unit::MilesPerHour);
     apply_recorded_units(ui, preferences);
@@ -545,6 +567,10 @@ fn verify_recorded_units(ui: &PreviewWindow, language: UiLanguage) -> io::Result
     if !ui
         .invoke_recorded_frame_text(temperature.clone())
         .ends_with(fahrenheit)
+        || !ui
+            .invoke_recorded_frame_text(intake.clone())
+            .ends_with(intake_f)
+        || ui.invoke_replay_row_text(replay.clone()) != replay_f
     {
         return Err(io::Error::other("Recorded temperature preference failed"));
     }
@@ -555,6 +581,10 @@ fn verify_recorded_units(ui: &PreviewWindow, language: UiLanguage) -> io::Result
         || !ui
             .invoke_recorded_frame_text(temperature.clone())
             .ends_with("1 °C")
+        || !ui
+            .invoke_recorded_frame_text(intake.clone())
+            .ends_with("-1 °C")
+        || !ui.invoke_replay_row_text(replay).contains(" · -1 °C · ")
     {
         return Err(io::Error::other("Recorded unit restore failed"));
     }
@@ -887,9 +917,17 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     ui.set_port_count(2);
     ui.set_port_status_key(UiStatus::PortScanComplete);
     ui.set_recording_replay_available(true);
+    ui.set_recording_replay_status_key(UiStatus::RecordingReplayUnavailable);
+    if ui.get_recording_replay_status().as_str() != "Serviço de reprodução offline indisponível"
+    {
+        return Err(io::Error::other("PT-PT unavailable replay message failed"));
+    }
     ui.set_recording_replay_status_key(UiStatus::RecordingReplayReady);
-    ui.set_recording_replay_response_pid("Rotação do motor".into());
-    ui.set_recording_replay_response("41 0C 1A F8".into());
+    ui.set_recording_replay_pid(CapabilityPidName::EngineSpeed);
+    ui.set_recording_replay_rows(ModelRc::new(VecModel::from(
+        recording::replay_rows(LivePid::EngineSpeed, smoke_replay_read())
+            .map_err(io::Error::other)?,
+    )));
     render_recording_summary(
         ui,
         Some(RecordingSummary {
@@ -913,7 +951,8 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
             != "A reprodução é local e apenas de leitura. Não abre um adaptador. Cada PID avança de forma independente; não é reconstruída uma cronologia global da gravação."
         || ui.get_recording_replay_status().as_str()
             != "Reprodução offline pronta. Os fluxos de resposta PID avançam de forma independente."
-        || ui.get_recording_replay_response().as_str() != "41 0C 1A F8"
+        || ui.get_recording_replay_rows().row_data(0).is_none_or(|row|ui.invoke_replay_row_text(row) != "Registo 1 · CAN 7E8 · 1726 RPM · Bytes originais 41 0C 1A F8")
+        || ui.get_recording_replay_rows().row_data(1).is_none_or(|row| ui.invoke_replay_row_text(row) != "Registo 1 · CAN 7E9 · Resposta negativa NRC 0x22 · Bytes originais 7F 01 22")
         || ui.get_recording_replay_response_pid().as_str() != "Rotação do motor"
         || ui.get_recording_entry_summary().as_str() != "Registos: 2"
         || ui.get_recording_non_empty_response_summary().as_str()
@@ -994,10 +1033,8 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     ui.set_cleanup_phase(CleanupPhase::None);
     ui.set_native_status_key(UiStatus::NativeDisconnected);
 
-    let response_pid = recording_replay_response_live_pid(ui);
     apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
     refresh_recording_replay_names(ui);
-    refresh_recording_replay_response_pid(ui, response_pid);
     if ui.get_native_status().as_str()
         != "Native session: disconnected; no vehicle communication observed"
         || ui.get_demo_status().as_str() != "Demo stopped"
@@ -1010,7 +1047,8 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
             != "Replay is local and read-only. It does not open an adapter. Each PID advances independently; no global recording chronology is reconstructed."
         || ui.get_recording_replay_status().as_str()
             != "Offline replay ready. PID response streams advance independently."
-        || ui.get_recording_replay_response().as_str() != "41 0C 1A F8"
+        || ui.get_recording_replay_rows().row_data(0).is_none_or(|row|ui.invoke_replay_row_text(row) != "Entry 1 · CAN 7E8 · 1726 RPM · Raw bytes 41 0C 1A F8")
+        || ui.get_recording_replay_rows().row_data(1).is_none_or(|row| ui.invoke_replay_row_text(row) != "Entry 1 · CAN 7E9 · Negative response NRC 0x22 · Raw bytes 7F 01 22")
         || ui.get_recording_replay_response_pid().as_str() != "Engine speed"
         || ui.get_recording_entry_summary().as_str() != "Entries: 2"
         || ui.get_recording_non_empty_response_summary().as_str()
@@ -3152,6 +3190,32 @@ fn render_oem_report(
     ui.set_oem_rows(ModelRc::new(VecModel::from(rows)));
 }
 
+fn smoke_replay_read() -> obdium::replay::RecordedLiveRead {
+    use obdium::replay::{
+        RecordedLiveOutcome, RecordedLiveRead, RecordedLiveReply, RecordedLiveValue,
+    };
+    use obdium::scalar::{Scalar, Unit};
+    RecordedLiveRead {
+        entry: 1,
+        pid: LivePid::EngineSpeed,
+        outcome: RecordedLiveOutcome::Replies(vec![
+            RecordedLiveReply {
+                source: Some(obdium::isotp::CanId::Standard(0x7E8)),
+                payload: vec![0x41, 0x0C, 0x1A, 0xF8],
+                value: RecordedLiveValue::Measurement(Scalar {
+                    value: 1726.0,
+                    unit: Unit::RPM,
+                }),
+            },
+            RecordedLiveReply {
+                source: Some(obdium::isotp::CanId::Standard(0x7E9)),
+                payload: vec![0x7F, 0x01, 0x22],
+                value: RecordedLiveValue::Negative { code: 0x22 },
+            },
+        ]),
+    }
+}
+
 fn render_recording_summary(
     ui: &PreviewWindow,
     summary: Option<RecordingSummary>,
@@ -3184,8 +3248,8 @@ fn render_recording_summary(
 fn show_replay_unavailable(ui: &PreviewWindow) {
     ui.set_recording_replay_available(false);
     ui.set_recording_replay_pending(false);
-    ui.set_recording_replay_response("".into());
-    ui.set_recording_replay_response_pid("".into());
+    ui.set_recording_replay_rows(ModelRc::default());
+    ui.set_recording_replay_pid(CapabilityPidName::None);
     ui.set_recording_replay_status_key(UiStatus::RecordingReplayUnavailable);
 }
 
@@ -3240,20 +3304,20 @@ fn render_replay_event(
             render_recording_summary(ui, None, recording_error_status(error));
             ui.set_recording_replay_available(false);
             ui.set_recording_replay_pending(false);
-            ui.set_recording_replay_response("".into());
-            ui.set_recording_replay_response_pid("".into());
+            ui.set_recording_replay_rows(ModelRc::default());
+            ui.set_recording_replay_pid(CapabilityPidName::None);
             ui.set_recording_replay_status_key(UiStatus::None);
         }
         ReplayEvent::Response { pid, result } => {
             ui.set_recording_replay_pending(false);
-            ui.set_recording_replay_response_pid(localized_live_pid_name(ui, pid));
-            match result {
-                Ok(response) => {
-                    ui.set_recording_replay_response(response.into());
+            ui.set_recording_replay_pid(slint_capability_pid_name(pid));
+            match result.and_then(|read| recording::replay_rows(pid, read)) {
+                Ok(rows) => {
+                    ui.set_recording_replay_rows(ModelRc::new(VecModel::from(rows)));
                     ui.set_recording_replay_status_key(UiStatus::RecordingReplayResponse);
                 }
                 Err(error) => {
-                    ui.set_recording_replay_response("".into());
+                    ui.set_recording_replay_rows(ModelRc::default());
                     ui.set_recording_replay_status_key(replay_error_status(error));
                 }
             }
@@ -4299,7 +4363,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ui.set_language_index(callback_active_language.get().index());
             return;
         };
-        let response_pid = recording_replay_response_live_pid(&ui);
         match apply_ui_language(&ui, language) {
             Ok(()) => {
                 callback_active_language.set(language);
@@ -4311,7 +4374,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .unwrap_or_default();
                 refresh_live_pid_names(&ui, &supported);
                 refresh_recording_replay_names(&ui);
-                refresh_recording_replay_response_pid(&ui, response_pid);
                 let saved = callback_preferences_store
                     .as_ref()
                     .as_ref()
@@ -4455,8 +4517,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ui.set_recording_replay_available(false);
             ui.set_recording_replay_pending(false);
             ui.set_recording_replay_index(0);
-            ui.set_recording_replay_response("".into());
-            ui.set_recording_replay_response_pid("".into());
+            ui.set_recording_replay_rows(ModelRc::default());
+            ui.set_recording_replay_pid(CapabilityPidName::None);
             ui.set_recording_replay_status_key(UiStatus::None);
             ui.set_recording_import_available(!smoke);
             render_recording_summary(&ui, None, UiStatus::RecordingNotImported);
@@ -4499,7 +4561,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Ok(worker) => *replay_slot = Some(worker),
             Err(_) => {
                 render_recording_summary(&ui, None, UiStatus::RecordingReadFailed);
-                ui.set_recording_replay_status_key(UiStatus::RecordingReplayUnavailable);
+                show_replay_unavailable(&ui);
                 ui.set_recording_import_available(true);
             }
         }
@@ -4520,8 +4582,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
 
         ui.set_recording_replay_pending(true);
-        ui.set_recording_replay_response("".into());
-        ui.set_recording_replay_response_pid(localized_live_pid_name(&ui, pid));
+        ui.set_recording_replay_rows(ModelRc::default());
+        ui.set_recording_replay_pid(slint_capability_pid_name(pid));
         ui.set_recording_replay_status_key(UiStatus::RecordingReplayReading);
         let result = callback_replay_worker
             .borrow_mut()
@@ -4564,7 +4626,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         ui.set_oem_status_key(OemStatus::Evaluated);
         verify_recorded_fault_translations(&ui)?;
-        ui.set_recording_replay_response("41 0C 00 00".into());
+        ui.set_recording_replay_rows(ModelRc::new(VecModel::from(
+            recording::replay_rows(LivePid::EngineSpeed, smoke_replay_read())
+                .map_err(io::Error::other)?,
+        )));
         ui.set_recording_replay_pending(true);
         render_replay_event(
             &ui,
@@ -4587,7 +4652,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             apply_ui_language(&ui, language).map_err(io::Error::other)?;
             if ui.get_recording_replay_pending()
                 || !ui.get_recording_replay_available()
-                || !ui.get_recording_replay_response().is_empty()
+                || ui.get_recording_replay_rows().row_count() != 0
                 || ui.get_recording_replay_status() != message
                 || ui.get_recorded_frames().row_count() != 1
             {
@@ -4601,7 +4666,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &ui,
             ReplayEvent::Response {
                 pid: LivePid::EngineSpeed,
-                result: Ok("41 0C 1A F8".into()),
+                result: Ok(smoke_replay_read()),
             },
             &imported_entries,
         );
@@ -4609,7 +4674,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         render_replay_event(&ui, ReplayEvent::Unavailable, &imported_entries);
         if ui.get_recording_replay_available()
             || ui.get_recording_replay_pending()
-            || !ui.get_recording_replay_response().is_empty()
+            || ui.get_recording_replay_rows().row_count() != 0
             || !ui.get_recording_replay_response_pid().is_empty()
             || ui.get_recording_replay_status().as_str() != "Offline replay worker is unavailable"
             || ui.get_recorded_frames().row_count() != 1
@@ -4619,12 +4684,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             )
             .into());
         }
-        ui.set_recording_replay_response("41 0C 1A F8".into());
+        ui.set_recording_replay_rows(ModelRc::new(VecModel::from(
+            recording::replay_rows(LivePid::EngineSpeed, smoke_replay_read())
+                .map_err(io::Error::other)?,
+        )));
         ui.set_recorded_frames_limited(true);
         ui.invoke_close_recording();
         if ui.get_recording_summary_present()
             || ui.get_recording_replay_available()
-            || !ui.get_recording_replay_response().is_empty()
+            || ui.get_recording_replay_rows().row_count() != 0
             || imported_entries.borrow().is_some()
             || ui.get_recorded_frames().row_count() != 0
             || ui.get_recorded_frames_limited()

@@ -28,3 +28,7 @@ No commit de código `d4adddd`, frontend, formato, governance e preflight estava
 ## Trabalho restante
 
 A alteração corrige apenas a paridade da linha IAT/coolant com a preferência térmica. A migração de dados e preferências restantes, o leitor de ecrã, a paridade nativa restante, instalação/upgrade/rollback e aceitação global Slint continuam em aberto. Tauri permanece operacional; não há cutover.
+
+## Verificação adicional em 24 de dezembro de 2026
+
+A janela de produção em Windows confirmou a mudança de −1 °C para 30,2 °F em PT-PT nas leituras gravadas e nos quadros congelados de temperatura do ar de admissão. A versão inglesa mostrou 30.2 °F. A reposição de Celsius preservou o valor original. Dados sintéticos, sem ligação a um veículo.
