@@ -1262,3 +1262,21 @@ msgstr "Sessão encerrada."
 
 msgid "{} returned a negative response for DTC service {} (NRC {}). No DTC result is current. No automatic retry."
 msgstr "{} respondeu negativamente ao serviço DTC {} (NRC {}). Não há resultados DTC atuais. Não há nova tentativa automática."
+
+msgid "Entry {}: unverified freeze-frame request or reply"
+msgstr "Registo {}: pedido ou resposta de quadro congelado por validar"
+
+msgid "Entry {} · Frame 0x{} · {} · {}"
+msgstr "Registo {} · Quadro 0x{} · {} · {}"
+
+msgid "No associated code"
+msgstr "Sem código associado"
+
+msgid "Recorded freeze frames (CAN) · Historical evidence only"
+msgstr "Quadros congelados gravados (CAN) · Apenas dados históricos"
+
+msgid "Partial view. Further entries exceed the 32-row limit."
+msgstr "Vista parcial. Os registos seguintes excedem o limite de 32 linhas."
+
+msgid "Entry {} · Frame 0x{} · Empty recorded response"
+msgstr "Registo {} · Quadro 0x{} · Resposta gravada vazia"

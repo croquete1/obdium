@@ -256,6 +256,27 @@ fn verify_bundled_translation(
         UiLanguage::PortuguesePortugal => ("-2,50", "Comprimento da resposta não verificado"),
         UiLanguage::English => ("-2.50", "Response length not verified"),
     };
+    let mut recorded = RecordedFrame {
+        entry: "3".into(),
+        frame: "0A".into(),
+        source: "CAN 7E8".into(),
+        ..Default::default()
+    };
+    let (frame_label, absent) = match language {
+        UiLanguage::PortuguesePortugal => (
+            "Registo 3 · Quadro 0x0A · CAN 7E8 · ",
+            "Sem código associado",
+        ),
+        UiLanguage::English => ("Entry 3 · Frame 0x0A · CAN 7E8 · ", "No associated code"),
+    };
+    for (code, expected) in [("P0300", "P0300"), ("", absent)] {
+        recorded.code = code.into();
+        if ui.invoke_recorded_frame_text(recorded.clone()).as_str()
+            != format!("{frame_label}{expected}")
+        {
+            return Err(io::Error::other("Recorded frame translation failed"));
+        }
+    }
     let raw_label = match language {
         UiLanguage::PortuguesePortugal => "bruto",
         UiLanguage::English => "raw",
@@ -2881,6 +2902,8 @@ fn render_recording_summary(
     summary: Option<RecordingSummary>,
     status: UiStatus,
 ) {
+    ui.set_recorded_frames(ModelRc::default());
+    ui.set_recorded_frames_limited(false);
     let incomplete = summary.is_some_and(|summary| summary.incomplete);
     ui.set_recording_incomplete(incomplete);
     if let Some(summary) = summary {
@@ -4106,8 +4129,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ui.invoke_close_recording();
         match recording::import_recording(&path) {
             Ok(imported) => {
-                *imported_entries.borrow_mut() = imported.entries.map(Rc::new);
                 render_recording_summary(&ui, Some(imported.summary), UiStatus::RecordingImported);
+                if let Some(entries) = imported.entries.as_deref() {
+                    let (rows, limited) = recording::recorded_frames(entries);
+                    ui.set_recorded_frames(ModelRc::new(VecModel::from(rows)));
+                    ui.set_recorded_frames_limited(limited);
+                }
+                *imported_entries.borrow_mut() = imported.entries.map(Rc::new);
             }
             Err(error) => render_recording_summary(&ui, None, recording_error_status(error)),
         }
@@ -4121,8 +4149,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             UiStatus::RecordingImported,
         );
         ui.set_oem_status_key(OemStatus::Evaluated);
+        ui.set_recorded_frames(ModelRc::new(VecModel::from(vec![RecordedFrame::default()])));
+        ui.set_recorded_frames_limited(true);
         ui.invoke_close_recording();
         if ui.get_recording_summary_present()
+            || ui.get_recorded_frames().row_count() != 0
+            || ui.get_recorded_frames_limited()
             || ui.get_oem_status_key() != OemStatus::None
             || ui.get_recording_status_key() != UiStatus::RecordingNotImported
         {
