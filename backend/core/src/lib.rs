@@ -33,6 +33,7 @@ pub mod protocol;
 pub mod readiness;
 pub mod replay;
 mod response;
+pub mod response_timing;
 pub mod runtime_paths;
 pub mod scalar;
 pub mod vin;
