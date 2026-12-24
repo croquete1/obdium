@@ -264,6 +264,8 @@ export enum OemRowKind {
     cache-changed,
     cache-expired,
     cache-profiles-changed,
+    vin-no-data,
+    readiness-no-data,
     vin-no-reply,
     readiness-no-reply,
     dtc-no-reply,
@@ -646,7 +648,8 @@ export component PreviewWindow inherits Window {
     in property <bool> vin-read-available: false;
     in property <bool> vin-result-present: false;
     out property <string> vin-no-data-message: root.vin-result-present && root.vin-no-data
-        ? @tr("NO DATA — the adapter returned no VIN data") : "";
+        ? root.vin-no-data-text : "";
+    private property <string> vin-no-data-text: @tr("NO DATA — the adapter returned no VIN data");
     in property <bool> vin-no-data: false;
     in property <string> vin-age-value: "";
     out property <string> vin-age-description: observation-age(root.vin-age-value);
@@ -1287,6 +1290,8 @@ export component PreviewWindow inherits Window {
         if (row.kind == OemRowKind.cache-profiles-changed) {
             return root.source-text(row.label) + ": " + @tr("OEM profiles changed since last time; remembered capabilities replaced");
         }
+        if (row.kind == OemRowKind.vin-no-data) { return root.vin-no-data-text; }
+        if (row.kind == OemRowKind.readiness-no-data) { return root.readiness-heading-text(ReadinessDisplayStatus.no-data); }
         if (row.kind == OemRowKind.vin-no-reply) { return @tr("{}: no VIN reply", root.source-text(row.label)); }
         if (row.kind == OemRowKind.readiness-no-reply) { return @tr("{}: no readiness reply", root.source-text(row.label)); }
         if (row.kind == OemRowKind.dtc-no-reply) { return @tr("{}: no reply for confirmed trouble codes", root.source-text(row.label)); }
@@ -2459,6 +2464,8 @@ export component PreviewWindow inherits Window {
                         for row in root.vehicle-scan-rows : Text {
                             text: root.oem-row-text(row);
                             wrap: word-wrap;
+                            accessible-role: text;
+                            accessible-label: self.text;
                         }
                         if root.vehicle-scan-age-present : Text {
                             text: root.scan-age-description;
