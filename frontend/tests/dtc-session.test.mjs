@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createDtcSessionGuard, nextDtcRequestId, requestDtcScan } from "../scripts/dtc-session.mjs";
+import { createDtcSessionGuard, nextDtcRequestId, requestDtcScan, requestReadiness } from "../scripts/dtc-session.mjs";
 
 function fixture() {
   let next = 0;
@@ -8,6 +8,32 @@ function fixture() {
 }
 
 const status = (sessionId, connected = true) => ({ sessionId, connected });
+
+test("overlapping readiness and trouble code requests keep independent replies across a reconnect", async () => {
+  let sequence = 0;
+  const next = () => (++sequence).toString(16).padStart(32, "0");
+  const session = createDtcSessionGuard(next, next);
+  const sent = new Map();
+  const emit = (event, request) => sent.set(event, request);
+  assert.equal(await requestReadiness(emit, session.readiness), false);
+  assert.equal(sent.size, 0);
+  session.observe(status("3"));
+  await requestReadiness(emit, session.readiness);
+  await requestDtcScan(emit, session);
+  const readiness = sent.get("get-readiness-tests");
+  const dtc = sent.get("get-dtcs");
+  assert.equal(session.accept(readiness), false);
+  assert.equal(session.readiness.accept(dtc), false);
+  assert.equal(session.accept(dtc), true);
+  assert.equal(session.readiness.accept(readiness), true);
+  const stale = session.readiness.begin();
+  session.observe(status("3", false));
+  session.observe(status("4"));
+  assert.equal(session.readiness.accept({ ...stale, sessionId: "4" }), false);
+  await assert.rejects(requestReadiness(() => { throw new Error("unavailable"); },
+    session.readiness), /unavailable/);
+  assert.equal(session.readiness.accept(session.readiness.begin()), true);
+});
 
 test("same port reconnect rejects queued old results and late connection events", () => {
   const guard = fixture();
