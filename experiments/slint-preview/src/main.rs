@@ -2,6 +2,7 @@ mod diagnostic_view;
 mod ports;
 mod preferences;
 mod recording;
+mod visual_evidence;
 
 use obdium::adapter_connection::{DtcRead, NativeReadError};
 use obdium::adapter_discovery::{ConnectionTarget, SerialPortInventory};
@@ -226,6 +227,19 @@ fn language_load_status(error: PreferencesError) -> UiStatus {
     }
 }
 
+fn configure_number_display(ui: &PreviewWindow) {
+    // Only format numeric labels. Chart geometry and diagnostic data stay unchanged.
+    ui.on_display_number(|value, index| {
+        if UiLanguage::from_index(index) == Some(UiLanguage::PortuguesePortugal)
+            && value.as_str().contains('.')
+        {
+            value.as_str().replace('.', ",").into()
+        } else {
+            value
+        }
+    });
+}
+
 fn verify_bundled_translation(
     ui: &PreviewWindow,
     language: UiLanguage,
@@ -241,6 +255,23 @@ fn verify_bundled_translation(
         || ui.get_language_status().is_empty()
     {
         return Err(std::io::Error::other("bundled translation smoke failed"));
+    }
+    Ok(())
+}
+
+fn verify_restore_confirmation(ui: &PreviewWindow) -> io::Result<()> {
+    ui.invoke_prepare_visual_evidence(6, 0, true, true, false);
+    ui.set_restore_preferences_confirmed(true);
+    ui.invoke_prepare_visual_evidence(1, 0, true, true, false);
+    if ui.get_restore_preferences_confirmed() {
+        return Err(io::Error::other("Restore confirmation survived navigation"));
+    }
+    ui.set_restore_preferences_confirmed(true);
+    ui.invoke_import_preferences();
+    if ui.get_restore_preferences_confirmed() {
+        return Err(io::Error::other(
+            "Restore confirmation survived import request",
+        ));
     }
     Ok(())
 }
@@ -1213,10 +1244,14 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         age_seconds: "8".into(),
         age_singular: false,
         commands: "M 2 50 L 98 50".into(),
+        tick_top: "49.7".into(),
+        tick_middle: "31.1".into(),
+        tick_bottom: "12.5".into(),
     }])));
     if ui.get_live_chart_instruction().as_str()
         != "Tendência baseada em leituras explícitas, executadas uma vez. Cada ECU tem escala vertical própria; os pontos vão do mais antigo ao mais recente."
         || ui.get_live_trend_count() != 1
+        || ui.get_live_range_zero().as_str() != "Amplitude observada: 0,0 a 62,2 km/h"
         || ui.get_live_trend_zero().as_str()
             != "2 amostras; mín. 0,0; máx. 62,2; mais recente 62,2 km/h (há 8 segundos)"
     {
@@ -1234,6 +1269,9 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         age_seconds: "1".into(),
         age_singular: true,
         commands: "M 50 50".into(),
+        tick_top: "0.0543".into(),
+        tick_middle: "0.0000".into(),
+        tick_bottom: "-0.0543".into(),
     }])));
     if ui.get_live_trend_zero().as_str()
         != "1 amostra; mín. 0,0; máx. 0,0; mais recente 0,0 RPM (há 1 segundo)"
@@ -1244,7 +1282,8 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
     }
 
     apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
-    if ui.get_live_result_safety_heading().as_str()
+    if ui.get_live_range_zero().as_str() != "Observed range: 0.0 to 0.0 RPM"
+        || ui.get_live_result_safety_heading().as_str()
         != "OBSERVED RESPONSE — not a liveness guarantee"
         || ui.get_live_result_heading().as_str() != "Vehicle speed — observed responses"
         || ui.get_live_result_row_one().as_str() != "CAN 7E9: no reply"
@@ -2048,17 +2087,23 @@ fn render_native_session(
         chart
             .series
             .into_iter()
-            .map(|series| LiveTrend {
-                source: series.source.into(),
-                sample_count: series.sample_count.into(),
-                sample_singular: series.sample_singular,
-                minimum: series.minimum.into(),
-                maximum: series.maximum.into(),
-                latest: series.latest.into(),
-                unit: series.unit.into(),
-                age_seconds: series.age_seconds.into(),
-                age_singular: series.age_singular,
-                commands: series.commands.into(),
+            .map(|series| {
+                let [tick_top, tick_middle, tick_bottom] = series.ticks;
+                LiveTrend {
+                    source: series.source.into(),
+                    sample_count: series.sample_count.into(),
+                    sample_singular: series.sample_singular,
+                    minimum: series.minimum.into(),
+                    maximum: series.maximum.into(),
+                    latest: series.latest.into(),
+                    unit: series.unit.into(),
+                    age_seconds: series.age_seconds.into(),
+                    age_singular: series.age_singular,
+                    commands: series.commands.into(),
+                    tick_top: tick_top.into(),
+                    tick_middle: tick_middle.into(),
+                    tick_bottom: tick_bottom.into(),
+                }
             })
             .collect::<Vec<_>>(),
     )));
@@ -2836,24 +2881,18 @@ fn start_window_smoke(
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let smoke = std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == "--smoke-test");
+    let mut args = std::env::args_os().skip(1);
+    let mode = args.next();
+    if mode.as_ref().is_some_and(|arg| arg == "--visual-evidence") {
+        return visual_evidence::run(args);
+    }
+    let smoke = mode.is_some_and(|arg| arg == "--smoke-test");
     let runtime_paths = RuntimePaths::for_current_user(resolve_resource_data_dir()?)?;
     if !smoke {
         runtime_paths.ensure_app_data_dir()?;
     }
     let ui = PreviewWindow::new()?;
-    // Only format numeric labels. Chart geometry and diagnostic data stay unchanged.
-    ui.on_display_number(|value, index| {
-        if UiLanguage::from_index(index) == Some(UiLanguage::PortuguesePortugal)
-            && value.as_str().contains('.')
-        {
-            value.as_str().replace('.', ",").into()
-        } else {
-            value
-        }
-    });
+    configure_number_display(&ui);
     let preferences_store = Rc::new(if smoke {
         None
     } else {
@@ -3617,13 +3656,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let smoke_timer = Timer::default();
     let smoke_passed = Rc::new(Cell::new(false));
     if smoke {
-        ui.set_restore_preferences_confirmed(true);
-        ui.invoke_import_preferences();
-        if ui.get_restore_preferences_confirmed() {
-            return Err(
-                std::io::Error::other("Restore confirmation survived import request").into(),
-            );
-        }
+        verify_restore_confirmation(&ui)?;
         start_window_smoke(&ui, &smoke_timer, Rc::clone(&smoke_passed), runtime_paths)?;
     }
     let result = ui.run();

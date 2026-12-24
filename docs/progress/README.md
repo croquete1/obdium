@@ -5,6 +5,7 @@
 ## Slint records
 
 - [Recording import in Slint — 2026-12-02](2026-12-02-slint-recording-import.en.md)
+- [Native Slint workbench (#131) — 2026-12-02](2026-12-02-slint-workbench-131.en.md)
 
 ## Supporting material
 

@@ -5,6 +5,7 @@
 ## Registos Slint
 
 - [Importação de gravações no Slint — 2026-12-02](2026-12-02-slint-recording-import.md)
+- [Bancada Slint nativa (#131) — 2026-12-02](2026-12-02-slint-workbench-131.md)
 
 ## Material de apoio
 
