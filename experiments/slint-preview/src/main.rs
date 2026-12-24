@@ -505,16 +505,41 @@ fn verify_restore_confirmation(ui: &PreviewWindow) -> io::Result<()> {
     Ok(())
 }
 
+fn smoke_intake_replay() -> io::Result<ReplayRow> {
+    use obdium::replay::{
+        RecordedLiveOutcome, RecordedLiveRead, RecordedLiveReply, RecordedLiveValue,
+    };
+    use obdium::scalar::{Scalar, Unit};
+    let pid = LivePid::IntakeAirTemperature;
+    let read = RecordedLiveRead {
+        entry: 4,
+        pid,
+        outcome: RecordedLiveOutcome::Replies(vec![RecordedLiveReply {
+            source: Some(obdium::isotp::CanId::Standard(0x7E9)),
+            payload: vec![0x41, 0x0F, 0x27],
+            value: RecordedLiveValue::Measurement(Scalar {
+                value: -1.0,
+                unit: Unit::Celsius,
+            }),
+        }]),
+    };
+    recording::replay_rows(pid, read)
+        .map_err(io::Error::other)?
+        .pop()
+        .ok_or_else(|| io::Error::other("Missing recorded intake temperature"))
+}
+
 fn verify_recorded_units(ui: &PreviewWindow, language: UiLanguage) -> io::Result<()> {
     use obdium::scalar::Unit;
     let entries: Vec<recording::RecordingEntry> = serde_json::from_str(
         r#"[
         {"request":"020D01","request_type":"Arbitrary","response":"7E8 04 42 0D 01 64"},
-        {"request":"020501","request_type":"Arbitrary","response":"7E8 04 42 05 01 29"}
+        {"request":"020501","request_type":"Arbitrary","response":"7E8 04 42 05 01 29"},
+        {"request":"020F01","request_type":"Arbitrary","response":"7E9 04 42 0F 01 27"}
     ]"#,
     )?;
     let (rows, limited) = recording::recorded_frames(&entries);
-    let [speed, temperature] = rows.as_slice() else {
+    let [speed, temperature, intake] = rows.as_slice() else {
         return Err(io::Error::other("Missing recorded unit fixtures"));
     };
     let (mph, fahrenheit) = match language {
@@ -524,6 +549,17 @@ fn verify_recorded_units(ui: &PreviewWindow, language: UiLanguage) -> io::Result
         ),
         UiLanguage::English => ("Vehicle speed: 62.14 mph", "Coolant temperature: 33.8 °F"),
     };
+    let (intake_f, replay_f) = match language {
+        UiLanguage::PortuguesePortugal => (
+            "Temperatura do ar de admissão: 30,2 °F",
+            "Registo 4 · CAN 7E9 · 30,2 °F · Bytes originais 41 0F 27",
+        ),
+        UiLanguage::English => (
+            "Intake air temperature: 30.2 °F",
+            "Entry 4 · CAN 7E9 · 30.2 °F · Raw bytes 41 0F 27",
+        ),
+    };
+    let replay = smoke_intake_replay()?;
     let mut preferences = UnitPreferences::default();
     preferences.set_speed(Unit::MilesPerHour);
     apply_recorded_units(ui, preferences);
@@ -540,6 +576,10 @@ fn verify_recorded_units(ui: &PreviewWindow, language: UiLanguage) -> io::Result
     if !ui
         .invoke_recorded_frame_text(temperature.clone())
         .ends_with(fahrenheit)
+        || !ui
+            .invoke_recorded_frame_text(intake.clone())
+            .ends_with(intake_f)
+        || ui.invoke_replay_row_text(replay.clone()) != replay_f
     {
         return Err(io::Error::other("Recorded temperature preference failed"));
     }
@@ -550,6 +590,10 @@ fn verify_recorded_units(ui: &PreviewWindow, language: UiLanguage) -> io::Result
         || !ui
             .invoke_recorded_frame_text(temperature.clone())
             .ends_with("1 °C")
+        || !ui
+            .invoke_recorded_frame_text(intake.clone())
+            .ends_with("-1 °C")
+        || !ui.invoke_replay_row_text(replay).contains(" · -1 °C · ")
     {
         return Err(io::Error::other("Recorded unit restore failed"));
     }
