@@ -4,6 +4,7 @@ mod ports;
 mod preferences;
 mod recording;
 mod replay_worker;
+mod vin_view;
 mod visual_evidence;
 
 use obdium::adapter_connection::{DtcRead, NativeReadError};
@@ -4307,6 +4308,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let ui = PreviewWindow::new()?;
     configure_measurements(&ui);
+    vin_view::configure(&ui);
     let preferences_store = Rc::new(if smoke {
         None
     } else {
@@ -4417,6 +4419,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "Language",
         )?;
         verify_protocol_translations(&ui)?;
+        vin_view::verify_window(&ui)?;
         verify_preference_translations(&ui)?;
         verify_demo_translations(&ui)?;
         verify_offline_coverage(&ui)?;
