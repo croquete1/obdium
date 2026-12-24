@@ -1372,3 +1372,6 @@ msgstr "Resposta negativa NRC 0x{}"
 
 msgid "Unverified ECU scale"
 msgstr "Escala da ECU por confirmar"
+
+msgid "Legacy"
+msgstr "Protocolo antigo"
