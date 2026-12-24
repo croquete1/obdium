@@ -1,0 +1,5 @@
+# Preservação das capacidades por ECU na interface nativa (F22.05) — 2026-11-30
+
+[English](2026-11-30-native-capability-snapshot.md)
+
+O processo de trabalho nativo conservava apenas o protocolo e os identificadores das ECU da consulta validada do PID 00. O resultado isolado mantém agora os registos tipados EcuPid00 existentes e disponibiliza um iterador de origens e uma consulta tipada do suporte de medições nativas, sem duplicar o algoritmo do mapa de bits nem adivinhar capacidades de ECU ausentes. Uma origem desconhecida distingue-se da falta de suporte comunicada. Duas regressões sem ligação cobrem mapas independentes de ECU CAN e evidência de protocolos anteriores. O leitor nativo continua limitado a CAN. Sem alterações ao envio, às leituras periódicas, à ativação da interface, à persistência, às dependências ou ao ficheiro de bloqueio. Um registo de capacidades não concede autorização nem comprova que a sessão continua ativa. Descartá-lo ao mudar de sessão. Sem Rustfmt local, RED/GREEN ou validação de hardware. Exigir CI na revisão exata da proposta. Preparação separada de #76 durante a validação da revisão atual desse PR.

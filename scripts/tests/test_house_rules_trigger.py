@@ -1,4 +1,4 @@
-"""Keep the House Rules check applicable after a PR base edit."""
+"""Keep CI checks applicable after a PR base edit."""
 import re
 import unittest
 from pathlib import Path
@@ -8,7 +8,14 @@ WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/house-rules.
 ROOT = WORKFLOW.parents[2]
 REQUIRED_TYPES = {"opened", "synchronize", "reopened", "edited"}
 EDITED_BASE_FILTER = "if: github.event.action != 'edited' || github.event.changes.base.ref != null"
+PATH_FILTERED_JOBS = {
+    ".github/workflows/core-probe.yml": ("format", "core"),
+    ".github/workflows/slint-preview.yml": ("format", "native"),
+    ".github/workflows/linux-package-install.yml": ("build-packages", "install-ubuntu", "install-fedora"),
+    ".github/workflows/dependency-refresh.yml": ("preview",),
+}
 FILTERED_JOBS = {
+    **PATH_FILTERED_JOBS,
     ".github/workflows/ci.yml": ("format", "rust", "frontend", "documentation"),
     ".github/workflows/house-rules.yml": ("governance",),
     ".github/workflows/rust-format-preflight.yml": ("format",),
@@ -16,7 +23,7 @@ FILTERED_JOBS = {
 }
 
 
-def pull_request_types(workflow):
+def pull_request_types(workflow, *, with_paths=False):
     # The repository uses a block event mapping and an inline activity list.
     # Fail closed if that contract changes; do not silently assume defaults.
     # Blank lines and full-line comments do not end a YAML mapping.
@@ -35,7 +42,8 @@ def pull_request_types(workflow):
     # Keep the event broad enough for retargeting; job conditions filter text edits.
     # Reject duplicate keys as well as filters; this is a narrow contract,
     # not a general YAML parser.
-    types = re.fullmatch(r"    types: \[([^\]\n]+)\][ \t]*\n", event[1])
+    suffix = r"    paths:\n(?:      - [^\n]+\n)+" if with_paths else ""
+    types = re.fullmatch(r"    types: \[([^\]\n]+)\][ \t]*\n" + suffix, event[1])
     return {item.strip() for item in types[1].split(",")} if types else set()
 
 
@@ -50,6 +58,23 @@ def has_edited_base_filter(workflow, job_name):
 class HouseRulesTriggerTests(unittest.TestCase):
     def test_actual_workflow_revalidates_edited_prs(self):
         self.assertTrue(REQUIRED_TYPES <= pull_request_types(WORKFLOW.read_text(encoding="utf-8")))
+
+    def test_path_filtered_workflows_revalidate_base_changes(self):
+        for path in PATH_FILTERED_JOBS:
+            with self.subTest(path=path):
+                workflow = (ROOT / path).read_text(encoding="utf-8")
+                self.assertTrue(REQUIRED_TYPES <= pull_request_types(workflow, with_paths=True))
+                removed = workflow.replace(", edited]", "]")
+                self.assertFalse(REQUIRED_TYPES <= pull_request_types(removed, with_paths=True))
+                self.assertFalse(REQUIRED_TYPES <= pull_request_types(workflow))
+
+    def test_text_edits_do_not_replace_pending_validations(self):
+        for name in ("dependency-refresh", "linux-package-install"):
+            with self.subTest(name=name):
+                workflow = (WORKFLOW.parent / f"{name}.yml").read_text(encoding="utf-8")
+                guard = "github.event.action == 'edited' && github.event.changes.base.ref == null"
+                group = "  group: " + name + "-${{ " + guard + " && github.run_id || github.ref }}"
+                self.assertIn(group, workflow.splitlines())
 
     def test_expensive_jobs_skip_text_edits_but_run_for_base_retargets(self):
         for path, job_names in FILTERED_JOBS.items():
