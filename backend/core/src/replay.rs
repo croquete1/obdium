@@ -803,6 +803,9 @@ impl OBD {
                 return live::decode(index, pid, recorded_response)?
                     .single_response(recorded_response);
             }
+            if let Some((pid, len)) = live::recorded_pid_layout(request.as_slice()) {
+                return live::single_mode01_response(pid, len, recorded_response);
+            }
             return match self.parse_pid_response(recorded_response) {
                 Ok(response) => Ok(response),
                 Err(crate::Error::NoData) => Ok(Response::no_data()),
@@ -2413,6 +2416,68 @@ mod tests {
             assert_eq!(rows[0].payload[1], pid.number());
         }
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn torque_replay_distinguishes_negative_no_data_and_invalid_frames() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request":"0161","response":"7E8 03 7F 01 22"},
+            {"request":"0161","response":"SEARCHING...\rNO DATA"},
+            {"request":"0161","response":"7F 02 22"},
+            {"request":"0161","response":"41 61 7D 00"},
+            {"request":"0161","response":"41 61 7D\r41 61 7E"},
+            {"request":"0161","response":"41 61 7D"}
+        ]));
+        let mut read = || obd.query(Command::new_pid(b"0161"));
+        let [negative, empty, wrong_mode, oversize, ambiguous, valid] =
+            std::array::from_fn(|_| read());
+        fs::remove_dir_all(root).unwrap();
+        assert_eq!(negative.get_payload().as_deref(), Some("7F 01 22"));
+        assert_eq!(negative.responding_ecus, ["7E8"]);
+        assert_eq!(negative.service, *b"7F");
+        assert_eq!(empty.replay_error(), None);
+        assert_eq!(empty.formatted_response.as_deref(), Some("NO DATA"));
+        assert_eq!(
+            empty.checked_pid_data::<1>(&[0x41, 0x61]),
+            Err(crate::PidPayloadError::Missing)
+        );
+        for invalid in [wrong_mode, oversize, ambiguous] {
+            assert_eq!(invalid.replay_error(), Some(ReplayError::InvalidResponse));
+        }
+        assert_eq!(valid.checked_pid_data::<1>(&[0x41, 0x61]), Ok([0x7D]));
+    }
+
+    #[test]
+    fn torque_replay_rejects_split_evidence_and_preserves_later_measurements() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request":"0163","response":"7E8 03 41 63 00\r7E9 01 04"},
+            {"request":"0163","response":"7E8 04 41 63 00 04\r7E9 03 7F 01 22"},
+            {"request":"0163","response":"7E8 04 41 63 00"},
+            {"request":"0163","response":"7E8 03 41 61 7D"},
+            {"request":"0163","response":"18DAF110 04 41 63 00 04"},
+            {"request":"0161","response":"41 61 7D"},
+            {"request":"0162","response":"41 62 7C"},
+            {"request":"0164","response":"7E8 07 41 64 64 7D 96 E1 FF"}
+        ]));
+        let bad = std::array::from_fn::<_, 4, _>(|_| obd.query(Command::new_pid(b"0163")));
+        let reference = obd.query(Command::new_pid(b"0163"));
+        let demand = obd.drivers_demand_engine_torque();
+        let actual = obd.actual_engine_torque();
+        let points = obd.engine_percent_torque_data();
+        fs::remove_dir_all(root).unwrap();
+        for response in bad {
+            assert_eq!(response.replay_error(), Some(ReplayError::InvalidResponse));
+            assert_eq!(response.get_payload(), None);
+        }
+        assert_eq!(reference.responding_ecus, ["18DAF110"]);
+        assert_eq!(reference.checked_pid_data::<2>(&[0x41, 0x63]), Ok([0, 4]));
+        assert_eq!(demand.value, 0.0);
+        assert_eq!(demand.unit, crate::scalar::Unit::Percent);
+        assert_eq!(actual.value, -1.0);
+        assert_eq!(
+            [points.0, points.1, points.2, points.3, points.4].map(|s| s.value),
+            [-25., 0., 25., 100., 130.]
+        );
     }
 
     #[test]

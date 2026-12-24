@@ -30,3 +30,7 @@ Full Tauri package testing/build and Linux execution did not run locally on this
 ## Remaining work
 
 Before exposing torque values, native service and UI still need explicit safe dispatch, ECU/session ownership, freshness checks, localised accessible presentation and regressions. Reference torque correlation remains unimplemented. Mode 02 remains blocked pending authorised specifications or verified fixtures. No cutover, Tauri removal, physical acceptance or migration completion.
+
+## Replay on 24 December 2026
+
+Validation for PIDs 61–64 starts before conversion. The single-response reader rejects mixed ECU fragments, length errors and mismatched identifiers. A refusal retains its source and NRC. The torque_replay regressions use synthetic data and exercise the next read. No new vehicle requests. The original scaling and compatibility limits still apply.
