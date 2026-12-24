@@ -67,11 +67,13 @@ pub(crate) fn can_source(id: CanId) -> EcuSource {
     }
 }
 
+pub(crate) const LEGACY_PREFIX: &str = "Legacy ";
+
 pub(crate) fn source_text(source: EcuSource) -> String {
     match source {
         EcuSource::Can11(id) => format!("CAN {id:03X}"),
         EcuSource::Can29(id) => format!("CAN {id:08X}"),
-        EcuSource::Legacy(id) => format!("Legacy {id:02X}"),
+        EcuSource::Legacy(id) => format!("{LEGACY_PREFIX}{id:02X}"),
     }
 }
 

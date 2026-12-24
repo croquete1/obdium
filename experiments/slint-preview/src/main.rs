@@ -264,6 +264,14 @@ fn language_load_status(error: PreferencesError) -> UiStatus {
 }
 
 fn configure_measurements(ui: &PreviewWindow) {
+    ui.on_source_label(|source, prefix| {
+        if let Some(address) = source.strip_prefix(diagnostic_view::LEGACY_PREFIX) {
+            if address.len() == 2 && address.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return format!("{prefix} {address}").into();
+            }
+        }
+        source
+    });
     ui.on_measurement_text(|text, index| {
         if UiLanguage::from_index(index) == Some(UiLanguage::PortuguesePortugal) {
             // OEM units can contain punctuation. Only localize the numeric prefix.
@@ -1857,12 +1865,21 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         ));
     }
 
-    ui.set_live_result_rows(ModelRc::new(VecModel::from(vec![LiveResultRow {
-        source: "CAN 7E8".into(),
-        value: "-2.5".into(),
-        unit: "°C".into(),
-        kind: LiveResultKind::Value,
-    }])));
+    ui.set_live_result_rows(ModelRc::new(VecModel::from(vec![
+        LiveResultRow {
+            source: "CAN 7E8".into(),
+            value: "-2.5".into(),
+            unit: "°C".into(),
+            kind: LiveResultKind::Value,
+        },
+        LiveResultRow {
+            source: diagnostic_view::source_text(obdium::pid_support::EcuSource::Legacy(0x0A))
+                .into(),
+            value: "-2.5".into(),
+            unit: "°C".into(),
+            kind: LiveResultKind::Value,
+        },
+    ])));
     let original_identification = ui.get_identify_after_connect();
     ui.set_identify_after_connect(false);
     if !ui
@@ -1884,7 +1901,9 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
             "PT-PT identification notice failed (True)",
         ));
     }
-    if ui.get_live_result_row_zero().as_str() != "CAN 7E8: -2,5 °C" {
+    if ui.get_live_result_row_zero().as_str() != "CAN 7E8: -2,5 °C"
+        || ui.get_live_result_row_one().as_str() != "Protocolo antigo 0A: -2,5 °C"
+    {
         return Err(io::Error::other("PT-PT decimal display failed"));
     }
     apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
@@ -1908,7 +1927,9 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         ));
     }
     ui.set_identify_after_connect(original_identification);
-    if ui.get_live_result_row_zero().as_str() != "CAN 7E8: -2.5 °C" {
+    if ui.get_live_result_row_zero().as_str() != "CAN 7E8: -2.5 °C"
+        || ui.get_live_result_row_one().as_str() != "Legacy 0A: -2.5 °C"
+    {
         return Err(io::Error::other("English decimal display failed"));
     }
     apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
