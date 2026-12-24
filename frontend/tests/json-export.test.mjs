@@ -465,10 +465,10 @@ test("actual VIN listener requires the latest lookup even for identical input an
   assert.match(status.textContent, /could not/i);
 });
 
-test("production connection listener invalidates a pending DTC export across reconnect", async () => {
+test("connection listeners revoke pending exports and share one manual and automatic DTC dispatch", async () => {
   const events = readFileSync(new URL("../scripts/events.js", import.meta.url), "utf8");
   const features = readFileSync(new URL("../scripts/features.js", import.meta.url), "utf8");
-  const eventStart = events.indexOf("let connectionGeneration = 0;");
+  const eventStart = events.indexOf("const dtcScanButton =");
   const eventEnd = events.indexOf('listen("update-pids"', eventStart);
   const exportStart = features.indexOf("export async function exportDtcs(");
   const exportEnd = features.indexOf("let connectionAttempt", exportStart);
@@ -493,11 +493,17 @@ test("production connection listener invalidates a pending DTC export across rec
   };
   const pidHeader = { textContent: "VIEW PIDS (1)" };
   const nodes = new Map([["dtc-list", dtcList], ["pid-list", pidList], ["pid-list-header", pidHeader]]);
+  let click;
+  nodes.set("dtc-scan-button", { addEventListener(event, callback) {
+    assert.equal(event, "click");
+    click = callback;
+  } });
   const handlers = new Map();
   const writes = [];
   let choosePath;
   let session = 0;
-  const dtcSession = createDtcSessionGuard(() => "a".repeat(32));
+  let sequence = 0;
+  const dtcSession = createDtcSessionGuard(() => (++sequence).toString(16).padStart(32, "0"));
   const context = {
     dtcSession, cancelDisconnectConfirmation() {},
     requestDtcScan: (emit) => requestDtcScan(emit, dtcSession),
@@ -552,6 +558,39 @@ test("production connection listener invalidates a pending DTC export across rec
   await current;
   assert.equal(writes.length, 1);
   assert.equal(writes[0][0], "/chosen/current-session.json");
+
+  const flights = [];
+  const notices = [];
+  context.window.autoCheckCodes = true;
+  context.addNotification = (...args) => notices.push(args);
+  context.emit = (name, request) => new Promise((resolve, reject) => {
+    assert.equal(name, "get-dtcs");
+    flights.push({ request, resolve, reject });
+  });
+  await connect();
+  assert.equal(flights.length, 1);
+  assert.equal(flights[0].request.sessionId, String(session));
+  const duplicate = click();
+  assert.equal(flights.length, 1);
+  await duplicate;
+  await connect();
+  assert.equal(flights.length, 2);
+  assert.equal(flights[1].request.sessionId, String(session));
+  const count = notices.length;
+  flights[0].reject(new Error("superseded"));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(notices.length, count);
+  assert.equal(dtcSession.accept(flights[0].request), false);
+  const stillPending = click();
+  assert.equal(flights.length, 2);
+  await stillPending;
+  flights[1].resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(dtcSession.accept(flights[1].request), true);
+  const fresh = click();
+  assert.equal(flights.length, 3);
+  flights[2].resolve();
+  await fresh;
 });
 
 function deferredWrite() {

@@ -5,6 +5,7 @@ use super::session_request::SessionRequest;
 use obdium::diagnostics::{DtcStatus, TroubleCode};
 use obdium::dtc_transaction::{DtcReadError, DtcService, EcuDtcReply};
 use serde::Serialize;
+use std::sync::{Arc, Mutex};
 
 /// Services in the order they are requested.
 pub(super) const SCAN_SERVICES: [DtcService; 3] = [
@@ -78,6 +79,49 @@ fn row(code: TroubleCode) -> DtcRow {
     }
 }
 
+pub(super) fn read_current_dtc_scan<T>(
+    slot: &Mutex<Option<Arc<Mutex<T>>>>,
+    owner: &Arc<Mutex<T>>,
+    connected: impl Fn(&T) -> bool,
+    mut read: impl FnMut(&mut T, DtcService) -> Result<Vec<EcuDtcReply>, DtcReadError>,
+    publish: impl FnOnce(DtcScan),
+) {
+    let active_owner = || {
+        let active = slot.lock().ok()?;
+        if !Arc::ptr_eq(active.as_ref()?, owner) {
+            return None;
+        }
+        Some(active)
+    };
+    let mut results = Vec::with_capacity(SCAN_SERVICES.len());
+    {
+        let Ok(mut transport) = owner.lock() else {
+            return;
+        };
+        for service in SCAN_SERVICES {
+            // Keep the three reads together, but never block a session transition
+            // on adapter I/O. Revalidate before sending each subsequent request.
+            if !connected(&transport) || active_owner().is_none() {
+                return;
+            }
+            results.push((service, read(&mut transport, service)));
+        }
+        if !connected(&transport) || active_owner().is_none() {
+            return;
+        }
+    }
+
+    // Descriptions may require SQLite. Neither lock belongs around that work.
+    let scan = build_dtc_scan(results);
+    let Ok(transport) = owner.lock() else { return };
+    let Some(_active) = active_owner() else {
+        return;
+    };
+    if connected(&transport) {
+        publish(scan);
+    }
+}
+
 /// Build the scan from one result per requested service, in request order.
 pub(super) fn build_dtc_scan(
     results: Vec<(DtcService, Result<Vec<EcuDtcReply>, DtcReadError>)>,
@@ -119,6 +163,80 @@ mod tests {
     use obdium::diagnostics::DecodedDtc;
     use obdium::dtc_transaction::DtcTransactionError;
     use obdium::isotp::CanId;
+
+    #[test]
+    fn loss_or_replacement_at_any_service_stops_reads_and_discards_the_batch() {
+        for replace in [false, true] {
+            for stop_after in 0..=SCAN_SERVICES.len() {
+                let owner = Arc::new(Mutex::new(replace || stop_after > 0));
+                let slot = Mutex::new(Some(Arc::clone(&owner)));
+                if replace && stop_after == 0 {
+                    *slot.lock().unwrap() = Some(Arc::new(Mutex::new(true)));
+                }
+                let mut reads = Vec::new();
+                let mut published = Vec::new();
+                read_current_dtc_scan(
+                    &slot,
+                    &owner,
+                    |connected| *connected,
+                    |connected, service| {
+                        reads.push(service);
+                        if reads.len() == stop_after {
+                            if replace {
+                                *slot.try_lock().unwrap() = Some(Arc::new(Mutex::new(true)));
+                            } else {
+                                *connected = false;
+                            }
+                        }
+                        Err(DtcReadError::NoData)
+                    },
+                    |scan| published.push(scan),
+                );
+                assert_eq!(reads, SCAN_SERVICES[..stop_after]);
+                assert!(published.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn connected_scan_publishes_all_typed_outcomes_under_the_original_owner() {
+        let owner = Arc::new(Mutex::new(true));
+        let slot = Mutex::new(Some(Arc::clone(&owner)));
+        let mut published = Vec::new();
+        read_current_dtc_scan(
+            &slot,
+            &owner,
+            |connected| *connected,
+            |_, service| {
+                assert!(slot.try_lock().is_ok(), "no slot lock during transport I/O");
+                match service {
+                    DtcService::Confirmed => Ok(vec![reply(0x7E8, &[0x43, 0], &[])]),
+                    DtcService::Pending => Err(DtcReadError::NoData),
+                    DtcService::Permanent => Err(DtcReadError::ReplayUnavailable),
+                }
+            },
+            |scan| {
+                assert!(
+                    slot.try_lock().is_err(),
+                    "session transition during publication"
+                );
+                published.push(scan);
+            },
+        );
+        assert_eq!(published.len(), 1);
+        assert_eq!(
+            published[0]
+                .services
+                .iter()
+                .map(|s| (s.service, s.outcome))
+                .collect::<Vec<_>>(),
+            [
+                ("confirmed", "read"),
+                ("pending", "no-data"),
+                ("permanent", "unavailable")
+            ]
+        );
+    }
 
     fn reply(ecu: u16, payload: &[u8], codes: &[(&str, DtcStatus)]) -> EcuDtcReply {
         EcuDtcReply {
