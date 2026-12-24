@@ -52,6 +52,7 @@
 - [Registos de monitorização em CAN bruto no modo 06 — 2026-12-01](2026-12-01-mode06-raw-monitor-records.pt-PT.md)
 - [Evidência de calibração CAN no modo 09 — 2026-12-01](2026-12-01-mode09-calibration-evidence.pt-PT.md)
 - [AUTO-013 — Escalas dos sensores na aplicação nativa e identificação da ECU de origem](2026-12-01-native-sensor-scale-provenance.pt-PT.md)
+- [AUTO-013 — Escalas dos sensores por ECU](2026-12-01-configured-sensor-scaling.pt-PT.md)
 - [Integridade da configuração dos sensores e das leituras dos pedais — 2026-12-01](2026-12-01-sensor-configuration-integrity.pt-PT.md)
 - [Leituras de sondas de oxigénio de banda estreita — 2026-12-19](2026-12-01-validated-oxygen-evap-readings.pt-PT.md)
 

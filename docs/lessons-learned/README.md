@@ -52,6 +52,7 @@
 - [Mode 06 raw CAN monitor records — 2026-12-01](2026-12-01-mode06-raw-monitor-records.md)
 - [Mode 09 CAN calibration evidence — 2026-12-01](2026-12-01-mode09-calibration-evidence.md)
 - [AUTO-013 — Native sensor scaling and ECU provenance](2026-12-01-native-sensor-scale-provenance.md)
+- [AUTO-013 — Configured sensor scaling per ECU](2026-12-01-configured-sensor-scaling.md)
 - [Sensor configuration and pedal reading integrity — 2026-12-01](2026-12-01-sensor-configuration-integrity.md)
 - [Narrowband oxygen readings — 2026-12-19](2026-12-01-validated-oxygen-evap-readings.md)
 
