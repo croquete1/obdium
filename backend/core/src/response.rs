@@ -369,7 +369,7 @@ impl Response {
 }
 
 /// Parses one payload token consisting of exactly two ASCII hex digits.
-fn parse_hex_byte(token: &[u8]) -> Option<u8> {
+pub(crate) fn parse_hex_byte(token: &[u8]) -> Option<u8> {
     let [high, low] = token else {
         return None;
     };
