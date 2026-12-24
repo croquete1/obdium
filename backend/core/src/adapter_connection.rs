@@ -432,16 +432,25 @@ fn read_dtcs(
     if crate::response::is_explicit_no_data(&raw) {
         return Err(NativeReadError::NoDtcData);
     }
-    let replies = decode_elm_dtc_transaction(&raw, service)?;
-    let mut observed = Vec::with_capacity(replies.len());
-    for reply in &replies {
-        let source = match reply.ecu {
+    let checked_source = |ecu| {
+        let source = match ecu {
             CanId::Standard(id) => EcuSource::Can11(id),
             CanId::Extended(id) => EcuSource::Can29(id),
         };
         if !expected.contains(&source) {
             return Err(NativeReadError::UnexpectedSource(source));
         }
+        Ok(source)
+    };
+    let decoded = decode_elm_dtc_transaction(&raw, service);
+    // A negative reply exits the decoder before the successful reply loop.
+    if let Err(DtcTransactionError::NegativeResponse { ecu, .. }) = &decoded {
+        checked_source(*ecu)?;
+    }
+    let replies = decoded?;
+    let mut observed = Vec::with_capacity(replies.len());
+    for reply in &replies {
+        let source = checked_source(reply.ecu)?;
         observed.push(source);
     }
     let missing_sources = expected
@@ -894,6 +903,30 @@ mod tests {
             format!("{identifier} 21 {}", bytes(&payload[6..13])),
             format!("{identifier} 22 {}", bytes(&payload[13..])),
         ]
+    }
+
+    #[test]
+    fn dtc_negative_reply_requires_a_probed_source() {
+        let read = |source| {
+            read_dtcs(&[source], DtcService::Confirmed, |command| {
+                assert_eq!(command, b"03");
+                Ok("7E9 03 7F 03 78".into())
+            })
+        };
+        assert!(matches!(
+            read(EcuSource::Can11(0x7E8)),
+            Err(NativeReadError::UnexpectedSource(EcuSource::Can11(0x7E9)))
+        ));
+        assert!(matches!(
+            read(EcuSource::Can11(0x7E9)),
+            Err(NativeReadError::Dtc(
+                super::DtcTransactionError::NegativeResponse {
+                    service: 0x03,
+                    code: 0x78,
+                    ..
+                }
+            ))
+        ));
     }
 
     #[test]

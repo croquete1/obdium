@@ -1,0 +1,9 @@
+# AUTO-021 — Correção dos caudais e do tempo de funcionamento do motor (2026-12-03)
+
+[English](2026-12-03-auto-021-engine-rate-runtime.md)
+
+IN_PROGRESS, rascunho #135. F03.08/F05.01, #21/#26/#33. Base da main b661da9930f1db7d139c3de1d0a53bee8aa0ff92. Evidência em [AUTO-021](../lessons-learned/2026-12-03-engine-rate-counter-integrity.md).
+
+Corrigir o perfil documentado de quatro bytes do PID 9D para duas palavras independentes sem sinal, cada uma dividida por 50 para obter g/s. O método anterior do motor projeta apenas o caudal do motor. Exigir cabeçalho e comprimento exatos e rejeitar dados malformados. Não inferir suporte de outras edições ou estruturas. O tempo de funcionamento da sessão usa sempre 1F. Retirar a substituição incorreta por 7F e a consulta de ignição desnecessária. Os contadores acumulado, de ralenti e PTO de 7F continuam por implementar neste percurso, sem paridade integral dos contadores. Acrescentar um método de acesso exato ao valor original u32 de A6, validar o comprimento e converter a escala em f64 antes da apresentação escalar anterior. A interface e a exportação anteriores em f32 ainda perdem precisão. Persistência exata e apresentação nativa em aberto. Sem novos comandos ao veículo ou dependências.
+
+Três regressões criadas em obd.rs com porta série simulada cobrem os dois caudais, zero válido, dados malformados ou PID incorreto, envio exato de 1F sem alternativa e valores u32 adjacentes do conta-quilómetros. Sem RED/GREEN Rust local ou hardware. Regra 22 — Rust 1.100.0, rustfmt e Docker indisponíveis neste ambiente. Usar o formatador e CI remotos existentes, mantendo o rascunho até verificar. Exigir revisão e adaptação nativa através de #26. Coordenar engine.rs partilhado e os testes em obd.rs com #136 sem alterar revisões Codex. Para reverter, desfazer o commit funcional e manter o conhecimento. Sem alegações de integração ou conclusão de itens do plano.

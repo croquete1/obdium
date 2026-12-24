@@ -1,5 +1,7 @@
 # Adapter reset identification — 2026-12-01
 
+[Português (Portugal)](2026-12-01-adapter-reset-identification.pt-PT.md)
+
 AUTO-017 / F03.02 / #19 / #33. Baseline 4ba62051.
 Sources: [MeatPi ELM327 commands](https://docs.meatpi.com/wican-usb/reference/elm327-commands/), [ELM327-emulator documented OBDLink SX reset](https://ircama.github.io/ELM327-emulator/), [ELM-USB commands](https://www.obdtester.com/elm-usb-commands). Independently authored validation and synthetic fixtures.
 

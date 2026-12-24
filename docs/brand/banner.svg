@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 224">
+<title>OBDium — Offline vehicle diagnostics</title>
+<defs>
+<pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" fill="none" stroke="#3B4B53"/></pattern>
+</defs>
+<rect width="1040" height="224" rx="20" fill="#173B46"/>
+<rect x="512" width="528" height="224" rx="20" fill="url(#grid)"/>
+<g transform="translate(40 48)"><g fill="none" stroke="#79CAD2" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"><path d="M37 18H91L116 43V85L91 110H37L12 85V43Z"/><path d="M30 66H46L56 46L71 83L81 62H98" stroke="#F1F8FA"/></g></g>
+<g font-family="Arial, sans-serif">
+<text x="198" y="115" font-size="78" font-weight="700" fill="#F1F8FA">OBDium</text>
+<text x="202" y="155" font-size="23" fill="#D1E6EB">Offline vehicle diagnostics</text>
+</g>
+<path d="M540 151H605L637 135L668 151H705L742 66L780 170L815 108H857L884 81L910 108H1000" fill="none" stroke="#79CAD2" stroke-width="5" stroke-linejoin="round"/>
+<circle cx="742" cy="66" r="8" fill="#F1F8FA"/>
+</svg>

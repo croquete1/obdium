@@ -122,10 +122,32 @@ if (!window.graphsAvailable) {
   });
 }
 
+window.disableGraph = function (graphId) {
+  const chart = window.charts[graphId];
+  if (!chart) return;
+  delete window.charts[graphId];
+  window.onGraphDisabled?.(graphId);
+  // Hide stale pixels even when Chart.js cannot release the canvas.
+  document.getElementById(graphId).style.visibility = "hidden";
+  document.getElementById(graphId + "-selected").disabled = true;
+  document.getElementById("graphs-status").textContent =
+    "ONE OR MORE GRAPHS UNAVAILABLE — RESTART TO RETRY";
+  try {
+    chart.destroy();
+  } catch (error) {
+    console.error("Graph disposal failed", error);
+  }
+};
+
 window.addEventListener("resize", function () {
-  Object.values(window.charts).forEach((chart) => {
-    chart?.resize();
-  });
+  for (const [graphId, chart] of Object.entries(window.charts)) {
+    try {
+      chart.resize();
+    } catch (error) {
+      console.error("Graph resize failed", error);
+      window.disableGraph(graphId);
+    }
+  }
 });
 
 /// Search bar functionality for dashboard
