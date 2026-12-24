@@ -1,6 +1,12 @@
 use crate::obd::OBD;
 use crate::scalar::Scalar;
 
+/// Recognizes only complete adapter no-data status lines.
+pub(crate) fn is_explicit_no_data(response: &str) -> bool {
+    let status = response.trim_ascii();
+    status.eq_ignore_ascii_case("NO DATA") || status.eq_ignore_ascii_case("NODATA")
+}
+
 #[derive(Debug, Copy, Clone)]
 enum PayloadComponent {
     A,
