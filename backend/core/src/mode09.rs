@@ -2,7 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use crate::isotp::{parse_elm_classic_can_reply, CanId, IsoTpError};
+use crate::isotp::{
+    parse_elm_classic_can_reply, parse_elm_cvn_replies_after_pending, CanId, CanReply, IsoTpError,
+    ReceivePadding,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CalibrationRecords<const N: usize> {
@@ -30,19 +33,31 @@ pub enum CalibrationError {
 /// Decode fixed-width CALIDs. Retain all bytes, including NUL and spaces,
 /// without inferring manufacturer-specific text or padding conventions.
 pub fn parse_can_calibration_ids(raw: &str) -> Result<Vec<CalibrationIds>, CalibrationError> {
-    parse_records::<16>(raw, 0x04)
+    parse_records::<16>(raw, 0x04, parse_elm_classic_can_reply)
 }
 
 /// Decode CVNs as four-byte words, not variable-width integers or text.
 pub fn parse_can_cvns(raw: &str) -> Result<Vec<CalibrationVerificationNumbers>, CalibrationError> {
-    parse_records::<4>(raw, 0x06)
+    parse_records::<4>(raw, 0x06, parse_elm_classic_can_reply)
+}
+
+/// Only for collected CVN transactions with independently established request,
+/// responder timing and profile. A pending frame never counts as a CVN record.
+pub fn parse_can_cvns_after_pending(
+    raw: &str,
+    padding: ReceivePadding,
+) -> Result<Vec<CalibrationVerificationNumbers>, CalibrationError> {
+    parse_records::<4>(raw, 0x06, |input| {
+        parse_elm_cvn_replies_after_pending(input, padding)
+    })
 }
 
 fn parse_records<const N: usize>(
     raw: &str,
     info_type: u8,
+    parse: impl FnOnce(&str) -> Result<Vec<CanReply>, IsoTpError>,
 ) -> Result<Vec<CalibrationRecords<N>>, CalibrationError> {
-    let replies = match parse_elm_classic_can_reply(raw) {
+    let replies = match parse(raw) {
         Err(IsoTpError::InvalidElmLine(_)) if matches!(raw.trim_ascii(), "NO DATA" | "NODATA") => {
             return Err(CalibrationError::NoData);
         }
@@ -669,6 +684,52 @@ mod tests {
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].ecu, A);
         assert_eq!(records[0].records, [*b"ABCDEFGHIJKLMN \0"]);
+    }
+
+    #[test]
+    fn pending_cvn_opt_in_validates_final_counts_and_keeps_each_responder() {
+        let raw="7E8 03 7F 09 78\r7E9 07 49 06 01 00 01 02 03\r7E8 03 7F 09 78\r7E8 07 49 06 01 00 00 00 00";
+        assert_eq!(
+            parse_can_cvns(raw),
+            Err(CalibrationError::Transport(IsoTpError::UnexpectedFrame(A)))
+        );
+        let records = parse_can_cvns_after_pending(raw, ReceivePadding::Ignore).unwrap();
+        assert_eq!(
+            records,
+            [
+                CalibrationRecords {
+                    ecu: A,
+                    records: vec![[0, 0, 0, 0]]
+                },
+                CalibrationRecords {
+                    ecu: B,
+                    records: vec![[0, 1, 2, 3]]
+                }
+            ]
+        );
+        for invalid in [
+            "7E8 07 49 06 02 00 00 00 01",
+            "7E8 06 49 06 01 00 00 00",
+            "7E8 03 49 06 00",
+            "7E8 02 49 06",
+        ] {
+            let raw = format!("7E8 03 7F 09 78\r{invalid}");
+            assert_eq!(
+                parse_can_cvns_after_pending(&raw, ReceivePadding::Ignore),
+                Err(CalibrationError::InvalidLength(A))
+            );
+        }
+        assert_eq!(
+            parse_can_cvns_after_pending(
+                "7E8 03 7F 09 78\r7E8 03 7F 09 22",
+                ReceivePadding::Ignore
+            ),
+            Err(CalibrationError::NegativeResponse { ecu: A, code: 0x22 })
+        );
+        assert_eq!(
+            parse_can_cvns_after_pending("NO DATA", ReceivePadding::Ignore),
+            Err(CalibrationError::NoData)
+        );
     }
 
     #[test]
