@@ -19,6 +19,7 @@ use crate::dtc_transaction::{DtcService, DtcTransactionError};
 use crate::isotp::CanId;
 use crate::live_data::{LivePid, LiveRead, LiveReadError};
 use crate::live_history::LiveHistory;
+pub use crate::obd::AdapterFailureKind;
 use crate::obd::Error as AdapterError;
 use crate::pid_support::{EcuSource, PidSupport};
 use crate::readiness::{ReadinessDecodeError, ReadinessRead};
@@ -61,34 +62,11 @@ pub enum DiagnosticSessionNotice {
     WorkerUnavailable,
 }
 
-/// Sanitized transport fault categories safe to expose to presentation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AdapterFailureKind {
-    Reset,
-    BufferFull,
-    BusBusy,
-    BusError,
-    CanError,
-    DataError,
-    RxError,
-    FeedbackError,
-    Stopped,
-}
-
 fn adapter_failure_notice(error: &AdapterError) -> DiagnosticSessionNotice {
-    let kind = match error {
-        AdapterError::AdapterReset(_) => AdapterFailureKind::Reset,
-        AdapterError::AdapterBufferFull => AdapterFailureKind::BufferFull,
-        AdapterError::AdapterBusBusy => AdapterFailureKind::BusBusy,
-        AdapterError::AdapterBusError => AdapterFailureKind::BusError,
-        AdapterError::AdapterCanError => AdapterFailureKind::CanError,
-        AdapterError::AdapterDataError => AdapterFailureKind::DataError,
-        AdapterError::AdapterRxError => AdapterFailureKind::RxError,
-        AdapterError::AdapterFeedbackError => AdapterFailureKind::FeedbackError,
-        AdapterError::AdapterStopped => AdapterFailureKind::Stopped,
-        _ => return DiagnosticSessionNotice::OperationFailed,
-    };
-    DiagnosticSessionNotice::AdapterFailure(kind)
+    error.adapter_failure_kind().map_or(
+        DiagnosticSessionNotice::OperationFailed,
+        DiagnosticSessionNotice::AdapterFailure,
+    )
 }
 
 fn read_failure_notice(error: &NativeReadError) -> DiagnosticSessionNotice {

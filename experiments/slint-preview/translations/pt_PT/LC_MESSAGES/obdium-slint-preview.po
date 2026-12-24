@@ -260,6 +260,15 @@ msgstr "Fim do fluxo de respostas deste PID"
 msgid "The recorded response is invalid or too large to display"
 msgstr "A resposta gravada é inválida ou demasiado grande para mostrar"
 
+msgid "The recording reports BUFFER FULL. The incomplete response was discarded."
+msgstr "A gravação indica BUFFER FULL. A resposta incompleta foi descartada."
+
+msgid "The recording reports an adapter reset. The response was discarded."
+msgstr "A gravação indica que o adaptador reiniciou. A resposta foi descartada."
+
+msgid "The recording reports an adapter fault. The response was discarded."
+msgstr "A gravação indica uma falha do adaptador. A resposta foi descartada."
+
 msgid "Offline replay worker is unavailable"
 msgstr "Serviço de reprodução offline indisponível"
 

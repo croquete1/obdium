@@ -2384,6 +2384,18 @@ mod localization_tests {
                 UiStatus::RecordingReplayResponseInvalid,
             ),
             (
+                ReplayError::AdapterFailure(AdapterFailureKind::BufferFull),
+                UiStatus::RecordingReplayBufferFull,
+            ),
+            (
+                ReplayError::AdapterFailure(AdapterFailureKind::Reset),
+                UiStatus::RecordingReplayAdapterReset,
+            ),
+            (
+                ReplayError::AdapterFailure(AdapterFailureKind::CanError),
+                UiStatus::RecordingReplayAdapterFault,
+            ),
+            (
                 ReplayError::ReplayNotActive,
                 UiStatus::RecordingReplayUnavailable,
             ),
@@ -2988,6 +3000,13 @@ fn replay_error_status(error: ReplayError) -> UiStatus {
         }
         ReplayError::EndOfRequestStream => UiStatus::RecordingReplayStreamEnded,
         ReplayError::InvalidResponse => UiStatus::RecordingReplayResponseInvalid,
+        ReplayError::AdapterFailure(AdapterFailureKind::BufferFull) => {
+            UiStatus::RecordingReplayBufferFull
+        }
+        ReplayError::AdapterFailure(AdapterFailureKind::Reset) => {
+            UiStatus::RecordingReplayAdapterReset
+        }
+        ReplayError::AdapterFailure(_) => UiStatus::RecordingReplayAdapterFault,
         ReplayError::RecordingIo(_)
         | ReplayError::RecordingTooLarge
         | ReplayError::InvalidRecording
@@ -4640,6 +4659,39 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err(io::Error::other("Replay and historical evidence diverged").into());
         }
         ui.set_oem_status_key(OemStatus::Evaluated);
+        ui.set_recording_replay_response("41 0C 00 00".into());
+        ui.set_recording_replay_pending(true);
+        render_replay_event(
+            &ui,
+            ReplayEvent::Response {
+                pid: LivePid::EngineSpeed,
+                result: Err(ReplayError::AdapterFailure(AdapterFailureKind::BufferFull)),
+            },
+            &imported_entries,
+        );
+        for (language, message) in [
+            (
+                UiLanguage::PortuguesePortugal,
+                "A gravação indica BUFFER FULL. A resposta incompleta foi descartada.",
+            ),
+            (
+                UiLanguage::English,
+                "The recording reports BUFFER FULL. The incomplete response was discarded.",
+            ),
+        ] {
+            apply_ui_language(&ui, language).map_err(io::Error::other)?;
+            if ui.get_recording_replay_pending()
+                || !ui.get_recording_replay_available()
+                || !ui.get_recording_replay_response().is_empty()
+                || ui.get_recording_replay_status() != message
+                || ui.get_recorded_frames().row_count() != 1
+            {
+                return Err(io::Error::other(
+                    "Recorded overflow retained data or lost its warning",
+                )
+                .into());
+            }
+        }
         render_replay_event(
             &ui,
             ReplayEvent::Response {
