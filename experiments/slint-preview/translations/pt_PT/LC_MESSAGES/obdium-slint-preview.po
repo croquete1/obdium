@@ -80,6 +80,36 @@ msgstr "A leitura do VIN é explícita e o resultado permanece apenas nesta sess
 msgid "Read VIN once"
 msgstr "Ler o VIN uma vez"
 
+msgid "Offline VIN inspection"
+msgstr "Verificação local do VIN"
+
+msgid "Check the VIN segments without a vehicle or database. The check digit depends on the market and cannot confirm the vehicle’s identity."
+msgstr "Consulte os segmentos do VIN sem ligação ao veículo ou à base de dados. O dígito de controlo depende do mercado e não comprova a identidade do veículo."
+
+msgid "Manual VIN (17 characters)"
+msgstr "VIN introduzido manualmente (17 caracteres)"
+
+msgid "Check VIN"
+msgstr "Verificar VIN"
+
+msgid "Clear input"
+msgstr "Limpar campo"
+
+msgid "VIN changed. Check it again."
+msgstr "O VIN foi alterado. Verifique-o novamente."
+
+msgid "Enter a 17-character VIN."
+msgstr "Introduza um VIN com 17 caracteres."
+
+msgid "Use digits and letters A to Z, excluding I, O and Q."
+msgstr "Utilize algarismos e letras de A a Z, exceto I, O e Q."
+
+msgid "Check digit matches ({})."
+msgstr "O dígito de controlo coincide ({})."
+
+msgid "Check digit differs. Expected {}, entered {}."
+msgstr "Dígito de controlo diferente. Esperado {}, introduzido {}."
+
 msgid "NO DATA — the adapter returned no VIN data"
 msgstr "NO DATA — o adaptador não devolveu dados do VIN"
 
