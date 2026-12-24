@@ -1746,6 +1746,21 @@ fn verify_dtc_counts(ui: &PreviewWindow, language: UiLanguage) -> io::Result<()>
     Ok(())
 }
 
+fn verify_dtc_categories(ui: &PreviewWindow, expected: [&str; 4]) -> Result<(), io::Error> {
+    let choices = ui.get_dtc_categories();
+    if choices.row_count() != expected.len()
+        || expected
+            .iter()
+            .enumerate()
+            .any(|(i, label)| model_string_at(&choices, i).as_deref() != Some(*label))
+    {
+        return Err(io::Error::other(
+            "DTC category order or translation mismatch",
+        ));
+    }
+    Ok(())
+}
+
 fn verify_bundled_dtc_translations(ui: &PreviewWindow) -> Result<(), io::Error> {
     let mut read = diagnostic_view::synthetic_dtc_read(true, 1)
         .ok_or_else(|| io::Error::other("synthetic DTC translation fixture was rejected"))?;
@@ -1762,15 +1777,39 @@ fn verify_bundled_dtc_translations(ui: &PreviewWindow) -> Result<(), io::Error> 
     ui.set_native_dtc_rows(ModelRc::new(VecModel::from(rows)));
 
     apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
+    verify_dtc_categories(
+        ui,
+        [
+            "Selecionar categoria de avaria",
+            "Confirmados",
+            "Pendentes",
+            "Permanentes",
+        ],
+    )?;
+    for (index, expected) in [
+        (0, "Códigos de avaria confirmados — respostas observadas"),
+        (2, "Códigos de avaria permanentes — respostas observadas"),
+    ] {
+        ui.set_dtc_service_index(index);
+        ui.set_native_dtc_service_index(index);
+        if ui.get_dtc_heading().as_str() != expected
+            || ui.get_native_dtc_heading().as_str() != expected
+        {
+            return Err(io::Error::other("PT-PT DTC category mismatch"));
+        }
+    }
+    ui.set_dtc_service_index(service_index);
+    ui.set_native_dtc_service_index(service_index);
     if ui.get_dtc_example_heading().as_str() != "EXEMPLO SINTÉTICO — não são dados do veículo"
-        || ui.get_dtc_heading().as_str() != "DTCs pendentes — respostas observadas"
+        || ui.get_dtc_heading().as_str() != "Códigos de avaria pendentes — respostas observadas"
         || ui.get_dtc_row_count() != 3
         || ui.get_dtc_row_zero().as_str() != "CAN 7E8: Zero códigos comunicados"
         || ui.get_dtc_row_one().as_str() != "CAN 7E9: P143C"
         || ui.get_dtc_row_two().as_str() != "CAN 7EA: sem resposta"
         || ui.get_native_dtc_safety_heading().as_str()
             != "RESPOSTA OBSERVADA — não constitui um relatório completo do estado do veículo"
-        || ui.get_native_dtc_heading().as_str() != "DTCs pendentes — respostas observadas"
+        || ui.get_native_dtc_heading().as_str()
+            != "Códigos de avaria pendentes — respostas observadas"
         || ui.get_native_dtc_row_zero().as_str() != "CAN 7E8: Zero códigos comunicados"
         || ui.get_native_dtc_row_one().as_str() != "CAN 7E9: P143C"
         || ui.get_native_dtc_row_two().as_str() != "CAN 7EA: sem resposta"
@@ -1797,6 +1836,10 @@ fn verify_bundled_dtc_translations(ui: &PreviewWindow) -> Result<(), io::Error> 
     ui.set_native_dtc_age_present(true);
     ui.set_native_dtc_age_value("2".into());
     apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
+    verify_dtc_categories(
+        ui,
+        ["Select a DTC category", "Confirmed", "Pending", "Permanent"],
+    )?;
     if ui.get_dtc_example_heading().as_str() != "SYNTHETIC EXAMPLE — not vehicle data"
         || ui.get_dtc_heading().as_str() != "Pending DTCs — observed responses"
         || ui.get_dtc_row_zero().as_str() != "CAN 7E8: Zero codes reported"

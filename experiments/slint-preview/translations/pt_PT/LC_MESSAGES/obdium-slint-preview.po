@@ -53,23 +53,20 @@ msgstr "Mais antigo"
 msgid "Newest"
 msgstr "Mais recente"
 
-msgid "Select DTC category"
-msgstr "Selecionar categoria de DTC"
-
 msgid "Confirmed"
-msgstr "Confirmado"
+msgstr "Confirmados"
 
 msgid "Pending"
-msgstr "Pendente"
+msgstr "Pendentes"
 
 msgid "Permanent"
-msgstr "Permanente"
+msgstr "Permanentes"
 
 msgid "DTC category"
-msgstr "Categoria de DTC"
+msgstr "Categoria de códigos de avaria"
 
 msgid "Read selected DTC category once"
-msgstr "Ler uma vez a categoria de DTC selecionada"
+msgstr "Ler uma vez a categoria selecionada"
 
 msgid "Read readiness once"
 msgstr "Ler o estado de prontidão uma vez"
@@ -120,10 +117,10 @@ msgid "Recorded diagnostic trouble codes"
 msgstr "Códigos de avaria registados"
 
 msgid "Select a DTC category"
-msgstr "Selecionar uma categoria de DTC"
+msgstr "Selecionar categoria de avaria"
 
 msgid "Recorded DTC category"
-msgstr "Categoria de DTC registada"
+msgstr "Categoria dos códigos de avaria registados"
 
 msgid "End synthetic demo"
 msgstr "Terminar demonstração sintética"
@@ -563,13 +560,13 @@ msgid "Probe capabilities again before another read"
 msgstr "Verifique novamente as capacidades antes de efetuar outra leitura"
 
 msgid "Confirmed DTCs — observed responses"
-msgstr "DTCs confirmados — respostas observadas"
+msgstr "Códigos de avaria confirmados — respostas observadas"
 
 msgid "Pending DTCs — observed responses"
-msgstr "DTCs pendentes — respostas observadas"
+msgstr "Códigos de avaria pendentes — respostas observadas"
 
 msgid "Permanent DTCs — observed responses"
-msgstr "DTCs permanentes — respostas observadas"
+msgstr "Códigos de avaria permanentes — respostas observadas"
 
 msgid "No validated ECU replies"
 msgstr "Não foi validada nenhuma resposta de ECU"
