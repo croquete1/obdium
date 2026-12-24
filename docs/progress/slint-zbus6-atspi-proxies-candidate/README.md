@@ -1,4 +1,7 @@
 # AT-SPI proxies — zbus 6 candidate (05/12)
+
+[Português (Portugal)](README.pt-PT.md)
+
 Uncompiled, partial patch against exact upstream odilia-app/atspi v0.29.0 / atspi-proxies 0.13.0. Preserve Apache-2.0 OR MIT licensing, verify registry archives. Apply git apply --check to upstream source before integration.
 - atspi-proxies/src/accessible.rs a1eadcc459f5b89bcd5627f15589184c06727450
 - atspi-proxies/src/proxy_ext.rs ab7cd66c47e92e082dc996688ef65f7ac97950f2

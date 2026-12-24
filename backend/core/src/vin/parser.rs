@@ -77,6 +77,12 @@ impl VIN {
         Self::new_inner(vin, database_path.as_deref())
     }
 
+    /// Validate the alphabet and length without resolving or opening a VPIC database.
+    /// The check digit is evaluated separately by `checksum`.
+    pub fn new_offline(vin: impl Into<String>) -> Result<Self, Error> {
+        Self::new_inner(vin, None)
+    }
+
     /// Create a VIN using an explicitly resolved, local VPIC database path.
     pub fn new_with_database_path<T>(vin: T, database_path: impl AsRef<Path>) -> Result<Self, Error>
     where
@@ -85,10 +91,7 @@ impl VIN {
         Self::new_inner(vin, Some(database_path.as_ref()))
     }
 
-    fn new_inner<T>(vin: T, database_path: Option<&Path>) -> Result<Self, Error>
-    where
-        T: Into<String> + std::fmt::Debug,
-    {
+    fn new_inner(vin: impl Into<String>, database_path: Option<&Path>) -> Result<Self, Error> {
         let vin_string = vin.into();
         if vin_string.len() != 17 {
             return Err(Error::InvalidVinLength);
@@ -105,21 +108,16 @@ impl VIN {
             }
         }
 
-        let mut _vin = Self::default();
-        match _vin.vin.set(vin_string) {
-            Ok(()) => (),
-            Err(err) => {
-                panic!("panic when creating new vin. call to OnceCell::set failed. error {err}");
-            }
-        }
-
-        _vin.get_wmi();
-
-        if database_path.is_some_and(|path| _vin.connect_to_vpic_db_at(path).is_err()) {
+        let mut vin = Self {
+            vin: OnceCell::from(vin_string),
+            ..Self::default()
+        };
+        vin.get_wmi();
+        if database_path.is_some_and(|path| vin.connect_to_vpic_db_at(path).is_err()) {
             println!("Error connecting to VPIC database. Features are limited.");
         }
 
-        Ok(_vin)
+        Ok(vin)
     }
 
     pub fn get_vin(&self) -> &str {
@@ -378,6 +376,20 @@ mod tests {
             assert!(matches!(
                 VIN::new(vin),
                 Err(Error::InvalidCharacter { ch: invalid, pos: 3, .. }) if invalid == ch
+            ));
+        }
+    }
+
+    #[test]
+    fn offline_constructor_does_not_open_database() {
+        let vin = VIN::new_offline("1M8GDM9AXKP042788").unwrap();
+        assert!(!vin.is_connected());
+        assert_eq!(vin.get_wmi(), "1M8");
+        assert_eq!(vin.checksum().unwrap(), 'X');
+        for invalid in ["AAéAAAAAAAAAAAAA", "1M8GDM9AIKP042788", "1m8gdm9axkp042788"] {
+            assert!(matches!(
+                VIN::new_offline(invalid),
+                Err(Error::InvalidCharacter { .. })
             ));
         }
     }

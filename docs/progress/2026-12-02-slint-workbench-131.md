@@ -1,5 +1,7 @@
 # Bancada Slint nativa (#131) — 2026-12-02
 
+[English](2026-12-02-slint-workbench-131.en.md)
+
 - **Estado:** IN_PROGRESS (candidata F22.06)
 - **PR draft:** [#131](https://github.com/croquete1/obdium/pull/131)
 - **Claim:** [issue #26](https://github.com/croquete1/obdium/issues/26#issuecomment-7344516825)

@@ -1,5 +1,7 @@
 # Advanced diagnostics — preventive engineering audit
 
+[Português (Portugal)](ADVANCED_DIAGNOSTICS_AUDIT.pt-PT.md)
+
 **Split status (2026-11-29):** extracted technical notes from historical PR #13 at [a527632](https://github.com/croquete1/obdium/tree/a5276329e5d3e0a7bb524c83d600bae6147f854b). Only documentation is proposed here. The F14–F21 roadmap changes, staged data, fixtures, translations, manifest, licenses and offline implementation remain separate review work under #24; references to staged files describe that historical snapshot, not main. See #25/#26 for the planned native Slint migration. No imported data, runtime code or hardware support is added by this slice.
 
 2026-11-26. Pinned upstream 09a39795725b7e510041436cdde3b1d65609142c. Evidence: static source inspection, recent commit history, selected issues and tests; no physical tests or reproduction of reported defects. This is supplemental acceptance criteria for existing phases, not a new competing roadmap. IDs ADV-01–ADV-18 remain TODO until independently reproduced/validated in Rust. Priorities describe design/regression risk, not a finding that OBDium already exhibits the defect. Existing PRs #4–#12 retain ownership of overlapping transport/parser work. No Python dependencies, source modules or unsafe procedures imported.

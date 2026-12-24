@@ -13,6 +13,16 @@ const PID_ECU_CALCULATED_ENGINE_TORQUE: u8 = 0x62;
 const PID_REFERENCE_ENGINE_TORQUE: u8 = 0x63;
 const PID_ENGINE_TORQUE_POINTS: u8 = 0x64;
 
+/// Positive Mode 01 data lengths accepted by the torque decoders below.
+pub(crate) fn torque_data_len(pid: u8) -> Option<usize> {
+    match pid {
+        PID_DRIVER_DEMAND_ENGINE_TORQUE | PID_ECU_CALCULATED_ENGINE_TORQUE => Some(1),
+        PID_REFERENCE_ENGINE_TORQUE => Some(2),
+        PID_ENGINE_TORQUE_POINTS => Some(5),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum CylinderNumber {
     Cylinder1,

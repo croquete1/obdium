@@ -1,5 +1,7 @@
 # F22.08 — Chrono → Jiff 1.1.0 candidate (2026-12-05)
 
+[Português (Portugal)](2026-12-05-slint-chrono-jiff-candidate.pt-PT.md)
+
 UNVALIDATED candidate; do not merge. Original #15 head 945f5daa5844f669f2ce590f52191c7480a1fff8. No active branch ref advanced. Candidate source is an exact replacement for upstream i-slint-core 1.19.1 date_time.rs (upstream tag v1.19.1, blob 19ecfc22f7f39270bd3bf2105457fafadc741a69). Keep upstream copyright, license and FFI section unchanged. Verify exact registry archive checksum from preview Cargo.lock (8764dedbc051cd5813c320dfe91e0c5be99169f171e1385c6fc183ae7e1b90ba) before vendoring. Use the existing vendor provenance approach; do not copy this candidate into the live application crate or create a chrono shim. Review ALL chrono references in registry core and all consumers before applying.
 
 ## Manifest changes in vendored i-slint-core

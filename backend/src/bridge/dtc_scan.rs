@@ -1,9 +1,11 @@
 //! Presentation contract for one explicit DTC scan (services 03, 07 and 0A).
 //! Keeps each service outcome so the UI never shows a failed read as "no codes".
 
+use super::session_request::SessionRequest;
 use obdium::diagnostics::{DtcStatus, TroubleCode};
 use obdium::dtc_transaction::{DtcReadError, DtcService, EcuDtcReply};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
+use std::sync::{Arc, Mutex};
 
 /// Services in the order they are requested.
 pub(super) const SCAN_SERVICES: [DtcService; 3] = [
@@ -41,62 +43,10 @@ pub(super) struct DtcScan {
     pub services: Vec<ServiceOutcome>,
 }
 
-/// Opaque request identity is used for correlation, not authorization.
-#[derive(Deserialize, Serialize, Debug, Clone, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct DtcRequest {
-    pub session_id: String,
-    pub request_id: String,
-}
-
-impl DtcRequest {
-    pub(super) fn parse(payload: &str) -> Option<(u64, Self)> {
-        if payload.len() > 256 {
-            return None;
-        }
-        let request: Self = serde_json::from_str(payload).ok()?;
-        let session_id = request.session_id.parse::<u64>().ok()?;
-        if session_id == 0
-            || request.session_id != session_id.to_string()
-            || request.request_id.len() != 32
-            || request.request_id == "00000000000000000000000000000000"
-            || !request
-                .request_id
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        {
-            return None;
-        }
-        Some((session_id, request))
-    }
-}
-
-/// Reject duplicate or reordered IPC delivery before it replaces pending work.
-/// Session IDs are allocated by the backend; request IDs are ordered by the
-/// issuing main WebView. Neither is authorization for vehicle I/O.
-#[derive(Default)]
-pub(super) struct DtcRequestOrder {
-    last: Option<(u64, u128)>,
-}
-
-impl DtcRequestOrder {
-    pub(super) fn accept(&mut self, session_id: u64, request: &DtcRequest) -> bool {
-        let Ok(request_id) = u128::from_str_radix(&request.request_id, 16) else {
-            return false;
-        };
-        let next = (session_id, request_id);
-        if session_id == 0 || request_id == 0 || self.last.is_some_and(|last| next <= last) {
-            return false;
-        }
-        self.last = Some(next);
-        true
-    }
-}
-
 #[derive(Serialize, Debug, Clone)]
 pub(super) struct DtcScanEnvelope {
     #[serde(flatten)]
-    pub request: DtcRequest,
+    pub request: SessionRequest,
     #[serde(flatten)]
     pub scan: DtcScan,
 }
@@ -126,6 +76,49 @@ fn row(code: TroubleCode) -> DtcRow {
         ecu: code.ecu.unwrap_or_default(),
         name: code.dtc,
         description: code.description,
+    }
+}
+
+pub(super) fn read_current_dtc_scan<T>(
+    slot: &Mutex<Option<Arc<Mutex<T>>>>,
+    owner: &Arc<Mutex<T>>,
+    connected: impl Fn(&T) -> bool,
+    mut read: impl FnMut(&mut T, DtcService) -> Result<Vec<EcuDtcReply>, DtcReadError>,
+    publish: impl FnOnce(DtcScan),
+) {
+    let active_owner = || {
+        let active = slot.lock().ok()?;
+        if !Arc::ptr_eq(active.as_ref()?, owner) {
+            return None;
+        }
+        Some(active)
+    };
+    let mut results = Vec::with_capacity(SCAN_SERVICES.len());
+    {
+        let Ok(mut transport) = owner.lock() else {
+            return;
+        };
+        for service in SCAN_SERVICES {
+            // Keep the three reads together, but never block a session transition
+            // on adapter I/O. Revalidate before sending each subsequent request.
+            if !connected(&transport) || active_owner().is_none() {
+                return;
+            }
+            results.push((service, read(&mut transport, service)));
+        }
+        if !connected(&transport) || active_owner().is_none() {
+            return;
+        }
+    }
+
+    // Descriptions may require SQLite. Neither lock belongs around that work.
+    let scan = build_dtc_scan(results);
+    let Ok(transport) = owner.lock() else { return };
+    let Some(_active) = active_owner() else {
+        return;
+    };
+    if connected(&transport) {
+        publish(scan);
     }
 }
 
@@ -166,9 +159,84 @@ pub(super) fn build_dtc_scan(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bridge::session_request::SessionRequestOrder;
     use obdium::diagnostics::DecodedDtc;
     use obdium::dtc_transaction::DtcTransactionError;
     use obdium::isotp::CanId;
+
+    #[test]
+    fn loss_or_replacement_at_any_service_stops_reads_and_discards_the_batch() {
+        for replace in [false, true] {
+            for stop_after in 0..=SCAN_SERVICES.len() {
+                let owner = Arc::new(Mutex::new(replace || stop_after > 0));
+                let slot = Mutex::new(Some(Arc::clone(&owner)));
+                if replace && stop_after == 0 {
+                    *slot.lock().unwrap() = Some(Arc::new(Mutex::new(true)));
+                }
+                let mut reads = Vec::new();
+                let mut published = Vec::new();
+                read_current_dtc_scan(
+                    &slot,
+                    &owner,
+                    |connected| *connected,
+                    |connected, service| {
+                        reads.push(service);
+                        if reads.len() == stop_after {
+                            if replace {
+                                *slot.try_lock().unwrap() = Some(Arc::new(Mutex::new(true)));
+                            } else {
+                                *connected = false;
+                            }
+                        }
+                        Err(DtcReadError::NoData)
+                    },
+                    |scan| published.push(scan),
+                );
+                assert_eq!(reads, SCAN_SERVICES[..stop_after]);
+                assert!(published.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn connected_scan_publishes_all_typed_outcomes_under_the_original_owner() {
+        let owner = Arc::new(Mutex::new(true));
+        let slot = Mutex::new(Some(Arc::clone(&owner)));
+        let mut published = Vec::new();
+        read_current_dtc_scan(
+            &slot,
+            &owner,
+            |connected| *connected,
+            |_, service| {
+                assert!(slot.try_lock().is_ok(), "no slot lock during transport I/O");
+                match service {
+                    DtcService::Confirmed => Ok(vec![reply(0x7E8, &[0x43, 0], &[])]),
+                    DtcService::Pending => Err(DtcReadError::NoData),
+                    DtcService::Permanent => Err(DtcReadError::ReplayUnavailable),
+                }
+            },
+            |scan| {
+                assert!(
+                    slot.try_lock().is_err(),
+                    "session transition during publication"
+                );
+                published.push(scan);
+            },
+        );
+        assert_eq!(published.len(), 1);
+        assert_eq!(
+            published[0]
+                .services
+                .iter()
+                .map(|s| (s.service, s.outcome))
+                .collect::<Vec<_>>(),
+            [
+                ("confirmed", "read"),
+                ("pending", "no-data"),
+                ("permanent", "unavailable")
+            ]
+        );
+    }
 
     fn reply(ecu: u16, payload: &[u8], codes: &[(&str, DtcStatus)]) -> EcuDtcReply {
         EcuDtcReply {
@@ -190,17 +258,17 @@ mod tests {
         let payload = |session_id: &str, request_id: &str| {
             serde_json::json!({"sessionId": session_id, "requestId": request_id}).to_string()
         };
-        let (id, request) = DtcRequest::parse(&payload("7", request_id)).unwrap();
+        let (id, request) = SessionRequest::parse(&payload("7", request_id)).unwrap();
         assert_eq!(id, 7);
         assert_eq!(request.request_id, request_id);
         for id in ["0", "07", "-1", "18446744073709551616"] {
-            assert!(DtcRequest::parse(&payload(id, request_id)).is_none());
+            assert!(SessionRequest::parse(&payload(id, request_id)).is_none());
         }
         for request_id in ["", "xyz", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"] {
-            assert!(DtcRequest::parse(&payload("7", request_id)).is_none());
+            assert!(SessionRequest::parse(&payload("7", request_id)).is_none());
         }
-        assert!(DtcRequest::parse("{}").is_none());
-        assert!(DtcRequest::parse(&" ".repeat(257)).is_none());
+        assert!(SessionRequest::parse("{}").is_none());
+        assert!(SessionRequest::parse(&" ".repeat(257)).is_none());
         let envelope = DtcScanEnvelope {
             request,
             scan: build_dtc_scan(Vec::new()),
@@ -216,11 +284,11 @@ mod tests {
 
     #[test]
     fn delayed_or_duplicate_requests_cannot_replace_the_latest_work() {
-        let request = |session_id: u64, sequence: u64| DtcRequest {
+        let request = |session_id: u64, sequence: u64| SessionRequest {
             session_id: session_id.to_string(),
             request_id: format!("{sequence:016x}0000000000000001"),
         };
-        let mut order = DtcRequestOrder::default();
+        let mut order = SessionRequestOrder::default();
         assert!(order.accept(7, &request(7, 3)));
         assert!(!order.accept(7, &request(7, 1)));
         assert!(!order.accept(7, &request(7, 3)));
