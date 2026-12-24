@@ -1227,31 +1227,31 @@ export component PreviewWindow inherits Window {
     }
 
     pure callback source-label(string, string) -> string;
-    pure function source-text(source: string) -> string {
+    public pure function source-text(source: string) -> string {
         return root.source-label(source, @tr("Legacy"));
     }
 
     pure callback measurement-text(string, int) -> string;
     public pure function oem-row-text(row: OemRow) -> string {
         if (row.kind == OemRowKind.cache-new) {
-            return row.label + ": " + @tr("First time these capabilities were seen");
+            return root.source-text(row.label) + ": " + @tr("First time these capabilities were seen");
         }
         if (row.kind == OemRowKind.cache-unchanged) {
-            return row.label + ": " + @tr("Same capabilities as last time");
+            return root.source-text(row.label) + ": " + @tr("Same capabilities as last time");
         }
         if (row.kind == OemRowKind.cache-changed) {
-            return row.label + ": " + @tr("Capabilities changed since last time");
+            return root.source-text(row.label) + ": " + @tr("Capabilities changed since last time");
         }
         if (row.kind == OemRowKind.cache-expired) {
-            return row.label + ": " + @tr("Remembered capabilities were too old and were replaced");
+            return root.source-text(row.label) + ": " + @tr("Remembered capabilities were too old and were replaced");
         }
         if (row.kind == OemRowKind.cache-profiles-changed) {
-            return row.label + ": " + @tr("OEM profiles changed since last time; remembered capabilities replaced");
+            return root.source-text(row.label) + ": " + @tr("OEM profiles changed since last time; remembered capabilities replaced");
         }
-        if (row.kind == OemRowKind.vin-no-reply) { return @tr("{}: no VIN reply", row.label); }
-        if (row.kind == OemRowKind.readiness-no-reply) { return @tr("{}: no readiness reply", row.label); }
-        if (row.kind == OemRowKind.dtc-no-reply) { return @tr("{}: no reply for confirmed trouble codes", row.label); }
-        if (row.kind == OemRowKind.readiness-unsupported) { return @tr("{}: PID 01 unsupported", row.label); }
+        if (row.kind == OemRowKind.vin-no-reply) { return @tr("{}: no VIN reply", root.source-text(row.label)); }
+        if (row.kind == OemRowKind.readiness-no-reply) { return @tr("{}: no readiness reply", root.source-text(row.label)); }
+        if (row.kind == OemRowKind.dtc-no-reply) { return @tr("{}: no reply for confirmed trouble codes", root.source-text(row.label)); }
+        if (row.kind == OemRowKind.readiness-unsupported) { return @tr("{}: PID 01 unsupported", root.source-text(row.label)); }
         if (row.kind == OemRowKind.cache-clock-invalid) {
             return @tr("Capabilities were not saved. Check the system date and time.");
         }
@@ -1265,13 +1265,13 @@ export component PreviewWindow inherits Window {
             return @tr("The capability memory could not be used; the diagnosis continues");
         }
         if (row.kind == OemRowKind.vin) {
-            return row.label + " | " + @tr("VIN") + ": " + row.value;
+            return root.source-text(row.label) + " | " + @tr("VIN") + ": " + row.value;
         }
         if (row.kind == OemRowKind.ecu-heading) {
-            return @tr("ECU") + " " + row.label;
+            return @tr("ECU") + " " + root.source-text(row.label);
         }
         if (row.kind == OemRowKind.trouble-codes) {
-            return row.value == "" ? row.label + " | " + @tr("No confirmed trouble codes reported") : row.label + " | " + @tr("Confirmed trouble codes") + ": " + row.value;
+            return row.value == "" ? root.source-text(row.label) + " | " + @tr("No confirmed trouble codes reported") : root.source-text(row.label) + " | " + @tr("Confirmed trouble codes") + ": " + row.value;
         }
         if (row.kind == OemRowKind.registry-unavailable) { return @tr("OEM registry unavailable. Generic OBD values only."); }
         if (row.kind == OemRowKind.generic-no-vin) {
@@ -1281,10 +1281,10 @@ export component PreviewWindow inherits Window {
             return @tr("ECUs reported different VINs. Generic OBD values only.");
         }
         if (row.kind == OemRowKind.warning-lamp-on) {
-            return row.label + " | " + @tr("Warning lamp on; trouble codes reported") + ": " + row.value;
+            return root.source-text(row.label) + " | " + @tr("Warning lamp on; trouble codes reported") + ": " + row.value;
         }
         if (row.kind == OemRowKind.warning-lamp-off) {
-            return row.label + " | " + @tr("Warning lamp off; trouble codes reported") + ": " + row.value;
+            return root.source-text(row.label) + " | " + @tr("Warning lamp off; trouble codes reported") + ": " + row.value;
         }
         if (row.kind == OemRowKind.invalid-measurement) {
             return @tr("{}: invalid measurement", row.label);
@@ -1299,22 +1299,22 @@ export component PreviewWindow inherits Window {
             return row.label + ": " + @tr("No reply");
         }
         if (row.kind == OemRowKind.selected) {
-            return row.label + " | " + @tr("Selected profile") + ": " + row.value;
+            return root.source-text(row.label) + " | " + @tr("Selected profile") + ": " + row.value;
         }
         if (row.kind == OemRowKind.not-found) {
-            return row.label + " | " + @tr("No profile matches this ECU");
+            return root.source-text(row.label) + " | " + @tr("No profile matches this ECU");
         }
         if (row.kind == OemRowKind.incomplete-evidence) {
-            return row.label + " | " + @tr("Model year or software version is missing");
+            return root.source-text(row.label) + " | " + @tr("Model year or software version is missing");
         }
-        if (row.kind == OemRowKind.invalid-software) { return row.label + " | " + @tr("Invalid software version reply"); }
-        if (row.kind == OemRowKind.conflicting-software) { return row.label + " | " + @tr("Conflicting software versions"); }
-        if (row.kind == OemRowKind.software-negative-response) { return row.label + " | " + @tr("Negative response to the software version request"); }
+        if (row.kind == OemRowKind.invalid-software) { return root.source-text(row.label) + " | " + @tr("Invalid software version reply"); }
+        if (row.kind == OemRowKind.conflicting-software) { return root.source-text(row.label) + " | " + @tr("Conflicting software versions"); }
+        if (row.kind == OemRowKind.software-negative-response) { return root.source-text(row.label) + " | " + @tr("Negative response to the software version request"); }
         if (row.kind == OemRowKind.ambiguous) {
-            return row.label + " | " + @tr("More than one profile matches");
+            return root.source-text(row.label) + " | " + @tr("More than one profile matches");
         }
         if (row.kind == OemRowKind.definition-unavailable) {
-            return row.label + " | " + @tr("The definition file is missing, changed or unsupported");
+            return root.source-text(row.label) + " | " + @tr("The definition file is missing, changed or unsupported");
         }
         if (row.kind == OemRowKind.value || row.kind == OemRowKind.unverified-value) {
             return row.label + ": " + root.measurement-text(row.value, root.language-index)
