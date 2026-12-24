@@ -56,7 +56,8 @@ class SlintResultPresentationTests(unittest.TestCase):
         ):
             self.assertIn(f"{predicate} WorkbenchResultCard {{", self.ui)
         self.assertIn("for trend in root.live-trends: WorkbenchResultCard {", self.ui)
-        self.assertEqual(self.ui.count("WorkbenchResultCard {"), 11)
+        self.assertIn("if root.custom-pid-result-present : WorkbenchResultCard {", self.ui)
+        self.assertEqual(self.ui.count("WorkbenchResultCard {"), 12)
         self.assertIn("export component WorkbenchResultCard inherits Rectangle", self.theme)
         self.assertIn("@children", self.theme)
 
