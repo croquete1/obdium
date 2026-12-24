@@ -1,5 +1,7 @@
 # Workbench shared navigation, fields and chart — 2026-12-03
 
+[Português (Portugal)](2026-12-03-shared-workbench.pt-PT.md)
+
 F22.06 / PR #131. Use the pinned Slint 1.19.1 KeyBinding and FocusScope API for Ctrl+1–Ctrl+6. Route pointer activation and keyboard activation through a single bounded page selection function; reopen navigation on shortcut to keep the selected control visible and focus it. Scope adds no click/tab focus stop. No shortcuts for connection, diagnostics, cancellation, restore or any other operation. Confirm actual Ctrl+number activation, Tab/Shift+Tab, popup focus, keyboard layouts and closed-panel behavior on Windows/Linux.
 
 Extract shared navigation row, toolbar, form field, chart and shortcut scope. Reuse empty-state text for four additional existing conditions; no observation condition or native control gate changed. Preserve control models, selection handlers, accessible labels, chart geometry/commands and all diagnostic actions. System palette fallback remains native intentionally; do not override OS/custom palettes based on a guessed dark/light mode. New component regression methods and updated structural assertions; complete-source comparison checked original gates, actions, models, public API and translation coverage. Python/native tests not executed locally. New exact-head CI and screenshots required.

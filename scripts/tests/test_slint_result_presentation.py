@@ -48,17 +48,40 @@ class SlintResultPresentationTests(unittest.TestCase):
                     with self.subTest(token=token, background=background, foreground=foreground):
                         self.assertGreaterEqual(contrast(foreground, fill), 4.5)
 
+    def test_replay_error_remains_accessible_without_replay_controls(self):
+        notice, controls = self.ui.split("if root.recording-replay-available : VerticalBox {")
+        self.assertIn('if root.recording-replay-status != "" : Text {', notice)
+        alert = notice.split('if root.recording-replay-status != "" : Text {')[1].split("}")[0]
+        self.assertIn("text: root.recording-replay-status;", alert)
+        self.assertIn("accessible-label: self.text;", alert)
+        self.assertNotIn("text: root.recording-replay-status;", controls)
+
     def test_result_cards_follow_existing_observation_conditions(self):
         for predicate in (
+            'if root.offline-coverage-text != "" :',
+            'if root.scan-coverage-text != "" :',
+            'if root.offline-vin-message != "" :',
             "if root.live-result-present :", "if root.native-dtc-result-present :",
             "if root.native-readiness-status-key != ReadinessDisplayStatus.none :",
+            "if root.recorded-frames.length > 0 :",
             "if root.native-capability-rows.length > 0 :", "if root.recording-summary-present :",
         ):
             self.assertIn(f"{predicate} WorkbenchResultCard {{", self.ui)
         self.assertIn("for trend in root.live-trends: WorkbenchResultCard {", self.ui)
-        self.assertEqual(self.ui.count("WorkbenchResultCard {"), 11)
+        self.assertIn("if root.custom-pid-result-present : WorkbenchResultCard {", self.ui)
+        self.assertEqual(self.ui.count("WorkbenchResultCard {"), 16)
         self.assertIn("export component WorkbenchResultCard inherits Rectangle", self.theme)
         self.assertIn("@children", self.theme)
+
+    def test_offline_vin_keeps_keyboard_and_pointer_away_from_vehicle_dispatch(self):
+        manual = self.ui.split('text: @tr("Offline VIN inspection");', 1)[1]
+        manual = manual.split('visible: root.workbench-page == 4;', 1)[0]
+        self.assertIn("accepted(value) => { root.check-entered-vin(); }", manual)
+        self.assertIn("clicked => { root.check-entered-vin(); }", manual)
+        self.assertIn("edited(value) => { root.edit-offline-vin(value); }", manual)
+        self.assertIn("root.clear-entered-vin(); manual-vin.focus();", manual)
+        self.assertIn("accessible-live-region: polite;", manual)
+        self.assertNotIn("root.read-vin()", manual)
 
     def test_chart_is_bounded_and_preserves_summary(self):
         self.assertIn("height: min(220px, max(144px, self.width * 0.4));", self.theme)

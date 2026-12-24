@@ -49,6 +49,38 @@ def read_catalog(path: Path) -> dict[str, str]:
 
 
 class SlintTranslationTests(unittest.TestCase):
+    def test_dtc_selector_agrees_with_results_and_accessible_names(self):
+        catalog = read_catalog(CATALOG_PATH)
+        for key in ("Confirmed", "Pending", "Permanent"):
+            with self.subTest(category=key):
+                heading = catalog[f"{key} DTCs — observed responses"]
+                self.assertIn(f" {catalog[key].lower()} —", heading)
+        for key in ("DTC category", "Recorded DTC category"):
+            self.assertIn("códigos de avaria", catalog[key])
+
+    def test_dtc_headings_keep_the_category_in_pt_pt(self):
+        catalog = read_catalog(CATALOG_PATH)
+        for category, label in (
+            ("Confirmed", catalog["Confirmed trouble codes"]),
+            ("Pending", "Códigos de avaria pendentes"),
+            ("Permanent", "Códigos de avaria permanentes"),
+        ):
+            with self.subTest(category=category):
+                self.assertEqual(
+                    catalog[f"{category} DTCs — observed responses"],
+                    f"{label} — respostas observadas",
+                )
+
+    def test_pt_pt_preserves_adapter_no_data_token(self):
+        catalog = read_catalog(CATALOG_PATH)
+        messages = [key for key in catalog if "NO DATA" in key]
+        for subject in ("VIN", "custom PID", "readiness"):
+            with self.subTest(subject=subject):
+                self.assertTrue(any(subject in key for key in messages))
+        for key in messages:
+            with self.subTest(message=key):
+                self.assertIn("NO DATA", catalog[key])
+
     def test_dynamic_messages_are_included_in_the_catalog_check(self):
         sample = '@tr("Unexpected ECU {}; response rejected.", source)'
         self.assertEqual(TRANSLATED_STRING.findall(sample), ["Unexpected ECU {}; response rejected."])
@@ -85,6 +117,37 @@ class SlintTranslationTests(unittest.TestCase):
             panel_layout,
         )
         self.assertNotRegex(panel_layout, r"(?m)^\s*(?:min-width|max-width):")
+
+
+    def test_workbench_landmarks_have_localized_names_and_stable_ids(self):
+        source = UI_PATH.read_text(encoding="utf-8")
+
+        catalog = read_catalog(CATALOG_PATH)
+        self.assertEqual(catalog["Main navigation"], "Navegação principal")
+        self.assertEqual(catalog["Main content"], "Conteúdo principal")
+
+        self.assertIn(
+            'accessible-role: navigation;\n'
+            '                accessible-label: @tr("Main navigation");\n'
+            '                accessible-id: "workbench-navigation";',
+            source,
+        )
+        self.assertIn(
+            'accessible-role: main;\n'
+            '                accessible-label: @tr("Main content");\n'
+            '                accessible-id: "workbench-main";',
+            source,
+        )
+
+    def test_native_session_status_is_a_polite_live_region(self):
+        source = UI_PATH.read_text(encoding="utf-8")
+        status_start = source.index('text: root.native-status;')
+        status_end = source.index("                    }", status_start)
+        status = source[status_start:status_end]
+
+        self.assertIn("accessible-role: text;", status)
+        self.assertIn('accessible-id: "native-session-status";', status)
+        self.assertIn("accessible-live-region: polite;", status)
 
 
 if __name__ == "__main__":

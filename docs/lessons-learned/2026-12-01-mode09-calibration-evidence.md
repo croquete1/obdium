@@ -1,5 +1,7 @@
 # Mode 09 CAN calibration evidence — 2026-12-01
 
+[Português (Portugal)](2026-12-01-mode09-calibration-evidence.pt-PT.md)
+
 AUTO-016 / F05.05, part of #33. Baseline 4ba62051.
 References: [obd-diag services](https://phprell.github.io/obd-diag/en/technik/dienste.html), [I CAN Hack OBD-II](https://icanhack.nl/knowledge-base/diagnostics/obd-ii/), [py-obdii Mode 09](https://py-obdii.readthedocs.io/en/latest/api/modes/mode_09.html).
 
