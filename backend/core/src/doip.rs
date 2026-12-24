@@ -578,6 +578,59 @@ mod tests {
     }
 
     #[test]
+    fn only_a_timely_refusal_keeps_the_link_reusable() {
+        for margin in [Duration::ZERO, Duration::from_nanos(1)] {
+            let link = FakeLink::default();
+            let state = Rc::clone(&link.state);
+            state.borrow_mut().late_at = Some(6);
+            state.borrow_mut().incoming = [
+                message(ROUTING_RESPONSE, &ACTIVE),
+                from_ecu(DIAGNOSTIC_ACK, &[0]),
+                from_ecu(DIAGNOSTIC, &[0x7f, 0x22, 0x31]),
+                from_ecu(DIAGNOSTIC_ACK, &[0]),
+                from_ecu(DIAGNOSTIC, &[0x62, 0x12, 0x34, 1]),
+            ]
+            .concat()
+            .into();
+            let start = Instant::now();
+            let timeouts = DoipTimeouts::default();
+            let now = || {
+                state
+                    .borrow()
+                    .delivery
+                    .map_or(start, |deadline| deadline - margin)
+            };
+            let mut client = DoipClient::activate_by(
+                link,
+                DoipVersion::Iso2012,
+                TESTER,
+                timeouts,
+                start + timeouts.control,
+                now,
+            )
+            .unwrap();
+            let refusal = client.read_data(ECU, 0x1234);
+            if margin.is_zero() {
+                assert!(matches!(refusal, Err(DoipError::Timeout)));
+                assert!(state.borrow().dropped);
+                assert!(matches!(
+                    client.read_data(ECU, 0x1234),
+                    Err(DoipError::Closed)
+                ));
+                assert_eq!(state.borrow().sent.len(), 2);
+            } else {
+                assert!(matches!(refusal, Err(DoipError::NegativeResponse(0x31))));
+                assert!(!state.borrow().dropped);
+                assert_eq!(
+                    client.read_data(ECU, 0x1234).unwrap(),
+                    [0x62, 0x12, 0x34, 1]
+                );
+                assert_eq!(state.borrow().sent.len(), 3);
+            }
+        }
+    }
+
+    #[test]
     fn reads_one_identifier_with_exact_request_bytes() {
         let mut c = client(&[
             from_ecu(DIAGNOSTIC_ACK, &[0]),
