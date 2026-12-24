@@ -1,5 +1,11 @@
-use crate::obd::OBD;
+use crate::obd::{ReplayError, OBD};
 use crate::scalar::Scalar;
+
+/// Recognizes only complete adapter no-data status lines.
+pub(crate) fn is_explicit_no_data(response: &str) -> bool {
+    let status = response.trim_ascii();
+    status.eq_ignore_ascii_case("NO DATA") || status.eq_ignore_ascii_case("NODATA")
+}
 
 #[derive(Debug, Copy, Clone)]
 enum PayloadComponent {
@@ -84,6 +90,8 @@ pub struct Response {
     /// This above example would have a payload size of
     /// 2 bytes, 'a' and 'b'. (11 D0)
     pub(crate) payload_size: usize,
+
+    pub(crate) replay_error: Option<ReplayError>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -154,6 +162,7 @@ impl Response {
             service: [0u8; 2],
             payload_size: 0,
             responding_ecus: Vec::new(),
+            replay_error: None,
         }
     }
 
@@ -163,6 +172,18 @@ impl Response {
             raw_response: Some("NO DATA".to_string()),
             ..Default::default()
         }
+    }
+
+    pub(crate) fn with_replay_error(error: ReplayError) -> Self {
+        Self {
+            replay_error: Some(error),
+            ..Default::default()
+        }
+    }
+
+    /// Return the replay lookup failure, if this response does not represent an observation.
+    pub fn replay_error(&self) -> Option<ReplayError> {
+        self.replay_error
     }
 
     pub fn map_no_data<F>(self, op: F) -> Scalar
@@ -225,7 +246,10 @@ impl Response {
                         println!("invalid response payload: '{resp}'");
                         return Vec::new();
                     }
-                    resp[9..].to_string()
+                    match resp.get(9..) {
+                        Some(payload) => payload.to_string(),
+                        None => return Vec::new(),
+                    }
                 } else if resp.starts_with("41") {
                     // Service 01 response
                     if resp.len() < 6 {
@@ -233,7 +257,10 @@ impl Response {
                         return Vec::new();
                     }
 
-                    resp[6..].to_string()
+                    match resp.get(6..) {
+                        Some(payload) => payload.to_string(),
+                        None => return Vec::new(),
+                    }
                 } else {
                     return Vec::new();
                 }
@@ -272,26 +299,17 @@ impl Response {
         self.get_component(PayloadComponent::E)
     }
 
+    /// Returns the payload byte at `value` as `f32`.
+    ///
+    /// A missing byte or a token that is not exactly two hexadecimal digits is
+    /// reported as `f32::NAN` instead of a fabricated zero or a panic, so that
+    /// downstream scaling yields a non-finite value that the measurement
+    /// boundary (`stats::Card::from_scalar`) publishes as no data (BUG-006).
     fn get_component(&self, value: PayloadComponent) -> f32 {
-        let components = self.get_payload_components();
-        let bytes = match components.get(value.as_usize()) {
-            Some(b) => b,
-            None => {
-                return 0.0;
-            }
-        };
-
-        let utf8 = std::str::from_utf8(bytes).unwrap_or_else(|err| {
-            panic!("error; converting value {bytes:?} to utf-8. {err}");
-        });
-
-        let decimal = u8::from_str_radix(utf8, 16).unwrap_or_else(|err| {
-            panic!(
-                "error; converting utf8 to u8. bytes: {bytes:?}. value: {value:?}. error: {err}."
-            );
-        });
-
-        decimal as f32
+        self.get_payload_components()
+            .get(value.as_usize())
+            .and_then(|token| parse_hex_byte(token))
+            .map_or(f32::NAN, f32::from)
     }
 
     pub(crate) fn payload_from_response(&self) -> String {
@@ -329,6 +347,15 @@ impl Response {
         }
         OBD::format_response(&payload)
     }
+}
+
+/// Parses one payload token consisting of exactly two ASCII hex digits.
+fn parse_hex_byte(token: &[u8]) -> Option<u8> {
+    let [high, low] = token else {
+        return None;
+    };
+    let digit = |c: u8| char::from(c).to_digit(16);
+    Some(((digit(*high)? << 4) | digit(*low)?) as u8)
 }
 
 #[cfg(test)]
@@ -469,5 +496,65 @@ mod checked_payload_tests {
                 Err(PidPayloadError::InvalidLength)
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod legacy_component_tests {
+    use super::*;
+
+    fn fixture(payload: &str) -> Response {
+        Response {
+            payload: Some(payload.into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn valid_components_decode_exact_bytes() {
+        let response = fixture("41 0C 1A F8 00 ff 7F");
+        assert_eq!(response.a_value(), 26.0);
+        assert_eq!(response.b_value(), 248.0);
+        assert_eq!(response.c_value(), 0.0);
+        assert_eq!(response.d_value(), 255.0);
+        assert_eq!(response.e_value(), 127.0);
+
+        let mode22 = fixture("62 F4 0D 2B");
+        assert_eq!(mode22.a_value(), 43.0);
+    }
+
+    #[test]
+    fn missing_component_is_not_reported_as_zero() {
+        let response = fixture("41 0C 1A");
+        assert_eq!(response.a_value(), 26.0);
+        assert!(response.b_value().is_nan());
+        assert!(Response::default().a_value().is_nan());
+        assert!(fixture("NO DATA").a_value().is_nan());
+    }
+
+    #[test]
+    fn hostile_tokens_never_panic_and_are_unavailable() {
+        for payload in [
+            "41 0C GG",
+            "41 0C +1",
+            "41 0C -1",
+            "41 0C F",
+            "41 0C 1FF",
+            "41 0C é",
+            "41 0Cé 12",
+            "41é",
+            "62 F4é",
+        ] {
+            let value = fixture(payload).a_value();
+            assert!(value.is_nan(), "{payload:?} decoded to {value}");
+        }
+    }
+
+    #[test]
+    fn unavailable_component_propagates_as_non_finite_measurement() {
+        // Mirrors the two-byte formula used by several legacy PIDs.
+        let response = fixture("41 0C 1A");
+        let rpm = ((256.0 * response.a_value()) + response.b_value()) / 4.0;
+        assert!(!rpm.is_finite());
     }
 }

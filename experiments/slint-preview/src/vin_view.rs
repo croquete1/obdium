@@ -1,35 +1,121 @@
 //! Local VIN presentation, with no database or transport access.
+use super::{OfflineVinResult, OfflineVinStatus, PreviewWindow, UiLanguage};
 use obdium::vin::{Error, VIN};
+use slint::ComponentHandle;
+use std::io;
 
-pub(super) const EDITED: &str = "Input changed; inspect again.";
-pub(super) const INVALID_CHARACTERS: &str = "VIN contains invalid characters.";
+const VIN_LENGTH: usize = 17;
+// Allow surrounding whitespace from a paste without normalising unbounded text.
+const MAX_INPUT_BYTES: usize = 64;
 
-pub(super) fn inspect(input: &str) -> String {
-    let input = input.trim();
-    if input.len() != 17 {
-        return "VIN must contain 17 characters.".into();
+fn status_only(status: OfflineVinStatus) -> OfflineVinResult {
+    OfflineVinResult {
+        status,
+        ..Default::default()
+    }
+}
+
+fn inspect(input: &str) -> OfflineVinResult {
+    if input.len() > MAX_INPUT_BYTES {
+        return status_only(OfflineVinStatus::InvalidLength);
+    }
+    let input = input.trim_ascii();
+    if input.len() != VIN_LENGTH {
+        return status_only(OfflineVinStatus::InvalidLength);
     }
 
     let vin = match VIN::new_offline(input.to_ascii_uppercase()) {
         Ok(vin) => vin,
-        Err(_) => return INVALID_CHARACTERS.into(),
+        Err(_) => return status_only(OfflineVinStatus::InvalidCharacters),
     };
 
-    let check = match vin.checksum() {
-        Ok(digit) => format!("Check digit matches ({digit})."),
+    let (status, expected, found) = match vin.checksum() {
+        Ok(digit) => (OfflineVinStatus::Match, digit, digit),
         Err(Error::InvalidCheckDigit { expected, found }) => {
-            format!("Check digit mismatch (expected {expected}, found {found}).")
+            (OfflineVinStatus::Mismatch, expected, found)
         }
-        Err(_) => return INVALID_CHARACTERS.into(),
+        Err(_) => return status_only(OfflineVinStatus::InvalidCharacters),
     };
 
-    // The shared constructor verifies 17 ASCII bytes. Only display segments
-    // after checksum transliteration has also validated the character set.
     let normalized = vin.get_vin();
     let (Some(vds), Some(vis)) = (normalized.get(3..9), normalized.get(9..17)) else {
-        return INVALID_CHARACTERS.into();
+        return status_only(OfflineVinStatus::InvalidCharacters);
     };
-    format!("WMI: {} | VDS: {vds} | VIS: {vis} | {check}", vin.get_wmi())
+    OfflineVinResult {
+        status,
+        wmi: vin.get_wmi().into(),
+        vds: vds.into(),
+        vis: vis.into(),
+        expected: expected.to_string().into(),
+        found: found.to_string().into(),
+    }
+}
+
+pub(super) fn configure(ui: &PreviewWindow) {
+    ui.on_inspect_offline_vin(|input| inspect(input.as_str()));
+    let weak = ui.as_weak();
+    ui.on_edit_offline_vin(move |input| {
+        let Some(ui) = weak.upgrade() else { return };
+        let status = if input.len() > MAX_INPUT_BYTES {
+            ui.set_offline_vin_input("".into());
+            OfflineVinStatus::InvalidLength
+        } else if input.is_empty() || ui.get_offline_vin_result().status == OfflineVinStatus::Idle {
+            OfflineVinStatus::Idle
+        } else {
+            OfflineVinStatus::Edited
+        };
+        ui.set_offline_vin_result(status_only(status));
+    });
+}
+
+pub(super) fn verify_window(ui: &PreviewWindow) -> io::Result<()> {
+    ui.set_offline_vin_input("1m8gdm9axkp042788".into());
+    ui.invoke_check_entered_vin();
+    for (language, message) in [
+        (
+            UiLanguage::PortuguesePortugal,
+            "O dígito de controlo coincide (X).",
+        ),
+        (UiLanguage::English, "Check digit matches (X)."),
+    ] {
+        ui.invoke_select_language(language.index());
+        if ui.get_offline_vin_segments() != "WMI 1M8 · VDS GDM9AX · VIS KP042788"
+            || ui.get_offline_vin_message() != message
+        {
+            return Err(io::Error::other(
+                "Offline VIN translation or segment mismatch",
+            ));
+        }
+    }
+    ui.set_offline_vin_input("1M8GDM9A1KP042788".into());
+    ui.invoke_edit_offline_vin(ui.get_offline_vin_input());
+    if !ui.get_offline_vin_segments().is_empty()
+        || ui.get_offline_vin_result().status != OfflineVinStatus::Edited
+    {
+        return Err(io::Error::other("Edited VIN retained previous result"));
+    }
+    ui.invoke_check_entered_vin();
+    ui.invoke_select_language(UiLanguage::PortuguesePortugal.index());
+    if ui.get_offline_vin_message() != "Dígito de controlo diferente. Esperado X, introduzido 1." {
+        return Err(io::Error::other("Offline VIN mismatch message failed"));
+    }
+    ui.set_offline_vin_input("AAéAAAAAAAAAAAAA".into());
+    ui.invoke_check_entered_vin();
+    if !ui.get_offline_vin_segments().is_empty()
+        || ui.get_offline_vin_result().status != OfflineVinStatus::InvalidCharacters
+    {
+        return Err(io::Error::other("Offline VIN invalid input retained data"));
+    }
+    ui.invoke_clear_entered_vin();
+    ui.invoke_select_language(UiLanguage::English.index());
+    if !ui.get_offline_vin_input().is_empty()
+        || !ui.get_offline_vin_message().is_empty()
+        || !ui.get_offline_vin_segments().is_empty()
+        || ui.get_vin_result_present()
+    {
+        return Err(io::Error::other("Offline VIN reset failed"));
+    };
+    Ok(())
 }
 
 #[cfg(test)]
@@ -38,32 +124,54 @@ mod tests {
 
     #[test]
     fn reports_checksum_match_and_mismatch_separately() {
-        assert_eq!(
-            inspect(" 1m8gdm9axkp042788 "),
-            "WMI: 1M8 | VDS: GDM9AX | VIS: KP042788 | Check digit matches (X)."
-        );
-        assert_eq!(
-            inspect("1M8GDM9A1KP042788"),
-            "WMI: 1M8 | VDS: GDM9A1 | VIS: KP042788 | Check digit mismatch (expected X, found 1)."
-        );
+        let observed = inspect(" 1m8gdm9axkp042788 ");
+        assert_eq!(observed.status, OfflineVinStatus::Match);
+        assert_eq!(observed.wmi, "1M8");
+        assert_eq!(observed.vds, "GDM9AX");
+        assert_eq!(observed.vis, "KP042788");
+        assert_eq!(observed.expected, "X");
+        assert_eq!(observed.found, "X");
+        let mismatch = inspect("1M8GDM9A1KP042788");
+        assert_eq!(mismatch.status, OfflineVinStatus::Mismatch);
+        assert_eq!(mismatch.expected, "X");
+        assert_eq!(mismatch.found, "1");
+        assert_eq!(mismatch.wmi, "1M8");
+        assert_eq!(mismatch.vds, "GDM9A1");
+        assert_eq!(mismatch.vis, "KP042788");
     }
 
     #[test]
     fn preserves_extended_wmi_and_raw_vin_segments() {
-        assert_eq!(
-            inspect("AB9AAAAA1A1234567"),
-            "WMI: AB9234 | VDS: AAAAA1 | VIS: A1234567 | Check digit matches (1)."
-        );
+        let observed = inspect("AB9AAAAA1A1234567");
+        assert_eq!(observed.status, OfflineVinStatus::Match);
+        assert_eq!(observed.wmi, "AB9234");
+        assert_eq!(observed.vds, "AAAAA1");
+        assert_eq!(observed.vis, "A1234567");
+        assert_eq!(observed.found, "1");
     }
 
     #[test]
     fn rejects_invalid_input_without_displaying_a_wmi() {
-        assert_eq!(inspect("AAéAAAAAAAAAAAAA"), INVALID_CHARACTERS);
-        assert_eq!(inspect("1M8GDM9AIKP042788"), INVALID_CHARACTERS);
-        assert_eq!(inspect("short"), "VIN must contain 17 characters.");
-        assert_eq!(
-            inspect(&"A".repeat(4096)),
-            "VIN must contain 17 characters."
-        );
+        for invalid in [
+            "AAéAAAAAAAAAAAAA",
+            "1M8GDM9AIKP042788",
+            "1M8GDM9AOKP042788",
+            "1M8GDM9AQKP042788",
+        ] {
+            assert_eq!(
+                inspect(invalid),
+                status_only(OfflineVinStatus::InvalidCharacters)
+            );
+        }
+        for invalid in [
+            "short",
+            &"A".repeat(4096),
+            &format!("{}1M8GDM9AXKP042788", " ".repeat(128)),
+        ] {
+            assert_eq!(
+                inspect(invalid),
+                status_only(OfflineVinStatus::InvalidLength)
+            );
+        }
     }
 }

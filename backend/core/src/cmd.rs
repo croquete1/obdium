@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The type of command to send via OBD
-#[derive(Serialize, Deserialize, Debug, PartialEq, Default)]
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, Eq, Hash, PartialEq, Default)]
 pub(crate) enum CommandType {
     /// Regular PID command, e.g 010C
     PIDCommand,
@@ -78,6 +78,12 @@ impl Command {
             arbitrary_message: arbitrary_msg.to_owned(),
             ..Default::default()
         }
+    }
+
+    /// Create a fixed-shape readDataByIdentifier request for one user-selected DID.
+    /// The caller cannot supply a service number or raw adapter command.
+    pub fn new_mode22(did: u16) -> Self {
+        Self::new_arb(&format!("22{did:04X}"))
     }
 
     /// If this command is of command_type PIDCommand or Default,
@@ -183,5 +189,18 @@ impl Command {
     /// Get the type of this command
     pub(crate) fn command_type(&self) -> &CommandType {
         &self.command_type
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Command, CommandType};
+
+    #[test]
+    fn mode22_command_contains_only_service_and_fixed_width_did() {
+        let command = Command::new_mode22(0xF40D);
+
+        assert_eq!(command.command_type(), &CommandType::Arbitrary);
+        assert_eq!(command.as_string(), "22F40D");
     }
 }

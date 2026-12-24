@@ -1,134 +1,2350 @@
-use std::fs;
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::{
     cmd::{Command, CommandType},
-    obd::OBD,
-    response::Response,
+    live_data::LivePid,
+    obd::{ReplayError, ReplayMode, OBD},
+    response::{is_explicit_no_data, Response},
 };
 use rand::seq::IndexedRandom;
 use serde_json::{json, Value};
 
+const MAX_REPLAY_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_REQUEST_RECORDING_ENTRIES: usize = 100_000;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ReplaySummary {
+    pub incomplete_final_entry: bool,
+    pub entry_count: usize,
+    pub non_empty_response_count: usize,
+    pub empty_response_count: usize,
+}
+
+/// Maximum size accepted by the recording reader and rollback exporter.
+pub const MAX_RECORDING_BYTES: u64 = MAX_REPLAY_BYTES;
+const MAX_LEGACY_BACKUPS: u32 = 100;
+
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReplayEntry {
+    pub request: String,
+    request_type: Option<CommandType>,
+    pub response: String,
+}
+
+impl ReplayEntry {
+    pub fn is_arbitrary(&self) -> bool {
+        self.request_type == Some(CommandType::Arbitrary)
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct ReplaySnapshot {
+    incomplete_final_entry: bool,
+    entries: std::sync::Arc<[ReplayEntry]>,
+    indices_by_request: HashMap<String, Vec<usize>>,
+    next_by_request: HashMap<(String, CommandType), usize>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) enum ReplaySnapshotState {
+    #[default]
+    Unloaded,
+    Loaded(ReplaySnapshot),
+    Failed(ReplayError),
+}
+
+/// Identifies the file a recording path resolved to, so that a replacement
+/// (rename, delete and recreate, external rewrite) is detected even when the
+/// new file has the same length. Unix compares device, inode and modification
+/// time; elsewhere the modification time is compared.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FileIdentity {
+    #[cfg(unix)]
+    device_inode: (u64, u64),
+    modified: Option<std::time::SystemTime>,
+}
+
+impl FileIdentity {
+    fn of(metadata: &fs::Metadata) -> Self {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        Self {
+            #[cfg(unix)]
+            device_inode: (metadata.dev(), metadata.ino()),
+            modified: metadata.modified().ok(),
+        }
+    }
+}
+
+/// Bytes kept from the end of the recording to confirm, on every platform,
+/// that the file still ends with what this writer last wrote.
+const TAIL_BYTES: u64 = 256;
+
+/// What this writer last observed of the recording it appends to: length,
+/// file identity and the final bytes. All three must match before appending,
+/// so a replacement of equal length is detected even where the platform
+/// offers no file identity beyond the modification time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordingState {
+    len: u64,
+    identity: FileIdentity,
+    tail: Vec<u8>,
+}
+
+impl RecordingState {
+    fn of(file: &mut fs::File) -> Result<Self, String> {
+        let metadata = file
+            .metadata()
+            .map_err(|error| format!("cannot inspect recording: {error}"))?;
+        let len = metadata.len();
+        let start = len.saturating_sub(TAIL_BYTES);
+        let mut tail = Vec::new();
+        file.seek(SeekFrom::Start(start))
+            .and_then(|_| file.take(len - start).read_to_end(&mut tail))
+            .map_err(|error| format!("cannot read recording: {error}"))?;
+        Ok(Self {
+            len,
+            identity: FileIdentity::of(&metadata),
+            tail,
+        })
+    }
+}
+
+/// Opens the recording for appending; reads are allowed so that its final
+/// bytes can be checked. Writes always go to the end of the file.
+fn open_for_append(path: &str) -> Result<fs::File, String> {
+    fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .append(true)
+        .open(path)
+        .map_err(|error| format!("cannot open recording: {error}"))
+}
+
+/// The destination of appended entries: a file in production, a fault
+/// injector in tests.
+trait RecordingSink: Write {
+    fn truncate_to(&mut self, len: u64) -> std::io::Result<()>;
+}
+
+impl RecordingSink for fs::File {
+    fn truncate_to(&mut self, len: u64) -> std::io::Result<()> {
+        self.set_len(len)
+    }
+}
+
+/// Appends one complete line. If the write fails part-way, the sink is
+/// truncated back to `valid_len` so earlier entries stay valid, and the
+/// error says whether that succeeded.
+fn append_line(sink: &mut impl RecordingSink, line: &[u8], valid_len: u64) -> Result<(), String> {
+    if let Err(error) = sink.write_all(line).and_then(|()| sink.flush()) {
+        let outcome = match sink.truncate_to(valid_len) {
+            Ok(()) => "partial entry removed".to_string(),
+            Err(trim) => format!("partial entry could not be removed: {trim}"),
+        };
+        return Err(format!("cannot write recording: {error}; {outcome}"));
+    }
+    Ok(())
+}
+
+/// Copies a recording byte for byte before it is rewritten, to
+/// `<path>.<kind>.json` (or a numbered name), never overwriting a different
+/// existing backup. `legacy-array` keeps old recordings readable by older
+/// versions; `torn` keeps the original of a recording whose final line was
+/// cut off by an interrupted write.
+fn back_up_recording(path: &str, kind: &str, contents: &[u8]) -> Result<(), String> {
+    let expected_len = contents.len() as u64;
+    if expected_len > MAX_RECORDING_BYTES {
+        return Err(format!(
+            "recording backup exceeds {MAX_RECORDING_BYTES} bytes"
+        ));
+    }
+    for index in 0..MAX_LEGACY_BACKUPS {
+        let backup = match index {
+            0 => format!("{path}.{kind}.json"),
+            n => format!("{path}.{kind}.{n}.json"),
+        };
+        match fs::File::open(&backup) {
+            Ok(file) => {
+                let metadata = file
+                    .metadata()
+                    .map_err(|error| format!("cannot inspect recording backup: {error}"))?;
+                if metadata.len() != expected_len {
+                    continue;
+                }
+
+                // A pre-existing backup is untrusted input. Read no more than
+                // the expected recording length plus one byte, even if it is
+                // replaced or grows after the metadata check.
+                if backup_matches(file, contents)? {
+                    return Ok(());
+                }
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                // Reserve the backup path without replacing an entry created
+                // concurrently by another process.
+                let mut file = match fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&backup)
+                {
+                    Ok(file) => file,
+                    Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+                    Err(error) => {
+                        return Err(format!("cannot create recording backup: {error}"));
+                    }
+                };
+                file.write_all(contents)
+                    .and_then(|()| file.sync_all())
+                    .map_err(|error| format!("cannot write recording backup: {error}"))?;
+                return Ok(());
+            }
+            Err(error) => return Err(format!("cannot inspect recording backup: {error}")),
+        }
+    }
+    Err(format!("too many {kind} recording backups"))
+}
+
+fn backup_matches(reader: impl Read, contents: &[u8]) -> Result<bool, String> {
+    let mut existing = Vec::with_capacity(contents.len());
+    reader
+        .take(contents.len() as u64 + 1)
+        .read_to_end(&mut existing)
+        .map_err(|error| format!("cannot read recording backup: {error}"))?;
+    Ok(existing == contents)
+}
+
+/// A parsed recording. `valid_len` is the length of the content that parsed;
+/// it is shorter than the input only when the final line was torn.
+struct ParsedRecording {
+    entries: Vec<Value>,
+    valid_len: usize,
+}
+
+/// A parsed recording and whether an incomplete final JSON Lines entry was
+/// skipped. Consumers that display a summary can surface partial recovery
+/// without duplicating the framing rules used by replay.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecordingReadResult {
+    entries: Vec<Value>,
+    incomplete_final_entry: bool,
+}
+
+impl RecordingReadResult {
+    /// Valid entries from the legacy array or JSON Lines recording.
+    pub fn entries(&self) -> &[Value] {
+        &self.entries
+    }
+
+    /// Consumes the result and returns its valid entries.
+    pub fn into_entries(self) -> Vec<Value> {
+        self.entries
+    }
+
+    /// Whether a truncated, unterminated final JSON Lines entry was skipped.
+    pub fn has_incomplete_final_entry(&self) -> bool {
+        self.incomplete_final_entry
+    }
+}
+
+/// Parses a recording in either format: the legacy JSON array or JSON Lines
+/// (one object per line). Blank content is an empty recording. In JSON Lines,
+/// only a final line without a terminating newline, after at least one valid
+/// entry, may be invalid: that is the trace of an interrupted append and is
+/// reported through `valid_len`.
+/// Any other invalid content is an error.
+fn parse_recording_parts(contents: &[u8]) -> Result<ParsedRecording, String> {
+    if contents.len() as u64 > MAX_RECORDING_BYTES {
+        return Err(format!("recording exceeds {MAX_RECORDING_BYTES} bytes"));
+    }
+    let first = contents.iter().find(|byte| !byte.is_ascii_whitespace());
+    match first {
+        None => Ok(ParsedRecording {
+            entries: Vec::new(),
+            valid_len: contents.len(),
+        }),
+        Some(b'[') => {
+            let entries: Vec<Value> = serde_json::from_slice(contents)
+                .map_err(|error| format!("recording is not valid: {error}"))?;
+            if entries.iter().any(|entry| !entry.is_object()) {
+                return Err("recording array contains a non-object entry".into());
+            }
+            Ok(ParsedRecording {
+                entries,
+                valid_len: contents.len(),
+            })
+        }
+        Some(_) => {
+            let mut entries = Vec::new();
+            let mut offset = 0;
+            for line in contents.split_inclusive(|byte| *byte == b'\n') {
+                let terminated = line.last() == Some(&b'\n');
+                if !line.iter().all(u8::is_ascii_whitespace) {
+                    match serde_json::from_slice::<Value>(line) {
+                        Ok(value) if value.is_object() => entries.push(value),
+                        Ok(_) => return Err("recording line is not an object entry".into()),
+                        // Only an unexpected end of input after a valid entry
+                        // is evidence of an interrupted append. Syntax errors
+                        // and valid non-object JSON are corruption, even when
+                        // the final line has no newline.
+                        Err(error)
+                            if !terminated
+                                && !entries.is_empty()
+                                && error.classify() == serde_json::error::Category::Eof =>
+                        {
+                            break;
+                        }
+                        _ => return Err("recording line is not a valid entry".into()),
+                    }
+                }
+                offset += line.len();
+            }
+            Ok(ParsedRecording {
+                entries,
+                valid_len: offset,
+            })
+        }
+    }
+}
+
+/// Parses a recording in either format and reports whether a torn final line
+/// was skipped. Public so that every consumer shares the same format and
+/// recovery rules.
+pub fn parse_recording_with_status(contents: &[u8]) -> Result<RecordingReadResult, String> {
+    let parsed = parse_recording_parts(contents)?;
+    Ok(RecordingReadResult {
+        entries: parsed.entries,
+        incomplete_final_entry: parsed.valid_len < contents.len(),
+    })
+}
+
+/// Parses a recording in either format (legacy JSON array or JSON Lines),
+/// ignoring only a torn final line. Use `parse_recording_with_status` when the
+/// caller needs to tell the user that an incomplete final entry was skipped.
+pub fn parse_recording(contents: &[u8]) -> Result<Vec<Value>, String> {
+    parse_recording_with_status(contents).map(RecordingReadResult::into_entries)
+}
+
+/// Exports a complete recording as the legacy JSON array format for a
+/// reversible rollback to versions that cannot read JSON Lines. Incomplete
+/// final records are rejected so rollback never silently drops data.
+pub fn export_legacy_array(contents: &[u8]) -> Result<Vec<u8>, String> {
+    let parsed = parse_recording_parts(contents)?;
+    if parsed.valid_len != contents.len() {
+        return Err(
+            "recording has an incomplete final entry; repair or preserve it before export".into(),
+        );
+    }
+    let mut exported = serde_json::to_vec_pretty(&parsed.entries)
+        .map_err(|error| format!("cannot encode legacy recording: {error}"))?;
+    exported.push(b'\n');
+    if exported.len() as u64 > MAX_RECORDING_BYTES {
+        return Err(format!("legacy export exceeds {MAX_RECORDING_BYTES} bytes"));
+    }
+    Ok(exported)
+}
+
+/// Reads an existing recording within the size bound. A missing file is an
+/// empty recording; anything unparsable or oversized is an error.
+fn read_recording_bytes(path: &str) -> Result<Vec<u8>, String> {
+    let file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(format!("cannot open recording: {error}")),
+    };
+    let mut contents = Vec::new();
+    file.take(MAX_REPLAY_BYTES + 1)
+        .read_to_end(&mut contents)
+        .map_err(|error| format!("cannot read recording: {error}"))?;
+    if contents.len() as u64 > MAX_REPLAY_BYTES {
+        return Err(format!("recording exceeds {MAX_REPLAY_BYTES} bytes"));
+    }
+    Ok(contents)
+}
+
+/// Serialises entries as JSON Lines, each terminated by a newline.
+fn to_json_lines(entries: &[Value]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    for entry in entries {
+        serde_json::to_writer(&mut out, entry).map_err(|e| e.to_string())?;
+        out.push(b'\n');
+    }
+    Ok(out)
+}
+
+static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
+const MAX_TEMPORARY_ATTEMPTS: u32 = 100;
+
+/// Reserves a temporary next to `path` that no other writer can share:
+/// a process- and call-unique name opened with `create_new`, never truncated.
+fn create_temporary(path: &str) -> Result<(String, fs::File), String> {
+    for _ in 0..MAX_TEMPORARY_ATTEMPTS {
+        let temporary = format!(
+            "{path}.tmp-{}-{}",
+            std::process::id(),
+            NEXT_TEMPORARY.fetch_add(1, Ordering::Relaxed)
+        );
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+        {
+            Ok(file) => return Ok((temporary, file)),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(format!("cannot create recording temporary: {error}")),
+        }
+    }
+    Err("cannot reserve a unique recording temporary".into())
+}
+
+/// Writes `contents` to an exclusive temporary, syncs it and renames it over
+/// `path`. On any failure the temporary is removed and `path` is untouched.
+fn write_atomically(path: &str, contents: &[u8]) -> Result<(), String> {
+    let (temporary, mut file) = create_temporary(path)?;
+    let result = file
+        .write_all(contents)
+        .and_then(|()| file.sync_all())
+        .and_then(|()| {
+            drop(file);
+            fs::rename(&temporary, path)
+        });
+    if let Err(error) = result {
+        let _ = fs::remove_file(&temporary);
+        return Err(format!("cannot write recording: {error}"));
+    }
+    Ok(())
+}
+
+/// Holds the exclusive lock on `<recording>.lock` until dropped. The lock
+/// file is never removed, so every writer locks the same file.
+#[derive(Debug)]
+pub struct RecordingLock {
+    _file: fs::File,
+}
+
+fn recording_lock_path(path: &str) -> String {
+    format!("{path}.lock")
+}
+
+/// Acquires the per-destination recording lock without waiting. A lock held
+/// by another writer (thread or process) is an error, not a wait.
+fn acquire_recording_lock(path: &str) -> Result<RecordingLock, String> {
+    let lock_path = recording_lock_path(path);
+    if let Ok(metadata) = fs::symlink_metadata(&lock_path) {
+        if !metadata.is_file() {
+            return Err("recording lock path is not a regular file".into());
+        }
+    }
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .map_err(|error| format!("cannot open recording lock: {error}"))?;
+    match file.try_lock() {
+        Ok(()) => Ok(RecordingLock { _file: file }),
+        Err(fs::TryLockError::WouldBlock) => {
+            Err("another writer is recording to this destination".into())
+        }
+        Err(fs::TryLockError::Error(error)) => Err(format!("cannot lock recording: {error}")),
+    }
+}
+
+fn read_request_values(path: &Path) -> Result<RecordingReadResult, ReplayError> {
+    let file = File::open(path).map_err(|error| ReplayError::RecordingIo(error.kind()))?;
+    let metadata = file
+        .metadata()
+        .map_err(|error| ReplayError::RecordingIo(error.kind()))?;
+    if !metadata.file_type().is_file() {
+        return Err(ReplayError::RecordingIo(ErrorKind::InvalidInput));
+    }
+    if metadata.len() > MAX_REPLAY_BYTES {
+        return Err(ReplayError::RecordingTooLarge);
+    }
+
+    let mut contents = Vec::new();
+    file.take(MAX_REPLAY_BYTES + 1)
+        .read_to_end(&mut contents)
+        .map_err(|error| ReplayError::RecordingIo(error.kind()))?;
+    if contents.len() as u64 > MAX_REPLAY_BYTES {
+        return Err(ReplayError::RecordingTooLarge);
+    }
+    let parsed =
+        parse_recording_with_status(&contents).map_err(|_| ReplayError::InvalidRecording)?;
+    if parsed.entries().len() > MAX_REQUEST_RECORDING_ENTRIES {
+        return Err(ReplayError::InvalidRecording);
+    }
+    Ok(parsed)
+}
+
+fn parse_replay_entry(value: Value) -> Result<ReplayEntry, ReplayError> {
+    let object = value.as_object().ok_or(ReplayError::InvalidSchema)?;
+    let request = object
+        .get("request")
+        .and_then(Value::as_str)
+        .filter(|request| !request.is_empty())
+        .ok_or(ReplayError::InvalidSchema)?
+        .to_owned();
+    let response = object
+        .get("response")
+        .and_then(Value::as_str)
+        .ok_or(ReplayError::InvalidSchema)?
+        .to_owned();
+    let request_type = match object.get("request_type") {
+        None | Some(Value::Null) => None,
+        Some(value) => {
+            Some(serde_json::from_value(value.clone()).map_err(|_| ReplayError::InvalidSchema)?)
+        }
+    };
+
+    Ok(ReplayEntry {
+        request,
+        request_type,
+        response,
+    })
+}
+
+fn load_replay_snapshot(path: &Path) -> Result<ReplaySnapshot, ReplayError> {
+    build_replay_snapshot(read_request_values(path)?)
+}
+
+fn build_replay_snapshot(parsed: RecordingReadResult) -> Result<ReplaySnapshot, ReplayError> {
+    let incomplete_final_entry = parsed.has_incomplete_final_entry();
+    let entries = parsed
+        .into_entries()
+        .into_iter()
+        .map(parse_replay_entry)
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut indices_by_request: HashMap<String, Vec<usize>> = HashMap::new();
+    for (index, entry) in entries.iter().enumerate() {
+        indices_by_request
+            .entry(entry.request.clone())
+            .or_default()
+            .push(index);
+    }
+    Ok(ReplaySnapshot {
+        incomplete_final_entry,
+        entries: entries.into(),
+        indices_by_request,
+        next_by_request: HashMap::new(),
+    })
+}
+
+fn matches_request(entry: &ReplayEntry, request_payload: &str, request_type: CommandType) -> bool {
+    let command_type_matches = match entry.request_type {
+        Some(recorded_type) => recorded_type == request_type,
+        None => true,
+    };
+    entry.request == request_payload && command_type_matches
+}
+
 impl OBD {
+    /// Load a user-selected recording for offline, per-request ordered reads.
+    /// No adapter connection is opened and no recording file is modified.
+    pub fn start_ordered_replay_from(&mut self, path: &Path) -> Result<ReplaySummary, ReplayError> {
+        if self.is_connected() || self.record_requests || self.replay_requests {
+            return Err(ReplayError::SessionBusy);
+        }
+
+        let parsed = read_request_values(path)?;
+        if parsed.entries().iter().any(|entry| {
+            entry.as_object().is_some_and(|obj| {
+                obj.keys()
+                    .any(|key| !matches!(key.as_str(), "request" | "request_type" | "response"))
+            })
+        }) {
+            return Err(ReplayError::InvalidSchema);
+        }
+        let snapshot = build_replay_snapshot(parsed)?;
+        let summary = ReplaySummary {
+            incomplete_final_entry: snapshot.incomplete_final_entry,
+            entry_count: snapshot.entries.len(),
+            non_empty_response_count: snapshot
+                .entries
+                .iter()
+                .filter(|entry| !entry.response.is_empty())
+                .count(),
+            empty_response_count: snapshot
+                .entries
+                .iter()
+                .filter(|entry| entry.response.is_empty())
+                .count(),
+        };
+
+        self.requests_path = path.to_string_lossy().into_owned();
+        self.record_requests = false;
+        self.replay_requests = true;
+        self.replay_mode = ReplayMode::OrderedByRequest;
+        self.replay_snapshot = ReplaySnapshotState::Loaded(snapshot);
+        Ok(summary)
+    }
+
+    /// Share only a complete, active offline snapshot. Reading this never advances the cursor.
+    pub fn complete_ordered_entries(&self) -> Option<std::sync::Arc<[ReplayEntry]>> {
+        if !self.replay_requests || self.replay_mode != ReplayMode::OrderedByRequest {
+            return None;
+        }
+        match &self.replay_snapshot {
+            ReplaySnapshotState::Loaded(snapshot) if !snapshot.incomplete_final_entry => {
+                Some(std::sync::Arc::clone(&snapshot.entries))
+            }
+            _ => None,
+        }
+    }
+
+    /// Return the next recorded response for one existing standard live PID.
+    /// Each PID advances independently; this does not reconstruct chronology.
+    pub fn next_ordered_live_response(&mut self, pid: LivePid) -> Result<Response, ReplayError> {
+        if !self.replay_requests || self.replay_mode != ReplayMode::OrderedByRequest {
+            return Err(ReplayError::ReplayNotActive);
+        }
+
+        self.get_recorded_response(&Command::new_pid(pid.command()))
+    }
+
+    /// Records to the per-user default log resolved from the runtime paths
+    /// (#112). Delegates to `record_requests`, the single recording
+    /// implementation, so its locking and fail-closed rules apply unchanged.
+    pub fn record_requests_to_default(&mut self, state: bool) {
+        let path = self.default_requests_path().to_string_lossy().into_owned();
+        self.record_requests(state, path);
+    }
+
     pub fn record_requests(&mut self, state: bool, path: String) {
+        // Always release the previous session (and its lock) first.
+        self.stop_recording();
+        if state && self.replay_requests {
+            return;
+        }
         if state {
             self.requests_path = path;
 
-            match fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&self.requests_path)
-            {
-                Ok(_) => {
+            let started = acquire_recording_lock(&self.requests_path).and_then(|lock| {
+                fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&self.requests_path)
+                    .map_err(|error| format!("cannot open recording: {error}"))?;
+                Ok(lock)
+            });
+            match started {
+                Ok(lock) => {
+                    self.recording_lock = Some(lock);
                     self.record_requests = true;
                 }
                 Err(e) => {
-                    println!("File creation to save requests failed: {e}. Not recording requests.");
-                    self.record_requests = false;
+                    println!("Not recording requests: {e}.");
                 }
             }
-        } else {
-            self.record_requests = false;
         }
 
         println!("Recording requests: {state:?}");
     }
 
     pub fn replay_requests(&mut self, state: bool) {
-        // stop recording when replaying
-        if state {
-            self.reset_played_flags();
-            self.record_requests = false;
-        }
+        self.set_replay_requests(state, ReplayMode::RandomDemo);
+    }
 
+    /// Replay each request's responses in its recorded order. Request types
+    /// advance independently, so this preserves ordering per command rather
+    /// than simulating a global vehicle session timeline.
+    pub fn replay_requests_per_request_in_recorded_order(&mut self, state: bool) {
+        let mode = if state {
+            ReplayMode::OrderedByRequest
+        } else {
+            ReplayMode::RandomDemo
+        };
+        self.set_replay_requests(state, mode);
+    }
+
+    fn set_replay_requests(&mut self, state: bool, mode: ReplayMode) {
+        if state {
+            self.stop_recording();
+        }
         self.replay_requests = state;
+        self.replay_mode = mode;
+        self.replay_snapshot = ReplaySnapshotState::Unloaded;
         println!("Replaying requests: {state:?}");
     }
 
+    /// Appends one request/response pair to the recording.
+    ///
+    /// The recording is JSON Lines (BUG-018): each pair is one appended line,
+    /// so the cost per request no longer grows with the recording. The first
+    /// save after recording starts validates the existing file once; a legacy
+    /// JSON array or a file without a trailing newline is converted to JSON
+    /// Lines through an atomic rename after preserving the original when
+    /// conversion is needed. Never panics and never replaces an unreadable,
+    /// corrupted or oversized recording. A failed append is rolled back when
+    /// possible; if its final state cannot be confirmed, recording stops and
+    /// the caller is told to inspect the file (BUG-019).
     pub(crate) fn save_request(&mut self, request: &Command, response: &Response) {
-        // get the current file contents
-        let mut contents_json = {
-            let contents = fs::read_to_string(&self.requests_path).expect("file read error");
-            if contents.trim().is_empty() {
-                vec![]
-            } else {
-                serde_json::from_str(&contents).unwrap_or_else(|_| vec![])
-            }
-        };
+        if let Err(error) = self.try_save_request(request, response) {
+            println!(
+                "Recording requests stopped after an error; verify the recording before using it: {error}"
+            );
+            self.stop_recording();
+        }
+    }
 
-        let obj = json!({
+    /// Whether a recording session is active and holds its destination lock.
+    pub fn is_recording(&self) -> bool {
+        self.record_requests && self.recording_lock.is_some()
+    }
+
+    /// Ends the recording session and releases the destination lock.
+    pub(crate) fn stop_recording(&mut self) {
+        self.record_requests = false;
+        self.recording_state = None;
+        self.recording_lock = None;
+    }
+
+    fn try_save_request(&mut self, request: &Command, response: &Response) -> Result<(), String> {
+        // Appending or rewriting without the destination lock could race
+        // another writer; refuse instead.
+        if self.recording_lock.is_none() {
+            return Err("recording lock is not held".into());
+        }
+        let mut line = serde_json::to_vec(&json!({
             "request": request.as_string(),
             "request_type": request.command_type(),
             "response": response.raw_response.as_deref().unwrap_or("")
-        });
+        }))
+        .map_err(|e| e.to_string())?;
+        line.push(b'\n');
 
-        contents_json.push(obj);
-
-        let pretty =
-            serde_json::to_string_pretty(&contents_json).expect("failed pretty'ing string");
-        fs::write(&self.requests_path, pretty).expect("failed to write requests file");
+        let mut expected = match self.recording_state.take() {
+            Some(state) => state,
+            None => self.prepare_recording()?,
+        };
+        // Open by path after any conversion, and refuse to append unless the
+        // path still names the exact file this writer last saw.
+        let mut file = open_for_append(&self.requests_path)?;
+        if RecordingState::of(&mut file)? != expected {
+            expected = self.prepare_recording()?;
+            file = open_for_append(&self.requests_path)?;
+            if RecordingState::of(&mut file)? != expected {
+                return Err("recording changed while being written".into());
+            }
+        }
+        if expected.len + line.len() as u64 > MAX_REPLAY_BYTES {
+            return Err(format!("recording would exceed {MAX_REPLAY_BYTES} bytes"));
+        }
+        append_line(&mut file, &line, expected.len)?;
+        self.recording_state = Some(RecordingState::of(&mut file)?);
+        Ok(())
     }
 
-    pub(crate) fn get_recorded_response(&self, request: &Command) -> Response {
-        let contents_json: Vec<Value> = {
-            let contents = match fs::read_to_string(&self.requests_path) {
-                Ok(contents) => contents,
-                Err(_) => return Response::no_data(),
-            };
+    /// Validates the recording and returns what was observed of it. A legacy
+    /// array is backed up for older versions, and a recording whose final line
+    /// was torn by an interrupted write is backed up whole; either is then
+    /// rewritten as JSON Lines atomically. A file whose last valid line lacks
+    /// its newline is normalised the same way.
+    fn prepare_recording(&mut self) -> Result<RecordingState, String> {
+        let contents = read_recording_bytes(&self.requests_path)?;
+        let parsed = parse_recording_parts(&contents)?;
+        let is_legacy_array = contents.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'[');
+        let is_torn = parsed.valid_len < contents.len();
+        let is_json_lines = contents.is_empty()
+            || (!is_legacy_array && !is_torn && contents.last() == Some(&b'\n'));
+        if !is_json_lines {
+            let converted = to_json_lines(&parsed.entries)?;
+            if converted.len() as u64 > MAX_REPLAY_BYTES {
+                return Err(format!("recording would exceed {MAX_REPLAY_BYTES} bytes"));
+            }
+            if is_legacy_array {
+                back_up_recording(&self.requests_path, "legacy-array", &contents)?;
+            } else if is_torn {
+                back_up_recording(&self.requests_path, "torn", &contents)?;
+            }
+            write_atomically(&self.requests_path, &converted)?;
+        }
+        RecordingState::of(&mut open_for_append(&self.requests_path)?)
+    }
 
-            if contents.trim().is_empty() {
-                vec![]
-            } else {
-                serde_json::from_str(&contents).unwrap_or_else(|_| vec![])
+    pub(crate) fn get_recorded_response(
+        &mut self,
+        request: &Command,
+    ) -> Result<Response, ReplayError> {
+        self.ensure_replay_snapshot();
+        let snapshot = match &mut self.replay_snapshot {
+            ReplaySnapshotState::Loaded(snapshot) => snapshot,
+            ReplaySnapshotState::Failed(error) => return Err(*error),
+            ReplaySnapshotState::Unloaded => return Err(ReplayError::InvalidRecording),
+        };
+
+        let request_payload = request.as_string();
+        let request_type = *request.command_type();
+        let candidate_indices = snapshot
+            .indices_by_request
+            .get(&request_payload)
+            .ok_or(ReplayError::RequestNotRecorded)?;
+        if !candidate_indices
+            .iter()
+            .any(|&index| matches_request(&snapshot.entries[index], &request_payload, request_type))
+        {
+            return Err(ReplayError::CommandTypeMismatch);
+        }
+
+        let selected_index = match self.replay_mode {
+            ReplayMode::RandomDemo => candidate_indices
+                .iter()
+                .copied()
+                .filter(|&index| {
+                    matches_request(&snapshot.entries[index], &request_payload, request_type)
+                })
+                .collect::<Vec<_>>()
+                .choose(&mut rand::rng())
+                .copied()
+                .ok_or(ReplayError::CommandTypeMismatch)?,
+            ReplayMode::OrderedByRequest => {
+                let key = (request_payload.clone(), request_type);
+                let start = snapshot
+                    .next_by_request
+                    .get(&key)
+                    .copied()
+                    .unwrap_or_default();
+                let (position, index) = candidate_indices
+                    .iter()
+                    .enumerate()
+                    .skip(start)
+                    .find(|(_, &index)| {
+                        matches_request(&snapshot.entries[index], &request_payload, request_type)
+                    })
+                    .map(|(position, &index)| (position, index))
+                    .ok_or(ReplayError::EndOfRequestStream)?;
+                snapshot
+                    .next_by_request
+                    .insert(key, position.saturating_add(1));
+                index
             }
         };
 
-        if contents_json.is_empty() {
-            return Response::no_data();
+        let recorded_type = snapshot.entries[selected_index].request_type;
+        let recorded_response = snapshot.entries[selected_index].response.clone();
+        if is_explicit_no_data(&recorded_response) {
+            return Ok(Response::no_data());
         }
-
-        let mut related_requests = Vec::new();
-        for value in contents_json.iter() {
-            if value["request"] == request.as_string() {
-                related_requests.push(value);
-            }
+        if recorded_type.unwrap_or(request_type) == CommandType::PIDCommand {
+            return self
+                .parse_pid_response(&recorded_response)
+                .map_err(|_| ReplayError::InvalidResponse);
         }
-
-        if related_requests.is_empty() {
-            return Response::no_data();
-        }
-
-        // Randomly select response to use from related_requests
-        if let Some(value) = related_requests.choose(&mut rand::rng()) {
-            let escaped_response = value["response"].as_str().unwrap_or_default();
-            if value["request_type"] == json!(CommandType::PIDCommand) {
-                return self
-                    .parse_pid_response(escaped_response)
-                    .unwrap_or(Response::no_data());
-            }
-            return Response::new(escaped_response.to_string(), escaped_response.to_string());
-        }
-        Response::no_data()
+        Ok(Response::new(recorded_response.clone(), recorded_response))
     }
 
-    fn reset_played_flags(&self) {
-        let mut contents_json: Vec<Value> = {
-            let contents = fs::read_to_string(&self.requests_path).expect("file read error");
-            serde_json::from_str(&contents).unwrap_or_else(|_| vec![])
-        };
-
-        if contents_json.is_empty() {
+    fn ensure_replay_snapshot(&mut self) {
+        if !matches!(self.replay_snapshot, ReplaySnapshotState::Unloaded) {
             return;
         }
 
-        for value in contents_json.iter_mut() {
-            if value["played"] == true {
-                value["played"] = serde_json::Value::Bool(false);
+        self.replay_snapshot = match load_replay_snapshot(Path::new(&self.requests_path)) {
+            Ok(snapshot) => ReplaySnapshotState::Loaded(snapshot),
+            Err(error) => ReplaySnapshotState::Failed(error),
+        };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
+
+    fn fixture(entries: Value) -> (PathBuf, OBD) {
+        let id = NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("obdium-legacy-replay-{}-{id}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let path = root.join("requests.json");
+        fs::write(&path, serde_json::to_vec(&entries).unwrap()).unwrap();
+        let mut obd = OBD::new();
+        obd.requests_path = path.to_string_lossy().into_owned();
+        (root, obd)
+    }
+
+    #[test]
+    fn legacy_pid_record_is_decoded_by_the_requested_type() {
+        let (root, mut obd) = fixture(json!([
+            {"request":"010C","response":"7E8 04 41 0C 1A F8\r"},
+            {"request":"010C","request_type":"ATCommand","response":"wrong type"}
+        ]));
+        obd.replay_requests(true);
+        let response = obd
+            .get_recorded_response(&Command::new_pid(b"010C"))
+            .expect("legacy PID record replays");
+        assert_eq!(
+            response.checked_pid_data::<2>(&[0x41, 0x0C]),
+            Ok([0x1A, 0xF8])
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn enabling_replay_never_rewrites_or_creates_the_recording() {
+        let (root, mut obd) = fixture(json!([{"request":"ATI","played":true}]));
+        let path = root.join("requests.json");
+        let before = fs::read(&path).unwrap();
+        obd.replay_requests(true);
+        assert_eq!(fs::read(&path).unwrap(), before);
+        fs::remove_file(&path).unwrap();
+        obd.replay_requests(true);
+        assert!(!path.exists());
+        assert_eq!(
+            obd.get_recorded_response(&Command::new_at(b"ATI"))
+                .unwrap_err(),
+            ReplayError::RecordingIo(ErrorKind::NotFound)
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn replay_cannot_enable_recording_or_replace_the_source() {
+        let (root, mut obd) = fixture(json!([
+            {"request":"010C","response":"7E8 04 41 0C 1A F8\r"}
+        ]));
+        let original = root.join("requests.json");
+        let before = fs::read(&original).unwrap();
+        let other = root.join("other.json");
+        obd.replay_requests(true);
+        obd.record_requests(true, other.to_string_lossy().into_owned());
+
+        assert!(!obd.record_requests);
+        assert!(!other.exists());
+        assert_eq!(fs::read(&original).unwrap(), before);
+        assert_eq!(
+            obd.get_recorded_response(&Command::new_pid(b"010C"))
+                .unwrap()
+                .checked_pid_data::<2>(&[0x41, 0x0C]),
+            Ok([0x1A, 0xF8])
+        );
+        obd.replay_requests(false);
+        obd.record_requests(true, other.to_string_lossy().into_owned());
+        assert!(obd.record_requests);
+        assert!(other.is_file());
+        obd.record_requests(false, String::new());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn invalid_recording_is_read_only_and_returns_no_data() {
+        let (root, mut obd) = fixture(json!([]));
+        let path = root.join("requests.json");
+        let invalid = b"[{\"request\":\"010C\"";
+        fs::write(&path, invalid).unwrap();
+        obd.replay_requests(true);
+        assert_eq!(
+            obd.get_recorded_response(&Command::new_pid(b"010C"))
+                .unwrap_err(),
+            ReplayError::InvalidRecording
+        );
+        assert_eq!(fs::read(&path).unwrap(), invalid);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn oversized_recording_is_not_loaded_or_modified() {
+        let (root, mut obd) = fixture(json!([]));
+        let path = root.join("requests.json");
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(MAX_REPLAY_BYTES + 1)
+            .unwrap();
+        obd.replay_requests(true);
+        assert!(matches!(
+            obd.get_recorded_response(&Command::new_at(b"ATI")),
+            Err(ReplayError::RecordingTooLarge)
+        ));
+        assert_eq!(fs::metadata(&path).unwrap().len(), MAX_REPLAY_BYTES + 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn recording_obd(root: &std::path::Path) -> OBD {
+        let mut obd = OBD::new();
+        obd.record_requests(
+            true,
+            root.join("requests.json").to_string_lossy().into_owned(),
+        );
+        assert!(obd.record_requests);
+        obd
+    }
+
+    fn atz() -> (Command, Response) {
+        (
+            Command::new_at(b"ATZ"),
+            Response::new("ELM327 v1.5\r".into(), "ELM327 v1.5".into()),
+        )
+    }
+
+    #[test]
+    fn recording_appends_entries_in_order() {
+        let (root, _) = fixture(json!([]));
+        let path = root.join("requests.json");
+        fs::write(&path, "").unwrap();
+        let mut obd = recording_obd(&root);
+        let (command, response) = atz();
+        obd.save_request(&command, &response);
+        obd.save_request(&Command::new_at(b"ATE0"), &response);
+
+        let entries = parse_recording(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0]["request"], "ATZ");
+        assert_eq!(entries[1]["request"], "ATE0");
+        assert!(obd.record_requests);
+        assert!(!root.join("requests.json.tmp").exists());
+        let text = String::from_utf8(fs::read(&path).unwrap()).unwrap();
+        assert_eq!(text.lines().count(), 2, "one JSON object per line: {text}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn appending_keeps_earlier_bytes_and_grows_by_one_line() {
+        let (root, _) = fixture(json!([]));
+        let path = root.join("requests.json");
+        fs::write(&path, "").unwrap();
+        let mut obd = recording_obd(&root);
+        let (command, response) = atz();
+        obd.save_request(&command, &response);
+        let first = fs::read(&path).unwrap();
+        obd.save_request(&command, &response);
+        let second = fs::read(&path).unwrap();
+        assert_eq!(&second[..first.len()], first.as_slice());
+        assert_eq!(second.len(), first.len() * 2);
+        assert_eq!(
+            obd.recording_state.as_ref().map(|s| s.len),
+            Some(second.len() as u64)
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn legacy_array_recording_is_converted_once_then_appended() {
+        let (root, _) = fixture(json!([{"request":"ATI","response":"ELM327"}]));
+        let path = root.join("requests.json");
+        let mut obd = recording_obd(&root);
+        let (command, response) = atz();
+        obd.save_request(&command, &response);
+        obd.save_request(&command, &response);
+
+        let text = String::from_utf8(fs::read(&path).unwrap()).unwrap();
+        assert!(!text.trim_start().starts_with('['));
+        let entries = parse_recording(text.as_bytes()).unwrap();
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0]["request"], "ATI");
+        assert_eq!(entries[2]["request"], "ATZ");
+        assert!(!root.join("requests.json.tmp").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn legacy_array_is_backed_up_byte_for_byte_before_conversion() {
+        let (root, _) = fixture(json!([{"request":"ATI","response":"ELM327"}]));
+        let path = root.join("requests.json");
+        let original = fs::read(&path).unwrap();
+        let mut obd = recording_obd(&root);
+        let (command, response) = atz();
+        obd.save_request(&command, &response);
+
+        let backup = root.join("requests.json.legacy-array.json");
+        assert_eq!(fs::read(&backup).unwrap(), original);
+        // Older versions can still read the backup as a JSON array.
+        let legacy: Vec<Value> = serde_json::from_slice(&fs::read(&backup).unwrap()).unwrap();
+        assert_eq!(legacy.len(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn same_length_replacement_is_detected_and_no_entry_is_lost() {
+        let (root, _) = fixture(json!([]));
+        let path = root.join("requests.json");
+        fs::write(&path, "").unwrap();
+        let mut obd = recording_obd(&root);
+        let (command, response) = atz();
+        obd.save_request(&command, &response);
+        let recorded = fs::read(&path).unwrap();
+
+        // Replace the file by rename with different content of equal length.
+        let mut replacement = recorded.clone();
+        let position = replacement.windows(3).position(|w| w == b"ATZ").unwrap();
+        replacement[position..position + 3].copy_from_slice(b"ATI");
+        let staged = root.join("staged");
+        fs::write(&staged, &replacement).unwrap();
+        fs::rename(&staged, &path).unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().len(), recorded.len() as u64);
+
+        obd.save_request(&Command::new_at(b"ATE0"), &response);
+        let entries = parse_recording(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0]["request"], "ATI");
+        assert_eq!(entries[1]["request"], "ATE0");
+        assert!(obd.record_requests);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn same_length_conversion_on_first_save_keeps_the_new_entry() {
+        let (root, _) = fixture(json!([]));
+        let path = root.join("requests.json");
+        // No final newline plus one redundant space: normalising it produces
+        // a file of exactly the same length but a different inode.
+        let original = b"{\"request\":\"ATI\", \"response\":\"x\"}";
+        fs::write(&path, original).unwrap();
+        let mut obd = recording_obd(&root);
+        let (command, response) = atz();
+        obd.save_request(&command, &response);
+
+        let entries = parse_recording(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            entries.len(),
+            2,
+            "new entry must reach the file at the path"
+        );
+        assert_eq!(entries[0]["request"], "ATI");
+        assert_eq!(entries[1]["request"], "ATZ");
+        assert!(obd.record_requests);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn quota_stops_recording_without_changing_the_file() {
+        let (root, _) = fixture(json!([]));
+        let path = root.join("requests.json");
+        let near_limit = vec![b' '; MAX_REPLAY_BYTES as usize - 10];
+        let mut content = b"{}".to_vec();
+        content.extend_from_slice(&near_limit[2..]);
+        content.push(b'\n');
+        fs::write(&path, &content).unwrap();
+        let mut obd = recording_obd(&root);
+        let (command, response) = atz();
+        obd.save_request(&command, &response);
+        assert!(!obd.record_requests);
+        assert_eq!(fs::read(&path).unwrap(), content);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn invalid_json_lines_entry_is_preserved_and_recording_stops() {
+        let (root, _) = fixture(json!([]));
+        let path = root.join("requests.json");
+        // A corrupted line that is followed by others is not an interrupted
+        // append: the recording must be left exactly as it is.
+        let corrupted = b"{\"request\":\"ATI\",\"response\":\"x\"}\n{\"request\":\n{\"request\":\"ATZ\",\"response\":\"y\"}\n";
+        fs::write(&path, corrupted).unwrap();
+        let mut obd = recording_obd(&root);
+        let (command, response) = atz();
+        obd.save_request(&command, &response);
+        assert_eq!(fs::read(&path).unwrap(), corrupted);
+        assert!(!obd.record_requests);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn torn_final_line_is_backed_up_trimmed_and_recording_continues() {
+        let (root, _) = fixture(json!([]));
+        let path = root.join("requests.json");
+        let torn = b"{\"request\":\"ATI\",\"response\":\"x\"}\n{\"request\":\"01";
+        fs::write(&path, torn).unwrap();
+        let mut obd = recording_obd(&root);
+        let (command, response) = atz();
+        obd.save_request(&command, &response);
+
+        assert_eq!(
+            fs::read(root.join("requests.json.torn.json")).unwrap(),
+            torn
+        );
+        let entries = parse_recording(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0]["request"], "ATI");
+        assert_eq!(entries[1]["request"], "ATZ");
+        assert!(obd.record_requests);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn replay_ignores_only_a_torn_final_line() {
+        let (root, mut obd) = fixture(json!([]));
+        fs::write(
+            root.join("requests.json"),
+            "{\"request\":\"ATI\",\"request_type\":\"ATCommand\",\"response\":\"ELM327\"}\n{\"requ",
+        )
+        .unwrap();
+        obd.replay_requests(true);
+        let response = obd
+            .get_recorded_response(&Command::new_at(b"ATI"))
+            .expect("the valid JSON Lines prefix is replayable");
+        assert_eq!(response.raw_response.as_deref(), Some("ELM327"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Accepts `accept` bytes, then fails every write; records truncation.
+    struct FailingSink {
+        written: Vec<u8>,
+        accept: usize,
+        fail_truncate: bool,
+    }
+
+    impl Write for FailingSink {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            if self.accept == 0 {
+                return Err(std::io::Error::other("disk full"));
+            }
+            let n = buf.len().min(self.accept);
+            self.accept -= n;
+            self.written.extend_from_slice(&buf[..n]);
+            Ok(n)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl RecordingSink for FailingSink {
+        fn truncate_to(&mut self, len: u64) -> std::io::Result<()> {
+            if self.fail_truncate {
+                return Err(std::io::Error::other("read-only"));
+            }
+            self.written.truncate(len as usize);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn partial_write_is_truncated_back_to_the_last_valid_entry() {
+        let valid = b"{\"request\":\"ATI\"}\n".to_vec();
+        let mut sink = FailingSink {
+            written: valid.clone(),
+            accept: 5,
+            fail_truncate: false,
+        };
+        let error =
+            append_line(&mut sink, b"{\"request\":\"ATZ\"}\n", valid.len() as u64).unwrap_err();
+        assert!(error.contains("disk full") && error.contains("partial entry removed"));
+        assert_eq!(sink.written, valid);
+    }
+
+    #[test]
+    fn failed_truncation_after_partial_write_is_reported() {
+        let mut sink = FailingSink {
+            written: Vec::new(),
+            accept: 3,
+            fail_truncate: true,
+        };
+        let error = append_line(&mut sink, b"{\"request\":\"ATZ\"}\n", 0).unwrap_err();
+        assert!(error.contains("partial entry could not be removed: read-only"));
+    }
+
+    #[test]
+    fn in_place_corruption_with_same_length_and_mtime_is_detected_by_tail() {
+        let (root, _) = fixture(json!([]));
+        let path = root.join("requests.json");
+        fs::write(&path, "").unwrap();
+        let mut obd = recording_obd(&root);
+        let (command, response) = atz();
+        obd.save_request(&command, &response);
+
+        // Same inode, same length, same modification time: only the content
+        // differs, as a platform with coarse timestamps could observe. The
+        // writer must revalidate instead of appending to unvalidated content.
+        let len = fs::metadata(&path).unwrap().len() as usize;
+        let before = fs::metadata(&path).unwrap().modified().unwrap();
+        let mut corrupted = vec![b'#'; len - 1];
+        corrupted.push(b'\n');
+        let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        (&file).write_all(&corrupted).unwrap();
+        file.set_modified(before).unwrap();
+        drop(file);
+        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), before);
+
+        obd.save_request(&Command::new_at(b"ATE0"), &response);
+        assert_eq!(fs::read(&path).unwrap(), corrupted);
+        assert!(!obd.record_requests);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn replay_reads_json_lines_recordings() {
+        let (root, mut obd) = fixture(json!([]));
+        fs::write(
+            root.join("requests.json"),
+            "{\"request\":\"010C\",\"request_type\":\"PIDCommand\",\"response\":\"7E8 04 41 0C 1A F8\\r\"}\n",
+        )
+        .unwrap();
+        obd.replay_requests(true);
+        let response = obd
+            .get_recorded_response(&Command::new_pid(b"010C"))
+            .expect("the JSON Lines record is replayable");
+        assert_eq!(
+            response.checked_pid_data::<2>(&[0x41, 0x0C]),
+            Ok([0x1A, 0xF8])
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn corrupted_recording_is_preserved_and_recording_stops() {
+        let (root, _) = fixture(json!([]));
+        let path = root.join("requests.json");
+        let corrupted = b"[{\"request\":\"010C\"";
+        fs::write(&path, corrupted).unwrap();
+        let mut obd = recording_obd(&root);
+        let (command, response) = atz();
+        obd.save_request(&command, &response);
+
+        assert_eq!(fs::read(&path).unwrap(), corrupted);
+        assert!(!obd.record_requests);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn oversized_recording_is_preserved_and_recording_stops() {
+        let (root, _) = fixture(json!([]));
+        let path = root.join("requests.json");
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(MAX_REPLAY_BYTES + 1)
+            .unwrap();
+        let mut obd = recording_obd(&root);
+        let (command, response) = atz();
+        obd.save_request(&command, &response);
+
+        assert_eq!(fs::metadata(&path).unwrap().len(), MAX_REPLAY_BYTES + 1);
+        assert!(!obd.record_requests);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn unreadable_or_vanished_recording_path_never_panics() {
+        let (root, _) = fixture(json!([]));
+        let mut obd = recording_obd(&root);
+        // A directory in place of the recording file cannot be read or replaced.
+        let path = root.join("requests.json");
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        let (command, response) = atz();
+        obd.save_request(&command, &response);
+        assert!(!obd.record_requests);
+        assert!(path.is_dir());
+
+        // A recording deleted while enabled is recreated rather than panicking.
+        // Recording is re-enabled through the public API so the destination
+        // lock is held, as in production.
+        fs::remove_dir(&path).unwrap();
+        obd.record_requests(true, path.to_string_lossy().into_owned());
+        fs::remove_file(&path).unwrap();
+        obd.save_request(&command, &response);
+        assert!(obd.record_requests);
+        let entries = parse_recording(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(entries.len(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn second_writer_on_the_same_destination_is_refused_until_release() {
+        let (root, _) = fixture(json!([]));
+        let path = root.join("requests.json").to_string_lossy().into_owned();
+        let mut first = recording_obd(&root);
+        let mut second = OBD::new();
+        second.record_requests(true, path.clone());
+        assert!(!second.is_recording());
+
+        let (command, response) = atz();
+        first.save_request(&command, &response);
+        second.save_request(&command, &response);
+        assert_eq!(parse_recording(&fs::read(&path).unwrap()).unwrap().len(), 1);
+
+        first.record_requests(false, String::new());
+        second.record_requests(true, path.clone());
+        assert!(second.is_recording());
+        second.save_request(&command, &response);
+        assert_eq!(parse_recording(&fs::read(&path).unwrap()).unwrap().len(), 2);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recording_lock_is_per_destination() {
+        let (root, _) = fixture(json!([]));
+        let mut first = recording_obd(&root);
+        let mut other = OBD::new();
+        other.record_requests(true, root.join("other.json").to_string_lossy().into_owned());
+        assert!(first.is_recording() && other.is_recording());
+        let (command, response) = atz();
+        first.save_request(&command, &response);
+        other.save_request(&command, &response);
+        assert!(first.is_recording() && other.is_recording());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn stopping_or_replaying_releases_the_lock() {
+        let (root, _) = fixture(json!([]));
+        let path = root.join("requests.json").to_string_lossy().into_owned();
+        let mut obd = recording_obd(&root);
+        obd.replay_requests(true);
+        assert!(!obd.is_recording());
+        let mut next = OBD::new();
+        next.record_requests(true, path);
+        assert!(next.is_recording());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn save_without_the_lock_never_writes() {
+        let (root, mut obd) = fixture(json!([]));
+        let before = fs::read(root.join("requests.json")).unwrap();
+        obd.record_requests = true;
+        let (command, response) = atz();
+        obd.save_request(&command, &response);
+        assert!(!obd.record_requests);
+        assert_eq!(fs::read(root.join("requests.json")).unwrap(), before);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn temporaries_are_unique_exclusive_and_never_reuse_a_leftover() {
+        let (root, _) = fixture(json!([]));
+        let path = root.join("requests.json").to_string_lossy().into_owned();
+        // A legacy fixed-name temporary left by an older version is ignored.
+        fs::write(format!("{path}.tmp"), b"leftover").unwrap();
+        let (first, _a) = create_temporary(&path).unwrap();
+        let (second, _b) = create_temporary(&path).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(fs::read(format!("{path}.tmp")).unwrap(), b"leftover");
+
+        write_atomically(&path, b"{}\n").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"{}\n");
+        drop((_a, _b));
+        let leftovers: Vec<_> = fs::read_dir(&root)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains(".tmp-"))
+            .collect();
+        // Only the two reserved above remain; write_atomically left nothing.
+        assert_eq!(leftovers.len(), 2, "{leftovers:?}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn failed_atomic_write_removes_its_temporary_and_keeps_the_target() {
+        let (root, _) = fixture(json!([]));
+        let target = root.join("target-dir");
+        fs::create_dir(&target).unwrap();
+        fs::write(target.join("keep"), b"x").unwrap();
+        let target = target.to_string_lossy().into_owned();
+        // Renaming a file over a non-empty directory fails on every platform.
+        assert!(write_atomically(&target, b"data").is_err());
+        assert!(fs::read_dir(&root)
+            .unwrap()
+            .filter_map(Result::ok)
+            .all(|entry| !entry.file_name().to_string_lossy().contains(".tmp-")));
+        assert_eq!(fs::read(format!("{target}/keep")).unwrap(), b"x");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Reader contract for other consumers (#128 summaries, #133 replay):
+    /// every format the writer can leave behind parses with one reader.
+    #[test]
+    fn shared_reader_accepts_every_format_the_writer_produces() {
+        let entry = r#"{"request":"ATZ","request_type":"ATCommand","response":"ELM327"}"#;
+        assert!(parse_recording(b"").unwrap().is_empty());
+        assert!(parse_recording(b"[]").unwrap().is_empty());
+        assert_eq!(
+            parse_recording(format!("[{entry}]").as_bytes())
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            parse_recording(format!("{entry}\n{entry}\n").as_bytes())
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            parse_recording(format!("{entry}\n{{\"request\":").as_bytes())
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn public_readers_enforce_the_inclusive_recording_limit_before_decoding() {
+        for prefix in [b"[{}]".as_slice(), b"{}\n", b""] {
+            let mut input = prefix.to_vec();
+            input.resize(MAX_RECORDING_BYTES as usize, b' ');
+            let expected = usize::from(!prefix.is_empty());
+            let read = parse_recording_with_status(&input).unwrap();
+            assert_eq!(read.entries().len(), expected);
+            assert!(!read.has_incomplete_final_entry());
+            assert_eq!(parse_recording(&input).unwrap().len(), expected);
+
+            input.push(b' ');
+            let message = format!("recording exceeds {MAX_RECORDING_BYTES} bytes");
+            assert_eq!(
+                parse_recording(&input).err().as_deref(),
+                Some(message.as_str())
+            );
+            assert_eq!(
+                parse_recording_with_status(&input).err().as_deref(),
+                Some(message.as_str())
+            );
+            input[0] = 0xff;
+            assert_eq!(
+                parse_recording(&input).err().as_deref(),
+                Some(message.as_str())
+            );
+        }
+    }
+
+    #[test]
+    fn shared_reader_reports_when_it_skips_a_torn_final_entry() {
+        let valid = r#"{"request":"ATZ","request_type":"ATCommand","response":"ELM327"}"#;
+        let torn = format!("{valid}\n{{\"request\":");
+        let parsed = parse_recording_with_status(torn.as_bytes()).unwrap();
+        assert_eq!(parsed.entries().len(), 1);
+        assert!(parsed.has_incomplete_final_entry());
+
+        for complete in [format!("{valid}\n"), format!("[{valid}]")] {
+            let parsed = parse_recording_with_status(complete.as_bytes()).unwrap();
+            assert!(!parsed.has_incomplete_final_entry());
+        }
+    }
+
+    #[test]
+    fn legacy_arrays_with_non_object_entries_are_rejected_without_rewriting() {
+        let invalid = b"[1]";
+        assert!(parse_recording(invalid).is_err());
+
+        let (root, _) = fixture(json!([]));
+        let path = root.join("requests.json");
+        fs::write(&path, invalid).unwrap();
+        let mut obd = recording_obd(&root);
+        let (command, response) = atz();
+        obd.save_request(&command, &response);
+
+        assert!(!obd.is_recording());
+        assert_eq!(fs::read(&path).unwrap(), invalid);
+        assert!(!root.join("requests.json.legacy-array.json").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn only_a_truncated_json_prefix_after_a_valid_entry_is_recovered() {
+        let valid_entry = r#"{"request":"ATZ","request_type":"ATCommand","response":"ELM327"}"#;
+        assert_eq!(
+            parse_recording(format!("{valid_entry}\n{{\"request\":").as_bytes())
+                .unwrap()
+                .len(),
+            1
+        );
+
+        for invalid in [
+            b"{}\n[]".as_slice(),
+            b"{}\nnull".as_slice(),
+            b"{}\nnot json".as_slice(),
+            b"{}\n{\"request\":}".as_slice(),
+            b"{\"request\":".as_slice(),
+        ] {
+            assert!(parse_recording(invalid).is_err(), "accepted {invalid:?}");
+        }
+    }
+
+    #[test]
+    fn backup_comparison_reads_at_most_one_byte_past_expected_length() {
+        struct EndlessReader<'a>(&'a Cell<usize>);
+
+        impl Read for EndlessReader<'_> {
+            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+                self.0.set(self.0.get() + buffer.len());
+                buffer.fill(b'x');
+                Ok(buffer.len())
             }
         }
 
-        let pretty =
-            serde_json::to_string_pretty(&contents_json).expect("failed pretty'ing string");
+        let bytes_read = Cell::new(0);
+        assert!(!backup_matches(EndlessReader(&bytes_read), b"abc").unwrap());
+        assert!(bytes_read.get() <= 4);
+    }
 
-        fs::write(&self.requests_path, pretty).expect("failed to write requests file");
+    #[test]
+    fn oversized_backup_collision_is_preserved_and_uses_a_new_name() {
+        let (root, _) = fixture(json!([]));
+        let path = root.join("requests.json").to_string_lossy().into_owned();
+        let existing = root.join("requests.json.legacy-array.json");
+        fs::File::create(&existing)
+            .unwrap()
+            .set_len(MAX_RECORDING_BYTES + 1)
+            .unwrap();
+
+        back_up_recording(&path, "legacy-array", b"{}").unwrap();
+
+        assert_eq!(
+            fs::metadata(&existing).unwrap().len(),
+            MAX_RECORDING_BYTES + 1
+        );
+        assert_eq!(
+            fs::read(root.join("requests.json.legacy-array.1.json")).unwrap(),
+            b"{}"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn legacy_export_round_trips_complete_recordings_and_rejects_torn_tail() {
+        let entries = vec![
+            json!({"request":"ATZ","request_type":"ATCommand","response":"ELM327"}),
+            json!({"request":"ATE0","request_type":"ATCommand","response":"OK"}),
+        ];
+        let source = to_json_lines(&entries).unwrap();
+        let exported = export_legacy_array(&source).unwrap();
+        let decoded: Vec<Value> = serde_json::from_slice(&exported).unwrap();
+        assert_eq!(decoded, entries);
+        assert_eq!(parse_recording(&exported).unwrap(), entries);
+        assert!(export_legacy_array(b"{}\n{\"request\":").is_err());
+    }
+
+    #[test]
+    fn lone_unterminated_garbage_is_not_an_empty_recording() {
+        assert!(parse_recording(b"not json").is_err());
+        let (root, _) = fixture(json!([]));
+        let path = root.join("requests.json");
+        fs::write(&path, b"not json").unwrap();
+        let mut obd = recording_obd(&root);
+        let (command, response) = atz();
+        obd.save_request(&command, &response);
+        assert!(!obd.is_recording());
+        assert_eq!(fs::read(&path).unwrap(), b"not json");
+        assert!(!root.join("requests.json.torn.json").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    // Reader tests from #133 (ordered/random replay, typed errors, JSON Lines).
+    static NEXT_TEMP_DIR: AtomicU64 = AtomicU64::new(0);
+
+    fn unique_temp_dir() -> PathBuf {
+        let sequence = NEXT_TEMP_DIR.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!(
+            "obdium-replay-path-{}-{sequence}",
+            std::process::id()
+        ))
+    }
+
+    fn replay_fixture(entries: Value) -> (PathBuf, OBD) {
+        let root = unique_temp_dir();
+        std::fs::create_dir_all(&root).expect("temporary replay directory");
+        let path = root.join("requests.json");
+        let contents = serde_json::to_vec(&entries).expect("serialize synthetic replay fixture");
+        std::fs::write(&path, contents).expect("write synthetic replay fixture");
+        let mut obd = OBD::new();
+        obd.requests_path = path.to_string_lossy().into_owned();
+        obd.replay_requests_per_request_in_recorded_order(true);
+        (root, obd)
+    }
+
+    fn formatted_response(obd: &mut OBD, request: &Command) -> Option<String> {
+        obd.get_recorded_response(request)
+            .ok()
+            .and_then(|response| response.formatted_response)
+    }
+
+    #[test]
+    fn repeated_requests_consume_responses_in_recording_order() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request": "ATI", "request_type": "ATCommand", "response": "first"},
+            {"request": "ATI", "request_type": "ATCommand", "response": "second"},
+            {"request": "ATI", "request_type": "ATCommand", "response": "third"}
+        ]));
+        let request = Command::new_at(b"ATI");
+
+        assert_eq!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("first")
+        );
+        assert_eq!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("second")
+        );
+        assert_eq!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("third")
+        );
+        assert!(matches!(
+            obd.get_recorded_response(&request),
+            Err(ReplayError::EndOfRequestStream)
+        ));
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn unrecorded_request_does_not_consume_a_record() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request": "ATI", "request_type": "ATCommand", "response": "first"},
+            {"request": "ATDP", "request_type": "ATCommand", "response": "protocol"},
+            {"request": "ATI", "request_type": "ATCommand", "response": "second"}
+        ]));
+        let missing = Command::new_at(b"ATZ");
+        let request = Command::new_at(b"ATI");
+
+        assert!(matches!(
+            obd.get_recorded_response(&missing),
+            Err(ReplayError::RequestNotRecorded)
+        ));
+        assert_eq!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("first")
+        );
+        assert_eq!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("second")
+        );
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn matching_payload_with_a_different_recorded_command_type_is_skipped() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request": "ATI", "request_type": "PIDCommand", "response": "wrong type"},
+            {"request": "ATI", "request_type": "ATCommand", "response": "correct type"}
+        ]));
+        let request = Command::new_at(b"ATI");
+
+        assert_eq!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("correct type")
+        );
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn command_type_mismatch_is_distinct_from_missing_payload_and_end_of_stream() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request": "ATI", "request_type": "PIDCommand", "response": "wrong type"}
+        ]));
+
+        assert!(matches!(
+            obd.get_recorded_response(&Command::new_at(b"ATI")),
+            Err(ReplayError::CommandTypeMismatch)
+        ));
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn restarting_replay_resets_ordered_request_streams() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request": "ATI", "request_type": "ATCommand", "response": "first"},
+            {"request": "ATI", "request_type": "ATCommand", "response": "second"}
+        ]));
+        let request = Command::new_at(b"ATI");
+
+        assert_eq!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("first")
+        );
+        assert_eq!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("second")
+        );
+        obd.replay_requests_per_request_in_recorded_order(false);
+        obd.replay_requests_per_request_in_recorded_order(true);
+        assert_eq!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("first")
+        );
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn legacy_record_without_command_type_keeps_payload_matching() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request": "ATI", "response": "legacy response"}
+        ]));
+        let request = Command::new_at(b"ATI");
+
+        assert_eq!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("legacy response")
+        );
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn legacy_pid_record_uses_the_requested_pid_parser() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request": "010C", "response": "7E8 04 41 0C 1A F8\r"}
+        ]));
+        obd.connect("DEMO MODE", 0, 0)
+            .expect("synthetic demo connection does not open a port");
+        obd.replay_requests_per_request_in_recorded_order(true);
+
+        let rpm = obd.rpm();
+        assert_eq!(rpm.value, 1726.0);
+        assert_eq!(rpm.unit, crate::scalar::Unit::RPM);
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn interleaved_request_types_keep_independent_recording_order() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request": "010C", "request_type": "PIDCommand", "response": "7E8 04 41 0C 1A F8\r"},
+            {"request": "010D", "request_type": "PIDCommand", "response": "7E8 03 41 0D 32\r"},
+            {"request": "010C", "request_type": "PIDCommand", "response": "7E8 04 41 0C 1B 00\r"}
+        ]));
+        let rpm = Command::new_pid(b"010C");
+        let speed = Command::new_pid(b"010D");
+
+        assert_eq!(
+            formatted_response(&mut obd, &rpm).as_deref(),
+            Some("41 0C 1A F8")
+        );
+        assert_eq!(
+            formatted_response(&mut obd, &rpm).as_deref(),
+            Some("41 0C 1B 00")
+        );
+        assert_eq!(
+            formatted_response(&mut obd, &speed).as_deref(),
+            Some("41 0D 32")
+        );
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn loaded_recording_snapshot_survives_path_replacement() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request": "ATI", "request_type": "ATCommand", "response": "first"},
+            {"request": "ATDP", "request_type": "ATCommand", "response": "protocol"},
+            {"request": "ATI", "request_type": "ATCommand", "response": "pinned second"}
+        ]));
+        let path = obd.requests_path.clone();
+        let replacement_path = root.join("replacement.json");
+        let replacement = serde_json::to_vec(&json!([
+            {"request": "ATI", "request_type": "ATCommand", "response": "replacement first"},
+            {"request": "ATI", "request_type": "ATCommand", "response": "replacement second"}
+        ]))
+        .expect("serialize replacement replay fixture");
+        let request = Command::new_at(b"ATI");
+
+        assert_eq!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("first")
+        );
+        std::fs::write(&replacement_path, replacement).expect("write replacement recording");
+        std::fs::remove_file(&path).expect("remove original recording path");
+        std::fs::rename(&replacement_path, &path).expect("replace recording path");
+
+        assert_eq!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("pinned second")
+        );
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn disconnect_invalidates_snapshot_before_the_next_session() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request": "ATI", "request_type": "ATCommand", "response": "first session"}
+        ]));
+        let path = root.join("requests.json");
+        let request = Command::new_at(b"ATI");
+        assert_eq!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("first session")
+        );
+
+        fs::write(
+            &path,
+            serde_json::to_vec(&json!([
+                {"request": "ATI", "request_type": "ATCommand", "response": "next session"}
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        obd.disconnect();
+
+        assert_eq!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("next session")
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recorded_no_data_and_missing_response_are_distinct() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request": "010C", "request_type": "PIDCommand", "response": "NO DATA\r"}
+        ]));
+        let request = Command::new_pid(b"010C");
+
+        let response = obd
+            .get_recorded_response(&request)
+            .expect("recorded NO DATA is an observed response");
+        assert_eq!(response.formatted_response.as_deref(), Some("NO DATA"));
+        assert_eq!(response.replay_error(), None);
+        assert!(matches!(
+            obd.get_recorded_response(&request),
+            Err(ReplayError::EndOfRequestStream)
+        ));
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn malformed_schema_is_not_reported_as_missing_vehicle_data() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request": "ATI", "request_type": "unknown", "response": "response"}
+        ]));
+        let request = Command::new_at(b"ATI");
+
+        assert!(matches!(
+            obd.get_recorded_response(&request),
+            Err(ReplayError::InvalidSchema)
+        ));
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn malformed_json_is_a_recording_error() {
+        let root = unique_temp_dir();
+        std::fs::create_dir_all(&root).expect("temporary replay directory");
+        let path = root.join("requests.json");
+        std::fs::write(&path, b"not json").expect("write malformed recording");
+        let mut obd = OBD::new();
+        obd.requests_path = path.to_string_lossy().into_owned();
+        obd.replay_requests_per_request_in_recorded_order(true);
+
+        assert!(matches!(
+            obd.get_recorded_response(&Command::new_at(b"ATI")),
+            Err(ReplayError::InvalidRecording)
+        ));
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn query_preserves_the_typed_replay_lookup_error() {
+        let (root, mut obd) = replay_fixture(json!([]));
+        obd.connect("DEMO MODE", 0, 0)
+            .expect("synthetic demo connection does not open a port");
+        obd.replay_requests_per_request_in_recorded_order(true);
+
+        let response = obd.query(Command::new_pid(b"010C"));
+        assert_eq!(
+            response.replay_error(),
+            Some(ReplayError::RequestNotRecorded)
+        );
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn replay_io_failure_has_a_distinct_typed_error() {
+        let root = unique_temp_dir();
+        std::fs::create_dir_all(&root).expect("temporary replay directory");
+        let mut obd = OBD::new();
+        obd.requests_path = root.join("missing.json").to_string_lossy().into_owned();
+        obd.replay_requests_per_request_in_recorded_order(true);
+
+        assert!(matches!(
+            obd.get_recorded_response(&Command::new_at(b"ATI")),
+            Err(ReplayError::RecordingIo(ErrorKind::NotFound))
+        ));
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn random_demo_keeps_using_matching_recorded_responses() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request": "ATI", "request_type": "ATCommand", "response": "first"},
+            {"request": "ATI", "request_type": "ATCommand", "response": "second"}
+        ]));
+        let request = Command::new_at(b"ATI");
+        obd.replay_requests(true);
+
+        assert!(matches!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("first" | "second")
+        ));
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn demo_connection_keeps_the_legacy_random_replay_mode() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request": "ATI", "request_type": "ATCommand", "response": "first"},
+            {"request": "ATI", "request_type": "ATCommand", "response": "second"}
+        ]));
+        let request = Command::new_at(b"ATI");
+
+        assert_eq!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("first")
+        );
+        let recording_path = obd.requests_path.clone();
+        let original_recording = std::fs::read(&recording_path).expect("read original recording");
+        obd.replay_requests_per_request_in_recorded_order(false);
+        obd.record_requests(true, recording_path.clone());
+        assert!(obd.record_requests);
+        obd.connect("DEMO MODE", 0, 0)
+            .expect("synthetic demo connection does not open a port");
+
+        assert_eq!(obd.replay_mode, ReplayMode::RandomDemo);
+        assert!(!obd.record_requests);
+        assert!(matches!(
+            formatted_response(&mut obd, &request).as_deref(),
+            Some("first" | "second")
+        ));
+        let _ = obd.rpm();
+        assert_eq!(
+            std::fs::read(&recording_path).expect("read recording after demo query"),
+            original_recording
+        );
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn json_lines_recordings_parse_like_legacy_arrays() {
+        let entry =
+            r#"{"request":"010C","request_type":"PIDCommand","response":"7E8 04 41 0C 1A F8"}"#;
+        let lines = format!("{entry}\n{entry}\n");
+        let array = format!("[{entry},{entry}]");
+        assert_eq!(
+            parse_recording(lines.as_bytes()).unwrap(),
+            parse_recording(array.as_bytes()).unwrap()
+        );
+
+        let torn = format!("{entry}\n{{\"request\":");
+        let result = parse_recording_with_status(torn.as_bytes()).unwrap();
+        assert_eq!(result.entries().len(), 1);
+        assert!(result.has_incomplete_final_entry());
+
+        for invalid in [
+            b"not json".as_slice(),
+            format!("{entry}\nnot json\n{entry}\n").as_bytes(),
+            b"42\n".as_slice(),
+        ] {
+            assert!(parse_recording(invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn replay_reads_a_json_lines_recording_in_recorded_order() {
+        let (root, _) = replay_fixture(json!([]));
+        let path = root.join("requests.json");
+        std::fs::write(
+            &path,
+            concat!(
+                r#"{"request":"010C","request_type":"PIDCommand","response":"7E8 04 41 0C 1A F8\r"}"#,
+                "\n",
+                r#"{"request":"010C","request_type":"PIDCommand","response":"7E8 04 41 0C 0B B8\r"}"#,
+                "\n"
+            ),
+        )
+        .unwrap();
+        let mut obd = OBD::new();
+        obd.requests_path = path.to_string_lossy().into_owned();
+        obd.replay_requests_per_request_in_recorded_order(true);
+        let request = Command::new_pid(b"010C");
+        let first = formatted_response(&mut obd, &request).expect("first replayed response");
+        let second = formatted_response(&mut obd, &request).expect("second replayed response");
+        assert!(first.contains("1A F8"), "{first}");
+        assert!(second.contains("0B B8"), "{second}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // Selected offline replay tests (#154).
+    #[test]
+    fn offline_analysis_and_replay_share_one_immutable_recording() {
+        let root = unique_temp_dir();
+        std::fs::create_dir_all(&root).expect("temporary replay directory");
+        let path = root.join("selected.jsonl");
+        let line =
+            r#"{"request":"010D","request_type":"PIDCommand","response":"7E8 03 41 0D 32\r"}"#;
+        std::fs::write(&path, line).expect("original");
+        let mut core = OBD::new();
+        assert!(core.complete_ordered_entries().is_none());
+        core.start_ordered_replay_from(&path).expect("load");
+        let entries = core.complete_ordered_entries().expect("complete recording");
+        std::fs::write(&path, line.replace("32", "63")).expect("replace");
+        let again = core.complete_ordered_entries().expect("still active");
+        assert!(std::sync::Arc::ptr_eq(&entries, &again));
+        assert_eq!(again[0].response, "7E8 03 41 0D 32\r");
+        let speed = core
+            .next_ordered_live_response(LivePid::VehicleSpeed)
+            .expect("first");
+        assert_eq!(speed.checked_pid_data::<1>(&[0x41, 0x0D]), Ok([0x32]));
+        std::fs::write(&path, format!("{line}\n{{")).expect("incomplete");
+        let mut partial = OBD::new();
+        assert!(
+            partial
+                .start_ordered_replay_from(&path)
+                .expect("summary")
+                .incomplete_final_entry
+        );
+        assert!(partial.complete_ordered_entries().is_none());
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn selected_recording_replays_allowlisted_live_pids_without_a_connection() {
+        let root = unique_temp_dir();
+        std::fs::create_dir_all(&root).expect("temporary replay directory");
+        let path = root.join("selected-recording.json");
+        let contents = serde_json::to_vec(&json!([
+            {"request": "010C", "request_type": "PIDCommand", "response": "7E8 04 41 0C 1A F8\r"},
+            {"request": "010D", "request_type": "PIDCommand", "response": "7E8 03 41 0D 32\r"},
+            {"request": "010C", "request_type": "PIDCommand", "response": "7E8 04 41 0C 1B 00\r"},
+            {"request": "0105", "request_type": "PIDCommand", "response": ""}
+        ]))
+        .expect("serialize synthetic recording");
+        std::fs::write(&path, &contents).expect("write synthetic recording");
+        let mut obd = OBD::new();
+
+        let summary = obd
+            .start_ordered_replay_from(&path)
+            .expect("selected recording loads");
+        assert_eq!(
+            summary,
+            ReplaySummary {
+                incomplete_final_entry: false,
+                entry_count: 4,
+                non_empty_response_count: 3,
+                empty_response_count: 1,
+            }
+        );
+        assert!(!format!("{summary:?}").contains("010C"));
+        assert!(!format!("{summary:?}").contains("1A F8"));
+        assert!(!obd.is_connected());
+
+        let first_rpm = obd
+            .next_ordered_live_response(LivePid::EngineSpeed)
+            .expect("first RPM response exists");
+        assert_eq!(
+            first_rpm.checked_pid_data::<2>(&[0x41, 0x0C]),
+            Ok([0x1A, 0xF8])
+        );
+        let second_rpm = obd
+            .next_ordered_live_response(LivePid::EngineSpeed)
+            .expect("second RPM response exists");
+        assert_eq!(
+            second_rpm.checked_pid_data::<2>(&[0x41, 0x0C]),
+            Ok([0x1B, 0x00])
+        );
+        let speed = obd
+            .next_ordered_live_response(LivePid::VehicleSpeed)
+            .expect("interleaved speed response remains available");
+        assert_eq!(speed.checked_pid_data::<1>(&[0x41, 0x0D]), Ok([0x32]));
+        assert!(matches!(
+            obd.next_ordered_live_response(LivePid::EngineSpeed),
+            Err(ReplayError::EndOfRequestStream)
+        ));
+        assert!(!obd.is_connected());
+        assert_eq!(
+            std::fs::read(&path).expect("selected recording remains readable"),
+            contents
+        );
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn selected_replay_rejects_directory_paths_without_mutation() {
+        let root = unique_temp_dir();
+        std::fs::create_dir_all(&root).expect("temporary replay directory");
+        let mut obd = OBD::new();
+
+        assert!(matches!(
+            obd.start_ordered_replay_from(&root),
+            Err(ReplayError::RecordingIo(_))
+        ));
+        assert!(!obd.replay_requests);
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn selected_replay_rejects_an_active_session_and_invalid_recording_without_mutation() {
+        let root = unique_temp_dir();
+        std::fs::create_dir_all(&root).expect("temporary replay directory");
+        let path = root.join("selected-recording.json");
+        std::fs::write(&path, b"[]").expect("write empty recording");
+
+        let mut connected = OBD::new();
+        connected
+            .connect("DEMO MODE", 0, 0)
+            .expect("demo connection is isolated from hardware");
+        assert_eq!(
+            connected.start_ordered_replay_from(&path),
+            Err(ReplayError::SessionBusy)
+        );
+        let mut replaying = OBD::new();
+        replaying.replay_requests = true;
+        assert_eq!(
+            replaying.start_ordered_replay_from(&path),
+            Err(ReplayError::SessionBusy)
+        );
+
+        std::fs::write(&path, b"not json").expect("replace with invalid recording");
+        let mut disconnected = OBD::new();
+        let original_path = disconnected.requests_path.clone();
+        assert_eq!(
+            disconnected.start_ordered_replay_from(&path),
+            Err(ReplayError::InvalidRecording)
+        );
+        assert!(!disconnected.replay_requests);
+        assert_eq!(disconnected.requests_path, original_path);
+        assert!(matches!(
+            disconnected.next_ordered_live_response(LivePid::EngineSpeed),
+            Err(ReplayError::ReplayNotActive)
+        ));
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn selected_replay_rejects_malformed_non_ascii_pid_response() {
+        let root = unique_temp_dir();
+        std::fs::create_dir_all(&root).expect("temporary replay directory");
+        let path = root.join("selected-recording.json");
+        std::fs::write(
+            &path,
+            serde_json::to_vec(&json!([
+                {"request": "010C", "request_type": "PIDCommand", "response": "€"}
+            ]))
+            .expect("serialize hostile synthetic recording"),
+        )
+        .expect("write hostile synthetic recording");
+        let mut obd = OBD::new();
+
+        obd.start_ordered_replay_from(&path)
+            .expect("recording schema is valid");
+        assert!(matches!(
+            obd.next_ordered_live_response(LivePid::EngineSpeed),
+            Err(ReplayError::InvalidResponse)
+        ));
+        assert!(!obd.is_connected());
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn selected_replay_rejects_recordings_over_the_entry_limit() {
+        let root = unique_temp_dir();
+        std::fs::create_dir_all(&root).expect("temporary replay directory");
+        let path = root.join("selected-recording.json");
+        let entry = r#"{"request":"010C","response":""}"#;
+        let contents = format!(
+            "[{}]",
+            std::iter::repeat_n(entry, MAX_REQUEST_RECORDING_ENTRIES + 1)
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        std::fs::write(&path, contents).expect("write bounded synthetic recording");
+        let mut obd = OBD::new();
+
+        assert_eq!(
+            obd.start_ordered_replay_from(&path),
+            Err(ReplayError::InvalidRecording)
+        );
+        assert!(!obd.replay_requests);
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn selected_replay_reports_the_file_size_limit_separately() {
+        let root = unique_temp_dir();
+        std::fs::create_dir_all(&root).expect("temporary replay directory");
+        let path = root.join("selected-recording.json");
+        std::fs::write(&path, vec![b' '; (MAX_REPLAY_BYTES + 1) as usize])
+            .expect("write oversized synthetic recording");
+        let mut obd = OBD::new();
+
+        assert_eq!(
+            obd.start_ordered_replay_from(&path),
+            Err(ReplayError::RecordingTooLarge)
+        );
+
+        std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn production_writer_output_replays_in_order_without_mutating_source() {
+        let root = unique_temp_dir();
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("requests.json");
+        let path_string = path.to_string_lossy().into_owned();
+        let request = Command::new_at(b"ATI");
+        let first = Response::new("ELM327 v1.5\r".into(), "ELM327 v1.5".into());
+        let second = Response::new("ELM327 v2.0\r".into(), "ELM327 v2.0".into());
+
+        let mut writer = OBD::new();
+        writer.record_requests(true, path_string.clone());
+        writer.save_request(&request, &first);
+        writer.save_request(&request, &second);
+        writer.stop_recording();
+        let before = fs::read(&path).unwrap();
+        assert_eq!(parse_recording(&before).unwrap().len(), 2);
+
+        let mut replay = OBD::new();
+        replay.requests_path = path_string;
+        replay.replay_requests_per_request_in_recorded_order(true);
+        assert_eq!(
+            formatted_response(&mut replay, &request).as_deref(),
+            Some("ELM327 v1.5")
+        );
+        assert_eq!(
+            formatted_response(&mut replay, &request).as_deref(),
+            Some("ELM327 v2.0")
+        );
+        assert_eq!(fs::read(&path).unwrap(), before);
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn disconnect_releases_recording_lock_for_the_next_writer() {
+        let root = unique_temp_dir();
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("requests.json").to_string_lossy().into_owned();
+        let mut first = OBD::new();
+        first.record_requests(true, path.clone());
+        assert!(first.is_recording());
+
+        let mut second = OBD::new();
+        second.record_requests(true, path.clone());
+        assert!(!second.is_recording());
+
+        first.disconnect();
+        second.record_requests(true, path);
+        assert!(second.is_recording());
+        second.stop_recording();
+
+        fs::remove_dir_all(root).unwrap();
     }
 }

@@ -1,5 +1,6 @@
 use sqlite::Connection;
 use std::cell::OnceCell;
+use std::path::Path;
 use thiserror::Error;
 
 use crate::vin::{vpic_db_path, ElementId};
@@ -28,6 +29,10 @@ pub enum Error {
     InvalidVinSchemaId,
     #[error("Model year is invalid.")]
     InvalidModelYear,
+    #[error("More than one model year fits the available vehicle evidence.")]
+    AmbiguousModelYear,
+    #[error("Conflicting vehicle attribute definitions.")]
+    AmbiguousVehicleDefinition,
     #[error("Vehicle spec schema ID is invalid.")]
     InvalidVSpecSchemaId,
     #[error("Vehicle spec pattern ID is invalid.")]
@@ -68,19 +73,25 @@ impl VIN {
     where
         T: Into<String> + std::fmt::Debug,
     {
-        let mut vin = Self::new_offline(vin)?;
-        if vin.connect_to_vpic_db().is_err() {
-            println!("Error connecting to VPIC database. Features are limited.");
-        }
-        Ok(vin)
+        let database_path = vpic_db_path();
+        Self::new_inner(vin, database_path.as_deref())
     }
 
-    /// Construct a VIN without opening SQLite or accessing vehicle hardware.
-    /// Length and ASCII are checked; use checksum() for the check digit.
-    pub fn new_offline<T>(vin: T) -> Result<Self, Error>
+    /// Validate the alphabet and length without resolving or opening a VPIC database.
+    /// The check digit is evaluated separately by `checksum`.
+    pub fn new_offline(vin: impl Into<String>) -> Result<Self, Error> {
+        Self::new_inner(vin, None)
+    }
+
+    /// Create a VIN using an explicitly resolved, local VPIC database path.
+    pub fn new_with_database_path<T>(vin: T, database_path: impl AsRef<Path>) -> Result<Self, Error>
     where
-        T: Into<String>,
+        T: Into<String> + std::fmt::Debug,
     {
+        Self::new_inner(vin, Some(database_path.as_ref()))
+    }
+
+    fn new_inner(vin: impl Into<String>, database_path: Option<&Path>) -> Result<Self, Error> {
         let vin_string = vin.into();
         if vin_string.len() != 17 {
             return Err(Error::InvalidVinLength);
@@ -88,20 +99,24 @@ impl VIN {
 
         // WMI and descriptor extraction use fixed byte offsets.
         for (pos, ch) in vin_string.chars().enumerate() {
-            if !ch.is_ascii() {
+            if !"ABCDEFGHJKLMNPRSTUVWXYZ0123456789".contains(ch) {
                 return Err(Error::InvalidCharacter {
                     ch,
                     pos,
-                    msg: "VIN must contain only ASCII characters.",
+                    msg: "VIN must contain only permitted uppercase letters and digits.",
                 });
             }
         }
 
-        let vin = Self {
+        let mut vin = Self {
             vin: OnceCell::from(vin_string),
             ..Self::default()
         };
         vin.get_wmi();
+        if database_path.is_some_and(|path| vin.connect_to_vpic_db_at(path).is_err()) {
+            println!("Error connecting to VPIC database. Features are limited.");
+        }
+
         Ok(vin)
     }
 
@@ -234,18 +249,24 @@ impl VIN {
         self.vpic_db_con.as_ref().ok_or(Error::VPICConnectFailed)
     }
 
-    pub(crate) fn connect_to_vpic_db(&mut self) -> Result<&Connection, Error> {
+    fn connect_to_vpic_db_at(&mut self, database_path: &Path) -> Result<&Connection, Error> {
         if self.vpic_db_con.is_none() {
-            if let Some(vpic_db_path) = vpic_db_path() {
-                match Connection::open(vpic_db_path) {
-                    Ok(con) => {
-                        self.vpic_db_con = Some(con);
-                        return self.vpic_connection();
-                    }
-                    Err(err) => {
-                        println!("error: {err}");
-                        return Err(Error::VPICConnectFailed);
-                    }
+            // The first-run installer owns publication of the database.
+            // A VIN lookup must never create or modify its destination.
+            let metadata =
+                std::fs::symlink_metadata(database_path).map_err(|_| Error::VPICConnectFailed)?;
+            if !metadata.file_type().is_file() {
+                return Err(Error::VPICConnectFailed);
+            }
+
+            match Connection::open_with_flags(
+                database_path,
+                sqlite::OpenFlags::new().with_read_only(),
+            ) {
+                Ok(connection) => self.vpic_db_con = Some(connection),
+                Err(error) => {
+                    println!("error: {error}");
+                    return Err(Error::VPICConnectFailed);
                 }
             }
         }
@@ -257,6 +278,80 @@ impl VIN {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
+
+    struct DatabaseFixture(PathBuf);
+
+    impl DatabaseFixture {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "obdium-vpic-reader-{}-{}",
+                std::process::id(),
+                NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+
+        fn database(&self) -> PathBuf {
+            self.0.join("vpic.sqlite")
+        }
+    }
+
+    impl Drop for DatabaseFixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn vpic_lookup_before_install_does_not_create_destination_and_can_retry() {
+        let fixture = DatabaseFixture::new();
+        let path = fixture.database();
+        let mut vin = VIN::default();
+
+        assert!(matches!(
+            vin.connect_to_vpic_db_at(&path),
+            Err(Error::VPICConnectFailed)
+        ));
+        assert!(!vin.is_connected());
+        assert!(!path.exists());
+
+        let writer = Connection::open(&path).unwrap();
+        writer
+            .execute("CREATE TABLE fixture (value INTEGER); INSERT INTO fixture VALUES (42);")
+            .unwrap();
+        drop(writer);
+
+        let reader = vin.connect_to_vpic_db_at(&path).unwrap();
+        reader.execute("SELECT value FROM fixture;").unwrap();
+        assert!(reader.execute("INSERT INTO fixture VALUES (99);").is_err());
+        assert!(vin.is_connected());
+    }
+
+    #[test]
+    fn rejects_non_file_vpic_destination() {
+        let fixture = DatabaseFixture::new();
+        let mut vin = VIN::default();
+        assert!(matches!(
+            vin.connect_to_vpic_db_at(&fixture.0),
+            Err(Error::VPICConnectFailed)
+        ));
+        assert!(!vin.is_connected());
+    }
+
+    static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(0);
+
+    fn unique_temp_database_path() -> PathBuf {
+        let sequence = NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!(
+            "obdium-vpic-test-{}-{sequence}.sqlite",
+            std::process::id()
+        ))
+    }
 
     #[test]
     fn rejects_non_ascii_before_wmi_or_database_lookup() {
@@ -275,19 +370,54 @@ mod tests {
     }
 
     #[test]
+    fn rejects_forbidden_ascii_before_catalogue_lookup() {
+        for ch in ['I', 'O', 'Q', 'a', ' ', '-', '\n'] {
+            let vin = format!("ABC{ch}23456W1234567");
+            assert!(matches!(
+                VIN::new(vin),
+                Err(Error::InvalidCharacter { ch: invalid, pos: 3, .. }) if invalid == ch
+            ));
+        }
+    }
+
+    #[test]
     fn offline_constructor_does_not_open_database() {
         let vin = VIN::new_offline("1M8GDM9AXKP042788").unwrap();
         assert!(!vin.is_connected());
         assert_eq!(vin.get_wmi(), "1M8");
         assert_eq!(vin.checksum().unwrap(), 'X');
-        assert!(matches!(
-            VIN::new_offline("AAéAAAAAAAAAAAAA"),
-            Err(Error::InvalidCharacter { .. })
-        ));
+        for invalid in ["AAéAAAAAAAAAAAAA", "1M8GDM9AIKP042788", "1m8gdm9axkp042788"] {
+            assert!(matches!(
+                VIN::new_offline(invalid),
+                Err(Error::InvalidCharacter { .. })
+            ));
+        }
     }
 
     #[test]
     fn incorrect_byte_length_retains_existing_error() {
         assert!(matches!(VIN::new("AAé"), Err(Error::InvalidVinLength)));
+    }
+
+    #[test]
+    fn explicit_missing_vpic_database_is_not_created() {
+        let path = unique_temp_database_path();
+        let vin = VIN::new_with_database_path("1M8GDM9AXKP042788", &path).unwrap();
+
+        assert!(!vin.is_connected());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn explicit_vpic_database_path_is_used_without_global_state() {
+        let path = unique_temp_database_path();
+        let connection = Connection::open(&path).unwrap();
+        drop(connection);
+
+        let vin = VIN::new_with_database_path("1M8GDM9AXKP042788", &path).unwrap();
+
+        assert!(vin.is_connected());
+        drop(vin);
+        std::fs::remove_file(path).unwrap();
     }
 }

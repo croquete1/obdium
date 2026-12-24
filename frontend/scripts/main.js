@@ -15,6 +15,8 @@ import {
 
 import { saveUnitPreference } from "./settings.js";
 import { getReadinessSnapshot, getReadinessSnapshotGuard } from "./readiness-state.mjs";
+import { serializeLegacyPreferences } from "./legacy-preferences-export.mjs";
+import { requestDtcScan } from "./dtc-session.mjs";
 
 // ELM connection
 // Changes when connection-status is fired
@@ -128,11 +130,15 @@ disconnectButton.addEventListener("click", disconnectElm);
 
 const dtcScanButton = document.getElementById("dtc-scan-button");
 dtcScanButton.addEventListener("click", async () => {
-  await new Promise((r) => setTimeout(r, 500));
-
-  addNotification("TROUBLE CODES", "Scanned for diagnostic trouble codes.");
-
-  emit("get-dtcs");
+  if (!window.connected) return;
+  try {
+    if (await requestDtcScan(emit)) {
+      addNotification("TROUBLE CODES", "Requested a diagnostic trouble code scan.");
+    }
+  } catch (error) {
+    addNotification("DIAGNOSTIC REQUEST FAILED", "Could not request trouble codes.");
+    console.error("DTC request failed", error);
+  }
 });
 
 const dtcLogButton = document.getElementById("dtc-log-file");
@@ -212,6 +218,33 @@ vinExportButton.addEventListener("click", async () => {
   }
 
   await writeFile({ path, contents: JSON.stringify(vinObj, null, 2) });
+});
+
+const legacyPreferencesExportButton = document.getElementById("legacy-preferences-export");
+const legacyPreferencesExportStatus = document.getElementById("legacy-preferences-export-status");
+
+legacyPreferencesExportButton.addEventListener("click", async () => {
+  legacyPreferencesExportButton.disabled = true;
+  legacyPreferencesExportStatus.textContent = "Preparing the allowlisted settings export…";
+  try {
+    const contents = serializeLegacyPreferences(localStorage.getItem("userSettings"));
+    const path = await save({
+      title: "Export legacy preferences for Slint",
+      defaultPath: "obdium-legacy-preferences.json",
+      filters: [{ name: "JSON", extensions: ["json"] }],
+    });
+    if (!path) {
+      legacyPreferencesExportStatus.textContent = "Export cancelled.";
+      return;
+    }
+    await writeFile(path, new TextEncoder().encode(contents));
+    legacyPreferencesExportStatus.textContent =
+      "Export complete. The file contains saved connection settings and preferences, but no VIN, logs, or recordings.";
+  } catch {
+    legacyPreferencesExportStatus.textContent = "Could not export legacy preferences.";
+  } finally {
+    legacyPreferencesExportButton.disabled = false;
+  }
 });
 
 // appWindow.listen("tauri://close-requested", async () => {

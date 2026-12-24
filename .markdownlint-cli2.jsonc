@@ -1,0 +1,37 @@
+{
+  "$schema": "https://raw.githubusercontent.com/DavidAnson/markdownlint-cli2/v0.23.2/schema/markdownlint-cli2-config-schema.json",
+  // Keep vendored packages' upstream Markdown unchanged.
+  "ignores": ["**/vendor/**"],
+  "config": {
+    // Evidence paths, commands, identifiers and URLs are not safely wrappable.
+    "MD013": false,
+    // AGENTS.md uses stable sequential policy numbers.
+    "MD029": false,
+    // HTML comments delimit generated and provenance-tracked sections.
+    "MD033": false,
+    // Reference and audit documents use bare source URLs.
+    "MD034": false,
+    // Existing reference tables use compact pipes.
+    "MD060": false
+  },
+  "overrides": [
+    {
+      // Dense roadmap/progress records keep list entries adjacent to context.
+      "filter": ["docs/ROADMAP.md", "docs/progress/**/*.md", "docs/lessons-learned/**/*.md"],
+      "config": { "MD022": false, "MD032": false },
+      "combine": "merge"
+    },
+    {
+      // README starts with its hero image; CLAUDE.md is an AGENTS pointer.
+      "filter": ["README.md", "CLAUDE.md"],
+      "config": { "MD041": false },
+      "combine": "merge"
+    },
+    {
+      // This historical timeline intentionally uses multiple top-level dates.
+      "filter": ["backend/core/README.md"],
+      "config": { "MD025": false },
+      "combine": "merge"
+    }
+  ]
+}

@@ -7,7 +7,13 @@ use std::num::NonZeroU32;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 
-type ScanResult = Result<SerialPortInventory, String>;
+type ScanResult = Result<SerialPortInventory, PortScanError>;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PortScanError {
+    EnumerationFailed,
+    WorkerUnavailable,
+}
 
 pub(crate) struct PortScan {
     result: Receiver<ScanResult>,
@@ -27,8 +33,8 @@ impl PortScan {
         thread::Builder::new()
             .name("obdium-passive-port-scan".into())
             .spawn(move || {
-                let inventory = SerialPortInventory::discover()
-                    .map_err(|_| "Could not enumerate serial ports".to_owned());
+                let inventory =
+                    SerialPortInventory::discover().map_err(|_| PortScanError::EnumerationFailed);
                 let _ = sender.send(inventory);
             })?;
         Ok(Self { result })
@@ -39,7 +45,7 @@ impl PortScan {
             Ok(result) => ScanPoll::Finished(result),
             Err(TryRecvError::Empty) => ScanPoll::Pending,
             Err(TryRecvError::Disconnected) => {
-                ScanPoll::Finished(Err("Port discovery worker unavailable".into()))
+                ScanPoll::Finished(Err(PortScanError::WorkerUnavailable))
             }
         }
     }
@@ -49,9 +55,9 @@ impl PortScan {
 // never this truncated presentation text.
 pub(crate) fn format_names(names: &[String]) -> String {
     if names.is_empty() {
-        return "No serial ports reported".into();
+        return String::new();
     }
-    let preview: Vec<String> = names
+    let mut preview: Vec<String> = names
         .iter()
         .take(3)
         .map(|name| {
@@ -63,17 +69,17 @@ pub(crate) fn format_names(names: &[String]) -> String {
             text
         })
         .collect();
-    let suffix = if names.len() > preview.len() {
-        format!(" (+{} more)", names.len() - preview.len())
-    } else {
-        String::new()
-    };
-    format!(
-        "{} serial port(s), unverified: {}{}",
-        names.len(),
-        preview.join(", "),
-        suffix
-    )
+    if names.len() > preview.len() {
+        preview.push("…".into());
+    }
+    preview.join(", ")
+}
+
+pub(crate) fn selection_number(selection: ProtocolSelection) -> i32 {
+    match selection {
+        ProtocolSelection::Automatic => 0,
+        ProtocolSelection::Manual(protocol) => i32::from(protocol as u8),
+    }
 }
 
 // Selection is deliberately based on exact inventory entries, not display text.
@@ -127,12 +133,17 @@ mod tests {
     }
 
     #[test]
+    fn selected_protocol_preserves_the_vehicle_protocol_number() {
+        for number in 0..=9 {
+            let (_, protocol) = selection_parameters(2, number).unwrap();
+            assert_eq!(selection_number(protocol), number);
+        }
+    }
+
+    #[test]
     fn passive_results_never_claim_adapter_or_vehicle_connection() {
-        assert_eq!(format_names(&[]), "No serial ports reported");
-        assert_eq!(
-            format_names(&["COM3".into()]),
-            "1 serial port(s), unverified: COM3"
-        );
+        assert_eq!(format_names(&[]), "");
+        assert_eq!(format_names(&["COM3".into()]), "COM3");
     }
 
     #[test]
@@ -140,7 +151,7 @@ mod tests {
         let names = vec!["x".repeat(500), "COM2".into(), "COM3".into(), "COM4".into()];
         let text = format_names(&names);
         assert!(text.contains('…'));
-        assert!(text.ends_with("(+1 more)"));
+        assert!(text.ends_with("…"));
         assert!(!text.contains("COM4"));
         assert!(text.chars().count() < 150);
     }
@@ -150,17 +161,15 @@ mod tests {
         let (sender, result) = mpsc::sync_channel(1);
         let scan = PortScan { result };
         assert!(matches!(scan.poll(), ScanPoll::Pending));
-        sender
-            .send(Err("Could not enumerate serial ports".into()))
-            .unwrap();
+        sender.send(Err(PortScanError::EnumerationFailed)).unwrap();
         assert!(matches!(
             scan.poll(),
-            ScanPoll::Finished(Err(message)) if message == "Could not enumerate serial ports"
+            ScanPoll::Finished(Err(PortScanError::EnumerationFailed))
         ));
         drop(sender);
         assert!(matches!(
             scan.poll(),
-            ScanPoll::Finished(Err(message)) if message == "Port discovery worker unavailable"
+            ScanPoll::Finished(Err(PortScanError::WorkerUnavailable))
         ));
     }
 }

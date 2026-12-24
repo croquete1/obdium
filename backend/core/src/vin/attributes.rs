@@ -1,8 +1,16 @@
-use chrono::Datelike;
 use sqlite::State;
 use std::str::FromStr;
 
 use crate::vin::{ElementId, Error, VIN};
+
+/// Historical 1980–2009 and 2010–2039 VIN model-year cycles.
+fn model_year_candidates(code: char) -> Option<[i32; 2]> {
+    let index = "ABCDEFGHJKLMNPRSTVWXY123456789"
+        .chars()
+        .position(|ch| ch == code)?;
+    let first = 1980 + i32::try_from(index).ok()?;
+    Some([first, first + 30])
+}
 
 impl VIN {
     pub(crate) fn get_attribute_id_from_pattern<T: FromStr>(
@@ -19,66 +27,76 @@ impl VIN {
     }
 
     pub(crate) fn lookup_name_from_id(&self, table_name: &str, id: i64) -> Result<String, Error> {
+        const CONTEXT: &str = "lookup_name_from_id";
+        if table_name.is_empty() || table_name.chars().any(char::is_control) {
+            return Err(Error::VPICQueryError(CONTEXT));
+        }
         let con = self.vpic_connection()?;
-        let query = format!("SELECT Name FROM {} WHERE Id = ?", table_name);
+        // A catalogue-supplied table name is one identifier, never SQL syntax.
+        let query = format!(
+            "SELECT Name FROM \"{}\" WHERE Id = ?",
+            table_name.replace('"', "\"\"")
+        );
         let mut statement = con
             .prepare(query)
-            .map_err(|_| Error::VPICQueryError("lookup_name_from_id: prepare statement"))?;
-
+            .map_err(|_| Error::VPICQueryError(CONTEXT))?;
         statement
             .bind((1, id))
-            .map_err(|_| Error::VPICQueryError("lookup_name_from_id: bind statement"))?;
-
-        match statement.next() {
-            Ok(State::Row) => Ok(statement
+            .map_err(|_| Error::VPICQueryError(CONTEXT))?;
+        let mut resolved = None;
+        while statement
+            .next()
+            .map_err(|_| Error::VPICQueryError(CONTEXT))?
+            == State::Row
+        {
+            let name = statement
                 .read::<String, _>("Name")
-                .map_err(|_| Error::VPICQueryError("lookup_name_from_id: read response"))?),
-            _ => Err(Error::NoResultsFound("lookup_name_from_id")),
+                .map_err(|_| Error::VPICQueryError(CONTEXT))?;
+            if resolved.as_ref().is_some_and(|previous| previous != &name) {
+                return Err(Error::AmbiguousVehicleDefinition);
+            }
+            resolved = Some(name);
         }
+        resolved.ok_or(Error::NoResultsFound(CONTEXT))
     }
 
-    // Based off of NHTSA's ModelYear2 MS SQL Server procedure.
+    /// Possible years in the two historical cycles, without a clock heuristic.
+    /// This does not establish that the VIN uses this regional encoding.
+    pub fn get_model_year_candidates(&self) -> Result<[i32; 2], Error> {
+        let code = self.get_vin().chars().nth(9).unwrap_or('\0');
+        model_year_candidates(code).ok_or(Error::InvalidCharacter {
+            ch: code,
+            pos: 9,
+            msg: "Invalid character for model year.",
+        })
+    }
+
+    /// Resolve only a unique candidate supported by the local WMI year ranges.
+    /// Catalogue evidence is not proof of manufacture date or VIN authenticity.
     pub fn get_model_year(&self) -> Result<i32, Error> {
-        let vin = self.get_vin();
-        let pos10 = vin.chars().nth(9).unwrap_or('\0');
-
-        let mut model_year = match pos10 {
-            'A'..='H' => 2010 + (pos10 as i32) - ('A' as i32),
-            'J'..='N' => 2010 + (pos10 as i32) - ('A' as i32) - 1,
-            'P' => 2023,
-            'R'..='T' => 2010 + (pos10 as i32) - ('A' as i32) - 3,
-            'V'..='Y' => 2010 + (pos10 as i32) - ('A' as i32) - 4,
-            '1'..='9' => 2031 + (pos10 as i32) - ('1' as i32),
-            _ => {
-                return Err(Error::InvalidCharacter {
-                    ch: pos10,
-                    pos: 9,
-                    msg: "Invalid character for model year.",
-                })
-            }
-        };
-
-        let mut car_lt = false;
-        let vehicle_type_id = self.get_vehicle_type_id()?;
-        let truck_type_id = self.get_truck_type_id()?;
-
-        if (2..=7).contains(&vehicle_type_id) || (vehicle_type_id == 3 && truck_type_id == 1) {
-            car_lt = true;
-        }
-
-        let pos7 = vin.chars().nth(6).unwrap_or('\0');
-
-        if car_lt {
-            if let '0'..='9' = pos7 {
-                model_year -= 30;
+        let candidates = self.get_model_year_candidates()?;
+        let wmi_id = self.get_wmi_id()?;
+        let con = self.vpic_connection()?;
+        let query = "SELECT VinSchemaId FROM Wmi_VinSchema WHERE WmiId = ? AND ? BETWEEN YearFrom AND IFNULL(YearTo, 2999)";
+        let mut resolved = None;
+        for year in candidates {
+            let mut statement = con
+                .prepare(query)
+                .map_err(|_| Error::VPICQueryError(query))?;
+            statement
+                .bind((1, wmi_id))
+                .map_err(|_| Error::VPICQueryError(query))?;
+            statement
+                .bind((2, i64::from(year)))
+                .map_err(|_| Error::VPICQueryError(query))?;
+            if statement.next().map_err(|_| Error::VPICQueryError(query))? == State::Row {
+                if resolved.is_some() {
+                    return Err(Error::AmbiguousModelYear);
+                }
+                resolved = Some(year);
             }
         }
-
-        if model_year > chrono::Utc::now().year() + 1 {
-            model_year -= 30;
-        }
-
-        Ok(model_year)
+        resolved.ok_or(Error::InvalidModelYear)
     }
 
     pub fn get_vehicle_manufacturer(&self) -> Result<String, Error> {
@@ -308,5 +326,54 @@ impl VIN {
     pub fn number_of_rows(&self) -> Result<i64, Error> {
         let data = self.query_vspec_pattern(ElementId::NumberOfRows)?;
         data.3.parse().map_err(|_| Error::ParseError)
+    }
+}
+
+#[cfg(test)]
+mod calendar_remediation_tests {
+    use super::*;
+
+    #[test]
+    fn model_year_candidates_preserve_both_cycles_without_calendar() {
+        assert_eq!(model_year_candidates('W'), Some([1998, 2028]));
+        assert_eq!(model_year_candidates('A'), Some([1980, 2010]));
+        assert_eq!(model_year_candidates('9'), Some([2009, 2039]));
+        for invalid in ['I', 'O', 'Q', 'U', 'Z', '0'] {
+            assert_eq!(model_year_candidates(invalid), None);
+        }
+    }
+
+    fn fixture(year_ranges: &str) -> VIN {
+        let con = sqlite::Connection::open(":memory:").unwrap();
+        con.execute(
+            "CREATE TABLE Wmi (Id INTEGER, Wmi TEXT);
+             INSERT INTO Wmi VALUES (1, 'ABC');
+             CREATE TABLE Wmi_VinSchema (WmiId INTEGER, VinSchemaId INTEGER, YearFrom INTEGER, YearTo INTEGER);",
+        )
+        .unwrap();
+        con.execute(year_ranges).unwrap();
+        let mut vin = VIN::default();
+        vin.vin.set("ABC123456W1234567".into()).unwrap();
+        vin.vpic_db_con = Some(con);
+        vin
+    }
+
+    #[test]
+    fn catalogue_year_resolution_rejects_ambiguity_and_missing_evidence() {
+        let old = fixture("INSERT INTO Wmi_VinSchema VALUES (1, 10, 1990, 2000)");
+        assert_eq!(old.get_model_year().unwrap(), 1998);
+        let new = fixture("INSERT INTO Wmi_VinSchema VALUES (1, 20, 2025, 2030)");
+        assert_eq!(new.get_model_year().unwrap(), 2028);
+        let both =
+            fixture("INSERT INTO Wmi_VinSchema VALUES (1, 10, 1990, 2000), (1, 20, 2025, 2030)");
+        assert!(matches!(
+            both.get_model_year(),
+            Err(Error::AmbiguousModelYear)
+        ));
+        let missing = fixture("");
+        assert!(matches!(
+            missing.get_model_year(),
+            Err(Error::InvalidModelYear)
+        ));
     }
 }

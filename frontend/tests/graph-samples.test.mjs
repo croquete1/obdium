@@ -117,10 +117,27 @@ test("actual graph listener ignores malformed identities and uses monotonic elap
   assert.deepEqual(Array.from(graph.data.datasets[0].data), [0, null, null]);
   context.stopGraphTracking();
   assert.equal(released, 2);
+  assert.deepEqual(Array.from(graph.data.labels), []);
+  assert.deepEqual(Array.from(graph.data.datasets[0].data), []);
   listener({ payload: { name: "RPM", value: 5000, unit: "RPM" } });
   monotonic = 5100;
   tick();
-  assert.deepEqual(Array.from(graph.data.datasets[0].data), [0, null, null]);
+  assert.deepEqual(Array.from(graph.data.labels), []);
+  assert.deepEqual(Array.from(graph.data.datasets[0].data), []);
+
+  await context.trackGraph("rpm", "speed", " km/h ");
+  assert.equal(graph.options.scales.y.title.text, "KM/H");
+  monotonic = 6100;
+  tick();
+  assert.deepEqual(Array.from(graph.data.datasets[0].data), [null]);
+  listener({ payload: { name: "speed", value: 42, unit: "mph" } });
+  monotonic = 7100;
+  tick();
+  assert.equal(graph.options.scales.y.title.text, "MPH");
+  assert.deepEqual(Array.from(graph.data.datasets[0].data), [42]);
+  await context.trackGraph("rpm", "ratio", "");
+  assert.equal(graph.options.scales.y.title.text, "");
+  assert.deepEqual(Array.from(graph.data.datasets[0].data), []);
 });
 
 test("queued measurement expires at the exclusive age boundary", () => {
@@ -152,3 +169,207 @@ test("invalid or reversed receipt clock cannot publish a measurement", () => {
   now = Infinity;
   assert.equal(sampler.take(), null);
 });
+
+test("disconnect clears every selected chart and dataset after releasing trackers", async () => {
+  const source = readFileSync(new URL("../scripts/features.js", import.meta.url), "utf8");
+  const start = source.indexOf("const activeTrackers = createTrackerRegistry();");
+  const end = source.indexOf("export function appendTerminalOutput", start);
+  assert.ok(start >= 0 && end > start);
+  let released = 0;
+  const redraws = [];
+  const makeGraph = (id) => ({
+    data: { labels: [], datasets: [{ data: [] }, { data: [] }] },
+    options: { scales: { x: { title: {} }, y: { title: { text: "RPM" } } } },
+    config: { options: {} },
+    update() { redraws.push([id, released]); },
+  });
+  const charts = new Map([["first", makeGraph("first")], ["second", makeGraph("second")]]);
+  const context = {
+    createTrackerRegistry,
+    createGraphSampler,
+    window: { connected: true },
+    Chart: { getChart: (id) => charts.get(id) },
+    performance: { now: () => 100 },
+    listen: async () => () => released++,
+    setInterval: () => 1,
+    clearInterval: () => released++,
+  };
+  runInNewContext(
+    source.slice(start, end).replaceAll("export ", "") +
+      "\nthis.trackGraph = trackGraph; this.stopGraphTracking = stopGraphTracking; this.graphSelections = graphSelections;",
+    context,
+  );
+  await context.trackGraph("first", "RPM", "RPM");
+  await context.trackGraph("missing", "RPM", "RPM");
+  await context.trackGraph("second", "RPM", "RPM");
+  for (const chart of charts.values()) {
+    chart.data.labels = ["0:01"];
+    chart.data.datasets[0].data = [1000];
+    chart.data.datasets[1].data = [2000];
+  }
+  redraws.length = 0;
+  context.stopGraphTracking();
+  assert.equal(released, 4);
+  assert.deepEqual(redraws, [["first", 4], ["second", 4]]);
+  for (const chart of charts.values()) {
+    assert.deepEqual(Array.from(chart.data.labels), []);
+    for (const dataset of chart.data.datasets) {
+      assert.deepEqual(Array.from(dataset.data), []);
+    }
+  }
+  assert.deepEqual(Array.from(context.graphSelections.keys()), ["first", "missing", "second"]);
+});
+
+test("a chart redraw failure cannot interrupt disconnect cleanup", () => {
+  const source = readFileSync(new URL("../scripts/features.js", import.meta.url), "utf8");
+  const start = source.indexOf("export function stopGraphTracking()");
+  const end = source.indexOf("export function resumeGraphTracking()", start);
+  assert.ok(start >= 0 && end > start);
+  const order = [];
+  const errors = [];
+  const failure = new Error("synthetic redraw failure");
+  const makeGraph = (id) => ({
+    data: { labels: ["0:01"], datasets: [{ data: [1000] }] },
+    update() {
+      order.push(id);
+      if (id === "first") throw failure;
+    },
+  });
+  const charts = new Map([["first", makeGraph("first")], ["second", makeGraph("second")]]);
+  const context = {
+    activeTrackers: { stopAll() { order.push("stop"); } },
+    graphSelections: charts,
+    Chart: { getChart: (id) => charts.get(id) },
+    console: { error: (...args) => errors.push(args) },
+  };
+  runInNewContext(source.slice(start, end).replace("export ", "") +
+    "\nthis.stopGraphTracking = stopGraphTracking;", context);
+  assert.doesNotThrow(() => context.stopGraphTracking());
+  assert.deepEqual(order, ["stop", "first", "second"]);
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0][1], failure);
+  for (const chart of charts.values()) {
+    assert.deepEqual(Array.from(chart.data.labels), []);
+    assert.deepEqual(Array.from(chart.data.datasets[0].data), []);
+  }
+});
+
+for (const stage of ["selection", "tick", "resize", "disconnect", "pending", "disposed", "listener", "stale-listener"]) {
+  const title = stage === "stale-listener"
+    ? "a stale listener rejection cannot disable a newer graph selection"
+    : `chart failure during ${stage} isolates the failed canvas and releases tracking`;
+  test(title, async () => {
+    const read = file => readFileSync(new URL("../scripts/" + file, import.meta.url), "utf8");
+    const bootstrap = read("bootstrap.js");
+    const source = read("features.js");
+    const nodes = new Map();
+    const timers = new Set();
+    const listeners = new Set();
+    let resize;
+    let fail = false;
+    let failListener = false;
+    let listenerCalls = 0;
+    let rejectPendingListener;
+    const window = {
+      connected: true,
+      __TAURI__: { event: {} },
+      addEventListener(name, callback) {
+        assert.equal(name, "resize");
+        resize = callback;
+      },
+    };
+    class Chart {
+      static getChart(id) { return window.charts[id]; }
+      constructor(id, config) {
+        this.id = id;
+        this.config = config;
+        this.options = config.options;
+        this.data = config.data;
+      }
+      update() {
+        if (fail && this.id === "chart1") throw new Error("render failed");
+      }
+      resize() { this.update(); }
+      destroy() {
+        this.destroyed = true;
+        if (stage === "disposed") throw new Error("already disposed");
+      }
+    }
+    const context = {
+      Chart, window, createTrackerRegistry, createGraphSampler,
+      performance: { now: () => 1000 },
+      document: {
+        getElementById(id) {
+          if (!nodes.has(id)) nodes.set(id, { style: {}, getContext: () => id });
+          return nodes.get(id);
+        },
+      },
+      listen: async (_, callback) => {
+        listenerCalls++;
+        if (stage === "stale-listener" && listenerCalls === 2) {
+          return new Promise((_resolve, reject) => {
+            rejectPendingListener = reject;
+          });
+        }
+        if (failListener) {
+          failListener = false;
+          throw new Error("event listener unavailable");
+        }
+        listeners.add(callback);
+        return () => listeners.delete(callback);
+      },
+      setInterval(callback) { timers.add(callback); return callback; },
+      clearInterval(callback) { timers.delete(callback); },
+    };
+    window.__TAURI__.event.listen = context.listen;
+    runInNewContext(bootstrap.split("/// Search bar functionality")[0], context);
+    const start = source.indexOf("const activeTrackers = createTrackerRegistry();");
+    const end = source.indexOf("export function appendTerminalOutput", start);
+    runInNewContext(source.slice(start, end).replaceAll("export ", "") +
+      "\nthis.track = trackGraph; this.stop = stopGraphTracking;", context);
+    const failed = window.charts.chart1;
+    await context.track("chart2", "RPM", "rpm");
+    if (stage === "stale-listener") {
+      const stale = context.track("chart1", "RPM", "rpm");
+      assert.equal(typeof rejectPendingListener, "function");
+      await context.track("chart1", "Speed", "km/h");
+      rejectPendingListener(new Error("old subscription failed"));
+      await stale;
+      assert.ok(window.charts.chart1);
+      assert.equal(nodes.has("chart1-selected"), false);
+      assert.notEqual(context.document.getElementById("chart1").style.visibility, "hidden");
+      assert.equal(timers.size, 2);
+      assert.equal(listeners.size, 2);
+      context.stop();
+      assert.equal(timers.size + listeners.size, 0);
+      return;
+    }
+    fail = stage === "selection";
+    failListener = stage === "listener";
+    const registration = context.track("chart1", "RPM", "rpm");
+    if (stage === "pending") {
+      fail = true;
+      resize();
+    }
+    await registration;
+    fail = true;
+    if (stage === "disposed") failed.config = null;
+    if (stage === "resize") resize();
+    if (stage === "tick" || stage === "disposed") {
+      for (const tick of timers) tick();
+    }
+    if (stage === "disconnect") context.stop();
+    assert.equal(failed.destroyed, true);
+    assert.equal(nodes.get("chart1-selected").disabled, true);
+    assert.equal(nodes.get("chart1").style.visibility, "hidden");
+    assert.match(nodes.get("graphs-status").textContent, /UNAVAILABLE/);
+    assert.ok(window.charts.chart2);
+    await context.track("chart1", "RPM", "rpm");
+    resize();
+    const remaining = stage === "disconnect" ? 0 : 1;
+    assert.equal(timers.size, remaining);
+    assert.equal(listeners.size, remaining);
+    context.stop();
+    assert.equal(timers.size + listeners.size, 0);
+  });
+}

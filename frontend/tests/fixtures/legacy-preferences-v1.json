@@ -1,0 +1,25 @@
+{
+  "format": "obdium-legacy-preferences",
+  "version": 1,
+  "settings": {
+    "saveDtcs": true,
+    "autoCheckCodes": false,
+    "autoConnect": true,
+    "hideNotifications": false,
+    "showPartialVin": false,
+    "deleteLogsOnExit": true,
+    "connectionConfig": {
+      "protocol": 6,
+      "baudRate": "38400",
+      "serialPort": "COM4"
+    },
+    "unitPreferences": {
+      "speed": "MilesPerHour",
+      "distance": "Miles",
+      "temperature": "Fahrenheit",
+      "torque": "FootPounds",
+      "pressure": "PSI",
+      "flowRate": "GallonsPerHour"
+    }
+  }
+}

@@ -5,14 +5,19 @@
 //! an in-flight OS operation is not interruptible by this API. No GUI wiring
 //! until bounded physical I/O and session acceptance have been validated.
 
-use crate::adapter_connection::{AdapterConnectionError, DtcRead, NativeAdapter, NativeReadError};
+use crate::adapter_connection::{
+    AdapterConnectionError, DtcRead, NativeAdapter, NativeReadError, VinRead,
+};
 use crate::adapter_discovery::ConnectionTarget;
+use crate::custom_pid::{CustomPidDefinition, CustomPidRead};
 use crate::dtc_transaction::DtcService;
 use crate::live_data::{LivePid, LiveRead};
 use crate::pid_support::{EcuPid00, EcuSource, Pid00Inventory, PidSupport};
 use crate::protocol::{
     confirm_automatic_probe, parse_reported_protocol, ObdProtocol, ProtocolError,
 };
+use crate::readiness::ReadinessRead;
+use crate::runtime_paths::RuntimePaths;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
@@ -26,6 +31,9 @@ pub enum DiagnosticRequest {
     Probe,
     ReadLive(LivePid),
     ReadDtcs(DtcService),
+    ReadReadiness,
+    ReadVin,
+    ReadCustomPid(CustomPidDefinition),
     Disconnect,
 }
 
@@ -35,7 +43,11 @@ impl DiagnosticRequest {
         Duration::from_secs(match self {
             Self::Connect(_) => 30,
             Self::Probe => 12,
-            Self::ReadLive(_) | Self::ReadDtcs(_) => 6,
+            Self::ReadLive(_)
+            | Self::ReadDtcs(_)
+            | Self::ReadReadiness
+            | Self::ReadVin
+            | Self::ReadCustomPid(_) => 6,
             Self::Disconnect => 5,
         })
     }
@@ -50,6 +62,7 @@ struct RequestEnvelope {
 #[derive(Clone, Copy)]
 struct Pending {
     sequence: u64,
+    submitted: Instant,
     deadline: Instant,
 }
 
@@ -80,10 +93,15 @@ impl CapabilitySnapshot {
     /// A legacy protocol can report support even though the native reader
     /// currently accepts only classic CAN.
     pub fn reported_support(&self, source: EcuSource, pid: LivePid) -> PidSupport {
+        self.reported_pid_support(source, pid.number())
+    }
+
+    /// Reported support for a Mode 01 PID, not permission to dispatch it.
+    pub fn reported_pid_support(&self, source: EcuSource, pid: u8) -> PidSupport {
         self.ecus
             .iter()
             .find(|ecu| ecu.source() == source)
-            .map_or(PidSupport::Unknown, |ecu| ecu.support(pid.number()))
+            .map_or(PidSupport::Unknown, |ecu| ecu.support(pid))
     }
 }
 
@@ -102,6 +120,9 @@ pub enum DiagnosticResult {
     Probe(Result<CapabilitySnapshot, NativeReadError>),
     Live(Result<LiveRead, NativeReadError>),
     Dtcs(Result<DtcRead, NativeReadError>),
+    Readiness(Result<ReadinessRead, NativeReadError>),
+    Vin(Result<VinRead, NativeReadError>),
+    CustomPid(Result<CustomPidRead, NativeReadError>),
     Disconnected,
 }
 
@@ -137,8 +158,19 @@ impl DiagnosticWorker {
     /// The adapter exists only on this worker thread. Shutdown revokes queued
     /// work and suppresses late results; an in-flight OS call may still block.
     pub fn spawn() -> io::Result<Self> {
-        spawn_worker(|shutdown| {
-            let mut adapter = NativeAdapter::with_shutdown(shutdown);
+        Self::spawn_with_optional_runtime_paths(None)
+    }
+
+    pub fn spawn_with_runtime_paths(runtime_paths: RuntimePaths) -> io::Result<Self> {
+        Self::spawn_with_optional_runtime_paths(Some(runtime_paths))
+    }
+
+    fn spawn_with_optional_runtime_paths(runtime_paths: Option<RuntimePaths>) -> io::Result<Self> {
+        spawn_worker(move |shutdown| {
+            let mut adapter = match runtime_paths {
+                Some(paths) => NativeAdapter::with_shutdown_and_runtime_paths(shutdown, paths),
+                None => NativeAdapter::with_shutdown(shutdown),
+            };
             move |request| match request {
                 DiagnosticRequest::Connect(target) => {
                     DiagnosticResult::Connect(adapter.connect(&target))
@@ -151,6 +183,13 @@ impl DiagnosticWorker {
                 }
                 DiagnosticRequest::ReadDtcs(service) => {
                     DiagnosticResult::Dtcs(adapter.read_can_dtcs(service))
+                }
+                DiagnosticRequest::ReadReadiness => {
+                    DiagnosticResult::Readiness(adapter.read_can_readiness())
+                }
+                DiagnosticRequest::ReadVin => DiagnosticResult::Vin(adapter.read_can_vin()),
+                DiagnosticRequest::ReadCustomPid(definition) => {
+                    DiagnosticResult::CustomPid(adapter.read_can_custom_pid(&definition))
                 }
                 DiagnosticRequest::Disconnect => {
                     adapter.disconnect();
@@ -172,7 +211,8 @@ impl DiagnosticWorker {
         let Some(commands) = self.commands.as_ref() else {
             return Err(SubmitError::Unavailable);
         };
-        let deadline = Instant::now()
+        let submitted = Instant::now();
+        let deadline = submitted
             .checked_add(request.budget())
             .ok_or(SubmitError::Exhausted)?;
         match commands.try_send(RequestEnvelope {
@@ -182,7 +222,11 @@ impl DiagnosticWorker {
         }) {
             Ok(()) => {
                 self.sequence = sequence;
-                self.pending = Some(Pending { sequence, deadline });
+                self.pending = Some(Pending {
+                    sequence,
+                    submitted,
+                    deadline,
+                });
                 Ok(sequence)
             }
             Err(TrySendError::Full(_)) => Err(SubmitError::Busy),
@@ -231,6 +275,7 @@ impl DiagnosticWorker {
             Ok(completion)
                 if self.pending.is_some_and(|pending| {
                     pending.sequence == completion.sequence
+                        && pending.submitted <= completion.started
                         && completion.started <= completion.finished
                         && completion.finished <= received
                 }) =>
@@ -266,13 +311,13 @@ impl DiagnosticWorker {
         if self.shutdown_panicked {
             return Err(io::Error::other("diagnostic worker panicked"));
         }
-        let Some(thread) = self.thread.as_ref() else {
+        let Some(thread) = self.thread.take() else {
             return Ok(true);
         };
         if !thread.is_finished() {
+            self.thread = Some(thread);
             return Ok(false);
         }
-        let thread = self.thread.take().expect("finished thread exists");
         if thread.join().is_err() {
             self.shutdown_panicked = true;
             return Err(io::Error::other("diagnostic worker panicked"));
@@ -354,10 +399,17 @@ mod tests {
 
     fn wait_for_shutdown(worker: &mut DiagnosticWorker) {
         let deadline = Instant::now() + Duration::from_secs(5);
-        while !worker.poll_shutdown().unwrap() {
+        while !worker
+            .thread
+            .as_ref()
+            .is_some_and(|worker_thread| worker_thread.is_finished())
+        {
             assert!(Instant::now() < deadline, "worker did not stop");
-            thread::sleep(Duration::from_millis(1));
+            thread::yield_now();
         }
+        let worker_thread = worker.thread.take().expect("worker thread");
+        assert!(worker_thread.join().is_ok(), "worker panicked");
+        assert!(worker.poll_shutdown().unwrap());
     }
 
     #[test]
@@ -435,6 +487,7 @@ mod tests {
             sequence: 1,
             pending: Some(Pending {
                 sequence: 1,
+                submitted: started,
                 deadline,
             }),
             unavailable: false,
@@ -481,6 +534,7 @@ mod tests {
                 sequence: 1,
                 pending: Some(Pending {
                     sequence: 1,
+                    submitted: started,
                     deadline,
                 }),
                 unavailable: false,
@@ -511,6 +565,55 @@ mod tests {
                         Err(SubmitError::Unavailable)
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn completion_cannot_predate_submission_even_with_matching_sequence() {
+        let submitted = Instant::now();
+        let earlier = submitted.checked_sub(Duration::from_millis(1)).unwrap();
+        let received = submitted + Duration::from_millis(2);
+        let deadline = submitted + Duration::from_secs(5);
+
+        for (started, accepted) in [(earlier, false), (submitted, true)] {
+            let (commands, _requests) = mpsc::sync_channel(1);
+            let (replies, completions) = mpsc::sync_channel(1);
+            let mut worker = DiagnosticWorker {
+                commands: Some(commands),
+                stopping: Arc::new(AtomicBool::new(false)),
+                thread: None,
+                shutdown_panicked: false,
+                completions,
+                sequence: 1,
+                pending: Some(Pending {
+                    sequence: 1,
+                    submitted,
+                    deadline,
+                }),
+                unavailable: false,
+            };
+            replies
+                .send(DiagnosticCompletion {
+                    sequence: 1,
+                    started,
+                    finished: submitted,
+                    result: DiagnosticResult::Disconnected,
+                })
+                .unwrap();
+
+            let result = worker.poll_with_clock(|| received);
+            if accepted {
+                assert!(result.unwrap().is_some());
+                assert!(worker.pending.is_none());
+                assert!(!worker.stopping.load(Ordering::Acquire));
+            } else {
+                assert!(matches!(result, Err(SubmitError::Unavailable)));
+                assert!(worker.stopping.load(Ordering::Acquire));
+                assert_eq!(
+                    worker.submit(DiagnosticRequest::Probe),
+                    Err(SubmitError::Unavailable)
+                );
             }
         }
     }
@@ -553,16 +656,8 @@ mod tests {
             })
             .unwrap();
         release.send(()).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !worker.stopping.load(Ordering::Acquire) {
-            assert!(
-                Instant::now() < deadline,
-                "worker did not reject expired request"
-            );
-            thread::sleep(Duration::from_millis(1));
-        }
-        worker.begin_shutdown();
         wait_for_shutdown(&mut worker);
+        assert!(worker.stopping.load(Ordering::Acquire));
         assert!(matches!(
             observed.try_recv(),
             Err(TryRecvError::Disconnected)
@@ -611,9 +706,12 @@ mod tests {
         worker.submit(DiagnosticRequest::Disconnect).unwrap();
         admission.recv_timeout(Duration::from_secs(5)).unwrap();
         worker.begin_shutdown();
-        assert!(!worker.poll_shutdown().unwrap());
+        let first_poll = worker.poll_shutdown();
+        let second_poll = worker.poll_shutdown();
         assert!(matches!(worker.poll(), Err(SubmitError::Unavailable)));
         release.send(()).unwrap();
+        assert!(matches!(first_poll, Ok(false)));
+        assert!(matches!(second_poll, Ok(false)));
         wait_for_shutdown(&mut worker);
         assert!(worker.poll_shutdown().unwrap());
         assert!(matches!(worker.poll(), Err(SubmitError::Unavailable)));
@@ -634,14 +732,20 @@ mod tests {
         worker.begin_shutdown();
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
-            match worker.poll_shutdown() {
-                Err(_) => break,
-                Ok(false) => {
-                    assert!(Instant::now() < deadline, "worker did not stop");
-                    thread::sleep(Duration::from_millis(1));
-                }
-                Ok(true) => panic!("panic must not be reported as success"),
+            if worker
+                .thread
+                .as_ref()
+                .is_some_and(|thread| thread.is_finished())
+            {
+                break;
             }
+            assert!(Instant::now() < deadline, "worker did not stop");
+            thread::yield_now();
+        }
+        match worker.poll_shutdown() {
+            Err(_) => {}
+            Ok(false) => panic!("finished worker was reported as running"),
+            Ok(true) => panic!("panic must not be reported as success"),
         }
         assert!(worker.poll_shutdown().is_err());
     }
@@ -673,7 +777,7 @@ mod tests {
                 break;
             }
             assert!(Instant::now() < deadline, "worker did not complete");
-            thread::sleep(Duration::from_millis(1));
+            thread::yield_now();
         }
         assert_eq!(worker.submit(DiagnosticRequest::Disconnect), Ok(first + 1));
     }
@@ -693,7 +797,7 @@ mod tests {
                 break;
             }
             assert!(Instant::now() < deadline, "worker did not complete");
-            thread::sleep(Duration::from_millis(1));
+            thread::yield_now();
         }
     }
 
@@ -733,6 +837,7 @@ mod tests {
             sequence: 1,
             pending: Some(Pending {
                 sequence: 1,
+                submitted: Instant::now(),
                 deadline: Instant::now() + Duration::from_secs(5),
             }),
             unavailable: false,
