@@ -1,4 +1,7 @@
 # AT-SPI 0.29.0 / common 0.13.0 — wire and error candidate (05/12)
+
+[Português (Portugal)](README.pt-PT.md)
+
 Partial source patch against odilia-app/atspi v0.29.0. Original source licensed Apache-2.0 OR MIT; preserve notices and license files. Apply with git apply --check in exact upstream checkout, then port to the verified registry archive. Original blobs:
 - atspi-common/src/error.rs 18792ccf72edd926586f03bfd0b559ea7cb01b34
 - atspi-common/src/interface.rs 52917a6919f4ef834b846dc8d8e9c1ccd1335e20

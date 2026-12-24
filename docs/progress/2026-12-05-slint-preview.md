@@ -1,5 +1,7 @@
 # F22.02 — checkpoint do preview Slint
 
+[English](2026-12-05-slint-preview.en.md)
+
 Data: 05/12/2026. PR [#15](https://github.com/croquete1/obdium/pull/15), head `945f5daa5844f669f2ce590f52191c7480a1fff8`, base `main` `9e20002c89b44ddd2ebe488913fdbd269803f7b2`.
 
 ## Aceitação do preview isolado
