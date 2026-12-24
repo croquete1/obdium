@@ -440,6 +440,45 @@ msgstr "Resposta tardia ou não correspondente descartada."
 msgid "Probe capabilities again before another read"
 msgstr "Verifique novamente as capacidades antes de efetuar outra leitura"
 
+msgid "Confirmed DTCs — observed responses"
+msgstr "DTCs confirmados — respostas observadas"
+
+msgid "Pending DTCs — observed responses"
+msgstr "DTCs pendentes — respostas observadas"
+
+msgid "Permanent DTCs — observed responses"
+msgstr "DTCs permanentes — respostas observadas"
+
+msgid "No validated ECU replies"
+msgstr "Não foi validada nenhuma resposta de ECU"
+
+msgid "{}: Zero codes reported"
+msgstr "{}: Zero códigos comunicados"
+
+msgid "{}: {}"
+msgstr "{}: {}"
+
+msgid "{}: {} (+1 more)"
+msgstr "{}: {} (+1 adicional)"
+
+msgid "{}: {} (+{} more)"
+msgstr "{}: {} (+{} adicionais)"
+
+msgid "{}: no reply"
+msgstr "{}: sem resposta"
+
+msgid "OBSERVED RESPONSE — not a complete vehicle health report"
+msgstr "RESPOSTA OBSERVADA — não constitui um relatório completo do estado do veículo"
+
+msgid "SYNTHETIC EXAMPLE — not vehicle data"
+msgstr "EXEMPLO SINTÉTICO — não são dados do veículo"
+
+msgid "Response batch completed {} second ago"
+msgstr "Conjunto de respostas concluído há {} segundo"
+
+msgid "Response batch completed {} seconds ago"
+msgstr "Conjunto de respostas concluído há {} segundos"
+
 msgid "Serial-port scan complete: 1 result. Adapter and vehicle remain unverified."
 msgstr "Pesquisa de portas série concluída com 1 resultado. O adaptador e o veículo ainda não foram verificados."
 
