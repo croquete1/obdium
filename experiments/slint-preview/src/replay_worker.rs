@@ -1,11 +1,9 @@
 use obdium::live_data::LivePid;
-use obdium::{ReplayError, ReplaySummary, Response, OBD};
+use obdium::{replay::RecordedLiveRead, ReplayError, ReplaySummary, OBD};
 use std::io;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 use std::thread::{self, JoinHandle};
-
-const MAX_DISPLAY_RESPONSE_BYTES: usize = 512;
 
 enum ReplayRequest {
     Next(LivePid),
@@ -15,7 +13,7 @@ pub(crate) enum ReplayEvent {
     Ready(Result<(ReplaySummary, Option<crate::recording::Entries>), ReplayError>),
     Response {
         pid: LivePid,
-        result: Result<String, ReplayError>,
+        result: Result<RecordedLiveRead, ReplayError>,
     },
     Unavailable,
 }
@@ -51,9 +49,7 @@ impl ReplayWorker {
                 }
 
                 while let Ok(ReplayRequest::Next(pid)) = command_receiver.recv() {
-                    let result = core
-                        .next_ordered_live_response(pid)
-                        .and_then(format_response_for_display);
+                    let result = core.next_ordered_live_read(pid);
                     if completion_sender
                         .send(ReplayEvent::Response { pid, result })
                         .is_err()
@@ -102,16 +98,20 @@ impl ReplayWorker {
         self.unavailable || (self.ready && !self.pending)
     }
 
+    fn apply_event(&mut self, event: &ReplayEvent) {
+        match event {
+            ReplayEvent::Ready(Ok(_)) => self.ready = true,
+            ReplayEvent::Ready(Err(_)) => self.unavailable = true,
+            ReplayEvent::Response { .. } => self.pending = false,
+            ReplayEvent::Unavailable => self.unavailable = true,
+        }
+    }
+
     pub(crate) fn poll(&mut self) -> Option<ReplayEvent> {
         let result = self.completions.as_ref()?.try_recv();
         match result {
             Ok(event) => {
-                match &event {
-                    ReplayEvent::Ready(Ok(_)) => self.ready = true,
-                    ReplayEvent::Ready(Err(_)) => self.unavailable = true,
-                    ReplayEvent::Response { .. } => self.pending = false,
-                    ReplayEvent::Unavailable => self.unavailable = true,
-                }
+                self.apply_event(&event);
                 Some(event)
             }
             Err(TryRecvError::Empty) => None,
@@ -139,59 +139,66 @@ impl Drop for ReplayWorker {
     }
 }
 
-fn format_response_for_display(response: Response) -> Result<String, ReplayError> {
-    if let Some(error) = response.replay_error() {
-        return Err(error);
-    }
-    let response = response
-        .full_response()
-        .ok_or(ReplayError::InvalidResponse)?;
-    let response = response.trim_ascii();
-    if response.eq_ignore_ascii_case("NO DATA") || response.eq_ignore_ascii_case("NODATA") {
-        return Ok("NO DATA".into());
-    }
-
-    let mut formatted = String::new();
-    for token in response.split_ascii_whitespace() {
-        if token.len() != 2 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(ReplayError::InvalidResponse);
-        }
-        let additional_bytes = token.len() + usize::from(!formatted.is_empty());
-        if formatted.len().saturating_add(additional_bytes) > MAX_DISPLAY_RESPONSE_BYTES {
-            return Err(ReplayError::InvalidResponse);
-        }
-        if !formatted.is_empty() {
-            formatted.push(' ');
-        }
-        formatted.push_str(&token.to_ascii_uppercase());
-    }
-    if formatted.is_empty() {
-        return Err(ReplayError::InvalidResponse);
-    }
-    Ok(formatted)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::format_response_for_display;
-    use obdium::{ReplayError, Response};
+    use super::*;
+    use crate::recording::{replay_rows, tests::TemporaryRecording};
+    use crate::ReplayKind;
 
     #[test]
     fn response_display_accepts_only_bounded_hex_or_explicit_no_data() {
-        assert_eq!(
-            format_response_for_display(Response::new(
-                "41 0C 1A F8".into(),
-                "41 0C 1A F8\r".into()
-            )),
-            Ok("41 0C 1A F8".into())
+        let file = TemporaryRecording::new(
+            br#"[
+        {"request":"010C","response":"41 0C 1A F8\r"},
+        {"request":"010C","response":"NO DATA"},
+        {"request":"010C","response":"unsafe"},
+        {"request":"010C","response":"41 0C 1A F8 00"},
+        {"request":"010C","response":"7E8 04 41 0C 00 00\r7E9 03 7F 01 22"},
+        {"request":"010C","response":""}]"#,
         );
-        assert_eq!(
-            format_response_for_display(Response::no_data()),
-            Ok("NO DATA".into())
-        );
-        assert_eq!(
-            format_response_for_display(Response::new("unsafe".into(), "unsafe".into())),
-            Err(ReplayError::InvalidResponse)
-        );
+        let mut worker = ReplayWorker::spawn(file.0.clone()).unwrap();
+        let receive = |worker: &mut ReplayWorker| {
+            let event = worker
+                .completions
+                .as_ref()
+                .unwrap()
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap();
+            worker.apply_event(&event);
+            event
+        };
+        assert!(matches!(receive(&mut worker), ReplayEvent::Ready(Ok(_))));
+        assert!(worker.can_replace());
+        let mut next = || {
+            worker.submit_next(LivePid::EngineSpeed).unwrap();
+            assert!(!worker.can_replace());
+            assert_eq!(
+                worker.submit_next(LivePid::EngineSpeed),
+                Err(ReplaySubmitError::Busy)
+            );
+            let ReplayEvent::Response { pid, result } = receive(&mut worker) else {
+                panic!("missing reply")
+            };
+            assert!(worker.can_replace());
+            result.and_then(|read| replay_rows(pid, read))
+        };
+        let row = next().unwrap().remove(0);
+        assert_eq!(row.payload, "41 0C 1A F8");
+        assert!(row.sample.source.is_empty());
+        assert_eq!(row.sample.value, "1726");
+        assert_eq!(next().unwrap()[0].kind, ReplayKind::NoData);
+        for _ in 0..2 {
+            assert!(matches!(next(), Err(ReplayError::InvalidResponse)));
+        }
+        let mixed = next().unwrap();
+        assert_eq!(mixed.len(), 2);
+        assert_eq!(mixed[0].sample.entry, "5");
+        assert_eq!(mixed[0].sample.source, "CAN 7E8");
+        assert_eq!(mixed[0].sample.value, "0");
+        assert_eq!(mixed[1].sample.source, "CAN 7E9");
+        assert_eq!(mixed[1].nrc, "22");
+        assert_eq!(mixed[1].payload, "7F 01 22");
+        assert_eq!(next().unwrap()[0].kind, ReplayKind::Empty);
+        assert!(matches!(next(), Err(ReplayError::EndOfRequestStream)));
     }
 }

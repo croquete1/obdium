@@ -293,6 +293,14 @@ export struct RecordedFrame {
     source: string,
     code: string,
 }
+export enum ReplayKind { empty, no-data, measurement, negative, scale-required }
+export struct ReplayRow {
+    sample: RecordedFrame,
+    kind: ReplayKind,
+    payload: string,
+    nrc: string,
+}
+
 
 export struct OemRow {
     kind: OemRowKind,
@@ -513,7 +521,15 @@ export component PreviewWindow inherits Window {
     out property <string> recording-replay-pid-select-label: @tr("Select a recorded Mode 01 PID");
     in property <UiStatus> recording-replay-status-key: UiStatus.none;
     out property <string> recording-replay-status: recording-replay-status-text(root.recording-replay-status-key);
-    in property <string> recording-replay-response: "";
+    in property <[ReplayRow]> recording-replay-rows: [];
+    public pure function replay-row-text(row: ReplayRow) -> string {
+        if row.kind == ReplayKind.empty { return @tr("Entry {} · Empty recorded response", row.sample.entry); }
+        if row.kind == ReplayKind.no-data { return @tr("Entry {} · Adapter reported NO DATA", row.sample.entry); }
+        return @tr("Entry {} · {} · {} · Raw bytes {}", row.sample.entry,
+            row.sample.source == "" ? @tr("Source not recorded") : root.source-text(row.sample.source),
+            row.kind == ReplayKind.negative ? @tr("Negative response NRC 0x{}", row.nrc) :
+            row.kind == ReplayKind.scale-required ? @tr("Unverified ECU scale") : root.recorded-measurement(row.sample), row.payload);
+    }
     in property <CapabilityPidName> recording-replay-pid: CapabilityPidName.none;
     out property <string> recording-replay-response-pid: root.recording-replay-pid == CapabilityPidName.none ? "" : root.capability-pid-name-text(root.recording-replay-pid);
     in property <bool> recording-summary-present: false;
@@ -2689,11 +2705,11 @@ export component PreviewWindow inherits Window {
                                 accessible-label: self.text;
                                 clicked => { root.read-next-recorded-response(root.recording-replay-index); }
                             }
-                            if root.recording-replay-response != "" : VerticalBox {
+                            if root.recording-replay-rows.length > 0 : VerticalBox {
                                 alignment: start;
                                 spacing: 3px;
                                 Text { text: @tr("Recorded response for") + ": " + root.recording-replay-response-pid; }
-                                Text { text: root.recording-replay-response; wrap: word-wrap; }
+                                for row in root.recording-replay-rows : Text { text: root.replay-row-text(row); wrap: word-wrap; accessible-role: text; accessible-label: self.text; }
                             }
                         }
                         if root.recorded-frames.length > 0 : WorkbenchResultCard {
