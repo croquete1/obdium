@@ -1,5 +1,7 @@
 # F10.01–03 / F23.04 — OBDb offline command importer
 
+[Português (Portugal)](2026-12-03-obdb-offline-command.pt-PT.md)
+
 Status: IN_PROGRESS (partial; #161, #24, #33). Stacked on #153, not live support. No change to canonical roadmap state until coordinated integration.
 
 ## Source review (2026-12-03)
