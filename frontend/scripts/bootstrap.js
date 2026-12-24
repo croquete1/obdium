@@ -175,20 +175,6 @@ searchInput.addEventListener("input", () => {
   });
 });
 
-const decodeVinBtn = document.getElementById("vin-decode-start");
-const vinInput = document.querySelector(".vin-input");
-const vinExportBtn = document.getElementById("vin-export");
-const vinLabel = document.getElementById("vin-full");
-const vehicleName = document.getElementById("vehicle-title");
-
-decodeVinBtn.addEventListener("click", async function (event) {
-  const query = vinInput.value.trim();
-  if (query !== "") {
-    // request backend to decode vin
-    await emit("decode-vin", query);
-  }
-});
-
 /// Toggle different screens when sidebar buttons are clicked
 
 const screens = document.querySelectorAll(".screen");

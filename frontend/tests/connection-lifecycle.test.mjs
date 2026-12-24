@@ -70,6 +70,7 @@ test("connection invalidation before first delay blocks both queries", async () 
   const events = [];
   let current = true;
   await runConnectionQueries({
+    readiness: activeReadiness(),
     isCurrent: () => current,
     delay: async () => { current = false; },
     emit: (event) => events.push(event),
@@ -82,6 +83,7 @@ test("connection invalidation between queries blocks the second query", async ()
   const events = [];
   let current = true;
   await runConnectionQueries({
+    readiness: activeReadiness(),
     isCurrent: () => current,
     delay: async (ms) => { if (ms === 2000) current = false; },
     emit: (event) => events.push(event),
@@ -90,13 +92,25 @@ test("connection invalidation between queries blocks the second query", async ()
   assert.deepEqual(events, ["get-pids"]);
 });
 
+function activeReadiness() {
+  const session = createDtcSessionGuard(undefined, () => "1".repeat(32));
+  session.observe({ connected: true, sessionId: "7" });
+  return session.readiness;
+}
+
 test("current connection dispatches both queries after original delays", async () => {
   const events = [];
   const delays = [];
   await runConnectionQueries({
+    readiness: activeReadiness(),
     isCurrent: () => true,
     delay: async (ms) => { delays.push(ms); },
-    emit: (event) => events.push(event),
+    emit: (event, request) => {
+      if (event === "get-readiness-tests") {
+        assert.deepEqual(request, { sessionId: "7", requestId: "1".repeat(32) });
+      }
+      events.push(event);
+    },
     firstDelay: 7000,
   });
   assert.deepEqual(delays, [7000, 2000]);
@@ -106,6 +120,7 @@ test("current connection dispatches both queries after original delays", async (
 test("failed first dispatch propagates and does not send readiness request", async () => {
   const events = [];
   await assert.rejects(runConnectionQueries({
+    readiness: activeReadiness(),
     isCurrent: () => true,
     delay: async () => {},
     emit: async (event) => {
@@ -122,6 +137,7 @@ test("invalidation during in-flight dispatch prevents follow-up delay and reques
   const delays = [];
   let current = true;
   await runConnectionQueries({
+    readiness: activeReadiness(),
     isCurrent: () => current,
     delay: async (ms) => { delays.push(ms); },
     emit: async (event) => {
@@ -138,6 +154,7 @@ test("invalidation during in-flight dispatch prevents follow-up delay and reques
 test("failure of readiness dispatch is observed by caller", async () => {
   const events = [];
   await assert.rejects(runConnectionQueries({
+    readiness: activeReadiness(),
     isCurrent: () => true,
     delay: async () => {},
     emit: async (event) => {

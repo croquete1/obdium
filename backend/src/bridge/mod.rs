@@ -1,5 +1,6 @@
 mod dtc_scan;
 pub mod events;
+mod session_request;
 
 use obdium::OBD;
 use once_cell::sync::Lazy;
@@ -10,6 +11,19 @@ use std::{
 };
 
 pub static ACTIVE_OBD: Lazy<Mutex<Option<Arc<Mutex<OBD>>>>> = Lazy::new(|| Mutex::new(None));
+
+/// A fixed-width, ordered identifier for correlation within a single WebView.
+fn parse_request_id(value: &str) -> Option<u128> {
+    if value.len() != 32
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return None;
+    }
+    u128::from_str_radix(value, 16).ok().filter(|id| *id != 0)
+}
+
 /// Retire only the owner of the active slot, never an equal-valued replacement.
 /// The caller must hold the slot lock through any associated publication.
 pub(super) fn retire_if_current<T>(slot: &mut Option<Arc<T>>, expected: &Arc<T>) -> bool {
