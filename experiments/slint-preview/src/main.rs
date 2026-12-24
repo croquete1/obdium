@@ -10,7 +10,7 @@ use obdium::adapter_connection::{DtcRead, NativeReadError};
 use obdium::adapter_discovery::{ConnectionTarget, SerialPortInventory};
 use obdium::capability_cache::{CacheComparison, CapabilityCache};
 use obdium::custom_pid::{CustomPidDefinition, CustomPidDefinitionError};
-use obdium::diagnostic_session::vehicle_scan::{ScanState, VehicleScan};
+use obdium::diagnostic_session::vehicle_scan::{ScanReport, ScanState, VehicleScan};
 use obdium::diagnostic_session::{
     AdapterFailureKind, DiagnosticSession, DiagnosticSessionError, DiagnosticSessionFailure,
     DiagnosticSessionNotice, DiagnosticSessionPhase,
@@ -890,19 +890,40 @@ fn verify_forget_status_translations(ui: &PreviewWindow) -> io::Result<()> {
 }
 
 fn verify_no_data_messages(ui: &PreviewWindow) -> Result<(), io::Error> {
+    let ecu = obdium::pid_support::EcuSource::Can11(0x7e8);
+    let report = ScanReport {
+        vin_status: Some(VinReadStatus::NoData),
+        missing_vin_sources: vec![ecu],
+        readiness: Some(ReadinessRead {
+            status: ReadinessReadStatus::NoData,
+            replies: Vec::new(),
+            missing_sources: vec![ecu],
+            unsupported_sources: Vec::new(),
+        }),
+        ..ScanReport::default()
+    };
+    let mut groups = EcuGroups::default();
+    groups.add_response_statuses(&report);
+    ui.set_vehicle_scan_rows(ModelRc::new(VecModel::from(groups.into_rows())));
     ui.set_vin_result_present(true);
     ui.set_vin_no_data(true);
     ui.set_custom_pid_display_status_key(CustomPidDisplayStatus::AdapterNoData);
-    for (language, vin, pid) in [
+    for (language, vin, pid, readiness, missing_vin, missing_readiness) in [
         (
             UiLanguage::English,
             "NO DATA — the adapter returned no VIN data",
             "NO DATA — the adapter returned no data for this custom PID",
+            "NO DATA — the adapter returned no readiness response",
+            "CAN 7E8: no VIN reply",
+            "CAN 7E8: no readiness reply",
         ),
         (
             UiLanguage::PortuguesePortugal,
             "NO DATA — o adaptador não devolveu dados do VIN",
             "NO DATA — o adaptador não devolveu dados para este PID personalizado",
+            "NO DATA — o adaptador não devolveu resposta de prontidão",
+            "CAN 7E8: sem resposta ao pedido de VIN",
+            "CAN 7E8: sem resposta ao pedido de prontidão",
         ),
     ] {
         apply_ui_language(ui, language).map_err(io::Error::other)?;
@@ -913,7 +934,26 @@ fn verify_no_data_messages(ui: &PreviewWindow) -> Result<(), io::Error> {
                 "VIN or custom PID NO DATA translation failed",
             ));
         }
+        let rows: Vec<_> = ui
+            .get_vehicle_scan_rows()
+            .iter()
+            .map(|row| ui.invoke_oem_row_text(row).to_string())
+            .collect();
+        if rows
+            != [
+                vin,
+                readiness,
+                "ECU CAN 7E8",
+                missing_vin,
+                missing_readiness,
+            ]
+        {
+            return Err(io::Error::other(
+                "Scan lost adapter NO DATA or ECU evidence",
+            ));
+        }
     }
+    clear_scan_display(ui, VehicleScanStatus::None);
     ui.set_vin_result_present(false);
     ui.set_custom_pid_display_status_key(CustomPidDisplayStatus::NoEcuReply);
     if !ui.get_vin_no_data_message().is_empty()
@@ -3012,6 +3052,23 @@ struct EcuGroups {
 }
 
 impl EcuGroups {
+    fn add_response_statuses(&mut self, report: &ScanReport) {
+        if report.vin_status == Some(VinReadStatus::NoData) {
+            self.general
+                .push(oem_profiles::row(OemRowKind::VinNoData, "", ""));
+        }
+        self.add_sources(&report.missing_vin_sources, OemRowKind::VinNoReply);
+        self.add_sources(&report.missing_dtc_sources, OemRowKind::DtcNoReply);
+        if let Some(read) = &report.readiness {
+            if read.status == ReadinessReadStatus::NoData {
+                self.general
+                    .push(oem_profiles::row(OemRowKind::ReadinessNoData, "", ""));
+            }
+            self.add_sources(&read.missing_sources, OemRowKind::ReadinessNoReply);
+            self.add_sources(&read.unsupported_sources, OemRowKind::ReadinessUnsupported);
+        }
+    }
+
     fn add(&mut self, ecu: &str, row: OemRow) {
         if ecu.is_empty() {
             return self.general.push(row);
@@ -3094,7 +3151,7 @@ fn render_vehicle_scan(
             oem_profiles::row(OemRowKind::Vin, &source, vin.as_str()),
         );
     }
-    if report.vins.len() > 1 && report.vin().is_none() {
+    if report.has_conflicting_vins() {
         rows.add("", oem_profiles::row(OemRowKind::ConflictingVin, "", ""));
     }
     let mut matched = 0;
@@ -3132,12 +3189,7 @@ fn render_vehicle_scan(
     for row in cache_rows {
         rows.add(&row.label, row.clone());
     }
-    rows.add_sources(&report.missing_vin_sources, OemRowKind::VinNoReply);
-    rows.add_sources(&report.missing_dtc_sources, OemRowKind::DtcNoReply);
-    if let Some(read) = &report.readiness {
-        rows.add_sources(&read.missing_sources, OemRowKind::ReadinessNoReply);
-        rows.add_sources(&read.unsupported_sources, OemRowKind::ReadinessUnsupported);
-    }
+    rows.add_response_statuses(report);
     for ecu in report.readiness.iter().flat_map(|read| &read.replies) {
         let kind = if ecu.mil_on {
             OemRowKind::WarningLampOn
