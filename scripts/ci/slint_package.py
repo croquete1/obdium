@@ -1,4 +1,5 @@
 """Build and smoke-test private F22.08 installation fixtures, never publish."""
+from dataclasses import dataclass
 import hashlib
 import os
 from pathlib import Path
@@ -13,18 +14,28 @@ NAME = "obdium-slint-preview"
 DATA = ("code-descriptions.sqlite", "model-pids.sqlite", "requests.json", "vpic.sqlite.xz")
 
 
-def inventory(root: Path, binary: str) -> dict[str, Path]:
+@dataclass(frozen=True)
+class PackageFile:
+    source: Path
+    sha256: bytes
+
+    @classmethod
+    def capture(cls, source: Path) -> "PackageFile":
+        if not source.is_file() or source.is_symlink() or not source.stat().st_size:
+            raise ValueError(f"Missing or invalid package input: {source.name}")
+        return cls(source, digest(source))
+
+
+def inventory(root: Path, binary: str) -> dict[str, PackageFile]:
     files = {
         binary: root / "experiments/slint-preview/target/release" / binary,
         "LICENSE": root / "LICENSE",
         **{f"data/{name}": root / "backend/data" / name for name in DATA},
     }
     for source in files.values():
-        if (not source.is_file() or source.is_symlink()
-                or not source.resolve().is_relative_to(root.resolve())
-                or not source.stat().st_size):
+        if not source.resolve().is_relative_to(root.resolve()):
             raise ValueError(f"Missing or invalid package input: {source.name}")
-    return files
+    return {name: PackageFile.capture(source) for name, source in files.items()}
 
 
 def digest(path: Path) -> bytes:
@@ -32,22 +43,22 @@ def digest(path: Path) -> bytes:
         return hashlib.file_digest(stream, "sha256").digest()
 
 
-def verify(directory: Path, files: dict[str, Path]) -> None:
+def verify(directory: Path, files: dict[str, PackageFile]) -> None:
     actual = {p.relative_to(directory).as_posix() for p in directory.rglob("*")
               if p.is_file() or p.is_symlink()}
     if actual != set(files):
         raise ValueError("Unexpected package contents")
-    for name, source in files.items():
+    for name, item in files.items():
         target = directory / name
-        if target.is_symlink() or digest(source) != digest(target):
+        if target.is_symlink() or item.sha256 != digest(target):
             raise ValueError(f"Package mismatch: {name}")
 
 
-def portable(work: Path, files: dict[str, Path]) -> Path:
+def portable(work: Path, files: dict[str, PackageFile]) -> Path:
     archive = work / f"{NAME}.zip"
     with zipfile.ZipFile(archive, "x") as package:
-        for name, source in files.items():
-            package.write(source, name)
+        for name, item in files.items():
+            package.write(item.source, name)
     destination = work / "Portable installation"
     with zipfile.ZipFile(archive) as package:
         if sorted(package.namelist()) != sorted(files):
@@ -57,13 +68,13 @@ def portable(work: Path, files: dict[str, Path]) -> Path:
     return destination
 
 
-def debian(work: Path, files: dict[str, Path]) -> Path:
+def debian(work: Path, files: dict[str, PackageFile]) -> Path:
     stage = work / "stage"
     prefix = Path("opt") / NAME
-    for name, source in files.items():
+    for name, item in files.items():
         target = stage / prefix / name
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, target)
+        shutil.copyfile(item.source, target)
         target.chmod(0o755 if name == NAME else 0o644)
     control = stage / "DEBIAN/control"
     control.parent.mkdir()

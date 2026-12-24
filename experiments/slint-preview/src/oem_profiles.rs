@@ -87,7 +87,7 @@ pub(crate) fn load(folder: &Path) -> Result<OemPackage, OemStatus> {
     OemPackage::new(&registry, definitions).map_err(|_| OemStatus::RegistryInvalid)
 }
 
-fn open_regular_file(path: &Path) -> io::Result<File> {
+pub(crate) fn open_regular_file(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]

@@ -36,6 +36,19 @@ class PackageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "mismatch"):
             package.verify(installed, self.files)
 
+    def test_simultaneous_source_and_install_changes_do_not_redefine_the_manifest(self):
+        installed = package.portable(self.root, self.files)
+        package.verify(installed, self.files)
+        (self.root / "LICENSE").write_bytes(b"changed")
+        (installed / "LICENSE").write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "mismatch"):
+            package.verify(installed, self.files)
+
+    def test_verification_does_not_depend_on_the_source_tree_after_staging(self):
+        installed = package.portable(self.root, self.files)
+        (self.root / "LICENSE").unlink()
+        package.verify(installed, self.files)
+
     def test_rejects_missing_database(self):
         (self.root / "backend/data/vpic.sqlite.xz").unlink()
         with self.assertRaisesRegex(ValueError, "vpic"):

@@ -1,12 +1,11 @@
 // Builds the OEM profile registry: references to OBDb definition files, never
-// their content. Usage, with an authenticated GitHub CLI and Node 22 or later:
+// their content. Usage, with an authenticated GitHub CLI, Python 3 and Node 22 or later:
 //   node scripts/build_oem_registry.mjs vpic.sqlite registry.json OBDB_REPO...
 // VIN patterns come from NHTSA vPIC; response lengths from recorded replies.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 
 const FIRST_YEAR = 2008; // CAN is mandatory for OBD in the United States.
@@ -19,9 +18,13 @@ const EUROPEAN_YEAR_MAKES = new Set(["VOLKSWAGEN", "AUDI", "PORSCHE"]);
 const [database, output, ...listed] = process.argv.slice(2);
 // Profile IDs must be unique, so each repository is used once.
 const repositories = [...new Set(listed)];
+if (!database || !output || !repositories.length ||
+    repositories.some((name) => !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/.test(name))) {
+  throw new Error("Expected database, output and OBDb repository names");
+}
 const vpic = new DatabaseSync(database, { readOnly: true });
 const github = (path, ...options) =>
-  execFileSync("gh", ["api", path, ...options], { maxBuffer: 2 ** 28 });
+  execFileSync("gh", ["api", path, ...options], { maxBuffer: 32 * 1024 * 1024, timeout: 60000 });
 const plain = (text) => text.toLowerCase().replace(/[^a-z0-9]/g, "");
 
 const models = vpic
@@ -117,29 +120,25 @@ function replyBytes(test) {
 
 function definition(repository) {
   const revision = JSON.parse(github(`repos/OBDb/${repository}/commits/main`)).sha;
-  const folder = mkdtempSync(join(tmpdir(), "obdb-"));
-  try {
-    const archive = github(`repos/OBDb/${repository}/tarball/${revision}`);
-    execFileSync("tar", ["-xz", "--strip-components=1"], { cwd: folder, input: archive });
-    const file = readFileSync(join(folder, "signalsets/v3/default.json"));
-    if (!readFileSync(join(folder, "LICENSE"), "utf8").includes("ShareAlike 4.0")) {
-      throw new Error(`${repository}: unexpected licence`);
+  if (!/^[0-9a-f]{40}$/.test(revision)) throw new Error("Invalid OBDb revision");
+  const archive = github(`repos/OBDb/${repository}/tarball/${revision}`);
+  const reader = fileURLToPath(new URL("./read_obdb_archive.py", import.meta.url));
+  const python = process.platform === "win32" ? "python" : "python3";
+  const { definition: encoded, tests } = JSON.parse(
+    execFileSync(python, ["-I", reader], { input: archive, maxBuffer: 96 * 1024 * 1024, timeout: 30000 }),
+  );
+  const file = Buffer.from(encoded, "base64");
+  const lengths = new Map();
+  for (const [path, contents] of Object.entries(tests)) {
+    const did = /\.22([0-9A-F]{4})/.exec(path)?.[1];
+    const found = lengths.get(did) ?? new Set();
+    for (const test of contents.split(/^- /m).slice(1)) {
+      const length = replyBytes(test);
+      if (length) found.add(length);
     }
-    const lengths = new Map();
-    const tests = readdirSync(folder, { recursive: true }).map(String);
-    for (const path of tests.filter((name) => /22[0-9A-F]{4}[^\\/]*\.yaml$/.test(name))) {
-      const did = /\.22([0-9A-F]{4})/.exec(path)?.[1];
-      const found = lengths.get(did) ?? new Set();
-      for (const test of readFileSync(join(folder, path), "utf8").split(/^- /m).slice(1)) {
-        const length = replyBytes(test);
-        if (length) found.add(length);
-      }
-      lengths.set(did, found);
-    }
-    return { revision, file, lengths };
-  } finally {
-    rmSync(folder, { recursive: true, force: true });
+    lengths.set(did, found);
   }
+  return { revision, file, lengths };
 }
 
 const profiles = [];

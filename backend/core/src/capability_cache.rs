@@ -129,11 +129,18 @@ impl CapabilityCache {
 
     /// An absent file is an empty cache. Any other failure is an error.
     pub fn load(path: &Path) -> Result<Self, CacheError> {
-        let file = match File::open(path) {
-            Ok(file) => file,
+        // A dangling link is not an absent cache. Avoid opening special files
+        // such as FIFOs before checking the selected path.
+        match fs::symlink_metadata(path) {
+            Ok(metadata) if !metadata.is_file() => return Err(CacheError::Invalid),
+            Ok(_) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
             Err(error) => return Err(error.into()),
-        };
+        }
+        let file = File::open(path)?;
+        if !file.metadata()?.is_file() {
+            return Err(CacheError::Invalid);
+        }
         let mut bytes = Vec::new();
         file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes)?;
         Self::parse(&bytes)
@@ -371,6 +378,25 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(retained.unwrap(), original.to_bytes().unwrap());
         assert_eq!(pending.unwrap(), b"other writer");
+    }
+
+    #[test]
+    fn rejects_non_regular_cache_paths() {
+        let folder = std::env::temp_dir().join(format!("obdium-cache-kind-{}", std::process::id()));
+        fs::create_dir(&folder).unwrap();
+        let result = CapabilityCache::load(&folder);
+        fs::remove_dir(&folder).unwrap();
+        assert!(matches!(result, Err(CacheError::Invalid)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_cache_link_is_not_an_absent_cache() {
+        let path = std::env::temp_dir().join(format!("obdium-cache-link-{}", std::process::id()));
+        std::os::unix::fs::symlink(path.with_extension("missing"), &path).unwrap();
+        let result = CapabilityCache::load(&path);
+        fs::remove_file(&path).unwrap();
+        assert!(matches!(result, Err(CacheError::Invalid)));
     }
 
     #[test]

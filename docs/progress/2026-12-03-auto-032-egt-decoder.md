@@ -1,5 +1,7 @@
 # AUTO-032 — Multi-frame exhaust temperature evidence
 
+[Português (Portugal)](2026-12-03-auto-032-egt-decoder.pt-PT.md)
+
 2026-12-03. IN_PROGRESS. F03.08/F05.01, #21/#23/#26/#33.
 Base main b661da9930f1db7d139c3de1d0a53bee8aa0ff92.
 
@@ -33,3 +35,7 @@ hosted preflight and full CI, keep draft pending review. No local
 RED/GREEN, physical tests or merge. Native carry-forward and session/
 source correlation remain pending. PID 73 exhaust pressure separate.
 Rollback: revert functional commit.
+
+## Adapter status on 24 December 2026
+
+The decoder enforces the 64 KiB limit before removing complete SEARCHING... lines. It distinguishes NO DATA from connection failures, BUFFER FULL and ISO-TP errors. Exhaustive matches on the public error type must handle the new Adapter variant. The regression failed before the change and passed afterwards. Transport operations are unchanged.

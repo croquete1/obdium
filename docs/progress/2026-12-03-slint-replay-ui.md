@@ -1,5 +1,7 @@
 # Replay offline na UI Slint — F22.05 (03/12/2026)
 
+[English](2026-12-03-slint-replay-ui.en.md)
+
 - **Estado:** IN_PROGRESS (PR draft #154).
 - **Claim:** [issue #26](https://github.com/croquete1/obdium/issues/26#issuecomment-7379658749).
 - **Branch:** `codex/slint-replay-ui`.
@@ -41,3 +43,7 @@ A primeira execução, no HEAD `fd98c788837352d9000f765881558f10dfcf4c46` ([run 
 O PR #154 permanece draft: ainda falta revisão independente. Não houve smoke visual/manual, inspeção de teclado/árvore de acessibilidade, validação de leitor de ecrã nem execução Linux local. A CI Linux e Windows hospedada passou, mas isto não demonstra paridade global, migração de dados, instalação/rollback ou aceitação final F22.
 
 O replay é por PID e sem cronologia global, timestamp virtual ou seed; BUG-020 e F22.04/F22.05 permanecem parciais. Mode 02 permanece pendente porque não há fixtures SAE/ISO autorizadas. Não houve ligação a adaptador nem uso de veículo. Tauri continua operacional; sem cutover ou remoção do legado.
+
+## Atualização de 24 de dezembro de 2026
+
+O #154 usa os resultados do #133 para mostrar a posição no ficheiro, a origem CAN, o valor e os bytes por resposta. Uma resposta negativa mantém o NRC. A interface distingue uma entrada vazia de NO DATA e identifica uma origem ausente. As unidades e o idioma podem mudar sem reler o ficheiro. A seleção continua limitada aos seis PID com escala conhecida. O teste Windows cobre a mudança de idioma com duas ECU e a remoção dos resultados ao fechar a gravação. A validação física continua pendente.
