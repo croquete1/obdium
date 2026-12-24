@@ -28,3 +28,7 @@ At code commit `d4adddd`, frontend, format, governance and preflight passed. Rus
 ## Remaining work
 
 This fixes only IAT/coolant row parity with temperature preferences. Remaining data and preference migration, screen reader, native parity, installation/upgrade/rollback and overall Slint acceptance remain open. Tauri stays operational without cutover.
+
+## Additional verification on 24 December 2026
+
+The Windows release window smoke test checked intake air temperature in replay and freeze frames. Switching from −1 °C displayed 30.2 °F in English and 30,2 °F in Portuguese. Restoring Celsius retained the original value. Synthetic inputs only, without a vehicle connection.
