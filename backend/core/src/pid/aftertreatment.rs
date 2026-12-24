@@ -2,6 +2,7 @@
 //! Acquisition must establish vehicle, profile, protocol and session provenance.
 
 use crate::isotp::{parse_elm_classic_can_reply, CanId, IsoTpError};
+use crate::response::{is_explicit_no_data, prepare_can_reply, CanAdapterError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RegenerationType {
@@ -133,6 +134,12 @@ pub enum AftertreatmentError {
     UnsupportedPid(u8),
     #[error(transparent)]
     Transport(#[from] IsoTpError),
+    #[error(transparent)]
+    Adapter(#[from] CanAdapterError),
+    #[error("The adapter reported no aftertreatment data")]
+    NoData,
+    #[error("ECU {ecu:?} refused service 01 with NRC {code:#04x}")]
+    NegativeResponse { ecu: CanId, code: u8 },
     #[error("Invalid aftertreatment payload from {0:?}")]
     InvalidPayload(CanId),
     #[error("Unverified support or status bits from {0:?}")]
@@ -366,9 +373,19 @@ fn decode_batch(
     raw: &str,
     decode: impl Fn(CanId, &[u8]) -> Result<AftertreatmentData, AftertreatmentError>,
 ) -> Result<Vec<AftertreatmentReading>, AftertreatmentError> {
-    parse_elm_classic_can_reply(raw)?
+    let raw = prepare_can_reply::<AftertreatmentError>(raw)?;
+    if is_explicit_no_data(&raw) {
+        return Err(AftertreatmentError::NoData);
+    }
+    parse_elm_classic_can_reply(&raw)?
         .into_iter()
         .map(|reply| {
+            if let [0x7F, 0x01, code] = reply.payload.as_slice() {
+                return Err(AftertreatmentError::NegativeResponse {
+                    ecu: reply.ecu,
+                    code: *code,
+                });
+            }
             let [0x41, actual, data @ ..] = reply.payload.as_slice() else {
                 return Err(AftertreatmentError::InvalidPayload(reply.ecu));
             };

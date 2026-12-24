@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The type of command to send via OBD
-#[derive(Serialize, Deserialize, Debug, PartialEq, Default)]
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, Eq, Hash, PartialEq, Default)]
 pub(crate) enum CommandType {
     /// Regular PID command, e.g 010C
     PIDCommand,
@@ -168,21 +168,57 @@ impl Command {
     /// as a string.
     /// This is the simplest and most correct way to get a `Command` struct's "command"
     pub fn as_string(&self) -> String {
-        match String::from_utf8(self.as_bytes()) {
-            Ok(string) => string,
-            Err(err) => panic!("UTF-8 error converting command to string. {err}"),
-        }
+        String::from_utf8_lossy(self.as_slice()).into_owned()
     }
 
     /// Get the occupied command field content as a Vector of bytes.
     /// e.g: if at_command is in use, return it as Vec<u8>
     pub fn as_bytes(&self) -> Vec<u8> {
+        self.as_slice().to_vec()
+    }
+
+    pub(crate) fn as_slice(&self) -> &[u8] {
         match self.command_type() {
-            CommandType::PIDCommand => self.get_pid().to_vec(),
-            CommandType::ATCommand => self.get_at().to_vec(),
-            CommandType::ServiceQuery => self.get_svc().to_vec(),
-            CommandType::Arbitrary => self.get_msg().as_bytes().to_vec(),
-            _ => Vec::new(),
+            CommandType::PIDCommand => &self.pid_command,
+            CommandType::ATCommand => self.at_command,
+            CommandType::ServiceQuery => &self.svc_command,
+            CommandType::Arbitrary => self.arbitrary_message.as_bytes(),
+            CommandType::Default => &[],
+        }
+    }
+
+    /// Fixed read formats. Each client can restrict the accepted modes further.
+    pub fn is_parameter_read(bytes: &[u8]) -> bool {
+        match bytes {
+            [b'0', b'1' | b'9', _, _] | [b'2', b'2', _, _, _, _] => {
+                bytes[2..].iter().all(u8::is_ascii_hexdigit)
+            }
+            _ => false,
+        }
+    }
+
+    /// Check the final bytes, including values replaced through a setter.
+    /// Generic commands cannot reconfigure the adapter.
+    pub(crate) fn allowed_for_dispatch(&self) -> bool {
+        let bytes = self.as_slice();
+        match self.command_type {
+            CommandType::PIDCommand => Self::is_parameter_read(bytes),
+            CommandType::ServiceQuery => matches!(bytes, b"03" | b"06" | b"07" | b"0A"),
+            CommandType::ATCommand => matches!(
+                bytes,
+                b"ATI"
+                    | b"ATZ"
+                    | b"ATE0"
+                    | b"ATL0"
+                    | b"ATH1"
+                    | b"AT DP"
+                    | b"AT DPN"
+                    | [b'A', b'T', b'S', b'P', b'0'..=b'9']
+            ),
+            CommandType::Arbitrary => {
+                Self::is_parameter_read(bytes) || matches!(bytes, b"ATI" | b"03" | b"07" | b"0A")
+            }
+            CommandType::Default => false,
         }
     }
 
@@ -202,5 +238,30 @@ mod tests {
 
         assert_eq!(command.command_type(), &CommandType::Arbitrary);
         assert_eq!(command.as_string(), "22F40D");
+    }
+
+    #[test]
+    fn allowlist_checks_final_bytes_and_distinguishes_adapter_setup() {
+        let mut service = Command::new_svc(b"03");
+        assert!(service.allowed_for_dispatch());
+        service.set_svc(b"04");
+        assert!(!service.allowed_for_dispatch());
+        let mut pid = Command::new_pid(b"0902");
+        assert!(pid.allowed_for_dispatch());
+        pid.set_pid(b"01\xFF\x80");
+        assert!(!pid.allowed_for_dispatch());
+        assert_eq!(pid.as_string(), "01\u{fffd}\u{fffd}");
+        for read in ["010c", "0902", "03", "07", "0A", "ATI", "22F40d"] {
+            assert!(Command::new_arb(read).allowed_for_dispatch());
+        }
+        for setup in [
+            "ATZ", "ATE0", "ATL0", "ATH1", "ATSP0", "ATSP9", "AT DP", "AT DPN",
+        ] {
+            assert!(Command::new_at(setup.as_bytes()).allowed_for_dispatch());
+            assert!(!Command::new_arb(setup).allowed_for_dispatch());
+        }
+        let mut setup = Command::new_at(b"ATI");
+        assert!(setup.set_at(b"ATSPX"));
+        assert!(!setup.allowed_for_dispatch());
     }
 }

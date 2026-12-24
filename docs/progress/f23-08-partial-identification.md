@@ -1,5 +1,7 @@
 # F23.08 — Partial vehicle identification
 
+[Português (Portugal)](f23-08-partial-identification.pt-PT.md)
+
 IN_PROGRESS · [#161](https://github.com/croquete1/obdium/issues/161) · [#168](https://github.com/croquete1/obdium/pull/168)
 
 A completed scan can lack a planned readiness read after a capability recheck.

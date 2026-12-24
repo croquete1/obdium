@@ -53,23 +53,20 @@ msgstr "Mais antigo"
 msgid "Newest"
 msgstr "Mais recente"
 
-msgid "Select DTC category"
-msgstr "Selecionar categoria de DTC"
-
 msgid "Confirmed"
-msgstr "Confirmado"
+msgstr "Confirmados"
 
 msgid "Pending"
-msgstr "Pendente"
+msgstr "Pendentes"
 
 msgid "Permanent"
-msgstr "Permanente"
+msgstr "Permanentes"
 
 msgid "DTC category"
-msgstr "Categoria de DTC"
+msgstr "Categoria de códigos de avaria"
 
 msgid "Read selected DTC category once"
-msgstr "Ler uma vez a categoria de DTC selecionada"
+msgstr "Ler uma vez a categoria selecionada"
 
 msgid "Read readiness once"
 msgstr "Ler o estado de prontidão uma vez"
@@ -83,8 +80,38 @@ msgstr "A leitura do VIN é explícita e o resultado permanece apenas nesta sess
 msgid "Read VIN once"
 msgstr "Ler o VIN uma vez"
 
-msgid "No VIN data reported by the adapter"
-msgstr "O adaptador não comunicou dados de VIN"
+msgid "Offline VIN inspection"
+msgstr "Verificação local do VIN"
+
+msgid "Check the VIN segments without a vehicle or database. The check digit depends on the market and cannot confirm the vehicle’s identity."
+msgstr "Consulte os segmentos do VIN sem ligação ao veículo ou à base de dados. O dígito de controlo depende do mercado e não comprova a identidade do veículo."
+
+msgid "Manual VIN (17 characters)"
+msgstr "VIN introduzido manualmente (17 caracteres)"
+
+msgid "Check VIN"
+msgstr "Verificar VIN"
+
+msgid "Clear input"
+msgstr "Limpar campo"
+
+msgid "VIN changed. Check it again."
+msgstr "O VIN foi alterado. Verifique-o novamente."
+
+msgid "Enter a 17-character VIN."
+msgstr "Introduza um VIN com 17 caracteres."
+
+msgid "Use digits and letters A to Z, excluding I, O and Q."
+msgstr "Utilize algarismos e letras de A a Z, exceto I, O e Q."
+
+msgid "Check digit matches ({})."
+msgstr "O dígito de controlo coincide ({})."
+
+msgid "Check digit differs. Expected {}, entered {}."
+msgstr "Dígito de controlo diferente. Esperado {}, introduzido {}."
+
+msgid "NO DATA — the adapter returned no VIN data"
+msgstr "NO DATA — o adaptador não devolveu dados do VIN"
 
 msgid "No VIN read in this session"
 msgstr "Ainda não foi lido qualquer VIN nesta sessão"
@@ -120,10 +147,10 @@ msgid "Recorded diagnostic trouble codes"
 msgstr "Códigos de avaria registados"
 
 msgid "Select a DTC category"
-msgstr "Selecionar uma categoria de DTC"
+msgstr "Selecionar categoria de avaria"
 
 msgid "Recorded DTC category"
-msgstr "Categoria de DTC registada"
+msgstr "Categoria dos códigos de avaria registados"
 
 msgid "End synthetic demo"
 msgstr "Terminar demonstração sintética"
@@ -173,8 +200,8 @@ msgstr "Importar preferências da versão anterior…"
 msgid "Offline recording summary"
 msgstr "Resumo da gravação offline"
 
-msgid "Imported recordings are offline evidence only. This preview does not replay them or send vehicle commands."
-msgstr "As gravações importadas são apenas evidência offline. Esta pré-visualização não as reproduz nem envia comandos ao veículo."
+msgid "Replay is local and read-only. It does not open an adapter. Each PID advances independently; no global recording chronology is reconstructed."
+msgstr "A reprodução é local e apenas de leitura. Não abre um adaptador. Cada PID avança de forma independente; não é reconstruída uma cronologia global da gravação."
 
 msgid "Import request recording…"
 msgstr "Importar gravação de pedidos…"
@@ -182,11 +209,14 @@ msgstr "Importar gravação de pedidos…"
 msgid "No recording imported"
 msgstr "Nenhuma gravação importada"
 
-msgid "Recording summary imported. Offline only; replay is disabled."
-msgstr "Resumo da gravação importado. Apenas para consulta offline. A reprodução está desativada."
+msgid "Loading the selected recording offline"
+msgstr "A carregar a gravação selecionada em modo offline"
 
-msgid "Recording summary imported; an incomplete final entry was skipped."
-msgstr "Resumo da gravação importado. O último registo estava incompleto e foi ignorado."
+msgid "Recording loaded for offline replay"
+msgstr "Gravação carregada para reprodução offline"
+
+msgid "Recording loaded for offline replay. The incomplete final entry was skipped."
+msgstr "Gravação carregada para reprodução offline. O último registo estava incompleto e foi ignorado."
 
 msgid "The recording exceeds the 16 MiB import limit"
 msgstr "A gravação excede o limite de importação de 16 MiB"
@@ -197,6 +227,74 @@ msgstr "A gravação é inválida ou usa um formato não suportado"
 msgid "The selected recording could not be read"
 msgstr "Não foi possível ler a gravação selecionada"
 
+msgid "Select a recorded Mode 01 PID"
+msgstr "Selecionar um PID Mode 01 gravado"
+
+msgid "Replay a recorded Mode 01 response"
+msgstr "Reproduzir uma resposta gravada de Mode 01"
+
+msgid "Recorded live PID"
+msgstr "PID de leitura gravado"
+
+msgid "Read next recorded response"
+msgstr "Ler a resposta gravada seguinte"
+
+msgid "Recorded response for"
+msgstr "Resposta gravada para"
+
+msgid "Offline replay ready. PID response streams advance independently."
+msgstr "Reprodução offline pronta. Os fluxos de resposta PID avançam de forma independente."
+
+msgid "Reading the next recorded response"
+msgstr "A ler a resposta gravada seguinte"
+
+msgid "Recorded response available. The response came from the file; replay made no vehicle request."
+msgstr "Resposta gravada disponível. A resposta veio do ficheiro; a reprodução não enviou pedidos ao veículo."
+
+msgid "No response is recorded for this PID"
+msgstr "Não existe resposta gravada para este PID"
+
+msgid "End of this PID response stream"
+msgstr "Fim do fluxo de respostas deste PID"
+
+msgid "The recorded response is invalid or too large to display"
+msgstr "A resposta gravada é inválida ou demasiado grande para mostrar"
+
+msgid "The recording reports BUFFER FULL. The incomplete response was discarded."
+msgstr "A gravação indica BUFFER FULL. A resposta incompleta foi descartada."
+
+msgid "The recording reports an adapter reset. The response was discarded."
+msgstr "A gravação indica que o adaptador reiniciou. A resposta foi descartada."
+
+msgid "The recording reports a busy vehicle bus (BUS BUSY)."
+msgstr "A gravação indica que o barramento do veículo estava ocupado (BUS BUSY)."
+
+msgid "The recording reports a vehicle bus error (BUS ERROR)."
+msgstr "A gravação indica uma falha no barramento do veículo (BUS ERROR)."
+
+msgid "The recording reports a CAN communication error (CAN ERROR)."
+msgstr "A gravação indica uma falha de comunicação CAN (CAN ERROR)."
+
+msgid "The recording contains invalid data (DATA ERROR)."
+msgstr "A gravação contém dados inválidos (DATA ERROR)."
+
+msgid "The recording reports a CAN reception error (RX ERROR)."
+msgstr "A gravação indica uma falha de receção CAN (RX ERROR)."
+
+msgid "The recording reports an electrical feedback error (FB ERROR)."
+msgstr "A gravação indica uma falha no sinal de retorno elétrico (FB ERROR)."
+
+msgid "The recorded operation was interrupted (STOPPED)."
+msgstr "A operação gravada foi interrompida (STOPPED)."
+
+msgid "The adapter could not establish a protocol in this recording (UNABLE TO CONNECT)."
+msgstr "O adaptador não conseguiu estabelecer um protocolo nesta gravação (UNABLE TO CONNECT)."
+
+msgid "Offline replay worker is unavailable"
+msgstr "Serviço de reprodução offline indisponível"
+
+msgid "JSON preferences"
+msgstr "Preferências em JSON"
 
 
 msgid "Entries"
@@ -492,13 +590,13 @@ msgid "Probe capabilities again before another read"
 msgstr "Verifique novamente as capacidades antes de efetuar outra leitura"
 
 msgid "Confirmed DTCs — observed responses"
-msgstr "DTCs confirmados — respostas observadas"
+msgstr "Códigos de avaria confirmados — respostas observadas"
 
 msgid "Pending DTCs — observed responses"
-msgstr "DTCs pendentes — respostas observadas"
+msgstr "Códigos de avaria pendentes — respostas observadas"
 
 msgid "Permanent DTCs — observed responses"
-msgstr "DTCs permanentes — respostas observadas"
+msgstr "Códigos de avaria permanentes — respostas observadas"
 
 msgid "No validated ECU replies"
 msgstr "Não foi validada nenhuma resposta de ECU"
@@ -600,7 +698,7 @@ msgid "OBSERVED MODE 01 PID 01 — per-ECU readiness; not a vehicle-wide guarant
 msgstr "OBSERVADO MODE 01 PID 01 — prontidão por ECU; não é uma garantia para todo o veículo"
 
 msgid "NO DATA — the adapter returned no readiness response"
-msgstr "SEM DADOS — o adaptador não devolveu resposta de prontidão"
+msgstr "NO DATA — o adaptador não devolveu resposta de prontidão"
 
 msgid "UNSUPPORTED — no probed ECU advertised PID 01; no request was sent"
 msgstr "NÃO SUPORTADO — nenhuma ECU sondada anunciou suporte para o PID 01; não foi enviado qualquer pedido"
@@ -809,6 +907,12 @@ msgstr "Ocultar painel de ligação"
 msgid "Diagnostic workspace"
 msgstr "Bancada de diagnóstico"
 
+msgid "Main navigation"
+msgstr "Navegação principal"
+
+msgid "Main content"
+msgstr "Conteúdo principal"
+
 msgid "Appearance"
 msgstr "Aspeto"
 
@@ -851,8 +955,8 @@ msgstr "Indique a fonte ou referência desta definição."
 msgid "ECU responses observed"
 msgstr "Respostas de ECU observadas"
 
-msgid "Adapter reported no data"
-msgstr "O adaptador indicou ausência de dados"
+msgid "NO DATA — the adapter returned no data for this custom PID"
+msgstr "NO DATA — o adaptador não devolveu dados para este PID personalizado"
 
 msgid "No ECU replied"
 msgstr "Nenhuma ECU respondeu"
@@ -1199,8 +1303,8 @@ msgstr "CAN 29 bits 500 kbit/s"
 msgid "CAN 29-bit 250k"
 msgstr "CAN 29 bits 250 kbit/s"
 
-msgid "Partial summary. The last line is incomplete. OEM analysis is unavailable."
-msgstr "Resumo parcial. A última linha está incompleta. A análise OEM está indisponível."
+msgid "Partial summary. The last line is incomplete. Freeze frames and OEM analysis are unavailable."
+msgstr "Resumo parcial. A última linha está incompleta. Os quadros congelados e a análise OEM estão indisponíveis."
 
 msgid "Close recording"
 msgstr "Fechar gravação"
@@ -1262,3 +1366,42 @@ msgstr "Sessão encerrada."
 
 msgid "{} returned a negative response for DTC service {} (NRC {}). No DTC result is current. No automatic retry."
 msgstr "{} respondeu negativamente ao serviço DTC {} (NRC {}). Não há resultados DTC atuais. Não há nova tentativa automática."
+
+msgid "Entry {}: unverified freeze-frame request or reply"
+msgstr "Registo {}: pedido ou resposta de quadro congelado por validar"
+
+msgid "Entry {} · Frame 0x{} · {} · {}"
+msgstr "Registo {} · Quadro 0x{} · {} · {}"
+
+msgid "No associated code"
+msgstr "Sem código associado"
+
+msgid "Recorded freeze frames (CAN) · Historical evidence only"
+msgstr "Quadros congelados gravados (CAN) · Apenas dados históricos"
+
+msgid "Partial view. Further entries exceed the 32-row limit."
+msgstr "Vista parcial. Os registos seguintes excedem o limite de 32 linhas."
+
+msgid "Entry {} · Frame 0x{} · Empty recorded response"
+msgstr "Registo {} · Quadro 0x{} · Resposta gravada vazia"
+
+msgid "Legacy"
+msgstr "Protocolo antigo"
+
+msgid "Entry {} · Empty recorded response"
+msgstr "Registo {} · Resposta gravada vazia"
+
+msgid "Entry {} · Adapter reported NO DATA"
+msgstr "Registo {} · O adaptador indicou NO DATA"
+
+msgid "Entry {} · {} · {} · Raw bytes {}"
+msgstr "Registo {} · {} · {} · Bytes originais {}"
+
+msgid "Source not recorded"
+msgstr "Origem não registada"
+
+msgid "Negative response NRC 0x{}"
+msgstr "Resposta negativa NRC 0x{}"
+
+msgid "Unverified ECU scale"
+msgstr "Escala da ECU por confirmar"

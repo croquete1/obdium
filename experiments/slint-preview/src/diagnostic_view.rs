@@ -60,11 +60,20 @@ pub(crate) struct CapabilitySupportRow {
     pub status: CapabilitySupportStatus,
 }
 
+pub(crate) fn can_source(id: CanId) -> EcuSource {
+    match id {
+        CanId::Standard(id) => EcuSource::Can11(id),
+        CanId::Extended(id) => EcuSource::Can29(id),
+    }
+}
+
+pub(crate) const LEGACY_PREFIX: &str = "Legacy ";
+
 pub(crate) fn source_text(source: EcuSource) -> String {
     match source {
         EcuSource::Can11(id) => format!("CAN {id:03X}"),
         EcuSource::Can29(id) => format!("CAN {id:08X}"),
-        EcuSource::Legacy(id) => format!("Legacy {id:02X}"),
+        EcuSource::Legacy(id) => format!("{LEGACY_PREFIX}{id:02X}"),
     }
 }
 
@@ -172,10 +181,7 @@ pub(crate) fn dtc_display_rows(read: &DtcRead) -> Vec<DtcDisplayRow> {
         });
     }
     for reply in &read.replies {
-        let source = match reply.ecu {
-            CanId::Standard(id) => EcuSource::Can11(id),
-            CanId::Extended(id) => EcuSource::Can29(id),
-        };
+        let source = can_source(reply.ecu);
         if reply.codes.is_empty() {
             rows.push(DtcDisplayRow {
                 source: source_text(source),
@@ -1460,6 +1466,67 @@ mod tests {
         assert_eq!(temperature_chart.series[0].maximum, "212.0");
         assert_eq!(temperature_chart.series[0].latest, "212.0");
         assert_eq!(temperature_chart.series[0].unit, "°F");
+    }
+
+    #[test]
+    fn intake_air_temperature_honors_fahrenheit_rows_and_chart() {
+        let mut preferences = UnitPreferences::default();
+        preferences.set_temp(Unit::Fahrenheit);
+        let intake_air_sample = |value| LiveRead {
+            pid: LivePid::IntakeAirTemperature,
+            readings: vec![EcuLiveReading {
+                source: EcuSource::Can11(0x7E8),
+                value: Scalar::new(value, Unit::Celsius, None),
+                payload: Vec::new(),
+            }],
+            missing_sources: vec![EcuSource::Can11(0x7E9)],
+        };
+
+        let twenty_celsius = intake_air_sample(20.0);
+        let twenty_rows = live_display_rows(&twenty_celsius, preferences);
+        assert_eq!(twenty_rows.len(), 2);
+        assert_eq!(twenty_rows[0].kind, LiveDisplayKind::Value);
+        assert_eq!(twenty_rows[0].source, "CAN 7E8");
+        assert_eq!(twenty_rows[0].value, "68");
+        assert_eq!(twenty_rows[0].unit, "°F");
+        assert_eq!(twenty_rows[1].kind, LiveDisplayKind::NoReply);
+        assert_eq!(twenty_rows[1].source, "CAN 7E9");
+        assert_eq!(twenty_celsius.readings[0].value.value, 20.0);
+        assert_eq!(twenty_celsius.readings[0].value.unit, Unit::Celsius);
+
+        let zero_celsius = intake_air_sample(0.0);
+        let zero_rows = live_display_rows(&zero_celsius, preferences);
+        assert_eq!(zero_rows[0].kind, LiveDisplayKind::Value);
+        assert_eq!(zero_rows[0].value, "32");
+        assert_eq!(zero_rows[0].unit, "°F");
+
+        let start = std::time::Instant::now();
+        let mut history = LiveHistory::default();
+        history.record(&zero_celsius, start);
+        history.record(&twenty_celsius, start + std::time::Duration::from_secs(1));
+
+        let samples: Vec<_> = history
+            .series_for(LivePid::IntakeAirTemperature)
+            .next()
+            .expect("IAT history exists")
+            .samples()
+            .map(|sample| (sample.value, sample.unit))
+            .collect();
+        assert_eq!(samples, [(0.0, Unit::Celsius), (20.0, Unit::Celsius)]);
+
+        let chart = observed_live_chart(
+            &history,
+            Some(LivePid::IntakeAirTemperature),
+            start + std::time::Duration::from_secs(2),
+            preferences,
+        );
+        assert_eq!(chart.instruction, LiveChartInstruction::TrendAvailable);
+        assert!(!chart.conversion_failed);
+        assert_eq!(chart.series.len(), 1);
+        assert_eq!(chart.series[0].minimum, "32.0");
+        assert_eq!(chart.series[0].maximum, "68.0");
+        assert_eq!(chart.series[0].latest, "68.0");
+        assert_eq!(chart.series[0].unit, "°F");
     }
 
     #[test]

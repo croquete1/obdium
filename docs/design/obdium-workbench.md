@@ -1,5 +1,7 @@
 # OBDium — bancada técnica nativa
 
+[English](obdium-workbench.en.md)
+
 Estado: **IN_PROGRESS (candidata)**, F22.06 / #26. Direção visual escolhida pelo mantenedor em 02/12/2026: proposta C (bancada técnica), navegação compacta da A, cores próprias, painel de ligação recolhível. Sem estética de dashboard web genérico.
 
 ## Identidade e componentes

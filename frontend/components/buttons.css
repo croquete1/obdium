@@ -38,6 +38,11 @@
   background-color: #1d1d1d;
 }
 
+#view-dtcs button.btn:focus-visible {
+  outline: 2px solid #f7f3ff;
+  outline-offset: 3px;
+}
+
 .btn:disabled {
   background-color: #252525;
   color: #aaa;

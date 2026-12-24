@@ -3,13 +3,15 @@ mod oem_profiles;
 mod ports;
 mod preferences;
 mod recording;
+mod replay_worker;
+mod vin_view;
 mod visual_evidence;
 
 use obdium::adapter_connection::{DtcRead, NativeReadError};
 use obdium::adapter_discovery::{ConnectionTarget, SerialPortInventory};
 use obdium::capability_cache::{CacheComparison, CapabilityCache};
 use obdium::custom_pid::{CustomPidDefinition, CustomPidDefinitionError};
-use obdium::diagnostic_session::vehicle_scan::{ScanState, VehicleScan};
+use obdium::diagnostic_session::vehicle_scan::{ScanReport, ScanState, VehicleScan};
 use obdium::diagnostic_session::{
     AdapterFailureKind, DiagnosticSession, DiagnosticSessionError, DiagnosticSessionFailure,
     DiagnosticSessionNotice, DiagnosticSessionPhase,
@@ -22,10 +24,11 @@ use obdium::preview_services::{session, worker};
 use obdium::readiness::{ReadinessRead, ReadinessReadStatus};
 use obdium::scalar::UnitPreferences;
 use obdium::vin_transaction::VinReadStatus;
-use obdium::{RuntimePaths, OBD};
+use obdium::{ReplayError, RuntimePaths, OBD};
 use ports::{format_names, prepare_target, selection_number, PortScan, PortScanError, ScanPoll};
 use preferences::{PreferencesError, PreferencesStore, UiLanguage};
-use recording::{RecordingImportError, RecordingSummary};
+use recording::RecordingSummary;
+use replay_worker::{ReplayEvent, ReplaySubmitError, ReplayWorker};
 use session::{Permit, PreviewSession, SampleDisplay};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
@@ -35,6 +38,15 @@ use std::rc::Rc;
 use std::sync::mpsc::{TryRecvError, TrySendError};
 use std::time::{Duration, Instant};
 use worker::{Completion, DemoWorker};
+
+const REPLAY_LIVE_PIDS: [LivePid; 6] = [
+    LivePid::EngineLoad,
+    LivePid::CoolantTemperature,
+    LivePid::EngineSpeed,
+    LivePid::VehicleSpeed,
+    LivePid::IntakeAirTemperature,
+    LivePid::ThrottlePosition,
+];
 
 slint::include_modules!();
 
@@ -123,6 +135,27 @@ fn refresh_live_pid_names(ui: &PreviewWindow, pids: &[LivePid]) {
             .map(|pid| localized_live_pid_name(ui, pid)),
     );
     ui.set_live_names(ModelRc::new(VecModel::from(names)));
+}
+
+fn refresh_recording_replay_names(ui: &PreviewWindow) {
+    let mut names = vec![ui.get_recording_replay_pid_select_label()];
+    names.extend(
+        REPLAY_LIVE_PIDS
+            .iter()
+            .copied()
+            .map(|pid| localized_live_pid_name(ui, pid)),
+    );
+    ui.set_recording_replay_names(ModelRc::new(VecModel::from(names)));
+    if !(0..=REPLAY_LIVE_PIDS.len() as i32).contains(&ui.get_recording_replay_index()) {
+        ui.set_recording_replay_index(0);
+    }
+}
+
+fn replay_live_pid(index: i32) -> Option<LivePid> {
+    usize::try_from(index)
+        .ok()
+        .and_then(|index| index.checked_sub(1))
+        .and_then(|index| REPLAY_LIVE_PIDS.get(index).copied())
 }
 
 fn model_string_at(model: &ModelRc<SharedString>, index: usize) -> Option<String> {
@@ -232,6 +265,14 @@ fn language_load_status(error: PreferencesError) -> UiStatus {
 }
 
 fn configure_measurements(ui: &PreviewWindow) {
+    ui.on_source_label(|source, prefix| {
+        if let Some(address) = source.strip_prefix(diagnostic_view::LEGACY_PREFIX) {
+            if address.len() == 2 && address.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return format!("{prefix} {address}").into();
+            }
+        }
+        source
+    });
     ui.on_measurement_text(|text, index| {
         if UiLanguage::from_index(index) == Some(UiLanguage::PortuguesePortugal) {
             // OEM units can contain punctuation. Only localize the numeric prefix.
@@ -256,6 +297,38 @@ fn verify_bundled_translation(
         UiLanguage::PortuguesePortugal => ("-2,50", "Comprimento da resposta não verificado"),
         UiLanguage::English => ("-2.50", "Response length not verified"),
     };
+    let mut recorded = RecordedFrame {
+        entry: "3".into(),
+        frame: "0A".into(),
+        source: "CAN 7E8".into(),
+        ..Default::default()
+    };
+    let (frame_label, absent) = match language {
+        UiLanguage::PortuguesePortugal => (
+            "Registo 3 · Quadro 0x0A · CAN 7E8 · ",
+            "Sem código associado",
+        ),
+        UiLanguage::English => ("Entry 3 · Frame 0x0A · CAN 7E8 · ", "No associated code"),
+    };
+    for (code, expected) in [("P0300", "P0300"), ("", absent)] {
+        recorded.code = code.into();
+        if ui.invoke_recorded_frame_text(recorded.clone()).as_str()
+            != format!("{frame_label}{expected}")
+        {
+            return Err(io::Error::other("Recorded frame translation failed"));
+        }
+    }
+    recorded.pid = CapabilityPidName::EngineSpeed;
+    recorded.value = "1726.25".into();
+    recorded.unit = "RPM".into();
+    let rpm = match language {
+        UiLanguage::PortuguesePortugal => "Rotação do motor: 1726,25 RPM",
+        UiLanguage::English => "Engine speed: 1726.25 RPM",
+    };
+    if ui.invoke_recorded_frame_text(recorded).as_str() != format!("{frame_label}{rpm}") {
+        return Err(io::Error::other("Recorded measurement translation failed"));
+    }
+    verify_recorded_units(ui, language)?;
     let raw_label = match language {
         UiLanguage::PortuguesePortugal => "bruto",
         UiLanguage::English => "raw",
@@ -415,6 +488,118 @@ fn verify_protocol_translations(ui: &PreviewWindow) -> io::Result<()> {
     Ok(())
 }
 
+fn verify_restore_confirmation(ui: &PreviewWindow) -> io::Result<()> {
+    ui.invoke_prepare_visual_evidence(6, 0, true, true, false);
+    ui.set_restore_preferences_confirmed(true);
+    ui.invoke_prepare_visual_evidence(1, 0, true, true, false);
+    if ui.get_restore_preferences_confirmed() {
+        return Err(io::Error::other("Restore confirmation survived navigation"));
+    }
+    ui.set_restore_preferences_confirmed(true);
+    ui.invoke_import_preferences();
+    if ui.get_restore_preferences_confirmed() {
+        return Err(io::Error::other(
+            "Restore confirmation survived import request",
+        ));
+    }
+    Ok(())
+}
+
+fn smoke_intake_replay() -> io::Result<ReplayRow> {
+    use obdium::replay::{
+        RecordedLiveOutcome, RecordedLiveRead, RecordedLiveReply, RecordedLiveValue,
+    };
+    use obdium::scalar::{Scalar, Unit};
+    let pid = LivePid::IntakeAirTemperature;
+    let read = RecordedLiveRead {
+        entry: 4,
+        pid,
+        outcome: RecordedLiveOutcome::Replies(vec![RecordedLiveReply {
+            source: Some(obdium::isotp::CanId::Standard(0x7E9)),
+            payload: vec![0x41, 0x0F, 0x27],
+            value: RecordedLiveValue::Measurement(Scalar {
+                value: -1.0,
+                unit: Unit::Celsius,
+            }),
+        }]),
+    };
+    recording::replay_rows(pid, read)
+        .map_err(io::Error::other)?
+        .pop()
+        .ok_or_else(|| io::Error::other("Missing recorded intake temperature"))
+}
+
+fn verify_recorded_units(ui: &PreviewWindow, language: UiLanguage) -> io::Result<()> {
+    use obdium::scalar::Unit;
+    let entries: Vec<recording::RecordingEntry> = serde_json::from_str(
+        r#"[
+        {"request":"020D01","request_type":"Arbitrary","response":"7E8 04 42 0D 01 64"},
+        {"request":"020501","request_type":"Arbitrary","response":"7E8 04 42 05 01 29"},
+        {"request":"020F01","request_type":"Arbitrary","response":"7E9 04 42 0F 01 27"}
+    ]"#,
+    )?;
+    let (rows, limited) = recording::recorded_frames(&entries);
+    let [speed, temperature, intake] = rows.as_slice() else {
+        return Err(io::Error::other("Missing recorded unit fixtures"));
+    };
+    let (mph, fahrenheit) = match language {
+        UiLanguage::PortuguesePortugal => (
+            "Velocidade do veículo: 62,14 mph",
+            "Temperatura do líquido de refrigeração: 33,8 °F",
+        ),
+        UiLanguage::English => ("Vehicle speed: 62.14 mph", "Coolant temperature: 33.8 °F"),
+    };
+    let (intake_f, replay_f) = match language {
+        UiLanguage::PortuguesePortugal => (
+            "Temperatura do ar de admissão: 30,2 °F",
+            "Registo 4 · CAN 7E9 · 30,2 °F · Bytes originais 41 0F 27",
+        ),
+        UiLanguage::English => (
+            "Intake air temperature: 30.2 °F",
+            "Entry 4 · CAN 7E9 · 30.2 °F · Raw bytes 41 0F 27",
+        ),
+    };
+    let replay = smoke_intake_replay()?;
+    let mut preferences = UnitPreferences::default();
+    preferences.set_speed(Unit::MilesPerHour);
+    apply_recorded_units(ui, preferences);
+    if limited
+        || !ui.invoke_recorded_frame_text(speed.clone()).ends_with(mph)
+        || !ui
+            .invoke_recorded_frame_text(temperature.clone())
+            .ends_with("1 °C")
+    {
+        return Err(io::Error::other("Recorded speed preference failed"));
+    }
+    preferences.set_temp(Unit::Fahrenheit);
+    apply_recorded_units(ui, preferences);
+    if !ui
+        .invoke_recorded_frame_text(temperature.clone())
+        .ends_with(fahrenheit)
+        || !ui
+            .invoke_recorded_frame_text(intake.clone())
+            .ends_with(intake_f)
+        || ui.invoke_replay_row_text(replay.clone()) != replay_f
+    {
+        return Err(io::Error::other("Recorded temperature preference failed"));
+    }
+    apply_recorded_units(ui, UnitPreferences::default());
+    if !ui
+        .invoke_recorded_frame_text(speed.clone())
+        .ends_with("100 km/h")
+        || !ui
+            .invoke_recorded_frame_text(temperature.clone())
+            .ends_with("1 °C")
+        || !ui
+            .invoke_recorded_frame_text(intake.clone())
+            .ends_with("-1 °C")
+        || !ui.invoke_replay_row_text(replay).contains(" · -1 °C · ")
+    {
+        return Err(io::Error::other("Recorded unit restore failed"));
+    }
+    Ok(())
+}
+
 fn verify_preference_translations(ui: &PreviewWindow) -> io::Result<()> {
     ui.set_preference_summary(PreferenceSummary {
         loaded: true,
@@ -547,6 +732,19 @@ fn verify_offline_coverage(ui: &PreviewWindow) -> io::Result<()> {
         if ui.get_offline_coverage_text().as_str() != expected {
             return Err(io::Error::other("Offline coverage translation failed"));
         }
+        let origin = match language {
+            UiLanguage::PortuguesePortugal => "Protocolo antigo 0A",
+            UiLanguage::English => "Legacy 0A",
+        };
+        let heading = oem_profiles::row(OemRowKind::EcuHeading, "Legacy 0A", "");
+        let measurement = oem_profiles::measurement_row(OemRowKind::Value, "Legacy 0A", "42", "V");
+        if scan_measurement_label(ui, "MAP", "Legacy 0A") != format!("MAP | {origin}")
+            || scan_measurement_label(ui, "MAP", "") != "MAP"
+            || ui.invoke_oem_row_text(heading).as_str() != format!("ECU {origin}")
+            || ui.invoke_oem_row_text(measurement).as_str() != "Legacy 0A: 42 V"
+        {
+            return Err(io::Error::other("OEM origin or measurement label changed"));
+        }
         for (error, pt, en) in [
             (
                 RegistryError::InvalidSoftware,
@@ -571,6 +769,10 @@ fn verify_offline_coverage(ui: &PreviewWindow) -> io::Result<()> {
             };
             if ui.invoke_oem_row_text(row).as_str() != format!("CAN 7E9 | {reason}") {
                 return Err(io::Error::other("Software evidence translation failed"));
+            }
+            let legacy = oem_profiles::profile_row(EcuSource::Legacy(0x0A), Err(&error));
+            if ui.invoke_oem_row_text(legacy).as_str() != format!("{origin} | {reason}") {
+                return Err(io::Error::other("Legacy OEM origin translation failed"));
             }
         }
     }
@@ -732,6 +934,83 @@ fn verify_forget_status_translations(ui: &PreviewWindow) -> io::Result<()> {
     Ok(())
 }
 
+fn verify_no_data_messages(ui: &PreviewWindow) -> Result<(), io::Error> {
+    let ecu = obdium::pid_support::EcuSource::Can11(0x7e8);
+    let report = ScanReport {
+        vin_status: Some(VinReadStatus::NoData),
+        missing_vin_sources: vec![ecu],
+        readiness: Some(ReadinessRead {
+            status: ReadinessReadStatus::NoData,
+            replies: Vec::new(),
+            missing_sources: vec![ecu],
+            unsupported_sources: Vec::new(),
+        }),
+        ..ScanReport::default()
+    };
+    let mut groups = EcuGroups::default();
+    groups.add_response_statuses(&report);
+    ui.set_vehicle_scan_rows(ModelRc::new(VecModel::from(groups.into_rows())));
+    ui.set_vin_result_present(true);
+    ui.set_vin_no_data(true);
+    ui.set_custom_pid_display_status_key(CustomPidDisplayStatus::AdapterNoData);
+    for (language, vin, pid, readiness, missing_vin, missing_readiness) in [
+        (
+            UiLanguage::English,
+            "NO DATA — the adapter returned no VIN data",
+            "NO DATA — the adapter returned no data for this custom PID",
+            "NO DATA — the adapter returned no readiness response",
+            "CAN 7E8: no VIN reply",
+            "CAN 7E8: no readiness reply",
+        ),
+        (
+            UiLanguage::PortuguesePortugal,
+            "NO DATA — o adaptador não devolveu dados do VIN",
+            "NO DATA — o adaptador não devolveu dados para este PID personalizado",
+            "NO DATA — o adaptador não devolveu resposta de prontidão",
+            "CAN 7E8: sem resposta ao pedido de VIN",
+            "CAN 7E8: sem resposta ao pedido de prontidão",
+        ),
+    ] {
+        apply_ui_language(ui, language).map_err(io::Error::other)?;
+        if ui.get_vin_no_data_message().as_str() != vin
+            || ui.get_custom_pid_display_status().as_str() != pid
+        {
+            return Err(io::Error::other(
+                "VIN or custom PID NO DATA translation failed",
+            ));
+        }
+        let rows: Vec<_> = ui
+            .get_vehicle_scan_rows()
+            .iter()
+            .map(|row| ui.invoke_oem_row_text(row).to_string())
+            .collect();
+        if rows
+            != [
+                vin,
+                readiness,
+                "ECU CAN 7E8",
+                missing_vin,
+                missing_readiness,
+            ]
+        {
+            return Err(io::Error::other(
+                "Scan lost adapter NO DATA or ECU evidence",
+            ));
+        }
+    }
+    clear_scan_display(ui, VehicleScanStatus::None);
+    ui.set_vin_result_present(false);
+    ui.set_custom_pid_display_status_key(CustomPidDisplayStatus::NoEcuReply);
+    if !ui.get_vin_no_data_message().is_empty()
+        || ui.get_custom_pid_display_status().as_str() != "Nenhuma ECU respondeu"
+    {
+        return Err(io::Error::other("Stale NO DATA message"));
+    }
+    ui.set_vin_no_data(false);
+    ui.set_custom_pid_display_status_key(CustomPidDisplayStatus::None);
+    Ok(())
+}
+
 fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Error> {
     apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
     ui.set_native_status_key(UiStatus::NativeDisconnected);
@@ -740,13 +1019,25 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     ui.set_language_status_key(UiStatus::LanguagePortugueseSaved);
     ui.set_port_count(2);
     ui.set_port_status_key(UiStatus::PortScanComplete);
+    ui.set_recording_replay_available(true);
+    ui.set_recording_replay_status_key(UiStatus::RecordingReplayUnavailable);
+    if ui.get_recording_replay_status().as_str() != "Serviço de reprodução offline indisponível"
+    {
+        return Err(io::Error::other("PT-PT unavailable replay message failed"));
+    }
+    ui.set_recording_replay_status_key(UiStatus::RecordingReplayReady);
+    ui.set_recording_replay_pid(CapabilityPidName::EngineSpeed);
+    ui.set_recording_replay_rows(ModelRc::new(VecModel::from(
+        recording::replay_rows(LivePid::EngineSpeed, smoke_replay_read())
+            .map_err(io::Error::other)?,
+    )));
     render_recording_summary(
         ui,
         Some(RecordingSummary {
             entry_count: 2,
             non_empty_response_count: 1,
             empty_response_count: 1,
-            incomplete: false,
+            incomplete_final_entry: false,
         }),
         UiStatus::RecordingImported,
     );
@@ -758,9 +1049,14 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
         || ui.get_port_status().as_str()
             != "Pesquisa de portas série concluída com 2 resultados. O adaptador e o veículo ainda não foram verificados."
         || ui.get_recording_status().as_str()
-            != "Resumo da gravação importado. Apenas para consulta offline. A reprodução está desativada."
+            != "Gravação carregada para reprodução offline"
         || ui.get_recording_safety_note().as_str()
-            != "As gravações importadas são apenas evidência offline. Esta pré-visualização não as reproduz nem envia comandos ao veículo."
+            != "A reprodução é local e apenas de leitura. Não abre um adaptador. Cada PID avança de forma independente; não é reconstruída uma cronologia global da gravação."
+        || ui.get_recording_replay_status().as_str()
+            != "Reprodução offline pronta. Os fluxos de resposta PID avançam de forma independente."
+        || ui.get_recording_replay_rows().row_data(0).is_none_or(|row|ui.invoke_replay_row_text(row) != "Registo 1 · CAN 7E8 · 1726 RPM · Bytes originais 41 0C 1A F8")
+        || ui.get_recording_replay_rows().row_data(1).is_none_or(|row| ui.invoke_replay_row_text(row) != "Registo 1 · CAN 7E9 · Resposta negativa NRC 0x22 · Bytes originais 7F 01 22")
+        || ui.get_recording_replay_response_pid().as_str() != "Rotação do motor"
         || ui.get_recording_entry_summary().as_str() != "Registos: 2"
         || ui.get_recording_non_empty_response_summary().as_str()
             != "Registos com resposta não vazia: 1"
@@ -773,7 +1069,7 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     }
     ui.set_recording_status_key(UiStatus::RecordingPartial);
     if ui.get_recording_status().as_str()
-        != "Resumo parcial. A última linha está incompleta. A análise OEM está indisponível."
+        != "Resumo parcial. A última linha está incompleta. Os quadros congelados e a análise OEM estão indisponíveis."
     {
         return Err(io::Error::other("Partial recording translation failed"));
     }
@@ -841,6 +1137,7 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     ui.set_native_status_key(UiStatus::NativeDisconnected);
 
     apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
+    refresh_recording_replay_names(ui);
     if ui.get_native_status().as_str()
         != "Native session: disconnected; no vehicle communication observed"
         || ui.get_demo_status().as_str() != "Demo stopped"
@@ -848,10 +1145,14 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
         || ui.get_language_status().as_str() != "Language saved: Portuguese (Portugal)"
         || ui.get_port_status().as_str()
             != "Serial-port scan complete: 2 results. Adapter and vehicle remain unverified."
-        || ui.get_recording_status().as_str()
-            != "Recording summary imported. Offline only; replay is disabled."
+        || ui.get_recording_status().as_str() != "Recording loaded for offline replay"
         || ui.get_recording_safety_note().as_str()
-            != "Imported recordings are offline evidence only. This preview does not replay them or send vehicle commands."
+            != "Replay is local and read-only. It does not open an adapter. Each PID advances independently; no global recording chronology is reconstructed."
+        || ui.get_recording_replay_status().as_str()
+            != "Offline replay ready. PID response streams advance independently."
+        || ui.get_recording_replay_rows().row_data(0).is_none_or(|row|ui.invoke_replay_row_text(row) != "Entry 1 · CAN 7E8 · 1726 RPM · Raw bytes 41 0C 1A F8")
+        || ui.get_recording_replay_rows().row_data(1).is_none_or(|row| ui.invoke_replay_row_text(row) != "Entry 1 · CAN 7E9 · Negative response NRC 0x22 · Raw bytes 7F 01 22")
+        || ui.get_recording_replay_response_pid().as_str() != "Engine speed"
         || ui.get_recording_entry_summary().as_str() != "Entries: 2"
         || ui.get_recording_non_empty_response_summary().as_str()
             != "Entries with non-empty response: 1"
@@ -864,7 +1165,7 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     }
     ui.set_recording_status_key(UiStatus::RecordingPartial);
     if ui.get_recording_status().as_str()
-        != "Partial summary. The last line is incomplete. OEM analysis is unavailable."
+        != "Partial summary. The last line is incomplete. Freeze frames and OEM analysis are unavailable."
     {
         return Err(io::Error::other("Partial recording translation failed"));
     }
@@ -954,18 +1255,18 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
             entry_count: 1,
             non_empty_response_count: 1,
             empty_response_count: 0,
-            incomplete: true,
+            incomplete_final_entry: true,
         }),
         UiStatus::RecordingImported,
     );
     for (language, warning) in [
         (
             UiLanguage::PortuguesePortugal,
-            "Resumo parcial. A última linha está incompleta. A análise OEM está indisponível.",
+            "Resumo parcial. A última linha está incompleta. Os quadros congelados e a análise OEM estão indisponíveis.",
         ),
         (
             UiLanguage::English,
-            "Partial summary. The last line is incomplete. OEM analysis is unavailable.",
+            "Partial summary. The last line is incomplete. Freeze frames and OEM analysis are unavailable.",
         ),
     ] {
         apply_ui_language(ui, language).map_err(io::Error::other)?;
@@ -1383,7 +1684,7 @@ fn verify_bundled_readiness_translations(ui: &PreviewWindow) -> Result<(), io::E
     };
     set_native_readiness_read(ui, Some(&no_data), None, now);
     if ui.get_native_readiness_heading().as_str()
-        != "SEM DADOS — o adaptador não devolveu resposta de prontidão"
+        != "NO DATA — o adaptador não devolveu resposta de prontidão"
         || ui.get_native_readiness_row_count() != 1
         || ui.get_native_readiness_row_zero().as_str() != "CAN 7E8: sem resposta"
     {
@@ -1391,6 +1692,15 @@ fn verify_bundled_readiness_translations(ui: &PreviewWindow) -> Result<(), io::E
             "PT-PT no-data readiness translation smoke failed",
         ));
     }
+
+    apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
+    if ui.get_native_readiness_heading().as_str()
+        != "NO DATA — the adapter returned no readiness response"
+        || ui.get_native_readiness_row_zero().as_str() != "CAN 7E8: no reply"
+    {
+        return Err(io::Error::other("English no-data readiness smoke failed"));
+    }
+    apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
 
     let unsupported = ReadinessRead {
         status: ReadinessReadStatus::Unsupported,
@@ -1502,6 +1812,21 @@ fn verify_dtc_counts(ui: &PreviewWindow, language: UiLanguage) -> io::Result<()>
     Ok(())
 }
 
+fn verify_dtc_categories(ui: &PreviewWindow, expected: [&str; 4]) -> Result<(), io::Error> {
+    let choices = ui.get_dtc_categories();
+    if choices.row_count() != expected.len()
+        || expected
+            .iter()
+            .enumerate()
+            .any(|(i, label)| model_string_at(&choices, i).as_deref() != Some(*label))
+    {
+        return Err(io::Error::other(
+            "DTC category order or translation mismatch",
+        ));
+    }
+    Ok(())
+}
+
 fn verify_bundled_dtc_translations(ui: &PreviewWindow) -> Result<(), io::Error> {
     let mut read = diagnostic_view::synthetic_dtc_read(true, 1)
         .ok_or_else(|| io::Error::other("synthetic DTC translation fixture was rejected"))?;
@@ -1518,15 +1843,39 @@ fn verify_bundled_dtc_translations(ui: &PreviewWindow) -> Result<(), io::Error> 
     ui.set_native_dtc_rows(ModelRc::new(VecModel::from(rows)));
 
     apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
+    verify_dtc_categories(
+        ui,
+        [
+            "Selecionar categoria de avaria",
+            "Confirmados",
+            "Pendentes",
+            "Permanentes",
+        ],
+    )?;
+    for (index, expected) in [
+        (0, "Códigos de avaria confirmados — respostas observadas"),
+        (2, "Códigos de avaria permanentes — respostas observadas"),
+    ] {
+        ui.set_dtc_service_index(index);
+        ui.set_native_dtc_service_index(index);
+        if ui.get_dtc_heading().as_str() != expected
+            || ui.get_native_dtc_heading().as_str() != expected
+        {
+            return Err(io::Error::other("PT-PT DTC category mismatch"));
+        }
+    }
+    ui.set_dtc_service_index(service_index);
+    ui.set_native_dtc_service_index(service_index);
     if ui.get_dtc_example_heading().as_str() != "EXEMPLO SINTÉTICO — não são dados do veículo"
-        || ui.get_dtc_heading().as_str() != "DTCs pendentes — respostas observadas"
+        || ui.get_dtc_heading().as_str() != "Códigos de avaria pendentes — respostas observadas"
         || ui.get_dtc_row_count() != 3
         || ui.get_dtc_row_zero().as_str() != "CAN 7E8: Zero códigos comunicados"
         || ui.get_dtc_row_one().as_str() != "CAN 7E9: P143C"
         || ui.get_dtc_row_two().as_str() != "CAN 7EA: sem resposta"
         || ui.get_native_dtc_safety_heading().as_str()
             != "RESPOSTA OBSERVADA — não constitui um relatório completo do estado do veículo"
-        || ui.get_native_dtc_heading().as_str() != "DTCs pendentes — respostas observadas"
+        || ui.get_native_dtc_heading().as_str()
+            != "Códigos de avaria pendentes — respostas observadas"
         || ui.get_native_dtc_row_zero().as_str() != "CAN 7E8: Zero códigos comunicados"
         || ui.get_native_dtc_row_one().as_str() != "CAN 7E9: P143C"
         || ui.get_native_dtc_row_two().as_str() != "CAN 7EA: sem resposta"
@@ -1553,6 +1902,10 @@ fn verify_bundled_dtc_translations(ui: &PreviewWindow) -> Result<(), io::Error> 
     ui.set_native_dtc_age_present(true);
     ui.set_native_dtc_age_value("2".into());
     apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
+    verify_dtc_categories(
+        ui,
+        ["Select a DTC category", "Confirmed", "Pending", "Permanent"],
+    )?;
     if ui.get_dtc_example_heading().as_str() != "SYNTHETIC EXAMPLE — not vehicle data"
         || ui.get_dtc_heading().as_str() != "Pending DTCs — observed responses"
         || ui.get_dtc_row_zero().as_str() != "CAN 7E8: Zero codes reported"
@@ -1619,12 +1972,21 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         ));
     }
 
-    ui.set_live_result_rows(ModelRc::new(VecModel::from(vec![LiveResultRow {
-        source: "CAN 7E8".into(),
-        value: "-2.5".into(),
-        unit: "°C".into(),
-        kind: LiveResultKind::Value,
-    }])));
+    ui.set_live_result_rows(ModelRc::new(VecModel::from(vec![
+        LiveResultRow {
+            source: "CAN 7E8".into(),
+            value: "-2.5".into(),
+            unit: "°C".into(),
+            kind: LiveResultKind::Value,
+        },
+        LiveResultRow {
+            source: diagnostic_view::source_text(obdium::pid_support::EcuSource::Legacy(0x0A))
+                .into(),
+            value: "-2.5".into(),
+            unit: "°C".into(),
+            kind: LiveResultKind::Value,
+        },
+    ])));
     let original_identification = ui.get_identify_after_connect();
     ui.set_identify_after_connect(false);
     if !ui
@@ -1646,7 +2008,9 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
             "PT-PT identification notice failed (True)",
         ));
     }
-    if ui.get_live_result_row_zero().as_str() != "CAN 7E8: -2,5 °C" {
+    if ui.get_live_result_row_zero().as_str() != "CAN 7E8: -2,5 °C"
+        || ui.get_live_result_row_one().as_str() != "Protocolo antigo 0A: -2,5 °C"
+    {
         return Err(io::Error::other("PT-PT decimal display failed"));
     }
     apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
@@ -1670,7 +2034,9 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         ));
     }
     ui.set_identify_after_connect(original_identification);
-    if ui.get_live_result_row_zero().as_str() != "CAN 7E8: -2.5 °C" {
+    if ui.get_live_result_row_zero().as_str() != "CAN 7E8: -2.5 °C"
+        || ui.get_live_result_row_one().as_str() != "Legacy 0A: -2.5 °C"
+    {
         return Err(io::Error::other("English decimal display failed"));
     }
     apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
@@ -1927,13 +2293,15 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
 mod localization_tests {
     use super::{
         language_load_status, native_session_status, preferences_error_status,
-        recording_error_status, session_error_status, UiLanguage, UiStatus,
+        recording_error_status, replay_error_status, replay_live_pid, session_error_status,
+        UiLanguage, UiStatus,
     };
     use crate::preferences::PreferencesError;
-    use crate::recording::RecordingImportError;
     use obdium::diagnostic_session::{
         AdapterFailureKind, DiagnosticSessionError, DiagnosticSessionNotice,
     };
+    use obdium::live_data::LivePid;
+    use obdium::ReplayError;
 
     #[test]
     fn correlated_failures_keep_ecu_and_service_evidence() {
@@ -2034,17 +2402,96 @@ mod localization_tests {
     }
 
     #[test]
-    fn recording_import_errors_map_to_generic_localizable_statuses() {
+    fn replay_errors_map_to_generic_localizable_statuses() {
         let cases = [
             (
-                RecordingImportError::TooLarge,
+                ReplayError::RecordingTooLarge,
                 UiStatus::RecordingFileTooLarge,
             ),
-            (RecordingImportError::Read, UiStatus::RecordingReadFailed),
-            (RecordingImportError::Invalid, UiStatus::RecordingInvalid),
+            (
+                ReplayError::RecordingIo(std::io::ErrorKind::PermissionDenied),
+                UiStatus::RecordingReadFailed,
+            ),
+            (ReplayError::InvalidRecording, UiStatus::RecordingInvalid),
+            (ReplayError::InvalidSchema, UiStatus::RecordingInvalid),
         ];
         for (error, expected) in cases {
             assert_eq!(recording_error_status(error), expected);
+        }
+
+        let replay_cases = [
+            (
+                ReplayError::RequestNotRecorded,
+                UiStatus::RecordingReplayStreamMissing,
+            ),
+            (
+                ReplayError::EndOfRequestStream,
+                UiStatus::RecordingReplayStreamEnded,
+            ),
+            (
+                ReplayError::InvalidResponse,
+                UiStatus::RecordingReplayResponseInvalid,
+            ),
+            (
+                ReplayError::AdapterFailure(AdapterFailureKind::BufferFull),
+                UiStatus::RecordingReplayBufferFull,
+            ),
+            (
+                ReplayError::AdapterFailure(AdapterFailureKind::Reset),
+                UiStatus::RecordingReplayAdapterReset,
+            ),
+            (
+                ReplayError::AdapterFailure(AdapterFailureKind::BusBusy),
+                UiStatus::RecordingReplayBusBusy,
+            ),
+            (
+                ReplayError::AdapterFailure(AdapterFailureKind::BusError),
+                UiStatus::RecordingReplayBusError,
+            ),
+            (
+                ReplayError::AdapterFailure(AdapterFailureKind::CanError),
+                UiStatus::RecordingReplayCanError,
+            ),
+            (
+                ReplayError::AdapterFailure(AdapterFailureKind::DataError),
+                UiStatus::RecordingReplayDataError,
+            ),
+            (
+                ReplayError::AdapterFailure(AdapterFailureKind::RxError),
+                UiStatus::RecordingReplayRxError,
+            ),
+            (
+                ReplayError::AdapterFailure(AdapterFailureKind::FeedbackError),
+                UiStatus::RecordingReplayFeedbackError,
+            ),
+            (
+                ReplayError::AdapterFailure(AdapterFailureKind::Stopped),
+                UiStatus::RecordingReplayStopped,
+            ),
+            (
+                ReplayError::ProtocolUnavailable,
+                UiStatus::RecordingReplayProtocolUnavailable,
+            ),
+            (
+                ReplayError::ReplayNotActive,
+                UiStatus::RecordingReplayUnavailable,
+            ),
+        ];
+        for (error, expected) in replay_cases {
+            assert_eq!(replay_error_status(error), expected);
+        }
+    }
+
+    #[test]
+    fn replay_pid_selection_exposes_only_scale_known_live_pids() {
+        assert_eq!(replay_live_pid(1), Some(LivePid::EngineLoad));
+        assert_eq!(replay_live_pid(2), Some(LivePid::CoolantTemperature));
+        assert_eq!(replay_live_pid(3), Some(LivePid::EngineSpeed));
+        assert_eq!(replay_live_pid(4), Some(LivePid::VehicleSpeed));
+        assert_eq!(replay_live_pid(5), Some(LivePid::IntakeAirTemperature));
+        assert_eq!(replay_live_pid(6), Some(LivePid::ThrottlePosition));
+        for index in [-1, 0, 7, i32::MAX] {
+            assert_eq!(replay_live_pid(index), None);
         }
     }
 
@@ -2545,6 +2992,11 @@ fn dtc_service_at(index: i32) -> Option<DtcService> {
     }
 }
 
+fn apply_recorded_units(ui: &PreviewWindow, units: UnitPreferences) {
+    ui.set_recorded_speed_unit(units.speed().as_str().into());
+    ui.set_recorded_temperature_unit(units.temp().as_str().into());
+}
+
 fn render_preferences(
     ui: &PreviewWindow,
     store: Option<&PreferencesStore>,
@@ -2553,6 +3005,7 @@ fn render_preferences(
 ) {
     let Some(store) = store else {
         unit_preferences.set(UnitPreferences::default());
+        apply_recorded_units(ui, unit_preferences.get());
         ui.set_preferences_import_available(false);
         ui.set_preferences_backup_available(false);
         ui.set_preferences_status_key(UiStatus::PreferencesStorageUnavailable);
@@ -2590,6 +3043,7 @@ fn render_preferences(
         }
     };
     ui.set_preferences_status_key(status);
+    apply_recorded_units(ui, unit_preferences.get());
     ui.set_preference_summary(detail);
 }
 
@@ -2607,11 +3061,56 @@ fn preferences_error_status(error: PreferencesError) -> UiStatus {
     }
 }
 
-fn recording_error_status(error: RecordingImportError) -> UiStatus {
+fn recording_error_status(error: ReplayError) -> UiStatus {
     match error {
-        RecordingImportError::TooLarge => UiStatus::RecordingFileTooLarge,
-        RecordingImportError::Read => UiStatus::RecordingReadFailed,
-        RecordingImportError::Invalid => UiStatus::RecordingInvalid,
+        ReplayError::RecordingTooLarge => UiStatus::RecordingFileTooLarge,
+        ReplayError::RecordingIo(_) => UiStatus::RecordingReadFailed,
+        ReplayError::InvalidRecording | ReplayError::InvalidSchema => UiStatus::RecordingInvalid,
+        _ => UiStatus::RecordingReadFailed,
+    }
+}
+
+fn replay_error_status(error: ReplayError) -> UiStatus {
+    match error {
+        ReplayError::RequestNotRecorded | ReplayError::CommandTypeMismatch => {
+            UiStatus::RecordingReplayStreamMissing
+        }
+        ReplayError::EndOfRequestStream => UiStatus::RecordingReplayStreamEnded,
+        ReplayError::InvalidResponse => UiStatus::RecordingReplayResponseInvalid,
+        ReplayError::AdapterFailure(AdapterFailureKind::BufferFull) => {
+            UiStatus::RecordingReplayBufferFull
+        }
+        ReplayError::AdapterFailure(AdapterFailureKind::Reset) => {
+            UiStatus::RecordingReplayAdapterReset
+        }
+        ReplayError::AdapterFailure(AdapterFailureKind::BusBusy) => {
+            UiStatus::RecordingReplayBusBusy
+        }
+        ReplayError::AdapterFailure(AdapterFailureKind::BusError) => {
+            UiStatus::RecordingReplayBusError
+        }
+        ReplayError::AdapterFailure(AdapterFailureKind::CanError) => {
+            UiStatus::RecordingReplayCanError
+        }
+        ReplayError::AdapterFailure(AdapterFailureKind::DataError) => {
+            UiStatus::RecordingReplayDataError
+        }
+        ReplayError::AdapterFailure(AdapterFailureKind::RxError) => {
+            UiStatus::RecordingReplayRxError
+        }
+        ReplayError::AdapterFailure(AdapterFailureKind::FeedbackError) => {
+            UiStatus::RecordingReplayFeedbackError
+        }
+        ReplayError::AdapterFailure(AdapterFailureKind::Stopped) => {
+            UiStatus::RecordingReplayStopped
+        }
+        ReplayError::ProtocolUnavailable => UiStatus::RecordingReplayProtocolUnavailable,
+        ReplayError::RecordingIo(_)
+        | ReplayError::RecordingTooLarge
+        | ReplayError::InvalidRecording
+        | ReplayError::InvalidSchema
+        | ReplayError::SessionBusy
+        | ReplayError::ReplayNotActive => UiStatus::RecordingReplayUnavailable,
     }
 }
 
@@ -2671,6 +3170,23 @@ struct EcuGroups {
 }
 
 impl EcuGroups {
+    fn add_response_statuses(&mut self, report: &ScanReport) {
+        if report.vin_status == Some(VinReadStatus::NoData) {
+            self.general
+                .push(oem_profiles::row(OemRowKind::VinNoData, "", ""));
+        }
+        self.add_sources(&report.missing_vin_sources, OemRowKind::VinNoReply);
+        self.add_sources(&report.missing_dtc_sources, OemRowKind::DtcNoReply);
+        if let Some(read) = &report.readiness {
+            if read.status == ReadinessReadStatus::NoData {
+                self.general
+                    .push(oem_profiles::row(OemRowKind::ReadinessNoData, "", ""));
+            }
+            self.add_sources(&read.missing_sources, OemRowKind::ReadinessNoReply);
+            self.add_sources(&read.unsupported_sources, OemRowKind::ReadinessUnsupported);
+        }
+    }
+
     fn add(&mut self, ecu: &str, row: OemRow) {
         if ecu.is_empty() {
             return self.general.push(row);
@@ -2725,6 +3241,14 @@ fn scan_measurement_kind(kind: diagnostic_view::LiveDisplayKind) -> OemRowKind {
     }
 }
 
+fn scan_measurement_label(ui: &PreviewWindow, name: &str, source: &str) -> String {
+    if source.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{name} | {}", ui.invoke_source_text(source.into()))
+    }
+}
+
 fn render_vehicle_scan(
     ui: &PreviewWindow,
     scan: &VehicleScan,
@@ -2745,7 +3269,7 @@ fn render_vehicle_scan(
             oem_profiles::row(OemRowKind::Vin, &source, vin.as_str()),
         );
     }
-    if report.vins.len() > 1 && report.vin().is_none() {
+    if report.has_conflicting_vins() {
         rows.add("", oem_profiles::row(OemRowKind::ConflictingVin, "", ""));
     }
     let mut matched = 0;
@@ -2783,12 +3307,7 @@ fn render_vehicle_scan(
     for row in cache_rows {
         rows.add(&row.label, row.clone());
     }
-    rows.add_sources(&report.missing_vin_sources, OemRowKind::VinNoReply);
-    rows.add_sources(&report.missing_dtc_sources, OemRowKind::DtcNoReply);
-    if let Some(read) = &report.readiness {
-        rows.add_sources(&read.missing_sources, OemRowKind::ReadinessNoReply);
-        rows.add_sources(&read.unsupported_sources, OemRowKind::ReadinessUnsupported);
-    }
+    rows.add_response_statuses(report);
     for ecu in report.readiness.iter().flat_map(|read| &read.replies) {
         let kind = if ecu.mil_on {
             OemRowKind::WarningLampOn
@@ -2810,11 +3329,7 @@ fn render_vehicle_scan(
     for read in &report.live {
         let name = localized_live_pid_name(ui, read.pid);
         for value in diagnostic_view::live_display_rows(read, preferences) {
-            let label = if value.source.is_empty() {
-                name.to_string()
-            } else {
-                format!("{name} | {}", value.source)
-            };
+            let label = scan_measurement_label(ui, &name, &value.source);
             let kind = scan_measurement_kind(value.kind);
             rows.add(
                 &value.source,
@@ -2859,12 +3374,40 @@ fn render_oem_report(
     ui.set_oem_rows(ModelRc::new(VecModel::from(rows)));
 }
 
+fn smoke_replay_read() -> obdium::replay::RecordedLiveRead {
+    use obdium::replay::{
+        RecordedLiveOutcome, RecordedLiveRead, RecordedLiveReply, RecordedLiveValue,
+    };
+    use obdium::scalar::{Scalar, Unit};
+    RecordedLiveRead {
+        entry: 1,
+        pid: LivePid::EngineSpeed,
+        outcome: RecordedLiveOutcome::Replies(vec![
+            RecordedLiveReply {
+                source: Some(obdium::isotp::CanId::Standard(0x7E8)),
+                payload: vec![0x41, 0x0C, 0x1A, 0xF8],
+                value: RecordedLiveValue::Measurement(Scalar {
+                    value: 1726.0,
+                    unit: Unit::RPM,
+                }),
+            },
+            RecordedLiveReply {
+                source: Some(obdium::isotp::CanId::Standard(0x7E9)),
+                payload: vec![0x7F, 0x01, 0x22],
+                value: RecordedLiveValue::Negative { code: 0x22 },
+            },
+        ]),
+    }
+}
+
 fn render_recording_summary(
     ui: &PreviewWindow,
     summary: Option<RecordingSummary>,
     status: UiStatus,
 ) {
-    let incomplete = summary.is_some_and(|summary| summary.incomplete);
+    ui.set_recorded_frames(ModelRc::default());
+    ui.set_recorded_frames_limited(false);
+    let incomplete = summary.is_some_and(|summary| summary.incomplete_final_entry);
     ui.set_recording_incomplete(incomplete);
     if let Some(summary) = summary {
         ui.set_recording_summary_present(true);
@@ -2884,6 +3427,89 @@ fn render_recording_summary(
     } else {
         status
     });
+}
+
+fn show_replay_unavailable(ui: &PreviewWindow) {
+    ui.set_recording_replay_available(false);
+    ui.set_recording_replay_pending(false);
+    ui.set_recording_replay_rows(ModelRc::default());
+    ui.set_recording_replay_pid(CapabilityPidName::None);
+    ui.set_recording_replay_status_key(UiStatus::RecordingReplayUnavailable);
+}
+
+fn verify_recorded_fault_translations(ui: &PreviewWindow) -> io::Result<()> {
+    let cases = [
+        (ReplayError::AdapterFailure(AdapterFailureKind::BusBusy), "BUS BUSY", "A gravação indica que o barramento do veículo estava ocupado (BUS BUSY)."),
+        (ReplayError::AdapterFailure(AdapterFailureKind::BusError), "BUS ERROR", "A gravação indica uma falha no barramento do veículo (BUS ERROR)."),
+        (ReplayError::AdapterFailure(AdapterFailureKind::CanError), "CAN ERROR", "A gravação indica uma falha de comunicação CAN (CAN ERROR)."),
+        (ReplayError::AdapterFailure(AdapterFailureKind::DataError), "DATA ERROR", "A gravação contém dados inválidos (DATA ERROR)."),
+        (ReplayError::AdapterFailure(AdapterFailureKind::RxError), "RX ERROR", "A gravação indica uma falha de receção CAN (RX ERROR)."),
+        (ReplayError::AdapterFailure(AdapterFailureKind::FeedbackError), "FB ERROR", "A gravação indica uma falha no sinal de retorno elétrico (FB ERROR)."),
+        (ReplayError::AdapterFailure(AdapterFailureKind::Stopped), "STOPPED", "A operação gravada foi interrompida (STOPPED)."),
+        (ReplayError::ProtocolUnavailable, "UNABLE TO CONNECT", "O adaptador não conseguiu estabelecer um protocolo nesta gravação (UNABLE TO CONNECT)."),
+    ];
+    for language in [UiLanguage::PortuguesePortugal, UiLanguage::English] {
+        apply_ui_language(ui, language).map_err(io::Error::other)?;
+        for (error, code, translated) in cases {
+            ui.set_recording_replay_status_key(replay_error_status(error));
+            let message = ui.get_recording_replay_status();
+            if !message.contains(code)
+                || (language == UiLanguage::PortuguesePortugal && message != translated)
+                || (language == UiLanguage::English && message == translated)
+            {
+                return Err(io::Error::other(
+                    "Recorded fault translation or code mismatch",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn render_replay_event(
+    ui: &PreviewWindow,
+    event: ReplayEvent,
+    imported_entries: &RefCell<Option<recording::Entries>>,
+) {
+    match event {
+        ReplayEvent::Ready(Ok((summary, entries))) => {
+            render_recording_summary(ui, Some(summary), UiStatus::RecordingImported);
+            if let Some(data) = entries.as_deref() {
+                let (rows, limited) = recording::recorded_frames(data);
+                ui.set_recorded_frames(ModelRc::new(VecModel::from(rows)));
+                ui.set_recorded_frames_limited(limited);
+            }
+            *imported_entries.borrow_mut() = entries;
+            ui.set_recording_replay_available(true);
+            ui.set_recording_replay_pending(false);
+            ui.set_recording_replay_status_key(UiStatus::RecordingReplayReady);
+        }
+        ReplayEvent::Ready(Err(error)) => {
+            render_recording_summary(ui, None, recording_error_status(error));
+            ui.set_recording_replay_available(false);
+            ui.set_recording_replay_pending(false);
+            ui.set_recording_replay_rows(ModelRc::default());
+            ui.set_recording_replay_pid(CapabilityPidName::None);
+            ui.set_recording_replay_status_key(UiStatus::None);
+        }
+        ReplayEvent::Response { pid, result } => {
+            ui.set_recording_replay_pending(false);
+            ui.set_recording_replay_pid(slint_capability_pid_name(pid));
+            match result.and_then(|read| recording::replay_rows(pid, read)) {
+                Ok(rows) => {
+                    ui.set_recording_replay_rows(ModelRc::new(VecModel::from(rows)));
+                    ui.set_recording_replay_status_key(UiStatus::RecordingReplayResponse);
+                }
+                Err(error) => {
+                    ui.set_recording_replay_rows(ModelRc::default());
+                    ui.set_recording_replay_status_key(replay_error_status(error));
+                }
+            }
+        }
+        ReplayEvent::Unavailable => {
+            show_replay_unavailable(ui);
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -3854,6 +4480,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let ui = PreviewWindow::new()?;
     configure_measurements(&ui);
+    vin_view::configure(&ui);
     let preferences_store = Rc::new(if smoke {
         None
     } else {
@@ -3903,9 +4530,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let native_session = Rc::new(RefCell::new(DiagnosticSession::new_with_runtime_paths(
         runtime_paths.clone(),
     )));
+    let replay_worker = Rc::new(RefCell::new(None::<ReplayWorker>));
     let choices = diagnostic_view::synthetic_sensor_choices();
     refresh_demo_sensor_names(&ui, &choices);
     refresh_live_pid_names(&ui, &[]);
+    refresh_recording_replay_names(&ui);
     let language_choices = choices.clone();
     let weak = ui.as_weak();
     let callback_active_language = Rc::clone(&active_language);
@@ -3929,6 +4558,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .map(diagnostic_view::supported_live_pids)
                     .unwrap_or_default();
                 refresh_live_pid_names(&ui, &supported);
+                refresh_recording_replay_names(&ui);
                 let saved = callback_preferences_store
                     .as_ref()
                     .as_ref()
@@ -3961,12 +4591,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "Language",
         )?;
         verify_protocol_translations(&ui)?;
+        vin_view::verify_window(&ui)?;
         verify_preference_translations(&ui)?;
         verify_demo_translations(&ui)?;
         verify_offline_coverage(&ui)?;
         verify_scan_coverage(&ui)?;
         verify_partial_scan_translations(&ui)?;
         verify_forget_status_translations(&ui)?;
+        verify_no_data_messages(&ui)?;
         verify_bundled_status_translations(&ui)?;
 
         verify_bundled_dtc_translations(&ui)?;
@@ -4011,6 +4643,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let Some(ui) = weak.upgrade() else {
             return;
         };
+        ui.set_restore_preferences_confirmed(false);
         if !ui.get_preferences_import_available() {
             return;
         }
@@ -4059,23 +4692,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    let recording_entries = Rc::new(RefCell::new(None::<Rc<Vec<recording::RecordingEntry>>>));
+    let recording_entries = Rc::new(RefCell::new(None::<recording::Entries>));
     let clear_entries = Rc::clone(&recording_entries);
     let weak = ui.as_weak();
+    let closing_replay = Rc::clone(&replay_worker);
     ui.on_close_recording(move || {
+        closing_replay.borrow_mut().take();
         clear_entries.borrow_mut().take();
         if let Some(ui) = weak.upgrade() {
             render_oem_report(&ui, OemStatus::None, None);
+            ui.set_recording_replay_available(false);
+            ui.set_recording_replay_pending(false);
+            ui.set_recording_replay_index(0);
+            ui.set_recording_replay_rows(ModelRc::default());
+            ui.set_recording_replay_pid(CapabilityPidName::None);
+            ui.set_recording_replay_status_key(UiStatus::None);
+            ui.set_recording_import_available(!smoke);
             render_recording_summary(&ui, None, UiStatus::RecordingNotImported);
         }
     });
     let weak = ui.as_weak();
     let imported_entries = Rc::clone(&recording_entries);
+    let callback_replay_worker = Rc::clone(&replay_worker);
     ui.on_import_recording(move || {
         let Some(ui) = weak.upgrade() else {
             return;
         };
-        if !ui.get_recording_import_available() {
+        if !ui.get_recording_import_available()
+            || callback_replay_worker
+                .borrow()
+                .as_ref()
+                .is_some_and(|worker| !worker.can_replace())
+        {
             return;
         }
         let Some(path) = rfd::FileDialog::new()
@@ -4085,25 +4733,156 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return;
         };
 
+        if callback_replay_worker
+            .borrow()
+            .as_ref()
+            .is_some_and(|worker| !worker.can_replace())
+        {
+            return;
+        }
         ui.invoke_close_recording();
-        match recording::import_recording(&path) {
-            Ok(imported) => {
-                *imported_entries.borrow_mut() = imported.entries.map(Rc::new);
-                render_recording_summary(&ui, Some(imported.summary), UiStatus::RecordingImported);
+        let mut replay_slot = callback_replay_worker.borrow_mut();
+        ui.set_recording_import_available(false);
+        render_recording_summary(&ui, None, UiStatus::RecordingLoading);
+        match ReplayWorker::spawn(path) {
+            Ok(worker) => *replay_slot = Some(worker),
+            Err(_) => {
+                render_recording_summary(&ui, None, UiStatus::RecordingReadFailed);
+                show_replay_unavailable(&ui);
+                ui.set_recording_import_available(true);
             }
-            Err(error) => render_recording_summary(&ui, None, recording_error_status(error)),
+        }
+    });
+
+    let weak = ui.as_weak();
+    let callback_replay_worker = Rc::clone(&replay_worker);
+    ui.on_read_next_recorded_response(move |index| {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        if !ui.get_recording_replay_available() || ui.get_recording_replay_pending() {
+            return;
+        }
+        let Some(pid) = replay_live_pid(index) else {
+            ui.set_recording_replay_index(0);
+            return;
+        };
+
+        ui.set_recording_replay_pending(true);
+        ui.set_recording_replay_rows(ModelRc::default());
+        ui.set_recording_replay_pid(slint_capability_pid_name(pid));
+        ui.set_recording_replay_status_key(UiStatus::RecordingReplayReading);
+        let result = callback_replay_worker
+            .borrow_mut()
+            .as_mut()
+            .map(|worker| worker.submit_next(pid));
+        match result {
+            Some(Ok(())) => {}
+            Some(Err(ReplaySubmitError::Busy)) => {
+                ui.set_recording_replay_status_key(UiStatus::RecordingReplayReading);
+            }
+            Some(Err(ReplaySubmitError::Unavailable)) | None => {
+                show_replay_unavailable(&ui);
+            }
         }
     });
 
     if smoke {
-        render_recording_summary(
+        verify_restore_confirmation(&ui)?;
+        let entries: Vec<recording::RecordingEntry> = serde_json::from_str(
+            r#"[{"request":"020200","request_type":"Arbitrary","response":"7E8 05 42 02 00 03 00"}]"#,
+        )?;
+        let summary = RecordingSummary {
+            entry_count: 1,
+            non_empty_response_count: 1,
+            ..Default::default()
+        };
+        render_replay_event(
             &ui,
-            Some(RecordingSummary::default()),
-            UiStatus::RecordingImported,
+            ReplayEvent::Ready(Ok((summary, Some(entries.into())))),
+            &imported_entries,
         );
+        if !ui.get_recording_replay_available()
+            || imported_entries.borrow().is_none()
+            || ui
+                .get_recorded_frames()
+                .row_data(0)
+                .is_none_or(|row| row.code != "P0300")
+        {
+            return Err(io::Error::other("Replay and historical evidence diverged").into());
+        }
         ui.set_oem_status_key(OemStatus::Evaluated);
+        verify_recorded_fault_translations(&ui)?;
+        ui.set_recording_replay_rows(ModelRc::new(VecModel::from(
+            recording::replay_rows(LivePid::EngineSpeed, smoke_replay_read())
+                .map_err(io::Error::other)?,
+        )));
+        ui.set_recording_replay_pending(true);
+        render_replay_event(
+            &ui,
+            ReplayEvent::Response {
+                pid: LivePid::EngineSpeed,
+                result: Err(ReplayError::AdapterFailure(AdapterFailureKind::BufferFull)),
+            },
+            &imported_entries,
+        );
+        for (language, message) in [
+            (
+                UiLanguage::PortuguesePortugal,
+                "A gravação indica BUFFER FULL. A resposta incompleta foi descartada.",
+            ),
+            (
+                UiLanguage::English,
+                "The recording reports BUFFER FULL. The incomplete response was discarded.",
+            ),
+        ] {
+            apply_ui_language(&ui, language).map_err(io::Error::other)?;
+            if ui.get_recording_replay_pending()
+                || !ui.get_recording_replay_available()
+                || ui.get_recording_replay_rows().row_count() != 0
+                || ui.get_recording_replay_status() != message
+                || ui.get_recorded_frames().row_count() != 1
+            {
+                return Err(io::Error::other(
+                    "Recorded overflow retained data or lost its warning",
+                )
+                .into());
+            }
+        }
+        render_replay_event(
+            &ui,
+            ReplayEvent::Response {
+                pid: LivePid::EngineSpeed,
+                result: Ok(smoke_replay_read()),
+            },
+            &imported_entries,
+        );
+        ui.set_recording_replay_pending(true);
+        render_replay_event(&ui, ReplayEvent::Unavailable, &imported_entries);
+        if ui.get_recording_replay_available()
+            || ui.get_recording_replay_pending()
+            || ui.get_recording_replay_rows().row_count() != 0
+            || !ui.get_recording_replay_response_pid().is_empty()
+            || ui.get_recording_replay_status().as_str() != "Offline replay worker is unavailable"
+            || ui.get_recorded_frames().row_count() != 1
+        {
+            return Err(io::Error::other(
+                "Unavailable replay retained a stale response or lost historical data",
+            )
+            .into());
+        }
+        ui.set_recording_replay_rows(ModelRc::new(VecModel::from(
+            recording::replay_rows(LivePid::EngineSpeed, smoke_replay_read())
+                .map_err(io::Error::other)?,
+        )));
+        ui.set_recorded_frames_limited(true);
         ui.invoke_close_recording();
         if ui.get_recording_summary_present()
+            || ui.get_recording_replay_available()
+            || ui.get_recording_replay_rows().row_count() != 0
+            || imported_entries.borrow().is_some()
+            || ui.get_recorded_frames().row_count() != 0
+            || ui.get_recorded_frames_limited()
             || ui.get_oem_status_key() != OemStatus::None
             || ui.get_recording_status_key() != UiStatus::RecordingNotImported
         {
@@ -4130,7 +4909,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if !recording_entries
             .borrow()
             .as_ref()
-            .is_some_and(|active| Rc::ptr_eq(active, &entries))
+            .is_some_and(|active| std::sync::Arc::ptr_eq(active, &entries))
         {
             return;
         }
@@ -4677,6 +5456,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let timer_prepared = Rc::clone(&prepared_target);
     let timer_native = Rc::clone(&native_session);
     let timer_unit_preferences = Rc::clone(&unit_preferences);
+    let timer_replay = Rc::clone(&replay_worker);
     let mut last_age_refresh = Instant::now();
     let mut last_scan_refresh = last_age_refresh;
     timer.start(TimerMode::Repeated, Duration::from_millis(50), move || {
@@ -4721,6 +5501,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     ui.set_port_scan_available(!smoke);
                 }
+            }
+        }
+        {
+            let mut replay_slot = timer_replay.borrow_mut();
+            if let Some(replay) = replay_slot.as_mut() {
+                if let Some(event) = replay.poll() {
+                    render_replay_event(&ui, event, &imported_entries);
+                }
+                ui.set_recording_import_available(!smoke && replay.can_replace());
+            } else {
+                ui.set_recording_import_available(!smoke);
             }
         }
         let mut state = timer_state.borrow_mut();
@@ -4824,8 +5615,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let close_session = Rc::clone(&native_session);
+    let close_replay = Rc::clone(&replay_worker);
     let close_weak = ui.as_weak();
     ui.window().on_close_requested(move || {
+        close_replay.borrow_mut().take();
         let mut session = close_session.borrow_mut();
         if let Some(status) = begin_native_shutdown(&mut session) {
             if let Some(ui) = close_weak.upgrade() {
@@ -4847,6 +5640,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     timer.stop();
     port_scan.borrow_mut().take();
     state.borrow_mut().stop();
+    replay_worker.borrow_mut().take();
     drop(worker.borrow_mut().take());
     thread
         .join()
