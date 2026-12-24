@@ -352,44 +352,6 @@ pub(crate) fn live_display_rows(
     rows
 }
 
-fn format_synthetic_live_read(read: &LiveRead, preferences: UnitPreferences) -> String {
-    let label = match read.pid {
-        LivePid::EngineLoad => "Engine load",
-        LivePid::CoolantTemperature => "Coolant temperature",
-        LivePid::ManifoldAbsolutePressure => "Intake manifold absolute pressure",
-        LivePid::EngineSpeed => "Engine speed",
-        LivePid::VehicleSpeed => "Vehicle speed",
-        LivePid::IntakeAirTemperature => "Intake air temperature",
-        LivePid::MassAirFlow => "Mass air flow",
-        LivePid::ThrottlePosition => "Throttle position",
-    };
-    if read.pid.requires_verified_ecu_scale() {
-        return format!("{label} — unavailable: per-ECU scale has not been verified");
-    }
-    let mut lines = vec![format!("{label} — observed responses")];
-    for row in live_display_rows(read, preferences) {
-        match row.kind {
-            LiveDisplayKind::NoValidatedReadings => {
-                lines.push("No validated ECU readings".into());
-            }
-            LiveDisplayKind::Value => {
-                lines.push(format!("{}: {} {}", row.source, row.value, row.unit));
-            }
-            LiveDisplayKind::InvalidMeasurement => {
-                lines.push(format!("{}: invalid measurement", row.source));
-            }
-            LiveDisplayKind::NoReply => lines.push(format!("{}: no reply", row.source)),
-            LiveDisplayKind::UnverifiedScale => {
-                lines.push(
-                    "Measurement unavailable until its ECU-specific scale is verified".into(),
-                );
-            }
-        }
-    }
-    lines.join("\n")
-}
-
-#[cfg(test)]
 fn format_live_read(read: &LiveRead, preferences: UnitPreferences) -> String {
     let label = match read.pid {
         LivePid::EngineLoad => "Engine load",
@@ -966,7 +928,7 @@ pub(crate) fn synthetic_diagnostic_preview() -> String {
         }],
         missing_sources: vec![EcuSource::Can11(0x7E9)],
     };
-    format_synthetic_live_read(&read, UnitPreferences::default())
+    format_live_read(&read, UnitPreferences::default())
 }
 
 /// Explicit, static fixtures only. Selecting a category never dispatches a request.
@@ -1035,7 +997,10 @@ mod tests {
             replies: vec![
                 CustomPidEcuReply {
                     source: EcuSource::Can11(0x7E8),
-                    status: CustomPidEcuStatus::Value(Scalar::new(0.0, Unit::Celsius, None)),
+                    status: CustomPidEcuStatus::Value(obdium::custom_pid::CustomPidMeasurement {
+                        value: 0.0,
+                        unit: Unit::Celsius,
+                    }),
                     payload: vec![0x62, 0xF4, 0x0D, 0x28],
                 },
                 CustomPidEcuReply {

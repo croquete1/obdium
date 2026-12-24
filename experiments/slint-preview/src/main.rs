@@ -260,6 +260,23 @@ fn verify_bundled_translation(
     Ok(())
 }
 
+fn verify_restore_confirmation(ui: &PreviewWindow) -> io::Result<()> {
+    ui.invoke_prepare_visual_evidence(6, 0, true, true, false);
+    ui.set_restore_preferences_confirmed(true);
+    ui.invoke_prepare_visual_evidence(1, 0, true, true, false);
+    if ui.get_restore_preferences_confirmed() {
+        return Err(io::Error::other("Restore confirmation survived navigation"));
+    }
+    ui.set_restore_preferences_confirmed(true);
+    ui.invoke_import_preferences();
+    if ui.get_restore_preferences_confirmed() {
+        return Err(io::Error::other(
+            "Restore confirmation survived import request",
+        ));
+    }
+    Ok(())
+}
+
 fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Error> {
     apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
     ui.set_native_status_key(UiStatus::NativeDisconnected);
@@ -3166,6 +3183,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let Some(ui) = weak.upgrade() else {
             return;
         };
+        ui.set_restore_preferences_confirmed(false);
         if !ui.get_preferences_import_available() {
             return;
         }
@@ -3839,6 +3857,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let smoke_timer = Timer::default();
     let smoke_passed = Rc::new(Cell::new(false));
     if smoke {
+        verify_restore_confirmation(&ui)?;
         start_window_smoke(&ui, &smoke_timer, Rc::clone(&smoke_passed), runtime_paths)?;
     }
     let result = ui.run();
