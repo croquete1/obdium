@@ -1358,9 +1358,6 @@ msgstr "Vista parcial. Os registos seguintes excedem o limite de 32 linhas."
 msgid "Entry {} · Frame 0x{} · Empty recorded response"
 msgstr "Registo {} · Quadro 0x{} · Resposta gravada vazia"
 
-msgid "Legacy"
-msgstr "Protocolo antigo"
-
 msgid "Entry {} · Empty recorded response"
 msgstr "Registo {} · Resposta gravada vazia"
 

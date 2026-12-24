@@ -526,7 +526,7 @@ export component PreviewWindow inherits Window {
         if row.kind == ReplayKind.empty { return @tr("Entry {} · Empty recorded response", row.sample.entry); }
         if row.kind == ReplayKind.no-data { return @tr("Entry {} · Adapter reported NO DATA", row.sample.entry); }
         return @tr("Entry {} · {} · {} · Raw bytes {}", row.sample.entry,
-            row.sample.source == "" ? @tr("Source not recorded") : root.source-text(row.sample.source),
+            row.sample.source == "" ? @tr("Source not recorded") : row.sample.source,
             row.kind == ReplayKind.negative ? @tr("Negative response NRC 0x{}", row.nrc) :
             row.kind == ReplayKind.scale-required ? @tr("Unverified ECU scale") : root.recorded-measurement(row.sample), row.payload);
     }
