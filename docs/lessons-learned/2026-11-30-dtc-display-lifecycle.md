@@ -2,6 +2,10 @@
 
 ## 2026-12-24 · F03.03 / F07.06
 
+The legacy bridge checked ownership at the beginning and end of the batch. It now rechecks the original connection before services 03, 07 and 0A, after the last read and at publication. No reads continue after detected loss. A service failure on a live session keeps its typed outcome. Database lookups run outside both locks.
+
+A ponte Rust verifica a ligação original antes de cada serviço, depois da última leitura e ao publicar. A perda de ligação ou a substituição da sessão invalida o lote. Uma falha de serviço numa sessão ativa conserva o seu estado específico. A consulta de descrições na base de dados decorre sem bloquear a ligação ou a mudança de sessão.
+
 A new scan invalidates the displayed rows before dispatch. Manual and automatic scans share one pending dispatch per session. A result can arrive before IPC completion, so completion must never overwrite that result or announce a second success. A stale completion cannot release a newer session’s reservation. Replacing a request revokes its previous identity even if issuing a new ID fails. An empty complete scan remains visible and leaves the previous automatic log intact.
 
 Uma nova leitura invalida as linhas anteriores antes do envio e impede que um seletor aberto as grave. A leitura automática e a manual partilham a reserva de envio da sessão. O resultado pode chegar antes da conclusão do envio. Uma confirmação tardia não deve alterar o resultado nem libertar a reserva de outra sessão. Se falhar a criação de um identificador, o pedido anterior continua invalidado. Uma leitura completa sem códigos é apresentada sem sobrescrever o registo automático. A limpeza de avarias permanece indisponível.
