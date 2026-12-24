@@ -13,6 +13,65 @@ const features = read("../scripts/features.js");
 const bridge = read("../../backend/src/bridge/events.rs");
 const events = read("../scripts/events.js");
 
+test("legacy HTML templates keep diagnostic values out of the markup", () => {
+  for (const source of [events, features]) {
+    const templates = [...source.matchAll(/(?:\.innerHTML|const DTC_ROW_TEMPLATE)\s*=\s*`([\s\S]*?)`/g)];
+    assert.ok(templates.length > 0);
+    for (const [, template] of templates) assert.ok(!template.includes("${"));
+  }
+});
+
+test("custom PID controls dispatch only canonical reads and remove the selected item", async () => {
+  const start = features.indexOf("export function addCustomPIDRow()");
+  assert.ok(start >= 0);
+  const fields = new Map();
+  function field(key) {
+    if (!fields.has(key)) fields.set(key, {
+      value: "", handlers: {},
+      addEventListener(event, callback) { this.handlers[event] = callback; },
+    });
+    return fields.get(key);
+  }
+  const calls = [];
+  const notifications = [];
+  const context = {
+    document: {
+      createElement: () => ({ querySelector: field, remove() {} }),
+      getElementById: () => ({ appendChild() {} }),
+    },
+    btnHoldToActivate: (button, fill, callback) => { button.activate = callback; },
+    listenExpandPID() {},
+    addNotification(...args) { notifications.push(args); },
+    async emit(...args) { calls.push(args); },
+  };
+  runInNewContext(features.slice(start + "export ".length) + "\naddCustomPIDRow();", context);
+  const input = n => field(`.pid-column:nth-child(${n}) .pid-value`);
+  field(".info-row .name").value = "Engine";
+  input(4).value = "A * 1.0";
+  input(5).value = "RPM";
+  for (const [mode, pid] of [["04", "00"], ["01", "ZZ"], ["22", "F1"], ["01", "0C00"]]) {
+    input(1).value = mode;
+    input(2).value = pid;
+    input(1).handlers.blur();
+    await field("#track-pid").activate();
+    assert.equal(calls.length, 0);
+  }
+  assert.equal(notifications.length, 4);
+  input(1).value = "$01";
+  input(2).value = "0c";
+  input(1).handlers.blur();
+  assert.equal(input(3).textContent, "010C");
+  input(3).textContent = "stale";
+  await field("#track-pid").activate();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], "track-custom-pid");
+  assert.equal(calls[0][1].command, "010C");
+  assert.equal(field(".info-row .name").readOnly, true);
+  field(".info-row .name").value = "different";
+  await field("#remove-pid").activate();
+  assert.deepEqual(calls[1], ["remove-custom-pid", "Engine"]);
+});
+
 function scanFixture() {
   const fragment = (source, begin, end) => {
     const start = source.indexOf(begin);
