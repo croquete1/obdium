@@ -625,6 +625,12 @@ export component PreviewWindow inherits Window {
     out property <string> throttle-position-label: @tr("Throttle position");
     in property <[string]> live-names;
     in-out property <int> live-index: 0;
+    in-out property <string> live-code;
+    callback live-code-index(string) -> int;
+    public function select-live-code(code: string) {
+        root.live-index = root.live-code-index(code);
+        root.select-live-pid(root.live-index);
+    }
     in property <bool> live-result-present: false;
     in property <int> live-result-pid-index: -1;
     in property <[LiveResultRow]> live-result-rows;
@@ -2137,7 +2143,27 @@ export component PreviewWindow inherits Window {
                                 enabled: (root.workbench-page == 1) && (root.live-selection-available);
                                 accessible-role: combobox;
                                 accessible-label: @tr("Live parameter");
-                                selected(value) => { root.select-live-pid(self.current-index); }
+                                selected(value) => {
+                                    root.live-code = "";
+                                    root.select-live-pid(self.current-index);
+                                }
+                            }
+                            if root.live-selection-available : WorkbenchFormField {
+                                label: @tr("Select by Mode 01 code (e.g. 010C)");
+                                LineEdit {
+                                    preferred-height: WorkbenchTheme.control-height;
+                                    enabled: root.workbench-page == 1 && root.live-selection-available;
+                                    text <=> root.live-code;
+                                    accessible-role: text-input;
+                                    accessible-label: @tr("Select by Mode 01 code (e.g. 010C)");
+                                    edited(value) => { root.select-live-code(value); }
+                                }
+                            }
+                            if root.live-selection-available && root.live-code != "" && root.live-index == 0 : Text {
+                                text: @tr("Enter a supported four-character code. No request sent.");
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
                             }
                             Button {
                                 preferred-height: WorkbenchTheme.control-height;

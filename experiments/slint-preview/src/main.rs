@@ -285,6 +285,29 @@ fn configure_measurements(ui: &PreviewWindow) {
     });
 }
 
+fn verify_manual_selection(ui: &PreviewWindow) -> io::Result<()> {
+    let snapshot = obdium::diagnostic_worker::CapabilitySnapshot::from_offline_automatic_probe(
+        "A6",
+        "7E8 06 41 00 00 18 00 00",
+    )
+    .map_err(|_| io::Error::other("Invalid synthetic PID support"))?;
+    refresh_live_pid_names(ui, &diagnostic_view::supported_live_pids(&snapshot));
+    ui.on_live_code_index(move |code| diagnostic_view::live_code_index(Some(&snapshot), &code));
+    let sent = Rc::new(Cell::new(false));
+    let observed = Rc::clone(&sent);
+    ui.on_read_live(move |_| observed.set(true));
+    for (code, index) in [("010c", 1), ("010C 04", 0), ("010D", 2), ("04", 0)] {
+        ui.invoke_select_live_code(code.into());
+        if ui.get_live_index() != index || sent.get() {
+            return Err(io::Error::other(
+                "Manual PID selection or read isolation failed",
+            ));
+        }
+    }
+    refresh_live_pid_names(ui, &[]);
+    Ok(())
+}
+
 fn verify_bundled_translation(
     ui: &PreviewWindow,
     language: UiLanguage,
@@ -3555,6 +3578,7 @@ fn render_native_session(
         || selected_index.is_none_or(|index| index > supported.len())
     {
         ui.set_live_index(0);
+        ui.set_live_code(Default::default());
     }
     ui.set_native_active(active);
     native_presentation(session).apply(ui);
@@ -4600,6 +4624,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "Native desktop migration preview",
             "Language",
         )?;
+        verify_manual_selection(&ui)?;
         verify_protocol_translations(&ui)?;
         vin_view::verify_window(&ui)?;
         verify_preference_translations(&ui)?;
@@ -5086,6 +5111,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let callback_inventory = Rc::clone(&port_inventory);
     let callback_scan = Rc::clone(&port_scan);
     let callback_unit_preferences = Rc::clone(&unit_preferences);
+    let code_session = Rc::clone(&native_session);
+    ui.on_live_code_index(move |code| {
+        diagnostic_view::live_code_index(code_session.borrow().capabilities(), &code)
+    });
     ui.on_select_live_pid(move |_| {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -5643,6 +5672,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let smoke_timer = Timer::default();
     let smoke_passed = Rc::new(Cell::new(false));
     if smoke {
+        ui.invoke_select_live_code("010C".into());
+        if ui.get_live_index() != 0 || ui.get_live_read_available() {
+            return Err(io::Error::other("Disconnected manual selection accepted").into());
+        }
         start_window_smoke(&ui, &smoke_timer, Rc::clone(&smoke_passed), runtime_paths)?;
     }
     let result = ui.run();
