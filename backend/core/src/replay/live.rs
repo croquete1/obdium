@@ -1,4 +1,6 @@
 //! Validate the selected recording entry before projecting any individual value.
+use std::ops::RangeInclusive;
+
 use crate::{
     isotp::{parse_elm_classic_can_reply, CanId},
     live_data::{LivePayload, LivePid},
@@ -138,14 +140,17 @@ impl RecordedLiveRead {
     }
 }
 
-pub(super) fn recorded_pid_layout(command: &[u8]) -> Option<(u8, usize)> {
+pub(super) fn recorded_pid_layout(command: &[u8]) -> Option<(u8, RangeInclusive<usize>)> {
     let pid = parse_hex_byte(command.strip_prefix(b"01")?)?;
-    crate::pid::engine::torque_data_len(pid).map(|len| (pid, len))
+    let lengths = crate::pid::engine::torque_data_len(pid)
+        .map(|len| len..=len)
+        .or_else(|| crate::pid::fuel::fuel_data_lengths(pid))?;
+    Some((pid, lengths))
 }
 
 pub(super) fn single_mode01_response(
     pid: u8,
-    data_len: usize,
+    data_lengths: RangeInclusive<usize>,
     raw: &str,
 ) -> Result<Response, ReplayError> {
     let stripped = strip_searching_status_lines(raw);
@@ -153,14 +158,14 @@ pub(super) fn single_mode01_response(
     if is_explicit_no_data(response) {
         return Ok(Response::no_data());
     }
-    let replies = decode_payloads(response, 2 + data_len, |source, payload| {
+    let replies = decode_payloads(response, 2 + data_lengths.end(), |source, payload| {
         Ok((source, payload))
     })?;
     let [(source, payload)] = replies.as_slice() else {
         return Err(ReplayError::InvalidResponse);
     };
     match payload.as_slice() {
-        [0x41, echo, data @ ..] if *echo == pid && data.len() == data_len => {}
+        [0x41, echo, data @ ..] if *echo == pid && data_lengths.contains(&data.len()) => {}
         [0x7F, 0x01, _] => {}
         _ => return Err(ReplayError::InvalidResponse),
     }

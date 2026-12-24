@@ -45,3 +45,7 @@ preflight `47099317579`, and House Rules `47099317346`. Independent review,
 Slint UI dispatch, screen-reader validation, physical adapter testing, data
 migration and final cutover remain pending. Tauri stays operational. No merge
 or hardware test.
+
+## Replay on 24 December 2026
+
+The nine fuel PIDs in this slice now require one source during replay. Fuel trims accept one or two data bytes. Other fields keep their decoder lengths. Both replay tests failed before the change and passed afterwards. The optional second byte is not attributed to another bank. Vehicle requests remain unchanged.
