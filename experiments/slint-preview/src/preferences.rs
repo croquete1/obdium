@@ -478,7 +478,12 @@ impl PreferencesStore {
         let backup_path = self.config_directory.join(BACKUP_FILE);
         let current = read_optional_regular_file(&current_path)?;
         if let Some(bytes) = current.as_deref() {
-            ExportedPreferences::parse(bytes).map_err(|_| PreferencesError::CorruptSavedState)?;
+            let saved = ExportedPreferences::parse(bytes)
+                .map_err(|_| PreferencesError::CorruptSavedState)?;
+            // Rotating an unchanged snapshot would discard the last distinct backup.
+            if &saved == preferences {
+                return Ok(());
+            }
         }
         let bytes = serde_json::to_vec_pretty(preferences).map_err(|_| PreferencesError::Write)?;
         if bytes.len() as u64 > MAX_PREFERENCES_BYTES {
@@ -1068,6 +1073,23 @@ mod tests {
             store(&directory).load().expect("load saved state"),
             Some(imported)
         );
+    }
+
+    #[test]
+    fn reimporting_equivalent_preferences_preserves_the_last_distinct_backup() {
+        let directory = TestDirectory::new();
+        let store = store(&directory);
+        let path = directory.0.join("legacy.json");
+        let first = exported_settings();
+        let mut second = first.clone();
+        second.settings.auto_connect = !first.settings.auto_connect;
+        for snapshot in [&first, &second, &second] {
+            fs::write(&path, serde_json::to_vec(snapshot).expect("encode")).expect("write export");
+            assert_eq!(store.import_file(&path).as_ref(), Ok(snapshot));
+        }
+        assert_eq!(store.load(), Ok(Some(second.clone())));
+        assert_eq!(store.restore_backup(), Ok(first));
+        assert_eq!(store.restore_backup(), Ok(second));
     }
 
     #[test]
