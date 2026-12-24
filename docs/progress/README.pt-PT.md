@@ -4,6 +4,7 @@
 
 ## Registos Slint
 
+- [Resposta negativa DTC na sessão Slint (#122) — 2026-12-02](2026-12-02-slint-dtc-nrc-122.md)
 - [Importação de gravações no Slint — 2026-12-02](2026-12-02-slint-recording-import.md)
 - [Bancada Slint nativa (#131) — 2026-12-02](2026-12-02-slint-workbench-131.md)
 

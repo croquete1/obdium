@@ -874,3 +874,6 @@ msgstr "A parar o processo de diagnóstico nativo…"
 
 msgid "Session closed."
 msgstr "Sessão encerrada."
+
+msgid "{} returned a negative response for DTC service {} (NRC {}). No DTC result is current. No automatic retry."
+msgstr "{} respondeu negativamente ao serviço DTC {} (NRC {}). Não há resultados DTC atuais. Não há nova tentativa automática."
