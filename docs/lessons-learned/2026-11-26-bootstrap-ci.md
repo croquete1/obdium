@@ -1,5 +1,7 @@
 # 2026-11-26 — Bootstrap CI, formatting and diagnostic placeholders
 
+[Português (Portugal)](2026-11-26-bootstrap-ci.pt-PT.md)
+
 ## Evidence
 
 - [Baseline CI run 45793443189](https://github.com/croquete1/obdium/actions/runs/45793443189), Linux job 139817978883: 14 official rustfmt diff hunks in cmd.rs and obd.rs; Clippy rejected 19 compiler warnings. Rust 1.100.0 was observed.

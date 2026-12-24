@@ -1,5 +1,7 @@
 # Boost and exhaust reading integrity — 2026-12-01
 
+[Português (Portugal)](2026-12-01-boost-exhaust-reading-integrity.pt-PT.md)
+
 Part of #21/#33, F03.08/F05.01. Baseline 4ba62051. Independent read-only correction alongside #95.
 
 - Boost gauge pressure previously subtracted barometric pressure even when it was unavailable (NoData has numeric zero), and same-unit PSI conversion returned None. Both operands must be valid absolute pressure measurements; normalize kPa, Pa and PSI separately; preserve vacuum, real zero and existing PSI output. No automatic claim of common ECU or freshness.

@@ -5,8 +5,11 @@
 //! an in-flight OS operation is not interruptible by this API. No GUI wiring
 //! until bounded physical I/O and session acceptance have been validated.
 
-use crate::adapter_connection::{AdapterConnectionError, DtcRead, NativeAdapter, NativeReadError};
+use crate::adapter_connection::{
+    AdapterConnectionError, DtcRead, NativeAdapter, NativeReadError, VinRead,
+};
 use crate::adapter_discovery::ConnectionTarget;
+use crate::custom_pid::{CustomPidDefinition, CustomPidRead};
 use crate::dtc_transaction::DtcService;
 use crate::live_data::{LivePid, LiveRead};
 use crate::pid_support::{EcuPid00, EcuSource, Pid00Inventory, PidSupport};
@@ -14,6 +17,7 @@ use crate::protocol::{
     confirm_automatic_probe, parse_reported_protocol, ObdProtocol, ProtocolError,
 };
 use crate::readiness::ReadinessRead;
+use crate::runtime_paths::RuntimePaths;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
@@ -28,6 +32,8 @@ pub enum DiagnosticRequest {
     ReadLive(LivePid),
     ReadDtcs(DtcService),
     ReadReadiness,
+    ReadVin,
+    ReadCustomPid(CustomPidDefinition),
     Disconnect,
 }
 
@@ -37,7 +43,11 @@ impl DiagnosticRequest {
         Duration::from_secs(match self {
             Self::Connect(_) => 30,
             Self::Probe => 12,
-            Self::ReadLive(_) | Self::ReadDtcs(_) | Self::ReadReadiness => 6,
+            Self::ReadLive(_)
+            | Self::ReadDtcs(_)
+            | Self::ReadReadiness
+            | Self::ReadVin
+            | Self::ReadCustomPid(_) => 6,
             Self::Disconnect => 5,
         })
     }
@@ -111,6 +121,8 @@ pub enum DiagnosticResult {
     Live(Result<LiveRead, NativeReadError>),
     Dtcs(Result<DtcRead, NativeReadError>),
     Readiness(Result<ReadinessRead, NativeReadError>),
+    Vin(Result<VinRead, NativeReadError>),
+    CustomPid(Result<CustomPidRead, NativeReadError>),
     Disconnected,
 }
 
@@ -146,8 +158,19 @@ impl DiagnosticWorker {
     /// The adapter exists only on this worker thread. Shutdown revokes queued
     /// work and suppresses late results; an in-flight OS call may still block.
     pub fn spawn() -> io::Result<Self> {
-        spawn_worker(|shutdown| {
-            let mut adapter = NativeAdapter::with_shutdown(shutdown);
+        Self::spawn_with_optional_runtime_paths(None)
+    }
+
+    pub fn spawn_with_runtime_paths(runtime_paths: RuntimePaths) -> io::Result<Self> {
+        Self::spawn_with_optional_runtime_paths(Some(runtime_paths))
+    }
+
+    fn spawn_with_optional_runtime_paths(runtime_paths: Option<RuntimePaths>) -> io::Result<Self> {
+        spawn_worker(move |shutdown| {
+            let mut adapter = match runtime_paths {
+                Some(paths) => NativeAdapter::with_shutdown_and_runtime_paths(shutdown, paths),
+                None => NativeAdapter::with_shutdown(shutdown),
+            };
             move |request| match request {
                 DiagnosticRequest::Connect(target) => {
                     DiagnosticResult::Connect(adapter.connect(&target))
@@ -163,6 +186,10 @@ impl DiagnosticWorker {
                 }
                 DiagnosticRequest::ReadReadiness => {
                     DiagnosticResult::Readiness(adapter.read_can_readiness())
+                }
+                DiagnosticRequest::ReadVin => DiagnosticResult::Vin(adapter.read_can_vin()),
+                DiagnosticRequest::ReadCustomPid(definition) => {
+                    DiagnosticResult::CustomPid(adapter.read_can_custom_pid(&definition))
                 }
                 DiagnosticRequest::Disconnect => {
                     adapter.disconnect();
