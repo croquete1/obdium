@@ -1,5 +1,7 @@
 # AUTO-027 — preferência Fahrenheit na linha IAT Slint
 
+[English](2026-12-03-auto-027-iat-fahrenheit.en.md)
+
 ## Âmbito e estado
 
 F22.05 continua **IN_PROGRESS**. A PR draft [#146](https://github.com/croquete1/obdium/pull/146), código `d4adddd613a34cbd3275b1989a831f54f1f5376d`, está empilhada sobre #143 no HEAD exato `661b7d12a90de1a3baea60d7e81c6a683b0edbe1`. Claim [#26](https://github.com/croquete1/obdium/issues/26#issuecomment-7376483713). O trabalho limita-se a `experiments/slint-preview/src/diagnostic_view.rs`.

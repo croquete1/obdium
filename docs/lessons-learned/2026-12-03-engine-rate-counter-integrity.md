@@ -1,5 +1,7 @@
 # AUTO-021 — Engine fuel mass rate, run-time semantics and counter precision
 
+[Português (Portugal)](2026-12-03-engine-rate-counter-integrity.pt-PT.md)
+
 Date: 2026-12-03. Status: REVIEW (knowledge only). Runtime remediation remains
 open, F03.08/F05.01, #21/#26/#33. Coordinate with existing native migration;
 no competing runtime branch. No physical vehicle operations or new dependencies.

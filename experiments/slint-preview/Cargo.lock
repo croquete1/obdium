@@ -2682,6 +2682,7 @@ dependencies = [
 name = "obdium-slint-preview"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "obdium-core-probe",
  "rfd",
  "serde",

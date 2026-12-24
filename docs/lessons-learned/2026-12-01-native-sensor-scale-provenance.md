@@ -1,5 +1,7 @@
 # AUTO-013 — Native sensor scaling and ECU provenance
 
+[Português (Portugal)](2026-12-01-native-sensor-scale-provenance.pt-PT.md)
+
 Date: 2026-12-01. Priority: P0 for publishing reliable MAP/MAF measurements.
 Status: IN_PROGRESS — documented integration finding; runtime mitigation and
 full session integration not yet validated. Related: F03.08, F05.01, F22.05,
