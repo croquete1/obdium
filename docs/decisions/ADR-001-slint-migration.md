@@ -1,5 +1,7 @@
 # ADR-001 — Desktop native Slint migration
 
+[Português (Portugal)](ADR-001-slint-migration.pt-PT.md)
+
 Status: proposed for independent review. Owner authorized the migration on 2026-11-27; this PR does not approve itself or change the running application. Baseline main: 314fa378b4de35cd9c44a6bc2df2aab9dddefa11. PR #13 exact head cc3046abfe1e5e7811ea8d8c7aed32178d7816bc: CI 45972903586 and House Rules 45972903417 passed. All existing PRs remain separate; integrate reviewed fixes individually and rebase before extracting shared code.
 
 ## Active platform scope (2026-12-01)

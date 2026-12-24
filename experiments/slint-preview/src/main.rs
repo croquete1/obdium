@@ -261,6 +261,23 @@ fn verify_bundled_translation(
     Ok(())
 }
 
+fn verify_restore_confirmation(ui: &PreviewWindow) -> io::Result<()> {
+    ui.invoke_prepare_visual_evidence(6, 0, true, true, false);
+    ui.set_restore_preferences_confirmed(true);
+    ui.invoke_prepare_visual_evidence(1, 0, true, true, false);
+    if ui.get_restore_preferences_confirmed() {
+        return Err(io::Error::other("Restore confirmation survived navigation"));
+    }
+    ui.set_restore_preferences_confirmed(true);
+    ui.invoke_import_preferences();
+    if ui.get_restore_preferences_confirmed() {
+        return Err(io::Error::other(
+            "Restore confirmation survived import request",
+        ));
+    }
+    Ok(())
+}
+
 fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Error> {
     apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
     ui.set_native_status_key(UiStatus::NativeDisconnected);
@@ -3172,6 +3189,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let Some(ui) = weak.upgrade() else {
             return;
         };
+        ui.set_restore_preferences_confirmed(false);
         if !ui.get_preferences_import_available() {
             return;
         }
@@ -3220,9 +3238,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    let recording_path = Rc::new(RefCell::new(None::<PathBuf>));
+    let recording_entries = Rc::new(RefCell::new(None::<Rc<Vec<recording::RecordingEntry>>>));
+    let clear_entries = Rc::clone(&recording_entries);
     let weak = ui.as_weak();
-    let callback_recording_path = Rc::clone(&recording_path);
+    ui.on_close_recording(move || {
+        clear_entries.borrow_mut().take();
+        if let Some(ui) = weak.upgrade() {
+            render_oem_report(&ui, OemStatus::None, Vec::new());
+            render_recording_summary(&ui, None, UiStatus::RecordingNotImported);
+        }
+    });
+    let weak = ui.as_weak();
+    let imported_entries = Rc::clone(&recording_entries);
     ui.on_import_recording(move || {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -3237,38 +3264,59 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return;
         };
 
-        render_oem_report(&ui, OemStatus::None, Vec::new());
+        ui.invoke_close_recording();
         match recording::import_recording(&path) {
-            Ok(summary) => {
-                let status = if summary.incomplete_final_entry {
+            Ok(imported) => {
+                *imported_entries.borrow_mut() = imported.entries.map(Rc::new);
+                let status = if imported.summary.incomplete {
                     UiStatus::RecordingPartiallyImported
                 } else {
                     UiStatus::RecordingImported
                 };
-                render_recording_summary(&ui, Some(summary), status);
-                *callback_recording_path.borrow_mut() = Some(path);
+                render_recording_summary(&ui, Some(imported.summary), status);
             }
-            Err(error) => {
-                render_recording_summary(&ui, None, recording_error_status(error));
-                *callback_recording_path.borrow_mut() = None;
-            }
+            Err(error) => render_recording_summary(&ui, None, recording_error_status(error)),
         }
     });
+
+    if smoke {
+        render_recording_summary(
+            &ui,
+            Some(RecordingSummary::default()),
+            UiStatus::RecordingImported,
+        );
+        ui.set_oem_status_key(OemStatus::Evaluated);
+        ui.invoke_close_recording();
+        if ui.get_recording_summary_present()
+            || ui.get_oem_status_key() != OemStatus::None
+            || ui.get_recording_status_key() != UiStatus::RecordingNotImported
+        {
+            return Err(
+                io::Error::other("Closing the recording left stale offline results").into(),
+            );
+        }
+    }
 
     let weak = ui.as_weak();
     ui.on_apply_oem_profiles(move || {
         let Some(ui) = weak.upgrade() else {
             return;
         };
-        let Some(path) = recording_path.borrow().clone() else {
+        let Some(entries) = recording_entries.borrow().clone() else {
             return;
         };
         let Some(folder) = rfd::FileDialog::new().pick_folder() else {
             return;
         };
-        let report = recording::read_entries(&path)
-            .map_err(|_| OemStatus::RecordingUnreadable)
-            .and_then(|entries| oem_profiles::evaluate_folder(&folder, &entries));
+        // The native folder picker can run a nested event loop.
+        if !recording_entries
+            .borrow()
+            .as_ref()
+            .is_some_and(|active| Rc::ptr_eq(active, &entries))
+        {
+            return;
+        }
+        let report = oem_profiles::evaluate_folder(&folder, &entries);
         match report {
             Ok(report) => {
                 render_oem_report(&ui, OemStatus::Evaluated, oem_profiles::rows(&report));
@@ -3874,6 +3922,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let smoke_timer = Timer::default();
     let smoke_passed = Rc::new(Cell::new(false));
     if smoke {
+        verify_restore_confirmation(&ui)?;
         start_window_smoke(&ui, &smoke_timer, Rc::clone(&smoke_passed), runtime_paths)?;
     }
     let result = ui.run();
