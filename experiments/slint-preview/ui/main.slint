@@ -282,6 +282,8 @@ export struct PreferenceSummary {
 }
 
 export struct RecordedFrame {
+    alternate-value: string,
+    alternate-unit: string,
     pid: CapabilityPidName,
     value: string,
     unit: string,
@@ -466,14 +468,22 @@ export component PreviewWindow inherits Window {
     in property <UiStatus> recording-status-key: UiStatus.recording-not-imported;
     out property <string> recording-status: recording-status-text(root.recording-status-key);
     in property <bool> recording-incomplete: false;
+    in property <string> recorded-speed-unit;
+    in property <string> recorded-temperature-unit;
     in property <[RecordedFrame]> recorded-frames: [];
     in property <bool> recorded-frames-limited: false;
+    pure function recorded-measurement(row: RecordedFrame) -> string {
+        if row.alternate-unit != "" && (row.alternate-unit == root.recorded-speed-unit || row.alternate-unit == root.recorded-temperature-unit) {
+            return root.measurement-text(row.alternate-value, root.language-index) + " " + root.unit-text(row.alternate-unit);
+        }
+        return root.measurement-text(row.value, root.language-index) + " " + root.unit-text(row.unit);
+    }
     public pure function recorded-frame-text(row: RecordedFrame) -> string {
         if row.empty-response { return @tr("Entry {} · Frame 0x{} · Empty recorded response", row.entry, row.frame); }
         if row.source == "" { return @tr("Entry {}: unverified freeze-frame request or reply", row.entry); }
         if row.pid != CapabilityPidName.none {
             return @tr("Entry {} · Frame 0x{} · {} · {}", row.entry, row.frame, row.source,
-                capability-pid-name-text(row.pid) + ": " + root.measurement-text(row.value, root.language-index) + " " + root.unit-text(row.unit));
+                capability-pid-name-text(row.pid) + ": " + root.recorded-measurement(row));
         }
         return @tr("Entry {} · Frame 0x{} · {} · {}", row.entry, row.frame, row.source,
             row.code == "" ? @tr("No associated code") : row.code);

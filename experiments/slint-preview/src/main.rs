@@ -287,6 +287,7 @@ fn verify_bundled_translation(
     if ui.invoke_recorded_frame_text(recorded).as_str() != format!("{frame_label}{rpm}") {
         return Err(io::Error::other("Recorded measurement translation failed"));
     }
+    verify_recorded_units(ui, language)?;
     let raw_label = match language {
         UiLanguage::PortuguesePortugal => "bruto",
         UiLanguage::English => "raw",
@@ -459,6 +460,57 @@ fn verify_restore_confirmation(ui: &PreviewWindow) -> io::Result<()> {
         return Err(io::Error::other(
             "Restore confirmation survived import request",
         ));
+    }
+    Ok(())
+}
+
+fn verify_recorded_units(ui: &PreviewWindow, language: UiLanguage) -> io::Result<()> {
+    use obdium::scalar::Unit;
+    let entries: Vec<recording::RecordingEntry> = serde_json::from_str(
+        r#"[
+        {"request":"020D01","request_type":"Arbitrary","response":"7E8 04 42 0D 01 64"},
+        {"request":"020501","request_type":"Arbitrary","response":"7E8 04 42 05 01 29"}
+    ]"#,
+    )?;
+    let (rows, limited) = recording::recorded_frames(&entries);
+    let [speed, temperature] = rows.as_slice() else {
+        return Err(io::Error::other("Missing recorded unit fixtures"));
+    };
+    let (mph, fahrenheit) = match language {
+        UiLanguage::PortuguesePortugal => (
+            "Velocidade do veículo: 62,14 mph",
+            "Temperatura do líquido de refrigeração: 33,8 °F",
+        ),
+        UiLanguage::English => ("Vehicle speed: 62.14 mph", "Coolant temperature: 33.8 °F"),
+    };
+    let mut preferences = UnitPreferences::default();
+    preferences.set_speed(Unit::MilesPerHour);
+    apply_recorded_units(ui, preferences);
+    if limited
+        || !ui.invoke_recorded_frame_text(speed.clone()).ends_with(mph)
+        || !ui
+            .invoke_recorded_frame_text(temperature.clone())
+            .ends_with("1 °C")
+    {
+        return Err(io::Error::other("Recorded speed preference failed"));
+    }
+    preferences.set_temp(Unit::Fahrenheit);
+    apply_recorded_units(ui, preferences);
+    if !ui
+        .invoke_recorded_frame_text(temperature.clone())
+        .ends_with(fahrenheit)
+    {
+        return Err(io::Error::other("Recorded temperature preference failed"));
+    }
+    apply_recorded_units(ui, UnitPreferences::default());
+    if !ui
+        .invoke_recorded_frame_text(speed.clone())
+        .ends_with("100 km/h")
+        || !ui
+            .invoke_recorded_frame_text(temperature.clone())
+            .ends_with("1 °C")
+    {
+        return Err(io::Error::other("Recorded unit restore failed"));
     }
     Ok(())
 }
@@ -2593,6 +2645,11 @@ fn dtc_service_at(index: i32) -> Option<DtcService> {
     }
 }
 
+fn apply_recorded_units(ui: &PreviewWindow, units: UnitPreferences) {
+    ui.set_recorded_speed_unit(units.speed().as_str().into());
+    ui.set_recorded_temperature_unit(units.temp().as_str().into());
+}
+
 fn render_preferences(
     ui: &PreviewWindow,
     store: Option<&PreferencesStore>,
@@ -2601,6 +2658,7 @@ fn render_preferences(
 ) {
     let Some(store) = store else {
         unit_preferences.set(UnitPreferences::default());
+        apply_recorded_units(ui, unit_preferences.get());
         ui.set_preferences_import_available(false);
         ui.set_preferences_backup_available(false);
         ui.set_preferences_status_key(UiStatus::PreferencesStorageUnavailable);
@@ -2638,6 +2696,7 @@ fn render_preferences(
         }
     };
     ui.set_preferences_status_key(status);
+    apply_recorded_units(ui, unit_preferences.get());
     ui.set_preference_summary(detail);
 }
 
