@@ -297,6 +297,7 @@ export struct PreferenceSummary {
 }
 
 export struct RecordedFrame {
+    payload: string,
     alternate-value: string,
     alternate-unit: string,
     pid: CapabilityPidName,
@@ -523,10 +524,10 @@ export component PreviewWindow inherits Window {
         if row.empty-response { return @tr("Entry {} · Frame 0x{} · Empty recorded response", row.entry, row.frame); }
         if row.source == "" { return @tr("Entry {}: unverified freeze-frame request or reply", row.entry); }
         if row.pid != CapabilityPidName.none {
-            return @tr("Entry {} · Frame 0x{} · {} · {}", row.entry, row.frame, root.source-text(row.source),
+            return @tr("Entry {} · Frame 0x{} · {} · Raw bytes {} · {}", row.entry, row.frame, root.source-text(row.source), row.payload,
                 capability-pid-name-text(row.pid) + ": " + root.recorded-measurement(row));
         }
-        return @tr("Entry {} · Frame 0x{} · {} · {}", row.entry, row.frame, root.source-text(row.source),
+        return @tr("Entry {} · Frame 0x{} · {} · Raw bytes {} · {}", row.entry, row.frame, root.source-text(row.source), row.payload,
             row.code == "" ? @tr("No associated code") : row.code);
     }
     in property <bool> recording-replay-available: false;

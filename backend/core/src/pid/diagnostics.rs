@@ -414,6 +414,7 @@ pub enum FreezeFrameError {
 
 /// Historical values in canonical units, never published as current readings.
 pub struct RecordedMeasurement {
+    pub payload: Vec<u8>,
     pub ecu: crate::isotp::CanId,
     pub value: crate::scalar::Scalar,
 }
@@ -448,6 +449,7 @@ pub fn decode_recorded_measurements(
                 .decode_data(data, None)
                 .ok_or(FreezeFrameError::UnexpectedPayload)?;
             Ok(RecordedMeasurement {
+                payload: reply.payload,
                 ecu: reply.ecu,
                 value,
             })
