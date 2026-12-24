@@ -12,6 +12,37 @@ pub(crate) fn strip_searching_status_lines(raw: &str) -> Cow<'_, str> {
     Cow::Owned(lines.filter(|line| !is_searching(line)).collect())
 }
 
+/// Adapter failures are separate from empty frames and malformed CAN payloads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum CanAdapterError {
+    #[error("CAN adapter reported {0:?}")]
+    Fault(crate::AdapterFailureKind),
+    #[error("Vehicle protocol unavailable")]
+    ProtocolUnavailable,
+    #[error("Ambiguous adapter status")]
+    InvalidStatus,
+}
+
+/// Check the original byte count before scanning or allocating a normalized reply.
+pub(crate) fn prepare_can_reply<E>(raw: &str) -> Result<Cow<'_, str>, E>
+where
+    E: From<CanAdapterError> + From<crate::isotp::IsoTpError>,
+{
+    if raw.len() > crate::obd::MAX_ADAPTER_REPLY_BYTES {
+        return Err(crate::isotp::IsoTpError::ReplyTooLarge.into());
+    }
+    if let Some(error) = crate::obd::adapter_reply_error(raw) {
+        let status = match error {
+            Error::VehicleProtocolUnavailable => CanAdapterError::ProtocolUnavailable,
+            _ => error
+                .adapter_failure_kind()
+                .map_or(CanAdapterError::InvalidStatus, CanAdapterError::Fault),
+        };
+        return Err(status.into());
+    }
+    Ok(strip_searching_status_lines(raw))
+}
+
 /// Recognizes only complete adapter no-data status lines.
 pub(crate) fn is_explicit_no_data(response: &str) -> bool {
     let status = response.trim_ascii();

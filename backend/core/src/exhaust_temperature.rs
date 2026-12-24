@@ -5,7 +5,7 @@
 
 use crate::{
     isotp::{parse_elm_classic_can_reply, CanId, IsoTpError},
-    response::is_explicit_no_data,
+    response::{is_explicit_no_data, prepare_can_reply, CanAdapterError},
 };
 
 const PID_BANK_1: u8 = 0x78;
@@ -33,6 +33,8 @@ pub enum ExhaustTemperatureDecodeError {
     UnsupportedPid(u8),
     #[error(transparent)]
     Transport(#[from] IsoTpError),
+    #[error(transparent)]
+    Adapter(#[from] CanAdapterError),
     #[error("Adapter reported no exhaust-temperature data")]
     NoData,
     #[error("ECU {ecu:?} returned service {actual:#04x}, expected 41")]
@@ -60,11 +62,12 @@ pub fn decode_elm_exhaust_temperature_transaction(
     if !matches!(requested_pid, PID_BANK_1 | PID_BANK_2) {
         return Err(ExhaustTemperatureDecodeError::UnsupportedPid(requested_pid));
     }
-    if is_explicit_no_data(raw) {
+    let raw = prepare_can_reply::<ExhaustTemperatureDecodeError>(raw)?;
+    if is_explicit_no_data(&raw) {
         return Err(ExhaustTemperatureDecodeError::NoData);
     }
 
-    parse_elm_classic_can_reply(raw)?
+    parse_elm_classic_can_reply(&raw)?
         .into_iter()
         .map(|reply| decode_reply(requested_pid, reply.ecu, &reply.payload))
         .collect()
@@ -174,6 +177,34 @@ mod tests {
             .expect("valid reply with no supported sensors")
             .remove(0);
         assert_eq!(reading.tenths_celsius, [None; SENSOR_COUNT]);
+    }
+
+    #[test]
+    fn exhaust_status_is_bounded_before_normalization_and_never_joins_lines() {
+        use ExhaustTemperatureDecodeError as E;
+        let decode = |raw: &str| decode_elm_exhaust_temperature_transaction(PID_BANK_2, raw);
+        assert_eq!(decode("SEARCHING...\rNO DATA"), Err(E::NoData));
+        assert_eq!(
+            decode(&format!(
+                "{}NO DATA",
+                " ".repeat(crate::obd::MAX_ADAPTER_REPLY_BYTES)
+            )),
+            Err(E::Transport(IsoTpError::ReplyTooLarge))
+        );
+        let valid = "7E8 10 0B 41 79 0F 00 00 01\r7E8 21 8F 01 91 FF FF 00 00";
+        assert_eq!(decode(&format!("SEARCHING...\r{valid}")), decode(valid));
+        assert_eq!(
+            decode(&format!("{valid}\rBUFFER FULL")),
+            Err(E::Adapter(CanAdapterError::Fault(
+                crate::AdapterFailureKind::BufferFull
+            )))
+        );
+        assert_eq!(
+            decode("SEARCHING...\rUNABLE TO CONNECT"),
+            Err(E::Adapter(CanAdapterError::ProtocolUnavailable))
+        );
+        assert!(decode(&format!("{valid}\rNO DATA")).is_err());
+        assert!(decode(&valid.replace("41 79", "41 SEARCHING...79")).is_err());
     }
 
     #[test]
