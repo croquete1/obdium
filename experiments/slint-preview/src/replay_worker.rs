@@ -43,8 +43,7 @@ impl ReplayWorker {
             .name("obdium-offline-replay".into())
             .spawn(move || {
                 let mut core = OBD::new();
-                let loaded = core
-                    .start_ordered_replay_from(&path)
+                let loaded = crate::recording::start_replay(&mut core, &path)
                     .map(|summary| (summary, core.complete_ordered_entries()));
                 let ready = loaded.is_ok();
                 if completion_sender.send(ReplayEvent::Ready(loaded)).is_err() || !ready {

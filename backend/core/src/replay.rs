@@ -461,6 +461,10 @@ fn acquire_recording_lock(path: &str) -> Result<RecordingLock, String> {
 
 fn read_request_values(path: &Path) -> Result<RecordingReadResult, ReplayError> {
     let file = File::open(path).map_err(|error| ReplayError::RecordingIo(error.kind()))?;
+    read_request_file(file)
+}
+
+fn read_request_file(file: File) -> Result<RecordingReadResult, ReplayError> {
     let metadata = file
         .metadata()
         .map_err(|error| ReplayError::RecordingIo(error.kind()))?;
@@ -555,7 +559,23 @@ impl OBD {
             return Err(ReplayError::SessionBusy);
         }
 
-        let parsed = read_request_values(path)?;
+        let summary = self.load_ordered_recording(read_request_values(path)?)?;
+        self.requests_path = path.to_string_lossy().into_owned();
+        Ok(summary)
+    }
+
+    /// Accept an already checked handle so the desktop never has to reopen a path.
+    pub fn start_ordered_replay_file(&mut self, file: File) -> Result<ReplaySummary, ReplayError> {
+        if self.is_connected() || self.record_requests || self.replay_requests {
+            return Err(ReplayError::SessionBusy);
+        }
+        self.load_ordered_recording(read_request_file(file)?)
+    }
+
+    fn load_ordered_recording(
+        &mut self,
+        parsed: RecordingReadResult,
+    ) -> Result<ReplaySummary, ReplayError> {
         if parsed.entries().iter().any(|entry| {
             entry.as_object().is_some_and(|obj| {
                 obj.keys()
@@ -580,7 +600,6 @@ impl OBD {
                 .count(),
         };
 
-        self.requests_path = path.to_string_lossy().into_owned();
         self.record_requests = false;
         self.replay_requests = true;
         self.replay_mode = ReplayMode::OrderedByRequest;

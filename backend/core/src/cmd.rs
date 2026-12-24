@@ -177,12 +177,16 @@ impl Command {
     /// Get the occupied command field content as a Vector of bytes.
     /// e.g: if at_command is in use, return it as Vec<u8>
     pub fn as_bytes(&self) -> Vec<u8> {
+        self.as_slice().to_vec()
+    }
+
+    pub(crate) fn as_slice(&self) -> &[u8] {
         match self.command_type() {
-            CommandType::PIDCommand => self.get_pid().to_vec(),
-            CommandType::ATCommand => self.get_at().to_vec(),
-            CommandType::ServiceQuery => self.get_svc().to_vec(),
-            CommandType::Arbitrary => self.get_msg().as_bytes().to_vec(),
-            _ => Vec::new(),
+            CommandType::PIDCommand => &self.pid_command,
+            CommandType::ATCommand => self.at_command,
+            CommandType::ServiceQuery => &self.svc_command,
+            CommandType::Arbitrary => self.arbitrary_message.as_bytes(),
+            CommandType::Default => &[],
         }
     }
 

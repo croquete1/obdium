@@ -3185,7 +3185,7 @@ fn show_replay_unavailable(ui: &PreviewWindow) {
     ui.set_recording_replay_available(false);
     ui.set_recording_replay_pending(false);
     ui.set_recording_replay_response("".into());
-    ui.set_recording_replay_pid(CapabilityPidName::None);
+    ui.set_recording_replay_response_pid("".into());
     ui.set_recording_replay_status_key(UiStatus::RecordingReplayUnavailable);
 }
 
@@ -3259,9 +3259,7 @@ fn render_replay_event(
             }
         }
         ReplayEvent::Unavailable => {
-            ui.set_recording_replay_available(false);
-            ui.set_recording_replay_pending(false);
-            ui.set_recording_replay_status_key(UiStatus::RecordingReplayUnavailable);
+            show_replay_unavailable(ui);
         }
     }
 }
@@ -4535,9 +4533,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ui.set_recording_replay_status_key(UiStatus::RecordingReplayReading);
             }
             Some(Err(ReplaySubmitError::Unavailable)) | None => {
-                ui.set_recording_replay_available(false);
-                ui.set_recording_replay_pending(false);
-                ui.set_recording_replay_status_key(UiStatus::RecordingReplayUnavailable);
+                show_replay_unavailable(&ui);
             }
         }
     });

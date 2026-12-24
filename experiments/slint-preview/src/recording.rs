@@ -2,6 +2,15 @@
 pub(crate) use obdium::{replay::ReplayEntry as RecordingEntry, ReplaySummary as RecordingSummary};
 pub(crate) type Entries = std::sync::Arc<[RecordingEntry]>;
 
+pub(crate) fn start_replay(
+    core: &mut obdium::OBD,
+    path: &std::path::Path,
+) -> Result<RecordingSummary, obdium::ReplayError> {
+    let file = crate::oem_profiles::open_regular_file(path)
+        .map_err(|error| obdium::ReplayError::RecordingIo(error.kind()))?;
+    core.start_ordered_replay_file(file)
+}
+
 const MAX_FRAME_ROWS: usize = 32;
 
 fn recorded_measurement(
@@ -140,7 +149,7 @@ mod tests {
 
     fn import_recording(path: &Path) -> Result<ImportedRecording, RecordingImportError> {
         let mut core = OBD::new();
-        core.start_ordered_replay_from(path)
+        super::start_replay(&mut core, path)
             .map(|summary| ImportedRecording {
                 summary,
                 entries: core.complete_ordered_entries(),
