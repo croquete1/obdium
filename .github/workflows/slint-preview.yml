@@ -12,12 +12,12 @@ on:
       - 'scripts/ci/apt-install.sh'
       - 'scripts/check-native-deps.sh'
       - 'scripts/tests/test-native-deps.sh'
+      - 'scripts/tests/slint_atspi_smoke.py'
       - 'backend/Cargo.*'
       - 'scripts/check-core-source.sh'
       - 'scripts/tests/test-core-source.sh'
       - 'scripts/dependencies/inventory_f22_licenses.py'
       - 'scripts/tests/test_inventory_f22_licenses.py'
-      - 'scripts/tests/slint_atspi_smoke.py'
   push:
     branches: [main]
     paths:
@@ -183,7 +183,7 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Tests
-        run: cargo test --locked
+        run: cargo test --locked --features test-support
       - name: Release build (no publishing)
         run: cargo build --release --locked
       - name: Smoke test actual native window (Windows)

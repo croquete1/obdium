@@ -13,6 +13,20 @@ export component PreviewWindow inherits Window {
     in property <string> sample-identity: "";
     in property <string> core-status: "Core: not initialized";
     in property <string> demo-status: "";
+    in property <string> native-status: "Native session: disconnected";
+    in property <bool> native-active: false;
+    in property <bool> connection-ready: false;
+    in property <bool> probe-available: false;
+    in property <bool> live-selection-available: false;
+    in property <bool> live-read-available: false;
+    in property <bool> dtc-read-available: false;
+    in property <bool> disconnect-available: false;
+    in property <bool> cancel-available: false;
+    in property <string> capability-detail: "";
+    in property <[string]> live-names;
+    in-out property <int> live-index: 0;
+    in property <string> live-detail: "";
+    in property <string> native-dtc-detail: "";
     in property <string> diagnostic-preview: "";
     in property <[string]> sensor-names;
     in property <int> sensor-index: -1;
@@ -27,6 +41,13 @@ export component PreviewWindow inherits Window {
     in property <bool> selection-available: false;
     in-out property <string> selection-status: "No connection target selected";
     callback prepare-connection(int, int, int);
+    callback invalidate-connection-selection();
+    callback connect-adapter();
+    callback probe-adapter();
+    callback read-live(int);
+    callback read-dtcs(int);
+    callback disconnect-adapter();
+    callback cancel-operation();
     callback scan-ports();
     callback toggle-demo();
     callback request-sample();
@@ -53,6 +74,50 @@ export component PreviewWindow inherits Window {
                 wrap: word-wrap;
             }
             Text {
+                text: root.native-status;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.capability-detail;
+                wrap: word-wrap;
+            }
+            ComboBox {
+                model: root.live-names;
+                current-index <=> root.live-index;
+                enabled: root.live-selection-available;
+                accessible-role: combobox;
+                accessible-label: "Live parameter";
+            }
+            Button {
+                text: "Read selected live value once";
+                enabled: root.live-read-available && root.live-index > 0;
+                accessible-role: button;
+                accessible-label: self.text;
+                clicked => { root.read-live(root.live-index); }
+            }
+            Text {
+                text: root.live-detail;
+                wrap: word-wrap;
+            }
+            dtc-choice := ComboBox {
+                model: ["Select DTC category", "Confirmed", "Pending", "Permanent"];
+                current-index: 0;
+                enabled: root.dtc-read-available;
+                accessible-role: combobox;
+                accessible-label: "DTC category";
+            }
+            Button {
+                text: "Read selected DTC category once";
+                enabled: root.dtc-read-available && dtc-choice.current-index > 0;
+                accessible-role: button;
+                accessible-label: self.text;
+                clicked => { root.read-dtcs(dtc-choice.current-index - 1); }
+            }
+            Text {
+                text: root.native-dtc-detail;
+                wrap: word-wrap;
+            }
+            Text {
                 text: root.demo-status;
                 wrap: word-wrap;
             }
@@ -76,6 +141,7 @@ export component PreviewWindow inherits Window {
                 accessible-label: "Recorded sensor";
                 model: root.sensor-names;
                 current-index: 0;
+                accessible-role: combobox;
                 selected(value) => { root.inspect-sensor(self.current-index - 1); }
             }
             Text {
@@ -91,6 +157,7 @@ export component PreviewWindow inherits Window {
                 accessible-label: "Recorded DTC category";
                 model: ["Select a DTC category", "Confirmed", "Pending", "Permanent"];
                 current-index: 0;
+                accessible-role: combobox;
                 selected(value) => { root.inspect-dtc(self.current-index - 1); }
             }
             if root.demo-active : Text {
@@ -99,17 +166,23 @@ export component PreviewWindow inherits Window {
             }
             Button {
                 text: root.demo-active ? "End synthetic demo" : "Start synthetic demo";
-                enabled: root.demo-available;
+                enabled: root.demo-available && !root.native-active;
+                accessible-role: button;
+                accessible-label: self.text;
                 clicked => { root.toggle-demo(); }
             }
             Button {
                 text: "Read synthetic sample again";
                 enabled: root.demo-available && root.sample-available;
+                accessible-role: button;
+                accessible-label: self.text;
                 clicked => { root.request-sample(); }
             }
             Button {
                 text: "List serial ports";
                 enabled: root.port-scan-available;
+                accessible-role: button;
+                accessible-label: self.text;
                 clicked => { root.scan-ports(); }
             }
             Text {
@@ -121,37 +194,73 @@ export component PreviewWindow inherits Window {
                 model: root.port-names;
                 current-index <=> root.port-index;
                 enabled: root.selection-available;
+                accessible-role: combobox;
                 selected(value) => {
                     root.selection-status = "Selection changed; validate again";
+                    root.invalidate-connection-selection();
                 }
             }
             baud-choice := ComboBox {
-                accessible-label: "Host serial baud rate";
                 model: ["38400", "9600", "115200", "57600", "230400", "4800"];
                 enabled: root.selection-available;
+                accessible-role: combobox;
+                accessible-label: "Host serial baud rate";
                 selected(value) => {
                     root.selection-status = "Selection changed; validate again";
+                    root.invalidate-connection-selection();
                 }
             }
             protocol-choice := ComboBox {
-                accessible-label: "Vehicle-side OBD protocol";
                 model: ["Automatic", "J1850 PWM", "J1850 VPW", "ISO 9141-2", "KWP slow", "KWP fast", "CAN 11-bit 500k", "CAN 29-bit 500k", "CAN 11-bit 250k", "CAN 29-bit 250k"];
                 enabled: root.selection-available;
+                accessible-role: combobox;
+                accessible-label: "Vehicle-side OBD protocol";
                 selected(value) => {
                     root.selection-status = "Selection changed; validate again";
+                    root.invalidate-connection-selection();
                 }
             }
             Button {
                 text: "Validate connection selection";
                 enabled: root.selection-available && root.port-index >= 0;
+                accessible-role: button;
+                accessible-label: self.text;
                 clicked => { root.prepare-connection(root.port-index, baud-choice.current-index, protocol-choice.current-index); }
             }
             Text {
                 text: root.selection-status;
                 wrap: word-wrap;
             }
+            Button {
+                text: "Connect selected adapter";
+                enabled: root.connection-ready && !root.demo-active;
+                accessible-role: button;
+                accessible-label: self.text;
+                clicked => { root.connect-adapter(); }
+            }
+            Button {
+                text: "Probe capabilities once";
+                enabled: root.probe-available;
+                accessible-role: button;
+                accessible-label: self.text;
+                clicked => { root.probe-adapter(); }
+            }
+            Button {
+                text: "Disconnect adapter";
+                enabled: root.disconnect-available;
+                accessible-role: button;
+                accessible-label: self.text;
+                clicked => { root.disconnect-adapter(); }
+            }
+            Button {
+                text: "Cancel operation and close session";
+                enabled: root.cancel-available;
+                accessible-role: button;
+                accessible-label: self.text;
+                clicked => { root.cancel-operation(); }
+            }
             Text {
-                text: "Passive discovery only. No port opening, ECU commands or database writes.";
+                text: "Vehicle access starts only after Connect. Reads are explicit and one-shot. No automatic polling, retry, ECU writes or database writes.";
                 wrap: word-wrap;
             }
         }

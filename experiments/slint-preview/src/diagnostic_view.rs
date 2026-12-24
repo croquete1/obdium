@@ -10,7 +10,7 @@ use obdium::live_data::{EcuLiveReading, LivePid, LiveRead};
 use obdium::pid_support::{EcuSource, PidSupport};
 use obdium::scalar::{Scalar, Unit};
 
-fn source_text(source: EcuSource) -> String {
+pub(crate) fn source_text(source: EcuSource) -> String {
     match source {
         EcuSource::Can11(id) => format!("CAN {id:03X}"),
         EcuSource::Can29(id) => format!("CAN {id:08X}"),
@@ -96,6 +96,54 @@ const SENSOR_OPTIONS: [(&str, LivePid); 4] = [
     ("Speed", LivePid::VehicleSpeed),
 ];
 
+pub(crate) fn supported_live_pids(snapshot: &CapabilitySnapshot) -> Vec<LivePid> {
+    if snapshot.protocol.can_parameters().is_none() {
+        return Vec::new();
+    }
+    SENSOR_OPTIONS
+        .into_iter()
+        .filter_map(|(_, pid)| {
+            snapshot
+                .sources()
+                .any(|source| {
+                    snapshot.reported_support(source, pid) == PidSupport::ReportedSupported
+                })
+                .then_some(pid)
+        })
+        .collect()
+}
+
+pub(crate) fn live_pid_at(snapshot: &CapabilitySnapshot, index: i32) -> Option<LivePid> {
+    usize::try_from(index)
+        .ok()
+        .and_then(|index| supported_live_pids(snapshot).get(index).copied())
+}
+
+pub(crate) fn live_pid_label(pid: LivePid) -> &'static str {
+    SENSOR_OPTIONS
+        .iter()
+        .find_map(|(label, candidate)| (*candidate == pid).then_some(*label))
+        .unwrap_or("Unsupported measurement")
+}
+
+pub(crate) fn observed_capability_detail(snapshot: &CapabilitySnapshot) -> String {
+    format_capabilities(snapshot, "Observed PID 00 capability responses")
+}
+
+pub(crate) fn observed_live_detail(read: &LiveRead) -> String {
+    format!(
+        "OBSERVED RESPONSE — not a liveness guarantee\n{}",
+        format_live_read(read)
+    )
+}
+
+pub(crate) fn observed_dtc_detail(read: &DtcRead) -> String {
+    format!(
+        "OBSERVED RESPONSE — not a complete vehicle health report\n{}",
+        format_dtc_read(read)
+    )
+}
+
 pub(crate) struct SensorChoice {
     pub label: &'static str,
     detail: String,
@@ -148,9 +196,9 @@ pub(crate) fn sensor_detail(choices: &[SensorChoice], active: bool, index: i32) 
         .map_or("", |choice| choice.detail.as_str())
 }
 
-fn format_capabilities(snapshot: &CapabilitySnapshot) -> String {
+fn format_capabilities(snapshot: &CapabilitySnapshot, label: &str) -> String {
     let mut lines = vec![format!(
-        "Recorded PID 00 capabilities — protocol {}: {}",
+        "{label} — protocol {}: {}",
         snapshot.protocol as u8,
         protocol_label(snapshot.protocol)
     )];
@@ -179,7 +227,7 @@ fn synthetic_capability_snapshot() -> Result<CapabilitySnapshot, obdium::protoco
 
 fn synthetic_capability_preview() -> String {
     match synthetic_capability_snapshot() {
-        Ok(snapshot) => format_capabilities(&snapshot),
+        Ok(snapshot) => format_capabilities(&snapshot, "Recorded PID 00 capabilities"),
         Err(_) => "Synthetic capability fixture rejected".into(),
     }
 }
@@ -279,6 +327,54 @@ mod tests {
             assert!(sensor_detail(&choices, true, index).is_empty());
         }
         assert!(sensor_detail(&choices, false, 0).is_empty());
+    }
+
+    #[test]
+    fn native_selector_maps_only_reported_supported_can_measurements() {
+        let snapshot = synthetic_capability_snapshot().unwrap();
+        assert_eq!(
+            supported_live_pids(&snapshot),
+            [LivePid::EngineSpeed, LivePid::VehicleSpeed]
+        );
+        assert_eq!(live_pid_at(&snapshot, 0), Some(LivePid::EngineSpeed));
+        assert_eq!(live_pid_at(&snapshot, 1), Some(LivePid::VehicleSpeed));
+        for index in [-1, 2, i32::MAX] {
+            assert_eq!(live_pid_at(&snapshot, index), None);
+        }
+        assert_eq!(live_pid_label(LivePid::EngineSpeed), "RPM");
+    }
+
+    #[test]
+    fn native_results_are_marked_as_observations_and_keep_missing_ecus() {
+        let snapshot = synthetic_capability_snapshot().unwrap();
+        let capabilities = observed_capability_detail(&snapshot);
+        assert!(capabilities.starts_with("Observed PID 00 capability responses"));
+        assert!(capabilities.contains("CAN 7E8: Load=no, Coolant=no, RPM=yes, Speed=yes"));
+
+        let live = LiveRead {
+            pid: LivePid::VehicleSpeed,
+            readings: vec![EcuLiveReading {
+                source: EcuSource::Can11(0x7E8),
+                value: Scalar::new(0.0, Unit::KilometersPerHour, None),
+                payload: vec![0x41, 0x0D, 0],
+            }],
+            missing_sources: vec![EcuSource::Can11(0x7E9)],
+        };
+        let live_detail = observed_live_detail(&live);
+        assert!(live_detail.starts_with("OBSERVED RESPONSE"));
+        assert!(live_detail.contains("CAN 7E8: 0 km/h"));
+        assert!(live_detail.contains("CAN 7E9: no reply"));
+
+        let service = DtcService::Permanent;
+        let dtcs = DtcRead {
+            service,
+            replies: decode_elm_dtc_transaction("7E9 02 4A 00", service).unwrap(),
+            missing_sources: vec![EcuSource::Can11(0x7E8)],
+        };
+        let dtc_detail = observed_dtc_detail(&dtcs);
+        assert!(dtc_detail.starts_with("OBSERVED RESPONSE"));
+        assert!(dtc_detail.contains("CAN 7E9: Zero codes reported"));
+        assert!(dtc_detail.contains("CAN 7E8: no reply"));
     }
 
     #[test]

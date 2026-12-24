@@ -21,6 +21,7 @@
 
 ## 2026-12-05
 
+- [Preserve diagnostic failure through cleanup](2026-12-05-session-primary-failure.md)
 - [AT-SPI repeat-read evidence](2026-12-05-atspi-repeat-sample-evidence.md)
 - [Native initialization and worker freshness gates](2026-12-05-native-reset-and-worker-bound.md)
 
