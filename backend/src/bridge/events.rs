@@ -5,7 +5,8 @@
 /// to perform actions
 ///
 use super::{
-    dtc_scan::{build_dtc_scan, DtcRequest, DtcRequestOrder, DtcScanEnvelope, SCAN_SERVICES},
+    dtc_scan::{read_current_dtc_scan, DtcScanEnvelope},
+    session_request::{capture_session_request, SessionRequest, SessionRequestOrder},
     ConnectPaylod, ConnectionStatus, Setting, VehicleInfo, VehicleInfoExtended, ACTIVE_OBD,
 };
 use crate::blocking::{
@@ -13,8 +14,9 @@ use crate::blocking::{
     spawn_polling_thread, Ticker,
 };
 use crate::bridge::{
-    activate_and_publish, install_snapshot_if_current, read_active_session, read_owned_session,
-    retire_if_current, retire_owned_session, CustomPid, SessionSnapshot, CUSTOM_PIDS_TRACKED,
+    activate_and_publish, custom_pid, install_snapshot_if_current, read_active_session,
+    read_owned_session, retire_if_current, retire_owned_session, FrontendNotification,
+    SessionSnapshot, CUSTOM_PIDS_TRACKED,
 };
 use crate::{connect_obd, track_data, OBD};
 use obdium::dicts::{PidInfo, PID_INFOS};
@@ -73,47 +75,44 @@ fn set_request_recording(obd: &mut OBD, checked: bool, selected_path: Option<Str
 }
 
 pub fn listen_track_custom_pid(window: &Arc<WebviewWindow>) {
+    let notifications = Arc::clone(window);
     window.listen("track-custom-pid", move |event| {
-        let payload = event.payload();
-        println!("Request to track custom pid: {payload}");
-
-        let mut pids = CUSTOM_PIDS_TRACKED.lock().unwrap();
-        let custom_pid: CustomPid = match serde_json::from_str(payload) {
-            Ok(p) => p,
-            Err(e) => {
-                println!("Failed to parse pid payload: {e}");
-                return;
-            }
-        };
-
-        // println!("Tracking PID {:?}", &custom_pid);
-        pids.insert(custom_pid.name.clone(), custom_pid);
+        if !custom_pid::track(&CUSTOM_PIDS_TRACKED, event.payload()) {
+            let _ = notifications.emit("display-notification", FrontendNotification {
+                title: "CUSTOM PID",
+                description: "Could not track this parameter. Check its read mode, identifier and tracking limit.",
+            });
+        }
     });
 
     window.listen("remove-custom-pid", move |event| {
-        let pid_name = event.payload();
-        println!("Request to remove custom pid: {pid_name}");
-
-        let mut pids = CUSTOM_PIDS_TRACKED.lock().unwrap();
-        pids.remove(pid_name);
+        custom_pid::remove(&CUSTOM_PIDS_TRACKED, event.payload());
     });
 }
 
-/// Installed once per window; reads only the active session.
+#[derive(Clone, serde::Serialize)]
+struct ReadinessResult {
+    #[serde(flatten)]
+    request: SessionRequest,
+    tests: [obdium::diagnostics::Test; 11],
+}
+
+/// Capture the original session before entering the blocking queue.
 fn listen_send_readiness_test(window: &Arc<WebviewWindow>) {
     let window_arc = Arc::clone(window);
-    listen_coalesced(window, "get-readiness-tests", move || {
-        PAUSE_OBD_COUNT.fetch_add(1, Ordering::Relaxed);
-        std::thread::sleep(Duration::from_millis(50));
-        read_active_session(
-            &ACTIVE_OBD,
-            |obd| obd.get_readiness_status(),
-            |tests| {
-                let _ = window_arc.emit("update-readiness-tests", tests);
-            },
-        );
-        PAUSE_OBD_COUNT.fetch_sub(1, Ordering::Relaxed);
-    });
+    let order = Mutex::new(SessionRequestOrder::default());
+    listen_coalesced_context(
+        window,
+        "get-readiness-tests",
+        move |payload| capture_session_request(payload, &order, &ACTIVE_OBD, &DTC_SESSION_ID),
+        move |(owner, request)| {
+            let _pause = PollingPause::new(&PAUSE_OBD_COUNT);
+            read_owned_session(&ACTIVE_OBD, &owner, OBD::get_readiness_status, |tests| {
+                let _ =
+                    window_arc.emit("update-readiness-tests", ReadinessResult { request, tests });
+            });
+        },
+    );
 }
 
 pub fn listen_send_ports(window: &Arc<WebviewWindow>) {
@@ -125,90 +124,122 @@ pub fn listen_send_ports(window: &Arc<WebviewWindow>) {
     });
 }
 
-// TODO: This is an eye sore.
-pub fn listen_decode_vin(window: &WebviewWindow, runtime_paths: RuntimePaths) {
-    let window_arc = Arc::new(window.clone());
-    let window_clone = Arc::clone(&window_arc);
-    listen_blocking(&window_clone, "decode-vin", move |payload| {
-        // Typed input is normalised here; the core validator stays strict.
-        let typed = payload.replace('"', "");
-        let vin = match VIN::new_with_database_path(
-            typed.trim().to_ascii_uppercase(),
-            runtime_paths.vpic_database(),
-        ) {
-            Ok(vin) => vin,
-            Err(err) => {
-                // emit error
-                let v_info = VehicleInfoExtended {
-                    error_msg: format!("{}", err),
-                    ..Default::default()
-                };
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct VinLookup {
+    request_id: String,
+    vin: String,
+}
 
-                let _ = window_arc.emit("decode-vin-result", v_info);
-                return;
-            }
+impl VinLookup {
+    fn accept(payload: &str, latest: &Mutex<u128>) -> Option<Self> {
+        if payload.len() > 256 {
+            return None;
+        }
+        let request: Self = serde_json::from_str(payload).ok()?;
+        let id = super::parse_request_id(&request.request_id)?;
+        // Full VIN validation belongs to the core before any database access.
+        if request.vin.len() != 17 || !request.vin.is_ascii() {
+            return None;
+        }
+        let mut last = latest.lock().ok()?;
+        if id <= *last {
+            return None;
+        }
+        *last = id;
+        Some(request)
+    }
+
+    fn decode(self, database: &Path) -> VinLookupResult {
+        VinLookupResult {
+            request_id: self.request_id,
+            data: vehicle_info(self.vin, database),
+        }
+    }
+}
+
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct VinLookupResult {
+    request_id: String,
+    data: VehicleInfoExtended,
+}
+
+pub fn listen_decode_vin(window: &Arc<WebviewWindow>, runtime_paths: RuntimePaths) {
+    let target = Arc::clone(window);
+    let latest = Mutex::new(0);
+    listen_coalesced_context(
+        window,
+        "decode-vin",
+        move |payload| VinLookup::accept(payload, &latest),
+        move |request| {
+            let result = request.decode(&runtime_paths.vpic_database());
+            let _ = target.emit("decode-vin-result", result);
+        },
+    );
+}
+
+fn vehicle_info(typed: String, database: &Path) -> VehicleInfoExtended {
+    let Ok(vin) = VIN::new_with_database_path(typed, database) else {
+        return VehicleInfoExtended {
+            error_msg: "VIN information unavailable.".into(),
+            ..Default::default()
         };
+    };
 
-        let error_message = {
-            if let Err(error) = vin.checksum() {
-                format!("{}", error)
-            } else {
-                "Decoded successfully.".to_string()
-            }
-        };
+    let error_message = if vin.checksum().is_ok() {
+        "Decoded successfully.".into()
+    } else {
+        "VIN check digit mismatch. Verify the input.".into()
+    };
 
-        let v_info = VehicleInfoExtended {
-            error_msg: error_message,
-            vin: vin.get_vin().to_string(),
-            make: vin.get_vehicle_make().unwrap_or("N/A".into()),
-            model: vin.get_vehicle_model().unwrap_or("N/A".into()),
-            model_year: vin.get_model_year().unwrap_or(-1).to_string(),
-            engine_model: vin.get_engine_model().unwrap_or("N/A".into()),
-            cylinder_count: vin.get_cylinder_count().unwrap_or(-1).to_string(),
-            axel_count: vin.get_axle_count().unwrap_or(-1).to_string(),
-            traction_control: vin.traction_control().unwrap_or("N/A".into()),
-            plant_country: vin.get_plant_country().unwrap_or("N/A".into()),
-            plant_city: vin.get_plant_city().unwrap_or("N/A".into()),
-            plant_state: vin.get_plant_state().unwrap_or("N/A".into()),
-            semi_auto_headlamp_beam_switching: vin
-                .semiauto_headlamp_beam_switching()
-                .unwrap_or("N/A".into()),
-            dynamic_brake_support: vin.dynamic_brake_support().unwrap_or("N/A".into()),
-            airbag_locations_knee: vin.airbag_locations_knee().unwrap_or("N/A".into()),
-            airbag_locations_side: vin.airbag_locations_side().unwrap_or("N/A".into()),
-            body_style: vin.get_body_class().unwrap_or("N/A".into()),
-            fuel_type: vin.get_fuel_type().unwrap_or("N/A".into()),
-            fuel_delivery_type: vin.get_fuel_delivery_type().unwrap_or("N/A".into()),
-            engine_manufacturer: vin.get_engine_manufacturer().unwrap_or("N/A".into()),
-            anti_lock_braking_system: vin.abs_availablility().unwrap_or("N/A".into()),
-            transmission_style: vin.get_transmission_style().unwrap_or("N/A".into()),
-            steering_location: vin.get_steering_location().unwrap_or("N/A".into()),
-            keyless_ignition: vin.keyless_ignition_availability().unwrap_or("N/A".into()),
-            top_speed: vin.get_vehicle_top_speed().unwrap_or(-1).to_string(),
-            daytime_running_light: vin.daytime_running_light().unwrap_or("N/A".into()),
-            window_auto_reverse: vin.windows_auto_reverse().unwrap_or("N/A".into()),
-            airbag_locations_front: vin.airbag_locations_front().unwrap_or("N/A".into()),
-            front_wheel_size: vin.get_front_wheel_size().unwrap_or(-1).to_string(),
-            rear_wheel_size: vin.get_rear_wheel_size().unwrap_or(-1).to_string(),
-            automatic_crash_notification: vin
-                .automatic_crash_notification()
-                .unwrap_or("N/A".into()),
-            trim: vin.vehicle_trim().unwrap_or("N/A".into()),
-            transmission_speeds: vin.get_transmission_speeds().unwrap_or(-1).to_string(),
-            vehicle_base_price: vin.get_vehicle_base_price().unwrap_or(-1.0).to_string(),
-            number_of_rows: vin.number_of_rows().unwrap_or(-1).to_string(),
-            number_of_seats: vin.number_of_seats().unwrap_or(-1).to_string(),
-            brake_system: vin.get_brake_system().unwrap_or("N/A".into()),
-            engine_displacement: vin.get_engine_displacement().unwrap_or(-1.0).to_string(),
-            gross_vehicle_weight_rating: vin.get_vehicle_weight_rating().unwrap_or("N/A".into()),
-            airbag_locations_curtain: vin.airbag_locations_curtain().unwrap_or("N/A".into()),
-            backup_camera: vin.backup_camera().unwrap_or("N/A".into()),
-            drive_type: vin.get_drive_type().unwrap_or("N/A".into()),
-            vehicle_manufacturer: vin.get_vehicle_manufacturer().unwrap_or("N/A".into()),
-        };
-
-        let _ = window_arc.emit("decode-vin-result", v_info);
-    });
+    VehicleInfoExtended {
+        error_msg: error_message,
+        vin: vin.get_vin().to_string(),
+        make: vin.get_vehicle_make().unwrap_or("N/A".into()),
+        model: vin.get_vehicle_model().unwrap_or("N/A".into()),
+        model_year: vin.get_model_year().unwrap_or(-1).to_string(),
+        engine_model: vin.get_engine_model().unwrap_or("N/A".into()),
+        cylinder_count: vin.get_cylinder_count().unwrap_or(-1).to_string(),
+        axel_count: vin.get_axle_count().unwrap_or(-1).to_string(),
+        traction_control: vin.traction_control().unwrap_or("N/A".into()),
+        plant_country: vin.get_plant_country().unwrap_or("N/A".into()),
+        plant_city: vin.get_plant_city().unwrap_or("N/A".into()),
+        plant_state: vin.get_plant_state().unwrap_or("N/A".into()),
+        semi_auto_headlamp_beam_switching: vin
+            .semiauto_headlamp_beam_switching()
+            .unwrap_or("N/A".into()),
+        dynamic_brake_support: vin.dynamic_brake_support().unwrap_or("N/A".into()),
+        airbag_locations_knee: vin.airbag_locations_knee().unwrap_or("N/A".into()),
+        airbag_locations_side: vin.airbag_locations_side().unwrap_or("N/A".into()),
+        body_style: vin.get_body_class().unwrap_or("N/A".into()),
+        fuel_type: vin.get_fuel_type().unwrap_or("N/A".into()),
+        fuel_delivery_type: vin.get_fuel_delivery_type().unwrap_or("N/A".into()),
+        engine_manufacturer: vin.get_engine_manufacturer().unwrap_or("N/A".into()),
+        anti_lock_braking_system: vin.abs_availablility().unwrap_or("N/A".into()),
+        transmission_style: vin.get_transmission_style().unwrap_or("N/A".into()),
+        steering_location: vin.get_steering_location().unwrap_or("N/A".into()),
+        keyless_ignition: vin.keyless_ignition_availability().unwrap_or("N/A".into()),
+        top_speed: vin.get_vehicle_top_speed().unwrap_or(-1).to_string(),
+        daytime_running_light: vin.daytime_running_light().unwrap_or("N/A".into()),
+        window_auto_reverse: vin.windows_auto_reverse().unwrap_or("N/A".into()),
+        airbag_locations_front: vin.airbag_locations_front().unwrap_or("N/A".into()),
+        front_wheel_size: vin.get_front_wheel_size().unwrap_or(-1).to_string(),
+        rear_wheel_size: vin.get_rear_wheel_size().unwrap_or(-1).to_string(),
+        automatic_crash_notification: vin.automatic_crash_notification().unwrap_or("N/A".into()),
+        trim: vin.vehicle_trim().unwrap_or("N/A".into()),
+        transmission_speeds: vin.get_transmission_speeds().unwrap_or(-1).to_string(),
+        vehicle_base_price: vin.get_vehicle_base_price().unwrap_or(-1.0).to_string(),
+        number_of_rows: vin.number_of_rows().unwrap_or(-1).to_string(),
+        number_of_seats: vin.number_of_seats().unwrap_or(-1).to_string(),
+        brake_system: vin.get_brake_system().unwrap_or("N/A".into()),
+        engine_displacement: vin.get_engine_displacement().unwrap_or(-1.0).to_string(),
+        gross_vehicle_weight_rating: vin.get_vehicle_weight_rating().unwrap_or("N/A".into()),
+        airbag_locations_curtain: vin.airbag_locations_curtain().unwrap_or("N/A".into()),
+        backup_camera: vin.backup_camera().unwrap_or("N/A".into()),
+        drive_type: vin.get_drive_type().unwrap_or("N/A".into()),
+        vehicle_manufacturer: vin.get_vehicle_manufacturer().unwrap_or("N/A".into()),
+    }
 }
 
 pub fn listen_connect_elm(window: &Arc<WebviewWindow>, runtime_paths: RuntimePaths) {
@@ -428,34 +459,17 @@ fn listen_change_obd_settings(window: &Arc<WebviewWindow>) {
 
 fn listen_send_dtcs(window: &Arc<WebviewWindow>) {
     let window_arc = Arc::clone(window);
-    let order = Mutex::new(DtcRequestOrder::default());
+    let order = Mutex::new(SessionRequestOrder::default());
     listen_coalesced_context(
         window,
         "get-dtcs",
-        move |payload| {
-            let (session_id, request) = DtcRequest::parse(payload)?;
-            let active = ACTIVE_OBD.lock().ok()?;
-            if session_id != DTC_SESSION_ID.load(Ordering::Relaxed) {
-                return None;
-            }
-            let owner = Arc::clone(active.as_ref()?);
-            if !order.lock().ok()?.accept(session_id, &request) {
-                return None;
-            }
-            Some((owner, request))
-        },
+        move |payload| capture_session_request(payload, &order, &ACTIVE_OBD, &DTC_SESSION_ID),
         move |(owner, request)| {
-            read_owned_session(
+            read_current_dtc_scan(
                 &ACTIVE_OBD,
                 &owner,
-                |obd| {
-                    // Read-only services 03, 07 and 0A; keep each outcome.
-                    let results = SCAN_SERVICES
-                        .into_iter()
-                        .map(|service| (service, obd.read_trouble_codes(service)))
-                        .collect();
-                    build_dtc_scan(results)
-                },
+                OBD::is_connected,
+                OBD::read_trouble_codes,
                 |scan| {
                     let _ = window_arc.emit("update-dtcs", DtcScanEnvelope { request, scan });
                 },
@@ -500,9 +514,7 @@ fn terminal_read_only_query(payload: &str) -> Option<TerminalQuery> {
     let command = command.to_ascii_uppercase();
     let adapter_info = command == "ATI";
     let bytes = command.as_bytes();
-    let pid_read = bytes.len() == 4
-        && (bytes.starts_with(b"01") || bytes.starts_with(b"09"))
-        && bytes[2..].iter().all(u8::is_ascii_hexdigit);
+    let pid_read = bytes.len() == 4 && Command::is_parameter_read(bytes);
     if !adapter_info && !pid_read && !matches!(command.as_str(), "03" | "07" | "0A") {
         return None;
     }
@@ -729,6 +741,81 @@ fn connection_status(
         serial_port: obd.serial_port_name().unwrap_or_default(),
         baud_rate: obd.serial_port_baud_rate().unwrap_or_default(),
         protocol: obd.get_protocol_number(),
+    }
+}
+
+#[cfg(test)]
+mod readiness_result_tests {
+    use super::*;
+
+    #[test]
+    fn readiness_response_includes_both_ids_and_preserves_every_monitor() {
+        let request = SessionRequest {
+            session_id: "7".into(),
+            request_id: format!("{:032x}", 4),
+        };
+        let mut tests = [obdium::diagnostics::Test::new("Unknown", false, false); 11];
+        tests[0] = obdium::diagnostics::Test::new("Catalyst", true, false);
+        tests[10] = obdium::diagnostics::Test::new("Misfire", true, true);
+        let result = serde_json::to_value(ReadinessResult { request, tests }).unwrap();
+        assert_eq!(result["sessionId"], "7");
+        assert_eq!(result["requestId"], format!("{:032x}", 4));
+        assert_eq!(result["tests"], serde_json::to_value(tests).unwrap());
+    }
+}
+
+#[cfg(test)]
+mod vin_lookup_tests {
+    use super::*;
+
+    fn payload(id: u128, vin: &str) -> String {
+        serde_json::json!({"requestId": format!("{id:032x}"), "vin": vin}).to_string()
+    }
+
+    #[test]
+    fn only_a_bounded_newer_vin_request_can_replace_pending_work() {
+        let latest = Mutex::new(0);
+        let input = "A".repeat(17);
+        let valid = payload(2, &input);
+        let extra = valid.replace('}', ",\"other\":1}");
+        for invalid in [
+            format!("\"{input}\""),
+            payload(0, &input),
+            payload(3, &"A".repeat(18)),
+            payload(4, &format!("{}é", "A".repeat(15))),
+            format!("{}{valid}", " ".repeat(256)),
+            valid.replace("requestId", "unknown"),
+            valid.replace("0000", "FFFF"),
+            extra,
+        ] {
+            assert!(VinLookup::accept(&invalid, &latest).is_none());
+        }
+        assert!(VinLookup::accept(&valid, &latest).is_some());
+        assert!(VinLookup::accept(&valid, &latest).is_none());
+        assert!(VinLookup::accept(&payload(1, &input), &latest).is_none());
+        assert!(VinLookup::accept(&payload(3, &input), &latest).is_some());
+    }
+
+    #[test]
+    fn vin_replies_echo_only_the_request_id_and_the_validated_lookup() {
+        let latest = Mutex::new(0);
+        for (id, input, accepted) in [
+            (1, "A".repeat(17), true),
+            (2, format!("{}I", "A".repeat(16)), false),
+            (3, format!("{}\\", "A".repeat(16)), false),
+        ] {
+            let request = VinLookup::accept(&payload(id, &input), &latest).unwrap();
+            let result = serde_json::to_value(request.decode(Path::new(""))).unwrap();
+            assert_eq!(result["requestId"], format!("{id:032x}"));
+            assert!(result["data"].get("requestId").is_none());
+            if accepted {
+                assert_eq!(result["data"]["vin"], input);
+            } else {
+                assert_eq!(result["data"]["vin"], "");
+                assert_eq!(result["data"]["error_msg"], "VIN information unavailable.");
+                assert!(!result.to_string().contains(&input));
+            }
+        }
     }
 }
 

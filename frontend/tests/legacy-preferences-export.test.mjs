@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
+import { saveJsonExport } from "../scripts/json-export.mjs";
 import {
   LEGACY_PREFERENCES_FORMAT,
   LEGACY_PREFERENCES_VERSION,
@@ -9,12 +10,19 @@ import {
   serializeLegacyPreferences,
 } from "../scripts/legacy-preferences-export.mjs";
 
-function legacyExportHandler({ selectedPath, writeError } = {}) {
+function legacyExportHandler({ selectedPath, writeError, pick } = {}) {
   const main = readFileSync(new URL("../scripts/main.js", import.meta.url), "utf8");
   const start = main.indexOf("const legacyPreferencesExportButton");
-  const end = main.indexOf("// appWindow.listen", start);
+  const end = main.indexOf("const input =", start);
   assert.ok(start >= 0 && end > start);
   const writes = [];
+  const storage = {
+    value: JSON.stringify({ autoConnect: true, serialPort: "must not be copied", vin: "private" }),
+    getItem(key) {
+      assert.equal(key, "userSettings");
+      return this.value;
+    },
+  };
   const status = { textContent: "" };
   let handler;
   const button = {
@@ -30,22 +38,19 @@ function legacyExportHandler({ selectedPath, writeError } = {}) {
         return id === "legacy-preferences-export" ? button : status;
       },
     },
-    localStorage: {
-      getItem() {
-        return JSON.stringify({ autoConnect: true, serialPort: "must not be copied", vin: "private" });
-      },
-    },
-    save: async () => selectedPath,
-    TextEncoder,
-    writeFile: async (path, bytes) => {
+    localStorage: storage,
+    saveJsonExport,
+    save: pick ?? (async () => selectedPath),
+    writeTextFile: async (path, contents) => {
       assert.equal(typeof path, "string");
-      assert.ok(bytes instanceof Uint8Array);
+      assert.equal(typeof contents, "string");
+      assert.equal(contents, serializeLegacyPreferences(storage.value));
       if (writeError) throw writeError;
-      writes.push({ path, contents: new TextDecoder("utf-8", { fatal: true }).decode(bytes) });
+      writes.push({ path, contents });
     },
     serializeLegacyPreferences,
   });
-  return { button, handler, status, writes };
+  return { button, handler, status, writes, storage };
 }
 
 test("export contains only the versioned allowlist and preserves valid zero values", () => {
@@ -132,6 +137,33 @@ test("the settings action writes the sanitized export and keeps the selected pat
   assert.equal(action.writes[0].contents.includes("private"), false);
   assert.match(action.status.textContent, /Export complete/);
   assert.equal(action.status.textContent.includes("C:\\private"), false);
+  assert.equal(action.button.disabled, false);
+});
+
+test("settings share the picker reservation and cannot export a superseded snapshot", async () => {
+  let choose;
+  const action = legacyExportHandler({
+    pick(options) {
+      assert.equal(options.defaultPath, "obdium-legacy-preferences.json");
+      assert.equal(options.title, "Export legacy preferences for Slint");
+      return new Promise((resolve) => { choose = resolve; });
+    },
+  });
+  const pending = action.handler();
+  assert.equal(action.button.disabled, true);
+  try {
+    await assert.rejects(saveJsonExport({
+      data: [], defaultPath: "readiness_tests.json",
+      save: () => assert.fail("second picker opened"),
+      writeTextFile: () => assert.fail("unexpected write"),
+    }), /Another manual export picker/);
+  } finally {
+    action.storage.value = JSON.stringify({ autoConnect: false });
+    choose("/chosen/preferences.json");
+    await pending;
+  }
+  assert.equal(action.writes.length, 0);
+  assert.match(action.status.textContent, /settings changed/i);
   assert.equal(action.button.disabled, false);
 });
 

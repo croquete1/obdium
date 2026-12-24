@@ -25,6 +25,8 @@ END_DEMO_NAME = "End synthetic demo"
 READ_SAMPLE_NAME = "Read synthetic sample again"
 READINESS_BUTTON_NAME = "Read readiness once"
 VIN_BUTTON_NAME = "Read VIN once"
+MANUAL_VIN_NAME = "Manual VIN (17 characters)"
+CHECK_VIN_NAME = "Check VIN"
 SYNTHETIC_RPM_NAME = "1726 rpm (synthetic)"
 ACTIVE_DEMO_NAME = "SYNTHETIC DEMO — no vehicle connected"
 PRIVATE_ATSPI_BUS_ENV = "OBDIUM_PRIVATE_ATSPI_BUS"
@@ -61,11 +63,11 @@ WORKBENCH_PAGES = {
     6: "Settings",
 }
 RECORDING_IMPORT_NAME = "Import request recording…"
-# The Offline recordings page is evidence only: never replay or vehicle commands.
+# Offline recordings: replay is local and read-only, never an adapter (#154).
 REQUIRED_RECORDING_PAGE_NAMES = {
     "Offline recording summary",
-    "Imported recordings are offline evidence only. This preview does not "
-    "replay them or send vehicle commands.",
+    "Replay is local and read-only. It does not open an adapter. Each PID "
+    "advances independently; no global recording chronology is reconstructed.",
     "No recording imported",
 }
 TAB_TRAVERSAL_LIMIT = 24
@@ -293,6 +295,16 @@ def _role_for_named_node(node: object, name: str) -> Atspi.Role:
         return node.get_role()
     except GLib.Error as error:
         raise atspi_failure("get_role", f"name {name!r}", error) from error
+
+
+def require_workbench_landmarks(named: list[tuple[str, object]]) -> None:
+    # AccessKit maps both navigation and main to the same AT-SPI role.
+    for name in ("Main navigation", "Main content"):
+        nodes = [node for label, node in named if label == name]
+        if len(nodes) != 1:
+            raise AssertionError(f"Expected one {name!r} landmark, found {len(nodes)}")
+        if _role_for_named_node(nodes[0], name) != Atspi.Role.LANDMARK:
+            raise AssertionError(f"{name!r} is not exposed as an AT-SPI landmark")
 
 
 def require_combo_labels_after_transition(
@@ -898,6 +910,7 @@ def run(executable: Path) -> int:
         missing_names = REQUIRED_TEXT_NAMES - names
         if missing_names:
             raise AssertionError(f"AT-SPI tree is missing text names: {sorted(missing_names)}")
+        require_workbench_landmarks(named)
         require_absent_names(named, FORBIDDEN_STARTUP_NAMES, "startup")
         require_combo_labels(application, {"Live parameter"})
         require_combo_labels(application, REQUIRED_BOTTOM_COMBO_NAMES)
@@ -931,6 +944,20 @@ def run(executable: Path) -> int:
         require_single_button(
             read_names(application, page_deadline, reader), VIN_BUTTON_NAME, enabled=False,
         )
+        stage = "verify the offline VIN field is accessible without a connection"
+        wait_for_visible_name(
+            application, window_id, CHECK_VIN_NAME, page_deadline, down=True, reader=reader,
+        )
+        named = read_names(application, page_deadline, reader)
+        entries = [
+            node for name, node in named
+            if name == MANUAL_VIN_NAME and node.get_role() == Atspi.Role.ENTRY
+        ]
+        if len(entries) != 1 or not entries[0].get_state_set().contains(Atspi.StateType.ENABLED):
+            raise AssertionError("Expected one enabled manual VIN field")
+        require_keyboard_focusable(entries[0], MANUAL_VIN_NAME)
+        require_single_button(named, CHECK_VIN_NAME, enabled=False)
+        require_single_button(named, "Clear input", enabled=False)
 
         stage = "navigate to Offline recordings with Ctrl+5"
         page_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS
@@ -970,6 +997,16 @@ def run(executable: Path) -> int:
         require_combo_labels(
             application, REQUIRED_BOTTOM_COMBO_NAMES, reader=reader, deadline=page_deadline,
         )
+
+        stage = "verify restore confirmation name and role"
+        restore_name = (
+            "Confirm restore. I understand that restoring replaces the current preference snapshot"
+        )
+        restore_nodes = wait_for_visible_name(
+            application, window_id, restore_name, page_deadline, down=True, reader=reader,
+        )
+        if len(restore_nodes) != 1 or _role_for_named_node(restore_nodes[0], restore_name) != Atspi.Role.CHECK_BOX:
+            raise AssertionError("Expected one labelled restore confirmation checkbox")
 
         stage = "navigate to Synthetic demo with Ctrl+4"
         interaction_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS

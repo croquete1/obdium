@@ -1,7 +1,7 @@
 //! Explicit, passive OS port enumeration outside the Slint event loop.
 
 use obdium::adapter_discovery::{ConnectionTarget, SerialPortInventory};
-use obdium::protocol::{ObdProtocol, ProtocolSelection};
+use obdium::protocol::ProtocolSelection;
 use std::io;
 use std::num::NonZeroU32;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -75,35 +75,11 @@ pub(crate) fn format_names(names: &[String]) -> String {
     preview.join(", ")
 }
 
-/// Describe vehicle-side protocol separately from the host serial baud rate.
-pub(crate) fn protocol_label(protocol: ObdProtocol) -> &'static str {
-    match protocol {
-        ObdProtocol::J1850Pwm => "SAE J1850 PWM (41.6 kbit/s)",
-        ObdProtocol::J1850Vpw => "SAE J1850 VPW (10.4 kbit/s)",
-        ObdProtocol::Iso9141 => "ISO 9141-2 (5-baud init, 10.4 kbit/s)",
-        ObdProtocol::KwpSlow => "ISO 14230-4 KWP (5-baud init, 10.4 kbit/s)",
-        ObdProtocol::KwpFast => "ISO 14230-4 KWP (fast init, 10.4 kbit/s)",
-        ObdProtocol::Can11At500 => "ISO 15765-4 CAN (11-bit ID, 500 kbit/s)",
-        ObdProtocol::Can29At500 => "ISO 15765-4 CAN (29-bit ID, 500 kbit/s)",
-        ObdProtocol::Can11At250 => "ISO 15765-4 CAN (11-bit ID, 250 kbit/s)",
-        ObdProtocol::Can29At250 => "ISO 15765-4 CAN (29-bit ID, 250 kbit/s)",
-    }
-}
-
-fn selection_label(selection: ProtocolSelection) -> &'static str {
+pub(crate) fn selection_number(selection: ProtocolSelection) -> i32 {
     match selection {
-        ProtocolSelection::Automatic => "Auto",
-        ProtocolSelection::Manual(protocol) => protocol_label(protocol),
+        ProtocolSelection::Automatic => 0,
+        ProtocolSelection::Manual(protocol) => i32::from(protocol as u8),
     }
-}
-
-pub(crate) fn format_target(target: &ConnectionTarget) -> String {
-    format!(
-        "{} · {} Bd · {}",
-        target.port(),
-        target.baud_rate(),
-        selection_label(target.protocol())
-    )
 }
 
 // Selection is deliberately based on exact inventory entries, not display text.
@@ -157,23 +133,10 @@ mod tests {
     }
 
     #[test]
-    fn all_protocol_labels_distinguish_vehicle_network_settings() {
-        let expected = [
-            "Auto",
-            "SAE J1850 PWM (41.6 kbit/s)",
-            "SAE J1850 VPW (10.4 kbit/s)",
-            "ISO 9141-2 (5-baud init, 10.4 kbit/s)",
-            "ISO 14230-4 KWP (5-baud init, 10.4 kbit/s)",
-            "ISO 14230-4 KWP (fast init, 10.4 kbit/s)",
-            "ISO 15765-4 CAN (11-bit ID, 500 kbit/s)",
-            "ISO 15765-4 CAN (29-bit ID, 500 kbit/s)",
-            "ISO 15765-4 CAN (11-bit ID, 250 kbit/s)",
-            "ISO 15765-4 CAN (29-bit ID, 250 kbit/s)",
-        ];
-        for (number, label) in expected.into_iter().enumerate() {
-            let (baud, protocol) = selection_parameters(2, number as i32).unwrap();
-            assert_eq!(baud.get(), 115_200);
-            assert_eq!(selection_label(protocol), label);
+    fn selected_protocol_preserves_the_vehicle_protocol_number() {
+        for number in 0..=9 {
+            let (_, protocol) = selection_parameters(2, number).unwrap();
+            assert_eq!(selection_number(protocol), number);
         }
     }
 

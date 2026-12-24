@@ -14,7 +14,7 @@ pub enum CanId {
 }
 
 impl CanId {
-    fn is_valid(self) -> bool {
+    pub(crate) fn is_valid(self) -> bool {
         match self {
             Self::Standard(id) => id <= 0x7FF,
             Self::Extended(id) => id <= 0x1FFF_FFFF,
