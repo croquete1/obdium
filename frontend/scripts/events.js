@@ -13,6 +13,7 @@ import { runConnectionQueries } from "./connection-lifecycle.mjs";
 import { replaceReadinessSnapshot, readinessLabels } from "./readiness-state.mjs";
 import { validateDtcScan, describeDtcScan } from "./dtc-scan.mjs";
 import { dtcSession, requestDtcScan } from "./dtc-session.mjs";
+import { nextVinRequestId } from "./request-sequence.mjs";
 import {
   saveConnectionConfig,
   updateUnitConversionDropdowns,
@@ -454,7 +455,8 @@ listen("update-serial-ports", (event) => {
 const readinessTests = document.getElementById("readiness-tests-list");
 listen("update-readiness-tests", (event) => {
   if (!window.connected) return;
-  const tests = replaceReadinessSnapshot(event?.payload);
+  if (!dtcSession.readiness.accept(event?.payload)) return;
+  const tests = replaceReadinessSnapshot(event.payload.tests);
   readinessTests.replaceChildren();
 
   for (const test of tests) {
@@ -484,22 +486,72 @@ listen("update-command-output", (event) => {
 });
 
 const exportButton = document.getElementById("vin-export");
+const vinInput = document.querySelector(".vin-input");
+const vinContainer = document.getElementById("vin-container");
+const vinStatus = document.getElementById("vin-request-status");
+const VIN_RESPONSE_TIMEOUT_MS = 10000;
+const VIN_TIMEOUT_MESSAGE = "VIN request timed out. Try again.";
+let pendingVin = null;
 
-// show vehicle info if no error
-listen("decode-vin-result", (event) => {
-  const data = event.payload;
-  addNotification("VIN DECODING", data.error_msg);
+function invalidateVinExport() {
+  if (pendingVin) clearTimeout(pendingVin.timer);
+  pendingVin = null;
+  exportButton.disabled = true;
+  vinContainer.replaceChildren();
+  vinStatus.textContent = "Enter a VIN to begin.";
+}
 
-  const container = document.getElementById("vin-container");
-  if (!container) {
+invalidateVinExport();
+vinInput.addEventListener("input", invalidateVinExport);
+document.getElementById("vin-decode-start").addEventListener("click", async () => {
+  invalidateVinExport();
+  const typed = vinInput.value.trim();
+  if (!/^[A-HJ-NPR-Z0-9]{17}$/i.test(typed)) {
+    vinStatus.textContent = "Enter a 17-character VIN without I, O or Q.";
     return;
   }
+  let request = null;
+  try {
+    const started = performance.now();
+    if (!Number.isFinite(started)) throw new Error("Missing monotonic clock");
+    const lookup = { requestId: nextVinRequestId(), vin: typed.toUpperCase() };
+    request = { ...lookup, started };
+    pendingVin = request;
+    vinStatus.textContent = "Decoding VIN…";
+    request.timer = setTimeout(() => {
+      if (pendingVin !== request) return;
+      invalidateVinExport();
+      vinStatus.textContent = VIN_TIMEOUT_MESSAGE;
+    }, VIN_RESPONSE_TIMEOUT_MS);
+    await emit("decode-vin", lookup);
+  } catch {
+    if (pendingVin !== request) return;
+    invalidateVinExport();
+    vinStatus.textContent = "Could not start the offline lookup.";
+  }
+});
 
-  container.innerHTML = "";
+listen("decode-vin-result", (event) => {
+  const request = pendingVin;
+  if (!request || event?.payload?.requestId !== request.requestId) return;
+  clearTimeout(request.timer);
+  pendingVin = null;
+  // A blocked event loop may deliver the result before its overdue timer.
+  const elapsed = performance.now() - request.started;
+  if (!Number.isFinite(elapsed) || elapsed < 0 || elapsed >= VIN_RESPONSE_TIMEOUT_MS) {
+    vinStatus.textContent = VIN_TIMEOUT_MESSAGE;
+    return;
+  }
+  const data = event.payload.data;
+  vinStatus.textContent = "VIN information unavailable.";
+  if (vinInput.value.trim().toUpperCase() !== request.vin) return;
+  if (data?.vin !== request.vin) return;
+  vinStatus.textContent = typeof data.error_msg === "string" && data.error_msg
+    ? data.error_msg : "VIN details available.";
 
   // show all fields
-  for (const [key, value] of Object.entries(event.payload)) {
-    if (key === "error_msg" || value == "N/A" || value == "-1") continue;
+  for (const [key, value] of Object.entries(data)) {
+    if (key === "error_msg" || typeof value !== "string" || !value.trim() || value === "N/A" || value === "-1") continue;
 
     const name = key.replaceAll("_", " ").toUpperCase();
 
@@ -521,7 +573,7 @@ listen("decode-vin-result", (event) => {
     card.appendChild(h3);
     card.appendChild(valueDiv);
 
-    container.appendChild(card);
+    vinContainer.appendChild(card);
   }
 
   exportButton.disabled = false;
