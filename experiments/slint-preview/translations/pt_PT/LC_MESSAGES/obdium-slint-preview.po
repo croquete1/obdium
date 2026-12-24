@@ -173,8 +173,8 @@ msgstr "Importar preferências da versão anterior…"
 msgid "Offline recording summary"
 msgstr "Resumo da gravação offline"
 
-msgid "Imported recordings are offline evidence only. This preview does not replay them or send vehicle commands."
-msgstr "As gravações importadas são apenas evidência offline. Esta pré-visualização não as reproduz nem envia comandos ao veículo."
+msgid "Replay is local and read-only. It does not open an adapter. Each PID advances independently; no global recording chronology is reconstructed."
+msgstr "A reprodução é local e apenas de leitura. Não abre um adaptador. Cada PID avança de forma independente; não é reconstruída uma cronologia global da gravação."
 
 msgid "Import request recording…"
 msgstr "Importar gravação de pedidos…"
@@ -182,11 +182,14 @@ msgstr "Importar gravação de pedidos…"
 msgid "No recording imported"
 msgstr "Nenhuma gravação importada"
 
-msgid "Recording summary imported. Offline only; replay is disabled."
-msgstr "Resumo da gravação importado. Apenas para consulta offline. A reprodução está desativada."
+msgid "Loading the selected recording offline"
+msgstr "A carregar a gravação selecionada em modo offline"
 
-msgid "Recording summary imported; an incomplete final entry was skipped."
-msgstr "Resumo da gravação importado. O último registo estava incompleto e foi ignorado."
+msgid "Recording loaded for offline replay"
+msgstr "Gravação carregada para reprodução offline"
+
+msgid "Recording loaded for offline replay. The incomplete final entry was skipped."
+msgstr "Gravação carregada para reprodução offline. O último registo estava incompleto e foi ignorado."
 
 msgid "The recording exceeds the 16 MiB import limit"
 msgstr "A gravação excede o limite de importação de 16 MiB"
@@ -197,6 +200,74 @@ msgstr "A gravação é inválida ou usa um formato não suportado"
 msgid "The selected recording could not be read"
 msgstr "Não foi possível ler a gravação selecionada"
 
+msgid "Select a recorded Mode 01 PID"
+msgstr "Selecionar um PID Mode 01 gravado"
+
+msgid "Replay a recorded Mode 01 response"
+msgstr "Reproduzir uma resposta gravada de Mode 01"
+
+msgid "Recorded live PID"
+msgstr "PID de leitura gravado"
+
+msgid "Read next recorded response"
+msgstr "Ler a resposta gravada seguinte"
+
+msgid "Recorded response for"
+msgstr "Resposta gravada para"
+
+msgid "Offline replay ready. PID response streams advance independently."
+msgstr "Reprodução offline pronta. Os fluxos de resposta PID avançam de forma independente."
+
+msgid "Reading the next recorded response"
+msgstr "A ler a resposta gravada seguinte"
+
+msgid "Recorded response available. The response came from the file; replay made no vehicle request."
+msgstr "Resposta gravada disponível. A resposta veio do ficheiro; a reprodução não enviou pedidos ao veículo."
+
+msgid "No response is recorded for this PID"
+msgstr "Não existe resposta gravada para este PID"
+
+msgid "End of this PID response stream"
+msgstr "Fim do fluxo de respostas deste PID"
+
+msgid "The recorded response is invalid or too large to display"
+msgstr "A resposta gravada é inválida ou demasiado grande para mostrar"
+
+msgid "The recording reports BUFFER FULL. The incomplete response was discarded."
+msgstr "A gravação indica BUFFER FULL. A resposta incompleta foi descartada."
+
+msgid "The recording reports an adapter reset. The response was discarded."
+msgstr "A gravação indica que o adaptador reiniciou. A resposta foi descartada."
+
+msgid "The recording reports a busy vehicle bus (BUS BUSY)."
+msgstr "A gravação indica que o barramento do veículo estava ocupado (BUS BUSY)."
+
+msgid "The recording reports a vehicle bus error (BUS ERROR)."
+msgstr "A gravação indica uma falha no barramento do veículo (BUS ERROR)."
+
+msgid "The recording reports a CAN communication error (CAN ERROR)."
+msgstr "A gravação indica uma falha de comunicação CAN (CAN ERROR)."
+
+msgid "The recording contains invalid data (DATA ERROR)."
+msgstr "A gravação contém dados inválidos (DATA ERROR)."
+
+msgid "The recording reports a CAN reception error (RX ERROR)."
+msgstr "A gravação indica uma falha de receção CAN (RX ERROR)."
+
+msgid "The recording reports an electrical feedback error (FB ERROR)."
+msgstr "A gravação indica uma falha no sinal de retorno elétrico (FB ERROR)."
+
+msgid "The recorded operation was interrupted (STOPPED)."
+msgstr "A operação gravada foi interrompida (STOPPED)."
+
+msgid "The adapter could not establish a protocol in this recording (UNABLE TO CONNECT)."
+msgstr "O adaptador não conseguiu estabelecer um protocolo nesta gravação (UNABLE TO CONNECT)."
+
+msgid "Offline replay worker is unavailable"
+msgstr "Serviço de reprodução offline indisponível"
+
+msgid "JSON preferences"
+msgstr "Preferências em JSON"
 
 
 msgid "Entries"
@@ -808,6 +879,12 @@ msgstr "Ocultar painel de ligação"
 
 msgid "Diagnostic workspace"
 msgstr "Bancada de diagnóstico"
+
+msgid "Main navigation"
+msgstr "Navegação principal"
+
+msgid "Main content"
+msgstr "Conteúdo principal"
 
 msgid "Appearance"
 msgstr "Aspeto"

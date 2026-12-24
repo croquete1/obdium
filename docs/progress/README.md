@@ -4,15 +4,24 @@
 
 ## Slint records
 
+- [Accessible Slint landmarks — started 2026-12-02, updated 2026-12-03](2026-12-02-slint-accessibility-landmarks.en.md)
 - [F22.05 — User-defined Mode 22 read](2026-12-02-slint-custom-pid-read.en.md)
 - [Negative DTC response in the Slint session (#122) — 2026-12-02](2026-12-02-slint-dtc-nrc-122.en.md)
 - [Recording import in Slint — 2026-12-02](2026-12-02-slint-recording-import.en.md)
 - [Native Slint workbench (#131) — 2026-12-02](2026-12-02-slint-workbench-131.en.md)
+- [AUTO-027 — Fahrenheit preference in the Slint IAT row](2026-12-03-auto-027-iat-fahrenheit.en.md)
+- [AUTO-029 — Torque decoding in the shared core](2026-12-03-auto-029-native-torque.en.md)
+- [AUTO-031 — Native fuel decoder carry-forward](2026-12-03-auto-031-native-fuel.md)
+- [AUTO-032 — EGT decoder in the Slint core](2026-12-03-auto-032-slint-core.md)
+- [AUTO-033/034 — Transfer to the Slint core](2026-12-03-auto-033-034-native-core.en.md)
+- [Deterministic chronological replay — F22.04 (03/12/2026)](2026-12-03-slint-deterministic-replay.en.md)
+- [Offline replay in the Slint UI — F22.05 (03/12/2026)](2026-12-03-slint-replay-ui.en.md)
 - [F23.02/04/06/08: OEM profiles on recorded evidence in Slint](2026-12-04-slint-oem-profiles.md)
 - [F23.01/02/03/05/06: one-action vehicle identification](2026-12-04-slint-vehicle-scan.md)
-- [F23.08 — Partial vehicle identification](f23-08-partial-identification.md)
 
 ## Supporting material
+
+- [F23.08 — Partial vehicle identification](f23-08-partial-identification.md)
 
 - [f22-accesskit-license-files](f22-accesskit-license-files/)
 - [f22-registry-license-files](f22-registry-license-files/)
