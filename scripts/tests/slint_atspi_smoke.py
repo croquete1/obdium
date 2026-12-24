@@ -24,18 +24,52 @@ START_DEMO_NAME = "Start synthetic demo"
 END_DEMO_NAME = "End synthetic demo"
 READ_SAMPLE_NAME = "Read synthetic sample again"
 READINESS_BUTTON_NAME = "Read readiness once"
+VIN_BUTTON_NAME = "Read VIN once"
 SYNTHETIC_RPM_NAME = "1726 rpm (synthetic)"
 ACTIVE_DEMO_NAME = "SYNTHETIC DEMO — no vehicle connected"
 PRIVATE_ATSPI_BUS_ENV = "OBDIUM_PRIVATE_ATSPI_BUS"
 WINDOW_TITLE = "OBDium | Slint preview"
 INTERACTION_TIMEOUT_SECONDS = 8
+DISCONNECTED_BANNER_NAME = "DISCONNECTED — no vehicle connected"
+SYNTHETIC_HEADING_NAME = "SYNTHETIC EXAMPLES — not vehicle data"
+NO_LIVE_RESULT_NAME = "No live result in this session."
+# The workbench opens on the Live page (#131). Hidden pages are not exposed to
+# AT-SPI, so every other control is verified on its own page after keyboard
+# navigation instead of in one scrolling view.
 REQUIRED_TEXT_NAMES = {
     "OBDium",
-    "Engine speed",
     "Core: initialized, disconnected",
-    "Unavailable",
+    DISCONNECTED_BANNER_NAME,
+    "Vehicle reads require a connected diagnostic session.",
+    NO_LIVE_RESULT_NAME,
 }
-REQUIRED_TOP_COMBO_NAMES = {"DTC category", "Live parameter"}
+# Never exposed before the synthetic demo is explicitly started.
+FORBIDDEN_STARTUP_NAMES = {
+    ACTIVE_DEMO_NAME,
+    SYNTHETIC_HEADING_NAME,
+    SYNTHETIC_RPM_NAME,
+    START_DEMO_NAME,
+    READ_SAMPLE_NAME,
+}
+# Navigation button names; Ctrl+<page> selects each page (WorkbenchShortcutScope).
+WORKBENCH_PAGES = {
+    1: "Live data",
+    2: "Diagnostics",
+    3: "Vehicle and ECUs",
+    4: "Synthetic demo",
+    5: "Offline recordings",
+    6: "Settings",
+}
+RECORDING_IMPORT_NAME = "Import request recording…"
+# Offline recordings: replay is local and read-only, never an adapter (#154).
+REQUIRED_RECORDING_PAGE_NAMES = {
+    "Offline recording summary",
+    "Replay is local and read-only. It does not open an adapter. Each PID "
+    "advances independently; no global recording chronology is reconstructed.",
+    "No recording imported",
+}
+TAB_TRAVERSAL_LIMIT = 24
+TAB_FOCUS_SETTLE_SECONDS = 0.4
 REQUIRED_BOTTOM_COMBO_NAMES = {
     "Serial port",
     "Host serial baud rate",
@@ -44,6 +78,8 @@ REQUIRED_BOTTOM_COMBO_NAMES = {
 REQUIRED_ACTIVE_COMBO_NAMES = ("Recorded sensor", "Recorded DTC category")
 SCROLL_STEP_COUNT = 24
 SCROLL_SEARCH_BATCH = 4
+SCROLL_EVENT_QUIET_SECONDS = 0.10
+SCROLL_EVENT_SETTLE_LIMIT_SECONDS = 0.75
 SAMPLE_RESPONSE_TIMEOUT_SECONDS = 5
 # Fresh traversals allowed per UI transition when Slint replaces a subtree
 # while it is being enumerated (#184). Bounded, logged, same deadline.
@@ -147,30 +183,14 @@ def accessible_registration_status(
     return f"original={original}; rediscovered={rediscovered}"
 
 
-def accessible_tree(application: object) -> list[object]:
-    pending = deque([(application, 0, "application")])
-    result: list[object] = []
-
-    while pending:
-        if len(result) + len(pending) > MAX_TREE_NODES:
-            raise RuntimeError("AT-SPI tree exceeded the 256-node smoke-test limit")
-        node, depth, path = pending.popleft()
-        result.append(node)
-        if depth < MAX_TREE_DEPTH:
-            for index, child in children_of(node, path):
-                if len(result) + len(pending) >= MAX_TREE_NODES:
-                    raise RuntimeError("AT-SPI tree exceeded the 256-node smoke-test limit")
-                pending.append((child, depth + 1, f"{path}/{index}"))
-
-    return result
-
-
 def named_nodes(application: object) -> list[tuple[str, object]]:
     try:
         application.clear_cache()
     except GLib.Error as error:
         raise atspi_failure("clear_cache", "application", error) from error
 
+    # Read each name during traversal, rather than retaining a complete tree
+    # of proxies and querying them in a second pass after layout may change.
     pending = deque([(application, 0, "application")])
     named: list[tuple[str, object]] = []
     while pending:
@@ -220,10 +240,9 @@ class TransitionSnapshots:
                     or time.monotonic() >= deadline
                 ):
                     raise
-                fresh = find_application(self.desktop, self.process.pid)
+                fresh = find_registered_application(self.desktop, self.process.pid)
                 if (
                     fresh is None
-                    or fresh.get_child_count() < 1
                     or self.process.poll() is not None
                     or time.monotonic() >= deadline
                 ):
@@ -302,7 +321,7 @@ def require_combo_labels_after_transition(
             if time.monotonic() >= deadline:
                 break
             steps = min(SCROLL_SEARCH_BATCH, remaining_steps)
-            scroll_view(scroll_window, down=True, steps=steps)
+            scroll_view(scroll_window, deadline, down=True, steps=steps)
             remaining_steps -= steps
     raise TimeoutError(f"AT-SPI combo labels not verified: {sorted(required)}") from last_missing
 
@@ -311,13 +330,21 @@ def wait_for_combo_labels(
     application: object,
     required: set[str],
     deadline: float,
+    *,
+    scroll_window: str | None = None,
 ) -> None:
+    remaining_steps = SCROLL_STEP_COUNT if scroll_window is not None else 0
     while time.monotonic() < deadline:
         try:
             require_combo_labels(application, required)
             return
         except AssertionError:
-            time.sleep(0.05)
+            if scroll_window is not None and remaining_steps:
+                steps = min(SCROLL_SEARCH_BATCH, remaining_steps)
+                scroll_view(scroll_window, deadline, down=True, steps=steps)
+                remaining_steps -= steps
+            else:
+                time.sleep(0.05)
     require_combo_labels(application, required)
 
 
@@ -330,20 +357,19 @@ def wait_for_visible_name(
     down: bool,
     reader: TransitionSnapshots | None = None,
 ) -> list[object]:
-    named = read_names(application, deadline, reader)
-    matches = [node for current, node in named if current == name]
-    if matches:
-        return matches
-
-    observed_names = {current for current, _ in named if current}
-    if time.monotonic() < deadline:
-        scroll_view(window_id, down=down)
-        if time.monotonic() < deadline:
-            named = read_names(application, deadline, reader)
-            matches = [node for current, node in named if current == name]
-            if matches:
-                return matches
-            observed_names.update(current for current, _ in named if current)
+    observed_names: set[str] = set()
+    remaining_steps = SCROLL_STEP_COUNT
+    while time.monotonic() < deadline:
+        named = read_names(application, deadline, reader)
+        matches = [node for current, node in named if current == name]
+        if matches:
+            return matches
+        observed_names.update(current for current, _ in named if current)
+        if remaining_steps == 0:
+            break
+        steps = min(SCROLL_SEARCH_BATCH, remaining_steps)
+        scroll_view(window_id, deadline, down=down, steps=steps)
+        remaining_steps -= steps
 
     raise TimeoutError(
         f"AT-SPI name {name!r} did not appear after bounded scrolling; "
@@ -362,16 +388,17 @@ def wait_for_accepted_sample(
 ) -> None:
     required = {SYNTHETIC_RPM_NAME, f"Synthetic sample #{sequence}"}
     observed_names: set[str] = set()
-    scrolled = False
+    remaining_steps = SCROLL_STEP_COUNT
     while time.monotonic() < deadline:
         observed_names = {name for name, _ in read_names(application, deadline, reader) if name}
         if sequence == 1 and "Synthetic sample #2" in observed_names:
             raise AssertionError("Second sample appeared before keyboard activation")
         if required <= observed_names:
             return
-        if not scrolled:
-            scroll_view(window_id, down=down)
-            scrolled = True
+        if remaining_steps:
+            steps = min(SCROLL_SEARCH_BATCH, remaining_steps)
+            scroll_view(window_id, deadline, down=down, steps=steps)
+            remaining_steps -= steps
         else:
             time.sleep(0.05)
     raise TimeoutError(
@@ -427,10 +454,9 @@ def wait_for_transition_button(
         # allow one fresh traversal of the same process, and require uniqueness.
         if process.poll() is not None or time.monotonic() >= deadline:
             raise
-        fresh = find_application(desktop, process.pid)
+        fresh = find_registered_application(desktop, process.pid)
         if (
             fresh is None
-            or fresh.get_child_count() < 1
             or process.poll() is not None
             or time.monotonic() >= deadline
         ):
@@ -488,21 +514,31 @@ def send_space_key() -> None:
         raise RuntimeError("could not send Space to the focused Slint preview") from error
 
 
-def send_tab_key() -> None:
-    try:
-        subprocess.run(
-            ["xdotool", "key", "--clearmodifiers", "Tab"],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-    except (OSError, subprocess.SubprocessError) as error:
-        raise RuntimeError("could not send Tab to the focused Slint preview") from error
+def settle_scroll_events(deadline: float) -> None:
+    # Slint updates visibility asynchronously and libatspi processes
+    # RemoveAccessible/ChildrenChanged through the GLib main context.
+    # Drain pending work before taking the next non-atomic tree snapshot.
+    # This is not a retry: an unstable event stream fails within the
+    # caller's original deadline, and all subsequent assertions remain strict.
+    context = GLib.MainContext.default()
+    now = time.monotonic()
+    stop_at = min(deadline, now + SCROLL_EVENT_SETTLE_LIMIT_SECONDS)
+    quiet_since = now
+    while time.monotonic() < stop_at:
+        if context.pending():
+            context.iteration(False)
+            quiet_since = time.monotonic()
+            continue
+        now = time.monotonic()
+        if now - quiet_since >= SCROLL_EVENT_QUIET_SECONDS:
+            return
+        time.sleep(min(0.01, max(0.0, stop_at - now)))
+    raise TimeoutError("AT-SPI event context did not settle after scrolling")
 
 
 def scroll_view(
     window_id: str,
+    deadline: float,
     *,
     down: bool,
     steps: int = SCROLL_STEP_COUNT,
@@ -535,6 +571,7 @@ def scroll_view(
         )
     except (OSError, subprocess.SubprocessError) as error:
         raise RuntimeError("could not scroll the Slint preview") from error
+    settle_scroll_events(deadline)
 
 
 def stop_process(process: subprocess.Popen[bytes]) -> None:
@@ -654,6 +691,142 @@ def wait_for_accessible_name(
     raise TimeoutError(f"AT-SPI tree did not expose {name!r}")
 
 
+def send_key(keysym: str) -> None:
+    try:
+        subprocess.run(
+            ["xdotool", "key", "--clearmodifiers", keysym],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RuntimeError(f"could not send {keysym} to the focused Slint preview") from error
+
+
+def focused_names(named: list[tuple[str, object]]) -> set[tuple[str, object]]:
+    focused = set()
+    for name, node in named:
+        if node.get_state_set().contains(Atspi.StateType.FOCUSED):
+            focused.add((name, node.get_role()))
+    return focused
+
+
+def navigate_to_page(
+    application: object,
+    page: int,
+    deadline: float,
+    *,
+    desktop: object,
+    process: subprocess.Popen[bytes],
+) -> TransitionSnapshots:
+    """Select a workbench page with its keyboard shortcut and prove the result.
+
+    Exactly one navigation toggle button per page; the selected one is focused
+    and pressed (AT-SPI's state for `accessible-checked` on a toggle button),
+    every other one is not pressed, and the page heading label is exposed.
+    """
+    send_key(f"ctrl+{page}")
+    reader = TransitionSnapshots(
+        application, desktop, process, recoveries=TRANSITION_RECOVERIES,
+    )
+    expected = WORKBENCH_PAGES[page]
+    last_state = "no snapshot"
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError("Slint preview exited during page navigation")
+        named = read_names(reader.application, deadline, reader)
+        navigation = {
+            name: [
+                node
+                for current, node in named
+                if current == name and node.get_role() == Atspi.Role.TOGGLE_BUTTON
+            ]
+            for name in WORKBENCH_PAGES.values()
+        }
+        duplicated = sorted(name for name, nodes in navigation.items() if len(nodes) > 1)
+        if duplicated:
+            raise AssertionError(f"AT-SPI exposed duplicate navigation buttons: {duplicated}")
+        missing = sorted(name for name, nodes in navigation.items() if not nodes)
+        if missing:
+            raise AssertionError(f"AT-SPI navigation buttons are missing: {missing}")
+        states = {name: nodes[0].get_state_set() for name, nodes in navigation.items()}
+        pressed = sorted(
+            name for name, state in states.items() if state.contains(Atspi.StateType.PRESSED)
+        )
+        heading = [
+            node
+            for current, node in named
+            if current == expected and node.get_role() == Atspi.Role.LABEL
+        ]
+        if (
+            pressed == [expected]
+            and states[expected].contains(Atspi.StateType.FOCUSED)
+            and len(heading) == 1
+        ):
+            return reader
+        last_state = f"pressed={pressed}; headings={len(heading)}"
+        time.sleep(0.05)
+    raise TimeoutError(f"Ctrl+{page} did not select the {expected!r} page ({last_state})")
+
+
+def tab_until_focused(
+    application: object,
+    name: str,
+    deadline: float,
+    *,
+    reader: TransitionSnapshots,
+) -> object:
+    """Move keyboard focus with Tab only (never activation) to one button."""
+    for _ in range(TAB_TRAVERSAL_LIMIT):
+        before = focused_names(read_names(application, deadline, reader))
+        send_key("Tab")
+        settle = min(deadline, time.monotonic() + TAB_FOCUS_SETTLE_SECONDS)
+        while True:
+            named = read_names(application, deadline, reader)
+            matches = [
+                node
+                for current, node in named
+                if current == name and node.get_role() == Atspi.Role.PUSH_BUTTON
+            ]
+            if len(matches) > 1:
+                raise DuplicateButtonError(f"AT-SPI exposed duplicate buttons named {name!r}")
+            if matches and matches[0].get_state_set().contains(Atspi.StateType.FOCUSED):
+                return matches[0]
+            if focused_names(named) != before or time.monotonic() >= settle:
+                break
+            time.sleep(0.03)
+        if time.monotonic() >= deadline:
+            break
+    raise TimeoutError(
+        f"keyboard focus did not reach {name!r} within {TAB_TRAVERSAL_LIMIT} Tab presses"
+    )
+
+
+def require_absent_names(
+    named: list[tuple[str, object]], forbidden: set[str], context: str,
+) -> None:
+    present = sorted(forbidden & {name for name, _ in named if name})
+    if present:
+        raise AssertionError(f"{context}: AT-SPI exposed forbidden names {present}")
+
+
+def require_single_button(
+    named: list[tuple[str, object]], name: str, *, enabled: bool,
+) -> object:
+    buttons = [
+        node
+        for current, node in named
+        if current == name and node.get_role() == Atspi.Role.PUSH_BUTTON
+    ]
+    if len(buttons) != 1:
+        raise AssertionError(f"AT-SPI must expose one {name!r} button; found {len(buttons)}")
+    if buttons[0].get_state_set().contains(Atspi.StateType.ENABLED) != enabled:
+        state = "enabled" if enabled else "disabled"
+        raise AssertionError(f"{name!r} must be {state} here")
+    return buttons[0]
+
+
 def enable_atspi_for_smoke() -> None:
     if os.environ.get(PRIVATE_ATSPI_BUS_ENV) != "1":
         raise RuntimeError(
@@ -719,77 +892,111 @@ def run(executable: Path) -> int:
                 "Slint preview did not register its window on the AT-SPI bus"
             )
 
-        stage = "read initial accessibility tree"
+        stage = "read initial accessibility tree (Live page)"
         named = named_nodes(application)
         names = {name for name, _ in named if name}
         missing_names = REQUIRED_TEXT_NAMES - names
         if missing_names:
             raise AssertionError(f"AT-SPI tree is missing text names: {sorted(missing_names)}")
-
-        buttons = [
-            (name, node)
-            for name, node in named
-            if node.get_role() == Atspi.Role.PUSH_BUTTON
-        ]
-        start = [node for name, node in buttons if name == START_DEMO_NAME]
-        sample = [node for name, node in buttons if name == READ_SAMPLE_NAME]
-        if len(start) != 1 or len(sample) != 1:
-            raise AssertionError(
-                "AT-SPI tree must expose one start button and one sample button; "
-                f"found {len(start)} and {len(sample)}"
-            )
-        if not start[0].get_state_set().contains(Atspi.StateType.ENABLED):
-            raise AssertionError("Start synthetic demo is not exposed as enabled")
-        if sample[0].get_state_set().contains(Atspi.StateType.ENABLED):
-            raise AssertionError("Read synthetic sample again must start disabled")
-
-        stage = "verify top combo boxes"
-        require_combo_labels(application, REQUIRED_TOP_COMBO_NAMES)
-        require_keyboard_focusable(start[0], START_DEMO_NAME)
-        stage = "verify connection combo boxes"
+        require_absent_names(named, FORBIDDEN_STARTUP_NAMES, "startup")
+        require_combo_labels(application, {"Live parameter"})
+        require_combo_labels(application, REQUIRED_BOTTOM_COMBO_NAMES)
         focus_window(window_id)
-        scroll_view(window_id, down=True)
-        wait_for_combo_labels(
-            application,
-            REQUIRED_BOTTOM_COMBO_NAMES,
-            deadline,
+
+        stage = "navigate to Diagnostics with Ctrl+2"
+        page_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS
+        reader = navigate_to_page(
+            application, 2, page_deadline, desktop=desktop, process=process,
         )
+        application = reader.application
+        require_combo_labels(application, {"DTC category"}, reader=reader, deadline=page_deadline)
         stage = "verify readiness control is accessible and gated while disconnected"
-        readiness_nodes = wait_for_visible_name(
-            application,
-            window_id,
-            READINESS_BUTTON_NAME,
-            deadline,
-            down=True,
+        wait_for_visible_name(
+            application, window_id, READINESS_BUTTON_NAME, page_deadline, down=True, reader=reader,
         )
-        readiness_buttons = [
+        require_single_button(
+            read_names(application, page_deadline, reader), READINESS_BUTTON_NAME, enabled=False,
+        )
+
+        stage = "navigate to Vehicle and ECUs with Ctrl+3"
+        page_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS
+        reader = navigate_to_page(
+            application, 3, page_deadline, desktop=desktop, process=process,
+        )
+        application = reader.application
+        stage = "verify VIN control is accessible and gated while disconnected"
+        wait_for_visible_name(
+            application, window_id, VIN_BUTTON_NAME, page_deadline, down=True, reader=reader,
+        )
+        require_single_button(
+            read_names(application, page_deadline, reader), VIN_BUTTON_NAME, enabled=False,
+        )
+
+        stage = "navigate to Offline recordings with Ctrl+5"
+        page_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS
+        reader = navigate_to_page(
+            application, 5, page_deadline, desktop=desktop, process=process,
+        )
+        application = reader.application
+        stage = "verify offline recording page and import control (not activated)"
+        named = read_names(application, page_deadline, reader)
+        missing = REQUIRED_RECORDING_PAGE_NAMES - {name for name, _ in named if name}
+        if missing:
+            raise AssertionError(f"Offline recordings page is missing {sorted(missing)}")
+        recording_import = require_single_button(named, RECORDING_IMPORT_NAME, enabled=True)
+        require_keyboard_focusable(recording_import, RECORDING_IMPORT_NAME)
+        require_absent_names(
+            named, {SYNTHETIC_RPM_NAME, ACTIVE_DEMO_NAME}, "Offline recordings page",
+        )
+
+        stage = "navigate to Settings with Ctrl+6"
+        page_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS
+        reader = navigate_to_page(
+            application, 6, page_deadline, desktop=desktop, process=process,
+        )
+        application = reader.application
+        stage = "verify language selector accessibility"
+        language_nodes = wait_for_visible_name(
+            application, window_id, "Language", page_deadline, down=True, reader=reader,
+        )
+        language_combos = [
             node
-            for node in readiness_nodes
-            if _role_for_named_node(node, READINESS_BUTTON_NAME)
-            == Atspi.Role.PUSH_BUTTON
+            for node in language_nodes
+            if _role_for_named_node(node, "Language") == Atspi.Role.COMBO_BOX
         ]
-        if len(readiness_buttons) != 1:
-            raise AssertionError(
-                "AT-SPI must expose one Read readiness once button; "
-                f"found {len(readiness_buttons)}"
-            )
-        if readiness_buttons[0].get_state_set().contains(Atspi.StateType.ENABLED):
-            raise AssertionError(
-                "Read readiness once must stay disabled while disconnected"
-            )
-        stage = "restore top viewport"
-        scroll_view(window_id, down=False)
-        wait_for_combo_labels(application, REQUIRED_TOP_COMBO_NAMES, deadline)
-        interaction_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS
-        stage = "focus synthetic demo button"
-        send_tab_key()
-        wait_for_button_state(
-            application,
-            START_DEMO_NAME,
-            Atspi.StateType.FOCUSED,
-            "keyboard focus",
-            interaction_deadline,
+        if len(language_combos) != 1:
+            raise AssertionError("AT-SPI must expose exactly one Language combo box")
+        stage = "verify connection combo boxes stay exposed across pages"
+        require_combo_labels(
+            application, REQUIRED_BOTTOM_COMBO_NAMES, reader=reader, deadline=page_deadline,
         )
+
+        stage = "verify restore confirmation name and role"
+        restore_name = (
+            "Confirm restore. I understand that restoring replaces the current preference snapshot"
+        )
+        restore_nodes = wait_for_visible_name(
+            application, window_id, restore_name, page_deadline, down=True, reader=reader,
+        )
+        if len(restore_nodes) != 1 or _role_for_named_node(restore_nodes[0], restore_name) != Atspi.Role.CHECK_BOX:
+            raise AssertionError("Expected one labelled restore confirmation checkbox")
+
+        stage = "navigate to Synthetic demo with Ctrl+4"
+        interaction_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS
+        reader = navigate_to_page(
+            application, 4, interaction_deadline, desktop=desktop, process=process,
+        )
+        application = reader.application
+        named = read_names(application, interaction_deadline, reader)
+        require_absent_names(
+            named, {ACTIVE_DEMO_NAME, SYNTHETIC_HEADING_NAME, SYNTHETIC_RPM_NAME},
+            "demo page before activation",
+        )
+        start = require_single_button(named, START_DEMO_NAME, enabled=True)
+        require_single_button(named, READ_SAMPLE_NAME, enabled=False)
+        require_keyboard_focusable(start, START_DEMO_NAME)
+        stage = "focus synthetic demo button with Tab"
+        tab_until_focused(application, START_DEMO_NAME, interaction_deadline, reader=reader)
         stage = "activate synthetic demo"
         send_space_key()
         demo_reader = TransitionSnapshots(
@@ -833,9 +1040,23 @@ def run(executable: Path) -> int:
             down=False,
             reader=demo_reader,
         )
+        stage = "verify the synthetic value is labelled as synthetic"
+        named = read_names(application, sample_deadline, demo_reader)
+        visible = {name for name, _ in named if name}
+        for required in (SYNTHETIC_HEADING_NAME, ACTIVE_DEMO_NAME, "Engine speed"):
+            if required not in visible:
+                raise AssertionError(f"synthetic sample shown without {required!r}")
         # The active demo inserts several rows before this button in the scroll view.
+        # Search intermediate viewports instead of jumping past the button.
         stage = "find active sample button"
-        scroll_view(window_id, down=True)
+        wait_for_visible_name(
+            application,
+            window_id,
+            READ_SAMPLE_NAME,
+            sample_deadline,
+            down=True,
+            reader=demo_reader,
+        )
         sample_button = wait_for_button(
             application,
             READ_SAMPLE_NAME,
@@ -845,18 +1066,13 @@ def run(executable: Path) -> int:
         )
         require_keyboard_focusable(sample_button, READ_SAMPLE_NAME)
         sample_interaction_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS
-        stage = "activate sample with keyboard"
-        send_tab_key()
-        focused_sample = wait_for_button_state(
-            application,
-            READ_SAMPLE_NAME,
-            Atspi.StateType.FOCUSED,
-            "keyboard focus",
-            sample_interaction_deadline,
-            reader=demo_reader,
+        stage = "focus sample button with Tab"
+        focused_sample = tab_until_focused(
+            application, READ_SAMPLE_NAME, sample_interaction_deadline, reader=demo_reader,
         )
         if not focused_sample.get_state_set().contains(Atspi.StateType.ENABLED):
             raise AssertionError("focused synthetic sample button is not enabled")
+        stage = "activate sample with keyboard"
         run_xdotool("key", "--clearmodifiers", "Return")
         sample_reader = TransitionSnapshots(
             demo_reader.application, desktop, process, recoveries=TRANSITION_RECOVERIES,
@@ -870,13 +1086,33 @@ def run(executable: Path) -> int:
             down=False,
             reader=sample_reader,
         )
+        application = sample_reader.application
+
+        stage = "return to Live data with Ctrl+1"
+        page_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS
+        reader = navigate_to_page(
+            application, 1, page_deadline, desktop=desktop, process=process,
+        )
+        application = reader.application
+        named = read_names(application, page_deadline, reader)
+        visible = {name for name, _ in named if name}
+        # The demo stays active and labelled on every page; its samples never
+        # become live results and no synthetic value is shown on the Live page.
+        for required in (ACTIVE_DEMO_NAME, SYNTHETIC_HEADING_NAME, NO_LIVE_RESULT_NAME):
+            if required not in visible:
+                raise AssertionError(f"Live page during the demo is missing {required!r}")
+        require_absent_names(
+            named, {SYNTHETIC_RPM_NAME, DISCONNECTED_BANNER_NAME}, "Live page during the demo",
+        )
+
         stage = "final process liveness"
         if process.poll() is not None:
             raise RuntimeError(f"Slint preview exited during smoke: {process.returncode}")
 
         print(
-            "AT-SPI smoke passed: labelled controls, disconnected readiness "
-            "gate, keyboard focus, and Space/Enter activation "
+            "AT-SPI smoke passed: all six workbench pages via Ctrl+1..6, labelled "
+            "controls, disconnected gates, Tab focus, Space/Enter activation, "
+            "two synthetic samples, labelled return to Live "
             f"({len(named)} accessible nodes)"
         )
         return 0

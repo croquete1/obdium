@@ -63,6 +63,17 @@ impl ConnectionTarget {
     pub fn protocol(&self) -> ProtocolSelection {
         self.protocol
     }
+
+    /// Deterministic target for test-only worker injection; never used by the app.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn test_fixture() -> Option<Self> {
+        Some(Self {
+            port: "synthetic-test-port".into(),
+            baud_rate: NonZeroU32::new(38_400)?,
+            protocol: ProtocolSelection::try_from(6_u8).ok()?,
+        })
+    }
 }
 
 pub(crate) fn discover_with(

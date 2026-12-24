@@ -95,6 +95,16 @@ impl Observation {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SampleDisplay {
+    Unavailable,
+    Pending,
+    Timeout,
+    InvalidClock,
+    Observed(Observation),
+    Stale,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 enum SampleState {
     #[default]
@@ -272,19 +282,30 @@ impl PreviewSession {
         }
     }
 
-    pub fn rpm_text(&self) -> String {
+    pub fn sample_display(&self) -> SampleDisplay {
         match self.request_failure {
-            RequestFailure::Timeout => return "Timed out".into(),
-            RequestFailure::InvalidClock => return "Invalid request clock".into(),
+            RequestFailure::Timeout => return SampleDisplay::Timeout,
+            RequestFailure::InvalidClock => return SampleDisplay::InvalidClock,
             RequestFailure::None => {}
         }
         if self.pending.is_some() {
-            return "Waiting for sample".into();
+            return SampleDisplay::Pending;
         }
         match self.sample {
-            SampleState::Unavailable => "Unavailable".into(),
-            SampleState::Observed(sample, _) => sample.text(),
-            SampleState::Stale => "Stale sample — request again".into(),
+            SampleState::Unavailable => SampleDisplay::Unavailable,
+            SampleState::Observed(sample, _) => SampleDisplay::Observed(sample),
+            SampleState::Stale => SampleDisplay::Stale,
+        }
+    }
+
+    pub fn rpm_text(&self) -> String {
+        match self.sample_display() {
+            SampleDisplay::Unavailable => "Unavailable".into(),
+            SampleDisplay::Pending => "Waiting for sample".into(),
+            SampleDisplay::Timeout => "Timed out".into(),
+            SampleDisplay::InvalidClock => "Invalid request clock".into(),
+            SampleDisplay::Observed(sample) => sample.text(),
+            SampleDisplay::Stale => "Stale sample — request again".into(),
         }
     }
 }

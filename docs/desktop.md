@@ -1,0 +1,54 @@
+# Desktop guide
+
+**English** · [Português (Portugal)](desktop.pt-PT.md)
+
+[Documentation](README.md) · [Build from source](development.md) · [Upstream manual](https://provrb.github.io/obdium/)
+
+## Screenshots
+
+The [Linux build of PR #131](https://github.com/croquete1/obdium/actions/runs/51421243553) rendered these views directly from the [Slint executable at 78f2fac3](https://github.com/croquete1/obdium/blob/78f2fac31b6ddcbed64593e4bdc13b5456133e96/scripts/capture_slint_visual_evidence.py). This development preview shows a disconnected session. No vehicle measurements were taken.
+
+### Live data
+
+The connection panel shows the serial port, baud rate and vehicle protocol. The empty reading area means that the session has no results yet.
+
+![Slint live data in dark mode with no adapter connected](slint/live-dark-en-1440x880-open-1-default.png)
+
+### Vehicle and ECUs
+
+The light theme shows ECU capabilities and vehicle identification separately. The VIN action is unavailable while disconnected.
+
+![Slint vehicle view in light mode before any VIN or ECU read](slint/vehicle-light-en-1440x880-open-1-default.png)
+
+<a id="tauri-desktop-preview"></a>
+
+## Using the Tauri desktop
+
+The steps below apply to the existing Tauri application. The [native Slint preview](../experiments/slint-preview/README.md) has different controls.
+
+## Demo mode
+
+1. Use a trusted, sanitised `requests.json` in the application's data directory. The source tree includes a [sample recording](../backend/data/requests.json). Preserve existing recordings before changing files.
+2. Open **Connection** and choose **DEMO MODE** from the serial port list.
+3. Select **Connect** and confirm the demo banner appears. All readings in this mode are simulated.
+4. Open **OBD Dashboard** and select a sensor. Compare its unit with the vertical axis in **Graphs**.
+
+If a value is missing, check whether the recording includes the requested measurement. Do not substitute zero.
+
+## Connecting to a vehicle
+
+Keep the vehicle stationary and follow the manufacturer's diagnostic and ignition instructions. Never run an engine in an enclosed space or operate diagnostic controls while driving. Start with read-only diagnosis. Do not clear codes or invoke state-changing functions to test a connection.
+
+1. Connect the compatible ELM327 adapter to the vehicle and computer.
+2. Under **Connection**, refresh the serial port list and select the adapter. Check the protocol and baud rate against the adapter documentation.
+3. Choose **Connect**. Wait for confirmation and check for actual ECU responses before interpreting results.
+
+## Reading the panels
+
+- **OBD Dashboard** — select a tracked card to stop tracking it. Select it again at the bottom of the dashboard to resume.
+- **PID List** — browse sensor identifiers and custom definitions. Verify the source and vehicle applicability of any custom formula.
+- **DTC** — record the exact code and context. A failed read cannot establish that the fault list is empty.
+- **VIN Decoding** — check local catalogue matches. Missing data cannot establish which safety equipment is fitted.
+- **Settings** — review units, privacy and startup options. During a real connection, **Record OBD Responses** can save a recording. Check the destination using **Choose a File** before recording.
+
+Recordings may contain VINs and other identifiers. Keep originals private, obtain consent for authorised sharing and use synthetic examples for public reports.

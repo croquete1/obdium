@@ -1,33 +1,2636 @@
 mod diagnostic_view;
+mod oem_profiles;
 mod ports;
+mod preferences;
+mod recording;
+mod replay_worker;
+mod visual_evidence;
 
-use obdium::adapter_connection::NativeReadError;
+use obdium::adapter_connection::{DtcRead, NativeReadError};
 use obdium::adapter_discovery::{ConnectionTarget, SerialPortInventory};
+use obdium::capability_cache::{CacheComparison, CapabilityCache};
+use obdium::custom_pid::{CustomPidDefinition, CustomPidDefinitionError};
+use obdium::diagnostic_session::vehicle_scan::{ScanReport, ScanState, VehicleScan};
 use obdium::diagnostic_session::{
-    DiagnosticSession, DiagnosticSessionError, DiagnosticSessionFailure, DiagnosticSessionNotice,
-    DiagnosticSessionPhase,
+    AdapterFailureKind, DiagnosticSession, DiagnosticSessionError, DiagnosticSessionFailure,
+    DiagnosticSessionNotice, DiagnosticSessionPhase,
 };
 use obdium::diagnostic_worker::{DiagnosticRequest, DiagnosticResult, DiagnosticWorker};
 use obdium::dtc_transaction::DtcService;
-use obdium::live_data::LivePid;
+use obdium::live_data::{LivePid, LiveRead};
+use obdium::oem_offline::{OemPackage, BUILT_IN_REGISTRY};
 use obdium::preview_services::{session, worker};
-use obdium::OBD;
-use ports::{format_names, format_target, prepare_target, PortScan, ScanPoll};
-use session::{Permit, PreviewSession};
-use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use obdium::readiness::{ReadinessRead, ReadinessReadStatus};
+use obdium::scalar::UnitPreferences;
+use obdium::vin_transaction::VinReadStatus;
+use obdium::{ReplayError, RuntimePaths, OBD};
+use ports::{format_names, prepare_target, selection_number, PortScan, PortScanError, ScanPoll};
+use preferences::{PreferencesError, PreferencesStore, UiLanguage};
+use recording::RecordingSummary;
+use replay_worker::{ReplayEvent, ReplaySubmitError, ReplayWorker};
+use session::{Permit, PreviewSession, SampleDisplay};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
+use std::io;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::{TryRecvError, TrySendError};
 use std::time::{Duration, Instant};
 use worker::{Completion, DemoWorker};
 
+const REPLAY_LIVE_PIDS: [LivePid; 6] = [
+    LivePid::EngineLoad,
+    LivePid::CoolantTemperature,
+    LivePid::EngineSpeed,
+    LivePid::VehicleSpeed,
+    LivePid::IntakeAirTemperature,
+    LivePid::ThrottlePosition,
+];
+
 slint::include_modules!();
 
-fn core_status(core: &OBD) -> &'static str {
-    if core.is_connected() {
-        "Core: unexpected connected state"
+impl UiLanguage {
+    fn from_index(index: i32) -> Option<Self> {
+        match index {
+            0 => Some(Self::English),
+            1 => Some(Self::PortuguesePortugal),
+            _ => None,
+        }
+    }
+
+    fn index(self) -> i32 {
+        match self {
+            Self::English => 0,
+            Self::PortuguesePortugal => 1,
+        }
+    }
+
+    fn locale(self) -> &'static str {
+        match self {
+            Self::English => "en",
+            Self::PortuguesePortugal => "pt_PT",
+        }
+    }
+
+    fn selected_status(self) -> UiStatus {
+        match self {
+            Self::English => UiStatus::LanguageEnglishSaved,
+            Self::PortuguesePortugal => UiStatus::LanguagePortugueseSaved,
+        }
+    }
+
+    fn temporary_status(self) -> UiStatus {
+        match self {
+            Self::English => UiStatus::LanguageEnglishTemporary,
+            Self::PortuguesePortugal => UiStatus::LanguagePortugueseTemporary,
+        }
+    }
+
+    fn failed_status(self) -> UiStatus {
+        match self {
+            Self::English => UiStatus::LanguageEnglishChangeFailed,
+            Self::PortuguesePortugal => UiStatus::LanguagePortugueseChangeFailed,
+        }
+    }
+}
+
+fn apply_ui_language(
+    ui: &PreviewWindow,
+    language: UiLanguage,
+) -> Result<(), slint::SelectBundledTranslationError> {
+    slint::select_bundled_translation(language.locale())?;
+    ui.set_language_index(language.index());
+    Ok(())
+}
+
+fn localized_live_pid_name(ui: &PreviewWindow, pid: LivePid) -> SharedString {
+    match pid {
+        LivePid::EngineLoad => ui.get_engine_load_label(),
+        LivePid::CoolantTemperature => ui.get_coolant_temperature_label(),
+        LivePid::EngineSpeed => ui.get_engine_speed_label(),
+        LivePid::VehicleSpeed => ui.get_vehicle_speed_label(),
+        LivePid::IntakeAirTemperature => ui.get_intake_air_temperature_label(),
+        LivePid::ManifoldAbsolutePressure => ui.get_manifold_absolute_pressure_label(),
+        LivePid::MassAirFlow => ui.get_mass_air_flow_label(),
+        LivePid::ThrottlePosition => ui.get_throttle_position_label(),
+    }
+}
+
+fn refresh_demo_sensor_names(ui: &PreviewWindow, choices: &[diagnostic_view::SensorChoice]) {
+    let mut names = vec![ui.get_demo_sensor_select_label()];
+    names.extend(
+        choices
+            .iter()
+            .map(|choice| localized_live_pid_name(ui, choice.pid)),
+    );
+    ui.set_sensor_names(ModelRc::new(VecModel::from(names)));
+}
+
+fn refresh_live_pid_names(ui: &PreviewWindow, pids: &[LivePid]) {
+    let mut names = vec![ui.get_live_pid_select_label()];
+    names.extend(
+        pids.iter()
+            .copied()
+            .map(|pid| localized_live_pid_name(ui, pid)),
+    );
+    ui.set_live_names(ModelRc::new(VecModel::from(names)));
+}
+
+fn refresh_recording_replay_names(ui: &PreviewWindow) {
+    let mut names = vec![ui.get_recording_replay_pid_select_label()];
+    names.extend(
+        REPLAY_LIVE_PIDS
+            .iter()
+            .copied()
+            .map(|pid| localized_live_pid_name(ui, pid)),
+    );
+    ui.set_recording_replay_names(ModelRc::new(VecModel::from(names)));
+    if !(0..=REPLAY_LIVE_PIDS.len() as i32).contains(&ui.get_recording_replay_index()) {
+        ui.set_recording_replay_index(0);
+    }
+}
+
+fn replay_live_pid(index: i32) -> Option<LivePid> {
+    usize::try_from(index)
+        .ok()
+        .and_then(|index| index.checked_sub(1))
+        .and_then(|index| REPLAY_LIVE_PIDS.get(index).copied())
+}
+
+fn model_string_at(model: &ModelRc<SharedString>, index: usize) -> Option<String> {
+    model.row_data(index).map(|value| value.to_string())
+}
+
+fn slint_capability_detail_rows(
+    rows: Vec<diagnostic_view::CapabilityDetailRow>,
+) -> Vec<CapabilityDetailRow> {
+    rows.into_iter()
+        .map(|row| CapabilityDetailRow {
+            kind: match row.kind {
+                diagnostic_view::CapabilityDetailKind::ObservedHeading => {
+                    CapabilityDetailKind::ObservedHeading
+                }
+                diagnostic_view::CapabilityDetailKind::SyntheticHeading => {
+                    CapabilityDetailKind::SyntheticHeading
+                }
+                diagnostic_view::CapabilityDetailKind::Protocol => CapabilityDetailKind::Protocol,
+                diagnostic_view::CapabilityDetailKind::UnsupportedProtocol => {
+                    CapabilityDetailKind::UnsupportedProtocol
+                }
+                diagnostic_view::CapabilityDetailKind::EcuSupport => {
+                    CapabilityDetailKind::EcuSupport
+                }
+                diagnostic_view::CapabilityDetailKind::SyntheticFixtureError => {
+                    CapabilityDetailKind::SyntheticFixtureError
+                }
+            },
+            source: row.source.into(),
+            protocol_number: row.protocol_number,
+            pid: match row.pid {
+                diagnostic_view::CapabilityPidName::Readiness => CapabilityPidName::Readiness,
+                diagnostic_view::CapabilityPidName::EngineLoad => CapabilityPidName::EngineLoad,
+                diagnostic_view::CapabilityPidName::CoolantTemperature => {
+                    CapabilityPidName::CoolantTemperature
+                }
+                diagnostic_view::CapabilityPidName::EngineSpeed => CapabilityPidName::EngineSpeed,
+                diagnostic_view::CapabilityPidName::VehicleSpeed => CapabilityPidName::VehicleSpeed,
+                diagnostic_view::CapabilityPidName::IntakeAirTemperature => {
+                    CapabilityPidName::IntakeAirTemperature
+                }
+                diagnostic_view::CapabilityPidName::ManifoldAbsolutePressure => {
+                    CapabilityPidName::ManifoldAbsolutePressure
+                }
+                diagnostic_view::CapabilityPidName::MassAirFlow => CapabilityPidName::MassAirFlow,
+                diagnostic_view::CapabilityPidName::ThrottlePosition => {
+                    CapabilityPidName::ThrottlePosition
+                }
+            },
+            status: slint_capability_support_status(row.status),
+        })
+        .collect()
+}
+
+fn slint_capability_support_status(
+    status: diagnostic_view::CapabilitySupportStatus,
+) -> CapabilitySupportStatus {
+    match status {
+        diagnostic_view::CapabilitySupportStatus::Supported => CapabilitySupportStatus::Supported,
+        diagnostic_view::CapabilitySupportStatus::Unsupported => {
+            CapabilitySupportStatus::Unsupported
+        }
+        diagnostic_view::CapabilitySupportStatus::Unknown => CapabilitySupportStatus::Unknown,
+        diagnostic_view::CapabilitySupportStatus::ScaleUnverified => {
+            CapabilitySupportStatus::ScaleUnverified
+        }
+    }
+}
+
+fn slint_sensor_support_rows(
+    rows: &[diagnostic_view::CapabilitySupportRow],
+) -> Vec<SensorSupportRow> {
+    rows.iter()
+        .map(|row| SensorSupportRow {
+            source: row.source.clone().into(),
+            status: slint_capability_support_status(row.status),
+        })
+        .collect()
+}
+
+fn slint_capability_pid_name(pid: LivePid) -> CapabilityPidName {
+    match pid {
+        LivePid::EngineLoad => CapabilityPidName::EngineLoad,
+        LivePid::CoolantTemperature => CapabilityPidName::CoolantTemperature,
+        LivePid::EngineSpeed => CapabilityPidName::EngineSpeed,
+        LivePid::VehicleSpeed => CapabilityPidName::VehicleSpeed,
+        LivePid::IntakeAirTemperature => CapabilityPidName::IntakeAirTemperature,
+        LivePid::ManifoldAbsolutePressure => CapabilityPidName::ManifoldAbsolutePressure,
+        LivePid::MassAirFlow => CapabilityPidName::MassAirFlow,
+        LivePid::ThrottlePosition => CapabilityPidName::ThrottlePosition,
+    }
+}
+
+fn language_load_status(error: PreferencesError) -> UiStatus {
+    match error {
+        PreferencesError::TooLarge
+        | PreferencesError::Malformed
+        | PreferencesError::UnsupportedVersion
+        | PreferencesError::InvalidValues
+        | PreferencesError::CorruptSavedState => UiStatus::LanguageSavedPreferenceInvalid,
+        PreferencesError::Read
+        | PreferencesError::StorageUnavailable
+        | PreferencesError::BackupUnavailable
+        | PreferencesError::Write => UiStatus::LanguageSavedPreferenceUnavailable,
+    }
+}
+
+fn configure_measurements(ui: &PreviewWindow) {
+    ui.on_source_label(|source, prefix| {
+        if let Some(address) = source.strip_prefix(diagnostic_view::LEGACY_PREFIX) {
+            if address.len() == 2 && address.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return format!("{prefix} {address}").into();
+            }
+        }
+        source
+    });
+    ui.on_measurement_text(|text, index| {
+        if UiLanguage::from_index(index) == Some(UiLanguage::PortuguesePortugal) {
+            // OEM units can contain punctuation. Only localize the numeric prefix.
+            let number = text.split(' ').next().unwrap_or_default();
+            if number.contains('.') && number.parse::<f64>().is_ok() {
+                return text.replacen('.', ",", 1).into();
+            }
+        }
+        text
+    });
+}
+
+fn verify_bundled_translation(
+    ui: &PreviewWindow,
+    language: UiLanguage,
+    heading: &str,
+    label: &str,
+) -> Result<(), std::io::Error> {
+    // Exercise the selector callback with persistence disabled in smoke mode.
+    ui.invoke_select_language(language.index());
+    let (reading, warning) = match language {
+        UiLanguage::PortuguesePortugal => ("-2,50", "Comprimento da resposta não verificado"),
+        UiLanguage::English => ("-2.50", "Response length not verified"),
+    };
+    let mut recorded = RecordedFrame {
+        entry: "3".into(),
+        frame: "0A".into(),
+        source: "CAN 7E8".into(),
+        ..Default::default()
+    };
+    let (frame_label, absent) = match language {
+        UiLanguage::PortuguesePortugal => (
+            "Registo 3 · Quadro 0x0A · CAN 7E8 · ",
+            "Sem código associado",
+        ),
+        UiLanguage::English => ("Entry 3 · Frame 0x0A · CAN 7E8 · ", "No associated code"),
+    };
+    for (code, expected) in [("P0300", "P0300"), ("", absent)] {
+        recorded.code = code.into();
+        if ui.invoke_recorded_frame_text(recorded.clone()).as_str()
+            != format!("{frame_label}{expected}")
+        {
+            return Err(io::Error::other("Recorded frame translation failed"));
+        }
+    }
+    recorded.pid = CapabilityPidName::EngineSpeed;
+    recorded.value = "1726.25".into();
+    recorded.unit = "RPM".into();
+    let rpm = match language {
+        UiLanguage::PortuguesePortugal => "Rotação do motor: 1726,25 RPM",
+        UiLanguage::English => "Engine speed: 1726.25 RPM",
+    };
+    if ui.invoke_recorded_frame_text(recorded).as_str() != format!("{frame_label}{rpm}") {
+        return Err(io::Error::other("Recorded measurement translation failed"));
+    }
+    verify_recorded_units(ui, language)?;
+    let raw_label = match language {
+        UiLanguage::PortuguesePortugal => "bruto",
+        UiLanguage::English => "raw",
+    };
+    let row = CustomPidResultRow {
+        source: "CAN 7E8".into(),
+        value: "-2.50".into(),
+        unit: "N.m".into(),
+        payload: "62 F1 00 01".into(),
+        negative_response: "".into(),
+        kind: CustomPidResultKind::Value,
+    };
+    for (unit, localized) in [
+        ("N.m", "N.m"),
+        ("ratio", "relação"),
+        ("mg/stroke", "mg/curso"),
+        ("mins", "min"),
+        ("Kg/s", "kg/s"),
+    ] {
+        let expected_unit = match language {
+            UiLanguage::PortuguesePortugal => localized,
+            UiLanguage::English => unit,
+        };
+        for (kind, suffix) in [
+            (OemRowKind::Value, String::new()),
+            (OemRowKind::UnverifiedValue, format!(" | {warning}")),
+        ] {
+            let sample = oem_profiles::measurement_row(kind, "ECU 1.2", "-2.50", unit);
+            if ui.invoke_oem_row_text(sample).as_str()
+                != format!("ECU 1.2: {reading} {expected_unit}{suffix}")
+            {
+                return Err(io::Error::other("OEM unit localization failed"));
+            }
+        }
+        let sample = CustomPidResultRow {
+            unit: unit.into(),
+            ..row.clone()
+        };
+        if ui.invoke_custom_pid_result_row_text(sample).as_str()
+            != format!("CAN 7E8: {reading} {expected_unit} — {raw_label}: 62 F1 00 01")
+        {
+            return Err(io::Error::other("Custom unit localization failed"));
+        }
+    }
+    if ui.invoke_custom_pid_result_row_text(row).as_str()
+        != format!("CAN 7E8: {reading} N.m — {raw_label}: 62 F1 00 01")
+    {
+        return Err(io::Error::other("Custom PID localization smoke failed"));
+    }
+    if ui.get_language_index() != language.index()
+        || ui.get_localization_probe().as_str() != heading
+        || ui.get_language_label().as_str() != label
+        || ui.get_language_status_key() != language.temporary_status()
+        || ui.get_language_status().is_empty()
+    {
+        return Err(std::io::Error::other("bundled translation smoke failed"));
+    }
+    Ok(())
+}
+
+fn verify_observation_labels(ui: &PreviewWindow, language: UiLanguage) -> io::Result<()> {
+    let (port, zero, one, many) = match language {
+        UiLanguage::PortuguesePortugal => ("Pesquisa de portas série concluída com 1 resultado. O adaptador e o veículo ainda não foram verificados.", "Observado há 0 segundos", "Observado há 1 segundo", "Observado há 2 segundos"),
+        UiLanguage::English => ("Serial-port scan complete: 1 result. Adapter and vehicle remain unverified.", "Observed 0 seconds ago", "Observed 1 second ago", "Observed 2 seconds ago"),
+    };
+    ui.set_port_count(1);
+    if ui.get_port_status().as_str() != port {
+        return Err(io::Error::other("Serial port singular smoke failed"));
+    }
+    ui.set_port_count(2);
+    for (age, expected) in [("0", zero), ("1", one), ("2", many), ("", "")] {
+        ui.set_vin_age_value(age.into());
+        ui.set_vehicle_scan_age_value(age.into());
+        if ui.get_vin_age_description().as_str() != expected
+            || ui.get_scan_age_description().as_str() != expected
+        {
+            return Err(io::Error::other(
+                "Observation age localization smoke failed",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_protocol_translations(ui: &PreviewWindow) -> io::Result<()> {
+    ui.set_selection_host("COM4 · 115200 Bd".into());
+    for (language, labels) in [
+        (
+            UiLanguage::PortuguesePortugal,
+            [
+                "Automático",
+                "SAE J1850 PWM (41,6 kbit/s)",
+                "SAE J1850 VPW (10,4 kbit/s)",
+                "ISO 9141-2 (inicialização a 5 baud, 10,4 kbit/s)",
+                "ISO 14230-4 KWP (inicialização a 5 baud, 10,4 kbit/s)",
+                "ISO 14230-4 KWP (inicialização rápida, 10,4 kbit/s)",
+                "ISO 15765-4 CAN (ID de 11 bits, 500 kbit/s)",
+                "ISO 15765-4 CAN (ID de 29 bits, 500 kbit/s)",
+                "ISO 15765-4 CAN (ID de 11 bits, 250 kbit/s)",
+                "ISO 15765-4 CAN (ID de 29 bits, 250 kbit/s)",
+            ],
+        ),
+        (
+            UiLanguage::English,
+            [
+                "Automatic",
+                "SAE J1850 PWM (41.6 kbit/s)",
+                "SAE J1850 VPW (10.4 kbit/s)",
+                "ISO 9141-2 (5-baud init, 10.4 kbit/s)",
+                "ISO 14230-4 KWP (5-baud init, 10.4 kbit/s)",
+                "ISO 14230-4 KWP (fast init, 10.4 kbit/s)",
+                "ISO 15765-4 CAN (11-bit ID, 500 kbit/s)",
+                "ISO 15765-4 CAN (29-bit ID, 500 kbit/s)",
+                "ISO 15765-4 CAN (11-bit ID, 250 kbit/s)",
+                "ISO 15765-4 CAN (29-bit ID, 250 kbit/s)",
+            ],
+        ),
+    ] {
+        apply_ui_language(ui, language).map_err(io::Error::other)?;
+        let choices = ui.get_protocol_choices();
+        for (index, bits, rate) in [(6, 11, 500), (7, 29, 500), (8, 11, 250), (9, 29, 250)] {
+            let expected = match language {
+                UiLanguage::PortuguesePortugal => format!("CAN {bits} bits {rate} kbit/s"),
+                UiLanguage::English => format!("CAN {bits}-bit {rate}k"),
+            };
+            if choices.row_data(index).as_deref() != Some(expected.as_str()) {
+                return Err(io::Error::other("CAN selector localization failed"));
+            }
+        }
+        let units = ui.get_unit_choices();
+        if units.row_count() != CUSTOM_PID_UNITS.len() + 1 {
+            return Err(io::Error::other("Custom unit count changed"));
+        }
+        for (index, unit) in CUSTOM_PID_UNITS.iter().copied().enumerate() {
+            let expected = match (language, unit) {
+                (UiLanguage::PortuguesePortugal, "ratio") => "relação",
+                (UiLanguage::PortuguesePortugal, "mg/stroke") => "mg/curso",
+                (UiLanguage::PortuguesePortugal, "mins") => "min",
+                (UiLanguage::PortuguesePortugal, "Kg/s") => "kg/s",
+                _ => unit,
+            };
+            if units.row_data(index + 1).as_deref() != Some(expected) {
+                return Err(io::Error::other("Custom unit selector mismatch"));
+            }
+        }
+        for (number, label) in (0..).zip(labels) {
+            ui.set_selection_protocol(number);
+            if ui.get_selection_detail().as_str() != format!("COM4 · 115200 Bd · {label}") {
+                return Err(io::Error::other("Protocol selection localization failed"));
+            }
+        }
+    }
+    ui.set_selection_host("".into());
+    if !ui.get_selection_detail().is_empty() {
+        return Err(io::Error::other("Stale protocol selection"));
+    }
+    Ok(())
+}
+
+fn verify_restore_confirmation(ui: &PreviewWindow) -> io::Result<()> {
+    ui.invoke_prepare_visual_evidence(6, 0, true, true, false);
+    ui.set_restore_preferences_confirmed(true);
+    ui.invoke_prepare_visual_evidence(1, 0, true, true, false);
+    if ui.get_restore_preferences_confirmed() {
+        return Err(io::Error::other("Restore confirmation survived navigation"));
+    }
+    ui.set_restore_preferences_confirmed(true);
+    ui.invoke_import_preferences();
+    if ui.get_restore_preferences_confirmed() {
+        return Err(io::Error::other(
+            "Restore confirmation survived import request",
+        ));
+    }
+    Ok(())
+}
+
+fn verify_recorded_units(ui: &PreviewWindow, language: UiLanguage) -> io::Result<()> {
+    use obdium::scalar::Unit;
+    let entries: Vec<recording::RecordingEntry> = serde_json::from_str(
+        r#"[
+        {"request":"020D01","request_type":"Arbitrary","response":"7E8 04 42 0D 01 64"},
+        {"request":"020501","request_type":"Arbitrary","response":"7E8 04 42 05 01 29"}
+    ]"#,
+    )?;
+    let (rows, limited) = recording::recorded_frames(&entries);
+    let [speed, temperature] = rows.as_slice() else {
+        return Err(io::Error::other("Missing recorded unit fixtures"));
+    };
+    let (mph, fahrenheit) = match language {
+        UiLanguage::PortuguesePortugal => (
+            "Velocidade do veículo: 62,14 mph",
+            "Temperatura do líquido de refrigeração: 33,8 °F",
+        ),
+        UiLanguage::English => ("Vehicle speed: 62.14 mph", "Coolant temperature: 33.8 °F"),
+    };
+    let mut preferences = UnitPreferences::default();
+    preferences.set_speed(Unit::MilesPerHour);
+    apply_recorded_units(ui, preferences);
+    if limited
+        || !ui.invoke_recorded_frame_text(speed.clone()).ends_with(mph)
+        || !ui
+            .invoke_recorded_frame_text(temperature.clone())
+            .ends_with("1 °C")
+    {
+        return Err(io::Error::other("Recorded speed preference failed"));
+    }
+    preferences.set_temp(Unit::Fahrenheit);
+    apply_recorded_units(ui, preferences);
+    if !ui
+        .invoke_recorded_frame_text(temperature.clone())
+        .ends_with(fahrenheit)
+    {
+        return Err(io::Error::other("Recorded temperature preference failed"));
+    }
+    apply_recorded_units(ui, UnitPreferences::default());
+    if !ui
+        .invoke_recorded_frame_text(speed.clone())
+        .ends_with("100 km/h")
+        || !ui
+            .invoke_recorded_frame_text(temperature.clone())
+            .ends_with("1 °C")
+    {
+        return Err(io::Error::other("Recorded unit restore failed"));
+    }
+    Ok(())
+}
+
+fn verify_preference_translations(ui: &PreviewWindow) -> io::Result<()> {
+    ui.set_preference_summary(PreferenceSummary {
+        loaded: true,
+        save_dtcs: true,
+        auto_connect: true,
+        speed: "mph".into(),
+        pressure: "PSI".into(),
+        ..Default::default()
+    });
+    for (language, diagnostics, safety) in [
+        (
+            UiLanguage::PortuguesePortugal,
+            "Guardar DTC: sim. Verificar códigos automaticamente: não.",
+            "A ligação automática na aplicação nativa continua desativada.",
+        ),
+        (
+            UiLanguage::English,
+            "Save DTCs: yes. Check codes automatically: no.",
+            "Native auto-connect remains disabled.",
+        ),
+    ] {
+        apply_ui_language(ui, language).map_err(io::Error::other)?;
+        let text = ui.get_preferences_detail();
+        if ![diagnostics, safety, "mph", "PSI"]
+            .iter()
+            .all(|part| text.contains(*part))
+        {
+            return Err(io::Error::other(
+                "Preference summary language switch failed",
+            ));
+        }
+    }
+    ui.set_preference_summary(PreferenceSummary::default());
+    if !ui.get_preferences_detail().is_empty() {
+        return Err(io::Error::other("Stale preference summary"));
+    }
+    Ok(())
+}
+
+fn verify_demo_translations(ui: &PreviewWindow) -> io::Result<()> {
+    use session::Observation;
+    render_demo_preview(ui, true);
+    render_demo_reading(ui, SampleDisplay::Observed(Observation::Rpm(0.5)), Some(42));
+    for (language, rpm, identity, heading, missing) in [
+        (
+            UiLanguage::PortuguesePortugal,
+            "0,5 rpm (simulação)",
+            "Amostra sintética n.º 42",
+            "Velocidade do veículo — respostas observadas",
+            "CAN 7E9: sem resposta",
+        ),
+        (
+            UiLanguage::English,
+            "0.5 rpm (synthetic)",
+            "Synthetic sample #42",
+            "Vehicle speed — observed responses",
+            "CAN 7E9: no reply",
+        ),
+    ] {
+        apply_ui_language(ui, language).map_err(io::Error::other)?;
+        let rows = ui.get_demo_live_rows();
+        if ui.get_rpm_text().as_str() != rpm
+            || ui.get_sample_identity().as_str() != identity
+            || ui.get_demo_live_heading().as_str() != heading
+            || rows.row_count() != 2
+            || !rows.row_data(0).is_some_and(|row| {
+                ui.invoke_live_result_row_text(row).as_str() == "CAN 7E8: 0 km/h"
+            })
+            || !rows
+                .row_data(1)
+                .is_some_and(|row| ui.invoke_live_result_row_text(row).as_str() == missing)
+        {
+            return Err(io::Error::other("Synthetic sample language switch failed"));
+        }
+    }
+    apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
+    for (display, expected) in [
+        (SampleDisplay::Pending, "A aguardar a amostra"),
+        (
+            SampleDisplay::Stale,
+            "Amostra desatualizada — volte a pedir uma leitura",
+        ),
+        (SampleDisplay::Observed(Observation::NoData), "Sem dados"),
+        (
+            SampleDisplay::Observed(Observation::SourceDisconnected),
+            "Fonte desligada",
+        ),
+        (SampleDisplay::Unavailable, "Indisponível"),
+    ] {
+        render_demo_reading(ui, display, None);
+        if ui.get_rpm_text().as_str() != expected || !ui.get_sample_identity().is_empty() {
+            return Err(io::Error::other("Synthetic reading status smoke failed"));
+        }
+    }
+    render_demo_preview(ui, false);
+    Ok(())
+}
+
+fn verify_offline_coverage(ui: &PreviewWindow) -> io::Result<()> {
+    use obdium::oem_offline::{EcuReport, OfflineReport};
+    use obdium::oem_registry::RegistryError;
+    use obdium::pid_support::EcuSource;
+    let mut report = OfflineReport {
+        ecus: vec![
+            EcuReport {
+                source: EcuSource::Can11(0x7e8),
+                profile: Ok("synthetic".into()),
+                readings: Vec::new(),
+            },
+            EcuReport {
+                source: EcuSource::Can11(0x7e9),
+                profile: Err(RegistryError::InvalidSoftware),
+                readings: Vec::new(),
+            },
+        ],
+        unreadable: 3,
+    };
+    render_oem_report(ui, OemStatus::Evaluated, Some(&report));
+    for (language, expected) in [
+        (
+            UiLanguage::PortuguesePortugal,
+            "ECU com perfil OEM: 1 · Sem perfil: 1 · Respostas ilegíveis: 3",
+        ),
+        (
+            UiLanguage::English,
+            "ECUs with OEM profiles: 1 · Without a profile: 1 · Unreadable replies: 3",
+        ),
+    ] {
+        apply_ui_language(ui, language).map_err(io::Error::other)?;
+        if ui.get_offline_coverage_text().as_str() != expected {
+            return Err(io::Error::other("Offline coverage translation failed"));
+        }
+        let origin = match language {
+            UiLanguage::PortuguesePortugal => "Protocolo antigo 0A",
+            UiLanguage::English => "Legacy 0A",
+        };
+        let heading = oem_profiles::row(OemRowKind::EcuHeading, "Legacy 0A", "");
+        let measurement = oem_profiles::measurement_row(OemRowKind::Value, "Legacy 0A", "42", "V");
+        if scan_measurement_label(ui, "MAP", "Legacy 0A") != format!("MAP | {origin}")
+            || scan_measurement_label(ui, "MAP", "") != "MAP"
+            || ui.invoke_oem_row_text(heading).as_str() != format!("ECU {origin}")
+            || ui.invoke_oem_row_text(measurement).as_str() != "Legacy 0A: 42 V"
+        {
+            return Err(io::Error::other("OEM origin or measurement label changed"));
+        }
+        for (error, pt, en) in [
+            (
+                RegistryError::InvalidSoftware,
+                "Resposta de versão de software inválida",
+                "Invalid software version reply",
+            ),
+            (
+                RegistryError::ConflictingSoftware,
+                "Versões de software contraditórias",
+                "Conflicting software versions",
+            ),
+            (
+                RegistryError::SoftwareNegativeResponse,
+                "Resposta negativa ao pedido de versão de software",
+                "Negative response to the software version request",
+            ),
+        ] {
+            let row = oem_profiles::profile_row(EcuSource::Can11(0x7e9), Err(&error));
+            let reason = match language {
+                UiLanguage::PortuguesePortugal => pt,
+                UiLanguage::English => en,
+            };
+            if ui.invoke_oem_row_text(row).as_str() != format!("CAN 7E9 | {reason}") {
+                return Err(io::Error::other("Software evidence translation failed"));
+            }
+            let legacy = oem_profiles::profile_row(EcuSource::Legacy(0x0A), Err(&error));
+            if ui.invoke_oem_row_text(legacy).as_str() != format!("{origin} | {reason}") {
+                return Err(io::Error::other("Legacy OEM origin translation failed"));
+            }
+        }
+    }
+    report.ecus.clear();
+    render_oem_report(ui, OemStatus::Evaluated, Some(&report));
+    if ui.get_offline_coverage_text().as_str() != "No ECU supplied usable OEM identification data."
+    {
+        return Err(io::Error::other("Empty OEM evidence not reported"));
+    }
+    render_oem_report(ui, OemStatus::None, None);
+    if !ui.get_offline_coverage_text().is_empty() || ui.get_oem_rows().row_count() != 0 {
+        return Err(io::Error::other("Stale offline coverage"));
+    }
+    Ok(())
+}
+
+fn verify_scan_coverage(ui: &PreviewWindow) -> io::Result<()> {
+    for (language, expected, unavailable) in [
+        (
+            UiLanguage::PortuguesePortugal,
+            "ECU detetadas: 2 · Correspondências OEM únicas: 1 · Apenas OBD genérico: 1",
+            "Registo OEM indisponível. Apenas valores OBD genéricos.",
+        ),
+        (
+            UiLanguage::English,
+            "ECUs detected: 2 · Unique OEM matches: 1 · Generic OBD only: 1",
+            "OEM registry unavailable. Generic OBD values only.",
+        ),
+    ] {
+        apply_ui_language(ui, language).map_err(io::Error::other)?;
+        ui.set_scan_coverage(scan_coverage(2, 1));
+        let row = oem_profiles::row(OemRowKind::RegistryUnavailable, "", "");
+        if ui.get_scan_coverage_text().as_str() != expected
+            || ui.invoke_oem_row_text(row.clone()).as_str() != unavailable
+        {
+            return Err(io::Error::other("OEM coverage translation failed"));
+        }
+        ui.set_vehicle_scan_rows(ModelRc::new(VecModel::from(vec![row])));
+        ui.set_vehicle_scan_age_present(true);
+        clear_scan_display(ui, VehicleScanStatus::None);
+        if !ui.get_scan_coverage_text().is_empty()
+            || ui.get_vehicle_scan_rows().row_count() != 0
+            || ui.get_vehicle_scan_age_present()
+        {
+            return Err(io::Error::other("Previous vehicle remained visible"));
+        }
+    }
+    Ok(())
+}
+
+fn verify_partial_scan_translations(ui: &PreviewWindow) -> io::Result<()> {
+    for (language, status) in [
+        (
+            UiLanguage::PortuguesePortugal,
+            "Identificação concluída com resultados parciais. Algumas leituras previstas estão indisponíveis.",
+        ),
+        (
+            UiLanguage::English,
+            "Identification finished with partial results. Some planned readings are unavailable.",
+        ),
+    ] {
+        apply_ui_language(ui, language).map_err(io::Error::other)?;
+        if ui
+            .invoke_vehicle_scan_status_text(VehicleScanStatus::Partial)
+            .as_str()
+            != status
+        {
+            return Err(io::Error::other("Partial scan translation failed"));
+        }
+        for (state, pt, en) in [
+            (diagnostic_view::LiveDisplayKind::InvalidMeasurement, "medição inválida", "invalid measurement"),
+            (diagnostic_view::LiveDisplayKind::NoValidatedReadings, "Não foram validadas leituras da ECU", "No validated ECU readings"),
+            (diagnostic_view::LiveDisplayKind::UnverifiedScale, "Medição indisponível até ser verificada a escala específica da ECU", "Measurement unavailable until its ECU-specific scale is verified"),
+        ] {
+            let expected = match language {
+                UiLanguage::PortuguesePortugal => pt,
+                UiLanguage::English => en,
+            };
+            let row = oem_profiles::row(scan_measurement_kind(state), "MAP | CAN 7E8", "");
+            if ui.invoke_oem_row_text(row).as_str() != format!("MAP | CAN 7E8: {expected}") {
+                return Err(io::Error::other("Scan measurement translation failed"));
+            }
+        }
+        for (kind, pt, en) in [
+            (
+                OemRowKind::VinNoReply,
+                "CAN 7E9: sem resposta ao pedido de VIN",
+                "CAN 7E9: no VIN reply",
+            ),
+            (
+                OemRowKind::ReadinessNoReply,
+                "CAN 7E9: sem resposta ao pedido de prontidão",
+                "CAN 7E9: no readiness reply",
+            ),
+            (
+                OemRowKind::DtcNoReply,
+                "CAN 7E9: sem resposta ao pedido de códigos de avaria confirmados",
+                "CAN 7E9: no reply for confirmed trouble codes",
+            ),
+            (
+                OemRowKind::ReadinessUnsupported,
+                "CAN 7E9: PID 01 não suportado",
+                "CAN 7E9: PID 01 unsupported",
+            ),
+        ] {
+            let expected = match language {
+                UiLanguage::PortuguesePortugal => pt,
+                UiLanguage::English => en,
+            };
+            let row = oem_profiles::row(kind, "CAN 7E9", "");
+            if ui.invoke_oem_row_text(row).as_str() != expected {
+                return Err(io::Error::other("ECU response translation failed"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn verify_forget_status_translations(ui: &PreviewWindow) -> io::Result<()> {
+    for (kind, pt, en) in [
+        (OemRowKind::CacheClockInvalid, "As capacidades não foram guardadas. Verifique a data e a hora do sistema.", "Capabilities were not saved. Check the system date and time."),
+        (OemRowKind::CacheNoIdentity, "As capacidades não foram guardadas porque não foi possível determinar um VIN único.", "Capabilities were not saved because no unique VIN was available."),
+        (OemRowKind::CacheNoProbe, "As capacidades não foram guardadas por falta de dados do protocolo ou das capacidades.", "Capabilities were not saved because the protocol or capability data was missing."),
+    ] {
+        for (language, expected) in [(UiLanguage::PortuguesePortugal, pt), (UiLanguage::English, en)] {
+            apply_ui_language(ui, language).map_err(io::Error::other)?;
+            let row = oem_profiles::row(kind, "", "");
+            if ui.invoke_oem_row_text(row).as_str() != expected {
+                return Err(io::Error::other("Capability storage translation failed"));
+            }
+        }
+    }
+    for (status, pt, en) in [
+        (
+            ForgetStatus::Forgotten,
+            "As capacidades guardadas foram removidas.",
+            "Remembered capabilities were forgotten",
+        ),
+        (
+            ForgetStatus::Failed,
+            "Não foi possível remover as capacidades. Podem continuar guardadas.",
+            "Could not forget the saved capabilities. They may still be stored.",
+        ),
+        (ForgetStatus::None, "", ""),
+    ] {
+        ui.set_forget_status(status);
+        for (language, expected) in [
+            (UiLanguage::PortuguesePortugal, pt),
+            (UiLanguage::English, en),
+        ] {
+            apply_ui_language(ui, language).map_err(io::Error::other)?;
+            if ui.get_capability_cache_status().as_str() != expected {
+                return Err(io::Error::other(
+                    "Capability removal language switch failed",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn verify_no_data_messages(ui: &PreviewWindow) -> Result<(), io::Error> {
+    let ecu = obdium::pid_support::EcuSource::Can11(0x7e8);
+    let report = ScanReport {
+        vin_status: Some(VinReadStatus::NoData),
+        missing_vin_sources: vec![ecu],
+        readiness: Some(ReadinessRead {
+            status: ReadinessReadStatus::NoData,
+            replies: Vec::new(),
+            missing_sources: vec![ecu],
+            unsupported_sources: Vec::new(),
+        }),
+        ..ScanReport::default()
+    };
+    let mut groups = EcuGroups::default();
+    groups.add_response_statuses(&report);
+    ui.set_vehicle_scan_rows(ModelRc::new(VecModel::from(groups.into_rows())));
+    ui.set_vin_result_present(true);
+    ui.set_vin_no_data(true);
+    ui.set_custom_pid_display_status_key(CustomPidDisplayStatus::AdapterNoData);
+    for (language, vin, pid, readiness, missing_vin, missing_readiness) in [
+        (
+            UiLanguage::English,
+            "NO DATA — the adapter returned no VIN data",
+            "NO DATA — the adapter returned no data for this custom PID",
+            "NO DATA — the adapter returned no readiness response",
+            "CAN 7E8: no VIN reply",
+            "CAN 7E8: no readiness reply",
+        ),
+        (
+            UiLanguage::PortuguesePortugal,
+            "NO DATA — o adaptador não devolveu dados do VIN",
+            "NO DATA — o adaptador não devolveu dados para este PID personalizado",
+            "NO DATA — o adaptador não devolveu resposta de prontidão",
+            "CAN 7E8: sem resposta ao pedido de VIN",
+            "CAN 7E8: sem resposta ao pedido de prontidão",
+        ),
+    ] {
+        apply_ui_language(ui, language).map_err(io::Error::other)?;
+        if ui.get_vin_no_data_message().as_str() != vin
+            || ui.get_custom_pid_display_status().as_str() != pid
+        {
+            return Err(io::Error::other(
+                "VIN or custom PID NO DATA translation failed",
+            ));
+        }
+        let rows: Vec<_> = ui
+            .get_vehicle_scan_rows()
+            .iter()
+            .map(|row| ui.invoke_oem_row_text(row).to_string())
+            .collect();
+        if rows
+            != [
+                vin,
+                readiness,
+                "ECU CAN 7E8",
+                missing_vin,
+                missing_readiness,
+            ]
+        {
+            return Err(io::Error::other(
+                "Scan lost adapter NO DATA or ECU evidence",
+            ));
+        }
+    }
+    clear_scan_display(ui, VehicleScanStatus::None);
+    ui.set_vin_result_present(false);
+    ui.set_custom_pid_display_status_key(CustomPidDisplayStatus::NoEcuReply);
+    if !ui.get_vin_no_data_message().is_empty()
+        || ui.get_custom_pid_display_status().as_str() != "Nenhuma ECU respondeu"
+    {
+        return Err(io::Error::other("Stale NO DATA message"));
+    }
+    ui.set_vin_no_data(false);
+    ui.set_custom_pid_display_status_key(CustomPidDisplayStatus::None);
+    Ok(())
+}
+
+fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Error> {
+    apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
+    ui.set_native_status_key(UiStatus::NativeDisconnected);
+    ui.set_demo_status_key(UiStatus::DemoStopped);
+    ui.set_preferences_status_key(UiStatus::PreferencesSnapshotLoaded);
+    ui.set_language_status_key(UiStatus::LanguagePortugueseSaved);
+    ui.set_port_count(2);
+    ui.set_port_status_key(UiStatus::PortScanComplete);
+    ui.set_recording_replay_available(true);
+    ui.set_recording_replay_status_key(UiStatus::RecordingReplayUnavailable);
+    if ui.get_recording_replay_status().as_str() != "Serviço de reprodução offline indisponível"
+    {
+        return Err(io::Error::other("PT-PT unavailable replay message failed"));
+    }
+    ui.set_recording_replay_status_key(UiStatus::RecordingReplayReady);
+    ui.set_recording_replay_pid(CapabilityPidName::EngineSpeed);
+    ui.set_recording_replay_response("41 0C 1A F8".into());
+    render_recording_summary(
+        ui,
+        Some(RecordingSummary {
+            entry_count: 2,
+            non_empty_response_count: 1,
+            empty_response_count: 1,
+            incomplete_final_entry: false,
+        }),
+        UiStatus::RecordingImported,
+    );
+    if ui.get_native_status().as_str()
+        != "Sessão nativa: desligada; não foi observada comunicação com o veículo"
+        || ui.get_demo_status().as_str() != "Demonstração parada"
+        || ui.get_preferences_status().as_str() != "Conjunto de preferências carregado"
+        || ui.get_language_status().as_str() != "Idioma guardado: Português (Portugal)"
+        || ui.get_port_status().as_str()
+            != "Pesquisa de portas série concluída com 2 resultados. O adaptador e o veículo ainda não foram verificados."
+        || ui.get_recording_status().as_str()
+            != "Gravação carregada para reprodução offline"
+        || ui.get_recording_safety_note().as_str()
+            != "A reprodução é local e apenas de leitura. Não abre um adaptador. Cada PID avança de forma independente; não é reconstruída uma cronologia global da gravação."
+        || ui.get_recording_replay_status().as_str()
+            != "Reprodução offline pronta. Os fluxos de resposta PID avançam de forma independente."
+        || ui.get_recording_replay_response().as_str() != "41 0C 1A F8"
+        || ui.get_recording_replay_response_pid().as_str() != "Rotação do motor"
+        || ui.get_recording_entry_summary().as_str() != "Registos: 2"
+        || ui.get_recording_non_empty_response_summary().as_str()
+            != "Registos com resposta não vazia: 1"
+        || ui.get_recording_empty_response_summary().as_str()
+            != "Registos com resposta vazia: 1"
+        || ui.get_recording_filter_label().as_str() != "Gravações em JSON e JSON Lines"
+        || ui.get_preferences_filter_label().as_str() != "Preferências em JSON"
+    {
+        return Err(io::Error::other("PT-PT dynamic status smoke failed"));
+    }
+    ui.set_recording_status_key(UiStatus::RecordingPartial);
+    if ui.get_recording_status().as_str()
+        != "Resumo parcial. A última linha está incompleta. Os quadros congelados e a análise OEM estão indisponíveis."
+    {
+        return Err(io::Error::other("Partial recording translation failed"));
+    }
+    ui.set_recording_status_key(UiStatus::RecordingImported);
+    verify_observation_labels(ui, UiLanguage::PortuguesePortugal)?;
+    ui.set_native_status_key(UiStatus::NativeUnresolvedLiveScale);
+    if ui.get_native_status().as_str()
+        != "A medição está indisponível até ser verificada a escala específica da ECU."
+    {
+        return Err(io::Error::other("PT-PT scale status smoke failed"));
+    }
+    ui.set_native_status_source("CAN 7E8".into());
+    ui.set_native_status_code("0x41".into());
+    ui.set_native_status_expected("0x49".into());
+    ui.set_native_status_key(UiStatus::NativeFailureUnexpectedService);
+    if ui.get_native_status().as_str()
+        != "CAN 7E8 devolveu o serviço 0x41; esperava-se 0x49. Resposta rejeitada."
+    {
+        return Err(io::Error::other("PT-PT service evidence smoke failed"));
+    }
+    apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
+    if ui.get_native_status().as_str()
+        != "CAN 7E8 returned service 0x41; expected 0x49. Response rejected."
+    {
+        return Err(io::Error::other("English service evidence smoke failed"));
+    }
+    apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
+    ui.set_native_status_expected("".into());
+    ui.set_native_status_code("0x78".into());
+    ui.set_native_status_key(UiStatus::NativeFailureNegativeResponse);
+    if ui.get_native_status().as_str()
+        != "CAN 7E8 devolveu uma resposta negativa (código 0x78); resultado descartado."
+    {
+        return Err(io::Error::other(
+            "PT-PT negative response status smoke failed",
+        ));
+    }
+    for (phase, suffix) in [
+        (CleanupPhase::Disconnecting, "A desligar o adaptador…"),
+        (
+            CleanupPhase::Stopping,
+            "A parar o processo de diagnóstico nativo…",
+        ),
+        (CleanupPhase::Closed, "Sessão encerrada."),
+    ] {
+        ui.set_cleanup_phase(phase);
+        if ui.get_native_status().as_str() != format!("CAN 7E8 devolveu uma resposta negativa (código 0x78); resultado descartado. {suffix}") {
+            return Err(io::Error::other("PT-PT cleanup status smoke failed"));
+        }
+        ui.set_native_status_expected("0x03".into());
+        ui.set_native_status_key(UiStatus::NativeDtcNegativeResponse);
+        if ui.get_native_status().as_str() != format!("CAN 7E8 respondeu negativamente ao serviço DTC 0x03 (NRC 0x78). Não há resultados DTC atuais. Não há nova tentativa automática. {suffix}") {
+            return Err(io::Error::other("PT-PT DTC negative response smoke failed"));
+        }
+        ui.set_native_status_key(UiStatus::NativeFailureNegativeResponse);
+    }
+    ui.set_cleanup_phase(CleanupPhase::Disconnecting);
+    ui.set_native_status_key(UiStatus::NativeFailureTimedOut);
+    if ui.get_native_status().as_str()
+        != "Tempo limite da operação de diagnóstico excedido; resultado descartado. A desligar o adaptador…"
+    {
+        return Err(io::Error::other("PT-PT closing status smoke failed"));
+    }
+    ui.set_cleanup_phase(CleanupPhase::None);
+    ui.set_native_status_key(UiStatus::NativeDisconnected);
+
+    apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
+    refresh_recording_replay_names(ui);
+    if ui.get_native_status().as_str()
+        != "Native session: disconnected; no vehicle communication observed"
+        || ui.get_demo_status().as_str() != "Demo stopped"
+        || ui.get_preferences_status().as_str() != "Preference snapshot loaded"
+        || ui.get_language_status().as_str() != "Language saved: Portuguese (Portugal)"
+        || ui.get_port_status().as_str()
+            != "Serial-port scan complete: 2 results. Adapter and vehicle remain unverified."
+        || ui.get_recording_status().as_str() != "Recording loaded for offline replay"
+        || ui.get_recording_safety_note().as_str()
+            != "Replay is local and read-only. It does not open an adapter. Each PID advances independently; no global recording chronology is reconstructed."
+        || ui.get_recording_replay_status().as_str()
+            != "Offline replay ready. PID response streams advance independently."
+        || ui.get_recording_replay_response().as_str() != "41 0C 1A F8"
+        || ui.get_recording_replay_response_pid().as_str() != "Engine speed"
+        || ui.get_recording_entry_summary().as_str() != "Entries: 2"
+        || ui.get_recording_non_empty_response_summary().as_str()
+            != "Entries with non-empty response: 1"
+        || ui.get_recording_empty_response_summary().as_str()
+            != "Entries with empty response: 1"
+        || ui.get_recording_filter_label().as_str() != "JSON and JSON Lines recordings"
+        || ui.get_preferences_filter_label().as_str() != "JSON preferences"
+    {
+        return Err(io::Error::other("English dynamic status smoke failed"));
+    }
+    ui.set_recording_status_key(UiStatus::RecordingPartial);
+    if ui.get_recording_status().as_str()
+        != "Partial summary. The last line is incomplete. Freeze frames and OEM analysis are unavailable."
+    {
+        return Err(io::Error::other("Partial recording translation failed"));
+    }
+    ui.set_recording_status_key(UiStatus::RecordingImported);
+    verify_observation_labels(ui, UiLanguage::English)?;
+    ui.set_native_status_key(UiStatus::NativeUnresolvedLiveScale);
+    if ui.get_native_status().as_str()
+        != "Measurement is unavailable until its ECU-specific scale is verified"
+    {
+        return Err(io::Error::other("English scale status smoke failed"));
+    }
+    ui.set_native_status_key(UiStatus::NativeFailureNegativeResponse);
+    if ui.get_native_status().as_str()
+        != "CAN 7E8 returned a negative response (code 0x78); result discarded."
+    {
+        return Err(io::Error::other(
+            "English negative response status smoke failed",
+        ));
+    }
+    for (phase, suffix) in [
+        (
+            CleanupPhase::Disconnecting,
+            "Disconnecting the adapter session…",
+        ),
+        (CleanupPhase::Stopping, "Stopping the native worker…"),
+        (CleanupPhase::Closed, "Session closed."),
+    ] {
+        ui.set_cleanup_phase(phase);
+        let expected =
+            format!("CAN 7E8 returned a negative response (code 0x78); result discarded. {suffix}");
+        if ui.get_native_status().as_str() != expected {
+            return Err(io::Error::other("English cleanup status smoke failed"));
+        }
+        ui.set_native_status_expected("0x03".into());
+        ui.set_native_status_key(UiStatus::NativeDtcNegativeResponse);
+        if ui.get_native_status().as_str() != format!("CAN 7E8 returned a negative response for DTC service 0x03 (NRC 0x78). No DTC result is current. No automatic retry. {suffix}") {
+            return Err(io::Error::other("English DTC negative response smoke failed"));
+        }
+        ui.set_native_status_key(UiStatus::NativeFailureNegativeResponse);
+    }
+    // A failure must not claim closure while cleanup is still running.
+    for (status, closing, closed) in [
+        (
+            UiStatus::NativeFailureTransport,
+            "Diagnostic transport failed; the result was discarded. Disconnecting the adapter session…",
+            "Diagnostic transport failed; the result was discarded. Session closed.",
+        ),
+        (
+            UiStatus::NativeFailureTimedOut,
+            "Diagnostic operation timed out; result discarded. Disconnecting the adapter session…",
+            "Diagnostic operation timed out; result discarded. Session closed.",
+        ),
+        (
+            UiStatus::NativeFailureWorkerBusy,
+            "Native diagnostic worker was busy. Disconnecting the adapter session…",
+            "Native diagnostic worker was busy. Session closed.",
+        ),
+        (
+            UiStatus::NativeFailureStaleResponse,
+            "Late or mismatched response discarded. Disconnecting the adapter session…",
+            "Late or mismatched response discarded. Session closed.",
+        ),
+    ] {
+        ui.set_native_status_key(status);
+        ui.set_cleanup_phase(CleanupPhase::Disconnecting);
+        if ui.get_native_status().as_str() != closing {
+            return Err(io::Error::other("closing status claimed closure"));
+        }
+        ui.set_cleanup_phase(CleanupPhase::Closed);
+        if ui.get_native_status().as_str() != closed {
+            return Err(io::Error::other("closed status smoke failed"));
+        }
+    }
+    ui.set_cleanup_phase(CleanupPhase::None);
+    ui.set_native_status_source("".into());
+    ui.set_native_status_code("".into());
+    ui.set_native_status_expected("".into());
+    ui.set_native_status_key(UiStatus::NativeDisconnected);
+    ui.set_demo_status_key(UiStatus::None);
+    ui.set_preferences_status_key(UiStatus::PreferencesStorageUnavailable);
+    ui.set_language_status_key(UiStatus::None);
+    ui.set_port_count(0);
+    ui.set_port_status_key(UiStatus::PortNotScanned);
+    render_recording_summary(
+        ui,
+        Some(RecordingSummary {
+            entry_count: 1,
+            non_empty_response_count: 1,
+            empty_response_count: 0,
+            incomplete_final_entry: true,
+        }),
+        UiStatus::RecordingImported,
+    );
+    for (language, warning) in [
+        (
+            UiLanguage::PortuguesePortugal,
+            "Resumo parcial. A última linha está incompleta. Os quadros congelados e a análise OEM estão indisponíveis.",
+        ),
+        (
+            UiLanguage::English,
+            "Partial summary. The last line is incomplete. Freeze frames and OEM analysis are unavailable.",
+        ),
+    ] {
+        apply_ui_language(ui, language).map_err(io::Error::other)?;
+        if ui.get_recording_status().as_str() != warning
+            || !ui.get_recording_incomplete()
+            || !ui.get_recording_summary_present()
+        {
+            return Err(io::Error::other("Partial recording warning failed"));
+        }
+    }
+    render_recording_summary(ui, None, UiStatus::RecordingNotImported);
+    if ui.get_recording_incomplete() || ui.get_recording_summary_present() {
+        return Err(io::Error::other("Stale recording summary"));
+    }
+    Ok(())
+}
+
+fn verify_bundled_capability_translations(ui: &PreviewWindow) -> Result<(), io::Error> {
+    let mut observed_rows = diagnostic_view::synthetic_capability_rows();
+    let Some(heading) = observed_rows.first_mut() else {
+        return Err(io::Error::other("capability fixture has no heading"));
+    };
+    heading.kind = diagnostic_view::CapabilityDetailKind::ObservedHeading;
+    observed_rows.push(diagnostic_view::CapabilityDetailRow {
+        kind: diagnostic_view::CapabilityDetailKind::UnsupportedProtocol,
+        source: String::new(),
+        protocol_number: -1,
+        pid: diagnostic_view::CapabilityPidName::Readiness,
+        status: diagnostic_view::CapabilitySupportStatus::Unknown,
+    });
+    observed_rows.push(diagnostic_view::CapabilityDetailRow {
+        kind: diagnostic_view::CapabilityDetailKind::EcuSupport,
+        source: "CAN 7EA".into(),
+        protocol_number: -1,
+        pid: diagnostic_view::CapabilityPidName::VehicleSpeed,
+        status: diagnostic_view::CapabilitySupportStatus::Unknown,
+    });
+    let scale_status_row = || {
+        vec![diagnostic_view::CapabilityDetailRow {
+            kind: diagnostic_view::CapabilityDetailKind::EcuSupport,
+            source: "CAN 7E8".into(),
+            protocol_number: -1,
+            pid: diagnostic_view::CapabilityPidName::ManifoldAbsolutePressure,
+            status: diagnostic_view::CapabilitySupportStatus::ScaleUnverified,
+        }]
+    };
+    ui.set_native_capability_rows(ModelRc::new(VecModel::from(slint_capability_detail_rows(
+        observed_rows.clone(),
+    ))));
+    ui.set_native_capability_age_present(true);
+    ui.set_native_capability_age_value("1".into());
+    ui.set_native_capability_age_singular(true);
+    ui.set_demo_capability_rows(ModelRc::new(VecModel::from(slint_capability_detail_rows(
+        diagnostic_view::synthetic_capability_rows(),
+    ))));
+    let choices = diagnostic_view::synthetic_sensor_choices();
+    let Some(choice) = choices.first() else {
+        return Err(io::Error::other(
+            "capability fixture has no supported sensor",
+        ));
+    };
+    ui.set_sensor_index(0);
+    ui.set_sensor_pid_name(slint_capability_pid_name(choice.pid));
+    ui.set_sensor_support_rows(ModelRc::new(VecModel::from(slint_sensor_support_rows(
+        &choice.support_rows,
+    ))));
+    refresh_demo_sensor_names(ui, &choices);
+    let live_pids = [
+        LivePid::EngineSpeed,
+        LivePid::VehicleSpeed,
+        LivePid::IntakeAirTemperature,
+        LivePid::ThrottlePosition,
+    ];
+    refresh_live_pid_names(ui, &live_pids);
+
+    apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
+    refresh_demo_sensor_names(ui, &choices);
+    refresh_live_pid_names(ui, &live_pids);
+    if ui.get_native_capability_row_zero().as_str() != "Respostas de suporte do PID 00 observadas"
+        || ui.get_native_capability_row_one().as_str()
+            != "Protocolo 6: ISO 15765-4 CAN (ID de 11 bits, 500 kbit/s)"
+        || ui.get_native_capability_row_last().as_str()
+            != "CAN 7EA: Velocidade do veículo — desconhecido"
+        || ui.get_native_capability_row_penultimate().as_str()
+            != "A aplicação nativa ainda não permite leituras em tempo real com este protocolo"
+        || ui.get_native_capability_age_description().as_str()
+            != "Conjunto de respostas concluído há 1 segundo"
+        || ui.get_demo_capability_row_zero().as_str()
+            != "SINTÉTICO — capacidades do PID 00 registadas; apenas exemplo"
+        || ui.get_demo_capability_row_two().as_str() != "CAN 7E8: Prontidão PID 01 — não suportado"
+        || ui.get_sensor_detail_heading().as_str()
+            != "SINTÉTICO — suporte registado de Rotação do motor"
+        || ui.get_sensor_support_row_zero().as_str() != "CAN 7E8: suportado"
+        || ui.get_live_pid_select_label().as_str()
+            != "Selecionar uma medição indicada como suportada"
+        || ui.get_demo_sensor_select_label().as_str() != "Selecionar um sensor registado"
+        || model_string_at(&ui.get_live_names(), 1).as_deref() != Some("Rotação do motor")
+        || model_string_at(&ui.get_live_names(), 3).as_deref()
+            != Some("Temperatura do ar de admissão")
+        || model_string_at(&ui.get_live_names(), 4).as_deref() != Some("Posição do acelerador")
+        || model_string_at(&ui.get_sensor_names(), 2).as_deref() != Some("Velocidade do veículo")
+    {
+        return Err(io::Error::other(
+            "PT-PT capability localization smoke failed",
+        ));
+    }
+
+    ui.set_native_capability_rows(ModelRc::new(VecModel::from(slint_capability_detail_rows(
+        scale_status_row(),
+    ))));
+    if ui.get_native_capability_row_zero().as_str()
+        != "CAN 7E8: Pressão absoluta do coletor de admissão — suporte reportado; escala por ECU não verificada, medição indisponível"
+    {
+        return Err(io::Error::other(
+            "PT-PT unverified capability scale translation smoke failed",
+        ));
+    }
+    ui.set_native_capability_rows(ModelRc::new(VecModel::from(slint_capability_detail_rows(
+        observed_rows.clone(),
+    ))));
+
+    apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
+    refresh_demo_sensor_names(ui, &choices);
+    refresh_live_pid_names(ui, &live_pids);
+    if ui.get_native_capability_row_zero().as_str() != "Observed PID 00 capability responses"
+        || ui.get_native_capability_row_one().as_str()
+            != "Protocol 6: ISO 15765-4 CAN (11-bit ID, 500 kbit/s)"
+        || ui.get_native_capability_row_last().as_str() != "CAN 7EA: Vehicle speed — unknown"
+        || ui.get_native_capability_row_penultimate().as_str()
+            != "Native live reads are not implemented for this protocol"
+        || ui.get_native_capability_age_description().as_str()
+            != "Response batch completed 1 second ago"
+        || ui.get_demo_capability_row_zero().as_str()
+            != "SYNTHETIC — recorded PID 00 capabilities; example only"
+        || ui.get_demo_capability_row_two().as_str() != "CAN 7E8: Readiness PID 01 — unsupported"
+        || ui.get_sensor_detail_heading().as_str() != "SYNTHETIC recorded Engine speed support"
+        || ui.get_sensor_support_row_zero().as_str() != "CAN 7E8: supported"
+        || ui.get_live_pid_select_label().as_str() != "Select a reported-supported measurement"
+        || ui.get_demo_sensor_select_label().as_str() != "Select a recorded sensor"
+        || model_string_at(&ui.get_live_names(), 1).as_deref() != Some("Engine speed")
+        || model_string_at(&ui.get_live_names(), 3).as_deref() != Some("Intake air temperature")
+        || model_string_at(&ui.get_live_names(), 4).as_deref() != Some("Throttle position")
+        || model_string_at(&ui.get_sensor_names(), 2).as_deref() != Some("Vehicle speed")
+    {
+        return Err(io::Error::other(
+            "English capability localization smoke failed",
+        ));
+    }
+
+    ui.set_native_capability_rows(ModelRc::new(VecModel::from(slint_capability_detail_rows(
+        scale_status_row(),
+    ))));
+    if ui.get_native_capability_row_zero().as_str()
+        != "CAN 7E8: Intake manifold absolute pressure — reported supported; ECU-specific scale unverified; measurement unavailable"
+    {
+        return Err(io::Error::other(
+            "English unverified capability scale translation smoke failed",
+        ));
+    }
+
+    show_native_notice(ui, UiStatus::NativeAdapterCanError);
+    if ui.get_native_status().as_str() != "CAN communication error. Session closed." {
+        return Err(io::Error::other("English CAN fault smoke failed"));
+    }
+    apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
+    if ui.get_native_status().as_str() != "Erro de comunicação CAN. Sessão encerrada." {
+        return Err(io::Error::other("PT-PT CAN fault smoke failed"));
+    }
+    apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
+    show_native_notice(ui, UiStatus::NativeDisconnected);
+    ui.set_native_capability_rows(ModelRc::new(VecModel::from(Vec::new())));
+    ui.set_native_capability_age_present(false);
+    ui.set_native_capability_age_value("".into());
+    ui.set_native_capability_age_singular(false);
+    ui.set_demo_capability_rows(ModelRc::new(VecModel::from(Vec::new())));
+    ui.set_sensor_index(-1);
+    ui.set_sensor_pid_name(CapabilityPidName::None);
+    ui.set_sensor_support_rows(ModelRc::new(VecModel::from(Vec::new())));
+    Ok(())
+}
+
+fn slint_dtc_rows(read: &DtcRead) -> Vec<DtcResultRow> {
+    diagnostic_view::dtc_display_rows(read)
+        .into_iter()
+        .map(|row| DtcResultRow {
+            source: row.source.into(),
+            codes: row.codes.into(),
+            omitted: row.omitted.to_string().into(),
+            kind: match row.kind {
+                diagnostic_view::DtcDisplayKind::NoValidatedReplies => {
+                    DtcResultKind::NoValidatedReplies
+                }
+                diagnostic_view::DtcDisplayKind::ZeroCodes => DtcResultKind::ZeroCodes,
+                diagnostic_view::DtcDisplayKind::Codes => DtcResultKind::Codes,
+                diagnostic_view::DtcDisplayKind::NoReply => DtcResultKind::NoReply,
+            },
+        })
+        .collect()
+}
+
+fn slint_live_rows(read: &LiveRead, preferences: UnitPreferences) -> Vec<LiveResultRow> {
+    diagnostic_view::live_display_rows(read, preferences)
+        .into_iter()
+        .map(|row| LiveResultRow {
+            source: row.source.into(),
+            value: row.value.into(),
+            unit: row.unit.into(),
+            kind: match row.kind {
+                diagnostic_view::LiveDisplayKind::NoValidatedReadings => {
+                    LiveResultKind::NoValidatedReadings
+                }
+                diagnostic_view::LiveDisplayKind::Value => LiveResultKind::Value,
+                diagnostic_view::LiveDisplayKind::InvalidMeasurement => {
+                    LiveResultKind::InvalidMeasurement
+                }
+                diagnostic_view::LiveDisplayKind::NoReply => LiveResultKind::NoReply,
+                diagnostic_view::LiveDisplayKind::UnverifiedScale => {
+                    LiveResultKind::UnverifiedScale
+                }
+            },
+        })
+        .collect()
+}
+
+fn slint_readiness_status(
+    status: diagnostic_view::ReadinessDisplayStatus,
+) -> ReadinessDisplayStatus {
+    match status {
+        diagnostic_view::ReadinessDisplayStatus::Observed => ReadinessDisplayStatus::Observed,
+        diagnostic_view::ReadinessDisplayStatus::NoData => ReadinessDisplayStatus::NoData,
+        diagnostic_view::ReadinessDisplayStatus::Unsupported => ReadinessDisplayStatus::Unsupported,
+    }
+}
+
+fn slint_readiness_monitor_name(
+    name: diagnostic_view::ReadinessMonitorName,
+) -> ReadinessMonitorName {
+    match name {
+        diagnostic_view::ReadinessMonitorName::Components => ReadinessMonitorName::Components,
+        diagnostic_view::ReadinessMonitorName::FuelSystem => ReadinessMonitorName::FuelSystem,
+        diagnostic_view::ReadinessMonitorName::Misfire => ReadinessMonitorName::Misfire,
+        diagnostic_view::ReadinessMonitorName::EgrVvtSystem => ReadinessMonitorName::EgrVvtSystem,
+        diagnostic_view::ReadinessMonitorName::OxygenSensorHeater => {
+            ReadinessMonitorName::OxygenSensorHeater
+        }
+        diagnostic_view::ReadinessMonitorName::OxygenSensor => ReadinessMonitorName::OxygenSensor,
+        diagnostic_view::ReadinessMonitorName::GasolineParticulateFilter => {
+            ReadinessMonitorName::GasolineParticulateFilter
+        }
+        diagnostic_view::ReadinessMonitorName::SecondaryAirSystem => {
+            ReadinessMonitorName::SecondaryAirSystem
+        }
+        diagnostic_view::ReadinessMonitorName::EvaporativeSystem => {
+            ReadinessMonitorName::EvaporativeSystem
+        }
+        diagnostic_view::ReadinessMonitorName::HeatedCatalyst => {
+            ReadinessMonitorName::HeatedCatalyst
+        }
+        diagnostic_view::ReadinessMonitorName::Catalyst => ReadinessMonitorName::Catalyst,
+        diagnostic_view::ReadinessMonitorName::ParticulateMatterFilter => {
+            ReadinessMonitorName::ParticulateMatterFilter
+        }
+        diagnostic_view::ReadinessMonitorName::ExhaustGasSensor => {
+            ReadinessMonitorName::ExhaustGasSensor
+        }
+        diagnostic_view::ReadinessMonitorName::Reserved => ReadinessMonitorName::Reserved,
+        diagnostic_view::ReadinessMonitorName::BoostPressure => ReadinessMonitorName::BoostPressure,
+        diagnostic_view::ReadinessMonitorName::NoxScrMonitor => ReadinessMonitorName::NoxScrMonitor,
+        diagnostic_view::ReadinessMonitorName::NmhcCatalyst => ReadinessMonitorName::NmhcCatalyst,
+        diagnostic_view::ReadinessMonitorName::Unknown => ReadinessMonitorName::Unknown,
+    }
+}
+
+fn slint_readiness_row(row: diagnostic_view::ReadinessDisplayRow) -> ReadinessResultRow {
+    ReadinessResultRow {
+        source: row.source.into(),
+        dtc_count: row.dtc_count.into(),
+        mil_on: row.mil_on,
+        monitor: slint_readiness_monitor_name(row.monitor),
+        availability: match row.availability {
+            obdium::readiness::MonitorAvailability::Supported => {
+                ReadinessMonitorAvailability::Supported
+            }
+            obdium::readiness::MonitorAvailability::Unsupported => {
+                ReadinessMonitorAvailability::Unsupported
+            }
+            obdium::readiness::MonitorAvailability::Unknown => {
+                ReadinessMonitorAvailability::Unknown
+            }
+        },
+        completeness: match row.completeness {
+            obdium::readiness::MonitorCompleteness::Complete => {
+                ReadinessMonitorCompleteness::Complete
+            }
+            obdium::readiness::MonitorCompleteness::Incomplete => {
+                ReadinessMonitorCompleteness::Incomplete
+            }
+            obdium::readiness::MonitorCompleteness::NotApplicable => {
+                ReadinessMonitorCompleteness::NotApplicable
+            }
+            obdium::readiness::MonitorCompleteness::Unknown => {
+                ReadinessMonitorCompleteness::Unknown
+            }
+        },
+        kind: match row.kind {
+            diagnostic_view::ReadinessDisplayKind::NoValidatedReplies => {
+                ReadinessDisplayKind::NoValidatedReplies
+            }
+            diagnostic_view::ReadinessDisplayKind::EcuSummary => ReadinessDisplayKind::EcuSummary,
+            diagnostic_view::ReadinessDisplayKind::Monitor => ReadinessDisplayKind::Monitor,
+            diagnostic_view::ReadinessDisplayKind::NoReply => ReadinessDisplayKind::NoReply,
+            diagnostic_view::ReadinessDisplayKind::PidUnsupported => {
+                ReadinessDisplayKind::PidUnsupported
+            }
+        },
+    }
+}
+
+fn slint_readiness_rows(
+    rows: Vec<diagnostic_view::ReadinessDisplayRow>,
+) -> Vec<ReadinessResultRow> {
+    rows.into_iter().map(slint_readiness_row).collect()
+}
+
+fn set_native_readiness_read(
+    ui: &PreviewWindow,
+    read: Option<&ReadinessRead>,
+    observed_at: Option<Instant>,
+    now: Instant,
+) {
+    let Some(read) = read else {
+        ui.set_native_readiness_status_key(ReadinessDisplayStatus::None);
+        ui.set_native_readiness_rows(ModelRc::new(VecModel::from(Vec::new())));
+        ui.set_native_readiness_age_present(false);
+        ui.set_native_readiness_age_value("".into());
+        ui.set_native_readiness_age_singular(false);
+        return;
+    };
+
+    let display = diagnostic_view::readiness_display(read);
+    ui.set_native_readiness_status_key(slint_readiness_status(display.status));
+    ui.set_native_readiness_rows(ModelRc::new(VecModel::from(slint_readiness_rows(
+        display.rows,
+    ))));
+    if let Some(observed_at) = observed_at {
+        let age_seconds = now.saturating_duration_since(observed_at).as_secs();
+        ui.set_native_readiness_age_present(true);
+        ui.set_native_readiness_age_value(age_seconds.to_string().into());
+        ui.set_native_readiness_age_singular(age_seconds == 1);
     } else {
-        "Core: initialized, disconnected"
+        ui.set_native_readiness_age_present(false);
+        ui.set_native_readiness_age_value("".into());
+        ui.set_native_readiness_age_singular(false);
+    }
+}
+
+fn verify_bundled_readiness_translations(ui: &PreviewWindow) -> Result<(), io::Error> {
+    let replies = obdium::readiness::decode_can_readiness_transaction("7E8 06 41 01 82 01 01 00")
+        .map_err(io::Error::other)?;
+    let observed = ReadinessRead {
+        status: ReadinessReadStatus::Observed,
+        replies,
+        missing_sources: vec![obdium::pid_support::EcuSource::Can11(0x7E9)],
+        unsupported_sources: vec![obdium::pid_support::EcuSource::Can11(0x7EA)],
+    };
+    let now = Instant::now();
+    set_native_readiness_read(ui, Some(&observed), Some(now - Duration::from_secs(1)), now);
+
+    apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
+    if ui.get_native_readiness_heading().as_str()
+        != "OBSERVADO MODE 01 PID 01 — prontidão por ECU; não é uma garantia para todo o veículo"
+        || ui.get_native_readiness_row_count() != 14
+        || ui.get_native_readiness_row_zero().as_str()
+            != "CAN 7E8: MIL ATIVA; número de DTC comunicados: 2"
+        || ui.get_native_readiness_row_one().as_str() != "Componentes: não suportado, não aplicável"
+        || ui.get_native_readiness_row_three().as_str()
+            != "Falhas de combustão: suportado, completo"
+        || ui.get_native_readiness_age_description().as_str()
+            != "Conjunto de respostas concluído há 1 segundo"
+    {
+        return Err(io::Error::other(
+            "PT-PT observed readiness translation smoke failed",
+        ));
+    }
+
+    let incomplete = ReadinessRead {
+        status: ReadinessReadStatus::Observed,
+        replies: obdium::readiness::decode_can_readiness_transaction("7E8 06 41 01 00 11 00 00")
+            .map_err(io::Error::other)?,
+        missing_sources: Vec::new(),
+        unsupported_sources: Vec::new(),
+    };
+    set_native_readiness_read(ui, Some(&incomplete), None, now);
+    if ui.get_native_readiness_row_zero().as_str()
+        != "CAN 7E8: MIL INATIVA; número de DTC comunicados: 0"
+        || ui.get_native_readiness_row_three().as_str()
+            != "Falhas de combustão: suportado, incompleto"
+        || !ui.get_native_readiness_age_description().is_empty()
+    {
+        return Err(io::Error::other("PT-PT incomplete monitor smoke failed"));
+    }
+    apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
+    if ui.get_native_readiness_row_three().as_str() != "Misfire: supported, incomplete"
+        || ui.get_native_readiness_row_zero().as_str() != "CAN 7E8: MIL OFF; reported DTC count 0"
+    {
+        return Err(io::Error::other("English incomplete monitor smoke failed"));
+    }
+    apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
+
+    let no_data = ReadinessRead {
+        status: ReadinessReadStatus::NoData,
+        replies: Vec::new(),
+        missing_sources: vec![obdium::pid_support::EcuSource::Can11(0x7E8)],
+        unsupported_sources: Vec::new(),
+    };
+    set_native_readiness_read(ui, Some(&no_data), None, now);
+    if ui.get_native_readiness_heading().as_str()
+        != "NO DATA — o adaptador não devolveu resposta de prontidão"
+        || ui.get_native_readiness_row_count() != 1
+        || ui.get_native_readiness_row_zero().as_str() != "CAN 7E8: sem resposta"
+    {
+        return Err(io::Error::other(
+            "PT-PT no-data readiness translation smoke failed",
+        ));
+    }
+
+    apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
+    if ui.get_native_readiness_heading().as_str()
+        != "NO DATA — the adapter returned no readiness response"
+        || ui.get_native_readiness_row_zero().as_str() != "CAN 7E8: no reply"
+    {
+        return Err(io::Error::other("English no-data readiness smoke failed"));
+    }
+    apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
+
+    let unsupported = ReadinessRead {
+        status: ReadinessReadStatus::Unsupported,
+        replies: Vec::new(),
+        missing_sources: Vec::new(),
+        unsupported_sources: vec![obdium::pid_support::EcuSource::Can11(0x7EA)],
+    };
+    set_native_readiness_read(ui, Some(&unsupported), None, now);
+    if ui.get_native_readiness_heading().as_str()
+        != "NÃO SUPORTADO — nenhuma ECU sondada anunciou suporte para o PID 01; não foi enviado qualquer pedido"
+        || ui.get_native_readiness_row_count() != 1
+        || ui.get_native_readiness_row_zero().as_str() != "CAN 7EA: PID 01 não suportado"
+    {
+        return Err(io::Error::other(
+            "PT-PT unsupported readiness translation smoke failed",
+        ));
+    }
+
+    let no_validated_replies = ReadinessRead {
+        status: ReadinessReadStatus::Observed,
+        replies: Vec::new(),
+        missing_sources: Vec::new(),
+        unsupported_sources: Vec::new(),
+    };
+    set_native_readiness_read(ui, Some(&no_validated_replies), None, now);
+    if ui.get_native_readiness_row_count() != 1
+        || ui.get_native_readiness_row_zero().as_str()
+            != "Não foi validada nenhuma resposta de prontidão da ECU"
+    {
+        return Err(io::Error::other(
+            "PT-PT missing readiness reply translation smoke failed",
+        ));
+    }
+
+    apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
+    set_native_readiness_read(ui, Some(&observed), Some(now - Duration::from_secs(2)), now);
+    if ui.get_native_readiness_heading().as_str()
+        != "OBSERVED MODE 01 PID 01 — per-ECU readiness; not a vehicle-wide guarantee"
+        || ui.get_native_readiness_row_zero().as_str() != "CAN 7E8: MIL ON; reported DTC count 2"
+        || ui.get_native_readiness_row_three().as_str() != "Misfire: supported, complete"
+        || ui.get_native_readiness_age_description().as_str()
+            != "Response batch completed 2 seconds ago"
+    {
+        return Err(io::Error::other(
+            "English readiness translation smoke failed",
+        ));
+    }
+
+    set_native_readiness_read(ui, None, None, now);
+    Ok(())
+}
+
+fn set_synthetic_dtc_read(ui: &PreviewWindow, read: Option<DtcRead>) {
+    let Some(read) = read else {
+        ui.set_dtc_service_index(-1);
+        ui.set_dtc_rows(ModelRc::new(VecModel::from(Vec::new())));
+        return;
+    };
+    ui.set_dtc_service_index(diagnostic_view::dtc_service_index(read.service));
+    ui.set_dtc_rows(ModelRc::new(VecModel::from(slint_dtc_rows(&read))));
+}
+
+fn verify_dtc_counts(ui: &PreviewWindow, language: UiLanguage) -> io::Result<()> {
+    use obdium::{diagnostics::decode_can_dtc_payload, dtc_transaction::EcuDtcReply, isotp::CanId};
+    let (one, many, second, seconds) = match language {
+        UiLanguage::PortuguesePortugal => (
+            " (+1 adicional)",
+            " (+2 adicionais)",
+            "Conjunto de respostas concluído há 1 segundo",
+            "Conjunto de respostas concluído há 2 segundos",
+        ),
+        UiLanguage::English => (
+            " (+1 more)",
+            " (+2 more)",
+            "Response batch completed 1 second ago",
+            "Response batch completed 2 seconds ago",
+        ),
+    };
+    for (count, suffix) in [(4u8, ""), (5, one), (6, many)] {
+        let mut payload = vec![0x47, count, 0x14, 0x3C];
+        for code in 1..count {
+            payload.extend([0, code]);
+        }
+        let codes = decode_can_dtc_payload(&payload)
+            .map_err(|_| io::Error::other("Invalid synthetic DTC payload"))?;
+        let read = DtcRead {
+            service: DtcService::Pending,
+            replies: vec![EcuDtcReply {
+                ecu: CanId::Standard(0x7E8),
+                codes,
+                payload,
+            }],
+            missing_sources: Vec::new(),
+        };
+        ui.set_dtc_rows(ModelRc::new(VecModel::from(slint_dtc_rows(&read))));
+        if ui.get_dtc_row_zero().as_str() != format!("CAN 7E8: P143C, P0001, P0002, P0003{suffix}")
+        {
+            return Err(io::Error::other("Omitted DTC count translation failed"));
+        }
+    }
+    for (value, expected) in [("1", second), ("2", seconds), ("", "")] {
+        ui.set_native_dtc_age_present(!value.is_empty());
+        ui.set_native_dtc_age_singular(value == "1");
+        ui.set_native_dtc_age_value(value.into());
+        if ui.get_native_dtc_age_description().as_str() != expected {
+            return Err(io::Error::other("DTC age translation failed"));
+        }
+    }
+    Ok(())
+}
+
+fn verify_dtc_categories(ui: &PreviewWindow, expected: [&str; 4]) -> Result<(), io::Error> {
+    let choices = ui.get_dtc_categories();
+    if choices.row_count() != expected.len()
+        || expected
+            .iter()
+            .enumerate()
+            .any(|(i, label)| model_string_at(&choices, i).as_deref() != Some(*label))
+    {
+        return Err(io::Error::other(
+            "DTC category order or translation mismatch",
+        ));
+    }
+    Ok(())
+}
+
+fn verify_bundled_dtc_translations(ui: &PreviewWindow) -> Result<(), io::Error> {
+    let mut read = diagnostic_view::synthetic_dtc_read(true, 1)
+        .ok_or_else(|| io::Error::other("synthetic DTC translation fixture was rejected"))?;
+    read.missing_sources
+        .push(obdium::pid_support::EcuSource::Can11(0x7EA));
+    let rows = slint_dtc_rows(&read);
+    let service_index = diagnostic_view::dtc_service_index(read.service);
+
+    ui.set_demo_active(true);
+    ui.set_dtc_service_index(service_index);
+    ui.set_dtc_rows(ModelRc::new(VecModel::from(rows.clone())));
+    ui.set_native_dtc_result_present(true);
+    ui.set_native_dtc_service_index(service_index);
+    ui.set_native_dtc_rows(ModelRc::new(VecModel::from(rows)));
+
+    apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
+    verify_dtc_categories(
+        ui,
+        [
+            "Selecionar categoria de avaria",
+            "Confirmados",
+            "Pendentes",
+            "Permanentes",
+        ],
+    )?;
+    for (index, expected) in [
+        (0, "Códigos de avaria confirmados — respostas observadas"),
+        (2, "Códigos de avaria permanentes — respostas observadas"),
+    ] {
+        ui.set_dtc_service_index(index);
+        ui.set_native_dtc_service_index(index);
+        if ui.get_dtc_heading().as_str() != expected
+            || ui.get_native_dtc_heading().as_str() != expected
+        {
+            return Err(io::Error::other("PT-PT DTC category mismatch"));
+        }
+    }
+    ui.set_dtc_service_index(service_index);
+    ui.set_native_dtc_service_index(service_index);
+    if ui.get_dtc_example_heading().as_str() != "EXEMPLO SINTÉTICO — não são dados do veículo"
+        || ui.get_dtc_heading().as_str() != "Códigos de avaria pendentes — respostas observadas"
+        || ui.get_dtc_row_count() != 3
+        || ui.get_dtc_row_zero().as_str() != "CAN 7E8: Zero códigos comunicados"
+        || ui.get_dtc_row_one().as_str() != "CAN 7E9: P143C"
+        || ui.get_dtc_row_two().as_str() != "CAN 7EA: sem resposta"
+        || ui.get_native_dtc_safety_heading().as_str()
+            != "RESPOSTA OBSERVADA — não constitui um relatório completo do estado do veículo"
+        || ui.get_native_dtc_heading().as_str()
+            != "Códigos de avaria pendentes — respostas observadas"
+        || ui.get_native_dtc_row_zero().as_str() != "CAN 7E8: Zero códigos comunicados"
+        || ui.get_native_dtc_row_one().as_str() != "CAN 7E9: P143C"
+        || ui.get_native_dtc_row_two().as_str() != "CAN 7EA: sem resposta"
+    {
+        return Err(io::Error::other(
+            "PT-PT DTC result translation smoke failed",
+        ));
+    }
+
+    verify_dtc_counts(ui, UiLanguage::PortuguesePortugal)?;
+    ui.set_dtc_rows(ModelRc::new(VecModel::from(vec![DtcResultRow {
+        source: "".into(),
+        codes: "".into(),
+        omitted: "".into(),
+        kind: DtcResultKind::NoValidatedReplies,
+    }])));
+    if ui.get_dtc_row_zero().as_str() != "Não foi validada nenhuma resposta de ECU" {
+        return Err(io::Error::other(
+            "PT-PT missing DTC reply translation smoke failed",
+        ));
+    }
+    ui.set_dtc_rows(ModelRc::new(VecModel::from(slint_dtc_rows(&read))));
+
+    ui.set_native_dtc_age_present(true);
+    ui.set_native_dtc_age_value("2".into());
+    apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
+    verify_dtc_categories(
+        ui,
+        ["Select a DTC category", "Confirmed", "Pending", "Permanent"],
+    )?;
+    if ui.get_dtc_example_heading().as_str() != "SYNTHETIC EXAMPLE — not vehicle data"
+        || ui.get_dtc_heading().as_str() != "Pending DTCs — observed responses"
+        || ui.get_dtc_row_zero().as_str() != "CAN 7E8: Zero codes reported"
+        || ui.get_dtc_row_one().as_str() != "CAN 7E9: P143C"
+        || ui.get_dtc_row_two().as_str() != "CAN 7EA: no reply"
+        || ui.get_native_dtc_row_two().as_str() != "CAN 7EA: no reply"
+        || ui.get_native_dtc_age_description().as_str() != "Response batch completed 2 seconds ago"
+        || ui.get_native_dtc_safety_heading().as_str()
+            != "OBSERVED RESPONSE — not a complete vehicle health report"
+    {
+        return Err(io::Error::other(
+            "English DTC result translation smoke failed",
+        ));
+    }
+    verify_dtc_counts(ui, UiLanguage::English)?;
+
+    ui.set_demo_active(false);
+    ui.set_dtc_service_index(-1);
+    ui.set_dtc_rows(ModelRc::new(VecModel::from(Vec::new())));
+    ui.set_native_dtc_result_present(false);
+    ui.set_native_dtc_age_value("".into());
+    ui.set_native_dtc_service_index(-1);
+    ui.set_native_dtc_rows(ModelRc::new(VecModel::from(Vec::new())));
+    Ok(())
+}
+
+fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error> {
+    let read = LiveRead {
+        pid: LivePid::VehicleSpeed,
+        readings: vec![obdium::live_data::EcuLiveReading {
+            source: obdium::pid_support::EcuSource::Can11(0x7E8),
+            value: obdium::scalar::Scalar::new(0.0, obdium::scalar::Unit::KilometersPerHour, None),
+            payload: vec![0x41, 0x0D, 0],
+        }],
+        missing_sources: vec![obdium::pid_support::EcuSource::Can11(0x7E9)],
+    };
+    ui.set_live_result_present(true);
+    ui.set_live_result_pid_index(diagnostic_view::live_pid_index(read.pid));
+    ui.set_live_result_rows(ModelRc::new(VecModel::from(slint_live_rows(
+        &read,
+        UnitPreferences::default(),
+    ))));
+    ui.set_live_age_present(true);
+    ui.set_live_age_value("1".into());
+    ui.set_live_age_singular(true);
+    ui.set_live_chart_instruction_key(LiveChartInstructionKind::SelectMeasurement);
+    ui.set_live_chart_capacity_reached(false);
+    ui.set_live_chart_conversion_failed(false);
+    ui.set_live_trends(ModelRc::new(VecModel::from(Vec::new())));
+
+    apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
+    if ui.get_live_result_safety_heading().as_str()
+        != "RESPOSTA OBSERVADA — não garante que o veículo continue ativo"
+        || ui.get_live_result_heading().as_str() != "Velocidade do veículo — respostas observadas"
+        || ui.get_live_result_row_count() != 2
+        || ui.get_live_result_row_zero().as_str() != "CAN 7E8: 0 km/h"
+        || ui.get_live_result_row_one().as_str() != "CAN 7E9: sem resposta"
+        || ui.get_live_age_description().as_str() != "Conjunto de respostas concluído há 1 segundo"
+        || ui.get_live_chart_instruction().as_str()
+            != "Selecione uma medição indicada como suportada para consultar o respetivo histórico."
+    {
+        return Err(io::Error::other(
+            "PT-PT live result translation smoke failed",
+        ));
+    }
+
+    ui.set_live_result_rows(ModelRc::new(VecModel::from(vec![
+        LiveResultRow {
+            source: "CAN 7E8".into(),
+            value: "-2.5".into(),
+            unit: "°C".into(),
+            kind: LiveResultKind::Value,
+        },
+        LiveResultRow {
+            source: diagnostic_view::source_text(obdium::pid_support::EcuSource::Legacy(0x0A))
+                .into(),
+            value: "-2.5".into(),
+            unit: "°C".into(),
+            kind: LiveResultKind::Value,
+        },
+    ])));
+    let original_identification = ui.get_identify_after_connect();
+    ui.set_identify_after_connect(false);
+    if !ui
+        .get_vehicle_access_note()
+        .as_str()
+        .starts_with("Após a ligação, inicie a identificação do veículo manualmente.")
+    {
+        return Err(io::Error::other(
+            "PT-PT identification notice failed (False)",
+        ));
+    }
+    ui.set_identify_after_connect(true);
+    if !ui
+        .get_vehicle_access_note()
+        .as_str()
+        .starts_with("A identificação do veículo começa automaticamente após a ligação.")
+    {
+        return Err(io::Error::other(
+            "PT-PT identification notice failed (True)",
+        ));
+    }
+    if ui.get_live_result_row_zero().as_str() != "CAN 7E8: -2,5 °C"
+        || ui.get_live_result_row_one().as_str() != "Protocolo antigo 0A: -2,5 °C"
+    {
+        return Err(io::Error::other("PT-PT decimal display failed"));
+    }
+    apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
+    if !ui
+        .get_vehicle_access_note()
+        .as_str()
+        .starts_with("Vehicle identification starts automatically after connecting.")
+    {
+        return Err(io::Error::other(
+            "English identification notice failed (True)",
+        ));
+    }
+    ui.set_identify_after_connect(false);
+    if !ui
+        .get_vehicle_access_note()
+        .as_str()
+        .starts_with("After connecting, start vehicle identification manually.")
+    {
+        return Err(io::Error::other(
+            "English identification notice failed (False)",
+        ));
+    }
+    ui.set_identify_after_connect(original_identification);
+    if ui.get_live_result_row_zero().as_str() != "CAN 7E8: -2.5 °C"
+        || ui.get_live_result_row_one().as_str() != "Legacy 0A: -2.5 °C"
+    {
+        return Err(io::Error::other("English decimal display failed"));
+    }
+    apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
+
+    for (pid_index, expected) in [
+        (0, "Carga do motor — respostas observadas"),
+        (
+            1,
+            "Temperatura do líquido de refrigeração — respostas observadas",
+        ),
+        (2, "Rotação do motor — respostas observadas"),
+        (3, "Velocidade do veículo — respostas observadas"),
+        (4, "Temperatura do ar de admissão — respostas observadas"),
+        (
+            5,
+            "Pressão absoluta do coletor de admissão — respostas observadas",
+        ),
+        (6, "Caudal mássico de ar — respostas observadas"),
+        (7, "Posição do acelerador — respostas observadas"),
+    ] {
+        ui.set_live_result_pid_index(pid_index);
+        if ui.get_live_result_heading().as_str() != expected {
+            return Err(io::Error::other(
+                "PT-PT live heading translation smoke failed",
+            ));
+        }
+    }
+    ui.set_live_result_pid_index(diagnostic_view::live_pid_index(read.pid));
+    ui.set_live_result_rows(ModelRc::new(VecModel::from(vec![
+        LiveResultRow {
+            source: "".into(),
+            value: "".into(),
+            unit: "".into(),
+            kind: LiveResultKind::NoValidatedReadings,
+        },
+        LiveResultRow {
+            source: "CAN 7E9".into(),
+            value: "".into(),
+            unit: "".into(),
+            kind: LiveResultKind::NoReply,
+        },
+    ])));
+    if ui.get_live_result_row_zero().as_str() != "Não foram validadas leituras da ECU"
+        || ui.get_live_result_row_one().as_str() != "CAN 7E9: sem resposta"
+    {
+        return Err(io::Error::other(
+            "PT-PT missing live reading translation smoke failed",
+        ));
+    }
+    ui.set_live_result_rows(ModelRc::new(VecModel::from(vec![
+        LiveResultRow {
+            source: "CAN 7E8".into(),
+            value: "".into(),
+            unit: "".into(),
+            kind: LiveResultKind::InvalidMeasurement,
+        },
+        LiveResultRow {
+            source: "CAN 7E9".into(),
+            value: "".into(),
+            unit: "".into(),
+            kind: LiveResultKind::NoReply,
+        },
+    ])));
+    if ui.get_live_result_row_zero().as_str() != "CAN 7E8: medição inválida"
+        || ui.get_live_result_row_one().as_str() != "CAN 7E9: sem resposta"
+    {
+        return Err(io::Error::other(
+            "PT-PT invalid live reading translation smoke failed",
+        ));
+    }
+    ui.set_live_result_rows(ModelRc::new(VecModel::from(vec![LiveResultRow {
+        source: "".into(),
+        value: "".into(),
+        unit: "".into(),
+        kind: LiveResultKind::UnverifiedScale,
+    }])));
+    if ui.get_live_result_row_zero().as_str()
+        != "Medição indisponível até ser verificada a escala específica da ECU"
+    {
+        return Err(io::Error::other(
+            "PT-PT unverified live scale translation smoke failed",
+        ));
+    }
+    ui.set_live_result_rows(ModelRc::new(VecModel::from(slint_live_rows(
+        &read,
+        UnitPreferences::default(),
+    ))));
+    ui.set_live_chart_instruction_key(LiveChartInstructionKind::NoSuccessfulReads);
+    ui.set_live_chart_capacity_reached(true);
+    ui.set_live_chart_conversion_failed(true);
+    if ui.get_live_chart_instruction().as_str()
+        != "Ainda não existem leituras bem-sucedidas. Solicite novamente o mesmo valor para criar uma tendência."
+        || ui.get_live_chart_capacity_warning().as_str()
+            != "Foi atingido o limite do histórico; algumas séries ECU/PID podem ter sido omitidas."
+        || ui.get_live_chart_conversion_warning().as_str()
+            != "Uma tendência foi omitida porque a unidade guardada ou o valor convertido era inválido."
+    {
+        return Err(io::Error::other(
+            "PT-PT live chart warning translation smoke failed",
+        ));
+    }
+
+    ui.set_live_chart_instruction_key(LiveChartInstructionKind::TrendAvailable);
+    ui.set_live_chart_capacity_reached(false);
+    ui.set_live_chart_conversion_failed(false);
+    ui.set_live_trends(ModelRc::new(VecModel::from(vec![LiveTrend {
+        source: "CAN 7E8".into(),
+        sample_count: "2".into(),
+        sample_singular: false,
+        minimum: "0.0".into(),
+        maximum: "62.2".into(),
+        latest: "62.2".into(),
+        unit: "km/h".into(),
+        age_seconds: "8".into(),
+        age_singular: false,
+        commands: "M 2 50 L 98 50".into(),
+        tick_top: "49.7".into(),
+        tick_middle: "31.1".into(),
+        tick_bottom: "12.5".into(),
+    }])));
+    if ui.get_live_chart_instruction().as_str()
+        != "Tendência baseada em leituras explícitas, executadas uma vez. Cada ECU tem escala vertical própria; os pontos vão do mais antigo ao mais recente."
+        || ui.get_live_trend_count() != 1
+        || ui.get_live_range_zero().as_str() != "Amplitude observada: 0,0 a 62,2 km/h"
+        || ui.get_live_trend_zero().as_str()
+            != "2 amostras; mín. 0,0; máx. 62,2; mais recente 62,2 km/h (há 8 segundos)"
+    {
+        return Err(io::Error::other("PT-PT live trend translation smoke failed"));
+    }
+
+    ui.set_live_trends(ModelRc::new(VecModel::from(vec![LiveTrend {
+        source: "CAN 7E8".into(),
+        sample_count: "1".into(),
+        sample_singular: true,
+        minimum: "0.0".into(),
+        maximum: "0.0".into(),
+        latest: "0.0".into(),
+        unit: "RPM".into(),
+        age_seconds: "1".into(),
+        age_singular: true,
+        commands: "M 50 50".into(),
+        tick_top: "0.0543".into(),
+        tick_middle: "0.0000".into(),
+        tick_bottom: "-0.0543".into(),
+    }])));
+    if ui.get_live_trend_zero().as_str()
+        != "1 amostra; mín. 0,0; máx. 0,0; mais recente 0,0 RPM (há 1 segundo)"
+    {
+        return Err(io::Error::other(
+            "PT-PT singular live trend translation smoke failed",
+        ));
+    }
+
+    apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
+    if ui.get_live_range_zero().as_str() != "Observed range: 0.0 to 0.0 RPM"
+        || ui.get_live_result_safety_heading().as_str()
+        != "OBSERVED RESPONSE — not a liveness guarantee"
+        || ui.get_live_result_heading().as_str() != "Vehicle speed — observed responses"
+        || ui.get_live_result_row_one().as_str() != "CAN 7E9: no reply"
+        || ui.get_live_age_description().as_str() != "Response batch completed 1 second ago"
+        || ui.get_live_chart_instruction().as_str()
+            != "Trend from explicit one-shot reads. Each ECU has its own vertical scale; points run oldest to newest."
+        || ui.get_live_trend_zero().as_str()
+            != "1 sample; min 0.0; max 0.0; latest 0.0 RPM (1 second ago)"
+    {
+        return Err(io::Error::other("English live result translation smoke failed"));
+    }
+    for (pid_index, expected) in [
+        (0, "Engine load — observed responses"),
+        (1, "Coolant temperature — observed responses"),
+        (2, "Engine speed — observed responses"),
+        (3, "Vehicle speed — observed responses"),
+        (4, "Intake air temperature — observed responses"),
+        (5, "Intake manifold absolute pressure — observed responses"),
+        (6, "Mass air flow — observed responses"),
+        (7, "Throttle position — observed responses"),
+    ] {
+        ui.set_live_result_pid_index(pid_index);
+        if ui.get_live_result_heading().as_str() != expected {
+            return Err(io::Error::other(
+                "English live heading translation smoke failed",
+            ));
+        }
+    }
+    ui.set_live_result_pid_index(diagnostic_view::live_pid_index(read.pid));
+    ui.set_live_result_rows(ModelRc::new(VecModel::from(vec![
+        LiveResultRow {
+            source: "".into(),
+            value: "".into(),
+            unit: "".into(),
+            kind: LiveResultKind::NoValidatedReadings,
+        },
+        LiveResultRow {
+            source: "CAN 7E9".into(),
+            value: "".into(),
+            unit: "".into(),
+            kind: LiveResultKind::NoReply,
+        },
+    ])));
+    if ui.get_live_result_row_zero().as_str() != "No validated ECU readings"
+        || ui.get_live_result_row_one().as_str() != "CAN 7E9: no reply"
+    {
+        return Err(io::Error::other(
+            "English missing live reading translation smoke failed",
+        ));
+    }
+    ui.set_live_result_rows(ModelRc::new(VecModel::from(vec![
+        LiveResultRow {
+            source: "CAN 7E8".into(),
+            value: "".into(),
+            unit: "".into(),
+            kind: LiveResultKind::InvalidMeasurement,
+        },
+        LiveResultRow {
+            source: "CAN 7E9".into(),
+            value: "".into(),
+            unit: "".into(),
+            kind: LiveResultKind::NoReply,
+        },
+    ])));
+    if ui.get_live_result_row_zero().as_str() != "CAN 7E8: invalid measurement" {
+        return Err(io::Error::other(
+            "English invalid live reading translation smoke failed",
+        ));
+    }
+    ui.set_live_result_rows(ModelRc::new(VecModel::from(vec![LiveResultRow {
+        source: "".into(),
+        value: "".into(),
+        unit: "".into(),
+        kind: LiveResultKind::UnverifiedScale,
+    }])));
+    if ui.get_live_result_row_zero().as_str()
+        != "Measurement unavailable until its ECU-specific scale is verified"
+    {
+        return Err(io::Error::other(
+            "English unverified live scale translation smoke failed",
+        ));
+    }
+
+    ui.set_live_result_present(false);
+    ui.set_live_result_pid_index(-1);
+    ui.set_live_result_rows(ModelRc::new(VecModel::from(Vec::new())));
+    ui.set_live_age_present(false);
+    ui.set_live_age_value("".into());
+    ui.set_live_age_singular(false);
+    ui.set_live_chart_instruction_key(LiveChartInstructionKind::SelectMeasurement);
+    ui.set_live_chart_capacity_reached(false);
+    ui.set_live_chart_conversion_failed(false);
+    ui.set_live_trends(ModelRc::new(VecModel::from(Vec::new())));
+    Ok(())
+}
+
+#[cfg(test)]
+mod localization_tests {
+    use super::{
+        language_load_status, native_session_status, preferences_error_status,
+        recording_error_status, replay_error_status, replay_live_pid, session_error_status,
+        UiLanguage, UiStatus,
+    };
+    use crate::preferences::PreferencesError;
+    use obdium::diagnostic_session::{
+        AdapterFailureKind, DiagnosticSessionError, DiagnosticSessionNotice,
+    };
+    use obdium::live_data::LivePid;
+    use obdium::ReplayError;
+
+    #[test]
+    fn correlated_failures_keep_ecu_and_service_evidence() {
+        use obdium::diagnostic_session::DiagnosticSessionFailure;
+        use obdium::pid_support::EcuSource;
+
+        let (status, source, code, expected) =
+            super::native_failure_status(DiagnosticSessionFailure::NegativeResponse {
+                source: EcuSource::Can11(0x7E8),
+                code: 0x78,
+            });
+        assert_eq!(status, UiStatus::NativeFailureNegativeResponse);
+        assert_eq!(source, "CAN 7E8");
+        assert_eq!(code, "0x78");
+        assert!(expected.is_empty());
+
+        let (status, source, code, expected) =
+            super::native_failure_status(DiagnosticSessionFailure::UnexpectedService {
+                source: EcuSource::Can11(0x7E9),
+                expected: 0x49,
+                actual: 0x41,
+            });
+        assert_eq!(status, UiStatus::NativeFailureUnexpectedService);
+        assert_eq!(source, "CAN 7E9");
+        assert_eq!(code, "0x41");
+        assert_eq!(expected, "0x49");
+
+        let (status, source, code, service) =
+            super::native_failure_status(DiagnosticSessionFailure::DtcNegativeResponse {
+                source: EcuSource::Can29(0x18DAF110),
+                service: 0x07,
+                code: 0x78,
+            });
+        assert_eq!(status, UiStatus::NativeDtcNegativeResponse);
+        assert_eq!(
+            source,
+            super::diagnostic_view::source_text(EcuSource::Can29(0x18DAF110))
+        );
+        assert_eq!(code, "0x78");
+        assert_eq!(service, "0x07");
+
+        let (status, source, code, expected) =
+            super::native_failure_status(DiagnosticSessionFailure::NoData);
+        assert_eq!(status, UiStatus::NativeFailureNoData);
+        assert!(source.is_empty() && code.is_empty() && expected.is_empty());
+        assert_eq!(
+            session_error_status(DiagnosticSessionError::CapabilityProbeRequired),
+            UiStatus::NativeCapabilityProbeRequired
+        );
+    }
+
+    #[test]
+    fn language_selector_accepts_only_bundled_options() {
+        assert_eq!(UiLanguage::from_index(0), Some(UiLanguage::English));
+        assert_eq!(
+            UiLanguage::from_index(1),
+            Some(UiLanguage::PortuguesePortugal)
+        );
+        for index in [-1, 2, i32::MAX] {
+            assert_eq!(UiLanguage::from_index(index), None);
+        }
+    }
+
+    #[test]
+    fn preference_errors_map_to_generic_localizable_statuses() {
+        let cases = [
+            (
+                PreferencesError::TooLarge,
+                UiStatus::PreferencesFileTooLarge,
+            ),
+            (PreferencesError::Read, UiStatus::PreferencesReadFailed),
+            (PreferencesError::Malformed, UiStatus::PreferencesMalformed),
+            (
+                PreferencesError::UnsupportedVersion,
+                UiStatus::PreferencesVersionUnsupported,
+            ),
+            (
+                PreferencesError::InvalidValues,
+                UiStatus::PreferencesValuesInvalid,
+            ),
+            (
+                PreferencesError::CorruptSavedState,
+                UiStatus::PreferencesSnapshotCorrupt,
+            ),
+            (
+                PreferencesError::StorageUnavailable,
+                UiStatus::PreferencesStorageUnavailable,
+            ),
+            (
+                PreferencesError::BackupUnavailable,
+                UiStatus::PreferencesBackupUnavailable,
+            ),
+            (PreferencesError::Write, UiStatus::PreferencesWriteFailed),
+        ];
+        for (error, expected) in cases {
+            assert_eq!(preferences_error_status(error), expected);
+        }
+    }
+
+    #[test]
+    fn replay_errors_map_to_generic_localizable_statuses() {
+        let cases = [
+            (
+                ReplayError::RecordingTooLarge,
+                UiStatus::RecordingFileTooLarge,
+            ),
+            (
+                ReplayError::RecordingIo(std::io::ErrorKind::PermissionDenied),
+                UiStatus::RecordingReadFailed,
+            ),
+            (ReplayError::InvalidRecording, UiStatus::RecordingInvalid),
+            (ReplayError::InvalidSchema, UiStatus::RecordingInvalid),
+        ];
+        for (error, expected) in cases {
+            assert_eq!(recording_error_status(error), expected);
+        }
+
+        let replay_cases = [
+            (
+                ReplayError::RequestNotRecorded,
+                UiStatus::RecordingReplayStreamMissing,
+            ),
+            (
+                ReplayError::EndOfRequestStream,
+                UiStatus::RecordingReplayStreamEnded,
+            ),
+            (
+                ReplayError::InvalidResponse,
+                UiStatus::RecordingReplayResponseInvalid,
+            ),
+            (
+                ReplayError::ReplayNotActive,
+                UiStatus::RecordingReplayUnavailable,
+            ),
+        ];
+        for (error, expected) in replay_cases {
+            assert_eq!(replay_error_status(error), expected);
+        }
+    }
+
+    #[test]
+    fn replay_pid_selection_exposes_only_scale_known_live_pids() {
+        assert_eq!(replay_live_pid(1), Some(LivePid::EngineLoad));
+        assert_eq!(replay_live_pid(2), Some(LivePid::CoolantTemperature));
+        assert_eq!(replay_live_pid(3), Some(LivePid::EngineSpeed));
+        assert_eq!(replay_live_pid(4), Some(LivePid::VehicleSpeed));
+        assert_eq!(replay_live_pid(5), Some(LivePid::IntakeAirTemperature));
+        assert_eq!(replay_live_pid(6), Some(LivePid::ThrottlePosition));
+        for index in [-1, 0, 7, i32::MAX] {
+            assert_eq!(replay_live_pid(index), None);
+        }
+    }
+
+    #[test]
+    fn saved_language_errors_do_not_expose_storage_details() {
+        assert_eq!(
+            language_load_status(PreferencesError::CorruptSavedState),
+            UiStatus::LanguageSavedPreferenceInvalid
+        );
+        assert_eq!(
+            language_load_status(PreferencesError::Read),
+            UiStatus::LanguageSavedPreferenceUnavailable
+        );
+    }
+
+    #[test]
+    fn diagnostic_notices_and_errors_map_to_typed_ui_statuses() {
+        let notices = [
+            (DiagnosticSessionNotice::Idle, UiStatus::NativeDisconnected),
+            (
+                DiagnosticSessionNotice::Disconnected,
+                UiStatus::NativeDisconnected,
+            ),
+            (
+                DiagnosticSessionNotice::Connecting,
+                UiStatus::NativeConnecting,
+            ),
+            (
+                DiagnosticSessionNotice::ConnectedNeedsProbe,
+                UiStatus::NativeConnectedNeedsProbe,
+            ),
+            (DiagnosticSessionNotice::Probing, UiStatus::NativeProbing),
+            (
+                DiagnosticSessionNotice::ProbeComplete,
+                UiStatus::NativeProbeComplete,
+            ),
+            (
+                DiagnosticSessionNotice::ProtocolUnsupported,
+                UiStatus::NativeProbeUnsupportedProtocol,
+            ),
+            (DiagnosticSessionNotice::Reading, UiStatus::NativeReading),
+            (
+                DiagnosticSessionNotice::ReadComplete,
+                UiStatus::NativeReadComplete,
+            ),
+            (
+                DiagnosticSessionNotice::Disconnecting,
+                UiStatus::NativeDisconnecting,
+            ),
+            (
+                DiagnosticSessionNotice::CleaningUp,
+                UiStatus::NativeDisconnecting,
+            ),
+            (
+                DiagnosticSessionNotice::OperationFailed,
+                UiStatus::NativeOperationFailed,
+            ),
+            (
+                DiagnosticSessionNotice::Cancelling,
+                UiStatus::NativeCancelling,
+            ),
+            (
+                DiagnosticSessionNotice::WaitingForShutdown,
+                UiStatus::NativeWaitingForShutdown,
+            ),
+            (
+                DiagnosticSessionNotice::WorkerUnavailable,
+                UiStatus::NativeWorkerUnavailable,
+            ),
+        ];
+        for (notice, expected) in notices {
+            assert_eq!(native_session_status(notice), expected);
+        }
+
+        for (kind, expected) in [
+            (AdapterFailureKind::Reset, UiStatus::NativeAdapterReset),
+            (
+                AdapterFailureKind::BufferFull,
+                UiStatus::NativeAdapterBufferFull,
+            ),
+            (AdapterFailureKind::BusBusy, UiStatus::NativeAdapterBusBusy),
+            (
+                AdapterFailureKind::BusError,
+                UiStatus::NativeAdapterBusError,
+            ),
+            (
+                AdapterFailureKind::CanError,
+                UiStatus::NativeAdapterCanError,
+            ),
+            (
+                AdapterFailureKind::DataError,
+                UiStatus::NativeAdapterDataError,
+            ),
+            (AdapterFailureKind::RxError, UiStatus::NativeAdapterRxError),
+            (
+                AdapterFailureKind::FeedbackError,
+                UiStatus::NativeAdapterFeedbackError,
+            ),
+            (AdapterFailureKind::Stopped, UiStatus::NativeAdapterStopped),
+        ] {
+            assert_eq!(
+                native_session_status(DiagnosticSessionNotice::AdapterFailure(kind)),
+                expected
+            );
+        }
+
+        let errors = [
+            (
+                DiagnosticSessionError::InvalidState,
+                UiStatus::NativeInvalidState,
+            ),
+            (DiagnosticSessionError::Busy, UiStatus::NativeBusy),
+            (
+                DiagnosticSessionError::WorkerUnavailable,
+                UiStatus::NativeWorkerUnavailable,
+            ),
+            (
+                DiagnosticSessionError::SequenceExhausted,
+                UiStatus::NativeSequenceExhausted,
+            ),
+            (
+                DiagnosticSessionError::MissingCapabilitySnapshot,
+                UiStatus::NativeMissingCapabilitySnapshot,
+            ),
+            (
+                DiagnosticSessionError::UnsupportedProtocol,
+                UiStatus::NativeUnsupportedProtocol,
+            ),
+            (
+                DiagnosticSessionError::UnsupportedMeasurement,
+                UiStatus::NativeUnsupportedMeasurement,
+            ),
+            (
+                DiagnosticSessionError::UnresolvedLiveScale,
+                UiStatus::NativeUnresolvedLiveScale,
+            ),
+            (
+                DiagnosticSessionError::UnsupportedReadiness,
+                UiStatus::NativeUnsupportedReadiness,
+            ),
+        ];
+        for (error, expected) in errors {
+            assert_eq!(session_error_status(error), expected);
+        }
+    }
+}
+
+fn core_status(core: &OBD) -> UiStatus {
+    if core.is_connected() {
+        UiStatus::CoreUnexpectedConnected
+    } else {
+        UiStatus::CoreDisconnected
+    }
+}
+
+fn resolve_resource_data_dir() -> Result<PathBuf, io::Error> {
+    if let Some(configured) = std::env::var_os("OBDIUM_RESOURCE_DATA_DIR") {
+        let path = PathBuf::from(configured);
+        if !path.is_absolute() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "OBDIUM_RESOURCE_DATA_DIR must be absolute",
+            ));
+        }
+        return path.is_dir().then_some(path).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "configured OBDium resource directory is unavailable",
+            )
+        });
+    }
+
+    let executable_resources = std::env::current_exe()?
+        .parent()
+        .map(|directory| directory.join("data"));
+    if let Some(path) = executable_resources.filter(|path| path.is_dir()) {
+        return Ok(path);
+    }
+
+    let development_resources =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../backend/data");
+    if development_resources.is_dir() {
+        return Ok(development_resources);
+    }
+
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        "OBDium bundled data directory is unavailable",
+    ))
+}
+
+fn render_demo_reading(ui: &PreviewWindow, display: SampleDisplay, sequence: Option<u64>) {
+    use session::Observation;
+    let mut rpm = String::new();
+    let kind = match display {
+        SampleDisplay::Unavailable => DemoReading::Unavailable,
+        SampleDisplay::Pending => DemoReading::Pending,
+        SampleDisplay::Timeout => DemoReading::Timeout,
+        SampleDisplay::InvalidClock => DemoReading::InvalidClock,
+        SampleDisplay::Stale => DemoReading::Stale,
+        SampleDisplay::Observed(sample) => match sample {
+            Observation::Rpm(value) => {
+                rpm = value.to_string();
+                DemoReading::Rpm
+            }
+            Observation::NoData => DemoReading::NoData,
+            Observation::Invalid => DemoReading::Invalid,
+            Observation::SourceTimeout => DemoReading::SourceTimeout,
+            Observation::SourceDisconnected => DemoReading::Disconnected,
+            Observation::Unsupported => DemoReading::Unsupported,
+            Observation::SourceFailure => DemoReading::Failed,
+        },
+    };
+    ui.set_demo_rpm(rpm.into());
+    ui.set_sample_sequence(sequence.map(|n| n.to_string()).unwrap_or_default().into());
+    ui.set_demo_reading(kind);
+}
+
+fn render_demo_preview(ui: &PreviewWindow, active: bool) {
+    if active {
+        let read = diagnostic_view::synthetic_diagnostic_preview();
+        ui.set_demo_live_pid(diagnostic_view::live_pid_index(read.pid));
+        ui.set_demo_live_rows(ModelRc::new(VecModel::from(slint_live_rows(
+            &read,
+            UnitPreferences::default(),
+        ))));
+    } else {
+        ui.set_demo_live_pid(-1);
+        ui.set_demo_live_rows(ModelRc::default());
     }
 }
 
@@ -35,159 +2638,177 @@ fn render_session(ui: &PreviewWindow, state: &PreviewSession) {
     ui.set_demo_active(state.is_active());
     if !state.is_active() {
         ui.set_sensor_index(-1);
-        ui.set_sensor_detail("".into());
-        ui.set_dtc_detail("".into());
+        ui.set_sensor_pid_name(CapabilityPidName::None);
+        ui.set_sensor_support_rows(ModelRc::new(VecModel::from(Vec::new())));
+        set_synthetic_dtc_read(ui, None);
     }
     ui.set_sample_available(state.can_request());
-    ui.set_rpm_text(state.rpm_text().into());
-    let identity = state
-        .observed_rpm_sequence()
-        .map_or_else(String::new, |sequence| {
-            format!("Synthetic sample #{sequence}")
-        });
-    ui.set_sample_identity(identity.into());
-    let preview = if state.is_active() {
-        diagnostic_view::synthetic_diagnostic_preview()
+    render_demo_reading(ui, state.sample_display(), state.observed_rpm_sequence());
+    render_demo_preview(ui, state.is_active());
+    let capability_rows = if state.is_active() {
+        diagnostic_view::synthetic_capability_rows()
     } else {
-        String::new()
+        Vec::new()
     };
-    ui.set_diagnostic_preview(preview.into());
+    ui.set_demo_capability_rows(ModelRc::new(VecModel::from(slint_capability_detail_rows(
+        capability_rows,
+    ))));
 }
 
-fn native_session_status(session: &DiagnosticSession) -> String {
-    if let Some(failure) = session.failure() {
-        // A failure starts fail-closed cleanup; the session is closed only
-        // once the worker has stopped and the phase is Disconnected.
-        let closed = session.phase() == DiagnosticSessionPhase::Disconnected;
-        return failure_status(failure, closed);
-    }
-    notice_status(session.notice())
-}
-
-/// Close-state suffix for failures that end the session. Never claims a
-/// closed session before shutdown has been observed.
-fn closure_status(base: &str, session_closed: bool) -> String {
-    if session_closed {
-        format!("{base} Session closed.")
-    } else {
-        format!("{base} Closing the adapter session…")
-    }
-}
-
-fn failure_status(failure: DiagnosticSessionFailure, session_closed: bool) -> String {
-    {
-        match failure {
-            DiagnosticSessionFailure::ConnectionFailed => {
-                "Adapter connection failed; ECU communication was not established.".into()
-            }
-            DiagnosticSessionFailure::InvalidConnection => {
-                "Adapter connection request was rejected; validate the selection again.".into()
-            }
-            DiagnosticSessionFailure::AdapterUnavailable => {
-                "Selected adapter is no longer available.".into()
-            }
-            DiagnosticSessionFailure::Disconnected => {
-                "Adapter is disconnected; probe capabilities before reading.".into()
-            }
-            DiagnosticSessionFailure::ProbeRequired => {
-                "Capability probe required; no diagnostic result was accepted.".into()
-            }
-            DiagnosticSessionFailure::UnsupportedProtocol => {
-                "Native reads support classic CAN only.".into()
-            }
-            DiagnosticSessionFailure::UnsupportedMeasurement => {
-                "This ECU did not report the measurement as supported.".into()
-            }
-            DiagnosticSessionFailure::UnresolvedLiveScale => {
-                "Measurement is unavailable until its ECU-specific scale is verified.".into()
-            }
-            DiagnosticSessionFailure::NoData => {
-                "Adapter or ECU reported NO DATA; no zero value was recorded.".into()
-            }
-            DiagnosticSessionFailure::TransportFailure => closure_status(
-                "Diagnostic transport failed; the result was discarded.",
-                session_closed,
-            ),
-            DiagnosticSessionFailure::NegativeResponse { source, code } => format!(
-                "{} returned a negative response (code 0x{code:02X}); result discarded.",
-                diagnostic_view::source_text(source)
-            ),
-            DiagnosticSessionFailure::UnexpectedSource(source) => format!(
-                "Unexpected ECU {}; response rejected.",
-                diagnostic_view::source_text(source)
-            ),
-            DiagnosticSessionFailure::UnexpectedService {
-                source,
-                expected,
-                actual,
-            } => format!(
-                "{} returned service 0x{actual:02X}; expected 0x{expected:02X}. Response rejected.",
-                diagnostic_view::source_text(source)
-            ),
-            DiagnosticSessionFailure::InvalidPayload(source) => format!(
-                "{} response payload failed validation; result discarded.",
-                diagnostic_view::source_text(source)
-            ),
-            DiagnosticSessionFailure::InvalidResponse => {
-                "Diagnostic response could not be validated; result discarded.".into()
-            }
-            DiagnosticSessionFailure::TimedOut => closure_status(
-                "Diagnostic operation timed out; result discarded.",
-                session_closed,
-            ),
-            DiagnosticSessionFailure::WorkerUnavailable => {
-                "Native diagnostic worker unavailable; no result is current.".into()
-            }
-            DiagnosticSessionFailure::WorkerBusy => {
-                closure_status("Native diagnostic worker was busy.", session_closed)
-            }
-            DiagnosticSessionFailure::RequestLimitReached => {
-                "Diagnostic request limit reached; reconnect required.".into()
-            }
-            DiagnosticSessionFailure::StaleResponse => {
-                closure_status("Late or mismatched response discarded.", session_closed)
-            }
+fn native_failure_status(failure: DiagnosticSessionFailure) -> (UiStatus, String, String, String) {
+    let mut source_text = String::new();
+    let mut code_text = String::new();
+    let mut expected_text = String::new();
+    let status = match failure {
+        DiagnosticSessionFailure::ConnectionFailed => UiStatus::NativeFailureConnection,
+        DiagnosticSessionFailure::InvalidConnection => UiStatus::NativeFailureInvalidConnection,
+        DiagnosticSessionFailure::AdapterUnavailable => UiStatus::NativeFailureAdapterUnavailable,
+        DiagnosticSessionFailure::Disconnected => UiStatus::NativeFailureDisconnected,
+        DiagnosticSessionFailure::ProbeRequired => UiStatus::NativeFailureProbeRequired,
+        DiagnosticSessionFailure::UnsupportedProtocol => UiStatus::NativeFailureUnsupportedProtocol,
+        DiagnosticSessionFailure::UnsupportedMeasurement => {
+            UiStatus::NativeFailureUnsupportedMeasurement
         }
+        DiagnosticSessionFailure::UnresolvedLiveScale => UiStatus::NativeFailureUnresolvedScale,
+        DiagnosticSessionFailure::NoData => UiStatus::NativeFailureNoData,
+        DiagnosticSessionFailure::TransportFailure => UiStatus::NativeFailureTransport,
+        DiagnosticSessionFailure::NegativeResponse { source, code } => {
+            source_text = diagnostic_view::source_text(source);
+            code_text = format!("0x{code:02X}");
+            UiStatus::NativeFailureNegativeResponse
+        }
+        DiagnosticSessionFailure::DtcNegativeResponse {
+            source,
+            service,
+            code,
+        } => {
+            source_text = diagnostic_view::source_text(source);
+            code_text = format!("0x{code:02X}");
+            expected_text = format!("0x{service:02X}");
+            UiStatus::NativeDtcNegativeResponse
+        }
+        DiagnosticSessionFailure::UnexpectedSource(source) => {
+            source_text = diagnostic_view::source_text(source);
+            UiStatus::NativeFailureUnexpectedSource
+        }
+        DiagnosticSessionFailure::UnexpectedService {
+            source,
+            expected,
+            actual,
+        } => {
+            source_text = diagnostic_view::source_text(source);
+            code_text = format!("0x{actual:02X}");
+            expected_text = format!("0x{expected:02X}");
+            UiStatus::NativeFailureUnexpectedService
+        }
+        DiagnosticSessionFailure::InvalidPayload(source) => {
+            source_text = diagnostic_view::source_text(source);
+            UiStatus::NativeFailureInvalidPayload
+        }
+        DiagnosticSessionFailure::InvalidResponse => UiStatus::NativeFailureInvalidResponse,
+        DiagnosticSessionFailure::TimedOut => UiStatus::NativeFailureTimedOut,
+        DiagnosticSessionFailure::WorkerUnavailable => UiStatus::NativeFailureWorkerUnavailable,
+        DiagnosticSessionFailure::WorkerBusy => UiStatus::NativeFailureWorkerBusy,
+        DiagnosticSessionFailure::RequestLimitReached => UiStatus::NativeFailureRequestLimit,
+        DiagnosticSessionFailure::StaleResponse => UiStatus::NativeFailureStaleResponse,
+    };
+    (status, source_text, code_text, expected_text)
+}
+
+#[derive(Debug, PartialEq)]
+struct NativePresentation {
+    status: UiStatus,
+    source: String,
+    code: String,
+    expected: String,
+    cleanup: CleanupPhase,
+}
+
+impl NativePresentation {
+    fn apply(self, ui: &PreviewWindow) {
+        ui.set_native_status_source(self.source.into());
+        ui.set_native_status_code(self.code.into());
+        ui.set_native_status_expected(self.expected.into());
+        ui.set_cleanup_phase(self.cleanup);
+        ui.set_native_status_key(self.status);
     }
 }
 
-fn notice_status(notice: DiagnosticSessionNotice) -> String {
+fn native_presentation(session: &DiagnosticSession) -> NativePresentation {
+    // Only the correlated disconnect completion publishes the specific fault.
+    // Its translated notice already includes the recovery or closure text.
+    let confirmed_adapter_fault = session.phase() == DiagnosticSessionPhase::Disconnected
+        && matches!(session.notice(), DiagnosticSessionNotice::AdapterFailure(_));
+    let Some(failure) = session.failure().filter(|_| !confirmed_adapter_fault) else {
+        return NativePresentation {
+            status: native_session_status(session.notice()),
+            source: String::new(),
+            code: String::new(),
+            expected: String::new(),
+            cleanup: CleanupPhase::None,
+        };
+    };
+    let (status, source, code, expected) = native_failure_status(failure);
+    let cleanup = match session.phase() {
+        DiagnosticSessionPhase::Disconnecting => CleanupPhase::Disconnecting,
+        DiagnosticSessionPhase::Stopping => CleanupPhase::Stopping,
+        DiagnosticSessionPhase::Disconnected
+            if session.is_closing()
+                || session.notice() == DiagnosticSessionNotice::OperationFailed =>
+        {
+            CleanupPhase::Closed
+        }
+        _ => CleanupPhase::None,
+    };
+    NativePresentation {
+        status,
+        source,
+        code,
+        expected,
+        cleanup,
+    }
+}
+
+fn begin_native_shutdown(session: &mut DiagnosticSession) -> Option<NativePresentation> {
+    session.begin_shutdown();
+    (!session.close_ready()).then(|| native_presentation(session))
+}
+
+fn show_native_notice(ui: &PreviewWindow, status: UiStatus) {
+    ui.set_cleanup_phase(CleanupPhase::None);
+    ui.set_native_status_key(status);
+}
+
+fn native_session_status(notice: DiagnosticSessionNotice) -> UiStatus {
     match notice {
         DiagnosticSessionNotice::Idle | DiagnosticSessionNotice::Disconnected => {
-            "Native session: disconnected; no vehicle communication observed".into()
+            UiStatus::NativeDisconnected
         }
-        DiagnosticSessionNotice::Connecting => {
-            "Connecting to the selected adapter; ECU communication is not verified".into()
-        }
-        DiagnosticSessionNotice::ConnectedNeedsProbe => {
-            "Adapter configured; ECU communication is not verified. Probe explicitly.".into()
-        }
-        DiagnosticSessionNotice::Probing => "Reading protocol and PID capabilities once…".into(),
-        DiagnosticSessionNotice::ProbeComplete => {
-            "Capability responses observed; this does not guarantee current vehicle liveness".into()
-        }
-        DiagnosticSessionNotice::ProtocolUnsupported => {
-            "Capability responses observed; native live reads support classic CAN only".into()
-        }
-        DiagnosticSessionNotice::Reading => "Waiting for the requested read-only response…".into(),
-        DiagnosticSessionNotice::ReadComplete => {
-            "Response observed; probe again before another read. This is not a complete vehicle health report".into()
-        }
+        DiagnosticSessionNotice::Connecting => UiStatus::NativeConnecting,
+        DiagnosticSessionNotice::ConnectedNeedsProbe => UiStatus::NativeConnectedNeedsProbe,
+        DiagnosticSessionNotice::Probing => UiStatus::NativeProbing,
+        DiagnosticSessionNotice::ProbeComplete => UiStatus::NativeProbeComplete,
+        DiagnosticSessionNotice::ProtocolUnsupported => UiStatus::NativeProbeUnsupportedProtocol,
+        DiagnosticSessionNotice::Reading => UiStatus::NativeReading,
+        DiagnosticSessionNotice::ReadComplete => UiStatus::NativeReadComplete,
         DiagnosticSessionNotice::Disconnecting | DiagnosticSessionNotice::CleaningUp => {
-            "Closing adapter session and clearing observed results…".into()
+            UiStatus::NativeDisconnecting
         }
-        DiagnosticSessionNotice::OperationFailed => {
-            "Operation failed; results cleared and the adapter session is closed".into()
-        }
-        DiagnosticSessionNotice::Cancelling => {
-            "Cancelling the operation and closing the adapter session…".into()
-        }
-        DiagnosticSessionNotice::WaitingForShutdown => {
-            "Waiting for the native worker to stop before closing…".into()
-        }
-        DiagnosticSessionNotice::WorkerUnavailable => {
-            "Native diagnostic worker unavailable; no result is current".into()
-        }
+        DiagnosticSessionNotice::OperationFailed => UiStatus::NativeOperationFailed,
+        DiagnosticSessionNotice::AdapterFailure(kind) => match kind {
+            AdapterFailureKind::Reset => UiStatus::NativeAdapterReset,
+            AdapterFailureKind::BufferFull => UiStatus::NativeAdapterBufferFull,
+            AdapterFailureKind::BusBusy => UiStatus::NativeAdapterBusBusy,
+            AdapterFailureKind::BusError => UiStatus::NativeAdapterBusError,
+            AdapterFailureKind::CanError => UiStatus::NativeAdapterCanError,
+            AdapterFailureKind::DataError => UiStatus::NativeAdapterDataError,
+            AdapterFailureKind::RxError => UiStatus::NativeAdapterRxError,
+            AdapterFailureKind::FeedbackError => UiStatus::NativeAdapterFeedbackError,
+            AdapterFailureKind::Stopped => UiStatus::NativeAdapterStopped,
+        },
+        DiagnosticSessionNotice::Cancelling => UiStatus::NativeCancelling,
+        DiagnosticSessionNotice::WaitingForShutdown => UiStatus::NativeWaitingForShutdown,
+        DiagnosticSessionNotice::WorkerUnavailable => UiStatus::NativeWorkerUnavailable,
     }
 }
 
@@ -197,37 +2818,78 @@ fn has_port_targets(inventory: &Option<SerialPortInventory>) -> bool {
         .is_some_and(|inventory| !inventory.names().is_empty())
 }
 
-fn with_observation_age(mut detail: String, observed_at: Option<Instant>, now: Instant) -> String {
-    if let Some(observed_at) = observed_at {
-        let seconds = now.saturating_duration_since(observed_at).as_secs();
-        let unit = if seconds == 1 { "second" } else { "seconds" };
-        detail.push_str(&format!("\nResponse batch completed {seconds} {unit} ago"));
+fn native_view_options(
+    inventory: &Option<SerialPortInventory>,
+    scan_pending: bool,
+    scanning_enabled: bool,
+) -> NativeViewOptions {
+    NativeViewOptions {
+        ports_available: has_port_targets(inventory),
+        scan_pending,
+        scanning_enabled,
     }
-    detail
 }
 
-fn session_error_status(error: DiagnosticSessionError) -> &'static str {
+fn session_error_status(error: DiagnosticSessionError) -> UiStatus {
     match error {
-        DiagnosticSessionError::InvalidState => "Request rejected in the current session state",
-        DiagnosticSessionError::Busy => "Native diagnostic worker is busy",
-        DiagnosticSessionError::WorkerUnavailable => "Native diagnostic worker unavailable",
-        DiagnosticSessionError::SequenceExhausted => {
-            "Session request limit reached; reconnect required"
+        DiagnosticSessionError::InvalidState => UiStatus::NativeInvalidState,
+        DiagnosticSessionError::Busy => UiStatus::NativeBusy,
+        DiagnosticSessionError::WorkerUnavailable => UiStatus::NativeWorkerUnavailable,
+        DiagnosticSessionError::SequenceExhausted => UiStatus::NativeSequenceExhausted,
+        DiagnosticSessionError::MissingCapabilitySnapshot => {
+            UiStatus::NativeMissingCapabilitySnapshot
         }
-        DiagnosticSessionError::MissingCapabilitySnapshot => "Probe capabilities before reading",
-        DiagnosticSessionError::CapabilityProbeRequired => {
-            "Probe capabilities again before another read"
-        }
-        DiagnosticSessionError::UnsupportedProtocol => "Native live reads support classic CAN only",
-        DiagnosticSessionError::UnsupportedMeasurement => {
-            "Measurement was not reported as supported"
-        }
-        DiagnosticSessionError::UnresolvedLiveScale => {
-            "Measurement is unavailable until its ECU-specific scale is verified"
-        }
-        DiagnosticSessionError::UnsupportedReadiness => {
-            "No responding ECU reported readiness PID 01 as supported"
-        }
+        DiagnosticSessionError::CapabilityProbeRequired => UiStatus::NativeCapabilityProbeRequired,
+        DiagnosticSessionError::UnsupportedProtocol => UiStatus::NativeUnsupportedProtocol,
+        DiagnosticSessionError::UnsupportedMeasurement => UiStatus::NativeUnsupportedMeasurement,
+        DiagnosticSessionError::UnresolvedLiveScale => UiStatus::NativeUnresolvedLiveScale,
+        DiagnosticSessionError::UnsupportedReadiness => UiStatus::NativeUnsupportedReadiness,
+        DiagnosticSessionError::UnsupportedCustomPid => UiStatus::NativeUnsupportedMeasurement,
+    }
+}
+
+const CUSTOM_PID_UNITS: [&str; 26] = [
+    "RPM",
+    "°C",
+    "°F",
+    "km/h",
+    "mph",
+    "kPa",
+    "Pa",
+    "V",
+    "%",
+    "ratio",
+    "s",
+    "h",
+    "mins",
+    "km",
+    "m",
+    "mA",
+    "L/h",
+    "Nm",
+    "Kg/s",
+    "ppm",
+    "mg/stroke",
+    "PSI",
+    "mi",
+    "ft",
+    "gal/h",
+    "ft-lb",
+];
+
+fn custom_pid_unit_at(index: i32) -> Option<&'static str> {
+    let unit_index = usize::try_from(index).ok()?.checked_sub(1)?;
+    CUSTOM_PID_UNITS.get(unit_index).copied()
+}
+
+fn custom_pid_input_status(error: CustomPidDefinitionError) -> CustomPidInputStatus {
+    match error {
+        CustomPidDefinitionError::Name => CustomPidInputStatus::Name,
+        CustomPidDefinitionError::Did => CustomPidInputStatus::Did,
+        CustomPidDefinitionError::DataLength => CustomPidInputStatus::DataLength,
+        CustomPidDefinitionError::Formula => CustomPidInputStatus::Formula,
+        CustomPidDefinitionError::Unit => CustomPidInputStatus::Unit,
+        CustomPidDefinitionError::Source => CustomPidInputStatus::Source,
     }
 }
 
@@ -240,15 +2902,463 @@ fn dtc_service_at(index: i32) -> Option<DtcService> {
     }
 }
 
+fn apply_recorded_units(ui: &PreviewWindow, units: UnitPreferences) {
+    ui.set_recorded_speed_unit(units.speed().as_str().into());
+    ui.set_recorded_temperature_unit(units.temp().as_str().into());
+}
+
+fn render_preferences(
+    ui: &PreviewWindow,
+    store: Option<&PreferencesStore>,
+    allow_import: bool,
+    unit_preferences: &Cell<UnitPreferences>,
+) {
+    let Some(store) = store else {
+        unit_preferences.set(UnitPreferences::default());
+        apply_recorded_units(ui, unit_preferences.get());
+        ui.set_preferences_import_available(false);
+        ui.set_preferences_backup_available(false);
+        ui.set_preferences_status_key(UiStatus::PreferencesStorageUnavailable);
+        ui.set_preference_summary(PreferenceSummary::default());
+        return;
+    };
+
+    ui.set_preferences_import_available(allow_import);
+    ui.set_preferences_backup_available(store.backup_available().unwrap_or(false));
+    let (status, detail) = match store.load() {
+        Ok(Some(preferences)) => {
+            unit_preferences.set(preferences.native_unit_preferences());
+            (UiStatus::PreferencesSnapshotLoaded, preferences.summary())
+        }
+        Ok(None) => {
+            unit_preferences.set(UnitPreferences::default());
+            (
+                UiStatus::PreferencesSnapshotMissing,
+                PreferenceSummary::default(),
+            )
+        }
+        Err(PreferencesError::CorruptSavedState) => {
+            unit_preferences.set(UnitPreferences::default());
+            (
+                UiStatus::PreferencesSnapshotCorrupt,
+                PreferenceSummary::default(),
+            )
+        }
+        Err(_) => {
+            unit_preferences.set(UnitPreferences::default());
+            (
+                UiStatus::PreferencesReadFailed,
+                PreferenceSummary::default(),
+            )
+        }
+    };
+    ui.set_preferences_status_key(status);
+    apply_recorded_units(ui, unit_preferences.get());
+    ui.set_preference_summary(detail);
+}
+
+fn preferences_error_status(error: PreferencesError) -> UiStatus {
+    match error {
+        PreferencesError::TooLarge => UiStatus::PreferencesFileTooLarge,
+        PreferencesError::Read => UiStatus::PreferencesReadFailed,
+        PreferencesError::Malformed => UiStatus::PreferencesMalformed,
+        PreferencesError::UnsupportedVersion => UiStatus::PreferencesVersionUnsupported,
+        PreferencesError::InvalidValues => UiStatus::PreferencesValuesInvalid,
+        PreferencesError::CorruptSavedState => UiStatus::PreferencesSnapshotCorrupt,
+        PreferencesError::StorageUnavailable => UiStatus::PreferencesStorageUnavailable,
+        PreferencesError::BackupUnavailable => UiStatus::PreferencesBackupUnavailable,
+        PreferencesError::Write => UiStatus::PreferencesWriteFailed,
+    }
+}
+
+fn recording_error_status(error: ReplayError) -> UiStatus {
+    match error {
+        ReplayError::RecordingTooLarge => UiStatus::RecordingFileTooLarge,
+        ReplayError::RecordingIo(_) => UiStatus::RecordingReadFailed,
+        ReplayError::InvalidRecording | ReplayError::InvalidSchema => UiStatus::RecordingInvalid,
+        _ => UiStatus::RecordingReadFailed,
+    }
+}
+
+fn replay_error_status(error: ReplayError) -> UiStatus {
+    match error {
+        ReplayError::RequestNotRecorded | ReplayError::CommandTypeMismatch => {
+            UiStatus::RecordingReplayStreamMissing
+        }
+        ReplayError::EndOfRequestStream => UiStatus::RecordingReplayStreamEnded,
+        ReplayError::InvalidResponse => UiStatus::RecordingReplayResponseInvalid,
+        ReplayError::RecordingIo(_)
+        | ReplayError::RecordingTooLarge
+        | ReplayError::InvalidRecording
+        | ReplayError::InvalidSchema
+        | ReplayError::SessionBusy
+        | ReplayError::ReplayNotActive => UiStatus::RecordingReplayUnavailable,
+    }
+}
+
+/// Compare a completed scan with remembered capabilities, then remember it.
+/// Only called after the user opted in. Errors never block the diagnosis.
+fn remember_capabilities(
+    scan: &VehicleScan,
+    package: Option<&OemPackage>,
+    path: &std::path::Path,
+) -> Vec<OemRow> {
+    let report = scan.report();
+    let Some(vin) = report.vin() else {
+        return vec![oem_profiles::row(OemRowKind::CacheNoIdentity, "", "")];
+    };
+    let Some(protocol) = report.protocol.filter(|_| !report.capabilities.is_empty()) else {
+        return vec![oem_profiles::row(OemRowKind::CacheNoProbe, "", "")];
+    };
+    let Ok(elapsed) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else {
+        return vec![oem_profiles::row(OemRowKind::CacheClockInvalid, "", "")];
+    };
+    let mut cache = match CapabilityCache::load(path) {
+        Ok(cache) => cache,
+        Err(_) => return vec![oem_profiles::row(OemRowKind::CacheUnavailable, "", "")],
+    };
+    cache.set_profiles(package.map_or("", OemPackage::registry_hash));
+    let results = cache.compare_and_store(vin, protocol, &report.capabilities, elapsed.as_secs());
+    if results
+        .iter()
+        .any(|(_, comparison)| *comparison == CacheComparison::ClockRollback)
+    {
+        return vec![oem_profiles::row(OemRowKind::CacheClockInvalid, "", "")];
+    }
+    if cache.save(path).is_err() {
+        return vec![oem_profiles::row(OemRowKind::CacheUnavailable, "", "")];
+    }
+    results
+        .into_iter()
+        .map(|(source, comparison)| {
+            let kind = match comparison {
+                CacheComparison::ClockRollback => OemRowKind::CacheClockInvalid,
+                CacheComparison::New => OemRowKind::CacheNew,
+                CacheComparison::Unchanged => OemRowKind::CacheUnchanged,
+                CacheComparison::Changed => OemRowKind::CacheChanged,
+                CacheComparison::Expired => OemRowKind::CacheExpired,
+                CacheComparison::ProfilesChanged => OemRowKind::CacheProfilesChanged,
+            };
+            oem_profiles::row(kind, &diagnostic_view::source_text(source), "")
+        })
+        .collect()
+}
+
+/// Scan rows grouped per ECU, in probe order; rows without an ECU go first.
+#[derive(Default)]
+struct EcuGroups {
+    general: Vec<OemRow>,
+    groups: Vec<(String, Vec<OemRow>)>,
+}
+
+impl EcuGroups {
+    fn add_response_statuses(&mut self, report: &ScanReport) {
+        if report.vin_status == Some(VinReadStatus::NoData) {
+            self.general
+                .push(oem_profiles::row(OemRowKind::VinNoData, "", ""));
+        }
+        self.add_sources(&report.missing_vin_sources, OemRowKind::VinNoReply);
+        self.add_sources(&report.missing_dtc_sources, OemRowKind::DtcNoReply);
+        if let Some(read) = &report.readiness {
+            if read.status == ReadinessReadStatus::NoData {
+                self.general
+                    .push(oem_profiles::row(OemRowKind::ReadinessNoData, "", ""));
+            }
+            self.add_sources(&read.missing_sources, OemRowKind::ReadinessNoReply);
+            self.add_sources(&read.unsupported_sources, OemRowKind::ReadinessUnsupported);
+        }
+    }
+
+    fn add(&mut self, ecu: &str, row: OemRow) {
+        if ecu.is_empty() {
+            return self.general.push(row);
+        }
+        match self.groups.iter_mut().find(|(key, _)| key == ecu) {
+            Some((_, rows)) => rows.push(row),
+            None => self.groups.push((ecu.to_owned(), vec![row])),
+        }
+    }
+
+    fn add_sources(&mut self, sources: &[obdium::pid_support::EcuSource], kind: OemRowKind) {
+        for &source in sources {
+            let ecu = diagnostic_view::source_text(source);
+            self.add(&ecu, oem_profiles::row(kind, &ecu, ""));
+        }
+    }
+
+    fn into_rows(self) -> Vec<OemRow> {
+        let mut rows = self.general;
+        for (ecu, group) in self.groups {
+            rows.push(oem_profiles::row(OemRowKind::EcuHeading, &ecu, ""));
+            rows.extend(group);
+        }
+        rows
+    }
+}
+
+fn scan_coverage(total: usize, matched: usize) -> ScanCoverage {
+    ScanCoverage {
+        total: total.to_string().into(),
+        matched: matched.to_string().into(),
+        generic: (total - matched).to_string().into(),
+    }
+}
+
+fn clear_scan_display(ui: &PreviewWindow, status: VehicleScanStatus) {
+    ui.set_scan_coverage(ScanCoverage::default());
+    ui.set_vehicle_scan_rows(ModelRc::default());
+    ui.set_vehicle_scan_age_present(false);
+    ui.set_vehicle_scan_age_value("".into());
+    ui.set_vehicle_scan_status_key(status);
+}
+
+fn scan_measurement_kind(kind: diagnostic_view::LiveDisplayKind) -> OemRowKind {
+    use diagnostic_view::LiveDisplayKind;
+    match kind {
+        LiveDisplayKind::Value => OemRowKind::Value,
+        LiveDisplayKind::NoReply => OemRowKind::NoReply,
+        LiveDisplayKind::NoValidatedReadings => OemRowKind::NoValidatedReadings,
+        LiveDisplayKind::InvalidMeasurement => OemRowKind::InvalidMeasurement,
+        LiveDisplayKind::UnverifiedScale => OemRowKind::UnverifiedScale,
+    }
+}
+
+fn scan_measurement_label(ui: &PreviewWindow, name: &str, source: &str) -> String {
+    if source.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{name} | {}", ui.invoke_source_text(source.into()))
+    }
+}
+
+fn render_vehicle_scan(
+    ui: &PreviewWindow,
+    scan: &VehicleScan,
+    package: Option<&OemPackage>,
+    cache_rows: &[OemRow],
+    preferences: UnitPreferences,
+) {
+    let report = scan.report();
+    let mut rows = EcuGroups::default();
+    for &source in &report.ecus {
+        let ecu = diagnostic_view::source_text(source);
+        rows.groups.push((ecu, Vec::new()));
+    }
+    for (source, vin) in &report.vins {
+        let source = diagnostic_view::source_text(*source);
+        rows.add(
+            &source,
+            oem_profiles::row(OemRowKind::Vin, &source, vin.as_str()),
+        );
+    }
+    if report.has_conflicting_vins() {
+        rows.add("", oem_profiles::row(OemRowKind::ConflictingVin, "", ""));
+    }
+    let mut matched = 0;
+    let vin = report.vin();
+    match (package, vin) {
+        (Some(package), Some(vin)) => {
+            for &source in &report.ecus {
+                let profile = package.select(vin, source, None);
+                matched += usize::from(profile.is_ok());
+                let ecu = diagnostic_view::source_text(source);
+                rows.add(&ecu, oem_profiles::profile_row(source, profile.as_deref()));
+            }
+        }
+        (None, Some(_)) if !report.ecus.is_empty() => {
+            rows.add(
+                "",
+                oem_profiles::row(OemRowKind::RegistryUnavailable, "", ""),
+            );
+        }
+        (_, None)
+            if !report.ecus.is_empty()
+                && report.vins.len() <= 1
+                && scan.state() != ScanState::Running =>
+        {
+            rows.add("", oem_profiles::row(OemRowKind::GenericNoVin, "", ""));
+        }
+        _ => {}
+    }
+    let coverage = if scan.state() == ScanState::Running || report.ecus.is_empty() {
+        ScanCoverage::default()
+    } else {
+        scan_coverage(report.ecus.len(), matched)
+    };
+    ui.set_scan_coverage(coverage);
+    for row in cache_rows {
+        rows.add(&row.label, row.clone());
+    }
+    rows.add_response_statuses(report);
+    for ecu in report.readiness.iter().flat_map(|read| &read.replies) {
+        let kind = if ecu.mil_on {
+            OemRowKind::WarningLampOn
+        } else {
+            OemRowKind::WarningLampOff
+        };
+        let source = diagnostic_view::source_text(ecu.source);
+        let count = ecu.reported_dtc_count.to_string();
+        rows.add(&source, oem_profiles::row(kind, &source, &count));
+    }
+    for (source, codes) in report.trouble_codes.iter().flatten() {
+        let source = diagnostic_view::source_text(*source);
+        let codes = codes.join(", ");
+        rows.add(
+            &source,
+            oem_profiles::row(OemRowKind::TroubleCodes, &source, &codes),
+        );
+    }
+    for read in &report.live {
+        let name = localized_live_pid_name(ui, read.pid);
+        for value in diagnostic_view::live_display_rows(read, preferences) {
+            let label = scan_measurement_label(ui, &name, &value.source);
+            let kind = scan_measurement_kind(value.kind);
+            rows.add(
+                &value.source,
+                oem_profiles::measurement_row(kind, &label, &value.value, &value.unit),
+            );
+        }
+    }
+    ui.set_vehicle_scan_status_key(match scan.state() {
+        ScanState::Idle => VehicleScanStatus::None,
+        ScanState::Running => VehicleScanStatus::Running,
+        ScanState::Complete if report.is_partial() => VehicleScanStatus::Partial,
+        ScanState::Complete => VehicleScanStatus::Complete,
+        ScanState::Interrupted => VehicleScanStatus::Interrupted,
+        ScanState::TimedOut => VehicleScanStatus::TimedOut,
+    });
+    let age = report.updated_at.map(|at| at.elapsed().as_secs());
+    ui.set_vehicle_scan_age_present(age.is_some());
+    ui.set_vehicle_scan_age_value(age.unwrap_or_default().to_string().into());
+    ui.set_vehicle_scan_rows(ModelRc::new(VecModel::from(rows.into_rows())));
+}
+
+fn render_oem_report(
+    ui: &PreviewWindow,
+    status: OemStatus,
+    report: Option<&obdium::oem_offline::OfflineReport>,
+) {
+    // Count the original report, not the bounded list of visible rows.
+    let coverage = report
+        .map(|report| {
+            let matched = report.ecus.iter().filter(|ecu| ecu.profile.is_ok()).count();
+            OfflineCoverage {
+                matched: matched.to_string().into(),
+                unmatched: (report.ecus.len() - matched).to_string().into(),
+                unreadable: report.unreadable.to_string().into(),
+                empty: report.ecus.is_empty(),
+            }
+        })
+        .unwrap_or_default();
+    ui.set_offline_coverage(coverage);
+    let rows = report.map(oem_profiles::rows).unwrap_or_default();
+    ui.set_oem_status_key(status);
+    ui.set_oem_rows(ModelRc::new(VecModel::from(rows)));
+}
+
+fn render_recording_summary(
+    ui: &PreviewWindow,
+    summary: Option<RecordingSummary>,
+    status: UiStatus,
+) {
+    ui.set_recorded_frames(ModelRc::default());
+    ui.set_recorded_frames_limited(false);
+    let incomplete = summary.is_some_and(|summary| summary.incomplete_final_entry);
+    ui.set_recording_incomplete(incomplete);
+    if let Some(summary) = summary {
+        ui.set_recording_summary_present(true);
+        ui.set_recording_entry_count(summary.entry_count.to_string().into());
+        ui.set_recording_non_empty_response_count(
+            summary.non_empty_response_count.to_string().into(),
+        );
+        ui.set_recording_empty_response_count(summary.empty_response_count.to_string().into());
+    } else {
+        ui.set_recording_summary_present(false);
+        ui.set_recording_entry_count("0".into());
+        ui.set_recording_non_empty_response_count("0".into());
+        ui.set_recording_empty_response_count("0".into());
+    }
+    ui.set_recording_status_key(if incomplete {
+        UiStatus::RecordingPartial
+    } else {
+        status
+    });
+}
+
+fn show_replay_unavailable(ui: &PreviewWindow) {
+    ui.set_recording_replay_available(false);
+    ui.set_recording_replay_pending(false);
+    ui.set_recording_replay_response("".into());
+    ui.set_recording_replay_pid(CapabilityPidName::None);
+    ui.set_recording_replay_status_key(UiStatus::RecordingReplayUnavailable);
+}
+
+fn render_replay_event(
+    ui: &PreviewWindow,
+    event: ReplayEvent,
+    imported_entries: &RefCell<Option<recording::Entries>>,
+) {
+    match event {
+        ReplayEvent::Ready(Ok((summary, entries))) => {
+            render_recording_summary(ui, Some(summary), UiStatus::RecordingImported);
+            if let Some(data) = entries.as_deref() {
+                let (rows, limited) = recording::recorded_frames(data);
+                ui.set_recorded_frames(ModelRc::new(VecModel::from(rows)));
+                ui.set_recorded_frames_limited(limited);
+            }
+            *imported_entries.borrow_mut() = entries;
+            ui.set_recording_replay_available(true);
+            ui.set_recording_replay_pending(false);
+            ui.set_recording_replay_status_key(UiStatus::RecordingReplayReady);
+        }
+        ReplayEvent::Ready(Err(error)) => {
+            render_recording_summary(ui, None, recording_error_status(error));
+            ui.set_recording_replay_available(false);
+            ui.set_recording_replay_pending(false);
+            ui.set_recording_replay_response("".into());
+            ui.set_recording_replay_pid(CapabilityPidName::None);
+            ui.set_recording_replay_status_key(UiStatus::None);
+        }
+        ReplayEvent::Response { pid, result } => {
+            ui.set_recording_replay_pending(false);
+            ui.set_recording_replay_pid(slint_capability_pid_name(pid));
+            match result {
+                Ok(response) => {
+                    ui.set_recording_replay_response(response.into());
+                    ui.set_recording_replay_status_key(UiStatus::RecordingReplayResponse);
+                }
+                Err(error) => {
+                    ui.set_recording_replay_response("".into());
+                    ui.set_recording_replay_status_key(replay_error_status(error));
+                }
+            }
+        }
+        ReplayEvent::Unavailable => {
+            show_replay_unavailable(ui);
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct NativeViewOptions {
+    ports_available: bool,
+    scan_pending: bool,
+    scanning_enabled: bool,
+}
+
 fn render_native_session(
     ui: &PreviewWindow,
     session: &DiagnosticSession,
     has_target: bool,
     demo_active: bool,
-    ports_available: bool,
-    scan_pending: bool,
-    scanning_enabled: bool,
+    options: NativeViewOptions,
+    unit_preferences: UnitPreferences,
 ) {
+    let NativeViewOptions {
+        ports_available,
+        scan_pending,
+        scanning_enabled,
+    } = options;
     let now = Instant::now();
     let phase = session.phase();
     let active = phase != DiagnosticSessionPhase::Disconnected || session.is_closing();
@@ -256,15 +3366,7 @@ fn render_native_session(
         .capabilities()
         .map(diagnostic_view::supported_live_pids)
         .unwrap_or_default();
-    let mut names = vec![SharedString::from(
-        "Select a reported-supported measurement",
-    )];
-    names.extend(
-        supported
-            .iter()
-            .map(|&pid| SharedString::from(diagnostic_view::live_pid_label(pid))),
-    );
-    ui.set_live_names(ModelRc::new(VecModel::from(names)));
+    refresh_live_pid_names(ui, &supported);
     let selected_index = usize::try_from(ui.get_live_index()).ok();
     if session.capabilities().is_none()
         || selected_index.is_none_or(|index| index > supported.len())
@@ -272,69 +3374,206 @@ fn render_native_session(
         ui.set_live_index(0);
     }
     ui.set_native_active(active);
-    ui.set_native_status(native_session_status(session).into());
-    ui.set_capability_detail(
-        with_observation_age(
-            session
-                .capabilities()
-                .map(diagnostic_view::observed_capability_detail)
-                .unwrap_or_default(),
-            session.capabilities_observed_at(),
-            now,
-        )
-        .into(),
-    );
-    ui.set_live_detail(
-        with_observation_age(
-            session
-                .live_read()
-                .map(diagnostic_view::observed_live_detail)
-                .unwrap_or_default(),
-            session.live_observed_at(),
-            now,
-        )
-        .into(),
-    );
+    native_presentation(session).apply(ui);
+    let capability_rows = session
+        .capabilities()
+        .map(diagnostic_view::observed_capability_rows)
+        .unwrap_or_default();
+    ui.set_native_capability_rows(ModelRc::new(VecModel::from(slint_capability_detail_rows(
+        capability_rows,
+    ))));
+    if let Some(observed_at) = session.capabilities_observed_at() {
+        let age_seconds = now.saturating_duration_since(observed_at).as_secs();
+        ui.set_native_capability_age_present(true);
+        ui.set_native_capability_age_value(age_seconds.to_string().into());
+        ui.set_native_capability_age_singular(age_seconds == 1);
+    } else {
+        ui.set_native_capability_age_present(false);
+        ui.set_native_capability_age_value("".into());
+        ui.set_native_capability_age_singular(false);
+    }
+    let live_read = session.live_read();
+    ui.set_live_result_present(live_read.is_some());
+    if let Some(read) = live_read {
+        ui.set_live_result_pid_index(diagnostic_view::live_pid_index(read.pid));
+        ui.set_live_result_rows(ModelRc::new(VecModel::from(slint_live_rows(
+            read,
+            unit_preferences,
+        ))));
+    } else {
+        ui.set_live_result_pid_index(-1);
+        ui.set_live_result_rows(ModelRc::new(VecModel::from(Vec::new())));
+    }
+    if let Some(observed_at) = session.live_observed_at() {
+        let age_seconds = now.saturating_duration_since(observed_at).as_secs();
+        ui.set_live_age_present(true);
+        ui.set_live_age_value(age_seconds.to_string().into());
+        ui.set_live_age_singular(age_seconds == 1);
+    } else {
+        ui.set_live_age_present(false);
+        ui.set_live_age_value("".into());
+        ui.set_live_age_singular(false);
+    }
     let selected_pid = ui.get_live_index().checked_sub(1).and_then(|index| {
         session
             .capabilities()
             .and_then(|snapshot| diagnostic_view::live_pid_at(snapshot, index))
     });
-    let chart = diagnostic_view::observed_live_chart(session.live_history(), selected_pid, now);
-    ui.set_live_chart_detail(chart.instruction.into());
+    let chart = diagnostic_view::observed_live_chart(
+        session.live_history(),
+        selected_pid,
+        now,
+        unit_preferences,
+    );
+    ui.set_live_chart_instruction_key(match chart.instruction {
+        diagnostic_view::LiveChartInstruction::SelectMeasurement => {
+            LiveChartInstructionKind::SelectMeasurement
+        }
+        diagnostic_view::LiveChartInstruction::NoSuccessfulReads => {
+            LiveChartInstructionKind::NoSuccessfulReads
+        }
+        diagnostic_view::LiveChartInstruction::TrendAvailable => {
+            LiveChartInstructionKind::TrendAvailable
+        }
+    });
+    ui.set_live_chart_capacity_reached(chart.capacity_reached);
+    ui.set_live_chart_conversion_failed(chart.conversion_failed);
     ui.set_live_trends(ModelRc::new(VecModel::from(
         chart
             .series
             .into_iter()
-            .map(|series| LiveTrend {
-                source: series.source.into(),
-                summary: series.summary.into(),
-                commands: series.commands.into(),
+            .map(|series| {
+                let [tick_top, tick_middle, tick_bottom] = series.ticks;
+                LiveTrend {
+                    source: series.source.into(),
+                    sample_count: series.sample_count.into(),
+                    sample_singular: series.sample_singular,
+                    minimum: series.minimum.into(),
+                    maximum: series.maximum.into(),
+                    latest: series.latest.into(),
+                    unit: series.unit.into(),
+                    age_seconds: series.age_seconds.into(),
+                    age_singular: series.age_singular,
+                    commands: series.commands.into(),
+                    tick_top: tick_top.into(),
+                    tick_middle: tick_middle.into(),
+                    tick_bottom: tick_bottom.into(),
+                }
             })
             .collect::<Vec<_>>(),
     )));
-    ui.set_native_dtc_detail(
-        with_observation_age(
-            session
-                .dtc_read()
-                .map(diagnostic_view::observed_dtc_detail)
-                .unwrap_or_default(),
-            session.dtc_observed_at(),
-            now,
-        )
-        .into(),
+    if let Some(read) = session.dtc_read() {
+        ui.set_native_dtc_result_present(true);
+        ui.set_native_dtc_service_index(diagnostic_view::dtc_service_index(read.service));
+        ui.set_native_dtc_rows(ModelRc::new(VecModel::from(slint_dtc_rows(read))));
+        if let Some(observed_at) = session.dtc_observed_at() {
+            let age_seconds = now.saturating_duration_since(observed_at).as_secs();
+            ui.set_native_dtc_age_present(true);
+            ui.set_native_dtc_age_value(age_seconds.to_string().into());
+            ui.set_native_dtc_age_singular(age_seconds == 1);
+        } else {
+            ui.set_native_dtc_age_present(false);
+            ui.set_native_dtc_age_value("".into());
+            ui.set_native_dtc_age_singular(false);
+        }
+    } else {
+        ui.set_native_dtc_result_present(false);
+        ui.set_native_dtc_service_index(-1);
+        ui.set_native_dtc_rows(ModelRc::new(VecModel::from(Vec::new())));
+        ui.set_native_dtc_age_present(false);
+        ui.set_native_dtc_age_value("".into());
+        ui.set_native_dtc_age_singular(false);
+    }
+    set_native_readiness_read(
+        ui,
+        session.readiness_read(),
+        session.readiness_observed_at(),
+        now,
     );
-    ui.set_readiness_detail(
-        with_observation_age(
-            session
-                .readiness_read()
-                .map(diagnostic_view::observed_readiness_detail)
-                .unwrap_or_default(),
-            session.readiness_observed_at(),
-            now,
-        )
-        .into(),
-    );
+    let custom_pid_read = session.custom_pid_read();
+    ui.set_custom_pid_result_present(custom_pid_read.is_some());
+    if let Some(read) = custom_pid_read {
+        ui.set_custom_pid_result_name(read.definition.name().into());
+        ui.set_custom_pid_result_did(format!("0x{:04X}", read.definition.did()).into());
+        ui.set_custom_pid_result_source(read.definition.source().into());
+        ui.set_custom_pid_result_formula(read.definition.equation().into());
+        ui.set_custom_pid_result_data_length(read.definition.data_length().to_string().into());
+        ui.set_custom_pid_display_status_key(match read.status {
+            obdium::custom_pid::CustomPidReadStatus::Observed => CustomPidDisplayStatus::Observed,
+            obdium::custom_pid::CustomPidReadStatus::AdapterNoData => {
+                CustomPidDisplayStatus::AdapterNoData
+            }
+            obdium::custom_pid::CustomPidReadStatus::NoEcuReply => {
+                CustomPidDisplayStatus::NoEcuReply
+            }
+        });
+        ui.set_custom_pid_result_rows(ModelRc::new(VecModel::from(
+            diagnostic_view::custom_pid_display_rows(read)
+                .into_iter()
+                .map(|row| CustomPidResultRow {
+                    source: row.source.into(),
+                    value: row.value.into(),
+                    unit: row.unit.into(),
+                    payload: row.payload.into(),
+                    negative_response: row.negative_response.into(),
+                    kind: match row.kind {
+                        diagnostic_view::CustomPidDisplayKind::Value => CustomPidResultKind::Value,
+                        diagnostic_view::CustomPidDisplayKind::NegativeResponse => {
+                            CustomPidResultKind::NegativeResponse
+                        }
+                        diagnostic_view::CustomPidDisplayKind::NoReply => {
+                            CustomPidResultKind::NoReply
+                        }
+                    },
+                })
+                .collect::<Vec<_>>(),
+        )));
+    } else {
+        ui.set_custom_pid_display_status_key(CustomPidDisplayStatus::None);
+        ui.set_custom_pid_result_name("".into());
+        ui.set_custom_pid_result_did("".into());
+        ui.set_custom_pid_result_source("".into());
+        ui.set_custom_pid_result_formula("".into());
+        ui.set_custom_pid_result_data_length("".into());
+        ui.set_custom_pid_result_rows(ModelRc::new(VecModel::from(Vec::new())));
+    }
+    if let Some(observed_at) = session.custom_pid_observed_at() {
+        let age_seconds = now.saturating_duration_since(observed_at).as_secs();
+        ui.set_custom_pid_age_present(true);
+        ui.set_custom_pid_age_value(age_seconds.to_string().into());
+        ui.set_custom_pid_age_singular(age_seconds == 1);
+    } else {
+        ui.set_custom_pid_age_present(false);
+        ui.set_custom_pid_age_value("".into());
+        ui.set_custom_pid_age_singular(false);
+    }
+    let vin_read = session.vin_read();
+    ui.set_vin_result_present(vin_read.is_some());
+    ui.set_vin_no_data(vin_read.is_some_and(|read| read.status() == VinReadStatus::NoData));
+    ui.set_vin_replies(ModelRc::new(VecModel::from(
+        vin_read
+            .into_iter()
+            .flat_map(|read| read.replies())
+            .map(|reply| EcuVinRow {
+                source: diagnostic_view::source_text(reply.source()).into(),
+                value: reply.vin().as_str().into(),
+            })
+            .collect::<Vec<_>>(),
+    )));
+    ui.set_vin_missing_sources(ModelRc::new(VecModel::from(
+        vin_read
+            .into_iter()
+            .flat_map(|read| read.missing_sources())
+            .copied()
+            .map(|source| SharedString::from(diagnostic_view::source_text(source)))
+            .collect::<Vec<_>>(),
+    )));
+    if let Some(observed_at) = session.vin_observed_at() {
+        let age_seconds = now.saturating_duration_since(observed_at).as_secs();
+        ui.set_vin_age_value(age_seconds.to_string().into());
+    } else {
+        ui.set_vin_age_value("".into());
+    }
     ui.set_connection_ready(has_target && session.can_connect() && !demo_active);
     ui.set_probe_available(session.can_probe());
     ui.set_live_selection_available(
@@ -345,6 +3584,8 @@ fn render_native_session(
     ui.set_live_read_available(selected_pid.is_some_and(|pid| session.can_read_live(pid)));
     ui.set_dtc_read_available(session.can_read_dtcs());
     ui.set_readiness_read_available(session.can_read_readiness());
+    ui.set_custom_pid_read_available(session.can_read_custom_pid());
+    ui.set_vin_read_available(session.can_read_vin());
     ui.set_disconnect_available(session.can_disconnect());
     ui.set_cancel_available(session.can_cancel());
     ui.set_selection_available(ports_available && session.can_connect());
@@ -353,10 +3594,10 @@ fn render_native_session(
 
 // Refresh even if a rejected reply changed the visible request state.
 fn accept_completion(state: &mut PreviewSession, reply: Completion, now: Instant) -> bool {
-    let previous = state.rpm_text();
+    let previous = state.sample_display();
     let expired = state.expire(now);
     let accepted = state.complete(reply.ticket, reply.sample, now);
-    expired || accepted || state.rpm_text() != previous
+    expired || accepted || state.sample_display() != previous
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -422,21 +3663,21 @@ fn dispatch_sample(
     }
 }
 
-fn dispatch_feedback(dispatch: &Dispatch) -> Option<&'static str> {
+fn dispatch_feedback(dispatch: &Dispatch) -> Option<UiStatus> {
     match dispatch {
-        Dispatch::Submitted => Some("Sample requested"),
+        Dispatch::Submitted => Some(UiStatus::DemoSampleRequested),
         Dispatch::NotReady => None,
-        Dispatch::Busy => Some("Demo worker busy; request again"),
-        Dispatch::Disconnected => Some("Demo worker unavailable"),
-        Dispatch::RequestFailed => Some("Could not start sample request"),
+        Dispatch::Busy => Some(UiStatus::DemoWorkerBusy),
+        Dispatch::Disconnected => Some(UiStatus::DemoWorkerUnavailable),
+        Dispatch::RequestFailed => Some(UiStatus::DemoSampleFailed),
     }
 }
 
-fn stopped_demo_feedback(worker_available: bool) -> &'static str {
+fn stopped_demo_feedback(worker_available: bool) -> UiStatus {
     if worker_available {
-        "Demo stopped"
+        UiStatus::DemoStopped
     } else {
-        "Demo worker unavailable"
+        UiStatus::DemoWorkerUnavailable
     }
 }
 
@@ -448,7 +3689,7 @@ fn request_demo_sample(
     let Some(worker) = worker_slot.as_ref() else {
         state.stop();
         ui.set_demo_available(false);
-        ui.set_demo_status("Demo worker unavailable".into());
+        ui.set_demo_status_key(UiStatus::DemoWorkerUnavailable);
         return;
     };
     let dispatch = dispatch_sample(state, Instant::now(), |permit| worker.submit(permit));
@@ -457,7 +3698,7 @@ fn request_demo_sample(
         ui.set_demo_available(false);
     }
     if let Some(feedback) = dispatch_feedback(&dispatch) {
-        ui.set_demo_status(feedback.into());
+        ui.set_demo_status_key(feedback);
     }
 }
 
@@ -466,6 +3707,7 @@ enum SmokePhase {
     WorkerProbe(u64),
     WorkerLive(u64),
     WorkerDtcs(u64),
+    WorkerVin(u64),
     WorkerShutdown,
     Startup,
     FirstSample,
@@ -488,10 +3730,15 @@ fn smoke_idle(ui: &PreviewWindow) -> bool {
         && !ui.get_sample_available()
         && ui.get_rpm_text().as_str() == "Unavailable"
         && ui.get_sample_identity().is_empty()
-        && ui.get_diagnostic_preview().is_empty()
+        && ui.get_demo_live_rows().row_count() == 0
+        && model_string_at(&ui.get_live_names(), 0).as_deref()
+            == Some("Select a reported-supported measurement")
         && ui.get_sensor_index() == -1
-        && ui.get_sensor_detail().is_empty()
-        && ui.get_dtc_detail().is_empty()
+        && ui.get_sensor_detail_heading().is_empty()
+        && ui.get_sensor_support_row_count() == 0
+        && ui.get_demo_capability_row_count() == 0
+        && ui.get_dtc_service_index() == -1
+        && ui.get_dtc_row_count() == 0
 }
 
 fn smoke_pending(ui: &PreviewWindow) -> bool {
@@ -506,13 +3753,16 @@ fn smoke_sample(ui: &PreviewWindow, sequence: u64) -> bool {
         && ui.get_sample_available()
         && ui.get_rpm_text().as_str() == "1726 rpm (synthetic)"
         && ui.get_sample_identity().as_str() == format!("Synthetic sample #{sequence}").as_str()
-        && ui.get_diagnostic_preview().contains("CAN 7E8: 0 km/h")
         && ui
-            .get_diagnostic_preview()
-            .contains("CAN 7E8: Load=no, Coolant=no, RPM=yes, Speed=yes")
-        && ui
-            .get_diagnostic_preview()
-            .contains("CAN 7E9: Load=no, Coolant=no, RPM=no, Speed=yes")
+            .get_demo_live_rows()
+            .row_data(0)
+            .is_some_and(|row| ui.invoke_live_result_row_text(row).as_str() == "CAN 7E8: 0 km/h")
+        && ui.get_demo_capability_row_count() == 20
+        && ui.get_demo_capability_row_zero().as_str()
+            == "SYNTHETIC — recorded PID 00 capabilities; example only"
+        && ui.get_demo_capability_row_two().as_str() == "CAN 7E8: Readiness PID 01 — unsupported"
+        && ui.get_demo_capability_row_five().as_str() == "CAN 7E8: Engine speed — supported"
+        && ui.get_demo_capability_row_fourteen().as_str() == "CAN 7E9: Engine speed — unsupported"
 }
 
 fn smoke_stale(ui: &PreviewWindow) -> bool {
@@ -563,40 +3813,59 @@ fn quit_smoke_event_loop(passed: &Cell<bool>) {
 fn smoke_diagnostic_details(ui: &PreviewWindow) -> bool {
     ui.invoke_inspect_sensor(0);
     let rpm_ok = ui.get_sensor_index() == 0
-        && ui.get_sensor_detail().as_str()
-            == "SYNTHETIC recorded RPM support: CAN 7E8=yes, CAN 7E9=no";
+        && ui.get_sensor_detail_heading().as_str() == "SYNTHETIC recorded Engine speed support"
+        && ui.get_sensor_support_row_count() == 2
+        && ui.get_sensor_support_row_zero().as_str() == "CAN 7E8: supported"
+        && ui.get_sensor_support_row_one().as_str() == "CAN 7E9: unsupported";
     ui.invoke_inspect_sensor(-1);
-    let invalid_sensor_clears = ui.get_sensor_index() == -1 && ui.get_sensor_detail().is_empty();
+    let invalid_sensor_clears = ui.get_sensor_index() == -1
+        && ui.get_sensor_detail_heading().is_empty()
+        && ui.get_sensor_support_row_count() == 0;
     ui.invoke_inspect_sensor(1);
     let speed_ok = ui.get_sensor_index() == 1
-        && ui.get_sensor_detail().as_str()
-            == "SYNTHETIC recorded Speed support: CAN 7E8=yes, CAN 7E9=yes";
+        && ui.get_sensor_detail_heading().as_str() == "SYNTHETIC recorded Vehicle speed support"
+        && ui.get_sensor_support_row_count() == 2
+        && ui.get_sensor_support_row_zero().as_str() == "CAN 7E8: supported"
+        && ui.get_sensor_support_row_one().as_str() == "CAN 7E9: supported";
 
     ui.invoke_inspect_dtc(0);
-    let confirmed = ui.get_dtc_detail();
-    let confirmed_ok = confirmed.contains("Confirmed DTCs")
-        && confirmed.contains("CAN 7E8: P143C")
-        && confirmed.contains("CAN 7E9: no reply");
+    let confirmed_ok = ui.get_dtc_heading().as_str() == "Confirmed DTCs — observed responses"
+        && ui.get_dtc_row_count() == 2
+        && ui.get_dtc_row_zero().as_str() == "CAN 7E8: P143C"
+        && ui.get_dtc_row_one().as_str() == "CAN 7E9: no reply";
     ui.invoke_inspect_dtc(1);
-    let pending = ui.get_dtc_detail();
-    let pending_ok = pending.contains("Pending DTCs")
-        && pending.contains("CAN 7E8: Zero codes reported")
-        && pending.contains("CAN 7E9: P143C");
+    let pending_ok = ui.get_dtc_heading().as_str() == "Pending DTCs — observed responses"
+        && ui.get_dtc_row_count() == 2
+        && ui.get_dtc_row_zero().as_str() == "CAN 7E8: Zero codes reported"
+        && ui.get_dtc_row_one().as_str() == "CAN 7E9: P143C";
     ui.invoke_inspect_dtc(-1);
-    let invalid_dtc_clears = ui.get_dtc_detail().is_empty();
+    let invalid_dtc_clears = ui.get_dtc_service_index() == -1
+        && ui.get_dtc_row_count() == 0
+        && ui.get_dtc_row_zero().is_empty();
     ui.invoke_inspect_dtc(2);
-    let permanent = ui.get_dtc_detail();
-    let permanent_ok = permanent.contains("Permanent DTCs")
-        && permanent.contains("CAN 7E9: Zero codes reported")
-        && permanent.contains("CAN 7E8: no reply");
+    let permanent_ok = ui.get_dtc_heading().as_str() == "Permanent DTCs — observed responses"
+        && ui.get_dtc_row_count() == 2
+        && ui.get_dtc_row_zero().as_str() == "CAN 7E9: Zero codes reported"
+        && ui.get_dtc_row_one().as_str() == "CAN 7E8: no reply";
 
-    rpm_ok
+    let valid = rpm_ok
         && invalid_sensor_clears
         && speed_ok
         && confirmed_ok
         && pending_ok
         && invalid_dtc_clears
-        && permanent_ok
+        && permanent_ok;
+    if !valid {
+        eprintln!(
+            "Capability/DTC smoke flags: rpm={rpm_ok}, clear={invalid_sensor_clears}, speed={speed_ok}, confirmed={confirmed_ok}, pending={pending_ok}, invalid_dtc={invalid_dtc_clears}, permanent={permanent_ok}; selection={}, heading={:?}, support_rows={}, first={:?}, second={:?}",
+            ui.get_sensor_index(),
+            ui.get_sensor_detail_heading().as_str(),
+            ui.get_sensor_support_row_count(),
+            ui.get_sensor_support_row_zero().as_str(),
+            ui.get_sensor_support_row_one().as_str(),
+        );
+    }
+    valid
 }
 
 fn native_worker_smoke_step(
@@ -674,6 +3943,26 @@ fn native_worker_smoke_step(
             {
                 return Err("offline confirmed DTC request did not report Disconnected".to_owned());
             }
+            let submitted = { native.borrow_mut().submit(DiagnosticRequest::ReadVin) };
+            let sequence =
+                submitted.map_err(|error| format!("offline VIN request failed: {error:?}"))?;
+            Ok(Some(SmokePhase::WorkerVin(sequence)))
+        }
+        SmokePhase::WorkerVin(sequence) => {
+            let result = { native.borrow_mut().poll() };
+            let completion = match result {
+                Ok(None) => return Ok(Some(phase)),
+                Ok(Some(completion)) => completion,
+                Err(error) => return Err(format!("offline VIN request failed: {error:?}")),
+            };
+            if completion.sequence != sequence
+                || !matches!(
+                    completion.result,
+                    DiagnosticResult::Vin(Err(NativeReadError::Disconnected))
+                )
+            {
+                return Err("offline VIN request did not report Disconnected".to_owned());
+            }
             native.borrow_mut().begin_shutdown();
             Ok(Some(SmokePhase::WorkerShutdown))
         }
@@ -716,9 +4005,10 @@ fn start_window_smoke(
     ui: &PreviewWindow,
     timer: &Timer,
     passed: Rc<Cell<bool>>,
+    runtime_paths: RuntimePaths,
 ) -> std::io::Result<()> {
     let started = Instant::now();
-    let mut native_worker = DiagnosticWorker::spawn()?;
+    let mut native_worker = DiagnosticWorker::spawn_with_runtime_paths(runtime_paths)?;
     let sequence = native_worker
         .submit(DiagnosticRequest::Probe)
         .map_err(|error| {
@@ -788,6 +4078,7 @@ fn start_window_smoke(
             SmokePhase::WorkerProbe(_)
             | SmokePhase::WorkerLive(_)
             | SmokePhase::WorkerDtcs(_)
+            | SmokePhase::WorkerVin(_)
             | SmokePhase::WorkerShutdown => match native_worker_smoke_step(current, &native, &ui) {
                 Ok(Some(next_phase)) => next = next_phase,
                 Ok(None) => {
@@ -914,8 +4205,10 @@ fn start_window_smoke(
                 }
                 ui.invoke_inspect_sensor(0);
                 ui.invoke_inspect_dtc(0);
-                if ui.get_sensor_detail().is_empty()
-                    && ui.get_dtc_detail().is_empty()
+                if ui.get_sensor_detail_heading().is_empty()
+                    && ui.get_sensor_support_row_count() == 0
+                    && ui.get_dtc_service_index() == -1
+                    && ui.get_dtc_row_count() == 0
                     && ui.get_sensor_index() == -1
                 {
                     next = SmokePhase::Stopped(now);
@@ -1002,49 +4295,430 @@ fn start_window_smoke(
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let smoke = std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == "--smoke-test");
+    let mut args = std::env::args_os().skip(1);
+    let mode = args.next();
+    if mode.as_ref().is_some_and(|arg| arg == "--visual-evidence") {
+        return visual_evidence::run(args);
+    }
+    let smoke = mode.is_some_and(|arg| arg == "--smoke-test");
+    let runtime_paths = RuntimePaths::for_current_user(resolve_resource_data_dir()?)?;
+    if !smoke {
+        runtime_paths.ensure_app_data_dir()?;
+    }
     let ui = PreviewWindow::new()?;
-    let core = OBD::new();
-    ui.set_core_status(core_status(&core).into());
+    configure_measurements(&ui);
+    let preferences_store = Rc::new(if smoke {
+        None
+    } else {
+        PreferencesStore::for_current_user().ok()
+    });
+    let stored_language = if smoke {
+        Ok(None)
+    } else if let Some(store) = preferences_store.as_ref().as_ref() {
+        store.load_ui_language()
+    } else {
+        Err(PreferencesError::StorageUnavailable)
+    };
+    let (initial_language, initial_status) = match stored_language {
+        Ok(Some(language)) => (language, None),
+        Ok(None) => (UiLanguage::English, None),
+        Err(error) => (UiLanguage::English, Some(language_load_status(error))),
+    };
+    let (active_at_start, startup_status) = match apply_ui_language(&ui, initial_language) {
+        Ok(()) => (initial_language, initial_status),
+        Err(error) if initial_language == UiLanguage::PortuguesePortugal && !smoke => {
+            apply_ui_language(&ui, UiLanguage::English)?;
+            eprintln!("Saved PT-PT translation unavailable; using English: {error}");
+            (
+                UiLanguage::English,
+                Some(UiStatus::LanguageSavedLocaleUnavailable),
+            )
+        }
+        Err(error) => return Err(Box::new(error)),
+    };
+    let active_language = Rc::new(Cell::new(active_at_start));
+    ui.set_language_status_key(startup_status.unwrap_or(UiStatus::None));
+    let unit_preferences = Rc::new(Cell::new(UnitPreferences::default()));
+    render_preferences(
+        &ui,
+        preferences_store.as_ref().as_ref(),
+        !smoke,
+        &unit_preferences,
+    );
+    let core = OBD::new_with_runtime_paths(runtime_paths.clone());
+    ui.set_core_status_key(core_status(&core));
     let state = Rc::new(RefCell::new(PreviewSession::default()));
     let (worker, thread) = DemoWorker::spawn()?;
     // Explicitly close both channels after the event loop, even if the UI
     // retains callback closures until component destruction.
     let worker = Rc::new(RefCell::new(Some(worker)));
     ui.set_demo_available(true);
+    let native_session = Rc::new(RefCell::new(DiagnosticSession::new_with_runtime_paths(
+        runtime_paths.clone(),
+    )));
+    let replay_worker = Rc::new(RefCell::new(None::<ReplayWorker>));
     let choices = diagnostic_view::synthetic_sensor_choices();
-    let mut names = vec![SharedString::from("Select a recorded sensor")];
-    names.extend(
-        choices
-            .iter()
-            .map(|choice| SharedString::from(choice.label)),
-    );
-    ui.set_sensor_names(ModelRc::new(VecModel::from(names)));
+    refresh_demo_sensor_names(&ui, &choices);
+    refresh_live_pid_names(&ui, &[]);
+    refresh_recording_replay_names(&ui);
+    let language_choices = choices.clone();
+    let weak = ui.as_weak();
+    let callback_active_language = Rc::clone(&active_language);
+    let callback_preferences_store = Rc::clone(&preferences_store);
+    let callback_session = Rc::clone(&native_session);
+    ui.on_select_language(move |index| {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        let Some(language) = UiLanguage::from_index(index) else {
+            ui.set_language_index(callback_active_language.get().index());
+            return;
+        };
+        match apply_ui_language(&ui, language) {
+            Ok(()) => {
+                callback_active_language.set(language);
+                refresh_demo_sensor_names(&ui, &language_choices);
+                let supported = callback_session
+                    .borrow()
+                    .capabilities()
+                    .map(diagnostic_view::supported_live_pids)
+                    .unwrap_or_default();
+                refresh_live_pid_names(&ui, &supported);
+                refresh_recording_replay_names(&ui);
+                let saved = callback_preferences_store
+                    .as_ref()
+                    .as_ref()
+                    .is_some_and(|store| store.save_ui_language(language).is_ok());
+                ui.set_language_status_key(if saved {
+                    language.selected_status()
+                } else {
+                    language.temporary_status()
+                });
+            }
+            Err(error) => {
+                let active = callback_active_language.get();
+                ui.set_language_index(active.index());
+                ui.set_language_status_key(active.failed_status());
+                eprintln!("Slint translation selection failed: {error}");
+            }
+        }
+    });
+    if smoke {
+        verify_bundled_translation(
+            &ui,
+            UiLanguage::PortuguesePortugal,
+            "Pré-visualização da aplicação nativa",
+            "Idioma",
+        )?;
+        verify_bundled_translation(
+            &ui,
+            UiLanguage::English,
+            "Native desktop migration preview",
+            "Language",
+        )?;
+        verify_protocol_translations(&ui)?;
+        verify_preference_translations(&ui)?;
+        verify_demo_translations(&ui)?;
+        verify_offline_coverage(&ui)?;
+        verify_scan_coverage(&ui)?;
+        verify_partial_scan_translations(&ui)?;
+        verify_forget_status_translations(&ui)?;
+        verify_no_data_messages(&ui)?;
+        verify_bundled_status_translations(&ui)?;
+
+        verify_bundled_dtc_translations(&ui)?;
+        verify_bundled_live_translations(&ui)?;
+        verify_bundled_readiness_translations(&ui)?;
+        verify_bundled_capability_translations(&ui)?;
+    }
     let weak = ui.as_weak();
     ui.on_inspect_sensor(move |index| {
         if let Some(ui) = weak.upgrade() {
-            let detail = diagnostic_view::sensor_detail(&choices, ui.get_demo_active(), index);
-            ui.set_sensor_index(if detail.is_empty() { -1 } else { index });
-            ui.set_sensor_detail(detail.into());
+            let choice = ui
+                .get_demo_active()
+                .then(|| usize::try_from(index).ok())
+                .flatten()
+                .and_then(|index| choices.get(index));
+            if let Some(choice) = choice {
+                ui.set_sensor_index(index);
+                ui.set_sensor_pid_name(slint_capability_pid_name(choice.pid));
+                ui.set_sensor_support_rows(ModelRc::new(VecModel::from(
+                    slint_sensor_support_rows(&choice.support_rows),
+                )));
+            } else {
+                ui.set_sensor_index(-1);
+                ui.set_sensor_pid_name(CapabilityPidName::None);
+                ui.set_sensor_support_rows(ModelRc::new(VecModel::from(Vec::new())));
+            }
         }
     });
     let weak = ui.as_weak();
     ui.on_inspect_dtc(move |index| {
         if let Some(ui) = weak.upgrade() {
-            let detail = diagnostic_view::synthetic_dtc_detail(ui.get_demo_active(), index);
-            ui.set_dtc_detail(detail.into());
+            let read = diagnostic_view::synthetic_dtc_read(ui.get_demo_active(), index);
+            set_synthetic_dtc_read(&ui, read);
         }
     });
     render_session(&ui, &state.borrow());
 
+    let weak = ui.as_weak();
+    let callback_preferences_store = Rc::clone(&preferences_store);
+    let callback_unit_preferences = Rc::clone(&unit_preferences);
+    ui.on_import_preferences(move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        ui.set_restore_preferences_confirmed(false);
+        if !ui.get_preferences_import_available() {
+            return;
+        }
+        let Some(store) = callback_preferences_store.as_ref() else {
+            ui.set_preferences_status_key(UiStatus::PreferencesStorageUnavailable);
+            ui.set_preference_summary(PreferenceSummary::default());
+            return;
+        };
+        let selected_file = rfd::FileDialog::new()
+            .add_filter(ui.get_preferences_filter_label().as_str(), &["json"])
+            .pick_file();
+        let Some(path) = selected_file else {
+            return;
+        };
+        match store.import_file(&path) {
+            Ok(_) => render_preferences(&ui, Some(store), true, &callback_unit_preferences),
+            Err(error) => {
+                ui.set_preferences_status_key(preferences_error_status(error));
+                ui.set_preference_summary(PreferenceSummary::default());
+            }
+        }
+    });
+
+    let weak = ui.as_weak();
+    let callback_preferences_store = Rc::clone(&preferences_store);
+    let callback_unit_preferences = Rc::clone(&unit_preferences);
+    ui.on_restore_preferences(move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        if !ui.get_restore_preferences_confirmed() || !ui.get_preferences_backup_available() {
+            return;
+        }
+        ui.set_restore_preferences_confirmed(false);
+        let Some(store) = callback_preferences_store.as_ref() else {
+            ui.set_preferences_status_key(UiStatus::PreferencesStorageUnavailable);
+            ui.set_preference_summary(PreferenceSummary::default());
+            return;
+        };
+        match store.restore_backup() {
+            Ok(_) => render_preferences(&ui, Some(store), true, &callback_unit_preferences),
+            Err(error) => {
+                render_preferences(&ui, Some(store), true, &callback_unit_preferences);
+                ui.set_preferences_status_key(preferences_error_status(error));
+            }
+        }
+    });
+
+    let recording_entries = Rc::new(RefCell::new(None::<recording::Entries>));
+    let clear_entries = Rc::clone(&recording_entries);
+    let weak = ui.as_weak();
+    let closing_replay = Rc::clone(&replay_worker);
+    ui.on_close_recording(move || {
+        closing_replay.borrow_mut().take();
+        clear_entries.borrow_mut().take();
+        if let Some(ui) = weak.upgrade() {
+            render_oem_report(&ui, OemStatus::None, None);
+            ui.set_recording_replay_available(false);
+            ui.set_recording_replay_pending(false);
+            ui.set_recording_replay_index(0);
+            ui.set_recording_replay_response("".into());
+            ui.set_recording_replay_pid(CapabilityPidName::None);
+            ui.set_recording_replay_status_key(UiStatus::None);
+            ui.set_recording_import_available(!smoke);
+            render_recording_summary(&ui, None, UiStatus::RecordingNotImported);
+        }
+    });
+    let weak = ui.as_weak();
+    let imported_entries = Rc::clone(&recording_entries);
+    let callback_replay_worker = Rc::clone(&replay_worker);
+    ui.on_import_recording(move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        if !ui.get_recording_import_available()
+            || callback_replay_worker
+                .borrow()
+                .as_ref()
+                .is_some_and(|worker| !worker.can_replace())
+        {
+            return;
+        }
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter(ui.get_recording_filter_label().as_str(), &["json", "jsonl"])
+            .pick_file()
+        else {
+            return;
+        };
+
+        if callback_replay_worker
+            .borrow()
+            .as_ref()
+            .is_some_and(|worker| !worker.can_replace())
+        {
+            return;
+        }
+        ui.invoke_close_recording();
+        let mut replay_slot = callback_replay_worker.borrow_mut();
+        ui.set_recording_import_available(false);
+        render_recording_summary(&ui, None, UiStatus::RecordingLoading);
+        match ReplayWorker::spawn(path) {
+            Ok(worker) => *replay_slot = Some(worker),
+            Err(_) => {
+                render_recording_summary(&ui, None, UiStatus::RecordingReadFailed);
+                show_replay_unavailable(&ui);
+                ui.set_recording_import_available(true);
+            }
+        }
+    });
+
+    let weak = ui.as_weak();
+    let callback_replay_worker = Rc::clone(&replay_worker);
+    ui.on_read_next_recorded_response(move |index| {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        if !ui.get_recording_replay_available() || ui.get_recording_replay_pending() {
+            return;
+        }
+        let Some(pid) = replay_live_pid(index) else {
+            ui.set_recording_replay_index(0);
+            return;
+        };
+
+        ui.set_recording_replay_pending(true);
+        ui.set_recording_replay_response("".into());
+        ui.set_recording_replay_pid(slint_capability_pid_name(pid));
+        ui.set_recording_replay_status_key(UiStatus::RecordingReplayReading);
+        let result = callback_replay_worker
+            .borrow_mut()
+            .as_mut()
+            .map(|worker| worker.submit_next(pid));
+        match result {
+            Some(Ok(())) => {}
+            Some(Err(ReplaySubmitError::Busy)) => {
+                ui.set_recording_replay_status_key(UiStatus::RecordingReplayReading);
+            }
+            Some(Err(ReplaySubmitError::Unavailable)) | None => {
+                show_replay_unavailable(&ui);
+            }
+        }
+    });
+
+    if smoke {
+        verify_restore_confirmation(&ui)?;
+        let entries: Vec<recording::RecordingEntry> = serde_json::from_str(
+            r#"[{"request":"020200","request_type":"Arbitrary","response":"7E8 05 42 02 00 03 00"}]"#,
+        )?;
+        let summary = RecordingSummary {
+            entry_count: 1,
+            non_empty_response_count: 1,
+            ..Default::default()
+        };
+        render_replay_event(
+            &ui,
+            ReplayEvent::Ready(Ok((summary, Some(entries.into())))),
+            &imported_entries,
+        );
+        if !ui.get_recording_replay_available()
+            || imported_entries.borrow().is_none()
+            || ui
+                .get_recorded_frames()
+                .row_data(0)
+                .is_none_or(|row| row.code != "P0300")
+        {
+            return Err(io::Error::other("Replay and historical evidence diverged").into());
+        }
+        ui.set_oem_status_key(OemStatus::Evaluated);
+        render_replay_event(
+            &ui,
+            ReplayEvent::Response {
+                pid: LivePid::EngineSpeed,
+                result: Ok("41 0C 1A F8".into()),
+            },
+            &imported_entries,
+        );
+        ui.set_recording_replay_pending(true);
+        render_replay_event(&ui, ReplayEvent::Unavailable, &imported_entries);
+        if ui.get_recording_replay_available()
+            || ui.get_recording_replay_pending()
+            || !ui.get_recording_replay_response().is_empty()
+            || !ui.get_recording_replay_response_pid().is_empty()
+            || ui.get_recording_replay_status().as_str() != "Offline replay worker is unavailable"
+            || ui.get_recorded_frames().row_count() != 1
+        {
+            return Err(io::Error::other(
+                "Unavailable replay retained a stale response or lost historical data",
+            )
+            .into());
+        }
+        ui.set_recording_replay_response("41 0C 1A F8".into());
+        ui.set_recorded_frames_limited(true);
+        ui.invoke_close_recording();
+        if ui.get_recording_summary_present()
+            || ui.get_recording_replay_available()
+            || !ui.get_recording_replay_response().is_empty()
+            || imported_entries.borrow().is_some()
+            || ui.get_recorded_frames().row_count() != 0
+            || ui.get_recorded_frames_limited()
+            || ui.get_oem_status_key() != OemStatus::None
+            || ui.get_recording_status_key() != UiStatus::RecordingNotImported
+        {
+            return Err(
+                io::Error::other("Closing the recording left stale offline results").into(),
+            );
+        }
+    }
+
+    let oem_package = Rc::new(RefCell::new(None::<OemPackage>));
+    let callback_package = Rc::clone(&oem_package);
+    let weak = ui.as_weak();
+    ui.on_apply_oem_profiles(move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        let Some(entries) = recording_entries.borrow().clone() else {
+            return;
+        };
+        let Some(folder) = rfd::FileDialog::new().pick_folder() else {
+            return;
+        };
+        // The native folder picker can run a nested event loop.
+        if !recording_entries
+            .borrow()
+            .as_ref()
+            .is_some_and(|active| std::sync::Arc::ptr_eq(active, &entries))
+        {
+            return;
+        }
+        let package = match oem_profiles::load(&folder) {
+            Ok(package) => package,
+            Err(status) => return render_oem_report(&ui, status, None),
+        };
+        let report = oem_profiles::evaluate(&package, &entries);
+        // The same profiles identify the ECUs of a connected vehicle.
+        *callback_package.borrow_mut() = Some(package);
+        match report {
+            Ok(report) => {
+                render_oem_report(&ui, OemStatus::Evaluated, Some(&report));
+            }
+            Err(status) => render_oem_report(&ui, status, None),
+        }
+    });
+
     let port_scan = Rc::new(RefCell::new(None::<PortScan>));
     let port_inventory = Rc::new(RefCell::new(None::<SerialPortInventory>));
     let prepared_target = Rc::new(RefCell::new(None::<ConnectionTarget>));
-    let native_session = Rc::new(RefCell::new(DiagnosticSession::new()));
     // Automated window smoke must not access host hardware discovery.
     ui.set_port_scan_available(!smoke);
+    ui.set_recording_import_available(!smoke);
     let weak = ui.as_weak();
     let callback_scan = Rc::clone(&port_scan);
     let callback_inventory = Rc::clone(&port_inventory);
@@ -1069,15 +4743,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ui.set_port_index(-1);
         ui.set_port_names(ModelRc::new(VecModel::<SharedString>::default()));
         ui.set_selection_available(false);
-        ui.set_selection_status("No connection target selected".into());
+        ui.set_selection_status_key(UiStatus::SelectionNone);
+        ui.set_selection_host("".into());
+        ui.set_port_count(0);
+        ui.set_port_detail("".into());
         match PortScan::start() {
             Ok(scan) => {
                 *pending = Some(scan);
                 ui.set_port_scan_available(false);
-                ui.set_port_status("Enumerating serial ports…".into());
+                ui.set_port_status_key(UiStatus::PortScanning);
             }
             Err(_) => {
-                ui.set_port_status("Could not start port discovery".into());
+                ui.set_port_status_key(UiStatus::PortStartFailed);
                 ui.set_port_scan_available(!smoke);
             }
         }
@@ -1096,9 +4773,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return;
         }
         if !callback_session.borrow().can_connect() {
-            ui.set_selection_status(
-                "Disconnect the active adapter before selecting another".into(),
-            );
+            ui.set_selection_status_key(UiStatus::SelectionDisconnectBeforeSelect);
+            ui.set_selection_host("".into());
             return;
         }
         let inventory = callback_inventory.borrow();
@@ -1107,12 +4783,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .and_then(|inventory| prepare_target(inventory, port, baud, protocol));
         match target {
             Some(target) => {
-                ui.set_selection_status(format_target(&target).into());
+                ui.set_selection_status_key(UiStatus::SelectionValidated);
+                ui.set_selection_protocol(selection_number(target.protocol()));
+                ui.set_selection_host(
+                    format!("{} · {} Bd", target.port(), target.baud_rate()).into(),
+                );
                 *callback_prepared.borrow_mut() = Some(target);
                 ui.set_connection_ready(!ui.get_demo_active());
             }
             None => {
-                ui.set_selection_status("Invalid or unavailable selection".into());
+                ui.set_selection_status_key(UiStatus::SelectionInvalid);
+                ui.set_selection_host("".into());
                 ui.set_connection_ready(false);
             }
         }
@@ -1124,6 +4805,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         callback_prepared.borrow_mut().take();
         if let Some(ui) = weak.upgrade() {
             ui.set_connection_ready(false);
+            ui.set_selection_host("".into());
         }
     });
 
@@ -1132,6 +4814,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let callback_session = Rc::clone(&native_session);
     let callback_inventory = Rc::clone(&port_inventory);
     let callback_scan = Rc::clone(&port_scan);
+    let callback_unit_preferences = Rc::clone(&unit_preferences);
     ui.on_connect_adapter(move || {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -1141,24 +4824,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let outcome = match target {
             Some(target) if !ui.get_demo_active() => session.connect(target),
             Some(_) => {
-                ui.set_selection_status(
-                    "Stop the synthetic demo, then validate the selection again".into(),
-                );
+                ui.set_selection_status_key(UiStatus::SelectionStopDemoFirst);
                 ui.set_connection_ready(false);
                 return;
             }
             None => {
-                ui.set_selection_status(
-                    "Validate the current port selection before connecting".into(),
-                );
+                ui.set_selection_status_key(UiStatus::SelectionValidateBeforeConnect);
                 ui.set_connection_ready(false);
                 return;
             }
         };
         if outcome.is_ok() {
-            ui.set_selection_status(
-                "Adapter connection requested; ECU communication is not verified".into(),
-            );
+            ui.set_selection_status_key(UiStatus::SelectionConnectionRequested);
         }
         let error = outcome.err().map(session_error_status);
         render_native_session(
@@ -1166,12 +4843,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &session,
             callback_prepared.borrow().is_some(),
             ui.get_demo_active(),
-            has_port_targets(&callback_inventory.borrow()),
-            callback_scan.borrow().is_some(),
-            !smoke,
+            native_view_options(
+                &callback_inventory.borrow(),
+                callback_scan.borrow().is_some(),
+                !smoke,
+            ),
+            callback_unit_preferences.get(),
         );
         if let Some(error) = error {
-            ui.set_native_status(error.into());
+            show_native_notice(&ui, error);
         }
     });
 
@@ -1180,6 +4860,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let callback_prepared = Rc::clone(&prepared_target);
     let callback_inventory = Rc::clone(&port_inventory);
     let callback_scan = Rc::clone(&port_scan);
+    let callback_unit_preferences = Rc::clone(&unit_preferences);
     ui.on_select_live_pid(move |_| {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -1190,9 +4871,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &session,
             callback_prepared.borrow().is_some(),
             ui.get_demo_active(),
-            has_port_targets(&callback_inventory.borrow()),
-            callback_scan.borrow().is_some(),
-            !smoke,
+            native_view_options(
+                &callback_inventory.borrow(),
+                callback_scan.borrow().is_some(),
+                !smoke,
+            ),
+            callback_unit_preferences.get(),
         );
     });
 
@@ -1201,6 +4885,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let callback_prepared = Rc::clone(&prepared_target);
     let callback_inventory = Rc::clone(&port_inventory);
     let callback_scan = Rc::clone(&port_scan);
+    let callback_unit_preferences = Rc::clone(&unit_preferences);
     ui.on_probe_adapter(move || {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -1212,12 +4897,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &session,
             callback_prepared.borrow().is_some(),
             ui.get_demo_active(),
-            has_port_targets(&callback_inventory.borrow()),
-            callback_scan.borrow().is_some(),
-            !smoke,
+            native_view_options(
+                &callback_inventory.borrow(),
+                callback_scan.borrow().is_some(),
+                !smoke,
+            ),
+            callback_unit_preferences.get(),
         );
         if let Some(error) = error {
-            ui.set_native_status(error.into());
+            show_native_notice(&ui, error);
         }
     });
 
@@ -1226,6 +4914,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let callback_prepared = Rc::clone(&prepared_target);
     let callback_inventory = Rc::clone(&port_inventory);
     let callback_scan = Rc::clone(&port_scan);
+    let callback_unit_preferences = Rc::clone(&unit_preferences);
     ui.on_read_live(move |index| {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -1245,12 +4934,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &session,
             callback_prepared.borrow().is_some(),
             ui.get_demo_active(),
-            has_port_targets(&callback_inventory.borrow()),
-            callback_scan.borrow().is_some(),
-            !smoke,
+            native_view_options(
+                &callback_inventory.borrow(),
+                callback_scan.borrow().is_some(),
+                !smoke,
+            ),
+            callback_unit_preferences.get(),
         );
         if let Some(error) = error {
-            ui.set_native_status(error.into());
+            show_native_notice(&ui, error);
         }
     });
 
@@ -1259,6 +4951,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let callback_prepared = Rc::clone(&prepared_target);
     let callback_inventory = Rc::clone(&port_inventory);
     let callback_scan = Rc::clone(&port_scan);
+    let callback_unit_preferences = Rc::clone(&unit_preferences);
     ui.on_read_dtcs(move |index| {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -1274,12 +4967,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &session,
             callback_prepared.borrow().is_some(),
             ui.get_demo_active(),
-            has_port_targets(&callback_inventory.borrow()),
-            callback_scan.borrow().is_some(),
-            !smoke,
+            native_view_options(
+                &callback_inventory.borrow(),
+                callback_scan.borrow().is_some(),
+                !smoke,
+            ),
+            callback_unit_preferences.get(),
         );
         if let Some(error) = error {
-            ui.set_native_status(error.into());
+            show_native_notice(&ui, error);
         }
     });
 
@@ -1288,6 +4984,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let callback_prepared = Rc::clone(&prepared_target);
     let callback_inventory = Rc::clone(&port_inventory);
     let callback_scan = Rc::clone(&port_scan);
+    let callback_unit_preferences = Rc::clone(&unit_preferences);
     ui.on_read_readiness(move || {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -1299,12 +4996,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &session,
             callback_prepared.borrow().is_some(),
             ui.get_demo_active(),
-            has_port_targets(&callback_inventory.borrow()),
-            callback_scan.borrow().is_some(),
-            !smoke,
+            native_view_options(
+                &callback_inventory.borrow(),
+                callback_scan.borrow().is_some(),
+                !smoke,
+            ),
+            callback_unit_preferences.get(),
         );
         if let Some(error) = error {
-            ui.set_native_status(error.into());
+            show_native_notice(&ui, error);
         }
     });
 
@@ -1313,6 +5013,96 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let callback_prepared = Rc::clone(&prepared_target);
     let callback_inventory = Rc::clone(&port_inventory);
     let callback_scan = Rc::clone(&port_scan);
+    let callback_unit_preferences = Rc::clone(&unit_preferences);
+    ui.on_read_vin(move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        let mut session = callback_session.borrow_mut();
+        let error = session.read_vin().err().map(session_error_status);
+        render_native_session(
+            &ui,
+            &session,
+            callback_prepared.borrow().is_some(),
+            ui.get_demo_active(),
+            native_view_options(
+                &callback_inventory.borrow(),
+                callback_scan.borrow().is_some(),
+                !smoke,
+            ),
+            callback_unit_preferences.get(),
+        );
+        if let Some(error) = error {
+            show_native_notice(&ui, error);
+        }
+    });
+
+    let weak = ui.as_weak();
+    let callback_session = Rc::clone(&native_session);
+    let callback_prepared = Rc::clone(&prepared_target);
+    let callback_inventory = Rc::clone(&port_inventory);
+    let callback_scan = Rc::clone(&port_scan);
+    let callback_unit_preferences = Rc::clone(&unit_preferences);
+    ui.on_read_custom_pid(
+        move |name, did, data_length, equation, unit_index, source| {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            let definition = data_length
+                .as_str()
+                .parse::<u8>()
+                .map_err(|_| CustomPidDefinitionError::DataLength)
+                .and_then(|data_length| {
+                    let unit =
+                        custom_pid_unit_at(unit_index).ok_or(CustomPidDefinitionError::Unit)?;
+                    CustomPidDefinition::new(
+                        name.as_str(),
+                        did.as_str(),
+                        data_length,
+                        equation.as_str(),
+                        unit,
+                        source.as_str(),
+                    )
+                });
+
+            let mut session = callback_session.borrow_mut();
+            let error = match definition {
+                Ok(definition) => {
+                    ui.set_custom_pid_input_status_key(CustomPidInputStatus::None);
+                    session
+                        .read_custom_pid(definition)
+                        .err()
+                        .map(session_error_status)
+                }
+                Err(error) => {
+                    ui.set_custom_pid_input_status_key(custom_pid_input_status(error));
+                    None
+                }
+            };
+            render_native_session(
+                &ui,
+                &session,
+                callback_prepared.borrow().is_some(),
+                ui.get_demo_active(),
+                native_view_options(
+                    &callback_inventory.borrow(),
+                    callback_scan.borrow().is_some(),
+                    !smoke,
+                ),
+                callback_unit_preferences.get(),
+            );
+            if let Some(error) = error {
+                ui.set_native_status_key(error);
+            }
+        },
+    );
+
+    let weak = ui.as_weak();
+    let callback_session = Rc::clone(&native_session);
+    let callback_prepared = Rc::clone(&prepared_target);
+    let callback_inventory = Rc::clone(&port_inventory);
+    let callback_scan = Rc::clone(&port_scan);
+    let callback_unit_preferences = Rc::clone(&unit_preferences);
     ui.on_disconnect_adapter(move || {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -1324,12 +5114,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &session,
             callback_prepared.borrow().is_some(),
             ui.get_demo_active(),
-            has_port_targets(&callback_inventory.borrow()),
-            callback_scan.borrow().is_some(),
-            !smoke,
+            native_view_options(
+                &callback_inventory.borrow(),
+                callback_scan.borrow().is_some(),
+                !smoke,
+            ),
+            callback_unit_preferences.get(),
         );
         if let Some(error) = error {
-            ui.set_native_status(error.into());
+            show_native_notice(&ui, error);
         }
     });
 
@@ -1338,6 +5131,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let callback_prepared = Rc::clone(&prepared_target);
     let callback_inventory = Rc::clone(&port_inventory);
     let callback_scan = Rc::clone(&port_scan);
+    let callback_unit_preferences = Rc::clone(&unit_preferences);
     ui.on_cancel_operation(move || {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -1349,12 +5143,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &session,
             callback_prepared.borrow().is_some(),
             ui.get_demo_active(),
-            has_port_targets(&callback_inventory.borrow()),
-            callback_scan.borrow().is_some(),
-            !smoke,
+            native_view_options(
+                &callback_inventory.borrow(),
+                callback_scan.borrow().is_some(),
+                !smoke,
+            ),
+            callback_unit_preferences.get(),
         );
         if let Some(error) = error {
-            ui.set_native_status(error.into());
+            show_native_notice(&ui, error);
         }
     });
 
@@ -1368,14 +5165,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut worker_slot = callback_worker.borrow_mut();
             if state.is_active() {
                 state.stop();
-                ui.set_demo_status(stopped_demo_feedback(worker_slot.is_some()).into());
+                ui.set_demo_status_key(stopped_demo_feedback(worker_slot.is_some()));
             } else if !callback_session.borrow().can_connect() {
-                ui.set_demo_status("Disconnect the adapter before starting synthetic demo".into());
+                ui.set_demo_status_key(UiStatus::DemoDisconnectFirst);
             } else if worker_slot.is_some() {
                 if state.start() {
                     request_demo_sample(&ui, &mut state, &mut worker_slot);
                 } else {
-                    ui.set_demo_status("Could not start demo session".into());
+                    ui.set_demo_status_key(UiStatus::DemoStartFailed);
                 }
             }
             render_session(&ui, &state);
@@ -1393,6 +5190,48 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
+    let vehicle_scan = Rc::new(RefCell::new(VehicleScan::default()));
+    let cache_rows = Rc::new(RefCell::new(Vec::<OemRow>::new()));
+    let cache_path = runtime_paths.app_data_dir().join("capability-cache.json");
+    let weak = ui.as_weak();
+    let callback_cache_path = cache_path.clone();
+    let callback_cache_rows = Rc::clone(&cache_rows);
+    ui.on_forget_capabilities(move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        let status = match CapabilityCache::default().save(&callback_cache_path) {
+            Ok(()) => {
+                callback_cache_rows.borrow_mut().clear();
+                ForgetStatus::Forgotten
+            }
+            Err(_) => ForgetStatus::Failed,
+        };
+        ui.set_forget_status(status);
+    });
+    // Profile names need no definition files; reads stay disabled either way.
+    let built_in_package = OemPackage::new(BUILT_IN_REGISTRY, Vec::new()).ok();
+    let weak = ui.as_weak();
+    let callback_session = Rc::clone(&native_session);
+    let callback_vehicle_scan = Rc::clone(&vehicle_scan);
+    let callback_cache_rows = Rc::clone(&cache_rows);
+    ui.on_scan_vehicle(move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        let mut scan = callback_vehicle_scan.borrow_mut();
+        let result = scan.start(&mut callback_session.borrow_mut(), Instant::now());
+        match result {
+            Ok(()) => {
+                // Never show the memory comparison of a previous vehicle.
+                callback_cache_rows.borrow_mut().clear();
+                ui.set_forget_status(ForgetStatus::None);
+                clear_scan_display(&ui, VehicleScanStatus::Running);
+            }
+            Err(error) => ui.set_native_status_key(session_error_status(error)),
+        }
+    });
+
     let timer = Timer::default();
     let weak = ui.as_weak();
     let timer_state = Rc::clone(&state);
@@ -1401,7 +5240,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let timer_inventory = Rc::clone(&port_inventory);
     let timer_prepared = Rc::clone(&prepared_target);
     let timer_native = Rc::clone(&native_session);
+    let timer_unit_preferences = Rc::clone(&unit_preferences);
+    let timer_replay = Rc::clone(&replay_worker);
     let mut last_age_refresh = Instant::now();
+    let mut last_scan_refresh = last_age_refresh;
     timer.start(TimerMode::Repeated, Duration::from_millis(50), move || {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -1415,6 +5257,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     scan_changed = true;
                     match result {
                         Ok(inventory) => {
+                            let port_count = inventory.names().len();
+                            let port_count = i32::try_from(port_count).unwrap_or(i32::MAX);
                             let names: Vec<SharedString> = inventory
                                 .names()
                                 .iter()
@@ -1423,16 +5267,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             ui.set_selection_available(!names.is_empty() && !smoke);
                             ui.set_port_names(ModelRc::new(VecModel::from(names)));
                             ui.set_port_index(-1);
-                            ui.set_port_status(format_names(inventory.names()).into());
+                            ui.set_port_count(port_count);
+                            ui.set_port_detail(format_names(inventory.names()).into());
+                            ui.set_port_status_key(if port_count == 0 {
+                                UiStatus::PortNoResults
+                            } else {
+                                UiStatus::PortScanComplete
+                            });
                             *timer_inventory.borrow_mut() = Some(inventory);
                         }
-                        Err(message) => {
+                        Err(error) => {
                             ui.set_selection_available(false);
-                            ui.set_port_status(message.into());
+                            ui.set_port_status_key(match error {
+                                PortScanError::EnumerationFailed => UiStatus::PortEnumerationFailed,
+                                PortScanError::WorkerUnavailable => UiStatus::PortWorkerUnavailable,
+                            });
                         }
                     }
                     ui.set_port_scan_available(!smoke);
                 }
+            }
+        }
+        {
+            let mut replay_slot = timer_replay.borrow_mut();
+            if let Some(replay) = replay_slot.as_mut() {
+                if let Some(event) = replay.poll() {
+                    render_replay_event(&ui, event, &imported_entries);
+                }
+                ui.set_recording_import_available(!smoke && replay.can_replace());
+            } else {
+                ui.set_recording_import_available(!smoke);
             }
         }
         let mut state = timer_state.borrow_mut();
@@ -1446,14 +5310,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 WorkerEvent::Disconnected => {
                     worker_slot.take();
                     ui.set_demo_available(false);
-                    ui.set_demo_status("Demo worker unavailable".into());
+                    ui.set_demo_status_key(UiStatus::DemoWorkerUnavailable);
                     changed = true;
                 }
             }
         }
         if changed {
             if worker_slot.is_some() {
-                ui.set_demo_status("".into());
+                ui.set_demo_status_key(UiStatus::None);
             }
             render_session(&ui, &state);
         }
@@ -1462,6 +5326,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         let now = Instant::now();
         let native_changed = timer_native.borrow_mut().poll();
+        // F23.01: the connection itself can start the identification. The
+        // notice is only set when a connection completes, so this runs once.
+        let just_connected = native_changed
+            && timer_native.borrow().notice() == DiagnosticSessionNotice::ConnectedNeedsProbe;
+        if just_connected && vehicle_scan.borrow().state() != ScanState::Running {
+            *vehicle_scan.borrow_mut() = VehicleScan::default();
+            cache_rows.borrow_mut().clear();
+            ui.set_forget_status(ForgetStatus::None);
+            clear_scan_display(&ui, VehicleScanStatus::None);
+        }
+        if just_connected
+            && ui.get_identify_after_connect()
+            && vehicle_scan.borrow().state() != ScanState::Running
+        {
+            let started = vehicle_scan
+                .borrow_mut()
+                .start(&mut timer_native.borrow_mut(), now);
+            if started.is_ok() {
+                cache_rows.borrow_mut().clear();
+                ui.set_forget_status(ForgetStatus::None);
+                clear_scan_display(&ui, VehicleScanStatus::Running);
+            }
+        }
+        let scan_advanced = vehicle_scan
+            .borrow_mut()
+            .advance(&mut timer_native.borrow_mut(), now);
+        if scan_advanced
+            && vehicle_scan.borrow().state() == ScanState::Complete
+            && ui.get_remember_capabilities()
+        {
+            let package = oem_package.borrow();
+            let package = package.as_ref().or(built_in_package.as_ref());
+            ui.set_forget_status(ForgetStatus::None);
+            *cache_rows.borrow_mut() =
+                remember_capabilities(&vehicle_scan.borrow(), package, &cache_path);
+        }
         let age_refresh_due = {
             let session = timer_native.borrow();
             (session.capabilities().is_some()
@@ -1469,7 +5369,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 || session.dtc_read().is_some())
                 && now.saturating_duration_since(last_age_refresh) >= Duration::from_secs(1)
         };
-        if native_changed || scan_changed || age_refresh_due {
+        let scan_age_due = vehicle_scan.borrow().report().updated_at.is_some()
+            && now.saturating_duration_since(last_scan_refresh) >= Duration::from_secs(1);
+        if scan_advanced || scan_age_due {
+            render_vehicle_scan(
+                &ui,
+                &vehicle_scan.borrow(),
+                oem_package.borrow().as_ref().or(built_in_package.as_ref()),
+                &cache_rows.borrow(),
+                timer_unit_preferences.get(),
+            );
+            last_scan_refresh = now;
+        }
+        if native_changed || scan_advanced || scan_changed || age_refresh_due {
             let session = timer_native.borrow();
             let inventory = timer_inventory.borrow();
             render_native_session(
@@ -1477,46 +5389,43 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 &session,
                 timer_prepared.borrow().is_some(),
                 ui.get_demo_active(),
-                inventory
-                    .as_ref()
-                    .is_some_and(|inventory| !inventory.names().is_empty()),
-                timer_scan.borrow().is_some(),
-                !smoke,
+                native_view_options(&inventory, timer_scan.borrow().is_some(), !smoke),
+                timer_unit_preferences.get(),
             );
             last_age_refresh = now;
         }
         if timer_native.borrow().close_ready() && slint::quit_event_loop().is_err() {
-            ui.set_native_status("Worker stopped; retrying desktop shutdown safely…".into());
+            show_native_notice(&ui, UiStatus::NativeShutdownRetrying);
         }
     });
 
     let close_session = Rc::clone(&native_session);
+    let close_replay = Rc::clone(&replay_worker);
     let close_weak = ui.as_weak();
     ui.window().on_close_requested(move || {
+        close_replay.borrow_mut().take();
         let mut session = close_session.borrow_mut();
-        session.begin_shutdown();
-        if session.close_ready() {
-            slint::CloseRequestResponse::HideWindow
-        } else {
+        if let Some(status) = begin_native_shutdown(&mut session) {
             if let Some(ui) = close_weak.upgrade() {
-                ui.set_native_status(
-                    "Stopping the native worker before closing; please wait…".into(),
-                );
+                status.apply(&ui);
             }
             slint::CloseRequestResponse::KeepWindowShown
+        } else {
+            slint::CloseRequestResponse::HideWindow
         }
     });
 
     let smoke_timer = Timer::default();
     let smoke_passed = Rc::new(Cell::new(false));
     if smoke {
-        start_window_smoke(&ui, &smoke_timer, Rc::clone(&smoke_passed))?;
+        start_window_smoke(&ui, &smoke_timer, Rc::clone(&smoke_passed), runtime_paths)?;
     }
     let result = ui.run();
     smoke_timer.stop();
     timer.stop();
     port_scan.borrow_mut().take();
     state.borrow_mut().stop();
+    replay_worker.borrow_mut().take();
     drop(worker.borrow_mut().take());
     thread
         .join()
@@ -1527,69 +5436,291 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err(std::io::Error::other("Native window smoke check failed").into());
         }
         println!(
-            "Native window smoke passed: offline diagnostic worker, startup, repeat, cancellation, restart, staleness and shutdown"
+            "Native window smoke passed: disconnected probe/live/DTC/VIN guards, startup, repeat, cancellation, restart, staleness and shutdown"
         );
     }
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-support"))]
 mod core_boundary_tests {
     use super::*;
     use crate::session::Observation;
+    use obdium::adapter_discovery::ConnectionTarget;
+    use obdium::diagnostic_session::DiagnosticSessionTestWorker;
+    use obdium::diagnostic_worker::{CapabilitySnapshot, DiagnosticCompletion, SubmitError};
+    use obdium::live_data::LiveReadError;
     use obdium::scalar::{Scalar, Unit};
+    use std::collections::VecDeque;
+    use std::io;
+
+    #[derive(Default)]
+    struct FailureSessionWorkerState {
+        sequence: u64,
+        submitted_requests: usize,
+        completions: VecDeque<DiagnosticCompletion>,
+        shutdown_requested: bool,
+        shutdown_complete: bool,
+    }
+
+    struct FailureSessionWorker(Rc<RefCell<FailureSessionWorkerState>>);
+
+    impl DiagnosticSessionTestWorker for FailureSessionWorker {
+        fn submit(&mut self, _request: DiagnosticRequest) -> Result<u64, SubmitError> {
+            let mut state = self.0.borrow_mut();
+            state.sequence = state
+                .sequence
+                .checked_add(1)
+                .ok_or(SubmitError::Exhausted)?;
+            state.submitted_requests += 1;
+            Ok(state.sequence)
+        }
+
+        fn poll(&mut self) -> Result<Option<DiagnosticCompletion>, SubmitError> {
+            Ok(self.0.borrow_mut().completions.pop_front())
+        }
+
+        fn begin_shutdown(&mut self) {
+            self.0.borrow_mut().shutdown_requested = true;
+        }
+
+        fn poll_shutdown(&mut self) -> io::Result<bool> {
+            Ok(self.0.borrow().shutdown_complete)
+        }
+    }
+
+    fn queue_session_result(
+        state: &Rc<RefCell<FailureSessionWorkerState>>,
+        result: DiagnosticResult,
+    ) {
+        let mut state = state.borrow_mut();
+        let sequence = state.sequence;
+        let now = Instant::now();
+        state.completions.push_back(DiagnosticCompletion {
+            sequence,
+            started: now,
+            finished: now,
+            result,
+        });
+    }
+
+    fn new_failure_session() -> (
+        DiagnosticSession,
+        Rc<RefCell<FailureSessionWorkerState>>,
+        ConnectionTarget,
+    ) {
+        let state = Rc::new(RefCell::new(FailureSessionWorkerState::default()));
+        let factory_state = Rc::clone(&state);
+        let session = DiagnosticSession::with_test_worker_factory(move || {
+            Ok(Box::new(FailureSessionWorker(Rc::clone(&factory_state))))
+        });
+        let target = ConnectionTarget::test_fixture().expect("synthetic connection target");
+
+        (session, state, target)
+    }
 
     #[test]
-    fn failure_status_never_claims_a_closed_session_before_shutdown() {
-        let closing_failures = [
-            DiagnosticSessionFailure::TransportFailure,
-            DiagnosticSessionFailure::TimedOut,
-            DiagnosticSessionFailure::WorkerBusy,
-            DiagnosticSessionFailure::StaleResponse,
-        ];
-        for failure in closing_failures {
-            let closing = failure_status(failure, false);
-            assert!(
-                !closing.to_lowercase().contains("closed"),
-                "{failure:?} claimed closure during cleanup: {closing}"
-            );
-            assert!(
-                closing.ends_with("Closing the adapter session…"),
-                "{closing}"
-            );
-            let closed = failure_status(failure, true);
-            assert!(closed.ends_with("Session closed."), "{closed}");
+    fn initialization_fault_survives_generic_connection_failure() {
+        let (mut session, state, target) = new_failure_session();
+        session.connect(target).expect("connect request");
+        let fault = obdium::adapter_connection::AdapterConnectionError::Initialization(
+            obdium::obd::Error::AdapterBufferFull,
+        );
+        queue_session_result(&state, DiagnosticResult::Connect(Err(fault)));
+        assert!(session.poll());
+        let closing = native_presentation(&session);
+        assert_eq!(closing.status, UiStatus::NativeFailureConnection);
+        assert_eq!(closing.cleanup, CleanupPhase::Disconnecting);
+        queue_session_result(&state, DiagnosticResult::Disconnected);
+        assert!(session.poll());
+        let closed = native_presentation(&session);
+        assert_eq!(closed.status, UiStatus::NativeAdapterBufferFull);
+        assert_eq!(closed.cleanup, CleanupPhase::None);
+        assert_eq!(state.borrow().submitted_requests, 2);
+    }
+
+    #[test]
+    fn adapter_fault_replaces_generic_error_only_after_disconnect() {
+        let (mut session, state, target) = new_failure_session();
+        session.connect(target).expect("connect request");
+        queue_session_result(&state, DiagnosticResult::Connect(Ok(())));
+        assert!(session.poll());
+        session.probe().expect("probe");
+        queue_session_result(
+            &state,
+            DiagnosticResult::Probe(Err(NativeReadError::Transport(
+                obdium::obd::Error::AdapterCanError,
+            ))),
+        );
+        assert!(session.poll());
+        let closing = native_presentation(&session);
+        assert_eq!(closing.status, UiStatus::NativeFailureTransport);
+        assert_eq!(closing.cleanup, CleanupPhase::Disconnecting);
+        queue_session_result(&state, DiagnosticResult::Disconnected);
+        assert!(session.poll());
+        let closed = native_presentation(&session);
+        assert_eq!(closed.status, UiStatus::NativeAdapterCanError);
+        assert_eq!(closed.cleanup, CleanupPhase::None);
+        assert_eq!(state.borrow().submitted_requests, 3);
+    }
+
+    fn failure_session_waiting_for_disconnect() -> (
+        DiagnosticSession,
+        Rc<RefCell<FailureSessionWorkerState>>,
+        ConnectionTarget,
+    ) {
+        let (mut session, state, target) = new_failure_session();
+        session.connect(target.clone()).expect("connect request");
+        queue_session_result(&state, DiagnosticResult::Connect(Ok(())));
+        assert!(session.poll());
+
+        session.probe().expect("capability probe");
+        let capabilities =
+            CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 18 00 00")
+                .expect("synthetic CAN capability evidence");
+        queue_session_result(&state, DiagnosticResult::Probe(Ok(capabilities)));
+        assert!(session.poll());
+        assert!(session.can_read_live(LivePid::EngineSpeed));
+
+        session
+            .read_live(LivePid::EngineSpeed)
+            .expect("explicit live read");
+        queue_session_result(
+            &state,
+            DiagnosticResult::Live(Err(NativeReadError::Live(
+                LiveReadError::NegativeResponse {
+                    source_ecu: obdium::pid_support::EcuSource::Can11(0x7E8),
+                    code: 0x12,
+                },
+            ))),
+        );
+        assert!(session.poll());
+        assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnecting);
+        assert_eq!(session.notice(), DiagnosticSessionNotice::CleaningUp);
+        assert_eq!(
+            session.failure(),
+            Some(DiagnosticSessionFailure::NegativeResponse {
+                source: obdium::pid_support::EcuSource::Can11(0x7E8),
+                code: 0x12,
+            })
+        );
+        (session, state, target)
+    }
+
+    #[test]
+    fn failure_cause_formatting_does_not_decide_cleanup_state() {
+        for (failure, key) in [
+            (
+                DiagnosticSessionFailure::TransportFailure,
+                UiStatus::NativeFailureTransport,
+            ),
+            (
+                DiagnosticSessionFailure::TimedOut,
+                UiStatus::NativeFailureTimedOut,
+            ),
+            (
+                DiagnosticSessionFailure::WorkerBusy,
+                UiStatus::NativeFailureWorkerBusy,
+            ),
+            (
+                DiagnosticSessionFailure::StaleResponse,
+                UiStatus::NativeFailureStaleResponse,
+            ),
+        ] {
+            let (cause, source, code, expected) = native_failure_status(failure);
+            assert_eq!(cause, key);
+            assert!(source.is_empty() && code.is_empty() && expected.is_empty());
         }
+    }
+
+    fn assert_negative_response(value: &NativePresentation, phase: CleanupPhase) {
+        assert_eq!(value.status, UiStatus::NativeFailureNegativeResponse);
+        assert_eq!(value.source, "CAN 7E8");
+        assert_eq!(value.code, "0x12");
+        assert!(value.expected.is_empty());
+        assert_eq!(value.cleanup, phase);
+    }
+
+    #[test]
+    fn native_failure_presentation_tracks_disconnect_completion_and_reconnect_gate() {
+        let (mut session, state, target) = failure_session_waiting_for_disconnect();
+        let closing = native_presentation(&session);
+        assert_negative_response(&closing, CleanupPhase::Disconnecting);
+        assert!(!session.can_connect());
+
+        let requests_before_reconnect = state.borrow().submitted_requests;
+        assert_eq!(
+            session.connect(target.clone()),
+            Err(DiagnosticSessionError::InvalidState)
+        );
+        assert_eq!(state.borrow().submitted_requests, requests_before_reconnect);
+
+        queue_session_result(&state, DiagnosticResult::Disconnected);
+        assert!(session.poll());
+        assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
+        assert!(session.can_connect());
+        let closed = native_presentation(&session);
+        assert_negative_response(&closed, CleanupPhase::Closed);
+    }
+
+    #[test]
+    fn native_failure_presentation_survives_pending_shutdown_until_worker_stops() {
+        let (mut session, state, target) = failure_session_waiting_for_disconnect();
+        let close_status = begin_native_shutdown(&mut session)
+            .expect("window close remains pending until worker shutdown completes");
+
+        assert_eq!(session.phase(), DiagnosticSessionPhase::Stopping);
+        assert!(state.borrow().shutdown_requested);
+        assert!(!session.can_connect());
+        assert!(!session.close_ready());
+        assert_eq!(
+            session.connect(target),
+            Err(DiagnosticSessionError::InvalidState)
+        );
+
+        let closing = close_status;
+        assert_negative_response(&closing, CleanupPhase::Stopping);
+        assert!(!session.poll());
+        assert_eq!(native_presentation(&session), closing);
+        assert!(!session.close_ready());
+
+        state.borrow_mut().shutdown_complete = true;
+        assert!(session.poll());
+        assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
+        assert!(session.close_ready());
+        assert!(!session.can_connect());
+        let closed = native_presentation(&session);
+        assert_negative_response(&closed, CleanupPhase::Closed);
     }
 
     #[test]
     fn demo_feedback_does_not_claim_connection_or_sample_success() {
         assert_eq!(
             dispatch_feedback(&Dispatch::Submitted),
-            Some("Sample requested")
+            Some(UiStatus::DemoSampleRequested)
         );
         assert_eq!(dispatch_feedback(&Dispatch::NotReady), None);
         assert_eq!(
             dispatch_feedback(&Dispatch::Busy),
-            Some("Demo worker busy; request again")
+            Some(UiStatus::DemoWorkerBusy)
         );
         assert_eq!(
             dispatch_feedback(&Dispatch::Disconnected),
-            Some("Demo worker unavailable")
+            Some(UiStatus::DemoWorkerUnavailable)
         );
         assert_eq!(
             dispatch_feedback(&Dispatch::RequestFailed),
-            Some("Could not start sample request")
+            Some(UiStatus::DemoSampleFailed)
         );
-        assert_eq!(stopped_demo_feedback(true), "Demo stopped");
+        assert_eq!(stopped_demo_feedback(true), UiStatus::DemoStopped);
         let unavailable = stopped_demo_feedback(false);
-        assert_eq!(unavailable, "Demo worker unavailable");
+        assert_eq!(unavailable, UiStatus::DemoWorkerUnavailable);
     }
 
     #[test]
     fn linked_core_constructor_stays_disconnected() {
         let core = OBD::new();
-        assert_eq!(core_status(&core), "Core: initialized, disconnected");
+        assert_eq!(core_status(&core), UiStatus::CoreDisconnected);
         assert_eq!(core.serial_port_name(), None);
     }
 

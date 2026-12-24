@@ -1,5 +1,7 @@
 # F10.01–03 / F23.04 — OBDb offline command importer
 
+[Português (Portugal)](2026-12-03-obdb-offline-command.pt-PT.md)
+
 Status: IN_PROGRESS (partial; #161, #24, #33). Stacked on #153, not live support. No change to canonical roadmap state until coordinated integration.
 
 ## Source review (2026-12-03)
@@ -14,7 +16,6 @@ Status: IN_PROGRESS (partial; #161, #24, #33). Stacked on #153, not live support
 Strict selected-command JSON only, explicit 11-bit source/target identifiers, one read-only UDS DID, byte-aligned 8/16/24/32-bit fields (signed width limited by #153 to 8/16 bits), independent exact response length, bounded metadata and source-correlated decode. Reuse ReadProfile for raw integer, identity, response length and negative status. Preserve source-specific scale order and unit token; no clamping. Unsupported fields including year filters, extra session commands, polling options and partial bitfields fail closed. No extraction from full signalset yet, no claim of license or exact identity, no transport or scheduling. CAN identifier is supplied by caller, not proof of actual source. Synthetic fixtures only. Next: whole-file context and version/filter validation, source provenance and exact ECU variant match, further bit/signed/null/enum semantics only with verified fixtures, then port to canonical native core as F22 integration permits.
 
 No local official Rust toolchain or vehicle used, no RED/GREEN claimed. Hosted Rustfmt/Clippy/tests and independent review required. No merge to main or bypass of #153/#155. Rollback by reverting the isolated importer and registration commits.
-
 
 ## Follow-up — bounded full signalset envelope and multibrand survey
 
