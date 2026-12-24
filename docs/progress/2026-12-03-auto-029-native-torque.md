@@ -30,3 +30,7 @@ O teste/build completo do pacote Tauri e a execução Linux não foram feitos lo
 ## Trabalho restante
 
 O serviço e a UI nativos ainda precisam de dispatch explícito e seguro, propriedade da ECU/sessão, controlo de atualidade, apresentação localizada e acessível, e regressões antes de exporem qualquer valor de torque. A correlação do torque de referência não está implementada. Mode 02 continua bloqueado até existirem especificações autorizadas ou fixtures verificadas. Esta fatia não faz cutover, não remove Tauri e não representa aceitação física nem conclusão da migração.
+
+## Reprodução em 24 de dezembro de 2026
+
+A validação dos PID 61–64 começa antes da conversão. O leitor de resposta única rejeita fragmentos de várias ECU, comprimentos incorretos e identificadores divergentes. Uma recusa mantém a origem e o NRC. As regressões torque_replay usam apenas dados sintéticos e verificam a leitura seguinte. Sem novos pedidos ao veículo. As limitações de compatibilidade e das escalas originais mantêm-se.
