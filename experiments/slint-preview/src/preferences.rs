@@ -257,24 +257,24 @@ impl ExportedPreferences {
         preferences
     }
 
-    pub(crate) fn summary(&self) -> String {
+    pub(crate) fn summary(&self) -> crate::PreferenceSummary {
         let settings = &self.settings;
         let units = &settings.unit_preferences;
-        format!(
-            "Saved preference snapshot.\nDiagnostics: save DTCs {}; automatic code checks {}. Notifications hidden {}; partial VIN shown {}; delete logs on exit {}.\nUnits: speed {}; distance {}; temperature {}; torque {}; pressure {}; flow rate {}.\nSpeed and temperature units apply to native values and charts. Other imported settings remain informational. Legacy auto-connect requested: {}; native auto-connect remains disabled. Connection settings are stored locally; the serial port is hidden.",
-            enabled_label(settings.save_dtcs),
-            enabled_label(settings.auto_check_codes),
-            enabled_label(settings.hide_notifications),
-            enabled_label(settings.show_partial_vin),
-            enabled_label(settings.delete_logs_on_exit),
-            units.speed.label(),
-            units.distance.label(),
-            units.temperature.label(),
-            units.torque.label(),
-            units.pressure.label(),
-            units.flow_rate.label(),
-            if settings.auto_connect { "yes" } else { "no" },
-        )
+        crate::PreferenceSummary {
+            loaded: true,
+            save_dtcs: settings.save_dtcs,
+            auto_check_codes: settings.auto_check_codes,
+            hide_notifications: settings.hide_notifications,
+            show_partial_vin: settings.show_partial_vin,
+            delete_logs_on_exit: settings.delete_logs_on_exit,
+            auto_connect: settings.auto_connect,
+            speed: units.speed.label().into(),
+            distance: units.distance.label().into(),
+            temperature: units.temperature.label().into(),
+            torque: units.torque.label().into(),
+            pressure: units.pressure.label().into(),
+            flow_rate: units.flow_rate.label().into(),
+        }
     }
 }
 
@@ -346,14 +346,6 @@ impl LegacyFlowRateUnit {
             Self::LitresPerHour => "L/h",
             Self::GallonsPerHour => "gal/h",
         }
-    }
-}
-
-fn enabled_label(enabled: bool) -> &'static str {
-    if enabled {
-        "on"
-    } else {
-        "off"
     }
 }
 
@@ -478,7 +470,12 @@ impl PreferencesStore {
         let backup_path = self.config_directory.join(BACKUP_FILE);
         let current = read_optional_regular_file(&current_path)?;
         if let Some(bytes) = current.as_deref() {
-            ExportedPreferences::parse(bytes).map_err(|_| PreferencesError::CorruptSavedState)?;
+            let saved = ExportedPreferences::parse(bytes)
+                .map_err(|_| PreferencesError::CorruptSavedState)?;
+            // Rotating an unchanged snapshot would discard the last distinct backup.
+            if &saved == preferences {
+                return Ok(());
+            }
         }
         let bytes = serde_json::to_vec_pretty(preferences).map_err(|_| PreferencesError::Write)?;
         if bytes.len() as u64 > MAX_PREFERENCES_BYTES {
@@ -837,12 +834,20 @@ mod tests {
     fn imports_allowlisted_preferences_and_hides_serial_port_in_summary() {
         let preferences = exported_settings();
         let summary = preferences.summary();
-        assert!(summary.contains("mph"));
-        assert!(summary.contains("PSI"));
-        assert!(summary.contains("Speed and temperature units apply to native values and charts"));
-        assert!(summary.contains("native auto-connect remains disabled"));
-        assert!(summary.contains("automatic code checks off"));
-        assert!(!summary.contains("COM4"));
+        assert!(summary.loaded && summary.save_dtcs && summary.auto_connect);
+        assert!(!summary.auto_check_codes);
+        assert_eq!(summary.speed.as_str(), "mph");
+        assert_eq!(summary.pressure.as_str(), "PSI");
+        for label in [
+            summary.speed,
+            summary.distance,
+            summary.temperature,
+            summary.torque,
+            summary.pressure,
+            summary.flow_rate,
+        ] {
+            assert!(!label.contains("COM4"));
+        }
     }
 
     #[test]
@@ -1068,6 +1073,23 @@ mod tests {
             store(&directory).load().expect("load saved state"),
             Some(imported)
         );
+    }
+
+    #[test]
+    fn reimporting_equivalent_preferences_preserves_the_last_distinct_backup() {
+        let directory = TestDirectory::new();
+        let store = store(&directory);
+        let path = directory.0.join("legacy.json");
+        let first = exported_settings();
+        let mut second = first.clone();
+        second.settings.auto_connect = !first.settings.auto_connect;
+        for snapshot in [&first, &second, &second] {
+            fs::write(&path, serde_json::to_vec(snapshot).expect("encode")).expect("write export");
+            assert_eq!(store.import_file(&path).as_ref(), Ok(snapshot));
+        }
+        assert_eq!(store.load(), Ok(Some(second.clone())));
+        assert_eq!(store.restore_backup(), Ok(first));
+        assert_eq!(store.restore_backup(), Ok(second));
     }
 
     #[test]

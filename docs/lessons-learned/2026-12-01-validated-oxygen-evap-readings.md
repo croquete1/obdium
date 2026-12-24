@@ -1,5 +1,7 @@
 # Narrowband oxygen readings — 2026-12-19
 
+[Português (Portugal)](2026-12-01-validated-oxygen-evap-readings.pt-PT.md)
+
 Part of #21 / #33, AUTO-012. The correction is ported into the canonical `backend/core` PID module while synchronizing PR #95 with current `main`.
 
 Sources: [J1979 PID listing](https://www.dashlogic.com/docs/technical/obdii_pids), [CSS Electronics PID table](https://www.csselectronics.com/pages/obd2-pid-table-on-board-diagnostics-j1979). Synthetic regression fixtures only; no third-party code or vehicle data.

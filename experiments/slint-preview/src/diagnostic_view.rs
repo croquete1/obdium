@@ -1,8 +1,8 @@
 //! Diagnostic presentation independent of serial access and Slint widgets.
 //! The preview only renders explicitly labelled synthetic fixtures.
 
-use crate::ports::protocol_label;
 use obdium::adapter_connection::DtcRead;
+use obdium::custom_pid::{CustomPidEcuStatus, CustomPidRead};
 use obdium::diagnostic_worker::CapabilitySnapshot;
 use obdium::dtc_transaction::{decode_elm_dtc_transaction, DtcService};
 use obdium::isotp::CanId;
@@ -49,8 +49,7 @@ pub(crate) enum CapabilitySupportStatus {
 pub(crate) struct CapabilityDetailRow {
     pub kind: CapabilityDetailKind,
     pub source: String,
-    pub protocol_number: String,
-    pub protocol_name: String,
+    pub protocol_number: i32,
     pub pid: CapabilityPidName,
     pub status: CapabilitySupportStatus,
 }
@@ -61,12 +60,82 @@ pub(crate) struct CapabilitySupportRow {
     pub status: CapabilitySupportStatus,
 }
 
+pub(crate) fn can_source(id: CanId) -> EcuSource {
+    match id {
+        CanId::Standard(id) => EcuSource::Can11(id),
+        CanId::Extended(id) => EcuSource::Can29(id),
+    }
+}
+
+pub(crate) const LEGACY_PREFIX: &str = "Legacy ";
+
 pub(crate) fn source_text(source: EcuSource) -> String {
     match source {
         EcuSource::Can11(id) => format!("CAN {id:03X}"),
         EcuSource::Can29(id) => format!("CAN {id:08X}"),
-        EcuSource::Legacy(id) => format!("Legacy {id:02X}"),
+        EcuSource::Legacy(id) => format!("{LEGACY_PREFIX}{id:02X}"),
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CustomPidDisplayKind {
+    Value,
+    NegativeResponse,
+    NoReply,
+}
+
+pub(crate) struct CustomPidDisplayRow {
+    pub source: String,
+    pub value: String,
+    pub unit: String,
+    pub payload: String,
+    pub negative_response: String,
+    pub kind: CustomPidDisplayKind,
+}
+
+pub(crate) fn custom_pid_display_rows(read: &CustomPidRead) -> Vec<CustomPidDisplayRow> {
+    let mut rows = Vec::with_capacity(read.replies.len() + read.missing_sources.len());
+    for reply in &read.replies {
+        let payload = reply
+            .payload
+            .iter()
+            .map(|byte| format!("{byte:02X}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut row = CustomPidDisplayRow {
+            source: source_text(reply.source),
+            value: String::new(),
+            unit: String::new(),
+            payload,
+            negative_response: String::new(),
+            kind: CustomPidDisplayKind::Value,
+        };
+        match &reply.status {
+            CustomPidEcuStatus::Value(value) => {
+                row.value = value.value.to_string();
+                row.unit = read.definition.unit_label().to_owned();
+            }
+            CustomPidEcuStatus::NegativeResponse { code } => {
+                row.kind = CustomPidDisplayKind::NegativeResponse;
+                row.negative_response = format!("{code:02X}");
+            }
+        }
+        rows.push(row);
+    }
+    rows.extend(
+        read.missing_sources
+            .iter()
+            .copied()
+            .map(|source| CustomPidDisplayRow {
+                source: source_text(source),
+                value: String::new(),
+                unit: String::new(),
+                payload: String::new(),
+                negative_response: String::new(),
+                kind: CustomPidDisplayKind::NoReply,
+            }),
+    );
+    rows
 }
 
 #[cfg(test)]
@@ -89,7 +158,7 @@ pub(crate) enum DtcDisplayKind {
 pub(crate) struct DtcDisplayRow {
     pub source: String,
     pub codes: String,
-    pub omitted: String,
+    pub omitted: usize,
     pub kind: DtcDisplayKind,
 }
 
@@ -107,20 +176,17 @@ pub(crate) fn dtc_display_rows(read: &DtcRead) -> Vec<DtcDisplayRow> {
         rows.push(DtcDisplayRow {
             source: String::new(),
             codes: String::new(),
-            omitted: String::new(),
+            omitted: 0,
             kind: DtcDisplayKind::NoValidatedReplies,
         });
     }
     for reply in &read.replies {
-        let source = match reply.ecu {
-            CanId::Standard(id) => EcuSource::Can11(id),
-            CanId::Extended(id) => EcuSource::Can29(id),
-        };
+        let source = can_source(reply.ecu);
         if reply.codes.is_empty() {
             rows.push(DtcDisplayRow {
                 source: source_text(source),
                 codes: String::new(),
-                omitted: String::new(),
+                omitted: 0,
                 kind: DtcDisplayKind::ZeroCodes,
             });
             continue;
@@ -135,18 +201,14 @@ pub(crate) fn dtc_display_rows(read: &DtcRead) -> Vec<DtcDisplayRow> {
         rows.push(DtcDisplayRow {
             source: source_text(source),
             codes: displayed_codes.join(", "),
-            omitted: if omitted > 0 {
-                omitted.to_string()
-            } else {
-                String::new()
-            },
+            omitted,
             kind: DtcDisplayKind::Codes,
         });
     }
     rows.extend(read.missing_sources.iter().map(|&source| DtcDisplayRow {
         source: source_text(source),
         codes: String::new(),
-        omitted: String::new(),
+        omitted: 0,
         kind: DtcDisplayKind::NoReply,
     }));
     rows
@@ -164,7 +226,7 @@ fn format_dtc_read(read: &DtcRead) -> String {
             DtcDisplayKind::ZeroCodes => {
                 lines.push(format!("{}: Zero codes reported", row.source));
             }
-            DtcDisplayKind::Codes if row.omitted.is_empty() => {
+            DtcDisplayKind::Codes if row.omitted == 0 => {
                 lines.push(format!("{}: {}", row.source, row.codes));
             }
             DtcDisplayKind::Codes => lines.push(format!(
@@ -288,43 +350,6 @@ pub(crate) fn live_display_rows(
         });
     }
     rows
-}
-
-fn format_synthetic_live_read(read: &LiveRead, preferences: UnitPreferences) -> String {
-    let label = match read.pid {
-        LivePid::EngineLoad => "Engine load",
-        LivePid::CoolantTemperature => "Coolant temperature",
-        LivePid::ManifoldAbsolutePressure => "Intake manifold absolute pressure",
-        LivePid::EngineSpeed => "Engine speed",
-        LivePid::VehicleSpeed => "Vehicle speed",
-        LivePid::IntakeAirTemperature => "Intake air temperature",
-        LivePid::MassAirFlow => "Mass air flow",
-        LivePid::ThrottlePosition => "Throttle position",
-    };
-    if read.pid.requires_verified_ecu_scale() {
-        return format!("{label} — unavailable: per-ECU scale has not been verified");
-    }
-    let mut lines = vec![format!("{label} — observed responses")];
-    for row in live_display_rows(read, preferences) {
-        match row.kind {
-            LiveDisplayKind::NoValidatedReadings => {
-                lines.push("No validated ECU readings".into());
-            }
-            LiveDisplayKind::Value => {
-                lines.push(format!("{}: {} {}", row.source, row.value, row.unit));
-            }
-            LiveDisplayKind::InvalidMeasurement => {
-                lines.push(format!("{}: invalid measurement", row.source));
-            }
-            LiveDisplayKind::NoReply => lines.push(format!("{}: no reply", row.source)),
-            LiveDisplayKind::UnverifiedScale => {
-                lines.push(
-                    "Measurement unavailable until its ECU-specific scale is verified".into(),
-                );
-            }
-        }
-    }
-    lines.join("\n")
 }
 
 #[cfg(test)]
@@ -800,16 +825,14 @@ fn capability_detail_rows(
     let mut rows = vec![CapabilityDetailRow {
         kind: heading,
         source: String::new(),
-        protocol_number: String::new(),
-        protocol_name: String::new(),
+        protocol_number: -1,
         pid: CapabilityPidName::Readiness,
         status: CapabilitySupportStatus::Unknown,
     }];
     rows.push(CapabilityDetailRow {
         kind: CapabilityDetailKind::Protocol,
         source: String::new(),
-        protocol_number: (snapshot.protocol as u8).to_string(),
-        protocol_name: protocol_label(snapshot.protocol).to_owned(),
+        protocol_number: i32::from(snapshot.protocol as u8),
         pid: CapabilityPidName::Readiness,
         status: CapabilitySupportStatus::Unknown,
     });
@@ -817,8 +840,7 @@ fn capability_detail_rows(
         rows.push(CapabilityDetailRow {
             kind: CapabilityDetailKind::UnsupportedProtocol,
             source: String::new(),
-            protocol_number: String::new(),
-            protocol_name: String::new(),
+            protocol_number: -1,
             pid: CapabilityPidName::Readiness,
             status: CapabilitySupportStatus::Unknown,
         });
@@ -827,8 +849,7 @@ fn capability_detail_rows(
         rows.push(CapabilityDetailRow {
             kind: CapabilityDetailKind::EcuSupport,
             source: source_text(source),
-            protocol_number: String::new(),
-            protocol_name: String::new(),
+            protocol_number: -1,
             pid: CapabilityPidName::Readiness,
             status: support_status(snapshot.reported_pid_support(source, 0x01)),
         });
@@ -836,8 +857,7 @@ fn capability_detail_rows(
             rows.push(CapabilityDetailRow {
                 kind: CapabilityDetailKind::EcuSupport,
                 source: source_text(source),
-                protocol_number: String::new(),
-                protocol_name: String::new(),
+                protocol_number: -1,
                 pid: capability_pid_name(pid),
                 status: support_status_for_pid(pid, snapshot.reported_support(source, pid)),
             });
@@ -880,8 +900,7 @@ pub(crate) fn synthetic_capability_rows() -> Vec<CapabilityDetailRow> {
         Err(_) => vec![CapabilityDetailRow {
             kind: CapabilityDetailKind::SyntheticFixtureError,
             source: String::new(),
-            protocol_number: String::new(),
-            protocol_name: String::new(),
+            protocol_number: -1,
             pid: CapabilityPidName::Readiness,
             status: CapabilitySupportStatus::Unknown,
         }],
@@ -893,9 +912,9 @@ fn synthetic_capability_snapshot() -> Result<CapabilitySnapshot, obdium::protoco
     CapabilitySnapshot::from_offline_automatic_probe("A6", raw)
 }
 
-pub(crate) fn synthetic_diagnostic_preview() -> String {
+pub(crate) fn synthetic_diagnostic_preview() -> LiveRead {
     // Static fixture, not a sample from the demo worker or a physical ECU.
-    let read = LiveRead {
+    LiveRead {
         pid: LivePid::VehicleSpeed,
         readings: vec![EcuLiveReading {
             source: EcuSource::Can11(0x7E8),
@@ -903,8 +922,7 @@ pub(crate) fn synthetic_diagnostic_preview() -> String {
             payload: vec![0x41, 0x0D, 0],
         }],
         missing_sources: vec![EcuSource::Can11(0x7E9)],
-    };
-    format_synthetic_live_read(&read, UnitPreferences::default())
+    }
 }
 
 /// Explicit, static fixtures only. Selecting a category never dispatches a request.
@@ -952,12 +970,61 @@ pub(crate) fn synthetic_dtc_detail(active: bool, index: i32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use obdium::custom_pid::{CustomPidDefinition, CustomPidEcuReply, CustomPidReadStatus};
     use obdium::diagnostics::decode_can_dtc_payload;
     use obdium::dtc_transaction::EcuDtcReply;
 
     #[test]
+    fn custom_pid_rows_preserve_values_negative_responses_and_missing_ecus() {
+        let definition = CustomPidDefinition::new(
+            "Oil temperature",
+            "F40D",
+            1,
+            "A - 40",
+            "°C",
+            "Workshop manual p. 12",
+        )
+        .expect("valid custom PID definition");
+        let read = CustomPidRead {
+            definition,
+            status: CustomPidReadStatus::Observed,
+            replies: vec![
+                CustomPidEcuReply {
+                    source: EcuSource::Can11(0x7E8),
+                    status: CustomPidEcuStatus::Value(obdium::custom_pid::CustomPidMeasurement {
+                        value: 0.0,
+                        unit: Unit::Celsius,
+                    }),
+                    payload: vec![0x62, 0xF4, 0x0D, 0x28],
+                },
+                CustomPidEcuReply {
+                    source: EcuSource::Can11(0x7E9),
+                    status: CustomPidEcuStatus::NegativeResponse { code: 0x31 },
+                    payload: vec![0x7F, 0x22, 0x31],
+                },
+            ],
+            missing_sources: vec![EcuSource::Can11(0x7EA)],
+        };
+
+        let rows = custom_pid_display_rows(&read);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].source, "CAN 7E8");
+        assert_eq!(rows[0].value, "0");
+        assert_eq!(rows[0].unit, "°C");
+        assert_eq!(rows[0].payload, "62 F4 0D 28");
+        assert_eq!(rows[0].kind, CustomPidDisplayKind::Value);
+        assert_eq!(rows[1].source, "CAN 7E9");
+        assert_eq!(rows[1].negative_response, "31");
+        assert_eq!(rows[1].payload, "7F 22 31");
+        assert_eq!(rows[1].kind, CustomPidDisplayKind::NegativeResponse);
+        assert_eq!(rows[2].source, "CAN 7EA");
+        assert_eq!(rows[2].kind, CustomPidDisplayKind::NoReply);
+        assert!(rows[2].value.is_empty());
+    }
+
+    #[test]
     fn synthetic_preview_preserves_zero_and_missing_sources() {
-        let text = synthetic_diagnostic_preview();
+        let text = format_live_read(&synthetic_diagnostic_preview(), UnitPreferences::default());
         assert!(text.contains("Vehicle speed"));
         assert!(text.contains("CAN 7E8: 0 km/h"));
         assert!(text.contains("CAN 7E9: no reply"));
@@ -969,11 +1036,7 @@ mod tests {
         assert_eq!(rows.len(), 20);
         assert_eq!(rows[0].kind, CapabilityDetailKind::SyntheticHeading);
         assert_eq!(rows[1].kind, CapabilityDetailKind::Protocol);
-        assert_eq!(rows[1].protocol_number, "6");
-        assert_eq!(
-            rows[1].protocol_name,
-            "ISO 15765-4 CAN (11-bit ID, 500 kbit/s)"
-        );
+        assert_eq!(rows[1].protocol_number, 6);
         assert!(rows.iter().any(|row| {
             row.kind == CapabilityDetailKind::EcuSupport
                 && row.source == "CAN 7E8"
@@ -1403,6 +1466,67 @@ mod tests {
         assert_eq!(temperature_chart.series[0].maximum, "212.0");
         assert_eq!(temperature_chart.series[0].latest, "212.0");
         assert_eq!(temperature_chart.series[0].unit, "°F");
+    }
+
+    #[test]
+    fn intake_air_temperature_honors_fahrenheit_rows_and_chart() {
+        let mut preferences = UnitPreferences::default();
+        preferences.set_temp(Unit::Fahrenheit);
+        let intake_air_sample = |value| LiveRead {
+            pid: LivePid::IntakeAirTemperature,
+            readings: vec![EcuLiveReading {
+                source: EcuSource::Can11(0x7E8),
+                value: Scalar::new(value, Unit::Celsius, None),
+                payload: Vec::new(),
+            }],
+            missing_sources: vec![EcuSource::Can11(0x7E9)],
+        };
+
+        let twenty_celsius = intake_air_sample(20.0);
+        let twenty_rows = live_display_rows(&twenty_celsius, preferences);
+        assert_eq!(twenty_rows.len(), 2);
+        assert_eq!(twenty_rows[0].kind, LiveDisplayKind::Value);
+        assert_eq!(twenty_rows[0].source, "CAN 7E8");
+        assert_eq!(twenty_rows[0].value, "68");
+        assert_eq!(twenty_rows[0].unit, "°F");
+        assert_eq!(twenty_rows[1].kind, LiveDisplayKind::NoReply);
+        assert_eq!(twenty_rows[1].source, "CAN 7E9");
+        assert_eq!(twenty_celsius.readings[0].value.value, 20.0);
+        assert_eq!(twenty_celsius.readings[0].value.unit, Unit::Celsius);
+
+        let zero_celsius = intake_air_sample(0.0);
+        let zero_rows = live_display_rows(&zero_celsius, preferences);
+        assert_eq!(zero_rows[0].kind, LiveDisplayKind::Value);
+        assert_eq!(zero_rows[0].value, "32");
+        assert_eq!(zero_rows[0].unit, "°F");
+
+        let start = std::time::Instant::now();
+        let mut history = LiveHistory::default();
+        history.record(&zero_celsius, start);
+        history.record(&twenty_celsius, start + std::time::Duration::from_secs(1));
+
+        let samples: Vec<_> = history
+            .series_for(LivePid::IntakeAirTemperature)
+            .next()
+            .expect("IAT history exists")
+            .samples()
+            .map(|sample| (sample.value, sample.unit))
+            .collect();
+        assert_eq!(samples, [(0.0, Unit::Celsius), (20.0, Unit::Celsius)]);
+
+        let chart = observed_live_chart(
+            &history,
+            Some(LivePid::IntakeAirTemperature),
+            start + std::time::Duration::from_secs(2),
+            preferences,
+        );
+        assert_eq!(chart.instruction, LiveChartInstruction::TrendAvailable);
+        assert!(!chart.conversion_failed);
+        assert_eq!(chart.series.len(), 1);
+        assert_eq!(chart.series[0].minimum, "32.0");
+        assert_eq!(chart.series[0].maximum, "68.0");
+        assert_eq!(chart.series[0].latest, "68.0");
+        assert_eq!(chart.series[0].unit, "°F");
     }
 
     #[test]
@@ -1856,7 +1980,7 @@ mod tests {
         assert_eq!(rows[0].kind, DtcDisplayKind::Codes);
         assert_eq!(rows[0].source, "CAN 7E8");
         assert_eq!(rows[0].codes, "P143C, P0001, P0002, P0003");
-        assert_eq!(rows[0].omitted, "1");
+        assert_eq!(rows[0].omitted, 1);
         assert_eq!(rows[1].kind, DtcDisplayKind::NoReply);
         assert_eq!(rows[1].source, "CAN 7E9");
         assert!(rows[1].codes.is_empty());

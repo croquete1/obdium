@@ -1,5 +1,47 @@
-use crate::obd::{ReplayError, OBD};
+use crate::obd::{Error, ReplayError, OBD};
 use crate::scalar::Scalar;
+use std::borrow::Cow;
+
+/// Never erase an embedded marker and join unrelated pieces of a response.
+pub(crate) fn strip_searching_status_lines(raw: &str) -> Cow<'_, str> {
+    let is_searching = |line: &str| line.trim_ascii().eq_ignore_ascii_case("SEARCHING...");
+    let lines = raw.split_inclusive(['\r', '\n']);
+    if !lines.clone().any(is_searching) {
+        return Cow::Borrowed(raw);
+    }
+    Cow::Owned(lines.filter(|line| !is_searching(line)).collect())
+}
+
+/// Adapter failures are separate from empty frames and malformed CAN payloads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum CanAdapterError {
+    #[error("CAN adapter reported {0:?}")]
+    Fault(crate::AdapterFailureKind),
+    #[error("Vehicle protocol unavailable")]
+    ProtocolUnavailable,
+    #[error("Ambiguous adapter status")]
+    InvalidStatus,
+}
+
+/// Check the original byte count before scanning or allocating a normalized reply.
+pub(crate) fn prepare_can_reply<E>(raw: &str) -> Result<Cow<'_, str>, E>
+where
+    E: From<CanAdapterError> + From<crate::isotp::IsoTpError>,
+{
+    if raw.len() > crate::obd::MAX_ADAPTER_REPLY_BYTES {
+        return Err(crate::isotp::IsoTpError::ReplyTooLarge.into());
+    }
+    if let Some(error) = crate::obd::adapter_reply_error(raw) {
+        let status = match error {
+            Error::VehicleProtocolUnavailable => CanAdapterError::ProtocolUnavailable,
+            _ => error
+                .adapter_failure_kind()
+                .map_or(CanAdapterError::InvalidStatus, CanAdapterError::Fault),
+        };
+        return Err(status.into());
+    }
+    Ok(strip_searching_status_lines(raw))
+}
 
 /// Recognizes only complete adapter no-data status lines.
 pub(crate) fn is_explicit_no_data(response: &str) -> bool {
@@ -91,7 +133,7 @@ pub struct Response {
     /// 2 bytes, 'a' and 'b'. (11 D0)
     pub(crate) payload_size: usize,
 
-    pub(crate) replay_error: Option<ReplayError>,
+    pub(crate) query_error: Option<Box<Error>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -162,7 +204,7 @@ impl Response {
             service: [0u8; 2],
             payload_size: 0,
             responding_ecus: Vec::new(),
-            replay_error: None,
+            query_error: None,
         }
     }
 
@@ -174,16 +216,24 @@ impl Response {
         }
     }
 
-    pub(crate) fn with_replay_error(error: ReplayError) -> Self {
+    pub(crate) fn with_query_error(error: Error) -> Self {
         Self {
-            replay_error: Some(error),
+            query_error: Some(Box::new(error)),
             ..Default::default()
         }
     }
 
+    /// Failed transactions have no observation. A genuine NO DATA reply is an observation.
+    pub fn query_error(&self) -> Option<&Error> {
+        self.query_error.as_deref()
+    }
+
     /// Return the replay lookup failure, if this response does not represent an observation.
     pub fn replay_error(&self) -> Option<ReplayError> {
-        self.replay_error
+        match self.query_error() {
+            Some(Error::Replay(error)) => Some(*error),
+            _ => None,
+        }
     }
 
     pub fn map_no_data<F>(self, op: F) -> Scalar
@@ -350,7 +400,7 @@ impl Response {
 }
 
 /// Parses one payload token consisting of exactly two ASCII hex digits.
-fn parse_hex_byte(token: &[u8]) -> Option<u8> {
+pub(crate) fn parse_hex_byte(token: &[u8]) -> Option<u8> {
     let [high, low] = token else {
         return None;
     };

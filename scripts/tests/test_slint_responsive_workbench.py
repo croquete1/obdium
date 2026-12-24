@@ -36,7 +36,7 @@ class SlintResponsiveWorkbenchTests(unittest.TestCase):
         self.assertIn("padding-right: self.padding + 14px;", self.theme)
 
     def test_status_and_safety_actions_have_separate_rows(self):
-        self.assertRegex(self.source, r'text: root\.native-status;[^\n]*\n\s*\}\n\s*WorkbenchToolbar \{')
+        self.assertRegex(self.source, r'text: root\.native-status;[^{}]*\}\s*\}\s*WorkbenchToolbar \{')
         self.assertEqual(self.source.count("root.disconnect-adapter();"), 1)
         self.assertEqual(self.source.count("root.cancel-operation();"), 1)
 
@@ -49,12 +49,12 @@ class SlintResponsiveWorkbenchTests(unittest.TestCase):
     def test_restore_warning_visible_and_confirmation_required(self):
         self.assertIn('@tr("Restoring replaces the current preference snapshot.")', self.source)
         self.assertIn('text: @tr("Confirm restore");', self.source)
-        self.assertIn('accessible-label: @tr("I understand that restoring replaces the current preference snapshot");', self.source)
+        self.assertIn('accessible-label: self.text + ". " + @tr("I understand that restoring replaces the current preference snapshot");', self.source)
         self.assertIn("checked <=> root.restore-preferences-confirmed;", self.source)
         self.assertIn("root.preferences-backup-available && root.restore-preferences-confirmed", self.source)
 
     def test_identifiers_and_recording_summaries_wrap(self):
-        for expression in ('@tr("VIN") + ": " + reply.value', '@tr("ECU") + " " + reply.source'):
+        for expression in ('@tr("VIN") + ": " + reply.value', '@tr("ECU") + " " + root.source-text(reply.source)'):
             self.assertIn(f"Text {{ text: {expression}; wrap: char-wrap; }}", self.source)
         for field in ("entry-summary", "non-empty-response-summary", "empty-response-summary"):
             self.assertIn(f"Text {{ text: root.recording-{field}; wrap: word-wrap; }}", self.source)

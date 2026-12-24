@@ -35,7 +35,7 @@ def _load_smoke_module() -> types.ModuleType:
     repository.Atspi = types.SimpleNamespace(
         Role=types.SimpleNamespace(
             PUSH_BUTTON="push-button", TOGGLE_BUTTON="toggle-button",
-            LABEL="label", COMBO_BOX="combo-box",
+            LABEL="label", COMBO_BOX="combo-box", LANDMARK="landmark",
         ),
         StateType=types.SimpleNamespace(
             FOCUSED="focused", PRESSED="pressed", ENABLED="enabled", FOCUSABLE="focusable",
@@ -426,6 +426,26 @@ class WorkbenchKeyboardPathTests(unittest.TestCase):
 
 
 class WorkbenchSafetyAssertionTests(unittest.TestCase):
+    def test_landmarks_require_distinct_names_and_correct_roles(self):
+        role = smoke.Atspi.Role
+        navigation = _UiNode("Main navigation", role.LANDMARK)
+        content = _UiNode("Main content", role.LANDMARK)
+        label = _UiNode("Main content", role.LABEL)
+        for nodes, valid in (
+            ([navigation, content], True),
+            ([navigation], False),
+            ([content], False),
+            ([navigation, label], False),
+            ([navigation, content, content], False),
+        ):
+            with self.subTest(nodes=nodes):
+                named = smoke.named_nodes(_Node(children=nodes))
+                if valid:
+                    smoke.require_workbench_landmarks(named)
+                else:
+                    with self.assertRaises(AssertionError):
+                        smoke.require_workbench_landmarks(named)
+
     def test_synthetic_names_are_forbidden_before_the_demo(self):
         named = [(smoke.SYNTHETIC_RPM_NAME, None), ("OBDium", None)]
         with self.assertRaises(AssertionError):

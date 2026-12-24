@@ -1,6 +1,6 @@
 # Engineering lessons
 
-[Documentation](../README.md) · [Roadmap](../ROADMAP.md)
+[Português (Portugal)](README.pt-PT.md) · [Documentation](../README.md) · [Roadmap](../ROADMAP.en.md)
 
 ## 2026-12-16
 
@@ -21,11 +21,21 @@
 
 ## 2026-12-05
 
+- [Preserve diagnostic failure through cleanup](2026-12-05-session-primary-failure.md)
+
 - [AT-SPI repeat-read evidence](2026-12-05-atspi-repeat-sample-evidence.md)
 - [Native initialization and worker freshness gates](2026-12-05-native-reset-and-worker-bound.md)
 
 ## 2026-12-03
 
+- [Calibrated graph labels — 2026-12-03](2026-12-03-calibrated-chart-labels.md)
+- [Compact workbench layout — 2026-12-03](2026-12-03-compact-workbench-layout.md)
+- [Honest chart labels and diagnostic result consistency — 2026-12-03](2026-12-03-diagnostic-presentation.md)
+- [Native visual evidence — 2026-12-03](2026-12-03-native-visual-evidence.md)
+- [Responsive workbench slice — 2026-12-03](2026-12-03-responsive-workbench.md)
+- [Result presentation and chart contrast — 2026-12-03](2026-12-03-result-presentation.md)
+- [Workbench shared navigation, fields and chart — 2026-12-03](2026-12-03-shared-workbench.md)
+- [Workbench navigation focus — 2026-12-03](2026-12-03-workbench-navigation-focus.md)
 - [AUTO-021 — Engine fuel mass rate, run-time semantics and counter precision](2026-12-03-engine-rate-counter-integrity.md)
 - [AUTO-022 — OEM DID provenance and false oil-life readings](2026-12-03-oem-did-provenance.md)
 - [AUTO-020 — Distinguish valid PID values, unavailable fields and missing replies](2026-12-03-pid-value-state-integrity.md)
@@ -42,6 +52,7 @@
 - [Mode 06 raw CAN monitor records — 2026-12-01](2026-12-01-mode06-raw-monitor-records.md)
 - [Mode 09 CAN calibration evidence — 2026-12-01](2026-12-01-mode09-calibration-evidence.md)
 - [AUTO-013 — Native sensor scaling and ECU provenance](2026-12-01-native-sensor-scale-provenance.md)
+- [AUTO-013 — Configured sensor scaling per ECU](2026-12-01-configured-sensor-scaling.md)
 - [Sensor configuration and pedal reading integrity — 2026-12-01](2026-12-01-sensor-configuration-integrity.md)
 - [Narrowband oxygen readings — 2026-12-19](2026-12-01-validated-oxygen-evap-readings.md)
 
@@ -53,6 +64,7 @@
 - [Keep recorded capability evidence separate from live readings (F22.05)](2026-11-30-native-capability-presentation.md)
 - [Preserve per-ECU capability evidence at the native boundary (F22.05)](2026-11-30-native-capability-snapshot.md)
 - [Filter native sensor choices by recorded ECU capabilities (F22.05)](2026-11-30-native-offline-sensor-selection.md)
+- [Offline VIN inspection in Slint (F22.06)](2026-11-30-native-offline-vin.md)
 - [Recheck the deadline at the actual receipt boundary (F22.05)](2026-11-30-native-worker-receipt-deadline.md)
 - [PID catalog idempotent rendering — 2026-11-30](2026-11-30-pid-catalog-idempotent-render.md)
 - [PID catalog readiness publication — 2026-11-30](2026-11-30-pid-catalog-ready-publication.md)
@@ -85,3 +97,5 @@
 - [Checked PID measurements — 26 November 2026](2026-11-26-checked-pid-values.md)
 - [Freeze-frame presentation safety — 26 November 2026](2026-11-26-freeze-frame-safety.md)
 - [Absolute adapter receive deadline — 26 November 2026](2026-11-26-serial-receive-deadline.md)
+
+- [F23 catalogue and identification lessons — 2026-12-09](2026-12-09-f23-catalogue-lessons.md)

@@ -1,5 +1,7 @@
 # F22.03 — sincronização da extração do core
 
+[English](2026-12-04-slint-core-extraction.en.md)
+
 ## Alterações
 
 - Sincronização local do PR #73 com o head `eb71ec1836297938779a12a8139b52a17cc3ec28` do PR #15, baseado em `main` `d3101f6bca525b651eb9c08b0084a3d9f9995f93`, por merge normal.
