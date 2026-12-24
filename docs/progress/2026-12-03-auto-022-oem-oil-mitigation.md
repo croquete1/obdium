@@ -1,5 +1,7 @@
 # AUTO-022 — Fail-closed OEM oil measurements (2026-12-03)
 
+[Português (Portugal)](2026-12-03-auto-022-oem-oil-mitigation.pt-PT.md)
+
 Status: IN_PROGRESS / draft #136. Part of #21/#24/#26/#33,
 F03.07/F05.01/F10.01–03. Base main b661da9930f1db7d139c3de1d0a53bee8aa0ff92.
 See [AUTO-022 evidence](../lessons-learned/2026-12-03-oem-did-provenance.md).

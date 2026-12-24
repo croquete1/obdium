@@ -1,5 +1,22 @@
-use crate::obd::OBD;
+use crate::obd::{Error, ReplayError, OBD};
 use crate::scalar::Scalar;
+use std::borrow::Cow;
+
+/// Never erase an embedded marker and join unrelated pieces of a response.
+pub(crate) fn strip_searching_status_lines(raw: &str) -> Cow<'_, str> {
+    let is_searching = |line: &str| line.trim_ascii().eq_ignore_ascii_case("SEARCHING...");
+    let lines = raw.split_inclusive(['\r', '\n']);
+    if !lines.clone().any(is_searching) {
+        return Cow::Borrowed(raw);
+    }
+    Cow::Owned(lines.filter(|line| !is_searching(line)).collect())
+}
+
+/// Recognizes only complete adapter no-data status lines.
+pub(crate) fn is_explicit_no_data(response: &str) -> bool {
+    let status = response.trim_ascii();
+    status.eq_ignore_ascii_case("NO DATA") || status.eq_ignore_ascii_case("NODATA")
+}
 
 #[derive(Debug, Copy, Clone)]
 enum PayloadComponent {
@@ -84,6 +101,8 @@ pub struct Response {
     /// This above example would have a payload size of
     /// 2 bytes, 'a' and 'b'. (11 D0)
     pub(crate) payload_size: usize,
+
+    pub(crate) query_error: Option<Box<Error>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -154,6 +173,7 @@ impl Response {
             service: [0u8; 2],
             payload_size: 0,
             responding_ecus: Vec::new(),
+            query_error: None,
         }
     }
 
@@ -162,6 +182,26 @@ impl Response {
             formatted_response: Some("NO DATA".to_string()),
             raw_response: Some("NO DATA".to_string()),
             ..Default::default()
+        }
+    }
+
+    pub(crate) fn with_query_error(error: Error) -> Self {
+        Self {
+            query_error: Some(Box::new(error)),
+            ..Default::default()
+        }
+    }
+
+    /// Failed transactions have no observation. A genuine NO DATA reply is an observation.
+    pub fn query_error(&self) -> Option<&Error> {
+        self.query_error.as_deref()
+    }
+
+    /// Return the replay lookup failure, if this response does not represent an observation.
+    pub fn replay_error(&self) -> Option<ReplayError> {
+        match self.query_error() {
+            Some(Error::Replay(error)) => Some(*error),
+            _ => None,
         }
     }
 
