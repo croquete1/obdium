@@ -63,6 +63,7 @@
 - [Separação entre capacidades registadas e leituras em tempo real (F22.05)](2026-11-30-native-capability-presentation.pt-PT.md)
 - [Preservação das capacidades por ECU na interface nativa (F22.05)](2026-11-30-native-capability-snapshot.pt-PT.md)
 - [Filtragem dos sensores disponíveis com base nas capacidades registadas da ECU (F22.05)](2026-11-30-native-offline-sensor-selection.pt-PT.md)
+- [Verificação local do VIN em Slint (F22.06)](2026-11-30-native-offline-vin.pt-PT.md)
 - [Nova verificação do prazo no momento da receção (F22.05)](2026-11-30-native-worker-receipt-deadline.pt-PT.md)
 - [Apresentação idempotente do catálogo de PID — 2026-11-30](2026-11-30-pid-catalog-idempotent-render.pt-PT.md)
 - [Publicação do estado de disponibilidade do catálogo de PID — 2026-11-30](2026-11-30-pid-catalog-ready-publication.pt-PT.md)

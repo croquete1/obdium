@@ -63,6 +63,7 @@
 - [Keep recorded capability evidence separate from live readings (F22.05)](2026-11-30-native-capability-presentation.md)
 - [Preserve per-ECU capability evidence at the native boundary (F22.05)](2026-11-30-native-capability-snapshot.md)
 - [Filter native sensor choices by recorded ECU capabilities (F22.05)](2026-11-30-native-offline-sensor-selection.md)
+- [Offline VIN inspection in Slint (F22.06)](2026-11-30-native-offline-vin.md)
 - [Recheck the deadline at the actual receipt boundary (F22.05)](2026-11-30-native-worker-receipt-deadline.md)
 - [PID catalog idempotent rendering — 2026-11-30](2026-11-30-pid-catalog-idempotent-render.md)
 - [PID catalog readiness publication — 2026-11-30](2026-11-30-pid-catalog-ready-publication.md)
