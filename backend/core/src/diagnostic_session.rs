@@ -6,8 +6,11 @@
 //! session until another probe, disconnect or failure clears it. Any failed
 //! request closes the session before another connection can be attempted.
 
-use crate::adapter_connection::{AdapterConnectionError, DtcRead, NativeReadError};
+pub mod vehicle_scan;
+
+use crate::adapter_connection::{AdapterConnectionError, DtcRead, NativeReadError, VinRead};
 use crate::adapter_discovery::ConnectionTarget;
+use crate::custom_pid::{CustomPidDefinition, CustomPidRead, CustomPidReadError};
 use crate::diagnostic_worker::{
     CapabilitySnapshot, DiagnosticCompletion, DiagnosticRequest, DiagnosticResult,
     DiagnosticWorker, SubmitError,
@@ -15,7 +18,11 @@ use crate::diagnostic_worker::{
 use crate::dtc_transaction::{DtcService, DtcTransactionError};
 use crate::isotp::CanId;
 use crate::live_data::{LivePid, LiveRead, LiveReadError};
+use crate::live_history::LiveHistory;
+use crate::obd::Error as AdapterError;
 use crate::pid_support::{EcuSource, PidSupport};
+use crate::readiness::{ReadinessDecodeError, ReadinessRead};
+use crate::runtime_paths::RuntimePaths;
 use std::io;
 use std::time::Instant;
 
@@ -27,6 +34,9 @@ pub enum DiagnosticSessionPhase {
     Probing,
     ReadingLive,
     ReadingDtcs,
+    ReadingReadiness,
+    ReadingVin,
+    ReadingCustomPid,
     Disconnecting,
     Stopping,
 }
@@ -45,9 +55,54 @@ pub enum DiagnosticSessionNotice {
     Disconnected,
     CleaningUp,
     OperationFailed,
+    AdapterFailure(AdapterFailureKind),
     Cancelling,
     WaitingForShutdown,
     WorkerUnavailable,
+}
+
+/// Sanitized transport fault categories safe to expose to presentation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AdapterFailureKind {
+    Reset,
+    BufferFull,
+    BusBusy,
+    BusError,
+    CanError,
+    DataError,
+    RxError,
+    FeedbackError,
+    Stopped,
+}
+
+fn adapter_failure_notice(error: &AdapterError) -> DiagnosticSessionNotice {
+    let kind = match error {
+        AdapterError::AdapterReset(_) => AdapterFailureKind::Reset,
+        AdapterError::AdapterBufferFull => AdapterFailureKind::BufferFull,
+        AdapterError::AdapterBusBusy => AdapterFailureKind::BusBusy,
+        AdapterError::AdapterBusError => AdapterFailureKind::BusError,
+        AdapterError::AdapterCanError => AdapterFailureKind::CanError,
+        AdapterError::AdapterDataError => AdapterFailureKind::DataError,
+        AdapterError::AdapterRxError => AdapterFailureKind::RxError,
+        AdapterError::AdapterFeedbackError => AdapterFailureKind::FeedbackError,
+        AdapterError::AdapterStopped => AdapterFailureKind::Stopped,
+        _ => return DiagnosticSessionNotice::OperationFailed,
+    };
+    DiagnosticSessionNotice::AdapterFailure(kind)
+}
+
+fn read_failure_notice(error: &NativeReadError) -> DiagnosticSessionNotice {
+    match error {
+        NativeReadError::Transport(error) => adapter_failure_notice(error),
+        _ => DiagnosticSessionNotice::OperationFailed,
+    }
+}
+
+fn connect_failure_notice(error: &AdapterConnectionError) -> DiagnosticSessionNotice {
+    match error {
+        AdapterConnectionError::Initialization(error) => adapter_failure_notice(error),
+        _ => DiagnosticSessionNotice::OperationFailed,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,6 +115,9 @@ pub enum DiagnosticSessionError {
     CapabilityProbeRequired,
     UnsupportedProtocol,
     UnsupportedMeasurement,
+    UnresolvedLiveScale,
+    UnsupportedReadiness,
+    UnsupportedCustomPid,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,10 +129,18 @@ pub enum DiagnosticSessionFailure {
     ProbeRequired,
     UnsupportedProtocol,
     UnsupportedMeasurement,
+    UnresolvedLiveScale,
     NoData,
     TransportFailure,
     NegativeResponse {
         source: EcuSource,
+        code: u8,
+    },
+    /// Correlated `7F <service> <NRC>` for a DTC request: the echoed service
+    /// is kept so the DTC category that was refused can be reported.
+    DtcNegativeResponse {
+        source: EcuSource,
+        service: u8,
         code: u8,
     },
     UnexpectedSource(EcuSource),
@@ -99,6 +165,38 @@ trait DiagnosticWorkerClient {
     fn poll_shutdown(&mut self) -> io::Result<bool>;
 }
 
+/// Worker contract exposed only to deterministic downstream test harnesses.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub trait DiagnosticSessionTestWorker {
+    fn submit(&mut self, request: DiagnosticRequest) -> Result<u64, SubmitError>;
+    fn poll(&mut self) -> Result<Option<DiagnosticCompletion>, SubmitError>;
+    fn begin_shutdown(&mut self);
+    fn poll_shutdown(&mut self) -> io::Result<bool>;
+}
+
+#[cfg(feature = "test-support")]
+struct TestWorkerAdapter(Box<dyn DiagnosticSessionTestWorker>);
+
+#[cfg(feature = "test-support")]
+impl DiagnosticWorkerClient for TestWorkerAdapter {
+    fn submit(&mut self, request: DiagnosticRequest) -> Result<u64, SubmitError> {
+        self.0.submit(request)
+    }
+
+    fn poll(&mut self) -> Result<Option<DiagnosticCompletion>, SubmitError> {
+        self.0.poll()
+    }
+
+    fn begin_shutdown(&mut self) {
+        self.0.begin_shutdown();
+    }
+
+    fn poll_shutdown(&mut self) -> io::Result<bool> {
+        self.0.poll_shutdown()
+    }
+}
+
 impl DiagnosticWorkerClient for DiagnosticWorker {
     fn submit(&mut self, request: DiagnosticRequest) -> Result<u64, SubmitError> {
         DiagnosticWorker::submit(self, request)
@@ -120,7 +218,7 @@ impl DiagnosticWorkerClient for DiagnosticWorker {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DisconnectKind {
     User,
-    Cleanup,
+    Cleanup(DiagnosticSessionNotice),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,6 +227,9 @@ enum Operation {
     Probe,
     Live(LivePid),
     Dtcs(DtcService),
+    Readiness,
+    Vin,
+    CustomPid(u16),
     Disconnect(DisconnectKind),
 }
 
@@ -142,6 +243,7 @@ struct Pending {
 /// Owns the native worker and gates request ordering and result publication.
 /// The worker is created lazily after an explicit connection request.
 pub struct DiagnosticSession {
+    identity: std::sync::Arc<()>,
     worker_factory: Box<dyn FnMut() -> io::Result<Box<dyn DiagnosticWorkerClient>>>,
     worker: Option<Box<dyn DiagnosticWorkerClient>>,
     phase: DiagnosticSessionPhase,
@@ -154,8 +256,15 @@ pub struct DiagnosticSession {
     capabilities_observed_at: Option<Instant>,
     live_read: Option<LiveRead>,
     live_observed_at: Option<Instant>,
+    live_history: LiveHistory,
     dtc_read: Option<DtcRead>,
     dtc_observed_at: Option<Instant>,
+    readiness_read: Option<ReadinessRead>,
+    readiness_observed_at: Option<Instant>,
+    vin_read: Option<VinRead>,
+    vin_observed_at: Option<Instant>,
+    custom_pid_read: Option<CustomPidRead>,
+    custom_pid_observed_at: Option<Instant>,
     after_shutdown: DiagnosticSessionNotice,
     closing: bool,
 }
@@ -168,6 +277,13 @@ impl DiagnosticSession {
         })
     }
 
+    pub fn new_with_runtime_paths(runtime_paths: RuntimePaths) -> Self {
+        Self::with_factory(move || {
+            let worker = DiagnosticWorker::spawn_with_runtime_paths(runtime_paths.clone())?;
+            Ok(Box::new(worker))
+        })
+    }
+
     fn with_factory(
         worker_factory: impl FnMut() -> io::Result<Box<dyn DiagnosticWorkerClient>> + 'static,
     ) -> Self {
@@ -176,6 +292,7 @@ impl DiagnosticSession {
             worker: None,
             phase: DiagnosticSessionPhase::Disconnected,
             notice: DiagnosticSessionNotice::Idle,
+            identity: std::sync::Arc::new(()),
             generation: 0,
             pending: None,
             failure: None,
@@ -184,11 +301,31 @@ impl DiagnosticSession {
             capabilities_observed_at: None,
             live_read: None,
             live_observed_at: None,
+            live_history: LiveHistory::default(),
             dtc_read: None,
             dtc_observed_at: None,
+            readiness_read: None,
+            readiness_observed_at: None,
+            vin_read: None,
+            vin_observed_at: None,
+            custom_pid_read: None,
+            custom_pid_observed_at: None,
             after_shutdown: DiagnosticSessionNotice::Disconnected,
             closing: false,
         }
+    }
+
+    /// Construct a session with an injected worker for deterministic tests.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn with_test_worker_factory(
+        mut worker_factory: impl FnMut() -> io::Result<Box<dyn DiagnosticSessionTestWorker>> + 'static,
+    ) -> Self {
+        Self::with_factory(move || {
+            worker_factory().map(|worker| {
+                Box::new(TestWorkerAdapter(worker)) as Box<dyn DiagnosticWorkerClient>
+            })
+        })
     }
 
     pub fn phase(&self) -> DiagnosticSessionPhase {
@@ -219,12 +356,40 @@ impl DiagnosticSession {
         self.live_observed_at
     }
 
+    pub fn live_history(&self) -> &LiveHistory {
+        &self.live_history
+    }
+
     pub fn dtc_read(&self) -> Option<&DtcRead> {
         self.dtc_read.as_ref()
     }
 
     pub fn dtc_observed_at(&self) -> Option<Instant> {
         self.dtc_observed_at
+    }
+
+    pub fn readiness_read(&self) -> Option<&ReadinessRead> {
+        self.readiness_read.as_ref()
+    }
+
+    pub fn readiness_observed_at(&self) -> Option<Instant> {
+        self.readiness_observed_at
+    }
+
+    pub fn vin_read(&self) -> Option<&VinRead> {
+        self.vin_read.as_ref()
+    }
+
+    pub fn vin_observed_at(&self) -> Option<Instant> {
+        self.vin_observed_at
+    }
+
+    pub fn custom_pid_read(&self) -> Option<&CustomPidRead> {
+        self.custom_pid_read.as_ref()
+    }
+
+    pub fn custom_pid_observed_at(&self) -> Option<Instant> {
+        self.custom_pid_observed_at
     }
 
     pub fn is_closing(&self) -> bool {
@@ -244,7 +409,8 @@ impl DiagnosticSession {
     }
 
     pub fn can_read_live(&self, pid: LivePid) -> bool {
-        if self.phase != DiagnosticSessionPhase::Connected
+        if pid.requires_verified_ecu_scale()
+            || self.phase != DiagnosticSessionPhase::Connected
             || self.pending.is_some()
             || !self.capability_checkpoint_available
         {
@@ -267,6 +433,41 @@ impl DiagnosticSession {
                 .capabilities
                 .as_ref()
                 .is_some_and(|snapshot| snapshot.protocol.can_parameters().is_some())
+    }
+
+    pub fn can_read_readiness(&self) -> bool {
+        if self.phase != DiagnosticSessionPhase::Connected
+            || self.pending.is_some()
+            || !self.capability_checkpoint_available
+        {
+            return false;
+        }
+        self.capabilities.as_ref().is_some_and(|snapshot| {
+            snapshot.protocol.can_parameters().is_some()
+                && snapshot.sources().any(|source| {
+                    snapshot.reported_pid_support(source, 0x01) == PidSupport::ReportedSupported
+                })
+        })
+    }
+
+    pub fn can_read_vin(&self) -> bool {
+        self.phase == DiagnosticSessionPhase::Connected
+            && self.pending.is_none()
+            && self.capability_checkpoint_available
+            && self
+                .capabilities
+                .as_ref()
+                .is_some_and(|snapshot| snapshot.protocol.can_parameters().is_some())
+    }
+
+    /// Mode 22 has no Mode 01 support bitmap. This only gates on the current
+    /// classic-CAN session and its nonempty, same-session ECU inventory.
+    pub fn can_read_custom_pid(&self) -> bool {
+        self.phase == DiagnosticSessionPhase::Connected
+            && self.pending.is_none()
+            && self.capabilities.as_ref().is_some_and(|snapshot| {
+                snapshot.protocol.can_parameters().is_some() && snapshot.sources().next().is_some()
+            })
     }
 
     pub fn can_disconnect(&self) -> bool {
@@ -305,7 +506,9 @@ impl DiagnosticSession {
     pub fn probe(&mut self) -> Result<(), DiagnosticSessionError> {
         self.require_phase(DiagnosticSessionPhase::Connected)?;
         self.failure = None;
-        self.clear_results();
+        self.clear_capabilities();
+        self.clear_read_results();
+        // Keep ECU-scoped trend samples visible until this adapter session ends.
         self.dispatch(
             DiagnosticRequest::Probe,
             Operation::Probe,
@@ -324,6 +527,11 @@ impl DiagnosticSession {
         }
         if snapshot.protocol.can_parameters().is_none() {
             return Err(DiagnosticSessionError::UnsupportedProtocol);
+        }
+        if pid.requires_verified_ecu_scale() {
+            self.live_read = None;
+            self.live_observed_at = None;
+            return Err(DiagnosticSessionError::UnresolvedLiveScale);
         }
         if !snapshot
             .sources()
@@ -368,6 +576,85 @@ impl DiagnosticSession {
             self.capability_checkpoint_available = false;
         }
         result
+    }
+
+    pub fn read_readiness(&mut self) -> Result<(), DiagnosticSessionError> {
+        self.require_phase(DiagnosticSessionPhase::Connected)?;
+        let Some(snapshot) = self.capabilities.as_ref() else {
+            return Err(DiagnosticSessionError::MissingCapabilitySnapshot);
+        };
+        if !self.capability_checkpoint_available {
+            return Err(DiagnosticSessionError::CapabilityProbeRequired);
+        }
+        if snapshot.protocol.can_parameters().is_none() {
+            return Err(DiagnosticSessionError::UnsupportedProtocol);
+        }
+        if !snapshot.sources().any(|source| {
+            snapshot.reported_pid_support(source, 0x01) == PidSupport::ReportedSupported
+        }) {
+            return Err(DiagnosticSessionError::UnsupportedReadiness);
+        }
+        self.failure = None;
+        self.clear_read_results();
+        let result = self.dispatch(
+            DiagnosticRequest::ReadReadiness,
+            Operation::Readiness,
+            DiagnosticSessionPhase::ReadingReadiness,
+            DiagnosticSessionNotice::Reading,
+        );
+        if result.is_ok() {
+            self.capability_checkpoint_available = false;
+        }
+        result
+    }
+
+    pub fn read_vin(&mut self) -> Result<(), DiagnosticSessionError> {
+        self.require_phase(DiagnosticSessionPhase::Connected)?;
+        let Some(snapshot) = self.capabilities.as_ref() else {
+            return Err(DiagnosticSessionError::MissingCapabilitySnapshot);
+        };
+        if !self.capability_checkpoint_available {
+            return Err(DiagnosticSessionError::CapabilityProbeRequired);
+        }
+        if snapshot.protocol.can_parameters().is_none() {
+            return Err(DiagnosticSessionError::UnsupportedProtocol);
+        }
+        self.failure = None;
+        self.clear_read_results();
+        let result = self.dispatch(
+            DiagnosticRequest::ReadVin,
+            Operation::Vin,
+            DiagnosticSessionPhase::ReadingVin,
+            DiagnosticSessionNotice::Reading,
+        );
+        if result.is_ok() {
+            self.capability_checkpoint_available = false;
+        }
+        result
+    }
+
+    pub fn read_custom_pid(
+        &mut self,
+        definition: CustomPidDefinition,
+    ) -> Result<(), DiagnosticSessionError> {
+        self.require_phase(DiagnosticSessionPhase::Connected)?;
+        let Some(snapshot) = self.capabilities.as_ref() else {
+            return Err(DiagnosticSessionError::MissingCapabilitySnapshot);
+        };
+        if snapshot.protocol.can_parameters().is_none() {
+            return Err(DiagnosticSessionError::UnsupportedProtocol);
+        }
+        if snapshot.sources().next().is_none() {
+            return Err(DiagnosticSessionError::UnsupportedCustomPid);
+        }
+        let did = definition.did();
+        self.clear_read_results();
+        self.dispatch(
+            DiagnosticRequest::ReadCustomPid(definition),
+            Operation::CustomPid(did),
+            DiagnosticSessionPhase::ReadingCustomPid,
+            DiagnosticSessionNotice::Reading,
+        )
     }
 
     pub fn disconnect(&mut self) -> Result<(), DiagnosticSessionError> {
@@ -534,8 +821,9 @@ impl DiagnosticSession {
                 self.notice = DiagnosticSessionNotice::ConnectedNeedsProbe;
             }
             (Operation::Connect, DiagnosticResult::Connect(Err(error))) => {
+                let notice = connect_failure_notice(&error);
                 self.failure = Some(connection_failure(error));
-                self.cleanup_failure();
+                self.cleanup_failure(notice);
             }
             (Operation::Probe, DiagnosticResult::Probe(Ok(snapshot))) => {
                 self.failure = None;
@@ -550,20 +838,23 @@ impl DiagnosticSession {
                 self.phase = DiagnosticSessionPhase::Connected;
             }
             (Operation::Probe, DiagnosticResult::Probe(Err(error))) => {
+                let notice = read_failure_notice(&error);
                 self.failure = Some(read_failure(error));
-                self.cleanup_failure();
+                self.cleanup_failure(notice);
             }
             (Operation::Live(pid), DiagnosticResult::Live(Ok(read))) if read.pid == pid => {
                 self.failure = None;
                 self.capability_checkpoint_available = false;
+                self.live_history.record(&read, observed_at);
                 self.live_read = Some(read);
                 self.live_observed_at = Some(observed_at);
                 self.phase = DiagnosticSessionPhase::Connected;
                 self.notice = DiagnosticSessionNotice::ReadComplete;
             }
             (Operation::Live(_), DiagnosticResult::Live(Err(error))) => {
+                let notice = read_failure_notice(&error);
                 self.failure = Some(read_failure(error));
-                self.cleanup_failure();
+                self.cleanup_failure(notice);
             }
             (Operation::Dtcs(service), DiagnosticResult::Dtcs(Ok(read)))
                 if read.service == service =>
@@ -576,8 +867,42 @@ impl DiagnosticSession {
                 self.notice = DiagnosticSessionNotice::ReadComplete;
             }
             (Operation::Dtcs(_), DiagnosticResult::Dtcs(Err(error))) => {
+                let notice = read_failure_notice(&error);
                 self.failure = Some(read_failure(error));
-                self.cleanup_failure();
+                self.cleanup_failure(notice);
+            }
+            (Operation::Readiness, DiagnosticResult::Readiness(Ok(read))) => {
+                self.readiness_read = Some(read);
+                self.readiness_observed_at = Some(observed_at);
+                self.phase = DiagnosticSessionPhase::Connected;
+                self.notice = DiagnosticSessionNotice::ReadComplete;
+            }
+            (Operation::Readiness, DiagnosticResult::Readiness(Err(error))) => {
+                let notice = read_failure_notice(&error);
+                self.failure = Some(read_failure(error));
+                self.cleanup_failure(notice);
+            }
+            (Operation::Vin, DiagnosticResult::Vin(Ok(read))) => {
+                self.vin_read = Some(read);
+                self.vin_observed_at = Some(observed_at);
+                self.phase = DiagnosticSessionPhase::Connected;
+                self.notice = DiagnosticSessionNotice::ReadComplete;
+            }
+            (Operation::Vin, DiagnosticResult::Vin(Err(error))) => {
+                let notice = read_failure_notice(&error);
+                self.failure = Some(read_failure(error));
+                self.cleanup_failure(notice);
+            }
+            (Operation::CustomPid(did), DiagnosticResult::CustomPid(Ok(read)))
+                if read.definition.did() == did =>
+            {
+                self.custom_pid_read = Some(read);
+                self.custom_pid_observed_at = Some(observed_at);
+                self.phase = DiagnosticSessionPhase::Connected;
+                self.notice = DiagnosticSessionNotice::ReadComplete;
+            }
+            (Operation::CustomPid(_), DiagnosticResult::CustomPid(Err(error))) => {
+                self.cleanup_failure(read_failure_notice(&error));
             }
             (Operation::Disconnect(kind), DiagnosticResult::Disconnected) => {
                 self.clear_results();
@@ -587,7 +912,7 @@ impl DiagnosticSession {
                 self.phase = DiagnosticSessionPhase::Disconnected;
                 self.notice = match kind {
                     DisconnectKind::User => DiagnosticSessionNotice::Disconnected,
-                    DisconnectKind::Cleanup => DiagnosticSessionNotice::OperationFailed,
+                    DisconnectKind::Cleanup(notice) => notice,
                 };
             }
             _ => {
@@ -598,13 +923,13 @@ impl DiagnosticSession {
         }
     }
 
-    fn cleanup_failure(&mut self) {
+    fn cleanup_failure(&mut self, notice: DiagnosticSessionNotice) {
         self.clear_results();
         // Dispatch already starts fail-closed shutdown on failure. Preserve
         // both the primary diagnostic cause and its shutdown notice.
         let _ = self.dispatch(
             DiagnosticRequest::Disconnect,
-            Operation::Disconnect(DisconnectKind::Cleanup),
+            Operation::Disconnect(DisconnectKind::Cleanup(notice)),
             DiagnosticSessionPhase::Disconnecting,
             DiagnosticSessionNotice::CleaningUp,
         );
@@ -613,6 +938,7 @@ impl DiagnosticSession {
     fn clear_results(&mut self) {
         self.clear_capabilities();
         self.clear_read_results();
+        self.live_history.clear();
     }
 
     fn clear_capabilities(&mut self) {
@@ -626,6 +952,12 @@ impl DiagnosticSession {
         self.live_observed_at = None;
         self.dtc_read = None;
         self.dtc_observed_at = None;
+        self.readiness_read = None;
+        self.readiness_observed_at = None;
+        self.vin_read = None;
+        self.vin_observed_at = None;
+        self.custom_pid_read = None;
+        self.custom_pid_observed_at = None;
     }
 
     fn terminal_shutdown_notice(&self) -> DiagnosticSessionNotice {
@@ -691,9 +1023,23 @@ fn connection_failure(error: AdapterConnectionError) -> DiagnosticSessionFailure
 
 fn read_failure(error: NativeReadError) -> DiagnosticSessionFailure {
     match error {
+        NativeReadError::CustomPid(error) => match error {
+            CustomPidReadError::NoExpectedSources => DiagnosticSessionFailure::ProbeRequired,
+            CustomPidReadError::Framing(_)
+            | CustomPidReadError::InvalidResponse
+            | CustomPidReadError::InvalidPayload => DiagnosticSessionFailure::InvalidResponse,
+            CustomPidReadError::UnexpectedSource(source) => {
+                DiagnosticSessionFailure::UnexpectedSource(source)
+            }
+            CustomPidReadError::DuplicateSource(source)
+            | CustomPidReadError::ResponsePending(source) => {
+                DiagnosticSessionFailure::InvalidPayload(source)
+            }
+        },
         NativeReadError::Disconnected => DiagnosticSessionFailure::Disconnected,
         NativeReadError::ProbeRequired => DiagnosticSessionFailure::ProbeRequired,
         NativeReadError::UnsupportedProtocol => DiagnosticSessionFailure::UnsupportedProtocol,
+        NativeReadError::UnresolvedLiveScale => DiagnosticSessionFailure::UnresolvedLiveScale,
         NativeReadError::Transport(_) => DiagnosticSessionFailure::TransportFailure,
         NativeReadError::NoDtcData => DiagnosticSessionFailure::NoData,
         NativeReadError::UnexpectedSource(source) => {
@@ -713,6 +1059,13 @@ fn read_failure(error: NativeReadError) -> DiagnosticSessionFailure {
             DtcTransactionError::Payload { ecu, .. } => {
                 DiagnosticSessionFailure::InvalidPayload(source_from_can_id(ecu))
             }
+            DtcTransactionError::NegativeResponse { ecu, service, code } => {
+                DiagnosticSessionFailure::DtcNegativeResponse {
+                    source: source_from_can_id(ecu),
+                    service,
+                    code,
+                }
+            }
         },
         NativeReadError::Live(error) => match error {
             LiveReadError::NotReportedSupported => DiagnosticSessionFailure::UnsupportedMeasurement,
@@ -728,6 +1081,48 @@ fn read_failure(error: NativeReadError) -> DiagnosticSessionFailure {
                 }
             }
             LiveReadError::InvalidPayload(source) => {
+                DiagnosticSessionFailure::InvalidPayload(source)
+            }
+        },
+        NativeReadError::Vin(error) => {
+            use crate::vin_transaction::VinTransactionError;
+            match error {
+                VinTransactionError::Framing(_) => DiagnosticSessionFailure::InvalidResponse,
+                VinTransactionError::UnexpectedSource(source) => {
+                    DiagnosticSessionFailure::UnexpectedSource(source)
+                }
+                VinTransactionError::NegativeResponse { ecu, code } => {
+                    DiagnosticSessionFailure::NegativeResponse { source: ecu, code }
+                }
+                VinTransactionError::UnexpectedHeader { ecu, .. }
+                | VinTransactionError::InvalidLength { ecu, .. }
+                | VinTransactionError::UnexpectedRecord { ecu, .. }
+                | VinTransactionError::InvalidCharacter { ecu, .. } => {
+                    DiagnosticSessionFailure::InvalidPayload(ecu)
+                }
+            }
+        }
+        NativeReadError::Readiness(error) => match error {
+            ReadinessDecodeError::Transport(_) => DiagnosticSessionFailure::TransportFailure,
+            ReadinessDecodeError::NegativeResponse { ecu, code } => {
+                DiagnosticSessionFailure::NegativeResponse {
+                    source: source_from_can_id(ecu),
+                    code,
+                }
+            }
+            ReadinessDecodeError::UnexpectedService { ecu, actual } => {
+                DiagnosticSessionFailure::UnexpectedService {
+                    source: source_from_can_id(ecu),
+                    expected: 0x41,
+                    actual,
+                }
+            }
+            ReadinessDecodeError::InvalidNegativeResponse { ecu }
+            | ReadinessDecodeError::UnexpectedPid { ecu, .. }
+            | ReadinessDecodeError::InvalidLength { ecu, .. } => {
+                DiagnosticSessionFailure::InvalidPayload(source_from_can_id(ecu))
+            }
+            ReadinessDecodeError::DuplicateEcu(source) => {
                 DiagnosticSessionFailure::InvalidPayload(source)
             }
         },
@@ -759,7 +1154,6 @@ impl Default for DiagnosticSession {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::adapter_connection::NativeReadError;
     use crate::live_data::{EcuLiveReading, LiveRead};
     use crate::pid_support::EcuSource;
     use crate::protocol::ProtocolSelection;
@@ -879,6 +1273,48 @@ mod tests {
             .expect("valid synthetic CAN capability evidence")
     }
 
+    fn readiness_snapshot() -> CapabilitySnapshot {
+        CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 80 18 00 00")
+            .expect("valid synthetic CAN readiness capability evidence")
+    }
+
+    fn readiness_read() -> ReadinessRead {
+        let replies =
+            crate::readiness::decode_can_readiness_transaction("7E8 06 41 01 00 01 01 00")
+                .expect("valid readiness fixture");
+        ReadinessRead {
+            status: crate::readiness::ReadinessReadStatus::Observed,
+            replies,
+            missing_sources: Vec::new(),
+            unsupported_sources: Vec::new(),
+        }
+    }
+
+    fn vin_read() -> VinRead {
+        let mut payload = vec![0x49, 0x02, 0x01];
+        payload.extend([b'A'; 17]);
+        let raw = format!(
+            "7E8 10 14 {}\r7E8 21 {}\r7E8 22 {}",
+            payload[..6]
+                .iter()
+                .map(|byte| format!("{byte:02X}"))
+                .collect::<Vec<_>>()
+                .join(" "),
+            payload[6..13]
+                .iter()
+                .map(|byte| format!("{byte:02X}"))
+                .collect::<Vec<_>>()
+                .join(" "),
+            payload[13..]
+                .iter()
+                .map(|byte| format!("{byte:02X}"))
+                .collect::<Vec<_>>()
+                .join(" "),
+        );
+        crate::vin_transaction::decode_elm_vin_transaction(&raw, &[EcuSource::Can11(0x7E8)])
+            .expect("synthetic VIN read")
+    }
+
     fn rpm_read() -> LiveRead {
         LiveRead {
             pid: LivePid::EngineSpeed,
@@ -886,6 +1322,18 @@ mod tests {
                 source: EcuSource::Can11(0x7E8),
                 value: Scalar::new(0.0, Unit::RPM, None),
                 payload: vec![0x41, 0x0C, 0, 0],
+            }],
+            missing_sources: Vec::new(),
+        }
+    }
+
+    fn speed_read() -> LiveRead {
+        LiveRead {
+            pid: LivePid::VehicleSpeed,
+            readings: vec![EcuLiveReading {
+                source: EcuSource::Can11(0x7E8),
+                value: Scalar::new(0.0, Unit::KilometersPerHour, None),
+                payload: vec![0x41, 0x0D, 0],
             }],
             missing_sources: Vec::new(),
         }
@@ -951,6 +1399,14 @@ mod tests {
         assert_eq!(session.phase(), DiagnosticSessionPhase::Connected);
         assert!(session.live_read().is_some());
         assert!(session.live_observed_at().is_some());
+        assert_eq!(
+            session
+                .live_history()
+                .series_for(LivePid::EngineSpeed)
+                .next()
+                .map(|series| series.samples().count()),
+            Some(1)
+        );
         assert!(session.capabilities().is_some());
         assert!(session.capabilities_observed_at().is_some());
         assert!(session.can_probe());
@@ -963,11 +1419,29 @@ mod tests {
         session.probe().expect("fresh explicit capability probe");
         complete_probe(&mut session, &state);
         assert!(session.can_read_live(LivePid::VehicleSpeed));
+        assert_eq!(
+            session
+                .live_history()
+                .series_for(LivePid::EngineSpeed)
+                .next()
+                .map(|series| series.samples().count()),
+            Some(1),
+            "re-probe retains aged trend samples in this connection"
+        );
         session
             .read_live(LivePid::VehicleSpeed)
             .expect("second explicitly selected measurement");
         assert!(session.live_read().is_none());
         assert!(session.live_observed_at().is_none());
+        assert_eq!(
+            session
+                .live_history()
+                .series_for(LivePid::EngineSpeed)
+                .next()
+                .map(|series| series.samples().count()),
+            Some(1),
+            "a new one-shot read keeps earlier trend samples"
+        );
         assert!(session.capabilities().is_some());
         assert!(session.capabilities_observed_at().is_some());
         assert!(matches!(
@@ -978,6 +1452,172 @@ mod tests {
             &state.borrow().requests[4].1,
             DiagnosticRequest::ReadLive(LivePid::VehicleSpeed)
         ));
+        let sequence = last_sequence(&state);
+        complete(&state, sequence, DiagnosticResult::Live(Ok(speed_read())));
+        assert!(session.poll());
+        assert_eq!(
+            session
+                .live_history()
+                .series_for(LivePid::VehicleSpeed)
+                .next()
+                .and_then(|series| series.samples().next())
+                .map(|sample| sample.value),
+            Some(0.0),
+            "a real zero is retained in history"
+        );
+        assert_eq!(
+            session
+                .live_history()
+                .series_for(LivePid::EngineSpeed)
+                .count(),
+            1
+        );
+
+        session.probe().expect("explicit re-probe");
+        assert_eq!(
+            session
+                .live_history()
+                .series_for(LivePid::EngineSpeed)
+                .count(),
+            1,
+            "an explicit re-probe retains history within this connection"
+        );
+    }
+
+    #[test]
+    fn added_live_pids_are_capability_gated_through_session_worker_and_history() {
+        let (mut session, state) = session_with_fake();
+        session.connect(target()).expect("connect request");
+        complete_connect(&mut session, &state);
+        session.probe().expect("explicit capability probe");
+
+        let snapshot =
+            CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 23 80 00")
+                .expect("only the four added PIDs are advertised");
+        let sequence = last_sequence(&state);
+        complete(&state, sequence, DiagnosticResult::Probe(Ok(snapshot)));
+        assert!(session.poll());
+
+        assert!(!session.can_read_live(LivePid::EngineSpeed));
+        assert_eq!(
+            session.read_live(LivePid::EngineSpeed),
+            Err(DiagnosticSessionError::UnsupportedMeasurement)
+        );
+
+        for (pid, value, unit, payload) in [
+            (
+                LivePid::IntakeAirTemperature,
+                24.0,
+                Unit::Celsius,
+                vec![0x41, 0x0F, 0x40],
+            ),
+            (
+                LivePid::ThrottlePosition,
+                50.196_08,
+                Unit::Percent,
+                vec![0x41, 0x11, 0x80],
+            ),
+        ] {
+            if !session.can_read_live(pid) {
+                session.probe().expect("explicit refreshed probe");
+                let snapshot = CapabilitySnapshot::from_offline_automatic_probe(
+                    "A6",
+                    "7E8 06 41 00 00 23 80 00",
+                )
+                .unwrap();
+                complete(
+                    &state,
+                    last_sequence(&state),
+                    DiagnosticResult::Probe(Ok(snapshot)),
+                );
+                assert!(session.poll());
+            }
+            assert!(session.can_read_live(pid));
+            session.read_live(pid).expect("supported read request");
+            assert!(matches!(
+                state.borrow().requests.last().map(|(_, request)| request),
+                Some(DiagnosticRequest::ReadLive(requested)) if *requested == pid
+            ));
+
+            let sequence = last_sequence(&state);
+            let read = LiveRead {
+                pid,
+                readings: vec![EcuLiveReading {
+                    source: EcuSource::Can11(0x7E8),
+                    value: Scalar::new(value, unit, None),
+                    payload,
+                }],
+                missing_sources: Vec::new(),
+            };
+            complete(&state, sequence, DiagnosticResult::Live(Ok(read)));
+            assert!(session.poll());
+            assert_eq!(session.live_read().map(|read| read.pid), Some(pid));
+            assert_eq!(
+                session
+                    .live_history()
+                    .series_for(pid)
+                    .next()
+                    .and_then(|series| series.samples().next())
+                    .map(|sample| sample.unit),
+                Some(unit)
+            );
+        }
+
+        session.probe().expect("explicit refreshed probe");
+        let snapshot =
+            CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 23 80 00")
+                .unwrap();
+        complete(
+            &state,
+            last_sequence(&state),
+            DiagnosticResult::Probe(Ok(snapshot)),
+        );
+        assert!(session.poll());
+        let requests_before_unresolved_reads = state.borrow().requests.len();
+        for pid in [LivePid::ManifoldAbsolutePressure, LivePid::MassAirFlow] {
+            assert!(!session.can_read_live(pid));
+            assert_eq!(
+                session.read_live(pid),
+                Err(DiagnosticSessionError::UnresolvedLiveScale)
+            );
+            assert_eq!(
+                state.borrow().requests.len(),
+                requests_before_unresolved_reads,
+                "unresolved scale must not reach the worker"
+            );
+            assert!(session.live_read().is_none());
+            assert!(session.live_observed_at().is_none());
+            assert!(session.live_history().series_for(pid).next().is_none());
+        }
+    }
+
+    #[test]
+    fn live_pids_without_verified_ecu_scale_are_not_selectable() {
+        let (mut session, state) = session_with_fake();
+        session.connect(target()).expect("connect request");
+        complete_connect(&mut session, &state);
+        session.probe().expect("explicit capability probe");
+
+        let snapshot =
+            CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 23 80 00")
+                .expect("the ECU reports both readings, but no scale evidence");
+        let sequence = last_sequence(&state);
+        complete(&state, sequence, DiagnosticResult::Probe(Ok(snapshot)));
+        assert!(session.poll());
+
+        for pid in [LivePid::ManifoldAbsolutePressure, LivePid::MassAirFlow] {
+            assert!(!session.can_read_live(pid), "{pid:?} scale is unresolved");
+            assert_eq!(
+                session.read_live(pid),
+                Err(DiagnosticSessionError::UnresolvedLiveScale)
+            );
+            assert_eq!(
+                state.borrow().requests.len(),
+                2,
+                "no worker request is sent"
+            );
+            assert!(session.live_history().series_for(pid).next().is_none());
+        }
     }
 
     #[test]
@@ -1028,7 +1668,17 @@ mod tests {
             DiagnosticSessionFailure::NoData
         );
         assert_eq!(
+            read_failure(NativeReadError::UnresolvedLiveScale),
+            DiagnosticSessionFailure::UnresolvedLiveScale
+        );
+        assert_eq!(
             read_failure(NativeReadError::Dtc(DtcTransactionError::Transport(
+                crate::isotp::IsoTpError::NoFrames,
+            ))),
+            DiagnosticSessionFailure::TransportFailure
+        );
+        assert_eq!(
+            read_failure(NativeReadError::Readiness(ReadinessDecodeError::Transport(
                 crate::isotp::IsoTpError::NoFrames,
             ))),
             DiagnosticSessionFailure::TransportFailure
@@ -1047,6 +1697,18 @@ mod tests {
         assert_eq!(
             submit_failure(SubmitError::TimedOut),
             DiagnosticSessionFailure::TimedOut
+        );
+        assert_eq!(
+            read_failure(NativeReadError::CustomPid(
+                CustomPidReadError::NoExpectedSources
+            )),
+            DiagnosticSessionFailure::ProbeRequired
+        );
+        assert_eq!(
+            read_failure(NativeReadError::CustomPid(
+                CustomPidReadError::ResponsePending(source)
+            )),
+            DiagnosticSessionFailure::InvalidPayload(source)
         );
     }
 
@@ -1253,6 +1915,340 @@ mod tests {
     }
 
     #[test]
+    fn readiness_negative_response_is_attributed_and_survives_cleanup() {
+        let (mut session, state) = session_with_fake();
+        session.connect(target()).expect("connect request");
+        complete_connect(&mut session, &state);
+        session.probe().expect("explicit capability probe");
+        let probe_sequence = last_sequence(&state);
+        complete(
+            &state,
+            probe_sequence,
+            DiagnosticResult::Probe(Ok(readiness_snapshot())),
+        );
+        assert!(session.poll());
+        session.read_readiness().expect("explicit readiness read");
+
+        let source = EcuSource::Can11(0x7E8);
+        complete(
+            &state,
+            last_sequence(&state),
+            DiagnosticResult::Readiness(Err(NativeReadError::Readiness(
+                ReadinessDecodeError::NegativeResponse {
+                    ecu: CanId::Standard(0x7E8),
+                    code: 0x12,
+                },
+            ))),
+        );
+        assert!(session.poll());
+        assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnecting);
+        assert_eq!(
+            session.failure(),
+            Some(DiagnosticSessionFailure::NegativeResponse { source, code: 0x12 })
+        );
+        assert!(session.readiness_read().is_none());
+        assert!(matches!(
+            &state.borrow().requests[3].1,
+            DiagnosticRequest::Disconnect
+        ));
+
+        complete(
+            &state,
+            last_sequence(&state),
+            DiagnosticResult::Disconnected,
+        );
+        assert!(session.poll());
+        assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
+        assert_eq!(
+            session.failure(),
+            Some(DiagnosticSessionFailure::NegativeResponse { source, code: 0x12 })
+        );
+    }
+
+    #[test]
+    fn dtc_negative_response_preserves_ecu_service_and_code_without_retry() {
+        let (mut session, state) = session_with_fake();
+        session.connect(target()).expect("connect request");
+        complete_connect(&mut session, &state);
+        session.probe().expect("explicit probe");
+        complete_probe(&mut session, &state);
+        session
+            .read_dtcs(DtcService::Confirmed)
+            .expect("explicit confirmed DTC request");
+
+        let failure = DiagnosticResult::Dtcs(Err(NativeReadError::Dtc(
+            DtcTransactionError::NegativeResponse {
+                ecu: CanId::Standard(0x7E8),
+                service: 0x03,
+                code: 0x78,
+            },
+        )));
+        complete(&state, last_sequence(&state), failure);
+        assert!(session.poll());
+        assert_eq!(session.notice(), DiagnosticSessionNotice::CleaningUp);
+        assert!(session.dtc_read().is_none());
+        assert!(matches!(
+            state.borrow().requests.last().map(|(_, request)| request),
+            Some(DiagnosticRequest::Disconnect)
+        ));
+        assert_eq!(state.borrow().requests.len(), 4);
+
+        let cleanup_sequence = last_sequence(&state);
+        complete(&state, cleanup_sequence, DiagnosticResult::Disconnected);
+        assert!(session.poll());
+        assert_eq!(
+            session.failure(),
+            Some(DiagnosticSessionFailure::DtcNegativeResponse {
+                source: EcuSource::Can11(0x7E8),
+                service: 0x03,
+                code: 0x78,
+            })
+        );
+        assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
+        assert_eq!(state.borrow().requests.len(), 4);
+    }
+
+    #[test]
+    fn readiness_read_is_explicit_requires_pid_support_and_keeps_observation_time() {
+        let (mut session, state) = session_with_fake();
+        session.connect(target()).expect("connect request");
+        complete_connect(&mut session, &state);
+        session.probe().expect("explicit capability probe");
+        let probe_sequence = last_sequence(&state);
+        complete(
+            &state,
+            probe_sequence,
+            DiagnosticResult::Probe(Ok(can_snapshot())),
+        );
+        assert!(session.poll());
+        assert!(!session.can_read_readiness());
+        assert_eq!(
+            session.read_readiness(),
+            Err(DiagnosticSessionError::UnsupportedReadiness)
+        );
+
+        session.probe().expect("explicit refreshed probe");
+        let probe_sequence = last_sequence(&state);
+        complete(
+            &state,
+            probe_sequence,
+            DiagnosticResult::Probe(Ok(readiness_snapshot())),
+        );
+        assert!(session.poll());
+        assert!(session.can_read_readiness());
+        session.read_readiness().expect("explicit PID 01 request");
+        assert_eq!(session.phase(), DiagnosticSessionPhase::ReadingReadiness);
+        assert!(matches!(
+            &state.borrow().requests[3].1,
+            DiagnosticRequest::ReadReadiness
+        ));
+
+        let sequence = last_sequence(&state);
+        complete(
+            &state,
+            sequence,
+            DiagnosticResult::Readiness(Ok(readiness_read())),
+        );
+        assert!(session.poll());
+        assert_eq!(session.phase(), DiagnosticSessionPhase::Connected);
+        assert_eq!(
+            session.readiness_read().map(|read| read.replies[0].source),
+            Some(EcuSource::Can11(0x7E8))
+        );
+        assert!(session.readiness_observed_at().is_some());
+        assert!(session.capabilities().is_some());
+        assert!(!session.can_read_readiness());
+        assert_eq!(
+            session.read_readiness(),
+            Err(DiagnosticSessionError::CapabilityProbeRequired)
+        );
+        assert_eq!(state.borrow().requests.len(), 4);
+
+        session.probe().expect("explicit refreshed probe");
+        let probe_sequence = last_sequence(&state);
+        complete(
+            &state,
+            probe_sequence,
+            DiagnosticResult::Probe(Ok(readiness_snapshot())),
+        );
+        assert!(session.poll());
+        assert!(session.can_read_readiness());
+    }
+
+    #[test]
+    fn custom_pid_read_requires_current_probe_and_publishes_one_explicit_definition() {
+        let definition = CustomPidDefinition::new(
+            "Oil temperature",
+            "F40D",
+            1,
+            "A - 40",
+            "°C",
+            "Workshop manual p. 12",
+        )
+        .expect("valid user-defined definition");
+        let (mut session, state) = session_with_fake();
+        assert_eq!(
+            session.read_custom_pid(definition.clone()),
+            Err(DiagnosticSessionError::InvalidState)
+        );
+
+        session.connect(target()).expect("connect request");
+        complete_connect(&mut session, &state);
+        assert!(!session.can_read_custom_pid());
+        assert_eq!(
+            session.read_custom_pid(definition.clone()),
+            Err(DiagnosticSessionError::MissingCapabilitySnapshot)
+        );
+
+        session.probe().expect("explicit capability probe");
+        complete_probe(&mut session, &state);
+        assert!(session.can_read_custom_pid());
+        session
+            .read_custom_pid(definition.clone())
+            .expect("explicit single custom PID request");
+        assert_eq!(session.phase(), DiagnosticSessionPhase::ReadingCustomPid);
+        assert!(!session.can_read_custom_pid());
+        assert!(matches!(
+            &state.borrow().requests[2].1,
+            DiagnosticRequest::ReadCustomPid(actual) if actual == &definition
+        ));
+        assert_eq!(state.borrow().requests.len(), 3);
+
+        let read = crate::custom_pid::decode_custom_pid_response(
+            "7E8 04 62 F4 0D 28",
+            &definition,
+            &[EcuSource::Can11(0x7E8)],
+        )
+        .expect("validated synthetic ECU response");
+        let sequence = last_sequence(&state);
+        complete(&state, sequence, DiagnosticResult::CustomPid(Ok(read)));
+        assert!(session.poll());
+        assert_eq!(session.phase(), DiagnosticSessionPhase::Connected);
+        let observed = session.custom_pid_read().expect("published custom read");
+        assert_eq!(observed.definition, definition);
+        assert_eq!(observed.replies.len(), 1);
+        assert_eq!(observed.replies[0].source, EcuSource::Can11(0x7E8));
+        assert!(session.custom_pid_observed_at().is_some());
+        assert!(session.can_read_custom_pid());
+
+        session.disconnect().expect("explicit disconnect");
+        assert!(session.custom_pid_read().is_none());
+        assert!(session.custom_pid_observed_at().is_none());
+    }
+
+    #[test]
+    fn vin_read_requires_probe_keeps_observation_then_clears_on_disconnect() {
+        let (mut session, state) = session_with_fake();
+        assert_eq!(
+            session.read_vin(),
+            Err(DiagnosticSessionError::InvalidState)
+        );
+        session.connect(target()).expect("connect request");
+        complete_connect(&mut session, &state);
+        assert!(!session.can_read_vin());
+        assert_eq!(
+            session.read_vin(),
+            Err(DiagnosticSessionError::MissingCapabilitySnapshot)
+        );
+
+        session.probe().expect("explicit capability probe");
+        complete_probe(&mut session, &state);
+        assert!(session.can_read_vin());
+        session.read_vin().expect("explicit Mode 09 request");
+        assert_eq!(session.phase(), DiagnosticSessionPhase::ReadingVin);
+        assert!(matches!(
+            &state.borrow().requests[2].1,
+            DiagnosticRequest::ReadVin
+        ));
+
+        let sequence = last_sequence(&state);
+        complete(&state, sequence, DiagnosticResult::Vin(Ok(vin_read())));
+        assert!(session.poll());
+        let read = session.vin_read().expect("observed VIN result");
+        assert_eq!(read.replies().len(), 1);
+        assert_eq!(read.replies()[0].source(), EcuSource::Can11(0x7E8));
+        assert!(session.vin_observed_at().is_some());
+        assert!(!session.can_read_vin());
+        assert_eq!(
+            session.read_vin(),
+            Err(DiagnosticSessionError::CapabilityProbeRequired)
+        );
+
+        session.disconnect().expect("explicit disconnect");
+        assert!(session.vin_read().is_none());
+        assert!(session.vin_observed_at().is_none());
+        let sequence = last_sequence(&state);
+        complete(&state, sequence, DiagnosticResult::Disconnected);
+        assert!(session.poll());
+        assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
+    }
+
+    #[test]
+    fn vin_negative_response_survives_cleanup_without_retry() {
+        use crate::vin_transaction::decode_elm_vin_transaction;
+
+        let source = EcuSource::Can11(0x7E8);
+        for code in [0x11, 0x78] {
+            let (mut session, state) = session_with_fake();
+            session.connect(target()).unwrap();
+            complete_connect(&mut session, &state);
+            session.probe().unwrap();
+            complete_probe(&mut session, &state);
+            session.read_vin().unwrap();
+            let raw = format!("7E8 03 7F 09 {code:02X}");
+            let error = decode_elm_vin_transaction(&raw, &[source]).unwrap_err();
+            complete(
+                &state,
+                last_sequence(&state),
+                DiagnosticResult::Vin(Err(NativeReadError::Vin(error))),
+            );
+            assert!(session.poll());
+            assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnecting);
+            let failure = DiagnosticSessionFailure::NegativeResponse { source, code };
+            assert_eq!(session.failure(), Some(failure));
+            assert!(session.vin_read().is_none());
+            assert!(session.vin_observed_at().is_none());
+            assert!(!session.can_read_vin());
+            assert_eq!(state.borrow().requests.len(), 4);
+            assert!(matches!(
+                &state.borrow().requests[3].1,
+                DiagnosticRequest::Disconnect
+            ));
+
+            complete(
+                &state,
+                last_sequence(&state),
+                DiagnosticResult::Disconnected,
+            );
+            assert!(session.poll());
+            assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
+            assert_eq!(session.failure(), Some(failure));
+            assert!(session.vin_read().is_none());
+            assert_eq!(state.borrow().requests.len(), 4);
+        }
+    }
+
+    #[test]
+    fn cancelled_vin_read_cannot_publish_its_late_result() {
+        let (mut session, state) = session_with_fake();
+        session.connect(target()).expect("connect request");
+        complete_connect(&mut session, &state);
+        session.probe().expect("explicit capability probe");
+        complete_probe(&mut session, &state);
+        session.read_vin().expect("explicit VIN read");
+        let sequence = last_sequence(&state);
+
+        session.cancel().expect("cancel VIN read");
+        complete(&state, sequence, DiagnosticResult::Vin(Ok(vin_read())));
+        assert!(session.vin_read().is_none());
+        assert!(session.vin_observed_at().is_none());
+        assert!(!session.poll());
+        state.borrow_mut().shutdown_complete = true;
+        assert!(session.poll());
+        assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
+    }
+
+    #[test]
     fn failed_read_clears_evidence_and_disconnects_before_another_action() {
         let (mut session, state) = session_with_fake();
         session.connect(target()).expect("connect request");
@@ -1261,7 +2257,30 @@ mod tests {
         complete_probe(&mut session, &state);
         session
             .read_live(LivePid::EngineSpeed)
-            .expect("read request");
+            .expect("first read request");
+        let sequence = last_sequence(&state);
+        complete(&state, sequence, DiagnosticResult::Live(Ok(rpm_read())));
+        assert!(session.poll());
+        assert_eq!(
+            session
+                .live_history()
+                .series_for(LivePid::EngineSpeed)
+                .count(),
+            1
+        );
+        session.probe().expect("fresh probe before second read");
+        complete_probe(&mut session, &state);
+        assert_eq!(
+            session
+                .live_history()
+                .series_for(LivePid::EngineSpeed)
+                .count(),
+            1,
+            "successful re-probe preserves chart history"
+        );
+        session
+            .read_live(LivePid::EngineSpeed)
+            .expect("second read request");
         let sequence = last_sequence(&state);
         complete(
             &state,
@@ -1272,8 +2291,13 @@ mod tests {
         assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnecting);
         assert!(session.capabilities().is_none());
         assert!(session.live_read().is_none());
+        assert!(session
+            .live_history()
+            .series_for(LivePid::EngineSpeed)
+            .next()
+            .is_none());
         assert!(matches!(
-            &state.borrow().requests[3].1,
+            &state.borrow().requests[5].1,
             DiagnosticRequest::Disconnect
         ));
         let cleanup_sequence = last_sequence(&state);
@@ -1281,6 +2305,106 @@ mod tests {
         assert!(session.poll());
         assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
         assert_eq!(session.notice(), DiagnosticSessionNotice::OperationFailed);
+    }
+
+    #[test]
+    fn typed_adapter_fault_survives_correlated_cleanup() {
+        for (error, kind) in [
+            (
+                AdapterError::AdapterReset("ERR94"),
+                AdapterFailureKind::Reset,
+            ),
+            (
+                AdapterError::AdapterBufferFull,
+                AdapterFailureKind::BufferFull,
+            ),
+            (AdapterError::AdapterBusBusy, AdapterFailureKind::BusBusy),
+            (AdapterError::AdapterBusError, AdapterFailureKind::BusError),
+            (AdapterError::AdapterCanError, AdapterFailureKind::CanError),
+            (
+                AdapterError::AdapterDataError,
+                AdapterFailureKind::DataError,
+            ),
+            (AdapterError::AdapterRxError, AdapterFailureKind::RxError),
+            (
+                AdapterError::AdapterFeedbackError,
+                AdapterFailureKind::FeedbackError,
+            ),
+            (AdapterError::AdapterStopped, AdapterFailureKind::Stopped),
+        ] {
+            let (mut session, state) = session_with_fake();
+            session.connect(target()).unwrap();
+            complete_connect(&mut session, &state);
+            session.probe().unwrap();
+            let sequence = last_sequence(&state);
+            complete(
+                &state,
+                sequence,
+                DiagnosticResult::Probe(Err(NativeReadError::Transport(error))),
+            );
+            assert!(session.poll());
+            assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnecting);
+            assert_eq!(session.notice(), DiagnosticSessionNotice::CleaningUp);
+            assert!(session.capabilities().is_none());
+            assert!(session.live_read().is_none());
+            assert!(!session.can_connect());
+            let sequence = last_sequence(&state);
+            complete(&state, sequence, DiagnosticResult::Disconnected);
+            assert!(session.poll());
+            assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
+            assert_eq!(
+                session.notice(),
+                DiagnosticSessionNotice::AdapterFailure(kind)
+            );
+            assert_eq!(state.borrow().requests.len(), 3);
+            assert!(session.connect(target()).is_ok());
+            assert_eq!(session.notice(), DiagnosticSessionNotice::Connecting);
+        }
+    }
+
+    #[test]
+    fn adapter_initialization_fault_survives_correlated_cleanup() {
+        for (error, expected) in [
+            (
+                AdapterError::AdapterReset("ERR94"),
+                Some(AdapterFailureKind::Reset),
+            ),
+            (
+                AdapterError::AdapterBufferFull,
+                Some(AdapterFailureKind::BufferFull),
+            ),
+            (
+                AdapterError::AdapterBusBusy,
+                Some(AdapterFailureKind::BusBusy),
+            ),
+            (AdapterError::ConnectionFailed, None),
+        ] {
+            let (mut session, state) = session_with_fake();
+            session.connect(target()).unwrap();
+            let sequence = last_sequence(&state);
+            complete(
+                &state,
+                sequence,
+                DiagnosticResult::Connect(Err(AdapterConnectionError::Initialization(error))),
+            );
+
+            assert!(session.poll());
+            assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnecting);
+            assert_eq!(session.notice(), DiagnosticSessionNotice::CleaningUp);
+            assert!(!session.can_connect());
+
+            let sequence = last_sequence(&state);
+            complete(&state, sequence, DiagnosticResult::Disconnected);
+            assert!(session.poll());
+            assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
+            assert_eq!(
+                session.notice(),
+                expected.map_or(DiagnosticSessionNotice::OperationFailed, |kind| {
+                    DiagnosticSessionNotice::AdapterFailure(kind)
+                })
+            );
+            assert_eq!(state.borrow().requests.len(), 2);
+        }
     }
 
     #[test]
@@ -1333,9 +2457,21 @@ mod tests {
         );
         assert!(session.poll());
         assert!(session.live_read().is_some());
+        assert_eq!(
+            session
+                .live_history()
+                .series_for(LivePid::EngineSpeed)
+                .count(),
+            1
+        );
 
         session.disconnect().expect("explicit disconnect");
         assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnecting);
+        assert!(session
+            .live_history()
+            .series_for(LivePid::EngineSpeed)
+            .next()
+            .is_none());
         assert!(session.live_read().is_none());
         assert!(session.live_observed_at().is_none());
         assert!(session.capabilities_observed_at().is_none());
@@ -1374,6 +2510,8 @@ mod tests {
                 | DiagnosticRequest::Probe
                 | DiagnosticRequest::ReadLive(_)
                 | DiagnosticRequest::ReadDtcs(_)
+                | DiagnosticRequest::ReadReadiness
+                | DiagnosticRequest::ReadVin
                 | DiagnosticRequest::Disconnect
         )));
     }

@@ -12,6 +12,15 @@ pub enum EcuSource {
     Legacy(u8),
 }
 
+impl From<CanId> for EcuSource {
+    fn from(ecu: CanId) -> Self {
+        match ecu {
+            CanId::Standard(id) => Self::Can11(id),
+            CanId::Extended(id) => Self::Can29(id),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PidSupport {
@@ -212,10 +221,7 @@ fn decode_range(
     let replies = parse_elm_classic_can_reply(raw).map_err(|_| PidRangeError::InvalidReply)?;
     let mut result = Vec::new();
     for reply in replies {
-        let source = match reply.ecu {
-            CanId::Standard(id) => EcuSource::Can11(id),
-            CanId::Extended(id) => EcuSource::Can29(id),
-        };
+        let source = EcuSource::from(reply.ecu);
         if !expected.contains(&source) {
             return Err(PidRangeError::UnexpectedSource);
         }

@@ -1,5 +1,7 @@
 # Rust format preflight — F01.03
 
+[Português (Portugal)](ci-format-preflight.pt-PT.md)
+
 Run the pinned formatter before pushing Rust changes:
 
 ```sh

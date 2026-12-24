@@ -3,7 +3,7 @@
 
 use crate::isotp::{parse_elm_classic_can_reply, CanId, IsoTpError};
 use crate::pid::sensors::{parse_can_sensor_maxima, SensorMaximaError};
-use crate::pid_support::{CanPidInventory, EcuSource, PidSupport};
+use crate::pid_support::{CanPidInventory, PidSupport};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ConfiguredValue {
@@ -55,6 +55,12 @@ pub enum ScalingError {
     InvalidMafConfiguration(CanId),
     #[error("PID 50 reserved bytes are nonzero from {0:?}")]
     ReservedMafConfiguration(CanId),
+    #[error("A single protocol cannot mix 11-bit and 29-bit replies")]
+    MixedIdentifierWidths,
+    #[error("Negative PID 50 response from {ecu:?}: {code:#04x}")]
+    NegativeMafConfiguration { ecu: CanId, code: u8 },
+    #[error("Negative measurement response from {ecu:?}: {code:#04x}")]
+    NegativeMeasurement { ecu: CanId, code: u8 },
     #[error("Invalid measurement service, PID or length from {0:?}")]
     InvalidMeasurement(CanId),
     #[error("Missing configuration from {0:?}")]
@@ -92,18 +98,19 @@ pub fn decode_configured_measurements(
 
     let replies =
         parse_elm_classic_can_reply(measurement_raw).map_err(ScalingError::MeasurementTransport)?;
+    if replies
+        .windows(2)
+        .any(|pair| std::mem::discriminant(&pair[0].ecu) != std::mem::discriminant(&pair[1].ecu))
+    {
+        return Err(ScalingError::MixedIdentifierWidths);
+    }
     let mut measurements = Vec::with_capacity(replies.len());
     for reply in &replies {
+        let data = measurement_data(reply.ecu, pid, &reply.payload)?;
         let config = configurations
             .iter()
             .find(|(ecu, _)| *ecu == reply.ecu)
             .ok_or(ScalingError::MissingConfiguration(reply.ecu))?;
-        let [0x41, actual, data @ ..] = reply.payload.as_slice() else {
-            return Err(ScalingError::InvalidMeasurement(reply.ecu));
-        };
-        if *actual != pid {
-            return Err(ScalingError::InvalidMeasurement(reply.ecu));
-        }
         let value =
             scale(pid, data, config.1).ok_or(ScalingError::InvalidMeasurement(reply.ecu))?;
         measurements.push(ConfiguredMeasurement {
@@ -139,16 +146,13 @@ fn parse_configurations(
             .map(|reply| match reply.payload.as_slice() {
                 [0x41, 0x50, a, 0, 0, 0] => Ok((reply.ecu, [*a, 0, 0, 0])),
                 [0x41, 0x50, _, _, _, _] => Err(ScalingError::ReservedMafConfiguration(reply.ecu)),
+                [0x7F, 0x01, code] => Err(ScalingError::NegativeMafConfiguration {
+                    ecu: reply.ecu,
+                    code: *code,
+                }),
                 _ => Err(ScalingError::InvalidMafConfiguration(reply.ecu)),
             })
             .collect()
-    }
-}
-
-fn ecu_source(ecu: CanId) -> EcuSource {
-    match ecu {
-        CanId::Standard(id) => EcuSource::Can11(id),
-        CanId::Extended(id) => EcuSource::Can29(id),
     }
 }
 
@@ -174,7 +178,7 @@ pub fn decode_map_maf_with_inventory(
     }
     let mut requires_config = Vec::new();
     for &ecu in &expected {
-        match inventory.support(ecu_source(ecu), configuration_pid) {
+        match inventory.support(ecu.into(), configuration_pid) {
             PidSupport::ReportedSupported => requires_config.push(ecu),
             PidSupport::ReportedUnsupported => {}
             PidSupport::Unknown => return Err(ScalingError::UnknownConfigurationSupport(ecu)),
@@ -206,12 +210,7 @@ pub fn decode_map_maf_with_inventory(
         if !expected.contains(&reply.ecu) {
             return Err(ScalingError::UnexpectedMeasurement(reply.ecu));
         }
-        let [0x41, actual, data @ ..] = reply.payload.as_slice() else {
-            return Err(ScalingError::InvalidMeasurement(reply.ecu));
-        };
-        if *actual != pid {
-            return Err(ScalingError::InvalidMeasurement(reply.ecu));
-        }
+        let data = measurement_data(reply.ecu, pid, &reply.payload)?;
         let (evidence, config) = match configurations.iter().find(|(ecu, _)| *ecu == reply.ecu) {
             Some((_, config)) => (ScaleEvidence::ExplicitConfiguration(*config), *config),
             None => (ScaleEvidence::ReportedUnsupported, [0; 4]),
@@ -227,6 +226,14 @@ pub fn decode_map_maf_with_inventory(
         });
     }
     Ok(measurements)
+}
+
+fn measurement_data(ecu: CanId, pid: u8, payload: &[u8]) -> Result<&[u8], ScalingError> {
+    match payload {
+        [0x41, actual, data @ ..] if *actual == pid => Ok(data),
+        [0x7F, 0x01, code] => Err(ScalingError::NegativeMeasurement { ecu, code: *code }),
+        _ => Err(ScalingError::InvalidMeasurement(ecu)),
+    }
 }
 
 fn scale(pid: u8, data: &[u8], config: [u8; 4]) -> Option<ConfiguredValue> {
@@ -339,6 +346,57 @@ mod tests {
         );
         assert_eq!(result[1].value, ConfiguredValue::MafGramsPerSecond(655.35));
         assert_eq!(result[1].evidence, ScaleEvidence::ReportedUnsupported);
+    }
+
+    #[test]
+    fn capability_scaling_reports_negative_measurement_and_config_without_partial_values() {
+        let inventory = scaling_inventory(true);
+        let raw = "7E8 03 41 0B FF\r7E9 03 7F 01 22";
+        assert_eq!(
+            decode_map_maf_with_inventory(&inventory, 0x0B, raw, Some(DEFAULT)),
+            Err(ScalingError::NegativeMeasurement { ecu: B, code: 0x22 })
+        );
+        assert_eq!(
+            decode_map_maf_with_inventory(
+                &inventory,
+                0x10,
+                "7E8 04 41 10 00 00\r7E9 04 41 10 FF FF",
+                Some("7E8 03 7F 01 31"),
+            ),
+            Err(ScalingError::NegativeMafConfiguration { ecu: A, code: 0x31 })
+        );
+    }
+
+    #[test]
+    fn extended_inventory_requires_the_exact_responder_even_for_a_default_scale() {
+        use crate::pid_support::Pid00Inventory;
+        use crate::protocol::{confirm_automatic_probe, parse_reported_protocol};
+
+        let report = parse_reported_protocol("A7").unwrap();
+        let probe = confirm_automatic_probe(report, "18DAF110 06 41 00 00 20 00 01").unwrap();
+        let mut inventory = CanPidInventory::new(Pid00Inventory::from_probe(probe)).unwrap();
+        inventory
+            .append_reply("18DAF110 06 41 20 00 00 00 01")
+            .unwrap();
+        inventory
+            .append_reply("18DAF110 06 41 40 00 00 00 00")
+            .unwrap();
+        let source = CanId::Extended(0x18DAF110);
+        assert_eq!(inventory.reported_can_sources(0x0B), [source]);
+        assert!(inventory.reported_can_sources(0x10).is_empty());
+        let reply = "18DAF110 03 41 0B FF";
+        let result = decode_map_maf_with_inventory(&inventory, 0x0B, reply, None).unwrap();
+        assert_eq!(result[0].ecu, source);
+        assert_eq!(result[0].value, ConfiguredValue::MapKpa(255.0));
+        assert_eq!(result[0].evidence, ScaleEvidence::ReportedUnsupported);
+        assert_eq!(
+            decode_map_maf_with_inventory(&inventory, 0x0B, MAP, None),
+            Err(ScalingError::MissingMeasurement(source)),
+        );
+        assert_eq!(
+            decode_map_maf_with_inventory(&inventory, 0x10, reply, None),
+            Err(ScalingError::NoSupportedMeasurement(0x10)),
+        );
     }
 
     #[test]
@@ -498,12 +556,58 @@ mod tests {
     }
 
     #[test]
+    fn matching_pairs_still_require_a_single_can_identifier_width() {
+        let measurements = format!("{MAP}\r18DAF110 03 41 0B FF");
+        let configurations = format!("{DEFAULT}\r18DAF110 06 41 4F 00 00 00 64");
+        assert_eq!(
+            decode_configured_measurements(0x0B, &measurements, &configurations),
+            Err(ScalingError::MixedIdentifierWidths)
+        );
+        let extended = decode_configured_measurements(
+            0x0B,
+            "18DAF110 03 41 0B FF",
+            "18DAF110 06 41 4F 00 00 00 64",
+        )
+        .unwrap();
+        assert_eq!(extended[0].ecu, CanId::Extended(0x18DAF110));
+        assert_eq!(extended[0].value, ConfiguredValue::MapKpa(1000.0));
+    }
+
+    #[test]
+    fn negative_measurement_or_configuration_preserves_the_responder_and_code() {
+        assert_eq!(
+            decode_configured_measurements(0x0B, "7E8 03 7F 01 11", DEFAULT),
+            Err(ScalingError::NegativeMeasurement { ecu: A, code: 0x11 })
+        );
+        assert_eq!(
+            decode_configured_measurements(0x0B, "7E9 03 7F 01 12", DEFAULT),
+            Err(ScalingError::NegativeMeasurement { ecu: B, code: 0x12 })
+        );
+        assert_eq!(
+            decode_configured_measurements(
+                0x10,
+                "7E8 04 41 10 00 00\r7E9 04 41 10 FF FF",
+                "7E8 06 41 50 00 00 00 00\r7E9 03 7F 01 31"
+            ),
+            Err(ScalingError::NegativeMafConfiguration { ecu: B, code: 0x31 })
+        );
+        assert_eq!(
+            decode_configured_measurements(0x0B, MAP, "7E8 03 7F 01 12"),
+            Err(ScalingError::Maxima(SensorMaximaError::NegativeResponse {
+                ecu: A,
+                code: 0x12
+            }))
+        );
+    }
+
+    #[test]
     fn invalid_measurements_and_configuration_are_rejected() {
         for raw in [
             "7E8 02 41 0B",
             "7E8 04 41 0B 7F 00",
             "7E8 03 41 0C 7F",
-            "7E8 03 7F 01 11",
+            "7E8 03 7F 02 11",
+            "7E8 04 7F 01 11 00",
         ] {
             assert_eq!(
                 decode_configured_measurements(0x0B, raw, DEFAULT),
