@@ -1,5 +1,7 @@
 # OEM profile registry (F23.04, #161)
 
+[Português (Portugal)](2026-12-04-oem-profile-registry.pt-PT.md)
+
 Status: IN_PROGRESS. Offline only; no profiles or OEM data are distributed.
 
 - `backend/src/oem_registry.rs` matches VIN pattern, ECU address, software version and, when restricted, model year to exactly one definition file.
