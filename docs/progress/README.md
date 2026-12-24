@@ -2,6 +2,10 @@
 
 [Português (Portugal)](README.pt-PT.md) · [Documentation](../README.md) · [Roadmap](../ROADMAP.en.md)
 
+## Slint records
+
+- [Recording import in Slint — 2026-12-02](2026-12-02-slint-recording-import.en.md)
+
 ## Supporting material
 
 - [f22-accesskit-license-files](f22-accesskit-license-files/)

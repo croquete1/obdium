@@ -2,6 +2,10 @@
 
 [English](README.md) · [Documentação](../README.pt-PT.md) · [Plano](../ROADMAP.md)
 
+## Registos Slint
+
+- [Importação de gravações no Slint — 2026-12-02](2026-12-02-slint-recording-import.md)
+
 ## Material de apoio
 
 - [f22-accesskit-license-files](f22-accesskit-license-files/README.pt-PT.md)

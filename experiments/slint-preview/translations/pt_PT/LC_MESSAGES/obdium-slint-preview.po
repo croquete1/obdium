@@ -167,6 +167,48 @@ msgstr "Selecione o ficheiro de preferências exportado da versão anterior. As 
 msgid "Import legacy preferences…"
 msgstr "Importar preferências da versão anterior…"
 
+msgid "Offline recording summary"
+msgstr "Resumo da gravação offline"
+
+msgid "Imported recordings are offline evidence only. This preview does not replay them or send vehicle commands."
+msgstr "As gravações importadas são apenas evidência offline. Esta pré-visualização não as reproduz nem envia comandos ao veículo."
+
+msgid "Import request recording…"
+msgstr "Importar gravação de pedidos…"
+
+msgid "No recording imported"
+msgstr "Nenhuma gravação importada"
+
+msgid "Recording summary imported. Offline only; replay is disabled."
+msgstr "Resumo da gravação importado. Apenas para consulta offline. A reprodução está desativada."
+
+msgid "Recording summary imported; an incomplete final entry was skipped."
+msgstr "Resumo da gravação importado. O último registo estava incompleto e foi ignorado."
+
+msgid "The recording exceeds the 16 MiB import limit"
+msgstr "A gravação excede o limite de importação de 16 MiB"
+
+msgid "The recording is invalid or uses an unsupported format"
+msgstr "A gravação é inválida ou usa um formato não suportado"
+
+msgid "The selected recording could not be read"
+msgstr "Não foi possível ler a gravação selecionada"
+
+msgid "JSON preferences"
+msgstr "Preferências em JSON"
+
+msgid "JSON and JSON Lines recordings"
+msgstr "Gravações em JSON e JSON Lines"
+
+msgid "Entries"
+msgstr "Registos"
+
+msgid "Entries with non-empty response"
+msgstr "Registos com resposta não vazia"
+
+msgid "Entries with empty response"
+msgstr "Registos com resposta vazia"
+
 msgid "I understand that restoring replaces the current preference snapshot"
 msgstr "Compreendo que o restauro substitui as preferências atuais"
 

@@ -12,7 +12,7 @@ From this directory:
     cargo build --release --locked
     cargo run --locked
 
-The `--smoke-test` window path does not enumerate hardware or read/write preference files. No measured startup, CPU or memory claim. Do not distribute this experiment.
+The `--smoke-test` window path does not enumerate hardware, open file dialogs, or read/write preference and recording files. It checks localized recording labels with synthetic counts only. No measured startup, CPU or memory claim. Do not distribute this experiment.
 
 ## Legacy preference migration — F22.06
 
@@ -26,7 +26,7 @@ This does not migrate SQLite data, logs, recordings, VIN history or custom PIDs.
 
 The Slint host now resolves its bundled `data` directory beside the executable, with a source-tree fallback for this non-shipping preview. Developers may set `OBDIUM_RESOURCE_DATA_DIR` to an existing absolute resource directory. The host resolves writable user data under `com.obdium.app` in the platform data root; Tauri passes its own resolved resource and app-data directories to the same core API. Roots must be absolute and representable as UTF-8. Overlap checks compare normalized components, ignoring case on Windows. These lexical checks do not resolve symbolic links or junctions. DTC descriptions, model PIDs and VPIC databases are opened read-only, and a missing VPIC database is not created as an empty SQLite file.
 
-The bundled `requests.json` remains the default offline replay fixture and replay no longer rewrites it. New default recordings go to the per-user app-data directory; an explicitly selected save path remains supported. The default destination uses the shared recording implementation from #173, including the destination lock, JSON Lines append, 16 MiB limit and backup before legacy conversion or torn-tail recovery. Existing recordings are not copied or deleted automatically. Importing user-selected recordings and validating the packaged resource layout remain open F22.06 work. Tauri stays operational until F22.09 acceptance; this path change does not authorize cutover.
+The bundled `requests.json` remains the default offline replay fixture and replay no longer rewrites it. New default recordings go to the per-user app-data directory; an explicitly selected save path remains supported. The default destination uses the shared recording implementation from #173, including the destination lock, JSON Lines append, 16 MiB limit and backup before legacy conversion or torn-tail recovery. Existing recordings are not copied or deleted automatically. The Slint preview can import a user-selected JSON or JSON Lines recording for a read-only summary, bounded to 16 MiB and 100,000 entries. It reports only the entry count and counts of empty/non-empty response fields, and flags when the shared reader skips an incomplete final entry. It does not retain or display raw values, replay requests, or send vehicle commands. Package-layout validation remains open F22.06 work. Tauri stays operational until F22.09 acceptance; this path change does not authorize cutover.
 
 ## Native interface localization — F22.06 (partial)
 
