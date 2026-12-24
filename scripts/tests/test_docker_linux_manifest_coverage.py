@@ -11,26 +11,30 @@ import unittest
 class DockerManifestCoverageTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        if shutil.which("bash") is None or shutil.which("sha256sum") is None:
+        cls.bash = shutil.which("bash")
+        if cls.bash is None or shutil.which("sha256sum") is None:
             raise unittest.SkipTest("Bash and sha256sum are required for Linux validator fixtures")
         script = Path(__file__).resolve().parents[1] / "docker" / "validate-linux.sh"
         source = script.read_text(encoding="utf-8")
         cls.flow = "set -euo pipefail\nmode=\"$1\"\n" + source[source.index("manifests=("):]
 
-    def run_fixture(self, manifests, mode="validate", missing_lock=None, mutate=False, maintenance=None):
+    def run_fixture(self, manifests, mode="validate", missing_lock=None, mutate=False, maintenance=None, native_support=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for manifest in manifests:
                 path = root / manifest
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text("fixture\n", encoding="utf-8")
+                content = "fixture\n"
+                if native_support and manifest == "experiments/slint-preview/Cargo.toml":
+                    content = "[features]\ntest-support = []\n"
+                path.write_text(content, encoding="utf-8")
                 if manifest != missing_lock:
                     path.with_suffix(".lock").write_text("locked\n", encoding="utf-8")
             for helper in ("scripts/tests/test-core-manifest.sh", "scripts/check-core-manifest.sh",
                            "scripts/tests/test-native-deps.sh", "scripts/check-native-deps.sh"):
                 path = root / helper
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text("exit 0\n", encoding="utf-8")
+                path.write_text("exit 0\n", encoding="utf-8", newline="\n")
             if maintenance is not None:
                 suite = root / "dev-maintenance"
                 suite.mkdir()
@@ -53,12 +57,15 @@ if [[ "$1" == test && "$2" == --manifest-path && "$3" == backend/core/Cargo.toml
     printf 'changed\\n' >> backend/core/Cargo.lock
 fi
 if [[ "$1" == metadata ]]; then printf '{}\\n'; fi
-''', encoding="utf-8")
+''', encoding="utf-8", newline="\n")
             cargo.chmod(0o755)
+            xvfb = bin_dir / "xvfb-run"
+            xvfb.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8", newline="\n")
+            xvfb.chmod(0o755)
             log = root / "calls"
             env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"],
                        CALL_LOG=str(log), MUTATE="1" if mutate else "0")
-            result = subprocess.run(["bash", "-c", self.flow, "fixture", mode], cwd=root,
+            result = subprocess.run([self.bash, "-c", self.flow, "fixture", mode], cwd=root,
                                     env=env, capture_output=True, text=True, timeout=15)
             return result, log.read_text(encoding="utf-8") if log.exists() else ""
 
@@ -93,6 +100,21 @@ if [[ "$1" == metadata ]]; then printf '{}\\n'; fi
         result, calls = self.run_fixture(["backend/Cargo.toml", "backend/core/Cargo.toml"], "fetch")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("fetch --manifest-path backend/core/Cargo.toml --locked", calls)
+
+    def test_native_tests_use_test_support_but_release_excludes_it(self):
+        manifest = "experiments/slint-preview/Cargo.toml"
+        result, calls = self.run_fixture(["backend/Cargo.toml", manifest], native_support=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"test --manifest-path {manifest} --locked --features test-support", calls.splitlines())
+        self.assertIn(f"build --manifest-path {manifest} --release --locked", calls.splitlines())
+        self.assertIn("test --manifest-path backend/Cargo.toml --locked", calls.splitlines())
+
+    def test_legacy_native_manifest_without_feature_remains_supported(self):
+        manifest = "experiments/slint-preview/Cargo.toml"
+        result, calls = self.run_fixture(["backend/Cargo.toml", manifest])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"test --manifest-path {manifest} --locked", calls.splitlines())
+        self.assertNotIn("--features test-support", calls)
 
     def test_validate_covers_both_core_layouts(self):
         for core in ("backend/core/Cargo.toml", "experiments/core-probe/Cargo.toml"):

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { serializeLegacyPreferences } from "../scripts/legacy-preferences-export.mjs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 
@@ -118,4 +119,15 @@ test("the pressure menu sends and saves the Rust unit only after explicit select
   assert.equal(app.writes(), 1);
   assert.equal(app.saved[0][0], "userSettings");
   assert.equal(app.saved[0][1].unitPreferences.pressure, "KiloPascal");
+});
+
+test("Slint export and legacy startup agree on missing and partial unit preferences", async () => {
+  for (const raw of [null, '{"unitPreferences":{"speed":"MilesPerHour","pressure":"PSI"}}']) {
+    const app = boot(raw);
+    await app.start();
+    const exported = JSON.parse(serializeLegacyPreferences(raw)).settings;
+    assert.deepEqual(structuredClone(app.window.unitPreferences), exported.unitPreferences);
+    assert.equal(app.writes(), 0);
+    assert.equal(app.connections(), 0);
+  }
 });

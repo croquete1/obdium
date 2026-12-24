@@ -159,7 +159,13 @@ for index in "${!manifests[@]}"; do
     cargo metadata --manifest-path "$manifest" --locked --format-version 1 --no-deps > /dev/null
     cargo fmt --manifest-path "$manifest" --all -- --check
     cargo clippy --manifest-path "$manifest" --all-targets --locked -- -D warnings
-    cargo test --manifest-path "$manifest" --locked
+    # Current Slint tests use the same test-only helpers as hosted CI.
+    test_args=()
+    if [[ "$manifest" == experiments/slint-preview/Cargo.toml ]] &&
+        grep -Eq '^[[:space:]]*test-support[[:space:]]*=' "$manifest"; then
+        test_args=(--features test-support)
+    fi
+    cargo test --manifest-path "$manifest" --locked "${test_args[@]}"
     cargo build --manifest-path "$manifest" --release --locked
 done
 
