@@ -251,6 +251,8 @@ export enum OemRowKind {
     cache-changed,
     cache-expired,
     cache-profiles-changed,
+    vin-no-data,
+    readiness-no-data,
     vin-no-reply,
     readiness-no-reply,
     dtc-no-reply,
@@ -508,10 +510,10 @@ export component PreviewWindow inherits Window {
         if row.empty-response { return @tr("Entry {} · Frame 0x{} · Empty recorded response", row.entry, row.frame); }
         if row.source == "" { return @tr("Entry {}: unverified freeze-frame request or reply", row.entry); }
         if row.pid != CapabilityPidName.none {
-            return @tr("Entry {} · Frame 0x{} · {} · {}", row.entry, row.frame, row.source,
+            return @tr("Entry {} · Frame 0x{} · {} · {}", row.entry, row.frame, root.source-text(row.source),
                 capability-pid-name-text(row.pid) + ": " + root.recorded-measurement(row));
         }
-        return @tr("Entry {} · Frame 0x{} · {} · {}", row.entry, row.frame, row.source,
+        return @tr("Entry {} · Frame 0x{} · {} · {}", row.entry, row.frame, root.source-text(row.source),
             row.code == "" ? @tr("No associated code") : row.code);
     }
     in property <bool> recording-replay-available: false;
@@ -569,7 +571,7 @@ export component PreviewWindow inherits Window {
     // True only after shutdown was observed (phase Disconnected); failures
     // must not claim a closed session while cleanup is still running.
     in property <CleanupPhase> cleanup-phase: CleanupPhase.none;
-    out property <string> native-status: native-status-text(root.native-status-key, root.native-status-source, root.native-status-code, root.native-status-expected) + cleanup-text(root.cleanup-phase);
+    out property <string> native-status: native-status-text(root.native-status-key, root.source-text(root.native-status-source), root.native-status-code, root.native-status-expected) + cleanup-text(root.cleanup-phase);
     in property <bool> native-active: false;
     in property <bool> connection-ready: false;
     in property <bool> probe-available: false;
@@ -659,7 +661,8 @@ export component PreviewWindow inherits Window {
     in property <bool> vin-read-available: false;
     in property <bool> vin-result-present: false;
     out property <string> vin-no-data-message: root.vin-result-present && root.vin-no-data
-        ? @tr("NO DATA — the adapter returned no VIN data") : "";
+        ? root.vin-no-data-text : "";
+    private property <string> vin-no-data-text: @tr("NO DATA — the adapter returned no VIN data");
     in property <bool> vin-no-data: false;
     in property <string> vin-age-value: "";
     out property <string> vin-age-description: observation-age(root.vin-age-value);
@@ -780,19 +783,19 @@ export component PreviewWindow inherits Window {
             return @tr("No validated ECU replies");
         }
         if (row.kind == DtcResultKind.zero-codes) {
-            return @tr("{}: Zero codes reported", row.source);
+            return @tr("{}: Zero codes reported", root.source-text(row.source));
         }
         if (row.kind == DtcResultKind.codes) {
             if (row.omitted == "0") {
-                return @tr("{}: {}", row.source, row.codes);
+                return @tr("{}: {}", root.source-text(row.source), row.codes);
             }
             if (row.omitted == "1") {
-                return @tr("{}: {} (+1 more)", row.source, row.codes);
+                return @tr("{}: {} (+1 more)", root.source-text(row.source), row.codes);
             }
-            return @tr("{}: {} (+{} more)", row.source, row.codes, row.omitted);
+            return @tr("{}: {} (+{} more)", root.source-text(row.source), row.codes, row.omitted);
         }
         if (row.kind == DtcResultKind.no-reply) {
-            return @tr("{}: no reply", row.source);
+            return @tr("{}: no reply", root.source-text(row.source));
         }
         return "";
     }
@@ -895,7 +898,7 @@ export component PreviewWindow inherits Window {
         if (row.kind == ReadinessDisplayKind.ecu-summary) {
             return @tr(
                 "{}: MIL {}; reported DTC count {}",
-                row.source,
+                root.source-text(row.source),
                 row.mil-on ? @tr("ON") : @tr("OFF"),
                 row.dtc-count
             );
@@ -909,10 +912,10 @@ export component PreviewWindow inherits Window {
             );
         }
         if (row.kind == ReadinessDisplayKind.no-reply) {
-            return @tr("{}: no reply", row.source);
+            return @tr("{}: no reply", root.source-text(row.source));
         }
         if (row.kind == ReadinessDisplayKind.pid-unsupported) {
-            return @tr("{}: PID 01 unsupported", row.source);
+            return @tr("{}: PID 01 unsupported", root.source-text(row.source));
         }
         return "";
     }
@@ -954,12 +957,12 @@ export component PreviewWindow inherits Window {
 
     public pure function custom-pid-result-row-text(row: CustomPidResultRow) -> string {
         if (row.kind == CustomPidResultKind.value) {
-            return @tr("{}: {} {} — raw: {}", row.source, root.measurement-text(row.value, root.language-index), root.unit-text(row.unit), row.payload);
+            return @tr("{}: {} {} — raw: {}", root.source-text(row.source), root.measurement-text(row.value, root.language-index), root.unit-text(row.unit), row.payload);
         }
         if (row.kind == CustomPidResultKind.negative-response) {
-            return @tr("{}: negative response NRC 0x{} — raw: {}", row.source, row.negative-response, row.payload);
+            return @tr("{}: negative response NRC 0x{} — raw: {}", root.source-text(row.source), row.negative-response, row.payload);
         }
-        return @tr("{}: no reply", row.source);
+        return @tr("{}: no reply", root.source-text(row.source));
     }
 
     pure function response-age-text(present: bool, value: string, singular: bool) -> string {
@@ -1030,7 +1033,7 @@ export component PreviewWindow inherits Window {
             return @tr("Native live reads are not implemented for this protocol");
         }
         if (row.kind == CapabilityDetailKind.ecu-support) {
-            return @tr("{}: {} — {}", row.source, capability-pid-name-text(row.pid), capability-support-text(row.status));
+            return @tr("{}: {} — {}", root.source-text(row.source), capability-pid-name-text(row.pid), capability-support-text(row.status));
         }
         if (row.kind == CapabilityDetailKind.synthetic-fixture-error) {
             return @tr("Synthetic capability fixture rejected");
@@ -1039,7 +1042,7 @@ export component PreviewWindow inherits Window {
     }
 
     pure function sensor-support-row-text(row: SensorSupportRow) -> string {
-        return @tr("{}: {}", row.source, capability-support-text(row.status));
+        return @tr("{}: {}", root.source-text(row.source), capability-support-text(row.status));
     }
 
     pure function live-result-heading-text(pid-index: int) -> string {
@@ -1075,13 +1078,13 @@ export component PreviewWindow inherits Window {
             return @tr("No validated ECU readings");
         }
         if (row.kind == LiveResultKind.value) {
-            return @tr("{}: {} {}", row.source, root.measurement-text(row.value, root.language-index), root.unit-text(row.unit));
+            return @tr("{}: {} {}", root.source-text(row.source), root.measurement-text(row.value, root.language-index), root.unit-text(row.unit));
         }
         if (row.kind == LiveResultKind.invalid-measurement) {
-            return @tr("{}: invalid measurement", row.source);
+            return @tr("{}: invalid measurement", root.source-text(row.source));
         }
         if (row.kind == LiveResultKind.no-reply) {
-            return @tr("{}: no reply", row.source);
+            return @tr("{}: no reply", root.source-text(row.source));
         }
         if (row.kind == LiveResultKind.unverified-scale) {
             return @tr("Measurement unavailable until its ECU-specific scale is verified");
@@ -1282,27 +1285,34 @@ export component PreviewWindow inherits Window {
         return "";
     }
 
+    pure callback source-label(string, string) -> string;
+    public pure function source-text(source: string) -> string {
+        return root.source-label(source, @tr("Legacy"));
+    }
+
     pure callback measurement-text(string, int) -> string;
     public pure function oem-row-text(row: OemRow) -> string {
         if (row.kind == OemRowKind.cache-new) {
-            return row.label + ": " + @tr("First time these capabilities were seen");
+            return root.source-text(row.label) + ": " + @tr("First time these capabilities were seen");
         }
         if (row.kind == OemRowKind.cache-unchanged) {
-            return row.label + ": " + @tr("Same capabilities as last time");
+            return root.source-text(row.label) + ": " + @tr("Same capabilities as last time");
         }
         if (row.kind == OemRowKind.cache-changed) {
-            return row.label + ": " + @tr("Capabilities changed since last time");
+            return root.source-text(row.label) + ": " + @tr("Capabilities changed since last time");
         }
         if (row.kind == OemRowKind.cache-expired) {
-            return row.label + ": " + @tr("Remembered capabilities were too old and were replaced");
+            return root.source-text(row.label) + ": " + @tr("Remembered capabilities were too old and were replaced");
         }
         if (row.kind == OemRowKind.cache-profiles-changed) {
-            return row.label + ": " + @tr("OEM profiles changed since last time; remembered capabilities replaced");
+            return root.source-text(row.label) + ": " + @tr("OEM profiles changed since last time; remembered capabilities replaced");
         }
-        if (row.kind == OemRowKind.vin-no-reply) { return @tr("{}: no VIN reply", row.label); }
-        if (row.kind == OemRowKind.readiness-no-reply) { return @tr("{}: no readiness reply", row.label); }
-        if (row.kind == OemRowKind.dtc-no-reply) { return @tr("{}: no reply for confirmed trouble codes", row.label); }
-        if (row.kind == OemRowKind.readiness-unsupported) { return @tr("{}: PID 01 unsupported", row.label); }
+        if (row.kind == OemRowKind.vin-no-data) { return root.vin-no-data-text; }
+        if (row.kind == OemRowKind.readiness-no-data) { return root.readiness-heading-text(ReadinessDisplayStatus.no-data); }
+        if (row.kind == OemRowKind.vin-no-reply) { return @tr("{}: no VIN reply", root.source-text(row.label)); }
+        if (row.kind == OemRowKind.readiness-no-reply) { return @tr("{}: no readiness reply", root.source-text(row.label)); }
+        if (row.kind == OemRowKind.dtc-no-reply) { return @tr("{}: no reply for confirmed trouble codes", root.source-text(row.label)); }
+        if (row.kind == OemRowKind.readiness-unsupported) { return @tr("{}: PID 01 unsupported", root.source-text(row.label)); }
         if (row.kind == OemRowKind.cache-clock-invalid) {
             return @tr("Capabilities were not saved. Check the system date and time.");
         }
@@ -1316,13 +1326,13 @@ export component PreviewWindow inherits Window {
             return @tr("The capability memory could not be used; the diagnosis continues");
         }
         if (row.kind == OemRowKind.vin) {
-            return row.label + " | " + @tr("VIN") + ": " + row.value;
+            return root.source-text(row.label) + " | " + @tr("VIN") + ": " + row.value;
         }
         if (row.kind == OemRowKind.ecu-heading) {
-            return @tr("ECU") + " " + row.label;
+            return @tr("ECU") + " " + root.source-text(row.label);
         }
         if (row.kind == OemRowKind.trouble-codes) {
-            return row.value == "" ? row.label + " | " + @tr("No confirmed trouble codes reported") : row.label + " | " + @tr("Confirmed trouble codes") + ": " + row.value;
+            return row.value == "" ? root.source-text(row.label) + " | " + @tr("No confirmed trouble codes reported") : root.source-text(row.label) + " | " + @tr("Confirmed trouble codes") + ": " + row.value;
         }
         if (row.kind == OemRowKind.registry-unavailable) { return @tr("OEM registry unavailable. Generic OBD values only."); }
         if (row.kind == OemRowKind.generic-no-vin) {
@@ -1332,10 +1342,10 @@ export component PreviewWindow inherits Window {
             return @tr("ECUs reported different VINs. Generic OBD values only.");
         }
         if (row.kind == OemRowKind.warning-lamp-on) {
-            return row.label + " | " + @tr("Warning lamp on; trouble codes reported") + ": " + row.value;
+            return root.source-text(row.label) + " | " + @tr("Warning lamp on; trouble codes reported") + ": " + row.value;
         }
         if (row.kind == OemRowKind.warning-lamp-off) {
-            return row.label + " | " + @tr("Warning lamp off; trouble codes reported") + ": " + row.value;
+            return root.source-text(row.label) + " | " + @tr("Warning lamp off; trouble codes reported") + ": " + row.value;
         }
         if (row.kind == OemRowKind.invalid-measurement) {
             return @tr("{}: invalid measurement", row.label);
@@ -1350,22 +1360,22 @@ export component PreviewWindow inherits Window {
             return row.label + ": " + @tr("No reply");
         }
         if (row.kind == OemRowKind.selected) {
-            return row.label + " | " + @tr("Selected profile") + ": " + row.value;
+            return root.source-text(row.label) + " | " + @tr("Selected profile") + ": " + row.value;
         }
         if (row.kind == OemRowKind.not-found) {
-            return row.label + " | " + @tr("No profile matches this ECU");
+            return root.source-text(row.label) + " | " + @tr("No profile matches this ECU");
         }
         if (row.kind == OemRowKind.incomplete-evidence) {
-            return row.label + " | " + @tr("Model year or software version is missing");
+            return root.source-text(row.label) + " | " + @tr("Model year or software version is missing");
         }
-        if (row.kind == OemRowKind.invalid-software) { return row.label + " | " + @tr("Invalid software version reply"); }
-        if (row.kind == OemRowKind.conflicting-software) { return row.label + " | " + @tr("Conflicting software versions"); }
-        if (row.kind == OemRowKind.software-negative-response) { return row.label + " | " + @tr("Negative response to the software version request"); }
+        if (row.kind == OemRowKind.invalid-software) { return root.source-text(row.label) + " | " + @tr("Invalid software version reply"); }
+        if (row.kind == OemRowKind.conflicting-software) { return root.source-text(row.label) + " | " + @tr("Conflicting software versions"); }
+        if (row.kind == OemRowKind.software-negative-response) { return root.source-text(row.label) + " | " + @tr("Negative response to the software version request"); }
         if (row.kind == OemRowKind.ambiguous) {
-            return row.label + " | " + @tr("More than one profile matches");
+            return root.source-text(row.label) + " | " + @tr("More than one profile matches");
         }
         if (row.kind == OemRowKind.definition-unavailable) {
-            return row.label + " | " + @tr("The definition file is missing, changed or unsupported");
+            return root.source-text(row.label) + " | " + @tr("The definition file is missing, changed or unsupported");
         }
         if (row.kind == OemRowKind.value || row.kind == OemRowKind.unverified-value) {
             return row.label + ": " + root.measurement-text(row.value, root.language-index)
@@ -2145,7 +2155,7 @@ export component PreviewWindow inherits Window {
                             }
                             for trend in root.live-trends: WorkbenchResultCard {
                                 Text {
-                                    text: trend.source;
+                                    text: root.source-text(trend.source);
                                     color: WorkbenchTheme.foreground;
                                     font-weight: 600;
                                     font-size: 15px;
@@ -2471,6 +2481,8 @@ export component PreviewWindow inherits Window {
                         for row in root.vehicle-scan-rows : Text {
                             text: root.oem-row-text(row);
                             wrap: word-wrap;
+                            accessible-role: text;
+                            accessible-label: self.text;
                         }
                         if root.vehicle-scan-age-present : Text {
                             text: root.scan-age-description;
@@ -2513,11 +2525,11 @@ export component PreviewWindow inherits Window {
                             text: @tr("No VIN read in this session");
                         }
                         for reply in root.vin-replies: WorkbenchResultCard {
-                            Text { text: @tr("ECU") + " " + reply.source; wrap: char-wrap; }
+                            Text { text: @tr("ECU") + " " + root.source-text(reply.source); wrap: char-wrap; }
                             Text { text: @tr("VIN") + ": " + reply.value; wrap: char-wrap; }
                         }
                         for source in root.vin-missing-sources: WorkbenchAlert {
-                            text: source + ": " + @tr("No reply");
+                            text: root.source-text(source) + ": " + @tr("No reply");
                         }
                         Text {
                             visible: root.vin-result-present;

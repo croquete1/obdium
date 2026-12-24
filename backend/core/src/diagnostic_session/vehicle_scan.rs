@@ -12,7 +12,7 @@ use crate::live_data::{LivePid, LiveRead, LIVE_PIDS};
 use crate::pid_support::EcuSource;
 use crate::pid_support::PidSupport;
 use crate::readiness::ReadinessRead;
-use crate::vin_transaction::VinValue;
+use crate::vin_transaction::{VinReadStatus, VinValue};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
@@ -60,6 +60,8 @@ pub struct ScanReport {
     /// Protocol number and Mode 01 support (PIDs 01 to 20) from the probe.
     pub protocol: Option<u8>,
     pub capabilities: Vec<ObservedEcu>,
+    /// Adapter outcome, distinct from individual ECUs that did not reply.
+    pub vin_status: Option<VinReadStatus>,
     pub missing_vin_sources: Vec<EcuSource>,
     pub missing_dtc_sources: Vec<EcuSource>,
     pub vins: Vec<(EcuSource, VinValue)>,
@@ -76,6 +78,8 @@ impl ScanReport {
     /// Completeness of planned reads, independent of the scan lifecycle.
     pub fn is_partial(&self) -> bool {
         self.incomplete_read
+            || self.has_conflicting_vins()
+            || self.vin_status == Some(VinReadStatus::NoData)
             || !self.missing_vin_sources.is_empty()
             || !self.missing_dtc_sources.is_empty()
             || self
@@ -86,6 +90,10 @@ impl ScanReport {
                 .live
                 .iter()
                 .any(|read| !read.missing_sources.is_empty() || read.readings.is_empty())
+    }
+
+    pub fn has_conflicting_vins(&self) -> bool {
+        self.vins.len() > 1 && self.vin().is_none()
     }
 
     /// `None` when no ECU reported a VIN or when ECUs disagree.
@@ -223,6 +231,7 @@ impl VehicleScan {
             }
             Some(Step::Vin) => {
                 if let Some(read) = session.vin_read() {
+                    self.report.vin_status = Some(read.status());
                     self.report.missing_vin_sources = read.missing_sources().to_vec();
                     let replies = read.replies().iter();
                     self.report.vins = replies
@@ -488,6 +497,7 @@ mod tests {
         assert_eq!(report.protocol, Some(6));
         assert_eq!(report.capabilities[0].supported_pids, [0x01, 0x0c, 0x0d]);
         assert_eq!(report.vin(), Some("TSTZZZAB1CD000001"));
+        assert_eq!(report.vin_status, Some(VinReadStatus::Observed));
         assert!(report.readiness.is_some());
         assert_eq!(report.live.len(), 2);
         assert_eq!(report.live[0].readings[0].value.value, 0.0);
@@ -629,6 +639,7 @@ mod tests {
         assert!(report.is_partial());
         assert_eq!(report.ecus, [ECU, missing]);
         assert_eq!(report.vins[0].0, ECU);
+        assert_eq!(report.vin_status, Some(VinReadStatus::Observed));
         assert_eq!(report.missing_vin_sources, [missing]);
         assert_eq!(
             report.readiness.as_ref().unwrap().missing_sources,
@@ -636,6 +647,64 @@ mod tests {
         );
         assert_eq!(report.missing_dtc_sources, [missing]);
         assert_eq!(report.trouble_codes.as_ref().unwrap()[0].1, ["P0133"]);
+    }
+
+    #[test]
+    fn scan_keeps_adapter_no_data_distinct_from_a_missing_vin_reply() {
+        let (mut session, requests) = connected(false);
+        let mut scan = VehicleScan::default();
+        let now = Instant::now();
+        scan.start(&mut session, now).unwrap();
+        session.poll();
+        assert!(scan.advance(&mut session, now));
+        assert_eq!(scan.report().vin_status, None);
+        session.poll();
+        session.vin_read = Some(crate::vin_transaction::VinRead::no_data(&[ECU]));
+        assert!(scan.advance(&mut session, now));
+        for _ in 0..10 {
+            session.poll();
+            scan.advance(&mut session, now);
+        }
+        assert_eq!(scan.state(), ScanState::Complete);
+        let report = scan.report();
+        assert_eq!(report.vin_status, Some(VinReadStatus::NoData));
+        assert!(report.vin().is_none());
+        assert_eq!(report.missing_vin_sources, [ECU]);
+        assert!(report.is_partial());
+        assert_eq!(report.live.len(), 2);
+        assert_eq!(
+            requests
+                .borrow()
+                .iter()
+                .filter(|&&name| name == "vin")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn conflicting_vins_keep_both_replies_but_cannot_complete_identification() {
+        let other = EcuSource::Can11(0x7e9);
+        for (last_byte, conflict) in [("31", false), ("32", true)] {
+            let second = VIN_REPLY.replace("7E8", "7E9");
+            let second = format!("{}{last_byte}", second.strip_suffix("31").unwrap());
+            let replies =
+                decode_elm_vin_transaction(&format!("{VIN_REPLY}\r{second}"), &[ECU, other])
+                    .unwrap();
+            let mut session = DiagnosticSession::new();
+            session.vin_read = Some(replies);
+            let mut scan = VehicleScan {
+                current: Some(Step::Vin),
+                ..VehicleScan::default()
+            };
+            scan.collect(&session, Instant::now());
+            let report = scan.report();
+            assert_eq!(report.vins.len(), 2);
+            assert!(report.missing_vin_sources.is_empty());
+            assert_eq!(report.vin().is_none(), conflict);
+            assert_eq!(report.has_conflicting_vins(), conflict);
+            assert_eq!(report.is_partial(), conflict);
+        }
     }
 
     #[test]
@@ -654,6 +723,7 @@ mod tests {
         assert!(session.vin_read().is_none());
         assert_eq!(scan.report().ecus, [ECU]);
         assert_eq!(scan.report().updated_at, Some(now));
+        assert_eq!(scan.report().vin_status, None);
         assert_eq!(scan.report().vin(), None);
         assert_eq!(*requests.borrow(), ["probe", "vin"]);
     }
