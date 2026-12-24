@@ -46,18 +46,19 @@ function queueWrite(job) {
 
 export async function saveJsonExport({
   data, defaultPath, save, writeTextFile, automatic = false, appDataBaseDir,
+  title = "Save as JSON", serialize = (value) => JSON.stringify(value, null, 2),
   isCurrent = () => true,
 }) {
-  const contents = JSON.stringify(data, null, 2);
+  if (!isCurrent()) return false;
+  const contents = serialize(data);
+  if (typeof contents !== "string") throw new TypeError("Invalid JSON export");
   if (automatic) {
     if (defaultPath !== "dtc_log.json" || appDataBaseDir == null) {
       throw new Error("Unsupported automatic export destination");
     }
-    if (!isCurrent()) return false;
     return queueWrite({ automatic, contents, writeTextFile, appDataBaseDir, isCurrent });
   }
 
-  if (!isCurrent()) return false;
   if (pickerRunning) {
     throw new Error("Another manual export picker is open; try again after it closes");
   }
@@ -65,13 +66,16 @@ export async function saveJsonExport({
   let path;
   try {
     path = await save({
-      title: "Save as JSON",
+      title,
       defaultPath,
       filters: [{ name: "JSON", extensions: ["json"] }],
     });
   } finally {
     pickerRunning = false;
   }
-  if (!path || !isCurrent()) return false;
+  if (path === null || !isCurrent()) return false;
+  if (typeof path !== "string" || !path.trim() || path.includes("\0")) {
+    throw new TypeError("Invalid export destination");
+  }
   return queueWrite({ automatic, path, contents, writeTextFile, isCurrent });
 }

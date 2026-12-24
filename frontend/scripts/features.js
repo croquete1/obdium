@@ -26,28 +26,19 @@ export async function exportDtcs(autoSave) {
     return window.connected && current.length === rows.length &&
       current.every((row, index) => row === rows[index]);
   };
-  let totalJSON = [];
-  rows.forEach((dtcRow) => {
-    if (dtcRow.nodeType == 1) {
-      const dtcJSON = {
-        category: dtcRow.querySelector("#dtc-category").textContent.trim(),
-        name: dtcRow.querySelector("#dtc-name").textContent.trim(),
-        location: dtcRow.querySelector("#dtc-location").textContent.trim(),
-        description: dtcRow
-          .querySelector("#dtc-description")
-          .textContent.trim(),
-      };
-
-      totalJSON.push(dtcJSON);
-    }
-  });
-
-  if (totalJSON.length === 0) {
+  if (rows.length === 0) {
     if (!autoSave) addNotification("EXPORT UNAVAILABLE", "No verified non-empty DTC list is available.");
     return;
   }
 
   try {
+    const totalJSON = rows.map((row) => ({
+      category: row.querySelector("#dtc-category").textContent.trim(),
+      name: row.querySelector("#dtc-name").textContent.trim(),
+      location: row.querySelector("#dtc-location").textContent.trim(),
+      description: row.querySelector("#dtc-description").textContent.trim(),
+    }));
+    if (totalJSON.some((code) => !code.name)) throw new Error("Missing trouble code");
     await saveJsonExport({
       data: totalJSON,
       defaultPath: "dtc_log.json",
@@ -57,9 +48,8 @@ export async function exportDtcs(autoSave) {
       appDataBaseDir: window.__TAURI__.path.BaseDirectory.AppData,
       isCurrent,
     });
-  } catch (error) {
+  } catch {
     addNotification("EXPORT FAILED", "Could not save diagnostic trouble codes.");
-    console.error("DTC export failed", error);
   }
 }
 
@@ -173,6 +163,11 @@ export async function addGraphDropdownOption(pid, name, unit, equation) {
 const activeTrackers = createTrackerRegistry();
 const graphSelections = new Map();
 
+window.onGraphDisabled = (graphId) => {
+  activeTrackers.stop(graphId);
+  graphSelections.delete(graphId);
+};
+
 export function stopGraphTracking() {
   activeTrackers.stopAll();
   if (typeof Chart === "undefined") return;
@@ -188,6 +183,7 @@ export function stopGraphTracking() {
     } catch (error) {
       // A broken chart must not prevent the remaining disconnect cleanup.
       console.error("Graph cleanup failed", error);
+      globalThis.window?.disableGraph?.(graphId);
     }
   }
 }
@@ -200,30 +196,33 @@ export function resumeGraphTracking() {
 
 export async function trackGraph(graphId, name, unit) {
   if (typeof Chart === "undefined" || window.graphsAvailable === false) return;
+  if (window.charts && !Object.hasOwn(window.charts, graphId)) return;
   graphSelections.set(graphId, { name, unit });
   const ticket = activeTrackers.begin(graphId);
-  const graph = Chart.getChart(graphId);
-  if (!graph || !window.connected) {
-    ticket.stop();
+  let graph;
+  try {
+    graph = Chart.getChart(graphId);
+    if (!graph || !window.connected) {
+      ticket.stop();
+      return;
+    }
+
+    graph.data.labels = [];
+    graph.data.datasets.forEach((dataset) => {
+      dataset.data = [];
+      dataset.spanGaps = false;
+    });
+    graph.options.scales.x.title.text = "TIME";
+    graph.options.scales.y.title.text = unit.trim().toUpperCase();
+    graph.startTime = performance.now();
+    graph.update();
+  } catch (error) {
+    console.error("Graph selection failed", error);
+    window.disableGraph(graphId);
     return;
   }
 
-  // Reset graph data
-  graph.data.labels = [];
-  graph.data.datasets.forEach((dataset) => {
-    dataset.data = [];
-  });
-
-  graph.options.scales.x.title.text = "TIME";
-  // Mostrar a unidade do sensor selecionado mesmo antes da primeira amostra.
-  graph.options.scales.y.title.text = unit.trim().toUpperCase();
-  graph.startTime = performance.now();
-  graph.update();
-
   const sampler = createGraphSampler();
-  graph.data.datasets.forEach((dataset) => {
-    dataset.spanGaps = false;
-  });
   let lastElapsed = null;
   const myName = name.trim().toUpperCase();
 
@@ -240,15 +239,13 @@ export async function trackGraph(graphId, name, unit) {
   try {
     unlisten = await listen("update-graphs", listener);
   } catch (error) {
-    ticket.stop();
     console.error("Graph listener registration failed", error);
+    if (ticket.isCurrent()) window.disableGraph(graphId);
     return;
   }
   if (!ticket.attach(unlisten)) return;
 
-  const intervalId = setInterval(() => {
-    if (!ticket.isCurrent() || !graph.config?.options) return;
-
+  function drawSample() {
     const elapsedMs = performance.now() - graph.startTime;
     const minutes = Math.floor(elapsedMs / 60000);
     const seconds = Math.floor((elapsedMs % 60000) / 1000);
@@ -276,6 +273,20 @@ export async function trackGraph(graphId, name, unit) {
     graph.data.labels.push(elapsed);
 
     graph.update();
+  }
+
+  const intervalId = setInterval(() => {
+    if (!ticket.isCurrent()) return;
+    try {
+      if (!graph.config?.options) {
+        window.disableGraph(graphId);
+        return;
+      }
+      drawSample();
+    } catch (error) {
+      console.error("Graph update failed", error);
+      window.disableGraph(graphId);
+    }
   }, 1000);
 
   ticket.attach(() => clearInterval(intervalId));

@@ -122,10 +122,32 @@ if (!window.graphsAvailable) {
   });
 }
 
+window.disableGraph = function (graphId) {
+  const chart = window.charts[graphId];
+  if (!chart) return;
+  delete window.charts[graphId];
+  window.onGraphDisabled?.(graphId);
+  // Hide stale pixels even when Chart.js cannot release the canvas.
+  document.getElementById(graphId).style.visibility = "hidden";
+  document.getElementById(graphId + "-selected").disabled = true;
+  document.getElementById("graphs-status").textContent =
+    "ONE OR MORE GRAPHS UNAVAILABLE — RESTART TO RETRY";
+  try {
+    chart.destroy();
+  } catch (error) {
+    console.error("Graph disposal failed", error);
+  }
+};
+
 window.addEventListener("resize", function () {
-  Object.values(window.charts).forEach((chart) => {
-    chart?.resize();
-  });
+  for (const [graphId, chart] of Object.entries(window.charts)) {
+    try {
+      chart.resize();
+    } catch (error) {
+      console.error("Graph resize failed", error);
+      window.disableGraph(graphId);
+    }
+  }
 });
 
 /// Search bar functionality for dashboard
@@ -151,26 +173,6 @@ searchInput.addEventListener("input", () => {
     const group = row.closest(".pid-group");
     group.style.display = match ? "block" : "none";
   });
-});
-
-const decodeVinBtn = document.getElementById("vin-decode-start");
-const vinInput = document.querySelector(".vin-input");
-const vinExportBtn = document.getElementById("vin-export");
-const vinLabel = document.getElementById("vin-full");
-const vehicleName = document.getElementById("vehicle-title");
-
-function invalidateVinExport() {
-  vinExportBtn.disabled = true;
-  document.getElementById("vin-container").replaceChildren();
-}
-vinInput.addEventListener("input", invalidateVinExport);
-decodeVinBtn.addEventListener("click", async function () {
-  invalidateVinExport();
-  const query = vinInput.value.trim();
-  if (query !== "") {
-    // request backend to decode vin
-    await emit("decode-vin", query);
-  }
 });
 
 /// Toggle different screens when sidebar buttons are clicked

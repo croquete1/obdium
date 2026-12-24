@@ -1,5 +1,7 @@
 # Coalesced idempotent read requests — 2026-12-10
 
+[Português (Portugal)](2026-12-10-coalesce-read-requests.pt-PT.md)
+
 BUG-010 partial, follows #202 and #203. After #202, every frontend request went to the blocking pool as its own job, with no limit. Clicking "read DTCs" ten times queued ten scans on the adapter, each one three services plus a one-second settle. The same happened with the readiness, connection-status and serial-port refreshes, and each queued job also held the polling pause.
 
 Fix: `blocking::Coalescer`, a three-state atomic (idle → running → rerun). `listen_coalesced` registers it for requests whose payload does not matter: `get-dtcs`, `get-readiness-tests`, `get-connection-status`, `get-serial-ports`. At most one run is in flight and at most one rerun is pending, and the rerun is served by the same worker. A panicking handler returns the coalescer to idle. Requests whose payload matters (connect, terminal command, settings, units, VIN) are not coalesced: dropping or merging them would lose user input.

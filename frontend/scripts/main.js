@@ -15,7 +15,8 @@ import {
 
 import { saveUnitPreference } from "./settings.js";
 import { getReadinessSnapshot, getReadinessSnapshotGuard } from "./readiness-state.mjs";
-import { requestDtcScan } from "./dtc-session.mjs";
+import { serializeLegacyPreferences } from "./legacy-preferences-export.mjs";
+import { requestDtcScan, requestReadiness } from "./dtc-session.mjs";
 
 // ELM connection
 // Changes when connection-status is fired
@@ -164,8 +165,12 @@ logFileButton.addEventListener("click", async () => {
 const imTestRefreshButton = document.getElementById("readiness-test-refresh");
 const imTestExportButton = document.getElementById("readiness-test-export");
 
-imTestRefreshButton.addEventListener("click", () => {
-  emit("get-readiness-tests");
+imTestRefreshButton.addEventListener("click", async () => {
+  try {
+    await requestReadiness(emit);
+  } catch {
+    addNotification("DIAGNOSTIC REQUEST FAILED", "Could not request readiness tests.");
+  }
 });
 
 imTestExportButton.addEventListener("click", async () => {
@@ -184,9 +189,8 @@ imTestExportButton.addEventListener("click", async () => {
       writeTextFile,
       isCurrent: () => window.connected && isSnapshotCurrent(),
     });
-  } catch (error) {
+  } catch {
     addNotification("EXPORT FAILED", "Could not save readiness tests.");
-    console.error("JSON export failed", error);
   }
 });
 
@@ -218,9 +222,42 @@ vinExportButton.addEventListener("click", async () => {
       writeTextFile,
       isCurrent,
     });
-  } catch (error) {
+  } catch {
     addNotification("EXPORT FAILED", "Could not save VIN details.");
-    console.error("JSON export failed", error);
+  }
+});
+
+const legacyPreferencesExportButton = document.getElementById("legacy-preferences-export");
+const legacyPreferencesExportStatus = document.getElementById("legacy-preferences-export-status");
+
+legacyPreferencesExportButton.addEventListener("click", async () => {
+  if (legacyPreferencesExportButton.disabled) return;
+  legacyPreferencesExportButton.disabled = true;
+  legacyPreferencesExportStatus.textContent = "Preparing the allowlisted settings export…";
+  try {
+    const snapshot = localStorage.getItem("userSettings");
+    const isCurrent = () => localStorage.getItem("userSettings") === snapshot;
+    const saved = await saveJsonExport({
+      data: snapshot,
+      serialize: serializeLegacyPreferences,
+      title: "Export legacy preferences for Slint",
+      defaultPath: "obdium-legacy-preferences.json",
+      save,
+      writeTextFile,
+      isCurrent,
+    });
+    if (!saved) {
+      legacyPreferencesExportStatus.textContent = isCurrent()
+        ? "Export cancelled."
+        : "Settings changed. Start the export again.";
+      return;
+    }
+    legacyPreferencesExportStatus.textContent =
+      "Export complete. The file contains saved connection settings and preferences, but no VIN, logs, or recordings.";
+  } catch {
+    legacyPreferencesExportStatus.textContent = "Could not export legacy preferences.";
+  } finally {
+    legacyPreferencesExportButton.disabled = false;
   }
 });
 

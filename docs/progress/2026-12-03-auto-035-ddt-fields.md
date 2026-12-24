@@ -1,5 +1,7 @@
 # AUTO-035 — normalized offline field decoder (F10.01/F10.03)
 
+[Português (Portugal)](2026-12-03-auto-035-ddt-fields.pt-PT.md)
+
 2026-12-03. REVIEW candidate; stacked on #152, base a090dae914b04f2eca0b2cff75cde9fcce525af2.
 
 Original Rust implementation with existing serde/thiserror. Bounded strict JSON profile, one UDS read DID, exact normalized application payload length, positive 62/DID correlation, negative NRC/pending distinction, one-based byte position, unsigned 1–4 byte and signed 1–2 byte fields, endian per field, raw and explicit unit retained, finite (raw * step + offset) / divisor, atomic multi-field result. Seven synthetic regression functions. No command construction, transport, automatic ECU selection or activation. No copied source or proprietary definitions.

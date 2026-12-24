@@ -13,6 +13,7 @@ import { runConnectionQueries } from "./connection-lifecycle.mjs";
 import { replaceReadinessSnapshot, readinessLabels } from "./readiness-state.mjs";
 import { validateDtcScan, describeDtcScan } from "./dtc-scan.mjs";
 import { dtcSession, requestDtcScan } from "./dtc-session.mjs";
+import { nextVinRequestId } from "./request-sequence.mjs";
 import {
   saveConnectionConfig,
   updateUnitConversionDropdowns,
@@ -454,7 +455,8 @@ listen("update-serial-ports", (event) => {
 const readinessTests = document.getElementById("readiness-tests-list");
 listen("update-readiness-tests", (event) => {
   if (!window.connected) return;
-  const tests = replaceReadinessSnapshot(event?.payload);
+  if (!dtcSession.readiness.accept(event?.payload)) return;
+  const tests = replaceReadinessSnapshot(event.payload.tests);
   readinessTests.replaceChildren();
 
   for (const test of tests) {
@@ -484,21 +486,50 @@ listen("update-command-output", (event) => {
 });
 
 const exportButton = document.getElementById("vin-export");
+const vinInput = document.querySelector(".vin-input");
+const vinContainer = document.getElementById("vin-container");
+let pendingVin = null;
 
-// show vehicle info if no error
-listen("decode-vin-result", (event) => {
-  const data = event?.payload;
+function invalidateVinExport() {
+  pendingVin = null;
   exportButton.disabled = true;
-  addNotification("VIN DECODING", data?.error_msg || "VIN information unavailable.");
+  vinContainer.replaceChildren();
+}
 
-  const container = document.getElementById("vin-container");
-  if (!container) {
+invalidateVinExport();
+vinInput.addEventListener("input", invalidateVinExport);
+document.getElementById("vin-decode-start").addEventListener("click", async () => {
+  invalidateVinExport();
+  const typed = vinInput.value.trim();
+  if (!/^[A-HJ-NPR-Z0-9]{17}$/i.test(typed)) {
+    addNotification("VIN DECODING", "Enter a 17-character VIN without I, O or Q.");
     return;
   }
+  let request = null;
+  try {
+    request = { requestId: nextVinRequestId(), vin: typed.toUpperCase() };
+    pendingVin = request;
+    await emit("decode-vin", request);
+  } catch {
+    if (pendingVin !== request) return;
+    invalidateVinExport();
+    addNotification("VIN DECODING", "Could not start the offline lookup.");
+  }
+});
 
-  container.replaceChildren();
-  const requestedVin = document.querySelector(".vin-input").value.trim().toUpperCase();
-  if (typeof data?.vin !== "string" || !requestedVin || data.vin.toUpperCase() !== requestedVin) return;
+listen("decode-vin-result", (event) => {
+  const request = pendingVin;
+  if (!request || event?.payload?.requestId !== request.requestId) return;
+  pendingVin = null;
+  const data = event.payload.data;
+  if (vinInput.value.trim().toUpperCase() !== request.vin) return;
+  if (data?.vin !== request.vin) {
+    addNotification("VIN DECODING", "VIN information unavailable.");
+    return;
+  }
+  if (typeof data.error_msg === "string" && data.error_msg) {
+    addNotification("VIN DECODING", data.error_msg);
+  }
 
   // show all fields
   for (const [key, value] of Object.entries(data)) {
@@ -524,7 +555,7 @@ listen("decode-vin-result", (event) => {
     card.appendChild(h3);
     card.appendChild(valueDiv);
 
-    container.appendChild(card);
+    vinContainer.appendChild(card);
   }
 
   exportButton.disabled = false;

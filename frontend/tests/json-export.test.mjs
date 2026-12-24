@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { saveJsonExport } from "../scripts/json-export.mjs";
+import { nextVinRequestId, nextDtcRequestId } from "../scripts/request-sequence.mjs";
 import { validateDtcScan, describeDtcScan } from "../scripts/dtc-scan.mjs";
 
 test("manual export writes UTF-8 JSON to the selected path with Tauri 2 arguments", async () => {
@@ -68,10 +69,10 @@ test("filesystem capability is limited to text writes and fixed automatic log sc
   assert.equal(config.local, true);
 });
 
-test("all three production exports use the shared helper and no v1 write call", () => {
+test("all four production exports use the shared helper and no v1 write call", () => {
   const main = readFileSync(new URL("../scripts/main.js", import.meta.url), "utf8");
   const features = readFileSync(new URL("../scripts/features.js", import.meta.url), "utf8");
-  assert.equal((main.match(/await saveJsonExport\(/g) || []).length, 2);
+  assert.equal((main.match(/await saveJsonExport\(/g) || []).length, 3);
   assert.equal((features.match(/await saveJsonExport\(/g) || []).length, 1);
   assert.doesNotMatch(main + features, /\b(?:writeFile|removeFile)\s*\(/);
 });
@@ -113,6 +114,10 @@ test("production DTC export refuses disconnected and empty snapshots", async () 
   assert.equal(writes.length, 1);
   assert.equal(writes[0][0], "/chosen/dtc.json");
   assert.equal(JSON.parse(writes[0][1])[0].name, "P0123");
+  list.childNodes.push({ nodeType: 1, querySelector: () => null });
+  await context.exportDtcs(true);
+  assert.equal(writes.length, 1);
+  assert.equal(notices.at(-1)[0], "EXPORT FAILED");
 });
 
 test("connection boundaries invalidate the DTC display", () => {
@@ -185,7 +190,7 @@ test("pending DTC picker cannot export replaced or disconnected rows", async () 
 test("VIN export stays offline and refuses invalidated rows after the picker", async () => {
   const source = readFileSync(new URL("../scripts/main.js", import.meta.url), "utf8");
   const start = source.indexOf('vinExportButton.addEventListener("click"');
-  const end = source.indexOf("const input =", start);
+  const end = source.indexOf("const legacyPreferencesExportButton", start);
   assert.ok(start >= 0 && end > start);
   const row = () => ({ nodeType: 1, querySelector: (selector) => ({
     textContent: selector === "h3" ? "VIN" : "SYNTHETIC-FIXTURE",
@@ -317,37 +322,100 @@ test("typed DTC listener rejects malformed batches and never autosaves partial s
   assert.equal(exports, 1);
 });
 
-test("actual VIN listener refuses a different VIN or missing result and renders current values literally", () => {
+test("offline VIN request IDs survive a reload without advancing the DTC sequence", () => {
+  const entries = new Map();
+  const storage = {
+    getItem: key => entries.get(key) ?? null,
+    setItem: (key, value) => entries.set(key, value),
+  };
+  const entropy = { getRandomValues: bytes => bytes.fill(1) };
+  const first = nextVinRequestId(storage, entropy);
+  const next = nextVinRequestId({ ...storage }, entropy);
+  assert.ok(first < next);
+  assert.match(first, /^[0-9a-f]{32}$/);
+  assert.equal(nextDtcRequestId(storage, entropy), first);
+  entries.set("obdium.vin-request-sequence", "invalid");
+  assert.throws(() => nextVinRequestId(storage, entropy), /invalid or exhausted/);
+  assert.equal(nextDtcRequestId(storage, entropy), next);
+});
+
+test("actual VIN listener requires the latest lookup even for identical input and renders current values literally", async () => {
   const source = readFileSync(new URL("../scripts/events.js", import.meta.url), "utf8");
   const start = source.indexOf('const exportButton = document.getElementById("vin-export")');
   const end = source.indexOf('listen("display-notification"', start);
   assert.ok(start >= 0 && end > start);
-  const input = { value: "SYNTHETIC-A" };
+  const first = "A".repeat(17);
+  const second = "B".repeat(17);
+  let edit;
+  let submit;
+  const input = { value: first, addEventListener(name, fn) { assert.equal(name, "input"); edit = fn; } };
+  const decode = { addEventListener(name, fn) { assert.equal(name, "click"); submit = fn; } };
   const button = { disabled: false };
   const container = { children: ["old"], replaceChildren() { this.children = []; },
     appendChild(child) { this.children.push(child); } };
   let handler;
+  const requests = [];
+  const notifications = [];
+  let sequence = 0;
+  let rejectOld;
   runInNewContext(source.slice(start, end), {
     listen(name, callback) { assert.equal(name, "decode-vin-result"); handler = callback; },
-    addNotification() {},
+    nextVinRequestId: () => (++sequence).toString(16).padStart(32, "0"),
+    emit(name, request) {
+      assert.equal(name, "decode-vin");
+      requests.push(request);
+      if (requests.length === 1) return new Promise((_, reject) => { rejectOld = reject; });
+    },
+    addNotification(...args) { notifications.push(args); },
     document: {
-      getElementById: (id) => id === "vin-export" ? button : container,
+      getElementById: (id) => id === "vin-export" ? button : id === "vin-decode-start" ? decode : container,
       querySelector: () => input,
       createElement: () => ({ children: [], style: {}, textContent: "",
         appendChild(child) { this.children.push(child); } }),
     },
   });
-  handler({ payload: { vin: "SYNTHETIC-B", make: "Other" } });
+  handler({ payload: { vin: first, make: "Unsolicited" } });
   assert.equal(button.disabled, true);
   assert.equal(container.children.length, 0);
-  handler({ payload: null });
+  assert.equal(notifications.length, 0);
+  const dispatch = submit();
+  await submit();
+  const reply = (index, data) => handler({ payload: { requestId: requests[index].requestId, data } });
+  assert.equal(requests[0].vin, first);
+  assert.notEqual(requests[0].requestId, requests[1].requestId);
+  rejectOld(new Error("superseded"));
+  await dispatch;
+  reply(0, { vin: first, make: "Stale", error_msg: "old success" });
   assert.equal(button.disabled, true);
-  handler({ payload: { vin: "SYNTHETIC-A", make: "<img src=x onerror=alert(1)>", model: "N/A", ignored: 42 } });
+  assert.equal(container.children.length, 0);
+  assert.equal(notifications.length, 0);
+  reply(1, { vin: second, make: "Other", error_msg: "wrong vehicle" });
+  assert.equal(button.disabled, true);
+  assert.equal(container.children.length, 0);
+  assert.equal(notifications.flat().includes("wrong vehicle"), false);
+  await submit();
+  handler({ payload: null });
+  reply(2, null);
+  assert.equal(button.disabled, true);
+  await submit();
+  reply(3, { vin: first, make: "<img src=x onerror=alert(1)>", model: "N/A", ignored: 42 });
   assert.equal(button.disabled, false);
   assert.equal(container.children.length, 2);
   assert.equal(container.children[1].children[1].textContent, "<IMG SRC=X ONERROR=ALERT(1)>");
-  input.value = "SYNTHETIC-B";
-  handler({ payload: { vin: "SYNTHETIC-A", make: "Old" } });
+  reply(3, { vin: first, make: "Duplicate" });
+  reply(0, { vin: first, make: "Reordered" });
+  assert.equal(container.children[1].children[1].textContent, "<IMG SRC=X ONERROR=ALERT(1)>");
+  await submit();
+  input.value = second;
+  edit();
+  input.value = first;
+  edit();
+  reply(4, { vin: first, make: "Old" });
+  assert.equal(button.disabled, true);
+  assert.equal(container.children.length, 0);
+  await submit();
+  input.value = second;
+  reply(5, { vin: first, make: "Changed input" });
   assert.equal(button.disabled, true);
   assert.equal(container.children.length, 0);
 });

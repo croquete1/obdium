@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { saveJsonExport } from "../scripts/json-export.mjs";
+import { createDtcSessionGuard } from "../scripts/dtc-session.mjs";
 import { normalizeReadinessTest, readinessLabels, replaceReadinessSnapshot, getReadinessSnapshot, getReadinessSnapshotGuard } from "../scripts/readiness-state.mjs";
 
 test("supported completed and incomplete monitors have distinct states", () => {
@@ -124,16 +125,19 @@ test("production readiness export revalidates after the file picker", async () =
   assert.equal(JSON.parse(writes[0][1])[0].status, "complete");
 });
 
-test("actual readiness listener renders distinct states as literal text", () => {
+test("actual readiness listener rejects stale replies and renders distinct states as literal text", () => {
   const source = readFileSync(new URL("../scripts/events.js", import.meta.url), "utf8");
   const start = source.indexOf('const readinessTests =');
   const end = source.indexOf('listen("update-command-output"', start);
   assert.ok(start >= 0 && end > start);
   const list = { children: [], replaceChildren() { this.children = []; }, appendChild(row) { this.children.push(row); } };
   const connection = { connected: true };
+  let sequence = 0;
+  const dtcSession = createDtcSessionGuard(undefined, () => (++sequence).toString(16).padStart(32, "0"));
+  dtcSession.observe({ connected: true, sessionId: "1" });
   let handler;
   runInNewContext(source.slice(start, end), {
-    window: connection,
+    window: connection, dtcSession,
     replaceReadinessSnapshot, readinessLabels,
     addNotification() {},
     listen(name, callback) {
@@ -154,21 +158,40 @@ test("actual readiness listener renders distinct states as literal text", () => 
       },
     },
   });
-  handler({ payload: [
+  const tests = [
     { name: "<img src=x onerror=alert(1)>", available: true, complete: true },
     { name: "Catalyst", available: true, complete: false },
     { name: "Misfire", available: false, complete: true },
     { name: "Unknown", available: false, complete: false },
-  ] });
+  ];
+  replaceReadinessSnapshot([]);
+  handler({ payload: tests });
+  assert.equal(list.children.length, 0);
+  assert.deepEqual(getReadinessSnapshot(), []);
+  const previous = dtcSession.readiness.begin();
+  dtcSession.observe({ connected: true, sessionId: "2" });
+  const earlier = dtcSession.readiness.begin();
+  const current = dtcSession.readiness.begin();
+  handler({ payload: { ...previous, tests } });
+  handler({ payload: { ...earlier, tests } });
+  assert.equal(list.children.length, 0);
+  assert.deepEqual(getReadinessSnapshot(), []);
+  handler({ payload: { ...current, tests } });
   assert.equal(list.children.length, 4);
   assert.doesNotMatch(list.children[0].innerHTML, /onerror/);
   assert.equal(list.children[0].querySelector("#test-name").textContent, "TEST: <img src=x onerror=alert(1)>");
   assert.deepEqual(list.children.map(row => row.querySelector("#test-completeness").textContent),
     ["READY", "NOT READY", "NOT APPLICABLE", "UNKNOWN"]);
-  handler({ payload: null });
+  const isCurrent = getReadinessSnapshotGuard();
+  handler({ payload: { ...current, tests: [] } });
+  handler({ payload: { ...previous, tests: [] } });
+  assert.equal(isCurrent(), true);
+  assert.equal(list.children.length, 4);
+  handler({ payload: { ...dtcSession.readiness.begin(), tests: null } });
   assert.equal(list.children.length, 0);
+  assert.equal(isCurrent(), false);
   connection.connected = false;
-  handler({ payload: [{ name: "Catalyst", available: true, complete: true }] });
+  handler({ payload: { ...dtcSession.readiness.begin(), tests } });
   assert.equal(list.children.length, 0);
   assert.deepEqual(getReadinessSnapshot(), []);
 });
