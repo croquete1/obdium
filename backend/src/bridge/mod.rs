@@ -1,3 +1,4 @@
+mod custom_pid;
 mod dtc_scan;
 pub mod events;
 mod session_request;
@@ -194,6 +195,7 @@ struct VehicleInfo {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct CustomPid {
     pub name: String,
     pub mode: String,

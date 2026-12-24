@@ -137,6 +137,17 @@ test("corrupt, exhausted or unavailable sequence storage cannot issue a request"
   await assert.rejects(requestDtcScan(() => assert.fail("unexpected read"), guard), /storage unavailable/);
 });
 
+test("failure to allocate a replacement ID retires the previous pending reply", () => {
+  let next = "1".repeat(32);
+  const guard = createDtcSessionGuard(() => next);
+  guard.observe(status("3"));
+  const pending = guard.begin();
+  next = null;
+  assert.equal(guard.begin(), null);
+  assert.equal(guard.accept(pending), false);
+  assert.equal(guard.isActive(pending), false);
+});
+
 test("old successful dispatch does not report a newer request as its own", async () => {
   const guard = fixture();
   guard.observe(status("1"));
