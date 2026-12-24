@@ -5,7 +5,7 @@
 /// to perform actions
 ///
 use super::{
-    dtc_scan::{build_dtc_scan, DtcScanEnvelope, SCAN_SERVICES},
+    dtc_scan::{read_current_dtc_scan, DtcScanEnvelope},
     session_request::{capture_session_request, SessionRequest, SessionRequestOrder},
     ConnectPaylod, ConnectionStatus, Setting, VehicleInfo, VehicleInfoExtended, ACTIVE_OBD,
 };
@@ -14,8 +14,9 @@ use crate::blocking::{
     spawn_polling_thread, Ticker,
 };
 use crate::bridge::{
-    activate_and_publish, install_snapshot_if_current, read_active_session, read_owned_session,
-    retire_if_current, retire_owned_session, CustomPid, SessionSnapshot, CUSTOM_PIDS_TRACKED,
+    activate_and_publish, custom_pid, install_snapshot_if_current, read_active_session,
+    read_owned_session, retire_if_current, retire_owned_session, FrontendNotification,
+    SessionSnapshot, CUSTOM_PIDS_TRACKED,
 };
 use crate::{connect_obd, track_data, OBD};
 use obdium::dicts::{PidInfo, PID_INFOS};
@@ -74,29 +75,18 @@ fn set_request_recording(obd: &mut OBD, checked: bool, selected_path: Option<Str
 }
 
 pub fn listen_track_custom_pid(window: &Arc<WebviewWindow>) {
+    let notifications = Arc::clone(window);
     window.listen("track-custom-pid", move |event| {
-        let payload = event.payload();
-        println!("Request to track custom pid: {payload}");
-
-        let mut pids = CUSTOM_PIDS_TRACKED.lock().unwrap();
-        let custom_pid: CustomPid = match serde_json::from_str(payload) {
-            Ok(p) => p,
-            Err(e) => {
-                println!("Failed to parse pid payload: {e}");
-                return;
-            }
-        };
-
-        // println!("Tracking PID {:?}", &custom_pid);
-        pids.insert(custom_pid.name.clone(), custom_pid);
+        if !custom_pid::track(&CUSTOM_PIDS_TRACKED, event.payload()) {
+            let _ = notifications.emit("display-notification", FrontendNotification {
+                title: "CUSTOM PID",
+                description: "Could not track this parameter. Check its read mode, identifier and tracking limit.",
+            });
+        }
     });
 
     window.listen("remove-custom-pid", move |event| {
-        let pid_name = event.payload();
-        println!("Request to remove custom pid: {pid_name}");
-
-        let mut pids = CUSTOM_PIDS_TRACKED.lock().unwrap();
-        pids.remove(pid_name);
+        custom_pid::remove(&CUSTOM_PIDS_TRACKED, event.payload());
     });
 }
 
@@ -475,17 +465,11 @@ fn listen_send_dtcs(window: &Arc<WebviewWindow>) {
         "get-dtcs",
         move |payload| capture_session_request(payload, &order, &ACTIVE_OBD, &DTC_SESSION_ID),
         move |(owner, request)| {
-            read_owned_session(
+            read_current_dtc_scan(
                 &ACTIVE_OBD,
                 &owner,
-                |obd| {
-                    // Read-only services 03, 07 and 0A; keep each outcome.
-                    let results = SCAN_SERVICES
-                        .into_iter()
-                        .map(|service| (service, obd.read_trouble_codes(service)))
-                        .collect();
-                    build_dtc_scan(results)
-                },
+                OBD::is_connected,
+                OBD::read_trouble_codes,
                 |scan| {
                     let _ = window_arc.emit("update-dtcs", DtcScanEnvelope { request, scan });
                 },
@@ -530,9 +514,7 @@ fn terminal_read_only_query(payload: &str) -> Option<TerminalQuery> {
     let command = command.to_ascii_uppercase();
     let adapter_info = command == "ATI";
     let bytes = command.as_bytes();
-    let pid_read = bytes.len() == 4
-        && (bytes.starts_with(b"01") || bytes.starts_with(b"09"))
-        && bytes[2..].iter().all(u8::is_ascii_hexdigit);
+    let pid_read = bytes.len() == 4 && Command::is_parameter_read(bytes);
     if !adapter_info && !pid_read && !matches!(command.as_str(), "03" | "07" | "0A") {
         return None;
     }

@@ -136,6 +136,9 @@ listen("vehicle-details", (event) => {
   ).toUpperCase();
 });
 
+const dtcScanButton = document.getElementById("dtc-scan-button");
+dtcScanButton.addEventListener("click", scanCurrentTroubleCodes);
+
 let connectionGeneration = 0;
 let lastPidCatalogSignature = null;
 
@@ -153,6 +156,32 @@ function clearPidCatalog() {
 function clearDtcDisplay() {
   document.getElementById("dtc-list").replaceChildren();
   document.getElementById("dtc-header").textContent = "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)";
+}
+
+// Reserve only the IPC dispatch. Its completion is never a scan result.
+let dispatchingDtcSession = null;
+async function scanCurrentTroubleCodes() {
+  const sessionId = dtcSession.activeSessionId();
+  if (!window.connected || sessionId === null) {
+    addNotification("TROUBLE CODES", "Connect before requesting trouble codes.");
+    return;
+  }
+  if (dispatchingDtcSession === sessionId) return;
+  dispatchingDtcSession = sessionId;
+  try {
+    clearDtcDisplay();
+    document.getElementById("dtc-header").textContent =
+      "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE — NEW SCAN REQUESTED)";
+    if (await requestDtcScan(emit)) return;
+  } catch {
+    // Transport details may contain adapter or vehicle data.
+  } finally {
+    if (dispatchingDtcSession === sessionId) dispatchingDtcSession = null;
+  }
+  if (window.connected && dtcSession.activeSessionId() === sessionId) {
+    clearDtcDisplay();
+    addNotification("DIAGNOSTIC REQUEST FAILED", "Could not request trouble codes.");
+  }
 }
 
 listen("connection-status", async (event) => {
@@ -214,12 +243,7 @@ listen("connection-status", async (event) => {
 
     saveConnectionConfig();
 
-    if (window.autoCheckCodes) {
-      requestDtcScan(emit).catch(error => {
-        addNotification("DIAGNOSTIC REQUEST FAILED", "Could not request trouble codes.");
-        console.error("DTC request failed", error);
-      });
-    }
+    if (window.autoCheckCodes) void scanCurrentTroubleCodes();
 
     if (window.unitPreferences) {
       emit("set-unit-preferences", window.unitPreferences);
@@ -398,8 +422,16 @@ listen("update-dtcs", (event) => {
   }
   const { rows, header, complete, failed } = describeDtcScan(scan);
   // Build the whole batch before exposing any row or count to export.
-  dtcList.replaceChildren(...rows.map(createDtcRow));
-  dtcHeader.textContent = header;
+  try {
+    dtcList.replaceChildren(...rows.map(createDtcRow));
+    dtcHeader.textContent = header;
+  } catch {
+    // A previous snapshot must not survive a failed replacement.
+    clearDtcDisplay();
+    console.error("DTC display failed");
+    addNotification("TROUBLE CODES", "Could not display the trouble code result.");
+    return;
+  }
   addNotification(
     "TROUBLE CODES",
     failed ? "Trouble code read failed for at least one service."
@@ -407,7 +439,7 @@ listen("update-dtcs", (event) => {
         : "Trouble code scan completed with services that returned no data.",
   );
 
-  if (window.autoSaveCodes && complete) {
+  if (window.autoSaveCodes && complete && rows.length > 0) {
     exportDtcs(true);
   }
 });

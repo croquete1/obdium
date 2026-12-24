@@ -88,6 +88,8 @@ pub enum ReplayError {
 pub enum Error {
     #[error("Cannot send an empty or whitespace-only adapter command")]
     EmptyCommand,
+    #[error("This operation is disabled by the read-only diagnostic policy")]
+    CommandDisabled,
     #[error("Failed to establish connection with adapter")]
     ConnectionFailed,
     #[error("Attempted to perform a read/write action via serial connection, but no serial connection to adapter is active")]
@@ -915,15 +917,29 @@ impl OBD {
         input: &mut impl std::io::BufRead,
         output: &mut impl Write,
     ) -> std::io::Result<()> {
+        use std::io::BufRead;
+        // The longest permitted read is six bytes, followed by optional CRLF.
+        const MAX_LINE_BYTES: u64 = 8;
         loop {
             let mut line = String::new();
             output.write_all(b"\n> ")?;
             output.flush()?;
-            if input.read_line(&mut line)? == 0 {
+            let count = input.take(MAX_LINE_BYTES + 1).read_line(&mut line)?;
+            if count == 0 {
                 break;
             }
+            if count as u64 > MAX_LINE_BYTES {
+                // Never process the remainder of an oversized line as a new request.
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Command too long",
+                ));
+            }
 
-            let message = line.replace(['\n', '\r'], "");
+            let message = line
+                .strip_suffix("\r\n")
+                .or_else(|| line.strip_suffix('\n'))
+                .unwrap_or(&line);
             if message == "exit" {
                 break;
             }
@@ -931,8 +947,8 @@ impl OBD {
                 continue;
             }
 
-            if self.send_command(&mut Command::new_arb(&message)).is_err() {
-                writeln!(output, "< error sending message {message}")?;
+            if self.send_command(&mut Command::new_arb(message)).is_err() {
+                writeln!(output, "< command unavailable")?;
                 continue;
             }
 
@@ -944,7 +960,7 @@ impl OBD {
                 let printable_raw = response.escape_default();
                 writeln!(output, "< '{printable_raw}'")?;
             } else {
-                writeln!(output, "< error receiving response for {message}")?;
+                writeln!(output, "< error receiving response")?;
             }
         }
         Ok(())
@@ -952,13 +968,15 @@ impl OBD {
 
     pub fn send_command(&mut self, req: &mut Command) -> Result<(), Error> {
         self.ensure_active()?;
+        if req.as_slice().iter().all(u8::is_ascii_whitespace) {
+            return Err(Error::EmptyCommand);
+        }
+        if !req.allowed_for_dispatch() {
+            return Err(Error::CommandDisabled);
+        }
         // Any subsequent command may change adapter addressing, vehicle state,
         // or transaction provenance. Do not reuse a prior capability snapshot.
         self.current_pid00 = None;
-        let mut cmd = req.as_bytes();
-        if cmd.iter().all(u8::is_ascii_whitespace) {
-            return Err(Error::EmptyCommand);
-        }
 
         self.transaction_started_at = None;
         // Replay has no physical transaction.
@@ -1001,6 +1019,7 @@ impl OBD {
             return Err(error);
         }
 
+        let mut cmd = req.as_bytes();
         cmd.push(b'\r');
         let mut timeout = stream.timeout();
         let result = write_command_with_deadline(
@@ -2857,6 +2876,61 @@ mod serial_prompt_tests {
     }
 
     #[test]
+    fn disabled_clear_never_touches_the_transport_or_consumes_a_reply() {
+        let (mut obd, state) = dtc_fixture(b"44\r>");
+        let result = obd.clear_trouble_codes();
+        let state = state.lock().unwrap();
+        assert!(state.events.is_empty());
+        assert!(state.written.is_empty());
+        assert_eq!(state.reads, 0);
+        assert_eq!(state.scripted_replies.len(), 1);
+        assert!(matches!(result, Err(Error::CommandDisabled)));
+    }
+
+    #[test]
+    fn rejected_requests_preserve_the_read_session_and_do_not_dispatch() {
+        for replay in [false, true] {
+            let (mut obd, state) = dtc_fixture(b"7E8 02 43 00\r>");
+            obd.replay_requests = replay;
+            for mut request in [
+                Command::new_svc(b"04"),
+                Command::new_pid(b"0400"),
+                Command::new_at(b"04"),
+                Command::new_arb("04"),
+                Command::new_arb("ATZ"),
+                Command::new_arb("010C\r04"),
+                Command::new_arb("010C "),
+                Command::new_arb("010G"),
+                Command::new_arb("22F1"),
+                Command::new_arb("22F1900"),
+                Command::new_arb("0\u{0}4"),
+            ] {
+                assert!(matches!(
+                    obd.send_command(&mut request),
+                    Err(Error::CommandDisabled)
+                ));
+            }
+            assert!(matches!(
+                obd.query(Command::new_arb("04")).query_error(),
+                Some(Error::CommandDisabled)
+            ));
+            assert!(obd.is_connected());
+            {
+                let state = state.lock().unwrap();
+                assert!(state.events.is_empty());
+                assert!(state.written.is_empty());
+                assert_eq!(state.reads, 0);
+            }
+            obd.replay_requests = false;
+            assert_eq!(
+                obd.read_trouble_codes(DtcService::Confirmed).unwrap().len(),
+                1
+            );
+            assert_eq!(state.lock().unwrap().written, b"03\r");
+        }
+    }
+
+    #[test]
     fn legacy_confirmed_dtcs_keep_service_like_bytes_inside_codes() {
         // P143C and P0143 both contain the 0x43 response byte (BUG-002).
         let (mut obd, state) = dtc_fixture(b"7E8 06 43 02 14 3C 01 43\r>");
@@ -3060,6 +3134,21 @@ mod serial_prompt_tests {
         obd.send_command(&mut Command::new_at(b"ATI")).unwrap();
         assert!(obd.get_at_response().is_ok());
         assert_eq!(state.lock().unwrap().written, b"ATI\r");
+    }
+
+    #[test]
+    fn console_rejects_embedded_control_bytes_and_bounds_a_line_before_dispatch() {
+        let (mut obd, state) = fixture_obd(FixtureState::default());
+        let mut output = Vec::new();
+        obd.read_console_input(&mut Cursor::new(b"AT\rI\n"), &mut output)
+            .unwrap();
+        assert!(state.lock().unwrap().events.is_empty());
+        assert!(!output.windows(4).any(|window| window == b"AT\rI"));
+        let mut input = Cursor::new([b'X'; 4096]);
+        let error = obd.read_console_input(&mut input, &mut output).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert!(input.position() < 4096);
+        assert!(state.lock().unwrap().events.is_empty());
     }
 
     #[test]

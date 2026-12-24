@@ -593,16 +593,9 @@ impl OBD {
         self.legacy_trouble_codes(DtcService::Pending)
     }
 
+    /// Kept for API compatibility. No clearing operation is authorized.
     pub fn clear_trouble_codes(&mut self) -> Result<(), Error> {
-        let response = self.query(Command::new_svc(b"04"));
-        let raw = response.formatted_response.unwrap_or_default();
-
-        // positive response
-        if raw == "44" {
-            Ok(())
-        } else {
-            Err(Error::DTCClearFailed(raw))
-        }
+        Err(Error::CommandDisabled)
     }
 
     /// Read all monitors from one live Mode 01 PID 01 reply (or one replay record).
