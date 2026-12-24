@@ -17,3 +17,7 @@ Validação local em Windows nesta branch
 - `python -B -m unittest discover -s scripts/tests -p 'test_*.py' -v` passou 13 testes e `python -B scripts/check_house_rules.py` passou.
 
 No HEAD exato `2d6ed52ed2574e49d19d0e1aeb7da1d2ac514933` passaram a CI `47099317501` (Rust Windows/Linux e frontend), pré-visualização Slint `47099317180` (Windows/Linux), verificação do núcleo sem interface `47099317435` (Windows/Linux), verificação prévia de formatação Rust `47099317579` e House Rules `47099317346`. Faltam revisão independente, encaminhamento de pedidos na interface Slint, leitor de ecrã, testes com adaptador físico, migração de dados e transição final. O Tauri continua operacional. Sem integração ou ensaio físico.
+
+## Reprodução em 24 de dezembro de 2026
+
+Os nove PID de combustível deste âmbito passam pela validação de origem única na reprodução. Os ajustes aceitam um ou dois bytes. Os restantes campos mantêm o comprimento fixado pelo descodificador. Dois testes falharam antes da correção e passaram depois. Não se atribui o segundo byte a outro banco nem se ativa qualquer pedido ao veículo.
