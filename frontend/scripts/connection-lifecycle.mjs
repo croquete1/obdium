@@ -35,6 +35,7 @@ export function createTrackerRegistry(onCleanupError = console.error) {
 
   return {
     begin,
+    stop(key) { active.get(key)?.stop(); },
     stopAll() {
       for (const ticket of [...active.values()]) ticket.stop();
     },

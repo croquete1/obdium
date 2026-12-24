@@ -1,5 +1,7 @@
 # Landmarks acessíveis Slint — iniciado em 2026-12-02, atualizado em 2026-12-03
 
+[English](2026-12-02-slint-accessibility-landmarks.en.md)
+
 - **Estado:** IN_PROGRESS (candidata F22.06)
 - **Claim:** [issue #26](https://github.com/croquete1/obdium/issues/26#issuecomment-7360554043)
 - **Branch:** `codex/slint-accessibility-landmarks`

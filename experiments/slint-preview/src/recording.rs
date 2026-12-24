@@ -2,33 +2,110 @@
 pub(crate) use obdium::{replay::ReplayEntry as RecordingEntry, ReplaySummary as RecordingSummary};
 pub(crate) type Entries = std::sync::Arc<[RecordingEntry]>;
 
+pub(crate) fn start_replay(
+    core: &mut obdium::OBD,
+    path: &std::path::Path,
+) -> Result<RecordingSummary, obdium::ReplayError> {
+    let file = crate::oem_profiles::open_regular_file(path)
+        .map_err(|error| obdium::ReplayError::RecordingIo(error.kind()))?;
+    core.start_ordered_replay_file(file)
+}
+
 const MAX_FRAME_ROWS: usize = 32;
 
 fn recorded_measurement(
-    reply: obdium::diagnostics::RecordedMeasurement,
+    value: obdium::scalar::Scalar,
     pid: obdium::live_data::LivePid,
     row: &crate::RecordedFrame,
 ) -> crate::RecordedFrame {
-    use crate::diagnostic_view::{can_source, source_text};
     use obdium::scalar::Unit;
     let mut result = crate::RecordedFrame {
-        source: source_text(can_source(reply.ecu)).into(),
         pid: crate::slint_capability_pid_name(pid),
-        value: reply.value.value.to_string().into(),
-        unit: reply.value.unit.as_str().into(),
+        value: value.value.to_string().into(),
+        unit: value.unit.as_str().into(),
         ..row.clone()
     };
     // Derive both displays from the original sample, never from a rounded value.
-    let (target, decimals) = match reply.value.unit {
+    let (target, decimals) = match value.unit {
         Unit::KilometersPerHour => (Unit::MilesPerHour, 2),
         Unit::Celsius => (Unit::Fahrenheit, 1),
         _ => return result,
     };
-    if let Some(converted) = reply.value.convert(target) {
+    if let Some(converted) = value.convert(target) {
         result.alternate_value = format!("{:.*}", decimals, converted.value).into();
         result.alternate_unit = converted.unit.as_str().into();
     }
     result
+}
+
+pub(crate) fn replay_rows(
+    pid: obdium::live_data::LivePid,
+    read: obdium::replay::RecordedLiveRead,
+) -> Result<Vec<crate::ReplayRow>, obdium::ReplayError> {
+    use crate::{
+        diagnostic_view::{can_source, source_text},
+        ReplayKind, ReplayRow,
+    };
+    use obdium::{
+        replay::{RecordedLiveOutcome as Outcome, RecordedLiveValue as Value},
+        ReplayError,
+    };
+    if read.pid != pid || read.entry == 0 {
+        return Err(ReplayError::InvalidResponse);
+    }
+    let sample = crate::RecordedFrame {
+        entry: read.entry.to_string().into(),
+        ..Default::default()
+    };
+    let replies = match read.outcome {
+        Outcome::Replies(replies) if (1..=MAX_FRAME_ROWS).contains(&replies.len()) => replies,
+        Outcome::Replies(_) => return Err(ReplayError::InvalidResponse),
+        other => {
+            return Ok(vec![ReplayRow {
+                sample,
+                kind: if matches!(other, Outcome::Empty) {
+                    ReplayKind::Empty
+                } else {
+                    ReplayKind::NoData
+                },
+                ..Default::default()
+            }])
+        }
+    };
+    replies
+        .into_iter()
+        .map(|reply| {
+            if !(3..=4).contains(&reply.payload.len()) {
+                return Err(ReplayError::InvalidResponse);
+            }
+            let mut row = ReplayRow {
+                sample: sample.clone(),
+                payload: reply
+                    .payload
+                    .iter()
+                    .map(|b| format!("{b:02X}"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .into(),
+                ..Default::default()
+            };
+            if let Some(id) = reply.source {
+                row.sample.source = source_text(can_source(id)).into();
+            }
+            row.kind = match reply.value {
+                Value::Measurement(value) => {
+                    row.sample = recorded_measurement(value, pid, &row.sample);
+                    ReplayKind::Measurement
+                }
+                Value::Negative { code } => {
+                    row.nrc = format!("{code:02X}").into();
+                    ReplayKind::Negative
+                }
+                Value::ScaleRequired => ReplayKind::ScaleRequired,
+            };
+            Ok(row)
+        })
+        .collect()
 }
 
 fn decode_frame_rows(
@@ -42,7 +119,16 @@ fn decode_frame_rows(
     if let Some(pid) = pid {
         return Ok(decode_recorded_measurements(response, pid, frame)?
             .into_iter()
-            .map(|reply| recorded_measurement(reply, pid, row))
+            .map(|reply| {
+                recorded_measurement(
+                    reply.value,
+                    pid,
+                    &crate::RecordedFrame {
+                        source: source_text(can_source(reply.ecu)).into(),
+                        ..row.clone()
+                    },
+                )
+            })
             .collect());
     }
     Ok(decode_freeze_frame_identity(response, Some(frame))?
@@ -116,7 +202,7 @@ pub(crate) fn recorded_frames(entries: &[RecordingEntry]) -> (Vec<crate::Recorde
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::RecordingSummary;
     use obdium::{ReplayError, OBD};
     struct ImportedRecording {
@@ -140,7 +226,7 @@ mod tests {
 
     fn import_recording(path: &Path) -> Result<ImportedRecording, RecordingImportError> {
         let mut core = OBD::new();
-        core.start_ordered_replay_from(path)
+        super::start_replay(&mut core, path)
             .map(|summary| ImportedRecording {
                 summary,
                 entries: core.complete_ordered_entries(),
@@ -364,6 +450,23 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn file_import_rejects_indirect_recordings() {
+        let recording = TemporaryRecording::new(b"[]");
+        let link_path = recording.0.with_extension("link");
+        std::os::unix::fs::symlink(&recording.0, &link_path).expect("link synthetic recording");
+        let link = TemporaryRecording(link_path);
+        assert_eq!(
+            import_recording(&link.0).map(|recording| recording.summary),
+            Err(RecordingImportError::Read)
+        );
+        assert_eq!(
+            import_recording(&recording.0).map(|recording| recording.summary),
+            Ok(RecordingSummary::default())
+        );
+    }
+
     #[test]
     fn file_import_rejects_files_over_the_limit() {
         let path = TemporaryRecording::new(&vec![b' '; MAX_RECORDING_BYTES as usize + 1]);
@@ -433,7 +536,7 @@ mod tests {
         );
     }
 
-    struct TemporaryRecording(PathBuf);
+    pub(crate) struct TemporaryRecording(pub(crate) PathBuf);
 
     fn append_writer_entry(
         contents: &mut Vec<u8>,
@@ -452,7 +555,7 @@ mod tests {
     }
 
     impl TemporaryRecording {
-        fn new(contents: &[u8]) -> Self {
+        pub(crate) fn new(contents: &[u8]) -> Self {
             loop {
                 let id = NEXT_TEST_FILE.fetch_add(1, Ordering::Relaxed);
                 let path = std::env::temp_dir().join(format!(

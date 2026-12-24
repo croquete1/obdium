@@ -11,7 +11,7 @@ on:
       - 'frontend/**'
       - 'scripts/ci/apt-install.sh'
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, edited]
     paths:
       - 'AGENTS.md'
       - '.github/workflows/linux-package-install.yml'
@@ -26,11 +26,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: linux-package-install-${{ github.ref }}
+  # A text edit must not displace a queued validation of the same PR.
+  group: linux-package-install-${{ github.event.action == 'edited' && github.event.changes.base.ref == null && github.run_id || github.ref }}
   cancel-in-progress: false
 
 jobs:
   build-packages:
+    if: github.event.action != 'edited' || github.event.changes.base.ref != null
     name: Build DEB and RPM packages
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -135,6 +137,7 @@ jobs:
           retention-days: 1
 
   install-ubuntu:
+    if: github.event.action != 'edited' || github.event.changes.base.ref != null
     name: Install DEB on clean Ubuntu 24.04
     needs: build-packages
     runs-on: ubuntu-24.04
@@ -186,6 +189,7 @@ jobs:
             '
 
   install-fedora:
+    if: github.event.action != 'edited' || github.event.changes.base.ref != null
     name: Install RPM on clean Fedora 45
     needs: build-packages
     runs-on: ubuntu-24.04

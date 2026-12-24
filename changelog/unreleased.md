@@ -4,7 +4,7 @@
 
 ## Português
 
-Seleção de alterações já integradas em `main`. Ainda sem versão atribuída.
+Seleção de alterações já integradas em `main`.
 
 ### Aplicação
 
@@ -19,7 +19,7 @@ Seleção de alterações já integradas em `main`. Ainda sem versão atribuída
 
 ## English
 
-Selected changes merged into `main` and awaiting a release version.
+Selected changes merged into `main`.
 
 ### Desktop
 

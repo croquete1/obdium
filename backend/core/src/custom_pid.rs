@@ -138,27 +138,29 @@ fn validate_equation(value: &str, data_length: u8) -> Result<String, CustomPidDe
     let tree = evalexpr::build_operator_tree::<DefaultNumericTypes>(&equation)
         .map_err(|_| CustomPidDefinitionError::Formula)?;
     let mut has_variable = false;
-    for node in tree.iter() {
-        match node.operator() {
-            Operator::RootNode
-            | Operator::Add
-            | Operator::Sub
-            | Operator::Neg
-            | Operator::Mul
-            | Operator::Div => {}
+    // Parsing can succeed with missing operands. Validate the complete tree
+    // before allowing the definition to reach the diagnostic worker.
+    for node in std::iter::once(&tree).chain(tree.iter()) {
+        let operands = match node.operator() {
+            Operator::RootNode | Operator::Neg => 1,
+            Operator::Add | Operator::Sub | Operator::Mul | Operator::Div => 2,
             Operator::Const {
                 value: Value::Int(_),
-            } => {}
+            } => 0,
             Operator::Const {
                 value: Value::Float(value),
-            } if value.is_finite() => {}
+            } if value.is_finite() => 0,
             Operator::VariableIdentifierRead { identifier } => match identifier.as_bytes() {
                 [byte @ b'A'..=b'E'] if *byte - b'A' < data_length => {
                     has_variable = true;
+                    0
                 }
                 _ => return Err(CustomPidDefinitionError::Formula),
             },
             _ => return Err(CustomPidDefinitionError::Formula),
+        };
+        if node.children().len() != operands {
+            return Err(CustomPidDefinitionError::Formula);
         }
     }
     if !has_variable {
@@ -558,6 +560,27 @@ mod tests {
             &read.replies[0].status,
             CustomPidEcuStatus::Value(value) if value.value == 54_321.0
         ));
+    }
+
+    #[test]
+    fn incomplete_formulas_are_rejected_before_request_dispatch() {
+        let define =
+            |equation| CustomPidDefinition::new("name", "F40D", 2, equation, "RPM", "manual");
+        assert!(define("-(A + B) / 2.0").is_ok());
+        for equation in [
+            "A +",
+            "* A",
+            "A / ()",
+            "A + (B *)",
+            "A + -",
+            "A B",
+            "() + A",
+        ] {
+            assert!(
+                matches!(define(equation), Err(CustomPidDefinitionError::Formula)),
+                "{equation}"
+            );
+        }
     }
 
     #[test]
