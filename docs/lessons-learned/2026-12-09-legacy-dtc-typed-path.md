@@ -1,5 +1,7 @@
 # Legacy DTC reads through the typed per-ECU decoder — 2026-12-09
 
+[Português (Portugal)](2026-12-09-legacy-dtc-typed-path.pt-PT.md)
+
 F04.01 / BUG-002/003 partial (issue #20). The native Slint path already decoded 03/07/0A with `decode_elm_dtc_transaction`, but the Tauri bridge still called `get_trouble_codes`/`get_permanant_trouble_codes`, which split the reply text on `43`/`4A`, trimmed `00` and flattened ECUs. A reviewed decoder existing in the crate is not proof that the production consumer uses it: test the public method the bridge calls.
 
 Reproduction (RED on main `35b9292`): a single-frame `7E8 06 43 02 14 3C 01 43` reply (P143C, P0143) returned an empty list through `get_trouble_codes`, because the old ISO-TP helper dropped the first payload byte and the text split then lost the codes.

@@ -2,6 +2,7 @@ name: Slint preview
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited]
     paths:
       - 'experiments/slint-preview/**'
       - 'backend/core/**'
@@ -43,6 +44,7 @@ permissions:
 
 jobs:
   format:
+    if: github.event.action != 'edited' || github.event.changes.base.ref != null
     name: Slint preview / format
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -91,6 +93,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   native:
+    if: github.event.action != 'edited' || github.event.changes.base.ref != null
     name: Slint preview / ${{ matrix.os }}
     needs: format
     runs-on: ${{ matrix.os }}

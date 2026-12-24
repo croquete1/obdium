@@ -3,8 +3,8 @@
 //! This module never replays requests or connects an adapter. Recorded entries
 //! are only returned for offline decoding, never for display as raw data.
 
+use crate::oem_profiles::open_regular_file;
 use serde::Deserialize;
-use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
@@ -43,7 +43,7 @@ pub(crate) fn import_recording(path: &Path) -> Result<ImportedRecording, Recordi
 }
 
 fn read_recording(path: &Path) -> Result<Vec<u8>, RecordingImportError> {
-    let file = File::open(path).map_err(|_| RecordingImportError::Read)?;
+    let file = open_regular_file(path).map_err(|_| RecordingImportError::Read)?;
     let metadata = file.metadata().map_err(|_| RecordingImportError::Read)?;
     if !metadata.file_type().is_file() {
         return Err(RecordingImportError::Read);
@@ -199,6 +199,23 @@ mod tests {
         assert_eq!(
             fs::read(&path.0).expect("recording remains readable"),
             contents
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_import_rejects_indirect_recordings() {
+        let recording = TemporaryRecording::new(b"[]");
+        let link_path = recording.0.with_extension("link");
+        std::os::unix::fs::symlink(&recording.0, &link_path).expect("link synthetic recording");
+        let link = TemporaryRecording(link_path);
+        assert_eq!(
+            import_recording(&link.0).map(|recording| recording.summary),
+            Err(RecordingImportError::Read)
+        );
+        assert_eq!(
+            import_recording(&recording.0).map(|recording| recording.summary),
+            Ok(RecordingSummary::default())
         );
     }
 
