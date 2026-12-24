@@ -59,16 +59,16 @@ fn reply(
     })
 }
 
-fn unframed(raw: &str) -> Result<Vec<u8>, ReplayError> {
+fn unframed(raw: &str, max_bytes: usize) -> Result<Vec<u8>, ReplayError> {
     if raw.contains(['\r', '\n']) {
         return Err(ReplayError::InvalidResponse);
     }
     let bytes = raw
         .split_ascii_whitespace()
-        .take(5)
+        .take(max_bytes + 1)
         .map(|token| parse_hex_byte(token.as_bytes()).ok_or(ReplayError::InvalidResponse))
         .collect::<Result<Vec<_>, _>>()?;
-    if !(3..=4).contains(&bytes.len()) {
+    if !(3..=max_bytes).contains(&bytes.len()) {
         return Err(ReplayError::InvalidResponse);
     }
     Ok(bytes)
@@ -83,6 +83,15 @@ fn decode_outcome(raw: &str, pid: LivePid) -> Result<RecordedLiveOutcome, Replay
     if is_explicit_no_data(response) {
         return Ok(RecordedLiveOutcome::NoData);
     }
+    let replies = decode_payloads(response, 4, |source, payload| reply(pid, source, payload))?;
+    Ok(RecordedLiveOutcome::Replies(replies))
+}
+
+fn decode_payloads<T>(
+    response: &str,
+    max_bytes: usize,
+    decode: impl Fn(Option<CanId>, Vec<u8>) -> Result<T, ReplayError>,
+) -> Result<Vec<T>, ReplayError> {
     if !response.is_ascii() {
         return Err(ReplayError::InvalidResponse);
     }
@@ -90,17 +99,16 @@ fn decode_outcome(raw: &str, pid: LivePid) -> Result<RecordedLiveOutcome, Replay
         .split_ascii_whitespace()
         .next()
         .ok_or(ReplayError::InvalidResponse)?;
-    let replies = if header.len() == 2 {
-        vec![reply(pid, None, unframed(response)?)?]
+    if header.len() == 2 {
+        Ok(vec![decode(None, unframed(response, max_bytes)?)?])
     } else {
         let frames =
             parse_elm_classic_can_reply(response).map_err(|_| ReplayError::InvalidResponse)?;
         frames
             .into_iter()
-            .map(|frame| reply(pid, Some(frame.ecu), frame.payload))
-            .collect::<Result<Vec<_>, _>>()?
-    };
-    Ok(RecordedLiveOutcome::Replies(replies))
+            .map(|frame| decode(Some(frame.ecu), frame.payload))
+            .collect()
+    }
 }
 
 pub(super) fn decode(
@@ -126,25 +134,63 @@ impl RecordedLiveRead {
         let [reply] = replies.as_slice() else {
             return Err(ReplayError::InvalidResponse);
         };
-        let text = reply
-            .payload
-            .iter()
-            .map(|byte| format!("{byte:02X}"))
-            .collect::<Vec<_>>()
-            .join(" ");
-        let mut response = Response::new(text.clone(), raw.to_owned());
-        response.payload = Some(text);
-        response.payload_size = reply.payload.len();
-        response.service = match reply.value {
-            RecordedLiveValue::Negative { .. } => *b"7F",
-            _ => *b"41",
-        };
-        if let Some(source) = reply.source {
-            response.responding_ecus.push(match source {
-                CanId::Standard(id) => format!("{id:03X}"),
-                CanId::Extended(id) => format!("{id:08X}"),
-            });
-        }
-        Ok(response)
+        response_from_payload(reply.source, &reply.payload, raw)
     }
+}
+
+pub(super) fn recorded_pid_layout(command: &[u8]) -> Option<(u8, usize)> {
+    let pid = parse_hex_byte(command.strip_prefix(b"01")?)?;
+    crate::pid::engine::torque_data_len(pid).map(|len| (pid, len))
+}
+
+pub(super) fn single_mode01_response(
+    pid: u8,
+    data_len: usize,
+    raw: &str,
+) -> Result<Response, ReplayError> {
+    let stripped = strip_searching_status_lines(raw);
+    let response = stripped.trim_ascii();
+    if is_explicit_no_data(response) {
+        return Ok(Response::no_data());
+    }
+    let replies = decode_payloads(response, 2 + data_len, |source, payload| {
+        Ok((source, payload))
+    })?;
+    let [(source, payload)] = replies.as_slice() else {
+        return Err(ReplayError::InvalidResponse);
+    };
+    match payload.as_slice() {
+        [0x41, echo, data @ ..] if *echo == pid && data.len() == data_len => {}
+        [0x7F, 0x01, _] => {}
+        _ => return Err(ReplayError::InvalidResponse),
+    }
+    response_from_payload(*source, payload, raw)
+}
+
+fn response_from_payload(
+    source: Option<CanId>,
+    payload: &[u8],
+    raw: &str,
+) -> Result<Response, ReplayError> {
+    let service = match payload.first() {
+        Some(0x41) => *b"41",
+        Some(0x7F) => *b"7F",
+        _ => return Err(ReplayError::InvalidResponse),
+    };
+    let text = payload
+        .iter()
+        .map(|byte| format!("{byte:02X}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut response = Response::new(text.clone(), raw.to_owned());
+    response.payload = Some(text);
+    response.payload_size = payload.len();
+    response.service = service;
+    if let Some(source) = source {
+        response.responding_ecus.push(match source {
+            CanId::Standard(id) => format!("{id:03X}"),
+            CanId::Extended(id) => format!("{id:08X}"),
+        });
+    }
+    Ok(response)
 }
