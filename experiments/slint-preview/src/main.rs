@@ -115,6 +115,9 @@ fn failure_status(failure: DiagnosticSessionFailure) -> String {
         DiagnosticSessionFailure::UnsupportedMeasurement => {
             "This ECU did not report the measurement as supported.".into()
         }
+        DiagnosticSessionFailure::UnresolvedLiveScale => {
+            "Measurement is unavailable until its ECU-specific scale is verified.".into()
+        }
         DiagnosticSessionFailure::NoData => {
             "Adapter or ECU reported NO DATA; no zero value was recorded.".into()
         }
@@ -228,6 +231,9 @@ fn session_error_status(error: DiagnosticSessionError) -> &'static str {
         DiagnosticSessionError::UnsupportedProtocol => "Native live reads support classic CAN only",
         DiagnosticSessionError::UnsupportedMeasurement => {
             "Measurement was not reported as supported"
+        }
+        DiagnosticSessionError::UnresolvedLiveScale => {
+            "Measurement is unavailable until its ECU-specific scale is verified"
         }
         DiagnosticSessionError::UnsupportedReadiness => {
             "No responding ECU reported readiness PID 01 as supported"
