@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use sqlite::State;
 use std::fmt;
+use std::path::Path;
 
 use crate::{
     dtc_transaction::{decode_elm_dtc_transaction, DtcReadError, DtcService, EcuDtcReply},
@@ -225,6 +226,24 @@ pub struct TroubleCode {
 
 impl TroubleCode {
     pub fn new(category: TroubleCodeCategory, dtc: String, permanant: bool) -> Self {
+        Self::new_with_optional_database_path(category, dtc, permanant, None)
+    }
+
+    pub fn new_with_database_path(
+        category: TroubleCodeCategory,
+        dtc: String,
+        permanant: bool,
+        database_path: &Path,
+    ) -> Self {
+        Self::new_with_optional_database_path(category, dtc, permanant, Some(database_path))
+    }
+
+    fn new_with_optional_database_path(
+        category: TroubleCodeCategory,
+        dtc: String,
+        permanant: bool,
+        database_path: Option<&Path>,
+    ) -> Self {
         let mut code = Self {
             category,
             dtc,
@@ -234,17 +253,30 @@ impl TroubleCode {
             ecu: None,
         };
 
-        code.set_description();
+        if let Some(database_path) = database_path {
+            code.set_description_with_database_path(database_path);
+        } else {
+            code.set_description();
+        }
         code
     }
 
     /// One decoded code with its service status, ECU header and local description.
     pub fn from_decoded(ecu: CanId, decoded: &DecodedDtc) -> Self {
+        Self::from_decoded_with_optional_database_path(ecu, decoded, None)
+    }
+
+    fn from_decoded_with_optional_database_path(
+        ecu: CanId,
+        decoded: &DecodedDtc,
+        database_path: Option<&Path>,
+    ) -> Self {
         let category = category_from_code(&decoded.code).unwrap_or_default();
-        let mut code = Self::new(
+        let mut code = Self::new_with_optional_database_path(
             category,
             decoded.code.clone(),
             decoded.status == DtcStatus::Permanent,
+            database_path,
         );
         code.status = Some(decoded.status);
         code.ecu = Some(match ecu {
@@ -255,10 +287,21 @@ impl TroubleCode {
     }
 
     pub fn set_description(&mut self) {
+        self.set_description_from_path(Path::new(CODE_DESC_DB_PATH));
+    }
+
+    pub fn set_description_with_database_path(&mut self, database_path: &Path) {
+        self.set_description_from_path(database_path);
+    }
+
+    fn set_description_from_path(&mut self, database_path: &Path) {
         self.description = "none".to_string(); // default
 
         // connect to trouble code data base
-        let con = match sqlite::Connection::open(CODE_DESC_DB_PATH) {
+        let con = match sqlite::Connection::open_with_flags(
+            database_path,
+            sqlite::OpenFlags::new().with_read_only(),
+        ) {
             Ok(con) => con,
             Err(err) => {
                 println!("when connecting to codes database: {err}");
@@ -434,7 +477,17 @@ impl OBD {
         let Some(category) = category_from_code(code) else {
             return Vec::new();
         };
-        vec![TroubleCode::new(category, code.clone(), false)]
+        // Descriptions come from the resolved runtime resource root (#112).
+        let database_path = self
+            .runtime_paths
+            .as_ref()
+            .map(|paths| paths.code_descriptions_database());
+        vec![TroubleCode::new_with_optional_database_path(
+            category,
+            code.clone(),
+            false,
+            database_path.as_deref(),
+        )]
     }
 
     /// Read service 03, 07 or 0A and decode each responding CAN ECU separately.
@@ -465,14 +518,21 @@ impl OBD {
     /// and returned as an empty list; callers that must distinguish failure
     /// from absence should use `read_trouble_codes`.
     fn legacy_trouble_codes(&mut self, service: DtcService) -> Vec<TroubleCode> {
+        let database_path = self
+            .runtime_paths
+            .as_ref()
+            .map(|paths| paths.code_descriptions_database());
         match self.read_trouble_codes(service) {
             Ok(replies) => replies
                 .iter()
                 .flat_map(|reply| {
-                    reply
-                        .codes
-                        .iter()
-                        .map(|code| TroubleCode::from_decoded(reply.ecu, code))
+                    reply.codes.iter().map(|code| {
+                        TroubleCode::from_decoded_with_optional_database_path(
+                            reply.ecu,
+                            code,
+                            database_path.as_deref(),
+                        )
+                    })
                 })
                 .collect(),
             Err(err) => {
