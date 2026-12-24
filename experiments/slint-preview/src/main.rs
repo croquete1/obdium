@@ -415,6 +415,23 @@ fn verify_protocol_translations(ui: &PreviewWindow) -> io::Result<()> {
     Ok(())
 }
 
+fn verify_restore_confirmation(ui: &PreviewWindow) -> io::Result<()> {
+    ui.invoke_prepare_visual_evidence(6, 0, true, true, false);
+    ui.set_restore_preferences_confirmed(true);
+    ui.invoke_prepare_visual_evidence(1, 0, true, true, false);
+    if ui.get_restore_preferences_confirmed() {
+        return Err(io::Error::other("Restore confirmation survived navigation"));
+    }
+    ui.set_restore_preferences_confirmed(true);
+    ui.invoke_import_preferences();
+    if ui.get_restore_preferences_confirmed() {
+        return Err(io::Error::other(
+            "Restore confirmation survived import request",
+        ));
+    }
+    Ok(())
+}
+
 fn verify_preference_translations(ui: &PreviewWindow) -> io::Result<()> {
     ui.set_preference_summary(PreferenceSummary {
         loaded: true,
@@ -728,23 +745,6 @@ fn verify_forget_status_translations(ui: &PreviewWindow) -> io::Result<()> {
                 ));
             }
         }
-    }
-    Ok(())
-}
-
-fn verify_restore_confirmation(ui: &PreviewWindow) -> io::Result<()> {
-    ui.invoke_prepare_visual_evidence(6, 0, true, true, false);
-    ui.set_restore_preferences_confirmed(true);
-    ui.invoke_prepare_visual_evidence(1, 0, true, true, false);
-    if ui.get_restore_preferences_confirmed() {
-        return Err(io::Error::other("Restore confirmation survived navigation"));
-    }
-    ui.set_restore_preferences_confirmed(true);
-    ui.invoke_import_preferences();
-    if ui.get_restore_preferences_confirmed() {
-        return Err(io::Error::other(
-            "Restore confirmation survived import request",
-        ));
     }
     Ok(())
 }
@@ -4114,6 +4114,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     if smoke {
+        verify_restore_confirmation(&ui)?;
         render_recording_summary(
             &ui,
             Some(RecordingSummary::default()),
@@ -4858,7 +4859,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let smoke_timer = Timer::default();
     let smoke_passed = Rc::new(Cell::new(false));
     if smoke {
-        verify_restore_confirmation(&ui)?;
         start_window_smoke(&ui, &smoke_timer, Rc::clone(&smoke_passed), runtime_paths)?;
     }
     let result = ui.run();

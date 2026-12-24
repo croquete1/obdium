@@ -2628,7 +2628,7 @@ export component PreviewWindow inherits Window {
                             text: @tr("Confirm restore");
                             checked <=> root.restore-preferences-confirmed;
                             enabled: (root.workbench-page == 6) && (root.preferences-backup-available);
-                            accessible-label: @tr("I understand that restoring replaces the current preference snapshot");
+                            accessible-label: self.text + ". " + @tr("I understand that restoring replaces the current preference snapshot");
                         }
                         Button {
                             preferred-height: WorkbenchTheme.control-height;
