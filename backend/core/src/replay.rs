@@ -216,6 +216,9 @@ impl RecordingReadResult {
 /// reported through `valid_len`.
 /// Any other invalid content is an error.
 fn parse_recording_parts(contents: &[u8]) -> Result<ParsedRecording, String> {
+    if contents.len() as u64 > MAX_RECORDING_BYTES {
+        return Err(format!("recording exceeds {MAX_RECORDING_BYTES} bytes"));
+    }
     let first = contents.iter().find(|byte| !byte.is_ascii_whitespace());
     match first {
         None => Ok(ParsedRecording {
@@ -288,9 +291,6 @@ pub fn parse_recording(contents: &[u8]) -> Result<Vec<Value>, String> {
 /// reversible rollback to versions that cannot read JSON Lines. Incomplete
 /// final records are rejected so rollback never silently drops data.
 pub fn export_legacy_array(contents: &[u8]) -> Result<Vec<u8>, String> {
-    if contents.len() as u64 > MAX_RECORDING_BYTES {
-        return Err(format!("recording exceeds {MAX_RECORDING_BYTES} bytes"));
-    }
     let parsed = parse_recording_parts(contents)?;
     if parsed.valid_len != contents.len() {
         return Err(
@@ -1226,6 +1226,35 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn public_readers_enforce_the_inclusive_recording_limit_before_decoding() {
+        for prefix in [b"[{}]".as_slice(), b"{}\n", b""] {
+            let mut input = prefix.to_vec();
+            input.resize(MAX_RECORDING_BYTES as usize, b' ');
+            let expected = usize::from(!prefix.is_empty());
+            let read = parse_recording_with_status(&input).unwrap();
+            assert_eq!(read.entries().len(), expected);
+            assert!(!read.has_incomplete_final_entry());
+            assert_eq!(parse_recording(&input).unwrap().len(), expected);
+
+            input.push(b' ');
+            let message = format!("recording exceeds {MAX_RECORDING_BYTES} bytes");
+            assert_eq!(
+                parse_recording(&input).err().as_deref(),
+                Some(message.as_str())
+            );
+            assert_eq!(
+                parse_recording_with_status(&input).err().as_deref(),
+                Some(message.as_str())
+            );
+            input[0] = 0xff;
+            assert_eq!(
+                parse_recording(&input).err().as_deref(),
+                Some(message.as_str())
+            );
+        }
     }
 
     #[test]

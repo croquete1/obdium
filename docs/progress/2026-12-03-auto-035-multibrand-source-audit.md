@@ -1,5 +1,7 @@
 # Multibrand diagnostic knowledge — source audit, 2026-12-03
 
+[Português (Portugal)](2026-12-03-auto-035-multibrand-source-audit.pt-PT.md)
+
 Status: research and acceptance plan only. Related to #24/#33 (AUTO-035) and #26 (F22.05). No vehicle compatibility, data redistribution permission or transport authorization established.
 
 ## Shared architecture

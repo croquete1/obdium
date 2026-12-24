@@ -1,5 +1,7 @@
 # AUTO-035 — Offline DDT catalogue identity index
 
+[Português (Portugal)](2026-12-03-auto-035-ddt-index.pt-PT.md)
+
 2026-12-03. IN_PROGRESS. F10.01–03/F10.05, #24/#26/#33.
 Base b661da9930f1db7d139c3de1d0a53bee8aa0ff92.
 
