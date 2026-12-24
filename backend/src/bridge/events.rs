@@ -5,7 +5,7 @@
 /// to perform actions
 ///
 use super::{
-    dtc_scan::{build_dtc_scan, DtcScanEnvelope, SCAN_SERVICES},
+    dtc_scan::{read_current_dtc_scan, DtcScanEnvelope},
     session_request::{capture_session_request, SessionRequest, SessionRequestOrder},
     ConnectPaylod, ConnectionStatus, Setting, VehicleInfo, VehicleInfoExtended, ACTIVE_OBD,
 };
@@ -475,17 +475,11 @@ fn listen_send_dtcs(window: &Arc<WebviewWindow>) {
         "get-dtcs",
         move |payload| capture_session_request(payload, &order, &ACTIVE_OBD, &DTC_SESSION_ID),
         move |(owner, request)| {
-            read_owned_session(
+            read_current_dtc_scan(
                 &ACTIVE_OBD,
                 &owner,
-                |obd| {
-                    // Read-only services 03, 07 and 0A; keep each outcome.
-                    let results = SCAN_SERVICES
-                        .into_iter()
-                        .map(|service| (service, obd.read_trouble_codes(service)))
-                        .collect();
-                    build_dtc_scan(results)
-                },
+                OBD::is_connected,
+                OBD::read_trouble_codes,
                 |scan| {
                     let _ = window_arc.emit("update-dtcs", DtcScanEnvelope { request, scan });
                 },

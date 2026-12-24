@@ -112,6 +112,20 @@ test("manual DTC refresh revokes an open export before dispatch and preserves ea
   assert.equal(f.list.childNodes.length, 1);
 });
 
+test("a dispatch rejection cannot erase an accepted DTC result from the same request", async () => {
+  const f = scanFixture();
+  f.connect(1);
+  const request = f.click();
+  f.deliver(0);
+  const header = f.header.textContent;
+  const notices = f.notices.length;
+  f.calls[0].reject(new Error("late rejection"));
+  await request;
+  assert.equal(f.list.childNodes.length, 1);
+  assert.equal(f.header.textContent, header);
+  assert.equal(f.notices.length, notices);
+});
+
 test("a late dispatch cannot notify or unlock a replacement session", async () => {
   for (const fail of [true, false]) {
     const f = scanFixture();

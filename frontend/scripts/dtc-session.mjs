@@ -90,10 +90,9 @@ async function requestScan(emit, event, guard) {
   if (request === null) return false;
   try {
     await emit(event, request);
-    return guard.isActive(request);
   } catch (error) {
-    // Do not let an old dispatch failure cancel or report a newer request.
+    // A reply can arrive before IPC settles. Only fail a still-pending request.
     if (guard.cancel(request)) throw error;
-    return false;
   }
+  return guard.isActive(request);
 }
