@@ -833,6 +833,9 @@ impl OBD {
             return Err(ReplayError::InvalidResponse);
         }
         if let Some(error) = adapter_reply_error(recorded_response) {
+            if matches!(error, crate::Error::VehicleProtocolUnavailable) {
+                return Err(ReplayError::ProtocolUnavailable);
+            }
             return Err(error
                 .adapter_failure_kind()
                 .map_or(ReplayError::InvalidResponse, ReplayError::AdapterFailure));
@@ -841,9 +844,11 @@ impl OBD {
             return Ok(Response::no_data());
         }
         if recorded_type.unwrap_or(request_type) == CommandType::PIDCommand {
-            return self
-                .parse_pid_response(recorded_response)
-                .map_err(|_| ReplayError::InvalidResponse);
+            return match self.parse_pid_response(recorded_response) {
+                Ok(response) => Ok(response),
+                Err(crate::Error::NoData) => Ok(Response::no_data()),
+                Err(_) => Err(ReplayError::InvalidResponse),
+            };
         }
         Ok(Response::new(
             recorded_response.clone(),
@@ -2300,6 +2305,46 @@ mod tests {
             next().unwrap().raw_response().as_deref(),
             Some("NOT BUFFER FULL\r")
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recorded_elm_faults_and_mixed_no_data_never_produce_a_pid_sample() {
+        use crate::AdapterFailureKind;
+        let cases = [
+            ("BUS BUSY", AdapterFailureKind::BusBusy),
+            ("bus error", AdapterFailureKind::BusError),
+            ("CAN ERROR", AdapterFailureKind::CanError),
+            ("7E8 04 41<DATA ERROR", AdapterFailureKind::DataError),
+            ("7E8 04 41<RX ERROR", AdapterFailureKind::RxError),
+            ("FB ERROR", AdapterFailureKind::FeedbackError),
+            ("STOPPED", AdapterFailureKind::Stopped),
+        ];
+        let mut entries: Vec<Value> = cases.iter().map(|(line, _)| {
+            json!({"request":"010C", "response":format!("7E9 04 41 0C 00 00\r{line}\r")})
+        }).collect();
+        entries.extend([
+            json!({"request":"010C", "response":"SEARCHING...\rUNABLE TO CONNECT"}),
+            json!({"request":"010C", "response":"7E8 04 41 0C 00 00\rNO DATA"}),
+            json!({"request":"010C", "response":"NO DATA ERROR"}),
+            json!({"request":"010C", "response":"searching...\rNo Data"}),
+            json!({"request":"010C", "response":"SEARCHING...\r7E8 04 41 0C 00 00"}),
+        ]);
+        let (root, mut obd) = replay_fixture(Value::Array(entries));
+        let mut next = || obd.next_ordered_live_response(LivePid::EngineSpeed);
+        for (_, expected) in cases {
+            assert_eq!(next().unwrap_err(), ReplayError::AdapterFailure(expected));
+        }
+        assert!(matches!(next(), Err(ReplayError::ProtocolUnavailable)));
+        assert!(matches!(next(), Err(ReplayError::InvalidResponse)));
+        assert!(matches!(next(), Err(ReplayError::InvalidResponse)));
+        assert_eq!(next().unwrap().raw_response().as_deref(), Some("NO DATA"));
+        assert_eq!(
+            next().unwrap().checked_pid_data::<2>(&[0x41, 0x0C]),
+            Ok([0, 0])
+        );
+        assert!(matches!(next(), Err(ReplayError::EndOfRequestStream)));
+        assert!(!obd.is_connected());
         fs::remove_dir_all(root).unwrap();
     }
 

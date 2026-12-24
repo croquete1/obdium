@@ -409,7 +409,14 @@ export enum UiStatus {
     recording-replay-response-invalid,
     recording-replay-buffer-full,
     recording-replay-adapter-reset,
-    recording-replay-adapter-fault,
+    recording-replay-bus-busy,
+    recording-replay-bus-error,
+    recording-replay-can-error,
+    recording-replay-data-error,
+    recording-replay-rx-error,
+    recording-replay-feedback-error,
+    recording-replay-stopped,
+    recording-replay-protocol-unavailable,
     recording-replay-unavailable,
     language-english-saved,
     language-portuguese-saved,
@@ -1189,8 +1196,29 @@ export component PreviewWindow inherits Window {
         if (status == UiStatus.recording-replay-adapter-reset) {
             return @tr("The recording reports an adapter reset. The response was discarded.");
         }
-        if (status == UiStatus.recording-replay-adapter-fault) {
-            return @tr("The recording reports an adapter fault. The response was discarded.");
+        if (status == UiStatus.recording-replay-bus-busy) {
+            return @tr("The recording reports a busy vehicle bus (BUS BUSY).");
+        }
+        if (status == UiStatus.recording-replay-bus-error) {
+            return @tr("The recording reports a vehicle bus error (BUS ERROR).");
+        }
+        if (status == UiStatus.recording-replay-can-error) {
+            return @tr("The recording reports a CAN communication error (CAN ERROR).");
+        }
+        if (status == UiStatus.recording-replay-data-error) {
+            return @tr("The recording contains invalid data (DATA ERROR).");
+        }
+        if (status == UiStatus.recording-replay-rx-error) {
+            return @tr("The recording reports a CAN reception error (RX ERROR).");
+        }
+        if (status == UiStatus.recording-replay-feedback-error) {
+            return @tr("The recording reports an electrical feedback error (FB ERROR).");
+        }
+        if (status == UiStatus.recording-replay-stopped) {
+            return @tr("The recorded operation was interrupted (STOPPED).");
+        }
+        if (status == UiStatus.recording-replay-protocol-unavailable) {
+            return @tr("The adapter could not establish a protocol in this recording (UNABLE TO CONNECT).");
         }
         if (status == UiStatus.recording-replay-unavailable) {
             return @tr("Offline replay worker is unavailable");

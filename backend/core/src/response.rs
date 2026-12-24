@@ -1,5 +1,16 @@
 use crate::obd::{Error, ReplayError, OBD};
 use crate::scalar::Scalar;
+use std::borrow::Cow;
+
+/// Never erase an embedded marker and join unrelated pieces of a response.
+pub(crate) fn strip_searching_status_lines(raw: &str) -> Cow<'_, str> {
+    let is_searching = |line: &str| line.trim_ascii().eq_ignore_ascii_case("SEARCHING...");
+    let lines = raw.split_inclusive(['\r', '\n']);
+    if !lines.clone().any(is_searching) {
+        return Cow::Borrowed(raw);
+    }
+    Cow::Owned(lines.filter(|line| !is_searching(line)).collect())
+}
 
 /// Recognizes only complete adapter no-data status lines.
 pub(crate) fn is_explicit_no_data(response: &str) -> bool {
