@@ -119,6 +119,33 @@ class TauriCoreAclTests(unittest.TestCase):
         with self.assertRaises(KeyError):
             commands_for(changed, self.manifest, "core:path")
 
+    def test_profile_management_is_not_exposed_by_new_app_permissions(self):
+        allowed = commands_for(self.capability, self.manifest, "core:app")
+        self.assertEqual(allowed, {
+            "version", "name", "tauri_version", "identifier", "bundle_type",
+            "register_listener", "remove_listener", "supports_multiple_windows",
+        })
+        for command in ("fetch_profile_identifiers", "remove_profile"):
+            with self.subTest(command=command):
+                changed = copy.deepcopy(self.capability)
+                changed["permissions"].append("core:app:allow-" + command.replace("_", "-"))
+                self.assertEqual(
+                    commands_for(changed, self.manifest, "core:app") - allowed, {command}
+                )
+
+    def test_no_broad_filesystem_or_dialog_grant_returns_during_lock_refresh(self):
+        non_core = [
+            entry for entry in self.capability["permissions"]
+            if not isinstance(entry, str) or not entry.startswith("core:")
+        ]
+        self.assertCountEqual(non_core, [
+            {"identifier": "fs:allow-write-text-file", "allow": [{"path": "$APPDATA/dtc_log.json"}]},
+            "shell:allow-open", "dialog:allow-save", "shell:default",
+        ])
+        self.assertEqual(self.capability["windows"], ["main"])
+        self.assertIs(self.capability["local"], True)
+        self.assertNotIn("remote", self.capability)
+
     def test_existing_event_and_window_defaults_retained(self):
         for name in (
             "core:event:default", "core:window:default", "core:webview:default",

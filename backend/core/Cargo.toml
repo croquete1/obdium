@@ -5,6 +5,9 @@ edition = "2021"
 license = "GPL-3.0-only"
 publish = false
 
+[features]
+test-support = []
+
 [lib]
 name = "obdium"
 path = "src/lib.rs"

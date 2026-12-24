@@ -32,3 +32,4 @@ tauri-build = { version = "2.7.6", features = [] }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
+test-support = []
