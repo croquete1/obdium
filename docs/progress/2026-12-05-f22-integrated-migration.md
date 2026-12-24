@@ -1,5 +1,7 @@
 # F22.08 — consolidated dependency migration candidate (2026-12-05)
 
+[Português (Portugal)](2026-12-05-f22-integrated-migration.pt-PT.md)
+
 **Validated dependency candidate; full packaging acceptance remains open.** Base `945f5daa5844f669f2ce590f52191c7480a1fff8`; validated code commit `2e31e6a`. The local candidate also includes PR #15's documentation checkpoint `0fb159a` through normal merge commit `8648872`.
 
 Cargo assembled all six packages from checksum-verified registry archives and generated `experiments/slint-preview/Cargo.lock`. Windows and Linux builds/tests and a strict RustSec audit passed. F22.08 remains `IN_PROGRESS` because this run did not cover clean installation, upgrade, offline startup, comparative performance, or product rollback. PR #15 remains draft pending hosted checks and review; no production cutover or release is claimed.
@@ -54,27 +56,27 @@ Supersedes the unknown-timezone sentinel policy described above, not the fallibl
 - **Regression corrections:** AccessKit's ZBus 6 `Variant::U32/F64` constructors replaced removed `Value` constructors; QtSpi test messages now encode the event body directly; the `GetTextSelections` assertion checks the XML method return; vendor test workspaces restore Slint's omitted workspace test dependency and rebuild Lockstep tests against a valid XML path.
 - **PR state and limits:** candidate and PR #15 branches were advanced by fast-forward to `8648872`, including current PR checkpoint `0fb159a`; the PR body now records the validation. On that SHA, House Rules 47482905730, Rust format 47482905650, and main push evidence 47482905704 passed. CI 47482905703 and Slint preview 47482905752 were still running at the last query; CI attempt 47482952591 was cancelled and the next attempt 47482955038 was pending. No formal review has been submitted; keep the PR draft. The ADR's install/upgrade, offline-startup, native-dialog, performance-comparison, rollback, and license-distribution acceptance were not run here. Keep F22.08 `IN_PROGRESS`, F22 incomplete, and Tauri operational.
 
-## 06/12 — integração da main e inventário inicial de licenças (REVIEW parcial)
+## 06/12 — Main integration and initial licence inventory (partial REVIEW)
 
-- Base main `76b50514a562d6d79a966a7c4c41b329b90b049c`; preview anterior `ea7bae0b7107dff127eb6ef8adf11b8b595f5681`. Transportar #103 (blob `233cbe15e48fa77ee67354ba4e0d04bae3b59f80`) para `backend/core/src/pid/sensors.rs` após confirmar identidade do blob pré-fix no caminho movido; preservar lesson #103 e README #130, corrigindo apenas dois links para o núcleo extraído. Não duplicar módulos. O CI anterior valida #103 no legado, não a nova árvore da preview: executar CI exact-head Windows/Linux incluindo as nove regressões dos sensores.
-- Lock da preview `cd09aa8d258e6725dc2dddd0ca5dd9b878cfd0c6`: 553 registos, sem chrono, zvariant, zvariant_derive, zbus_names; inalterado neste lote. O audit de 05/12 é evidência histórica, não novo audit.
+- Main base `76b50514a562d6d79a966a7c4c41b329b90b049c`, previous preview `ea7bae0b7107dff127eb6ef8adf11b8b595f5681`. Port #103 (blob `233cbe15e48fa77ee67354ba4e0d04bae3b59f80`) to `backend/core/src/pid/sensors.rs` after confirming that the pre-fix blob matches at the relocated path. Preserve lesson #103 and README #130, correcting only two links to the extracted core. Avoid duplicating modules. Previous CI validates #103 in the legacy tree. Run Windows/Linux CI on the exact new preview head, including all nine sensor regressions.
+- Preview lockfile `cd09aa8d258e6725dc2dddd0ca5dd9b878cfd0c6` contains 553 records without chrono, zvariant, zvariant_derive or zbus_names. This batch left it unchanged. The 05/12 audit is historical evidence. No new audit ran.
 
-| Override vendor | Licença declarada | Ficheiros presentes (relativos ao pacote) |
+| Vendor override | Declared licence | Files present (relative to package) |
 | --- | --- | --- |
 | accesskit_atspi_common 0.21.1 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT, LICENSE.chromium |
 | accesskit_unix 0.24.1 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT |
 | atspi-common 0.13.0 | Apache-2.0 OR MIT | LICENSE-APACHE2.txt, LICENSE-MIT.txt |
 | atspi-proxies 0.13.0 | Apache-2.0 OR MIT | LICENSE-APACHE2.txt, LICENSE-MIT.txt |
 | atspi 0.29.0 | Apache-2.0 OR MIT | LICENSE-APACHE2.txt, LICENSE-MIT.txt |
-| i-slint-backend-winit 1.19.1 | GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0 | LICENSES/GPL-3.0-only.txt e ambos LicenseRef |
-| i-slint-core 1.19.1 | GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0 | LICENSES/GPL-3.0-only.txt e ambos LicenseRef |
+| i-slint-backend-winit 1.19.1 | GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0 | LICENSES/GPL-3.0-only.txt and both LicenseRef files |
+| i-slint-core 1.19.1 | GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0 | LICENSES/GPL-3.0-only.txt and both LicenseRef files |
 | sctk-adwaita 0.10.1 | MIT | LICENSE, LICENSES/Cantarell-OFL-1.1.txt |
 | spin_on 0.1.1 | Apache-2.0 OR MIT | LICENSE-APACHE, LICENSE-MIT |
 
-Inventário estático dos nove overrides, não análise jurídica, prova de cumprimento de notices ou licença de todos os ficheiros. Confirmar obrigações da opção efetivamente utilizada de Slint; não presumir licença comercial nem adquirir licença. Chromium, Cantarell e recursos incorporados exigem verificação por ficheiro.
+This static inventory of nine overrides provides no legal analysis or proof of notice compliance or licensing for every file. Confirm obligations under the Slint option actually used. Do not assume or purchase a commercial licence. Chromium, Cantarell and embedded resources require individual file checks.
 
-### Gates ainda por fechar (F22.08)
+### Outstanding gates (F22.08)
 
-- evalexpr 12.0.3 está no lock e é dependência direta do núcleo; metadata anterior declarou AGPL-3.0-only. Rever texto de licença, avisos e obrigações da combinação/distribuição com GPL-3.0-only antes de autorizar distribuição. Não afirmar incompatibilidade automática, alterar licença, remover funcionalidades ou substituir a crate sem avaliação. Confirmar edição e direitos de SQLite, fontes, ícones e restantes recursos.
-- Produzir inventário completo de cargo metadata --locked --format-version 1 para preview/núcleo, incluindo Windows/Linux e host/build; distinguir runtime de dev/build. Guardar nome/versão/source/checksum, expressão e texto de licença, avisos/copyright, origem dos patches, recursos e decisão justificada por componente. Comparar com 553 registos do lock e explicar diferenças de resolução por features/plataforma. Metadata preenchida não prova conformidade. Verificar atribuição e fontes correspondentes ao binário efetivamente distribuído; revisão humana de ambiguidades obrigatória.
-- Instalação limpa, upgrade com backup/restauro, offline startup, diálogos, acessibilidade Windows/Linux X11/Wayland, desempenho vs Tauri e rollback permanecem pendentes. Não publicar releases. F22.08 IN_PROGRESS; #15 draft. Sem testes locais, novo audit ou hardware alegados neste registo.
+- evalexpr 12.0.3 appears in the lockfile as a direct core dependency. Previous metadata declared AGPL-3.0-only. Review licence text, notices and obligations for combination and distribution with GPL-3.0-only before authorising distribution. Do not assume automatic incompatibility, change licences, remove features or replace the crate without evaluation. Confirm the edition and rights for SQLite, fonts, icons and other resources.
+- Produce a complete cargo metadata --locked --format-version 1 inventory for preview/core, including Windows/Linux and host/build. Distinguish runtime from dev/build dependencies. Record name, version, source, checksum, licence expression and text, notices, copyright, patch origin, resources and a reasoned decision per component. Compare against 553 lockfile records and explain resolution differences by feature and platform. Complete metadata cannot establish compliance. Verify attribution and corresponding sources for the actual distributed binary. Human review of ambiguities is mandatory.
+- Clean installation, upgrade with backup and restore, offline startup, dialogs, accessibility on Windows and Linux X11/Wayland, performance against Tauri and rollback remain pending. Do not publish releases. F22.08 IN_PROGRESS and #15 in draft. This record claims no local tests, fresh audit or hardware use.

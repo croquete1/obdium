@@ -1,5 +1,7 @@
 # AUTO-020 — Distinguish valid PID values, unavailable fields and missing replies
 
+[Português (Portugal)](2026-12-03-pid-value-state-integrity.pt-PT.md)
+
 Date: 2026-12-03. Status: REVIEW (knowledge only). Runtime corrections remain
 open under F03.08/F05.01/F05.02 and #21/#26/#33. Coordinate with existing
 native extraction and PID validation branches; no parallel runtime fork.

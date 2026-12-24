@@ -1,5 +1,7 @@
 # AUTO-021 — Engine rate and runtime correction (2026-12-03)
 
+[Português (Portugal)](2026-12-03-auto-021-engine-rate-runtime.pt-PT.md)
+
 IN_PROGRESS, draft #135. F03.08/F05.01, #21/#26/#33.
 Main base b661da9930f1db7d139c3de1d0a53bee8aa0ff92.
 Evidence: [AUTO-021](../lessons-learned/2026-12-03-engine-rate-counter-integrity.md).

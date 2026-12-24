@@ -1,0 +1,5 @@
+# Evidência de capacidades do PID 20 em CAN — 2026-11-29
+
+[English](2026-11-29-can-pid20-capability.md)
+
+F03.07 parcial, na sequência da integração de #52. Descodificar uma resposta já recolhida do PID 20 do modo 01 para os PID hexadecimais 21–40 com o analisador ISO-TP limitado existente. As ECU esperadas têm de ter indicado o bit de continuação no inventário inicial. Rejeitar respostas malformadas, negativas, de serviço ou intervalo errado e origens ECU duplicadas, desconhecidas ou ausentes, evitando publicar suporte parcial. Distinguir identificadores de 11 e 29 bits. Fora do intervalo o estado é desconhecido. Sem novas dependências, envios ao transporte, repetições ou alterações da interface. O PID 20 nos protocolos anteriores e as estruturas ELM divididas ou alternativas continuam por verificar. O chamador deve garantir a origem da transação na mesma sessão. O descodificador puro não autoriza novos comandos. Cinco novos testes incluem ativação individual de bits, várias origens, CAN alargado e casos negativos. CI remota pendente, sem evidência física. Os intervalos seguintes e a aquisição associada à sessão ficam separados.
