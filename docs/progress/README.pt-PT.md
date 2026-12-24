@@ -9,6 +9,8 @@
 - [Importação de gravações no Slint — 2026-12-02](2026-12-02-slint-recording-import.md)
 - [Bancada Slint nativa (#131) — 2026-12-02](2026-12-02-slint-workbench-131.md)
 - [F23.02/04/06/08 — Perfis OEM com evidência gravada no Slint](2026-12-04-slint-oem-profiles.pt-PT.md)
+- [F23.01/02/03/05/06 — Identificação do veículo numa única ação](2026-12-04-slint-vehicle-scan.pt-PT.md)
+- [F23.08 — Identificação parcial do veículo](f23-08-partial-identification.pt-PT.md)
 
 ## Material de apoio
 

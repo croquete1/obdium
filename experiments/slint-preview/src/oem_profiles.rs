@@ -8,6 +8,7 @@ use obdium::oem_offline::{
     OemPackage, OfflineError, OfflineReport, RecordedReply, BUILT_IN_REGISTRY,
 };
 use obdium::oem_registry::{OemValue, RegistryError};
+use obdium::pid_support::EcuSource;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 #[cfg(unix)]
@@ -27,11 +28,10 @@ const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 #[cfg(windows)]
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
 
-pub(crate) fn evaluate_folder(
-    folder: &Path,
+pub(crate) fn evaluate(
+    package: &OemPackage,
     recording: &[RecordingEntry],
 ) -> Result<OfflineReport, OemStatus> {
-    let package = load(folder)?;
     let replies: Vec<_> = recording
         .iter()
         .map(|entry| RecordedReply {
@@ -45,7 +45,7 @@ pub(crate) fn evaluate_folder(
     })
 }
 
-fn load(folder: &Path) -> Result<OemPackage, OemStatus> {
+pub(crate) fn load(folder: &Path) -> Result<OemPackage, OemStatus> {
     let folder = fs::canonicalize(folder).map_err(|_| OemStatus::FolderUnreadable)?;
     if !folder
         .metadata()
@@ -127,43 +127,56 @@ fn read_bounded(file: File, budget: &mut u64) -> Result<Vec<u8>, OemStatus> {
     Ok(contents)
 }
 
-fn row(kind: OemRowKind, label: &str, value: &str) -> OemRow {
+pub(crate) fn row(kind: OemRowKind, label: &str, value: &str) -> OemRow {
     OemRow {
         kind,
         label: label.into(),
         value: value.into(),
+        unit: Default::default(),
+    }
+}
+
+pub(crate) fn measurement_row(kind: OemRowKind, label: &str, value: &str, unit: &str) -> OemRow {
+    OemRow {
+        unit: unit.into(),
+        ..row(kind, label, value)
     }
 }
 
 fn value_row(value: &OemValue, length_verified: bool) -> OemRow {
     match value.value {
         Some(number) => {
-            let text = format!("{number} {}", value.unit);
             let kind = if length_verified {
                 OemRowKind::Value
             } else {
                 OemRowKind::UnverifiedValue
             };
-            row(kind, &value.name, &text)
+            measurement_row(kind, &value.name, &number.to_string(), &value.unit)
         }
         None => row(OemRowKind::NoValue, &value.name, ""),
     }
+}
+
+pub(crate) fn profile_row(source: EcuSource, profile: Result<&str, &RegistryError>) -> OemRow {
+    let (kind, profile) = match profile {
+        Ok(profile) => (OemRowKind::Selected, profile),
+        Err(RegistryError::NotFound) => (OemRowKind::NotFound, ""),
+        Err(RegistryError::IncompleteEvidence) => (OemRowKind::IncompleteEvidence, ""),
+        Err(RegistryError::InvalidSoftware) => (OemRowKind::InvalidSoftware, ""),
+        Err(RegistryError::ConflictingSoftware) => (OemRowKind::ConflictingSoftware, ""),
+        Err(RegistryError::SoftwareNegativeResponse) => (OemRowKind::SoftwareNegativeResponse, ""),
+        Err(RegistryError::Ambiguous) => (OemRowKind::Ambiguous, ""),
+        Err(_) => (OemRowKind::DefinitionUnavailable, ""),
+    };
+    row(kind, &source_text(source), profile)
 }
 
 pub(crate) fn rows(report: &OfflineReport) -> Vec<OemRow> {
     let mut rows = Vec::new();
     let mut truncated = false;
     'report: for ecu in &report.ecus {
-        let (kind, profile) = match &ecu.profile {
-            Ok(profile) => (OemRowKind::Selected, profile.as_str()),
-            Err(RegistryError::NotFound) => (OemRowKind::NotFound, ""),
-            Err(RegistryError::IncompleteEvidence) => (OemRowKind::IncompleteEvidence, ""),
-            Err(RegistryError::Ambiguous) => (OemRowKind::Ambiguous, ""),
-            Err(_) => (OemRowKind::DefinitionUnavailable, ""),
-        };
         if push_row(&mut rows, &mut truncated, || {
-            let source = source_text(ecu.source);
-            row(kind, &source, profile)
+            profile_row(ecu.source, ecu.profile.as_ref().map(String::as_str))
         }) {
             break 'report;
         }
@@ -220,7 +233,6 @@ fn push_row(rows: &mut Vec<OemRow>, truncated: &mut bool, build: impl FnOnce() -
 mod tests {
     use super::*;
     use obdium::oem_offline::{EcuReport, OemReading};
-    use obdium::pid_support::EcuSource;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -289,7 +301,8 @@ mod tests {
                 OemRowKind::IncompleteEvidence,
             ]
         );
-        assert_eq!(rows[1].value.as_str(), "0 V");
+        assert_eq!(rows[1].value.as_str(), "0");
+        assert_eq!(rows[1].unit.as_str(), "V");
     }
 
     #[test]

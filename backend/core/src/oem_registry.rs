@@ -31,6 +31,12 @@ pub enum RegistryError {
     NotFound,
     #[error("Model year or ECU software version is missing for an exact match")]
     IncompleteEvidence,
+    #[error("Invalid ECU software version reply")]
+    InvalidSoftware,
+    #[error("Conflicting ECU software versions")]
+    ConflictingSoftware,
+    #[error("Negative response to the software version request")]
+    SoftwareNegativeResponse,
     #[error("More than one profile matches this vehicle and ECU")]
     Ambiguous,
     #[error("Definition file differs from the registered content")]
@@ -531,12 +537,29 @@ impl OemRegistry {
 
     /// Exactly one profile must match. Never choose by order or similarity.
     pub fn find(&self, evidence: &VehicleEvidence<'_>) -> Result<&OemProfile, RegistryError> {
+        self.find_candidate(evidence, None)
+    }
+
+    fn find_candidate(
+        &self,
+        evidence: &VehicleEvidence<'_>,
+        response: Option<CanId>,
+    ) -> Result<&OemProfile, RegistryError> {
         if !is_complete_vin(evidence.vin) {
             return Err(RegistryError::IncompleteEvidence);
         }
         let mut found = None;
         let mut undecided = false;
         for profile in &self.profiles {
+            // Exclude only a known different responder. An unspecified response
+            // must not silently resolve an otherwise ambiguous match.
+            if let Some(observed) = response {
+                if profile.ecus.iter().any(|rule| {
+                    rule.request == evidence.ecu && rule.response.is_some_and(|id| id != observed)
+                }) {
+                    continue;
+                }
+            }
             match profile.matches(evidence) {
                 Some(true) if found.is_some() => return Err(RegistryError::Ambiguous),
                 Some(true) => found = Some(profile),
@@ -572,7 +595,7 @@ impl OemRegistry {
                 ecu,
                 software,
             };
-            let profile = match self.find(&evidence) {
+            let profile = match self.find_candidate(&evidence, Some(response)) {
                 Ok(profile) => profile,
                 Err(RegistryError::NotFound) => continue,
                 Err(error) => return Err(error),
@@ -701,6 +724,37 @@ mod tests {
             evidence.model_year = year;
             assert_eq!(find(vec![restricted.clone()], evidence), expected);
         }
+    }
+
+    #[test]
+    fn responder_distinguishes_profiles_sharing_a_request_address() {
+        let mut a = profile("a");
+        a["ecus"][0]["response"] = json!("77A");
+        let mut b = profile("b");
+        b["ecus"][0]["response"] = json!("77B");
+        let both = registry(vec![a.clone(), b.clone()]).unwrap();
+        assert!(matches!(
+            both.find(&evidence()),
+            Err(RegistryError::Ambiguous)
+        ));
+        for (id, expected) in [(0x77a, "a"), (0x77b, "b")] {
+            let (selected, _) = both
+                .find_responder(VIN, None, CanId::Standard(id), None)
+                .unwrap();
+            assert_eq!(selected.id, expected);
+        }
+        b["ecus"][0]["response"] = json!("77A");
+        let overlap = registry(vec![a.clone(), b.clone()]).unwrap();
+        assert!(matches!(
+            overlap.find_responder(VIN, None, CanId::Standard(0x77a), None),
+            Err(RegistryError::Ambiguous)
+        ));
+        b["ecus"][0]["software"] = json!(["0100"]);
+        let incomplete = registry(vec![a, b]).unwrap();
+        assert!(matches!(
+            incomplete.find_responder(VIN, None, CanId::Standard(0x77a), None),
+            Err(RegistryError::IncompleteEvidence)
+        ));
     }
 
     #[test]

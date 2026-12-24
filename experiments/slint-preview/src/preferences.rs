@@ -257,24 +257,24 @@ impl ExportedPreferences {
         preferences
     }
 
-    pub(crate) fn summary(&self) -> String {
+    pub(crate) fn summary(&self) -> crate::PreferenceSummary {
         let settings = &self.settings;
         let units = &settings.unit_preferences;
-        format!(
-            "Saved preference snapshot.\nDiagnostics: save DTCs {}; automatic code checks {}. Notifications hidden {}; partial VIN shown {}; delete logs on exit {}.\nUnits: speed {}; distance {}; temperature {}; torque {}; pressure {}; flow rate {}.\nSpeed and temperature units apply to native values and charts. Other imported settings remain informational. Legacy auto-connect requested: {}; native auto-connect remains disabled. Connection settings are stored locally; the serial port is hidden.",
-            enabled_label(settings.save_dtcs),
-            enabled_label(settings.auto_check_codes),
-            enabled_label(settings.hide_notifications),
-            enabled_label(settings.show_partial_vin),
-            enabled_label(settings.delete_logs_on_exit),
-            units.speed.label(),
-            units.distance.label(),
-            units.temperature.label(),
-            units.torque.label(),
-            units.pressure.label(),
-            units.flow_rate.label(),
-            if settings.auto_connect { "yes" } else { "no" },
-        )
+        crate::PreferenceSummary {
+            loaded: true,
+            save_dtcs: settings.save_dtcs,
+            auto_check_codes: settings.auto_check_codes,
+            hide_notifications: settings.hide_notifications,
+            show_partial_vin: settings.show_partial_vin,
+            delete_logs_on_exit: settings.delete_logs_on_exit,
+            auto_connect: settings.auto_connect,
+            speed: units.speed.label().into(),
+            distance: units.distance.label().into(),
+            temperature: units.temperature.label().into(),
+            torque: units.torque.label().into(),
+            pressure: units.pressure.label().into(),
+            flow_rate: units.flow_rate.label().into(),
+        }
     }
 }
 
@@ -346,14 +346,6 @@ impl LegacyFlowRateUnit {
             Self::LitresPerHour => "L/h",
             Self::GallonsPerHour => "gal/h",
         }
-    }
-}
-
-fn enabled_label(enabled: bool) -> &'static str {
-    if enabled {
-        "on"
-    } else {
-        "off"
     }
 }
 
@@ -842,12 +834,20 @@ mod tests {
     fn imports_allowlisted_preferences_and_hides_serial_port_in_summary() {
         let preferences = exported_settings();
         let summary = preferences.summary();
-        assert!(summary.contains("mph"));
-        assert!(summary.contains("PSI"));
-        assert!(summary.contains("Speed and temperature units apply to native values and charts"));
-        assert!(summary.contains("native auto-connect remains disabled"));
-        assert!(summary.contains("automatic code checks off"));
-        assert!(!summary.contains("COM4"));
+        assert!(summary.loaded && summary.save_dtcs && summary.auto_connect);
+        assert!(!summary.auto_check_codes);
+        assert_eq!(summary.speed.as_str(), "mph");
+        assert_eq!(summary.pressure.as_str(), "PSI");
+        for label in [
+            summary.speed,
+            summary.distance,
+            summary.temperature,
+            summary.torque,
+            summary.pressure,
+            summary.flow_rate,
+        ] {
+            assert!(!label.contains("COM4"));
+        }
     }
 
     #[test]

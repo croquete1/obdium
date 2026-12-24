@@ -1,5 +1,6 @@
 pub mod adapter_connection;
 pub mod adapter_discovery;
+pub mod capability_cache;
 mod cmd;
 pub mod custom_pid;
 pub mod ddt_catalog;

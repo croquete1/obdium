@@ -1,7 +1,6 @@
 //! Diagnostic presentation independent of serial access and Slint widgets.
 //! The preview only renders explicitly labelled synthetic fixtures.
 
-use crate::ports::protocol_label;
 use obdium::adapter_connection::DtcRead;
 use obdium::custom_pid::{CustomPidEcuStatus, CustomPidRead};
 use obdium::diagnostic_worker::CapabilitySnapshot;
@@ -50,8 +49,7 @@ pub(crate) enum CapabilitySupportStatus {
 pub(crate) struct CapabilityDetailRow {
     pub kind: CapabilityDetailKind,
     pub source: String,
-    pub protocol_number: String,
-    pub protocol_name: String,
+    pub protocol_number: i32,
     pub pid: CapabilityPidName,
     pub status: CapabilitySupportStatus,
 }
@@ -151,7 +149,7 @@ pub(crate) enum DtcDisplayKind {
 pub(crate) struct DtcDisplayRow {
     pub source: String,
     pub codes: String,
-    pub omitted: String,
+    pub omitted: usize,
     pub kind: DtcDisplayKind,
 }
 
@@ -169,7 +167,7 @@ pub(crate) fn dtc_display_rows(read: &DtcRead) -> Vec<DtcDisplayRow> {
         rows.push(DtcDisplayRow {
             source: String::new(),
             codes: String::new(),
-            omitted: String::new(),
+            omitted: 0,
             kind: DtcDisplayKind::NoValidatedReplies,
         });
     }
@@ -182,7 +180,7 @@ pub(crate) fn dtc_display_rows(read: &DtcRead) -> Vec<DtcDisplayRow> {
             rows.push(DtcDisplayRow {
                 source: source_text(source),
                 codes: String::new(),
-                omitted: String::new(),
+                omitted: 0,
                 kind: DtcDisplayKind::ZeroCodes,
             });
             continue;
@@ -197,18 +195,14 @@ pub(crate) fn dtc_display_rows(read: &DtcRead) -> Vec<DtcDisplayRow> {
         rows.push(DtcDisplayRow {
             source: source_text(source),
             codes: displayed_codes.join(", "),
-            omitted: if omitted > 0 {
-                omitted.to_string()
-            } else {
-                String::new()
-            },
+            omitted,
             kind: DtcDisplayKind::Codes,
         });
     }
     rows.extend(read.missing_sources.iter().map(|&source| DtcDisplayRow {
         source: source_text(source),
         codes: String::new(),
-        omitted: String::new(),
+        omitted: 0,
         kind: DtcDisplayKind::NoReply,
     }));
     rows
@@ -226,7 +220,7 @@ fn format_dtc_read(read: &DtcRead) -> String {
             DtcDisplayKind::ZeroCodes => {
                 lines.push(format!("{}: Zero codes reported", row.source));
             }
-            DtcDisplayKind::Codes if row.omitted.is_empty() => {
+            DtcDisplayKind::Codes if row.omitted == 0 => {
                 lines.push(format!("{}: {}", row.source, row.codes));
             }
             DtcDisplayKind::Codes => lines.push(format!(
@@ -352,6 +346,7 @@ pub(crate) fn live_display_rows(
     rows
 }
 
+#[cfg(test)]
 fn format_live_read(read: &LiveRead, preferences: UnitPreferences) -> String {
     let label = match read.pid {
         LivePid::EngineLoad => "Engine load",
@@ -824,16 +819,14 @@ fn capability_detail_rows(
     let mut rows = vec![CapabilityDetailRow {
         kind: heading,
         source: String::new(),
-        protocol_number: String::new(),
-        protocol_name: String::new(),
+        protocol_number: -1,
         pid: CapabilityPidName::Readiness,
         status: CapabilitySupportStatus::Unknown,
     }];
     rows.push(CapabilityDetailRow {
         kind: CapabilityDetailKind::Protocol,
         source: String::new(),
-        protocol_number: (snapshot.protocol as u8).to_string(),
-        protocol_name: protocol_label(snapshot.protocol).to_owned(),
+        protocol_number: i32::from(snapshot.protocol as u8),
         pid: CapabilityPidName::Readiness,
         status: CapabilitySupportStatus::Unknown,
     });
@@ -841,8 +834,7 @@ fn capability_detail_rows(
         rows.push(CapabilityDetailRow {
             kind: CapabilityDetailKind::UnsupportedProtocol,
             source: String::new(),
-            protocol_number: String::new(),
-            protocol_name: String::new(),
+            protocol_number: -1,
             pid: CapabilityPidName::Readiness,
             status: CapabilitySupportStatus::Unknown,
         });
@@ -851,8 +843,7 @@ fn capability_detail_rows(
         rows.push(CapabilityDetailRow {
             kind: CapabilityDetailKind::EcuSupport,
             source: source_text(source),
-            protocol_number: String::new(),
-            protocol_name: String::new(),
+            protocol_number: -1,
             pid: CapabilityPidName::Readiness,
             status: support_status(snapshot.reported_pid_support(source, 0x01)),
         });
@@ -860,8 +851,7 @@ fn capability_detail_rows(
             rows.push(CapabilityDetailRow {
                 kind: CapabilityDetailKind::EcuSupport,
                 source: source_text(source),
-                protocol_number: String::new(),
-                protocol_name: String::new(),
+                protocol_number: -1,
                 pid: capability_pid_name(pid),
                 status: support_status_for_pid(pid, snapshot.reported_support(source, pid)),
             });
@@ -904,8 +894,7 @@ pub(crate) fn synthetic_capability_rows() -> Vec<CapabilityDetailRow> {
         Err(_) => vec![CapabilityDetailRow {
             kind: CapabilityDetailKind::SyntheticFixtureError,
             source: String::new(),
-            protocol_number: String::new(),
-            protocol_name: String::new(),
+            protocol_number: -1,
             pid: CapabilityPidName::Readiness,
             status: CapabilitySupportStatus::Unknown,
         }],
@@ -917,9 +906,9 @@ fn synthetic_capability_snapshot() -> Result<CapabilitySnapshot, obdium::protoco
     CapabilitySnapshot::from_offline_automatic_probe("A6", raw)
 }
 
-pub(crate) fn synthetic_diagnostic_preview() -> String {
+pub(crate) fn synthetic_diagnostic_preview() -> LiveRead {
     // Static fixture, not a sample from the demo worker or a physical ECU.
-    let read = LiveRead {
+    LiveRead {
         pid: LivePid::VehicleSpeed,
         readings: vec![EcuLiveReading {
             source: EcuSource::Can11(0x7E8),
@@ -927,8 +916,7 @@ pub(crate) fn synthetic_diagnostic_preview() -> String {
             payload: vec![0x41, 0x0D, 0],
         }],
         missing_sources: vec![EcuSource::Can11(0x7E9)],
-    };
-    format_live_read(&read, UnitPreferences::default())
+    }
 }
 
 /// Explicit, static fixtures only. Selecting a category never dispatches a request.
@@ -1030,7 +1018,7 @@ mod tests {
 
     #[test]
     fn synthetic_preview_preserves_zero_and_missing_sources() {
-        let text = synthetic_diagnostic_preview();
+        let text = format_live_read(&synthetic_diagnostic_preview(), UnitPreferences::default());
         assert!(text.contains("Vehicle speed"));
         assert!(text.contains("CAN 7E8: 0 km/h"));
         assert!(text.contains("CAN 7E9: no reply"));
@@ -1042,11 +1030,7 @@ mod tests {
         assert_eq!(rows.len(), 20);
         assert_eq!(rows[0].kind, CapabilityDetailKind::SyntheticHeading);
         assert_eq!(rows[1].kind, CapabilityDetailKind::Protocol);
-        assert_eq!(rows[1].protocol_number, "6");
-        assert_eq!(
-            rows[1].protocol_name,
-            "ISO 15765-4 CAN (11-bit ID, 500 kbit/s)"
-        );
+        assert_eq!(rows[1].protocol_number, 6);
         assert!(rows.iter().any(|row| {
             row.kind == CapabilityDetailKind::EcuSupport
                 && row.source == "CAN 7E8"
@@ -1929,7 +1913,7 @@ mod tests {
         assert_eq!(rows[0].kind, DtcDisplayKind::Codes);
         assert_eq!(rows[0].source, "CAN 7E8");
         assert_eq!(rows[0].codes, "P143C, P0001, P0002, P0003");
-        assert_eq!(rows[0].omitted, "1");
+        assert_eq!(rows[0].omitted, 1);
         assert_eq!(rows[1].kind, DtcDisplayKind::NoReply);
         assert_eq!(rows[1].source, "CAN 7E9");
         assert!(rows[1].codes.is_empty());

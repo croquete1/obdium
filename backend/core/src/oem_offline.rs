@@ -18,6 +18,7 @@ pub const BUILT_IN_REGISTRY: &[u8] = include_bytes!("../data/oem-registry.json")
 /// A registry and its definition files, indexed by their content hash.
 pub struct OemPackage {
     registry: OemRegistry,
+    registry_hash: String,
     definitions: BTreeMap<String, Vec<u8>>,
 }
 
@@ -62,7 +63,44 @@ pub struct OfflineReport {
 struct EcuEvidence {
     /// Latest recorded payload for each data identifier.
     payloads: BTreeMap<u16, Vec<u8>>,
-    software: BTreeSet<String>,
+    software: SoftwareEvidence,
+}
+
+/// Keep one version at most. A later valid reply cannot erase a failure.
+#[derive(Default)]
+struct SoftwareEvidence {
+    version: Option<String>,
+    conflicting: bool,
+    invalid: bool,
+    negative_response: bool,
+}
+
+impl SoftwareEvidence {
+    fn observe(&mut self, payload: &[u8]) {
+        if matches!(payload, [0x7f, 0x22, _]) {
+            self.negative_response = true;
+        } else if let Some(version) = software_version(payload) {
+            match &self.version {
+                None => self.version = Some(version),
+                Some(first) => self.conflicting |= first != &version,
+            }
+        } else {
+            self.invalid = true;
+        }
+    }
+
+    fn validated(&self) -> Result<Option<&str>, RegistryError> {
+        if self.invalid {
+            return Err(RegistryError::InvalidSoftware);
+        }
+        if self.conflicting {
+            return Err(RegistryError::ConflictingSoftware);
+        }
+        if self.negative_response {
+            return Err(RegistryError::SoftwareNegativeResponse);
+        }
+        Ok(self.version.as_deref())
+    }
 }
 
 fn request_key(request: &str) -> String {
@@ -151,11 +189,17 @@ impl OemPackage {
     pub fn new(registry: &[u8], definitions: Vec<Vec<u8>>) -> Result<Self, RegistryError> {
         Ok(Self {
             registry: OemRegistry::from_json(registry)?,
+            registry_hash: sha256_hex(registry),
             definitions: definitions
                 .into_iter()
                 .map(|bytes| (sha256_hex(&bytes), bytes))
                 .collect(),
         })
+    }
+
+    /// SHA-256 of the registry this package was built from.
+    pub fn registry_hash(&self) -> &str {
+        &self.registry_hash
     }
 
     /// Select the profile of one ECU from session evidence. Selecting a profile
@@ -207,7 +251,7 @@ impl OemPackage {
             for reply in replies {
                 let ecu = ecus.entry(source(&reply)).or_default();
                 if did == SOFTWARE_DID {
-                    ecu.software.extend(software_version(&reply.payload));
+                    ecu.software.observe(&reply.payload);
                 } else {
                     ecu.payloads.insert(did, reply.payload);
                 }
@@ -247,11 +291,7 @@ impl OemPackage {
         evidence: &EcuEvidence,
     ) -> Result<(String, Vec<OemReading>), RegistryError> {
         let response = response_id(source)?;
-        // Two versions in one recording do not identify the ECU.
-        if evidence.software.len() > 1 {
-            return Err(RegistryError::IncompleteEvidence);
-        }
-        let software = evidence.software.first().map(String::as_str);
+        let software = evidence.software.validated()?;
         let (profile, found) =
             self.registry
                 .find_responder(vin, model_year(vin), response, software)?;
@@ -358,16 +398,73 @@ mod tests {
         let package = package(vec![signalset()]);
         let reading = ("221234", "7E8 04 62 12 34 05");
         let old = ("22F189", "7E8 07 62 F1 89 30 31 30 30");
-        for entries in [
-            vec![("0902", VIN_REPLY), reading],
-            vec![("0902", VIN_REPLY), old, NEW_SOFTWARE, reading],
+        for (entries, reason) in [
+            (
+                vec![("0902", VIN_REPLY), reading],
+                RegistryError::IncompleteEvidence,
+            ),
+            (
+                vec![("0902", VIN_REPLY), old, NEW_SOFTWARE, reading],
+                RegistryError::ConflictingSoftware,
+            ),
+            (
+                vec![
+                    ("0902", VIN_REPLY),
+                    NEW_SOFTWARE,
+                    ("22F189", "7E8 03 7F 22 31"),
+                    reading,
+                ],
+                RegistryError::SoftwareNegativeResponse,
+            ),
+            (
+                vec![("0902", VIN_REPLY), ("22F189", "7E8 03 7F 22 78"), reading],
+                RegistryError::SoftwareNegativeResponse,
+            ),
         ] {
             let report = evaluate(&package, &entries).unwrap();
-            assert_eq!(
-                report.ecus[0].profile,
-                Err(RegistryError::IncompleteEvidence)
-            );
+            assert_eq!(report.ecus[0].profile, Err(reason));
             assert!(report.ecus[0].readings.is_empty());
+        }
+    }
+
+    #[test]
+    fn malformed_version_cannot_be_hidden_by_a_matching_version() {
+        let package = package(vec![signalset()]);
+        let bad = ("22F189", "7E8 04 62 F1 89 FF");
+        let reading = ("221234", "7E8 04 62 12 34 00");
+        for pair in [[NEW_SOFTWARE, bad], [bad, NEW_SOFTWARE]] {
+            let report =
+                evaluate(&package, &[("0902", VIN_REPLY), pair[0], pair[1], reading]).unwrap();
+            assert_eq!(report.ecus[0].profile, Err(RegistryError::InvalidSoftware));
+            assert!(report.ecus[0].readings.is_empty());
+        }
+    }
+
+    #[test]
+    fn invalid_software_evidence_blocks_only_its_own_ecu_in_any_order() {
+        let package = package(vec![signalset()]);
+        let reading = ("221234", "7E8 04 62 12 34 00");
+        for bad in [
+            "7E9 04 62 F1 89 FF",
+            "7E9 03 62 F1 89",
+            "7E9 04 62 F1 88 30",
+            "7E9 04 62 F1 89 01",
+        ] {
+            let valid = ("22F189", "7E9 07 62 F1 89 30 32 30 30");
+            let invalid = ("22F189", bad);
+            for pair in [[valid, invalid], [invalid, valid]] {
+                let report = evaluate(
+                    &package,
+                    &[("0902", VIN_REPLY), NEW_SOFTWARE, reading, pair[0], pair[1]],
+                )
+                .unwrap();
+                assert_eq!(report.ecus.len(), 2);
+                assert_eq!(report.ecus[0].profile.as_deref(), Ok("new"));
+                assert_eq!(report.ecus[0].readings.len(), 1);
+                assert_eq!(report.ecus[1].source, EcuSource::Can11(0x7e9));
+                assert_eq!(report.ecus[1].profile, Err(RegistryError::InvalidSoftware));
+                assert!(report.ecus[1].readings.is_empty());
+            }
         }
     }
 
@@ -380,6 +477,20 @@ mod tests {
         let package =
             OemPackage::new(&serde_json::to_vec(&registry).unwrap(), vec![signalset()]).unwrap();
         let reading = ("221234", "7E8 04 62 12 34 05");
+
+        let duplicate = evaluate(
+            &package,
+            &[("0902", VIN_REPLY), NEW_SOFTWARE, NEW_SOFTWARE, reading],
+        )
+        .unwrap();
+        assert_eq!(duplicate.ecus[0].profile.as_deref(), Ok("any-version"));
+        let invalid = evaluate(
+            &package,
+            &[("0902", VIN_REPLY), ("22F189", "7E8 03 62 F1 89"), reading],
+        )
+        .unwrap();
+        assert_eq!(invalid.ecus[0].profile, Err(RegistryError::InvalidSoftware));
+        assert!(invalid.ecus[0].readings.is_empty());
 
         let without_version = evaluate(&package, &[("0902", VIN_REPLY), reading]).unwrap();
         assert_eq!(
@@ -399,7 +510,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             conflicting.ecus[0].profile,
-            Err(RegistryError::IncompleteEvidence)
+            Err(RegistryError::ConflictingSoftware)
         );
         assert!(conflicting.ecus[0].readings.is_empty());
     }

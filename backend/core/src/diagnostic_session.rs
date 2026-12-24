@@ -6,6 +6,8 @@
 //! session until another probe, disconnect or failure clears it. Any failed
 //! request closes the session before another connection can be attempted.
 
+pub mod vehicle_scan;
+
 use crate::adapter_connection::{AdapterConnectionError, DtcRead, NativeReadError, VinRead};
 use crate::adapter_discovery::ConnectionTarget;
 use crate::custom_pid::{CustomPidDefinition, CustomPidRead, CustomPidReadError};
@@ -241,6 +243,7 @@ struct Pending {
 /// Owns the native worker and gates request ordering and result publication.
 /// The worker is created lazily after an explicit connection request.
 pub struct DiagnosticSession {
+    identity: std::sync::Arc<()>,
     worker_factory: Box<dyn FnMut() -> io::Result<Box<dyn DiagnosticWorkerClient>>>,
     worker: Option<Box<dyn DiagnosticWorkerClient>>,
     phase: DiagnosticSessionPhase,
@@ -289,6 +292,7 @@ impl DiagnosticSession {
             worker: None,
             phase: DiagnosticSessionPhase::Disconnected,
             notice: DiagnosticSessionNotice::Idle,
+            identity: std::sync::Arc::new(()),
             generation: 0,
             pending: None,
             failure: None,

@@ -9,6 +9,8 @@
 - [Recording import in Slint — 2026-12-02](2026-12-02-slint-recording-import.en.md)
 - [Native Slint workbench (#131) — 2026-12-02](2026-12-02-slint-workbench-131.en.md)
 - [F23.02/04/06/08: OEM profiles on recorded evidence in Slint](2026-12-04-slint-oem-profiles.md)
+- [F23.01/02/03/05/06: one-action vehicle identification](2026-12-04-slint-vehicle-scan.md)
+- [F23.08 — Partial vehicle identification](f23-08-partial-identification.md)
 
 ## Supporting material
 

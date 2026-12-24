@@ -84,14 +84,14 @@ impl LivePid {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct EcuLiveReading {
     pub source: EcuSource,
     pub value: Scalar,
     pub payload: Vec<u8>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct LiveRead {
     pub pid: LivePid,
     pub readings: Vec<EcuLiveReading>,
