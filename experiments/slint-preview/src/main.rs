@@ -4,6 +4,7 @@ mod ports;
 mod preferences;
 mod recording;
 mod replay_worker;
+mod vin_view;
 mod visual_evidence;
 
 use obdium::adapter_connection::{DtcRead, NativeReadError};
@@ -2383,6 +2384,46 @@ mod localization_tests {
                 UiStatus::RecordingReplayResponseInvalid,
             ),
             (
+                ReplayError::AdapterFailure(AdapterFailureKind::BufferFull),
+                UiStatus::RecordingReplayBufferFull,
+            ),
+            (
+                ReplayError::AdapterFailure(AdapterFailureKind::Reset),
+                UiStatus::RecordingReplayAdapterReset,
+            ),
+            (
+                ReplayError::AdapterFailure(AdapterFailureKind::BusBusy),
+                UiStatus::RecordingReplayBusBusy,
+            ),
+            (
+                ReplayError::AdapterFailure(AdapterFailureKind::BusError),
+                UiStatus::RecordingReplayBusError,
+            ),
+            (
+                ReplayError::AdapterFailure(AdapterFailureKind::CanError),
+                UiStatus::RecordingReplayCanError,
+            ),
+            (
+                ReplayError::AdapterFailure(AdapterFailureKind::DataError),
+                UiStatus::RecordingReplayDataError,
+            ),
+            (
+                ReplayError::AdapterFailure(AdapterFailureKind::RxError),
+                UiStatus::RecordingReplayRxError,
+            ),
+            (
+                ReplayError::AdapterFailure(AdapterFailureKind::FeedbackError),
+                UiStatus::RecordingReplayFeedbackError,
+            ),
+            (
+                ReplayError::AdapterFailure(AdapterFailureKind::Stopped),
+                UiStatus::RecordingReplayStopped,
+            ),
+            (
+                ReplayError::ProtocolUnavailable,
+                UiStatus::RecordingReplayProtocolUnavailable,
+            ),
+            (
                 ReplayError::ReplayNotActive,
                 UiStatus::RecordingReplayUnavailable,
             ),
@@ -2987,6 +3028,34 @@ fn replay_error_status(error: ReplayError) -> UiStatus {
         }
         ReplayError::EndOfRequestStream => UiStatus::RecordingReplayStreamEnded,
         ReplayError::InvalidResponse => UiStatus::RecordingReplayResponseInvalid,
+        ReplayError::AdapterFailure(AdapterFailureKind::BufferFull) => {
+            UiStatus::RecordingReplayBufferFull
+        }
+        ReplayError::AdapterFailure(AdapterFailureKind::Reset) => {
+            UiStatus::RecordingReplayAdapterReset
+        }
+        ReplayError::AdapterFailure(AdapterFailureKind::BusBusy) => {
+            UiStatus::RecordingReplayBusBusy
+        }
+        ReplayError::AdapterFailure(AdapterFailureKind::BusError) => {
+            UiStatus::RecordingReplayBusError
+        }
+        ReplayError::AdapterFailure(AdapterFailureKind::CanError) => {
+            UiStatus::RecordingReplayCanError
+        }
+        ReplayError::AdapterFailure(AdapterFailureKind::DataError) => {
+            UiStatus::RecordingReplayDataError
+        }
+        ReplayError::AdapterFailure(AdapterFailureKind::RxError) => {
+            UiStatus::RecordingReplayRxError
+        }
+        ReplayError::AdapterFailure(AdapterFailureKind::FeedbackError) => {
+            UiStatus::RecordingReplayFeedbackError
+        }
+        ReplayError::AdapterFailure(AdapterFailureKind::Stopped) => {
+            UiStatus::RecordingReplayStopped
+        }
+        ReplayError::ProtocolUnavailable => UiStatus::RecordingReplayProtocolUnavailable,
         ReplayError::RecordingIo(_)
         | ReplayError::RecordingTooLarge
         | ReplayError::InvalidRecording
@@ -3291,6 +3360,35 @@ fn show_replay_unavailable(ui: &PreviewWindow) {
     ui.set_recording_replay_response("".into());
     ui.set_recording_replay_pid(CapabilityPidName::None);
     ui.set_recording_replay_status_key(UiStatus::RecordingReplayUnavailable);
+}
+
+fn verify_recorded_fault_translations(ui: &PreviewWindow) -> io::Result<()> {
+    let cases = [
+        (ReplayError::AdapterFailure(AdapterFailureKind::BusBusy), "BUS BUSY", "A gravação indica que o barramento do veículo estava ocupado (BUS BUSY)."),
+        (ReplayError::AdapterFailure(AdapterFailureKind::BusError), "BUS ERROR", "A gravação indica uma falha no barramento do veículo (BUS ERROR)."),
+        (ReplayError::AdapterFailure(AdapterFailureKind::CanError), "CAN ERROR", "A gravação indica uma falha de comunicação CAN (CAN ERROR)."),
+        (ReplayError::AdapterFailure(AdapterFailureKind::DataError), "DATA ERROR", "A gravação contém dados inválidos (DATA ERROR)."),
+        (ReplayError::AdapterFailure(AdapterFailureKind::RxError), "RX ERROR", "A gravação indica uma falha de receção CAN (RX ERROR)."),
+        (ReplayError::AdapterFailure(AdapterFailureKind::FeedbackError), "FB ERROR", "A gravação indica uma falha no sinal de retorno elétrico (FB ERROR)."),
+        (ReplayError::AdapterFailure(AdapterFailureKind::Stopped), "STOPPED", "A operação gravada foi interrompida (STOPPED)."),
+        (ReplayError::ProtocolUnavailable, "UNABLE TO CONNECT", "O adaptador não conseguiu estabelecer um protocolo nesta gravação (UNABLE TO CONNECT)."),
+    ];
+    for language in [UiLanguage::PortuguesePortugal, UiLanguage::English] {
+        apply_ui_language(ui, language).map_err(io::Error::other)?;
+        for (error, code, translated) in cases {
+            ui.set_recording_replay_status_key(replay_error_status(error));
+            let message = ui.get_recording_replay_status();
+            if !message.contains(code)
+                || (language == UiLanguage::PortuguesePortugal && message != translated)
+                || (language == UiLanguage::English && message == translated)
+            {
+                return Err(io::Error::other(
+                    "Recorded fault translation or code mismatch",
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn render_replay_event(
@@ -4307,6 +4405,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let ui = PreviewWindow::new()?;
     configure_measurements(&ui);
+    vin_view::configure(&ui);
     let preferences_store = Rc::new(if smoke {
         None
     } else {
@@ -4417,6 +4516,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "Language",
         )?;
         verify_protocol_translations(&ui)?;
+        vin_view::verify_window(&ui)?;
         verify_preference_translations(&ui)?;
         verify_demo_translations(&ui)?;
         verify_offline_coverage(&ui)?;
@@ -4637,6 +4737,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err(io::Error::other("Replay and historical evidence diverged").into());
         }
         ui.set_oem_status_key(OemStatus::Evaluated);
+        verify_recorded_fault_translations(&ui)?;
+        ui.set_recording_replay_response("41 0C 00 00".into());
+        ui.set_recording_replay_pending(true);
+        render_replay_event(
+            &ui,
+            ReplayEvent::Response {
+                pid: LivePid::EngineSpeed,
+                result: Err(ReplayError::AdapterFailure(AdapterFailureKind::BufferFull)),
+            },
+            &imported_entries,
+        );
+        for (language, message) in [
+            (
+                UiLanguage::PortuguesePortugal,
+                "A gravação indica BUFFER FULL. A resposta incompleta foi descartada.",
+            ),
+            (
+                UiLanguage::English,
+                "The recording reports BUFFER FULL. The incomplete response was discarded.",
+            ),
+        ] {
+            apply_ui_language(&ui, language).map_err(io::Error::other)?;
+            if ui.get_recording_replay_pending()
+                || !ui.get_recording_replay_available()
+                || !ui.get_recording_replay_response().is_empty()
+                || ui.get_recording_replay_status() != message
+                || ui.get_recorded_frames().row_count() != 1
+            {
+                return Err(io::Error::other(
+                    "Recorded overflow retained data or lost its warning",
+                )
+                .into());
+            }
+        }
         render_replay_event(
             &ui,
             ReplayEvent::Response {

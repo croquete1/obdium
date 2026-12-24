@@ -38,6 +38,19 @@ export enum LiveChartInstructionKind {
     trend-available,
 }
 
+export enum OfflineVinStatus {
+    idle, edited, invalid-length, invalid-characters, match, mismatch,
+}
+
+export struct OfflineVinResult {
+    status: OfflineVinStatus,
+    wmi: string,
+    vds: string,
+    vis: string,
+    expected: string,
+    found: string,
+}
+
 struct EcuVinRow {
     source: string,
     value: string,
@@ -409,6 +422,16 @@ export enum UiStatus {
     recording-replay-stream-missing,
     recording-replay-stream-ended,
     recording-replay-response-invalid,
+    recording-replay-buffer-full,
+    recording-replay-adapter-reset,
+    recording-replay-bus-busy,
+    recording-replay-bus-error,
+    recording-replay-can-error,
+    recording-replay-data-error,
+    recording-replay-rx-error,
+    recording-replay-feedback-error,
+    recording-replay-stopped,
+    recording-replay-protocol-unavailable,
     recording-replay-unavailable,
     language-english-saved,
     language-portuguese-saved,
@@ -651,6 +674,32 @@ export component PreviewWindow inherits Window {
     }
     in property <[EcuVinRow]> vin-replies;
     in property <[string]> vin-missing-sources;
+    in-out property <string> offline-vin-input;
+    in-out property <OfflineVinResult> offline-vin-result;
+    pure callback inspect-offline-vin(string) -> OfflineVinResult;
+    callback edit-offline-vin(string);
+    public function check-entered-vin() {
+        root.offline-vin-result = root.inspect-offline-vin(root.offline-vin-input);
+    }
+    public function clear-entered-vin() {
+        root.offline-vin-input = "";
+        root.edit-offline-vin("");
+    }
+    out property <string> offline-vin-segments: root.offline-vin-result.wmi == "" ? ""
+        : "WMI " + root.offline-vin-result.wmi + " · VDS " + root.offline-vin-result.vds + " · VIS " + root.offline-vin-result.vis;
+    out property <string> offline-vin-message: root.offline-vin-text(root.offline-vin-result);
+    pure function offline-vin-text(result: OfflineVinResult) -> string {
+        if result.status == OfflineVinStatus.edited { return @tr("VIN changed. Check it again."); }
+        if result.status == OfflineVinStatus.invalid-length { return @tr("Enter a 17-character VIN."); }
+        if result.status == OfflineVinStatus.invalid-characters {
+            return @tr("Use digits and letters A to Z, excluding I, O and Q.");
+        }
+        if result.status == OfflineVinStatus.match { return @tr("Check digit matches ({}).", result.found); }
+        if result.status == OfflineVinStatus.mismatch {
+            return @tr("Check digit differs. Expected {}, entered {}.", result.expected, result.found);
+        }
+        return "";
+    }
     in-out property <string> custom-pid-name: "";
     in-out property <string> custom-pid-did: "";
     in-out property <string> custom-pid-data-length: "1";
@@ -1186,6 +1235,36 @@ export component PreviewWindow inherits Window {
         }
         if (status == UiStatus.recording-replay-response-invalid) {
             return @tr("The recorded response is invalid or too large to display");
+        }
+        if (status == UiStatus.recording-replay-buffer-full) {
+            return @tr("The recording reports BUFFER FULL. The incomplete response was discarded.");
+        }
+        if (status == UiStatus.recording-replay-adapter-reset) {
+            return @tr("The recording reports an adapter reset. The response was discarded.");
+        }
+        if (status == UiStatus.recording-replay-bus-busy) {
+            return @tr("The recording reports a busy vehicle bus (BUS BUSY).");
+        }
+        if (status == UiStatus.recording-replay-bus-error) {
+            return @tr("The recording reports a vehicle bus error (BUS ERROR).");
+        }
+        if (status == UiStatus.recording-replay-can-error) {
+            return @tr("The recording reports a CAN communication error (CAN ERROR).");
+        }
+        if (status == UiStatus.recording-replay-data-error) {
+            return @tr("The recording contains invalid data (DATA ERROR).");
+        }
+        if (status == UiStatus.recording-replay-rx-error) {
+            return @tr("The recording reports a CAN reception error (RX ERROR).");
+        }
+        if (status == UiStatus.recording-replay-feedback-error) {
+            return @tr("The recording reports an electrical feedback error (FB ERROR).");
+        }
+        if (status == UiStatus.recording-replay-stopped) {
+            return @tr("The recorded operation was interrupted (STOPPED).");
+        }
+        if (status == UiStatus.recording-replay-protocol-unavailable) {
+            return @tr("The adapter could not establish a protocol in this recording (UNABLE TO CONNECT).");
         }
         if (status == UiStatus.recording-replay-unavailable) {
             return @tr("Offline replay worker is unavailable");
@@ -2479,6 +2558,64 @@ export component PreviewWindow inherits Window {
                             visible: root.vin-result-present;
                             text: root.vin-age-description;
                             wrap: word-wrap;
+                        }
+                        Rectangle { height: 1px; background: WorkbenchTheme.border; }
+                        Text {
+                            text: @tr("Offline VIN inspection");
+                            color: WorkbenchTheme.foreground;
+                            font-weight: 600;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: @tr("Check the VIN segments without a vehicle or database. The check digit depends on the market and cannot confirm the vehicle’s identity.");
+                            wrap: word-wrap;
+                        }
+                        WorkbenchFormField {
+                            label: @tr("Manual VIN (17 characters)");
+                            manual-vin := LineEdit {
+                                preferred-height: WorkbenchTheme.control-height;
+                                text <=> root.offline-vin-input;
+                                enabled: root.workbench-page == 3;
+                                accessible-role: text-input;
+                                accessible-label: @tr("Manual VIN (17 characters)");
+                                accepted(value) => { root.check-entered-vin(); }
+                                edited(value) => { root.edit-offline-vin(value); }
+                            }
+                        }
+                        HorizontalBox {
+                            padding: 0px;
+                            spacing: 8px;
+                            Button {
+                                preferred-height: WorkbenchTheme.control-height;
+                                text: @tr("Check VIN");
+                                enabled: root.workbench-page == 3 && root.offline-vin-input != "";
+                                accessible-role: button;
+                                accessible-label: self.text;
+                                clicked => { root.check-entered-vin(); }
+                            }
+                            Button {
+                                preferred-height: WorkbenchTheme.control-height;
+                                text: @tr("Clear input");
+                                enabled: root.workbench-page == 3 && (root.offline-vin-input != "" || root.offline-vin-message != "");
+                                accessible-role: button;
+                                accessible-label: self.text;
+                                clicked => { root.clear-entered-vin(); manual-vin.focus(); }
+                            }
+                        }
+                        if root.offline-vin-message != "" : WorkbenchResultCard {
+                            if root.offline-vin-segments != "" : Text {
+                                text: root.offline-vin-segments;
+                                wrap: char-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            Text {
+                                text: root.offline-vin-message;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                                accessible-live-region: polite;
+                            }
                         }
                     }
                 }

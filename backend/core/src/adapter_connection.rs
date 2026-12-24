@@ -401,18 +401,11 @@ fn read_vin(
         Err(Error::NoData) => return Ok(VinRead::no_data(expected)),
         Err(error) => return Err(NativeReadError::Transport(error)),
     };
-    let raw = strip_searching_status_lines(&raw);
+    let raw = crate::response::strip_searching_status_lines(&raw);
     if crate::response::is_explicit_no_data(&raw) {
         return Ok(VinRead::no_data(expected));
     }
     Ok(decode_elm_vin_transaction(&raw, expected)?)
-}
-
-fn strip_searching_status_lines(raw: &str) -> String {
-    raw.split(['\r', '\n'])
-        .filter(|line| line.trim() != "SEARCHING...")
-        .collect::<Vec<_>>()
-        .join("\r")
 }
 
 fn read_dtcs(

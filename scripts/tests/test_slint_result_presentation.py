@@ -60,6 +60,7 @@ class SlintResultPresentationTests(unittest.TestCase):
         for predicate in (
             'if root.offline-coverage-text != "" :',
             'if root.scan-coverage-text != "" :',
+            'if root.offline-vin-message != "" :',
             "if root.live-result-present :", "if root.native-dtc-result-present :",
             "if root.native-readiness-status-key != ReadinessDisplayStatus.none :",
             "if root.recorded-frames.length > 0 :",
@@ -68,9 +69,19 @@ class SlintResultPresentationTests(unittest.TestCase):
             self.assertIn(f"{predicate} WorkbenchResultCard {{", self.ui)
         self.assertIn("for trend in root.live-trends: WorkbenchResultCard {", self.ui)
         self.assertIn("if root.custom-pid-result-present : WorkbenchResultCard {", self.ui)
-        self.assertEqual(self.ui.count("WorkbenchResultCard {"), 15)
+        self.assertEqual(self.ui.count("WorkbenchResultCard {"), 16)
         self.assertIn("export component WorkbenchResultCard inherits Rectangle", self.theme)
         self.assertIn("@children", self.theme)
+
+    def test_offline_vin_keeps_keyboard_and_pointer_away_from_vehicle_dispatch(self):
+        manual = self.ui.split('text: @tr("Offline VIN inspection");', 1)[1]
+        manual = manual.split('visible: root.workbench-page == 4;', 1)[0]
+        self.assertIn("accepted(value) => { root.check-entered-vin(); }", manual)
+        self.assertIn("clicked => { root.check-entered-vin(); }", manual)
+        self.assertIn("edited(value) => { root.edit-offline-vin(value); }", manual)
+        self.assertIn("root.clear-entered-vin(); manual-vin.focus();", manual)
+        self.assertIn("accessible-live-region: polite;", manual)
+        self.assertNotIn("root.read-vin()", manual)
 
     def test_chart_is_bounded_and_preserves_summary(self):
         self.assertIn("height: min(220px, max(144px, self.width * 0.4));", self.theme)
