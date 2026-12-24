@@ -1,10 +1,12 @@
 use serde::{Deserialize, Serialize};
 use sqlite::State;
 use std::fmt;
+use std::path::Path;
 
 use crate::{
     dtc_transaction::{decode_elm_dtc_transaction, DtcReadError, DtcService, EcuDtcReply},
     isotp::{parse_elm_classic_can_reply, CanId},
+    readiness::{decode_can_readiness_transaction, MonitorAvailability, MonitorCompleteness},
     response::PidPayloadError,
     scalar::{Scalar, Unit},
     Command, Error, Response, CODE_DESC_DB_PATH, OBD,
@@ -224,6 +226,24 @@ pub struct TroubleCode {
 
 impl TroubleCode {
     pub fn new(category: TroubleCodeCategory, dtc: String, permanant: bool) -> Self {
+        Self::new_with_optional_database_path(category, dtc, permanant, None)
+    }
+
+    pub fn new_with_database_path(
+        category: TroubleCodeCategory,
+        dtc: String,
+        permanant: bool,
+        database_path: &Path,
+    ) -> Self {
+        Self::new_with_optional_database_path(category, dtc, permanant, Some(database_path))
+    }
+
+    fn new_with_optional_database_path(
+        category: TroubleCodeCategory,
+        dtc: String,
+        permanant: bool,
+        database_path: Option<&Path>,
+    ) -> Self {
         let mut code = Self {
             category,
             dtc,
@@ -233,17 +253,30 @@ impl TroubleCode {
             ecu: None,
         };
 
-        code.set_description();
+        if let Some(database_path) = database_path {
+            code.set_description_with_database_path(database_path);
+        } else {
+            code.set_description();
+        }
         code
     }
 
     /// One decoded code with its service status, ECU header and local description.
     pub fn from_decoded(ecu: CanId, decoded: &DecodedDtc) -> Self {
+        Self::from_decoded_with_optional_database_path(ecu, decoded, None)
+    }
+
+    fn from_decoded_with_optional_database_path(
+        ecu: CanId,
+        decoded: &DecodedDtc,
+        database_path: Option<&Path>,
+    ) -> Self {
         let category = category_from_code(&decoded.code).unwrap_or_default();
-        let mut code = Self::new(
+        let mut code = Self::new_with_optional_database_path(
             category,
             decoded.code.clone(),
             decoded.status == DtcStatus::Permanent,
+            database_path,
         );
         code.status = Some(decoded.status);
         code.ecu = Some(match ecu {
@@ -254,10 +287,21 @@ impl TroubleCode {
     }
 
     pub fn set_description(&mut self) {
+        self.set_description_from_path(Path::new(CODE_DESC_DB_PATH));
+    }
+
+    pub fn set_description_with_database_path(&mut self, database_path: &Path) {
+        self.set_description_from_path(database_path);
+    }
+
+    fn set_description_from_path(&mut self, database_path: &Path) {
         self.description = "none".to_string(); // default
 
         // connect to trouble code data base
-        let con = match sqlite::Connection::open(CODE_DESC_DB_PATH) {
+        let con = match sqlite::Connection::open_with_flags(
+            database_path,
+            sqlite::OpenFlags::new().with_read_only(),
+        ) {
             Ok(con) => con,
             Err(err) => {
                 println!("when connecting to codes database: {err}");
@@ -339,57 +383,15 @@ impl Test {
 
 // Decode one complete classic CAN reply; never select an arbitrary ECU.
 fn decode_readiness_reply(raw: &str) -> Option<[Test; 11]> {
-    let replies = parse_elm_classic_can_reply(raw).ok()?;
+    let replies = decode_can_readiness_transaction(raw).ok()?;
     let [reply] = replies.as_slice() else {
         return None;
     };
-    let [0x41, 0x01, _, b, c, d] = reply.payload.as_slice() else {
-        return None;
-    };
-    Some(decode_readiness_bytes(*b, *c, *d))
-}
-
-// PID 01 byte A is MIL/DTC count, not a readiness bitfield.
-fn decode_readiness_bytes(b: u8, c: u8, d: u8) -> [Test; 11] {
-    let mut tests = [Test::no_data(); 11];
-    for (index, name) in ["Components", "Fuel System", "Misfire"]
-        .into_iter()
-        .enumerate()
-    {
-        let bit = 1 << (2 - index);
-        let available = b & bit != 0;
-        tests[index] = Test::new(name, available, available && b & (bit << 4) == 0);
-    }
-
-    let names = if b & 0x08 == 0 {
-        [
-            "EGR and/or VVT System",
-            "Oxygen Sensor Heater",
-            "Oxygen Sensor",
-            "Gasoline Particulate Filter",
-            "Secondary Air System",
-            "Evaporative System",
-            "Heated Catalyst",
-            "Catalyst",
-        ]
-    } else {
-        [
-            "EGR and/or VVT System",
-            "PM filter monitoring",
-            "Exhaust Gas Sensor",
-            "Reserved",
-            "Boost Pressure",
-            "Reserved",
-            "NOx/SCR Monitor",
-            "NMHC Catalyst",
-        ]
-    };
-    for (index, name) in names.into_iter().enumerate() {
-        let bit = 1 << (7 - index);
-        let available = name != "Reserved" && c & bit != 0;
-        tests[index + 3] = Test::new(name, available, available && d & bit == 0);
-    }
-    tests
+    Some(reply.monitors.map(|monitor| {
+        let available = monitor.availability == MonitorAvailability::Supported;
+        let complete = monitor.completeness == MonitorCompleteness::Complete;
+        Test::new(monitor.name, available, available && complete)
+    }))
 }
 
 /// A freeze-frame identity is not a confirmed/pending/permanent DTC list.
@@ -408,6 +410,49 @@ pub enum FreezeFrameError {
     Transport(#[from] crate::isotp::IsoTpError),
     #[error("Freeze-frame reply does not match the requested service, PID or frame")]
     UnexpectedPayload,
+}
+
+/// Historical values in canonical units, never published as current readings.
+pub struct RecordedMeasurement {
+    pub ecu: crate::isotp::CanId,
+    pub value: crate::scalar::Scalar,
+}
+
+/// Only standard PIDs with fixed scaling shared by services 01 and 02.
+/// A transaction is rejected as a whole if any reply is malformed.
+pub fn decode_recorded_measurements(
+    raw: &str,
+    pid: crate::live_data::LivePid,
+    frame: u8,
+) -> Result<Vec<RecordedMeasurement>, FreezeFrameError> {
+    use crate::live_data::LivePid;
+    if !matches!(
+        pid,
+        LivePid::EngineSpeed
+            | LivePid::VehicleSpeed
+            | LivePid::CoolantTemperature
+            | LivePid::IntakeAirTemperature
+    ) {
+        return Err(FreezeFrameError::UnexpectedPayload);
+    }
+    parse_elm_classic_can_reply(raw)?
+        .into_iter()
+        .map(|reply| {
+            let [0x42, actual_pid, actual_frame, data @ ..] = reply.payload.as_slice() else {
+                return Err(FreezeFrameError::UnexpectedPayload);
+            };
+            if *actual_pid != pid.number() || *actual_frame != frame {
+                return Err(FreezeFrameError::UnexpectedPayload);
+            }
+            let value = pid
+                .decode_data(data, None)
+                .ok_or(FreezeFrameError::UnexpectedPayload)?;
+            Ok(RecordedMeasurement {
+                ecu: reply.ecu,
+                value,
+            })
+        })
+        .collect()
 }
 
 /// Decode collected classic CAN replies only; caller establishes profile,
@@ -475,7 +520,17 @@ impl OBD {
         let Some(category) = category_from_code(code) else {
             return Vec::new();
         };
-        vec![TroubleCode::new(category, code.clone(), false)]
+        // Descriptions come from the resolved runtime resource root (#112).
+        let database_path = self
+            .runtime_paths
+            .as_ref()
+            .map(|paths| paths.code_descriptions_database());
+        vec![TroubleCode::new_with_optional_database_path(
+            category,
+            code.clone(),
+            false,
+            database_path.as_deref(),
+        )]
     }
 
     /// Read service 03, 07 or 0A and decode each responding CAN ECU separately.
@@ -506,14 +561,21 @@ impl OBD {
     /// and returned as an empty list; callers that must distinguish failure
     /// from absence should use `read_trouble_codes`.
     fn legacy_trouble_codes(&mut self, service: DtcService) -> Vec<TroubleCode> {
+        let database_path = self
+            .runtime_paths
+            .as_ref()
+            .map(|paths| paths.code_descriptions_database());
         match self.read_trouble_codes(service) {
             Ok(replies) => replies
                 .iter()
                 .flat_map(|reply| {
-                    reply
-                        .codes
-                        .iter()
-                        .map(|code| TroubleCode::from_decoded(reply.ecu, code))
+                    reply.codes.iter().map(|code| {
+                        TroubleCode::from_decoded_with_optional_database_path(
+                            reply.ecu,
+                            code,
+                            database_path.as_deref(),
+                        )
+                    })
                 })
                 .collect(),
             Err(err) => {
@@ -531,16 +593,9 @@ impl OBD {
         self.legacy_trouble_codes(DtcService::Pending)
     }
 
+    /// Kept for API compatibility. No clearing operation is authorized.
     pub fn clear_trouble_codes(&mut self) -> Result<(), Error> {
-        let response = self.query(Command::new_svc(b"04"));
-        let raw = response.formatted_response.unwrap_or_default();
-
-        // positive response
-        if raw == "44" {
-            Ok(())
-        } else {
-            Err(Error::DTCClearFailed(raw))
-        }
+        Err(Error::CommandDisabled)
     }
 
     /// Read all monitors from one live Mode 01 PID 01 reply (or one replay record).
@@ -552,7 +607,13 @@ impl OBD {
         }
 
         let response = if self.replay_requests {
-            self.get_recorded_response(&request)
+            match self.get_recorded_response(&request) {
+                Ok(response) => response,
+                Err(error) => {
+                    eprintln!("Replay lookup failed: {error}");
+                    return [Test::no_data(); 11];
+                }
+            }
         } else {
             match self.get_at_response() {
                 Ok(response) => response,
@@ -862,6 +923,28 @@ mod freeze_frame_identity_tests {
         assert_eq!(replies[0].frame, Some(0));
         assert_eq!(replies[1].ecu, CanId::Standard(0x7E9));
         assert_eq!(replies[1].code, None);
+    }
+
+    #[test]
+    fn recorded_measurements_reject_wrong_headers_lengths_and_unverified_scales() {
+        use crate::live_data::LivePid;
+        for raw in [
+            "7E8 05 41 0C 00 1A F9",
+            "7E8 05 42 0D 00 1A F9",
+            "7E8 05 42 0C 01 1A F9",
+            "7E8 04 42 0C 00 1A",
+            "7E8 06 42 0C 00 1A F9 00",
+            "7E8 05 42 0C 00 1A F9\r7E9 03 7F 02 11",
+            "NO DATA",
+        ] {
+            assert!(decode_recorded_measurements(raw, LivePid::EngineSpeed, 0).is_err());
+        }
+        assert!(decode_recorded_measurements(
+            "7E8 04 42 0B 00 64",
+            LivePid::ManifoldAbsolutePressure,
+            0
+        )
+        .is_err());
     }
 
     #[test]

@@ -79,6 +79,7 @@ impl DoipLink for TcpStream {
                 Err(error) => return Err(io_error(error)),
             }
         }
+        remaining(deadline)?;
         Ok(())
     }
 
@@ -94,6 +95,7 @@ impl DoipLink for TcpStream {
                 Err(error) => return Err(io_error(error)),
             }
         }
+        remaining(deadline)?;
         Ok(())
     }
 }
@@ -212,7 +214,8 @@ fn is_ecu(address: u16) -> bool {
 
 /// One activated tester session. Any ambiguous failure closes it, so a late
 /// reply can never be attributed to a newer request.
-pub struct DoipClient<L: DoipLink> {
+pub struct DoipClient<L: DoipLink, C = fn() -> Instant> {
+    now: C,
     link: Option<L>,
     version: DoipVersion,
     tester: u16,
@@ -233,7 +236,7 @@ impl DoipClient<TcpStream> {
         let deadline = after(timeouts.control)?;
         let stream =
             TcpStream::connect_timeout(&address, remaining(deadline)?).map_err(io_error)?;
-        Self::activate_by(stream, version, tester, timeouts, deadline)
+        Self::activate_by(stream, version, tester, timeouts, deadline, Instant::now)
     }
 }
 
@@ -247,21 +250,25 @@ impl<L: DoipLink> DoipClient<L> {
         timeouts: DoipTimeouts,
     ) -> Result<Self, DoipError> {
         let deadline = after(timeouts.control)?;
-        Self::activate_by(link, version, tester, timeouts, deadline)
+        Self::activate_by(link, version, tester, timeouts, deadline, Instant::now)
     }
+}
 
+impl<L: DoipLink, C: Fn() -> Instant> DoipClient<L, C> {
     fn activate_by(
         link: L,
         version: DoipVersion,
         tester: u16,
         timeouts: DoipTimeouts,
         deadline: Instant,
+        now: C,
     ) -> Result<Self, DoipError> {
         if !is_tester(tester) {
             return Err(DoipError::InvalidAddress);
         }
         let mut client = Self {
             link: Some(link),
+            now,
             version,
             tester,
             timeouts,
@@ -272,6 +279,7 @@ impl<L: DoipLink> DoipClient<L> {
         if !matches!(payload.len(), 9 | 13) || word(&payload, 0) != tester {
             return Err(DoipError::Malformed);
         }
+        client.check_deadline(deadline)?;
         match payload[4] {
             0x10 => Ok(client),
             code => Err(DoipError::RoutingRefused(code)),
@@ -298,9 +306,20 @@ impl<L: DoipLink> DoipClient<L> {
         result
     }
 
+    fn check_deadline(&self, deadline: Instant) -> Result<Instant, DoipError> {
+        let now = (self.now)();
+        (now < deadline).then_some(now).ok_or(DoipError::Timeout)
+    }
+
     fn exchange(&mut self, ecu: u16, did: u16) -> Result<Vec<u8>, DoipError> {
-        let total = after(self.timeouts.total)?;
-        let mut deadline = after(self.timeouts.control)?.min(total);
+        let start = (self.now)();
+        let total = start
+            .checked_add(self.timeouts.total)
+            .ok_or(DoipError::Timeout)?;
+        let mut deadline = start
+            .checked_add(self.timeouts.control)
+            .ok_or(DoipError::Timeout)?
+            .min(total);
         let [did_high, did_low] = did.to_be_bytes();
         let mut request = Vec::with_capacity(7);
         request.extend(self.tester.to_be_bytes());
@@ -318,16 +337,25 @@ impl<L: DoipLink> DoipClient<L> {
             {
                 return Err(DoipError::UnexpectedResponse);
             }
+            self.check_deadline(deadline)?;
             match (kind, &payload[4..]) {
                 (DIAGNOSTIC_ACK, [0, ..]) if !acknowledged => {
                     acknowledged = true;
-                    deadline = after(self.timeouts.response)?.min(total);
+                    deadline = self
+                        .check_deadline(deadline)?
+                        .checked_add(self.timeouts.response)
+                        .ok_or(DoipError::Timeout)?
+                        .min(total);
                 }
                 (DIAGNOSTIC_NACK, [code, ..]) if !acknowledged => {
                     return Err(DoipError::DiagnosticRejected(*code));
                 }
                 (DIAGNOSTIC, [0x7f, 0x22, 0x78]) if acknowledged => {
-                    deadline = after(self.timeouts.pending)?.min(total);
+                    deadline = self
+                        .check_deadline(deadline)?
+                        .checked_add(self.timeouts.pending)
+                        .ok_or(DoipError::Timeout)?
+                        .min(total);
                 }
                 (DIAGNOSTIC, [0x7f, 0x22, code]) if acknowledged => {
                     return Err(DoipError::NegativeResponse(*code));
@@ -335,7 +363,9 @@ impl<L: DoipLink> DoipClient<L> {
                 (DIAGNOSTIC, [0x62, high, low, _, ..])
                     if acknowledged && [*high, *low] == [did_high, did_low] =>
                 {
-                    return Ok(payload[4..].to_vec());
+                    let data = payload[4..].to_vec();
+                    self.check_deadline(deadline)?;
+                    return Ok(data);
                 }
                 _ => return Err(DoipError::UnexpectedResponse),
             }
@@ -351,10 +381,13 @@ impl<L: DoipLink> DoipClient<L> {
         message.extend(kind.to_be_bytes());
         message.extend(length.to_be_bytes());
         message.extend(payload);
+        self.check_deadline(deadline)?;
         self.link
             .as_mut()
             .ok_or(DoipError::Closed)?
-            .send(&message, deadline)
+            .send(&message, deadline)?;
+        self.check_deadline(deadline)?;
+        Ok(())
     }
 
     fn expect(&mut self, expected: u16, deadline: Instant) -> Result<Vec<u8>, DoipError> {
@@ -368,11 +401,21 @@ impl<L: DoipLink> DoipClient<L> {
     fn receive(&mut self, deadline: Instant) -> Result<(u16, Vec<u8>), DoipError> {
         for _ in 0..MAX_IGNORED_MESSAGES {
             let mut header = [0; HEADER_BYTES];
-            let link = self.link.as_mut().ok_or(DoipError::Closed)?;
-            link.receive(&mut header, deadline)?;
+
+            self.check_deadline(deadline)?;
+            self.link
+                .as_mut()
+                .ok_or(DoipError::Closed)?
+                .receive(&mut header, deadline)?;
+            self.check_deadline(deadline)?;
             let (kind, length) = parse_header(self.version, &header)?;
             let mut payload = vec![0; length];
-            link.receive(&mut payload, deadline)?;
+            self.check_deadline(deadline)?;
+            self.link
+                .as_mut()
+                .ok_or(DoipError::Closed)?
+                .receive(&mut payload, deadline)?;
+            self.check_deadline(deadline)?;
             match (kind, payload.as_slice()) {
                 (GENERIC_NACK, [code]) => return Err(DoipError::HeaderRejected(*code)),
                 (GENERIC_NACK, _) => return Err(DoipError::Malformed),
@@ -404,6 +447,9 @@ mod tests {
         sent: Vec<Vec<u8>>,
         deadlines: Vec<Instant>,
         dropped: bool,
+        late_send: bool,
+        late_at: Option<usize>,
+        delivery: Option<Instant>,
     }
 
     #[derive(Default)]
@@ -418,7 +464,10 @@ mod tests {
     }
 
     impl DoipLink for FakeLink {
-        fn send(&mut self, bytes: &[u8], _deadline: Instant) -> Result<(), DoipError> {
+        fn send(&mut self, bytes: &[u8], deadline: Instant) -> Result<(), DoipError> {
+            if self.state.borrow().late_send {
+                self.state.borrow_mut().delivery = Some(deadline);
+            }
             self.state.borrow_mut().sent.push(bytes.to_vec());
             Ok(())
         }
@@ -426,6 +475,9 @@ mod tests {
         fn receive(&mut self, buffer: &mut [u8], deadline: Instant) -> Result<(), DoipError> {
             let mut state = self.state.borrow_mut();
             state.deadlines.push(deadline);
+            if state.late_at == Some(state.deadlines.len()) {
+                state.delivery = Some(deadline);
+            }
             for byte in buffer {
                 *byte = state.incoming.pop_front().ok_or(DoipError::Timeout)?;
             }
@@ -458,6 +510,71 @@ mod tests {
         let mut all = vec![message(ROUTING_RESPONSE, &ACTIVE)];
         all.extend_from_slice(messages);
         activate(&all).unwrap()
+    }
+
+    #[test]
+    fn late_send_stops_before_reading() {
+        let link = FakeLink::default();
+        let state = link.state.clone();
+        state.borrow_mut().late_send = true;
+        let start = Instant::now();
+        let timeouts = DoipTimeouts::default();
+        let result = DoipClient::activate_by(
+            link,
+            DoipVersion::Iso2012,
+            TESTER,
+            timeouts,
+            start + timeouts.control,
+            || state.borrow().delivery.unwrap_or(start),
+        );
+        assert!(matches!(result, Err(DoipError::Timeout)));
+        assert!(state.borrow().dropped);
+        assert!(state.borrow().deadlines.is_empty());
+    }
+
+    #[test]
+    fn late_delivery_cannot_renew_or_publish_an_exchange() {
+        for late_at in 1..=8 {
+            let link = FakeLink::default();
+            let state = Rc::clone(&link.state);
+            state.borrow_mut().late_at = Some(late_at);
+            state.borrow_mut().incoming = [
+                message(ROUTING_RESPONSE, &ACTIVE),
+                from_ecu(DIAGNOSTIC_ACK, &[0]),
+                from_ecu(DIAGNOSTIC, &[0x7f, 0x22, 0x78]),
+                from_ecu(DIAGNOSTIC, &[0x62, 0x12, 0x34, 1]),
+            ]
+            .concat()
+            .into();
+            let start = Instant::now();
+            let timeouts = DoipTimeouts::default();
+            let now = || state.borrow().delivery.unwrap_or(start);
+            let result = DoipClient::activate_by(
+                link,
+                DoipVersion::Iso2012,
+                TESTER,
+                timeouts,
+                start + timeouts.control,
+                now,
+            );
+            if late_at <= 2 {
+                assert!(matches!(result, Err(DoipError::Timeout)));
+            } else {
+                let mut client = result.unwrap();
+                assert!(matches!(
+                    client.read_data(ECU, 0x1234),
+                    Err(DoipError::Timeout)
+                ));
+                assert!(matches!(
+                    client.read_data(ECU, 0x1234),
+                    Err(DoipError::Closed)
+                ));
+            }
+            let trace = state.borrow();
+            assert!(trace.dropped);
+            assert_eq!(trace.sent.len(), if late_at <= 2 { 1 } else { 2 });
+            assert_eq!(trace.deadlines.len(), late_at);
+        }
     }
 
     #[test]

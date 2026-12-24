@@ -1,7 +1,7 @@
 const { listen, emit } = window.__TAURI__.event;
 const { save } = window.__TAURI__.dialog;
-const { writeFile, removeFile } = window.__TAURI__.fs;
-const { appWindow } = window.__TAURI__.window;
+const { writeTextFile } = window.__TAURI__.fs;
+import { saveJsonExport } from "./json-export.mjs";
 
 import {
   exportDtcs,
@@ -15,7 +15,8 @@ import {
 
 import { saveUnitPreference } from "./settings.js";
 import { getReadinessSnapshot, getReadinessSnapshotGuard } from "./readiness-state.mjs";
-import { requestDtcScan } from "./dtc-session.mjs";
+import { serializeLegacyPreferences } from "./legacy-preferences-export.mjs";
+import { requestReadiness } from "./dtc-session.mjs";
 
 // ELM connection
 // Changes when connection-status is fired
@@ -127,21 +128,7 @@ connectButton.addEventListener("click", async () => {
 
 disconnectButton.addEventListener("click", disconnectElm);
 
-const dtcScanButton = document.getElementById("dtc-scan-button");
-dtcScanButton.addEventListener("click", async () => {
-  if (!window.connected) return;
-  try {
-    if (await requestDtcScan(emit)) {
-      addNotification("TROUBLE CODES", "Requested a diagnostic trouble code scan.");
-    }
-  } catch (error) {
-    addNotification("DIAGNOSTIC REQUEST FAILED", "Could not request trouble codes.");
-    console.error("DTC request failed", error);
-  }
-});
-
 const dtcLogButton = document.getElementById("dtc-log-file");
-const dtcList = document.getElementById("dtc-list");
 dtcLogButton.addEventListener("click", () => exportDtcs(false));
 
 const logFileButton = document.getElementById("log-file-button");
@@ -164,8 +151,12 @@ logFileButton.addEventListener("click", async () => {
 const imTestRefreshButton = document.getElementById("readiness-test-refresh");
 const imTestExportButton = document.getElementById("readiness-test-export");
 
-imTestRefreshButton.addEventListener("click", () => {
-  emit("get-readiness-tests");
+imTestRefreshButton.addEventListener("click", async () => {
+  try {
+    await requestReadiness(emit);
+  } catch {
+    addNotification("DIAGNOSTIC REQUEST FAILED", "Could not request readiness tests.");
+  }
 });
 
 imTestExportButton.addEventListener("click", async () => {
@@ -177,16 +168,15 @@ imTestExportButton.addEventListener("click", async () => {
   }
 
   try {
-    const path = await save({
-      title: "Save as JSON",
+    await saveJsonExport({
+      data: totalJSON,
       defaultPath: "readiness_tests.json",
-      filters: [{ name: "JSON", extensions: ["json"] }],
+      save,
+      writeTextFile,
+      isCurrent: () => window.connected && isSnapshotCurrent(),
     });
-    if (!path || !window.connected || !isSnapshotCurrent()) return;
-    await writeFile({ path, contents: JSON.stringify(totalJSON, null, 2) });
-  } catch (error) {
+  } catch {
     addNotification("EXPORT FAILED", "Could not save readiness tests.");
-    console.error("JSON export failed", error);
   }
 });
 
@@ -194,43 +184,68 @@ const vinExportButton = document.getElementById("vin-export");
 const vinDetails = document.getElementById("vin-container");
 
 vinExportButton.addEventListener("click", async () => {
-  let vinObj = {};
-  vinDetails.childNodes.forEach((card) => {
-    if (card.nodeType == 1) {
-      const key = card
-        .querySelector("h3")
-        .textContent.replaceAll(" ", "_")
-        .toLowerCase();
-      const value = card.querySelector(".value").textContent.trim();
-      vinObj[key] = value;
-    }
-  });
-
-  const path = await save({
-    title: "Save as JSON",
-    defaultPath: "vin_details.json",
-    filters: [{ name: "JSON", extensions: ["json"] }],
-  });
-
-  if (!path) {
-    return;
+  const rows = Array.from(vinDetails.childNodes).filter((card) => card.nodeType === 1);
+  if (vinExportButton.disabled || rows.length === 0) return;
+  const isCurrent = () => {
+    const current = Array.from(vinDetails.childNodes).filter((card) => card.nodeType === 1);
+    return !vinExportButton.disabled && current.length === rows.length &&
+      current.every((card, index) => card === rows[index]);
+  };
+  const vinObj = Object.create(null);
+  for (const card of rows) {
+    const key = card.querySelector("h3")?.textContent.replaceAll(" ", "_").toLowerCase();
+    const value = card.querySelector(".value")?.textContent.trim();
+    if (!key || !value) return;
+    vinObj[key] = value;
   }
+  if (!vinObj.vin) return;
 
-  await writeFile({ path, contents: JSON.stringify(vinObj, null, 2) });
+  try {
+    await saveJsonExport({
+      data: vinObj,
+      defaultPath: "vin_details.json",
+      save,
+      writeTextFile,
+      isCurrent,
+    });
+  } catch {
+    addNotification("EXPORT FAILED", "Could not save VIN details.");
+  }
 });
 
-// appWindow.listen("tauri://close-requested", async () => {
-//   // check if delete logs on exit setting is set
-//   if (window.deleteLogsOnExit && window.logFilePath) {
-//     try {
-//       removeFile(window.logFilePath);
-//     } catch (err) {
-//       console.error("Error when trying to delete log:", err);
-//     }
-//   }
+const legacyPreferencesExportButton = document.getElementById("legacy-preferences-export");
+const legacyPreferencesExportStatus = document.getElementById("legacy-preferences-export-status");
 
-//   await appWindow.close();
-// });
+legacyPreferencesExportButton.addEventListener("click", async () => {
+  if (legacyPreferencesExportButton.disabled) return;
+  legacyPreferencesExportButton.disabled = true;
+  legacyPreferencesExportStatus.textContent = "Preparing the allowlisted settings export…";
+  try {
+    const snapshot = localStorage.getItem("userSettings");
+    const isCurrent = () => localStorage.getItem("userSettings") === snapshot;
+    const saved = await saveJsonExport({
+      data: snapshot,
+      serialize: serializeLegacyPreferences,
+      title: "Export legacy preferences for Slint",
+      defaultPath: "obdium-legacy-preferences.json",
+      save,
+      writeTextFile,
+      isCurrent,
+    });
+    if (!saved) {
+      legacyPreferencesExportStatus.textContent = isCurrent()
+        ? "Export cancelled."
+        : "Settings changed. Start the export again.";
+      return;
+    }
+    legacyPreferencesExportStatus.textContent =
+      "Export complete. The file contains saved connection settings and preferences, but no VIN, logs, or recordings.";
+  } catch {
+    legacyPreferencesExportStatus.textContent = "Could not export legacy preferences.";
+  } finally {
+    legacyPreferencesExportButton.disabled = false;
+  }
+});
 
 const input = document.getElementById("terminal-input");
 

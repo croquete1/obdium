@@ -1,0 +1,5 @@
+# Apresentação idempotente do catálogo de PID — 2026-11-30
+
+[English](2026-11-30-pid-catalog-idempotent-render.md)
+
+F03.03/F03.07/F07.06 parciais. A conclusão de #62 e um pedido explícito get-pids podem publicar catálogos idênticos. #61 reconstruía as linhas do catálogo e emitia uma notificação de cada vez, perdendo o estado expandido e repetindo trabalho nas opções dos gráficos. Validar primeiro cada lote, comparar os campos de apresentação por ordem e ignorar registos válidos idênticos na ligação observada. Invalidar perante dados malformados ou vazios e ao ligar ou desligar. Preservar linhas personalizadas. A regressão exercita o recetor real com duplicados, alterações sem mudança de contagem, dados malformados, vazios e após nova ligação. Sem novas consultas ou alterações aos dados de eventos, à responsabilidade pela seleção dos gráficos ou às operações no veículo. Os eventos antigos em fila após restabelecer a ligação são um problema separado. Sem evidência nativa ou de hardware ou medições de tempos da interface. Coordenar a sobreposição em events.js e nos dados de teste com #48, bloqueado. Verificações remotas pendentes.
