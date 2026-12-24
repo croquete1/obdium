@@ -1,5 +1,7 @@
 # AUTO-023 — Legacy replay input integrity
 
+[Português (Portugal)](2026-12-03-auto-023-legacy-replay.pt-PT.md)
+
 IN_PROGRESS, F08/F22.04/F22.05, #26/#33. Base b661da99.
 No replay-time writes or played-flag resets. Bound legacy recording reads
 to 16 MiB plus one sentinel byte. Match exact request and explicit type;

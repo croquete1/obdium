@@ -1,5 +1,7 @@
 # Evaluate a format prerequisite for the desktop CI matrix (F01.03)
 
+[Português (Portugal)](2026-11-30-desktop-format-first-candidate.pt-PT.md)
+
 Status: candidate in [PR #77](https://github.com/croquete1/obdium/pull/77), based on main ddc48a2. Not integrated. See [F01.03 issue #27](https://github.com/croquete1/obdium/issues/27) and [macOS incident #71](https://github.com/croquete1/obdium/issues/71).
 
 ## Cause and design

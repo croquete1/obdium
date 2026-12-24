@@ -1,5 +1,7 @@
 # DTC request and session correlation — 2026-12-16
 
+[Português (Portugal)](2026-12-16-dtc-session-correlation.pt-PT.md)
+
 Part of #21 (F03.03 / BUG-010/014). Previously an idempotent queued scan captured its transport only when the worker executed and the event carried no identity. A replacement connection could receive a queued scan or the UI could accept a delayed result from the previous connection.
 
 Allocate a monotonic backend session identity under the active-slot lock and attach it to connection events. Validate and capture the requested owner before placing a scan in a bounded context coalescer. The worker checks that owner before transport I/O and publication. Correlate responses with the UI's latest explicit opaque request identity; ignore older connection notifications, stale results and duplicate deliveries. The 500 ms UI delay and 1 s worker delay were removed; no additional diagnostic commands, privileges or dependencies were introduced. Identifiers are correlation, not authorization. Tests cover invalid identity, replacement, cancellation of a dispatch, coalescence and typed envelope serialization. An in-flight operating-system read is not interruptible here; request acknowledgement/deadline, other event consumers and physical validation remain separate. Existing #48/#70 export/presentation safeguards need reconciliation before integration. Revert the PR to roll back.

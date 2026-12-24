@@ -10,6 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 HELPER = "scripts/ci/check-tracked-output.sh"
+IDENTITY = "scripts/ci/check-checkout-identity.sh"
 WORKFLOWS = {
     "ci.yml": "Check tracked changes",
     "core-probe.yml": "Verify tracked manifests unchanged",
@@ -33,6 +34,7 @@ class TrackedOutputTests(unittest.TestCase):
         self.write(".gitignore", "target/\n")
         (self.root / HELPER).parent.mkdir(parents=True)
         shutil.copyfile(ROOT / HELPER, self.root / HELPER)
+        shutil.copyfile(ROOT / IDENTITY, self.root / IDENTITY)
         self.git("add", ".")
         self.git("-c", "user.name=CI fixture", "-c", "user.email=ci@example.invalid", "commit", "-qm", "baseline")
         self.expected_sha = subprocess.check_output(
@@ -88,6 +90,9 @@ class TrackedOutputTests(unittest.TestCase):
             with self.subTest(workflow=filename):
                 workflow = (ROOT / ".github/workflows" / filename).read_text(encoding="utf-8")
                 self.assertEqual(workflow.count(f"      - '{HELPER}'"), expected)
+                self.assertEqual(workflow.count(f"      - '{IDENTITY}'"), expected)
+                for event in ("pull_request", "push"):
+                    self.assertIn(IDENTITY, self.workflow_paths(filename, event))
 
     def workflow_paths(self, filename, event):
         workflow = (ROOT / ".github/workflows" / filename).read_text(encoding="utf-8")
@@ -251,6 +256,10 @@ class TrackedOutputTests(unittest.TestCase):
                 output, index, worktree = self.capture_schema_drift(filename)
                 self.assertEqual((output, index, worktree), ("", "", ""))
         self.assert_rejected("frontend/index.html")
+
+    def test_missing_identity_helper_fails_closed(self):
+        (self.root / IDENTITY).unlink()
+        self.assert_rejected("check-checkout-identity.sh")
 
     def test_lockfile_drift_fails(self):
         self.write("backend/Cargo.lock", "changed\n")

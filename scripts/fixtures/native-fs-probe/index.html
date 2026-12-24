@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Disposable native filesystem probe</title>
+<body><p>Synthetic CI fixture, no vehicle access.</p>
+<script type="module">
+import { saveJsonExport } from "./json-export.mjs";
+
+const { invoke } = window.__TAURI__.core;
+const { writeTextFile, remove } = window.__TAURI__.fs;
+const { BaseDirectory } = window.__TAURI__.path;
+const { save } = window.__TAURI__.dialog;
+const opts = { baseDir: BaseDirectory.AppData };
+async function denied(label, action) {
+  let rejected = false;
+  try {
+    await action();
+  } catch (error) {
+    rejected = true;
+    // A missing function or bad argument is not proof of ACL enforcement.
+    const message = String(error).toLowerCase();
+    if (!/not allowed|not permitted|denied|forbidden|scope|permission/.test(message)) {
+      throw new Error(label + ": not a permission rejection: " + message);
+    }
+  }
+  if (!rejected) throw new Error(label + ": unexpected permission");
+  console.log("Permission rejection confirmed: " + label);
+}
+try {
+  if (typeof writeTextFile !== "function" || typeof remove !== "function") {
+    throw new Error("Global filesystem API missing");
+  }
+  const paths = await invoke("probe_paths");
+  await denied("unselected external path", () => writeTextFile(paths.unrelated, "forbidden"));
+  await denied("unselected app-data sibling", () => writeTextFile("unselected.json", "forbidden", opts));
+  await denied("selected path before grant / after restart", () => writeTextFile(paths.selected, "forbidden"));
+  if (paths.phase === "initial") {
+    if (!await saveJsonExport({
+      data: { source: "synthetic — automático" }, defaultPath: "dtc_log.json",
+      automatic: true, appDataBaseDir: BaseDirectory.AppData, writeTextFile,
+    })) throw new Error("Automatic export did not complete");
+    if (!await saveJsonExport({
+      data: { source: "synthetic — manual" }, defaultPath: "selected.json", writeTextFile,
+      save: async () => { await invoke("grant_selected"); return paths.selected; },
+    })) throw new Error("Dynamic scope export did not complete");
+    await denied("remove granted synthetic file", () => remove(paths.selected));
+    await denied("unselected external path after grant", () => writeTextFile(paths.unrelated, "forbidden"));
+  }
+  if (["dialog", "cancel", "stale"].includes(paths.phase)) {
+    // Real native picker: do not call the synthetic grant command.
+    const defaultPath = paths.phase === "dialog" ? paths.dialog_selected :
+      paths.phase === "cancel" ? paths.dialog_cancelled : paths.dialog_stale;
+    await denied("dialog target before picker", () => writeTextFile(defaultPath, "forbidden"));
+    let pickerResult;
+    let snapshotCurrent = true;
+    const written = await saveJsonExport({
+      data: { source: "synthetic — native dialog" }, defaultPath, writeTextFile,
+      save: async (options) => {
+        // Start a real picker while the snapshot is still valid. Invalidate
+        // the stale fixture before the pending selection can be consumed.
+        const pending = save(options);
+        if (paths.phase === "stale") snapshotCurrent = false;
+        pickerResult = await pending;
+        return pickerResult;
+      },
+      isCurrent: () => snapshotCurrent,
+    });
+    if (paths.phase === "dialog" && (!written || !pickerResult)) {
+      throw new Error("Real native picker failed to authorize export");
+    }
+    if (paths.phase === "cancel" && (written || pickerResult !== null)) {
+      throw new Error("Real native cancellation failed");
+    }
+    if (paths.phase === "stale" && (written || !pickerResult)) {
+      throw new Error("Stale snapshot was not blocked after a real selection");
+    }
+    if (paths.phase !== "cancel") {
+      // Require the actual picker result to name the intended synthetic file.
+      // Windows separators and drive letter casing can differ; never resolve
+      // or normalize away path segments that could conceal a different file.
+      const canonicalSeparators = (path) => path.replaceAll("\\", "/")
+        .replace(/^[A-Z]:/, (drive) => drive.toLowerCase());
+      if (typeof pickerResult !== "string" ||
+          canonicalSeparators(pickerResult) !== canonicalSeparators(defaultPath)) {
+        throw new Error("Native picker did not select the intended fixture path");
+      }
+    }
+    if (paths.phase === "dialog") {
+      await denied("remove real picker selection", () => remove(paths.dialog_selected));
+      await denied("unrelated external path after real picker", () => writeTextFile(paths.unrelated, "forbidden"));
+      await denied("app-data sibling after real picker", () => writeTextFile("unselected.json", "forbidden", opts));
+    }
+    if (paths.phase === "cancel") {
+      await denied("cancelled picker target", () => writeTextFile(paths.dialog_cancelled, "forbidden"));
+    }
+  }
+  if (paths.phase === "dialog-restart") {
+    await denied("real picker selection after restart",
+      () => writeTextFile(paths.dialog_selected, "forbidden"));
+  }
+  await invoke("probe_finish", { passed: true, message: "" });
+} catch (error) {
+  await invoke("probe_finish", { passed: false, message: String(error) });
+}
+</script>
+</body>
+</html>

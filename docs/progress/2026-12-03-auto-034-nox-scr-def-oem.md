@@ -1,5 +1,7 @@
 # AUTO-034 — NOx, SCR history, DEF sensor and OEM particulate evidence
 
+[Português (Portugal)](2026-12-03-auto-034-nox-scr-def-oem.pt-PT.md)
+
 2026-12-03. IN_PROGRESS. F03.08/F05.01, #21/#23/#24/#26/#33.
 Continuation of AUTO-033 on existing #149, parent 6da16e0a.
 No new PR or dependency. Existing six decoder regressions retained.

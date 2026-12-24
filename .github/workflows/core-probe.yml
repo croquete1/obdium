@@ -2,12 +2,14 @@ name: Headless core probe
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited]
     paths:
       - 'backend/core/**'
       - 'backend/src/**'
       - 'backend/Cargo.*'
       - '.github/workflows/core-probe.yml'
       - 'scripts/ci/check-tracked-output.sh'
+      - 'scripts/ci/check-checkout-identity.sh'
       - 'scripts/ci/apt-install.sh'
       - 'scripts/check-native-deps.sh'
       - 'scripts/tests/test-native-deps.sh'
@@ -21,6 +23,7 @@ on:
       - 'backend/Cargo.*'
       - '.github/workflows/core-probe.yml'
       - 'scripts/ci/check-tracked-output.sh'
+      - 'scripts/ci/check-checkout-identity.sh'
       - 'scripts/ci/apt-install.sh'
       - 'scripts/check-native-deps.sh'
       - 'scripts/tests/test-native-deps.sh'
@@ -33,6 +36,7 @@ permissions:
 
 jobs:
   format:
+    if: github.event.action != 'edited' || github.event.changes.base.ref != null
     name: Core probe / format
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -80,6 +84,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   core:
+    if: github.event.action != 'edited' || github.event.changes.base.ref != null
     name: Core probe / ${{ matrix.os }}
     needs: format
     runs-on: ${{ matrix.os }}

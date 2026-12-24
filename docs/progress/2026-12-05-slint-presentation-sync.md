@@ -1,5 +1,7 @@
 # PR #88: Slint presentation synchronization
 
+[Português (Portugal)](2026-12-05-slint-presentation-sync.pt-PT.md)
+
 **Date:** 5 December 2026; **State:** IN_PROGRESS, not integrated into `main`.
 
 PR #88 branch `feat/native-diagnostic-presentation` was synchronized with the current PR #83 head `6ea9f848a3495353a351344ade9fecd65ee36dbf` by normal merge `4ded9ffea8f9c8585adee6d53c99334d66c33bd3`. Its diff against that parent remains ten presentation, accessibility and offline worker-smoke paths. No hardware or vehicle was used.

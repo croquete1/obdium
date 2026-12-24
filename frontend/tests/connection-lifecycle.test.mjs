@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { createTrackerRegistry, runConnectionQueries } from "../scripts/connection-lifecycle.mjs";
+import { validateDtcScan, describeDtcScan } from "../scripts/dtc-scan.mjs";
 import { createDtcSessionGuard } from "../scripts/dtc-session.mjs";
 
 test("a late listener registration is disposed and cannot replace its successor", () => {
@@ -70,6 +71,7 @@ test("connection invalidation before first delay blocks both queries", async () 
   const events = [];
   let current = true;
   await runConnectionQueries({
+    readiness: activeReadiness(),
     isCurrent: () => current,
     delay: async () => { current = false; },
     emit: (event) => events.push(event),
@@ -82,6 +84,7 @@ test("connection invalidation between queries blocks the second query", async ()
   const events = [];
   let current = true;
   await runConnectionQueries({
+    readiness: activeReadiness(),
     isCurrent: () => current,
     delay: async (ms) => { if (ms === 2000) current = false; },
     emit: (event) => events.push(event),
@@ -90,13 +93,25 @@ test("connection invalidation between queries blocks the second query", async ()
   assert.deepEqual(events, ["get-pids"]);
 });
 
+function activeReadiness() {
+  const session = createDtcSessionGuard(undefined, () => "1".repeat(32));
+  session.observe({ connected: true, sessionId: "7" });
+  return session.readiness;
+}
+
 test("current connection dispatches both queries after original delays", async () => {
   const events = [];
   const delays = [];
   await runConnectionQueries({
+    readiness: activeReadiness(),
     isCurrent: () => true,
     delay: async (ms) => { delays.push(ms); },
-    emit: (event) => events.push(event),
+    emit: (event, request) => {
+      if (event === "get-readiness-tests") {
+        assert.deepEqual(request, { sessionId: "7", requestId: "1".repeat(32) });
+      }
+      events.push(event);
+    },
     firstDelay: 7000,
   });
   assert.deepEqual(delays, [7000, 2000]);
@@ -106,6 +121,7 @@ test("current connection dispatches both queries after original delays", async (
 test("failed first dispatch propagates and does not send readiness request", async () => {
   const events = [];
   await assert.rejects(runConnectionQueries({
+    readiness: activeReadiness(),
     isCurrent: () => true,
     delay: async () => {},
     emit: async (event) => {
@@ -122,6 +138,7 @@ test("invalidation during in-flight dispatch prevents follow-up delay and reques
   const delays = [];
   let current = true;
   await runConnectionQueries({
+    readiness: activeReadiness(),
     isCurrent: () => current,
     delay: async (ms) => { delays.push(ms); },
     emit: async (event) => {
@@ -138,6 +155,7 @@ test("invalidation during in-flight dispatch prevents follow-up delay and reques
 test("failure of readiness dispatch is observed by caller", async () => {
   const events = [];
   await assert.rejects(runConnectionQueries({
+    readiness: activeReadiness(),
     isCurrent: () => true,
     delay: async () => {},
     emit: async (event) => {
@@ -629,4 +647,90 @@ test("actual connection status clears catalog on both transitions", () => {
   const source = readFileSync(new URL("../scripts/events.js", import.meta.url), "utf8");
   assert.match(source, /window\.connected = true;[\s\S]*?clearPidCatalog\(\);\s*const generation/);
   assert.match(source, /window\.connected = false;[\s\S]*?clearPidCatalog\(\);\s*connectionGeneration\+\+/);
+});
+
+test("DTC display resets on both observed connection transitions", () => {
+  const source = readFileSync(new URL("../scripts/events.js", import.meta.url), "utf8");
+  assert.match(source, /window\.connected = true;[\s\S]*?clearDtcDisplay\(\);\s*clearPidCatalog\(\);/);
+  assert.match(source, /window\.connected = false;[\s\S]*?clearDtcDisplay\(\);\s*clearPidCatalog\(\);/);
+});
+
+test("typed DTC rendering failure invalidates the previous batch and permits recovery", () => {
+  const source = readFileSync(new URL("../scripts/events.js", import.meta.url), "utf8");
+  const helper = source.indexOf("function clearDtcDisplay()");
+  const helperEnd = source.indexOf('listen("connection-status"', helper);
+  const start = source.indexOf('const dtcList = document.getElementById("dtc-list")');
+  const end = source.indexOf("const serialPortMenu", start);
+  assert.ok(helper >= 0 && helperEnd > helper && start >= 0 && end > start);
+  const rows = [];
+  const header = { textContent: "" };
+  const list = {
+    replaceChildren(...next) { rows.splice(0, rows.length, ...next); },
+  };
+  const exports = [];
+  const errors = [];
+  const notices = [];
+  const failure = new Error("synthetic row construction failure");
+  let created = 0;
+  let failAt = -1;
+  let sequence = 0;
+  const dtcSession = createDtcSessionGuard(() => (++sequence).toString(16).padStart(32, "0"));
+  dtcSession.observe({ connected: true, sessionId: "1" });
+  let handler;
+  function deliver(scan) {
+    handler({ payload: { ...scan, ...dtcSession.begin() } });
+  }
+  runInNewContext(source.slice(helper, helperEnd) + "\n" + source.slice(start, end), {
+    window: { connected: true, autoSaveCodes: true },
+    dtcSession, validateDtcScan, describeDtcScan,
+    document: {
+      getElementById: id => id === "dtc-list" ? list : header,
+      createElement() {
+        if (++created === failAt) throw failure;
+        const fields = Object.fromEntries(["category", "name", "location", "description"]
+          .map(key => ["#dtc-" + key, { textContent: "" }]));
+        return { innerHTML: "", querySelector: key => fields[key] };
+      },
+    },
+    listen(name, callback) {
+      assert.equal(name, "update-dtcs");
+      handler = callback;
+    },
+    exportDtcs: auto => exports.push(auto),
+    addNotification: (...args) => notices.push(args),
+    console: { error: (...args) => errors.push(args) },
+  });
+  const code = { name: "P0123", category: "P", location: "Powertrain",
+    description: "fixture", status: "confirmed", ecu: "7E8" };
+  const services = ["confirmed", "pending", "permanent"].map(service =>
+    ({ service, outcome: "read", ecus: 1, detail: "" }));
+  const payload = { codes: [code, { ...code, name: "P0124" }], services };
+
+  deliver({ codes: [code], services });
+  assert.equal(rows.length, 1);
+  assert.deepEqual(exports, [true]);
+
+  // A failure in the second row must invalidate even an older valid snapshot.
+  failAt = created + 2;
+  assert.doesNotThrow(() => deliver(payload));
+  assert.equal(rows.length, 0);
+  assert.equal(header.textContent, "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)");
+  assert.deepEqual(exports, [true]);
+  assert.equal(errors.length, 1);
+  assert.deepEqual(errors[0], ["DTC display failed"]);
+  assert.deepEqual(notices.at(-1), ["TROUBLE CODES", "Could not display the trouble code result."]);
+
+  failAt = -1;
+  deliver(payload);
+  assert.equal(rows.length, 2);
+  assert.equal(header.textContent, "DIAGNOSTIC TROUBLE CODES (2)");
+  assert.equal(rows[1].querySelector("#dtc-location").textContent, "Powertrain · ECU 7E8");
+  assert.deepEqual(exports, [true, true]);
+
+  // Verified absence is displayable but must not overwrite an existing log.
+  deliver({ codes: [], services });
+  assert.equal(rows.length, 0);
+  assert.equal(header.textContent, "DIAGNOSTIC TROUBLE CODES (0 — NONE REPORTED; ECUS: 03=1, 07=1, 0A=1)");
+  assert.deepEqual(exports, [true, true]);
+  assert.equal(errors.length, 1);
 });

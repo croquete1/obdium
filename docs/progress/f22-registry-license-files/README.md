@@ -1,5 +1,7 @@
 # F22 registry licence recovery — 2026-12-06
 
+[Português (Portugal)](README.pt-PT.md)
+
 Status: REVIEW, partial evidence; not release approval. Source HEAD `bf754b27c6c364fb3fba6a2a421f136322ec947f`. Native workflow [47658363521](https://github.com/croquete1/obdium/actions/runs/47658363521), Linux job 146110082292 and Windows job 146110082312, both successful, 22 inventory tests per platform. All seven workflows passed. 553/553 locked packages resolved with declared licences; 64 were flagged by the root-level licence search. For the 62 registry packages, actual cached archive SHA-256 matched Cargo.lock on both platforms. 59 have clean VCS hints, one dirty/unknown VCS (skia-bindings), two missing VCS (winapi GNU support crates). The two local packages use the repository root GPLv3 LICENSE. See [provenance.json](provenance.json) for the 64 flagged rows, extracted from the two matching job outputs (target graph roles may differ). No original registry archive is copied here.
 
 ## Eleven priority external packages
