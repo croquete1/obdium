@@ -1,5 +1,7 @@
 # Verify raw stacked branch ancestry before starting dependent work
 
+[Português (Portugal)](2026-11-30-stacked-base-preflight.pt-PT.md)
+
 F01.03 / integration issue #29. PR #78 original head 439f458 did not contain the corrected #76 head 5e65f1e, although PR validation could pass against a synthetic merge. PR #80 inherited that raw tree and its Linux window smoke failed at WorkerProbe(1). Non-force syncs d5eb7d9 and 3b1fc8f restored the exact upstream UI blobs without changing either functional diff; both Linux smoke jobs subsequently passed (142203946932 and 142204024477). This validates the restored stack, not a guarantee against all UI timing defects.
 
 Before branching from a dependent PR, synchronize its raw head with its intended upstream base. Resolve current immutable base and head SHAs, use a full checkout, and run:

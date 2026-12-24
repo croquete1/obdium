@@ -2,6 +2,7 @@
 # Run only in an isolated hosted Xvfb session, with synthetic paths.
 set -euo pipefail
 : "${OBDIUM_PROBE_ROOT:?Missing isolated root}"
+[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_OS:-}" == Linux ]]
 app=backend/target/release/obdium
 pid=
 cleanup() {
@@ -21,7 +22,8 @@ for phase in dialog cancel stale dialog-restart; do
     window=
     for attempt in $(seq 1 60); do
       kill -0 "$pid" 2>/dev/null || { echo "Application exited before native picker"; exit 1; }
-      window=$(xdotool search --onlyvisible --name '^Save as JSON$' 2>/dev/null | head -n 1 || true)
+      window=$(xdotool search --onlyvisible --name '^Save as JSON$' 2>/dev/null || true)
+      [[ "$window" != *$'\n'* ]] || { echo "Ambiguous native picker"; exit 1; }
       if [[ -n "$window" ]]; then break; fi
       sleep 0.5
     done

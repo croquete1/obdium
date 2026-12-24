@@ -403,16 +403,17 @@
       </div>
 
       <div id="view-dtcs" class="screen" style="display: none">
-        <div id="dtc-header" class="screen-label">DIAGNOSTIC TROUBLE CODES</div>
+        <div id="dtc-header" class="screen-label" role="status">DIAGNOSTIC TROUBLE CODES</div>
         <div class="connection-details">VIEW DETAILED DTC CODES OR EXPORT TO FILE</div>
         <div class="button-row">
-          <div
+          <button
+            type="button"
             class="btn"
             id="dtc-scan-button"
-            style="background-color: #1f1f1f; width: 105px; margin-top: -5px"
+            style="background-color: #1f1f1f; color: inherit; width: 105px; margin-top: -5px"
           >
             SCAN
-          </div>
+          </button>
           <button
             type="button"
             class="btn"
@@ -423,13 +424,14 @@
           >
             CLEAR
           </button>
-          <div
+          <button
+            type="button"
             class="btn"
             id="dtc-log-file"
-            style="background-color: #1f1f1f; width: 105px; margin-top: -5px"
+            style="background-color: #1f1f1f; color: inherit; width: 105px; margin-top: -5px"
           >
-           EXPORT 
-          </div>
+            EXPORT
+          </button>
         </div>
 
         <p class="connection-details" id="dtc-clear-status">
@@ -741,8 +743,9 @@
           >
             DECODE
           </button>
-          <input class="vin-input" type="text" placeholder="Enter VIN" />
+          <input class="vin-input" type="text" placeholder="Enter VIN" aria-label="VIN" aria-describedby="vin-request-status" />
         </div>
+        <p class="connection-details" id="vin-request-status" role="status">Enter a VIN to begin.</p>
         <div class="grid" id="vin-container"></div>
       </div>
 
@@ -761,6 +764,17 @@
       <div id="settings" class="screen" style="display: none">
         <div id="settings-header" class="screen-label">PREFERENCES</div>
         <div class="connection-details">CONFIGURE SAVED SETTINGS, OPTIONS, AND PREFERENCES</div>
+
+        <section aria-labelledby="legacy-preferences-export-heading">
+          <h2 id="legacy-preferences-export-heading" class="screen-label">SLINT MIGRATION</h2>
+          <p class="connection-details">
+            Export an allowlisted snapshot for explicit import in the Slint preview. It includes saved connection preferences, but no VIN, logs, or recordings. Slint does not auto-connect from imported preferences.
+          </p>
+          <button type="button" class="btn" id="legacy-preferences-export">
+            EXPORT PREFERENCES FOR SLINT
+          </button>
+          <p id="legacy-preferences-export-status" role="status" aria-live="polite"></p>
+        </section>
 
         <div style="display: flex">
           <div>
@@ -942,7 +956,7 @@
             </button>
             <ul class="dropdown-menu" id="dropdown-menu">
               <li data-value="Pascal">PA</li>
-              <li data-value="Kilopascal">KPA</li>
+              <li data-value="KiloPascal">KPA</li>
               <li data-value="PSI">PSI</li>
             </ul>
           </div>

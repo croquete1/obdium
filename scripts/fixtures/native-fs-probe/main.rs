@@ -44,11 +44,23 @@ fn selected() -> Result<PathBuf, String> {
 fn probe_paths() -> Result<Paths, String> {
     Ok(Paths {
         selected: selected()?.to_string_lossy().into_owned(),
-        unrelated: root()?.join("external/unselected.json").to_string_lossy().into_owned(),
+        unrelated: root()?
+            .join("external/unselected.json")
+            .to_string_lossy()
+            .into_owned(),
         phase: phase()?,
-        dialog_selected: root()?.join("external/dialog-selected.json").to_string_lossy().into_owned(),
-        dialog_cancelled: root()?.join("external/dialog-cancelled.json").to_string_lossy().into_owned(),
-        dialog_stale: root()?.join("external/dialog-stale.json").to_string_lossy().into_owned(),
+        dialog_selected: root()?
+            .join("external/dialog-selected.json")
+            .to_string_lossy()
+            .into_owned(),
+        dialog_cancelled: root()?
+            .join("external/dialog-cancelled.json")
+            .to_string_lossy()
+            .into_owned(),
+        dialog_stale: root()?
+            .join("external/dialog-stale.json")
+            .to_string_lossy()
+            .into_owned(),
     })
 }
 
@@ -59,7 +71,9 @@ fn grant_selected(app: AppHandle) -> Result<(), String> {
     if phase()? != "initial" {
         return Err("Grant forbidden after restart".into());
     }
-    app.fs_scope().allow_file(selected()?).map_err(|e| e.to_string())
+    app.fs_scope()
+        .allow_file(selected()?)
+        .map_err(|e| e.to_string())
 }
 
 fn verify_disk(app: &AppHandle) -> Result<(), String> {
@@ -75,9 +89,11 @@ fn verify_disk(app: &AppHandle) -> Result<(), String> {
     }
     let phase = phase()?;
     let external = root()?.join("external");
-    if matches!(phase.as_str(), "dialog" | "cancel" | "stale" | "dialog-restart")
-        && fs::read_to_string(external.join("dialog-selected.json"))
-            .map_err(|e| e.to_string())? != DIALOG_JSON
+    if matches!(
+        phase.as_str(),
+        "dialog" | "cancel" | "stale" | "dialog-restart"
+    ) && fs::read_to_string(external.join("dialog-selected.json")).map_err(|e| e.to_string())?
+        != DIALOG_JSON
     {
         return Err("Native dialog content mismatch".into());
     }
@@ -116,7 +132,11 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_shell::init())
-        .invoke_handler(tauri::generate_handler![probe_paths, grant_selected, probe_finish])
+        .invoke_handler(tauri::generate_handler![
+            probe_paths,
+            grant_selected,
+            probe_finish
+        ])
         .setup(|app| {
             let data = app.path().app_data_dir()?;
             let expected_id = env::var("OBDIUM_PROBE_ID")?;

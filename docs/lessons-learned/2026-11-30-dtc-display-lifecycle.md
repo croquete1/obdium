@@ -1,5 +1,11 @@
 # DTC display lifecycle — 2026-11-30
 
+## 2026-12-24 · F03.03 / F07.06
+
+A new scan invalidates the displayed rows before dispatch. Manual and automatic scans share one pending dispatch per session. A result can arrive before IPC completion, so completion must never overwrite that result or announce a second success. A stale completion cannot release a newer session’s reservation. Replacing a request revokes its previous identity even if issuing a new ID fails. An empty complete scan remains visible and leaves the previous automatic log intact.
+
+Uma nova leitura invalida as linhas anteriores antes do envio e impede que um seletor aberto as grave. A leitura automática e a manual partilham a reserva de envio da sessão. O resultado pode chegar antes da conclusão do envio. Uma confirmação tardia não deve alterar o resultado nem libertar a reserva de outra sessão. Se falhar a criação de um identificador, o pedido anterior continua invalidado. Uma leitura completa sem códigos é apresentada sem sobrescrever o registo automático. A limpeza de avarias permanece indisponível.
+
 F03.03/F07.06 partial. Extract bounded read-only presentation safeguards from blocked aggregates #8/#48 against current main. Clear stale DTC rows/header on both observed connection transitions; reject disconnected and malformed results; legacy empty arrays do not establish absence of codes, so label unverified and suppress automatic export of invalid/empty results. Render all dynamic fields as textContent with existing static layout and IDs; non-permanent does not necessarily mean pending. Valid nonempty autosave behavior preserved; no export implementation, filesystem permissions, clear/write commands, IPC payload changes or new vehicle queries. Existing manual export and request/session correlation after reconnect remain separate. Actual listener DOM-mock regression plus disconnect handler and transition assertions. #68 backend paths disjoint; #8/#48 overlap intentionally requires future reconciliation. No native/hardware or local full test evidence claimed; hosted CI pending. Rollback revert.
 
 ## Reconciliação com o contrato tipado — 16/12/2026

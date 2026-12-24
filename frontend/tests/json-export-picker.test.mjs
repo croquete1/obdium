@@ -57,3 +57,13 @@ test("snapshot invalidated while picker is open never writes and next picker wor
   assert.equal(await pending, false);
   assert.equal(await pickerExport(async () => "/valid.json"), true);
 });
+
+test("unexpected picker values fail without a filesystem call or a retained reservation", async () => {
+  for (const invalid of ["", "  ", 42, ["/chosen/multiple.json"], "bad\0path"]) {
+    await assert.rejects(pickerExport(
+      async () => invalid,
+      () => assert.fail("invalid destination reached the filesystem"),
+    ), /Invalid export destination/);
+  }
+  assert.equal(await pickerExport(async () => "/chosen/current.json"), true);
+});

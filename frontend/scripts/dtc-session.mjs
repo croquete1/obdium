@@ -1,46 +1,21 @@
-// Correlation only: these identifiers are not authorization for vehicle I/O.
-const MAX_SESSION_ID = (1n << 64n) - 1n;
-
-function parseSessionId(value) {
-  if (typeof value !== "string" || !/^[1-9][0-9]{0,19}$/.test(value)) return null;
-  const id = BigInt(value);
-  return id <= MAX_SESSION_ID ? id : null;
-}
-
-const REQUEST_SEQUENCE_KEY = "obdium.dtc-request-sequence";
-
-// The high 64 bits order requests; the low 64 bits remain opaque correlation
-// entropy. Keep the sequence across reloads of this single main WebView.
-// A storage error or corrupt/exhausted counter fails closed, never wraps.
-export function nextDtcRequestId(storage, crypto) {
-  const saved = storage.getItem(REQUEST_SEQUENCE_KEY);
-  const previous = saved === null ? 0n : parseSessionId(saved);
-  if (previous === null || previous === MAX_SESSION_ID) {
-    throw new Error("DTC request sequence is invalid or exhausted");
-  }
-  const next = previous + 1n;
-  const entropy = Array.from(crypto.getRandomValues(new Uint8Array(8)),
-    byte => byte.toString(16).padStart(2, "0")).join("");
-  storage.setItem(REQUEST_SEQUENCE_KEY, next.toString());
-  return next.toString(16).padStart(16, "0") + entropy;
-}
+import {
+  nextDtcRequestId, nextReadinessRequestId, parsePositiveU64 as parseSessionId,
+} from "./request-sequence.mjs";
+export { nextDtcRequestId };
 
 function newRequestId() {
   return nextDtcRequestId(globalThis.sessionStorage, globalThis.crypto);
 }
 
-export function createDtcSessionGuard(makeRequestId = newRequestId) {
+export function createDtcSessionGuard(makeRequestId = newRequestId, makeReadinessId = nextReadinessRequestId) {
   let highest = 0n;
   let active = null;
-  let pending = null;
-  let latest = null;
-  const matches = payload => pending !== null && active !== null &&
-    parseSessionId(payload?.sessionId) === active && payload?.requestId === pending;
+  const activeSessionId = () => active === null ? null : active.toString();
 
   return {
-    activeSessionId() {
-      return active === null ? null : active.toString();
-    },
+    activeSessionId,
+    ...requestChannel(activeSessionId, makeRequestId),
+    readiness: requestChannel(activeSessionId, makeReadinessId),
     observe(status) {
       if (typeof status?.connected !== "boolean") return "ignore";
       const id = parseSessionId(status.sessionId);
@@ -54,51 +29,67 @@ export function createDtcSessionGuard(makeRequestId = newRequestId) {
         if (id === highest) return active === id ? "duplicate" : "ignore";
         highest = id;
         active = id;
-        pending = null;
-        latest = null;
         return "connected";
       }
       if (id === highest && active === null) return "ignore";
       highest = id;
       active = null;
-      pending = null;
-      latest = null;
       return "disconnected";
     },
+  };
+}
+
+// Each operation has its own pending reply. A retired session can never
+// become active again, including reconnects to the same adapter.
+function requestChannel(activeSessionId, makeRequestId) {
+  let latest = null;
+  let pending = false;
+  const isActive = payload => latest !== null && latest.sessionId === activeSessionId() &&
+    payload?.sessionId === latest.sessionId && payload?.requestId === latest.requestId;
+  return {
+    isActive,
     begin() {
-      if (active === null) return null;
+      // Revoke the last result even when entropy or storage is unavailable.
+      pending = false;
+      latest = null;
+      const sessionId = activeSessionId();
+      if (sessionId === null) return null;
       const requestId = makeRequestId();
       if (typeof requestId !== "string" || !/^[a-f0-9]{32}$/.test(requestId)) return null;
       if (requestId === "00000000000000000000000000000000") return null;
-      pending = requestId;
-      latest = requestId;
-      return { sessionId: active.toString(), requestId };
+      pending = true;
+      latest = Object.freeze({ sessionId, requestId });
+      return latest;
     },
     accept(payload) {
-      if (!matches(payload)) return false;
-      pending = null;
+      if (!pending || !isActive(payload)) return false;
+      pending = false;
       return true;
     },
     cancel(request) {
-      if (!matches(request)) return false;
-      pending = null;
+      if (!pending || !isActive(request)) return false;
+      pending = false;
       latest = null;
       return true;
-    },
-    isActive(request) {
-      return active !== null && parseSessionId(request?.sessionId) === active &&
-        request?.requestId === latest;
     },
   };
 }
 
 export const dtcSession = createDtcSessionGuard();
 
-export async function requestDtcScan(emit, guard = dtcSession) {
+export function requestDtcScan(emit, guard = dtcSession) {
+  return requestScan(emit, "get-dtcs", guard);
+}
+
+export function requestReadiness(emit, guard = dtcSession.readiness) {
+  return requestScan(emit, "get-readiness-tests", guard);
+}
+
+async function requestScan(emit, event, guard) {
   const request = guard.begin();
   if (request === null) return false;
   try {
-    await emit("get-dtcs", request);
+    await emit(event, request);
     return guard.isActive(request);
   } catch (error) {
     // Do not let an old dispatch failure cancel or report a newer request.
