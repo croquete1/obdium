@@ -66,7 +66,7 @@ pub enum ReplayError {
     ReplayNotActive,
 }
 
-#[derive(Debug, Error)]
+#[derive(Debug, Clone, Error)]
 pub enum Error {
     #[error("Cannot send an empty or whitespace-only adapter command")]
     EmptyCommand,
@@ -1261,30 +1261,21 @@ impl OBD {
 
     /// Send exactly the requested command. Mode 02 freeze-frame data needs an
     /// explicit frame number and ECU, so live Mode 01 requests are never redirected.
+    /// Inspect [Response::query_error] before consuming or projecting a result.
     pub fn query(&mut self, mut request: Command) -> Response {
-        match self.send_command(&mut request) {
-            Ok(_) => (),
-            Err(err) => {
-                println!(
-                    "{}\tAT: '{}' - PID: '{}' ",
-                    err,
-                    String::from_utf8_lossy(request.get_at()),
-                    String::from_utf8(request.get_pid().to_vec()).unwrap_or_default()
-                );
-                return Response::default();
-            }
-        };
+        if let Err(error) = self.send_command(&mut request) {
+            return Response::with_query_error(error);
+        }
 
-        let response = if self.replay_requests {
-            match self.get_recorded_response(&request) {
-                Ok(response) => response,
-                Err(error) => {
-                    eprintln!("Replay lookup failed: {error}");
-                    Response::with_replay_error(error)
-                }
-            }
+        let result = if self.replay_requests {
+            self.get_recorded_response(&request).map_err(Error::from)
         } else {
-            self.get_pid_response().unwrap_or(Response::no_data())
+            self.get_pid_response()
+        };
+        let response = match result {
+            Ok(response) => response,
+            Err(Error::NoData) => Response::no_data(),
+            Err(error) => return Response::with_query_error(error),
         };
 
         if self.record_requests {
@@ -1585,6 +1576,9 @@ impl OBD {
     ) -> Result<Scalar, Box<dyn std::error::Error>> {
         use evalexpr::*;
 
+        if let Some(error) = response.query_error() {
+            return Err(error.clone().into());
+        }
         if *response.get_payload_size() == 0 {
             return Ok(Scalar::no_data());
         }
@@ -3338,6 +3332,60 @@ mod serial_prompt_tests {
             ));
             assert_eq!(state.lock().unwrap().written, b"010C\r");
         }
+    }
+
+    #[test]
+    fn query_rejects_reset_even_after_valid_data_and_retires_the_probed_session() {
+        for alert in ["ERR94", "LV RESET"] {
+            let (mut obd, state) = pid00_checkpoint_fixture();
+            obd.refresh_current_pid00().unwrap();
+            assert!(obd.current_pid00().is_some());
+            let generation = obd.session_generation();
+            state
+                .lock()
+                .unwrap()
+                .scripted_replies
+                .push_back(format!("7E8 04 41 0C 00 00\r{alert}\r>").into_bytes());
+
+            let result = obd.query(Command::new_pid(b"010C"));
+            assert!(
+                matches!(result.query_error(), Some(Error::AdapterReset(reason)) if *reason == alert)
+            );
+            assert!(result.replay_error().is_none());
+            assert!(result.full_response().is_none());
+            assert!(result.raw_response().is_none());
+            assert!(result.get_payload().is_none());
+            assert!(!obd.is_connected());
+            assert!(obd.current_pid00().is_none());
+            assert_ne!(generation, obd.session_generation());
+            assert!(matches!(
+                obd.query(Command::new_pid(b"010C")).query_error(),
+                Some(Error::NoConnection)
+            ));
+            assert_eq!(state.lock().unwrap().written, b"0100\rAT DPN\r010C\r");
+        }
+    }
+
+    #[test]
+    fn query_separates_adapter_no_data_from_failed_commands_and_equations() {
+        let (mut obd, state) = dtc_fixture(b"NO DATA\r>");
+        let failure = obd.query(Command::new_pid(b"    "));
+        assert!(matches!(failure.query_error(), Some(Error::EmptyCommand)));
+        assert!(failure.raw_response().is_none());
+        let error = obd
+            .calculate_dynamic_equation("A", "rpm", &failure)
+            .unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<Error>(),
+            Some(Error::EmptyCommand)
+        ));
+        assert!(state.lock().unwrap().written.is_empty());
+
+        let absence = obd.query(Command::new_pid(b"010C"));
+        assert!(absence.query_error().is_none());
+        assert_eq!(absence.raw_response().as_deref(), Some("NO DATA"));
+        assert!(obd.is_connected());
+        assert_eq!(state.lock().unwrap().written, b"010C\r");
     }
 
     #[test]
