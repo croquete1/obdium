@@ -35,3 +35,7 @@ hosted preflight and full CI, keep draft pending review. No local
 RED/GREEN, physical tests or merge. Native carry-forward and session/
 source correlation remain pending. PID 73 exhaust pressure separate.
 Rollback: revert functional commit.
+
+## Adapter status on 24 December 2026
+
+The decoder enforces the 64 KiB limit before removing complete SEARCHING... lines. It distinguishes NO DATA from connection failures, BUFFER FULL and ISO-TP errors. Exhaustive matches on the public error type must handle the new Adapter variant. The regression failed before the change and passed afterwards. Transport operations are unchanged.
