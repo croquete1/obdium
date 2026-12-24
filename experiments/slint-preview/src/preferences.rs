@@ -3,7 +3,10 @@
 //! This module never connects an adapter or performs a diagnostic operation.
 
 use obdium::scalar::{Unit, UnitPreferences};
-use serde::{Deserialize, Serialize};
+use serde::de::{
+    value::MapAccessDeserializer, DeserializeOwned, IntoDeserializer, MapAccess, Visitor,
+};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -58,6 +61,7 @@ impl std::error::Error for PreferencesError {}
 pub(crate) struct ExportedPreferences {
     format: String,
     version: u32,
+    #[serde(deserialize_with = "named_fields")]
     settings: LegacyPreferences,
 }
 
@@ -68,9 +72,11 @@ pub(crate) struct LegacyPreferences {
     auto_check_codes: bool,
     auto_connect: bool,
     hide_notifications: bool,
+    #[serde(deserialize_with = "named_fields")]
     connection_config: LegacyConnectionConfig,
     show_partial_vin: bool,
     delete_logs_on_exit: bool,
+    #[serde(deserialize_with = "named_fields")]
     unit_preferences: LegacyUnitPreferences,
 }
 
@@ -85,11 +91,17 @@ struct LegacyConnectionConfig {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct LegacyUnitPreferences {
+    #[serde(deserialize_with = "string_choice")]
     speed: LegacySpeedUnit,
+    #[serde(deserialize_with = "string_choice")]
     distance: LegacyDistanceUnit,
+    #[serde(deserialize_with = "string_choice")]
     temperature: LegacyTemperatureUnit,
+    #[serde(deserialize_with = "string_choice")]
     torque: LegacyTorqueUnit,
+    #[serde(deserialize_with = "string_choice")]
     pressure: LegacyPressureUnit,
+    #[serde(deserialize_with = "string_choice")]
     flow_rate: LegacyFlowRateUnit,
 }
 
@@ -134,18 +146,49 @@ enum LegacyFlowRateUnit {
     GallonsPerHour,
 }
 
+// Serde also accepts positional structs and externally tagged unit variants.
+// The versioned JSON files require named objects and plain string choices.
+fn named_fields<'de, D: Deserializer<'de>, T: Deserialize<'de>>(input: D) -> Result<T, D::Error> {
+    struct Object<T>(std::marker::PhantomData<T>);
+
+    impl<'de, T: Deserialize<'de>> Visitor<'de> for Object<T> {
+        type Value = T;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a JSON object")
+        }
+
+        fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<T, M::Error> {
+            T::deserialize(MapAccessDeserializer::new(map))
+        }
+    }
+
+    input.deserialize_map(Object(std::marker::PhantomData))
+}
+
+fn string_choice<'de, D: Deserializer<'de>, T: Deserialize<'de>>(input: D) -> Result<T, D::Error> {
+    T::deserialize(String::deserialize(input)?.into_deserializer())
+}
+
+fn parse_document<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, PreferencesError> {
+    if bytes.len() as u64 > MAX_PREFERENCES_BYTES {
+        return Err(PreferencesError::TooLarge);
+    }
+    let mut input = serde_json::Deserializer::from_slice(bytes);
+    let value = named_fields(&mut input).map_err(|error| {
+        if error.classify() == serde_json::error::Category::Data {
+            PreferencesError::InvalidValues
+        } else {
+            PreferencesError::Malformed
+        }
+    })?;
+    input.end().map_err(|_| PreferencesError::Malformed)?;
+    Ok(value)
+}
+
 impl ExportedPreferences {
     pub(crate) fn parse(bytes: &[u8]) -> Result<Self, PreferencesError> {
-        if bytes.len() as u64 > MAX_PREFERENCES_BYTES {
-            return Err(PreferencesError::TooLarge);
-        }
-        let imported: Self = serde_json::from_slice(bytes).map_err(|error| {
-            if error.classify() == serde_json::error::Category::Data {
-                PreferencesError::InvalidValues
-            } else {
-                PreferencesError::Malformed
-            }
-        })?;
+        let imported: Self = parse_document(bytes)?;
         imported.validate()?;
         Ok(imported)
     }
@@ -374,7 +417,12 @@ impl PreferencesStore {
         let backup_path = self.config_directory.join(BACKUP_FILE);
         let current = read_optional_regular_file(&current_path)?;
         if let Some(bytes) = current.as_deref() {
-            ExportedPreferences::parse(bytes).map_err(|_| PreferencesError::CorruptSavedState)?;
+            let saved = ExportedPreferences::parse(bytes)
+                .map_err(|_| PreferencesError::CorruptSavedState)?;
+            // Rotating an unchanged snapshot would discard the last distinct backup.
+            if &saved == preferences {
+                return Ok(());
+            }
         }
         let bytes = serde_json::to_vec_pretty(preferences).map_err(|_| PreferencesError::Write)?;
         if bytes.len() as u64 > MAX_PREFERENCES_BYTES {
@@ -846,6 +894,59 @@ mod tests {
             store(&directory).load().expect("load saved state"),
             Some(imported)
         );
+    }
+
+    #[test]
+    fn preference_import_requires_named_fields() {
+        let settings = serde_json::to_value(exported_settings()).expect("valid preferences");
+        let positional = serde_json::json!([EXPORT_FORMAT, EXPORT_VERSION, settings["settings"]]);
+        assert_eq!(
+            ExportedPreferences::parse(positional.to_string().as_bytes()),
+            Err(PreferencesError::InvalidValues)
+        );
+    }
+
+    #[test]
+    fn rejects_positional_connection_tagged_units_and_trailing_documents() {
+        let valid = serde_json::to_value(exported_settings()).expect("valid preferences");
+        for (field, invalid) in [
+            (
+                "/settings/connectionConfig",
+                serde_json::json!([6, "38400", "COM4"]),
+            ),
+            (
+                "/settings/unitPreferences/speed",
+                serde_json::json!({"MilesPerHour":null}),
+            ),
+        ] {
+            let mut document = valid.clone();
+            *document.pointer_mut(field).expect("fixture field") = invalid;
+            assert_eq!(
+                ExportedPreferences::parse(document.to_string().as_bytes()),
+                Err(PreferencesError::InvalidValues)
+            );
+        }
+        assert_eq!(
+            ExportedPreferences::parse(format!("{valid} {{}}").as_bytes()),
+            Err(PreferencesError::Malformed)
+        );
+    }
+
+    #[test]
+    fn reimporting_equivalent_preferences_preserves_the_last_distinct_backup() {
+        let directory = TestDirectory::new();
+        let store = store(&directory);
+        let path = directory.0.join("legacy.json");
+        let first = exported_settings();
+        let mut second = first.clone();
+        second.settings.auto_connect = !first.settings.auto_connect;
+        for snapshot in [&first, &second, &second] {
+            fs::write(&path, serde_json::to_vec(snapshot).expect("encode")).expect("write export");
+            assert_eq!(store.import_file(&path).as_ref(), Ok(snapshot));
+        }
+        assert_eq!(store.load(), Ok(Some(second.clone())));
+        assert_eq!(store.restore_backup(), Ok(first));
+        assert_eq!(store.restore_backup(), Ok(second));
     }
 
     #[test]
