@@ -10,7 +10,7 @@ use obdium::adapter_connection::{DtcRead, NativeReadError};
 use obdium::adapter_discovery::{ConnectionTarget, SerialPortInventory};
 use obdium::capability_cache::{CacheComparison, CapabilityCache};
 use obdium::custom_pid::{CustomPidDefinition, CustomPidDefinitionError};
-use obdium::diagnostic_session::vehicle_scan::{ScanState, VehicleScan};
+use obdium::diagnostic_session::vehicle_scan::{ScanReport, ScanState, VehicleScan};
 use obdium::diagnostic_session::{
     AdapterFailureKind, DiagnosticSession, DiagnosticSessionError, DiagnosticSessionFailure,
     DiagnosticSessionNotice, DiagnosticSessionPhase,
@@ -264,6 +264,14 @@ fn language_load_status(error: PreferencesError) -> UiStatus {
 }
 
 fn configure_measurements(ui: &PreviewWindow) {
+    ui.on_source_label(|source, prefix| {
+        if let Some(address) = source.strip_prefix(diagnostic_view::LEGACY_PREFIX) {
+            if address.len() == 2 && address.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return format!("{prefix} {address}").into();
+            }
+        }
+        source
+    });
     ui.on_measurement_text(|text, index| {
         if UiLanguage::from_index(index) == Some(UiLanguage::PortuguesePortugal) {
             // OEM units can contain punctuation. Only localize the numeric prefix.
@@ -723,6 +731,19 @@ fn verify_offline_coverage(ui: &PreviewWindow) -> io::Result<()> {
         if ui.get_offline_coverage_text().as_str() != expected {
             return Err(io::Error::other("Offline coverage translation failed"));
         }
+        let origin = match language {
+            UiLanguage::PortuguesePortugal => "Protocolo antigo 0A",
+            UiLanguage::English => "Legacy 0A",
+        };
+        let heading = oem_profiles::row(OemRowKind::EcuHeading, "Legacy 0A", "");
+        let measurement = oem_profiles::measurement_row(OemRowKind::Value, "Legacy 0A", "42", "V");
+        if scan_measurement_label(ui, "MAP", "Legacy 0A") != format!("MAP | {origin}")
+            || scan_measurement_label(ui, "MAP", "") != "MAP"
+            || ui.invoke_oem_row_text(heading).as_str() != format!("ECU {origin}")
+            || ui.invoke_oem_row_text(measurement).as_str() != "Legacy 0A: 42 V"
+        {
+            return Err(io::Error::other("OEM origin or measurement label changed"));
+        }
         for (error, pt, en) in [
             (
                 RegistryError::InvalidSoftware,
@@ -747,6 +768,10 @@ fn verify_offline_coverage(ui: &PreviewWindow) -> io::Result<()> {
             };
             if ui.invoke_oem_row_text(row).as_str() != format!("CAN 7E9 | {reason}") {
                 return Err(io::Error::other("Software evidence translation failed"));
+            }
+            let legacy = oem_profiles::profile_row(EcuSource::Legacy(0x0A), Err(&error));
+            if ui.invoke_oem_row_text(legacy).as_str() != format!("{origin} | {reason}") {
+                return Err(io::Error::other("Legacy OEM origin translation failed"));
             }
         }
     }
@@ -909,19 +934,40 @@ fn verify_forget_status_translations(ui: &PreviewWindow) -> io::Result<()> {
 }
 
 fn verify_no_data_messages(ui: &PreviewWindow) -> Result<(), io::Error> {
+    let ecu = obdium::pid_support::EcuSource::Can11(0x7e8);
+    let report = ScanReport {
+        vin_status: Some(VinReadStatus::NoData),
+        missing_vin_sources: vec![ecu],
+        readiness: Some(ReadinessRead {
+            status: ReadinessReadStatus::NoData,
+            replies: Vec::new(),
+            missing_sources: vec![ecu],
+            unsupported_sources: Vec::new(),
+        }),
+        ..ScanReport::default()
+    };
+    let mut groups = EcuGroups::default();
+    groups.add_response_statuses(&report);
+    ui.set_vehicle_scan_rows(ModelRc::new(VecModel::from(groups.into_rows())));
     ui.set_vin_result_present(true);
     ui.set_vin_no_data(true);
     ui.set_custom_pid_display_status_key(CustomPidDisplayStatus::AdapterNoData);
-    for (language, vin, pid) in [
+    for (language, vin, pid, readiness, missing_vin, missing_readiness) in [
         (
             UiLanguage::English,
             "NO DATA — the adapter returned no VIN data",
             "NO DATA — the adapter returned no data for this custom PID",
+            "NO DATA — the adapter returned no readiness response",
+            "CAN 7E8: no VIN reply",
+            "CAN 7E8: no readiness reply",
         ),
         (
             UiLanguage::PortuguesePortugal,
             "NO DATA — o adaptador não devolveu dados do VIN",
             "NO DATA — o adaptador não devolveu dados para este PID personalizado",
+            "NO DATA — o adaptador não devolveu resposta de prontidão",
+            "CAN 7E8: sem resposta ao pedido de VIN",
+            "CAN 7E8: sem resposta ao pedido de prontidão",
         ),
     ] {
         apply_ui_language(ui, language).map_err(io::Error::other)?;
@@ -932,7 +978,26 @@ fn verify_no_data_messages(ui: &PreviewWindow) -> Result<(), io::Error> {
                 "VIN or custom PID NO DATA translation failed",
             ));
         }
+        let rows: Vec<_> = ui
+            .get_vehicle_scan_rows()
+            .iter()
+            .map(|row| ui.invoke_oem_row_text(row).to_string())
+            .collect();
+        if rows
+            != [
+                vin,
+                readiness,
+                "ECU CAN 7E8",
+                missing_vin,
+                missing_readiness,
+            ]
+        {
+            return Err(io::Error::other(
+                "Scan lost adapter NO DATA or ECU evidence",
+            ));
+        }
     }
+    clear_scan_display(ui, VehicleScanStatus::None);
     ui.set_vin_result_present(false);
     ui.set_custom_pid_display_status_key(CustomPidDisplayStatus::NoEcuReply);
     if !ui.get_vin_no_data_message().is_empty()
@@ -1906,12 +1971,21 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         ));
     }
 
-    ui.set_live_result_rows(ModelRc::new(VecModel::from(vec![LiveResultRow {
-        source: "CAN 7E8".into(),
-        value: "-2.5".into(),
-        unit: "°C".into(),
-        kind: LiveResultKind::Value,
-    }])));
+    ui.set_live_result_rows(ModelRc::new(VecModel::from(vec![
+        LiveResultRow {
+            source: "CAN 7E8".into(),
+            value: "-2.5".into(),
+            unit: "°C".into(),
+            kind: LiveResultKind::Value,
+        },
+        LiveResultRow {
+            source: diagnostic_view::source_text(obdium::pid_support::EcuSource::Legacy(0x0A))
+                .into(),
+            value: "-2.5".into(),
+            unit: "°C".into(),
+            kind: LiveResultKind::Value,
+        },
+    ])));
     let original_identification = ui.get_identify_after_connect();
     ui.set_identify_after_connect(false);
     if !ui
@@ -1933,7 +2007,9 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
             "PT-PT identification notice failed (True)",
         ));
     }
-    if ui.get_live_result_row_zero().as_str() != "CAN 7E8: -2,5 °C" {
+    if ui.get_live_result_row_zero().as_str() != "CAN 7E8: -2,5 °C"
+        || ui.get_live_result_row_one().as_str() != "Protocolo antigo 0A: -2,5 °C"
+    {
         return Err(io::Error::other("PT-PT decimal display failed"));
     }
     apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
@@ -1957,7 +2033,9 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         ));
     }
     ui.set_identify_after_connect(original_identification);
-    if ui.get_live_result_row_zero().as_str() != "CAN 7E8: -2.5 °C" {
+    if ui.get_live_result_row_zero().as_str() != "CAN 7E8: -2.5 °C"
+        || ui.get_live_result_row_one().as_str() != "Legacy 0A: -2.5 °C"
+    {
         return Err(io::Error::other("English decimal display failed"));
     }
     apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
@@ -3091,6 +3169,23 @@ struct EcuGroups {
 }
 
 impl EcuGroups {
+    fn add_response_statuses(&mut self, report: &ScanReport) {
+        if report.vin_status == Some(VinReadStatus::NoData) {
+            self.general
+                .push(oem_profiles::row(OemRowKind::VinNoData, "", ""));
+        }
+        self.add_sources(&report.missing_vin_sources, OemRowKind::VinNoReply);
+        self.add_sources(&report.missing_dtc_sources, OemRowKind::DtcNoReply);
+        if let Some(read) = &report.readiness {
+            if read.status == ReadinessReadStatus::NoData {
+                self.general
+                    .push(oem_profiles::row(OemRowKind::ReadinessNoData, "", ""));
+            }
+            self.add_sources(&read.missing_sources, OemRowKind::ReadinessNoReply);
+            self.add_sources(&read.unsupported_sources, OemRowKind::ReadinessUnsupported);
+        }
+    }
+
     fn add(&mut self, ecu: &str, row: OemRow) {
         if ecu.is_empty() {
             return self.general.push(row);
@@ -3145,6 +3240,14 @@ fn scan_measurement_kind(kind: diagnostic_view::LiveDisplayKind) -> OemRowKind {
     }
 }
 
+fn scan_measurement_label(ui: &PreviewWindow, name: &str, source: &str) -> String {
+    if source.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{name} | {}", ui.invoke_source_text(source.into()))
+    }
+}
+
 fn render_vehicle_scan(
     ui: &PreviewWindow,
     scan: &VehicleScan,
@@ -3165,7 +3268,7 @@ fn render_vehicle_scan(
             oem_profiles::row(OemRowKind::Vin, &source, vin.as_str()),
         );
     }
-    if report.vins.len() > 1 && report.vin().is_none() {
+    if report.has_conflicting_vins() {
         rows.add("", oem_profiles::row(OemRowKind::ConflictingVin, "", ""));
     }
     let mut matched = 0;
@@ -3203,12 +3306,7 @@ fn render_vehicle_scan(
     for row in cache_rows {
         rows.add(&row.label, row.clone());
     }
-    rows.add_sources(&report.missing_vin_sources, OemRowKind::VinNoReply);
-    rows.add_sources(&report.missing_dtc_sources, OemRowKind::DtcNoReply);
-    if let Some(read) = &report.readiness {
-        rows.add_sources(&read.missing_sources, OemRowKind::ReadinessNoReply);
-        rows.add_sources(&read.unsupported_sources, OemRowKind::ReadinessUnsupported);
-    }
+    rows.add_response_statuses(report);
     for ecu in report.readiness.iter().flat_map(|read| &read.replies) {
         let kind = if ecu.mil_on {
             OemRowKind::WarningLampOn
@@ -3230,11 +3328,7 @@ fn render_vehicle_scan(
     for read in &report.live {
         let name = localized_live_pid_name(ui, read.pid);
         for value in diagnostic_view::live_display_rows(read, preferences) {
-            let label = if value.source.is_empty() {
-                name.to_string()
-            } else {
-                format!("{name} | {}", value.source)
-            };
+            let label = scan_measurement_label(ui, &name, &value.source);
             let kind = scan_measurement_kind(value.kind);
             rows.add(
                 &value.source,
