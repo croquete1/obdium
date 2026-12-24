@@ -1,54 +1,33 @@
 # Contributing to OBDium
 
-OBDium deals with raw vehicle diagnostics (e.g Mode $01, $06, $09), hex decoding, real CAN data, and OBD-II protocol parsing. Contributions are welcome, but if you’re touching the core, **you need to know what you’re doing**.
+**English** · [Português (Portugal)](CONTRIBUTING.pt-PT.md)
 
----
+[Build and test](docs/development.md) · [Roadmap](docs/ROADMAP.md) · [Engineering and safety rules](AGENTS.md)
 
-## Guidelines
+## Choose a change
 
-There are two simple guideline for making a commit:
+1. Search [issues](https://github.com/croquete1/obdium/issues) and [pull requests](https://github.com/croquete1/obdium/pulls), including closed work. Identify the roadmap or bug ID.
+2. Describe the observable problem, acceptance criteria and relevant dependencies. Coordinate the branch and scope on the issue before editing shared files.
+3. Start a dedicated branch from the current base. External contributors can use a fork. Keep unrelated refactoring separate.
+4. Open a draft if validation is incomplete. Include reproducible evidence, limitations and a rollback plan.
 
-### 1. Be knowledgeable
+Please report security concerns privately to the maintainers. Keep secrets, identifiers, customer data and raw vehicle captures out of public reports.
 
-- If you're working on anything protocol-related, like parsing responses or decoding monitor data, you should already understand:
-  - SAE J1979 / ISO 15031
-  - OBD-II mode structure
-  - Bit-level interpretation of hex payloads
+## Test a protocol change
 
-### 2. Test your feature thoroughly
+Use the applicable edition of SAE J1979 or ISO 15031 and the relevant transport specification. Document the source and verify the service, PID, frame order, byte interpretation and units. For example, a synthetic Mode 01 coolant response with payload `41 05 50` represents 40 °C. Test a truncated reply and a reply for a different PID as well. Neither should produce a temperature.
 
-- If you're working on anything protocol-related, it is essential that you either thoroughly test your feature using either an ELM327 emulator or real vehicle. Your code will be tested on a real vehicle before being pushed.
+Start with synthetic fixtures, replay or an [ELM327 emulator](https://github.com/Ircama/ELM327-emulator/). Check the result visible to the caller, including cancellation and stale responses. Label simulated evidence clearly. Only an authorised human can perform physical validation under the conditions in [AGENTS.md](AGENTS.md). Never include vehicle writes in automated tests.
 
-Otherwise, if you're working on something not apart of the core logic, like the frontend, a markdown file, or even documenting logic (including the backend), don't hesitate to submit a pull request.
+## Prepare a review
 
-## To Contribute
+Use the [PR template](.github/pull_request_template.md) and the [format guide](docs/ci-format-preflight.md). State which checks ran on which platform and what remains unverified. For interface changes include keyboard and accessibility results and sanitised screenshots. For data or dependencies record the original source, revision, licence and redistribution rights.
 
-1. Fork the repository
+## Further reading
 
-2. Create a new branch for your feature or fix
+- [OBD-II PID overview](https://en.wikipedia.org/wiki/OBD-II_PIDs)
+- [SAE J1979 historical edition](https://law.resource.org/pub/us/cfr/ibr/005/sae.j1979.2002.pdf)
+- [ELM command reference](https://www.obdtester.com/elm-usb-commands)
+- [Introduction to OBD2](https://www.csselectronics.com/pages/obd2-explained-simple-intro)
 
-3. Make your changes
-
-4. Submit a pull request describing your changes and include how this was tested
-
-## What a Good PR Looks Like
-
-- **Tested**  
-  You tested it on a real car or an emulator (a popular one is [ELM327-emulator](https://github.com/Ircama/ELM327-emulator/)), or you referenced official docs. Protocol logic must be grounded in something concrete.
-
-- **Scoped**  
-  One feature or fix per PR. Don’t combine unrelated changes.
-
-- **Clear**  
-  Use real commit messages. If something’s not obvious, be sure to explain it.
-
-## Where Do I Start?
-
-There are plenty of great resources to start. The first step is to have a decent understanding of what goes on under the hood. Here are a couple great resources:
-
-- [Wikipedia - OBD-II PIDs](https://en.wikipedia.org/wiki/OBD-II_PIDs)
-- [SAE J1979 - Detailed PDF](https://law.resource.org/pub/us/cfr/ibr/005/sae.j1979.2002.pdf)
-- [OBDTester - ELM AT Commands](https://www.obdtester.com/elm-usb-commands)
-- [CSS Electronics - A Brief Overview of OBD2](https://www.csselectronics.com/pages/obd2-explained-simple-intro)
-
-Thank you for your contributions to OBDium.
+Use these as background and verify applicability to the specific protocol version.

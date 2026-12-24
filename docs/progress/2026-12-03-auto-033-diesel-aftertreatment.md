@@ -1,5 +1,7 @@
 # AUTO-033 — Diesel aftertreatment evidence decoders
 
+[Português (Portugal)](2026-12-03-auto-033-diesel-aftertreatment.pt-PT.md)
+
 2026-12-03. IN_PROGRESS. F03.08/F05.01, #21/#23/#26/#33.
 Base b661da9930f1db7d139c3de1d0a53bee8aa0ff92.
 

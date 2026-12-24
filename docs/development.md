@@ -1,5 +1,7 @@
 # Build and explore OBDium
 
+**English** · [Português (Portugal)](development.pt-PT.md)
+
 [Documentation](README.md) · [Contribution guide](../CONTRIBUTING.md) · [Engineering and safety rules](../AGENTS.md)
 
 ## Build from source
