@@ -1,5 +1,7 @@
 # AUTO-029 — descodificação de torque no core partilhado
 
+[English](2026-12-03-auto-029-native-torque.en.md)
+
 ## Âmbito e estado
 
 F22.03/F22.05 continuam **IN_PROGRESS**. Esta branch transporta os descodificadores existentes de torque AUTO-029 para o core Rust partilhado durante a extração para Slint. Não acrescenta dispatch na UI, polling, tentativas automáticas, comandos, dependências ou alterações de transporte; também não calcula torque derivado nem afirma medir torque nas rodas. A aplicação Tauri continua a ser a aplicação em execução.

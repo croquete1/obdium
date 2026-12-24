@@ -364,6 +364,23 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn file_import_rejects_indirect_recordings() {
+        let recording = TemporaryRecording::new(b"[]");
+        let link_path = recording.0.with_extension("link");
+        std::os::unix::fs::symlink(&recording.0, &link_path).expect("link synthetic recording");
+        let link = TemporaryRecording(link_path);
+        assert_eq!(
+            import_recording(&link.0).map(|recording| recording.summary),
+            Err(RecordingImportError::Read)
+        );
+        assert_eq!(
+            import_recording(&recording.0).map(|recording| recording.summary),
+            Ok(RecordingSummary::default())
+        );
+    }
+
     #[test]
     fn file_import_rejects_files_over_the_limit() {
         let path = TemporaryRecording::new(&vec![b' '; MAX_RECORDING_BYTES as usize + 1]);

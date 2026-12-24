@@ -1,5 +1,7 @@
 # F22.05 — leitura Mode 22 definida pelo utilizador
 
+[English](2026-12-02-slint-custom-pid-read.en.md)
+
 **Estado:** `IN_PROGRESS (PR draft #156)`
 **Branch:** `codex/slint-custom-pid-read`
 **Base #122:** `c26724803bc8d517cc03ed9ac46956fe0597eac2`

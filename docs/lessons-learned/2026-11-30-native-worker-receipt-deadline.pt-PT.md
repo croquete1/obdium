@@ -1,0 +1,7 @@
+# Nova verificação do prazo no momento da receção (F22.05) — 2026-11-30
+
+[English](2026-11-30-native-worker-receipt-deadline.md)
+
+O processo de trabalho nativo consultava o relógio antes da receção sem bloqueio. O agendamento pode ultrapassar o prazo exclusivo do pedido antes da aceitação do resultado recebido. Voltar a consultar o relógio monotónico após a receção. Rejeitar prazos expirados, ordem temporal invertida ou conclusão com marca temporal posterior à receção. Mantêm-se as verificações de sequência, ordem, execução única em curso e encerramento. Uma regressão determinística com marcas temporais injetadas exercita conclusão atempada, receção no limite exato do prazo, conclusão futura e ordem temporal invertida, sem E/S física. Reprodução apenas ao nível do código. Ferramentas Rust indisponíveis localmente. RED/GREEN, formatação oficial e CI pendentes nesta revisão. O limite aplica-se à aceitação do resultado. Não cancela chamadas do sistema operativo nem limita todos os atrasos posteriores de apresentação.
+
+Base 5611092 — em Linux passaram 234 testes do núcleo, 21 testes Slint, o teste básico da janela sem ligação e 239 testes da aplicação de computador. As matrizes Windows e a formatação passaram. Três tarefas macOS foram canceladas antes da atribuição de um executor. Manter o PR #76 como rascunho apenas para validação, sem aceitação integral nem integração. Sem alterações às dependências ou ao ficheiro de bloqueio.

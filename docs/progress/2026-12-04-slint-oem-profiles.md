@@ -1,5 +1,7 @@
 # F23.02/04/06/08: OEM profiles on recorded evidence in Slint
 
+[Português (Portugal)](2026-12-04-slint-oem-profiles.pt-PT.md)
+
 State: IN_PROGRESS (partial). Issue: #161. Stacked on #160; carries #152, #153, #163, #164 and #166 into `backend/core`.
 
 | Level | State |

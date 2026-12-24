@@ -1,5 +1,7 @@
 # AUTO-031 — Native fuel decoder carry-forward
 
+[Português (Portugal)](2026-12-03-auto-031-native-fuel.pt-PT.md)
+
 2026-12-03. IN_PROGRESS (PR draft #147). F22.03/F22.05, #26/#33.
 Branch `codex/slint-fuel-integrity`; base #143 HEAD
 `661b7d12a90de1a3baea60d7e81c6a683b0edbe1`.
