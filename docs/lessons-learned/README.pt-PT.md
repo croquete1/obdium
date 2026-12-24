@@ -21,6 +21,7 @@
 
 ## 2026-12-05
 
+- [Preservar a falha de diagnóstico durante o encerramento](2026-12-05-session-primary-failure.pt-PT.md)
 - [Evidência da repetição de leituras com AT-SPI](2026-12-05-atspi-repeat-sample-evidence.pt-PT.md)
 - [Inicialização nativa e controlo da atualidade dos dados do processo de trabalho](2026-12-05-native-reset-and-worker-bound.pt-PT.md)
 
