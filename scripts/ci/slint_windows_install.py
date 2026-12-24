@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 
-from slint_package import NAME, inventory, ROOT, verify
+from slint_package import NAME, ROOT, PackageFile, inventory, verify
 
 BINARY = NAME + ".exe"
 
@@ -48,7 +48,7 @@ def run_msi(work: Path, package: Path, action: str) -> None:
                    cwd=work, env=env, check=True, timeout=90)
 
 
-def smoke(work: Path, installed: Path, files: dict[str, Path]) -> None:
+def smoke(work: Path, installed: Path, files: dict[str, PackageFile]) -> None:
     env = os.environ.copy()
     env.pop("OBDIUM_RESOURCE_DATA_DIR", None)
     verify(installed, files)
@@ -58,15 +58,16 @@ def smoke(work: Path, installed: Path, files: dict[str, Path]) -> None:
     print(f"Verified native launch and payload in {installed.name}")
 
 
-def check_msi(work: Path, files: dict[str, Path]) -> None:
+def check_msi(work: Path, files: dict[str, PackageFile]) -> None:
     wix = Path(os.environ["WIX"]) / "bin"
     # Distinguish the old payload without touching any tracked resource.
     old_license = work / "previous-license"
-    old_license.write_bytes(files["LICENSE"].read_bytes() + b"\n")
+    old_license.write_bytes(files["LICENSE"].source.read_bytes() + b"\n")
+    old_entry = PackageFile.capture(old_license)
     staged = work / "payload/LICENSE"
     shutil.copyfile(old_license, staged)
     previous = compile_msi(work, wix, "0.0.9")
-    shutil.copyfile(files["LICENSE"], staged)
+    shutil.copyfile(files["LICENSE"].source, staged)
     interrupted = compile_msi(work, wix, "0.1.0", fail_upgrade=True)
     package = compile_msi(work, wix, "0.1.0")
 
@@ -82,9 +83,9 @@ def check_msi(work: Path, files: dict[str, Path]) -> None:
     current = previous
     run_msi(work, previous, "install")
     try:
-        verify(installed, {**files, "LICENSE": old_license})
+        verify(installed, {**files, "LICENSE": old_entry})
         shutil.copyfile(expected_marker, marker)
-        expected = {**files, "preserve.txt": expected_marker}
+        expected = {**files, "preserve.txt": PackageFile.capture(expected_marker)}
         (work / "install.log").unlink()
         try:
             run_msi(work, interrupted, "install")
@@ -96,7 +97,7 @@ def check_msi(work: Path, files: dict[str, Path]) -> None:
         else:
             current = interrupted
             raise ValueError("The simulated MSI failure did not fire")
-        smoke(work, installed, {**expected, "LICENSE": old_license})
+        smoke(work, installed, {**expected, "LICENSE": old_entry})
         run_msi(work, package, "install")
         current = package
         smoke(work, installed, expected)
@@ -135,10 +136,10 @@ def main() -> None:
     files = inventory(ROOT, BINARY)
     with tempfile.TemporaryDirectory(prefix="slint-install-") as directory:
         work = Path(directory)
-        for name, source in files.items():
+        for name, item in files.items():
             target = work / "payload" / name
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, target)
+            shutil.copyfile(item.source, target)
         if sys.argv[1:] == ["msi"]:
             check_msi(work, files)
         elif sys.argv[1:] == ["nsis"]:
