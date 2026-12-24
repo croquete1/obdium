@@ -48,3 +48,56 @@ fn public_nox_decoder_requires_profile_layout_and_keeps_no_result_distinct() {
     );
     assert!(decode_can_nox(NoxLayout::ReservedUpperNibble, raw).is_err());
 }
+
+#[test]
+fn public_aftertreatment_decoder_accepts_only_complete_search_status_lines() {
+    let valid = "7E8 06 41 9B 3F 82 28 FF";
+    let decode = |raw: &str| decode_can_aftertreatment(0x9B, raw);
+    assert_eq!(decode(&format!("SEARCHING...\r{valid}")), decode(valid));
+    assert!(decode(&valid.replace("41 9B", "41 SEARCHING...9B")).is_err());
+    assert!(decode(&format!("{valid}\rNO DATA")).is_err());
+}
+
+#[test]
+fn public_diesel_decoders_distinguish_refusal_empty_and_adapter_failure() {
+    use obdium::{
+        aftertreatment::AftertreatmentError as E, isotp::IsoTpError, AdapterFailureKind,
+        CanAdapterError,
+    };
+    let decode = |raw: &str| decode_can_aftertreatment(0x9B, raw);
+    let nox = |raw: &str| decode_can_nox(NoxLayout::NoResultUpperNibble, raw);
+    for (raw, expected) in [
+        ("", E::Transport(IsoTpError::NoFrames)),
+        ("SEARCHING...\rNO DATA", E::NoData),
+        (
+            "18DAF110 03 7F 01 22",
+            E::NegativeResponse {
+                ecu: CanId::Extended(0x18DAF110),
+                code: 0x22,
+            },
+        ),
+        ("7E8 03 7F 02 22", E::InvalidPayload(CanId::Standard(0x7E8))),
+        (
+            "7E8 04 7F 01 22 00",
+            E::InvalidPayload(CanId::Standard(0x7E8)),
+        ),
+        (
+            "7E8 06 41 9B 3F 82 28 FF\rBUFFER FULL",
+            E::Adapter(CanAdapterError::Fault(AdapterFailureKind::BufferFull)),
+        ),
+        (
+            "UNABLE TO CONNECT",
+            E::Adapter(CanAdapterError::ProtocolUnavailable),
+        ),
+    ] {
+        assert_eq!(decode(raw), Err(expected));
+        assert_eq!(nox(raw), Err(expected));
+    }
+    assert_eq!(
+        decode("7E8 06 41 9B 3F 82 28 FF\r7E9 03 7F 01 11"),
+        Err(E::NegativeResponse {
+            ecu: CanId::Standard(0x7E9),
+            code: 0x11
+        })
+    );
+}
