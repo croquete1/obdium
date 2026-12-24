@@ -8,6 +8,7 @@
 - [Negative DTC response in the Slint session (#122) — 2026-12-02](2026-12-02-slint-dtc-nrc-122.en.md)
 - [Recording import in Slint — 2026-12-02](2026-12-02-slint-recording-import.en.md)
 - [Native Slint workbench (#131) — 2026-12-02](2026-12-02-slint-workbench-131.en.md)
+- [F23.02/04/06/08: OEM profiles on recorded evidence in Slint](2026-12-04-slint-oem-profiles.md)
 
 ## Supporting material
 

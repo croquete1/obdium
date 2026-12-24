@@ -1,10 +1,10 @@
 //! Bounded, read-only summaries for user-selected request recordings.
 //!
-//! This module never replays requests, connects an adapter, or returns raw
-//! request/response data to the presentation layer.
+//! This module never replays requests or connects an adapter. Recorded entries
+//! are only returned for offline decoding, never for display as raw data.
 
+use crate::oem_profiles::open_regular_file;
 use serde::Deserialize;
-use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
@@ -16,7 +16,7 @@ pub(crate) struct RecordingSummary {
     pub(crate) entry_count: usize,
     pub(crate) non_empty_response_count: usize,
     pub(crate) empty_response_count: usize,
-    pub(crate) incomplete_final_entry: bool,
+    pub(crate) incomplete: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,14 +26,24 @@ pub(crate) enum RecordingImportError {
     Invalid,
 }
 
-pub(crate) fn import_recording(path: &Path) -> Result<RecordingSummary, RecordingImportError> {
-    // Opening a FIFO can block before handle metadata becomes available.
-    // Recheck the opened handle below in case the selection changed.
-    let selected = std::fs::symlink_metadata(path).map_err(|_| RecordingImportError::Read)?;
-    if !selected.is_file() {
-        return Err(RecordingImportError::Read);
-    }
-    let file = File::open(path).map_err(|_| RecordingImportError::Read)?;
+/// Keep the summary and offline analysis tied to the same bounded input.
+pub(crate) struct ImportedRecording {
+    pub(crate) summary: RecordingSummary,
+    pub(crate) entries: Option<Vec<RecordingEntry>>,
+}
+
+pub(crate) fn import_recording(path: &Path) -> Result<ImportedRecording, RecordingImportError> {
+    let contents = read_recording(path)?;
+    let mut entries = Vec::new();
+    let summary = visit_entries(&contents, |entry| entries.push(entry))?;
+    Ok(ImportedRecording {
+        summary,
+        entries: (!summary.incomplete).then_some(entries),
+    })
+}
+
+fn read_recording(path: &Path) -> Result<Vec<u8>, RecordingImportError> {
+    let file = open_regular_file(path).map_err(|_| RecordingImportError::Read)?;
     let metadata = file.metadata().map_err(|_| RecordingImportError::Read)?;
     if !metadata.file_type().is_file() {
         return Err(RecordingImportError::Read);
@@ -50,24 +60,32 @@ pub(crate) fn import_recording(path: &Path) -> Result<RecordingSummary, Recordin
         return Err(RecordingImportError::TooLarge);
     }
 
-    summarize_bytes(&contents)
+    Ok(contents)
 }
 
+#[cfg(test)]
 fn summarize_bytes(contents: &[u8]) -> Result<RecordingSummary, RecordingImportError> {
+    visit_entries(contents, |_| {})
+}
+
+fn visit_entries(
+    contents: &[u8],
+    mut visit: impl FnMut(RecordingEntry),
+) -> Result<RecordingSummary, RecordingImportError> {
     if contents.len() as u64 > MAX_RECORDING_BYTES {
         return Err(RecordingImportError::TooLarge);
     }
 
     let parsed = obdium::replay::parse_recording_with_status(contents)
         .map_err(|_| RecordingImportError::Invalid)?;
-    let incomplete_final_entry = parsed.has_incomplete_final_entry();
+    let incomplete = parsed.has_incomplete_final_entry();
     let entries = parsed.into_entries();
     if entries.len() > MAX_RECORDING_ENTRIES {
         return Err(RecordingImportError::Invalid);
     }
 
     let mut summary = RecordingSummary {
-        incomplete_final_entry,
+        incomplete,
         ..RecordingSummary::default()
     };
     for value in entries {
@@ -80,6 +98,7 @@ fn summarize_bytes(contents: &[u8]) -> Result<RecordingSummary, RecordingImportE
         } else {
             summary.non_empty_response_count += 1;
         }
+        visit(entry);
     }
 
     Ok(summary)
@@ -87,10 +106,10 @@ fn summarize_bytes(contents: &[u8]) -> Result<RecordingSummary, RecordingImportE
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RecordingEntry {
-    request: String,
+pub(crate) struct RecordingEntry {
+    pub(crate) request: String,
     request_type: Option<RecordedCommandType>,
-    response: String,
+    pub(crate) response: String,
 }
 
 #[derive(Deserialize)]
@@ -131,7 +150,7 @@ mod tests {
                 entry_count: 2,
                 non_empty_response_count: 1,
                 empty_response_count: 1,
-                incomplete_final_entry: false,
+                incomplete: false,
             }
         );
         let visible_summary = format!("{summary:?}");
@@ -157,7 +176,7 @@ mod tests {
                 entry_count: 3,
                 non_empty_response_count: 0,
                 empty_response_count: 3,
-                incomplete_final_entry: false,
+                incomplete: false,
             })
         );
     }
@@ -169,12 +188,14 @@ mod tests {
         append_writer_entry(&mut contents, "010C", "PIDCommand", "");
         let path = TemporaryRecording::new(&contents);
 
-        let summary = import_recording(&path.0).expect("synthetic recording can be read");
+        let summary = import_recording(&path.0)
+            .expect("synthetic recording can be read")
+            .summary;
 
         assert_eq!(summary.entry_count, 2);
         assert_eq!(summary.non_empty_response_count, 1);
         assert_eq!(summary.empty_response_count, 1);
-        assert!(!summary.incomplete_final_entry);
+        assert!(!summary.incomplete);
         assert_eq!(
             fs::read(&path.0).expect("recording remains readable"),
             contents
@@ -188,9 +209,12 @@ mod tests {
         let link_path = recording.0.with_extension("link");
         std::os::unix::fs::symlink(&recording.0, &link_path).expect("link synthetic recording");
         let link = TemporaryRecording(link_path);
-        assert_eq!(import_recording(&link.0), Err(RecordingImportError::Read));
         assert_eq!(
-            import_recording(&recording.0),
+            import_recording(&link.0).map(|recording| recording.summary),
+            Err(RecordingImportError::Read)
+        );
+        assert_eq!(
+            import_recording(&recording.0).map(|recording| recording.summary),
             Ok(RecordingSummary::default())
         );
     }
@@ -200,7 +224,7 @@ mod tests {
         let path = TemporaryRecording::new(&vec![b' '; MAX_RECORDING_BYTES as usize + 1]);
 
         assert_eq!(
-            import_recording(&path.0),
+            import_recording(&path.0).map(|i| i.summary),
             Err(RecordingImportError::TooLarge)
         );
     }
@@ -235,7 +259,7 @@ mod tests {
 
         assert_eq!(summary.entry_count, 1);
         assert_eq!(summary.empty_response_count, 1);
-        assert!(!summary.incomplete_final_entry);
+        assert!(!summary.incomplete);
     }
 
     #[test]
@@ -309,6 +333,42 @@ mod tests {
     }
 
     #[test]
+    fn offline_analysis_uses_the_imported_recording_even_after_replacement() {
+        let path = TemporaryRecording::new(ENTRY_WITH_RESPONSE.as_bytes());
+        let imported = import_recording(&path.0).unwrap();
+        let summary = imported.summary;
+        assert_eq!(summary.non_empty_response_count, 1);
+        fs::write(&path.0, ENTRY_WITHOUT_RESPONSE).unwrap();
+        let entries = imported.entries.unwrap();
+        assert_eq!(entries[0].request, "0902");
+        assert_eq!(entries[0].response, "VIN-SYNTHETIC-123");
+    }
+
+    #[test]
+    fn offline_entries_accept_both_formats_and_reject_partial_data() {
+        for data in [
+            format!("[{ENTRY_WITH_RESPONSE},{ENTRY_WITHOUT_RESPONSE}]"),
+            format!("{ENTRY_WITH_RESPONSE}\r\n\n{ENTRY_WITHOUT_RESPONSE}"),
+        ] {
+            let path = TemporaryRecording::new(data.as_bytes());
+            let entries = import_recording(&path.0)
+                .unwrap()
+                .entries
+                .expect("complete recording");
+            assert_eq!(entries.len(), 2);
+            assert_eq!(entries[0].request, "0902");
+            assert_eq!(entries[0].response, "VIN-SYNTHETIC-123");
+            assert_eq!(entries[1].request, "010C");
+            assert!(entries[1].response.is_empty());
+            assert_eq!(fs::read(&path.0).unwrap(), data.as_bytes());
+        }
+        let partial = TemporaryRecording::new(format!("{ENTRY_WITH_RESPONSE}\n{{").as_bytes());
+        let imported = import_recording(&partial.0).unwrap();
+        assert!(imported.summary.incomplete);
+        assert!(imported.entries.is_none());
+    }
+
+    #[test]
     fn json_lines_recordings_are_summarized_like_arrays() {
         let lines = format!("{ENTRY_WITH_RESPONSE}\n{ENTRY_WITHOUT_RESPONSE}\n");
         let array = format!("[{ENTRY_WITH_RESPONSE},{ENTRY_WITHOUT_RESPONSE}]");
@@ -324,7 +384,7 @@ mod tests {
         let torn = format!("{ENTRY_WITH_RESPONSE}\n{{\"request\":\"01");
         let summary = summarize_bytes(torn.as_bytes()).expect("only the EOF tail is skipped");
         assert_eq!(summary.entry_count, 1);
-        assert!(summary.incomplete_final_entry);
+        assert!(summary.incomplete);
         let corrupt_middle = format!("{ENTRY_WITH_RESPONSE}\nnot json\n{ENTRY_WITH_RESPONSE}\n");
         assert_eq!(
             summarize_bytes(corrupt_middle.as_bytes()),
