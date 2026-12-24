@@ -12,7 +12,15 @@ From this directory:
     cargo build --release --locked
     cargo run --locked
 
-Test window launch, resize and keyboard navigation on each OS, verify no physical adapter or file access. No measured startup, CPU or memory claim. Do not distribute this experiment. Next: locked matrix, headless UI-level tests, dependency review and typed core extraction after governance approval.
+The `--smoke-test` window path does not enumerate hardware or read/write preference files. No measured startup, CPU or memory claim. Do not distribute this experiment.
+
+## Legacy preference migration — F22.06
+
+In the Tauri app, open **Preferences → Slint Migration → Export preferences for Slint**, then choose a JSON destination. The export contains only the known `userSettings` fields and is capped at 65,536 UTF-8 bytes. It can contain the previously selected serial-port name, so store the export privately. VINs, logs, recordings, telemetry and custom PID definitions are excluded.
+
+In the Slint preview, choose **Import legacy preferences** and select that file. Import validates format/version, fields, units and bounds before saving to the current user's configuration directory. Replacing a valid snapshot stages a same-directory temporary file and keeps the previous snapshot as `preferences.json.bak`; restoring it requires the visible confirmation checkbox. Corrupt current files are preserved; when restoring a valid backup over a corrupt file, the corrupt file is retained as a hidden recovery link before restoration. Imported speed and temperature units apply to native readings and charts; other settings remain informational, and imported auto-connect is never activated.
+
+This does not migrate SQLite data, logs, recordings, VIN history or custom PIDs. It is not feature parity or a desktop cutover. Normal interactive import/restore requires a local file picker and writable per-user configuration directory; the smoke path uses neither.
 
 ## Bootstrap findings — 2026-11-27
 

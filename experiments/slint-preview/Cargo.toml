@@ -11,7 +11,10 @@ test-support = ["obdium/test-support"]
 
 [dependencies]
 obdium = { package = "obdium-core-probe", path = "../../backend/core" }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
 slint = { version = "=1.19.1", default-features = false, features = ["std", "backend-winit", "renderer-software", "compat-1-18", "accessibility"] }
+rfd = { version = "=0.17.2", default-features = false, features = ["xdg-portal", "wayland"] }
 
 [build-dependencies]
 slint-build = "=1.19.1"
