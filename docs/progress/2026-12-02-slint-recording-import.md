@@ -1,5 +1,7 @@
 # Importação de gravações no Slint — 2026-12-02
 
+[English](2026-12-02-slint-recording-import.en.md)
+
 **Estado:** IN_PROGRESS (candidata F22.06)
 
 **PR draft:** [#128](https://github.com/croquete1/obdium/pull/128)
