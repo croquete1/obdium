@@ -137,6 +137,25 @@ class SampleSnapshotRecoveryTests(unittest.TestCase):
         with self.assertRaises(smoke.DefunctDescendantError):
             self._wait([_sample_app()], alive=False)
 
+    def test_second_sample_recovers_removed_descendant_without_scrolling(self):
+        class RemovedNode(_Node):
+            def get_child_count(self):
+                return -1
+
+        application = _Node("app", [_Node("window", [RemovedNode("removed")])])
+        fresh = _Node("app", [_Node("window", [
+            _Node(smoke.SYNTHETIC_RPM_NAME), _Node("Synthetic sample #2"),
+        ])])
+        desktop = _Desktop([fresh])
+        smoke.scroll_view = lambda *_args, **_kwargs: self.fail("unexpected scroll")
+        reader = smoke.TransitionSnapshots(
+            application, desktop, _Process(), recoveries=smoke.TRANSITION_RECOVERIES,
+        )
+        smoke.wait_for_accepted_sample(
+            application, "0x1", 2, time.monotonic() + 2, down=False, reader=reader,
+        )
+        self.assertEqual(desktop.applications, [])
+
     def test_bound_is_small_and_explicit(self):
         self.assertEqual(smoke.TRANSITION_RECOVERIES, 3)
 
