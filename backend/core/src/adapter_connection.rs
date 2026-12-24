@@ -11,6 +11,9 @@ use crate::isotp::CanId;
 use crate::live_data::{decode_can_read, expected_sources, LivePid, LiveRead, LiveReadError};
 use crate::pid_support::{EcuSource, Pid00Inventory};
 use crate::protocol::ProtocolSelection;
+use crate::readiness::{
+    decode_can_readiness_transaction, ReadinessDecodeError, ReadinessRead, ReadinessReadStatus,
+};
 use crate::{Command, Error, OBD};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -46,6 +49,8 @@ pub enum NativeReadError {
     Dtc(#[from] DtcTransactionError),
     #[error("Live measurement failed validation: {0}")]
     Live(#[from] LiveReadError),
+    #[error("Readiness response failed validation: {0}")]
+    Readiness(#[from] ReadinessDecodeError),
     #[error("Unexpected responding ECU: {0:?}")]
     UnexpectedSource(EcuSource),
 }
@@ -155,6 +160,48 @@ impl NativeAdapter {
         })
     }
 
+    /// Read Mode 01 PID 01 once, limited to ECUs that advertised PID 01.
+    /// The result preserves unsupported and missing ECUs separately.
+    pub fn read_can_readiness(&mut self) -> Result<ReadinessRead, NativeReadError> {
+        if !self.is_adapter_configured() {
+            return Err(NativeReadError::Disconnected);
+        }
+        let inventory = self
+            .obd
+            .current_pid00()
+            .ok_or(NativeReadError::ProbeRequired)?;
+        if inventory.protocol().can_parameters().is_none() {
+            return Err(NativeReadError::UnsupportedProtocol);
+        }
+        if inventory.ecus().is_empty() {
+            return Err(NativeReadError::ProbeRequired);
+        }
+
+        let mut supported_sources = Vec::new();
+        let mut unsupported_sources = Vec::new();
+        for ecu in inventory.ecus() {
+            match ecu.support(0x01) {
+                crate::pid_support::PidSupport::ReportedSupported => {
+                    supported_sources.push(ecu.source());
+                }
+                crate::pid_support::PidSupport::ReportedUnsupported => {
+                    unsupported_sources.push(ecu.source());
+                }
+                crate::pid_support::PidSupport::Unknown => {
+                    return Err(NativeReadError::ProbeRequired);
+                }
+            }
+        }
+
+        read_readiness(&supported_sources, &unsupported_sources, |command| {
+            self.obd.send_command(&mut Command::new_pid(command))?;
+            self.obd
+                .get_at_response()?
+                .raw_response
+                .ok_or(Error::InvalidResponse)
+        })
+    }
+
     pub fn disconnect(&mut self) {
         self.obd.disconnect();
     }
@@ -170,6 +217,52 @@ fn read_live(
     }
     let raw = request(pid.command()).map_err(NativeReadError::Transport)?;
     Ok(decode_can_read(&raw, pid, expected)?)
+}
+
+fn read_readiness(
+    expected: &[EcuSource],
+    unsupported_sources: &[EcuSource],
+    request: impl FnOnce(&[u8; 4]) -> Result<String, Error>,
+) -> Result<ReadinessRead, NativeReadError> {
+    if expected.is_empty() {
+        return Ok(ReadinessRead {
+            status: ReadinessReadStatus::Unsupported,
+            replies: Vec::new(),
+            missing_sources: Vec::new(),
+            unsupported_sources: unsupported_sources.to_vec(),
+        });
+    }
+
+    let raw = request(b"0101").map_err(NativeReadError::Transport)?;
+    let response_text = raw.trim_ascii();
+    if response_text.eq_ignore_ascii_case("NO DATA") || response_text.eq_ignore_ascii_case("NODATA")
+    {
+        return Ok(ReadinessRead {
+            status: ReadinessReadStatus::NoData,
+            replies: Vec::new(),
+            missing_sources: expected.to_vec(),
+            unsupported_sources: unsupported_sources.to_vec(),
+        });
+    }
+
+    let replies = decode_can_readiness_transaction(&raw)?;
+    for reply in &replies {
+        if !expected.contains(&reply.source) {
+            return Err(NativeReadError::UnexpectedSource(reply.source));
+        }
+    }
+    let observed: Vec<_> = replies.iter().map(|reply| reply.source).collect();
+    let missing_sources = expected
+        .iter()
+        .copied()
+        .filter(|source| !observed.contains(source))
+        .collect();
+    Ok(ReadinessRead {
+        status: ReadinessReadStatus::Observed,
+        replies,
+        missing_sources,
+        unsupported_sources: unsupported_sources.to_vec(),
+    })
 }
 
 fn expected_can_sources(
@@ -302,6 +395,10 @@ mod tests {
             adapter.read_can_live(LivePid::EngineSpeed),
             Err(NativeReadError::Disconnected)
         ));
+        assert!(matches!(
+            adapter.read_can_readiness(),
+            Err(NativeReadError::Disconnected)
+        ));
     }
 
     #[test]
@@ -357,6 +454,43 @@ mod tests {
             read_live(&expected, LivePid::EngineSpeed, |_| Ok("NO DATA".into())),
             Err(NativeReadError::Live(LiveReadError::NoData))
         ));
+    }
+
+    #[test]
+    fn readiness_dispatches_only_pid_01_and_preserves_partial_ecu_results() {
+        let expected = [EcuSource::Can11(0x7E8), EcuSource::Can11(0x7E9)];
+        let unsupported = [EcuSource::Can11(0x7EA)];
+        let read = read_readiness(&expected, &unsupported, |command| {
+            assert_eq!(command, b"0101");
+            Ok("7E8 06 41 01 82 01 01 00".into())
+        })
+        .expect("valid readiness response");
+        assert_eq!(read.status, ReadinessReadStatus::Observed);
+        assert_eq!(read.replies.len(), 1);
+        assert!(read.replies[0].mil_on);
+        assert_eq!(read.replies[0].reported_dtc_count, 2);
+        assert_eq!(read.missing_sources, [expected[1]]);
+        assert_eq!(read.unsupported_sources, unsupported);
+    }
+
+    #[test]
+    fn readiness_no_data_and_unsupported_are_not_empty_successes() {
+        let expected = [EcuSource::Can11(0x7E8)];
+        let no_data = read_readiness(&expected, &[], |_| Ok("NO DATA".into()))
+            .expect("explicit adapter no-data response");
+        assert_eq!(no_data.status, ReadinessReadStatus::NoData);
+        assert!(no_data.replies.is_empty());
+        assert_eq!(no_data.missing_sources, expected);
+
+        let unsupported = [EcuSource::Can11(0x7E9)];
+        let not_requested = read_readiness(&[], &unsupported, |_| {
+            panic!("unsupported PID 01 must not be sent")
+        })
+        .expect("unsupported observation");
+        assert_eq!(not_requested.status, ReadinessReadStatus::Unsupported);
+        assert!(not_requested.replies.is_empty());
+        assert!(not_requested.missing_sources.is_empty());
+        assert_eq!(not_requested.unsupported_sources, unsupported);
     }
 
     #[test]

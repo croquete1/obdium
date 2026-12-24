@@ -116,25 +116,48 @@ class SampleSnapshotRecoveryTests(unittest.TestCase):
         smoke.scroll_view = self._scroll_view
 
     def _wait(self, fresh_apps, alive=True):
+        application = _invalidated_app()
+        reader = smoke.TransitionSnapshots(
+            application, _Desktop(fresh_apps), _Process(alive),
+            recoveries=smoke.TRANSITION_RECOVERIES,
+        )
         smoke.wait_for_accepted_sample(
-            _invalidated_app(), "0x1", 1, time.monotonic() + 2, down=False,
-            desktop=_Desktop(fresh_apps), process=_Process(alive),
+            application, "0x1", 1, time.monotonic() + 2, down=False, reader=reader,
         )
 
     def test_repeated_invalidation_within_the_bound_is_recovered(self):
-        fresh = [_invalidated_app()] * (smoke.SAMPLE_SNAPSHOT_RECOVERIES - 1) + [_sample_app()]
+        fresh = [_invalidated_app()] * (smoke.TRANSITION_RECOVERIES - 1) + [_sample_app()]
         self._wait(fresh)
 
     def test_invalidation_beyond_the_bound_propagates(self):
-        with self.assertRaises(_GLibError):
-            self._wait([_invalidated_app()] * (smoke.SAMPLE_SNAPSHOT_RECOVERIES + 1))
+        with self.assertRaises(smoke.DefunctDescendantError):
+            self._wait([_invalidated_app()] * (smoke.TRANSITION_RECOVERIES + 1))
 
     def test_no_recovery_after_the_process_exited(self):
-        with self.assertRaises(_GLibError):
+        with self.assertRaises(smoke.DefunctDescendantError):
             self._wait([_sample_app()], alive=False)
 
+    def test_second_sample_recovers_removed_descendant_without_scrolling(self):
+        class RemovedNode(_Node):
+            def get_child_count(self):
+                return -1
+
+        application = _Node("app", [_Node("window", [RemovedNode("removed")])])
+        fresh = _Node("app", [_Node("window", [
+            _Node(smoke.SYNTHETIC_RPM_NAME), _Node("Synthetic sample #2"),
+        ])])
+        desktop = _Desktop([fresh])
+        smoke.scroll_view = lambda *_args, **_kwargs: self.fail("unexpected scroll")
+        reader = smoke.TransitionSnapshots(
+            application, desktop, _Process(), recoveries=smoke.TRANSITION_RECOVERIES,
+        )
+        smoke.wait_for_accepted_sample(
+            application, "0x1", 2, time.monotonic() + 2, down=False, reader=reader,
+        )
+        self.assertEqual(desktop.applications, [])
+
     def test_bound_is_small_and_explicit(self):
-        self.assertEqual(smoke.SAMPLE_SNAPSHOT_RECOVERIES, 3)
+        self.assertEqual(smoke.TRANSITION_RECOVERIES, 3)
 
 
 if __name__ == "__main__":
