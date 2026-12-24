@@ -25,6 +25,8 @@ END_DEMO_NAME = "End synthetic demo"
 READ_SAMPLE_NAME = "Read synthetic sample again"
 READINESS_BUTTON_NAME = "Read readiness once"
 VIN_BUTTON_NAME = "Read VIN once"
+MANUAL_VIN_NAME = "Manual VIN (17 characters)"
+CHECK_VIN_NAME = "Check VIN"
 SYNTHETIC_RPM_NAME = "1726 rpm (synthetic)"
 ACTIVE_DEMO_NAME = "SYNTHETIC DEMO — no vehicle connected"
 PRIVATE_ATSPI_BUS_ENV = "OBDIUM_PRIVATE_ATSPI_BUS"
@@ -931,6 +933,20 @@ def run(executable: Path) -> int:
         require_single_button(
             read_names(application, page_deadline, reader), VIN_BUTTON_NAME, enabled=False,
         )
+        stage = "verify the offline VIN field is accessible without a connection"
+        wait_for_visible_name(
+            application, window_id, CHECK_VIN_NAME, page_deadline, down=True, reader=reader,
+        )
+        named = read_names(application, page_deadline, reader)
+        entries = [
+            node for name, node in named
+            if name == MANUAL_VIN_NAME and node.get_role() == Atspi.Role.ENTRY
+        ]
+        if len(entries) != 1 or not entries[0].get_state_set().contains(Atspi.StateType.ENABLED):
+            raise AssertionError("Expected one enabled manual VIN field")
+        require_keyboard_focusable(entries[0], MANUAL_VIN_NAME)
+        require_single_button(named, CHECK_VIN_NAME, enabled=False)
+        require_single_button(named, "Clear input", enabled=False)
 
         stage = "navigate to Offline recordings with Ctrl+5"
         page_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS
@@ -970,6 +986,16 @@ def run(executable: Path) -> int:
         require_combo_labels(
             application, REQUIRED_BOTTOM_COMBO_NAMES, reader=reader, deadline=page_deadline,
         )
+
+        stage = "verify restore confirmation name and role"
+        restore_name = (
+            "Confirm restore. I understand that restoring replaces the current preference snapshot"
+        )
+        restore_nodes = wait_for_visible_name(
+            application, window_id, restore_name, page_deadline, down=True, reader=reader,
+        )
+        if len(restore_nodes) != 1 or _role_for_named_node(restore_nodes[0], restore_name) != Atspi.Role.CHECK_BOX:
+            raise AssertionError("Expected one labelled restore confirmation checkbox")
 
         stage = "navigate to Synthetic demo with Ctrl+4"
         interaction_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS

@@ -12,7 +12,7 @@ enum ReplayRequest {
 }
 
 pub(crate) enum ReplayEvent {
-    Ready(Result<ReplaySummary, ReplayError>),
+    Ready(Result<(ReplaySummary, Option<crate::recording::Entries>), ReplayError>),
     Response {
         pid: LivePid,
         result: Result<String, ReplayError>,
@@ -43,7 +43,9 @@ impl ReplayWorker {
             .name("obdium-offline-replay".into())
             .spawn(move || {
                 let mut core = OBD::new();
-                let loaded = core.start_ordered_replay_from(&path);
+                let loaded = core
+                    .start_ordered_replay_from(&path)
+                    .map(|summary| (summary, core.complete_ordered_entries()));
                 let ready = loaded.is_ok();
                 if completion_sender.send(ReplayEvent::Ready(loaded)).is_err() || !ready {
                     return;

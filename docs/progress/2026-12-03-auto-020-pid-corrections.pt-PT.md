@@ -1,0 +1,9 @@
+# AUTO-020 — Integridade de medições compostas e contagens (2026-12-03)
+
+[English](2026-12-03-auto-020-pid-corrections.md)
+
+IN_PROGRESS, rascunho #134. F03.08/F05.01/F05.02, #21/#26/#33. Base da main b661da9930f1db7d139c3de1d0a53bee8aa0ff92. Evidência em [AUTO-020](../lessons-learned/2026-12-03-pid-value-state-integrity.md).
+
+PID 66 com estrutura exata de cinco bytes e valores suportados independentes. Rejeitar bits indicadores desconhecidos neste perfil. PID 03 com exatamente dois bytes. Zero indica ausência de estado ativo comunicado. Dados malformados ou ausentes significam indisponibilidade. Preservar a API textual anterior. Ficam para depois o byte original de estado reservado e os resultados tipados. PID 30 com contagem de exatamente um byte e Unit::Count explícito. Zero é válido e 255 é o valor comunicado na saturação. A interface anterior ainda não indica saturação como 255+. Evitar alegar essa paridade. Sem novos pedidos físicos, dependências ou sondagens automáticas. Count é uma nova variante de enumeração serde acrescentada no fim. Rever os consumidores nativos com correspondência exaustiva durante a migração. Sem alteração geral da precisão de Scalar.
+
+Três regressões com porta série simulada cobrem MAF composto, contador de aquecimentos, estado do combustível, dados ausentes, truncados ou desconhecidos e sequências exatas de pedidos. Sem RED/GREEN Rust local. Regra 22 — Rust/rustfmt fixados e Docker indisponíveis. Usar a verificação prévia e CI remotas existentes como alternativa. Manter o rascunho. Coordenar os métodos distintos de ar e combustível com #95, os ficheiros do motor e testes com os PRs #132/#135/#136 e a extração nativa com #26. Sem alterações aos ramos Codex ativos. Para reverter, desfazer o commit funcional e manter a evidência. Sem integração ou conclusão de itens do plano.

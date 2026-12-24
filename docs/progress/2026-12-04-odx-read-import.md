@@ -1,5 +1,7 @@
 # Restricted ODX/PDX read importer (F23.04, #161)
 
+[Português (Portugal)](2026-12-04-odx-read-import.pt-PT.md)
+
 Status: IN_PROGRESS. Offline only; no ODX data is distributed.
 
 - `backend/core/src/odx_import.rs` reads ODX-D documents, directly or from a PDX archive held in memory.
@@ -36,8 +38,8 @@ Require complete nonoverlapping coverage of 62/DID from matching constants or ex
 - Added an original MIT-licensed synthetic PDX fixture under `tests/fixtures/odx/`. The focused test opens the checked-in archive, verifies its ODX-D payload, imports DID `0x1234`, and decodes the expected positive response to `20.0 °C`. This validates the supported parser path without asserting OEM compatibility or using a vehicle.
 - Owner authorization in the 2026-12-19 PR-maintenance request covers integration of this bounded offline importer after the final technical review and exact-head CI. F23.04 remains open: no OEM registry, OEM source/rights/hash record, real manufacturer file or hardware acceptance is claimed.
 
-## Fixture positivo e validação sobre a `main` atual — 2026-12-19
+## Positive fixture and validation against current `main` — 2026-12-19
 
-- O fixture XML passou a ser a fonte única dos testes sintéticos, evitando duplicar a mesma definição no código. Um teste PDX substitui o teste de arquivo comprimido construído em memória e percorre a fixture versionada até ao valor descodificado esperado.
-- Depois de incluir a `main` atual por merge normal, `cargo test --manifest-path backend/Cargo.toml --locked` passou (562 testes core, 41 da aplicação e 0 doc tests). Os 14 testes focados de `odx_import`, Clippy com `-D warnings`, Rust format check, House Rules e `git diff --check origin/main...HEAD` também passaram em Windows.
-- Não houve dados OEM, ligação a ECU ou veículo real. F23.04 continua aberto; a fixture só prova a semântica sintética suportada e a leitura do arquivo PDX.
+- The XML fixture became the single source for synthetic tests, avoiding duplicate definitions in code. A PDX test replaces the in-memory compressed archive test and exercises the versioned fixture through to the expected decoded value.
+- After a regular merge of current `main`, `cargo test --manifest-path backend/Cargo.toml --locked` passed (562 core tests, 41 application tests and 0 doc tests). The 14 focused `odx_import` tests, Clippy with `-D warnings`, Rust format check, House Rules and `git diff --check origin/main...HEAD` also passed on Windows.
+- No OEM data, ECU connection or real vehicle was involved. F23.04 remains open. The fixture establishes only the supported synthetic semantics and PDX archive reading.
