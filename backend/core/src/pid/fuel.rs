@@ -16,6 +16,19 @@ const PID_ALCOHOL_FUEL_PERCENTAGE: u8 = 0x52;
 const PID_FUEL_INJECTION_TIMING: u8 = 0x5D;
 const PID_CYLINDER_FUEL_RATE: u8 = 0xA2;
 
+/// The primary trim has two historical layouts. All other fields here have fixed lengths.
+pub(crate) fn fuel_data_lengths(pid: u8) -> Option<std::ops::RangeInclusive<usize>> {
+    match pid {
+        PID_SHORT_TERM_TRIM_BANK_1
+        | PID_LONG_TERM_TRIM_BANK_1
+        | PID_SHORT_TERM_TRIM_BANK_2
+        | PID_LONG_TERM_TRIM_BANK_2 => Some(1..=2),
+        PID_COMMANDED_EVAP_PURGE | PID_FUEL_TYPE | PID_ALCOHOL_FUEL_PERCENTAGE => Some(1..=1),
+        PID_FUEL_INJECTION_TIMING | PID_CYLINDER_FUEL_RATE => Some(2..=2),
+        _ => None,
+    }
+}
+
 #[derive(Debug)]
 pub enum FuelType {
     Type(&'static str),

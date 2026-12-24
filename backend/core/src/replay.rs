@@ -803,8 +803,8 @@ impl OBD {
                 return live::decode(index, pid, recorded_response)?
                     .single_response(recorded_response);
             }
-            if let Some((pid, len)) = live::recorded_pid_layout(request.as_slice()) {
-                return live::single_mode01_response(pid, len, recorded_response);
+            if let Some((pid, lengths)) = live::recorded_pid_layout(request.as_slice()) {
+                return live::single_mode01_response(pid, lengths, recorded_response);
             }
             return match self.parse_pid_response(recorded_response) {
                 Ok(response) => Ok(response),
@@ -2416,6 +2416,62 @@ mod tests {
             assert_eq!(rows[0].payload[1], pid.number());
         }
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn fuel_replay_preserves_both_trim_layouts_but_never_joins_ecus() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request":"0106","response":"7E8 03 41 06 80\r7E9 01 00"},
+            {"request":"0106","response":"7E8 03 41 06 80"},
+            {"request":"0106","response":"7E9 04 41 06 FF 00"},
+            {"request":"0106","response":"41 06 80 GG"},
+            {"request":"0106","response":"41 06 80 00 00"},
+            {"request":"0106","response":"41 06 00"}
+        ]));
+        let first = obd.query(Command::new_pid(b"0106"));
+        let trim = |obd: &mut OBD| obd.short_term_fuel_trim(&crate::BankNumber::Bank1);
+        let one = trim(&mut obd);
+        let two = trim(&mut obd);
+        let invalid = obd.query(Command::new_pid(b"0106"));
+        let oversized = obd.query(Command::new_pid(b"0106"));
+        let last = trim(&mut obd);
+        fs::remove_dir_all(root).unwrap();
+        for response in [first, invalid, oversized] {
+            assert_eq!(response.replay_error(), Some(ReplayError::InvalidResponse));
+        }
+        for (sample, expected) in [(one, 0.0), (two, 99.21875), (last, -100.0)] {
+            assert_eq!(sample.unit, crate::scalar::Unit::Percent);
+            assert_eq!(sample.value, expected);
+        }
+    }
+
+    #[test]
+    fn fuel_replay_checks_service_pid_and_length_for_each_supported_request() {
+        for (command, payload) in [
+            ("0107", "41 07 80"),
+            ("0108", "41 08 00 FF"),
+            ("0109", "41 09 80"),
+            ("012E", "41 2E FF"),
+            ("0151", "41 51 00"),
+            ("0152", "41 52 00"),
+            ("015D", "41 5D 00 01"),
+            ("01A2", "41 A2 00 01"),
+        ] {
+            let (root, mut obd) = replay_fixture(json!([
+                {"request":command,"response":"41 06 80"},
+                {"request":command,"response":payload}
+            ]));
+            let pid: &[u8; 4] = command.as_bytes().try_into().unwrap();
+            let mismatched = obd.query(Command::new_pid(pid));
+            let valid = obd.query(Command::new_pid(pid));
+            fs::remove_dir_all(root).unwrap();
+            assert_eq!(
+                mismatched.replay_error(),
+                Some(ReplayError::InvalidResponse),
+                "{command}"
+            );
+            assert_eq!(valid.get_payload().as_deref(), Some(payload), "{command}");
+        }
     }
 
     #[test]
