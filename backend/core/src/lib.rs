@@ -5,6 +5,7 @@ pub mod capability_cache;
 pub use pid::aftertreatment;
 mod cmd;
 pub mod custom_pid;
+pub mod dbc;
 pub mod ddt_catalog;
 pub mod ddt_field;
 pub mod ddt_import;
