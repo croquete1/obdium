@@ -8,7 +8,7 @@ use super::{
 use crate::capability_cache::ObservedEcu;
 use crate::dtc_transaction::DtcService;
 use crate::isotp::CanId;
-use crate::live_data::{LivePid, LiveRead};
+use crate::live_data::{LivePid, LiveRead, LIVE_PIDS};
 use crate::pid_support::EcuSource;
 use crate::pid_support::PidSupport;
 use crate::readiness::ReadinessRead;
@@ -17,16 +17,6 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 const SCAN_TIMEOUT: Duration = Duration::from_secs(90);
-const LIVE_PIDS: [LivePid; 8] = [
-    LivePid::EngineSpeed,
-    LivePid::VehicleSpeed,
-    LivePid::EngineLoad,
-    LivePid::CoolantTemperature,
-    LivePid::IntakeAirTemperature,
-    LivePid::ManifoldAbsolutePressure,
-    LivePid::MassAirFlow,
-    LivePid::ThrottlePosition,
-];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ScanState {

@@ -2,6 +2,12 @@
 
 [Português (Portugal)](2026-12-03-slint-deterministic-replay.md)
 
+## 2026-12-24 · F22.04 / F08 · #133
+
+Per-request replay retains the original entry number and each CAN reply. Measurements, negative replies, empty records and explicit no-data observations remain distinct. A single headerless payload has an unknown source. MAP and MAF retain their bytes without inferring a scale. A torn final entry still triggers the existing warning.
+
+An invalid response consumes only its own entry. The next matching read remains available. The single-response compatibility path rejects multi-source transactions. Slint adopts the full list in #154. There is no global timeline, device access or recording mutation.
+
 - **Status** IN_PROGRESS (draft PR [#133](https://github.com/croquete1/obdium/pull/133))
 - **Branch** codex/slint-deterministic-replay
 - **Base** c26724803bc8d517cc03ed9ac46956fe0597eac2. Observed origin/main at b661da9930f1db7d139c3de1d0a53bee8aa0ff92, ancestor of the stack.

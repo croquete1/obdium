@@ -2,6 +2,12 @@
 
 [English](2026-12-03-slint-deterministic-replay.en.md)
 
+## 24/12/2026 · F22.04 / F08 · #133
+
+A reprodução de um PID mantém a posição original da entrada e cada resposta CAN em separado. Uma medição, uma recusa da centralina, um registo vazio e a indicação explícita de ausência de dados são estados distintos. Um único conjunto de bytes sem cabeçalho conserva a origem desconhecida. MAP e MAF exigem provas da escala aplicável e mantêm os bytes sem inventar uma medição. O resumo de uma gravação truncada continua a avisar da última entrada incompleta.
+
+Uma resposta inválida consome apenas a entrada correspondente. A leitura seguinte do mesmo pedido continua disponível. A via de compatibilidade para uma única resposta recusa lotes com várias centralinas. A interface Slint passa a usar a lista completa em #154. Não há cronologia global, acesso a equipamento ou escrita na gravação.
+
 - **Estado:** IN_PROGRESS (PR draft [#133](https://github.com/croquete1/obdium/pull/133))
 - **Branch:** codex/slint-deterministic-replay
 - **Base:** c26724803bc8d517cc03ed9ac46956fe0597eac2; origin/main observado em b661da9930f1db7d139c3de1d0a53bee8aa0ff92, antecessor da stack.
