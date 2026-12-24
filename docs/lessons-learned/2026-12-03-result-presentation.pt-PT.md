@@ -1,0 +1,7 @@
+# Apresentação dos resultados e contraste do gráfico — 2026-12-03
+
+[English](2026-12-03-result-presentation.md)
+
+F22.06 / PR #131. Calculou-se a luminância relativa sRGB a partir dos valores exatos da paleta explícita. O separador decorativo sobre o fundo do gráfico mediu 1.48:1 no tema claro e 1.88:1 no escuro. A nova cor própria da grelha atinge 3.18:1 e 3.49:1, respetivamente. O traço mantém 2 px e a guia passa a 1 px. Texto, destaque, resposta observada, aviso e erro sobre superfície ou painel excedem 4.5:1 (mínimo 5.34:1). Estes cálculos não comprovam conformidade dos controlos nativos, paleta do sistema ou WCAG.
+
+Seis blocos de observações e resultados usam WorkbenchResultCard reutilizável. Preservam condições, texto, número de amostras, unidade, origem, idade, estado e traçado, sem inventar resultados, intervalos temporais ou amostras nem alterar escalas. Altura limitada a 144–220 px lógicos, com contorno visível. A comparação estática integral confirmou propriedades públicas, callbacks de diagnóstico, condições de ativação, seleção, estado acessível, expressões de texto e comandos do gráfico inalterados. Quatro regressões Python adicionadas sem execução local. Faltam compilador nativo, disposição efetiva e capturas. Confirmar propagação da altura mínima com listas DTC longas, acesso por deslocamento, contraste real do traço e da grelha, janelas pequenas e grandes e ambos os temas, sem resultados ocultos ou VIN cortado. Sem alterações a dependências, ficheiro de bloqueio, transporte, armazenamento ou execução. Sem integração.

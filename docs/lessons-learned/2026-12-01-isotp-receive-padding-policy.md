@@ -1,5 +1,7 @@
 # ISO-TP receive-padding policy — 2026-12-01
 
+[Português (Portugal)](2026-12-01-isotp-receive-padding-policy.pt-PT.md)
+
 AUTO-015, F02.04/F03, part of #19/#33. Baseline 4ba62051. Source: [Linux kernel ISO-TP documentation](https://docs.kernel.org/networking/iso15765-2.html), receive padding length/content checks. Independently authored classic CAN normal-addressing policy, not a Linux implementation port or general ISO compliance claim.
 
 - Existing callers retain permissive padding behavior; no assumed pad byte, profile, or ELM capability. Explicit FullLength and FullLengthWithByte policies distinguish wrong length from wrong content; only unused bytes checked. Same contract for already tokenized frames and ELM text.
