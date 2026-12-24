@@ -1,4 +1,7 @@
 # AT-SPI event body and object reference migration candidate (05/12)
+
+[Português (Portugal)](README.pt-PT.md)
+
 Uncompiled partial candidate against exact upstream odilia-app/atspi v0.29.0 (common 0.13.0), Apache-2.0 OR MIT. Apply git apply --check against the exact upstream source. Original blobs:
 - atspi-common/src/object_ref.rs 14c26914f0a9043f854b7755bf77282c7445ad16
 - atspi-common/src/events/event_body.rs 4270ba227cc8f7d315fac8868a23d11b490e30e8

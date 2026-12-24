@@ -1,4 +1,7 @@
 # AccessKit Linux migration — consolidated source patch (05/12)
+
+[Português (Portugal)](README.pt-PT.md)
+
 Supersedes earlier AccessKit candidate 36d85ce8 (not the AT-SPI or XDG candidates). Uncompiled patch against exact upstream AccessKit/accesskit tag accesskit_unix-v0.24.1. Includes accesskit_atspi_common 0.21.1; preserve original Apache-2.0 OR MIT notices, verified registry archive and provenance. Apply git apply --check against exact upstream source. Original blobs:
 - adapters/unix/Cargo.toml a599a9f5bd37aa9d87ee7710a2378dfe198c2675
 - adapters/atspi-common/Cargo.toml 30ca5550ac69642735b95df2c6a68157cdcbca3b

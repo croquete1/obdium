@@ -1,6 +1,6 @@
 # Delivery records
 
-[Documentation](../README.md) · [Roadmap](../ROADMAP.md)
+[Português (Portugal)](README.pt-PT.md) · [Documentation](../README.md) · [Roadmap](../ROADMAP.en.md)
 
 ## Supporting material
 
@@ -18,14 +18,14 @@
 - [F22.08 — consolidated dependency migration candidate (2026-12-05)](2026-12-05-f22-integrated-migration.md)
 - [F22.08 — Chrono → Jiff 1.1.0 candidate (2026-12-05)](2026-12-05-slint-chrono-jiff-candidate.md)
 - [PR #88: Slint presentation synchronization](2026-12-05-slint-presentation-sync.md)
-- [F22.02 — checkpoint do preview Slint](2026-12-05-slint-preview.md)
+- [F22.02 — Slint preview checkpoint](2026-12-05-slint-preview.en.md)
 - [F22.08 — zbus 6 XDG portal migration candidate (05/12)](2026-12-05-zbus6-portal-candidate.md)
 
 ## 2026-12-04
 
 - [Restricted ODX/PDX read importer (F23.04, #161)](2026-12-04-odx-read-import.md)
 - [OEM profile registry (F23.04, #161)](2026-12-04-oem-profile-registry.md)
-- [F22.03 — sincronização da extração do core](2026-12-04-slint-core-extraction.md)
+- [F22.03 — core extraction synchronisation](2026-12-04-slint-core-extraction.en.md)
 
 ## 2026-12-03
 

@@ -1,6 +1,6 @@
 # Technical references
 
-[Documentation](../README.md) · [Roadmap](../ROADMAP.md)
+[Português (Portugal)](README.pt-PT.md) · [Documentation](../README.md) · [Roadmap](../ROADMAP.en.md)
 
 ## Reference material
 
