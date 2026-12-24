@@ -17,6 +17,17 @@ pub enum LivePid {
     ThrottlePosition,
 }
 
+pub(crate) const LIVE_PIDS: [LivePid; 8] = [
+    LivePid::EngineSpeed,
+    LivePid::VehicleSpeed,
+    LivePid::EngineLoad,
+    LivePid::CoolantTemperature,
+    LivePid::IntakeAirTemperature,
+    LivePid::ManifoldAbsolutePressure,
+    LivePid::MassAirFlow,
+    LivePid::ThrottlePosition,
+];
+
 pub(crate) fn expected_sources(ecus: &[EcuPid00], pid: LivePid) -> Vec<EcuSource> {
     ecus.iter()
         .filter(|ecu| ecu.support(pid.number()) == PidSupport::ReportedSupported)
@@ -25,6 +36,16 @@ pub(crate) fn expected_sources(ecus: &[EcuPid00], pid: LivePid) -> Vec<EcuSource
 }
 
 impl LivePid {
+    pub(crate) fn decode_reply(self, payload: &[u8]) -> Option<LivePayload> {
+        match payload {
+            [0x7F, 0x01, code] => Some(LivePayload::Negative(*code)),
+            [0x41, number, bytes @ ..] if *number == self.number() => {
+                self.decode_data(bytes, None).map(LivePayload::Value)
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn number(self) -> u8 {
         match self {
             Self::EngineLoad => 0x04,
@@ -84,6 +105,11 @@ impl LivePid {
     }
 }
 
+pub(crate) enum LivePayload {
+    Value(Scalar),
+    Negative(u8),
+}
+
 #[derive(Clone, Debug)]
 pub struct EcuLiveReading {
     pub source: EcuSource,
@@ -135,18 +161,15 @@ pub(crate) fn decode_can_read(
         if !expected.contains(&source) {
             return Err(LiveReadError::UnexpectedSource(source));
         }
-        let value = match reply.payload.as_slice() {
-            [0x7F, 0x01, code] => {
+        let value = match pid.decode_reply(&reply.payload) {
+            Some(LivePayload::Negative(code)) => {
                 return Err(LiveReadError::NegativeResponse {
                     source_ecu: source,
-                    code: *code,
+                    code,
                 });
             }
-            [0x41, number, bytes @ ..] if *number == pid.number() => {
-                pid.decode_data(bytes, None)
-                    .ok_or(LiveReadError::InvalidPayload(source))?
-            }
-            _ => return Err(LiveReadError::InvalidPayload(source)),
+            Some(LivePayload::Value(value)) => value,
+            None => return Err(LiveReadError::InvalidPayload(source)),
         };
         readings.push(EcuLiveReading {
             source,
