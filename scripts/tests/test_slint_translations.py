@@ -122,6 +122,10 @@ class SlintTranslationTests(unittest.TestCase):
     def test_workbench_landmarks_have_localized_names_and_stable_ids(self):
         source = UI_PATH.read_text(encoding="utf-8")
 
+        catalog = read_catalog(CATALOG_PATH)
+        self.assertEqual(catalog["Main navigation"], "Navegação principal")
+        self.assertEqual(catalog["Main content"], "Conteúdo principal")
+
         self.assertIn(
             'accessible-role: navigation;\n'
             '                accessible-label: @tr("Main navigation");\n'
