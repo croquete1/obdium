@@ -5,34 +5,42 @@
 /// to perform actions
 ///
 use super::{
-    ConnectPaylod, ConnectionStatus, Dtc, Setting, VehicleInfo, VehicleInfoExtended, ACTIVE_OBD,
+    dtc_scan::{build_dtc_scan, DtcScanEnvelope, SCAN_SERVICES},
+    session_request::{capture_session_request, SessionRequest, SessionRequestOrder},
+    ConnectPaylod, ConnectionStatus, Setting, VehicleInfo, VehicleInfoExtended, ACTIVE_OBD,
+};
+use crate::blocking::{
+    dispatch_blocking, listen_blocking, listen_coalesced, listen_coalesced_context,
+    spawn_polling_thread, Ticker,
 };
 use crate::bridge::{
-    is_current_session, take_current_session, unlisten_events, CustomPid, CUSTOM_PIDS_TRACKED,
-    SESSION_LISTENERS, SESSION_TRANSITION,
+    activate_and_publish, install_snapshot_if_current, read_active_session, read_owned_session,
+    retire_if_current, retire_owned_session, CustomPid, SessionSnapshot, CUSTOM_PIDS_TRACKED,
 };
 use crate::{connect_obd, track_data, OBD};
-use obdium::dicts::PID_INFOS;
+use obdium::dicts::{PidInfo, PID_INFOS};
 use obdium::scalar::UnitPreferences;
 use obdium::vin::VIN;
-use obdium::{Command, PAUSE_OBD_COUNT};
-use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, MutexGuard};
+use obdium::{Command, RuntimePaths, PAUSE_OBD_COUNT};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::{async_runtime::spawn, WebviewWindow};
-use tauri::{Emitter, EventId, Listener};
-use tokio::time::sleep;
+use tauri::WebviewWindow;
+use tauri::{Emitter, Listener};
+
+// Access the counter while holding ACTIVE_OBD: the identity and owner are
+// published and captured together. Zero is reserved for no accepted session.
+static DTC_SESSION_ID: AtomicU64 = AtomicU64::new(0);
 
 // "Listen" events
 //
 // Where the backend "listens" for events from the frontend
 // All listen events are prefixed with 'listen'
 
-pub fn listen_send_pids(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) -> EventId {
+fn collect_pid_catalog(obd: &Arc<Mutex<OBD>>) -> Vec<PidInfo> {
     PAUSE_OBD_COUNT.fetch_add(1, Ordering::Relaxed);
     std::thread::sleep(Duration::from_millis(50));
-
-    let window_arc = Arc::new(window.clone());
     let pids = {
         let mut obd = obd.lock().unwrap();
         obd.get_service_supported_pids("01")
@@ -55,12 +63,14 @@ pub fn listen_send_pids(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) -> E
     PAUSE_OBD_COUNT.fetch_sub(1, Ordering::Relaxed);
     println!("Supported pids: {supported_pids_info:?}");
 
-    let obd_arc = Arc::clone(obd);
-    window.listen("get-pids", move |_| {
-        if is_current_session(&obd_arc) {
-            let _ = window_arc.emit("update-pids", &supported_pids_info);
-        }
-    })
+    supported_pids_info
+}
+
+fn set_request_recording(obd: &mut OBD, checked: bool, selected_path: Option<String>) {
+    match selected_path.filter(|path| Path::new(path).is_absolute()) {
+        Some(path) => obd.record_requests(checked, path),
+        None => obd.record_requests_to_default(checked),
+    }
 }
 
 pub fn listen_track_custom_pid(window: &Arc<WebviewWindow>) {
@@ -90,150 +100,197 @@ pub fn listen_track_custom_pid(window: &Arc<WebviewWindow>) {
     });
 }
 
-pub fn listen_send_readiness_test(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) -> EventId {
-    let window_arc = Arc::new(window.clone());
-    let obd_arc = Arc::clone(obd);
-    let window_clone = Arc::clone(&window_arc);
-    window_clone.listen("get-readiness-tests", move |_| {
-        if !is_current_session(&obd_arc) {
-            return;
-        }
-        PAUSE_OBD_COUNT.fetch_add(1, Ordering::Relaxed);
-        std::thread::sleep(Duration::from_millis(50));
+#[derive(Clone, serde::Serialize)]
+struct ReadinessResult {
+    #[serde(flatten)]
+    request: SessionRequest,
+    tests: [obdium::diagnostics::Test; 11],
+}
 
-        let mut obd = obd_arc.lock().unwrap();
-        if !is_current_session(&obd_arc) || !obd.is_connected() {
-            PAUSE_OBD_COUNT.fetch_sub(1, Ordering::Relaxed);
-            return;
-        }
-        let tests = obd.get_readiness_status();
-
-        PAUSE_OBD_COUNT.fetch_sub(1, Ordering::Relaxed);
-
-        if is_current_session(&obd_arc) {
-            let _ = window_arc.emit("update-readiness-tests", tests);
-        }
-    })
+/// Capture the original session before entering the blocking queue.
+fn listen_send_readiness_test(window: &Arc<WebviewWindow>) {
+    let window_arc = Arc::clone(window);
+    let order = Mutex::new(SessionRequestOrder::default());
+    listen_coalesced_context(
+        window,
+        "get-readiness-tests",
+        move |payload| capture_session_request(payload, &order, &ACTIVE_OBD, &DTC_SESSION_ID),
+        move |(owner, request)| {
+            let _pause = PollingPause::new(&PAUSE_OBD_COUNT);
+            read_owned_session(&ACTIVE_OBD, &owner, OBD::get_readiness_status, |tests| {
+                let _ =
+                    window_arc.emit("update-readiness-tests", ReadinessResult { request, tests });
+            });
+        },
+    );
 }
 
 pub fn listen_send_ports(window: &Arc<WebviewWindow>) {
     let window_arc = Arc::new(window.clone());
     let window_clone = Arc::clone(&window_arc);
-    window_clone.listen("get-serial-ports", move |_| {
+    listen_coalesced(&window_clone, "get-serial-ports", move || {
         println!("sending serial ports!");
         let _ = window_arc.emit("update-serial-ports", OBD::get_open_serial_ports());
     });
 }
 
-// TODO: This is an eye sore.
-pub fn listen_decode_vin(window: &WebviewWindow) {
-    let window_arc = Arc::new(window.clone());
-    let window_clone = Arc::clone(&window_arc);
-    window_clone.listen("decode-vin", move |event| {
-        #[derive(serde::Deserialize)]
-        struct VinRequest {
-            request_id: String,
-            vin: String,
-        }
-
-        let Ok(request) = serde_json::from_str::<VinRequest>(event.payload()) else {
-            return;
-        };
-        if request.request_id.len() != 32
-            || !request
-                .request_id
-                .bytes()
-                .all(|byte| byte.is_ascii_hexdigit())
-        {
-            return;
-        }
-
-        let vin = match VIN::new(request.vin) {
-            Ok(vin) => vin,
-            Err(err) => {
-                // emit error
-                let v_info = VehicleInfoExtended {
-                    request_id: request.request_id,
-                    error_msg: format!("{}", err),
-                    ..Default::default()
-                };
-
-                let _ = window_arc.emit("decode-vin-result", v_info);
-                return;
-            }
-        };
-
-        let error_message = {
-            if let Err(error) = vin.checksum() {
-                format!("{}", error)
-            } else {
-                "Decoded successfully.".to_string()
-            }
-        };
-
-        let v_info = VehicleInfoExtended {
-            request_id: request.request_id,
-            error_msg: error_message,
-            vin: vin.get_vin().to_string(),
-            make: vin.get_vehicle_make().unwrap_or("N/A".into()),
-            model: vin.get_vehicle_model().unwrap_or("N/A".into()),
-            model_year: vin.get_model_year().unwrap_or(-1).to_string(),
-            engine_model: vin.get_engine_model().unwrap_or("N/A".into()),
-            cylinder_count: vin.get_cylinder_count().unwrap_or(-1).to_string(),
-            axel_count: vin.get_axle_count().unwrap_or(-1).to_string(),
-            traction_control: vin.traction_control().unwrap_or("N/A".into()),
-            plant_country: vin.get_plant_country().unwrap_or("N/A".into()),
-            plant_city: vin.get_plant_city().unwrap_or("N/A".into()),
-            plant_state: vin.get_plant_state().unwrap_or("N/A".into()),
-            semi_auto_headlamp_beam_switching: vin
-                .semiauto_headlamp_beam_switching()
-                .unwrap_or("N/A".into()),
-            dynamic_brake_support: vin.dynamic_brake_support().unwrap_or("N/A".into()),
-            airbag_locations_knee: vin.airbag_locations_knee().unwrap_or("N/A".into()),
-            airbag_locations_side: vin.airbag_locations_side().unwrap_or("N/A".into()),
-            body_style: vin.get_body_class().unwrap_or("N/A".into()),
-            fuel_type: vin.get_fuel_type().unwrap_or("N/A".into()),
-            fuel_delivery_type: vin.get_fuel_delivery_type().unwrap_or("N/A".into()),
-            engine_manufacturer: vin.get_engine_manufacturer().unwrap_or("N/A".into()),
-            anti_lock_braking_system: vin.abs_availablility().unwrap_or("N/A".into()),
-            transmission_style: vin.get_transmission_style().unwrap_or("N/A".into()),
-            steering_location: vin.get_steering_location().unwrap_or("N/A".into()),
-            keyless_ignition: vin.keyless_ignition_availability().unwrap_or("N/A".into()),
-            top_speed: vin.get_vehicle_top_speed().unwrap_or(-1).to_string(),
-            daytime_running_light: vin.daytime_running_light().unwrap_or("N/A".into()),
-            window_auto_reverse: vin.windows_auto_reverse().unwrap_or("N/A".into()),
-            airbag_locations_front: vin.airbag_locations_front().unwrap_or("N/A".into()),
-            front_wheel_size: vin.get_front_wheel_size().unwrap_or(-1).to_string(),
-            rear_wheel_size: vin.get_rear_wheel_size().unwrap_or(-1).to_string(),
-            automatic_crash_notification: vin
-                .automatic_crash_notification()
-                .unwrap_or("N/A".into()),
-            trim: vin.vehicle_trim().unwrap_or("N/A".into()),
-            transmission_speeds: vin.get_transmission_speeds().unwrap_or(-1).to_string(),
-            vehicle_base_price: vin.get_vehicle_base_price().unwrap_or(-1.0).to_string(),
-            number_of_rows: vin.number_of_rows().unwrap_or(-1).to_string(),
-            number_of_seats: vin.number_of_seats().unwrap_or(-1).to_string(),
-            brake_system: vin.get_brake_system().unwrap_or("N/A".into()),
-            engine_displacement: vin.get_engine_displacement().unwrap_or(-1.0).to_string(),
-            gross_vehicle_weight_rating: vin.get_vehicle_weight_rating().unwrap_or("N/A".into()),
-            airbag_locations_curtain: vin.airbag_locations_curtain().unwrap_or("N/A".into()),
-            backup_camera: vin.backup_camera().unwrap_or("N/A".into()),
-            drive_type: vin.get_drive_type().unwrap_or("N/A".into()),
-            vehicle_manufacturer: vin.get_vehicle_manufacturer().unwrap_or("N/A".into()),
-        };
-
-        let _ = window_arc.emit("decode-vin-result", v_info);
-    });
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct VinLookup {
+    request_id: String,
+    vin: String,
 }
 
-pub fn listen_connect_elm(window: &Arc<WebviewWindow>) {
-    // The disconnect handler is application-scoped, not installed on every connection.
-    listen_disconnect_elm(window);
+impl VinLookup {
+    fn accept(payload: &str, latest: &Mutex<u128>) -> Option<Self> {
+        if payload.len() > 256 {
+            return None;
+        }
+        let request: Self = serde_json::from_str(payload).ok()?;
+        let id = super::parse_request_id(&request.request_id)?;
+        // Full VIN validation belongs to the core before any database access.
+        if request.vin.len() != 17 || !request.vin.is_ascii() {
+            return None;
+        }
+        let mut last = latest.lock().ok()?;
+        if id <= *last {
+            return None;
+        }
+        *last = id;
+        Some(request)
+    }
+
+    fn decode(self, database: &Path) -> VinLookupResult {
+        VinLookupResult {
+            request_id: self.request_id,
+            data: vehicle_info(self.vin, database),
+        }
+    }
+}
+
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct VinLookupResult {
+    request_id: String,
+    data: VehicleInfoExtended,
+}
+
+pub fn listen_decode_vin(window: &Arc<WebviewWindow>, runtime_paths: RuntimePaths) {
+    let target = Arc::clone(window);
+    let latest = Mutex::new(0);
+    listen_coalesced_context(
+        window,
+        "decode-vin",
+        move |payload| VinLookup::accept(payload, &latest),
+        move |request| {
+            let result = request.decode(&runtime_paths.vpic_database());
+            let _ = target.emit("decode-vin-result", result);
+        },
+    );
+}
+
+fn vehicle_info(typed: String, database: &Path) -> VehicleInfoExtended {
+    let Ok(vin) = VIN::new_with_database_path(typed, database) else {
+        return VehicleInfoExtended {
+            error_msg: "VIN information unavailable.".into(),
+            ..Default::default()
+        };
+    };
+
+    let error_message = if vin.checksum().is_ok() {
+        "Decoded successfully.".into()
+    } else {
+        "VIN check digit mismatch. Verify the input.".into()
+    };
+
+    VehicleInfoExtended {
+        error_msg: error_message,
+        vin: vin.get_vin().to_string(),
+        make: vin.get_vehicle_make().unwrap_or("N/A".into()),
+        model: vin.get_vehicle_model().unwrap_or("N/A".into()),
+        model_year: vin.get_model_year().unwrap_or(-1).to_string(),
+        engine_model: vin.get_engine_model().unwrap_or("N/A".into()),
+        cylinder_count: vin.get_cylinder_count().unwrap_or(-1).to_string(),
+        axel_count: vin.get_axle_count().unwrap_or(-1).to_string(),
+        traction_control: vin.traction_control().unwrap_or("N/A".into()),
+        plant_country: vin.get_plant_country().unwrap_or("N/A".into()),
+        plant_city: vin.get_plant_city().unwrap_or("N/A".into()),
+        plant_state: vin.get_plant_state().unwrap_or("N/A".into()),
+        semi_auto_headlamp_beam_switching: vin
+            .semiauto_headlamp_beam_switching()
+            .unwrap_or("N/A".into()),
+        dynamic_brake_support: vin.dynamic_brake_support().unwrap_or("N/A".into()),
+        airbag_locations_knee: vin.airbag_locations_knee().unwrap_or("N/A".into()),
+        airbag_locations_side: vin.airbag_locations_side().unwrap_or("N/A".into()),
+        body_style: vin.get_body_class().unwrap_or("N/A".into()),
+        fuel_type: vin.get_fuel_type().unwrap_or("N/A".into()),
+        fuel_delivery_type: vin.get_fuel_delivery_type().unwrap_or("N/A".into()),
+        engine_manufacturer: vin.get_engine_manufacturer().unwrap_or("N/A".into()),
+        anti_lock_braking_system: vin.abs_availablility().unwrap_or("N/A".into()),
+        transmission_style: vin.get_transmission_style().unwrap_or("N/A".into()),
+        steering_location: vin.get_steering_location().unwrap_or("N/A".into()),
+        keyless_ignition: vin.keyless_ignition_availability().unwrap_or("N/A".into()),
+        top_speed: vin.get_vehicle_top_speed().unwrap_or(-1).to_string(),
+        daytime_running_light: vin.daytime_running_light().unwrap_or("N/A".into()),
+        window_auto_reverse: vin.windows_auto_reverse().unwrap_or("N/A".into()),
+        airbag_locations_front: vin.airbag_locations_front().unwrap_or("N/A".into()),
+        front_wheel_size: vin.get_front_wheel_size().unwrap_or(-1).to_string(),
+        rear_wheel_size: vin.get_rear_wheel_size().unwrap_or(-1).to_string(),
+        automatic_crash_notification: vin.automatic_crash_notification().unwrap_or("N/A".into()),
+        trim: vin.vehicle_trim().unwrap_or("N/A".into()),
+        transmission_speeds: vin.get_transmission_speeds().unwrap_or(-1).to_string(),
+        vehicle_base_price: vin.get_vehicle_base_price().unwrap_or(-1.0).to_string(),
+        number_of_rows: vin.number_of_rows().unwrap_or(-1).to_string(),
+        number_of_seats: vin.number_of_seats().unwrap_or(-1).to_string(),
+        brake_system: vin.get_brake_system().unwrap_or("N/A".into()),
+        engine_displacement: vin.get_engine_displacement().unwrap_or(-1.0).to_string(),
+        gross_vehicle_weight_rating: vin.get_vehicle_weight_rating().unwrap_or("N/A".into()),
+        airbag_locations_curtain: vin.airbag_locations_curtain().unwrap_or("N/A".into()),
+        backup_camera: vin.backup_camera().unwrap_or("N/A".into()),
+        drive_type: vin.get_drive_type().unwrap_or("N/A".into()),
+        vehicle_manufacturer: vin.get_vehicle_manufacturer().unwrap_or("N/A".into()),
+    }
+}
+
+pub fn listen_connect_elm(window: &Arc<WebviewWindow>, runtime_paths: RuntimePaths) {
     let window_arc = Arc::new(window.clone());
     let window_clone = Arc::clone(&window_arc);
 
-    window_clone.listen("connect-elm", move |event| {
-        let payload = event.payload();
+    // Install once for the window, rather than capturing a new catalog on
+    // every connect. Both publication and replacement use active -> catalog
+    // lock order, and neither path takes the OBD lock while holding active.
+    let catalog = Arc::new(Mutex::new(
+        None::<SessionSnapshot<Mutex<OBD>, Vec<PidInfo>>>,
+    ));
+    let listener_catalog = Arc::clone(&catalog);
+    let listener_window = Arc::clone(window);
+    window.listen("get-pids", move |_| {
+        let Ok(active) = ACTIVE_OBD.lock() else {
+            return;
+        };
+        let Ok(snapshot) = listener_catalog.lock() else {
+            return;
+        };
+        if let Some(pids) = snapshot
+            .as_ref()
+            .and_then(|value| value.for_active(&active))
+        {
+            let _ = listener_window.emit("update-pids", pids);
+        }
+    });
+
+    // Session-scoped requests are installed once and resolve the active
+    // session per request; never capture a connection in a listener.
+    listen_send_dtcs(window);
+    listen_send_readiness_test(window);
+    listen_disconnect_elm(window);
+    listen_change_obd_settings(window);
+    listen_set_unit_preferences(window);
+    listen_send_connection_status(window);
+    listen_run_user_command(window);
+
+    listen_blocking(&window_clone, "connect-elm", move |payload| {
+        let payload = payload.as_str();
         let connect_payload: ConnectPaylod = match serde_json::from_str(payload) {
             Ok(p) => p,
             Err(e) => {
@@ -242,119 +299,152 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>) {
             }
         };
 
-        let _transition = SESSION_TRANSITION.lock().unwrap();
-        if ACTIVE_OBD.lock().unwrap().is_some() {
-            return;
-        }
-
         let obd = connect_obd(
             &window_arc,
             connect_payload.serial_port,
             connect_payload.baud_rate,
             connect_payload.protocol,
+            runtime_paths.clone(),
         );
 
         if let Some(obd) = obd {
             let obd = Arc::new(Mutex::new(obd));
 
             {
+                // Match the watchdog's OBD -> active -> catalog lock order.
+                let transport = obd.lock().unwrap();
                 let mut active = ACTIVE_OBD.lock().unwrap();
-                *active = Some(Arc::clone(&obd));
+                let Ok(previous) =
+                    DTC_SESSION_ID
+                        .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+                else {
+                    eprintln!("Session identity exhausted; connection not installed");
+                    return;
+                };
+                let session_id = previous + 1;
+                *catalog.lock().unwrap() = None;
+                activate_and_publish(&mut active, &obd, || {
+                    let band = transport.serial_port_baud_rate().unwrap_or_default();
+                    let port = transport.serial_port_name().unwrap_or_default();
+                    do_send_connection_status(
+                        &window_arc,
+                        &transport,
+                        format!("Connected to port {port} on {band} baud"),
+                        true,
+                        Some(session_id),
+                    );
+                });
             }
 
-            // Install all session listeners before announcing a ready connection.
-            let listeners = vec![
-                listen_set_unit_preferences(&window_arc, &obd),
-                listen_send_connection_status(&window_arc, &obd),
-                listen_change_obd_settings(&window_arc, &obd),
-                listen_send_pids(&window_arc, &obd),
-                listen_send_readiness_test(&window_arc, &obd),
-                listen_send_dtcs(&window_arc, &obd),
-                listen_run_user_command(&window_arc, &obd),
-            ];
-            *SESSION_LISTENERS.lock().unwrap() = listeners;
-
-            {
-                let connection = obd.lock().unwrap();
-                let baud = connection.serial_port_baud_rate().unwrap_or_default();
-                let port = connection.serial_port_name().unwrap_or_default();
-                do_send_connection_status(
-                    &window_arc,
-                    &connection,
-                    format!("Connected to port {port} on {baud} baud"),
-                    connection.is_connected(),
-                );
-            }
-
+            // Usually called once
             do_send_vehicle_details(&window_arc, &obd);
+
+            // Live tracking data
             track_data(&window_arc, &obd);
 
+            // Dedicated thread: waiting for the session lock can take as long
+            // as an adapter request, which must not occupy an async worker.
             let window_arc_clone = Arc::clone(&window_arc);
             let obd_clone = Arc::clone(&obd);
-            spawn(async move {
+            spawn_polling_thread("obd-disconnect-watch", move || {
+                let mut ticker = Ticker::new(Duration::from_secs(1));
+                ticker.tick();
                 loop {
-                    sleep(Duration::from_secs(1)).await;
-                    if !is_current_session(&obd_clone) {
+                    ticker.tick();
+                    let Ok(obd) = obd_clone.lock() else {
+                        break;
+                    };
+                    // Existing lock order: session OBD, then active slot. A
+                    // superseded watcher must never retire a replacement.
+                    let Ok(mut active) = ACTIVE_OBD.lock() else {
+                        break;
+                    };
+                    if !active
+                        .as_ref()
+                        .is_some_and(|current| Arc::ptr_eq(current, &obd_clone))
+                    {
                         break;
                     }
-                    if obd_clone.lock().unwrap().is_connected() {
-                        continue;
+                    if !obd.is_connected() {
+                        // Keep the active slot locked through notification so
+                        // replacement cannot install between check and emit.
+                        if retire_if_current(&mut active, &obd_clone) {
+                            do_send_connection_status(
+                                &window_arc_clone,
+                                &obd,
+                                "Connection dropped".to_string(),
+                                false,
+                                Some(DTC_SESSION_ID.load(Ordering::Relaxed)),
+                            );
+                        }
+                        break;
                     }
-                    let _transition = SESSION_TRANSITION.lock().unwrap();
-                    if take_current_session(&obd_clone).is_some() {
-                        unlisten_events(&window_arc_clone);
-                        let connection = obd_clone.lock().unwrap();
-                        do_send_connection_status(
-                            &window_arc_clone,
-                            &connection,
-                            "Connection dropped".to_string(),
-                            false,
-                        );
-                    }
-                    break;
                 }
             });
-        }
-    });
-}
 
-pub fn listen_disconnect_elm(window: &Arc<WebviewWindow>) {
-    let window_arc_for_listen = Arc::clone(window);
-    window_arc_for_listen.listen("disconnect-elm", {
-        let window_arc_for_listen = Arc::clone(&window_arc_for_listen);
-        move |_| {
-            let _transition = SESSION_TRANSITION.lock().unwrap();
-            PAUSE_OBD_COUNT.fetch_add(1, Ordering::Relaxed);
-            std::thread::sleep(Duration::from_millis(50));
-
-            let maybe_obd = {
-                let mut active = ACTIVE_OBD.lock().unwrap();
-                active.take()
-            };
-
-            if let Some(obd_arc) = maybe_obd {
-                unlisten_events(&window_arc_for_listen);
-                if let Ok(mut obd) = obd_arc.lock() {
-                    obd.disconnect();
-                    do_send_connection_status(
-                        &window_arc_for_listen,
-                        &obd,
-                        "Connection dropped".to_string(),
-                        false,
-                    );
+            let snapshot = SessionSnapshot::new(&obd, collect_pid_catalog(&obd));
+            {
+                let active = ACTIVE_OBD.lock().unwrap();
+                let mut stored = catalog.lock().unwrap();
+                if let Some(pids) = install_snapshot_if_current(&active, &mut stored, snapshot) {
+                    // A get-pids request can arrive before acquisition finishes.
+                    // Publish on completion as well as in response to requests.
+                    let _ = window_arc.emit("update-pids", pids);
                 }
             }
-
-            PAUSE_OBD_COUNT.fetch_sub(1, Ordering::Relaxed);
         }
     });
 }
 
-pub fn listen_change_obd_settings(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) -> EventId {
-    let obd_arc = Arc::clone(obd);
-    window.listen("settings-changed", move |event| {
-        let payload = event.payload();
-        let setting: Setting = match serde_json::from_str(payload) {
+// Disconnect requests carry the session seen by the UI. Reject an absent,
+// malformed or noncanonical identity before capturing any transport.
+fn parse_disconnect_session_id(payload: &str) -> Option<u64> {
+    if payload.len() > 22 {
+        return None;
+    }
+    let id: String = serde_json::from_str(payload).ok()?;
+    let value = id.parse::<u64>().ok()?;
+    (value != 0 && id == value.to_string()).then_some(value)
+}
+
+/// Capture the requested owner before queueing; never retire a replacement.
+fn listen_disconnect_elm(window: &Arc<WebviewWindow>) {
+    let window_arc = Arc::clone(window);
+    listen_coalesced_context(
+        window,
+        "disconnect-elm",
+        |payload| {
+            let session_id = parse_disconnect_session_id(payload)?;
+            let active = ACTIVE_OBD.lock().ok()?;
+            if session_id != DTC_SESSION_ID.load(Ordering::Relaxed) {
+                return None;
+            }
+            Some((Arc::clone(active.as_ref()?), session_id))
+        },
+        move |(owner, session_id)| {
+            let _pause = PollingPause::new(&PAUSE_OBD_COUNT);
+            retire_owned_session(
+                &ACTIVE_OBD,
+                &owner,
+                |obd| {
+                    do_send_connection_status(
+                        &window_arc,
+                        obd,
+                        "Connection dropped".to_string(),
+                        false,
+                        Some(session_id),
+                    );
+                },
+                OBD::disconnect,
+            );
+        },
+    );
+}
+
+/// Installed once per window; applies only to the active session.
+fn listen_change_obd_settings(window: &Arc<WebviewWindow>) {
+    listen_blocking(window, "settings-changed", move |payload| {
+        let setting: Setting = match serde_json::from_str(&payload) {
             Ok(p) => p,
             Err(e) => {
                 println!("Failed to parse setting payload: {e}");
@@ -362,225 +452,207 @@ pub fn listen_change_obd_settings(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<O
             }
         };
 
-        let mut obd = obd_arc.lock().unwrap();
-        if !is_current_session(&obd_arc) || !obd.is_connected() {
-            return;
-        }
-        match setting.t_id.as_str() {
-            "record-responses" => {
-                if let Some(path) = setting.data {
-                    println!("record response has a path: {path}");
-                    obd.record_requests(setting.checked, path);
-                } else {
-                    obd.record_requests(setting.checked, "./data/requests.json".into());
+        read_active_session(
+            &ACTIVE_OBD,
+            |obd| match setting.t_id.as_str() {
+                "record-responses" => {
+                    set_request_recording(obd, setting.checked, setting.data.clone());
                 }
-            }
-            "replay-responses" => obd.replay_requests(setting.checked),
-            // Freeze-frame selection is unavailable until snapshot identity is validated.
-            _ => (),
-        }
-    })
+                "replay-responses" => obd.replay_requests(setting.checked),
+                // Freeze-frame selection is unavailable until snapshot identity is validated.
+                _ => (),
+            },
+            |()| {},
+        );
+    });
 }
 
-// A partial scan must not become a complete-looking result after session loss.
-fn collect_current_dtc_codes<C, T>(
-    context: &mut C,
-    is_current: impl Fn(&C) -> bool,
-    read_confirmed: impl FnOnce(&mut C) -> Vec<T>,
-    read_permanent: impl FnOnce(&mut C) -> Vec<T>,
-) -> Option<Vec<T>> {
-    if !is_current(context) {
-        return None;
-    }
-    let mut codes = read_confirmed(context);
-    if !is_current(context) {
-        return None;
-    }
-    codes.extend(read_permanent(context));
-    if !is_current(context) {
-        return None;
-    }
-    Some(codes)
-}
-
-// Separate from the OBD mutex: overlapping DTC callbacks must not queue
-// behind a scan already in progress. Each session installs its own gate.
-fn try_begin_dtc_scan(gate: &Mutex<()>) -> Option<MutexGuard<'_, ()>> {
-    gate.try_lock().ok()
-}
-
-// Connection transitions may hold this gate while waiting for the OBD mutex.
-// Never block on it from a callback that already owns the OBD mutex.
-fn publish_current_dtc_result(
-    transition: &Mutex<()>,
-    is_current: impl FnOnce() -> bool,
-    publish: impl FnOnce(),
-) {
-    let Ok(_transition) = transition.try_lock() else {
-        return;
-    };
-    if is_current() {
-        publish();
-    }
-}
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DtcScanRequest {
-    request_id: String,
-}
-
-#[derive(serde::Serialize, Clone)]
-struct DtcScanResult {
-    request_id: String,
-    codes: Vec<Dtc>,
-}
-
-fn parse_dtc_scan_request(payload: &str) -> Option<DtcScanRequest> {
-    if payload.len() > 128 || !payload.trim_start().starts_with('{') {
-        return None;
-    }
-    let request: DtcScanRequest = serde_json::from_str(payload).ok()?;
-    if request.request_id.len() != 32
-        || !request
-            .request_id
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
-        return None;
-    }
-    Some(request)
-}
-
-pub fn listen_send_dtcs(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) -> EventId {
-    let obd_arc = Arc::clone(obd);
+fn listen_send_dtcs(window: &Arc<WebviewWindow>) {
     let window_arc = Arc::clone(window);
-    let scan_gate = Mutex::new(());
-    window.listen("get-dtcs", move |event| {
-        let Some(request) = parse_dtc_scan_request(event.payload()) else {
-            return;
-        };
-        if !is_current_session(&obd_arc) {
-            return;
-        }
-        let Some(_scan) = try_begin_dtc_scan(&scan_gate) else {
-            return;
-        };
-        let Ok(mut obd) = obd_arc.lock() else {
-            return;
-        };
-        if !is_current_session(&obd_arc) || !obd.is_connected() {
-            return;
-        }
-        std::thread::sleep(Duration::from_secs(1));
+    let order = Mutex::new(SessionRequestOrder::default());
+    listen_coalesced_context(
+        window,
+        "get-dtcs",
+        move |payload| capture_session_request(payload, &order, &ACTIVE_OBD, &DTC_SESSION_ID),
+        move |(owner, request)| {
+            read_owned_session(
+                &ACTIVE_OBD,
+                &owner,
+                |obd| {
+                    // Read-only services 03, 07 and 0A; keep each outcome.
+                    let results = SCAN_SERVICES
+                        .into_iter()
+                        .map(|service| (service, obd.read_trouble_codes(service)))
+                        .collect();
+                    build_dtc_scan(results)
+                },
+                |scan| {
+                    let _ = window_arc.emit("update-dtcs", DtcScanEnvelope { request, scan });
+                },
+            );
+        },
+    );
+}
 
-        let Some(codes) = collect_current_dtc_codes(
-            &mut *obd,
-            |current| is_current_session(&obd_arc) && current.is_connected(),
-            OBD::get_trouble_codes,
-            OBD::get_permanant_trouble_codes,
-        ) else {
-            return;
-        };
-        println!("codes: {:?}", codes);
-
-        // create serializable DTC struct from TroubleCode struct
-        let serialized: Vec<Dtc> = codes
-            .into_iter()
-            .map(|dtc| Dtc {
-                name: dtc.dtc,
-                category: dtc.category.system_letter().to_string(),
-                description: dtc.description,
-                permanant: dtc.permanant,
-                location: dtc.category.as_str().to_string(),
-            })
-            .collect();
-
-        publish_current_dtc_result(
-            &SESSION_TRANSITION,
-            || is_current_session(&obd_arc) && obd.is_connected(),
-            || {
-                let result = DtcScanResult {
-                    request_id: request.request_id,
-                    codes: serialized,
-                };
-                let _ = window_arc.emit("update-dtcs", result);
+/// Installed once per window; reports only the active session.
+fn listen_send_connection_status(window: &Arc<WebviewWindow>) {
+    let window_arc = Arc::clone(window);
+    listen_coalesced(window, "get-connection-status", move || {
+        read_active_session(
+            &ACTIVE_OBD,
+            |obd| connection_status(obd, String::new(), obd.is_connected(), None),
+            |mut status| {
+                // read_active_session holds the active-slot lock here.
+                status.session_id = Some(DTC_SESSION_ID.load(Ordering::Relaxed).to_string());
+                let _ = window_arc.emit("connection-status", status);
             },
         );
+    });
+}
+
+// Only explicitly read-only standard OBD queries and adapter identification
+// are accepted here. Never forward the JSON envelope or arbitrary commands.
+struct TerminalQuery {
+    command: Command,
+    adapter_info: bool,
+}
+
+fn terminal_read_only_query(payload: &str) -> Option<TerminalQuery> {
+    // At most four ASCII command characters plus the two JSON quotes.
+    // Reject escapes, whitespace, extra fields and noncanonical envelopes.
+    if payload.len() > 6 {
+        return None;
+    }
+    let command = serde_json::from_str::<String>(payload).ok()?;
+    if !command.is_ascii() || payload.len() != command.len() + 2 {
+        return None;
+    }
+    let command = command.to_ascii_uppercase();
+    let adapter_info = command == "ATI";
+    let bytes = command.as_bytes();
+    let pid_read = bytes.len() == 4
+        && (bytes.starts_with(b"01") || bytes.starts_with(b"09"))
+        && bytes[2..].iter().all(u8::is_ascii_hexdigit);
+    if !adapter_info && !pid_read && !matches!(command.as_str(), "03" | "07" | "0A") {
+        return None;
+    }
+    Some(TerminalQuery {
+        command: Command::new_arb(&command),
+        adapter_info,
     })
 }
 
-// Intentionally no clear-dtcs event handler until Mode 04 acknowledgement,
-// current-session authorization and reconciliation are implemented (F04.04).
+fn execute_terminal_query<T, R, E>(
+    transport: &mut T,
+    query: TerminalQuery,
+    send: impl FnOnce(&mut T, &mut Command) -> Result<(), E>,
+    read_at: impl FnOnce(&mut T) -> Result<R, E>,
+    read_pid: impl FnOnce(&mut T) -> Result<R, E>,
+) -> Result<R, E> {
+    let TerminalQuery {
+        mut command,
+        adapter_info,
+    } = query;
+    send(transport, &mut command)?;
+    if adapter_info {
+        read_at(transport)
+    } else {
+        read_pid(transport)
+    }
+}
+struct TerminalFlight(Arc<AtomicBool>);
 
-pub fn listen_send_connection_status(
-    window: &Arc<WebviewWindow>,
-    obd: &Arc<Mutex<OBD>>,
-) -> EventId {
-    let obd_arc = Arc::clone(obd);
-    let window_arc = Arc::clone(window);
-    window.listen("get-connection-status", move |_| {
-        let obd = obd_arc.lock().unwrap();
-        if is_current_session(&obd_arc) {
-            do_send_connection_status(&window_arc, &obd, "".into(), obd.is_connected());
-        }
-    })
+impl TerminalFlight {
+    fn try_acquire(flag: &Arc<AtomicBool>) -> Option<Self> {
+        flag.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| Self(Arc::clone(flag)))
+    }
 }
 
-pub fn listen_run_user_command(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) -> EventId {
+impl Drop for TerminalFlight {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+struct PollingPause<'a>(&'a AtomicUsize);
+
+impl<'a> PollingPause<'a> {
+    fn new(count: &'a AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::Relaxed);
+        Self(count)
+    }
+}
+
+impl Drop for PollingPause<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Installed once per window; capture the owner at reception, never after
+/// queuing. Arbitrary commands are not idempotent and must not be coalesced.
+fn listen_run_user_command(window: &Arc<WebviewWindow>) {
     let window_arc = Arc::clone(window);
-    let obd_arc = Arc::clone(obd);
+    let in_flight = Arc::new(AtomicBool::new(false));
     window.listen("terminal-command", move |event| {
-        PAUSE_OBD_COUNT.fetch_add(1, Ordering::Relaxed);
-        std::thread::sleep(Duration::from_millis(50));
-
-        let command = event.payload();
-
-        {
-            let mut obd = obd_arc.lock().unwrap();
-            if !is_current_session(&obd_arc) || !obd.is_connected() {
-                PAUSE_OBD_COUNT.fetch_sub(1, Ordering::Relaxed);
-                return;
-            }
-            if let Err(err) = obd.send_command(&mut Command::new_arb(command)) {
-                do_send_command_output(&window_arc, format!("Response: {}", err));
-                PAUSE_OBD_COUNT.fetch_sub(1, Ordering::Relaxed);
-                return;
-            }
-
-            match obd.get_pid_response() {
-                Ok(response) => {
-                    do_send_command_output(
-                        &window_arc,
-                        format!(
+        let payload = event.payload();
+        let Some(query) = terminal_read_only_query(payload) else {
+            do_send_command_output(
+                &window_arc,
+                "Response: Only standard read-only terminal queries are supported".to_string(),
+            );
+            return;
+        };
+        let Some(owner) = ACTIVE_OBD.lock().ok().and_then(|active| active.clone()) else {
+            do_send_command_output(&window_arc, "Response: No active connection".to_string());
+            return;
+        };
+        let Some(flight) = TerminalFlight::try_acquire(&in_flight) else {
+            do_send_command_output(&window_arc, "Response: Terminal busy".to_string());
+            return;
+        };
+        let window = Arc::clone(&window_arc);
+        dispatch_blocking(move || {
+            let _flight = flight;
+            let _pause = PollingPause::new(&PAUSE_OBD_COUNT);
+            std::thread::sleep(Duration::from_millis(50));
+            read_owned_session(
+                &ACTIVE_OBD,
+                &owner,
+                |obd| {
+                    execute_terminal_query(
+                        obd,
+                        query,
+                        OBD::send_command,
+                        OBD::get_at_response,
+                        OBD::get_pid_response,
+                    )
+                },
+                |result| {
+                    let message = match result {
+                        Ok(response) => format!(
                             "Response: {}",
                             response
                                 .raw_response()
-                                .unwrap_or("n/a".to_string())
-                                .replace("\n", " ")
+                                .unwrap_or_else(|| "n/a".to_string())
+                                .replace('\n', " ")
                         ),
-                    );
-                }
-                Err(err) => {
-                    do_send_command_output(&window_arc, format!("Response: {}", err));
-                }
-            }
-        }
-
-        PAUSE_OBD_COUNT.fetch_sub(1, Ordering::Relaxed);
-    })
+                        Err(error) => format!("Response: {error}"),
+                    };
+                    do_send_command_output(&window, message);
+                },
+            );
+        });
+    });
 }
 
-pub fn listen_set_unit_preferences(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) -> EventId {
-    let obd_arc = Arc::clone(obd);
-    window.listen("set-unit-preferences", move |event| {
-        let payload = event.payload();
+/// Installed once per window; applies only to the active session.
+fn listen_set_unit_preferences(window: &Arc<WebviewWindow>) {
+    listen_blocking(window, "set-unit-preferences", move |payload| {
+        let payload = payload.as_str();
         println!("Setting unit preference to {}", payload);
-
-        let mut obd = obd_arc.lock().unwrap();
-        if !is_current_session(&obd_arc) || !obd.is_connected() {
-            return;
-        }
         let unit_preferences: UnitPreferences = match serde_json::from_str(payload) {
             Ok(unit_preferences) => unit_preferences,
             Err(err) => {
@@ -588,9 +660,12 @@ pub fn listen_set_unit_preferences(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<
                 return;
             }
         };
-
-        obd.set_unit_preferences(unit_preferences);
-    })
+        read_active_session(
+            &ACTIVE_OBD,
+            |obd| obd.set_unit_preferences(unit_preferences),
+            |()| {},
+        );
+    });
 }
 
 // Calls to the frontend from the backend
@@ -606,10 +681,14 @@ pub fn do_send_command_output(window: &Arc<WebviewWindow>, msg: String) {
 pub fn do_send_vehicle_details(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
     let obd = Arc::clone(obd);
     let window = Arc::clone(window);
-    spawn(async move {
+    dispatch_blocking(move || {
         PAUSE_OBD_COUNT.fetch_add(1, Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(4000));
-        let mut obd = obd.lock().unwrap();
+        // A poisoned session must not leave live polling paused forever.
+        let Ok(mut obd) = obd.lock() else {
+            PAUSE_OBD_COUNT.fetch_sub(1, Ordering::Relaxed);
+            return;
+        };
 
         // send the vin and vehicle details to the frontend
         match obd.get_vin() {
@@ -644,7 +723,7 @@ pub fn do_send_vehicle_details(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>
                     model,
                 };
 
-                window.emit("vehicle-details", v_info).unwrap();
+                let _ = window.emit("vehicle-details", v_info);
             }
             None => {
                 println!("error: getting vin. vin is none.");
@@ -660,237 +739,314 @@ pub fn do_send_connection_status(
     obd: &OBD,
     message: String,
     connected: bool,
+    session_id: Option<u64>,
 ) {
-    let port = obd.serial_port_name().unwrap_or_default();
-    let baud = obd.serial_port_baud_rate().unwrap_or_default();
-    let conn_status = ConnectionStatus {
-        connected,
-        message,
-        serial_port: port,
-        baud_rate: baud,
-        protocol: obd.get_protocol_number(),
-    };
-
+    let conn_status = connection_status(obd, message, connected, session_id);
     println!("connection status: {conn_status:?}");
     let _ = window.emit("connection-status", conn_status);
 }
 
+fn connection_status(
+    obd: &OBD,
+    message: String,
+    connected: bool,
+    session_id: Option<u64>,
+) -> ConnectionStatus {
+    ConnectionStatus {
+        connected,
+        session_id: session_id.map(|id| id.to_string()),
+        message,
+        serial_port: obd.serial_port_name().unwrap_or_default(),
+        baud_rate: obd.serial_port_baud_rate().unwrap_or_default(),
+        protocol: obd.get_protocol_number(),
+    }
+}
+
 #[cfg(test)]
-mod dtc_scan_tests {
-    use super::{
-        collect_current_dtc_codes, parse_dtc_scan_request, publish_current_dtc_result,
-        try_begin_dtc_scan, DtcScanResult,
-    };
-    use std::sync::Mutex;
-
-    #[derive(Default)]
-    struct Session {
-        active: bool,
-        calls: Vec<&'static str>,
-    }
+mod readiness_result_tests {
+    use super::*;
 
     #[test]
-    fn inactive_session_does_not_start_either_read() {
-        let mut session = Session::default();
-        let result = collect_current_dtc_codes(
-            &mut session,
-            |session| session.active,
-            |session| {
-                session.calls.push("confirmed");
-                vec![1]
-            },
-            |session| {
-                session.calls.push("permanent");
-                vec![2]
-            },
-        );
-        assert_eq!(result, None);
-        assert!(session.calls.is_empty());
-    }
-
-    #[test]
-    fn session_loss_after_first_read_skips_permanent_read() {
-        let mut session = Session {
-            active: true,
-            ..Default::default()
+    fn readiness_response_includes_both_ids_and_preserves_every_monitor() {
+        let request = SessionRequest {
+            session_id: "7".into(),
+            request_id: format!("{:032x}", 4),
         };
-        let result = collect_current_dtc_codes(
-            &mut session,
-            |session| session.active,
-            |session| {
-                session.calls.push("confirmed");
-                session.active = false;
-                vec![1]
-            },
-            |session| {
-                session.calls.push("permanent");
-                vec![2]
-            },
-        );
-        assert_eq!(result, None);
-        assert_eq!(session.calls, ["confirmed"]);
+        let mut tests = [obdium::diagnostics::Test::new("Unknown", false, false); 11];
+        tests[0] = obdium::diagnostics::Test::new("Catalyst", true, false);
+        tests[10] = obdium::diagnostics::Test::new("Misfire", true, true);
+        let result = serde_json::to_value(ReadinessResult { request, tests }).unwrap();
+        assert_eq!(result["sessionId"], "7");
+        assert_eq!(result["requestId"], format!("{:032x}", 4));
+        assert_eq!(result["tests"], serde_json::to_value(tests).unwrap());
+    }
+}
+
+#[cfg(test)]
+mod vin_lookup_tests {
+    use super::*;
+
+    fn payload(id: u128, vin: &str) -> String {
+        serde_json::json!({"requestId": format!("{id:032x}"), "vin": vin}).to_string()
     }
 
     #[test]
-    fn session_loss_during_permanent_read_discards_both_results() {
-        let mut session = Session {
-            active: true,
-            ..Default::default()
-        };
-        let result = collect_current_dtc_codes(
-            &mut session,
-            |session| session.active,
-            |session| {
-                session.calls.push("confirmed");
-                vec![1]
-            },
-            |session| {
-                session.calls.push("permanent");
-                session.active = false;
-                vec![2]
-            },
-        );
-        assert_eq!(result, None);
-        assert_eq!(session.calls, ["confirmed", "permanent"]);
-    }
-
-    #[test]
-    fn active_session_preserves_read_order_and_empty_unverified_result() {
-        let mut session = Session {
-            active: true,
-            ..Default::default()
-        };
-        let result = collect_current_dtc_codes(
-            &mut session,
-            |session| session.active,
-            |session| {
-                session.calls.push("confirmed");
-                vec![1]
-            },
-            |session| {
-                session.calls.push("permanent");
-                vec![2]
-            },
-        );
-        assert_eq!(result, Some(vec![1, 2]));
-        assert_eq!(session.calls, ["confirmed", "permanent"]);
-        assert_eq!(
-            collect_current_dtc_codes(
-                &mut session,
-                |session| session.active,
-                |_| Vec::<u8>::new(),
-                |_| Vec::new(),
-            ),
-            Some(Vec::new())
-        );
-    }
-
-    #[test]
-    fn concurrent_dtc_callback_cannot_acquire_occupied_gate() {
-        let gate = Mutex::new(());
-        let scan = try_begin_dtc_scan(&gate).expect("first scan");
-        std::thread::scope(|scope| {
-            scope.spawn(|| {
-                assert!(try_begin_dtc_scan(&gate).is_none());
-            });
-        });
-        drop(scan);
-        assert!(try_begin_dtc_scan(&gate).is_some());
-    }
-
-    #[test]
-    fn dtc_gate_releases_on_early_return() {
-        fn abandoned_scan(gate: &Mutex<()>) -> Option<()> {
-            let _scan = try_begin_dtc_scan(gate)?;
-            None
-        }
-        let gate = Mutex::new(());
-        assert_eq!(abandoned_scan(&gate), None);
-        assert!(try_begin_dtc_scan(&gate).is_some());
-    }
-
-    #[test]
-    fn replacement_session_has_independent_dtc_gate() {
-        let old_gate = Mutex::new(());
-        let replacement_gate = Mutex::new(());
-        let old = try_begin_dtc_scan(&old_gate).expect("old scan");
-        let current = try_begin_dtc_scan(&replacement_gate).expect("replacement scan");
-        drop(old);
-        assert!(try_begin_dtc_scan(&replacement_gate).is_none());
-        drop(current);
-        assert!(try_begin_dtc_scan(&replacement_gate).is_some());
-    }
-
-    #[test]
-    fn dtc_publication_skips_busy_transition_without_waiting() {
-        let transition = Mutex::new(());
-        let _held = transition.lock().unwrap();
-        publish_current_dtc_result(
-            &transition,
-            || panic!("must not check session during transition"),
-            || panic!("must not publish during transition"),
-        );
-    }
-
-    #[test]
-    fn dtc_publication_rejects_stale_session_after_transition() {
-        let transition = Mutex::new(());
-        publish_current_dtc_result(
-            &transition,
-            || false,
-            || panic!("must not publish stale result"),
-        );
-        assert!(transition.try_lock().is_ok());
-    }
-
-    #[test]
-    fn dtc_publication_holds_transition_gate_until_emit_returns() {
-        let transition = Mutex::new(());
-        let mut published = false;
-        publish_current_dtc_result(
-            &transition,
-            || {
-                assert!(transition.try_lock().is_err());
-                true
-            },
-            || {
-                assert!(transition.try_lock().is_err());
-                published = true;
-            },
-        );
-        assert!(published);
-        assert!(transition.try_lock().is_ok());
-    }
-
-    #[test]
-    fn dtc_request_requires_bounded_lowercase_hex_identity() {
-        let valid = r#"{"request_id":"0123456789abcdef0123456789abcdef"}"#;
-        let request = parse_dtc_scan_request(valid).expect("valid request");
-        assert_eq!(request.request_id, "0123456789abcdef0123456789abcdef");
+    fn only_a_bounded_newer_vin_request_can_replace_pending_work() {
+        let latest = Mutex::new(0);
+        let input = "A".repeat(17);
+        let valid = payload(2, &input);
+        let extra = valid.replace('}', ",\"other\":1}");
         for invalid in [
+            format!("\"{input}\""),
+            payload(0, &input),
+            payload(3, &"A".repeat(18)),
+            payload(4, &format!("{}é", "A".repeat(15))),
+            format!("{}{valid}", " ".repeat(256)),
+            valid.replace("requestId", "unknown"),
+            valid.replace("0000", "FFFF"),
+            extra,
+        ] {
+            assert!(VinLookup::accept(&invalid, &latest).is_none());
+        }
+        assert!(VinLookup::accept(&valid, &latest).is_some());
+        assert!(VinLookup::accept(&valid, &latest).is_none());
+        assert!(VinLookup::accept(&payload(1, &input), &latest).is_none());
+        assert!(VinLookup::accept(&payload(3, &input), &latest).is_some());
+    }
+
+    #[test]
+    fn vin_replies_echo_only_the_request_id_and_the_validated_lookup() {
+        let latest = Mutex::new(0);
+        for (id, input, accepted) in [
+            (1, "A".repeat(17), true),
+            (2, format!("{}I", "A".repeat(16)), false),
+            (3, format!("{}\\", "A".repeat(16)), false),
+        ] {
+            let request = VinLookup::accept(&payload(id, &input), &latest).unwrap();
+            let result = serde_json::to_value(request.decode(Path::new(""))).unwrap();
+            assert_eq!(result["requestId"], format!("{id:032x}"));
+            assert!(result["data"].get("requestId").is_none());
+            if accepted {
+                assert_eq!(result["data"]["vin"], input);
+            } else {
+                assert_eq!(result["data"]["vin"], "");
+                assert_eq!(result["data"]["error_msg"], "VIN information unavailable.");
+                assert!(!result.to_string().contains(&input));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod record_path_tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_TEMP_DIR: AtomicU64 = AtomicU64::new(0);
+
+    fn unique_temp_dir() -> PathBuf {
+        let sequence = NEXT_TEMP_DIR.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!(
+            "obdium-record-path-{}-{sequence}",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn relative_frontend_fallback_records_in_app_data() {
+        let root = unique_temp_dir();
+        let app_data_dir = root.join("user-data");
+        let runtime_paths = RuntimePaths::new(root.join("resources"), &app_data_dir).unwrap();
+        runtime_paths.ensure_app_data_dir().unwrap();
+        let default_path = runtime_paths.requests_log();
+        let relative_path = PathBuf::from(format!(
+            "obdium-relative-recording-{}.json",
+            std::process::id()
+        ));
+        assert!(!relative_path.exists(), "relative test path already exists");
+        let mut obd = OBD::new_with_runtime_paths(runtime_paths);
+
+        set_request_recording(
+            &mut obd,
+            true,
+            Some(relative_path.to_string_lossy().into_owned()),
+        );
+
+        let wrote_relative_path = relative_path.exists();
+        if wrote_relative_path {
+            std::fs::remove_file(&relative_path).unwrap();
+        }
+        assert!(default_path.is_file());
+        assert!(!wrote_relative_path);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn absolute_file_dialog_path_remains_supported() {
+        let root = unique_temp_dir();
+        let app_data_dir = root.join("user-data");
+        let runtime_paths = RuntimePaths::new(root.join("resources"), &app_data_dir).unwrap();
+        runtime_paths.ensure_app_data_dir().unwrap();
+        let selected_path = root.join("selected.json");
+        let obd_default_path = runtime_paths.requests_log();
+        let mut obd = OBD::new_with_runtime_paths(runtime_paths);
+
+        set_request_recording(
+            &mut obd,
+            true,
+            Some(selected_path.to_string_lossy().into_owned()),
+        );
+
+        assert!(selected_path.is_file());
+        assert!(!obd_default_path.exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod terminal_request_tests {
+    use super::*;
+
+    #[test]
+    fn disconnect_requires_a_canonical_nonzero_session_identity() {
+        for payload in [
+            "",
             "null",
             "{}",
-            r#"["0123456789abcdef0123456789abcdef"]"#,
-            r#"{"request_id":"0123456789abcdef0123456789abcdeg"}"#,
-            r#"{"request_id":1}"#,
-            r#"{"request_id":"short"}"#,
-            r#"{"request_id":"0123456789ABCDEF0123456789ABCDEF"}"#,
-            r#"{"request_id":"0123456789abcdef0123456789abcdef","extra":true}"#,
-            r#"{"request_id":"0123456789abcdef0123456789abcdef","request_id":"0123456789abcdef0123456789abcdef"}"#,
+            "1",
+            "\"0\"",
+            "\"01\"",
+            "\"-1\"",
+            "\"18446744073709551616\"",
         ] {
-            assert!(parse_dtc_scan_request(invalid).is_none());
+            assert_eq!(parse_disconnect_session_id(payload), None, "{payload:?}");
         }
-        assert!(parse_dtc_scan_request(&" ".repeat(129)).is_none());
+        assert_eq!(parse_disconnect_session_id("\"1\""), Some(1));
+        assert_eq!(
+            parse_disconnect_session_id("\"18446744073709551615\""),
+            Some(u64::MAX)
+        );
     }
 
     #[test]
-    fn dtc_result_serializes_request_identity_and_codes() {
-        let result = DtcScanResult {
-            request_id: "0123456789abcdef0123456789abcdef".into(),
-            codes: Vec::new(),
-        };
-        let value = serde_json::to_value(result).unwrap();
-        assert_eq!(value["request_id"], "0123456789abcdef0123456789abcdef");
-        assert_eq!(value["codes"], serde_json::json!([]));
+    fn terminal_rejects_noncanonical_and_non_read_only_payloads() {
+        for payload in [
+            "",
+            "null",
+            "{}",
+            "[]",
+            "42",
+            "\"\"",
+            "\"   \"",
+            "\"\\t\"",
+            "\"ATI\\r\\n\"",
+            "\"ATI\\u0000\"",
+            "\"\\u0041TI\"",
+            " \"ATI\"",
+            "\"ATI\" ",
+            "\"ATZ\"",
+            "\"04\"",
+            "\"0800\"",
+            "\"2200\"",
+            "\"010G\"",
+            "\"010C0\"",
+            "\"01 0C\"",
+            "\"010C\r\"",
+        ] {
+            assert!(terminal_read_only_query(payload).is_none(), "{payload:?}");
+        }
+        let oversized = serde_json::to_string(&"A".repeat(4096)).unwrap();
+        assert!(terminal_read_only_query(&oversized).is_none());
+    }
+
+    #[test]
+    fn terminal_sends_validated_bytes_and_selects_the_matching_reader() {
+        for (payload, bytes, reader) in [
+            ("\"ati\"", "ATI", "AT"),
+            ("\"010c\"", "010C", "PID"),
+            ("\"0902\"", "0902", "PID"),
+            ("\"03\"", "03", "PID"),
+            ("\"07\"", "07", "PID"),
+            ("\"0A\"", "0A", "PID"),
+        ] {
+            let query = terminal_read_only_query(payload).unwrap();
+            let mut calls = Vec::new();
+            let result = execute_terminal_query(
+                &mut calls,
+                query,
+                |calls, command| {
+                    calls.push(command.as_bytes());
+                    Ok::<(), &str>(())
+                },
+                |calls| {
+                    calls.push(b"AT".to_vec());
+                    Ok("reply")
+                },
+                |calls| {
+                    calls.push(b"PID".to_vec());
+                    Ok("reply")
+                },
+            );
+            assert_eq!(result, Ok("reply"));
+            assert_eq!(
+                calls,
+                [bytes.as_bytes().to_vec(), reader.as_bytes().to_vec()]
+            );
+        }
+    }
+
+    #[test]
+    fn terminal_query_does_not_read_after_rejected_send() {
+        let query = terminal_read_only_query("\"010C\"").unwrap();
+        let mut calls = Vec::new();
+        let result = execute_terminal_query(
+            &mut calls,
+            query,
+            |calls, command| {
+                calls.push(command.as_bytes());
+                Err::<(), _>("rejected")
+            },
+            |_| panic!("unexpected adapter read"),
+            |_| panic!("unexpected PID read"),
+        );
+        assert_eq!(result, Err::<(), _>("rejected"));
+        assert_eq!(calls, [b"010C".to_vec()]);
+    }
+
+    #[test]
+    fn accepted_terminal_send_preserves_read_failure() {
+        let query = terminal_read_only_query("\"010C\"").unwrap();
+        let mut calls = Vec::new();
+        let result = execute_terminal_query(
+            &mut calls,
+            query,
+            |calls, command| {
+                calls.push(command.as_bytes());
+                Ok::<(), &str>(())
+            },
+            |_| panic!("unexpected adapter read"),
+            |calls| {
+                calls.push(b"PID".to_vec());
+                Err::<&str, _>("read failed")
+            },
+        );
+        assert_eq!(result, Err("read failed"));
+        assert_eq!(calls, [b"010C".to_vec(), b"PID".to_vec()]);
+    }
+    #[test]
+    fn terminal_busy_and_pause_guards_release_on_unwind() {
+        let busy = Arc::new(AtomicBool::new(false));
+        let count = AtomicUsize::new(2);
+        let result = std::panic::catch_unwind(|| {
+            let _flight = TerminalFlight::try_acquire(&busy).unwrap();
+            let _pause = PollingPause::new(&count);
+            assert!(TerminalFlight::try_acquire(&busy).is_none());
+            assert_eq!(count.load(Ordering::Relaxed), 3);
+            panic!("synthetic unwind");
+        });
+        assert!(result.is_err());
+        assert_eq!(count.load(Ordering::Relaxed), 2);
+        assert!(TerminalFlight::try_acquire(&busy).is_some());
     }
 }

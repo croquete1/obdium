@@ -4,7 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>OBDII Dashboard</title>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="vendor/chart.umd.min.js"
+      integrity="sha384-jb8JQMbMoBUzgWatfe6COACi2ljcDdZQ2OxczGA3bGNeWe+6DChMTBJemed7ZnvJ"></script>
     <script type="module" src="scripts/events.js"></script>
     <script type="module" src="scripts/settings.js"></script>
     <script type="module" src="scripts/main.js"></script>
@@ -20,10 +21,6 @@
     <link rel="stylesheet" href="components/vin.css" />
     <link rel="stylesheet" href="components/buttons.css" />
 
-    <link
-      href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap"
-      rel="stylesheet"
-    />
   </head>
 
   <body>
@@ -406,16 +403,17 @@
       </div>
 
       <div id="view-dtcs" class="screen" style="display: none">
-        <div id="dtc-header" class="screen-label">DIAGNOSTIC TROUBLE CODES</div>
+        <div id="dtc-header" class="screen-label" role="status">DIAGNOSTIC TROUBLE CODES</div>
         <div class="connection-details">VIEW DETAILED DTC CODES OR EXPORT TO FILE</div>
         <div class="button-row">
-          <div
+          <button
+            type="button"
             class="btn"
             id="dtc-scan-button"
-            style="background-color: #1f1f1f; width: 105px; margin-top: -5px"
+            style="background-color: #1f1f1f; color: inherit; width: 105px; margin-top: -5px"
           >
             SCAN
-          </div>
+          </button>
           <button
             type="button"
             class="btn"
@@ -426,13 +424,14 @@
           >
             CLEAR
           </button>
-          <div
+          <button
+            type="button"
             class="btn"
             id="dtc-log-file"
-            style="background-color: #1f1f1f; width: 105px; margin-top: -5px"
+            style="background-color: #1f1f1f; color: inherit; width: 105px; margin-top: -5px"
           >
-           EXPORT 
-          </div>
+            EXPORT
+          </button>
         </div>
 
         <p class="connection-details" id="dtc-clear-status">
@@ -498,7 +497,7 @@
 
       <div id="graphs" class="screen" style="display: none">
         <div id="graphs-header" class="screen-label">GRAPHS</div>
-        <div class="connection-details">VISUALIZE VARIOUS OBD DATA OVER TIME</div>
+        <div class="connection-details" id="graphs-status" role="status">VISUALIZE VARIOUS OBD DATA OVER TIME</div>
 
         <div class="graphs" style="padding-right: 10px">
           <div
@@ -744,7 +743,7 @@
           >
             DECODE
           </button>
-          <input class="vin-input" type="text" placeholder="Enter VIN" />
+          <input class="vin-input" type="text" placeholder="Enter VIN" aria-label="VIN" aria-describedby="vin-request-status" />
         </div>
         <p class="connection-details" id="vin-request-status" role="status">Enter a VIN to begin.</p>
         <div class="grid" id="vin-container"></div>
@@ -765,6 +764,17 @@
       <div id="settings" class="screen" style="display: none">
         <div id="settings-header" class="screen-label">PREFERENCES</div>
         <div class="connection-details">CONFIGURE SAVED SETTINGS, OPTIONS, AND PREFERENCES</div>
+
+        <section aria-labelledby="legacy-preferences-export-heading">
+          <h2 id="legacy-preferences-export-heading" class="screen-label">SLINT MIGRATION</h2>
+          <p class="connection-details">
+            Export an allowlisted snapshot for explicit import in the Slint preview. It includes saved connection preferences, but no VIN, logs, or recordings. Slint does not auto-connect from imported preferences.
+          </p>
+          <button type="button" class="btn" id="legacy-preferences-export">
+            EXPORT PREFERENCES FOR SLINT
+          </button>
+          <p id="legacy-preferences-export-status" role="status" aria-live="polite"></p>
+        </section>
 
         <div style="display: flex">
           <div>
@@ -946,7 +956,7 @@
             </button>
             <ul class="dropdown-menu" id="dropdown-menu">
               <li data-value="Pascal">PA</li>
-              <li data-value="Kilopascal">KPA</li>
+              <li data-value="KiloPascal">KPA</li>
               <li data-value="PSI">PSI</li>
             </ul>
           </div>
@@ -971,238 +981,5 @@
     <div id="notification-container"></div>
   </body>
 
-  <script>
-    const { listen, emit } = window.__TAURI__.event;
-
-    window.charts = {};
-
-    function createChart(graphId) {
-      const chart = document.getElementById(graphId);
-      if (!chart) return;
-
-      const ctx = chart.getContext("2d");
-
-      return new Chart(ctx, {
-        type: "line",
-        data: {
-          labels: [],
-          datasets: [
-            {
-              data: [],
-              borderColor: "#f7f3ff",
-              borderWidth: 2,
-              fill: false,
-              tension: 0.1,
-            },
-          ],
-        },
-        options: {
-          animation: false,
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: {
-            legend: {
-              display: false,
-            },
-            title: {
-              display: false,
-            },
-          },
-          scales: {
-            x: {
-              ticks: {
-                color: "#f7f3ff",
-                font: {
-                  family: "Montserrat, Arial, sans-serif",
-                  size: 12,
-                  weight: "normal",
-                },
-              },
-              title: {
-                display: true,
-                text: "",
-                color: "#f7f3ff",
-                font: {
-                  family: "Montserrat, Arial, sans-serif",
-                  size: 12,
-                  weight: "bold",
-                },
-              },
-            },
-            y: {
-              beginAtZero: true,
-              ticks: {
-                color: "#f7f3ff",
-                font: {
-                  family: "Montserrat, Arial, sans-serif",
-                  size: 12,
-                  weight: "normal",
-                },
-              },
-              title: {
-                display: true,
-                text: "",
-                color: "#f7f3ff",
-                font: {
-                  family: "Montserrat, Arial, sans-serif",
-                  size: 12,
-                  weight: "bold",
-                },
-              },
-            },
-          },
-          elements: {
-            point: {
-              radius: 0,
-            },
-          },
-        },
-      });
-    }
-
-    window.charts.chart1 = createChart("chart1");
-    window.charts.chart2 = createChart("chart2");
-    window.charts.chart3 = createChart("chart3");
-    window.charts.chart4 = createChart("chart4");
-
-    window.addEventListener("resize", function () {
-      Object.values(window.charts).forEach((chart) => {
-        chart.resize();
-      });
-    });
-
-    /// Search bar functionality for dashboard
-
-    const searchInput = document.querySelector(".search");
-
-    searchInput.addEventListener("input", () => {
-      const query = searchInput.value.toLowerCase();
-      const cards = document.querySelectorAll(".card");
-      const rows = document.querySelectorAll(".info-row");
-
-      // Filter cards in dashboard
-      cards.forEach((card) => {
-        const title = card.querySelector("h3").textContent.toLowerCase();
-        const match = title.includes(query);
-        card.style.display = match ? "flex" : "none";
-      });
-
-      // Filter PID rows in edit screen
-      rows.forEach((row) => {
-        const name = row.querySelector(".name").textContent.toLowerCase();
-        const match = name.includes(query);
-        const group = row.closest(".pid-group");
-        group.style.display = match ? "block" : "none";
-      });
-    });
-
-    const decodeVinBtn = document.getElementById("vin-decode-start");
-    const vinInput = document.querySelector(".vin-input");
-    const vinExportBtn = document.getElementById("vin-export");
-    const vinLabel = document.getElementById("vin-full");
-    const vehicleName = document.getElementById("vehicle-title");
-
-    // Provisional UI response budget, not a backend database timeout.
-    const VIN_RESPONSE_TIMEOUT_MS = 10000;
-
-    function invalidateVinResult() {
-      if (window.pendingVinRequest) clearTimeout(window.pendingVinRequest.timer);
-      window.pendingVinRequest = null;
-      vinExportBtn.disabled = true;
-      document.getElementById("vin-container").replaceChildren();
-      document.getElementById("vin-request-status").textContent = "Enter a VIN to begin.";
-    }
-
-    vinInput.addEventListener("input", invalidateVinResult);
-    decodeVinBtn.addEventListener("click", async function (event) {
-      const query = vinInput.value.trim();
-      invalidateVinResult();
-      if (query !== "") {
-        const bytes = crypto.getRandomValues(new Uint8Array(16));
-        const requestId = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-        const started = performance.now();
-        const request = { id: requestId, started, deadline: started + VIN_RESPONSE_TIMEOUT_MS };
-        window.pendingVinRequest = request;
-        document.getElementById("vin-request-status").textContent = "Decoding VIN...";
-        request.timer = setTimeout(() => {
-          if (window.pendingVinRequest !== request) return;
-          invalidateVinResult();
-          document.getElementById("vin-request-status").textContent = "VIN request timed out. Try again.";
-        }, VIN_RESPONSE_TIMEOUT_MS);
-        try {
-          await emit("decode-vin", { request_id: requestId, vin: query.toUpperCase() });
-        } catch (error) {
-          if (window.pendingVinRequest === request) {
-            invalidateVinResult();
-            document.getElementById("vin-request-status").textContent = "VIN request failed. Try again.";
-          }
-          console.error("VIN request failed", error);
-        }
-      }
-    });
-
-    /// Toggle different screens when sidebar buttons are clicked
-
-    const screens = document.querySelectorAll(".screen");
-    const buttons = document.querySelectorAll(".sidebar-button");
-
-    buttons.forEach((button) => {
-      // Default screen is dashboard
-      if (button.dataset.screen == "dashboard") {
-        button.classList.add("active-button");
-      }
-
-      button.addEventListener("click", () => {
-        const target = button.dataset.screen;
-
-        screens.forEach((screen) => {
-          screen.style.display =
-            screen.id === target
-              ? screen.classList.contains("grid")
-                ? "flex"
-                : "flex"
-              : "none";
-        });
-
-        // Show different background color for clicked button
-        buttons.forEach((btn) => btn.classList.remove("active-button"));
-        button.classList.add("active-button");
-      });
-    });
-
-    /// Clicking cards makes them not report data and dims them
-
-    const dashboard = document.getElementById("dashboard-cards");
-
-    dashboard.addEventListener("click", (e) => {
-      const card = e.target.closest(".card");
-      if (!card) return;
-
-      if (card.classList.contains("dimmed")) {
-        // undim and set to first element
-        card.classList.remove("dimmed");
-        dashboard.insertBefore(card, dashboard.firstChild);
-      } else {
-        card.classList.add("dimmed");
-        dashboard.appendChild(card);
-      }
-    });
-
-    /// Refresh serial ports
-
-    const refreshButton = document.getElementById("refresh-serial-ports");
-    const refreshIcon = refreshButton.querySelector("svg");
-
-    const demoModePortOption = document.createElement("li");
-
-    refreshButton.addEventListener("click", () => {
-      refreshIcon.classList.add("spinning");
-
-      emit("get-serial-ports");
-    });
-
-    refreshIcon.addEventListener("animationend", () => {
-      refreshIcon.classList.remove("spinning");
-    });
-  </script>
+  <script src="scripts/bootstrap.js"></script>
 </html>

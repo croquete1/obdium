@@ -1,5 +1,9 @@
 # OBDium — Roadmap de desenvolvimento e auditoria técnica
 
+[English](ROADMAP.en.md)
+
+[Plano operacional](#6-roadmap-operacional) · [Migração Slint](#f22--migração-nativa-slint) · [Entregas](#7-entregas-e-gates) · [Histórico](roadmap-history.md)
+
 **Baseline:** 2026-11-25 · **Repositório:** `croquete1/obdium` · **Licença:** GPL-3.0  
 **Upstream:** https://github.com/provrb/obdium · **SHA auditado:** `fdaef0a3bdc293b1621e1b2f96b482fba7e4ee69`  
 **Estado:** planeado; nenhum item de implementação está concluído por efeito deste documento.  
@@ -7,7 +11,7 @@
 
 ## 1. Princípios e limites
 
-- Manter Rust, Tauri 2, SQLite, suporte Windows/macOS/Linux, VIN offline, PIDs personalizados, modo demo e licença GPL-3.0. Preservar autoria e histórico do upstream; cumprir licenças de dependências e dados distribuídos.
+- Manter Rust, Tauri 2, SQLite, VIN offline, PIDs personalizados, modo demo e licença GPL-3.0. Plataformas ativas: Windows e Linux. Desde 01/12/2026, macOS Intel/ARM fica temporariamente **BLOCKED (âmbito suspenso)**; preservar código e evidência histórica, sem novos testes obrigatórios, desenvolvimento específico ou distribuição macOS. A retoma exige decisão revista e nova aceitação por plataforma. Preservar autoria e histórico do upstream; cumprir licenças de dependências e dados distribuídos.
 - Melhorar incrementalmente, sem reescrita total. TypeScript/Vite e React são propostas a validar por decisão arquitetural, não pré-requisitos para corrigir o motor.
 - Offline por defeito; sem conta, telemetria obrigatória, IA obrigatória ou subscrição. Dados pertencem ao utilizador. Sem ativação de serviços pagos sem autorização explícita.
 - Separar capacidades OBD genéricas de funções OEM/UDS. Disponibilidade depende do veículo, ECU, protocolo, adaptador e plataforma. Nunca apresentar um PID/ECU como suportado sem evidência.
@@ -67,8 +71,8 @@ Legenda: **E** = implementação identificada/documentada, sem certificação f�
 | BLE | N | Sim, conforme SO/adaptador | F06 |
 | Wi-Fi/TCP | N | Sim | F06 |
 | Windows | E/P | Sim | F01/F12 |
-| macOS Intel/ARM | E/P | Sim | F01/F12 |
-| Linux | E/P | Histórico; não listado nos requisitos atuais | F01/F12 |
+| macOS Intel/ARM | E/P | BLOCKED — suspenso temporariamente | F01/F12 |
+| Linux | E/P | Sim — plataforma ativa | F01/F12 |
 | Android/iOS | N | Sim (funcionalidades variam) | F13 |
 | PT-PT e internacionalização | N | Idiomas por confirmar | F07 |
 | VIN detalhado offline (vPIC) | E/P | ? | F09 |
@@ -138,11 +142,56 @@ Possível workspace Rust: `obd-core`, `obd-protocols`, `obd-transport`, `obd-dia
 
 **Estados:** TODO / IN_PROGRESS / REVIEW / BLOCKED / DONE. Todos os itens abaixo começam TODO. P0 primeiro; P1 após motor fiável; P2 extensões. Um item só fecha com critérios de aceitação, PR e evidências. IDs estáveis para futuras issues; dependências entre fases indicadas.
 
+### Caruspex — prioridades e critérios de aceitação
+
+[Issue #260](https://github.com/croquete1/obdium/issues/260) · Referência fixa [Caruspex 97115b6a](https://github.com/SenseiIssei/Caruspex/tree/97115b6ab43f94383686fbc4d403c981ad47bf1c). **TODO** para os incrementos abaixo. A ordem indica o que avaliar primeiro dentro de cada prioridade. O trabalho e a evidência ficam nos IDs indicados. Mantêm-se os estados, dependências e prioridades originais, incluindo F01 e F22. Não se cria outro catálogo, motor de diagnóstico ou fila de implementação.
+
+**Antes de reutilizar qualquer recurso (F01.05, F10.02).** Consultar a [licença do projeto](https://github.com/SenseiIssei/Caruspex/blob/97115b6ab43f94383686fbc4d403c981ad47bf1c/LICENSE) e os [avisos de terceiros](https://github.com/SenseiIssei/Caruspex/blob/97115b6ab43f94383686fbc4d403c981ad47bf1c/THIRD_PARTY_NOTICES.md). Registar por ficheiro ou conjunto homogéneo a origem primária, revisão, hash, autoria, transformações, licença, compatibilidade com GPL-3.0 e condições de distribuição. Documentar a decisão e a revisão.
+
+- Código e testes MIT confirmados individualmente podem ser candidatos com preservação dos avisos e da licença. Preferir casos sintéticos próprios e validar resultados por fontes independentes.
+- Avaliar separadamente OBDb e adaptações CC BY-SA 4.0, incluindo atribuição, indicação de alterações e partilha nos mesmos termos. Verificar também cada contribuição OVMS, evDash, opendbc, DBC, texto DTC, tradução, fonte, imagem e dado OEM. **BLOCKED** para inclusão enquanto faltarem direitos ou obrigações por resolver. Usar alternativas originais quando necessário.
+- Reconciliar dados e descodificadores com [#13](https://github.com/croquete1/obdium/pull/13) e descoberta com [#161](https://github.com/croquete1/obdium/issues/161) e [#162](https://github.com/croquete1/obdium/pull/162). F14–F21 são propostas. F23 está em curso. Confirmar o diff integrado antes de reclamar lacunas. As referências a PRs indicam sobreposição, sem presumir aceitação.
+
+#### P0 — provar a fiabilidade antes de otimizar
+
+| Ordem e destino | Incremento | Evidência para aceitar |
+| --- | --- | --- |
+| 1 · F02.02–04 | Estender o transporte simulado com relógio virtual, ELM/STN, custo por byte e baud rate, reset, atrasos por ECU, intervalos ISO-TP e prompt. Reutilizar o replay de #133 e #154 quando disponível. | Repetir a mesma sequência com respostas imediatas, tardias, truncadas, NO DATA, saturação e quebra de ligação. Comparar comandos, tempos virtuais e eventos publicados. Zero dados da sessão anterior após reconexão. |
+| 2 · F03.01–03, F03.05, F03.07 | Separar firmware anunciado, comportamento observado, protocolo confirmado e inventário por ECU no núcleo Rust de #99. Correlacionar erros com #118–122 e #125. | Simular versões contraditórias, resposta negativa, eco e várias origens. Conservar resultados parciais por serviço, origem e instante. Não inferir autenticidade nem ausência de módulo por silêncio. |
+| 3 · F03.04, F08.03, F01.03 | Medir pedidos individuais antes de avaliar agrupamento, frequência por PID e contagem aprendida de respostas em leituras suportadas. Invalidar a aprendizagem ao mudar configuração ou sessão. | Comparar pedidos, latência mediana e p95, amostras válidas por segundo, CPU e memória com a mesma carga. Injetar uma ECU tardia ou adicional e adaptadores que rejeitam ou truncam pedidos. Exigir equivalência de origens, valores e erros. Desativar a otimização se não for possível garantir completude. |
+
+Referências para os ensaios — [simulação série](https://github.com/SenseiIssei/Caruspex/blob/97115b6ab43f94383686fbc4d403c981ad47bf1c/crates/caruspex-demo/src/serial_sim.rs), [testes de contagem](https://github.com/SenseiIssei/Caruspex/blob/97115b6ab43f94383686fbc4d403c981ad47bf1c/crates/caruspex-link/tests/count_hint.rs) e [medições reproduzíveis](https://github.com/SenseiIssei/Caruspex/blob/97115b6ab43f94383686fbc4d403c981ad47bf1c/docs/performance.md).
+
+#### P1 — tornar os resultados úteis e verificáveis
+
+| Ordem e destino | Incremento | Evidência para aceitar |
+| --- | --- | --- |
+| 4 · F03.05.09–11, F06.01–05 | Assistente Slint com capacidades observadas, latência, estabilidade e modo compatível para ELM/STN, USB, SPP, BLE e TCP. | Mostrar o que foi testado, desconhecido ou recusado. Medir sucesso sobre total de tentativas. Confirmar cancelamento e recuperação sem alterações persistentes no adaptador. |
+| 5 · F09.01–03, F12.02 | Relacionar VIN/vPIC, geração, ano, motor, transmissão, ficha OBD e dimensões com o catálogo local. Gerar um relatório de cobertura por região, fonte e versão. | Publicar denominadores, lacunas e conflitos. Distinguir presença no catálogo, descodificação simulada e compatibilidade física. Com VIN ambíguo manter diagnóstico genérico (#113, #168). |
+| 6 · F04.01–05, F05.02–06, F08.07 | Regras offline explicáveis para DTC, Freeze Frame (#258/#259), readiness (#102), ciclos de condução, Mode 06 e séries temporais. Correlacionar falhas de combustão, correções por banco, lambda, catalisador, MAF/MAP, refrigeração e tensão de 12 V. | Cada hipótese mostra fontes, condições, unidades, instante, limitações e próxima verificação. Testar dados contraditórios, expirados e ausentes. Abster-se quando insuficientes. Nenhuma conclusão automática sobre peça avariada, circulação segura ou aprovação legal. |
+| 7 · F09.04–06 | Inspeção de usados e relatório de oficina antes/depois. Confrontar VIN, quilometragens, distância e ciclos desde limpeza, permanentes, monitores, bateria e módulos não lidos. | PDF local PT-PT/EN com Unicode, paginação, gráficos, observações, âmbito e anonimização verificável. Testar módulos substituídos e fontes ausentes. Divergência não prova fraude ou limpeza intencional. |
+| 8 · F08.04–07, F12.01 | Analisar viagens, ralenti, consumo, custo estimado, eficiência e tendências sobre as mesmas gravações limitadas de #253. Partilhar cálculos entre UI, exportação e CLI. | Reproduzir perdas de amostras e mudanças de unidades. Excluir intervalos inválidos, explicitar preço e pressupostos e comparar totais em replay, JSON e CSV. |
+
+#### P2 — extensões condicionadas à cobertura comprovada
+
+| Ordem e destino | Incremento | Evidência para aceitar |
+| --- | --- | --- |
+| 9 · F10.01–04, F10.06 | Associar perfis OBDb, ODX e DDT ao registo existente (#156, #160, #166, #167). Inventariar módulos por perfil exato. Avaliar OBDonUDS separadamente. | Rejeitar fórmulas sem limites, perfis incompatíveis e endereços ambíguos. Testar primeiro gravações sintéticas. Nenhum perfil importado autoriza tráfego por si só. |
+| 10 · F10.05, F09.04 | Diesel e híbridos/EV. Correlacionar DPF, EGR, SCR, turbo e EGT com #150/#151. Apresentar SoC, SoH reportado, capacidade, potência, temperaturas, tensões e dispersão por célula, contadores e evolução da bateria. | Validar escala, sinal, unidade e condições por variante. Separar medições, estimativas e valores do BMS. Com células em falta indicar cobertura parcial e impedir conclusões globais indevidas. |
+| 11 · F06, F10.03, F12.04 | Avaliar DoIP com #165, SocketCAN, SLCAN, BMW ENET, KKL/KWP1281, VAG TP 2.0 e J2534. Para drivers Windows de 32 bits avaliar processo isolado, origem verificada e IPC restrito. | Matriz por transporte, protocolo, serviço, adaptador, firmware e SO. Testar falhas do driver, limites e desconexão. Exigir revisão específica antes de carregar código nativo externo. |
+| 12 · F08.06, F10.01–02 | Descodificar sinais CAN passivos em gravações com DBC autorizados, incluindo perfis EV. | Validar identificadores 11/29 bits, multiplexagem, ordem dos bytes, limites e sobreposições. Demonstrar reprodução sem abrir transporte físico nem transmitir. |
+| 13 · F07, F22.05–06 | Vista Slint original da topologia, ficha e localização aproximada dos módulos, com acesso ao diagnóstico por ECU. | Distinguir localização documentada de ilustração. Oferecer lista equivalente, teclado, leitor de ecrã, texto PT-PT/EN e estados independentes da cor. |
+| 14 · F10.04, F12.04 | Estudar pesados J1939 em âmbito próprio, com DM1/DM2, SPN/FMI, origem, transporte multipacote e histórico de frota. | Começar com replay passivo de várias origens e pacotes incompletos. Exigir decisão de âmbito e validação específica antes de suporte físico. |
+
+**Última prioridade, fora do compromisso de entrega** — avaliar em F08.06 se há valor num simulador mecânico educativo para comparar gravações com um modelo documentado. Exigir decisão de âmbito, pressupostos, erro medido e execução offline sem acesso ao transporte, escrita ou mapas de ECU.
+
+**Aceitação transversal** — usar os contratos de sessão e cancelamento do núcleo Rust. Limitar a descoberta a leituras autorizadas, com lista explícita de serviços, destinos e parâmetros, prazos e limites de recursos. Excluir comandos sensíveis de descoberta, repetição e recuperação. Preservar F11 separado. Testar com dados sintéticos e negativos em Windows/Linux. Qualquer validação física exigida por F03.05.12 ou F12.04 fica **BLOCKED** até evidência humana autorizada em condições seguras. Não publicar identificadores ou capturas pessoais.
+
 ### F01 — Fundação, CI/CD e segurança (P0)
 Dependências: nenhuma. Erros 008,011–013,017,026,029.
 - [ ] F01.01 Registar upstream SHA, fork completo, remotes, licença e estratégia de sincronização; não reescrever histórico.
 - [ ] F01.02 Reproduzir build local e CI, diagnosticar os três runs falhados; corrigir dependências de sistema/GTK/WebKit e packaging com Tauri 2; toolchain Rust fixada e lockfile respeitado.
-- [ ] F01.03 CI para PR e push: fmt, clippy, cargo test --locked, build release; matriz Windows x64/macOS Intel+ARM/Linux x64 (Fedora/Ubuntu instalação); checks de frontend e lint Markdown.
+- [ ] F01.03 CI para PR e push: fmt, clippy, cargo test --locked, build release; matriz ativa Windows x64/Linux x64 (Fedora/Ubuntu instalação); macOS Intel+ARM BLOCKED até retoma do âmbito; checks de frontend e lint Markdown.
 - [ ] F01.04 Atualizar actions suportadas, permissões mínimas, pinning por SHA, secrets protegidos; proteger main e evitar execuções de código não confiável com tokens de escrita.
 - [ ] F01.05 Auditoria Rust/dependências e licenças (cargo audit/deny), dependabot ou equivalente, SBOM, checksums e pipeline de release com tags; sem assinatura fictícia.
 - [ ] F01.06 Corrigir CSP, IPC/HTML e capability scopes; validação de paths, importações, parâmetros e comandos.
@@ -165,6 +214,19 @@ Dependências: nenhuma. Erros 008,011–013,017,026,029.
 - [ ] F03.03 Sessão única com estados disconnected/connecting/ready/degraded/disconnecting; cancelar filas e listeners, rejeitar eventos antigos por session_id; reconectar sem repetir escritas.
 - [ ] F03.04 Scheduler único com prioridade, fairness, frequência por PID, batches quando suportados, backpressure e métricas de latência; não bloquear UI.
 - [ ] F03.05 Negociação de protocolos, autodeteção/manual, inicialização ELM/STN e quirks de firmware; distinguir respostas 11-bit/29-bit, ISO 9141-2, ISO 14230-4, SAE J1850 e ISO 15765-4 conforme capacidade.
+  - [ ] F03.05.01 (P0) Modelar seleção 0 (automática) e protocolos 1–9 com tipos Rust, validar confirmação AT SP, limpar sessão após falha; primeiro módulo e testes em desenvolvimento.
+  - [ ] F03.05.02 (P0) Consultar AT DPN depois de resposta OBD positiva e distinguir pedido, configuração reportada e comunicação ECU verificada; rejeitar protocolo manual divergente, não inventar fallback.
+  - [ ] F03.05.03 (P1) SAE J1850 PWM 41,6 kbit/s e VPW 10,4 kbit/s: parsing por origem, integridade e serviços aplicáveis.
+  - [ ] F03.05.04 (P1) ISO 9141-2, inicialização 5 baud, 10,4 kbit/s: respostas e timings reais.
+  - [ ] F03.05.05 (P1) ISO 14230-4 KWP, slow/fast init, 10,4 kbit/s: formato, comprimento, origem e erros.
+  - [ ] F03.05.06 (P0) ISO 15765-4, CAN 11/29 bits a 500 kbit/s: integrar F03.06 e PRs existentes.
+  - [ ] F03.05.07 (P0) ISO 15765-4, CAN 11/29 bits a 250 kbit/s: mesmas garantias sem assumir velocidade do host.
+  - [ ] F03.05.08 (P0) Fixtures determinísticas para nove protocolos e modo auto, falhas de inicialização, timeout, ausência de dados, respostas negativas e múltiplas ECUs.
+  - [ ] F03.05.09 (P1) Capacidades ELM/STN por evidência, não por versão anunciada; separar adaptador, transporte e barramento.
+  - [ ] F03.05.10 (P1) Painel de ligação com seleção, protocolo reportado, confirmação ECU, latência medida e erros; dados desconhecidos explícitos.
+  - [ ] F03.05.11 (P1) Matriz por protocolo/adaptador/SO/serviço (01/02/03/04/06/07/09/0A quando aplicável); distinguir não suportado, simulado, CI e hardware.
+  - [ ] F03.05.12 (P0) Validação física dos nove protocolos com veículos ou bancada apropriada; só leitura por defeito, sem novos comandos de escrita; Mode 04 sujeito à política F04/F11.
+  - Referência técnica: [ELM327DSL](https://elmelectronics.com/wp-content/uploads/2020/05/ELM327DSL.pdf), AT SP, AT DP/DPN; configuração reportada não prova ligação ECU. J1939, UDS/OBDonUDS, DoIP, CAN FD, J2534 e KWP1281 ficam como extensões futuras separadas, não como opções ELM equivalentes.
 - [ ] F03.06 Parser binário com ISO-TP, sequência, length, timeout e ECU de origem; não misturar frames. Distinguir erros de transporte, resposta negativa, não suportado, indisponível e malformed.
 - [ ] F03.07 Descobrir ECUs OBD normalizadas e PIDs suportados por ECU; cache por sessão, sem sondagem OEM indiscriminada.
 - [ ] F03.08 Resolver valores ausentes/panics (BUG-005/006/010/014/015/024/027), testes de reconexão, stress e memória.
@@ -188,11 +250,12 @@ Dependências: nenhuma. Erros 008,011–013,017,026,029.
 **Aceitação:** cada serviço tem fixtures positivas, negativas, não suportadas e truncadas; escalas validadas com especificações autorizadas e medições de referência; matriz de cobertura e comparação publicada.
 
 ### F06 — Adaptadores e transportes (P1; F03)
-- [ ] F06.01 USB/serial Windows COM, Linux tty/udev e macOS, seleção manual, baud rate, portas virtuais, permissões e diagnóstico (#19/#38/#45).
+- [ ] F06.01 USB/serial Windows COM e Linux tty/udev; macOS BLOCKED até retoma; seleção manual, baud rate, portas virtuais, permissões e diagnóstico (#19/#38/#45).
 - [ ] F06.02 Bluetooth Classic SPP nativo ou porta virtual, descoberta e emparelhamento orientado; BLE GATT com perfis específicos por adaptador e MTU/fragmentação.
 - [ ] F06.03 TCP/Wi-Fi com host/porta configuráveis, timeout e reconexão; descoberta opcional limitada, comunicação apenas com dispositivo escolhido.
 - [ ] F06.04 ELM327, STN/OBDLink EX/MX+/CX, Vgate/vLinker e clones testados individualmente; identificar firmware/capacidades sem prometer universalidade.
 - [ ] F06.05 Assistente de ligação, diagnóstico de erros, teste de latência, log redigido, perfis guardados e matriz adaptador/OS/protocolo.
+  - F06.05 / #248: IN_PROGRESS no [#249](https://github.com/croquete1/obdium/pull/249). O arranque Tauri recupera preferências inválidas, valida a porta e a velocidade antes da autoligação e corrige a unidade kPa sem regravar no arranque. Testes frontend simulados em Windows. Validação física pendente.
 **Aceitação:** testes fake por transporte; ensaios físicos por método e SO antes de rotular como suportado; desligar adaptador/ignição não deixa tarefas ou UI bloqueadas.
 
 ### F07 — Interface e acessibilidade (P1; contratos F03/F04)
@@ -213,6 +276,8 @@ Dependências: nenhuma. Erros 008,011–013,017,026,029.
 - [ ] F08.06 Replay cronológico, velocidade/seek, comparação de séries, modo simulado sem transporte físico; anonimização antes de partilhar.
 - [ ] F08.07 Alertas configuráveis com histerese/debounce, regras explicáveis e contexto; estatísticas de viagens e consumo estimado apenas quando entradas válidas; indicar incerteza.
 **Aceitação:** sessão longa (alvo 2h) sem crescimento de memória ilimitado; dados exportados correspondem às amostras originais; sessões corrompidas preservadas; demo reproduzível; benchmark por hardware publicado.
+
+**Progresso parcial — issue #246 / PR #247 (19/12/2026):** `trackGraph()` limpa os valores ao selecionar outro sensor e atualiza imediatamente o eixo para a unidade esperada; uma unidade observada diferente substitui o título e limpa dados incompatíveis. `frontend/tests/graph-samples.test.mjs`: 11/11 PASS em Windows/Node 24.22.3 no commit funcional `895b0f6`. CI exato nesse SHA: [CI 50443766172](https://github.com/croquete1/obdium/actions/runs/50443766172), [pacotes Linux 50443766158](https://github.com/croquete1/obdium/actions/runs/50443766158), [formatação 50443766126](https://github.com/croquete1/obdium/actions/runs/50443766126), [House Rules 50443766169](https://github.com/croquete1/obdium/actions/runs/50443766169) e [evidência main 50443766167](https://github.com/croquete1/obdium/actions/runs/50443766167) passaram. A regressão usa o listener real com Chart simulado; teste manual de desktop NOT_RUN. F08.01 permanece aberta: esta correção não demonstra sessão de 2 h, paridade completa ou benchmark por hardware.
 
 ### F09 — Veículos, armazenamento e modo oficina (P1; F04/F08)
 - [ ] F09.01 SQLite com migrações transacionais, índices e esquema Vehicle/Session/ECU/DTC/Sample/Report; backup/restore e exclusão/exportação de dados pelo utilizador.
@@ -242,7 +307,7 @@ Dependências: nenhuma. Erros 008,011–013,017,026,029.
 ### F12 — Ecossistema, documentação e lançamento (P1/P2; F01–F11 conforme escopo)
 - [ ] F12.01 CLI read-only com saída JSON/CSV e simulação; API local opt-in autenticada e limitada se houver caso de uso. Plugins declarativos isolados sem acesso arbitrário a hardware/filesystem; ADR antes de SDK.
 - [ ] F12.02 Manual PT-PT/EN, instalação, adaptadores, resolução de problemas, segurança e compatibilidade; retomar documentação upstream #41; contribuição comunitária.
-- [ ] F12.03 Instaladores Windows MSI/NSIS, macOS DMG (Intel/ARM), Linux AppImage/deb/rpm conforme suporte, checksums/SBOM/licenças, estratégia de atualização e rollback; código assinado apenas se infraestrutura existir.
+- [ ] F12.03 Instaladores ativos Windows MSI/NSIS e Linux AppImage/deb/rpm conforme suporte; macOS DMG (Intel/ARM) BLOCKED até retoma, checksums/SBOM/licenças, estratégia de atualização e rollback; código assinado apenas se infraestrutura existir.
 - [ ] F12.04 Matriz HIL: USB ELM, STN, SPP, BLE, TCP, gasolina/diesel, CAN 11/29 bit e legados disponíveis; registar protocolo, firmware, veículo anonimizado, build e limitações; não testar escritas em circulação.
 - [ ] F12.05 Release gates: regressões P0 fechadas, CI verde, testes físicos mínimos e notas de release; beta antes de estável. Contribuir upstream apenas mudanças revisadas/compatíveis, mantendo fork independente.
 - [ ] F12.06 Preservação de projeto: mirror Git, cópia de releases/docs/issues quando necessário, plano de sincronização upstream, atribuição e atualização da matriz de paridade.
@@ -253,6 +318,54 @@ Dependências: nenhuma. Erros 008,011–013,017,026,029.
 - [ ] F13.02 UI touch, dashboards, DTC, histórico e exportação local; paridade com desktop apenas quando viável.
 - [ ] F13.03 Validação física, requisitos de lojas, assinatura e distribuição; não contratar contas pagas nem publicar automaticamente sem aprovação.
 **Aceitação:** apps testadas em dispositivos reais e transportes suportados, limitações explícitas. Não bloquear objetivo de paridade desktop por mobile.
+
+### F22 — Migração nativa Slint
+
+**IN_PROGRESS** · [ADR-001](decisions/ADR-001-slint-migration.md) · [Pré-visualização](../experiments/slint-preview/README.md) · [Evidência](roadmap-history.md)
+
+A prioridade é consolidar F01 e F22 mantendo a aplicação Tauri operacional. F14–F21 continuam propostas em [#13](https://github.com/croquete1/obdium/pull/13). O plano F23 foi integrado no [#162](https://github.com/croquete1/obdium/pull/162).
+
+| Âmbito | Critério de passagem |
+| --- | --- |
+| F22.01–03 | Decisão de arquitetura, compilação isolada e extração do núcleo Rust com paridade verificada |
+| F22.04–06 | Sessão e worker tipados, leitura e demonstração, ficheiros, bases locais, traduções e acessibilidade |
+| F22.07 | Manter ações sensíveis bloqueadas até revisão e validação específicas |
+| F22.08 | Instalação limpa, atualização, arranque offline, desempenho e reversão em Windows e Linux |
+| F22.09 | Substituir a interface anterior apenas após paridade, preservação de dados e aceitação independente conforme ADR |
+
+### F23 — Motor de diagnóstico automático multimarca (P1; F01/F03/F22, OEM condicionado por F10)
+
+**Objetivo central:** uma ação «Ligar ao veículo» na aplicação nativa Rust/Slint deve conduzir automaticamente à identificação verificável, descoberta de capacidades, seleção de perfis compatíveis e apresentação adaptativa de diagnóstico de leitura. Sem perfil OEM validado, manter OBD-II/EOBD genérico quando disponível; nunca prometer cobertura universal. Issue [#161](https://github.com/croquete1/obdium/issues/161); especificação e critérios em [Motor de diagnóstico automático multimarca](automatic-multibrand-diagnostics.md). Estado IN_PROGRESS (parcial); não é aprovação dos PRs existentes nem evidência de implementação.
+
+- [ ] F23.01 Orquestrador tipado, cancelável e limitado; reutilizar F03/F22.04.
+- [ ] F23.02 Identificação adaptador/protocolo/VIN/ECU e evidência de confiança.
+- [ ] F23.03 Inventário de capacidades normalizadas e leitura inicial por ECU.
+- [ ] F23.04 Registo OEM neutro e seleção única de perfil validado; origem/versão/hash/licença/identidade.
+- [ ] F23.05 Plano de leitura limitado e fallback explícito para diagnóstico genérico; operações OEM adicionais apenas quando verificadas e consentidas.
+- [ ] F23.06 Painel adaptativo Slint com estado, origem, qualidade, idade, progresso e cancelamento.
+- [ ] F23.07 Cache local opcional por veículo/ECU, revalidação em cada sessão, invalidação e privacidade.
+- [ ] F23.08 Aceitação de ponta a ponta com fake transport/replay, testes nativos Windows/Linux e matriz física autorizada.
+
+**Aceitação:** demonstrar o fluxo integrado desde a ligação, incluindo fallback e falhas parciais, ausência de comandos não autorizados, cache obsoleta e sessões substituídas; preservar todos os gates de AGENTS.md. Priorizar a base genérica e integração Slint; aproveitar F03/F04/F05/F07/F09/F10/F22 e F14–F21 quando os respetivos slices forem aceites (PR #13 continua congelada). Não duplicar parsers, orquestradores ou trabalho ativo. Operações sensíveis permanecem em F11/F22.07.
+
+**Evidência em 09/12/2026 (estado IN_PROGRESS, parcial; nenhum item concluído):** CI aprovado não equivale a aceitação. Os PRs abaixo são rascunhos sem revisão independente, salvo os que se indicam como integrados na main.
+
+| Item | Implementação | Integração | Validação simulada | Validação física |
+| --- | --- | --- | --- | --- |
+| F23.01 | Uma ação percorre sondagem, VIN, prontidão, leituras normalizadas suportadas e, se comunicados, DTC confirmados, com prazo e cancelamento; opção desligada por defeito para iniciar logo após a ligação ([#168](https://github.com/croquete1/obdium/pull/168)) | Sessão Slint existente; sem pedidos OEM | Veículo simulado; CI completo aprovado no #168 `f60e1a1` e no #167 `e736c93` (registo de 327 modelos), com auditoria de autor da regra 33 publicada em ambos, incluindo testes Rust, núcleo e pré-visualização Slint em Linux e Windows | Nenhuma |
+| F23.02 | VIN e endereço da ECU em sessão e em gravações; versão de software (DID F189) só em gravações ([#167](https://github.com/croquete1/obdium/pull/167)) | Slint | Testes sintéticos | Nenhuma |
+| F23.03 | Capacidades por ECU e valores normalizados suportados (#168) | Slint | Veículo simulado, CI aprovado | Nenhuma |
+| F23.04 | Importadores OBDb (#163), DDT (#152, #153, #155, #159) e registo ([#164](https://github.com/croquete1/obdium/pull/164)) integrados na main; o importador ODX/PDX ([#166](https://github.com/croquete1/obdium/pull/166)) foi entretanto integrado em `d65298c6`. Registo comum com SHA-256, regra de software explícita e comprimento exato (#167) | Núcleo partilhado (#167). Registo incluído com referências a 327 modelos de 33 marcas (todos os modelos OBDb com padrões vPIC), com ECUs CAN de 29 bits (Honda, Acura), 21 elétricos ou híbridos; as definições não são distribuídas. 32 modelos VW, Audi e Porsche também com regras para VIN europeus; onde dois modelos partilham um padrão nos mesmos anos, nenhum é selecionado; padrões sobrepostos entre perfis são retirados | 16 valores de respostas reais publicadas pela OBDb e um PDX de terceiros | Nenhuma |
+| F23.06 | Linhas agrupadas por ECU conforme o que o veículo comunica, com idade e estado (#168) | Página «Vehicle and ECUs» | Teste das linhas OEM | Nenhuma |
+| DoIP (F23.02) | Cliente só de leitura com prazo por fase e total ([#165](https://github.com/croquete1/obdium/pull/165)) | Nenhuma | Ligação simulada; formatos comparados com python-doipclient (MIT), não com o texto da norma ISO 13400-2 | Nenhuma |
+
+F23.05 e F23.07 IN_PROGRESS (parciais, em #168): sem VIN a página indica o motivo e mantém valores OBD genéricos; memória opcional de capacidades por hash do VIN, protocolo e ECU, desligada por defeito, revalidada em cada sessão e expirada ao fim de 180 dias; e substituída quando o registo de perfis OEM muda. F23.08 IN_PROGRESS (parcial): teste de ponta a ponta com veículo simulado, da identificação à seleção de perfil e à memória (#168); a gravação incluída sem VIN não seleciona perfil (#167). Falta o replay da identificação sobre gravações, que depende do replay determinístico por pedido de [#133](https://github.com/croquete1/obdium/pull/133), para não duplicar esse trabalho; falta também a matriz física (#28). Segurança: serde_json 1.0.157 nos locks do núcleo e do Slint em [#199](https://github.com/croquete1/obdium/pull/199), complementar a #188. Dependências: pilha Slint (#26), já sincronizada com a main através de #99; revisão independente; matriz física (#28). As leituras OEM em veículos através destes perfis não existem e continuam bloqueadas.
+
+Limitações do registo: os padrões de VIN vêm da vPIC (NHTSA). VIN europeus só selecionam perfil para VW, Audi e Porsche, através do código de modelo nas posições 7-8 e do ano na posição 10, declarados por regra; Skoda, Seat e Cupra não estão na vPIC. As referências do catálogo a CAN de 29 bits não comprovam a comunicação física com veículos Honda ou Acura. Continuam por validar o endereçamento estendido (BMW) e os padrões de VIN para Renault, Dacia, Peugeot e Citroën. Faltam definições ODX/PDX de fabricantes com direitos de utilização. A OBDb pede contacto prévio antes de lançar um produto com os seus dados.
+
+22/12/2026 — F23.06 **IN_PROGRESS** · [#161](https://github.com/croquete1/obdium/issues/161) · [#168](https://github.com/croquete1/obdium/pull/168) em ba1dafc. Valores de identificação e perfis OEM em PT-PT e inglês, com unidades e identificadores preservados. Passaram 89 testes Slint, Clippy, smoke bilingue Windows e 94 testes Python Linux offline. O [#154](https://github.com/croquete1/obdium/pull/154) em a528368 preserva o aviso de gravação incompleta no percurso de reprodução. CI confirmada nas bases anteriores [#131](https://github.com/croquete1/obdium/pull/131) (5de111c, 12/12) e [#122](https://github.com/croquete1/obdium/pull/122) (e932760, 18/18). Pendentes validação dos novos candidatos, revisão independente e aceitação em hardware.
+
+23/12/2026 — F23.06/08 **IN_PROGRESS** · O [#168](https://github.com/croquete1/obdium/pull/168) em `2133a57` distingue medição inválida, escala por verificar, falta de resposta e ausência de leituras validadas. As unidades OEM seguem o idioma no resumo e na análise offline. A [CI Slint](https://github.com/croquete1/obdium/actions/runs/51326809302) passou em Windows e Linux. A [matriz do #28](https://github.com/croquete1/obdium/issues/28#issuecomment-7992613658) documenta separadamente as simulações dos nove protocolos no #99 em `d3ab66a`. Faltam os ensaios físicos e a integração na `main`.
 
 ## 7. Entregas e gates
 
@@ -285,29 +398,13 @@ Paridade Premium integral só pode ser declarada quando todas as linhas de refer
 - [ ] Teste físico quando necessário; indicação clara de bloqueios e funcionalidades não verificadas.
 - [ ] Roadmap e issue ligados ao commit/PR; nenhum claim de suporte sem evidência.
 
-## 9. Estado inicial e limitações
+## 9. Histórico de execução
 
-A auditoria foi estática, sobre árvore do repositório, ficheiros selecionados, PRs, issues e runs; não foi uma revisão linha a linha integral nem uma análise de logs de jobs, compilação ou teste físico. O comparativo provém da documentação pública do fornecedor e não de ensaios lado a lado. As prioridades e arquitetura são propostas técnicas a validar. O fork `croquete1/obdium` foi criado pelo proprietário e confirmado com a main inicial no SHA auditado em 25/11/2026. Este documento inaugura o roadmap canónico em `docs/ROADMAP.md`; não implementa correções, não configura CI e não comprova testes físicos. Todos os IDs permanecem abertos até haver evidência.
+Consultar os [registos por entrega](progress/) e as [lições de engenharia](lessons-learned/). Os marcos anteriores continuam disponíveis no arquivo.
 
-### Progresso verificado — 26/11/2026
-
-- F01.02 / F01.05 — **REVIEW (parcial):** [PR #2](https://github.com/croquete1/obdium/pull/2) consolida o lockfile em `backend/`, atualiza os requisitos e incorpora a resolução real de 486 pacotes produzida por `cargo update` no [run 45792986407](https://github.com/croquete1/obdium/actions/runs/45792986407), artefacto 15103627090. `cargo metadata --locked` passou nesse run; blob Git do lockfile importado: `5d1dfd69726472311c68b0eb90f6f521cdad7753`. Tauri 2.12.7, serialport 4.10.1, SQLite 0.37.4, Tokio 1.54.1 e plugins atualizados. Dependabot semanal preparado, ainda não confirmado ativo. Faltam compilação/testes no HEAD final, auditoria de licenças/vulnerabilidades, revisão e migrações incompatíveis (Rand/Evalexpr), além de validação física quando aplicável.
-- F01.03 — **IN_PROGRESS:** [PR #3](https://github.com/croquete1/obdium/pull/3) introduz CI locked em Linux, Windows e macOS, Rustfmt, Clippy, testes, build e sintaxe JS. [Run 45793443189](https://github.com/croquete1/obdium/actions/runs/45793443189) observado em fila; não constitui aprovação. PR #2 temporariamente aponta para a branch de CI para validação combinada; retarget para main após integração de #3 e voltar a validar. Nenhum merge efetuado. Mantêm-se pendentes os gates, a matriz completa e a modernização do release.
-- F01.09 — **REVIEW (parcial):** [PR #1](https://github.com/croquete1/obdium/pull/1) contém AGENTS.md e CLAUDE.md; não integrada. Nenhum item F01 é marcado DONE nesta atualização.
-
-- F01.03 — **IN_PROGRESS (seguimento):** [CI 45797534369](https://github.com/croquete1/obdium/actions/runs/45797534369): Rustfmt Linux passou; os dois testes Mode 06 e builds Release passaram em Linux/Windows; Clippy falhou por `for_kv_map` em stats.rs:562 e macOS foi cancelado. A [PR #3](https://github.com/croquete1/obdium/pull/3) corrigiu a iteração no SHA `b7b4f064453e40083ad995f33dbf3a6a3dcc5dc9`; validação do novo HEAD pendente. Preview 45797534533 passou. O registo de lições na PR #3 contém causas e evidências. BUG-007 continua parcial: erro tipado em vez de panic, não implementação de Mode 06.
-- F01.09 — **REVIEW (seguimento):** [PR #1](https://github.com/croquete1/obdium/pull/1), SHA `d09283bb7537d7cf22d0557bc4fc3dfdc080d203`, acrescenta verificador estrutural House Rules, nove testes e workflow read-only. Execução/branch protection e CodeRabbit não confirmados. Issues desativadas (HTTP 410 na tentativa de criar BUG-004); manter IDs no roadmap até o proprietário ativar Issues. Sem merges ou releases.
-
-- 26/11/2026 — F03.02/F03.08, BUG-001/015 **REVIEW (parcial):** [PR #4](https://github.com/croquete1/obdium/pull/4), [CI 45806415372](https://github.com/croquete1/obdium/actions/runs/45806415372), SHA `062c787eb19f3ba40bda38b6dd6fc0e032fb789a`, passou Clippy, testes e build em três plataformas; Linux executou sete testes Rust. Novo SHA `5c0734e469b6a4e65ef80f450548e4f74e0649d3` acrescenta quatro testes da transação real com porta série simulada (resposta imediata, ordem de limpeza/escrita, falhas de setup/limpeza/escrita e desconexão). Validação desse novo SHA e hardware pendentes. Lição: testes de helper não detetam necessariamente regressões no consumidor; testar a fronteira real de produção. Limite provisório 64 KiB e deadline global/propagação em query/ISO-TP ainda abertos.
-- F01.03/F01.05 **REVIEW (parcial):** [CI 45804376625](https://github.com/croquete1/obdium/actions/runs/45804376625), SHA `360a81347d8129f5536ac3885f613f078bd891f8`, passou integralmente na PR #2 com a base de #3; [CI 45804216833](https://github.com/croquete1/obdium/actions/runs/45804216833) de #3 passou Linux/Windows e macOS foi cancelado; solicitado rerun do job macOS 139855065236, sem enfraquecer gates. [House Rules 45804327402](https://github.com/croquete1/obdium/actions/runs/45804327402): 9/9 testes e verificação estrutural aprovados no HEAD de #1. Revisões independentes e merges pendentes. Nenhum resultado anterior é aprovação automática de HEAD novo.
-
-- 26/11/2026 — F01.03/F01.05: [PR #2 CI 45809352372](https://github.com/croquete1/obdium/actions/runs/45809352372) e [PR #3 CI 45804216833](https://github.com/croquete1/obdium/actions/runs/45804216833) (segunda tentativa macOS) passaram integralmente nos HEADs então validados. PR #4, [CI 45811915994](https://github.com/croquete1/obdium/actions/runs/45811915994), SHA `60131ac9e597cd8fd0fdb7fb5187c923b6e43285`: matriz aprovada após correção de lint da fixture; 11 testes Rust já executados no CI anterior. Sem revisão independente ou hardware; nenhum merge.
-- F04.01 / BUG-002/003/005 **REVIEW (parcial):** [PR #5](https://github.com/croquete1/obdium/pull/5), [CI 45811887253](https://github.com/croquete1/obdium/actions/runs/45811887253): 10 testes por plataforma e builds passaram, Clippy e Rustfmt falharam. Corrigidas duas diferenças oficiais de formatação e iteração com `as_chunks::<2>()` após validação do comprimento, SHA `7d51b7b646ebf286d6cbb3aea471b4f5ca4e2ae2`. Lição: aproveitar tipos de tamanho fixo e aplicar o formatador oficial também às fixtures. Novo CI pendente; descodificador ainda não integrado na aplicação.
-- F03/F04.01 / BUG-005 **IN_PROGRESS:** [PR #6](https://github.com/croquete1/obdium/pull/6), SHA `3ae0f95f04169e4f5465c4de012cbc33ba2be125`, acrescenta montagem ISO-TP CAN clássico por ECU, validação de sequência/comprimento, limites provisórios, erro explícito para ausência de frames e dez testes escritos. Sem validação de hardware nem integração com parser ELM/descodificador DTC. CAN FD, formatos de endereçamento não normal e comprimentos estendidos excluídos. Não declarar correção end-to-end. CI pendente e revisão independente necessária.
-
-### Integração sequencial — 26/11/2026
-
-- PR #1 integrada: main `f6cfb2ff18d6163bfa8be255b005794f0e2c4431`, House Rules [45890012369](https://github.com/croquete1/obdium/actions/runs/45890012369) aprovado.
-- PR #3 integrada: main `d12f46336fbfb782fb78be873c77880f4bb123b6`, CI pré-merge [45890495779](https://github.com/croquete1/obdium/actions/runs/45890495779), preview 45890495686 e House Rules 45890495638 aprovados. CI pós-merge 45892953641 pendente à data deste registo.
-- PR #2: a primeira atualização de base (`47cd042`) aparentava não ter conflitos, mas a comparação com main revelou remoção dos workflows e reversões Rust da PR #3. Corrigida por construção a partir da árvore exata da main, preservando apenas os cinco caminhos próprios da PR #2, incluindo a remoção do lockfile de raiz obsoleto. Validar novamente o diff final e todos os workflows; não considerar mergeable=true prova de preservação de alterações.
-- Candidato integrado #9 `8365da146e0f389a9ad851cc0a4d7e3fede0af0f`: CI [45889596251](https://github.com/croquete1/obdium/actions/runs/45889596251), preview 45889596216 e House Rules 45889596213 aprovados. 68+3 Rust, 40 Node, 9 Python = 120 testes distintos. Validação conjunta, não merge. Ensaios físicos e WebView ainda pendentes.
+- <a id="9-estado-inicial-e-limitações"></a>[9. Estado inicial e limitações](roadmap-history.md#9-estado-inicial-e-limitações)
+- <a id="estado-consolidado--29112026"></a>[Estado consolidado — 29/11/2026](roadmap-history.md#estado-consolidado--29112026)
+- <a id="progresso-verificado--26112026"></a>[Progresso verificado — 26/11/2026](roadmap-history.md#progresso-verificado--26112026)
+- <a id="integração-sequencial--26112026"></a>[Integração sequencial — 26/11/2026](roadmap-history.md#integração-sequencial--26112026)
+- <a id="f22--migração-nativa-slint-proposta-de-governação"></a>[F22 — Migração nativa Slint (proposta de governação)](roadmap-history.md#f22--migração-nativa-slint-proposta-de-governação)
+- <a id="f2203-extraction-and-synchronization"></a>[F22.03 extraction and synchronization](roadmap-history.md#f2203-extraction-and-synchronization)

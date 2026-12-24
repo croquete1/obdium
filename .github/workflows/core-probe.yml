@@ -1,0 +1,147 @@
+name: Headless core probe
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    paths:
+      - 'backend/core/**'
+      - 'backend/src/**'
+      - 'backend/Cargo.*'
+      - '.github/workflows/core-probe.yml'
+      - 'scripts/ci/check-tracked-output.sh'
+      - 'scripts/ci/apt-install.sh'
+      - 'scripts/check-native-deps.sh'
+      - 'scripts/tests/test-native-deps.sh'
+      - 'scripts/check-core-manifest.sh'
+      - 'scripts/tests/test-core-manifest.sh'
+  push:
+    branches: [main]
+    paths:
+      - 'backend/core/**'
+      - 'backend/src/**'
+      - 'backend/Cargo.*'
+      - '.github/workflows/core-probe.yml'
+      - 'scripts/ci/check-tracked-output.sh'
+      - 'scripts/ci/apt-install.sh'
+      - 'scripts/check-native-deps.sh'
+      - 'scripts/tests/test-native-deps.sh'
+      - 'scripts/check-core-manifest.sh'
+      - 'scripts/tests/test-core-manifest.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    if: github.event.action != 'edited' || github.event.changes.base.ref != null
+    name: Core probe / format
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: backend/core
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal --component rustfmt
+          rustup default 1.100.0
+      - name: Require committed lock
+        run: git ls-files --error-unmatch Cargo.lock
+      - name: Fast format check
+        id: fmt
+        run: cargo fmt --all -- --check
+      - name: Compare actual core and desktop dependency declarations
+        working-directory: .
+        shell: bash
+        run: |
+          bash scripts/tests/test-core-manifest.sh
+          cargo metadata --manifest-path backend/Cargo.toml --locked --format-version 1 --no-deps > "$RUNNER_TEMP/desktop-metadata.json"
+          cargo metadata --manifest-path backend/core/Cargo.toml --locked --format-version 1 --no-deps > "$RUNNER_TEMP/core-metadata.json"
+          bash scripts/check-core-manifest.sh "$RUNNER_TEMP/desktop-metadata.json" "$RUNNER_TEMP/core-metadata.json"
+      - name: Capture official format patch
+        id: capture
+        if: failure() && steps.fmt.outcome == 'failure'
+        working-directory: .
+        shell: bash
+        run: |
+          cargo fmt --manifest-path backend/core/Cargo.toml --all
+          git diff --binary -- backend/src backend/core > "$RUNNER_TEMP/core-rustfmt.patch"
+          git restore --worktree -- backend/src backend/core
+          test -s "$RUNNER_TEMP/core-rustfmt.patch"
+          git apply --check "$RUNNER_TEMP/core-rustfmt.patch"
+      - name: Upload official format patch
+        if: failure() && steps.fmt.outcome == 'failure' && steps.capture.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: core-rustfmt-patch
+          path: ${{ runner.temp }}/core-rustfmt.patch
+          if-no-files-found: error
+          retention-days: 7
+  core:
+    if: github.event.action != 'edited' || github.event.changes.base.ref != null
+    name: Core probe / ${{ matrix.os }}
+    needs: format
+    runs-on: ${{ matrix.os }}
+    # Linux APT may consume up to 22 min; reserve 13 min for remaining checks.
+    # Keep the existing Windows bound; no change to APT or test deadlines.
+    timeout-minutes: ${{ matrix.os == 'ubuntu-24.04' && 35 || 25 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    defaults:
+      run:
+        working-directory: backend/core
+    env:
+      CARGO_TERM_COLOR: never
+      # CI builds once per job: incremental state is never reused.
+      CARGO_INCREMENTAL: 0
+      # Smaller test binaries; panics keep file and line numbers.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal --component clippy
+          rustup default 1.100.0
+      # Restores compiled dependencies only (workspace crates are pruned and
+      # always rebuilt); every check below still runs in full.
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: backend/core -> target
+          shared-key: rust-1.100.0-core
+      - name: Verify locked resolution
+        run: cargo metadata --locked --format-version 1 --no-deps
+      - name: Install serial prerequisites only
+        if: runner.os == 'Linux'
+        # Two small packages; worst case 3 x (150 s + 210 s) + 2 x (90 s dpkg repair
+        # + 15 s) = 21.5 min (kill grace included).
+        timeout-minutes: 22
+        env:
+          APT_INSTALL_TIMEOUT: "180"
+          APT_DPKG_TIMEOUT: "60"
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/apt-install.sh" libudev-dev pkg-config
+      - name: Verify headless dependency closure
+        shell: bash
+        run: |
+          cargo tree --locked --prefix none --edges normal,build --format '{p}' > "$RUNNER_TEMP/core-tree.txt"
+          cat "$RUNNER_TEMP/core-tree.txt"
+          bash ../../scripts/tests/test-native-deps.sh
+          bash ../../scripts/check-native-deps.sh core "$RUNNER_TEMP/core-tree.txt" Cargo.lock
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test --locked
+      - name: Release build (no publishing)
+        run: cargo build --release --locked
+      - name: Verify tracked manifests unchanged
+        working-directory: .
+        shell: bash
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/check-tracked-output.sh" "$GITHUB_WORKSPACE"

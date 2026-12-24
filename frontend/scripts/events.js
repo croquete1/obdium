@@ -1,18 +1,19 @@
 const { listen, emit } = window.__TAURI__.event;
-import { replaceReadinessSnapshot, readinessLabels } from "./readiness-state.mjs";
 import {
   exportDtcs,
-  requestDtcScan,
-  acceptDtcScanResult,
-  resetDtcScanDispatch,
   addGraphDropdownOption,
   appendTerminalOutput,
   addNotification,
   listenExpandPID,
   stopGraphTracking,
   resumeGraphTracking,
+  cancelDisconnectConfirmation,
 } from "./features.js";
 import { runConnectionQueries } from "./connection-lifecycle.mjs";
+import { replaceReadinessSnapshot, readinessLabels } from "./readiness-state.mjs";
+import { validateDtcScan, describeDtcScan } from "./dtc-scan.mjs";
+import { dtcSession, requestDtcScan } from "./dtc-session.mjs";
+import { nextVinRequestId } from "./request-sequence.mjs";
 import {
   saveConnectionConfig,
   updateUnitConversionDropdowns,
@@ -135,15 +136,64 @@ listen("vehicle-details", (event) => {
   ).toUpperCase();
 });
 
+const dtcScanButton = document.getElementById("dtc-scan-button");
+dtcScanButton.addEventListener("click", scanCurrentTroubleCodes);
+
 let connectionGeneration = 0;
+let lastPidCatalogSignature = null;
+
+function clearPidCatalog() {
+  lastPidCatalogSignature = null;
+  const list = document.getElementById("pid-list");
+  // Preserve custom PID editor rows; only remove catalog-owned entries.
+  for (const row of list.querySelectorAll("[data-obd-catalog]")) {
+    row.remove();
+  }
+  document.getElementById("pid-list-header").textContent = "VIEW PIDS (UNAVAILABLE)";
+}
+
+// Rows belong to one connection; never show them after a connection boundary.
+function clearDtcDisplay() {
+  document.getElementById("dtc-list").replaceChildren();
+  document.getElementById("dtc-header").textContent = "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)";
+}
+
+// Reserve only the IPC dispatch. Its completion is never a scan result.
+let dispatchingDtcSession = null;
+async function scanCurrentTroubleCodes() {
+  const sessionId = dtcSession.activeSessionId();
+  if (!window.connected || sessionId === null) {
+    addNotification("TROUBLE CODES", "Connect before requesting trouble codes.");
+    return;
+  }
+  if (dispatchingDtcSession === sessionId) return;
+  dispatchingDtcSession = sessionId;
+  try {
+    clearDtcDisplay();
+    document.getElementById("dtc-header").textContent =
+      "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE — NEW SCAN REQUESTED)";
+    if (await requestDtcScan(emit)) return;
+  } catch {
+    // Transport details may contain adapter or vehicle data.
+  } finally {
+    if (dispatchingDtcSession === sessionId) dispatchingDtcSession = null;
+  }
+  if (window.connected && dtcSession.activeSessionId() === sessionId) {
+    clearDtcDisplay();
+    addNotification("DIAGNOSTIC REQUEST FAILED", "Could not request trouble codes.");
+  }
+}
 
 listen("connection-status", async (event) => {
+  const transition = dtcSession.observe(event?.payload);
+  if (transition === "ignore" || transition === "duplicate") return;
+  cancelDisconnectConfirmation();
   const protocolDropdown = document.getElementById("protocol-menu");
   const protocolSelected = document.getElementById("protocol-selected");
   const status = document.getElementById("connection-details");
 
   if (event.payload.connected) {
-    if (window.connected) return;
+    if (window.connected) stopGraphTracking();
 
     const serialPort = event.payload.serialPort;
     const baudRate = event.payload.baudRate;
@@ -157,19 +207,21 @@ listen("connection-status", async (event) => {
     window.connected = true;
     replaceReadinessSnapshot([]);
     document.getElementById("readiness-tests-list").replaceChildren();
-    document.getElementById("dtc-list").replaceChildren();
-    document.getElementById("dtc-header").textContent = "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)";
+    clearDtcDisplay();
+    clearPidCatalog();
     const generation = ++connectionGeneration;
-    resetDtcScanDispatch();
     resumeGraphTracking();
 
     // Features only accessible in real mode
     if (serialPort !== "DEMO MODE") {
       recordResponses.disabled = false;
       replayResponses.disabled = false;
-    } else
-      // show demo mode status
+      demoStatus.style.display = "none";
+    } else {
+      recordResponses.disabled = true;
+      replayResponses.disabled = true;
       demoStatus.style.display = "flex";
+    }
 
     connectButton.disabled = true;
     disconnectButton.disabled = false;
@@ -191,11 +243,7 @@ listen("connection-status", async (event) => {
 
     saveConnectionConfig();
 
-    if (window.autoCheckCodes) {
-      void requestDtcScan({
-        isCurrent: () => window.connected && connectionGeneration === generation,
-      });
-    }
+    if (window.autoCheckCodes) void scanCurrentTroubleCodes();
 
     if (window.unitPreferences) {
       emit("set-unit-preferences", window.unitPreferences);
@@ -225,10 +273,9 @@ listen("connection-status", async (event) => {
     window.connected = false;
     replaceReadinessSnapshot([]);
     document.getElementById("readiness-tests-list").replaceChildren();
-    document.getElementById("dtc-list").replaceChildren();
-    document.getElementById("dtc-header").textContent = "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)";
+    clearDtcDisplay();
+    clearPidCatalog();
     connectionGeneration++;
-    resetDtcScanDispatch();
     stopGraphTracking();
     recordResponses.disabled = true;
     replayResponses.disabled = true;
@@ -245,13 +292,34 @@ listen("connection-status", async (event) => {
 });
 
 listen("update-pids", (event) => {
-  const pids = event.payload;
-  const pidList = document.getElementById("pid-list");
-  pidList.innerHTML = ``;
+  if (!window.connected) return;
+  const pids = event?.payload;
+  if (!Array.isArray(pids) || pids.length > 256 || !pids.every((entry) =>
+    entry && typeof entry.supported === "boolean" &&
+    entry.mode === "01" && typeof entry.pid === "string" &&
+    /^[0-9a-fA-F]{2}$/.test(entry.pid) &&
+    ["pidName", "unit", "formula"].every((key) => typeof entry[key] === "string")
+  )) {
+    clearPidCatalog();
+    return;
+  }
+  if (pids.length === 0) {
+    clearPidCatalog();
+    return;
+  }
 
+  // Completion and explicit refresh may publish the same catalog.
+  // Compare the validated display fields, not just the number of rows.
+  const signature = JSON.stringify(pids.map(({ mode, pid, supported, pidName, unit, formula }) =>
+    [mode, pid, supported, pidName, unit, formula]
+  ));
+  if (signature === lastPidCatalogSignature) return;
+  clearPidCatalog();
+  const pidList = document.getElementById("pid-list");
   for (const pidInfo of pids) {
     const pidGroup = document.createElement("div");
     pidGroup.className = "pid-group";
+    pidGroup.dataset.obdCatalog = "";
     pidGroup.innerHTML = `
         <div class="pid-container">
             <div class="info-row">
@@ -289,18 +357,12 @@ listen("update-pids", (event) => {
     if (!pidInfo.supported) {
       pidGroup.querySelector(".pid-container").style.opacity = "0.15";
     }
-    pidGroup.querySelector(".info-row .name").textContent =
-      (pidInfo.supported ? "[SUPPORTED]" : "[UNSUPPORTED]") +
-      "  " + String(pidInfo.pidName ?? "").toUpperCase();
+    pidGroup.querySelector(".name").textContent =
+      (pidInfo.supported ? "[SUPPORTED]" : "[UNSUPPORTED]") + "  " + pidInfo.pidName.toUpperCase();
     const values = pidGroup.querySelectorAll(".pid-value");
-    const mode = String(pidInfo.mode ?? "");
-    const pid = String(pidInfo.pid ?? "");
-    values[0].textContent = "$" + mode;
-    values[1].textContent = pid;
-    values[2].textContent = mode + pid;
-    values[3].textContent = String(pidInfo.formula || "??");
-    values[4].textContent = String(pidInfo.unit || "??").toUpperCase();
-
+    ["$" + pidInfo.mode, pidInfo.pid, pidInfo.mode + pidInfo.pid,
+      pidInfo.formula || "??", pidInfo.unit.toUpperCase() || "??"]
+      .forEach((value, index) => { values[index].textContent = value; });
     pidList.appendChild(pidGroup);
 
     listenExpandPID(pidGroup);
@@ -313,83 +375,71 @@ listen("update-pids", (event) => {
     );
   }
 
-  // Increment results counter
-  const header = document.getElementById("pid-list-header");
-  if (header.textContent != "VIEW PIDS (" + pidList.children.length + ")") {
-    addNotification("PID INDEX", "Updated list of supported parameter ID's.");
-  }
-
-  header.textContent = "VIEW PIDS (" + pidList.children.length + ")";
+  document.getElementById("pid-list-header").textContent = "VIEW PIDS (" + pids.length + ")";
+  lastPidCatalogSignature = signature;
+  addNotification("PID INDEX", "Updated list of supported parameter ID's.");
 });
 
 const dtcList = document.getElementById("dtc-list");
 const dtcHeader = document.getElementById("dtc-header");
 
-listen("update-dtcs", (event) => {
-  if (!window.connected || !acceptDtcScanResult(event?.payload?.request_id)) return;
-  const dtcs = event.payload.codes;
-  // Reject malformed snapshots before changing the list or exporting it.
-  if (!Array.isArray(dtcs) || dtcs.some((code) =>
-    !code || typeof code.name !== "string" || !code.name.trim() ||
-    typeof code.category !== "string" ||
-    typeof code.description !== "string" ||
-    typeof code.location !== "string" ||
-    typeof code.permanant !== "boolean"
-  )) {
-    dtcList.replaceChildren();
-    dtcHeader.textContent = "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)";
-    return;
-  }
-
-  dtcList.replaceChildren();
-  // The legacy backend also returns an empty list on acquisition failure.
-  // Until it sends typed scan outcomes, absence of codes is unverified.
-  if (dtcs.length === 0) {
-    dtcHeader.textContent = "DIAGNOSTIC TROUBLE CODES (NONE RETURNED — UNVERIFIED)";
-    return;
-  }
-  dtcHeader.textContent = "DIAGNOSTIC TROUBLE CODES (" + dtcs.length + ")";
-
-  for (const troubleCode of dtcs) {
-    const description = troubleCode.permanant
-      ? troubleCode.description + " [PERMANENT CODE]"
-      : troubleCode.description + " [NON-PERMANENT CODE]";
-
-    let dtcRow = document.createElement("div");
-    dtcRow.className = "info-row";
-    dtcRow.style = "height: 60px; position: relative;";
-    dtcRow.innerHTML = `
-          <div class="category" id="dtc-category" style="font-size: 40px; font-weight: 900; margin-left: 6px; min-width: 70px; text-align: center; display: inline-block;">
-
-          </div>
+const DTC_ROW_TEMPLATE = `
+          <div class="category" id="dtc-category" style="font-size: 40px; font-weight: 900; margin-left: 6px; min-width: 70px; text-align: center; display: inline-block;"></div>
           <div class="name" style="display: inline-block; vertical-align: top;">
               <span class="name" id="dtc-name" style="font-size: 25px; font-weight: 700;"></span>
-              <div class="name" id="dtc-location" style="color: #BDBDBD; font-size: 15px; margin-top: -5px; font-weight: 600;">
-
-              </div>
+              <div class="name" id="dtc-location" style="color: #BDBDBD; font-size: 15px; margin-top: -5px; font-weight: 600;"></div>
           </div>
-          
           <svg xmlns="http://www.w3.org/2000/svg" width="40" height="30" viewBox="0 0 24 24" fill="none"
               stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"
               style="margin-left: 190px; position: absolute; top: 50%; transform: translateY(-50%);">
               <path d="M5 12h14" />
               <path d="m12 5 7 7-7 7" />
           </svg>
-          
           <div class="name" id="dtc-description"
-              style="position: absolute; color: #BDBDBD; left: 240px; top: 0; bottom: 0; max-width: 600px; overflow-wrap: break-word; display: flex; align-items: center; height: 100%;">
-
-          </div>
+              style="position: absolute; color: #BDBDBD; left: 240px; top: 0; bottom: 0; max-width: 600px; overflow-wrap: break-word; display: flex; align-items: center; height: 100%;"></div>
           `;
 
-    dtcRow.querySelector("#dtc-category").textContent = String(troubleCode.category ?? "");
-    dtcRow.querySelector("#dtc-name").textContent = String(troubleCode.name ?? "");
-    dtcRow.querySelector("#dtc-location").textContent = String(troubleCode.location ?? "");
-    dtcRow.querySelector("#dtc-description").textContent = description;
-    dtcList.appendChild(dtcRow);
-  }
+// Static markup only; vehicle and database text is assigned as literal text.
+function createDtcRow(row) {
+  const dtcRow = document.createElement("div");
+  dtcRow.className = "info-row";
+  dtcRow.style = "height: 60px; position: relative;";
+  dtcRow.innerHTML = DTC_ROW_TEMPLATE;
+  dtcRow.querySelector("#dtc-category").textContent = row.category;
+  dtcRow.querySelector("#dtc-name").textContent = row.name;
+  dtcRow.querySelector("#dtc-location").textContent = row.location;
+  dtcRow.querySelector("#dtc-description").textContent = row.description;
+  return dtcRow;
+}
 
-  if (window.autoSaveCodes) {
+listen("update-dtcs", (event) => {
+  if (!window.connected || !dtcSession.accept(event?.payload)) return;
+  const scan = validateDtcScan(event?.payload);
+  if (!scan) {
+    clearDtcDisplay();
+    addNotification("TROUBLE CODES", "Received an invalid trouble code result.");
+    return;
+  }
+  const { rows, header, complete, failed } = describeDtcScan(scan);
+  // Build the whole batch before exposing any row or count to export.
+  try {
+    dtcList.replaceChildren(...rows.map(createDtcRow));
+    dtcHeader.textContent = header;
+  } catch {
+    // A previous snapshot must not survive a failed replacement.
+    clearDtcDisplay();
+    console.error("DTC display failed");
+    addNotification("TROUBLE CODES", "Could not display the trouble code result.");
+    return;
+  }
+  addNotification(
+    "TROUBLE CODES",
+    failed ? "Trouble code read failed for at least one service."
+      : complete ? "Trouble code scan completed."
+        : "Trouble code scan completed with services that returned no data.",
+  );
+
+  if (window.autoSaveCodes && complete && rows.length > 0) {
     exportDtcs(true);
   }
 });
@@ -437,29 +487,30 @@ listen("update-serial-ports", (event) => {
 const readinessTests = document.getElementById("readiness-tests-list");
 listen("update-readiness-tests", (event) => {
   if (!window.connected) return;
+  if (!dtcSession.readiness.accept(event?.payload)) return;
+  const tests = replaceReadinessSnapshot(event.payload.tests);
   readinessTests.replaceChildren();
 
-  const tests = replaceReadinessSnapshot(event.payload);
-  addNotification("READINESS TESTS", tests.length
-    ? "Updated I/M readiness test information."
-    : "No I/M readiness test information is available.");
   for (const test of tests) {
     const testRow = document.createElement("div");
     testRow.className = "info-row";
-    testRow.style = "justify-content: space-between;";
+    testRow.style.justifyContent = "space-between";
+    // Keep markup constant; diagnostic text is untrusted data.
     testRow.innerHTML = `
-<div class="name" id="test-name" style="flex: 2; font-weight: 700; color: #f7f3ff;"></div>
-    <div class="name" id="test-availability" style="flex: 1; font-size: 0.97rem; font-weight: 500; text-transform: uppercase; color: #d4dadf;"></div>
+      <div class="name" id="test-name" style="flex: 2; font-weight: 700; color: #f7f3ff;"></div>
+      <div class="name" id="test-availability" style="flex: 1; font-size: 0.97rem; font-weight: 500; text-transform: uppercase; color: #d4dadf;"></div>
       <div class="name" id="test-completeness" style="flex: 1; font-size: 0.97rem; font-weight: 500; text-transform: uppercase; color: #d4dadf;"></div>
-
     `;
-
     const labels = readinessLabels(test);
     testRow.querySelector("#test-name").textContent = "TEST: " + test.name;
     testRow.querySelector("#test-availability").textContent = labels.availability;
     testRow.querySelector("#test-completeness").textContent = labels.completeness;
     readinessTests.appendChild(testRow);
   }
+
+  addNotification("READINESS TESTS", tests.length
+    ? "Updated I/M readiness test information."
+    : "Readiness information is unavailable.");
 });
 
 listen("update-command-output", (event) => {
@@ -467,38 +518,72 @@ listen("update-command-output", (event) => {
 });
 
 const exportButton = document.getElementById("vin-export");
+const vinInput = document.querySelector(".vin-input");
+const vinContainer = document.getElementById("vin-container");
+const vinStatus = document.getElementById("vin-request-status");
+const VIN_RESPONSE_TIMEOUT_MS = 10000;
+const VIN_TIMEOUT_MESSAGE = "VIN request timed out. Try again.";
+let pendingVin = null;
 
-// show vehicle info if no error
-listen("decode-vin-result", (event) => {
-  const data = event?.payload;
-  const request = window.pendingVinRequest;
-  if (!request || data?.request_id !== request.id) return;
-  window.pendingVinRequest = null;
-  clearTimeout(request.timer);
-  const container = document.getElementById("vin-container");
-  const status = document.getElementById("vin-request-status");
-  if (!container || !status) return;
-  const query = document.querySelector(".vin-input")?.value.trim().toUpperCase();
-
+function invalidateVinExport() {
+  if (pendingVin) clearTimeout(pendingVin.timer);
+  pendingVin = null;
   exportButton.disabled = true;
-  container.replaceChildren();
-  const now = performance.now();
-  if (!Number.isFinite(now) || now < request.started || now >= request.deadline) {
-    status.textContent = "VIN request timed out. Try again.";
+  vinContainer.replaceChildren();
+  vinStatus.textContent = "Enter a VIN to begin.";
+}
+
+invalidateVinExport();
+vinInput.addEventListener("input", invalidateVinExport);
+document.getElementById("vin-decode-start").addEventListener("click", async () => {
+  invalidateVinExport();
+  const typed = vinInput.value.trim();
+  if (!/^[A-HJ-NPR-Z0-9]{17}$/i.test(typed)) {
+    vinStatus.textContent = "Enter a 17-character VIN without I, O or Q.";
     return;
   }
-  status.textContent = "No VIN details available.";
-  // Even a correlated response must match the requested VIN if present.
-  if (typeof data?.vin === "string" && data.vin.trim() &&
-      data.vin.trim().toUpperCase() !== query) return;
-  addNotification("VIN DECODING", typeof data?.error_msg === "string"
-    ? data.error_msg : "No VIN details available.");
-  if (typeof data?.vin !== "string" || !data.vin.trim()) return;
+  let request = null;
+  try {
+    const started = performance.now();
+    if (!Number.isFinite(started)) throw new Error("Missing monotonic clock");
+    const lookup = { requestId: nextVinRequestId(), vin: typed.toUpperCase() };
+    request = { ...lookup, started };
+    pendingVin = request;
+    vinStatus.textContent = "Decoding VIN…";
+    request.timer = setTimeout(() => {
+      if (pendingVin !== request) return;
+      invalidateVinExport();
+      vinStatus.textContent = VIN_TIMEOUT_MESSAGE;
+    }, VIN_RESPONSE_TIMEOUT_MS);
+    await emit("decode-vin", lookup);
+  } catch {
+    if (pendingVin !== request) return;
+    invalidateVinExport();
+    vinStatus.textContent = "Could not start the offline lookup.";
+  }
+});
 
-  // show only available string fields
+listen("decode-vin-result", (event) => {
+  const request = pendingVin;
+  if (!request || event?.payload?.requestId !== request.requestId) return;
+  clearTimeout(request.timer);
+  pendingVin = null;
+  // A blocked event loop may deliver the result before its overdue timer.
+  const elapsed = performance.now() - request.started;
+  if (!Number.isFinite(elapsed) || elapsed < 0 || elapsed >= VIN_RESPONSE_TIMEOUT_MS) {
+    vinStatus.textContent = VIN_TIMEOUT_MESSAGE;
+    return;
+  }
+  const data = event.payload.data;
+  vinStatus.textContent = "VIN information unavailable.";
+  if (vinInput.value.trim().toUpperCase() !== request.vin) return;
+  if (data?.vin !== request.vin) return;
+  vinStatus.textContent = typeof data.error_msg === "string" && data.error_msg
+    ? data.error_msg : "VIN details available.";
+
+  // show all fields
   for (const [key, value] of Object.entries(data)) {
-    if (key === "error_msg" || key === "request_id" || typeof value !== "string" ||
-        !value.trim() || value === "N/A" || value === "-1") continue;
+    if (key === "error_msg" || typeof value !== "string" || !value.trim() || value === "N/A" || value === "-1") continue;
 
     const name = key.replaceAll("_", " ").toUpperCase();
 
@@ -520,11 +605,10 @@ listen("decode-vin-result", (event) => {
     card.appendChild(h3);
     card.appendChild(valueDiv);
 
-    container.appendChild(card);
+    vinContainer.appendChild(card);
   }
 
   exportButton.disabled = false;
-  status.textContent = "VIN details available.";
 });
 
 listen("display-notification", (event) => {

@@ -3,7 +3,8 @@ name: Main push evidence
 on:
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review]
+    # A retarget changes the base even when the raw PR head is unchanged.
+    types: [opened, synchronize, reopened, ready_for_review, edited]
 
 permissions:
   contents: read
@@ -12,8 +13,10 @@ permissions:
 jobs:
   evidence:
     name: Verify exact main push runs
+    # Retargeting invalidates base evidence; title/body edits do not.
+    if: github.event.action != 'edited' || github.event.changes.base.ref != null
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - name: Read actual push CI results
         shell: bash
@@ -26,26 +29,109 @@ jobs:
           current_main() {
             gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha'
           }
-          test "$(current_main)" = "$BASE_SHA"
-          echo "Checking main push CI for $BASE_SHA"
-          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs" \
-            -f head_sha="$BASE_SHA" -f event=push -f branch=main \
-            -F per_page=100 --paginate --jq '.workflow_runs[]' > "$RUNNER_TEMP/main-runs.jsonl"
-          jq -s --arg sha "$BASE_SHA" '
-            [.[] | select(.head_sha == $sha and .head_branch == "main" and .event == "push")] as $runs
-            | [".github/workflows/ci.yml", ".github/workflows/house-rules.yml"]
-            | map(. as $path | {path: $path, run: (
-                [$runs[] | select(.path == $path)] | sort_by(.id, .run_attempt) | last
-              )})
-            | map({path, id: .run.id, attempt: .run.run_attempt,
-                   head_sha: .run.head_sha, event: .run.event,
-                   status: .run.status, conclusion: .run.conclusion})
-          ' "$RUNNER_TEMP/main-runs.jsonl" > "$RUNNER_TEMP/main-evidence.json"
-          cat "$RUNNER_TEMP/main-evidence.json"
-          jq -e --arg sha "$BASE_SHA" '
-            length == 2 and all(.[]; (.id | type) == "number" and
-              .head_sha == $sha and .event == "push" and
-              .status == "completed" and .conclusion == "success")
-          ' "$RUNNER_TEMP/main-evidence.json" > /dev/null
-          test "$(current_main)" = "$BASE_SHA"
-          echo "Verified both main push workflows on $BASE_SHA"
+          collect_main_evidence() {
+            gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs" \
+              -f head_sha="$BASE_SHA" -f event=push -f branch=main \
+              -F per_page=100 --paginate --jq '.workflow_runs[]' > "$RUNNER_TEMP/main-runs.jsonl"
+            jq -s --arg sha "$BASE_SHA" '
+              [.[] | select(.head_sha == $sha and .head_branch == "main" and .event == "push")] as $runs
+              | [".github/workflows/ci.yml", ".github/workflows/house-rules.yml", ".github/workflows/rust-format-preflight.yml"]
+              | map(. as $path | {path: $path, run: (
+                  [$runs[] | select(.path == $path)] | sort_by(.id, .run_attempt) | last
+                )})
+              | map({path, id: .run.id, attempt: .run.run_attempt,
+                     head_sha: .run.head_sha, event: .run.event,
+                     status: .run.status, conclusion: .run.conclusion})
+            ' "$RUNNER_TEMP/main-runs.jsonl" > "$RUNNER_TEMP/main-evidence.json"
+            cat "$RUNNER_TEMP/main-evidence.json"
+            # Check every observed push workflow, including path-filtered gates.
+            # Absence of a conditional workflow still requires manual applicability review.
+            jq -s --arg sha "$BASE_SHA" '
+              [.[] | select(.head_sha == $sha and .head_branch == "main" and .event == "push")
+                | {path, id, attempt: .run_attempt, head_sha, event, status, conclusion}]
+              | group_by(.path) | map(sort_by(.id, .attempt) | last)
+            ' "$RUNNER_TEMP/main-runs.jsonl" > "$RUNNER_TEMP/main-observed-push-runs.json"
+            echo "Observed push workflows (additional applicable gates require review)"
+            cat "$RUNNER_TEMP/main-observed-push-runs.json"
+          }
+          required_evidence_passes() {
+            jq -e --arg sha "$BASE_SHA" '
+              length == 3 and all(.[]; (.id | type) == "number" and
+                .id > 0 and (.attempt | type) == "number" and .attempt > 0 and
+                .head_sha == $sha and .event == "push" and
+                .status == "completed" and .conclusion == "success")
+            ' "$RUNNER_TEMP/main-evidence.json" > /dev/null
+          }
+          observed_evidence_is_invalid() {
+            jq -e --arg sha "$BASE_SHA" '
+              any(.[];
+                (.path | type) != "string" or (.path | length) == 0 or
+                (.id | type) != "number" or .id <= 0 or
+                (.attempt | type) != "number" or .attempt <= 0 or
+                .head_sha != $sha or .event != "push" or
+                ((.status != "queued") and (.status != "in_progress") and
+                 (.status != "pending") and (.status != "waiting") and
+                 (.status != "requested") and (.status != "completed")))
+            ' "$RUNNER_TEMP/main-observed-push-runs.json" > /dev/null
+          }
+          observed_evidence_passes() {
+            jq -e --arg sha "$BASE_SHA" '
+              length >= 3 and all(.[];
+                (.path | type) == "string" and (.path | length) > 0 and
+                (.id | type) == "number" and .id > 0 and
+                (.attempt | type) == "number" and .attempt > 0 and
+                .head_sha == $sha and .event == "push" and
+                .status == "completed" and .conclusion == "success")
+            ' "$RUNNER_TEMP/main-observed-push-runs.json" > /dev/null
+          }
+          # Poll only incomplete/missing evidence. A terminal non-success or API error
+          # fails immediately. Every iteration checks the actual current base.
+          for attempt in $(seq 1 20); do
+            test "$(current_main)" = "$BASE_SHA"
+            echo "Checking main push CI for $BASE_SHA (attempt $attempt/20)"
+            collect_main_evidence
+            if observed_evidence_is_invalid; then
+              echo "Observed main push workflow returned invalid run metadata" >&2
+              exit 1
+            fi
+            if jq -e 'any(.[]; .status == "completed" and .conclusion != "success")' "$RUNNER_TEMP/main-observed-push-runs.json" > /dev/null; then
+              echo "Observed main push workflow finished without success" >&2
+              exit 1
+            fi
+            if required_evidence_passes && observed_evidence_passes; then
+              # A rerun can supersede green evidence without advancing main.
+              # Confirm the same successful run IDs/attempts and refresh the
+              # observed inventory before returning a positive verdict.
+              cp "$RUNNER_TEMP/main-evidence.json" "$RUNNER_TEMP/main-evidence-first.json"
+              cp "$RUNNER_TEMP/main-observed-push-runs.json" "$RUNNER_TEMP/main-observed-first.json"
+              test "$(current_main)" = "$BASE_SHA"
+              collect_main_evidence
+              if ! required_evidence_passes || ! observed_evidence_passes ||
+                ! cmp -s "$RUNNER_TEMP/main-evidence-first.json" "$RUNNER_TEMP/main-evidence.json" ||
+                ! cmp -s "$RUNNER_TEMP/main-observed-first.json" "$RUNNER_TEMP/main-observed-push-runs.json"; then
+                echo "Main push evidence changed during verification; validate again" >&2
+                exit 1
+              fi
+              test "$(current_main)" = "$BASE_SHA"
+              echo "Verified the three required and every observed main push workflow on $BASE_SHA"
+              echo "Confirm applicability of absent conditional workflows separately."
+              exit 0
+            fi
+            if [[ "$attempt" -lt 20 ]]; then sleep 30; fi
+          done
+          echo "Required main push evidence not complete within polling limit" >&2
+          exit 1
+
+  fixtures:
+    name: Main push evidence / polling fixtures
+    if: github.event.action != 'edited' || github.event.changes.base.ref != null
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Test exact workflow script with synthetic API responses
+        run: bash scripts/tests/test-main-push-evidence.sh

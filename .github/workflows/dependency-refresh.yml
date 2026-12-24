@@ -3,6 +3,7 @@ name: Dependency refresh preview
 # Resolve registry updates on an isolated runner without pushing code or publishing.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited]
     paths:
       - 'backend/Cargo.toml'
       - 'backend/Cargo.lock'
@@ -13,11 +14,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: dependency-refresh-${{ github.ref }}
+  # A text edit must not displace a queued validation of the same PR.
+  group: dependency-refresh-${{ github.event.action == 'edited' && github.event.changes.base.ref == null && github.run_id || github.ref }}
   cancel-in-progress: false
 
 jobs:
   preview:
+    if: github.event.action != 'edited' || github.event.changes.base.ref != null
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -47,9 +50,12 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Install Tauri 2 system prerequisites
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libudev-dev patchelf
+        # Worst case 3 x (150 s + 450 s) + 2 x (150 s dpkg repair + 15 s) = 35.5 min
+        # (kill grace included).
+        timeout-minutes: 40
+        run: >-
+          bash "$GITHUB_WORKSPACE/scripts/ci/apt-install.sh"
+          libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libudev-dev patchelf
       - name: Check candidate on Linux
         working-directory: backend
         run: |

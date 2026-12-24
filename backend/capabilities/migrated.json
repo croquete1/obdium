@@ -1,15 +1,14 @@
 {
   "identifier": "migrated",
-  "description": "Main window: JSON export to user-selected files and one fixed automatic DTC log",
+  "description": "Main window: text export to user-selected files and fixed automatic DTC log",
   "local": true,
   "windows": [
     "main"
   ],
   "permissions": [
     "core:default",
-    "fs:allow-write-text-file",
     {
-      "identifier": "fs:scope",
+      "identifier": "fs:allow-write-text-file",
       "allow": [
         {
           "path": "$APPDATA/dtc_log.json"

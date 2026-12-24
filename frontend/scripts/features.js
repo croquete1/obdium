@@ -6,64 +6,13 @@ const invoke = window.__TAURI__.invoke;
 import { saveConnectionConfig } from "./settings.js";
 import { createGraphSampler } from "./graph-samples.mjs";
 import { createTrackerRegistry } from "./connection-lifecycle.mjs";
+import { dtcSession } from "./dtc-session.mjs";
 
 const connectButton = document.getElementById("btn-connect");
 const disconnectButton = document.getElementById("btn-disconnect");
 const dtcList = document.getElementById("dtc-list");
 const obdGrid = document.getElementById("dashboard-cards");
 const terminalOutput = document.getElementById("terminal-output");
-
-// Tracks IPC dispatch only, not completion of an ECU scan.
-let dtcDispatch = null;
-let dtcResponseId = null;
-
-export function resetDtcScanDispatch() {
-  dtcDispatch = null;
-  dtcResponseId = null;
-}
-
-// Consume only the latest request's response, at most once.
-export function acceptDtcScanResult(requestId) {
-  if (!window.connected || dtcResponseId === null || requestId !== dtcResponseId) return false;
-  dtcResponseId = null;
-  return true;
-}
-
-export async function requestDtcScan({ isCurrent = () => true } = {}) {
-  if (!isCurrent()) return;
-  if (!window.connected) {
-    addNotification("SCAN UNAVAILABLE", "Connect to the adapter before requesting diagnostic trouble codes.");
-    return;
-  }
-
-  if (dtcDispatch !== null) return;
-
-  const ticket = {};
-  dtcDispatch = ticket;
-  dtcResponseId = null;
-  let requestId;
-  try {
-    // Old rows must not be exported as the result of a new request.
-    document.getElementById("dtc-list").replaceChildren();
-    document.getElementById("dtc-header").textContent = "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)";
-    requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)),
-      (byte) => byte.toString(16).padStart(2, "0")).join("");
-    dtcResponseId = requestId;
-    await emit("get-dtcs", { request_id: requestId });
-    // IPC acceptance is not a diagnostic result. Only update-dtcs renders results.
-  } catch (error) {
-    if (dtcDispatch === ticket && (requestId === undefined || dtcResponseId === requestId)) {
-      dtcResponseId = null;
-      if (window.connected && isCurrent()) {
-        addNotification("SCAN REQUEST FAILED", "Could not send the diagnostic trouble code request.");
-      }
-    }
-    console.error("DTC scan request dispatch failed", error);
-  } finally {
-    // An old completion must never unlock a replacement session's dispatch.
-    if (dtcDispatch === ticket) dtcDispatch = null;
-  }
-}
 
 export async function exportDtcs(autoSave) {
   if (!window.connected) {
@@ -77,28 +26,19 @@ export async function exportDtcs(autoSave) {
     return window.connected && current.length === rows.length &&
       current.every((row, index) => row === rows[index]);
   };
-  let totalJSON = [];
-  rows.forEach((dtcRow) => {
-    if (dtcRow.nodeType == 1) {
-      const dtcJSON = {
-        category: dtcRow.querySelector("#dtc-category").textContent.trim(),
-        name: dtcRow.querySelector("#dtc-name").textContent.trim(),
-        location: dtcRow.querySelector("#dtc-location").textContent.trim(),
-        description: dtcRow
-          .querySelector("#dtc-description")
-          .textContent.trim(),
-      };
-
-      totalJSON.push(dtcJSON);
-    }
-  });
-
-  if (totalJSON.length === 0) {
+  if (rows.length === 0) {
     if (!autoSave) addNotification("EXPORT UNAVAILABLE", "No verified non-empty DTC list is available.");
     return;
   }
 
   try {
+    const totalJSON = rows.map((row) => ({
+      category: row.querySelector("#dtc-category").textContent.trim(),
+      name: row.querySelector("#dtc-name").textContent.trim(),
+      location: row.querySelector("#dtc-location").textContent.trim(),
+      description: row.querySelector("#dtc-description").textContent.trim(),
+    }));
+    if (totalJSON.some((code) => !code.name)) throw new Error("Missing trouble code");
     await saveJsonExport({
       data: totalJSON,
       defaultPath: "dtc_log.json",
@@ -108,13 +48,15 @@ export async function exportDtcs(autoSave) {
       appDataBaseDir: window.__TAURI__.path.BaseDirectory.AppData,
       isCurrent,
     });
-  } catch (error) {
+  } catch {
     addNotification("EXPORT FAILED", "Could not save diagnostic trouble codes.");
-    console.error("DTC export failed", error);
   }
 }
 
 let connectionAttempt = 0;
+// UI acknowledgement deadline only: it never implies that the transport closed.
+const DISCONNECT_CONFIRMATION_TIMEOUT_MS = 30_000;
+let pendingDisconnect = null;
 
 export async function connectElm(baudRate, serialPort, protocol) {
   if (window.connected) {
@@ -143,18 +85,44 @@ export async function connectElm(baudRate, serialPort, protocol) {
 export async function disconnectElm() {
   if (!window.connected || disconnectButton.disabled) return;
 
+  const sessionId = dtcSession.activeSessionId();
+  if (sessionId === null) return;
+  cancelDisconnectConfirmation();
   const attempt = connectionAttempt;
+  const request = { timer: null };
+  pendingDisconnect = request;
+  const isCurrent = () => pendingDisconnect === request &&
+    attempt === connectionAttempt && window.connected &&
+    dtcSession.activeSessionId() === sessionId;
   disconnectButton.disabled = true;
+  request.timer = setTimeout(() => {
+    const current = isCurrent();
+    if (pendingDisconnect === request) cancelDisconnectConfirmation();
+    if (current) {
+      disconnectButton.disabled = false;
+      addNotification("DISCONNECTION NOT CONFIRMED",
+        "No confirmation was received. The connection status is uncertain; you may request disconnection again.");
+    }
+  }, DISCONNECT_CONFIRMATION_TIMEOUT_MS);
   try {
-    await emit("disconnect-elm");
+    await emit("disconnect-elm", sessionId);
     // Only the backend connection-status event can confirm disconnection.
   } catch (error) {
-    if (attempt === connectionAttempt && window.connected) {
+    const current = isCurrent();
+    if (pendingDisconnect === request) cancelDisconnectConfirmation();
+    if (current) {
       disconnectButton.disabled = false;
       addNotification("DISCONNECTION REQUEST FAILED", "Could not send the disconnection request.");
     }
     console.error("Disconnection request dispatch failed", error);
   }
+}
+
+// Called only for an accepted backend connection transition, never stale events.
+export function cancelDisconnectConfirmation() {
+  if (pendingDisconnect === null) return;
+  clearTimeout(pendingDisconnect.timer);
+  pendingDisconnect = null;
 }
 
 export function clearObdView() {
@@ -195,8 +163,29 @@ export async function addGraphDropdownOption(pid, name, unit, equation) {
 const activeTrackers = createTrackerRegistry();
 const graphSelections = new Map();
 
+window.onGraphDisabled = (graphId) => {
+  activeTrackers.stop(graphId);
+  graphSelections.delete(graphId);
+};
+
 export function stopGraphTracking() {
   activeTrackers.stopAll();
+  if (typeof Chart === "undefined") return;
+  for (const graphId of graphSelections.keys()) {
+    try {
+      const graph = Chart.getChart(graphId);
+      if (!graph) continue;
+      graph.data.labels = [];
+      graph.data.datasets.forEach((dataset) => {
+        dataset.data = [];
+      });
+      graph.update();
+    } catch (error) {
+      // A broken chart must not prevent the remaining disconnect cleanup.
+      console.error("Graph cleanup failed", error);
+      globalThis.window?.disableGraph?.(graphId);
+    }
+  }
 }
 
 export function resumeGraphTracking() {
@@ -206,28 +195,34 @@ export function resumeGraphTracking() {
 }
 
 export async function trackGraph(graphId, name, unit) {
+  if (typeof Chart === "undefined" || window.graphsAvailable === false) return;
+  if (window.charts && !Object.hasOwn(window.charts, graphId)) return;
   graphSelections.set(graphId, { name, unit });
   const ticket = activeTrackers.begin(graphId);
-  const graph = Chart.getChart(graphId);
-  if (!graph || !window.connected) {
-    ticket.stop();
+  let graph;
+  try {
+    graph = Chart.getChart(graphId);
+    if (!graph || !window.connected) {
+      ticket.stop();
+      return;
+    }
+
+    graph.data.labels = [];
+    graph.data.datasets.forEach((dataset) => {
+      dataset.data = [];
+      dataset.spanGaps = false;
+    });
+    graph.options.scales.x.title.text = "TIME";
+    graph.options.scales.y.title.text = unit.trim().toUpperCase();
+    graph.startTime = performance.now();
+    graph.update();
+  } catch (error) {
+    console.error("Graph selection failed", error);
+    window.disableGraph(graphId);
     return;
   }
 
-  // Reset graph data
-  graph.data.labels = [];
-  graph.data.datasets.forEach((dataset) => {
-    dataset.data = [];
-  });
-
-  graph.options.scales.x.title.text = "TIME";
-  graph.startTime = performance.now();
-  graph.update();
-
   const sampler = createGraphSampler();
-  graph.data.datasets.forEach((dataset) => {
-    dataset.spanGaps = false;
-  });
   let lastElapsed = null;
   const myName = name.trim().toUpperCase();
 
@@ -244,15 +239,13 @@ export async function trackGraph(graphId, name, unit) {
   try {
     unlisten = await listen("update-graphs", listener);
   } catch (error) {
-    ticket.stop();
     console.error("Graph listener registration failed", error);
+    if (ticket.isCurrent()) window.disableGraph(graphId);
     return;
   }
   if (!ticket.attach(unlisten)) return;
 
-  const intervalId = setInterval(() => {
-    if (!ticket.isCurrent() || !graph.config?.options) return;
-
+  function drawSample() {
     const elapsedMs = performance.now() - graph.startTime;
     const minutes = Math.floor(elapsedMs / 60000);
     const seconds = Math.floor((elapsedMs % 60000) / 1000);
@@ -280,6 +273,20 @@ export async function trackGraph(graphId, name, unit) {
     graph.data.labels.push(elapsed);
 
     graph.update();
+  }
+
+  const intervalId = setInterval(() => {
+    if (!ticket.isCurrent()) return;
+    try {
+      if (!graph.config?.options) {
+        window.disableGraph(graphId);
+        return;
+      }
+      drawSample();
+    } catch (error) {
+      console.error("Graph update failed", error);
+      window.disableGraph(graphId);
+    }
   }, 1000);
 
   ticket.attach(() => clearInterval(intervalId));
@@ -323,8 +330,9 @@ export function addNotification(title, desc) {
     <div class="notification-progress"></div>
   `;
 
-  notification.querySelector(".notification-title").textContent = String(title ?? "");
-  notification.querySelector(".notification-desc").textContent = String(desc ?? "");
+  // Adapter and backend messages are data, never executable markup.
+  notification.querySelector(".notification-title").textContent = title ?? "";
+  notification.querySelector(".notification-desc").textContent = desc ?? "";
 
   notification
     .querySelector(".notification-close")

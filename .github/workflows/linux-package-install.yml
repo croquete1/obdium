@@ -1,0 +1,240 @@
+name: Linux package installation
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'AGENTS.md'
+      - '.github/workflows/linux-package-install.yml'
+      - 'scripts/ci/check-tracked-output.sh'
+      - 'backend/**'
+      - 'frontend/**'
+      - 'scripts/ci/apt-install.sh'
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    paths:
+      - 'AGENTS.md'
+      - '.github/workflows/linux-package-install.yml'
+      - 'scripts/ci/check-tracked-output.sh'
+      - 'backend/**'
+      - 'frontend/**'
+      - 'scripts/ci/apt-install.sh'
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  # A text edit must not displace a queued validation of the same PR.
+  group: linux-package-install-${{ github.event.action == 'edited' && github.event.changes.base.ref == null && github.run_id || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-packages:
+    if: github.event.action != 'edited' || github.event.changes.base.ref != null
+    name: Build DEB and RPM packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: 0
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node.js for the pinned Tauri CLI
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal
+          rustup default 1.100.0
+          rustc --version
+          cargo --version
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: backend -> target
+          shared-key: rust-1.100.0-tauri
+      - name: Install bounded Ubuntu build prerequisites
+        timeout-minutes: 40
+        run: >-
+          bash "$GITHUB_WORKSPACE/scripts/ci/apt-install.sh"
+          libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev libssl-dev
+          libayatana-appindicator3-dev librsvg2-dev libudev-dev patchelf
+          file rpm
+      - name: Verify the locked package graph
+        run: cargo metadata --locked --format-version 1 --no-deps
+      - name: Build DEB and RPM packages with pinned Tauri CLI
+        run: >-
+          npm exec --yes --package=@tauri-apps/cli@2.12.6 -- tauri build
+          --bundles deb,rpm -- --locked
+      - name: Stage exactly one package per format
+        shell: bash
+        working-directory: .
+        run: |
+          set -euo pipefail
+          package_dir="$RUNNER_TEMP/obdium-linux-packages"
+          [[ "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ ]]
+          shopt -s nullglob
+          debs=(backend/target/release/bundle/deb/*.deb)
+          rpms=(backend/target/release/bundle/rpm/*.rpm)
+          if (( ${#debs[@]} != 1 || ${#rpms[@]} != 1 )); then
+            echo "Expected one DEB and one RPM; found ${#debs[@]} DEB(s), ${#rpms[@]} RPM(s)" >&2
+            exit 1
+          fi
+          for package in "${debs[0]}" "${rpms[0]}"; do
+            [[ -f "$package" && ! -L "$package" && -s "$package" ]]
+          done
+          mkdir "$package_dir"
+          cp -- "${debs[0]}" "$package_dir/obdium.deb"
+          cp -- "${rpms[0]}" "$package_dir/obdium.rpm"
+          (
+            cd "$package_dir"
+            sha256sum -- obdium.deb obdium.rpm > SHA256SUMS
+            printf '%s\n' "$GITHUB_SHA" > source-sha.txt
+            cat SHA256SUMS
+          )
+      - name: Verify tracked files unchanged before package upload
+        id: tracked_output
+        working-directory: .
+        shell: bash
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/check-tracked-output.sh" "$GITHUB_WORKSPACE"
+      - name: Capture generated schema drift
+        id: schema_patch
+        if: ${{ failure() && steps.tracked_output.outcome == 'failure' }}
+        shell: bash
+        working-directory: .
+        run: |
+          patch_dir="$RUNNER_TEMP/generated-schemas"
+          mkdir -p "$patch_dir"
+          # Preserve both directions; HEAD vs worktree can hide staged changes.
+          git -C "$GITHUB_WORKSPACE" diff --no-ext-diff --binary --cached HEAD -- backend/gen/schemas > "$patch_dir/index.patch"
+          git -C "$GITHUB_WORKSPACE" diff --no-ext-diff --binary -- backend/gen/schemas > "$patch_dir/worktree.patch"
+          if test -s "$patch_dir/index.patch" || test -s "$patch_dir/worktree.patch"; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Upload generated schema drift for review
+        if: ${{ failure() && steps.schema_patch.outputs.available == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: generated-schemas-linux-package
+          path: ${{ runner.temp }}/generated-schemas/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload short-lived install fixtures
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: obdium-linux-packages
+          path: ${{ runner.temp }}/obdium-linux-packages/*
+          if-no-files-found: error
+          retention-days: 1
+
+  install-ubuntu:
+    if: github.event.action != 'edited' || github.event.changes.base.ref != null
+    name: Install DEB on clean Ubuntu 24.04
+    needs: build-packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Download package fixture
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: obdium-linux-packages
+          path: ${{ runner.temp }}/obdium-linux-packages
+      - name: Verify package transfer before installation
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ ]]
+          package_dir="$RUNNER_TEMP/obdium-linux-packages"
+          [[ -d "$package_dir" && ! -L "$package_dir" ]]
+          cd "$package_dir"
+          shopt -s nullglob dotglob
+          entries=(*)
+          [[ "${#entries[@]}" -eq 4 ]]
+          for file in obdium.deb obdium.rpm SHA256SUMS source-sha.txt; do
+            [[ -f "$file" && ! -L "$file" && -s "$file" ]]
+          done
+          # Compare canonical output; never interpret paths supplied by a manifest.
+          cmp -s source-sha.txt <(printf '%s\n' "$GITHUB_SHA")
+          actual="$(sha256sum -- obdium.deb obdium.rpm)"
+          if ! cmp -s SHA256SUMS <(printf '%s\n' "$actual"); then
+            echo 'Package transfer SHA-256 mismatch' >&2
+            exit 1
+          fi
+      - name: Install and verify the DEB package
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --pull always \
+            --volume "$RUNNER_TEMP/obdium-linux-packages:/packages:ro" \
+            ubuntu:24.04 bash -euc '
+              mapfile -t debs < <(find /packages -maxdepth 1 -type f -name "*.deb" -print | sort)
+              if (( ${#debs[@]} != 1 )); then
+                echo "Expected one DEB package, found ${#debs[@]}" >&2
+                exit 1
+              fi
+              apt-get update
+              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${debs[0]}"
+              test "$(dpkg-query -W -f="\${db:Status-Status}" obdium)" = installed
+              test -x /usr/bin/obdium
+              dpkg -V obdium
+            '
+
+  install-fedora:
+    if: github.event.action != 'edited' || github.event.changes.base.ref != null
+    name: Install RPM on clean Fedora 45
+    needs: build-packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Download package fixture
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: obdium-linux-packages
+          path: ${{ runner.temp }}/obdium-linux-packages
+      - name: Verify package transfer before installation
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ ]]
+          package_dir="$RUNNER_TEMP/obdium-linux-packages"
+          [[ -d "$package_dir" && ! -L "$package_dir" ]]
+          cd "$package_dir"
+          shopt -s nullglob dotglob
+          entries=(*)
+          [[ "${#entries[@]}" -eq 4 ]]
+          for file in obdium.deb obdium.rpm SHA256SUMS source-sha.txt; do
+            [[ -f "$file" && ! -L "$file" && -s "$file" ]]
+          done
+          # Compare canonical output; never interpret paths supplied by a manifest.
+          cmp -s source-sha.txt <(printf '%s\n' "$GITHUB_SHA")
+          actual="$(sha256sum -- obdium.deb obdium.rpm)"
+          if ! cmp -s SHA256SUMS <(printf '%s\n' "$actual"); then
+            echo 'Package transfer SHA-256 mismatch' >&2
+            exit 1
+          fi
+      - name: Install and verify the RPM package
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --pull always \
+            --volume "$RUNNER_TEMP/obdium-linux-packages:/packages:ro" \
+            fedora:45 bash -euc '
+              mapfile -t rpms < <(find /packages -maxdepth 1 -type f -name "*.rpm" -print | sort)
+              if (( ${#rpms[@]} != 1 )); then
+                echo "Expected one RPM package, found ${#rpms[@]}" >&2
+                exit 1
+              fi
+              dnf install -y "${rpms[0]}"
+              test "$(rpm -q --qf "%{NAME}" obdium)" = obdium
+              test -x /usr/bin/obdium
+              rpm -V obdium
+            '
