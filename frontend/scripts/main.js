@@ -16,7 +16,7 @@ import {
 import { saveUnitPreference } from "./settings.js";
 import { getReadinessSnapshot, getReadinessSnapshotGuard } from "./readiness-state.mjs";
 import { serializeLegacyPreferences } from "./legacy-preferences-export.mjs";
-import { requestDtcScan, requestReadiness } from "./dtc-session.mjs";
+import { requestReadiness } from "./dtc-session.mjs";
 
 // ELM connection
 // Changes when connection-status is fired
@@ -128,21 +128,7 @@ connectButton.addEventListener("click", async () => {
 
 disconnectButton.addEventListener("click", disconnectElm);
 
-const dtcScanButton = document.getElementById("dtc-scan-button");
-dtcScanButton.addEventListener("click", async () => {
-  if (!window.connected) return;
-  try {
-    if (await requestDtcScan(emit)) {
-      addNotification("TROUBLE CODES", "Requested a diagnostic trouble code scan.");
-    }
-  } catch (error) {
-    addNotification("DIAGNOSTIC REQUEST FAILED", "Could not request trouble codes.");
-    console.error("DTC request failed", error);
-  }
-});
-
 const dtcLogButton = document.getElementById("dtc-log-file");
-const dtcList = document.getElementById("dtc-list");
 dtcLogButton.addEventListener("click", () => exportDtcs(false));
 
 const logFileButton = document.getElementById("log-file-button");

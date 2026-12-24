@@ -1,12 +1,155 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { runInNewContext } from "node:vm";
+import { createDtcSessionGuard, requestDtcScan } from "../scripts/dtc-session.mjs";
+import { describeDtcScan, validateDtcScan } from "../scripts/dtc-scan.mjs";
+import { saveJsonExport } from "../scripts/json-export.mjs";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const html = read("../index.html");
 const main = read("../scripts/main.js");
 const features = read("../scripts/features.js");
 const bridge = read("../../backend/src/bridge/events.rs");
+const events = read("../scripts/events.js");
+
+function scanFixture() {
+  const fragment = (source, begin, end) => {
+    const start = source.indexOf(begin);
+    const stop = source.indexOf(end, start);
+    assert.ok(start >= 0 && stop > start, begin);
+    return source.slice(start, stop);
+  };
+  let sequence = 0;
+  const dtcSession = createDtcSessionGuard(() => (++sequence).toString(16).padStart(32, "0"));
+  const list = { childNodes: [], replaceChildren(...rows) { this.childNodes = rows; } };
+  const header = { textContent: "" };
+  const calls = [];
+  const notices = [];
+  const writes = [];
+  let click, result, choose;
+  const button = { addEventListener(event, fn) { assert.equal(event, "click"); click = fn; } };
+  const elements = { "dtc-list": list, "dtc-header": header, "dtc-scan-button": button };
+  const window = { connected: false, __TAURI__: { path: { BaseDirectory: { AppData: 14 } } } };
+  const context = {
+    window, dtcSession, validateDtcScan, describeDtcScan, saveJsonExport,
+    document: {
+      getElementById: key => elements[key],
+      createElement() {
+        const fields = new Map();
+        return { nodeType: 1, querySelector(key) {
+          if (!fields.has(key)) fields.set(key, { textContent: "" });
+          return fields.get(key);
+        } };
+      },
+    },
+    addNotification: (...args) => notices.push(args),
+    requestDtcScan: emit => requestDtcScan(emit, dtcSession),
+    emit: (name, request) => new Promise((resolve, reject) => {
+      assert.equal(name, "get-dtcs");
+      calls.push({ request, resolve, reject });
+    }),
+    listen(name, fn) { assert.equal(name, "update-dtcs"); result = fn; },
+    save: () => new Promise(resolve => { choose = resolve; }),
+    writeTextFile: async (...args) => writes.push(args),
+    console: { error() { assert.fail("raw dispatch exception reached console"); } },
+  };
+  const controls = fragment(events, "const dtcScanButton", "let connectionGeneration");
+  runInNewContext(controls +
+    fragment(events, "function clearDtcDisplay()", 'listen("connection-status"') +
+    fragment(events, "const dtcList =", "const serialPortMenu") +
+    fragment(features, "export async function exportDtcs(", "let connectionAttempt").replace("export async", "async") +
+    "\nthis.exportDtcs = exportDtcs;", context);
+  assert.equal(typeof click, "function");
+  function connect(id) {
+    dtcSession.observe({ connected: true, sessionId: String(id) });
+    window.connected = true;
+  }
+  function deliver(index) {
+    result({ payload: {
+      ...calls[index].request,
+      codes: [{ name: "P0123", category: "P", description: "fixture",
+        location: "Powertrain", status: "confirmed", ecu: "7E8" }],
+      services: ["confirmed", "pending", "permanent"].map(service =>
+        ({ service, outcome: "read", ecus: 1, detail: "" })),
+    } });
+  }
+  return { calls, notices, click, connect, deliver, list, header, writes, dtcSession, window,
+    save: () => context.exportDtcs(false), finish: () => choose("/chosen/stale.json") };
+}
+
+test("manual DTC refresh revokes an open export before dispatch and preserves early results", async () => {
+  const f = scanFixture();
+  await f.click();
+  assert.equal(f.calls.length, 0);
+  f.connect(1);
+  const first = f.click();
+  f.deliver(0);
+  assert.equal(f.list.childNodes.length, 1);
+  const displayed = f.header.textContent;
+  const count = f.notices.length;
+  f.calls[0].resolve();
+  await first;
+  assert.equal(f.header.textContent, displayed);
+  assert.equal(f.notices.length, count);
+  const saving = f.save();
+  const next = f.click();
+  assert.equal(f.list.childNodes.length, 0);
+  assert.match(f.header.textContent, /UNAVAILABLE/);
+  f.finish();
+  await saving;
+  assert.deepEqual(f.writes, []);
+  f.calls[1].reject(new Error("synthetic transport detail"));
+  await next;
+  f.deliver(1);
+  assert.equal(f.list.childNodes.length, 0);
+  assert.deepEqual(f.notices.at(-1), ["DIAGNOSTIC REQUEST FAILED", "Could not request trouble codes."]);
+  const retry = f.click();
+  assert.equal(f.calls.length, 3);
+  f.calls[2].resolve();
+  await retry;
+  f.deliver(2);
+  assert.equal(f.list.childNodes.length, 1);
+});
+
+test("a dispatch rejection cannot erase an accepted DTC result from the same request", async () => {
+  const f = scanFixture();
+  f.connect(1);
+  const request = f.click();
+  f.deliver(0);
+  const header = f.header.textContent;
+  const notices = f.notices.length;
+  f.calls[0].reject(new Error("late rejection"));
+  await request;
+  assert.equal(f.list.childNodes.length, 1);
+  assert.equal(f.header.textContent, header);
+  assert.equal(f.notices.length, notices);
+});
+
+test("a late dispatch cannot notify or unlock a replacement session", async () => {
+  for (const fail of [true, false]) {
+    const f = scanFixture();
+    f.connect(1);
+    const old = f.click();
+    f.connect(2);
+    const current = f.click();
+    assert.equal(f.calls.length, 2);
+    const count = f.notices.length;
+    if (fail) f.calls[0].reject(new Error("late"));
+    else f.calls[0].resolve();
+    await old;
+    assert.equal(f.notices.length, count);
+    f.deliver(0);
+    assert.equal(f.list.childNodes.length, 0);
+    const duplicate = f.click();
+    assert.equal(f.calls.length, 2);
+    await duplicate;
+    f.calls[1].resolve();
+    await current;
+    f.deliver(1);
+    assert.equal(f.list.childNodes.length, 1);
+  }
+});
 
 test("DTC clear is a native disabled control with a visible explanation", () => {
   const button = html.match(/<button\b[^>]*\bid="dtc-clear-button"[^>]*>/s);
@@ -14,8 +157,9 @@ test("DTC clear is a native disabled control with a visible explanation", () => 
   assert.match(button[0], /\bdisabled\b/);
   assert.match(button[0], /aria-describedby="dtc-clear-status"/);
   assert.match(html, /id="dtc-clear-status"[\s\S]*?temporarily unavailable/);
-  assert.match(html, /id="dtc-scan-button"/);
-  assert.match(html, /id="dtc-log-file"/);
+  assert.match(html, /<button\b[^>]*type="button"[^>]*id="dtc-scan-button"/);
+  assert.match(html, /<button\b[^>]*type="button"[^>]*id="dtc-log-file"/);
+  assert.match(html, /id="dtc-header"[^>]*role="status"/);
 });
 
 test("legacy optimistic clear flow cannot dispatch or mutate the list", () => {
