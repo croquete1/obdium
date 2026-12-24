@@ -80,6 +80,36 @@ msgstr "A leitura do VIN é explícita e o resultado permanece apenas nesta sess
 msgid "Read VIN once"
 msgstr "Ler o VIN uma vez"
 
+msgid "Offline VIN inspection"
+msgstr "Verificação local do VIN"
+
+msgid "Check the VIN segments without a vehicle or database. The check digit depends on the market and cannot confirm the vehicle’s identity."
+msgstr "Consulte os segmentos do VIN sem ligação ao veículo ou à base de dados. O dígito de controlo depende do mercado e não comprova a identidade do veículo."
+
+msgid "Manual VIN (17 characters)"
+msgstr "VIN introduzido manualmente (17 caracteres)"
+
+msgid "Check VIN"
+msgstr "Verificar VIN"
+
+msgid "Clear input"
+msgstr "Limpar campo"
+
+msgid "VIN changed. Check it again."
+msgstr "O VIN foi alterado. Verifique-o novamente."
+
+msgid "Enter a 17-character VIN."
+msgstr "Introduza um VIN com 17 caracteres."
+
+msgid "Use digits and letters A to Z, excluding I, O and Q."
+msgstr "Utilize algarismos e letras de A a Z, exceto I, O e Q."
+
+msgid "Check digit matches ({})."
+msgstr "O dígito de controlo coincide ({})."
+
+msgid "Check digit differs. Expected {}, entered {}."
+msgstr "Dígito de controlo diferente. Esperado {}, introduzido {}."
+
 msgid "NO DATA — the adapter returned no VIN data"
 msgstr "NO DATA — o adaptador não devolveu dados do VIN"
 
@@ -229,6 +259,36 @@ msgstr "Fim do fluxo de respostas deste PID"
 
 msgid "The recorded response is invalid or too large to display"
 msgstr "A resposta gravada é inválida ou demasiado grande para mostrar"
+
+msgid "The recording reports BUFFER FULL. The incomplete response was discarded."
+msgstr "A gravação indica BUFFER FULL. A resposta incompleta foi descartada."
+
+msgid "The recording reports an adapter reset. The response was discarded."
+msgstr "A gravação indica que o adaptador reiniciou. A resposta foi descartada."
+
+msgid "The recording reports a busy vehicle bus (BUS BUSY)."
+msgstr "A gravação indica que o barramento do veículo estava ocupado (BUS BUSY)."
+
+msgid "The recording reports a vehicle bus error (BUS ERROR)."
+msgstr "A gravação indica uma falha no barramento do veículo (BUS ERROR)."
+
+msgid "The recording reports a CAN communication error (CAN ERROR)."
+msgstr "A gravação indica uma falha de comunicação CAN (CAN ERROR)."
+
+msgid "The recording contains invalid data (DATA ERROR)."
+msgstr "A gravação contém dados inválidos (DATA ERROR)."
+
+msgid "The recording reports a CAN reception error (RX ERROR)."
+msgstr "A gravação indica uma falha de receção CAN (RX ERROR)."
+
+msgid "The recording reports an electrical feedback error (FB ERROR)."
+msgstr "A gravação indica uma falha no sinal de retorno elétrico (FB ERROR)."
+
+msgid "The recorded operation was interrupted (STOPPED)."
+msgstr "A operação gravada foi interrompida (STOPPED)."
+
+msgid "The adapter could not establish a protocol in this recording (UNABLE TO CONNECT)."
+msgstr "O adaptador não conseguiu estabelecer um protocolo nesta gravação (UNABLE TO CONNECT)."
 
 msgid "Offline replay worker is unavailable"
 msgstr "Serviço de reprodução offline indisponível"
