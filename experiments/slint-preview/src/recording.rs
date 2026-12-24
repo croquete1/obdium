@@ -27,6 +27,12 @@ pub(crate) enum RecordingImportError {
 }
 
 pub(crate) fn import_recording(path: &Path) -> Result<RecordingSummary, RecordingImportError> {
+    // Opening a FIFO can block before handle metadata becomes available.
+    // Recheck the opened handle below in case the selection changed.
+    let selected = std::fs::symlink_metadata(path).map_err(|_| RecordingImportError::Read)?;
+    if !selected.is_file() {
+        return Err(RecordingImportError::Read);
+    }
     let file = File::open(path).map_err(|_| RecordingImportError::Read)?;
     let metadata = file.metadata().map_err(|_| RecordingImportError::Read)?;
     if !metadata.file_type().is_file() {
@@ -172,6 +178,20 @@ mod tests {
         assert_eq!(
             fs::read(&path.0).expect("recording remains readable"),
             contents
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_import_rejects_indirect_recordings() {
+        let recording = TemporaryRecording::new(b"[]");
+        let link_path = recording.0.with_extension("link");
+        std::os::unix::fs::symlink(&recording.0, &link_path).expect("link synthetic recording");
+        let link = TemporaryRecording(link_path);
+        assert_eq!(import_recording(&link.0), Err(RecordingImportError::Read));
+        assert_eq!(
+            import_recording(&recording.0),
+            Ok(RecordingSummary::default())
         );
     }
 
