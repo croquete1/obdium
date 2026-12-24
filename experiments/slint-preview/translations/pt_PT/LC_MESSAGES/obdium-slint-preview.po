@@ -266,8 +266,29 @@ msgstr "A gravação indica BUFFER FULL. A resposta incompleta foi descartada."
 msgid "The recording reports an adapter reset. The response was discarded."
 msgstr "A gravação indica que o adaptador reiniciou. A resposta foi descartada."
 
-msgid "The recording reports an adapter fault. The response was discarded."
-msgstr "A gravação indica uma falha do adaptador. A resposta foi descartada."
+msgid "The recording reports a busy vehicle bus (BUS BUSY)."
+msgstr "A gravação indica que o barramento do veículo estava ocupado (BUS BUSY)."
+
+msgid "The recording reports a vehicle bus error (BUS ERROR)."
+msgstr "A gravação indica uma falha no barramento do veículo (BUS ERROR)."
+
+msgid "The recording reports a CAN communication error (CAN ERROR)."
+msgstr "A gravação indica uma falha de comunicação CAN (CAN ERROR)."
+
+msgid "The recording contains invalid data (DATA ERROR)."
+msgstr "A gravação contém dados inválidos (DATA ERROR)."
+
+msgid "The recording reports a CAN reception error (RX ERROR)."
+msgstr "A gravação indica uma falha de receção CAN (RX ERROR)."
+
+msgid "The recording reports an electrical feedback error (FB ERROR)."
+msgstr "A gravação indica uma falha no sinal de retorno elétrico (FB ERROR)."
+
+msgid "The recorded operation was interrupted (STOPPED)."
+msgstr "A operação gravada foi interrompida (STOPPED)."
+
+msgid "The adapter could not establish a protocol in this recording (UNABLE TO CONNECT)."
+msgstr "O adaptador não conseguiu estabelecer um protocolo nesta gravação (UNABLE TO CONNECT)."
 
 msgid "Offline replay worker is unavailable"
 msgstr "Serviço de reprodução offline indisponível"
