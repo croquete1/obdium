@@ -1,5 +1,7 @@
 # AccessKit license material
 
+[Português (Portugal)](README.pt-PT.md)
+
 The registry archives for `accesskit_unix 0.24.1` and
 `accesskit_atspi_common 0.21.1` omit root license files, although their
 normalized Cargo manifests declare `MIT OR Apache-2.0`. Both archives identify

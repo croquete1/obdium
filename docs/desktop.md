@@ -1,8 +1,30 @@
 # Desktop guide
 
+**English** · [Português (Portugal)](desktop.pt-PT.md)
+
 [Documentation](README.md) · [Build from source](development.md) · [Upstream manual](https://provrb.github.io/obdium/)
 
-These instructions cover the Tauri desktop. The native preview has a [separate guide](../experiments/slint-preview/README.md).
+## Screenshots
+
+The [Linux build of PR #131](https://github.com/croquete1/obdium/actions/runs/51421243553) rendered these views directly from the [Slint executable at 78f2fac3](https://github.com/croquete1/obdium/blob/78f2fac31b6ddcbed64593e4bdc13b5456133e96/scripts/capture_slint_visual_evidence.py). This development preview shows a disconnected session. No vehicle measurements were taken.
+
+### Live data
+
+The connection panel shows the serial port, baud rate and vehicle protocol. The empty reading area means that the session has no results yet.
+
+![Slint live data in dark mode with no adapter connected](slint/live-dark-en-1440x880-open-1-default.png)
+
+### Vehicle and ECUs
+
+The light theme shows ECU capabilities and vehicle identification separately. The VIN action is unavailable while disconnected.
+
+![Slint vehicle view in light mode before any VIN or ECU read](slint/vehicle-light-en-1440x880-open-1-default.png)
+
+<a id="tauri-desktop-preview"></a>
+
+## Using the Tauri desktop
+
+The steps below apply to the existing Tauri application. The [native Slint preview](../experiments/slint-preview/README.md) has different controls.
 
 ## Demo mode
 
@@ -30,21 +52,3 @@ Keep the vehicle stationary and follow the manufacturer's diagnostic and ignitio
 - **Settings** — review units, privacy and startup options. During a real connection, **Record OBD Responses** can save a recording. Check the destination using **Choose a File** before recording.
 
 Recordings may contain VINs and other identifiers. Keep originals private, obtain consent for authorised sharing and use synthetic examples for public reports.
-
-## Screenshots
-
-These images show the original upstream desktop. Available controls can differ in this fork.
-
-![Serial port selection before connection](../examples/connect-screen.png)
-
-![Connected adapter](../examples/connected-screen.png)
-
-![OBD dashboard overview](../examples/obd-overview-screen.png)
-
-![Emissions monitor status](../examples/readiness-tests-screen.png)
-
-![Supported PID list](../examples/supported-pids-screen.png)
-
-![VIN decoder](../examples/vin-decoding-screen.png)
-
-![Desktop settings](../examples/settings-screen.png)
