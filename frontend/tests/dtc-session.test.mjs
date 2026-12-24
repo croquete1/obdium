@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createDtcSessionGuard, nextDtcRequestId, requestDtcScan } from "../scripts/dtc-session.mjs";
+import { createDtcSessionGuard, nextDtcRequestId, requestDtcScan, requestReadiness } from "../scripts/dtc-session.mjs";
 
 function fixture() {
   let next = 0;
@@ -8,6 +8,32 @@ function fixture() {
 }
 
 const status = (sessionId, connected = true) => ({ sessionId, connected });
+
+test("overlapping readiness and trouble code requests keep independent replies across a reconnect", async () => {
+  let sequence = 0;
+  const next = () => (++sequence).toString(16).padStart(32, "0");
+  const session = createDtcSessionGuard(next, next);
+  const sent = new Map();
+  const emit = (event, request) => sent.set(event, request);
+  assert.equal(await requestReadiness(emit, session.readiness), false);
+  assert.equal(sent.size, 0);
+  session.observe(status("3"));
+  await requestReadiness(emit, session.readiness);
+  await requestDtcScan(emit, session);
+  const readiness = sent.get("get-readiness-tests");
+  const dtc = sent.get("get-dtcs");
+  assert.equal(session.accept(readiness), false);
+  assert.equal(session.readiness.accept(dtc), false);
+  assert.equal(session.accept(dtc), true);
+  assert.equal(session.readiness.accept(readiness), true);
+  const stale = session.readiness.begin();
+  session.observe(status("3", false));
+  session.observe(status("4"));
+  assert.equal(session.readiness.accept({ ...stale, sessionId: "4" }), false);
+  await assert.rejects(requestReadiness(() => { throw new Error("unavailable"); },
+    session.readiness), /unavailable/);
+  assert.equal(session.readiness.accept(session.readiness.begin()), true);
+});
 
 test("same port reconnect rejects queued old results and late connection events", () => {
   const guard = fixture();
@@ -109,6 +135,17 @@ test("corrupt, exhausted or unavailable sequence storage cannot issue a request"
   }, entropy));
   guard.observe(status("1"));
   await assert.rejects(requestDtcScan(() => assert.fail("unexpected read"), guard), /storage unavailable/);
+});
+
+test("failure to allocate a replacement ID retires the previous pending reply", () => {
+  let next = "1".repeat(32);
+  const guard = createDtcSessionGuard(() => next);
+  guard.observe(status("3"));
+  const pending = guard.begin();
+  next = null;
+  assert.equal(guard.begin(), null);
+  assert.equal(guard.accept(pending), false);
+  assert.equal(guard.isActive(pending), false);
 });
 
 test("old successful dispatch does not report a newer request as its own", async () => {

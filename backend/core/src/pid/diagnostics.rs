@@ -412,6 +412,49 @@ pub enum FreezeFrameError {
     UnexpectedPayload,
 }
 
+/// Historical values in canonical units, never published as current readings.
+pub struct RecordedMeasurement {
+    pub ecu: crate::isotp::CanId,
+    pub value: crate::scalar::Scalar,
+}
+
+/// Only standard PIDs with fixed scaling shared by services 01 and 02.
+/// A transaction is rejected as a whole if any reply is malformed.
+pub fn decode_recorded_measurements(
+    raw: &str,
+    pid: crate::live_data::LivePid,
+    frame: u8,
+) -> Result<Vec<RecordedMeasurement>, FreezeFrameError> {
+    use crate::live_data::LivePid;
+    if !matches!(
+        pid,
+        LivePid::EngineSpeed
+            | LivePid::VehicleSpeed
+            | LivePid::CoolantTemperature
+            | LivePid::IntakeAirTemperature
+    ) {
+        return Err(FreezeFrameError::UnexpectedPayload);
+    }
+    parse_elm_classic_can_reply(raw)?
+        .into_iter()
+        .map(|reply| {
+            let [0x42, actual_pid, actual_frame, data @ ..] = reply.payload.as_slice() else {
+                return Err(FreezeFrameError::UnexpectedPayload);
+            };
+            if *actual_pid != pid.number() || *actual_frame != frame {
+                return Err(FreezeFrameError::UnexpectedPayload);
+            }
+            let value = pid
+                .decode_data(data, None)
+                .ok_or(FreezeFrameError::UnexpectedPayload)?;
+            Ok(RecordedMeasurement {
+                ecu: reply.ecu,
+                value,
+            })
+        })
+        .collect()
+}
+
 /// Decode collected classic CAN replies only; caller establishes profile,
 /// session and request identity. No adapter commands or live fallback.
 pub fn decode_freeze_frame_identity(
@@ -550,16 +593,9 @@ impl OBD {
         self.legacy_trouble_codes(DtcService::Pending)
     }
 
+    /// Kept for API compatibility. No clearing operation is authorized.
     pub fn clear_trouble_codes(&mut self) -> Result<(), Error> {
-        let response = self.query(Command::new_svc(b"04"));
-        let raw = response.formatted_response.unwrap_or_default();
-
-        // positive response
-        if raw == "44" {
-            Ok(())
-        } else {
-            Err(Error::DTCClearFailed(raw))
-        }
+        Err(Error::CommandDisabled)
     }
 
     /// Read all monitors from one live Mode 01 PID 01 reply (or one replay record).
@@ -887,6 +923,28 @@ mod freeze_frame_identity_tests {
         assert_eq!(replies[0].frame, Some(0));
         assert_eq!(replies[1].ecu, CanId::Standard(0x7E9));
         assert_eq!(replies[1].code, None);
+    }
+
+    #[test]
+    fn recorded_measurements_reject_wrong_headers_lengths_and_unverified_scales() {
+        use crate::live_data::LivePid;
+        for raw in [
+            "7E8 05 41 0C 00 1A F9",
+            "7E8 05 42 0D 00 1A F9",
+            "7E8 05 42 0C 01 1A F9",
+            "7E8 04 42 0C 00 1A",
+            "7E8 06 42 0C 00 1A F9 00",
+            "7E8 05 42 0C 00 1A F9\r7E9 03 7F 02 11",
+            "NO DATA",
+        ] {
+            assert!(decode_recorded_measurements(raw, LivePid::EngineSpeed, 0).is_err());
+        }
+        assert!(decode_recorded_measurements(
+            "7E8 04 42 0B 00 64",
+            LivePid::ManifoldAbsolutePressure,
+            0
+        )
+        .is_err());
     }
 
     #[test]

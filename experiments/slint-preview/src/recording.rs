@@ -1,111 +1,298 @@
-//! Bounded, read-only summaries for user-selected request recordings.
-//!
-//! This module never replays requests, connects an adapter, or returns raw
-//! request/response data to the presentation layer.
+//! Offline views share the same immutable snapshot as ordered replay.
+pub(crate) use obdium::{replay::ReplayEntry as RecordingEntry, ReplaySummary as RecordingSummary};
+pub(crate) type Entries = std::sync::Arc<[RecordingEntry]>;
 
-use serde::Deserialize;
-use std::fs::File;
-use std::io::Read;
-use std::path::Path;
+const MAX_FRAME_ROWS: usize = 32;
 
-const MAX_RECORDING_BYTES: u64 = 16 * 1024 * 1024;
-const MAX_RECORDING_ENTRIES: usize = 100_000;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct RecordingSummary {
-    pub(crate) entry_count: usize,
-    pub(crate) non_empty_response_count: usize,
-    pub(crate) empty_response_count: usize,
-    pub(crate) incomplete_final_entry: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RecordingImportError {
-    TooLarge,
-    Read,
-    Invalid,
-}
-
-pub(crate) fn import_recording(path: &Path) -> Result<RecordingSummary, RecordingImportError> {
-    let file = File::open(path).map_err(|_| RecordingImportError::Read)?;
-    let metadata = file.metadata().map_err(|_| RecordingImportError::Read)?;
-    if !metadata.file_type().is_file() {
-        return Err(RecordingImportError::Read);
-    }
-    if metadata.len() > MAX_RECORDING_BYTES {
-        return Err(RecordingImportError::TooLarge);
-    }
-
-    let mut contents = Vec::new();
-    file.take(MAX_RECORDING_BYTES + 1)
-        .read_to_end(&mut contents)
-        .map_err(|_| RecordingImportError::Read)?;
-    if contents.len() as u64 > MAX_RECORDING_BYTES {
-        return Err(RecordingImportError::TooLarge);
-    }
-
-    summarize_bytes(&contents)
-}
-
-fn summarize_bytes(contents: &[u8]) -> Result<RecordingSummary, RecordingImportError> {
-    if contents.len() as u64 > MAX_RECORDING_BYTES {
-        return Err(RecordingImportError::TooLarge);
-    }
-
-    let parsed = obdium::replay::parse_recording_with_status(contents)
-        .map_err(|_| RecordingImportError::Invalid)?;
-    let incomplete_final_entry = parsed.has_incomplete_final_entry();
-    let entries = parsed.into_entries();
-    if entries.len() > MAX_RECORDING_ENTRIES {
-        return Err(RecordingImportError::Invalid);
-    }
-
-    let mut summary = RecordingSummary {
-        incomplete_final_entry,
-        ..RecordingSummary::default()
+fn recorded_measurement(
+    reply: obdium::diagnostics::RecordedMeasurement,
+    pid: obdium::live_data::LivePid,
+    row: &crate::RecordedFrame,
+) -> crate::RecordedFrame {
+    use crate::diagnostic_view::{can_source, source_text};
+    use obdium::scalar::Unit;
+    let mut result = crate::RecordedFrame {
+        source: source_text(can_source(reply.ecu)).into(),
+        pid: crate::slint_capability_pid_name(pid),
+        value: reply.value.value.to_string().into(),
+        unit: reply.value.unit.as_str().into(),
+        ..row.clone()
     };
-    for value in entries {
-        let entry: RecordingEntry =
-            serde_json::from_value(value).map_err(|_| RecordingImportError::Invalid)?;
-        let _ = (&entry.request, &entry.request_type);
-        summary.entry_count += 1;
-        if entry.response.is_empty() {
-            summary.empty_response_count += 1;
-        } else {
-            summary.non_empty_response_count += 1;
-        }
+    // Derive both displays from the original sample, never from a rounded value.
+    let (target, decimals) = match reply.value.unit {
+        Unit::KilometersPerHour => (Unit::MilesPerHour, 2),
+        Unit::Celsius => (Unit::Fahrenheit, 1),
+        _ => return result,
+    };
+    if let Some(converted) = reply.value.convert(target) {
+        result.alternate_value = format!("{:.*}", decimals, converted.value).into();
+        result.alternate_unit = converted.unit.as_str().into();
     }
-
-    Ok(summary)
+    result
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RecordingEntry {
-    request: String,
-    request_type: Option<RecordedCommandType>,
-    response: String,
+fn decode_frame_rows(
+    response: &str,
+    frame: u8,
+    pid: Option<obdium::live_data::LivePid>,
+    row: &crate::RecordedFrame,
+) -> Result<Vec<crate::RecordedFrame>, obdium::diagnostics::FreezeFrameError> {
+    use crate::diagnostic_view::{can_source, source_text};
+    use obdium::diagnostics::{decode_freeze_frame_identity, decode_recorded_measurements};
+    if let Some(pid) = pid {
+        return Ok(decode_recorded_measurements(response, pid, frame)?
+            .into_iter()
+            .map(|reply| recorded_measurement(reply, pid, row))
+            .collect());
+    }
+    Ok(decode_freeze_frame_identity(response, Some(frame))?
+        .into_iter()
+        .map(|reply| crate::RecordedFrame {
+            source: source_text(can_source(reply.ecu)).into(),
+            code: reply.code.unwrap_or_default().into(),
+            ..row.clone()
+        })
+        .collect())
 }
 
-#[derive(Deserialize)]
-enum RecordedCommandType {
-    PIDCommand,
-    ATCommand,
-    ServiceQuery,
-    Arbitrary,
-    Default,
+/// Only indexed Mode 02 requests in complete recordings. Never associate
+/// different transactions by frame number or infer an index from the reply.
+pub(crate) fn recorded_frames(entries: &[RecordingEntry]) -> (Vec<crate::RecordedFrame>, bool) {
+    use obdium::live_data::LivePid;
+    let mut rows = Vec::new();
+    for (index, entry) in entries.iter().enumerate() {
+        let Some(("02", rest)) = entry.request.split_at_checked(2) else {
+            continue;
+        };
+        let Some((number, suffix)) = rest.split_at_checked(2) else {
+            continue;
+        };
+        let pid = match number {
+            "02" => None,
+            "05" => Some(LivePid::CoolantTemperature),
+            "0C" | "0c" => Some(LivePid::EngineSpeed),
+            "0D" | "0d" => Some(LivePid::VehicleSpeed),
+            "0F" | "0f" => Some(LivePid::IntakeAirTemperature),
+            _ => continue,
+        };
+        if rows.len() == MAX_FRAME_ROWS {
+            return (rows, true);
+        }
+        let mut row = crate::RecordedFrame {
+            entry: (index + 1).to_string().into(),
+            ..Default::default()
+        };
+        if !entry.is_arbitrary()
+            || suffix.len() != 2
+            || !suffix.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            rows.push(row);
+            continue;
+        }
+        let Ok(frame) = u8::from_str_radix(suffix, 16) else {
+            rows.push(row);
+            continue;
+        };
+        row.frame = format!("{frame:02X}").into();
+        if entry.response.is_empty() {
+            row.empty_response = true;
+            rows.push(row);
+            continue;
+        }
+        let Ok(replies) = decode_frame_rows(&entry.response, frame, pid, &row) else {
+            rows.push(row);
+            continue;
+        };
+        if replies.is_empty() {
+            rows.push(row);
+            continue;
+        }
+        if replies.len() > MAX_FRAME_ROWS - rows.len() {
+            return (rows, true);
+        }
+        rows.extend(replies);
+    }
+    (rows, false)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        import_recording, summarize_bytes, RecordingImportError, RecordingSummary,
-        MAX_RECORDING_BYTES, MAX_RECORDING_ENTRIES,
-    };
+    use super::RecordingSummary;
+    use obdium::{ReplayError, OBD};
+    struct ImportedRecording {
+        summary: RecordingSummary,
+        entries: Option<super::Entries>,
+    }
+    fn summarize_bytes(contents: &[u8]) -> Result<RecordingSummary, RecordingImportError> {
+        import_recording(&TemporaryRecording::new(contents).0).map(|i| i.summary)
+    }
+    use std::path::Path;
+
+    const MAX_RECORDING_BYTES: u64 = 16 * 1024 * 1024;
+    const MAX_RECORDING_ENTRIES: usize = 100_000;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum RecordingImportError {
+        TooLarge,
+        Read,
+        Invalid,
+    }
+
+    fn import_recording(path: &Path) -> Result<ImportedRecording, RecordingImportError> {
+        let mut core = OBD::new();
+        core.start_ordered_replay_from(path)
+            .map(|summary| ImportedRecording {
+                summary,
+                entries: core.complete_ordered_entries(),
+            })
+            .map_err(|err| match err {
+                ReplayError::RecordingTooLarge => RecordingImportError::TooLarge,
+                ReplayError::RecordingIo(_) => RecordingImportError::Read,
+                ReplayError::InvalidRecording | ReplayError::InvalidSchema => {
+                    RecordingImportError::Invalid
+                }
+                other => panic!("unexpected replay error: {other:?}"),
+            })
+    }
+
     use std::fs::{self, OpenOptions};
     use std::io::Write;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
+
+    #[test]
+    fn indexed_mode_two_import_uses_the_exporters_six_character_command_type() {
+        let data =
+            r#"{"request":"02020A","request_type":"Arbitrary","response":"7E8 05 42 02 0A 03 00"}"#;
+        for contents in [format!("[{data}]"), format!("{data}\n")] {
+            let path = TemporaryRecording::new(contents.as_bytes());
+            let imported = import_recording(&path.0).expect("recorded transaction");
+            let entries = imported.entries.expect("complete recording");
+            let (rows, limited) = super::recorded_frames(&entries);
+            assert!(!limited);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].frame.as_str(), "0A");
+            assert_eq!(rows[0].code.as_str(), "P0300");
+        }
+    }
+
+    fn frame_entry(request: &str, response: &str) -> super::RecordingEntry {
+        serde_json::from_value(
+            serde_json::json!({"request":request,"response":response,"request_type":"Arbitrary"}),
+        )
+        .expect("fixture")
+    }
+
+    #[test]
+    fn recorded_frames_keep_ecu_code_absence_and_request_identity_separate() {
+        let reply = "7E8 05 42 02 00 43 4A\r7E9 05 42 02 00 00 00";
+        let entries = [
+            frame_entry("0102", reply),
+            frame_entry("020200", reply),
+            frame_entry("020201", reply),
+            frame_entry("020200", "7E8 04 42 02 00 03"),
+            frame_entry("0202+0", reply),
+            frame_entry("020200", ""),
+            serde_json::from_value(
+                serde_json::json!({"request":"020200","response":reply,"request_type":"ATCommand"}),
+            )
+            .expect("fixture"),
+        ];
+        let (rows, limited) = super::recorded_frames(&entries);
+        assert!(!limited);
+        assert_eq!(rows.len(), 7);
+        assert!(rows[5].empty_response);
+        assert!(!rows[2].empty_response);
+        assert_eq!(rows[0].entry.as_str(), "2");
+        assert_eq!(rows[0].frame.as_str(), "00");
+        assert_eq!(rows[0].source.as_str(), "CAN 7E8");
+        assert_eq!(rows[0].code.as_str(), "C034A");
+        assert_eq!(rows[1].source.as_str(), "CAN 7E9");
+        assert!(rows[1].code.is_empty());
+        assert!(rows[2..]
+            .iter()
+            .all(|row| row.source.is_empty() && row.code.is_empty()));
+    }
+
+    #[test]
+    fn historical_values_keep_transaction_source_zero_and_units() {
+        use crate::CapabilityPidName;
+        let entries = [
+            frame_entry("020C0A", "7E8 05 42 0C 0A 1A F9\r7E9 05 42 0C 0A 00 00"),
+            frame_entry("020d0a", "7E8 04 42 0D 0A 64"),
+            frame_entry("02050A", "7E8 04 42 05 0A 00"),
+            frame_entry("020F0A", "7E8 04 42 0F 0A 28"),
+            frame_entry("020C00", "7E8 05 42 0C 0A 1A F9"),
+            frame_entry("010C", "7E8 04 41 0C 1A F9"),
+        ];
+        let (rows, limited) = super::recorded_frames(&entries);
+        assert!(!limited);
+        assert_eq!(rows.len(), 6);
+        for (row, (entry, source, pid, value, unit)) in rows.iter().zip([
+            (
+                "1",
+                "CAN 7E8",
+                CapabilityPidName::EngineSpeed,
+                "1726.25",
+                "RPM",
+            ),
+            ("1", "CAN 7E9", CapabilityPidName::EngineSpeed, "0", "RPM"),
+            (
+                "2",
+                "CAN 7E8",
+                CapabilityPidName::VehicleSpeed,
+                "100",
+                "km/h",
+            ),
+            (
+                "3",
+                "CAN 7E8",
+                CapabilityPidName::CoolantTemperature,
+                "-40",
+                "°C",
+            ),
+            (
+                "4",
+                "CAN 7E8",
+                CapabilityPidName::IntakeAirTemperature,
+                "0",
+                "°C",
+            ),
+        ]) {
+            assert_eq!(row.entry.as_str(), entry);
+            assert_eq!(row.source.as_str(), source);
+            assert_eq!(row.pid, pid);
+            assert_eq!(row.value.as_str(), value);
+            assert_eq!(row.unit.as_str(), unit);
+            assert!(row.code.is_empty());
+        }
+        assert!(rows[0].alternate_unit.is_empty());
+        assert_eq!(rows[2].alternate_value.as_str(), "62.14");
+        assert_eq!(rows[2].alternate_unit.as_str(), "mph");
+        assert_eq!(rows[3].alternate_value.as_str(), "-40.0");
+        assert_eq!(rows[4].alternate_value.as_str(), "32.0");
+        assert_eq!(rows[4].alternate_unit.as_str(), "°F");
+        assert!(rows[5].value.is_empty() && rows[5].source.is_empty());
+        assert!(rows[5].alternate_value.is_empty() && rows[5].alternate_unit.is_empty());
+    }
+
+    #[test]
+    fn recorded_frames_never_split_an_entry_at_the_display_limit() {
+        let mut entries: Vec<_> = (0..31)
+            .map(|_| frame_entry("020200", "7E8 05 42 02 00 03 00"))
+            .collect();
+        entries.push(frame_entry(
+            "020200",
+            "7E8 05 42 02 00 43 4A\r7E9 05 42 02 00 00 00",
+        ));
+        let (rows, limited) = super::recorded_frames(&entries);
+        assert!(limited);
+        assert_eq!(rows.len(), 31);
+        entries[31] = frame_entry("020200", "7E8 05 42 02 00 03 00");
+        let (rows, limited) = super::recorded_frames(&entries);
+        assert!(!limited);
+        assert_eq!(rows.len(), 32);
+    }
 
     static NEXT_TEST_FILE: AtomicU64 = AtomicU64::new(0);
 
@@ -163,7 +350,9 @@ mod tests {
         append_writer_entry(&mut contents, "010C", "PIDCommand", "");
         let path = TemporaryRecording::new(&contents);
 
-        let summary = import_recording(&path.0).expect("synthetic recording can be read");
+        let summary = import_recording(&path.0)
+            .expect("synthetic recording can be read")
+            .summary;
 
         assert_eq!(summary.entry_count, 2);
         assert_eq!(summary.non_empty_response_count, 1);
@@ -180,7 +369,7 @@ mod tests {
         let path = TemporaryRecording::new(&vec![b' '; MAX_RECORDING_BYTES as usize + 1]);
 
         assert_eq!(
-            import_recording(&path.0),
+            import_recording(&path.0).map(|i| i.summary),
             Err(RecordingImportError::TooLarge)
         );
     }
@@ -220,7 +409,7 @@ mod tests {
 
     #[test]
     fn entry_count_is_bounded() {
-        let entry = r#"{"request":"","request_type":"Default","response":""}"#;
+        let entry = r#"{"request":"X","request_type":"Default","response":""}"#;
         let contents = format!(
             "[{}]",
             std::iter::repeat_n(entry, MAX_RECORDING_ENTRIES + 1)
@@ -286,6 +475,42 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_file(&self.0);
         }
+    }
+
+    #[test]
+    fn offline_analysis_uses_the_imported_recording_even_after_replacement() {
+        let path = TemporaryRecording::new(ENTRY_WITH_RESPONSE.as_bytes());
+        let imported = import_recording(&path.0).unwrap();
+        let summary = imported.summary;
+        assert_eq!(summary.non_empty_response_count, 1);
+        fs::write(&path.0, ENTRY_WITHOUT_RESPONSE).unwrap();
+        let entries = imported.entries.unwrap();
+        assert_eq!(entries[0].request, "0902");
+        assert_eq!(entries[0].response, "VIN-SYNTHETIC-123");
+    }
+
+    #[test]
+    fn offline_entries_accept_both_formats_and_reject_partial_data() {
+        for data in [
+            format!("[{ENTRY_WITH_RESPONSE},{ENTRY_WITHOUT_RESPONSE}]"),
+            format!("{ENTRY_WITH_RESPONSE}\r\n\n{ENTRY_WITHOUT_RESPONSE}"),
+        ] {
+            let path = TemporaryRecording::new(data.as_bytes());
+            let entries = import_recording(&path.0)
+                .unwrap()
+                .entries
+                .expect("complete recording");
+            assert_eq!(entries.len(), 2);
+            assert_eq!(entries[0].request, "0902");
+            assert_eq!(entries[0].response, "VIN-SYNTHETIC-123");
+            assert_eq!(entries[1].request, "010C");
+            assert!(entries[1].response.is_empty());
+            assert_eq!(fs::read(&path.0).unwrap(), data.as_bytes());
+        }
+        let partial = TemporaryRecording::new(format!("{ENTRY_WITH_RESPONSE}\n{{").as_bytes());
+        let imported = import_recording(&partial.0).unwrap();
+        assert!(imported.summary.incomplete_final_entry);
+        assert!(imported.entries.is_none());
     }
 
     #[test]

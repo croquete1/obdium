@@ -1,4 +1,7 @@
 # F22.08 — AT-SPI remaining event paths and Lockstep 0.8.0 (05/12)
+
+[Português (Portugal)](README.pt-PT.md)
+
 Uncompiled source candidate against odilia-app/atspi v0.29.0; original Apache-2.0 OR MIT notices retained. Apply git apply --check against exact upstream source. Original blobs:
 - Cargo.toml bcb96a68f88a3067b5ac1e6cafd8f1efa3547696
 - atspi-common/Cargo.toml bce427aee936a40936a542f08e06ded3b31da030

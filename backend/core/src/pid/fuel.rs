@@ -1,9 +1,20 @@
 use std::fmt;
 
 use crate::{
-    scalar::{Scalar, Unit},
-    BankNumber, Command, OBD,
+    scalar::{Scalar, Unit, UnitPreferences},
+    BankNumber, Command, PidPayloadError, Response, OBD,
 };
+
+const MODE_01_POSITIVE_RESPONSE: u8 = 0x41;
+const PID_SHORT_TERM_TRIM_BANK_1: u8 = 0x06;
+const PID_LONG_TERM_TRIM_BANK_1: u8 = 0x07;
+const PID_SHORT_TERM_TRIM_BANK_2: u8 = 0x08;
+const PID_LONG_TERM_TRIM_BANK_2: u8 = 0x09;
+const PID_COMMANDED_EVAP_PURGE: u8 = 0x2E;
+const PID_FUEL_TYPE: u8 = 0x51;
+const PID_ALCOHOL_FUEL_PERCENTAGE: u8 = 0x52;
+const PID_FUEL_INJECTION_TIMING: u8 = 0x5D;
+const PID_CYLINDER_FUEL_RATE: u8 = 0xA2;
 
 #[derive(Debug)]
 pub enum FuelType {
@@ -50,6 +61,127 @@ impl FuelType {
     }
 }
 
+fn fuel_trim_definition(bank: &BankNumber, short_term: bool) -> (u8, &'static [u8; 4]) {
+    match (bank, short_term) {
+        (BankNumber::Bank1, true) => (PID_SHORT_TERM_TRIM_BANK_1, b"0106"),
+        (BankNumber::Bank1, false) => (PID_LONG_TERM_TRIM_BANK_1, b"0107"),
+        (BankNumber::Bank2, true) => (PID_SHORT_TERM_TRIM_BANK_2, b"0108"),
+        (BankNumber::Bank2, false) => (PID_LONG_TERM_TRIM_BANK_2, b"0109"),
+    }
+}
+
+fn decode_primary_fuel_trim(
+    response: &Response,
+    pid: u8,
+    preferences: UnitPreferences,
+) -> Result<Scalar, PidPayloadError> {
+    if !matches!(
+        pid,
+        PID_SHORT_TERM_TRIM_BANK_1
+            | PID_LONG_TERM_TRIM_BANK_1
+            | PID_SHORT_TERM_TRIM_BANK_2
+            | PID_LONG_TERM_TRIM_BANK_2
+    ) {
+        return Err(PidPayloadError::UnexpectedHeader);
+    }
+
+    let header = [MODE_01_POSITIVE_RESPONSE, pid];
+    let primary = match response.checked_pid_data::<1>(&header) {
+        Ok([primary]) => primary,
+        Err(PidPayloadError::InvalidLength) => {
+            let [primary, _secondary] = response.checked_pid_data::<2>(&header)?;
+            primary
+        }
+        Err(error) => return Err(error),
+    };
+
+    Ok(Scalar::new(
+        (f32::from(primary) - 128.0) * (100.0 / 128.0),
+        Unit::Percent,
+        Some(preferences),
+    ))
+}
+
+/// Decode the primary short-term bank trim; an optional second byte is validated but not assigned to a bank.
+pub fn decode_short_term_fuel_trim(
+    response: &Response,
+    bank: &BankNumber,
+    preferences: UnitPreferences,
+) -> Result<Scalar, PidPayloadError> {
+    decode_primary_fuel_trim(response, fuel_trim_definition(bank, true).0, preferences)
+}
+
+/// Decode the primary long-term bank trim; an optional second byte is validated but not assigned to a bank.
+pub fn decode_long_term_fuel_trim(
+    response: &Response,
+    bank: &BankNumber,
+    preferences: UnitPreferences,
+) -> Result<Scalar, PidPayloadError> {
+    decode_primary_fuel_trim(response, fuel_trim_definition(bank, false).0, preferences)
+}
+
+/// Decode the ECU-reported fuel type, preserving unknown codes separately from malformed replies.
+pub fn decode_fuel_type(response: &Response) -> Result<FuelType, PidPayloadError> {
+    let [raw] = response.checked_pid_data::<1>(&[MODE_01_POSITIVE_RESPONSE, PID_FUEL_TYPE])?;
+    Ok(FuelType::from_u8(raw))
+}
+
+/// Decode reported alcohol content, which may represent ethanol or methanol.
+pub fn decode_alcohol_fuel_percentage(
+    response: &Response,
+    preferences: UnitPreferences,
+) -> Result<Scalar, PidPayloadError> {
+    let [raw] = response
+        .checked_pid_data::<1>(&[MODE_01_POSITIVE_RESPONSE, PID_ALCOHOL_FUEL_PERCENTAGE])?;
+    Ok(Scalar::new(
+        (100.0 / 255.0) * f32::from(raw),
+        Unit::Percent,
+        Some(preferences),
+    ))
+}
+
+/// Decode commanded EVAP purge percentage; this is not valve feedback.
+pub fn decode_commanded_evap_purge(
+    response: &Response,
+    preferences: UnitPreferences,
+) -> Result<Scalar, PidPayloadError> {
+    let [raw] =
+        response.checked_pid_data::<1>(&[MODE_01_POSITIVE_RESPONSE, PID_COMMANDED_EVAP_PURGE])?;
+    Ok(Scalar::new(
+        (100.0 / 255.0) * f32::from(raw),
+        Unit::Percent,
+        Some(preferences),
+    ))
+}
+
+/// Decode main injection start angle relative to TDC, not spark advance.
+pub fn decode_fuel_injection_timing(
+    response: &Response,
+    preferences: UnitPreferences,
+) -> Result<Scalar, PidPayloadError> {
+    let bytes =
+        response.checked_pid_data::<2>(&[MODE_01_POSITIVE_RESPONSE, PID_FUEL_INJECTION_TIMING])?;
+    Ok(Scalar::new(
+        f32::from(u16::from_be_bytes(bytes)) / 128.0 - 210.0,
+        Unit::Degrees,
+        Some(preferences),
+    ))
+}
+
+/// Decode per-cylinder fuel mass per stroke, not engine-wide flow.
+pub fn decode_cylinder_fuel_rate(
+    response: &Response,
+    preferences: UnitPreferences,
+) -> Result<Scalar, PidPayloadError> {
+    let bytes =
+        response.checked_pid_data::<2>(&[MODE_01_POSITIVE_RESPONSE, PID_CYLINDER_FUEL_RATE])?;
+    Ok(Scalar::new(
+        f32::from(u16::from_be_bytes(bytes)) / 32.0,
+        Unit::MiligramsPerStroke,
+        Some(preferences),
+    ))
+}
+
 #[derive(Debug)]
 pub enum FuelSystemStatus {
     Status(&'static str),
@@ -69,77 +201,31 @@ impl FuelSystemStatus {
     }
 }
 
-/// Historical one- or two-byte primary fuel-trim layouts.
-fn primary_fuel_trim(response: &crate::Response, pid: u8) -> Scalar {
-    let header = [0x41, pid];
-    let raw = match response.checked_pid_data::<1>(&header) {
-        Ok([a]) => a,
-        Err(_) => match response.checked_pid_data::<2>(&header) {
-            Ok([a, _secondary]) => a,
-            Err(_) => return Scalar::no_data(),
-        },
-    };
-    // A second byte is validated but not exposed as a bank without topology evidence.
-    Scalar::new(
-        (f32::from(raw) - 128.0) * (100.0 / 128.0),
-        Unit::Percent,
-        None,
-    )
-}
-
-fn fuel_percentage(response: &crate::Response, pid: u8) -> Scalar {
-    response.map_checked_pid_data::<1>(&[0x41, pid], |[raw]| {
-        Scalar::new(f32::from(raw) * (100.0 / 255.0), Unit::Percent, None)
-    })
-}
-
-fn fuel_type_from_response(response: &crate::Response) -> FuelType {
-    match response.checked_pid_data::<1>(&[0x41, 0x51]) {
-        Ok([raw]) => FuelType::from_u8(raw),
-        Err(_) => FuelType::Type("Unavailable"),
-    }
-}
-
-fn injection_timing_from_response(response: &crate::Response) -> Scalar {
-    response.map_checked_pid_data::<2>(&[0x41, 0x5D], |bytes| {
-        Scalar::new(
-            f32::from(u16::from_be_bytes(bytes)) / 128.0 - 210.0,
-            Unit::Degrees,
-            None,
-        )
-    })
-}
-
-fn cylinder_mass_from_response(response: &crate::Response) -> Scalar {
-    response.map_checked_pid_data::<2>(&[0x41, 0xA2], |bytes| {
-        Scalar::new(
-            f32::from(u16::from_be_bytes(bytes)) / 32.0,
-            Unit::MiligramsPerStroke,
-            None,
-        )
-    })
-}
-
 impl OBD {
     pub fn short_term_fuel_trim(&mut self, bank: &BankNumber) -> Scalar {
-        let (command, pid) = match bank {
-            BankNumber::Bank1 => (b"0106", 0x06),
-            BankNumber::Bank2 => (b"0108", 0x08),
-        };
-        primary_fuel_trim(&self.query(Command::new_pid(command)), pid)
+        let (pid, request) = fuel_trim_definition(bank, true);
+        decode_primary_fuel_trim(
+            &self.query(Command::new_pid(request)),
+            pid,
+            self.unit_preferences,
+        )
+        .unwrap_or_else(|_| Scalar::no_data())
     }
 
     pub fn long_term_fuel_trim(&mut self, bank: &BankNumber) -> Scalar {
-        let (command, pid) = match bank {
-            BankNumber::Bank1 => (b"0107", 0x07),
-            BankNumber::Bank2 => (b"0109", 0x09),
-        };
-        primary_fuel_trim(&self.query(Command::new_pid(command)), pid)
+        let (pid, request) = fuel_trim_definition(bank, false);
+
+        decode_primary_fuel_trim(
+            &self.query(Command::new_pid(request)),
+            pid,
+            self.unit_preferences,
+        )
+        .unwrap_or_else(|_| Scalar::no_data())
     }
 
     pub fn fuel_system_status(&mut self) -> (FuelSystemStatus, FuelSystemStatus) {
         let response = self.query(Command::new_pid(b"0103"));
-        match response.checked_pid_data::<2>(&[0x41, 0x03]) {
+        match response.checked_pid_data::<2>(&[MODE_01_POSITIVE_RESPONSE, 0x03]) {
             Ok([a, b]) => (FuelSystemStatus::from_u8(a), FuelSystemStatus::from_u8(b)),
             Err(_) => (
                 FuelSystemStatus::Status("Fuel system status unavailable"),
@@ -193,12 +279,17 @@ impl OBD {
     }
 
     pub fn fuel_type(&mut self) -> FuelType {
-        fuel_type_from_response(&self.query(Command::new_pid(b"0151")))
+        decode_fuel_type(&self.query(Command::new_pid(b"0151")))
+            .unwrap_or(FuelType::Type("Unavailable"))
     }
 
     /// Alcohol content reported by the ECU, not necessarily ethanol alone.
     pub fn alcohol_fuel_percentage(&mut self) -> Scalar {
-        fuel_percentage(&self.query(Command::new_pid(b"0152")), 0x52)
+        decode_alcohol_fuel_percentage(
+            &self.query(Command::new_pid(b"0152")),
+            self.unit_preferences,
+        )
+        .unwrap_or_else(|_| Scalar::no_data())
     }
 
     /// Compatibility accessor; PID 52 also applies to methanol fuel.
@@ -206,13 +297,20 @@ impl OBD {
         self.alcohol_fuel_percentage()
     }
 
-    /// Reported start of main injection relative to TDC, not spark advance.
     pub fn fuel_injection_timing(&mut self) -> Scalar {
-        injection_timing_from_response(&self.query(Command::new_pid(b"015D")))
+        decode_fuel_injection_timing(
+            &self.query(Command::new_pid(b"015D")),
+            self.unit_preferences,
+        )
+        .unwrap_or_else(|_| Scalar::no_data())
     }
 
     pub fn commanded_evap_purge(&mut self) -> Scalar {
-        fuel_percentage(&self.query(Command::new_pid(b"012E")), 0x2E)
+        decode_commanded_evap_purge(
+            &self.query(Command::new_pid(b"012E")),
+            self.unit_preferences,
+        )
+        .unwrap_or_else(|_| Scalar::no_data())
     }
 
     pub fn evap_system_vapor_pressure(&mut self) -> Scalar {
@@ -225,16 +323,18 @@ impl OBD {
         })
     }
 
-    /// Per-cylinder fuel mass per stroke, not engine-wide mass flow.
     pub fn cylinder_fuel_rate(&mut self) -> Scalar {
-        cylinder_mass_from_response(&self.query(Command::new_pid(b"01A2")))
+        decode_cylinder_fuel_rate(
+            &self.query(Command::new_pid(b"01A2")),
+            self.unit_preferences,
+        )
+        .unwrap_or_else(|_| Scalar::no_data())
     }
 }
 
 #[cfg(test)]
 mod fuel_measurement_tests {
     use super::*;
-    use crate::Response;
 
     fn fixture(payload: &str) -> Response {
         Response {
@@ -244,17 +344,39 @@ mod fuel_measurement_tests {
     }
 
     #[test]
-    fn primary_trims_preserve_sign_and_optional_second_field() {
-        for pid in [0x06, 0x07, 0x08, 0x09] {
-            for (raw, expected) in [(0, -100.0), (128, 0.0), (255, 99.21875)] {
-                for suffix in ["", " 80"] {
-                    let payload = format!("41 {pid:02X} {raw:02X}{suffix}");
-                    let trim = primary_fuel_trim(&fixture(&payload), pid);
-                    assert_eq!(trim.unit, Unit::Percent);
-                    assert_eq!(trim.value, expected);
+    fn trims_validate_both_historical_layouts_without_assigning_a_second_bank() {
+        for (bank, short_pid, long_pid) in [
+            (
+                &BankNumber::Bank1,
+                PID_SHORT_TERM_TRIM_BANK_1,
+                PID_LONG_TERM_TRIM_BANK_1,
+            ),
+            (
+                &BankNumber::Bank2,
+                PID_SHORT_TERM_TRIM_BANK_2,
+                PID_LONG_TERM_TRIM_BANK_2,
+            ),
+        ] {
+            for pid in [short_pid, long_pid] {
+                for (raw, expected) in [(0x00, -100.0), (0x80, 0.0), (0xFF, 99.21875)] {
+                    for suffix in ["", " 80"] {
+                        let response = fixture(&format!("41 {pid:02X} {raw:02X}{suffix}"));
+                        let decoded = if pid == short_pid {
+                            decode_short_term_fuel_trim(&response, bank, UnitPreferences::default())
+                        } else {
+                            decode_long_term_fuel_trim(&response, bank, UnitPreferences::default())
+                        }
+                        .expect("valid trim response");
+                        assert_eq!(decoded.unit, Unit::Percent);
+                        assert_eq!(decoded.value, expected);
+                    }
                 }
             }
         }
+    }
+
+    #[test]
+    fn trim_decoders_reject_malformed_optional_bytes_and_wrong_pids() {
         for payload in [
             "41 06",
             "41 06 80 GG",
@@ -263,57 +385,67 @@ mod fuel_measurement_tests {
             "42 06 80",
             "NO DATA",
         ] {
-            assert_eq!(
-                primary_fuel_trim(&fixture(payload), 0x06).unit,
-                Unit::NoData
-            );
+            assert!(decode_short_term_fuel_trim(
+                &fixture(payload),
+                &BankNumber::Bank1,
+                UnitPreferences::default(),
+            )
+            .is_err());
         }
     }
 
     #[test]
-    fn fuel_percentage_requires_exact_payload_and_preserves_endpoints() {
-        for pid in [0x52, 0x2E] {
-            for (raw, expected) in [(0, 0.0), (255, 100.0)] {
-                let payload = format!("41 {pid:02X} {raw:02X}");
-                let value = fuel_percentage(&fixture(&payload), pid);
-                assert_eq!(value.unit, Unit::Percent);
-                assert!((value.value - expected).abs() < 0.0001);
-            }
-            for suffix in ["", " GG", " 00 00"] {
-                let payload = format!("41 {pid:02X}{suffix}");
-                assert_eq!(fuel_percentage(&fixture(&payload), pid).unit, Unit::NoData);
-            }
-        }
+    fn fuel_type_separates_unknown_codes_from_unavailable_payloads() {
         assert_eq!(
-            fuel_percentage(&fixture("41 2E FF"), 0x52).unit,
-            Unit::NoData
-        );
-    }
-
-    #[test]
-    fn fuel_type_distinguishes_unavailable_and_unknown_codes() {
-        assert_eq!(
-            fuel_type_from_response(&fixture("41 51 02")).to_string(),
+            decode_fuel_type(&fixture("41 51 02")).unwrap().to_string(),
             "Methanol"
         );
         assert_eq!(
-            fuel_type_from_response(&fixture("41 51 03")).to_string(),
+            decode_fuel_type(&fixture("41 51 03")).unwrap().to_string(),
             "Ethanol"
         );
         assert_eq!(
-            fuel_type_from_response(&fixture("41 51 00")).to_string(),
+            decode_fuel_type(&fixture("41 51 00")).unwrap().to_string(),
             "Unknown"
         );
         for payload in ["41 51", "41 51 GG", "41 51 03 00", "41 52 03", "NO DATA"] {
-            assert_eq!(
-                fuel_type_from_response(&fixture(payload)).to_string(),
-                "Unavailable"
-            );
+            assert!(decode_fuel_type(&fixture(payload)).is_err(), "{payload}");
         }
     }
 
     #[test]
-    fn injection_timing_preserves_tdc_sign_and_rejects_bad_data() {
+    fn fuel_percentage_decoders_preserve_endpoints_and_require_exact_payloads() {
+        for (pid, decode) in [
+            (
+                PID_ALCOHOL_FUEL_PERCENTAGE,
+                decode_alcohol_fuel_percentage
+                    as fn(&Response, UnitPreferences) -> Result<Scalar, PidPayloadError>,
+            ),
+            (PID_COMMANDED_EVAP_PURGE, decode_commanded_evap_purge),
+        ] {
+            for (raw, expected) in [(0x00, 0.0), (0xFF, 100.0)] {
+                let response = fixture(&format!("41 {pid:02X} {raw:02X}"));
+                let decoded =
+                    decode(&response, UnitPreferences::default()).expect("valid percentage");
+                assert_eq!(decoded.unit, Unit::Percent);
+                assert!((decoded.value - expected).abs() < 0.0001);
+            }
+            for suffix in ["", " GG", " 00 00"] {
+                assert!(decode(
+                    &fixture(&format!("41 {pid:02X}{suffix}")),
+                    UnitPreferences::default(),
+                )
+                .is_err());
+            }
+        }
+        assert!(
+            decode_alcohol_fuel_percentage(&fixture("41 2E FF"), UnitPreferences::default(),)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn injection_timing_preserves_tdc_sign_and_rejects_bad_payloads() {
         for (payload, expected) in [
             ("41 5D 00 00", -210.0),
             ("41 5D 68 80", -1.0),
@@ -321,9 +453,11 @@ mod fuel_measurement_tests {
             ("41 5D 69 80", 1.0),
             ("41 5D FF FF", 301.9921875),
         ] {
-            let value = injection_timing_from_response(&fixture(payload));
-            assert_eq!(value.unit, Unit::Degrees);
-            assert!((f64::from(value.value) - expected).abs() < 0.0001);
+            let decoded =
+                decode_fuel_injection_timing(&fixture(payload), UnitPreferences::default())
+                    .expect("valid timing response");
+            assert_eq!(decoded.unit, Unit::Degrees);
+            assert!((f64::from(decoded.value) - expected).abs() < 0.0001);
         }
         for payload in [
             "41 5D 69",
@@ -332,24 +466,25 @@ mod fuel_measurement_tests {
             "41 0E 69 00",
             "NO DATA",
         ] {
-            assert_eq!(
-                injection_timing_from_response(&fixture(payload)).unit,
-                Unit::NoData
+            assert!(
+                decode_fuel_injection_timing(&fixture(payload), UnitPreferences::default(),)
+                    .is_err()
             );
         }
     }
 
     #[test]
-    fn cylinder_mass_preserves_both_bytes_and_fractional_resolution() {
+    fn cylinder_mass_uses_both_bytes_and_preserves_fractional_resolution() {
         for (payload, expected) in [
             ("41 A2 00 00", 0.0),
             ("41 A2 00 01", 0.03125),
             ("41 A2 04 00", 32.0),
             ("41 A2 FF FF", 2047.96875),
         ] {
-            let value = cylinder_mass_from_response(&fixture(payload));
-            assert_eq!(value.unit, Unit::MiligramsPerStroke);
-            assert_eq!(f64::from(value.value), expected);
+            let decoded = decode_cylinder_fuel_rate(&fixture(payload), UnitPreferences::default())
+                .expect("valid cylinder mass response");
+            assert_eq!(decoded.unit, Unit::MiligramsPerStroke);
+            assert!((f64::from(decoded.value) - expected).abs() < 0.0001);
         }
         for payload in [
             "41 A2 04",
@@ -358,9 +493,8 @@ mod fuel_measurement_tests {
             "41 9D 04 00",
             "NO DATA",
         ] {
-            assert_eq!(
-                cylinder_mass_from_response(&fixture(payload)).unit,
-                Unit::NoData
+            assert!(
+                decode_cylinder_fuel_rate(&fixture(payload), UnitPreferences::default(),).is_err()
             );
         }
     }

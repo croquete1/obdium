@@ -1,5 +1,7 @@
 # Replay cronológico determinístico — F22.04 (03/12/2026)
 
+[English](2026-12-03-slint-deterministic-replay.en.md)
+
 - **Estado:** IN_PROGRESS (PR draft [#133](https://github.com/croquete1/obdium/pull/133))
 - **Branch:** codex/slint-deterministic-replay
 - **Base:** c26724803bc8d517cc03ed9ac46956fe0597eac2; origin/main observado em b661da9930f1db7d139c3de1d0a53bee8aa0ff92, antecessor da stack.

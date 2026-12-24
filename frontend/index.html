@@ -403,16 +403,17 @@
       </div>
 
       <div id="view-dtcs" class="screen" style="display: none">
-        <div id="dtc-header" class="screen-label">DIAGNOSTIC TROUBLE CODES</div>
+        <div id="dtc-header" class="screen-label" role="status">DIAGNOSTIC TROUBLE CODES</div>
         <div class="connection-details">VIEW DETAILED DTC CODES OR EXPORT TO FILE</div>
         <div class="button-row">
-          <div
+          <button
+            type="button"
             class="btn"
             id="dtc-scan-button"
-            style="background-color: #1f1f1f; width: 105px; margin-top: -5px"
+            style="background-color: #1f1f1f; color: inherit; width: 105px; margin-top: -5px"
           >
             SCAN
-          </div>
+          </button>
           <button
             type="button"
             class="btn"
@@ -423,13 +424,14 @@
           >
             CLEAR
           </button>
-          <div
+          <button
+            type="button"
             class="btn"
             id="dtc-log-file"
-            style="background-color: #1f1f1f; width: 105px; margin-top: -5px"
+            style="background-color: #1f1f1f; color: inherit; width: 105px; margin-top: -5px"
           >
-           EXPORT 
-          </div>
+            EXPORT
+          </button>
         </div>
 
         <p class="connection-details" id="dtc-clear-status">
@@ -741,8 +743,9 @@
           >
             DECODE
           </button>
-          <input class="vin-input" type="text" placeholder="Enter VIN" />
+          <input class="vin-input" type="text" placeholder="Enter VIN" aria-label="VIN" aria-describedby="vin-request-status" />
         </div>
+        <p class="connection-details" id="vin-request-status" role="status">Enter a VIN to begin.</p>
         <div class="grid" id="vin-container"></div>
       </div>
 

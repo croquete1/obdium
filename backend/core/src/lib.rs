@@ -1,6 +1,10 @@
 pub mod adapter_connection;
 pub mod adapter_discovery;
+pub mod capability_cache;
+/// Single implementation in `pid::aftertreatment` (from #149, on main); public path kept for #151.
+pub use pid::aftertreatment;
 mod cmd;
+pub mod custom_pid;
 pub mod ddt_catalog;
 pub mod ddt_field;
 pub mod ddt_import;
@@ -8,6 +12,7 @@ pub mod diagnostic_session;
 pub mod diagnostic_worker;
 pub mod dicts;
 pub mod dtc_transaction;
+pub mod exhaust_temperature;
 pub mod isotp;
 pub mod iupr;
 pub mod live_data;
@@ -17,6 +22,7 @@ pub mod mode09;
 pub mod obd;
 pub mod obdb_import;
 pub mod odx_import;
+pub mod oem_offline;
 pub mod oem_registry;
 mod pid;
 pub mod pid_collection;
@@ -36,6 +42,7 @@ use std::sync::atomic::AtomicUsize;
 pub use cmd::*;
 pub use obd::*;
 pub use pid::*;
+pub use replay::ReplaySummary;
 pub use response::*;
 pub use runtime_paths::{RuntimePaths, RuntimePathsError};
 

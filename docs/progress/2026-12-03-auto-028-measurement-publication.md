@@ -1,5 +1,7 @@
 # AUTO-028 — Preserve fractional measurement publication
 
+[Português (Portugal)](2026-12-03-auto-028-measurement-publication.pt-PT.md)
+
 2026-12-03. IN_PROGRESS. F03.08/F05.01/F07.04, #21/#26/#33.
 Main base b661da9930f1db7d139c3de1d0a53bee8aa0ff92.
 
