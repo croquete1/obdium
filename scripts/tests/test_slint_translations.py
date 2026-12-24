@@ -49,6 +49,16 @@ def read_catalog(path: Path) -> dict[str, str]:
 
 
 class SlintTranslationTests(unittest.TestCase):
+    def test_pt_pt_preserves_adapter_no_data_token(self):
+        catalog = read_catalog(CATALOG_PATH)
+        messages = [key for key in catalog if "NO DATA" in key]
+        for subject in ("VIN", "custom PID", "readiness"):
+            with self.subTest(subject=subject):
+                self.assertTrue(any(subject in key for key in messages))
+        for key in messages:
+            with self.subTest(message=key):
+                self.assertIn("NO DATA", catalog[key])
+
     def test_dynamic_messages_are_included_in_the_catalog_check(self):
         sample = '@tr("Unexpected ECU {}; response rejected.", source)'
         self.assertEqual(TRANSLATED_STRING.findall(sample), ["Unexpected ECU {}; response rejected."])

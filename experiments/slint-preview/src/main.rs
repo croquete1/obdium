@@ -908,6 +908,43 @@ fn verify_forget_status_translations(ui: &PreviewWindow) -> io::Result<()> {
     Ok(())
 }
 
+fn verify_no_data_messages(ui: &PreviewWindow) -> Result<(), io::Error> {
+    ui.set_vin_result_present(true);
+    ui.set_vin_no_data(true);
+    ui.set_custom_pid_display_status_key(CustomPidDisplayStatus::AdapterNoData);
+    for (language, vin, pid) in [
+        (
+            UiLanguage::English,
+            "NO DATA — the adapter returned no VIN data",
+            "NO DATA — the adapter returned no data for this custom PID",
+        ),
+        (
+            UiLanguage::PortuguesePortugal,
+            "NO DATA — o adaptador não devolveu dados do VIN",
+            "NO DATA — o adaptador não devolveu dados para este PID personalizado",
+        ),
+    ] {
+        apply_ui_language(ui, language).map_err(io::Error::other)?;
+        if ui.get_vin_no_data_message().as_str() != vin
+            || ui.get_custom_pid_display_status().as_str() != pid
+        {
+            return Err(io::Error::other(
+                "VIN or custom PID NO DATA translation failed",
+            ));
+        }
+    }
+    ui.set_vin_result_present(false);
+    ui.set_custom_pid_display_status_key(CustomPidDisplayStatus::NoEcuReply);
+    if !ui.get_vin_no_data_message().is_empty()
+        || ui.get_custom_pid_display_status().as_str() != "Nenhuma ECU respondeu"
+    {
+        return Err(io::Error::other("Stale NO DATA message"));
+    }
+    ui.set_vin_no_data(false);
+    ui.set_custom_pid_display_status_key(CustomPidDisplayStatus::None);
+    Ok(())
+}
+
 fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Error> {
     apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
     ui.set_native_status_key(UiStatus::NativeDisconnected);
@@ -1581,7 +1618,7 @@ fn verify_bundled_readiness_translations(ui: &PreviewWindow) -> Result<(), io::E
     };
     set_native_readiness_read(ui, Some(&no_data), None, now);
     if ui.get_native_readiness_heading().as_str()
-        != "SEM DADOS — o adaptador não devolveu resposta de prontidão"
+        != "NO DATA — o adaptador não devolveu resposta de prontidão"
         || ui.get_native_readiness_row_count() != 1
         || ui.get_native_readiness_row_zero().as_str() != "CAN 7E8: sem resposta"
     {
@@ -1589,6 +1626,15 @@ fn verify_bundled_readiness_translations(ui: &PreviewWindow) -> Result<(), io::E
             "PT-PT no-data readiness translation smoke failed",
         ));
     }
+
+    apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
+    if ui.get_native_readiness_heading().as_str()
+        != "NO DATA — the adapter returned no readiness response"
+        || ui.get_native_readiness_row_zero().as_str() != "CAN 7E8: no reply"
+    {
+        return Err(io::Error::other("English no-data readiness smoke failed"));
+    }
+    apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
 
     let unsupported = ReadinessRead {
         status: ReadinessReadStatus::Unsupported,
@@ -4412,6 +4458,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         verify_scan_coverage(&ui)?;
         verify_partial_scan_translations(&ui)?;
         verify_forget_status_translations(&ui)?;
+        verify_no_data_messages(&ui)?;
         verify_bundled_status_translations(&ui)?;
 
         verify_bundled_dtc_translations(&ui)?;
