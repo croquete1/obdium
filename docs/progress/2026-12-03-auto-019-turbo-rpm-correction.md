@@ -1,5 +1,7 @@
 # AUTO-019 — Turbocharger speed correction (2026-12-03)
 
+[Português (Portugal)](2026-12-03-auto-019-turbo-rpm-correction.pt-PT.md)
+
 IN_PROGRESS, draft #132; F03.08/F05.01, #21/#26/#33.
 Base main b661da9930f1db7d139c3de1d0a53bee8aa0ff92.
 See [AUTO-019 evidence](../lessons-learned/2026-12-02-turbocharger-rpm-pid74.md).

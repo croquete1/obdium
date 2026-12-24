@@ -1756,6 +1756,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let Some(ui) = weak.upgrade() else {
             return;
         };
+        ui.set_restore_preferences_confirmed(false);
         if !ui.get_preferences_import_available() {
             return;
         }
@@ -2343,6 +2344,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let smoke_timer = Timer::default();
     let smoke_passed = Rc::new(Cell::new(false));
     if smoke {
+        ui.set_restore_preferences_confirmed(true);
+        ui.invoke_import_preferences();
+        if ui.get_restore_preferences_confirmed() {
+            return Err(
+                std::io::Error::other("Restore confirmation survived import request").into(),
+            );
+        }
         start_window_smoke(&ui, &smoke_timer, Rc::clone(&smoke_passed), runtime_paths)?;
     }
     let result = ui.run();
