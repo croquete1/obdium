@@ -295,6 +295,16 @@ def _role_for_named_node(node: object, name: str) -> Atspi.Role:
         raise atspi_failure("get_role", f"name {name!r}", error) from error
 
 
+def require_workbench_landmarks(named: list[tuple[str, object]]) -> None:
+    # AccessKit maps both navigation and main to the same AT-SPI role.
+    for name in ("Main navigation", "Main content"):
+        nodes = [node for label, node in named if label == name]
+        if len(nodes) != 1:
+            raise AssertionError(f"Expected one {name!r} landmark, found {len(nodes)}")
+        if _role_for_named_node(nodes[0], name) != Atspi.Role.LANDMARK:
+            raise AssertionError(f"{name!r} is not exposed as an AT-SPI landmark")
+
+
 def require_combo_labels_after_transition(
     application: object,
     required: set[str],
@@ -898,6 +908,7 @@ def run(executable: Path) -> int:
         missing_names = REQUIRED_TEXT_NAMES - names
         if missing_names:
             raise AssertionError(f"AT-SPI tree is missing text names: {sorted(missing_names)}")
+        require_workbench_landmarks(named)
         require_absent_names(named, FORBIDDEN_STARTUP_NAMES, "startup")
         require_combo_labels(application, {"Live parameter"})
         require_combo_labels(application, REQUIRED_BOTTOM_COMBO_NAMES)
