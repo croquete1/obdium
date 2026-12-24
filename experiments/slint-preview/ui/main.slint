@@ -407,6 +407,9 @@ export enum UiStatus {
     recording-replay-stream-missing,
     recording-replay-stream-ended,
     recording-replay-response-invalid,
+    recording-replay-buffer-full,
+    recording-replay-adapter-reset,
+    recording-replay-adapter-fault,
     recording-replay-unavailable,
     language-english-saved,
     language-portuguese-saved,
@@ -1179,6 +1182,15 @@ export component PreviewWindow inherits Window {
         }
         if (status == UiStatus.recording-replay-response-invalid) {
             return @tr("The recorded response is invalid or too large to display");
+        }
+        if (status == UiStatus.recording-replay-buffer-full) {
+            return @tr("The recording reports BUFFER FULL. The incomplete response was discarded.");
+        }
+        if (status == UiStatus.recording-replay-adapter-reset) {
+            return @tr("The recording reports an adapter reset. The response was discarded.");
+        }
+        if (status == UiStatus.recording-replay-adapter-fault) {
+            return @tr("The recording reports an adapter fault. The response was discarded.");
         }
         if (status == UiStatus.recording-replay-unavailable) {
             return @tr("Offline replay worker is unavailable");

@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::{
     cmd::{Command, CommandType},
     live_data::LivePid,
-    obd::{ReplayError, ReplayMode, OBD},
+    obd::{adapter_reply_error, ReplayError, ReplayMode, MAX_ADAPTER_REPLY_BYTES, OBD},
     response::{is_explicit_no_data, Response},
 };
 use rand::seq::IndexedRandom;
@@ -826,17 +826,29 @@ impl OBD {
             }
         };
 
-        let recorded_type = snapshot.entries[selected_index].request_type;
-        let recorded_response = snapshot.entries[selected_index].response.clone();
-        if is_explicit_no_data(&recorded_response) {
+        let entries = std::sync::Arc::clone(&snapshot.entries);
+        let recorded_type = entries[selected_index].request_type;
+        let recorded_response = &entries[selected_index].response;
+        if recorded_response.len() > MAX_ADAPTER_REPLY_BYTES {
+            return Err(ReplayError::InvalidResponse);
+        }
+        if let Some(error) = adapter_reply_error(recorded_response) {
+            return Err(error
+                .adapter_failure_kind()
+                .map_or(ReplayError::InvalidResponse, ReplayError::AdapterFailure));
+        }
+        if is_explicit_no_data(recorded_response) {
             return Ok(Response::no_data());
         }
         if recorded_type.unwrap_or(request_type) == CommandType::PIDCommand {
             return self
-                .parse_pid_response(&recorded_response)
+                .parse_pid_response(recorded_response)
                 .map_err(|_| ReplayError::InvalidResponse);
         }
-        Ok(Response::new(recorded_response.clone(), recorded_response))
+        Ok(Response::new(
+            recorded_response.clone(),
+            recorded_response.clone(),
+        ))
     }
 
     fn ensure_replay_snapshot(&mut self) {
@@ -2224,6 +2236,71 @@ mod tests {
         ));
 
         std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn ordered_replay_discards_overflow_before_returning_any_pid_data() {
+        let (root, source) = replay_fixture(json!([
+            {"request":"010C", "response":"7E8 04 41 0C 1A F8\rBUFFER FULL\r"},
+            {"request":"010C", "response":"7E8 04 41 0C 1ABUFFER FULL\r"},
+            {"request":"010C", "response":"no data\rbuffer full\r"},
+            {"request":"010C", "response":"7E8 04 41 0C 00 00\r"},
+            {"request":"010C", "response":"NO DATA\r"},
+        ]));
+        let path = Path::new(&source.requests_path);
+        let before = fs::read(path).unwrap();
+        let mut obd = OBD::new();
+        assert_eq!(obd.start_ordered_replay_from(path).unwrap().entry_count, 5);
+        let mut next = || obd.next_ordered_live_response(LivePid::EngineSpeed);
+        for _ in 0..3 {
+            assert!(matches!(
+                next(),
+                Err(ReplayError::AdapterFailure(
+                    crate::AdapterFailureKind::BufferFull
+                ))
+            ));
+        }
+        assert_eq!(
+            next().unwrap().checked_pid_data::<2>(&[0x41, 0x0C]),
+            Ok([0, 0])
+        );
+        assert_eq!(next().unwrap().raw_response().as_deref(), Some("NO DATA"));
+        assert!(matches!(next(), Err(ReplayError::EndOfRequestStream)));
+        assert!(!obd.is_connected());
+        assert_eq!(fs::read(path).unwrap(), before);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn replay_checks_each_reply_limit_and_reset_precedence_before_decoding() {
+        use crate::AdapterFailureKind;
+        let (root, mut obd) = replay_fixture(json!([
+            {"request":"ATI", "response":"X".repeat(MAX_ADAPTER_REPLY_BYTES)},
+            {"request":"ATI", "response":"X".repeat(MAX_ADAPTER_REPLY_BYTES + 1)},
+            {"request":"ATI", "response":"CAN ERROR\rBUFFER FULL\rLV RESET\r"},
+            {"request":"ATI", "response":"CAN ERROR\rBUFFER FULL\r"},
+            {"request":"ATI", "response":"CAN ERROR\r"},
+            {"request":"ATI", "response":"NOT BUFFER FULL\r"},
+        ]));
+        let request = Command::new_at(b"ATI");
+        let mut next = || obd.get_recorded_response(&request);
+        assert_eq!(
+            next().unwrap().raw_response().unwrap().len(),
+            MAX_ADAPTER_REPLY_BYTES
+        );
+        assert!(matches!(next(), Err(ReplayError::InvalidResponse)));
+        for kind in [
+            AdapterFailureKind::Reset,
+            AdapterFailureKind::BufferFull,
+            AdapterFailureKind::CanError,
+        ] {
+            assert_eq!(next().unwrap_err(), ReplayError::AdapterFailure(kind));
+        }
+        assert_eq!(
+            next().unwrap().raw_response().as_deref(),
+            Some("NOT BUFFER FULL\r")
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

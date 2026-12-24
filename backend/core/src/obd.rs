@@ -42,6 +42,20 @@ pub enum SensorNumber {
     Sensor8,
 }
 
+/// Sanitized transport fault categories shared by live sessions and recordings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AdapterFailureKind {
+    Reset,
+    BufferFull,
+    BusBusy,
+    BusError,
+    CanError,
+    DataError,
+    RxError,
+    FeedbackError,
+    Stopped,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum ReplayError {
     #[error("Could not read the replay recording ({0:?})")]
@@ -60,6 +74,8 @@ pub enum ReplayError {
     EndOfRequestStream,
     #[error("Recorded PID response is invalid")]
     InvalidResponse,
+    #[error("Recorded adapter fault ({0:?})")]
+    AdapterFailure(AdapterFailureKind),
     #[error("Replay cannot start while another session, recording, or replay is active")]
     SessionBusy,
     #[error("Ordered replay is not active")]
@@ -130,9 +146,26 @@ pub enum Error {
     Replay(#[from] ReplayError),
 }
 
+impl Error {
+    pub(crate) fn adapter_failure_kind(&self) -> Option<AdapterFailureKind> {
+        Some(match self {
+            Self::AdapterReset(_) => AdapterFailureKind::Reset,
+            Self::AdapterBufferFull => AdapterFailureKind::BufferFull,
+            Self::AdapterBusBusy => AdapterFailureKind::BusBusy,
+            Self::AdapterBusError => AdapterFailureKind::BusError,
+            Self::AdapterCanError => AdapterFailureKind::CanError,
+            Self::AdapterDataError => AdapterFailureKind::DataError,
+            Self::AdapterRxError => AdapterFailureKind::RxError,
+            Self::AdapterFeedbackError => AdapterFailureKind::FeedbackError,
+            Self::AdapterStopped => AdapterFailureKind::Stopped,
+            _ => return None,
+        })
+    }
+}
+
 // Limit a single adapter reply to avoid unbounded allocation if its prompt is lost.
 // Large/continuous diagnostic streams require a separate framing design.
-const MAX_ADAPTER_REPLY_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_ADAPTER_REPLY_BYTES: usize = 64 * 1024;
 const ADAPTER_IDLE_TIMEOUT: Duration = Duration::from_secs(1);
 const ADAPTER_REPLY_DEADLINE: Duration = Duration::from_secs(5);
 
@@ -174,6 +207,24 @@ fn adapter_communication_error(line: &str) -> Option<Error> {
         return Some(Error::AdapterRxError);
     }
     None
+}
+
+/// A reset invalidates the session even if another line reports lost bytes.
+/// A complete frame before a fault never makes the transaction valid.
+pub(crate) fn adapter_reply_error(response: &str) -> Option<Error> {
+    let mut lines = response.split(['\r', '\n']);
+    for line in lines.clone() {
+        let line = line.trim_ascii();
+        for marker in ["ERR94", "LV RESET"] {
+            if line.eq_ignore_ascii_case(marker) {
+                return Some(Error::AdapterReset(marker));
+            }
+        }
+    }
+    if lines.clone().any(is_buffer_full_line) {
+        return Some(Error::AdapterBufferFull);
+    }
+    lines.find_map(adapter_communication_error)
 }
 
 /// Validate the complete reset reply, not a substring or a formatted fragment.
@@ -495,17 +546,18 @@ pub(crate) enum ReplayMode {
 }
 
 #[cfg(test)]
-mod runtime_path_tests {
-    use super::*;
-    use crate::RuntimePaths;
+fn unique_temp_dir(label: &str) -> std::path::PathBuf {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static NEXT_TEMP_DIR: AtomicU64 = AtomicU64::new(0);
+    let sequence = NEXT_TEMP_DIR.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!("obdium-{label}-{}-{sequence}", std::process::id()))
+}
 
-    fn unique_temp_dir(label: &str) -> std::path::PathBuf {
-        let sequence = NEXT_TEMP_DIR.fetch_add(1, Ordering::Relaxed);
-        std::env::temp_dir().join(format!("obdium-{label}-{}-{sequence}", std::process::id()))
-    }
+#[cfg(test)]
+mod runtime_path_tests {
+    use super::*;
+    use crate::RuntimePaths;
 
     #[test]
     fn default_request_recording_uses_explicit_app_data_root() {
@@ -1104,33 +1156,12 @@ impl OBD {
             };
 
         self.ensure_active()?;
-        // A complete prompt does not prove that the adapter retained its
-        // configuration. These documented reset alerts invalidate the session.
-        for line in response.split(['\r', '\n']) {
-            let line = line.trim_ascii();
-            let reason = if line.eq_ignore_ascii_case("ERR94") {
-                "ERR94"
-            } else if line.eq_ignore_ascii_case("LV RESET") {
-                "LV RESET"
-            } else {
-                continue;
-            };
-            self.disconnect();
-            return Err(Error::AdapterReset(reason));
-        }
-        // Overflow means data was lost, even if earlier ECU frames were
-        // complete. Never publish this transaction as a successful read.
-        // The prompt was consumed, so keep the serial connection available
-        // for an explicit next request. Reset alerts above take precedence.
-        if response.split(['\r', '\n']).any(is_buffer_full_line) {
-            return Err(Error::AdapterBufferFull);
-        }
-        // Explicit adapter faults invalidate the entire diagnostic reply.
-        // A consumed prompt permits a later explicit request, not a retry.
-        if let Some(error) = response
-            .split(['\r', '\n'])
-            .find_map(adapter_communication_error)
-        {
+        // A consumed prompt permits an explicit follow-up only if the
+        // adapter retained its configuration. Never retry a failed command.
+        if let Some(error) = adapter_reply_error(&response) {
+            if matches!(error, Error::AdapterReset(_)) {
+                self.disconnect();
+            }
             return Err(error);
         }
         if response.contains("UNABLE TO CONNECT") {
@@ -3400,6 +3431,44 @@ mod serial_prompt_tests {
         );
         assert!(obd.is_connected());
         assert_eq!(state.lock().unwrap().written, b"ATI\r");
+    }
+
+    #[test]
+    fn recording_skips_incomplete_transactions_but_retains_zero_and_explicit_no_data() {
+        let root = unique_temp_dir("overflow-recording");
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("requests.jsonl");
+        let (mut obd, state) = fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([
+                b"7E8 04 41 0C 00 00\r>".to_vec(),
+                b"7E8 04 41 0C 1A F8\rBUFFER FULL\r>".to_vec(),
+                b"NO DATA\r>".to_vec(),
+            ]),
+            ..Default::default()
+        });
+        obd.record_requests(true, path.to_string_lossy().into_owned());
+        assert!(obd.is_recording());
+        let zero = obd.query(Command::new_pid(b"010C"));
+        assert_eq!(zero.checked_pid_data::<2>(&[0x41, 0x0C]), Ok([0, 0]));
+        let before = std::fs::read(&path).unwrap();
+        let failed = obd.query(Command::new_pid(b"010C"));
+        assert!(matches!(
+            failed.query_error(),
+            Some(Error::AdapterBufferFull)
+        ));
+        assert!(failed.raw_response().is_none());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert!(obd.is_recording());
+        assert!(obd.is_connected());
+        let absence = obd.query(Command::new_pid(b"010C"));
+        assert_eq!(absence.raw_response().as_deref(), Some("NO DATA"));
+        obd.disconnect();
+        let entries = crate::replay::parse_recording(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0]["response"], "7E8 04 41 0C 00 00\n");
+        assert_eq!(entries[1]["response"], "NO DATA");
+        assert_eq!(state.lock().unwrap().written, b"010C\r010C\r010C\r");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
