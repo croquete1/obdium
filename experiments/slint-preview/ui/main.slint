@@ -282,6 +282,9 @@ export struct PreferenceSummary {
 }
 
 export struct RecordedFrame {
+    pid: CapabilityPidName,
+    value: string,
+    unit: string,
     empty-response: bool,
     entry: string,
     frame: string,
@@ -468,6 +471,10 @@ export component PreviewWindow inherits Window {
     public pure function recorded-frame-text(row: RecordedFrame) -> string {
         if row.empty-response { return @tr("Entry {} · Frame 0x{} · Empty recorded response", row.entry, row.frame); }
         if row.source == "" { return @tr("Entry {}: unverified freeze-frame request or reply", row.entry); }
+        if row.pid != CapabilityPidName.none {
+            return @tr("Entry {} · Frame 0x{} · {} · {}", row.entry, row.frame, row.source,
+                capability-pid-name-text(row.pid) + ": " + root.measurement-text(row.value, root.language-index) + " " + root.unit-text(row.unit));
+        }
         return @tr("Entry {} · Frame 0x{} · {} · {}", row.entry, row.frame, row.source,
             row.code == "" ? @tr("No associated code") : row.code);
     }
@@ -1108,7 +1115,7 @@ export component PreviewWindow inherits Window {
         if (status == UiStatus.recording-not-imported) {
             return @tr("No recording imported");
         }
-        if (status == UiStatus.recording-partial) { return @tr("Partial summary. The last line is incomplete. OEM analysis is unavailable."); }
+        if (status == UiStatus.recording-partial) { return @tr("Partial summary. The last line is incomplete. Freeze frames and OEM analysis are unavailable."); }
         if (status == UiStatus.recording-imported) {
             return @tr("Recording summary imported. Offline only; replay is disabled.");
         }
