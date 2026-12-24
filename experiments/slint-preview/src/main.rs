@@ -687,6 +687,19 @@ fn verify_offline_coverage(ui: &PreviewWindow) -> io::Result<()> {
         if ui.get_offline_coverage_text().as_str() != expected {
             return Err(io::Error::other("Offline coverage translation failed"));
         }
+        let origin = match language {
+            UiLanguage::PortuguesePortugal => "Protocolo antigo 0A",
+            UiLanguage::English => "Legacy 0A",
+        };
+        let heading = oem_profiles::row(OemRowKind::EcuHeading, "Legacy 0A", "");
+        let measurement = oem_profiles::measurement_row(OemRowKind::Value, "Legacy 0A", "42", "V");
+        if scan_measurement_label(ui, "MAP", "Legacy 0A") != format!("MAP | {origin}")
+            || scan_measurement_label(ui, "MAP", "") != "MAP"
+            || ui.invoke_oem_row_text(heading).as_str() != format!("ECU {origin}")
+            || ui.invoke_oem_row_text(measurement).as_str() != "Legacy 0A: 42 V"
+        {
+            return Err(io::Error::other("OEM origin or measurement label changed"));
+        }
         for (error, pt, en) in [
             (
                 RegistryError::InvalidSoftware,
@@ -711,6 +724,10 @@ fn verify_offline_coverage(ui: &PreviewWindow) -> io::Result<()> {
             };
             if ui.invoke_oem_row_text(row).as_str() != format!("CAN 7E9 | {reason}") {
                 return Err(io::Error::other("Software evidence translation failed"));
+            }
+            let legacy = oem_profiles::profile_row(EcuSource::Legacy(0x0A), Err(&error));
+            if ui.invoke_oem_row_text(legacy).as_str() != format!("{origin} | {reason}") {
+                return Err(io::Error::other("Legacy OEM origin translation failed"));
             }
         }
     }
@@ -3049,6 +3066,14 @@ fn scan_measurement_kind(kind: diagnostic_view::LiveDisplayKind) -> OemRowKind {
     }
 }
 
+fn scan_measurement_label(ui: &PreviewWindow, name: &str, source: &str) -> String {
+    if source.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{name} | {}", ui.invoke_source_text(source.into()))
+    }
+}
+
 fn render_vehicle_scan(
     ui: &PreviewWindow,
     scan: &VehicleScan,
@@ -3134,11 +3159,7 @@ fn render_vehicle_scan(
     for read in &report.live {
         let name = localized_live_pid_name(ui, read.pid);
         for value in diagnostic_view::live_display_rows(read, preferences) {
-            let label = if value.source.is_empty() {
-                name.to_string()
-            } else {
-                format!("{name} | {}", value.source)
-            };
+            let label = scan_measurement_label(ui, &name, &value.source);
             let kind = scan_measurement_kind(value.kind);
             rows.add(
                 &value.source,
