@@ -1,0 +1,5 @@
+# Evidência da repetição de leituras com AT-SPI — 2026-12-05
+
+[English](2026-12-05-atspi-repeat-sample-evidence.md)
+
+O teste básico de teclado anterior podia passar ao observar o primeiro valor de RPM inalterado após premir Enter. Expor a sequência da leitura sintética de RPM aceite a partir da PreviewSession existente, sem contador separado. Limpar a sequência em caso de espera, falha, dados desatualizados ou paragem. Exigir a primeira e a segunda identidades com as RPM esperadas e verificar a ausência da segunda antes da ativação. O teste nativo também verifica as identidades e a limpeza. Uma regressão determinística do núcleo testa valores idênticos, identificadores de pedido antigos ou duplicados, expiração, cancelamento, ausência de dados e reinício. Sem comandos físicos, alterações de dependências ou de fluxos de CI. Cargo e rustfmt indisponíveis localmente. Manter o rascunho até à formatação oficial, à CI Windows/Linux e à verificação efetiva de AT-SPI na base sincronizada. A evidência sintética não equivale a aceitação em produção.
