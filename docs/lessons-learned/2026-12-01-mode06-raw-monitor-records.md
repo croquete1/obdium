@@ -1,5 +1,7 @@
 # Mode 06 raw CAN monitor records — 2026-12-01
 
+[Português (Portugal)](2026-12-01-mode06-raw-monitor-records.pt-PT.md)
+
 AUTO-014 / F05.04 / BUG-007, part of #33. Baseline 4ba62051.
 Layout cross-checked against [obd-diag protocol documentation](https://phprell.github.io/obd-diag/en/api/protocol.html) and [I CAN Hack OBD-II reference](https://icanhack.nl/knowledge-base/diagnostics/obd-ii/). Independently authored code and synthetic frames.
 
