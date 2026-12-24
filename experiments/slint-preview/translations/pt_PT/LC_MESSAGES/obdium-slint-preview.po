@@ -1405,3 +1405,9 @@ msgstr "Resposta negativa NRC 0x{}"
 
 msgid "Unverified ECU scale"
 msgstr "Escala da ECU por confirmar"
+
+msgid "Select by Mode 01 code (e.g. 010C)"
+msgstr "Selecionar pelo código do modo 01 (por exemplo, 010C)"
+
+msgid "Enter a supported four-character code. No request sent."
+msgstr "Introduza um código suportado de quatro carateres. Nenhum pedido enviado."
