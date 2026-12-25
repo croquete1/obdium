@@ -194,19 +194,22 @@ pub(crate) fn dtc_display_rows(read: &DtcRead) -> Vec<DtcDisplayRow> {
             });
             continue;
         }
-        let displayed_codes: Vec<_> = reply
-            .codes
-            .iter()
-            .take(4)
-            .map(|code| code.code.as_str())
-            .collect();
-        let omitted = reply.codes.len() - displayed_codes.len();
-        rows.push(DtcDisplayRow {
-            source: source_text(source),
-            codes: displayed_codes.join(", "),
-            omitted,
-            kind: DtcDisplayKind::Codes,
-        });
+        const CODES_PER_ROW: usize = 4;
+        let mut remaining = reply.codes.len();
+        for group in reply.codes.chunks(CODES_PER_ROW) {
+            remaining -= group.len();
+            rows.push(DtcDisplayRow {
+                source: source_text(source),
+                codes: group
+                    .iter()
+                    .map(|code| code.code.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                // The localized suffix counts codes continued on subsequent rows of this ECU.
+                omitted: remaining,
+                kind: DtcDisplayKind::Codes,
+            });
+        }
     }
     rows.extend(read.missing_sources.iter().map(|&source| DtcDisplayRow {
         source: source_text(source),
@@ -2054,14 +2057,32 @@ mod tests {
 
         let rows = dtc_display_rows(&read);
         assert_eq!(dtc_service_index(read.service), 0);
-        assert_eq!(rows.len(), 2);
+        assert_eq!(rows.len(), 3);
         assert_eq!(rows[0].kind, DtcDisplayKind::Codes);
         assert_eq!(rows[0].source, "CAN 7E8");
         assert_eq!(rows[0].codes, "P143C, P0001, P0002, P0003");
         assert_eq!(rows[0].omitted, 1);
-        assert_eq!(rows[1].kind, DtcDisplayKind::NoReply);
-        assert_eq!(rows[1].source, "CAN 7E9");
-        assert!(rows[1].codes.is_empty());
+        assert_eq!(rows[1].source, "CAN 7E8");
+        assert_eq!(rows[1].codes, "P0004");
+        assert_eq!(rows[1].omitted, 0);
+        assert_eq!(rows[2].kind, DtcDisplayKind::NoReply);
+        assert_eq!(rows[2].source, "CAN 7E9");
+        assert!(rows[2].codes.is_empty());
+    }
+
+    #[test]
+    fn dtc_detail_preserves_every_code_from_multiframe_reply() {
+        let service = DtcService::Confirmed;
+        let raw = "7E8 10 0C 43 05 14 3C 03 00\r7E8 21 43 4A 03 01 03 02";
+        let read = DtcRead {
+            service,
+            replies: decode_elm_dtc_transaction(raw, service).unwrap(),
+            missing_sources: vec![EcuSource::Can11(0x7E9)],
+        };
+        assert_eq!(
+            format_dtc_read(&read),
+            "Confirmed DTCs — observed responses\nCAN 7E8: P143C, P0300, C034A, P0301 (+1 more)\nCAN 7E8: P0302\nCAN 7E9: no reply"
+        );
     }
 
     #[test]
