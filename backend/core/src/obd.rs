@@ -2151,14 +2151,15 @@ mod serial_prompt_tests {
     impl OBD {
         /// Initialize a fresh simulated adapter on the existing engine.
         pub(crate) fn attach_scripted_port(&mut self, replies: &[&[u8]]) -> impl Fn() -> Vec<u8> {
-            assert!(!self.is_connected());
             let mut scripted_replies = initialization_replies(b"OK\r>");
             scripted_replies.extend(replies.iter().map(|reply| reply.to_vec()));
-            let (mut fixture, state) = fixture_obd(FixtureState {
-                scripted_replies,
-                ..Default::default()
-            });
-            self.connection = fixture.connection.take();
+            let state = attach_fixture_port(
+                self,
+                FixtureState {
+                    scripted_replies,
+                    ..Default::default()
+                },
+            );
             self.initialize_protocol(ProtocolSelection::Automatic, 0)
                 .unwrap();
             move || state.lock().unwrap().written.clone()
