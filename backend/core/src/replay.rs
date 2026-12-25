@@ -68,6 +68,19 @@ impl ReplayEntry {
         Some(body)
     }
 
+    fn live_body(&self) -> Result<&str, ReplayError> {
+        let body = self.elm_body().ok_or(ReplayError::InvalidResponse)?;
+        // An empty recording is distinct from an echo or prompt without a reply.
+        if body.is_empty() && !self.response.is_empty() {
+            return Err(ReplayError::InvalidResponse);
+        }
+        // A prompt attached to a status can hide it from the initial line check.
+        if self.response.trim_ascii_end().ends_with('>') {
+            check_recorded_adapter(body)?;
+        }
+        Ok(body)
+    }
+
     pub fn is_arbitrary(&self) -> bool {
         self.request_type == Some(CommandType::Arbitrary)
     }
@@ -571,6 +584,18 @@ fn build_replay_snapshot(parsed: RecordingReadResult) -> Result<ReplaySnapshot, 
     })
 }
 
+fn check_recorded_adapter(recorded_response: &str) -> Result<(), ReplayError> {
+    if let Some(error) = adapter_reply_error(recorded_response) {
+        if matches!(error, crate::Error::VehicleProtocolUnavailable) {
+            return Err(ReplayError::ProtocolUnavailable);
+        }
+        return Err(error
+            .adapter_failure_kind()
+            .map_or(ReplayError::InvalidResponse, ReplayError::AdapterFailure));
+    }
+    Ok(())
+}
+
 fn matches_request(entry: &ReplayEntry, request_payload: &str, request_type: CommandType) -> bool {
     let command_type_matches = match entry.request_type {
         Some(recorded_type) => recorded_type == request_type,
@@ -662,7 +687,7 @@ impl OBD {
     ) -> Result<RecordedLiveRead, ReplayError> {
         self.require_ordered_replay()?;
         let (index, entries) = self.select_recorded_entry(&Command::new_pid(pid.command()))?;
-        live::decode(index, pid, &entries[index].response)
+        live::decode(index, pid, entries[index].live_body()?)
     }
 
     fn require_ordered_replay(&self) -> Result<(), ReplayError> {
@@ -847,7 +872,7 @@ impl OBD {
                 .into_iter()
                 .find(|pid| pid.command().eq_ignore_ascii_case(request.as_slice()))
             {
-                return live::decode(index, pid, recorded_response)?
+                return live::decode(index, pid, entry.live_body()?)?
                     .single_response(recorded_response);
             }
             if let Some((pid, lengths)) = live::recorded_pid_layout(request.as_slice()) {
@@ -925,14 +950,7 @@ impl OBD {
         if recorded_response.len() > MAX_ADAPTER_REPLY_BYTES {
             return Err(ReplayError::InvalidResponse);
         }
-        if let Some(error) = adapter_reply_error(recorded_response) {
-            if matches!(error, crate::Error::VehicleProtocolUnavailable) {
-                return Err(ReplayError::ProtocolUnavailable);
-            }
-            return Err(error
-                .adapter_failure_kind()
-                .map_or(ReplayError::InvalidResponse, ReplayError::AdapterFailure));
-        }
+        check_recorded_adapter(recorded_response)?;
         Ok((selected_index, entries))
     }
 
@@ -2524,6 +2542,65 @@ mod tests {
         ));
 
         std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn mode01_replay_checks_echo_prompt_and_preserves_original_response() {
+        let raw = "010c\r\nSEARCHING...\r7E8 04 41 0C 00 04\r>";
+        let (root, mut obd) = replay_fixture(json!([
+            {"request":"010C","request_type":"PIDCommand","response":raw},
+            {"request":"010C","response":"010D\r7E8 04 41 0C 00 04\r>"},
+            {"request":"010C","response":"010C\r010C\r41 0C 00 04\r>"},
+            {"request":"010C","response":"010C\r41 0C 00 04>>"},
+            {"request":"010C","response":"41 0C 00 04>\r41 0C 00 00"},
+            {"request":"010C","response":"010C\r>"},
+            {"request":"010C","response":"010C\r\u{00a0}41 0C 00 04\r>"},
+            {"request":"010C","response":"010C\rBUFFER FULL>"},
+            {"request":"010C","response":"010C\rNO DATA\r>"},
+            {"request":"010C","response":"010C\r7E8 04 41 0C 00 00\r7E9 03 7F 01 22\r>"},
+            {"request":"010C","response":raw}
+        ]));
+        let pid = LivePid::EngineSpeed;
+        let first = obd.next_ordered_live_read(pid).unwrap();
+        let RecordedLiveOutcome::Replies(rows) = first.outcome else {
+            panic!("expected the echoed response");
+        };
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].payload, [0x41, 0x0C, 0, 4]);
+        for index in 2..=7 {
+            assert!(
+                matches!(
+                    obd.next_ordered_live_read(pid),
+                    Err(ReplayError::InvalidResponse)
+                ),
+                "entry {index}"
+            );
+        }
+        assert!(matches!(
+            obd.next_ordered_live_read(pid),
+            Err(ReplayError::AdapterFailure(
+                crate::AdapterFailureKind::BufferFull
+            ))
+        ));
+        assert!(matches!(
+            obd.next_ordered_live_read(pid).unwrap().outcome,
+            RecordedLiveOutcome::NoData
+        ));
+        let multi = obd.next_ordered_live_read(pid).unwrap();
+        assert_eq!(multi.entry, 10);
+        let RecordedLiveOutcome::Replies(rows) = multi.outcome else {
+            panic!("expected both ECU replies");
+        };
+        assert_eq!(rows.len(), 2);
+        assert!(matches!(&rows[0].value, RecordedLiveValue::Measurement(v) if v.value == 0.0));
+        assert!(matches!(
+            rows[1].value,
+            RecordedLiveValue::Negative { code: 0x22 }
+        ));
+        let last = obd.next_ordered_live_response(pid).unwrap();
+        assert_eq!(last.raw_response().as_deref(), Some(raw));
+        assert_eq!(last.checked_pid_data::<2>(&[0x41, 0x0C]), Ok([0, 4]));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
