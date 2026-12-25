@@ -367,6 +367,7 @@ export enum UiStatus {
     native-failure-negative-response,
     native-failure-unexpected-source,
     native-failure-unexpected-service,
+    native-custom-pid-pending,
     native-failure-invalid-payload,
     native-failure-invalid-response,
     native-failure-reply-pending,
@@ -1717,6 +1718,9 @@ export component PreviewWindow inherits Window {
         }
         if (status == UiStatus.native-failure-unexpected-service) {
             return @tr("{} returned service {}; expected {}. Response rejected.", source, code, expected);
+        }
+        if (status == UiStatus.native-custom-pid-pending) {
+            return @tr("{} reported a pending Mode 22 response (NRC 0x78). No final reply was received.", source);
         }
         if (status == UiStatus.native-failure-invalid-payload) {
             return @tr("{} response payload failed validation; result discarded.", source);

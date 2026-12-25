@@ -1570,3 +1570,6 @@ msgstr "Leitura bloqueada porque nenhum comando aguardava resposta."
 
 msgid "Serial port configuration timed out."
 msgstr "A configuração da porta série excedeu o tempo limite."
+
+msgid "{} reported a pending Mode 22 response (NRC 0x78). No final reply was received."
+msgstr "{} indicou uma resposta pendente no modo 22 (NRC 0x78). Não foi recebida uma resposta final."
