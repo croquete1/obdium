@@ -39,9 +39,34 @@ A aplicação Tauri mantém-se operacional. Antes da substituição faltam a cob
 - [#300](https://github.com/croquete1/obdium/pull/300) · [970d5a26](https://github.com/croquete1/obdium/commit/970d5a264ab750af478f507facffab3c29da77fa) · Estados da demonstração nos dois idiomas.
 - [#301](https://github.com/croquete1/obdium/pull/301) · [d0db64c9](https://github.com/croquete1/obdium/commit/d0db64c91f778608a230cb23d2dd917c85fa001b) · Quartos de RPM no resumo do gráfico.
 - [#304](https://github.com/croquete1/obdium/pull/304) · [40120b2a](https://github.com/croquete1/obdium/commit/40120b2aa871e4ac107aeb3bb633b2c6099a1ae0) · Carga e posição do acelerador nas gravações Mode 02.
-- [#305](https://github.com/croquete1/obdium/pull/305) · [5767a105](https://github.com/croquete1/obdium/commit/5767a1050a09409e89715850069f67761e251ae2) · Validação de sequências Mode 06 gravadas no núcleo, sem interface Slint.
+- [#305](https://github.com/croquete1/obdium/pull/305) · [5767a105](https://github.com/croquete1/obdium/commit/5767a1050a09409e89715850069f67761e251ae2) · Validação de sequências Mode 06 gravadas no núcleo, antes da integração no Slint.
 - [#306](https://github.com/croquete1/obdium/pull/306) · [4f52c87b](https://github.com/croquete1/obdium/commit/4f52c87b9a179c49b87237612c88027d1ea86dfc) · Bytes Mode 01 no relatório de identificação.
 - [#307](https://github.com/croquete1/obdium/pull/307) · [f077f5a7](https://github.com/croquete1/obdium/commit/f077f5a7a06610f2ec998840bb84beac79a0ab49) · Códigos no seletor de medições em direto.
 - [#308](https://github.com/croquete1/obdium/pull/308) · [c7b7e05c](https://github.com/croquete1/obdium/commit/c7b7e05cb370b39200f5441378222455dda6eeee) · Códigos na reprodução e identificação da resposta independente da seleção seguinte.
 
 Após o #307 passaram 819 testes do núcleo na validação local do candidato. No #308 passaram 116 testes Rust de Slint, 80 testes Python e o ensaio da janela. A resposta 010C manteve o código quando se selecionou 010D e se mudou o idioma.
+
+## Mode 06 em gravações completas
+
+Na página de gravações, importe uma gravação CAN completa. A consulta é local e não avança a reprodução do modo 01. O índice mostra até 32 pedidos com o número original de cada registo. Pode consultar registos posteriores pelo número.
+
+Exemplo sintético do teste do núcleo em #305. Para a sequência contínua abaixo, introduza **2** como registo inicial e **21** como MID hexadecimal. Selecione **Consultar monitor gravado**.
+
+Guarde estas quatro linhas num ficheiro `monitor.jsonl` e importe-o como gravação.
+
+```jsonl
+{"request":"ATI","request_type":"ATCommand","response":"ELM"}
+{"request":"0600","request_type":"Arbitrary","response":"0600\r7E8 06 46 00 00 00 00 01\r7E9 06 46 00 00 00 00 01\r>"}
+{"request":"0620","request_type":"Arbitrary","response":"0620\r\n7E8 06 46 20 80 00 00 00\r7E9 06 46 20 80 00 00 00\r>"}
+{"request":"0621","request_type":"Arbitrary","response":"0621\r7E8 10 0A 46 21 80 24 00 64\r7E8 21 00 00 00 C8\r>"}
+```
+
+1. Registo 2 · `0600` — início da descoberta
+2. Registo 3 · `0620` — página de suporte seguinte
+3. Registo 4 · `0621` — pedido do teste
+
+Na amostra, a ECU `7E8` devolve `TID 80`, `UASID 24` e `0064 / 0000 / 00C8` em hexadecimal. A contagem é 100, com mínimo 0 e máximo 200. A ECU `7E9` anunciou suporte e não devolveu um resultado. Esta ausência é distinta de uma contagem zero e de `NO DATA` do adaptador.
+
+A vista conserva os valores originais. O núcleo converte os UASID `0A`, `0C`, `10`, `16`, `24` e `90`. As escalas desconhecidas e os limites invertidos são assinalados. O limite de 32 linhas de resultados mantém grupos completos por ECU. Os valores não permitem concluir se o monitor passou ou falhou.
+
+Os quatro fluxos da main passaram após cada integração ([#310](https://github.com/croquete1/obdium/pull/310#issuecomment-8056437606), [#314](https://github.com/croquete1/obdium/pull/314#issuecomment-8057159446), [#315](https://github.com/croquete1/obdium/pull/315#issuecomment-8057522243)). No #315 passaram 123 testes Rust Slint, 80 testes Python e o ensaio bilingue. A leitura física e a avaliação humana da acessibilidade continuam pendentes.

@@ -39,9 +39,34 @@ Tauri remains operational. Cutover still requires nine-protocol coverage, read-o
 - [#300](https://github.com/croquete1/obdium/pull/300) · [970d5a26](https://github.com/croquete1/obdium/commit/970d5a264ab750af478f507facffab3c29da77fa) · Demo states in both languages.
 - [#301](https://github.com/croquete1/obdium/pull/301) · [d0db64c9](https://github.com/croquete1/obdium/commit/d0db64c91f778608a230cb23d2dd917c85fa001b) · Quarter RPM precision in chart summaries.
 - [#304](https://github.com/croquete1/obdium/pull/304) · [40120b2a](https://github.com/croquete1/obdium/commit/40120b2aa871e4ac107aeb3bb633b2c6099a1ae0) · Load and throttle position in Mode 02 recordings.
-- [#305](https://github.com/croquete1/obdium/pull/305) · [5767a105](https://github.com/croquete1/obdium/commit/5767a1050a09409e89715850069f67761e251ae2) · Recorded Mode 06 sequence validation in the core only.
+- [#305](https://github.com/croquete1/obdium/pull/305) · [5767a105](https://github.com/croquete1/obdium/commit/5767a1050a09409e89715850069f67761e251ae2) · Recorded Mode 06 sequence validation in the core before Slint integration.
 - [#306](https://github.com/croquete1/obdium/pull/306) · [4f52c87b](https://github.com/croquete1/obdium/commit/4f52c87b9a179c49b87237612c88027d1ea86dfc) · Mode 01 bytes in the identification report.
 - [#307](https://github.com/croquete1/obdium/pull/307) · [f077f5a7](https://github.com/croquete1/obdium/commit/f077f5a7a06610f2ec998840bb84beac79a0ab49) · Codes in the live measurement selector.
 - [#308](https://github.com/croquete1/obdium/pull/308) · [c7b7e05c](https://github.com/croquete1/obdium/commit/c7b7e05cb370b39200f5441378222455dda6eeee) · Replay codes and response identity independent of the next selection.
 
 The #307 candidate passed 819 core tests locally. The #308 candidate passed 116 Slint Rust tests, 80 Python tests and the window smoke. Response 010C retained its code after selecting 010D and changing languages.
+
+## Mode 06 in complete recordings
+
+On the recordings page, import a complete CAN recording. The query runs offline and leaves Mode 01 replay positions unchanged. The index lists up to 32 requests with their original entry numbers. You can inspect later entries by number.
+
+Synthetic example from the core test in #305. For the contiguous sequence below, enter **2** as the first entry and **21** as the hexadecimal MID. Select **Inspect recorded monitor**.
+
+Save these four lines as `monitor.jsonl` and import it as a recording.
+
+```jsonl
+{"request":"ATI","request_type":"ATCommand","response":"ELM"}
+{"request":"0600","request_type":"Arbitrary","response":"0600\r7E8 06 46 00 00 00 00 01\r7E9 06 46 00 00 00 00 01\r>"}
+{"request":"0620","request_type":"Arbitrary","response":"0620\r\n7E8 06 46 20 80 00 00 00\r7E9 06 46 20 80 00 00 00\r>"}
+{"request":"0621","request_type":"Arbitrary","response":"0621\r7E8 10 0A 46 21 80 24 00 64\r7E8 21 00 00 00 C8\r>"}
+```
+
+1. Entry 2 · `0600` — start of discovery
+2. Entry 3 · `0620` — next support page
+3. Entry 4 · `0621` — test request
+
+In the fixture, ECU `7E8` returns `TID 80`, `UASID 24` and hexadecimal words `0064 / 0000 / 00C8`. The count is 100 with minimum 0 and maximum 200. ECU `7E9` advertised support and returned no result. This differs from a zero count and from adapter `NO DATA`.
+
+The view retains the original words. The core converts UASIDs `0A`, `0C`, `10`, `16`, `24` and `90`. The view flags unknown scales and inverted limits. The 32-row result limit preserves complete ECU groups. Values alone do not establish monitor pass or failure.
+
+All four main workflows passed after each merge ([#310](https://github.com/croquete1/obdium/pull/310#issuecomment-8056437606), [#314](https://github.com/croquete1/obdium/pull/314#issuecomment-8057159446), [#315](https://github.com/croquete1/obdium/pull/315#issuecomment-8057522243)). On #315, 123 Slint Rust tests, 80 Python tests and the bilingual window smoke passed. Physical reads and human accessibility testing remain pending.

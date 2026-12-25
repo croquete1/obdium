@@ -254,6 +254,7 @@ No dependencies. Defects 008, 011–013, 017, 026 and 029.
 - [ ] F05.02 Readiness since reset and this cycle (01/01 and 01/41), spark/compression differences, MIL, distance and time since reset, warmups. Distinguish unsupported, incomplete, complete and unknown.
 - [ ] F05.03 Mode 05 where applicable. Use relevant Mode 06 monitors on CAN.
 - [ ] F05.04 Mode 06 MID/TID discovery, results, limits, units, scaling and signedness. Include available catalyst, misfire, O2, EGR, EVAP, NOx and particulate tests. Remove stubs or explicitly identify unsupported cases.
+  - **IN_PROGRESS** · Slint displays a CAN request index, raw evidence per ECU and six supported scales. See [Mode 06 in complete recordings](progress/2026-12-25-slint-integration.md#mode-06-in-complete-recordings) ([#310](https://github.com/croquete1/obdium/pull/310#issuecomment-8056437606), [#314](https://github.com/croquete1/obdium/pull/314#issuecomment-8057159446), [#315](https://github.com/croquete1/obdium/pull/315#issuecomment-8057522243)).
 - [ ] F05.05 Mode 09 VIN, ECU name, CALID, CVN, IUPR and other available standard items including engine serial and approval where supported. Include protocol and OBD standard. Assemble ISO-TP before decoding.
 - [ ] F05.06 Emissions and inspection page with monitors, DPF/EGR/SCR/NOx context, supported values and OEM/generic distinction. No certification of legal compliance.
 
