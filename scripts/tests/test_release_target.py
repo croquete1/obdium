@@ -39,11 +39,7 @@ class ReleaseTargetTests(unittest.TestCase):
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
         self.git("config", "user.name", "CI fixture")
         self.git("config", "user.email", "ci@example.invalid")
-        (self.root / "source.txt").write_text("release source\n", encoding="utf-8")
-        self.git("add", "source.txt")
-        self.git("commit", "-qm", "release source")
-        self.git("tag", "-a", "v1.2.3", "-m", "release v1.2.3")
-        self.sha = self.git("rev-parse", "HEAD").strip()
+        self.commit_release_source()
         self.tag_object_sha = self.git("rev-parse", "refs/tags/v1.2.3").strip()
         self.tag_type = "tag"
         self.remote_sha = self.sha
@@ -60,6 +56,28 @@ class ReleaseTargetTests(unittest.TestCase):
         self.rule_summaries = None
         self.fail_resource = None
         self.calls = []
+
+    def commit_release_source(self, cargo="1.2.3", tauri="1.2.3", tauri_text=None):
+        backend = self.root / "backend"
+        backend.mkdir(exist_ok=True)
+        (backend / "Cargo.toml").write_text(
+            f'[package]\nname = "obdium"\nversion = "{cargo}"\n\n'
+            '[dependencies]\nserde = { version = "9.9.9" }\n',
+            encoding="utf-8",
+        )
+        if tauri_text is None:
+            tauri_text = json.dumps({"productName": "OBDium", "version": tauri})
+        (backend / "tauri.conf.json").write_text(tauri_text, encoding="utf-8")
+        self.git("add", "backend")
+        self.git("commit", "-qm", "release source")
+        self.git("tag", "-f", "-a", "v1.2.3", "-m", "release v1.2.3")
+        self.sha = self.git("rev-parse", "HEAD").strip()
+
+    def assert_rejected_before_network(self, message):
+        with mock.patch.object(release_target.urllib.request, "urlopen") as urlopen:
+            with self.assertRaisesRegex(ValueError, message):
+                self.validate()
+        urlopen.assert_not_called()
 
     def git(self, *args):
         return subprocess.check_output(["git", "-C", str(self.root), *args], text=True)
@@ -125,6 +143,46 @@ class ReleaseTargetTests(unittest.TestCase):
         with mock.patch.object(release_target.urllib.request, "urlopen", side_effect=self.mock_api):
             self.validate()
         self.assertEqual(len(self.calls), 4)
+
+    def test_cargo_version_must_match_release_tag(self):
+        self.commit_release_source(cargo="1.2.4")
+        self.assert_rejected_before_network(r"does not match backend/Cargo\.toml \(1\.2\.4\)")
+
+    def test_tauri_version_must_match_release_tag(self):
+        self.commit_release_source(tauri="1.2.2")
+        self.assert_rejected_before_network(r"backend/tauri\.conf\.json \(1\.2\.2\)")
+
+    def test_dependency_version_is_not_mistaken_for_package_version(self):
+        self.commit_release_source(cargo="1.2.4")
+        (self.root / "backend" / "Cargo.toml").write_text(
+            '[dependencies]\nserde = { version = "1.2.3" }\n', encoding="utf-8"
+        )
+        self.git("commit", "-qam", "drop package table")
+        self.git("tag", "-f", "-a", "v1.2.3", "-m", "release v1.2.3")
+        self.sha = self.git("rev-parse", "HEAD").strip()
+        self.assert_rejected_before_network("must each declare a literal version")
+
+    def test_non_string_tauri_version_fails_closed(self):
+        self.commit_release_source(tauri_text=json.dumps({"version": 7}))
+        self.assert_rejected_before_network("must each declare a literal version")
+
+    def test_malformed_tauri_config_fails_closed(self):
+        self.commit_release_source(tauri_text="{not json")
+        self.assert_rejected_before_network(r"tauri\.conf\.json is not valid JSON")
+
+    def test_manifest_is_read_from_the_tagged_commit_not_the_worktree(self):
+        (self.root / "backend" / "Cargo.toml").write_text(
+            '[package]\nversion = "9.9.9"\n', encoding="utf-8"
+        )
+        with mock.patch.object(release_target.urllib.request, "urlopen", side_effect=self.mock_api):
+            self.validate()
+
+    def test_missing_manifest_fails_closed(self):
+        self.git("rm", "-q", "backend/tauri.conf.json")
+        self.git("commit", "-qm", "remove tauri config")
+        self.git("tag", "-f", "-a", "v1.2.3", "-m", "release v1.2.3")
+        self.sha = self.git("rev-parse", "HEAD").strip()
+        self.assert_rejected_before_network(r"tauri\.conf\.json is unavailable")
 
     def test_unprotected_tag_fails_before_network(self):
         with mock.patch.object(release_target.urllib.request, "urlopen") as urlopen:
