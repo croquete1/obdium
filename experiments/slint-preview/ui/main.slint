@@ -327,6 +327,11 @@ export struct OemRow {
     value: string,
 }
 
+export enum MonitorKind { missing, no-data, raw }
+export enum MonitorSupport { advertised, not-advertised, page-missing, unknown-ecu }
+export enum MonitorStatus { idle, pending, input, observed, sequence, unsupported, empty, no-data, negative, invalid }
+export struct MonitorRow { source: string, support: MonitorSupport, kind: MonitorKind, tid: string, scaling: string, words: string }
+
 export enum DemoReading { unavailable, pending, timeout, invalid-clock, stale, no-data, invalid, source-timeout, disconnected, unsupported, failed, rpm }
 export enum CleanupPhase { none, disconnecting, stopping, closed }
 
@@ -511,6 +516,36 @@ export component PreviewWindow inherits Window {
     in property <bool> recording-import-available: false;
     in property <UiStatus> recording-status-key: UiStatus.recording-not-imported;
     out property <string> recording-status: recording-status-text(root.recording-status-key);
+    in property <MonitorStatus> monitor-status;
+    in property <string> monitor-identity;
+    in property <[MonitorRow]> monitor-rows;
+    in property <bool> monitor-limited;
+    in-out property <string> monitor-entry;
+    in-out property <string> monitor-mid;
+    callback inspect-monitor(string, string);
+    out property <string> monitor-message: monitor-message-text(root.monitor-status);
+    pure function monitor-message-text(status: MonitorStatus) -> string {
+        if status == MonitorStatus.pending { return @tr("Reading the recorded sequence…"); }
+        if status == MonitorStatus.input { return @tr("Enter a positive entry number and a two-digit hexadecimal test MID."); }
+        if status == MonitorStatus.observed { return @tr("Recorded evidence only. Raw hexadecimal words do not establish a pass or failure."); }
+        if status == MonitorStatus.sequence { return @tr("No matching contiguous discovery and test sequence at this entry."); }
+        if status == MonitorStatus.unsupported { return @tr("No ECU advertised this MID."); }
+        if status == MonitorStatus.empty { return @tr("Empty recorded monitor response."); }
+        if status == MonitorStatus.no-data { return @tr("The adapter reported NO DATA for Mode 06."); }
+        if status == MonitorStatus.negative { return @tr("Negative Mode 06 response recorded."); }
+        if status == MonitorStatus.invalid { return @tr("The recorded Mode 06 sequence failed validation."); }
+        return "";
+    }
+    public pure function monitor-row-text(row: MonitorRow) -> string {
+        let support = row.support == MonitorSupport.advertised ? @tr("MID advertised")
+            : row.support == MonitorSupport.not-advertised ? @tr("MID not advertised")
+            : row.support == MonitorSupport.page-missing ? @tr("Support page not observed")
+            : @tr("ECU outside the inventory");
+        let prefix = row.source + " · " + support + " · ";
+        if row.kind == MonitorKind.no-data { return prefix + @tr("Adapter reported NO DATA for the transaction"); }
+        if row.kind == MonitorKind.missing { return prefix + @tr("No result from this ECU"); }
+        return prefix + @tr("TID {} · UASID {} · Value / minimum / maximum (hex) {}", row.tid, row.scaling, row.words);
+    }
     in property <bool> recording-incomplete: false;
     in property <string> recorded-speed-unit;
     in property <string> recorded-temperature-unit;
@@ -1232,7 +1267,7 @@ export component PreviewWindow inherits Window {
         if (status == UiStatus.recording-not-imported) {
             return @tr("No recording imported");
         }
-        if (status == UiStatus.recording-partial) { return @tr("Partial summary. The last line is incomplete. Freeze frames and OEM analysis are unavailable."); }
+        if (status == UiStatus.recording-partial) { return @tr("Partial summary. The last line is incomplete. Freeze frames, Mode 06 monitors and OEM analysis are unavailable."); }
         if (status == UiStatus.recording-loading) {
             return @tr("Loading the selected recording offline");
         }
@@ -2863,6 +2898,57 @@ export component PreviewWindow inherits Window {
                                 spacing: 3px;
                                 Text { text: @tr("Recorded response for") + ": " + root.recording-replay-response-pid; }
                                 for row in root.recording-replay-rows : Text { text: root.replay-row-text(row); wrap: word-wrap; accessible-role: text; accessible-label: self.text; }
+                            }
+                        }
+                        if root.recording-replay-available && !root.recording-incomplete : VerticalBox {
+                            alignment: start;
+                            spacing: 8px;
+                            Text { text: @tr("Recorded Mode 06 monitors (CAN)"); font-size: 18px; wrap: word-wrap; }
+                            WorkbenchFormField {
+                                label: @tr("First entry of the 0600 discovery (from 1)");
+                                LineEdit {
+                                    preferred-height: WorkbenchTheme.control-height;
+                                    enabled: root.workbench-page == 5 && !root.recording-replay-pending;
+                                    text <=> root.monitor-entry;
+                                    accessible-role: text-input;
+                                    accessible-label: @tr("First entry of the 0600 discovery (from 1)");
+                                }
+                            }
+                            WorkbenchFormField {
+                                label: @tr("Test MID in hexadecimal (e.g. 21)");
+                                LineEdit {
+                                    preferred-height: WorkbenchTheme.control-height;
+                                    enabled: root.workbench-page == 5 && !root.recording-replay-pending;
+                                    text <=> root.monitor-mid;
+                                    accessible-role: text-input;
+                                    accessible-label: @tr("Test MID in hexadecimal (e.g. 21)");
+                                }
+                            }
+                            Button {
+                                preferred-height: WorkbenchTheme.control-height;
+                                enabled: root.workbench-page == 5 && !root.recording-replay-pending;
+                                text: @tr("Inspect recorded monitor");
+                                accessible-role: button;
+                                accessible-label: self.text;
+                                clicked => { root.inspect-monitor(root.monitor-entry, root.monitor-mid); }
+                            }
+                            if root.monitor-message != "" : Text {
+                                text: (root.monitor-identity == "" ? "" : root.monitor-identity + " · ") + root.monitor-message;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            for row in root.monitor-rows : Text {
+                                text: root.monitor-row-text(row);
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            if root.monitor-limited : Text {
+                                text: @tr("Partial view. Further ECU groups exceed the 32-row limit.");
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
                             }
                         }
                         if root.recorded-frames.length > 0 : WorkbenchResultCard {
