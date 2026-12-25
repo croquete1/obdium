@@ -113,3 +113,21 @@ In the demo, invalid RPM values appear as “Invalid measurement” without a sa
 Checks on `main` after merging the RPM fix, recorded PID selection and DTC service selection, respectively.
 
 [#321 · fec052f6 · 6/6](https://github.com/croquete1/obdium/pull/321#issuecomment-8068458932) · [#322 · bb9e0dce · 4/4](https://github.com/croquete1/obdium/pull/322#issuecomment-8068643926) · [#323 · 86ce577b · 6/6](https://github.com/croquete1/obdium/pull/323#issuecomment-8069008965)
+
+## Mode 02 freeze frames
+
+Import these five synthetic lines as a separate JSONL file.
+
+```jsonl
+{"request":"020200","request_type":"Arbitrary","response":"020200\r7E8 05 42 02 00 03 00\r>"}
+{"request":"020C0A","request_type":"Arbitrary","response":"020C0A\rSEARCHING...\rNO DATA\r>"}
+{"request":"020200","request_type":"Arbitrary","response":""}
+{"request":"020200","request_type":"Arbitrary","response":"020201\rNO DATA>"}
+{"request":"020200","request_type":"Arbitrary","response":"7E8 05 42 02 00 00 00"}
+```
+
+Entry 1 shows `P0300` from ECU `7E8`. Entry 2 reports `NO DATA` for frame `0A`. Entry 3 has an empty response. In entry 4 the echo identifies another frame, so the reply remains unverified. Only entry 5 contains a valid response with no associated code. Each entry represents a separate transaction.
+
+Checks on `main` after the changes to MAP and MAF bytes, Mode 01 echoes and ASCII separators, respectively.
+
+[#325 · 2b2fceeb · 4/4](https://github.com/croquete1/obdium/pull/325#issuecomment-8071130233) · [#327 · cf045bca · 6/6](https://github.com/croquete1/obdium/pull/327#issuecomment-8071373127) · [#326 · dac1f22d · 6/6](https://github.com/croquete1/obdium/pull/326#issuecomment-8071565126)

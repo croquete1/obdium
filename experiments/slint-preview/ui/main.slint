@@ -306,6 +306,7 @@ export struct RecordedFrame {
     value: string,
     unit: string,
     empty-response: bool,
+    no-data: bool,
     entry: string,
     frame: string,
     source: string,
@@ -613,6 +614,7 @@ export component PreviewWindow inherits Window {
         return root.measurement-text(row.value, root.language-index) + " " + root.unit-text(row.unit);
     }
     public pure function recorded-frame-text(row: RecordedFrame) -> string {
+        if row.no-data { return @tr("Entry {} · Frame 0x{} · Adapter reported NO DATA", row.entry, row.frame); }
         if row.empty-response { return @tr("Entry {} · Frame 0x{} · Empty recorded response", row.entry, row.frame); }
         if row.source == "" { return @tr("Entry {}: unverified freeze-frame request or reply", row.entry); }
         if row.pid != CapabilityPidName.none {

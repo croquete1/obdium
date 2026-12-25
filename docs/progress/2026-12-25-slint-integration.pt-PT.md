@@ -113,3 +113,21 @@ Na demonstração, as RPM inválidas aparecem como «Medição inválida» sem i
 Verificações na `main` após a correção das RPM, a seleção de PID gravados e a seleção de serviços de avaria, respetivamente.
 
 [#321 · fec052f6 · 6/6](https://github.com/croquete1/obdium/pull/321#issuecomment-8068458932) · [#322 · bb9e0dce · 4/4](https://github.com/croquete1/obdium/pull/322#issuecomment-8068643926) · [#323 · 86ce577b · 6/6](https://github.com/croquete1/obdium/pull/323#issuecomment-8069008965)
+
+## Quadros congelados do modo 02
+
+Importe estas cinco linhas sintéticas como um novo ficheiro JSONL.
+
+```jsonl
+{"request":"020200","request_type":"Arbitrary","response":"020200\r7E8 05 42 02 00 03 00\r>"}
+{"request":"020C0A","request_type":"Arbitrary","response":"020C0A\rSEARCHING...\rNO DATA\r>"}
+{"request":"020200","request_type":"Arbitrary","response":""}
+{"request":"020200","request_type":"Arbitrary","response":"020201\rNO DATA>"}
+{"request":"020200","request_type":"Arbitrary","response":"7E8 05 42 02 00 00 00"}
+```
+
+O primeiro registo mostra `P0300` da ECU `7E8`. O segundo indica `NO DATA` para o quadro `0A`. O terceiro tem uma resposta vazia. No quarto, o eco identifica outro quadro, pelo que a resposta fica por verificar. Só o quinto contém uma resposta válida sem código associado. Cada registo representa uma transação independente.
+
+Verificações na `main` após as alterações aos bytes MAP e MAF, ao eco do modo 01 e aos separadores ASCII, respetivamente.
+
+[#325 · 2b2fceeb · 4/4](https://github.com/croquete1/obdium/pull/325#issuecomment-8071130233) · [#327 · cf045bca · 6/6](https://github.com/croquete1/obdium/pull/327#issuecomment-8071373127) · [#326 · dac1f22d · 6/6](https://github.com/croquete1/obdium/pull/326#issuecomment-8071565126)
