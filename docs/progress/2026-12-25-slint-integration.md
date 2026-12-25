@@ -104,7 +104,9 @@ Windows and Linux checks on `main` after merging recorded DTCs, live readiness a
 {"request":"010C","request_type":"PIDCommand","response":"7E8 04 41 0C 1A F8"}
 ```
 
-Replay accepts `0104`, `0105`, `010C`, `010D`, `010F` and `0111`. Live reads depend on session capabilities. The selectors cannot run arbitrary commands. Terminal parity remains partial.
+Replay displays measurements for `0104`, `0105`, `010C`, `010D`, `010F` and `0111`. For intake manifold absolute pressure (`010B`) and mass air flow (`0110`), replay shows the raw bytes and the source when available. “Unverified ECU scale” means a measurement cannot be displayed. Negative responses retain their NRC.
+
+Live reads depend on session capabilities. The selectors cannot run arbitrary commands. Terminal parity remains partial.
 
 In the demo, invalid RPM values appear as “Invalid measurement” without a sample identifier. Zero remains valid.
 

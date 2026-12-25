@@ -221,6 +221,42 @@ mod tests {
     }
 
     #[test]
+    fn replay_keeps_raw_scale_evidence_and_negative_replies_separate() {
+        let file=TemporaryRecording::new(br#"[
+        {"request":"010B","request_type":"PIDCommand","response":"7E8 03 41 0B 64\r7E9 03 7F 01 22"},
+        {"request":"0110","request_type":"PIDCommand","response":"7E8 04 41 10 00 64"}
+        ]"#);
+        let mut worker = ReplayWorker::spawn(file.0.clone()).unwrap();
+        assert!(matches!(receive(&mut worker), ReplayEvent::Ready(Ok(_))));
+        for (index, bytes, entry) in [(8, "41 10 00 64", "2"), (7, "41 0B 64", "1")] {
+            let pid = crate::replay_live_pid(index).unwrap();
+            worker.submit_next(pid).unwrap();
+            let ReplayEvent::Response {
+                result: Ok(read), ..
+            } = receive(&mut worker)
+            else {
+                panic!("expected recorded response")
+            };
+            let rows = replay_rows(pid, read).unwrap();
+            assert_eq!(rows.len(), if index == 7 { 2 } else { 1 });
+            assert_eq!(rows[0].kind, ReplayKind::ScaleRequired);
+            assert_eq!(rows[0].sample.entry, entry);
+            assert_eq!(rows[0].sample.source, "CAN 7E8");
+            assert_eq!(rows[0].payload, bytes);
+            assert!(
+                rows[0].sample.value.is_empty()
+                    && rows[0].sample.unit.is_empty()
+                    && rows[0].sample.alternate_value.is_empty()
+            );
+            if index == 7 {
+                assert_eq!(rows[1].kind, ReplayKind::Negative);
+                assert_eq!(rows[1].sample.source, "CAN 7E9");
+                assert_eq!(rows[1].nrc, "22");
+            }
+        }
+    }
+
+    #[test]
     fn dtc_replay_is_single_flight_and_independent_of_live_pid_reads() {
         let file = TemporaryRecording::new(
             br#"[
