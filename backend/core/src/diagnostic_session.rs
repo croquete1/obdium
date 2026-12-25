@@ -1027,7 +1027,8 @@ fn read_failure(error: NativeReadError) -> DiagnosticSessionFailure {
             DiagnosticSessionFailure::InvalidResponse
         }
         NativeReadError::Transport(
-            AdapterError::CommandWriteTimeout
+            AdapterError::SerialSetupTimeout
+            | AdapterError::CommandWriteTimeout
             | AdapterError::ReplyIdleTimeout
             | AdapterError::ReplyDeadlineExceeded,
         ) => DiagnosticSessionFailure::TimedOut,
@@ -1657,6 +1658,10 @@ mod tests {
             (
                 AdapterError::InvalidResponse,
                 DiagnosticSessionFailure::InvalidResponse,
+            ),
+            (
+                AdapterError::SerialSetupTimeout,
+                DiagnosticSessionFailure::TimedOut,
             ),
             (
                 AdapterError::CommandWriteTimeout,
