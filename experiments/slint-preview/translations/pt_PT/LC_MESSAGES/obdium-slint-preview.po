@@ -1367,6 +1367,9 @@ msgstr "{} respondeu negativamente ao serviço DTC {} (NRC {}). Não há resulta
 msgid "Entry {}: unverified freeze-frame request or reply"
 msgstr "Registo {}: pedido ou resposta de quadro congelado por validar"
 
+msgid "Entry {} · Requested PID 0x{}, frame 0x{} · {} · Raw bytes {} · {}"
+msgstr "Registo {} · Pedido do PID 0x{}, quadro 0x{} · {} · Bytes originais {} · {}"
+
 msgid "Entry {} · Frame 0x{} · {} · Raw bytes {} · {}"
 msgstr "Registo {} · Quadro 0x{} · {} · Bytes originais {} · {}"
 

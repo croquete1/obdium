@@ -3,7 +3,7 @@ use crate::{
     cmd::Command,
     isotp::CanId,
     pid_support::EcuSource,
-    protocol::{CAN_11_RESPONSE_IDS, CAN_29_RESPONSE_IDS},
+    protocol::recorded_can_sources_valid,
     replay::RecordedCanOutcome,
     vin_transaction::{decode_vin_payload, parse_vin_replies, VinTransactionError},
     ReplayError, OBD,
@@ -49,22 +49,14 @@ impl OBD {
 fn compare_vin_replies(body: &str) -> Result<RecordedCanOutcome<RecordedVinReply>, ReplayError> {
     // No probe establishes a width here. Require compact, unambiguous response IDs.
     let frames = parse_vin_replies(body, false).map_err(|_| ReplayError::InvalidResponse)?;
-    let extended = frames
-        .first()
-        .is_some_and(|f| matches!(f.ecu, CanId::Extended(_)));
-    // ISO-TP bounds this list to 32 sources and rejects duplicate responses.
+    if !recorded_can_sources_valid(&frames) {
+        return Err(ReplayError::InvalidResponse);
+    }
     // Keep actual VINs local to the comparison. Never export reusable fingerprints.
     let mut groups = Vec::new();
     let mut rows = Vec::with_capacity(frames.len());
     for frame in frames {
         let ecu = frame.ecu;
-        let allowed = match ecu {
-            CanId::Standard(id) => !extended && CAN_11_RESPONSE_IDS.contains(&u32::from(id)),
-            CanId::Extended(id) => extended && CAN_29_RESPONSE_IDS.contains(&id),
-        };
-        if !allowed {
-            return Err(ReplayError::InvalidResponse);
-        }
         let status = match decode_vin_payload(EcuSource::from(ecu), &frame.payload) {
             Ok(vin) => {
                 let number = if let Some(index) = groups.iter().position(|other| other == &vin) {
