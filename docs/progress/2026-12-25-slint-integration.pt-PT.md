@@ -70,3 +70,23 @@ Na amostra, a ECU `7E8` devolve `TID 80`, `UASID 24` e `0064 / 0000 / 00C8` em h
 A vista conserva os valores originais. O núcleo converte os UASID `0A`, `0C`, `10`, `16`, `24` e `90`. As escalas desconhecidas e os limites invertidos são assinalados. O limite de 32 linhas de resultados mantém grupos completos por ECU. Os valores não permitem concluir se o monitor passou ou falhou.
 
 Os quatro fluxos da main passaram após cada integração ([#310](https://github.com/croquete1/obdium/pull/310#issuecomment-8056437606), [#314](https://github.com/croquete1/obdium/pull/314#issuecomment-8057159446), [#315](https://github.com/croquete1/obdium/pull/315#issuecomment-8057522243)). No #315 passaram 123 testes Rust Slint, 80 testes Python e o ensaio bilingue. A leitura física e a avaliação humana da acessibilidade continuam pendentes.
+
+## DTC e prontidão por ECU
+
+Guarde estas cinco linhas em `diagnostico.jsonl` e importe o ficheiro na página de gravações. Os dados são sintéticos. Não é necessário ligar um adaptador.
+
+```jsonl
+{"request":"03","request_type":"ServiceQuery","response":"03\r7E8 04 43 01 01 33\r7E9 02 43 00\r>"}
+{"request":"07","request_type":"ServiceQuery","response":"7E8 03 7F 07 22"}
+{"request":"0A","request_type":"ServiceQuery","response":"7E8 04 4A 01 03 00"}
+{"request":"0101","request_type":"PIDCommand","response":"0101\r7E8 06 41 01 82 01 01 00\r7E9 06 41 01 00 11 00 00\r>"}
+{"request":"0101","request_type":"PIDCommand","response":"NO DATA"}
+```
+
+Escolha cada categoria de DTC e leia a resposta seguinte. Nos confirmados (`03`), a ECU `7E8` comunica `P0133` e a `7E9` comunica zero códigos. Nos pendentes (`07`), a resposta negativa `NRC 0x22` não permite concluir que há zero códigos. Nos permanentes (`0A`), a `7E8` comunica `P0300`.
+
+Leia a prontidão duas vezes. O registo 4 mostra as duas ECU. A `7E8` comunica MIL ativa e dois DTC nos bytes `41 01 82 01 01 00`. O registo 5 mostra `NO DATA` e limpa as linhas anteriores. Cada pedido avança de forma independente. Os registos não constituem uma leitura simultânea nem permitem identificar as ECU em falta.
+
+Verificações na `main` após cada integração de DTC gravados, prontidão em direto e prontidão gravada, respetivamente (Windows e Linux). A avaliação humana da acessibilidade e a validação física continuam pendentes.
+
+[#317 · 12ab252d · 6/6](https://github.com/croquete1/obdium/pull/317#issuecomment-8058321425) · [#318 · f2a4bdf3 · 4/4](https://github.com/croquete1/obdium/pull/318#issuecomment-8058655634) · [#319 · ce590895 · 6/6](https://github.com/croquete1/obdium/pull/319#issuecomment-8059136202)

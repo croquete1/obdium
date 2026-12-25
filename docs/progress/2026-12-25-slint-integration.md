@@ -70,3 +70,23 @@ In the fixture, ECU `7E8` returns `TID 80`, `UASID 24` and hexadecimal words `00
 The view retains the original words. The core converts UASIDs `0A`, `0C`, `10`, `16`, `24` and `90`. The view flags unknown scales and inverted limits. The 32-row result limit preserves complete ECU groups. Values alone do not establish monitor pass or failure.
 
 All four main workflows passed after each merge ([#310](https://github.com/croquete1/obdium/pull/310#issuecomment-8056437606), [#314](https://github.com/croquete1/obdium/pull/314#issuecomment-8057159446), [#315](https://github.com/croquete1/obdium/pull/315#issuecomment-8057522243)). On #315, 123 Slint Rust tests, 80 Python tests and the bilingual window smoke passed. Physical reads and human accessibility testing remain pending.
+
+## DTCs and readiness by ECU
+
+Save these five lines as `diagnostico.jsonl` and import the file on the recordings page. The data is synthetic. No adapter is needed.
+
+```jsonl
+{"request":"03","request_type":"ServiceQuery","response":"03\r7E8 04 43 01 01 33\r7E9 02 43 00\r>"}
+{"request":"07","request_type":"ServiceQuery","response":"7E8 03 7F 07 22"}
+{"request":"0A","request_type":"ServiceQuery","response":"7E8 04 4A 01 03 00"}
+{"request":"0101","request_type":"PIDCommand","response":"0101\r7E8 06 41 01 82 01 01 00\r7E9 06 41 01 00 11 00 00\r>"}
+{"request":"0101","request_type":"PIDCommand","response":"NO DATA"}
+```
+
+Select each DTC category and read its next response. For confirmed codes (`03`), ECU `7E8` reports `P0133` and `7E9` reports zero codes. For pending codes (`07`), the negative response `NRC 0x22` does not establish a zero count. For permanent codes (`0A`), `7E8` reports `P0300`.
+
+Read readiness twice. Entry 4 shows both ECUs. ECU `7E8` reports MIL on and two DTCs in bytes `41 01 82 01 01 00`. Entry 5 shows `NO DATA` and clears the previous rows. Each request advances independently. These entries are separate observations and cannot identify missing ECUs.
+
+Windows and Linux checks on `main` after merging recorded DTCs, live readiness and recorded readiness, respectively. Human accessibility review and physical validation remain pending.
+
+[#317 · 12ab252d · 6/6](https://github.com/croquete1/obdium/pull/317#issuecomment-8058321425) · [#318 · f2a4bdf3 · 4/4](https://github.com/croquete1/obdium/pull/318#issuecomment-8058655634) · [#319 · ce590895 · 6/6](https://github.com/croquete1/obdium/pull/319#issuecomment-8059136202)
