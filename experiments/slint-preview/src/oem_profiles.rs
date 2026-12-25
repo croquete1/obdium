@@ -133,6 +133,7 @@ pub(crate) fn row(kind: OemRowKind, label: &str, value: &str) -> OemRow {
         label: label.into(),
         value: value.into(),
         unit: Default::default(),
+        payload: Default::default(),
     }
 }
 

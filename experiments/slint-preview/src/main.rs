@@ -946,6 +946,19 @@ fn verify_partial_scan_translations(ui: &PreviewWindow) -> io::Result<()> {
         {
             return Err(io::Error::other("Partial scan translation failed"));
         }
+        let mut groups = EcuGroups::default();
+        groups.add_live_read(ui, &diagnostic_view::synthetic_diagnostic_preview(), UnitPreferences::default());
+        let rows = groups.into_rows();
+        let (reading, missing) = match language {
+            UiLanguage::PortuguesePortugal => ("Velocidade do veículo | CAN 7E8: 0 km/h — bruto: 41 0D 00", "Velocidade do veículo | CAN 7E9: Sem resposta"),
+            UiLanguage::English => ("Vehicle speed | CAN 7E8: 0 km/h — raw: 41 0D 00", "Vehicle speed | CAN 7E9: No reply"),
+        };
+        if rows.len() != 4
+            || ui.invoke_oem_row_text(rows[1].clone()).as_str() != reading
+            || ui.invoke_oem_row_text(rows[3].clone()).as_str() != missing
+        {
+            return Err(io::Error::other("Scan response bytes or missing ECU mismatch"));
+        }
         for (state, pt, en) in [
             (diagnostic_view::LiveDisplayKind::InvalidMeasurement, "medição inválida", "invalid measurement"),
             (diagnostic_view::LiveDisplayKind::NoValidatedReadings, "Não foram validadas leituras da ECU", "No validated ECU readings"),
@@ -3288,6 +3301,17 @@ struct EcuGroups {
 }
 
 impl EcuGroups {
+    fn add_live_read(&mut self, ui: &PreviewWindow, read: &LiveRead, preferences: UnitPreferences) {
+        let name = localized_live_pid_name(ui, read.pid);
+        for value in diagnostic_view::live_display_rows(read, preferences) {
+            let label = scan_measurement_label(ui, &name, &value.source);
+            let kind = scan_measurement_kind(value.kind);
+            let mut row = oem_profiles::measurement_row(kind, &label, &value.value, &value.unit);
+            row.payload = diagnostic_view::payload_text(value.payload).into();
+            self.add(&value.source, row);
+        }
+    }
+
     fn add_response_statuses(&mut self, report: &ScanReport) {
         if report.vin_status == Some(VinReadStatus::NoData) {
             self.general
@@ -3445,15 +3469,7 @@ fn render_vehicle_scan(
         );
     }
     for read in &report.live {
-        let name = localized_live_pid_name(ui, read.pid);
-        for value in diagnostic_view::live_display_rows(read, preferences) {
-            let label = scan_measurement_label(ui, &name, &value.source);
-            let kind = scan_measurement_kind(value.kind);
-            rows.add(
-                &value.source,
-                oem_profiles::measurement_row(kind, &label, &value.value, &value.unit),
-            );
-        }
+        rows.add_live_read(ui, read, preferences);
     }
     ui.set_vehicle_scan_status_key(match scan.state() {
         ScanState::Idle => VehicleScanStatus::None,
