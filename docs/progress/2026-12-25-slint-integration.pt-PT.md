@@ -147,3 +147,9 @@ Validação na main (seis fluxos por integração)
 ## F03.03 e F22.05 · IN_PROGRESS
 
 A [sessão](https://github.com/croquete1/obdium/pull/338) distingue ausência de dados, respostas inválidas e tempos limite. Após [perda de ligação](https://github.com/croquete1/obdium/pull/340), a indicação para voltar a ligar só aparece após o encerramento. Se o [envio exceder o tempo limite](https://github.com/croquete1/obdium/pull/341), o Slint indica que a entrega é incerta durante e após o encerramento. Os testes da janela bilingue e da sessão simulada verificam a mensagem e a ausência de novas tentativas. A validação física continua pendente.
+
+## F22.05–06 · Unidades personalizadas e estado dos comandos · IN_PROGRESS
+
+O [PR #349](https://github.com/croquete1/obdium/pull/349) acrescentou g/s, graus e contagem após as 26 opções originais. O construtor de PID personalizados preserva os 29 identificadores. Os símbolos apresentados não alteram os dados guardados. [Passaram os quatro fluxos na main](https://github.com/croquete1/obdium/pull/349#issuecomment-8075973931).
+
+A sessão simulada distingue uma resposta pendente (#347), uma tentativa de leitura sem pedido (#350) e um tempo limite na configuração da porta série (#342). A janela mantém a causa durante e após o encerramento nos dois idiomas. Estes testes não comprovam a compatibilidade física.
