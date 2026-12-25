@@ -324,6 +324,8 @@ export enum CleanupPhase { none, disconnecting, stopping, closed }
 
 export enum UnitStatus { unavailable, loaded, saved, invalid, unreadable, changed, failed }
 
+export enum DtcLookupStatus { idle, loading, invalid, context, found, missing, unavailable, unverified, expired }
+
 export enum ConsoleGate { idle, invalid, disconnected, busy, probe-required, unsupported, protocol, ready }
 
 export enum UiStatus {
@@ -886,6 +888,23 @@ export component PreviewWindow inherits Window {
     out property <int> live-trend-count: root.live-trends.length;
     out property <string> live-range-zero: root.live-trends.length > 0 ? chart-range(root.live-trends[0]) : "";
     out property <string> live-trend-zero: root.live-trends.length > 0 ? live-trend-summary(root.live-trends[0]) : "";
+    in-out property <string> dtc-search-input;
+    in property <DtcLookupStatus> dtc-lookup-status: DtcLookupStatus.idle;
+    in property <string> dtc-reference-code;
+    in property <string> dtc-reference-description;
+    in property <string> dtc-reference-revision;
+    out property <string> dtc-reference-text:
+        root.dtc-lookup-status == DtcLookupStatus.invalid ? @tr("Enter one five-character DTC, for example P0300.")
+        : root.dtc-lookup-status == DtcLookupStatus.context ? @tr("{} · Vehicle-specific information is required. No generic description was applied.", root.dtc-reference-code)
+        : root.dtc-lookup-status == DtcLookupStatus.loading ? @tr("Checking the local catalogue for {}…", root.dtc-reference-code)
+        : root.dtc-lookup-status == DtcLookupStatus.found ? @tr("{} · Local reference in English · code-descriptions.sqlite · SHA-256 {}", root.dtc-reference-code, root.dtc-reference-revision)
+        : root.dtc-lookup-status == DtcLookupStatus.missing ? @tr("{} has no entry in this local catalogue.", root.dtc-reference-code)
+        : root.dtc-lookup-status == DtcLookupStatus.unavailable ? @tr("The local DTC catalogue is unavailable.")
+        : root.dtc-lookup-status == DtcLookupStatus.unverified ? @tr("The local DTC catalogue could not be verified. No description was displayed.")
+        : root.dtc-lookup-status == DtcLookupStatus.expired ? @tr("The catalogue took too long to load. No result was applied.")
+        : "";
+    callback edit-dtc-search(string);
+    callback find-dtc();
     in property <bool> native-dtc-result-present: false;
     callback dtc-code-index(string) -> int;
     in-out property <int> dtc-selection;
@@ -2658,6 +2677,42 @@ export component PreviewWindow inherits Window {
                                 wrap: word-wrap;
                             }
                         }
+                        Rectangle { height: 1px; background: WorkbenchTheme.border; }
+                        Text { text: @tr("Offline DTC lookup"); color: WorkbenchTheme.foreground; font-weight: 600; wrap: word-wrap; }
+                        Text {
+                            text: @tr("This search does not query the vehicle. A description alone cannot identify a faulty part.");
+                            color: WorkbenchTheme.foreground;
+                            wrap: word-wrap;
+                        }
+                        ReadCodeField {
+                            caption: @tr("DTC to look up");
+                            active: root.workbench-page == 2;
+                            code <=> root.dtc-search-input;
+                            select-code(value) => { root.edit-dtc-search(value); }
+                        }
+                        Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("Look up DTC");
+                            enabled: root.workbench-page == 2 && root.dtc-search-input != "" && root.dtc-lookup-status != DtcLookupStatus.loading;
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.find-dtc(); }
+                        }
+                        if root.dtc-reference-text != "" : Text {
+                            text: root.dtc-reference-text;
+                            color: WorkbenchTheme.foreground;
+                            wrap: word-wrap;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                        }
+                        if root.dtc-lookup-status == DtcLookupStatus.found : Text {
+                            text: root.dtc-reference-description;
+                            color: WorkbenchTheme.foreground;
+                            wrap: word-wrap;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                        }
+                        Rectangle { height: 1px; background: WorkbenchTheme.border; }
                         Text { text: @tr("Emissions readiness"); color: WorkbenchTheme.foreground; font-weight: 600; wrap: word-wrap; }
                         Button {
                             preferred-height: WorkbenchTheme.control-height;

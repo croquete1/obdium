@@ -28,7 +28,6 @@ window.connectionConfig = {
 };
 
 // Personal settings
-let hideVin = false;
 let deleteLogsOnExit = false;
 let autoCheckCodes = false;
 let autoSaveCodes = false;
