@@ -1288,12 +1288,6 @@ msgstr "relação"
 msgid "mg/stroke"
 msgstr "mg/curso"
 
-msgid "mins"
-msgstr "min"
-
-msgid "Kg/s"
-msgstr "kg/s"
-
 msgid "CAN 11-bit 500 kbit/s"
 msgstr "CAN 11 bits 500 kbit/s"
 
