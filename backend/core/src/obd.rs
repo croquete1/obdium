@@ -1462,6 +1462,26 @@ impl OBD {
             .map_err(|_| Error::InvalidResponse)
     }
 
+    fn request_pid00_reply(&mut self) -> Result<String, Error> {
+        self.send_command(&mut Command::new_pid(b"0100"))?;
+        let raw = self.read_until(b'>')?;
+        // Only a standalone status after optional search progress means absence.
+        // Leave mixed replies intact for the protocol-specific frame validators.
+        let mut lines = raw
+            .split(['\r', '\n'])
+            .map(str::trim_ascii)
+            .filter(|line| !line.is_empty())
+            .skip_while(|line| line.eq_ignore_ascii_case("SEARCHING..."));
+        if lines
+            .next()
+            .is_some_and(crate::response::is_explicit_no_data)
+            && lines.next().is_none()
+        {
+            return Err(Error::NoData);
+        }
+        Ok(raw)
+    }
+
     /// Read-only CAN probe, using the standard supported-PID request.
     /// A successful result correlates ECU response framing with the adapter report.
     /// The nominal bus speed is reported by the adapter, not measured independently.
@@ -1483,8 +1503,7 @@ impl OBD {
         {
             return Err(Error::InvalidResponse);
         }
-        self.send_command(&mut Command::new_pid(b"0100"))?;
-        let raw = self.read_until(b'>')?;
+        let raw = self.request_pid00_reply()?;
         let probes = parse_can_probes(&raw).map_err(|_| Error::InvalidResponse)?;
         let report = self.get_reported_protocol()?;
         let protocol =
@@ -1508,8 +1527,7 @@ impl OBD {
             return Err(Error::InvalidResponse);
         }
 
-        self.send_command(&mut Command::new_pid(b"0100"))?;
-        let raw = self.read_until(b'>')?;
+        let raw = self.request_pid00_reply()?;
         // Validate all ECU frames before requesting adapter configuration.
         let expected = ReportedProtocol {
             automatic: false,
@@ -1526,8 +1544,7 @@ impl OBD {
         if self.replay_requests || self.protocol != 0 {
             return Err(Error::InvalidResponse);
         }
-        self.send_command(&mut Command::new_pid(b"0100"))?;
-        let raw = self.read_until(b'>')?;
+        let raw = self.request_pid00_reply()?;
         if !has_supported_probe_reply(&raw) {
             return Err(Error::InvalidResponse);
         }
@@ -2358,11 +2375,50 @@ mod serial_prompt_tests {
             scripted_replies: VecDeque::from([b"NO DATA\r>".to_vec()]),
             ..Default::default()
         });
-        assert!(matches!(
-            obd.probe_can_protocol(),
-            Err(Error::InvalidResponse)
-        ));
+        assert!(matches!(obd.probe_can_protocol(), Err(Error::NoData)));
         assert_eq!(state.lock().unwrap().written, b"0100\r");
+    }
+
+    #[test]
+    fn pid00_absence_stops_all_probe_paths_before_protocol_report() {
+        for protocol in [0, 3, 6] {
+            for reply in ["NO DATA\r>", "SEARCHING...\r\nnodata\r>"] {
+                let (mut obd, state) = dtc_fixture(reply.as_bytes());
+                obd.protocol = protocol;
+                assert!(
+                    matches!(
+                        obd.collect_pid_inventory(),
+                        Err(crate::pid_collection::CollectionError::Initial(
+                            Error::NoData
+                        ))
+                    ),
+                    "{protocol} {reply:?}"
+                );
+                assert!(obd.is_connected());
+                assert!(obd.current_pid00().is_none());
+                assert_eq!(state.lock().unwrap().written, b"0100\r");
+            }
+        }
+    }
+
+    #[test]
+    fn pid00_mixed_or_repeated_absence_is_malformed() {
+        for protocol in [0, 3, 6] {
+            for reply in [
+                "NO DATA\rSEARCHING...\r>",
+                "NO DATA\rNO DATA\r>",
+                "7E8 06 41 00 00 00 00 00\rNO DATA\r>",
+                "NO DATA\r?\r>",
+            ] {
+                let (mut obd, state) = dtc_fixture(reply.as_bytes());
+                obd.protocol = protocol;
+                assert!(
+                    matches!(obd.probe_pid00_inventory(), Err(Error::InvalidResponse)),
+                    "{protocol} {reply:?}"
+                );
+                assert_eq!(state.lock().unwrap().written, b"0100\r");
+            }
+        }
     }
 
     fn monitor_status_obd(reply: &[u8]) -> (OBD, Arc<Mutex<FixtureState>>) {
@@ -2616,7 +2672,7 @@ mod serial_prompt_tests {
     #[test]
     fn invalid_legacy_frames_do_not_trigger_adapter_report() {
         for reply in [
-            b"NO DATA\r>".as_slice(),
+            b"\r>".as_slice(),
             b"48 6B 10 41 00 00 00 00 00 05\r>",
             b"48 6B 10 41 00 00 00 00 00 04\rNO DATA\r>",
         ] {
@@ -2720,7 +2776,7 @@ mod serial_prompt_tests {
     #[test]
     fn automatic_probe_rejects_invalid_or_mixed_reply_before_adapter_report() {
         for reply in [
-            b"NO DATA\r>".as_slice(),
+            b"\r>".as_slice(),
             b"48 6B 10 41 00 00 00 00 00 05\r>",
             b"7E8 06 41 00 FF FF FF FF\r48 6B 10 41 00 00 00 00 00 04\r>",
             b"7E8 06 41 00 FF FF FF FF\r7E8 06 41 00 00 00 00 00\r>",
@@ -3176,7 +3232,7 @@ mod serial_prompt_tests {
             .unwrap()
             .scripted_replies
             .push_back(b"NO DATA\r>".to_vec());
-        assert!(obd.refresh_current_pid00().is_err());
+        assert!(matches!(obd.refresh_current_pid00(), Err(Error::NoData)));
         assert!(obd.current_pid00().is_none());
         assert_eq!(state.lock().unwrap().written, b"0100\rAT DPN\r0100\r");
     }
