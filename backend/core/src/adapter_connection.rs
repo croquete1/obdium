@@ -621,6 +621,46 @@ mod tests {
     }
 
     #[test]
+    fn failed_native_reprobe_drops_previous_sources_without_disconnecting() {
+        let mut adapter = NativeAdapter::new();
+        let writes = adapter.obd.attach_scripted_port(&[
+            b"7E8 06 41 00 80 10 00 00\r>",
+            b"A6\r>",
+            b"NO DATA\r>",
+            b"7E8 06 41 00 80 10 00 00\r>",
+            b"A6\r>",
+            b"7E9 06 41 00 80 10 00 00\r>",
+            b"NO DATA\r>",
+            b"7E9 06 41 00 80 10 00 00\r>",
+            b"A6\r>",
+            b"7E9 04 41 0C 0F A0\r>",
+        ]);
+        // Start each failure (missing bitmap, missing protocol) with a valid probe.
+        for _ in 0..2 {
+            adapter.probe_capabilities().unwrap();
+            assert!(matches!(
+                adapter.probe_capabilities(),
+                Err(NativeReadError::Transport(Error::NoData))
+            ));
+            assert!(adapter.is_adapter_configured());
+            assert!(matches!(
+                adapter.read_can_live(LivePid::EngineSpeed),
+                Err(NativeReadError::ProbeRequired)
+            ));
+        }
+        adapter.probe_capabilities().unwrap();
+        let live = adapter.read_can_live(LivePid::EngineSpeed).unwrap();
+        assert_eq!(live.readings.len(), 1);
+        assert_eq!(live.readings[0].source, EcuSource::Can11(0x7E9));
+        assert_eq!(live.readings[0].value.value, 1000.0);
+        assert!(live.missing_sources.is_empty());
+        assert_eq!(
+            writes(),
+            b"ATZ\rATE0\rATL0\rATH1\rATSP0\r0100\rAT DPN\r0100\r0100\rAT DPN\r0100\rAT DPN\r0100\rAT DPN\r010C\r"
+        );
+    }
+
+    #[test]
     fn native_probe_expires_across_100_resets_with_the_same_ecu_address() {
         let mut adapter = NativeAdapter::new();
         for cycle in 0..100 {
