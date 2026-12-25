@@ -3833,6 +3833,17 @@ fn verify_recording_code_selection(ui: &PreviewWindow) -> io::Result<()> {
 }
 
 fn verify_recorded_fault_translations(ui: &PreviewWindow) -> io::Result<()> {
+    let entries: Vec<recording::RecordingEntry> = serde_json::from_str(
+        r#"[
+        {"request":"02020A","request_type":"Arbitrary","response":"02020A\r7E8 05 42 02 0A 03 00\rBUFFER FULL>"},
+        {"request":"020C01","request_type":"Arbitrary","response":"UNABLE TO CONNECT\r>"},
+        {"request":"020200","request_type":"Arbitrary","response":"LV RESET\r>"}
+    ]"#,
+    ).map_err(io::Error::other)?;
+    let (frames, limited) = recording::recorded_frames(&entries);
+    if limited || frames.len() != 3 {
+        return Err(io::Error::other("Recorded fault rows missing"));
+    }
     let cases = [
         (ReplayError::AdapterFailure(AdapterFailureKind::BusBusy), "BUS BUSY", "A gravação indica que o barramento do veículo estava ocupado (BUS BUSY)."),
         (ReplayError::AdapterFailure(AdapterFailureKind::BusError), "BUS ERROR", "A gravação indica uma falha no barramento do veículo (BUS ERROR)."),
@@ -3845,6 +3856,32 @@ fn verify_recorded_fault_translations(ui: &PreviewWindow) -> io::Result<()> {
     ];
     for language in [UiLanguage::PortuguesePortugal, UiLanguage::English] {
         apply_ui_language(ui, language).map_err(io::Error::other)?;
+        let labels = match language {
+            UiLanguage::PortuguesePortugal => [
+                "Registo 1 · Quadro 0x0A · ",
+                "Registo 2 · Quadro 0x01 · ",
+                "Registo 3 · Quadro 0x00 · ",
+            ],
+            UiLanguage::English => [
+                "Entry 1 · Frame 0x0A · ",
+                "Entry 2 · Frame 0x01 · ",
+                "Entry 3 · Frame 0x00 · ",
+            ],
+        };
+        let faults = [
+            UiStatus::RecordingReplayBufferFull,
+            UiStatus::RecordingReplayProtocolUnavailable,
+            UiStatus::RecordingReplayAdapterReset,
+        ];
+        for ((frame, label), fault) in frames.iter().zip(labels).zip(faults) {
+            ui.set_recording_replay_status_key(fault);
+            let expected = format!("{label}{}", ui.get_recording_replay_status());
+            if ui.invoke_recorded_frame_text(frame.clone()) != expected.as_str() {
+                return Err(io::Error::other(
+                    "Recorded frame lost its adapter status or frame index",
+                ));
+            }
+        }
         for (error, code, translated) in cases {
             ui.set_recording_replay_status_key(replay_error_status(error));
             let message = ui.get_recording_replay_status();

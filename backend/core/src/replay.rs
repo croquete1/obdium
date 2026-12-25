@@ -81,10 +81,6 @@ impl ReplayEntry {
         if body.is_empty() && !self.response.is_empty() {
             return Err(ReplayError::InvalidResponse);
         }
-        // A prompt attached to a status can hide it from the initial line check.
-        if self.response.trim_ascii_end().ends_with('>') {
-            check_recorded_adapter(body)?;
-        }
         Ok(body)
     }
 
@@ -619,7 +615,14 @@ fn build_replay_snapshot(parsed: RecordingReadResult) -> Result<ReplaySnapshot, 
 }
 
 fn check_recorded_adapter(recorded_response: &str) -> Result<(), ReplayError> {
-    if let Some(error) = adapter_reply_error(recorded_response) {
+    // Classify all fault lines together so a final reset still takes precedence.
+    // Keep malformed envelopes intact for the strict recording decoder.
+    let response = recorded_response
+        .trim_end_matches([' ', '\t', '\r', '\n'])
+        .strip_suffix('>')
+        .filter(|text| !text.contains('>') && text.bytes().all(is_elm_text_byte))
+        .unwrap_or(recorded_response);
+    if let Some(error) = adapter_reply_error(response) {
         if matches!(error, crate::Error::VehicleProtocolUnavailable) {
             return Err(ReplayError::ProtocolUnavailable);
         }
@@ -2576,6 +2579,27 @@ mod tests {
         ));
 
         std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn terminal_prompt_does_not_hide_recorded_faults_or_reset_priority() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request":"010C","response":"010C\rUNABLE TO CONNECT>"},
+            {"request":"010C","response":"BUFFER FULL\rLV RESET>\r\n"},
+            {"request":"010C","response":"UNABLE TO CONNECT>>"},
+            {"request":"010C","response":"7E8 04 41 0C 00 04>"},
+        ]));
+        let mut next = || obd.next_ordered_live_read(LivePid::EngineSpeed);
+        assert!(matches!(next(), Err(ReplayError::ProtocolUnavailable)));
+        assert!(matches!(
+            next(),
+            Err(ReplayError::AdapterFailure(
+                crate::AdapterFailureKind::Reset
+            ))
+        ));
+        assert!(matches!(next(), Err(ReplayError::InvalidResponse)));
+        assert_eq!(next().unwrap().entry, 4);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

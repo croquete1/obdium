@@ -1552,3 +1552,6 @@ msgstr "Só bytes originais"
 
 msgid "Entry {} · Frame 0x{} · Adapter reported NO DATA"
 msgstr "Registo {} · Quadro 0x{} · O adaptador indicou NO DATA"
+
+msgid "Entry {} · Frame 0x{} · {}"
+msgstr "Registo {} · Quadro 0x{} · {}"

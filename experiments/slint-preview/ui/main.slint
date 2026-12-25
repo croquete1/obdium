@@ -298,29 +298,6 @@ export struct PreferenceSummary {
     flow-rate: string,
 }
 
-export struct RecordedFrame {
-    payload: string,
-    alternate-value: string,
-    alternate-unit: string,
-    pid: CapabilityPidName,
-    value: string,
-    unit: string,
-    empty-response: bool,
-    no-data: bool,
-    entry: string,
-    frame: string,
-    source: string,
-    code: string,
-}
-export enum ReplayKind { empty, no-data, measurement, negative, scale-required }
-export struct ReplayRow {
-    sample: RecordedFrame,
-    kind: ReplayKind,
-    payload: string,
-    nrc: string,
-}
-
-
 export struct OemRow {
     payload: string,
     kind: OemRowKind,
@@ -477,6 +454,29 @@ export enum UiStatus {
     language-saved-locale-unavailable,
 }
 
+export struct RecordedFrame {
+    fault: UiStatus,
+    payload: string,
+    alternate-value: string,
+    alternate-unit: string,
+    pid: CapabilityPidName,
+    value: string,
+    unit: string,
+    empty-response: bool,
+    no-data: bool,
+    entry: string,
+    frame: string,
+    source: string,
+    code: string,
+}
+export enum ReplayKind { empty, no-data, measurement, negative, scale-required }
+export struct ReplayRow {
+    sample: RecordedFrame,
+    kind: ReplayKind,
+    payload: string,
+    nrc: string,
+}
+
 component DtcCodeField inherits VerticalLayout {
     in property <string> caption;
     in property <string> error-message;
@@ -614,6 +614,9 @@ export component PreviewWindow inherits Window {
         return root.measurement-text(row.value, root.language-index) + " " + root.unit-text(row.unit);
     }
     public pure function recorded-frame-text(row: RecordedFrame) -> string {
+        if row.fault != UiStatus.none {
+            return @tr("Entry {} · Frame 0x{} · {}", row.entry, row.frame, root.recording-replay-status-text(row.fault));
+        }
         if row.no-data { return @tr("Entry {} · Frame 0x{} · Adapter reported NO DATA", row.entry, row.frame); }
         if row.empty-response { return @tr("Entry {} · Frame 0x{} · Empty recorded response", row.entry, row.frame); }
         if row.source == "" { return @tr("Entry {}: unverified freeze-frame request or reply", row.entry); }
