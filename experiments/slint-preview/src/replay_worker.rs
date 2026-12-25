@@ -1,3 +1,4 @@
+use obdium::dtc_transaction::DtcService;
 use obdium::live_data::LivePid;
 use obdium::{replay::RecordedLiveRead, ReplayError, ReplaySummary, OBD};
 use std::io;
@@ -6,6 +7,7 @@ use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 use std::thread::{self, JoinHandle};
 
 enum ReplayRequest {
+    Dtcs(DtcService),
     Monitor(crate::monitor::Query),
     Next(LivePid),
 }
@@ -32,6 +34,10 @@ impl LoadedReplay {
 }
 
 pub(crate) enum ReplayEvent {
+    Dtcs(
+        DtcService,
+        Result<obdium::replay::RecordedDtcRead, ReplayError>,
+    ),
     Monitor(crate::monitor::Query, crate::monitor::Results),
     Ready(Result<LoadedReplay, ReplayError>),
     Response {
@@ -73,6 +79,9 @@ impl ReplayWorker {
 
                 while let Ok(request) = command_receiver.recv() {
                     let event = match request {
+                        ReplayRequest::Dtcs(service) => {
+                            ReplayEvent::Dtcs(service, core.next_ordered_dtc_read(service))
+                        }
                         ReplayRequest::Next(pid) => ReplayEvent::Response {
                             pid,
                             result: core.next_ordered_live_read(pid),
@@ -95,6 +104,10 @@ impl ReplayWorker {
             pending: false,
             unavailable: false,
         })
+    }
+
+    pub(crate) fn submit_dtcs(&mut self, service: DtcService) -> Result<(), ReplaySubmitError> {
+        self.submit(ReplayRequest::Dtcs(service))
     }
 
     pub(crate) fn submit_next(&mut self, pid: LivePid) -> Result<(), ReplaySubmitError> {
@@ -141,7 +154,9 @@ impl ReplayWorker {
         match event {
             ReplayEvent::Ready(Ok(_)) => self.ready = true,
             ReplayEvent::Ready(Err(_)) => self.unavailable = true,
-            ReplayEvent::Response { .. } | ReplayEvent::Monitor(..) => self.pending = false,
+            ReplayEvent::Dtcs(..) | ReplayEvent::Response { .. } | ReplayEvent::Monitor(..) => {
+                self.pending = false
+            }
             ReplayEvent::Unavailable => self.unavailable = true,
         }
     }
@@ -196,6 +211,36 @@ mod tests {
     }
 
     #[test]
+    fn dtc_replay_is_single_flight_and_independent_of_live_pid_reads() {
+        let file = TemporaryRecording::new(
+            br#"[
+        {"request":"010C","response":"41 0C 1A F8\r"},
+        {"request":"07","request_type":"ServiceQuery","response":"7E8 04 47 01 03 00"}]"#,
+        );
+        let mut worker = ReplayWorker::spawn(file.0.clone()).unwrap();
+        assert!(matches!(receive(&mut worker), ReplayEvent::Ready(Ok(_))));
+        worker.submit_dtcs(DtcService::Pending).unwrap();
+        assert!(!worker.can_replace());
+        assert_eq!(
+            worker.submit_next(LivePid::EngineSpeed),
+            Err(ReplaySubmitError::Busy)
+        );
+        assert!(
+            matches!(receive(&mut worker), ReplayEvent::Dtcs(DtcService::Pending, Ok(read)) if read.entry == 2)
+        );
+        assert!(worker.can_replace());
+        worker.submit_next(LivePid::EngineSpeed).unwrap();
+        assert!(
+            matches!(receive(&mut worker), ReplayEvent::Response {result: Ok(read), ..} if read.entry == 1)
+        );
+        worker.submit_dtcs(DtcService::Pending).unwrap();
+        assert!(matches!(
+            receive(&mut worker),
+            ReplayEvent::Dtcs(_, Err(ReplayError::EndOfRequestStream))
+        ));
+    }
+
+    #[test]
     fn incomplete_snapshot_rejects_even_a_contiguous_monitor_prefix() {
         let file = TemporaryRecording::new(
             br#"{"request":"0600","request_type":"Arbitrary","response":"7E8 06 46 00 80 00 00 00"}
@@ -206,6 +251,11 @@ mod tests {
         assert!(
             matches!(receive(&mut worker), ReplayEvent::Ready(Ok(data)) if data.summary.incomplete_final_entry && data.entries.is_none() && data.monitors.text.is_empty())
         );
+        worker.submit_dtcs(DtcService::Confirmed).unwrap();
+        assert!(matches!(
+            receive(&mut worker),
+            ReplayEvent::Dtcs(_, Err(ReplayError::InvalidRecording))
+        ));
         worker
             .submit_monitor(crate::monitor::Query::parse("1", "01").unwrap())
             .unwrap();

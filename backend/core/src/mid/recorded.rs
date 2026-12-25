@@ -37,23 +37,9 @@ fn reply(entry: &ReplayEntry, mid: u8) -> Result<&str, RecordedMonitorError> {
     if raw.len() > MAX_ADAPTER_REPLY_BYTES {
         return Err(RecordedMonitorError::ReplyTooLarge);
     }
-    if !raw
-        .bytes()
-        .all(|b| b.is_ascii_graphic() || matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
-    {
-        return Err(RecordedMonitorError::InvalidEnvelope);
-    }
-    let text = raw.trim_ascii();
-    let text = text.strip_suffix('>').unwrap_or(text).trim_ascii_end();
-    if text.contains('>') {
-        return Err(RecordedMonitorError::InvalidEnvelope);
-    }
-    let (first, rest) = text.split_once(['\r', '\n']).unwrap_or((text, ""));
-    let body = if first.trim_ascii_end().eq_ignore_ascii_case(&entry.request) {
-        rest.trim_ascii()
-    } else {
-        text
-    };
+    let body = entry
+        .elm_body()
+        .ok_or(RecordedMonitorError::InvalidEnvelope)?;
     if body.is_empty() {
         return Err(RecordedMonitorError::EmptyResponse);
     }
