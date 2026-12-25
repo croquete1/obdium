@@ -4,6 +4,8 @@
 
 ## Slint records
 
+- [F22 — Slint integration and open acceptance criteria](2026-12-25-slint-integration.md)
+
 - [Accessible Slint landmarks — started 2026-12-02, updated 2026-12-03](2026-12-02-slint-accessibility-landmarks.en.md)
 - [F22.05 — User-defined Mode 22 read](2026-12-02-slint-custom-pid-read.en.md)
 - [Negative DTC response in the Slint session (#122) — 2026-12-02](2026-12-02-slint-dtc-nrc-122.en.md)
