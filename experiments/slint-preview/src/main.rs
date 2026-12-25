@@ -1392,6 +1392,10 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
         if ui.get_native_status().as_str() != format!("CAN 7E8 respondeu negativamente ao serviço DTC 0x03 (NRC 0x78). Não há resultados DTC atuais. Não há nova tentativa automática. {suffix}") {
             return Err(io::Error::other("PT-PT DTC negative response smoke failed"));
         }
+        ui.set_native_status_key(UiStatus::NativeCustomPidPending);
+        if ui.get_native_status().as_str() != format!("CAN 7E8 indicou uma resposta pendente no modo 22 (NRC 0x78). Não foi recebida uma resposta final. {suffix}") {
+            return Err(io::Error::other("PT-PT pending Mode 22 response smoke failed"));
+        }
         ui.set_native_status_key(UiStatus::NativeFailureNegativeResponse);
     }
     ui.set_native_status_key(UiStatus::NativeFailureDisconnected);
@@ -1516,6 +1520,10 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
         ui.set_native_status_key(UiStatus::NativeDtcNegativeResponse);
         if ui.get_native_status().as_str() != format!("CAN 7E8 returned a negative response for DTC service 0x03 (NRC 0x78). No DTC result is current. No automatic retry. {suffix}") {
             return Err(io::Error::other("English DTC negative response smoke failed"));
+        }
+        ui.set_native_status_key(UiStatus::NativeCustomPidPending);
+        if ui.get_native_status().as_str() != format!("CAN 7E8 reported a pending Mode 22 response (NRC 0x78). No final reply was received. {suffix}") {
+            return Err(io::Error::other("English pending Mode 22 response smoke failed"));
         }
         ui.set_native_status_key(UiStatus::NativeFailureNegativeResponse);
     }
@@ -2706,6 +2714,13 @@ mod localization_tests {
         assert_eq!(code, "0x78");
         assert_eq!(service, "0x07");
 
+        let (status, source, code, expected) = super::native_failure_status(
+            DiagnosticSessionFailure::CustomPidPending(EcuSource::Can29(0x18DAF110)),
+        );
+        assert_eq!(status, UiStatus::NativeCustomPidPending);
+        assert_eq!(source, "CAN 18DAF110");
+        assert!(code.is_empty() && expected.is_empty());
+
         let (status, source, code, expected) =
             super::native_failure_status(DiagnosticSessionFailure::NoData);
         assert_eq!(status, UiStatus::NativeFailureNoData);
@@ -3164,6 +3179,10 @@ fn native_failure_status(failure: DiagnosticSessionFailure) -> (UiStatus, String
             code_text = format!("0x{actual:02X}");
             expected_text = format!("0x{expected:02X}");
             UiStatus::NativeFailureUnexpectedService
+        }
+        DiagnosticSessionFailure::CustomPidPending(source) => {
+            source_text = diagnostic_view::source_text(source);
+            UiStatus::NativeCustomPidPending
         }
         DiagnosticSessionFailure::InvalidPayload(source) => {
             source_text = diagnostic_view::source_text(source);
