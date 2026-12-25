@@ -153,6 +153,7 @@ export enum ReadinessMonitorCompleteness {
 }
 
 struct ReadinessResultRow {
+    payload: string,
     source: string,
     dtc-count: string,
     mil-on: bool,
@@ -1028,15 +1029,16 @@ export component PreviewWindow inherits Window {
         }
         if (row.kind == ReadinessDisplayKind.ecu-summary) {
             return @tr(
-                "{}: MIL {}; reported DTC count {}",
+                "{}: MIL {}; reported DTC count {} · Raw bytes {}",
                 root.source-text(row.source),
                 row.mil-on ? @tr("ON") : @tr("OFF"),
-                row.dtc-count
+                row.dtc-count, row.payload
             );
         }
         if (row.kind == ReadinessDisplayKind.monitor) {
             return @tr(
-                "{}: {}, {}",
+                "{} · {}: {}, {}",
+                root.source-text(row.source),
                 readiness-monitor-name-text(row.monitor),
                 readiness-availability-text(row.availability),
                 readiness-completeness-text(row.completeness)
