@@ -1,6 +1,7 @@
 mod console;
 mod diagnostic_view;
 mod display_preferences;
+mod dtc_lookup;
 mod monitor;
 mod oem_profiles;
 mod ports;
@@ -5143,6 +5144,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let core = OBD::new_with_runtime_paths(runtime_paths.clone());
     ui.set_core_status_key(core_status(&core));
+    let dtc_lookup = dtc_lookup::configure(&ui, runtime_paths.clone());
     let state = Rc::new(RefCell::new(PreviewSession::default()));
     let (worker, thread) = DemoWorker::spawn()?;
     // Explicitly close both channels after the event loop, even if the UI
@@ -5219,6 +5221,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "Native desktop migration preview",
             "Language",
         )?;
+        for language in [UiLanguage::PortuguesePortugal, UiLanguage::English] {
+            apply_ui_language(&ui, language).map_err(io::Error::other)?;
+            dtc_lookup::verify_window(&ui, language, &dtc_lookup, &runtime_paths)?;
+        }
         verify_manual_selection(&ui)?;
         verify_protocol_translations(&ui)?;
         vin_view::verify_window(&ui)?;
@@ -6234,6 +6240,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let Some(ui) = weak.upgrade() else {
             return;
         };
+        dtc_lookup.borrow_mut().refresh(&ui, Instant::now());
         let mut scan_changed = false;
         {
             let mut pending = timer_scan.borrow_mut();

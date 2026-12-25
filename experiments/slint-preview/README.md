@@ -12,7 +12,15 @@ From this directory:
     cargo build --release --locked
     cargo run --locked
 
-The `--smoke-test` window path does not enumerate hardware, open file dialogs, or read/write preference and recording files. It checks localized recording labels with synthetic counts only. No measured startup, CPU or memory claim. Do not distribute this experiment.
+The `--smoke-test` window path does not enumerate hardware, open file dialogs, or read/write preference and recording files. It checks localized recording labels with synthetic counts and looks up synthetic codes in the packaged DTC resource. No measured startup, CPU or memory claim. Do not distribute this experiment.
+
+## Offline DTC reference — F22.05 / #358
+
+Open **Diagnostics** with **Ctrl+2**. Enter a five-character DTC and choose **Look up DTC**. The first request loads the bundled `code-descriptions.sqlite` in a background reader. The reference stays separate from live and recorded results, makes no vehicle request and retains no search history on disk. Editing removes the old result. A definition alone cannot establish that a component is faulty.
+
+Only the classic two-byte P0, P2, B0, C0 and U0 ranges are eligible. The lookup conservatively defers mixed ranges such as P3 to verified vehicle-specific information. See [NHTSA §10.2.1](https://www.nhtsa.gov/sites/nhtsa.gov/files/documents/13497a_812574_hydraulicbrakingsystem.pdf#page=118) and the [Maryland DTC decoding chart](https://mde.maryland.gov/programs/air/MobileSources/Documents/dtc_decoding.pdf#page=2). The zero word is not a DTC observation. The index covers 1,968 entries in the existing resource. A missing entry says nothing about whether a code exists on a particular vehicle.
+
+The English text comes from the existing offline resource and is labelled in both UI languages. The revision is the first 12 hexadecimal characters of its verified SHA-256. A changed, unverifiable or unavailable resource produces a separate error. When changing the catalogue, review provenance and redistribution rights before updating the file and row fingerprints. No external catalogue is downloaded.
 
 ## Legacy preference migration — F22.06
 
