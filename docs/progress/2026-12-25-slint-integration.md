@@ -90,3 +90,24 @@ Read readiness twice. Entry 4 shows both ECUs. ECU `7E8` reports MIL on and two 
 Windows and Linux checks on `main` after merging recorded DTCs, live readiness and recorded readiness, respectively. Human accessibility review and physical validation remain pending.
 
 [#317 · 12ab252d · 6/6](https://github.com/croquete1/obdium/pull/317#issuecomment-8058321425) · [#318 · f2a4bdf3 · 4/4](https://github.com/croquete1/obdium/pull/318#issuecomment-8058655634) · [#319 · ce590895 · 6/6](https://github.com/croquete1/obdium/pull/319#issuecomment-8059136202)
+
+## Select by code without an adapter
+
+**IN_PROGRESS** · F22.05–06 and F11.04
+
+1. Append the line below to `diagnostico.jsonl` and import the file again.
+2. Enter `010C` in the Mode 01 field. The selection changes to “Engine speed”. Entry 6 should show `1726 RPM` from ECU `7E8` only after you press “Read next recorded response”.
+3. Enter `0a` in the DTC field and press “Read next recorded DTC response”. Entry 3 shows `P0300`. Use `03` for confirmed codes and `07` for pending codes.
+4. Enter `03 04` or `04`. The selection clears and the read button becomes unavailable. Close the recording and verify that the fields clear.
+
+```jsonl
+{"request":"010C","request_type":"PIDCommand","response":"7E8 04 41 0C 1A F8"}
+```
+
+Replay accepts `0104`, `0105`, `010C`, `010D`, `010F` and `0111`. Live reads depend on session capabilities. The selectors cannot run arbitrary commands. Terminal parity remains partial.
+
+In the demo, invalid RPM values appear as “Invalid measurement” without a sample identifier. Zero remains valid.
+
+Checks on `main` after merging the RPM fix, recorded PID selection and DTC service selection, respectively.
+
+[#321 · fec052f6 · 6/6](https://github.com/croquete1/obdium/pull/321#issuecomment-8068458932) · [#322 · bb9e0dce · 4/4](https://github.com/croquete1/obdium/pull/322#issuecomment-8068643926) · [#323 · 86ce577b · 6/6](https://github.com/croquete1/obdium/pull/323#issuecomment-8069008965)
