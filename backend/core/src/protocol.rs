@@ -279,22 +279,24 @@ pub fn parse_can_probes(reply: &str) -> Result<Vec<CanProbe>, ProtocolError> {
         if !identifier.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(ProtocolError::Malformed);
         }
-        let mut id = u32::from_str_radix(identifier, 16).map_err(|_| ProtocolError::Malformed)?;
-        let current_width = match identifier.len() {
-            3 if CAN_11_RESPONSE_IDS.contains(&id) => 11,
-            8 if CAN_29_RESPONSE_IDS.contains(&id) => 29,
-            2 if id == 0x18 => {
-                for _ in 0..3 {
-                    let token = tokens.next().ok_or(ProtocolError::Malformed)?;
-                    id = (id << 8) | u32::from(parse_hex_byte(token)?);
-                }
-                if !CAN_29_RESPONSE_IDS.contains(&id) {
-                    return Err(ProtocolError::Malformed);
-                }
-                29
+        let (id, current_width) = match identifier.len() {
+            2 => (
+                crate::isotp::split_extended_id(identifier, &mut tokens)
+                    .ok_or(ProtocolError::Malformed)?,
+                29,
+            ),
+            3 | 8 => {
+                let id =
+                    u32::from_str_radix(identifier, 16).map_err(|_| ProtocolError::Malformed)?;
+                (id, if identifier.len() == 3 { 11 } else { 29 })
             }
             _ => return Err(ProtocolError::Malformed),
         };
+        if (current_width == 11 && !CAN_11_RESPONSE_IDS.contains(&id))
+            || (current_width == 29 && !CAN_29_RESPONSE_IDS.contains(&id))
+        {
+            return Err(ProtocolError::Malformed);
+        }
         if width.is_some_and(|previous| previous != current_width) {
             return Err(ProtocolError::Malformed);
         }

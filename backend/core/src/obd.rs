@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use thiserror::Error;
 
 use crate::cmd::Command;
-use crate::isotp::{parse_elm_classic_can_reply, CanId};
+use crate::isotp::CanId;
 use crate::pid_support::{EcuSource, Pid00Inventory};
 use crate::protocol::{
     confirm_automatic_probe, confirm_legacy_probe, correlate_can_probes, has_supported_probe_reply,
@@ -24,7 +24,7 @@ use crate::response::Response;
 use crate::runtime_paths::RuntimePaths;
 use crate::scalar::{Scalar, Unit, UnitPreferences};
 use crate::vin::VIN;
-use crate::vin_transaction::{decode_vin_payload, VinTransactionError};
+use crate::vin_transaction::{decode_vin_payload, parse_vin_replies, VinTransactionError};
 use crate::MODE22_PIDS_DB_PATH;
 
 #[derive(Debug)]
@@ -1376,7 +1376,8 @@ impl OBD {
         self.send_command(&mut Command::new_pid(b"0902"))?;
         let raw = self.read_until(b'>')?;
         let data = diagnostic_reply_data(&raw)?;
-        let replies = parse_elm_classic_can_reply(&data).map_err(|_| Error::InvalidResponse)?;
+        let replies = parse_vin_replies(&data, expected_width == Some(29))
+            .map_err(|_| Error::InvalidResponse)?;
         let [reply] = replies.as_slice() else {
             return Err(Error::InvalidResponse);
         };
@@ -4954,7 +4955,7 @@ mod serial_prompt_tests {
                 ),
             ),
         ] {
-            let (mut obd, state) = dtc_fixture(raw.as_bytes());
+            let (mut obd, state) = single_reply_obd(raw.as_bytes());
             assert!(
                 matches!(obd.get_vin_checked(), Err(Error::InvalidResponse)),
                 "{case}"
@@ -4968,6 +4969,10 @@ mod serial_prompt_tests {
     fn checked_vin_correlates_can_width_with_selection() {
         for (protocol, header, valid) in [
             (0, "18DAF110", true),
+            (0, "18 DA F1 10", false),
+            (7, "18 DA F1 10", true),
+            (9, "18 DA F1 10", true),
+            (6, "18 DA F1 10", false),
             (6, "7E8", true),
             (7, "18DAF110", true),
             (8, "7EF", true),
@@ -4977,7 +4982,7 @@ mod serial_prompt_tests {
             (7, "18DA10F1", false),
         ] {
             let raw = SYNTHETIC_VIN_REPLY.replace("7E8", header);
-            let (mut obd, state) = dtc_fixture(raw.as_bytes());
+            let (mut obd, state) = single_reply_obd(raw.as_bytes());
             obd.protocol = protocol;
             let result = obd.get_vin_checked();
             if valid {
@@ -4992,7 +4997,7 @@ mod serial_prompt_tests {
     #[test]
     fn checked_vin_refuses_non_can_before_dispatch() {
         for protocol in 1..=5 {
-            let (mut obd, state) = dtc_fixture(SYNTHETIC_VIN_REPLY.as_bytes());
+            let (mut obd, state) = single_reply_obd(SYNTHETIC_VIN_REPLY.as_bytes());
             obd.protocol = protocol;
             assert!(matches!(
                 obd.get_vin_checked(),
@@ -5006,7 +5011,7 @@ mod serial_prompt_tests {
     fn checked_vin_correlates_negative_replies_without_retry() {
         for code in [0x22, 0x78] {
             let raw = format!("7E8 03 7F 09 {code:02X}\r>");
-            let (mut obd, state) = dtc_fixture(raw.as_bytes());
+            let (mut obd, state) = single_reply_obd(raw.as_bytes());
             let result = obd.get_vin_checked();
             assert!(matches!(
                 result,
@@ -5017,7 +5022,7 @@ mod serial_prompt_tests {
             ));
             assert_eq!(state.lock().unwrap().written, b"0902\r");
         }
-        let (mut obd, _) = dtc_fixture(b"7E8 03 7F 01 22\r>");
+        let (mut obd, _) = single_reply_obd(b"7E8 03 7F 01 22\r>");
         assert!(matches!(obd.get_vin_checked(), Err(Error::InvalidResponse)));
     }
 
@@ -5048,6 +5053,8 @@ mod serial_prompt_tests {
         for cycle in 0..100 {
             let (header, report, vin) = if cycle % 2 == 0 {
                 ("7E8", "A6", "ABCDEFGHJKLMNPRST")
+            } else if cycle % 8 < 4 {
+                ("18 DA F1 10", "A9", "BBCDEFGHJKLMNPRST")
             } else {
                 ("18DAF110", "A9", "BBCDEFGHJKLMNPRST")
             };
@@ -5111,7 +5118,7 @@ mod serial_prompt_tests {
 
     #[test]
     fn checked_vin_accepts_complete_synthetic_ascii_payload() {
-        let (mut obd, state) = dtc_fixture(SYNTHETIC_VIN_REPLY.as_bytes());
+        let (mut obd, state) = single_reply_obd(SYNTHETIC_VIN_REPLY.as_bytes());
         let vin = obd.get_vin_checked().unwrap();
         assert_eq!(vin.get_vin(), "ABCDEFGHJKLMNPRST");
         assert!(obd.is_connected());
