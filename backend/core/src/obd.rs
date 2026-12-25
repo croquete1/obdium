@@ -968,9 +968,13 @@ impl OBD {
         open_serial_ports
     }
 
+    /// Read any outstanding reply or disconnect before resetting the adapter.
     pub fn init(&mut self) -> Result<(), Error> {
+        self.ensure_active()?;
+        if self.pending_transaction.is_some() {
+            return Err(Error::ReplyPending);
+        }
         self.current_pid00 = None;
-        self.pending_transaction = None;
         self.elm_version = None;
         self.protocol = 0;
 
@@ -1008,8 +1012,10 @@ impl OBD {
             } else {
                 self.send_command(&mut command)
                     .map_err(|error| match error {
-                        Error::Cancelled => error,
-                        _ => Error::InitFailedSendingCommand(command.as_string()),
+                        Error::AdapterReadWriteError(_) => {
+                            Error::InitFailedSendingCommand(command.as_string())
+                        }
+                        other => other,
                     })?;
                 self.get_at_response()?
             };
@@ -2296,6 +2302,48 @@ mod serial_prompt_tests {
             assert!(!obd.is_connected());
             assert!(obd.elm_version.is_none());
             assert_eq!(state.lock().unwrap().written, b"ATZ\r");
+        }
+    }
+
+    #[test]
+    fn init_transaction_preserves_unread_reply_and_metadata() {
+        let (mut obd, state) = dtc_fixture(b"ELM327 v1.5\r>");
+        obd.protocol = 6;
+        obd.elm_version = Some("ELM327 v1.5".into());
+        obd.send_command(&mut Command::new_at(b"ATI")).unwrap();
+        let start = obd.pending_transaction.as_ref().unwrap().started_at;
+        assert!(matches!(obd.init(), Err(Error::ReplyPending)));
+        assert_eq!(obd.pending_transaction.as_ref().unwrap().started_at, start);
+        assert_eq!(obd.protocol, 6);
+        assert_eq!(obd.elm_version.as_deref(), Some("ELM327 v1.5"));
+        assert_eq!(state.lock().unwrap().written, b"ATI\r");
+        assert_eq!(
+            obd.get_at_response().unwrap().raw_response().as_deref(),
+            Some("ELM327 v1.5\r")
+        );
+    }
+
+    #[test]
+    fn init_transaction_preserves_driver_failure_without_retry() {
+        for kind in [
+            io::ErrorKind::TimedOut,
+            io::ErrorKind::NotConnected,
+            io::ErrorKind::BrokenPipe,
+        ] {
+            let (mut obd, state) = fixture_obd(FixtureState {
+                write_error: Some(kind),
+                ..Default::default()
+            });
+            let error = obd.init().unwrap_err();
+            match kind {
+                io::ErrorKind::TimedOut => assert!(matches!(error, Error::CommandWriteTimeout)),
+                io::ErrorKind::NotConnected => assert!(matches!(error, Error::NoConnection)),
+                _ => assert!(
+                    matches!(error, Error::InitFailedSendingCommand(ref cmd) if cmd == "ATZ")
+                ),
+            }
+            assert!(!obd.is_connected());
+            assert_eq!(state.lock().unwrap().events, ["timeout", "clear", "write"]);
         }
     }
 
