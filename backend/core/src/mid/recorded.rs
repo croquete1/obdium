@@ -124,6 +124,29 @@ mod tests {
     }
 
     #[test]
+    fn padded_reply_without_echo_preserves_raw_words_and_unknown_scale() {
+        let entries = [
+            entry("0600", "7E8 06 46 00 80 00 00 00\r>"),
+            entry(
+                "0601",
+                "7E8 10 0A 46 01 A1 FE 80 01 \r7E8 21 00 00 FF FF 00 00 00 \r\r>",
+            ),
+        ];
+        let rows = decode(&entries, 1).unwrap();
+        let MonitorReadEvidence::Reported(records) = &rows[0].read else {
+            panic!("expected monitor data");
+        };
+        assert_eq!(records.len(), 1);
+        let record = records[0];
+        assert_eq!((record.tid, record.scaling_id), (0xA1, 0xFE));
+        assert_eq!(
+            (record.value_raw, record.min_raw, record.max_raw),
+            (0x8001, 0, 0xFFFF)
+        );
+        assert!(record.scale().is_none());
+    }
+
+    #[test]
     fn rejects_interleaving_unadvertised_mids_and_invalid_envelopes() {
         let start = entry("0600", "7E8 06 46 00 80 00 00 00");
         let mut entries = [start, entry("0601", "0601\rNO DATA\r>")];
