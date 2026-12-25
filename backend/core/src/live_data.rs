@@ -333,6 +333,30 @@ mod tests {
     }
 
     #[test]
+    fn unicode_whitespace_invalidates_the_entire_can_batch() {
+        let read = |raw: &str| decode_can_read(raw, LivePid::VehicleSpeed, &[ECU, OTHER]);
+        for second in [
+            "\u{00a0}7E9 03 41 0D 64",
+            "7E9 03 41 0D 64\u{2003}",
+            "\u{2028}",
+        ] {
+            let raw = format!("7E8 03 41 0D 00\r{second}");
+            assert!(
+                matches!(
+                    read(&raw),
+                    Err(LiveReadError::Framing(IsoTpError::InvalidElmLine(2)))
+                ),
+                "{second:?}"
+            );
+        }
+        let valid = read(" 7E8 03 41 0D 00\t\r\n\t7E9 03 41 0D 64 ").unwrap();
+        assert_eq!(valid.readings.len(), 2);
+        assert_eq!(valid.readings[0].value.value, 0.0);
+        assert_eq!(valid.readings[1].value.value, 100.0);
+        assert!(matches!(read("\tNO DATA\r\n"), Err(LiveReadError::NoData)));
+    }
+
+    #[test]
     fn multi_ecu_readings_are_not_merged() {
         let raw = "7E8 03 41 0D 00\r7E9 03 41 0D 64";
         let result = decode_can_read(raw, LivePid::VehicleSpeed, &[ECU, OTHER]).unwrap();

@@ -156,7 +156,8 @@ impl Response {
         header: &[u8],
     ) -> Result<[u8; N], PidPayloadError> {
         let payload = self.get_payload().ok_or(PidPayloadError::Missing)?;
-        if payload.trim().is_empty() || payload.trim().eq_ignore_ascii_case("NO DATA") {
+        let payload = payload.trim_ascii();
+        if payload.is_empty() || payload.eq_ignore_ascii_case("NO DATA") {
             return Err(PidPayloadError::Missing);
         }
 
@@ -428,6 +429,20 @@ mod checked_payload_tests {
         assert_eq!(
             fixture("62 F4 0D 2B").checked_pid_data::<1>(&[0x62, 0xF4, 0x0D]),
             Ok([43])
+        );
+    }
+
+    #[test]
+    fn unicode_whitespace_does_not_turn_malformed_input_into_missing_data() {
+        for payload in ["\u{2003}", "\u{00a0}NO DATA", "NO DATA\u{2028}"] {
+            assert_eq!(
+                fixture(payload).checked_pid_data::<1>(&[0x41, 0x0D]),
+                Err(PidPayloadError::InvalidHex)
+            );
+        }
+        assert_eq!(
+            fixture("\tno data\r\n").checked_pid_data::<1>(&[0x41, 0x0D]),
+            Err(PidPayloadError::Missing)
         );
     }
 
