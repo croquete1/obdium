@@ -14,20 +14,20 @@ class SlintSharedWorkbenchTests(unittest.TestCase):
         self.ui = UI.read_text(encoding="utf-8")
         self.theme = THEME.read_text(encoding="utf-8")
 
-    def test_six_shortcuts_use_the_same_page_selection_as_pointer(self):
+    def test_seven_shortcuts_use_the_same_page_selection_as_pointer(self):
         self.assertIn("navigate(page) => { root.select-workbench-page(page); }", self.ui)
-        self.assertIn("if (page >= 1 && page <= 6)", self.ui)
+        self.assertIn("if (page >= 1 && page <= 7)", self.ui)
         self.assertIn("root.workbench-navigation-open = true;", self.ui)
         self.assertIn("root.workbench-page = page;", self.ui)
         shortcut_source = self.theme.split("export component WorkbenchShortcutScope", 1)[1]
         shortcut_source = shortcut_source.split("export component WorkbenchChart", 1)[0]
-        self.assertEqual(shortcut_source.count("KeyBinding {"), 6)
-        for page in range(1, 7):
+        self.assertEqual(shortcut_source.count("KeyBinding {"), 7)
+        for page in range(1, 8):
             self.assertIn(f'keys: @keys(Control + "{page}");', shortcut_source)
             self.assertIn(f"activated => {{ root.navigate({page}); }}", shortcut_source)
             self.assertEqual(self.ui.count(f"clicked => {{ root.select-workbench-page({page}); }}"), 1)
         self.assertEqual(re.findall(r"activated => \{ ([^}]+) \}", shortcut_source),
-                         [f"root.navigate({page});" for page in range(1, 7)])
+                         [f"root.navigate({page});" for page in range(1, 8)])
         self.assertIn("focus-on-click: false;", shortcut_source)
         self.assertIn("focus-on-tab-navigation: false;", shortcut_source)
 
@@ -61,7 +61,7 @@ class SlintSharedWorkbenchTests(unittest.TestCase):
         self.assertIn("text: root.live-trend-summary(trend);", self.ui)
 
     def test_navigation_and_toolbar_use_shared_layouts(self):
-        self.assertEqual(self.ui.count("WorkbenchNavigation {"), 6)
+        self.assertEqual(self.ui.count("WorkbenchNavigation {"), 7)
         self.assertEqual(self.ui.count("WorkbenchToolbar {"), 2)
         self.assertIn("root.selected ? WorkbenchTheme.accent : transparent", self.theme)
         self.assertEqual(self.ui.count("root.cancel-operation();"), 1)

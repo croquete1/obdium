@@ -1,3 +1,4 @@
+mod console;
 mod diagnostic_view;
 mod monitor;
 mod oem_profiles;
@@ -353,6 +354,7 @@ fn verify_bundled_translation(
 ) -> Result<(), std::io::Error> {
     // Exercise the selector callback with persistence disabled in smoke mode.
     ui.invoke_select_language(language.index());
+    console::verify_window(ui, language)?;
     let (reading, warning) = match language {
         UiLanguage::PortuguesePortugal => ("-2,50", "Comprimento da resposta não verificado"),
         UiLanguage::English => ("-2.50", "Response length not verified"),
@@ -4187,6 +4189,7 @@ fn render_native_session(
         ui.set_native_capability_age_value("".into());
         ui.set_native_capability_age_singular(false);
     }
+    console::refresh(ui, session);
     let live_read = session.live_read();
     ui.set_live_result_present(live_read.is_some());
     if let Some(read) = live_read {
@@ -5156,6 +5159,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let native_session = Rc::new(RefCell::new(DiagnosticSession::new_with_runtime_paths(
         runtime_paths.clone(),
     )));
+    let callback_session = Rc::clone(&native_session);
+    let weak = ui.as_weak();
+    ui.on_edit_console(move |code| {
+        if let Some(ui) = weak.upgrade() {
+            console::edit(&ui, &callback_session.borrow(), code);
+        }
+    });
     let replay_worker = Rc::new(RefCell::new(None::<ReplayWorker>));
     let choices = diagnostic_view::synthetic_sensor_choices();
     refresh_demo_sensor_names(&ui, &choices);
@@ -5853,12 +5863,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let callback_inventory = Rc::clone(&port_inventory);
     let callback_scan = Rc::clone(&port_scan);
     let callback_unit_preferences = Rc::clone(&unit_preferences);
-    ui.on_probe_adapter(move || {
+    let run_read = move |from_console: bool| {
         let Some(ui) = weak.upgrade() else {
             return;
         };
         let mut session = callback_session.borrow_mut();
-        let error = session.probe().err().map(session_error_status);
+        let outcome = if from_console {
+            if !ui.get_console_available() || ui.get_demo_active() {
+                return;
+            }
+            let result = console::submit(&mut session, &ui.get_console_code());
+            if !matches!(result, Ok(false)) {
+                ui.set_console_code(Default::default());
+                ui.set_console_gate(ConsoleGate::Idle);
+            }
+            result.map(|_| ())
+        } else {
+            session.probe()
+        };
+        let error = outcome.err().map(session_error_status);
         render_native_session(
             &ui,
             &session,
@@ -5874,7 +5897,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Some(error) = error {
             show_native_notice(&ui, error);
         }
-    });
+    };
+    let probe = run_read.clone();
+    ui.on_probe_adapter(move || probe(false));
+    ui.on_submit_console(move || run_read(true));
 
     let weak = ui.as_weak();
     let callback_session = Rc::clone(&native_session);
@@ -6429,6 +6455,7 @@ mod core_boundary_tests {
     struct FailureSessionWorkerState {
         sequence: u64,
         submitted_requests: usize,
+        last_request: Option<DiagnosticRequest>,
         completions: VecDeque<DiagnosticCompletion>,
         shutdown_requested: bool,
         shutdown_complete: bool,
@@ -6437,13 +6464,14 @@ mod core_boundary_tests {
     struct FailureSessionWorker(Rc<RefCell<FailureSessionWorkerState>>);
 
     impl DiagnosticSessionTestWorker for FailureSessionWorker {
-        fn submit(&mut self, _request: DiagnosticRequest) -> Result<u64, SubmitError> {
+        fn submit(&mut self, request: DiagnosticRequest) -> Result<u64, SubmitError> {
             let mut state = self.0.borrow_mut();
             state.sequence = state
                 .sequence
                 .checked_add(1)
                 .ok_or(SubmitError::Exhausted)?;
             state.submitted_requests += 1;
+            state.last_request = Some(request);
             Ok(state.sequence)
         }
 
@@ -6488,6 +6516,129 @@ mod core_boundary_tests {
         let target = ConnectionTarget::test_fixture().expect("synthetic connection target");
 
         (session, state, target)
+    }
+
+    #[test]
+    fn console_checks_session_again_at_dispatch_and_never_repeats() {
+        let (mut session, state, target) = new_failure_session();
+        assert_eq!(
+            console::route(&session, "0100"),
+            Err(ConsoleGate::Disconnected)
+        );
+        assert!(!console::submit(&mut session, "0100").unwrap());
+        assert_eq!(state.borrow().submitted_requests, 0);
+        session.connect(target).unwrap();
+        queue_session_result(&state, DiagnosticResult::Connect(Ok(())));
+        assert!(session.poll());
+        assert_eq!(
+            console::route(&session, "010D"),
+            Err(ConsoleGate::ProbeRequired)
+        );
+        assert!(!console::submit(&mut session, "010D").unwrap());
+        assert!(console::submit(&mut session, "0100").unwrap());
+        assert!(matches!(
+            state.borrow().last_request,
+            Some(DiagnosticRequest::Probe)
+        ));
+        assert_eq!(console::route(&session, "0100"), Err(ConsoleGate::Busy));
+        assert!(!console::submit(&mut session, "0100").unwrap());
+        let inventory =
+            CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 18 00 00")
+                .unwrap();
+        queue_session_result(&state, DiagnosticResult::Probe(Ok(inventory)));
+        assert!(session.poll());
+        assert_eq!(console::response_code(&session), "0100");
+        assert_eq!(
+            console::route(&session, "0104"),
+            Err(ConsoleGate::Unsupported)
+        );
+        assert_eq!(
+            console::route(&session, "0101"),
+            Err(ConsoleGate::Unsupported)
+        );
+        for code in [
+            "0104", "0101", "010B", "0110", "04", "08", "22F40D", "ATZ", "010D\r04", "010D ", "",
+        ] {
+            assert!(!console::submit(&mut session, code).unwrap(), "{code:?}");
+        }
+        assert_eq!(state.borrow().submitted_requests, 2);
+        assert!(console::submit(&mut session, "010d").unwrap());
+        assert!(matches!(
+            state.borrow().last_request,
+            Some(DiagnosticRequest::ReadLive(LivePid::VehicleSpeed))
+        ));
+        assert_eq!(console::response_code(&session), "");
+        assert!(!console::submit(&mut session, "010D").unwrap());
+        queue_session_result(
+            &state,
+            DiagnosticResult::Live(Ok(diagnostic_view::synthetic_diagnostic_preview())),
+        );
+        assert!(session.poll());
+        assert_eq!(console::response_code(&session), "010D");
+        assert!(!console::submit(&mut session, "03").unwrap());
+        assert_eq!(
+            console::route(&session, "010D"),
+            Err(ConsoleGate::ProbeRequired)
+        );
+        assert_eq!(state.borrow().submitted_requests, 3);
+        session.disconnect().unwrap();
+        assert_eq!(console::response_code(&session), "");
+        assert!(!console::submit(&mut session, "0100").unwrap());
+        assert_eq!(state.borrow().submitted_requests, 4);
+    }
+
+    #[test]
+    fn console_dispatches_only_the_selected_typed_read() {
+        for code in [
+            "0101", "0902", "03", "07", "0a", "0104", "0105", "010C", "010D", "010F", "0111",
+        ] {
+            let (mut session, state, target) = new_failure_session();
+            session.connect(target).unwrap();
+            queue_session_result(&state, DiagnosticResult::Connect(Ok(())));
+            assert!(session.poll());
+            session.probe().unwrap();
+            let inventory =
+                CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 98 1A 80 00")
+                    .unwrap();
+            queue_session_result(&state, DiagnosticResult::Probe(Ok(inventory)));
+            assert!(session.poll());
+            assert!(console::submit(&mut session, code).unwrap(), "{code}");
+            assert!(
+                matches!(
+                    (code, state.borrow().last_request.as_ref().unwrap()),
+                    ("0101", DiagnosticRequest::ReadReadiness)
+                        | ("0902", DiagnosticRequest::ReadVin)
+                        | ("03", DiagnosticRequest::ReadDtcs(DtcService::Confirmed))
+                        | ("07", DiagnosticRequest::ReadDtcs(DtcService::Pending))
+                        | ("0a", DiagnosticRequest::ReadDtcs(DtcService::Permanent))
+                        | ("0104", DiagnosticRequest::ReadLive(LivePid::EngineLoad))
+                        | (
+                            "0105",
+                            DiagnosticRequest::ReadLive(LivePid::CoolantTemperature)
+                        )
+                        | ("010C", DiagnosticRequest::ReadLive(LivePid::EngineSpeed))
+                        | ("010D", DiagnosticRequest::ReadLive(LivePid::VehicleSpeed))
+                        | (
+                            "010F",
+                            DiagnosticRequest::ReadLive(LivePid::IntakeAirTemperature)
+                        )
+                        | (
+                            "0111",
+                            DiagnosticRequest::ReadLive(LivePid::ThrottlePosition)
+                        )
+                ),
+                "{code}"
+            );
+            assert_eq!(state.borrow().submitted_requests, 3);
+            if let Some(index) = ["03", "07", "0a"].iter().position(|&id| id == code) {
+                let read = diagnostic_view::synthetic_dtc_read(true, index as i32).unwrap();
+                queue_session_result(&state, DiagnosticResult::Dtcs(Ok(read)));
+                assert!(session.poll());
+                assert_eq!(console::response_code(&session), code.to_ascii_uppercase());
+                assert!(!console::submit(&mut session, code).unwrap());
+                assert_eq!(state.borrow().submitted_requests, 3);
+            }
+        }
     }
 
     #[test]

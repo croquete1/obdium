@@ -123,7 +123,7 @@ pub(super) fn run(
     let height = number(&mut args)?;
     let panels = argument(&mut args)?;
     let fixture = argument(&mut args)?;
-    if !(1..=6).contains(&page)
+    if !(1..=7).contains(&page)
         || !(0..=2).contains(&appearance)
         || !matches!((width, height), (960, 540) | (1440, 880))
         || !matches!(panels.as_str(), "open" | "closed")

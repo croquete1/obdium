@@ -16,9 +16,9 @@ SPEC.loader.exec_module(CAPTURE)
 class SlintVisualEvidenceTests(unittest.TestCase):
     def test_matrix_has_every_page_language_theme_and_size(self):
         cases = list(CAPTURE.cases())
-        self.assertEqual(len(cases), 57)
+        self.assertEqual(len(cases), 65)
         self.assertEqual(len(set(cases)), len(cases))
-        for page in range(1, 7):
+        for page in range(1, 8):
             for appearance in (1, 2):
                 for language in ("en", "pt_PT"):
                     for size in CAPTURE.SIZES:
