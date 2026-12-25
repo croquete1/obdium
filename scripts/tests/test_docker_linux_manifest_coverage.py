@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 class DockerManifestCoverageTests(unittest.TestCase):
@@ -62,9 +63,12 @@ if [[ "$1" == metadata ]]; then printf '{}\\n'; fi
             xvfb = bin_dir / "xvfb-run"
             xvfb.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8", newline="\n")
             xvfb.chmod(0o755)
+            # Keep every mktemp call inside this fixture, including failed runs.
+            scratch = root / "shell-tmp"
+            scratch.mkdir()
             log = root / "calls"
             env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"],
-                       CALL_LOG=str(log), MUTATE="1" if mutate else "0")
+                       TMPDIR=str(scratch), CALL_LOG=str(log), MUTATE="1" if mutate else "0")
             result = subprocess.run([self.bash, "-c", self.flow, "fixture", mode], cwd=root,
                                     env=env, capture_output=True, text=True, timeout=15)
             return result, log.read_text(encoding="utf-8") if log.exists() else ""
@@ -115,6 +119,14 @@ if [[ "$1" == metadata ]]; then printf '{}\\n'; fi
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"test --manifest-path {manifest} --locked", calls.splitlines())
         self.assertNotIn("--features test-support", calls)
+
+    @patch.dict(os.environ, TMPDIR="bin/cargo")
+    def test_manifest_checks_isolate_shell_temporary_files(self):
+        # The inherited path names a file, even when the tests run as root.
+        result, calls = self.run_fixture(["backend/Cargo.toml", "experiments/core-probe/Cargo.toml"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("tree --manifest-path experiments/core-probe/Cargo.toml", calls)
+        self.assertIn("Linux validation completed", result.stdout)
 
     def test_validate_covers_both_core_layouts(self):
         for core in ("backend/core/Cargo.toml", "experiments/core-probe/Cargo.toml"):
