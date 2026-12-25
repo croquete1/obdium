@@ -554,11 +554,16 @@ impl Write for DummySerialPort {
     }
 }
 
+struct PendingTransaction {
+    started_at: Instant,
+    expects_reset: bool,
+}
+
 #[derive(Default)]
 pub struct OBD {
     connection: Option<Box<dyn SerialPort>>,
     shutdown: Option<Arc<AtomicBool>>,
-    transaction_started_at: Option<Instant>,
+    pending_transaction: Option<PendingTransaction>,
     current_pid00: Option<Pid00Inventory>,
     elm_version: Option<String>,
     protocol: u8,
@@ -750,7 +755,7 @@ impl OBD {
     pub fn disconnect(&mut self) {
         self.session_generation = self.session_generation.wrapping_add(1);
         self.current_pid00 = None;
-        self.transaction_started_at = None;
+        self.pending_transaction = None;
         self.stop_recording();
         self.replay_snapshot = ReplaySnapshotState::Unloaded;
         self.connection = None;
@@ -857,7 +862,7 @@ impl OBD {
 
     pub fn init(&mut self) -> Result<(), Error> {
         self.current_pid00 = None;
-        self.transaction_started_at = None;
+        self.pending_transaction = None;
         self.elm_version = None;
         self.protocol = 0;
 
@@ -992,7 +997,7 @@ impl OBD {
         // or transaction provenance. Do not reuse a prior capability snapshot.
         self.current_pid00 = None;
 
-        self.transaction_started_at = None;
+        self.pending_transaction = None;
         // Replay has no physical transaction.
         if self.replay_requests {
             return Ok(());
@@ -1062,7 +1067,10 @@ impl OBD {
         }
 
         self.ensure_active()?;
-        self.transaction_started_at = Some(start);
+        self.pending_transaction = Some(PendingTransaction {
+            started_at: start,
+            expects_reset: req.as_slice() == b"ATZ",
+        });
         Ok(())
     }
 
@@ -1186,10 +1194,10 @@ impl OBD {
 
     pub(crate) fn read_until(&mut self, until: u8) -> Result<String, Error> {
         self.ensure_active()?;
-        let start = self
-            .transaction_started_at
-            .take()
-            .unwrap_or_else(Instant::now);
+        let pending = self.pending_transaction.take();
+        let start = pending
+            .as_ref()
+            .map_or_else(Instant::now, |tx| tx.started_at);
         if self.replay_requests {
             return Ok(String::new());
         }
@@ -1213,6 +1221,11 @@ impl OBD {
             };
 
         self.ensure_active()?;
+        // A valid NUL-prefixed banner still belongs only to the reset that requested it.
+        if response.contains('\0') && !pending.is_some_and(|tx| tx.expects_reset) {
+            self.disconnect();
+            return Err(Error::InvalidResponse);
+        }
         // A consumed prompt permits an explicit follow-up only if the
         // adapter retained its configuration. Never retry a failed command.
         if let Some(error) = adapter_reply_error(&response) {
@@ -3364,16 +3377,16 @@ mod serial_prompt_tests {
     fn read_after_transaction_expiration_never_touches_queued_reply() {
         let (mut obd, state) = fixture_obd(FixtureState::default());
         obd.send_command(&mut Command::new_at(b"ATI")).unwrap();
-        assert!(obd.transaction_started_at.is_some());
-        obd.transaction_started_at =
-            Some(Instant::now().checked_sub(ADAPTER_REPLY_DEADLINE).unwrap());
+        assert!(obd.pending_transaction.is_some());
+        obd.pending_transaction.as_mut().unwrap().started_at =
+            Instant::now().checked_sub(ADAPTER_REPLY_DEADLINE).unwrap();
         let reads_before = state.lock().unwrap().reads;
         assert!(matches!(
             obd.get_at_response(),
             Err(Error::ReplyDeadlineExceeded)
         ));
         assert!(!obd.is_connected());
-        assert!(obd.transaction_started_at.is_none());
+        assert!(obd.pending_transaction.is_none());
         assert_eq!(state.lock().unwrap().reads, reads_before);
         assert_eq!(state.lock().unwrap().written, b"ATI\r");
     }
@@ -3410,6 +3423,38 @@ mod serial_prompt_tests {
         state.lock().unwrap().pending = VecDeque::from(*b"ELM");
         assert!(matches!(obd.get_at_response(), Err(Error::InvalidResponse)));
         assert!(!obd.is_connected());
+    }
+
+    #[test]
+    fn nul_banner_requires_a_pending_reset() {
+        let banner = b"\0ELM327 v1.5\r>";
+        let (mut obd, state) = dtc_fixture(banner);
+        obd.send_command(&mut Command::new_at(b"ATZ")).unwrap();
+        assert_eq!(
+            obd.get_at_response().unwrap().raw_response().as_deref(),
+            Some("\0ELM327 v1.5\r")
+        );
+        assert!(obd.is_connected());
+        assert_eq!(state.lock().unwrap().written, b"ATZ\r");
+
+        let (mut obd, state) = dtc_fixture(banner);
+        obd.send_command(&mut Command::new_at(b"ATI")).unwrap();
+        assert!(matches!(obd.get_at_response(), Err(Error::InvalidResponse)));
+        assert!(!obd.is_connected());
+        assert_eq!(state.lock().unwrap().written, b"ATI\r");
+    }
+
+    #[test]
+    fn nul_banner_retires_pid_connection() {
+        let (mut obd, state) = dtc_fixture(b"\0ATZ\rELM327 v1.5\r>");
+        let response = obd.query(Command::new_pid(b"010C"));
+        assert!(matches!(
+            response.query_error(),
+            Some(Error::InvalidResponse)
+        ));
+        assert!(response.get_payload().is_none());
+        assert!(!obd.is_connected());
+        assert_eq!(state.lock().unwrap().written, b"010C\r");
     }
 
     #[test]
@@ -3519,7 +3564,7 @@ mod serial_prompt_tests {
             assert_eq!(obd.protocol, 0);
             assert!(obd.elm_version.is_none());
             assert!(obd.current_pid00.is_none());
-            assert!(obd.transaction_started_at.is_none());
+            assert!(obd.pending_transaction.is_none());
             assert!(matches!(
                 obd.send_command(&mut Command::new_at(b"ATI")),
                 Err(Error::NoConnection)
@@ -3655,7 +3700,7 @@ mod serial_prompt_tests {
             ));
             assert!(obd.is_connected());
             assert!(obd.current_pid00.is_none());
-            assert!(obd.transaction_started_at.is_none());
+            assert!(obd.pending_transaction.is_none());
             assert_eq!(state.lock().unwrap().written, b"010C\r");
 
             obd.send_command(&mut Command::new_at(b"ATI")).unwrap();
