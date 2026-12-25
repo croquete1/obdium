@@ -1,0 +1,34 @@
+# F22 — Slint integration and open acceptance criteria
+
+[Português (Portugal)](2026-12-25-slint-integration.pt-PT.md) · [#29](https://github.com/croquete1/obdium/issues/29) · [ADR-001](../decisions/ADR-001-slint-migration.md)
+
+**IN_PROGRESS** at [b9f23707](https://github.com/croquete1/obdium/commit/b9f2370795418e09a8bbf7e97ef43bab6fed21cd). Of the 51 PRs in the December 24 queue, 25 merged directly into `main`, 24 via the integration branch and the changes from [#186](https://github.com/croquete1/obdium/pull/186) landed through [#286](https://github.com/croquete1/obdium/pull/286). All six files match. The original remains separate. Reconciliation PRs do not increase the count.
+
+**BLOCKED** · [#127](https://github.com/croquete1/obdium/pull/127) and replacement [#287](https://github.com/croquete1/obdium/pull/287) await reviewer resolution of two threads. Recheck the base and CI before merging.
+
+## Direct merges
+
+[#106](https://github.com/croquete1/obdium/pull/106), [#109](https://github.com/croquete1/obdium/pull/109), [#111](https://github.com/croquete1/obdium/pull/111), [#112](https://github.com/croquete1/obdium/pull/112), [#113](https://github.com/croquete1/obdium/pull/113), [#114](https://github.com/croquete1/obdium/pull/114), [#115](https://github.com/croquete1/obdium/pull/115), [#116](https://github.com/croquete1/obdium/pull/116), [#117](https://github.com/croquete1/obdium/pull/117), [#120](https://github.com/croquete1/obdium/pull/120), [#128](https://github.com/croquete1/obdium/pull/128), [#131](https://github.com/croquete1/obdium/pull/131), [#122](https://github.com/croquete1/obdium/pull/122), [#156](https://github.com/croquete1/obdium/pull/156), [#160](https://github.com/croquete1/obdium/pull/160), [#167](https://github.com/croquete1/obdium/pull/167), [#168](https://github.com/croquete1/obdium/pull/168), [#257](https://github.com/croquete1/obdium/pull/257), [#258](https://github.com/croquete1/obdium/pull/258), [#259](https://github.com/croquete1/obdium/pull/259), [#262](https://github.com/croquete1/obdium/pull/262), [#263](https://github.com/croquete1/obdium/pull/263), [#264](https://github.com/croquete1/obdium/pull/264), [#269](https://github.com/croquete1/obdium/pull/269), [#277](https://github.com/croquete1/obdium/pull/277).
+
+## Reconciliation on main
+
+| PR | Commit | Queue PRs | Scope |
+| --- | --- | --- | --- |
+| [#285](https://github.com/croquete1/obdium/pull/285) | [2b0a89f2](https://github.com/croquete1/obdium/commit/2b0a89f2030525c4f3e3255ae2591166548d23ea) | — | Partial results and PT-PT source labels |
+| [#286](https://github.com/croquete1/obdium/pull/286) | [604fb986](https://github.com/croquete1/obdium/commit/604fb9862cc0abd73c7c5b565f644f4126fb985c) | [#186](https://github.com/croquete1/obdium/pull/186) | Manual publication workflow, no release run |
+| [#288](https://github.com/croquete1/obdium/pull/288) | [5e6c806a](https://github.com/croquete1/obdium/commit/5e6c806a0358d8964f9ee50f25560d7e55cad368) | [#86](https://github.com/croquete1/obdium/pull/86), [#118](https://github.com/croquete1/obdium/pull/118), [#119](https://github.com/croquete1/obdium/pull/119), [#121](https://github.com/croquete1/obdium/pull/121) | Local VIN and adapter error history |
+| [#289](https://github.com/croquete1/obdium/pull/289) | [b137e0ce](https://github.com/croquete1/obdium/commit/b137e0ce3560bb6d5eb193db55942bd01ff1083c) | [#104](https://github.com/croquete1/obdium/pull/104), [#124](https://github.com/croquete1/obdium/pull/124) | Per-ECU scaling of historical data |
+| [#290](https://github.com/croquete1/obdium/pull/290) | [c32ef0aa](https://github.com/croquete1/obdium/commit/c32ef0aa469d37b73f62417f0006b097842f12c8) | [#48](https://github.com/croquete1/obdium/pull/48) | Restricted Tauri exports |
+| [#291](https://github.com/croquete1/obdium/pull/291) | [ed470765](https://github.com/croquete1/obdium/commit/ed47076541e339e5f15580d22dc8a47e005f5aa8) | [#70](https://github.com/croquete1/obdium/pull/70), [#8](https://github.com/croquete1/obdium/pull/8) | Final command checks and DTC lifecycle |
+| [#292](https://github.com/croquete1/obdium/pull/292) | [d7296135](https://github.com/croquete1/obdium/commit/d7296135cc7d3a02c268ee72910daff90fa67768) | [#13](https://github.com/croquete1/obdium/pull/13) | Passive DBC decoding without external catalogs |
+| [#293](https://github.com/croquete1/obdium/pull/293) | [e0bb2d43](https://github.com/croquete1/obdium/commit/e0bb2d433415b301950b5f48fee93e893017be63) | [#133](https://github.com/croquete1/obdium/pull/133), [#154](https://github.com/croquete1/obdium/pull/154), [#141](https://github.com/croquete1/obdium/pull/141), [#143](https://github.com/croquete1/obdium/pull/143), [#146](https://github.com/croquete1/obdium/pull/146), [#147](https://github.com/croquete1/obdium/pull/147), [#150](https://github.com/croquete1/obdium/pull/150), [#151](https://github.com/croquete1/obdium/pull/151), [#255](https://github.com/croquete1/obdium/pull/255), [#123](https://github.com/croquete1/obdium/pull/123), [#125](https://github.com/croquete1/obdium/pull/125) | Replay and package history, CVNs and deadlines |
+| [#294](https://github.com/croquete1/obdium/pull/294) | [adc48c6c](https://github.com/croquete1/obdium/commit/adc48c6cf683852781cc4b56abc923339528f61b) | [#213](https://github.com/croquete1/obdium/pull/213) | Tauri dependencies and permissions |
+| [#295](https://github.com/croquete1/obdium/pull/295) | [fdd320b0](https://github.com/croquete1/obdium/commit/fdd320b096c2f50652f299b498f6d66ff167cfe5) | [#194](https://github.com/croquete1/obdium/pull/194) | Three-lockfile audit |
+| [#296](https://github.com/croquete1/obdium/pull/296) | [5ef63542](https://github.com/croquete1/obdium/commit/5ef63542bb5caecded0967c98aeafba0f9769169) | [#165](https://github.com/croquete1/obdium/pull/165) | Test-only DoIP |
+| [#297](https://github.com/croquete1/obdium/pull/297) | [b9f23707](https://github.com/croquete1/obdium/commit/b9f2370795418e09a8bbf7e97ef43bab6fed21cd) | — | Mode 02 bytes and selection by Mode 01 code |
+
+## Verification and limits
+
+Each PR links to its CI runs. The last functional change, [#297](https://github.com/croquete1/obdium/pull/297), combined [#283](https://github.com/croquete1/obdium/pull/283) and [#284](https://github.com/croquete1/obdium/pull/284). On Windows, 814 core tests, 113 Slint tests, 80 Slint Python tests and the PT-PT and English window smoke passed. Manual selection only accepts measurements available in the session. Typing a code sends no requests.
+
+Tauri remains operational. Cutover still requires nine-protocol coverage, read-only terminal parity, live scale verification, data preservation across upgrades and rollback, comparable performance measurements, accessibility evaluation and independent Windows and Linux acceptance. Integration does not authorize sensitive operations. Physical validation comes last and requires an authorized human.
