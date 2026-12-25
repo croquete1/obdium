@@ -1,8 +1,10 @@
 //! ECU-specific interpretation of Mode 01 supported-PID bitmaps.
 //! These are reported capabilities, not proof that subsequent readings succeed.
 
-use crate::isotp::{parse_elm_classic_can_reply, CanId};
-use crate::protocol::{parse_legacy_bitmap_replies, ObdProtocol, ProtocolEvidence};
+use crate::isotp::{parse_elm_obd_can_reply, CanId, CanReply, IsoTpError};
+use crate::protocol::{
+    parse_legacy_bitmap_replies, ObdProtocol, ProtocolEvidence, CAN_29_RESPONSE_IDS,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
 #[serde(tag = "kind", content = "identifier", rename_all = "snake_case")]
@@ -19,6 +21,28 @@ impl From<CanId> for EcuSource {
             CanId::Extended(id) => Self::Can29(id),
         }
     }
+}
+
+/// The caller supplies only the sources eligible for this read in the current
+/// session. Check the entire batch before a negative reply can end decoding.
+pub(crate) fn parse_probed_can_replies<E>(
+    raw: &str,
+    expected: &[EcuSource],
+    framing_error: impl FnOnce(IsoTpError) -> E,
+    unexpected_source: impl FnOnce(EcuSource) -> E,
+) -> Result<Vec<CanReply>, E> {
+    let can29 = !expected.is_empty()
+        && expected.iter().all(
+            |source| matches!(source, EcuSource::Can29(id) if CAN_29_RESPONSE_IDS.contains(id)),
+        );
+    let replies = parse_elm_obd_can_reply(raw, can29).map_err(framing_error)?;
+    for reply in &replies {
+        let source = EcuSource::from(reply.ecu);
+        if !expected.contains(&source) {
+            return Err(unexpected_source(source));
+        }
+    }
+    Ok(replies)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -218,13 +242,15 @@ fn decode_range(
     if expected.is_empty() {
         return Err(PidRangeError::NoContinuation);
     }
-    let replies = parse_elm_classic_can_reply(raw).map_err(|_| PidRangeError::InvalidReply)?;
+    let replies = parse_probed_can_replies(
+        raw,
+        expected,
+        |_| PidRangeError::InvalidReply,
+        |_| PidRangeError::UnexpectedSource,
+    )?;
     let mut result = Vec::new();
     for reply in replies {
         let source = EcuSource::from(reply.ecu);
-        if !expected.contains(&source) {
-            return Err(PidRangeError::UnexpectedSource);
-        }
         let [0x41, pid, a, b, c, d] = reply.payload.as_slice() else {
             return Err(PidRangeError::InvalidReply);
         };
