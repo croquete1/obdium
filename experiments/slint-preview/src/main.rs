@@ -127,8 +127,12 @@ fn refresh_demo_sensor_names(ui: &PreviewWindow, choices: &[diagnostic_view::Sen
     ui.set_sensor_names(ModelRc::new(VecModel::from(names)));
 }
 
-fn refresh_live_pid_names(ui: &PreviewWindow, pids: &[LivePid]) {
-    let mut names = vec![ui.get_live_pid_select_label()];
+fn pid_choices(
+    ui: &PreviewWindow,
+    prompt: SharedString,
+    pids: &[LivePid],
+) -> ModelRc<SharedString> {
+    let mut names = vec![prompt];
     names.extend(pids.iter().map(|&pid| {
         let name = localized_live_pid_name(ui, pid);
         match pid.read_code() {
@@ -136,18 +140,28 @@ fn refresh_live_pid_names(ui: &PreviewWindow, pids: &[LivePid]) {
             None => name,
         }
     }));
-    ui.set_live_names(ModelRc::new(VecModel::from(names)));
+    ModelRc::new(VecModel::from(names))
+}
+
+fn refresh_live_pid_names(ui: &PreviewWindow, pids: &[LivePid]) {
+    ui.set_live_names(pid_choices(ui, ui.get_live_pid_select_label(), pids));
+}
+
+// A recorded response belongs to its request, even after another item is selected.
+fn replay_response_index(pid: LivePid) -> i32 {
+    REPLAY_LIVE_PIDS
+        .iter()
+        .position(|&candidate| candidate == pid)
+        .and_then(|index| i32::try_from(index + 1).ok())
+        .unwrap_or_default()
 }
 
 fn refresh_recording_replay_names(ui: &PreviewWindow) {
-    let mut names = vec![ui.get_recording_replay_pid_select_label()];
-    names.extend(
-        REPLAY_LIVE_PIDS
-            .iter()
-            .copied()
-            .map(|pid| localized_live_pid_name(ui, pid)),
-    );
-    ui.set_recording_replay_names(ModelRc::new(VecModel::from(names)));
+    ui.set_recording_replay_names(pid_choices(
+        ui,
+        ui.get_recording_replay_pid_select_label(),
+        &REPLAY_LIVE_PIDS,
+    ));
     if !(0..=REPLAY_LIVE_PIDS.len() as i32).contains(&ui.get_recording_replay_index()) {
         ui.set_recording_replay_index(0);
     }
@@ -1158,7 +1172,9 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
         return Err(io::Error::other("PT-PT unavailable replay message failed"));
     }
     ui.set_recording_replay_status_key(UiStatus::RecordingReplayReady);
-    ui.set_recording_replay_pid(CapabilityPidName::EngineSpeed);
+    refresh_recording_replay_names(ui);
+    ui.set_recording_response_index(replay_response_index(LivePid::EngineSpeed));
+    ui.set_recording_replay_index(4);
     ui.set_recording_replay_rows(ModelRc::new(VecModel::from(
         recording::replay_rows(LivePid::EngineSpeed, smoke_replay_read())
             .map_err(io::Error::other)?,
@@ -1188,7 +1204,9 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
             != "Reprodução offline pronta. Os fluxos de resposta PID avançam de forma independente."
         || ui.get_recording_replay_rows().row_data(0).is_none_or(|row|ui.invoke_replay_row_text(row) != "Registo 1 · CAN 7E8 · 1726 RPM · Bytes originais 41 0C 1A F8")
         || ui.get_recording_replay_rows().row_data(1).is_none_or(|row| ui.invoke_replay_row_text(row) != "Registo 1 · CAN 7E9 · Resposta negativa NRC 0x22 · Bytes originais 7F 01 22")
-        || ui.get_recording_replay_response_pid().as_str() != "Rotação do motor"
+        || ui.get_recording_replay_response_pid().as_str() != "Rotação do motor · 010C"
+        || ui.get_recording_replay_index() != 4
+        || model_string_at(&ui.get_recording_replay_names(), 4).as_deref() != Some("Velocidade do veículo · 010D")
         || ui.get_recording_entry_summary().as_str() != "Registos: 2"
         || ui.get_recording_non_empty_response_summary().as_str()
             != "Registos com resposta não vazia: 1"
@@ -1284,7 +1302,9 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
             != "Offline replay ready. PID response streams advance independently."
         || ui.get_recording_replay_rows().row_data(0).is_none_or(|row|ui.invoke_replay_row_text(row) != "Entry 1 · CAN 7E8 · 1726 RPM · Raw bytes 41 0C 1A F8")
         || ui.get_recording_replay_rows().row_data(1).is_none_or(|row| ui.invoke_replay_row_text(row) != "Entry 1 · CAN 7E9 · Negative response NRC 0x22 · Raw bytes 7F 01 22")
-        || ui.get_recording_replay_response_pid().as_str() != "Engine speed"
+        || ui.get_recording_replay_response_pid().as_str() != "Engine speed · 010C"
+        || ui.get_recording_replay_index() != 4
+        || model_string_at(&ui.get_recording_replay_names(), 4).as_deref() != Some("Vehicle speed · 010D")
         || ui.get_recording_entry_summary().as_str() != "Entries: 2"
         || ui.get_recording_non_empty_response_summary().as_str()
             != "Entries with non-empty response: 1"
@@ -3584,7 +3604,7 @@ fn show_replay_unavailable(ui: &PreviewWindow) {
     ui.set_recording_replay_available(false);
     ui.set_recording_replay_pending(false);
     ui.set_recording_replay_rows(ModelRc::default());
-    ui.set_recording_replay_pid(CapabilityPidName::None);
+    ui.set_recording_response_index(0);
     ui.set_recording_replay_status_key(UiStatus::RecordingReplayUnavailable);
 }
 
@@ -3640,12 +3660,12 @@ fn render_replay_event(
             ui.set_recording_replay_available(false);
             ui.set_recording_replay_pending(false);
             ui.set_recording_replay_rows(ModelRc::default());
-            ui.set_recording_replay_pid(CapabilityPidName::None);
+            ui.set_recording_response_index(0);
             ui.set_recording_replay_status_key(UiStatus::None);
         }
         ReplayEvent::Response { pid, result } => {
             ui.set_recording_replay_pending(false);
-            ui.set_recording_replay_pid(slint_capability_pid_name(pid));
+            ui.set_recording_response_index(replay_response_index(pid));
             match result.and_then(|read| recording::replay_rows(pid, read)) {
                 Ok(rows) => {
                     ui.set_recording_replay_rows(ModelRc::new(VecModel::from(rows)));
@@ -4857,7 +4877,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ui.set_recording_replay_pending(false);
             ui.set_recording_replay_index(0);
             ui.set_recording_replay_rows(ModelRc::default());
-            ui.set_recording_replay_pid(CapabilityPidName::None);
+            ui.set_recording_response_index(0);
             ui.set_recording_replay_status_key(UiStatus::None);
             ui.set_recording_import_available(!smoke);
             render_recording_summary(&ui, None, UiStatus::RecordingNotImported);
@@ -4922,7 +4942,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         ui.set_recording_replay_pending(true);
         ui.set_recording_replay_rows(ModelRc::default());
-        ui.set_recording_replay_pid(slint_capability_pid_name(pid));
+        ui.set_recording_response_index(replay_response_index(pid));
         ui.set_recording_replay_status_key(UiStatus::RecordingReplayReading);
         let result = callback_replay_worker
             .borrow_mut()
