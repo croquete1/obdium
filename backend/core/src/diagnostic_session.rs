@@ -129,6 +129,7 @@ pub enum DiagnosticSessionFailure {
     },
     InvalidPayload(EcuSource),
     InvalidResponse,
+    CommandWriteTimeout,
     TimedOut,
     WorkerUnavailable,
     WorkerBusy,
@@ -1026,10 +1027,11 @@ fn read_failure(error: NativeReadError) -> DiagnosticSessionFailure {
         NativeReadError::Transport(AdapterError::InvalidResponse) => {
             DiagnosticSessionFailure::InvalidResponse
         }
+        NativeReadError::Transport(AdapterError::CommandWriteTimeout) => {
+            DiagnosticSessionFailure::CommandWriteTimeout
+        }
         NativeReadError::Transport(
-            AdapterError::CommandWriteTimeout
-            | AdapterError::ReplyIdleTimeout
-            | AdapterError::ReplyDeadlineExceeded,
+            AdapterError::ReplyIdleTimeout | AdapterError::ReplyDeadlineExceeded,
         ) => DiagnosticSessionFailure::TimedOut,
         NativeReadError::Transport(_) => DiagnosticSessionFailure::TransportFailure,
         NativeReadError::UnexpectedSource(source) => {
@@ -1660,7 +1662,7 @@ mod tests {
             ),
             (
                 AdapterError::CommandWriteTimeout,
-                DiagnosticSessionFailure::TimedOut,
+                DiagnosticSessionFailure::CommandWriteTimeout,
             ),
             (
                 AdapterError::ReplyIdleTimeout,

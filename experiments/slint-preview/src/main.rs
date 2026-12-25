@@ -1407,6 +1407,10 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
             "Não foi possível validar a resposta de diagnóstico; resultado descartado.",
         ),
         (
+            UiStatus::NativeFailureCommandWriteTimeout,
+            "O envio excedeu o tempo limite. Não foi possível confirmar a entrega do comando.",
+        ),
+        (
             UiStatus::NativeFailureTimedOut,
             "Tempo limite da operação de diagnóstico excedido; resultado descartado.",
         ),
@@ -1518,6 +1522,11 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
             UiStatus::NativeFailureTransport,
             "Diagnostic transport failed; the result was discarded. Disconnecting the adapter session…",
             "Diagnostic transport failed; the result was discarded. Session closed.",
+        ),
+        (
+            UiStatus::NativeFailureCommandWriteTimeout,
+            "Command transmission timed out. Delivery could not be confirmed. Disconnecting the adapter session…",
+            "Command transmission timed out. Delivery could not be confirmed. Session closed.",
         ),
         (
             UiStatus::NativeFailureTimedOut,
@@ -3140,6 +3149,7 @@ fn native_failure_status(failure: DiagnosticSessionFailure) -> (UiStatus, String
             UiStatus::NativeFailureInvalidPayload
         }
         DiagnosticSessionFailure::InvalidResponse => UiStatus::NativeFailureInvalidResponse,
+        DiagnosticSessionFailure::CommandWriteTimeout => UiStatus::NativeFailureCommandWriteTimeout,
         DiagnosticSessionFailure::TimedOut => UiStatus::NativeFailureTimedOut,
         DiagnosticSessionFailure::WorkerUnavailable => UiStatus::NativeFailureWorkerUnavailable,
         DiagnosticSessionFailure::WorkerBusy => UiStatus::NativeFailureWorkerBusy,
@@ -6487,6 +6497,10 @@ mod core_boundary_tests {
             (
                 Error::InvalidResponse,
                 UiStatus::NativeFailureInvalidResponse,
+            ),
+            (
+                Error::CommandWriteTimeout,
+                UiStatus::NativeFailureCommandWriteTimeout,
             ),
             (Error::ReplyIdleTimeout, UiStatus::NativeFailureTimedOut),
             (

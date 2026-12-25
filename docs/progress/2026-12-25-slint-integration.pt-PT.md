@@ -143,3 +143,7 @@ Validação na main (seis fluxos por integração)
 - [#329 · e1ee1d42](https://github.com/croquete1/obdium/pull/329#issuecomment-8072136742)
 - [#330 · ce170e6f](https://github.com/croquete1/obdium/pull/330#issuecomment-8072423033)
 - [#331 · 297a054e](https://github.com/croquete1/obdium/pull/331#issuecomment-8072641114)
+
+## F03.03 e F22.05 · IN_PROGRESS
+
+A [sessão](https://github.com/croquete1/obdium/pull/338) distingue ausência de dados, respostas inválidas e tempos limite. Após [perda de ligação](https://github.com/croquete1/obdium/pull/340), a indicação para voltar a ligar só aparece após o encerramento. Se o [envio exceder o tempo limite](https://github.com/croquete1/obdium/pull/341), o Slint indica que a entrega é incerta durante e após o encerramento. Os testes da janela bilingue e da sessão simulada verificam a mensagem e a ausência de novas tentativas. A validação física continua pendente.
