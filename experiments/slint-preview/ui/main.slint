@@ -369,6 +369,7 @@ export enum UiStatus {
     native-failure-unexpected-service,
     native-failure-invalid-payload,
     native-failure-invalid-response,
+    native-failure-command-write-timeout,
     native-failure-timed-out,
     native-failure-worker-unavailable,
     native-failure-worker-busy,
@@ -1717,6 +1718,9 @@ export component PreviewWindow inherits Window {
         }
         if (status == UiStatus.native-failure-invalid-response) {
             return @tr("Diagnostic response could not be validated; result discarded.");
+        }
+        if (status == UiStatus.native-failure-command-write-timeout) {
+            return @tr("Command transmission timed out. Delivery could not be confirmed.");
         }
         if (status == UiStatus.native-failure-timed-out) {
             return @tr("Diagnostic operation timed out; result discarded.");

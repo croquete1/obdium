@@ -1564,3 +1564,6 @@ msgstr "Sem ligação ao adaptador. A encerrar a sessão…"
 
 msgid "Adapter connection unavailable. Session closed. Reconnect and check capabilities before reading."
 msgstr "Sem ligação ao adaptador. Sessão encerrada. Volte a ligar o adaptador e verifique as capacidades antes de iniciar uma leitura."
+
+msgid "Command transmission timed out. Delivery could not be confirmed."
+msgstr "O envio excedeu o tempo limite. Não foi possível confirmar a entrega do comando."
