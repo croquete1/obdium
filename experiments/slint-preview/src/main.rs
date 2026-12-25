@@ -3,6 +3,7 @@ mod monitor;
 mod oem_profiles;
 mod ports;
 mod preferences;
+mod recorded_dtc;
 mod recording;
 mod replay_worker;
 mod vin_view;
@@ -1220,7 +1221,7 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     }
     ui.set_recording_status_key(UiStatus::RecordingPartial);
     if ui.get_recording_status().as_str()
-        != "Resumo parcial. A última linha está incompleta. Os quadros congelados, os monitores do modo 06 e a análise OEM estão indisponíveis."
+        != "Resumo parcial. A última linha está incompleta. Os códigos de avaria gravados, os quadros congelados, os monitores do modo 06 e a análise OEM estão indisponíveis."
     {
         return Err(io::Error::other("Partial recording translation failed"));
     }
@@ -1318,7 +1319,7 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     }
     ui.set_recording_status_key(UiStatus::RecordingPartial);
     if ui.get_recording_status().as_str()
-        != "Partial summary. The last line is incomplete. Freeze frames, Mode 06 monitors and OEM analysis are unavailable."
+        != "Partial summary. The last line is incomplete. Recorded DTCs, freeze frames, Mode 06 monitors and OEM analysis are unavailable."
     {
         return Err(io::Error::other("Partial recording translation failed"));
     }
@@ -1415,11 +1416,11 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     for (language, warning) in [
         (
             UiLanguage::PortuguesePortugal,
-            "Resumo parcial. A última linha está incompleta. Os quadros congelados, os monitores do modo 06 e a análise OEM estão indisponíveis.",
+            "Resumo parcial. A última linha está incompleta. Os códigos de avaria gravados, os quadros congelados, os monitores do modo 06 e a análise OEM estão indisponíveis.",
         ),
         (
             UiLanguage::English,
-            "Partial summary. The last line is incomplete. Freeze frames, Mode 06 monitors and OEM analysis are unavailable.",
+            "Partial summary. The last line is incomplete. Recorded DTCs, freeze frames, Mode 06 monitors and OEM analysis are unavailable.",
         ),
     ] {
         apply_ui_language(ui, language).map_err(io::Error::other)?;
@@ -3585,6 +3586,7 @@ fn render_recording_summary(
     summary: Option<RecordingSummary>,
     status: UiStatus,
 ) {
+    recorded_dtc::clear(ui);
     monitor::clear(ui);
     ui.set_monitor_index_text(Default::default());
     ui.set_monitor_index_limited(false);
@@ -3615,6 +3617,7 @@ fn render_recording_summary(
 }
 
 fn show_replay_unavailable(ui: &PreviewWindow) {
+    recorded_dtc::clear(ui);
     monitor::clear(ui);
     ui.set_recording_replay_available(false);
     ui.set_recording_replay_pending(false);
@@ -3697,6 +3700,10 @@ fn render_replay_event(
                     ui.set_recording_replay_status_key(replay_error_status(error));
                 }
             }
+        }
+        ReplayEvent::Dtcs(service, result) => {
+            ui.set_recording_replay_pending(false);
+            recorded_dtc::render(ui, service, result);
         }
         ReplayEvent::Monitor(query, result) => {
             ui.set_recording_replay_pending(false);
@@ -4952,6 +4959,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let weak = ui.as_weak();
+    let dtc_worker = Rc::clone(&replay_worker);
+    ui.on_read_recorded_dtcs(move |index| {
+        let Some(ui) = weak.upgrade() else { return };
+        if !ui.get_recording_replay_available()
+            || ui.get_recording_incomplete()
+            || ui.get_recording_replay_pending()
+        {
+            return;
+        }
+        recorded_dtc::clear(&ui);
+        let Some(service) = dtc_service_at(index) else {
+            return;
+        };
+        match dtc_worker
+            .borrow_mut()
+            .as_mut()
+            .map(|worker| worker.submit_dtcs(service))
+        {
+            Some(Ok(())) => {
+                ui.set_recording_replay_pending(true);
+                ui.set_recorded_dtc_status(UiStatus::RecordingReplayReading);
+            }
+            Some(Err(ReplaySubmitError::Busy)) => ui.set_recording_replay_pending(true),
+            Some(Err(ReplaySubmitError::Unavailable)) | None => show_replay_unavailable(&ui),
+        }
+    });
+
+    let weak = ui.as_weak();
     let monitor_worker = Rc::clone(&replay_worker);
     ui.on_inspect_monitor(move |entry, mid| {
         let Some(ui) = weak.upgrade() else { return };
@@ -5044,6 +5079,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ui.set_oem_status_key(OemStatus::Evaluated);
         verify_recorded_fault_translations(&ui)?;
         monitor::verify_window(&ui)?;
+        recorded_dtc::verify_window(&ui)?;
         ui.set_recording_replay_rows(ModelRc::new(VecModel::from(
             recording::replay_rows(LivePid::EngineSpeed, smoke_replay_read())
                 .map_err(io::Error::other)?,
@@ -5093,6 +5129,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if ui.get_recording_replay_available()
             || ui.get_recording_replay_pending()
             || ui.get_recording_replay_rows().row_count() != 0
+            || !ui.get_recorded_dtc_message().is_empty()
+            || ui.get_recorded_dtc_rows().row_count() != 0
             || !ui.get_recording_replay_response_pid().is_empty()
             || ui.get_recording_replay_status().as_str() != "Offline replay worker is unavailable"
             || ui.get_recorded_frames().row_count() != 1
@@ -5116,6 +5154,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             || ui.get_recording_replay_rows().row_count() != 0
             || imported_entries.borrow().is_some()
             || ui.get_recorded_frames().row_count() != 0
+            || !ui.get_recorded_dtc_message().is_empty()
+            || ui.get_recorded_dtc_rows().row_count() != 0
             || !ui.get_monitor_index_text().is_empty()
             || ui.get_monitor_index_limited()
             || !ui.get_monitor_entry().is_empty()

@@ -437,6 +437,12 @@ export enum UiStatus {
     recording-file-too-large,
     recording-invalid,
     recording-read-failed,
+    recorded-dtc-empty,
+    recorded-dtc-no-data,
+    recorded-dtc-negative,
+    recorded-dtc-missing,
+    recorded-dtc-end,
+    recorded-dtc-type,
     recording-replay-ready,
     recording-replay-reading,
     recording-replay-response,
@@ -583,6 +589,29 @@ export component PreviewWindow inherits Window {
         }
         return @tr("Entry {} · Frame 0x{} · {} · Raw bytes {} · {}", row.entry, row.frame, root.source-text(row.source), row.payload,
             row.code == "" ? @tr("No associated code") : row.code);
+    }
+    callback read-recorded-dtcs(int);
+    in property <UiStatus> recorded-dtc-status: UiStatus.none;
+    in property <int> recorded-dtc-service: -1;
+    in property <string> recorded-dtc-entry;
+    in property <string> recorded-dtc-negative;
+    in property <[DtcResultRow]> recorded-dtc-rows;
+    out property <string> recorded-dtc-first: root.recorded-dtc-rows.length > 0 ? root.dtc-row-text(root.recorded-dtc-rows[0]) : "";
+    out property <string> recorded-dtc-second: root.recorded-dtc-rows.length > 1 ? root.dtc-row-text(root.recorded-dtc-rows[1]) : "";
+    out property <string> recorded-dtc-message: root.recorded-dtc-text(root.recorded-dtc-status);
+    pure function recorded-dtc-text(status: UiStatus) -> string {
+        if status == UiStatus.none { return ""; }
+        if status == UiStatus.recording-replay-reading { return root.recording-replay-status-text(status); }
+        let entry = root.recorded-dtc-entry == "" ? "" : @tr("Entry {} · ", root.recorded-dtc-entry);
+        if status == UiStatus.recording-replay-response { return entry + root.dtc-heading-text(root.recorded-dtc-service); }
+        let prefix = entry + root.dtc-categories[root.recorded-dtc-service + 1] + " · ";
+        if status == UiStatus.recorded-dtc-empty { return prefix + @tr("Empty recorded DTC response"); }
+        if status == UiStatus.recorded-dtc-no-data { return prefix + @tr("Adapter reported NO DATA for the transaction"); }
+        if status == UiStatus.recorded-dtc-negative { return prefix + @tr("Negative response") + " · " + root.recorded-dtc-negative; }
+        if status == UiStatus.recorded-dtc-missing { return prefix + @tr("No recorded request for this DTC category"); }
+        if status == UiStatus.recorded-dtc-end { return prefix + @tr("End of recorded responses for this DTC category"); }
+        if status == UiStatus.recorded-dtc-type { return prefix + @tr("Missing or incompatible recorded request type"); }
+        return prefix + root.recording-replay-status-text(status);
     }
     in property <bool> recording-replay-available: false;
     in property <bool> recording-replay-pending: false;
@@ -1284,7 +1313,7 @@ export component PreviewWindow inherits Window {
         if (status == UiStatus.recording-not-imported) {
             return @tr("No recording imported");
         }
-        if (status == UiStatus.recording-partial) { return @tr("Partial summary. The last line is incomplete. Freeze frames, Mode 06 monitors and OEM analysis are unavailable."); }
+        if (status == UiStatus.recording-partial) { return @tr("Partial summary. The last line is incomplete. Recorded DTCs, freeze frames, Mode 06 monitors and OEM analysis are unavailable."); }
         if (status == UiStatus.recording-loading) {
             return @tr("Loading the selected recording offline");
         }
@@ -2915,6 +2944,45 @@ export component PreviewWindow inherits Window {
                                 spacing: 3px;
                                 Text { text: @tr("Recorded response for") + ": " + root.recording-replay-response-pid; }
                                 for row in root.recording-replay-rows : Text { text: root.replay-row-text(row); wrap: word-wrap; accessible-role: text; accessible-label: self.text; }
+                            }
+                        }
+                        if root.recording-replay-available && !root.recording-incomplete : VerticalBox {
+                            alignment: start;
+                            spacing: 8px;
+                            Text { text: @tr("Recorded trouble codes (CAN)"); font-size: 18px; wrap: word-wrap; }
+                            Text {
+                                text: @tr("Historical responses only. Each category advances independently. Missing ECUs cannot be inferred.");
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            recorded-dtc-choice := ComboBox {
+                                preferred-height: WorkbenchTheme.control-height;
+                                enabled: root.workbench-page == 5 && !root.recording-replay-pending;
+                                model: root.dtc-categories;
+                                current-index: 0;
+                                accessible-role: combobox;
+                                accessible-label: @tr("Recorded DTC category");
+                            }
+                            Button {
+                                preferred-height: WorkbenchTheme.control-height;
+                                enabled: root.workbench-page == 5 && !root.recording-replay-pending && recorded-dtc-choice.current-index > 0;
+                                text: @tr("Read next recorded DTC response");
+                                accessible-role: button;
+                                accessible-label: self.text;
+                                clicked => { root.read-recorded-dtcs(recorded-dtc-choice.current-index - 1); }
+                            }
+                            if root.recorded-dtc-message != "" : Text {
+                                text: root.recorded-dtc-message;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            for row in root.recorded-dtc-rows : Text {
+                                text: root.dtc-row-text(row);
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
                             }
                         }
                         if root.recording-replay-available && !root.recording-incomplete : VerticalBox {

@@ -1303,8 +1303,8 @@ msgstr "CAN 29 bits 500 kbit/s"
 msgid "CAN 29-bit 250k"
 msgstr "CAN 29 bits 250 kbit/s"
 
-msgid "Partial summary. The last line is incomplete. Freeze frames, Mode 06 monitors and OEM analysis are unavailable."
-msgstr "Resumo parcial. A última linha está incompleta. Os quadros congelados, os monitores do modo 06 e a análise OEM estão indisponíveis."
+msgid "Partial summary. The last line is incomplete. Recorded DTCs, freeze frames, Mode 06 monitors and OEM analysis are unavailable."
+msgstr "Resumo parcial. A última linha está incompleta. Os códigos de avaria gravados, os quadros congelados, os monitores do modo 06 e a análise OEM estão indisponíveis."
 
 msgid "Close recording"
 msgstr "Fechar gravação"
@@ -1495,3 +1495,30 @@ msgstr "Valor / mínimo / máximo ({}) {} / {} / {}"
 
 msgid "Minimum exceeds maximum"
 msgstr "O mínimo é superior ao máximo"
+
+msgid "Entry {} · "
+msgstr "Registo {} · "
+
+msgid "Empty recorded DTC response"
+msgstr "Resposta gravada sem conteúdo para os códigos de avaria"
+
+msgid "Negative response"
+msgstr "Resposta negativa"
+
+msgid "No recorded request for this DTC category"
+msgstr "Não há pedidos gravados para esta categoria de avaria"
+
+msgid "End of recorded responses for this DTC category"
+msgstr "Fim das respostas gravadas para esta categoria de avaria"
+
+msgid "Missing or incompatible recorded request type"
+msgstr "Tipo de pedido gravado em falta ou incompatível"
+
+msgid "Recorded trouble codes (CAN)"
+msgstr "Códigos de avaria gravados (CAN)"
+
+msgid "Historical responses only. Each category advances independently. Missing ECUs cannot be inferred."
+msgstr "Apenas respostas históricas. Cada categoria avança de forma independente. Não é possível determinar que ECU ficaram por responder."
+
+msgid "Read next recorded DTC response"
+msgstr "Ler a próxima resposta gravada de códigos de avaria"

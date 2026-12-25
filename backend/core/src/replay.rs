@@ -13,6 +13,8 @@ use crate::{
 use rand::seq::IndexedRandom;
 use serde_json::{json, Value};
 
+mod dtc;
+pub use dtc::{RecordedDtcOutcome, RecordedDtcRead};
 mod live;
 pub use live::{RecordedLiveOutcome, RecordedLiveRead, RecordedLiveReply, RecordedLiveValue};
 
@@ -40,6 +42,30 @@ pub struct ReplayEntry {
 }
 
 impl ReplayEntry {
+    /// Strip only a matching first-line echo and a single terminal prompt.
+    /// Callers enforce the adapter byte limit before scanning the envelope.
+    pub(crate) fn elm_body(&self) -> Option<&str> {
+        let raw = &self.response;
+        if !raw
+            .bytes()
+            .all(|b| b.is_ascii_graphic() || matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+        {
+            return None;
+        }
+        let text = raw.trim_ascii();
+        let text = text.strip_suffix('>').unwrap_or(text).trim_ascii_end();
+        if text.contains('>') {
+            return None;
+        }
+        let (first, rest) = text.split_once(['\r', '\n']).unwrap_or((text, ""));
+        let body = if first.trim_ascii_end().eq_ignore_ascii_case(&self.request) {
+            rest.trim_ascii()
+        } else {
+            text
+        };
+        Some(body)
+    }
+
     pub fn is_arbitrary(&self) -> bool {
         self.request_type == Some(CommandType::Arbitrary)
     }
@@ -939,6 +965,81 @@ mod tests {
         let mut obd = OBD::new();
         obd.requests_path = path.to_string_lossy().into_owned();
         (root, obd)
+    }
+
+    #[test]
+    fn ordered_dtc_reads_keep_service_source_and_failure_states_distinct() {
+        use crate::{dtc_transaction::DtcService::*, isotp::CanId};
+        use RecordedDtcOutcome::*;
+        let (root, mut core) = fixture(json!([
+            {"request":"03","request_type":"ServiceQuery","response":"03\r7E8 04 43 01 01 33\r7E9 02 43 00\r>"},
+            {"request":"07","request_type":"ServiceQuery","response":"7E8 03 7F 07 22"},
+            {"request":"0A","request_type":"ServiceQuery","response":"7E8 04 4A 01 03 00"},
+            {"request":"03","request_type":"ServiceQuery","response":"NO DATA"},
+            {"request":"03","request_type":"ServiceQuery","response":""},
+            {"request":"03","request_type":"ServiceQuery","response":"7E8 02 47 00"},
+            {"request":"03","request_type":"ServiceQuery","response":"7E8 02 43 00\r7E9 04 43 01"},
+            {"request":"03","request_type":"ServiceQuery","response":"7E8 02 43 00>>"},
+            {"request":"03","response":"7E8 02 43 00"},
+            {"request":"03","request_type":"ServiceQuery","response":"BUFFER FULL"},
+            {"request":"03","request_type":"ServiceQuery","response":"7E8 02 43 00"}
+        ]));
+        assert!(matches!(
+            core.next_ordered_dtc_read(Confirmed),
+            Err(ReplayError::ReplayNotActive)
+        ));
+        core.start_ordered_replay_from(&root.join("requests.json"))
+            .unwrap();
+        let permanent = core.next_ordered_dtc_read(Permanent).unwrap();
+        assert_eq!(permanent.entry, 3);
+        assert!(matches!(permanent.outcome, Replies(rows) if rows[0].codes[0].code == "P0300"));
+        let first = core.next_ordered_dtc_read(Confirmed).unwrap();
+        assert_eq!(first.entry, 1);
+        let Replies(rows) = first.outcome else {
+            panic!("expected ECU responses")
+        };
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].ecu, CanId::Standard(0x7E8));
+        assert_eq!(rows[0].codes[0].code, "P0133");
+        assert_eq!(rows[1].ecu, CanId::Standard(0x7E9));
+        assert!(rows[1].codes.is_empty());
+        assert!(matches!(
+            core.next_ordered_dtc_read(Pending).unwrap().outcome,
+            Negative {
+                ecu: CanId::Standard(0x7E8),
+                code: 0x22
+            }
+        ));
+        assert!(matches!(
+            core.next_ordered_dtc_read(Confirmed).unwrap().outcome,
+            NoData
+        ));
+        assert!(matches!(
+            core.next_ordered_dtc_read(Confirmed).unwrap().outcome,
+            Empty
+        ));
+        for _ in 0..3 {
+            assert!(matches!(
+                core.next_ordered_dtc_read(Confirmed),
+                Err(ReplayError::InvalidResponse)
+            ));
+        }
+        assert!(matches!(
+            core.next_ordered_dtc_read(Confirmed),
+            Err(ReplayError::CommandTypeMismatch)
+        ));
+        assert!(matches!(
+            core.next_ordered_dtc_read(Confirmed),
+            Err(ReplayError::AdapterFailure(
+                crate::AdapterFailureKind::BufferFull
+            ))
+        ));
+        assert_eq!(core.next_ordered_dtc_read(Confirmed).unwrap().entry, 11);
+        assert!(matches!(
+            core.next_ordered_dtc_read(Confirmed),
+            Err(ReplayError::EndOfRequestStream)
+        ));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
