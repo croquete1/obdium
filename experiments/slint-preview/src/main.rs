@@ -766,6 +766,20 @@ fn verify_demo_translations(ui: &PreviewWindow) -> io::Result<()> {
                 )));
             }
         }
+        for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -0.25, 16384.0] {
+            render_demo_reading(
+                ui,
+                SampleDisplay::Observed(Observation::Rpm(invalid)),
+                Some(42),
+            );
+            if ui.get_rpm_text().as_str() != localized("Invalid measurement", "Medição inválida")
+                || !ui.get_sample_identity().is_empty()
+            {
+                return Err(io::Error::other(format!(
+                    "Invalid synthetic RPM was displayed as a reading for {language:?}"
+                )));
+            }
+        }
         for (display, expected) in [
             (
                 SampleDisplay::Pending,
@@ -2874,7 +2888,7 @@ fn render_demo_reading(ui: &PreviewWindow, display: SampleDisplay, sequence: Opt
         SampleDisplay::Timeout => DemoReading::Timeout,
         SampleDisplay::InvalidClock => DemoReading::InvalidClock,
         SampleDisplay::Stale => DemoReading::Stale,
-        SampleDisplay::Observed(sample) => match sample {
+        SampleDisplay::Observed(sample) => match sample.validated() {
             Observation::Rpm(value) => {
                 rpm = value.to_string();
                 DemoReading::Rpm
@@ -2888,6 +2902,7 @@ fn render_demo_reading(ui: &PreviewWindow, display: SampleDisplay, sequence: Opt
         },
     };
     ui.set_demo_rpm(rpm.into());
+    let sequence = sequence.filter(|_| matches!(kind, DemoReading::Rpm));
     ui.set_sample_sequence(sequence.map(|n| n.to_string()).unwrap_or_default().into());
     ui.set_demo_reading(kind);
 }
