@@ -38,6 +38,15 @@ fn recorded_measurement(
     result
 }
 
+fn payload_text(bytes: &[u8]) -> slint::SharedString {
+    bytes
+        .iter()
+        .map(|b| format!("{b:02X}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+        .into()
+}
+
 pub(crate) fn replay_rows(
     pid: obdium::live_data::LivePid,
     read: obdium::replay::RecordedLiveRead,
@@ -80,13 +89,7 @@ pub(crate) fn replay_rows(
             }
             let mut row = ReplayRow {
                 sample: sample.clone(),
-                payload: reply
-                    .payload
-                    .iter()
-                    .map(|b| format!("{b:02X}"))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-                    .into(),
+                payload: payload_text(&reply.payload),
                 ..Default::default()
             };
             if let Some(id) = reply.source {
@@ -125,6 +128,7 @@ fn decode_frame_rows(
                     pid,
                     &crate::RecordedFrame {
                         source: source_text(can_source(reply.ecu)).into(),
+                        payload: payload_text(&reply.payload),
                         ..row.clone()
                     },
                 )
@@ -135,6 +139,7 @@ fn decode_frame_rows(
         .into_iter()
         .map(|reply| crate::RecordedFrame {
             source: source_text(can_source(reply.ecu)).into(),
+            payload: payload_text(&reply.payload),
             code: reply.code.unwrap_or_default().into(),
             ..row.clone()
         })
@@ -287,6 +292,9 @@ pub(crate) mod tests {
         let (rows, limited) = super::recorded_frames(&entries);
         assert!(!limited);
         assert_eq!(rows.len(), 7);
+        assert_eq!(rows[0].payload.as_str(), "42 02 00 43 4A");
+        assert_eq!(rows[1].payload.as_str(), "42 02 00 00 00");
+        assert!(rows[2..].iter().all(|row| row.payload.is_empty()));
         assert!(rows[5].empty_response);
         assert!(!rows[2].empty_response);
         assert_eq!(rows[0].entry.as_str(), "2");
@@ -314,6 +322,9 @@ pub(crate) mod tests {
         let (rows, limited) = super::recorded_frames(&entries);
         assert!(!limited);
         assert_eq!(rows.len(), 6);
+        assert_eq!(rows[0].payload.as_str(), "42 0C 0A 1A F9");
+        assert_eq!(rows[1].payload.as_str(), "42 0C 0A 00 00");
+        assert!(rows[5].payload.is_empty());
         for (row, (entry, source, pid, value, unit)) in rows.iter().zip([
             (
                 "1",

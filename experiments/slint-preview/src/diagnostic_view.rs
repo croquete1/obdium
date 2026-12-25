@@ -422,6 +422,21 @@ pub(crate) fn supported_live_pids(snapshot: &CapabilitySnapshot) -> Vec<LivePid>
         .collect()
 }
 
+/// One-based selector index. Zero keeps the read button disabled.
+pub(crate) fn live_code_index(snapshot: Option<&CapabilitySnapshot>, code: &str) -> i32 {
+    if code.len() != 4 {
+        return 0;
+    }
+    snapshot
+        .and_then(|snapshot| {
+            supported_live_pids(snapshot)
+                .iter()
+                .position(|pid| pid.matches_read_code(code))
+        })
+        .and_then(|index| i32::try_from(index + 1).ok())
+        .unwrap_or_default()
+}
+
 pub(crate) fn live_pid_at(snapshot: &CapabilitySnapshot, index: i32) -> Option<LivePid> {
     usize::try_from(index)
         .ok()
@@ -1126,6 +1141,24 @@ mod tests {
             live_pid_at(&snapshot, 2),
             Some(LivePid::IntakeAirTemperature)
         );
+    }
+
+    #[test]
+    fn manual_live_code_selects_only_current_supported_reads() {
+        let first = synthetic_capability_snapshot().unwrap();
+        let other =
+            CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 23 80 00")
+                .unwrap();
+        assert_eq!(live_code_index(None, "010C"), 0);
+        assert_eq!(live_code_index(Some(&first), "010c"), 1);
+        assert_eq!(live_code_index(Some(&first), "010F"), 3);
+        assert_eq!(live_code_index(Some(&other), "010F"), 1);
+        for code in [
+            "", "010C", "010B", "0110", "010F ", " 010F", "01 0F", "010F\r", "010F\n04", "０10F",
+            "ATI", "04", "0800", "020F", "220F",
+        ] {
+            assert_eq!(live_code_index(Some(&other), code), 0, "{code:?}");
+        }
     }
 
     #[test]
