@@ -640,6 +640,16 @@ export component PreviewWindow inherits Window {
     in property <bool> recording-replay-pending: false;
     in property <[string]> recording-replay-names;
     in-out property <int> recording-replay-index: 0;
+    in-out property <string> recording-code;
+    callback recording-code-index(string) -> int;
+    public function select-recording-code(code: string) {
+        if root.recording-replay-available && !root.recording-replay-pending {
+            root.recording-code = code;
+            root.recording-replay-index = root.recording-code-index(code);
+        }
+    }
+    out property <string> recording-code-error: root.recording-code != "" && root.recording-replay-index == 0
+        ? @tr("Enter a supported four-character code. The recording position has not changed.") : "";
     out property <string> recording-replay-pid-select-label: @tr("Select a recorded Mode 01 PID");
     in property <UiStatus> recording-replay-status-key: UiStatus.none;
     out property <string> recording-replay-status: recording-replay-status-text(root.recording-replay-status-key);
@@ -2954,6 +2964,24 @@ export component PreviewWindow inherits Window {
                                 enabled: (root.workbench-page == 5) && root.recording-replay-available && !root.recording-replay-pending;
                                 accessible-role: combobox;
                                 accessible-label: @tr("Recorded live PID");
+                                selected(value) => { root.recording-code = ""; }
+                            }
+                            WorkbenchFormField {
+                                label: @tr("Select a recorded Mode 01 code (e.g. 010C)");
+                                LineEdit {
+                                    preferred-height: WorkbenchTheme.control-height;
+                                    enabled: root.workbench-page == 5 && root.recording-replay-available && !root.recording-replay-pending;
+                                    text <=> root.recording-code;
+                                    accessible-role: text-input;
+                                    accessible-label: @tr("Select a recorded Mode 01 code (e.g. 010C)");
+                                    edited(value) => { root.select-recording-code(value); }
+                                }
+                            }
+                            if root.recording-code-error != "" : Text {
+                                text: root.recording-code-error;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
                             }
                             Button {
                                 preferred-height: WorkbenchTheme.control-height;

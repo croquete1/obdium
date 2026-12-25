@@ -3636,7 +3636,13 @@ fn render_recording_summary(
     });
 }
 
+fn clear_replay_selection(ui: &PreviewWindow) {
+    ui.set_recording_code(Default::default());
+    ui.set_recording_replay_index(0);
+}
+
 fn show_replay_unavailable(ui: &PreviewWindow) {
+    clear_replay_selection(ui);
     recorded_dtc::clear(ui);
     recorded_readiness::clear(ui);
     monitor::clear(ui);
@@ -3645,6 +3651,57 @@ fn show_replay_unavailable(ui: &PreviewWindow) {
     ui.set_recording_replay_rows(ModelRc::default());
     ui.set_recording_response_index(0);
     ui.set_recording_replay_status_key(UiStatus::RecordingReplayUnavailable);
+}
+
+fn verify_recording_code_selection(ui: &PreviewWindow) -> io::Result<()> {
+    let response = ui.get_recording_replay_response_pid();
+    let live = ui.get_live_index();
+    for (language, message) in [
+        (
+            UiLanguage::PortuguesePortugal,
+            "Introduza um código suportado de quatro carateres. A posição na gravação não mudou.",
+        ),
+        (
+            UiLanguage::English,
+            "Enter a supported four-character code. The recording position has not changed.",
+        ),
+    ] {
+        apply_ui_language(ui, language).map_err(io::Error::other)?;
+        for (code, index) in [
+            ("010c", 3),
+            ("010C 04", 0),
+            ("04", 0),
+            ("ATI", 0),
+            ("0101", 0),
+            ("", 0),
+            ("010D", 4),
+        ] {
+            ui.invoke_select_recording_code(code.into());
+            let expected = if index == 0 && !code.is_empty() {
+                message
+            } else {
+                ""
+            };
+            if ui.get_recording_replay_index() != index
+                || ui.get_recording_code_error() != expected
+                || ui.get_recording_replay_pending()
+                || ui.get_live_index() != live
+                || ui.get_recording_replay_response_pid() != response
+                || !ui.get_recording_replay_available()
+            {
+                return Err(io::Error::other(
+                    "Recorded PID selection changed the read state or the displayed response",
+                ));
+            }
+        }
+    }
+    ui.set_recording_replay_pending(true);
+    ui.invoke_select_recording_code("010C".into());
+    if ui.get_recording_replay_index() != 4 || ui.get_recording_code() != "010D" {
+        return Err(io::Error::other("Pending replay accepted a different PID"));
+    }
+    ui.set_recording_replay_pending(false);
+    Ok(())
 }
 
 fn verify_recorded_fault_translations(ui: &PreviewWindow) -> io::Result<()> {
@@ -4932,7 +4989,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             render_oem_report(&ui, OemStatus::None, None);
             ui.set_recording_replay_available(false);
             ui.set_recording_replay_pending(false);
-            ui.set_recording_replay_index(0);
+            clear_replay_selection(&ui);
             ui.set_recording_replay_rows(ModelRc::default());
             ui.set_recording_response_index(0);
             ui.set_recording_replay_status_key(UiStatus::None);
@@ -4972,6 +5029,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ui.invoke_close_recording();
         let mut replay_slot = callback_replay_worker.borrow_mut();
         ui.set_recording_import_available(false);
+        clear_replay_selection(&ui);
         render_recording_summary(&ui, None, UiStatus::RecordingLoading);
         match ReplayWorker::spawn(path) {
             Ok(worker) => *replay_slot = Some(worker),
@@ -5067,6 +5125,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let weak = ui.as_weak();
     let callback_replay_worker = Rc::clone(&replay_worker);
+    ui.on_recording_code_index(|code| diagnostic_view::pid_code_index(&REPLAY_LIVE_PIDS, &code));
     ui.on_read_next_recorded_response(move |index| {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -5175,8 +5234,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             },
             &imported_entries,
         );
+        verify_recording_code_selection(&ui)?;
         ui.set_recording_replay_pending(true);
         render_replay_event(&ui, ReplayEvent::Unavailable, &imported_entries);
+        if ui.get_recording_replay_index() != 0 || !ui.get_recording_code().is_empty() {
+            return Err(io::Error::other("Unavailable replay retained the selected PID").into());
+        }
         if ui.get_recording_replay_available()
             || ui.get_recording_replay_pending()
             || ui.get_recording_replay_rows().row_count() != 0
@@ -5201,8 +5264,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ui.set_monitor_mid("21".into());
         ui.set_monitor_limited(true);
         ui.set_recorded_frames_limited(true);
+        ui.set_recording_code("010C".into());
+        ui.set_recording_replay_index(3);
         ui.invoke_close_recording();
-        if ui.get_recording_summary_present()
+        if ui.get_recording_replay_index() != 0
+            || !ui.get_recording_code().is_empty()
+            || ui.get_recording_summary_present()
             || ui.get_recording_replay_available()
             || ui.get_recording_replay_rows().row_count() != 0
             || imported_entries.borrow().is_some()
