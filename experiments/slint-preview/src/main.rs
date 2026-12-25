@@ -1935,7 +1935,11 @@ fn verify_dtc_counts(ui: &PreviewWindow, language: UiLanguage) -> io::Result<()>
             "Response batch completed 2 seconds ago",
         ),
     };
-    for (count, suffix) in [(4u8, ""), (5, one), (6, many)] {
+    for (count, suffix, continuation) in [
+        (4u8, "", ""),
+        (5, one, "CAN 7E8: P0004"),
+        (6, many, "CAN 7E8: P0004, P0005"),
+    ] {
         let mut payload = vec![0x47, count, 0x14, 0x3C];
         for code in 1..count {
             payload.extend([0, code]);
@@ -1953,8 +1957,12 @@ fn verify_dtc_counts(ui: &PreviewWindow, language: UiLanguage) -> io::Result<()>
         };
         ui.set_dtc_rows(ModelRc::new(VecModel::from(slint_dtc_rows(&read))));
         if ui.get_dtc_row_zero().as_str() != format!("CAN 7E8: P143C, P0001, P0002, P0003{suffix}")
+            || ui.get_dtc_row_one().as_str() != continuation
+            || ui.get_dtc_row_count() != if count > 4 { 2 } else { 1 }
         {
-            return Err(io::Error::other("Omitted DTC count translation failed"));
+            return Err(io::Error::other(
+                "DTC continuation or count translation failed",
+            ));
         }
     }
     for (value, expected) in [("1", second), ("2", seconds), ("", "")] {
