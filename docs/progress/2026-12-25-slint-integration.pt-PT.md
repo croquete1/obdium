@@ -128,6 +128,8 @@ Importe estas cinco linhas sintéticas como um novo ficheiro JSONL.
 
 O primeiro registo mostra `P0300` da ECU `7E8`. O segundo indica `NO DATA` para o quadro `0A`. O terceiro tem uma resposta vazia. No quarto, o eco identifica outro quadro, pelo que a resposta fica por verificar. Só o quinto contém uma resposta válida sem código associado. Cada registo representa uma transação independente.
 
+Se o adaptador indicar uma falha, o Slint identifica o registo e o quadro, apresenta a falha e descarta os dados parciais. Por exemplo, uma resposta terminada em `BUFFER FULL>` não confirma uma medição. Uma reinicialização indicada por `LV RESET` tem prioridade sobre o aviso de memória intermédia cheia.
+
 Verificações na `main` após as alterações aos bytes MAP e MAF, ao eco do modo 01 e aos separadores ASCII, respetivamente.
 
 [#325 · 2b2fceeb · 4/4](https://github.com/croquete1/obdium/pull/325#issuecomment-8071130233) · [#327 · cf045bca · 6/6](https://github.com/croquete1/obdium/pull/327#issuecomment-8071373127) · [#326 · dac1f22d · 6/6](https://github.com/croquete1/obdium/pull/326#issuecomment-8071565126)

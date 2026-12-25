@@ -128,6 +128,8 @@ Import these five synthetic lines as a separate JSONL file.
 
 Entry 1 shows `P0300` from ECU `7E8`. Entry 2 reports `NO DATA` for frame `0A`. Entry 3 has an empty response. In entry 4 the echo identifies another frame, so the reply remains unverified. Only entry 5 contains a valid response with no associated code. Each entry represents a separate transaction.
 
+If the adapter reports a fault, Slint identifies the entry and frame, displays the fault and discards partial data. For example, a response ending in `BUFFER FULL>` cannot confirm a measurement. A reset indicated by `LV RESET` takes precedence over a full buffer warning.
+
 Checks on `main` after the changes to MAP and MAF bytes, Mode 01 echoes and ASCII separators, respectively.
 
 [#325 · 2b2fceeb · 4/4](https://github.com/croquete1/obdium/pull/325#issuecomment-8071130233) · [#327 · cf045bca · 6/6](https://github.com/croquete1/obdium/pull/327#issuecomment-8071373127) · [#326 · dac1f22d · 6/6](https://github.com/croquete1/obdium/pull/326#issuecomment-8071565126)

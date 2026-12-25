@@ -197,6 +197,14 @@ pub(crate) fn recorded_frames(entries: &[RecordingEntry]) -> (Vec<crate::Recorde
                 rows.push(row);
                 continue;
             }
+            Err(
+                error @ (obdium::ReplayError::AdapterFailure(_)
+                | obdium::ReplayError::ProtocolUnavailable),
+            ) => {
+                row.fault = crate::replay_error_status(error);
+                rows.push(row);
+                continue;
+            }
             Err(_) => {
                 rows.push(row);
                 continue;
@@ -319,6 +327,49 @@ pub(crate) mod tests {
             serde_json::json!({"request":request,"response":response,"request_type":"Arbitrary"}),
         )
         .expect("fixture")
+    }
+
+    #[test]
+    fn frame_faults_keep_context_and_discard_partial_measurements() {
+        use crate::UiStatus;
+        let cases = [
+            ("BUFFER FULL", UiStatus::RecordingReplayBufferFull),
+            ("BUS BUSY", UiStatus::RecordingReplayBusBusy),
+            ("BUS ERROR", UiStatus::RecordingReplayBusError),
+            ("CAN ERROR", UiStatus::RecordingReplayCanError),
+            ("DATA ERROR", UiStatus::RecordingReplayDataError),
+            ("<RX ERROR", UiStatus::RecordingReplayRxError),
+            ("FB ERROR", UiStatus::RecordingReplayFeedbackError),
+            ("STOPPED", UiStatus::RecordingReplayStopped),
+            (
+                "UNABLE TO CONNECT",
+                UiStatus::RecordingReplayProtocolUnavailable,
+            ),
+            (
+                "BUFFER FULL\rLV RESET",
+                UiStatus::RecordingReplayAdapterReset,
+            ),
+        ];
+        for (marker, status) in cases {
+            let entries = [
+                frame_entry(
+                    "020C0A",
+                    &format!("020C0A\r7E8 05 42 0C 0A 1A F9\r{marker}>"),
+                ),
+                frame_entry("020C0A", "7E8 05 42 0C 0A 00 00"),
+            ];
+            let (rows, limited) = super::recorded_frames(&entries);
+            assert!(!limited);
+            assert_eq!(rows.len(), 2);
+            let first = &rows[0];
+            assert_eq!(first.fault, status, "{marker}");
+            assert_eq!(first.frame, "0A");
+            assert_eq!(first.entry, "1");
+            assert!(!first.no_data && !first.empty_response);
+            assert!(first.payload.is_empty() && first.value.is_empty() && first.source.is_empty());
+            assert_eq!(rows[1].fault, UiStatus::None);
+            assert_eq!(rows[1].value, "0");
+        }
     }
 
     #[test]
