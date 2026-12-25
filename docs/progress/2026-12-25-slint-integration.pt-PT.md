@@ -104,7 +104,9 @@ Verificações na `main` após cada integração de DTC gravados, prontidão em 
 {"request":"010C","request_type":"PIDCommand","response":"7E8 04 41 0C 1A F8"}
 ```
 
-A reprodução aceita `0104`, `0105`, `010C`, `010D`, `010F` e `0111`. Em direto, as leituras dependem das capacidades da sessão. Os seletores não executam comandos livres. A paridade do terminal continua parcial.
+A reprodução apresenta medições para `0104`, `0105`, `010C`, `010D`, `010F` e `0111`. Para a pressão absoluta do coletor de admissão (`010B`) e o caudal mássico de ar (`0110`), a reprodução mostra os bytes originais e a origem, quando disponível. A indicação «Escala da ECU por confirmar» significa que não é possível apresentar uma medição. As respostas negativas mantêm o respetivo NRC.
+
+Em direto, as leituras dependem das capacidades da sessão. Os seletores não executam comandos livres. A paridade do terminal continua parcial.
 
 Na demonstração, as RPM inválidas aparecem como «Medição inválida» sem identificador de amostra. Zero continua a ser uma medição válida.
 

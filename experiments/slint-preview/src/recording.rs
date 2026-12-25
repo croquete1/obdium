@@ -87,6 +87,9 @@ pub(crate) fn replay_rows(
                 row.sample.source = source_text(can_source(id)).into();
             }
             row.kind = match reply.value {
+                Value::Measurement(_) if pid.requires_verified_ecu_scale() => {
+                    return Err(ReplayError::InvalidResponse);
+                }
                 Value::Measurement(value) => {
                     row.sample = recorded_measurement(value, pid, &row.sample);
                     ReplayKind::Measurement
@@ -206,6 +209,41 @@ pub(crate) fn recorded_frames(entries: &[RecordingEntry]) -> (Vec<crate::Recorde
 pub(crate) mod tests {
     use super::RecordingSummary;
     use obdium::{ReplayError, OBD};
+    #[test]
+    fn replay_rejects_numeric_values_without_verified_ecu_scaling() {
+        use obdium::{
+            live_data::LivePid,
+            replay::{RecordedLiveOutcome, RecordedLiveRead, RecordedLiveReply, RecordedLiveValue},
+            scalar::{Scalar, Unit},
+        };
+        for (pid, payload, unit) in [
+            (
+                LivePid::ManifoldAbsolutePressure,
+                vec![0x41, 0x0B, 0x64],
+                Unit::KiloPascal,
+            ),
+            (
+                LivePid::MassAirFlow,
+                vec![0x41, 0x10, 0x00, 0x64],
+                Unit::GramsPerSecond,
+            ),
+        ] {
+            let read = RecordedLiveRead {
+                pid,
+                entry: 1,
+                outcome: RecordedLiveOutcome::Replies(vec![RecordedLiveReply {
+                    source: Some(obdium::isotp::CanId::Standard(0x7E8)),
+                    payload,
+                    value: RecordedLiveValue::Measurement(Scalar { value: 1.0, unit }),
+                }]),
+            };
+            assert!(matches!(
+                super::replay_rows(pid, read),
+                Err(ReplayError::InvalidResponse)
+            ));
+        }
+    }
+
     struct ImportedRecording {
         summary: RecordingSummary,
         entries: Option<super::Entries>,

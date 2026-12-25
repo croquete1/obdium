@@ -42,13 +42,15 @@ use std::sync::mpsc::{TryRecvError, TrySendError};
 use std::time::{Duration, Instant};
 use worker::{Completion, DemoWorker};
 
-const REPLAY_LIVE_PIDS: [LivePid; 6] = [
+const REPLAY_LIVE_PIDS: [LivePid; 8] = [
     LivePid::EngineLoad,
     LivePid::CoolantTemperature,
     LivePid::EngineSpeed,
     LivePid::VehicleSpeed,
     LivePid::IntakeAirTemperature,
     LivePid::ThrottlePosition,
+    LivePid::ManifoldAbsolutePressure,
+    LivePid::MassAirFlow,
 ];
 
 slint::include_modules!();
@@ -139,6 +141,9 @@ fn pid_choices(
     names.extend(pids.iter().map(|&pid| {
         let name = localized_live_pid_name(ui, pid);
         match pid.read_code() {
+            Some(code) if pid.requires_verified_ecu_scale() => {
+                format!("{name} · {code} · {}", ui.get_raw_only_label()).into()
+            }
             Some(code) => format!("{name} · {code}").into(),
             None => name,
         }
@@ -1190,6 +1195,7 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     }
     ui.set_recording_replay_status_key(UiStatus::RecordingReplayReady);
     refresh_recording_replay_names(ui);
+    verify_recorded_scale_warning(ui, UiLanguage::PortuguesePortugal)?;
     ui.set_recording_response_index(replay_response_index(LivePid::EngineSpeed));
     ui.set_recording_replay_index(4);
     ui.set_recording_replay_rows(ModelRc::new(VecModel::from(
@@ -1305,6 +1311,7 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
 
     apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
     refresh_recording_replay_names(ui);
+    verify_recorded_scale_warning(ui, UiLanguage::English)?;
     if ui.get_native_status().as_str()
         != "Native session: disconnected; no vehicle communication observed"
         || ui.get_demo_status().as_str() != "Demo stopped"
@@ -2679,14 +2686,24 @@ mod localization_tests {
     }
 
     #[test]
-    fn replay_pid_selection_exposes_only_scale_known_live_pids() {
+    fn replay_pid_selection_distinguishes_measurements_from_raw_only_pids() {
         assert_eq!(replay_live_pid(1), Some(LivePid::EngineLoad));
         assert_eq!(replay_live_pid(2), Some(LivePid::CoolantTemperature));
         assert_eq!(replay_live_pid(3), Some(LivePid::EngineSpeed));
         assert_eq!(replay_live_pid(4), Some(LivePid::VehicleSpeed));
         assert_eq!(replay_live_pid(5), Some(LivePid::IntakeAirTemperature));
         assert_eq!(replay_live_pid(6), Some(LivePid::ThrottlePosition));
-        for index in [-1, 0, 7, i32::MAX] {
+        for (index, expected) in [
+            (7, LivePid::ManifoldAbsolutePressure),
+            (8, LivePid::MassAirFlow),
+        ] {
+            assert_eq!(replay_live_pid(index), Some(expected));
+            assert!(expected.requires_verified_ecu_scale());
+        }
+        for index in 1..=6 {
+            assert!(replay_live_pid(index).is_some_and(|pid| !pid.requires_verified_ecu_scale()));
+        }
+        for index in [-1, 0, 9, i32::MAX] {
             assert_eq!(replay_live_pid(index), None);
         }
     }
@@ -3712,6 +3729,41 @@ fn verify_dtc_code_selection(ui: &PreviewWindow) -> io::Result<()> {
     Ok(())
 }
 
+fn verify_recorded_scale_warning(ui: &PreviewWindow, language: UiLanguage) -> io::Result<()> {
+    let (map, maf, expected) = match language {
+        UiLanguage::PortuguesePortugal => (
+            "Pressão absoluta do coletor de admissão · 010B · Só bytes originais",
+            "Caudal mássico de ar · 0110 · Só bytes originais",
+            "Registo 2 · CAN 7E8 · Escala da ECU por confirmar · Bytes originais 41 10 00 64",
+        ),
+        UiLanguage::English => (
+            "Intake manifold absolute pressure · 010B · Raw bytes only",
+            "Mass air flow · 0110 · Raw bytes only",
+            "Entry 2 · CAN 7E8 · Unverified ECU scale · Raw bytes 41 10 00 64",
+        ),
+    };
+    let names = ui.get_recording_replay_names();
+    let row = ReplayRow {
+        kind: ReplayKind::ScaleRequired,
+        sample: RecordedFrame {
+            entry: "2".into(),
+            source: "CAN 7E8".into(),
+            ..Default::default()
+        },
+        payload: "41 10 00 64".into(),
+        ..Default::default()
+    };
+    if model_string_at(&names, 7).as_deref() != Some(map)
+        || model_string_at(&names, 8).as_deref() != Some(maf)
+        || ui.invoke_replay_row_text(row) != expected
+    {
+        return Err(io::Error::other(
+            "Recorded sensor scale warning or raw bytes mismatch",
+        ));
+    }
+    Ok(())
+}
+
 fn verify_recording_code_selection(ui: &PreviewWindow) -> io::Result<()> {
     let response = ui.get_recording_replay_response_pid();
     let live = ui.get_live_index();
@@ -3729,6 +3781,8 @@ fn verify_recording_code_selection(ui: &PreviewWindow) -> io::Result<()> {
         for (code, index) in [
             ("010c", 3),
             ("010C 04", 0),
+            ("010b", 7),
+            ("0110", 8),
             ("04", 0),
             ("ATI", 0),
             ("0101", 0),
