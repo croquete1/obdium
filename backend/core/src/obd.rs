@@ -2121,12 +2121,18 @@ mod serial_prompt_tests {
         }
     }
 
-    fn fixture_obd(state: FixtureState) -> (OBD, Arc<Mutex<FixtureState>>) {
+    fn attach_fixture_port(obd: &mut OBD, state: FixtureState) -> Arc<Mutex<FixtureState>> {
+        assert!(!obd.is_connected());
         let state = Arc::new(Mutex::new(state));
-        let mut obd = OBD::new();
         obd.connection = Some(Box::new(FixturePort {
             state: Arc::clone(&state),
         }));
+        state
+    }
+
+    fn fixture_obd(state: FixtureState) -> (OBD, Arc<Mutex<FixtureState>>) {
+        let mut obd = OBD::new();
+        let state = attach_fixture_port(&mut obd, state);
         (obd, state)
     }
 
@@ -4978,6 +4984,58 @@ mod serial_prompt_tests {
             }
             assert!(obd.current_pid00().is_none());
             assert_eq!(state.lock().unwrap().written, b"0100\rAT DPN\r0902\r");
+        }
+    }
+
+    #[test]
+    fn checked_vin_isolates_one_hundred_simulated_connections() {
+        let mut obd = OBD::new();
+        for cycle in 0..100 {
+            let (header, report, vin) = if cycle % 2 == 0 {
+                ("7E8", "A6", "ABCDEFGHJKLMNPRST")
+            } else {
+                ("18DAF110", "A9", "BBCDEFGHJKLMNPRST")
+            };
+            let mut replies = initialization_replies(b"OK\r>");
+            replies.push_back(format!("{header} 06 41 00 80 00 00 00\r>").into_bytes());
+            replies.push_back(format!("{report}\r>").into_bytes());
+            let mut response = SYNTHETIC_VIN_REPLY.replace("7E8", header);
+            if cycle % 2 != 0 {
+                response = response.replace("01 41", "01 42");
+            }
+            if cycle % 4 >= 2 {
+                response = response.replace(" 21 ", " 23 ");
+            }
+            replies.push_back(response.into_bytes());
+            let state = attach_fixture_port(
+                &mut obd,
+                FixtureState {
+                    scripted_replies: replies,
+                    ..Default::default()
+                },
+            );
+
+            obd.initialize_protocol(ProtocolSelection::Automatic, 0)
+                .unwrap();
+            obd.refresh_current_pid00().unwrap();
+            let result = obd.get_vin_checked();
+            if cycle % 4 < 2 {
+                assert_eq!(result.unwrap().get_vin(), vin);
+            } else {
+                assert!(matches!(result, Err(Error::InvalidResponse)));
+            }
+            assert_eq!(
+                state.lock().unwrap().written,
+                b"ATZ\rATE0\rATL0\rATH1\rATSP0\r0100\rAT DPN\r0902\r"
+            );
+            assert!(obd.pending_transaction.is_none());
+            assert!(obd.current_pid00().is_none());
+            let generation = obd.session_generation();
+            obd.disconnect();
+            assert_ne!(obd.session_generation(), generation);
+            assert!(!obd.is_connected());
+            assert!(obd.elm_version.is_none());
+            assert_eq!(Arc::strong_count(&state), 1);
         }
     }
 

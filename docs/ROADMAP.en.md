@@ -251,6 +251,8 @@ No dependencies. Defects 008, 011–013, 017, 026 and 029.
 
 ### F03 — Communication and session engine (P0, F01/F02)
 
+**IN_PROGRESS** · F03.01–02 · [#19](https://github.com/croquete1/obdium/issues/19). The serial port allows one pending request. Reinitialization preserves the unread reply and its original deadline. The session distinguishes setup, write and reply timeouts. [#351](https://github.com/croquete1/obdium/pull/351) merged in [102d24fe](https://github.com/croquete1/obdium/commit/102d24fe3134677836bc11c5ed48d6f9805443b4) with [18 successful CI checks on main](https://github.com/croquete1/obdium/pull/351#issuecomment-8077210605). Driver timing still needs validation with physical adapters.
+
 - [ ] F03.01 Transport interface with open/read/write/close, cancellation, deadlines, buffer bounds and error classification. Retain the serial backend.
 - [ ] F03.02 Fix RX clearing and prompt parsing. Require complete transactions, absolute timeouts and bounded retries only for idempotent operations. Distinguish adapter connection from ECU communication.
 - [ ] F03.03 Single session with disconnected/connecting/ready/degraded/disconnecting states. Cancel queues and listeners, reject stale events by session_id and reconnect without repeating writes.
@@ -270,6 +272,7 @@ No dependencies. Defects 008, 011–013, 017, 026 and 029.
   - [ ] F03.05.12 (P0) Physically validate all nine protocols on appropriate vehicles or benches. Read only by default, no new writes. Mode 04 follows F04/F11.
   - Reference: [ELM327DSL](https://elmelectronics.com/wp-content/uploads/2020/05/ELM327DSL.pdf), AT SP, AT DP/DPN. Reported configuration cannot prove ECU communication. J1939, UDS/OBDonUDS, DoIP, CAN FD, J2534 and KWP1281 remain separate future extensions outside equivalent ELM selections.
 - [ ] F03.06 Binary ISO-TP parser with sequence, length, timeout and source ECU. Keep frames separate. Distinguish transport errors, negative responses, unsupported, unavailable and malformed replies.
+  - **REVIEW** · [#354](https://github.com/croquete1/obdium/pull/354) validates source, sequence, length and VIN content before returning a single result. Across 100 simulated serial cycles alternating 11-bit and 29-bit CAN, the reader accepted all 50 valid replies and rejected all 50 with incorrect sequence numbers. Each cycle sent one VIN request. Opening the port through the operating system and the USB connection still need validation.
 - [ ] F03.07 Discover standard OBD ECUs and supported PIDs per ECU. Cache per session and avoid indiscriminate OEM probing.
 - [ ] F03.08 Fix missing values and panics (BUG-005/006/010/014/015/024/027). Test reconnection, stress and memory.
 
