@@ -2,9 +2,9 @@
 
 [English](2026-12-25-slint-integration.md) · [#29](https://github.com/croquete1/obdium/issues/29) · [ADR-001](../decisions/ADR-001-slint-migration.md)
 
-**IN_PROGRESS** em [b9f23707](https://github.com/croquete1/obdium/commit/b9f2370795418e09a8bbf7e97ef43bab6fed21cd). Dos 51 PRs da fila de 24 de dezembro, 25 entraram diretamente na `main`, 24 pelo ramo de integração e o conteúdo de [#186](https://github.com/croquete1/obdium/pull/186) entrou por [#286](https://github.com/croquete1/obdium/pull/286). Os seis ficheiros coincidem. O original continua separado. Os PRs de reconciliação não aumentam o total.
+**IN_PROGRESS** em [b9f23707](https://github.com/croquete1/obdium/commit/b9f2370795418e09a8bbf7e97ef43bab6fed21cd). Dos 51 PRs da fila de 24 de dezembro, 25 entraram diretamente na `main`, 24 pelo ramo de integração e o conteúdo de [#186](https://github.com/croquete1/obdium/pull/186) entrou por [#286](https://github.com/croquete1/obdium/pull/286). Os seis ficheiros coincidem. O original foi encerrado sem integração direta. Os PRs de reconciliação não aumentam o total.
 
-**BLOCKED** · [#127](https://github.com/croquete1/obdium/pull/127) e o substituto [#287](https://github.com/croquete1/obdium/pull/287) aguardam a resolução de duas conversas pelo revisor. Voltar a validar a base e a CI antes da integração.
+**BLOCKED** · O [#127](https://github.com/croquete1/obdium/pull/127) foi encerrado sem integração. O substituto [#287](https://github.com/croquete1/obdium/pull/287) mantém as correções, mas duas conversas no original aguardam resolução pelo revisor. Revalidar a base e a CI antes da integração.
 
 ## Integrações diretas
 
@@ -29,6 +29,19 @@
 
 ## Validação e limites
 
-Os registos de cada PR ligam às execuções de CI. A última alteração funcional, [#297](https://github.com/croquete1/obdium/pull/297), reuniu [#283](https://github.com/croquete1/obdium/pull/283) e [#284](https://github.com/croquete1/obdium/pull/284). Em Windows passaram 814 testes do núcleo, 113 de Slint, 80 testes Python de Slint e o ensaio da janela em PT-PT e inglês. A seleção manual só aceita medições disponíveis na sessão. Escrever um código não envia pedidos.
+Os registos de cada PR ligam às execuções de CI. O [#297](https://github.com/croquete1/obdium/pull/297) reuniu [#283](https://github.com/croquete1/obdium/pull/283) e [#284](https://github.com/croquete1/obdium/pull/284). Em Windows passaram 814 testes do núcleo, 113 de Slint, 80 testes Python de Slint e o ensaio da janela em PT-PT e inglês. A seleção manual só aceita medições disponíveis na sessão. Escrever um código não envia pedidos.
 
 A aplicação Tauri mantém-se operacional. Antes da substituição faltam a cobertura dos nove protocolos, a paridade do terminal de leitura, a verificação de escalas em direto, a preservação de dados na atualização e reversão, métricas comparáveis de desempenho, avaliação de acessibilidade e aceitação independente em Windows e Linux. A integração não autoriza operações sensíveis. A validação física fica para o fim, com uma pessoa autorizada.
+
+## Alterações posteriores na main
+
+- [#299](https://github.com/croquete1/obdium/pull/299) · [561e1d97](https://github.com/croquete1/obdium/commit/561e1d973bfb8bce2effd68e2ffcc2c723169e1d) · Bytes Mode 01 por ECU na leitura manual.
+- [#300](https://github.com/croquete1/obdium/pull/300) · [970d5a26](https://github.com/croquete1/obdium/commit/970d5a264ab750af478f507facffab3c29da77fa) · Estados da demonstração nos dois idiomas.
+- [#301](https://github.com/croquete1/obdium/pull/301) · [d0db64c9](https://github.com/croquete1/obdium/commit/d0db64c91f778608a230cb23d2dd917c85fa001b) · Quartos de RPM no resumo do gráfico.
+- [#304](https://github.com/croquete1/obdium/pull/304) · [40120b2a](https://github.com/croquete1/obdium/commit/40120b2aa871e4ac107aeb3bb633b2c6099a1ae0) · Carga e posição do acelerador nas gravações Mode 02.
+- [#305](https://github.com/croquete1/obdium/pull/305) · [5767a105](https://github.com/croquete1/obdium/commit/5767a1050a09409e89715850069f67761e251ae2) · Validação de sequências Mode 06 gravadas no núcleo, sem interface Slint.
+- [#306](https://github.com/croquete1/obdium/pull/306) · [4f52c87b](https://github.com/croquete1/obdium/commit/4f52c87b9a179c49b87237612c88027d1ea86dfc) · Bytes Mode 01 no relatório de identificação.
+- [#307](https://github.com/croquete1/obdium/pull/307) · [f077f5a7](https://github.com/croquete1/obdium/commit/f077f5a7a06610f2ec998840bb84beac79a0ab49) · Códigos no seletor de medições em direto.
+- [#308](https://github.com/croquete1/obdium/pull/308) · [c7b7e05c](https://github.com/croquete1/obdium/commit/c7b7e05cb370b39200f5441378222455dda6eeee) · Códigos na reprodução e identificação da resposta independente da seleção seguinte.
+
+Após o #307 passaram 819 testes do núcleo na validação local do candidato. No #308 passaram 116 testes Rust de Slint, 80 testes Python e o ensaio da janela. A resposta 010C manteve o código quando se selecionou 010D e se mudou o idioma.

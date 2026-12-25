@@ -349,7 +349,7 @@ No dependencies. Defects 008, 011–013, 017, 026 and 029.
 
 **IN_PROGRESS** · [ADR-001](decisions/ADR-001-slint-migration.md) · [Preview](../experiments/slint-preview/README.md) · [Evidence](roadmap-history.en.md)
 
-On December 25, [reconciliation of 50 of 51 PRs](progress/2026-12-25-slint-integration.md) includes local VIN inspection, per-ECU freeze-frame bytes and manual measurement selection. #127 awaits review. Tauri remains in use.
+On December 25, [reconciliation of 50 of 51 PRs](progress/2026-12-25-slint-integration.md) includes local VIN inspection, per-ECU freeze-frame bytes and manual measurement selection. [#127](https://github.com/croquete1/obdium/pull/127) closed without merging. Replacement [#287](https://github.com/croquete1/obdium/pull/287) awaits resolution of two threads. As of [#308](https://github.com/croquete1/obdium/pull/308), live and replay selectors include Mode 01 codes alongside measurement names. Tauri remains in use.
 
 Prioritise F01 and F22 while keeping Tauri operational. F14–F21 remain proposals in [#13](https://github.com/croquete1/obdium/pull/13). The F23 plan was merged in [#162](https://github.com/croquete1/obdium/pull/162).
 
