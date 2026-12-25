@@ -535,8 +535,8 @@ msgstr "Pedido de ligação ao adaptador rejeitado; valide novamente a seleção
 msgid "Selected adapter is no longer available."
 msgstr "O adaptador selecionado já não está disponível."
 
-msgid "Adapter is disconnected; probe capabilities before reading."
-msgstr "O adaptador está desligado; verifique as capacidades antes da leitura."
+msgid "Adapter connection unavailable."
+msgstr "Sem ligação ao adaptador."
 
 msgid "Capability probe required; no diagnostic result was accepted."
 msgstr "É necessário verificar as capacidades; nenhum resultado de diagnóstico foi aceite."
@@ -1558,3 +1558,9 @@ msgstr "Registo {} · Quadro 0x{} · O adaptador indicou NO DATA"
 
 msgid "Entry {} · Frame 0x{} · {}"
 msgstr "Registo {} · Quadro 0x{} · {}"
+
+msgid "Adapter connection unavailable. Closing the session…"
+msgstr "Sem ligação ao adaptador. A encerrar a sessão…"
+
+msgid "Adapter connection unavailable. Session closed. Reconnect and check capabilities before reading."
+msgstr "Sem ligação ao adaptador. Sessão encerrada. Volte a ligar o adaptador e verifique as capacidades antes de iniciar uma leitura."
