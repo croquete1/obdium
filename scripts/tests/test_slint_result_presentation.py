@@ -64,12 +64,17 @@ class SlintResultPresentationTests(unittest.TestCase):
             "if root.live-result-present :", "if root.native-dtc-result-present :",
             "if root.native-readiness-status-key != ReadinessDisplayStatus.none :",
             "if root.recorded-frames.length > 0 :",
+            'if root.console-reply-code == "0100" :',
+            'if root.console-reply-code == "0101" :',
+            'if root.console-reply-code == "0902" :',
+            'if root.console-reply-code != "" && root.live-result-present :',
+            'if root.console-reply-code != "" && root.native-dtc-result-present :',
             "if root.native-capability-rows.length > 0 :", "if root.recording-summary-present :",
         ):
             self.assertIn(f"{predicate} WorkbenchResultCard {{", self.ui)
         self.assertIn("for trend in root.live-trends: WorkbenchResultCard {", self.ui)
         self.assertIn("if root.custom-pid-result-present : WorkbenchResultCard {", self.ui)
-        self.assertEqual(self.ui.count("WorkbenchResultCard {"), 16)
+        self.assertEqual(self.ui.count("WorkbenchResultCard {"), 22)
         self.assertIn("export component WorkbenchResultCard inherits Rectangle", self.theme)
         self.assertIn("@children", self.theme)
 

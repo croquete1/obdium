@@ -319,6 +319,8 @@ export struct MonitorRow {
 export enum DemoReading { unavailable, pending, timeout, invalid-clock, stale, no-data, invalid, source-timeout, disconnected, unsupported, failed, rpm }
 export enum CleanupPhase { none, disconnecting, stopping, closed }
 
+export enum ConsoleGate { idle, invalid, disconnected, busy, probe-required, unsupported, protocol, ready }
+
 export enum UiStatus {
     none,
     core-disconnected,
@@ -482,9 +484,9 @@ export struct ReplayRow {
     nrc: string,
 }
 
-component DtcCodeField inherits VerticalLayout {
+component ReadCodeField inherits VerticalLayout {
     in property <string> caption;
-    in property <string> error-message;
+    in property <string> error-message: "";
     in property <bool> active;
     in-out property <string> code;
     callback select-code(string);
@@ -1942,6 +1944,25 @@ export component PreviewWindow inherits Window {
     callback prepare-connection(int, int, int);
     callback invalidate-connection-selection();
     callback connect-adapter();
+    in-out property <string> console-code;
+    in-out property <ConsoleGate> console-gate: ConsoleGate.idle;
+    in property <string> console-reply-code;
+    out property <bool> console-available: root.workbench-page == 7 && !root.demo-active && root.console-gate == ConsoleGate.ready;
+    out property <string> console-message:
+        root.demo-active ? @tr("Stop the synthetic demo to use the console.")
+        : root.console-gate == ConsoleGate.invalid ? @tr("Use one listed code without spaces. No command was sent.")
+        : root.console-gate == ConsoleGate.disconnected ? @tr("Connect an adapter before reading.")
+        : root.console-gate == ConsoleGate.busy ? @tr("Wait for the current operation to finish.")
+        : root.console-gate == ConsoleGate.protocol ? @tr("This read requires a verified classic CAN session.")
+        : root.console-gate == ConsoleGate.probe-required ? @tr("Run 0100 before the next read.")
+        : root.console-gate == ConsoleGate.unsupported ? @tr("No ECU reported support for this parameter.")
+        : root.console-gate == ConsoleGate.ready ? @tr("Ready for one read. Nothing has been sent yet.")
+        : @tr("Enter a read code.");
+    out property <string> console-reply-heading: root.console-reply-code == ""
+        ? @tr("No console response to display.")
+        : @tr("Last session response · {}", root.console-reply-code);
+    callback edit-console(string);
+    callback submit-console();
     callback probe-adapter();
     callback select-live-pid(int);
     callback read-live(int);
@@ -1972,10 +1993,12 @@ export component PreviewWindow inherits Window {
 
     // Both pointer activation and keyboard navigation use this single page state.
     function select-workbench-page(page: int) {
-        if (page >= 1 && page <= 6) {
+        if (page >= 1 && page <= 7) {
             root.workbench-navigation-open = true;
             if page != root.workbench-page {
                 root.restore-preferences-confirmed = false;
+                root.console-code = "";
+                root.console-gate = ConsoleGate.idle;
             }
             root.workbench-page = page;
             if (page == 1) { nav-live.focus(); }
@@ -1984,6 +2007,7 @@ export component PreviewWindow inherits Window {
             else if (page == 4) { nav-demo.focus(); }
             else if (page == 5) { nav-recordings.focus(); }
             else if (page == 6) { nav-settings.focus(); }
+            else if (page == 7) { nav-console.focus(); }
         }
     }
     forward-focus: nav-live;
@@ -2103,7 +2127,7 @@ export component PreviewWindow inherits Window {
                     WorkbenchColumn {
                         padding: 8px;
                         spacing: 6px;
-                        WorkbenchEmptyState { text: @tr("Navigation shortcuts: Ctrl+1 to Ctrl+6"); }
+                        WorkbenchEmptyState { text: @tr("Navigation shortcuts: Ctrl+1 to Ctrl+7"); }
                         WorkbenchNavigation {
                             selected: root.workbench-page == 1;
                             nav-live := Button {
@@ -2180,6 +2204,19 @@ export component PreviewWindow inherits Window {
                                 accessible-checkable: true;
                                 accessible-checked: root.workbench-page == 6;
                                 clicked => { root.select-workbench-page(6); }
+                            }
+                        }
+                        WorkbenchNavigation {
+                            selected: root.workbench-page == 7;
+                            nav-console := Button {
+                                text: @tr("Read-only console");
+                                primary: root.workbench-page == 7;
+                                enabled: root.workbench-navigation-open;
+                                accessible-role: button;
+                                accessible-label: self.text;
+                                accessible-checkable: true;
+                                accessible-checked: root.workbench-page == 7;
+                                clicked => { root.select-workbench-page(7); }
                             }
                         }
                     }
@@ -2498,7 +2535,7 @@ export component PreviewWindow inherits Window {
                                 accessible-label: @tr("DTC category");
                                 selected(value) => { root.dtc-code = ""; }
                             }
-                            DtcCodeField {
+                            ReadCodeField {
                                 caption: @tr("Select DTC service (03, 07, 0A)");
                                 active: root.workbench-page == 2 && root.dtc-read-available;
                                 code <=> root.dtc-code;
@@ -3103,7 +3140,7 @@ export component PreviewWindow inherits Window {
                                 accessible-label: @tr("Recorded DTC category");
                                 selected(value) => { root.recorded-dtc-code = ""; }
                             }
-                            DtcCodeField {
+                            ReadCodeField {
                                 caption: @tr("Select recorded DTC service (03, 07, 0A)");
                                 active: root.workbench-page == 5 && !root.recording-replay-pending;
                                 code <=> root.recorded-dtc-code;
@@ -3360,6 +3397,95 @@ export component PreviewWindow inherits Window {
                             visible: root.preferences-detail != "";
                             text: root.preferences-detail;
                             wrap: word-wrap;
+                        }
+                    }
+                }
+                ScrollView {
+                    visible: root.workbench-page == 7;
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: parent.height;
+                    WorkbenchColumn {
+                        padding: 16px;
+                        spacing: 8px;
+                        WorkbenchHeading { text: @tr("Read-only console"); }
+                        Text {
+                            text: @tr("0100 checks the protocol and supported parameters. Repeat this check before each standard read.");
+                            wrap: word-wrap;
+                        }
+                        ReadCodeField {
+                            caption: @tr("Read code");
+                            active: root.workbench-page == 7 && !root.demo-active;
+                            code <=> root.console-code;
+                            select-code(value) => { root.edit-console(value); }
+                        }
+                        Text {
+                            text: root.console-message;
+                            wrap: word-wrap;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                        }
+                        Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("Run one read");
+                            enabled: root.console-available;
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.submit-console(); }
+                        }
+                        WorkbenchResultCard {
+                            Text { text: "0104 · " + root.engine-load-label + "    0105 · " + root.coolant-temperature-label; wrap: word-wrap; }
+                            Text { text: "010C · " + root.engine-speed-label + "    010D · " + root.vehicle-speed-label; wrap: word-wrap; }
+                            Text { text: "010F · " + root.intake-air-temperature-label + "    0111 · " + root.throttle-position-label; wrap: word-wrap; }
+                            Text { text: @tr("Readiness · 0101    VIN · 0902"); wrap: word-wrap; }
+                            Text { text: @tr("DTCs · 03 confirmed, 07 pending, 0A permanent"); wrap: word-wrap; }
+                        }
+                        Text { text: root.console-reply-heading; font-weight: 600; wrap: word-wrap; }
+                        if root.console-reply-code == "0100" : WorkbenchResultCard {
+                            Text { text: root.native-capability-age-description; wrap: word-wrap; }
+                            for row in root.native-capability-rows : Text {
+                                text: root.capability-detail-row-text(row);
+                                wrap: word-wrap;
+                            }
+                        }
+                        if root.console-reply-code != "" && root.live-result-present : WorkbenchResultCard {
+                            Text { text: root.live-result-safety-heading; wrap: word-wrap; }
+                            Text { text: root.live-result-heading; wrap: word-wrap; }
+                            Text { text: root.live-age-description; wrap: word-wrap; }
+                            for row in root.live-result-rows : Text {
+                                text: root.live-result-row-text(row);
+                                wrap: word-wrap;
+                            }
+                        }
+                        if root.console-reply-code != "" && root.native-dtc-result-present : WorkbenchResultCard {
+                            Text { text: root.native-dtc-safety-heading; wrap: word-wrap; }
+                            Text { text: root.native-dtc-heading; wrap: word-wrap; }
+                            Text { text: root.native-dtc-age-description; wrap: word-wrap; }
+                            for row in root.native-dtc-rows : Text {
+                                text: root.dtc-row-text(row);
+                                wrap: word-wrap;
+                            }
+                        }
+                        if root.console-reply-code == "0101" : WorkbenchResultCard {
+                            Text { text: root.native-readiness-heading; wrap: word-wrap; }
+                            Text { text: root.native-readiness-age-description; wrap: word-wrap; }
+                            for row in root.native-readiness-rows : Text {
+                                text: root.readiness-row-text(row);
+                                wrap: word-wrap;
+                            }
+                        }
+                        if root.console-reply-code == "0902" : WorkbenchResultCard {
+                            Text { text: root.vin-age-description; wrap: word-wrap; }
+                            if root.vin-no-data : Text { text: root.vin-no-data-message; wrap: word-wrap; }
+                            for reply in root.vin-replies : Text {
+                                text: @tr("{} returned a VIN. View it under Vehicle and ECUs (Ctrl+3).", root.source-text(reply.source));
+                                wrap: word-wrap;
+                            }
+                            for source in root.vin-missing-sources : Text {
+                                text: root.source-text(source) + " · " + @tr("No reply");
+                                wrap: word-wrap;
+                            }
                         }
                     }
                 }

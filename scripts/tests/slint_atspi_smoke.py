@@ -61,6 +61,7 @@ WORKBENCH_PAGES = {
     4: "Synthetic demo",
     5: "Offline recordings",
     6: "Settings",
+    7: "Read-only console",
 }
 RECORDING_IMPORT_NAME = "Import request recording…"
 # Offline recordings: replay is local and read-only, never an adapter (#154).
@@ -976,6 +977,22 @@ def run(executable: Path) -> int:
             named, {SYNTHETIC_RPM_NAME, ACTIVE_DEMO_NAME}, "Offline recordings page",
         )
 
+        stage = "verify read-only console access with Ctrl+7"
+        page_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS
+        reader = navigate_to_page(
+            application, 7, page_deadline, desktop=desktop, process=process,
+        )
+        application = reader.application
+        named = read_names(application, page_deadline, reader)
+        codes = [
+            node for name, node in named
+            if name == "Read code" and node.get_role() == Atspi.Role.ENTRY
+        ]
+        if len(codes) != 1 or not codes[0].get_state_set().contains(Atspi.StateType.ENABLED):
+            raise AssertionError("Expected one enabled read code field")
+        require_keyboard_focusable(codes[0], "Read code")
+        require_single_button(named, "Run one read", enabled=False)
+
         stage = "navigate to Settings with Ctrl+6"
         page_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS
         reader = navigate_to_page(
@@ -1137,7 +1154,7 @@ def run(executable: Path) -> int:
             raise RuntimeError(f"Slint preview exited during smoke: {process.returncode}")
 
         print(
-            "AT-SPI smoke passed: all six workbench pages via Ctrl+1..6, labelled "
+            "AT-SPI smoke passed: all seven workbench pages via Ctrl+1..7, labelled "
             "controls, disconnected gates, Tab focus, Space/Enter activation, "
             "two synthetic samples, labelled return to Live "
             f"({len(named)} accessible nodes)"
