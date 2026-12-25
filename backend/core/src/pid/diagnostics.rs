@@ -419,6 +419,21 @@ pub struct RecordedMeasurement {
     pub value: crate::scalar::Scalar,
 }
 
+/// Allow only the fixed scales verified for both live and recorded readings.
+pub fn recorded_measurement_pid(number: u8) -> Option<crate::live_data::LivePid> {
+    use crate::live_data::LivePid;
+    [
+        LivePid::EngineSpeed,
+        LivePid::VehicleSpeed,
+        LivePid::CoolantTemperature,
+        LivePid::IntakeAirTemperature,
+        LivePid::EngineLoad,
+        LivePid::ThrottlePosition,
+    ]
+    .into_iter()
+    .find(|pid| pid.number() == number)
+}
+
 /// Only standard PIDs with fixed scaling shared by services 01 and 02.
 /// A transaction is rejected as a whole if any reply is malformed.
 pub fn decode_recorded_measurements(
@@ -426,14 +441,7 @@ pub fn decode_recorded_measurements(
     pid: crate::live_data::LivePid,
     frame: u8,
 ) -> Result<Vec<RecordedMeasurement>, FreezeFrameError> {
-    use crate::live_data::LivePid;
-    if !matches!(
-        pid,
-        LivePid::EngineSpeed
-            | LivePid::VehicleSpeed
-            | LivePid::CoolantTemperature
-            | LivePid::IntakeAirTemperature
-    ) {
+    if recorded_measurement_pid(pid.number()) != Some(pid) {
         return Err(FreezeFrameError::UnexpectedPayload);
     }
     parse_elm_classic_can_reply(raw)?
@@ -925,6 +933,29 @@ mod freeze_frame_identity_tests {
         assert_eq!(replies[0].frame, Some(0));
         assert_eq!(replies[1].ecu, CanId::Standard(0x7E9));
         assert_eq!(replies[1].code, None);
+    }
+
+    #[test]
+    fn recorded_percentages_require_exact_pid_frame_and_single_byte() {
+        use crate::live_data::LivePid;
+        for (pid, number) in [
+            (LivePid::EngineLoad, "04"),
+            (LivePid::ThrottlePosition, "11"),
+        ] {
+            let raw = format!("7E8 04 42 {number} 03 33\r7E9 04 42 {number} 03 FF");
+            let replies = decode_recorded_measurements(&raw, pid, 3).unwrap();
+            assert_eq!(replies.len(), 2);
+            assert_eq!(replies[0].value.value, 20.0);
+            assert_eq!(replies[1].value.value, 100.0);
+            assert!(decode_recorded_measurements(&raw, pid, 2).is_err());
+            for invalid in [
+                format!("7E8 03 42 {number} 03"),
+                format!("7E8 05 42 {number} 03 FF 00"),
+                format!("7E8 04 41 {number} 03 FF"),
+            ] {
+                assert!(decode_recorded_measurements(&invalid, pid, 3).is_err());
+            }
+        }
     }
 
     #[test]
