@@ -476,6 +476,33 @@ export enum UiStatus {
     language-saved-locale-unavailable,
 }
 
+component DtcCodeField inherits VerticalLayout {
+    in property <string> caption;
+    in property <string> error-message;
+    in property <bool> active;
+    in-out property <string> code;
+    callback select-code(string);
+    alignment: start;
+    spacing: 4px;
+    WorkbenchFormField {
+        label: root.caption;
+        LineEdit {
+            preferred-height: WorkbenchTheme.control-height;
+            enabled: root.active;
+            text <=> root.code;
+            accessible-role: text-input;
+            accessible-label: root.caption;
+            edited(value) => { root.select-code(value); }
+        }
+    }
+    if root.error-message != "" : Text {
+        text: root.error-message;
+        wrap: word-wrap;
+        accessible-role: text;
+        accessible-label: self.text;
+    }
+}
+
 export component PreviewWindow inherits Window {
     title: @tr("OBDium | Slint preview");
     preferred-width: 1440px;
@@ -772,6 +799,24 @@ export component PreviewWindow inherits Window {
     out property <string> live-range-zero: root.live-trends.length > 0 ? chart-range(root.live-trends[0]) : "";
     out property <string> live-trend-zero: root.live-trends.length > 0 ? live-trend-summary(root.live-trends[0]) : "";
     in property <bool> native-dtc-result-present: false;
+    callback dtc-code-index(string) -> int;
+    in-out property <int> dtc-selection;
+    in-out property <int> recorded-dtc-selection;
+    in-out property <string> dtc-code;
+    in-out property <string> recorded-dtc-code;
+    out property <string> dtc-code-error: @tr("Enter 03, 07 or 0A to select a category. No read has started.");
+    public function select-dtc-code(code: string) {
+        if root.dtc-read-available {
+            root.dtc-code = code;
+            root.dtc-selection = root.dtc-code-index(code);
+        }
+    }
+    public function select-recorded-dtc-code(code: string) {
+        if root.recording-replay-available && !root.recording-incomplete && !root.recording-replay-pending {
+            root.recorded-dtc-code = code;
+            root.recorded-dtc-selection = root.dtc-code-index(code);
+        }
+    }
     out property <[string]> dtc-categories: [@tr("Select a DTC category"), @tr("Confirmed"), @tr("Pending"), @tr("Permanent")];
     in property <int> native-dtc-service-index: -1;
     in property <[DtcResultRow]> native-dtc-rows;
@@ -2414,10 +2459,18 @@ export component PreviewWindow inherits Window {
                             dtc-choice := ComboBox {
                                 preferred-height: WorkbenchTheme.control-height;
                                 model: root.dtc-categories;
-                                current-index: 0;
+                                current-index <=> root.dtc-selection;
                                 enabled: (root.workbench-page == 2) && (root.dtc-read-available);
                                 accessible-role: combobox;
                                 accessible-label: @tr("DTC category");
+                                selected(value) => { root.dtc-code = ""; }
+                            }
+                            DtcCodeField {
+                                caption: @tr("Select DTC service (03, 07, 0A)");
+                                active: root.workbench-page == 2 && root.dtc-read-available;
+                                code <=> root.dtc-code;
+                                error-message: root.dtc-code != "" && root.dtc-selection == 0 ? root.dtc-code-error : "";
+                                select-code(value) => { root.select-dtc-code(value); }
                             }
                             Button {
                                 preferred-height: WorkbenchTheme.control-height;
@@ -3012,9 +3065,17 @@ export component PreviewWindow inherits Window {
                                 preferred-height: WorkbenchTheme.control-height;
                                 enabled: root.workbench-page == 5 && !root.recording-replay-pending;
                                 model: root.dtc-categories;
-                                current-index: 0;
+                                current-index <=> root.recorded-dtc-selection;
                                 accessible-role: combobox;
                                 accessible-label: @tr("Recorded DTC category");
+                                selected(value) => { root.recorded-dtc-code = ""; }
+                            }
+                            DtcCodeField {
+                                caption: @tr("Select recorded DTC service (03, 07, 0A)");
+                                active: root.workbench-page == 5 && !root.recording-replay-pending;
+                                code <=> root.recorded-dtc-code;
+                                error-message: root.recorded-dtc-code != "" && root.recorded-dtc-selection == 0 ? root.dtc-code-error : "";
+                                select-code(value) => { root.select-recorded-dtc-code(value); }
                             }
                             Button {
                                 preferred-height: WorkbenchTheme.control-height;

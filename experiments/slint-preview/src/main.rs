@@ -3180,13 +3180,22 @@ fn custom_pid_input_status(error: CustomPidDefinitionError) -> CustomPidInputSta
     }
 }
 
+const DTC_SERVICES: [DtcService; 3] = [
+    DtcService::Confirmed,
+    DtcService::Pending,
+    DtcService::Permanent,
+];
+
 fn dtc_service_at(index: i32) -> Option<DtcService> {
-    match index {
-        0 => Some(DtcService::Confirmed),
-        1 => Some(DtcService::Pending),
-        2 => Some(DtcService::Permanent),
-        _ => None,
-    }
+    DTC_SERVICES.get(usize::try_from(index).ok()?).copied()
+}
+
+fn dtc_code_index(code: &str) -> i32 {
+    DTC_SERVICES
+        .iter()
+        .position(|service| service.matches_read_code(code))
+        .and_then(|index| i32::try_from(index + 1).ok())
+        .unwrap_or_default()
 }
 
 fn apply_recorded_units(ui: &PreviewWindow, units: UnitPreferences) {
@@ -3637,6 +3646,8 @@ fn render_recording_summary(
 }
 
 fn clear_replay_selection(ui: &PreviewWindow) {
+    ui.set_recorded_dtc_code(Default::default());
+    ui.set_recorded_dtc_selection(0);
     ui.set_recording_code(Default::default());
     ui.set_recording_replay_index(0);
 }
@@ -3651,6 +3662,54 @@ fn show_replay_unavailable(ui: &PreviewWindow) {
     ui.set_recording_replay_rows(ModelRc::default());
     ui.set_recording_response_index(0);
     ui.set_recording_replay_status_key(UiStatus::RecordingReplayUnavailable);
+}
+
+fn verify_dtc_code_selection(ui: &PreviewWindow) -> io::Result<()> {
+    let available = ui.get_dtc_read_available();
+    ui.set_dtc_read_available(false);
+    ui.invoke_select_dtc_code("03".into());
+    if ui.get_dtc_selection() != 0 {
+        return Err(io::Error::other("Disconnected service selected"));
+    }
+    ui.set_dtc_read_available(true);
+    for (language, error) in [
+        (
+            UiLanguage::PortuguesePortugal,
+            "Introduza 03, 07 ou 0A para selecionar uma categoria. A leitura ainda não começou.",
+        ),
+        (
+            UiLanguage::English,
+            "Enter 03, 07 or 0A to select a category. No read has started.",
+        ),
+    ] {
+        apply_ui_language(ui, language).map_err(io::Error::other)?;
+        if ui.get_dtc_code_error() != error {
+            return Err(io::Error::other("DTC code translation failed"));
+        }
+        for (code, index) in [("03", 1), ("07", 2), ("04", 0), ("03 04", 0), ("0a", 3)] {
+            ui.invoke_select_dtc_code(code.into());
+            ui.invoke_select_recorded_dtc_code(code.into());
+            if ui.get_dtc_selection() != index
+                || ui.get_recorded_dtc_selection() != index
+                || ui.get_recording_replay_pending()
+                || !ui.get_recording_replay_available()
+            {
+                return Err(io::Error::other("DTC code selection failed"));
+            }
+        }
+    }
+    ui.invoke_select_dtc_code("03".into());
+    ui.set_recording_replay_pending(true);
+    ui.invoke_select_recorded_dtc_code("07".into());
+    if ui.get_dtc_selection() != 1 || ui.get_recorded_dtc_selection() != 3 {
+        return Err(io::Error::other(
+            "DTC selectors shared state or accepted a busy read",
+        ));
+    }
+    ui.set_recording_replay_pending(false);
+    ui.invoke_select_dtc_code("".into());
+    ui.set_dtc_read_available(available);
+    Ok(())
 }
 
 fn verify_recording_code_selection(ui: &PreviewWindow) -> io::Result<()> {
@@ -4041,6 +4100,10 @@ fn render_native_session(
             .is_some_and(|pid| session.can_read_live(*pid)),
     );
     ui.set_live_read_available(selected_pid.is_some_and(|pid| session.can_read_live(pid)));
+    if session.capabilities().is_none() {
+        ui.set_dtc_code(Default::default());
+        ui.set_dtc_selection(0);
+    }
     ui.set_dtc_read_available(session.can_read_dtcs());
     ui.set_readiness_read_available(session.can_read_readiness());
     ui.set_custom_pid_read_available(session.can_read_custom_pid());
@@ -4764,6 +4827,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         runtime_paths.ensure_app_data_dir()?;
     }
     let ui = PreviewWindow::new()?;
+    ui.on_dtc_code_index(|code| dtc_code_index(&code));
     configure_measurements(&ui);
     vin_view::configure(&ui);
     let preferences_store = Rc::new(if smoke {
@@ -5234,10 +5298,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             },
             &imported_entries,
         );
+        verify_dtc_code_selection(&ui)?;
         verify_recording_code_selection(&ui)?;
         ui.set_recording_replay_pending(true);
         render_replay_event(&ui, ReplayEvent::Unavailable, &imported_entries);
-        if ui.get_recording_replay_index() != 0 || !ui.get_recording_code().is_empty() {
+        if ui.get_recorded_dtc_selection() != 0
+            || !ui.get_recorded_dtc_code().is_empty()
+            || ui.get_recording_replay_index() != 0
+            || !ui.get_recording_code().is_empty()
+        {
             return Err(io::Error::other("Unavailable replay retained the selected PID").into());
         }
         if ui.get_recording_replay_available()
