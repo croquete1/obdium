@@ -317,8 +317,24 @@ fn check_cancelled(stop: Option<&AtomicBool>) -> Result<(), Error> {
     }
 }
 
+fn is_disconnect(kind: std::io::ErrorKind) -> bool {
+    use std::io::ErrorKind;
+    matches!(
+        kind,
+        ErrorKind::NotConnected | ErrorKind::ConnectionAborted | ErrorKind::ConnectionReset
+    )
+}
+
 fn map_serial_error(error: serialport::Error) -> Error {
-    if error.kind() == serialport::ErrorKind::NoDevice {
+    match error.kind() {
+        serialport::ErrorKind::NoDevice => Error::NoConnection,
+        serialport::ErrorKind::Io(kind) if is_disconnect(kind) => Error::NoConnection,
+        _ => Error::AdapterReadWriteError(error.to_string()),
+    }
+}
+
+fn map_io_error(error: std::io::Error) -> Error {
+    if is_disconnect(error.kind()) {
         Error::NoConnection
     } else {
         Error::AdapterReadWriteError(error.to_string())
@@ -329,7 +345,7 @@ fn map_read_error(error: std::io::Error) -> Error {
     if error.kind() == std::io::ErrorKind::TimedOut {
         Error::ReplyIdleTimeout
     } else {
-        Error::AdapterReadWriteError(error.to_string())
+        map_io_error(error)
     }
 }
 
@@ -1098,9 +1114,7 @@ impl OBD {
                     return Err(Error::ReplyDeadlineExceeded);
                 }
                 check_cancelled(stop)?;
-                let result = stream
-                    .write(bytes)
-                    .map_err(|error| Error::AdapterReadWriteError(error.to_string()));
+                let result = stream.write(bytes).map_err(map_io_error);
                 check_cancelled(stop)?;
                 result
             },
@@ -1911,6 +1925,9 @@ mod serial_prompt_tests {
         fail_clear: bool,
         device_removed: bool,
         fail_write: bool,
+        clear_error: Option<io::ErrorKind>,
+        write_error: Option<io::ErrorKind>,
+        read_error: Option<io::ErrorKind>,
         eof_when_empty: bool,
         scripted_replies: VecDeque<Vec<u8>>,
         cancel_on_read: Option<Arc<AtomicBool>>,
@@ -1985,6 +2002,12 @@ mod serial_prompt_tests {
         fn clear(&self, _buffer: serialport::ClearBuffer) -> serialport::Result<()> {
             let mut state = self.state.lock().unwrap();
             state.events.push("clear");
+            if let Some(kind) = state.clear_error {
+                return Err(serialport::Error::new(
+                    serialport::ErrorKind::Io(kind),
+                    "fixture",
+                ));
+            }
             if state.fail_clear {
                 let kind = if state.device_removed {
                     serialport::ErrorKind::NoDevice
@@ -2029,6 +2052,9 @@ mod serial_prompt_tests {
         fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
             let mut state = self.state.lock().unwrap();
             state.reads += 1;
+            if let Some(kind) = state.read_error {
+                return Err(kind.into());
+            }
             if let Some(flag) = &state.cancel_on_read {
                 flag.store(true, Ordering::Release);
             }
@@ -2050,6 +2076,9 @@ mod serial_prompt_tests {
         fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
             let mut state = self.state.lock().unwrap();
             state.events.push("write");
+            if let Some(kind) = state.write_error {
+                return Err(kind.into());
+            }
             if state.fail_write {
                 return Err(io::Error::new(io::ErrorKind::BrokenPipe, "fixture write"));
             }
@@ -3546,6 +3575,61 @@ mod serial_prompt_tests {
             assert_eq!(state.events.as_slice(), expected);
             assert!(state.written.is_empty());
         }
+    }
+
+    #[test]
+    fn serial_disconnect_during_setup_retires_session_before_write() {
+        let (mut obd, state) = pid00_checkpoint_fixture();
+        obd.refresh_current_pid00().unwrap();
+        state.lock().unwrap().clear_error = Some(io::ErrorKind::NotConnected);
+        assert!(matches!(
+            obd.get_reported_protocol(),
+            Err(Error::NoConnection)
+        ));
+        assert!(!obd.is_connected());
+        assert!(obd.current_pid00().is_none());
+        assert!(matches!(
+            obd.get_reported_protocol(),
+            Err(Error::NoConnection)
+        ));
+        assert_eq!(state.lock().unwrap().written, b"0100\rAT DPN\r");
+    }
+
+    #[test]
+    fn serial_disconnect_during_write_blocks_read_and_retry() {
+        let (mut obd, state) = fixture_obd(FixtureState {
+            write_error: Some(io::ErrorKind::ConnectionAborted),
+            ..Default::default()
+        });
+        assert!(matches!(
+            obd.get_reported_protocol(),
+            Err(Error::NoConnection)
+        ));
+        assert!(!obd.is_connected());
+        assert!(matches!(
+            obd.get_reported_protocol(),
+            Err(Error::NoConnection)
+        ));
+        let state = state.lock().unwrap();
+        assert_eq!(state.events, ["timeout", "clear", "write"]);
+        assert_eq!(state.reads, 0);
+    }
+
+    #[test]
+    fn serial_disconnect_during_read_reaches_pid_caller_without_payload() {
+        let (mut obd, state) = fixture_obd(FixtureState {
+            read_error: Some(io::ErrorKind::ConnectionReset),
+            ..Default::default()
+        });
+        let response = obd.query(Command::new_pid(b"010C"));
+        assert!(matches!(response.query_error(), Some(Error::NoConnection)));
+        assert!(response.get_payload().is_none());
+        assert!(!obd.is_connected());
+        assert!(matches!(
+            obd.get_reported_protocol(),
+            Err(Error::NoConnection)
+        ));
+        assert_eq!(state.lock().unwrap().written, b"010C\r");
     }
 
     #[test]
