@@ -251,6 +251,10 @@ pub(crate) fn parse_legacy_bitmap_replies(
     Ok(probes)
 }
 
+// Standard functional OBD response identifiers in the supported CAN layouts.
+pub(crate) const CAN_11_RESPONSE_IDS: std::ops::RangeInclusive<u32> = 0x7E8..=0x7EF;
+pub(crate) const CAN_29_RESPONSE_IDS: std::ops::RangeInclusive<u32> = 0x18DA_F100..=0x18DA_F1FF;
+
 /// Source identifier and supported-PID bitmap from one validated CAN frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CanProbe {
@@ -277,14 +281,14 @@ pub fn parse_can_probes(reply: &str) -> Result<Vec<CanProbe>, ProtocolError> {
         }
         let mut id = u32::from_str_radix(identifier, 16).map_err(|_| ProtocolError::Malformed)?;
         let current_width = match identifier.len() {
-            3 if (0x7E8..=0x7EF).contains(&id) => 11,
-            8 if id & 0x1FFF_FF00 == 0x18DA_F100 && id <= 0x1FFF_FFFF => 29,
+            3 if CAN_11_RESPONSE_IDS.contains(&id) => 11,
+            8 if CAN_29_RESPONSE_IDS.contains(&id) => 29,
             2 if id == 0x18 => {
                 for _ in 0..3 {
                     let token = tokens.next().ok_or(ProtocolError::Malformed)?;
                     id = (id << 8) | u32::from(parse_hex_byte(token)?);
                 }
-                if id & 0x1FFF_FF00 != 0x18DA_F100 {
+                if !CAN_29_RESPONSE_IDS.contains(&id) {
                     return Err(ProtocolError::Malformed);
                 }
                 29
