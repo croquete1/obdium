@@ -1014,7 +1014,9 @@ fn read_failure(error: NativeReadError) -> DiagnosticSessionFailure {
                 DiagnosticSessionFailure::InvalidPayload(source)
             }
         },
-        NativeReadError::Disconnected => DiagnosticSessionFailure::Disconnected,
+        NativeReadError::Disconnected | NativeReadError::Transport(AdapterError::NoConnection) => {
+            DiagnosticSessionFailure::Disconnected
+        }
         NativeReadError::ProbeRequired => DiagnosticSessionFailure::ProbeRequired,
         NativeReadError::UnsupportedProtocol => DiagnosticSessionFailure::UnsupportedProtocol,
         NativeReadError::UnresolvedLiveScale => DiagnosticSessionFailure::UnresolvedLiveScale,
@@ -2312,6 +2314,43 @@ mod tests {
         assert!(session.poll());
         assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
         assert_eq!(session.notice(), DiagnosticSessionNotice::OperationFailed);
+    }
+
+    #[test]
+    fn transport_disconnect_survives_probe_cleanup_without_retry() {
+        let (mut session, state) = session_with_fake();
+        session.connect(target()).unwrap();
+        complete_connect(&mut session, &state);
+        session.probe().unwrap();
+        let sequence = last_sequence(&state);
+        complete(
+            &state,
+            sequence,
+            DiagnosticResult::Probe(Err(NativeReadError::Transport(AdapterError::NoConnection))),
+        );
+        assert!(session.poll());
+        assert_eq!(
+            session.failure(),
+            Some(DiagnosticSessionFailure::Disconnected)
+        );
+        assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnecting);
+        assert!(session.capabilities().is_none());
+        assert!(!session.can_connect());
+        assert!(matches!(
+            &state.borrow().requests[2].1,
+            DiagnosticRequest::Disconnect
+        ));
+
+        let cleanup = last_sequence(&state);
+        complete(&state, cleanup, DiagnosticResult::Disconnected);
+        assert!(session.poll());
+        assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
+        assert_eq!(
+            session.failure(),
+            Some(DiagnosticSessionFailure::Disconnected)
+        );
+        assert_eq!(state.borrow().requests.len(), 3);
+        assert!(session.can_connect());
     }
 
     #[test]
