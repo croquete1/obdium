@@ -90,6 +90,8 @@ pub enum Error {
     EmptyCommand,
     #[error("This operation is disabled by the read-only diagnostic policy")]
     CommandDisabled,
+    #[error("Read the pending adapter reply or disconnect before sending another command")]
+    ReplyPending,
     #[error("Failed to establish connection with adapter")]
     ConnectionFailed,
     #[error("Attempted to perform a read/write action via serial connection, but no serial connection to adapter is active")]
@@ -373,6 +375,23 @@ fn prepare_serial_command(
     cleared.map_err(map_serial_error)
 }
 
+fn adjust_serial_timeout(
+    port: &mut dyn SerialPort,
+    current: &mut Duration,
+    remaining: Duration,
+    stop: Option<&AtomicBool>,
+) -> Result<(), Error> {
+    check_cancelled(stop)?;
+    // Avoid reconfiguring the port for each byte while the idle budget is unchanged.
+    if *current != remaining {
+        let result = port.set_timeout(remaining);
+        check_cancelled(stop)?;
+        result.map_err(map_serial_error)?;
+        *current = remaining;
+    }
+    Ok(())
+}
+
 fn write_command_with_deadline(
     mut bytes: &[u8],
     mut elapsed: impl FnMut() -> Duration,
@@ -507,12 +526,7 @@ fn read_serial_prompt(
         until,
         || start.elapsed(),
         |buffer, remaining| {
-            check_cancelled(stop)?;
-            // Avoid reconfiguring the port for every byte while the full idle budget remains.
-            if timeout != remaining {
-                port.set_timeout(remaining).map_err(map_serial_error)?;
-                timeout = remaining;
-            }
+            adjust_serial_timeout(port, &mut timeout, remaining, stop)?;
             if start.elapsed() >= ADAPTER_REPLY_DEADLINE {
                 return Err(Error::ReplyDeadlineExceeded);
             }
@@ -1077,11 +1091,14 @@ impl OBD {
         if !req.allowed_for_dispatch() {
             return Err(Error::CommandDisabled);
         }
+        // The next clear would discard an unread reply and reset its deadline.
+        if self.pending_transaction.is_some() {
+            return Err(Error::ReplyPending);
+        }
         // Any subsequent command may change adapter addressing, vehicle state,
         // or transaction provenance. Do not reuse a prior capability snapshot.
         self.current_pid00 = None;
 
-        self.pending_transaction = None;
         // Replay has no physical transaction.
         if self.replay_requests {
             return Ok(());
@@ -1115,11 +1132,7 @@ impl OBD {
             &cmd,
             || start.elapsed(),
             |bytes, remaining| {
-                check_cancelled(stop)?;
-                if timeout != remaining {
-                    stream.set_timeout(remaining).map_err(map_serial_error)?;
-                    timeout = remaining;
-                }
+                adjust_serial_timeout(stream.as_mut(), &mut timeout, remaining, stop)?;
                 if start.elapsed() >= ADAPTER_REPLY_DEADLINE {
                     return Err(Error::ReplyDeadlineExceeded);
                 }
@@ -1264,6 +1277,9 @@ impl OBD {
 
     pub(crate) fn read_until(&mut self, until: u8) -> Result<String, Error> {
         self.ensure_active()?;
+        if self.replay_requests && self.pending_transaction.is_some() {
+            return Err(Error::ReplyPending);
+        }
         let pending = self.pending_transaction.take();
         let start = pending
             .as_ref()
@@ -1945,6 +1961,7 @@ mod serial_prompt_tests {
         scripted_replies: VecDeque<Vec<u8>>,
         cancel_on_read: Option<Arc<AtomicBool>>,
         cancel_on_clear: Option<Arc<AtomicBool>>,
+        cancel_on_timeout_failure: Option<Arc<AtomicBool>>,
         cancel_on_write: Option<Arc<AtomicBool>>,
     }
 
@@ -1979,6 +1996,9 @@ mod serial_prompt_tests {
             let mut state = self.state.lock().unwrap();
             state.events.push("timeout");
             if state.fail_timeout {
+                if let Some(flag) = &state.cancel_on_timeout_failure {
+                    flag.store(true, Ordering::Release);
+                }
                 let kind = if state.device_removed {
                     serialport::ErrorKind::NoDevice
                 } else {
@@ -2032,6 +2052,11 @@ mod serial_prompt_tests {
                     serialport::ErrorKind::Unknown
                 };
                 return Err(serialport::Error::new(kind, "fixture clear failure"));
+            }
+            if state.cancel_on_timeout_failure.is_some() {
+                // Force the next write to reconfigure a changed driver timeout.
+                state.timeout = Duration::ZERO;
+                state.fail_timeout = true;
             }
             state.pending.clear();
             Ok(())
@@ -2163,6 +2188,41 @@ mod serial_prompt_tests {
         assert!(!obd.is_connected());
         let state = state.lock().unwrap();
         assert_eq!(state.written, b"ATZ\r");
+        assert_eq!(state.reads, 0);
+    }
+
+    #[test]
+    fn cancellation_during_timeout_adjustment_blocks_write() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (mut obd, state) = fixture_obd(FixtureState {
+            cancel_on_timeout_failure: Some(Arc::clone(&stop)),
+            ..Default::default()
+        });
+        obd.shutdown = Some(stop);
+        assert!(matches!(obd.get_reported_protocol(), Err(Error::Cancelled)));
+        assert!(!obd.is_connected());
+        let state = state.lock().unwrap();
+        assert_eq!(state.events, ["timeout", "clear", "timeout"]);
+        assert!(state.written.is_empty());
+        assert_eq!(state.reads, 0);
+    }
+
+    #[test]
+    fn cancellation_during_timeout_adjustment_blocks_read() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (mut obd, state) = fixture_obd(FixtureState::default());
+        obd.shutdown = Some(Arc::clone(&stop));
+        obd.send_command(&mut Command::new_at(b"ATI")).unwrap();
+        {
+            let mut state = state.lock().unwrap();
+            state.timeout = Duration::ZERO;
+            state.fail_timeout = true;
+            state.cancel_on_timeout_failure = Some(stop);
+        }
+        assert!(matches!(obd.get_at_response(), Err(Error::Cancelled)));
+        assert!(!obd.is_connected());
+        let state = state.lock().unwrap();
+        assert_eq!(state.events, ["timeout", "clear", "write", "timeout"]);
         assert_eq!(state.reads, 0);
     }
 
@@ -3564,6 +3624,56 @@ mod serial_prompt_tests {
         assert!(state.events.is_empty());
         assert!(state.written.is_empty());
         assert_eq!(state.reads, 0);
+    }
+
+    #[test]
+    fn pending_reply_blocks_a_second_command_without_resetting_the_deadline() {
+        let (mut obd, state) = dtc_fixture(b"ELM327 v1.5\r>");
+        obd.send_command(&mut Command::new_at(b"ATI")).unwrap();
+        let start = obd.pending_transaction.as_ref().unwrap().started_at;
+        assert!(matches!(
+            obd.get_reported_protocol(),
+            Err(Error::ReplyPending)
+        ));
+        assert_eq!(obd.pending_transaction.as_ref().unwrap().started_at, start);
+        assert_eq!(
+            obd.get_at_response().unwrap().raw_response().as_deref(),
+            Some("ELM327 v1.5\r")
+        );
+        assert_eq!(state.lock().unwrap().events, ["timeout", "clear", "write"]);
+        obd.send_command(&mut Command::new_at(b"ATI")).unwrap();
+        assert_eq!(state.lock().unwrap().written, b"ATI\rATI\r");
+    }
+
+    #[test]
+    fn pending_reply_is_not_consumed_by_rejected_mode06() {
+        let (mut obd, state) = dtc_fixture(b"ELM327 v1.5\r>");
+        obd.send_command(&mut Command::new_at(b"ATI")).unwrap();
+        obd.get_test_results();
+        assert_eq!(state.lock().unwrap().reads, 0);
+        assert_eq!(state.lock().unwrap().written, b"ATI\r");
+        assert_eq!(
+            obd.get_at_response().unwrap().raw_response().as_deref(),
+            Some("ELM327 v1.5\r")
+        );
+    }
+
+    #[test]
+    fn pending_reply_survives_replay_without_physical_io() {
+        let (mut obd, state) = dtc_fixture(b"ELM327 v1.5\r>");
+        obd.send_command(&mut Command::new_at(b"ATI")).unwrap();
+        obd.replay_requests(true);
+        assert!(matches!(obd.get_at_response(), Err(Error::ReplyPending)));
+        assert_eq!(state.lock().unwrap().reads, 0);
+        obd.replay_requests(false);
+        assert!(matches!(
+            obd.get_reported_protocol(),
+            Err(Error::ReplyPending)
+        ));
+        assert_eq!(
+            obd.get_at_response().unwrap().raw_response().as_deref(),
+            Some("ELM327 v1.5\r")
+        );
     }
 
     #[test]
