@@ -428,14 +428,18 @@ fn verify_bundled_translation(
     };
     for (unit, localized) in [
         ("N.m", "N.m"),
+        ("Nm", "N·m"),
+        ("count", "contagem"),
+        ("°", "°"),
+        ("g/s", "g/s"),
         ("ratio", "relação"),
         ("mg/stroke", "mg/curso"),
         ("mins", "min"),
         ("Kg/s", "kg/s"),
     ] {
         let expected_unit = match language {
-            UiLanguage::PortuguesePortugal => localized,
-            UiLanguage::English => unit,
+            UiLanguage::English if matches!(unit, "ratio" | "mg/stroke" | "count") => unit,
+            _ => localized,
         };
         for (kind, suffix) in [
             (OemRowKind::Value, String::new()),
@@ -620,8 +624,10 @@ fn verify_protocol_translations(ui: &PreviewWindow) -> io::Result<()> {
             let expected = match (language, unit) {
                 (UiLanguage::PortuguesePortugal, "ratio") => "relação",
                 (UiLanguage::PortuguesePortugal, "mg/stroke") => "mg/curso",
-                (UiLanguage::PortuguesePortugal, "mins") => "min",
-                (UiLanguage::PortuguesePortugal, "Kg/s") => "kg/s",
+                (UiLanguage::PortuguesePortugal, "count") => "contagem",
+                (_, "Nm") => "N·m",
+                (_, "mins") => "min",
+                (_, "Kg/s") => "kg/s",
                 _ => unit,
             };
             if units.row_data(index + 1).as_deref() != Some(expected) {
@@ -3292,7 +3298,7 @@ fn session_error_status(error: DiagnosticSessionError) -> UiStatus {
     }
 }
 
-const CUSTOM_PID_UNITS: [&str; 26] = [
+const CUSTOM_PID_UNITS: [&str; 29] = [
     "RPM",
     "°C",
     "°F",
@@ -3319,6 +3325,9 @@ const CUSTOM_PID_UNITS: [&str; 26] = [
     "ft",
     "gal/h",
     "ft-lb",
+    "g/s",
+    "°",
+    "count",
 ];
 
 fn custom_pid_unit_at(index: i32) -> Option<&'static str> {
@@ -6486,6 +6495,51 @@ mod core_boundary_tests {
         assert_eq!(closed.status, UiStatus::NativeAdapterBufferFull);
         assert_eq!(closed.cleanup, CleanupPhase::None);
         assert_eq!(state.borrow().submitted_requests, 2);
+    }
+
+    #[test]
+    fn custom_unit_indices_preserve_identifiers_through_definition() {
+        let expected = [
+            "RPM",
+            "°C",
+            "°F",
+            "km/h",
+            "mph",
+            "kPa",
+            "Pa",
+            "V",
+            "%",
+            "ratio",
+            "s",
+            "h",
+            "mins",
+            "km",
+            "m",
+            "mA",
+            "L/h",
+            "Nm",
+            "Kg/s",
+            "ppm",
+            "mg/stroke",
+            "PSI",
+            "mi",
+            "ft",
+            "gal/h",
+            "ft-lb",
+            "g/s",
+            "°",
+            "count",
+        ];
+        for (index, label) in (1..).zip(expected) {
+            let unit = super::custom_pid_unit_at(index).expect("missing selector unit");
+            let definition =
+                super::CustomPidDefinition::new("test", "F40D", 1, "A", unit, "fixture")
+                    .expect("selector unit rejected by core");
+            assert_eq!(definition.unit_label(), label);
+        }
+        for index in [-1, 0, 30, i32::MAX] {
+            assert!(super::custom_pid_unit_at(index).is_none());
+        }
     }
 
     #[test]

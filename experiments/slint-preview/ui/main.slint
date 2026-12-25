@@ -959,12 +959,14 @@ export component PreviewWindow inherits Window {
     pure function unit-text(unit: string) -> string {
         if (unit == "ratio") { return @tr("ratio"); }
         if (unit == "mg/stroke") { return @tr("mg/stroke"); }
-        if (unit == "mins") { return @tr("mins"); }
-        if (unit == "Kg/s") { return @tr("Kg/s"); }
+        if (unit == "mins") { return "min"; }
+        if (unit == "Kg/s") { return "kg/s"; }
+        if (unit == "Nm") { return "N·m"; }
+        if (unit == "count") { return @tr("count"); }
         return unit;
     }
 
-    out property <[string]> unit-choices: [@tr("Select unit"), "RPM", "°C", "°F", "km/h", "mph", "kPa", "Pa", "V", "%", root.unit-text("ratio"), "s", "h", root.unit-text("mins"), "km", "m", "mA", "L/h", "Nm", root.unit-text("Kg/s"), "ppm", root.unit-text("mg/stroke"), "PSI", "mi", "ft", "gal/h", "ft-lb"];
+    out property <[string]> unit-choices: [@tr("Select unit"), "RPM", "°C", "°F", "km/h", "mph", "kPa", "Pa", "V", "%", root.unit-text("ratio"), "s", "h", root.unit-text("mins"), "km", "m", "mA", "L/h", root.unit-text("Nm"), root.unit-text("Kg/s"), "ppm", root.unit-text("mg/stroke"), "PSI", "mi", "ft", "gal/h", "ft-lb", "g/s", "°", root.unit-text("count")];
     out property <[string]> protocol-choices: [@tr("Automatic"), "J1850 PWM", "J1850 VPW", "ISO 9141-2", @tr("KWP · 5-baud init"), @tr("KWP · fast init"), @tr("CAN 11-bit 500 kbit/s"), @tr("CAN 29-bit 500 kbit/s"), @tr("CAN 11-bit 250 kbit/s"), @tr("CAN 29-bit 250 kbit/s")];
 
     pure function protocol-label(number: int) -> string {
