@@ -285,6 +285,29 @@ fn configure_measurements(ui: &PreviewWindow) {
     });
 }
 
+fn verify_manual_selection(ui: &PreviewWindow) -> io::Result<()> {
+    let snapshot = obdium::diagnostic_worker::CapabilitySnapshot::from_offline_automatic_probe(
+        "A6",
+        "7E8 06 41 00 00 18 00 00",
+    )
+    .map_err(|_| io::Error::other("Invalid synthetic PID support"))?;
+    refresh_live_pid_names(ui, &diagnostic_view::supported_live_pids(&snapshot));
+    ui.on_live_code_index(move |code| diagnostic_view::live_code_index(Some(&snapshot), &code));
+    let sent = Rc::new(Cell::new(false));
+    let observed = Rc::clone(&sent);
+    ui.on_read_live(move |_| observed.set(true));
+    for (code, index) in [("010c", 1), ("010C 04", 0), ("010D", 2), ("04", 0)] {
+        ui.invoke_select_live_code(code.into());
+        if ui.get_live_index() != index || sent.get() {
+            return Err(io::Error::other(
+                "Manual PID selection or read isolation failed",
+            ));
+        }
+    }
+    refresh_live_pid_names(ui, &[]);
+    Ok(())
+}
+
 fn verify_bundled_translation(
     ui: &PreviewWindow,
     language: UiLanguage,
@@ -305,19 +328,27 @@ fn verify_bundled_translation(
     };
     let (frame_label, absent) = match language {
         UiLanguage::PortuguesePortugal => (
-            "Registo 3 · Quadro 0x0A · CAN 7E8 · ",
+            "Registo 3 · Quadro 0x0A · CAN 7E8 · Bytes originais ",
             "Sem código associado",
         ),
-        UiLanguage::English => ("Entry 3 · Frame 0x0A · CAN 7E8 · ", "No associated code"),
+        UiLanguage::English => (
+            "Entry 3 · Frame 0x0A · CAN 7E8 · Raw bytes ",
+            "No associated code",
+        ),
     };
-    for (code, expected) in [("P0300", "P0300"), ("", absent)] {
+    for (code, expected, bytes) in [
+        ("P0300", "P0300", "42 02 0A 03 00"),
+        ("", absent, "42 02 0A 00 00"),
+    ] {
+        recorded.payload = bytes.into();
         recorded.code = code.into();
         if ui.invoke_recorded_frame_text(recorded.clone()).as_str()
-            != format!("{frame_label}{expected}")
+            != format!("{frame_label}{bytes} · {expected}")
         {
             return Err(io::Error::other("Recorded frame translation failed"));
         }
     }
+    recorded.payload = "42 0C 0A 1A F9".into();
     recorded.pid = CapabilityPidName::EngineSpeed;
     recorded.value = "1726.25".into();
     recorded.unit = "RPM".into();
@@ -325,7 +356,9 @@ fn verify_bundled_translation(
         UiLanguage::PortuguesePortugal => "Rotação do motor: 1726,25 RPM",
         UiLanguage::English => "Engine speed: 1726.25 RPM",
     };
-    if ui.invoke_recorded_frame_text(recorded).as_str() != format!("{frame_label}{rpm}") {
+    if ui.invoke_recorded_frame_text(recorded).as_str()
+        != format!("{frame_label}42 0C 0A 1A F9 · {rpm}")
+    {
         return Err(io::Error::other("Recorded measurement translation failed"));
     }
     verify_recorded_units(ui, language)?;
@@ -643,12 +676,13 @@ fn verify_demo_translations(ui: &PreviewWindow) -> io::Result<()> {
     use session::Observation;
     render_demo_preview(ui, true);
     render_demo_reading(ui, SampleDisplay::Observed(Observation::Rpm(0.5)), Some(42));
-    for (language, rpm, identity, heading, missing) in [
+    for (language, rpm, identity, heading, reading, missing) in [
         (
             UiLanguage::PortuguesePortugal,
             "0,5 rpm (simulação)",
             "Amostra sintética n.º 42",
             "Velocidade do veículo — respostas observadas",
+            "CAN 7E8: 0 km/h — bruto: 41 0D 00",
             "CAN 7E9: sem resposta",
         ),
         (
@@ -656,6 +690,7 @@ fn verify_demo_translations(ui: &PreviewWindow) -> io::Result<()> {
             "0.5 rpm (synthetic)",
             "Synthetic sample #42",
             "Vehicle speed — observed responses",
+            "CAN 7E8: 0 km/h — raw: 41 0D 00",
             "CAN 7E9: no reply",
         ),
     ] {
@@ -665,9 +700,9 @@ fn verify_demo_translations(ui: &PreviewWindow) -> io::Result<()> {
             || ui.get_sample_identity().as_str() != identity
             || ui.get_demo_live_heading().as_str() != heading
             || rows.row_count() != 2
-            || !rows.row_data(0).is_some_and(|row| {
-                ui.invoke_live_result_row_text(row).as_str() == "CAN 7E8: 0 km/h"
-            })
+            || !rows
+                .row_data(0)
+                .is_some_and(|row| ui.invoke_live_result_row_text(row).as_str() == reading)
             || !rows
                 .row_data(1)
                 .is_some_and(|row| ui.invoke_live_result_row_text(row).as_str() == missing)
@@ -675,23 +710,92 @@ fn verify_demo_translations(ui: &PreviewWindow) -> io::Result<()> {
             return Err(io::Error::other("Synthetic sample language switch failed"));
         }
     }
-    apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
-    for (display, expected) in [
-        (SampleDisplay::Pending, "A aguardar a amostra"),
-        (
-            SampleDisplay::Stale,
-            "Amostra desatualizada — volte a pedir uma leitura",
-        ),
-        (SampleDisplay::Observed(Observation::NoData), "Sem dados"),
-        (
-            SampleDisplay::Observed(Observation::SourceDisconnected),
-            "Fonte desligada",
-        ),
-        (SampleDisplay::Unavailable, "Indisponível"),
-    ] {
-        render_demo_reading(ui, display, None);
-        if ui.get_rpm_text().as_str() != expected || !ui.get_sample_identity().is_empty() {
-            return Err(io::Error::other("Synthetic reading status smoke failed"));
+    for language in [UiLanguage::English, UiLanguage::PortuguesePortugal] {
+        apply_ui_language(ui, language).map_err(io::Error::other)?;
+        let localized = |english, portuguese| match language {
+            UiLanguage::English => english,
+            UiLanguage::PortuguesePortugal => portuguese,
+        };
+        for (value, expected) in [
+            (0.0, localized("0 rpm (synthetic)", "0 rpm (simulação)")),
+            (
+                1726.25,
+                localized("1726.25 rpm (synthetic)", "1726,25 rpm (simulação)"),
+            ),
+        ] {
+            render_demo_reading(
+                ui,
+                SampleDisplay::Observed(Observation::Rpm(value)),
+                Some(42),
+            );
+            if ui.get_rpm_text().as_str() != expected {
+                return Err(io::Error::other(format!(
+                    "Unexpected synthetic RPM for {language:?}: {value}"
+                )));
+            }
+        }
+        for (display, expected) in [
+            (
+                SampleDisplay::Pending,
+                localized("Waiting for sample", "A aguardar a amostra"),
+            ),
+            (
+                SampleDisplay::Timeout,
+                localized("Timed out", "Tempo de espera esgotado"),
+            ),
+            (
+                SampleDisplay::InvalidClock,
+                localized(
+                    "Invalid request clock",
+                    "Referência temporal do pedido inválida",
+                ),
+            ),
+            (
+                SampleDisplay::Stale,
+                localized(
+                    "Stale sample — request again",
+                    "Amostra desatualizada — volte a pedir uma leitura",
+                ),
+            ),
+            (
+                SampleDisplay::Observed(Observation::NoData),
+                localized("No data", "Sem dados"),
+            ),
+            (
+                SampleDisplay::Observed(Observation::Invalid),
+                localized("Invalid measurement", "Medição inválida"),
+            ),
+            (
+                SampleDisplay::Observed(Observation::SourceTimeout),
+                localized(
+                    "Source read timed out",
+                    "Tempo de espera pela leitura da fonte esgotado",
+                ),
+            ),
+            (
+                SampleDisplay::Observed(Observation::SourceDisconnected),
+                localized("Source disconnected", "Fonte desligada"),
+            ),
+            (
+                SampleDisplay::Observed(Observation::Unsupported),
+                localized("Unsupported observation", "Observação não suportada"),
+            ),
+            (
+                SampleDisplay::Observed(Observation::SourceFailure),
+                localized("Source read failed", "Falha na leitura da fonte"),
+            ),
+            (
+                SampleDisplay::Unavailable,
+                localized("Unavailable", "Indisponível"),
+            ),
+        ] {
+            render_demo_reading(ui, SampleDisplay::Observed(Observation::Rpm(0.5)), Some(42));
+            render_demo_reading(ui, display, None);
+            if ui.get_rpm_text().as_str() != expected || !ui.get_sample_identity().is_empty() {
+                return Err(io::Error::other(format!(
+                    "Synthetic reading status failed for {language:?}: {expected}"
+                )));
+            }
         }
     }
     render_demo_preview(ui, false);
@@ -841,6 +945,19 @@ fn verify_partial_scan_translations(ui: &PreviewWindow) -> io::Result<()> {
             != status
         {
             return Err(io::Error::other("Partial scan translation failed"));
+        }
+        let mut groups = EcuGroups::default();
+        groups.add_live_read(ui, &diagnostic_view::synthetic_diagnostic_preview(), UnitPreferences::default());
+        let rows = groups.into_rows();
+        let (reading, missing) = match language {
+            UiLanguage::PortuguesePortugal => ("Velocidade do veículo | CAN 7E8: 0 km/h — bruto: 41 0D 00", "Velocidade do veículo | CAN 7E9: Sem resposta"),
+            UiLanguage::English => ("Vehicle speed | CAN 7E8: 0 km/h — raw: 41 0D 00", "Vehicle speed | CAN 7E9: No reply"),
+        };
+        if rows.len() != 4
+            || ui.invoke_oem_row_text(rows[1].clone()).as_str() != reading
+            || ui.invoke_oem_row_text(rows[3].clone()).as_str() != missing
+        {
+            return Err(io::Error::other("Scan response bytes or missing ECU mismatch"));
         }
         for (state, pt, en) in [
             (diagnostic_view::LiveDisplayKind::InvalidMeasurement, "medição inválida", "invalid measurement"),
@@ -1471,6 +1588,7 @@ fn slint_live_rows(read: &LiveRead, preferences: UnitPreferences) -> Vec<LiveRes
     diagnostic_view::live_display_rows(read, preferences)
         .into_iter()
         .map(|row| LiveResultRow {
+            payload: diagnostic_view::payload_text(row.payload).into(),
             source: row.source.into(),
             value: row.value.into(),
             unit: row.unit.into(),
@@ -1961,7 +2079,7 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         != "RESPOSTA OBSERVADA — não garante que o veículo continue ativo"
         || ui.get_live_result_heading().as_str() != "Velocidade do veículo — respostas observadas"
         || ui.get_live_result_row_count() != 2
-        || ui.get_live_result_row_zero().as_str() != "CAN 7E8: 0 km/h"
+        || ui.get_live_result_row_zero().as_str() != "CAN 7E8: 0 km/h — bruto: 41 0D 00"
         || ui.get_live_result_row_one().as_str() != "CAN 7E9: sem resposta"
         || ui.get_live_age_description().as_str() != "Conjunto de respostas concluído há 1 segundo"
         || ui.get_live_chart_instruction().as_str()
@@ -1974,12 +2092,14 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
 
     ui.set_live_result_rows(ModelRc::new(VecModel::from(vec![
         LiveResultRow {
+            payload: Default::default(),
             source: "CAN 7E8".into(),
             value: "-2.5".into(),
             unit: "°C".into(),
             kind: LiveResultKind::Value,
         },
         LiveResultRow {
+            payload: Default::default(),
             source: diagnostic_view::source_text(obdium::pid_support::EcuSource::Legacy(0x0A))
                 .into(),
             value: "-2.5".into(),
@@ -2067,12 +2187,14 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
     ui.set_live_result_pid_index(diagnostic_view::live_pid_index(read.pid));
     ui.set_live_result_rows(ModelRc::new(VecModel::from(vec![
         LiveResultRow {
+            payload: Default::default(),
             source: "".into(),
             value: "".into(),
             unit: "".into(),
             kind: LiveResultKind::NoValidatedReadings,
         },
         LiveResultRow {
+            payload: Default::default(),
             source: "CAN 7E9".into(),
             value: "".into(),
             unit: "".into(),
@@ -2088,12 +2210,14 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
     }
     ui.set_live_result_rows(ModelRc::new(VecModel::from(vec![
         LiveResultRow {
+            payload: Default::default(),
             source: "CAN 7E8".into(),
             value: "".into(),
             unit: "".into(),
             kind: LiveResultKind::InvalidMeasurement,
         },
         LiveResultRow {
+            payload: Default::default(),
             source: "CAN 7E9".into(),
             value: "".into(),
             unit: "".into(),
@@ -2108,6 +2232,7 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         ));
     }
     ui.set_live_result_rows(ModelRc::new(VecModel::from(vec![LiveResultRow {
+        payload: Default::default(),
         source: "".into(),
         value: "".into(),
         unit: "".into(),
@@ -2195,6 +2320,7 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         || ui.get_live_result_safety_heading().as_str()
         != "OBSERVED RESPONSE — not a liveness guarantee"
         || ui.get_live_result_heading().as_str() != "Vehicle speed — observed responses"
+        || ui.get_live_result_row_zero().as_str() != "CAN 7E8: 0 km/h — raw: 41 0D 00"
         || ui.get_live_result_row_one().as_str() != "CAN 7E9: no reply"
         || ui.get_live_age_description().as_str() != "Response batch completed 1 second ago"
         || ui.get_live_chart_instruction().as_str()
@@ -2224,12 +2350,14 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
     ui.set_live_result_pid_index(diagnostic_view::live_pid_index(read.pid));
     ui.set_live_result_rows(ModelRc::new(VecModel::from(vec![
         LiveResultRow {
+            payload: Default::default(),
             source: "".into(),
             value: "".into(),
             unit: "".into(),
             kind: LiveResultKind::NoValidatedReadings,
         },
         LiveResultRow {
+            payload: Default::default(),
             source: "CAN 7E9".into(),
             value: "".into(),
             unit: "".into(),
@@ -2245,12 +2373,14 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
     }
     ui.set_live_result_rows(ModelRc::new(VecModel::from(vec![
         LiveResultRow {
+            payload: Default::default(),
             source: "CAN 7E8".into(),
             value: "".into(),
             unit: "".into(),
             kind: LiveResultKind::InvalidMeasurement,
         },
         LiveResultRow {
+            payload: Default::default(),
             source: "CAN 7E9".into(),
             value: "".into(),
             unit: "".into(),
@@ -2263,6 +2393,7 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         ));
     }
     ui.set_live_result_rows(ModelRc::new(VecModel::from(vec![LiveResultRow {
+        payload: Default::default(),
         source: "".into(),
         value: "".into(),
         unit: "".into(),
@@ -3170,6 +3301,17 @@ struct EcuGroups {
 }
 
 impl EcuGroups {
+    fn add_live_read(&mut self, ui: &PreviewWindow, read: &LiveRead, preferences: UnitPreferences) {
+        let name = localized_live_pid_name(ui, read.pid);
+        for value in diagnostic_view::live_display_rows(read, preferences) {
+            let label = scan_measurement_label(ui, &name, &value.source);
+            let kind = scan_measurement_kind(value.kind);
+            let mut row = oem_profiles::measurement_row(kind, &label, &value.value, &value.unit);
+            row.payload = diagnostic_view::payload_text(value.payload).into();
+            self.add(&value.source, row);
+        }
+    }
+
     fn add_response_statuses(&mut self, report: &ScanReport) {
         if report.vin_status == Some(VinReadStatus::NoData) {
             self.general
@@ -3327,15 +3469,7 @@ fn render_vehicle_scan(
         );
     }
     for read in &report.live {
-        let name = localized_live_pid_name(ui, read.pid);
-        for value in diagnostic_view::live_display_rows(read, preferences) {
-            let label = scan_measurement_label(ui, &name, &value.source);
-            let kind = scan_measurement_kind(value.kind);
-            rows.add(
-                &value.source,
-                oem_profiles::measurement_row(kind, &label, &value.value, &value.unit),
-            );
-        }
+        rows.add_live_read(ui, read, preferences);
     }
     ui.set_vehicle_scan_status_key(match scan.state() {
         ScanState::Idle => VehicleScanStatus::None,
@@ -3545,6 +3679,7 @@ fn render_native_session(
         || selected_index.is_none_or(|index| index > supported.len())
     {
         ui.set_live_index(0);
+        ui.set_live_code(Default::default());
     }
     ui.set_native_active(active);
     native_presentation(session).apply(ui);
@@ -3926,10 +4061,9 @@ fn smoke_sample(ui: &PreviewWindow, sequence: u64) -> bool {
         && ui.get_sample_available()
         && ui.get_rpm_text().as_str() == "1726 rpm (synthetic)"
         && ui.get_sample_identity().as_str() == format!("Synthetic sample #{sequence}").as_str()
-        && ui
-            .get_demo_live_rows()
-            .row_data(0)
-            .is_some_and(|row| ui.invoke_live_result_row_text(row).as_str() == "CAN 7E8: 0 km/h")
+        && ui.get_demo_live_rows().row_data(0).is_some_and(|row| {
+            ui.invoke_live_result_row_text(row).as_str() == "CAN 7E8: 0 km/h — raw: 41 0D 00"
+        })
         && ui.get_demo_capability_row_count() == 20
         && ui.get_demo_capability_row_zero().as_str()
             == "SYNTHETIC — recorded PID 00 capabilities; example only"
@@ -4590,6 +4724,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "Native desktop migration preview",
             "Language",
         )?;
+        verify_manual_selection(&ui)?;
         verify_protocol_translations(&ui)?;
         vin_view::verify_window(&ui)?;
         verify_preference_translations(&ui)?;
@@ -5076,6 +5211,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let callback_inventory = Rc::clone(&port_inventory);
     let callback_scan = Rc::clone(&port_scan);
     let callback_unit_preferences = Rc::clone(&unit_preferences);
+    let code_session = Rc::clone(&native_session);
+    ui.on_live_code_index(move |code| {
+        diagnostic_view::live_code_index(code_session.borrow().capabilities(), &code)
+    });
     ui.on_select_live_pid(move |_| {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -5633,6 +5772,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let smoke_timer = Timer::default();
     let smoke_passed = Rc::new(Cell::new(false));
     if smoke {
+        ui.invoke_select_live_code("010C".into());
+        if ui.get_live_index() != 0 || ui.get_live_read_available() {
+            return Err(io::Error::other("Disconnected manual selection accepted").into());
+        }
         start_window_smoke(&ui, &smoke_timer, Rc::clone(&smoke_passed), runtime_paths)?;
     }
     let result = ui.run();
@@ -5732,6 +5875,30 @@ mod core_boundary_tests {
         let target = ConnectionTarget::test_fixture().expect("synthetic connection target");
 
         (session, state, target)
+    }
+
+    #[test]
+    fn live_response_bytes_stay_with_their_own_valid_measurement() {
+        use obdium::pid_support::EcuSource;
+        let mut read = diagnostic_view::synthetic_diagnostic_preview();
+        let mut other = read.readings[0].clone();
+        other.source = EcuSource::Can11(0x7EA);
+        other.value = Scalar::new(100.0, Unit::KilometersPerHour, None);
+        other.payload = vec![0x41, 0x0D, 0x64];
+        read.readings.push(other);
+        let rows = slint_live_rows(&read, UnitPreferences::default());
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].payload.as_str(), "41 0D 00");
+        assert_eq!(rows[1].source.as_str(), "CAN 7EA");
+        assert_eq!(rows[1].payload.as_str(), "41 0D 64");
+        assert_eq!(rows[2].kind, LiveResultKind::NoReply);
+        assert!(rows[2].payload.is_empty());
+
+        read.readings[0].payload.clear();
+        read.readings[1].value.value = f32::NAN;
+        let rows = slint_live_rows(&read, UnitPreferences::default());
+        assert_eq!(rows[1].kind, LiveResultKind::InvalidMeasurement);
+        assert!(rows.iter().all(|row| row.payload.is_empty()));
     }
 
     #[test]

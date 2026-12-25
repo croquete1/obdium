@@ -93,15 +93,18 @@ pub(crate) struct CustomPidDisplayRow {
     pub kind: CustomPidDisplayKind,
 }
 
+pub(crate) fn payload_text(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .map(|byte| format!("{byte:02X}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 pub(crate) fn custom_pid_display_rows(read: &CustomPidRead) -> Vec<CustomPidDisplayRow> {
     let mut rows = Vec::with_capacity(read.replies.len() + read.missing_sources.len());
     for reply in &read.replies {
-        let payload = reply
-            .payload
-            .iter()
-            .map(|byte| format!("{byte:02X}"))
-            .collect::<Vec<_>>()
-            .join(" ");
+        let payload = payload_text(&reply.payload);
         let mut row = CustomPidDisplayRow {
             source: source_text(reply.source),
             value: String::new(),
@@ -270,7 +273,8 @@ pub(crate) enum LiveDisplayKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct LiveDisplayRow {
+pub(crate) struct LiveDisplayRow<'a> {
+    pub payload: &'a [u8],
     pub source: String,
     pub value: String,
     pub unit: String,
@@ -293,12 +297,13 @@ pub(crate) fn live_pid_index(pid: LivePid) -> i32 {
 pub(crate) fn live_display_rows(
     read: &LiveRead,
     preferences: UnitPreferences,
-) -> Vec<LiveDisplayRow> {
+) -> Vec<LiveDisplayRow<'_>> {
     if read.pid.requires_verified_ecu_scale() {
         return vec![LiveDisplayRow {
             source: String::new(),
             value: String::new(),
             unit: String::new(),
+            payload: &[],
             kind: LiveDisplayKind::UnverifiedScale,
         }];
     }
@@ -310,6 +315,7 @@ pub(crate) fn live_display_rows(
             source: String::new(),
             value: String::new(),
             unit: String::new(),
+            payload: &[],
             kind: LiveDisplayKind::NoValidatedReadings,
         });
     }
@@ -320,6 +326,7 @@ pub(crate) fn live_display_rows(
                 source,
                 value: String::new(),
                 unit: String::new(),
+                payload: &[],
                 kind: LiveDisplayKind::InvalidMeasurement,
             });
             continue;
@@ -330,6 +337,7 @@ pub(crate) fn live_display_rows(
                 source,
                 value: value.value.to_string(),
                 unit: unit.as_str().to_string(),
+                payload: &reading.payload,
                 kind: LiveDisplayKind::Value,
             });
         } else {
@@ -337,6 +345,7 @@ pub(crate) fn live_display_rows(
                 source,
                 value: String::new(),
                 unit: String::new(),
+                payload: &[],
                 kind: LiveDisplayKind::InvalidMeasurement,
             });
         }
@@ -346,6 +355,7 @@ pub(crate) fn live_display_rows(
             source: source_text(source),
             value: String::new(),
             unit: String::new(),
+            payload: &[],
             kind: LiveDisplayKind::NoReply,
         });
     }
@@ -422,6 +432,21 @@ pub(crate) fn supported_live_pids(snapshot: &CapabilitySnapshot) -> Vec<LivePid>
         .collect()
 }
 
+/// One-based selector index. Zero keeps the read button disabled.
+pub(crate) fn live_code_index(snapshot: Option<&CapabilitySnapshot>, code: &str) -> i32 {
+    if code.len() != 4 {
+        return 0;
+    }
+    snapshot
+        .and_then(|snapshot| {
+            supported_live_pids(snapshot)
+                .iter()
+                .position(|pid| pid.matches_read_code(code))
+        })
+        .and_then(|index| i32::try_from(index + 1).ok())
+        .unwrap_or_default()
+}
+
 pub(crate) fn live_pid_at(snapshot: &CapabilitySnapshot, index: i32) -> Option<LivePid> {
     usize::try_from(index)
         .ok()
@@ -432,7 +457,11 @@ pub(crate) fn observed_capability_rows(snapshot: &CapabilitySnapshot) -> Vec<Cap
     capability_detail_rows(snapshot, false)
 }
 
-fn chart_number(value: f32) -> String {
+fn chart_number(value: f32, unit: Unit) -> String {
+    // Match the live row for fractional RPM without losing PID 0C quarter steps.
+    if unit == Unit::RPM && value.fract() != 0.0 {
+        return value.to_string();
+    }
     format!("{value:.1}")
 }
 
@@ -600,9 +629,9 @@ pub(crate) fn observed_live_chart(
             source: source_text(series.source),
             sample_count: count.to_string(),
             sample_singular: count == 1,
-            minimum: chart_number(minimum),
-            maximum: chart_number(maximum),
-            latest: chart_number(latest.value),
+            minimum: chart_number(minimum, latest.unit),
+            maximum: chart_number(maximum, latest.unit),
+            latest: chart_number(latest.value, latest.unit),
             unit: unit.to_string(),
             age_seconds: age.to_string(),
             age_singular: age == 1,
@@ -1126,6 +1155,24 @@ mod tests {
             live_pid_at(&snapshot, 2),
             Some(LivePid::IntakeAirTemperature)
         );
+    }
+
+    #[test]
+    fn manual_live_code_selects_only_current_supported_reads() {
+        let first = synthetic_capability_snapshot().unwrap();
+        let other =
+            CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 23 80 00")
+                .unwrap();
+        assert_eq!(live_code_index(None, "010C"), 0);
+        assert_eq!(live_code_index(Some(&first), "010c"), 1);
+        assert_eq!(live_code_index(Some(&first), "010F"), 3);
+        assert_eq!(live_code_index(Some(&other), "010F"), 1);
+        for code in [
+            "", "010C", "010B", "0110", "010F ", " 010F", "01 0F", "010F\r", "010F\n04", "０10F",
+            "ATI", "04", "0800", "020F", "220F",
+        ] {
+            assert_eq!(live_code_index(Some(&other), code), 0, "{code:?}");
+        }
     }
 
     #[test]
@@ -1683,6 +1730,37 @@ mod tests {
         .enumerate()
         {
             assert_eq!(live_pid_index(pid), index as i32);
+        }
+    }
+
+    #[test]
+    fn live_chart_preserves_quarter_rpm_in_range_and_latest() {
+        let start = std::time::Instant::now();
+        let mut history = LiveHistory::default();
+        for (offset, low_byte, rpm) in [(0, 1, 960.25), (1, 3, 960.75), (2, 2, 960.5)] {
+            let read = LiveRead {
+                pid: LivePid::EngineSpeed,
+                readings: vec![EcuLiveReading {
+                    source: EcuSource::Can11(0x7E8),
+                    value: Scalar::new(rpm, Unit::RPM, None),
+                    payload: vec![0x41, 0x0C, 0x0F, low_byte],
+                }],
+                missing_sources: Vec::new(),
+            };
+            let now = start + std::time::Duration::from_secs(offset);
+            history.record(&read, now);
+            let preferences = UnitPreferences::default();
+            let chart = observed_live_chart(&history, Some(read.pid), now, preferences);
+            let series = &chart.series[0];
+            assert_eq!(
+                series.latest,
+                live_display_rows(&read, preferences)[0].value
+            );
+            assert_eq!(series.minimum, "960.25");
+            assert_eq!(
+                series.maximum,
+                if offset == 0 { "960.25" } else { "960.75" }
+            );
         }
     }
 

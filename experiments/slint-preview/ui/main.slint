@@ -26,6 +26,7 @@ export enum LiveResultKind {
 }
 
 struct LiveResultRow {
+    payload: string,
     source: string,
     value: string,
     unit: string,
@@ -297,6 +298,7 @@ export struct PreferenceSummary {
 }
 
 export struct RecordedFrame {
+    payload: string,
     alternate-value: string,
     alternate-unit: string,
     pid: CapabilityPidName,
@@ -318,6 +320,7 @@ export struct ReplayRow {
 
 
 export struct OemRow {
+    payload: string,
     kind: OemRowKind,
     unit: string,
     label: string,
@@ -523,10 +526,10 @@ export component PreviewWindow inherits Window {
         if row.empty-response { return @tr("Entry {} · Frame 0x{} · Empty recorded response", row.entry, row.frame); }
         if row.source == "" { return @tr("Entry {}: unverified freeze-frame request or reply", row.entry); }
         if row.pid != CapabilityPidName.none {
-            return @tr("Entry {} · Frame 0x{} · {} · {}", row.entry, row.frame, root.source-text(row.source),
+            return @tr("Entry {} · Frame 0x{} · {} · Raw bytes {} · {}", row.entry, row.frame, root.source-text(row.source), row.payload,
                 capability-pid-name-text(row.pid) + ": " + root.recorded-measurement(row));
         }
-        return @tr("Entry {} · Frame 0x{} · {} · {}", row.entry, row.frame, root.source-text(row.source),
+        return @tr("Entry {} · Frame 0x{} · {} · Raw bytes {} · {}", row.entry, row.frame, root.source-text(row.source), row.payload,
             row.code == "" ? @tr("No associated code") : row.code);
     }
     in property <bool> recording-replay-available: false;
@@ -624,6 +627,12 @@ export component PreviewWindow inherits Window {
     out property <string> throttle-position-label: @tr("Throttle position");
     in property <[string]> live-names;
     in-out property <int> live-index: 0;
+    in-out property <string> live-code;
+    callback live-code-index(string) -> int;
+    public function select-live-code(code: string) {
+        root.live-index = root.live-code-index(code);
+        root.select-live-pid(root.live-index);
+    }
     in property <bool> live-result-present: false;
     in property <int> live-result-pid-index: -1;
     in property <[LiveResultRow]> live-result-rows;
@@ -994,9 +1003,13 @@ export component PreviewWindow inherits Window {
         return "";
     }
 
+    pure function measurement-with-bytes(label: string, value: string, unit: string, payload: string) -> string {
+        return @tr("{}: {} {} — raw: {}", label, root.measurement-text(value, root.language-index), root.unit-text(unit), payload);
+    }
+
     public pure function custom-pid-result-row-text(row: CustomPidResultRow) -> string {
         if (row.kind == CustomPidResultKind.value) {
-            return @tr("{}: {} {} — raw: {}", root.source-text(row.source), root.measurement-text(row.value, root.language-index), root.unit-text(row.unit), row.payload);
+            return root.measurement-with-bytes(root.source-text(row.source), row.value, row.unit, row.payload);
         }
         if (row.kind == CustomPidResultKind.negative-response) {
             return @tr("{}: negative response NRC 0x{} — raw: {}", root.source-text(row.source), row.negative-response, row.payload);
@@ -1115,6 +1128,9 @@ export component PreviewWindow inherits Window {
     public pure function live-result-row-text(row: LiveResultRow) -> string {
         if (row.kind == LiveResultKind.no-validated-readings) {
             return @tr("No validated ECU readings");
+        }
+        if (row.kind == LiveResultKind.value && row.payload != "") {
+            return root.measurement-with-bytes(root.source-text(row.source), row.value, row.unit, row.payload);
         }
         if (row.kind == LiveResultKind.value) {
             return @tr("{}: {} {}", root.source-text(row.source), root.measurement-text(row.value, root.language-index), root.unit-text(row.unit));
@@ -1415,6 +1431,9 @@ export component PreviewWindow inherits Window {
         }
         if (row.kind == OemRowKind.definition-unavailable) {
             return root.source-text(row.label) + " | " + @tr("The definition file is missing, changed or unsupported");
+        }
+        if (row.kind == OemRowKind.value && row.payload != "") {
+            return root.measurement-with-bytes(row.label, row.value, row.unit, row.payload);
         }
         if (row.kind == OemRowKind.value || row.kind == OemRowKind.unverified-value) {
             return row.label + ": " + root.measurement-text(row.value, root.language-index)
@@ -2136,7 +2155,27 @@ export component PreviewWindow inherits Window {
                                 enabled: (root.workbench-page == 1) && (root.live-selection-available);
                                 accessible-role: combobox;
                                 accessible-label: @tr("Live parameter");
-                                selected(value) => { root.select-live-pid(self.current-index); }
+                                selected(value) => {
+                                    root.live-code = "";
+                                    root.select-live-pid(self.current-index);
+                                }
+                            }
+                            if root.live-selection-available : WorkbenchFormField {
+                                label: @tr("Select by Mode 01 code (e.g. 010C)");
+                                LineEdit {
+                                    preferred-height: WorkbenchTheme.control-height;
+                                    enabled: root.workbench-page == 1 && root.live-selection-available;
+                                    text <=> root.live-code;
+                                    accessible-role: text-input;
+                                    accessible-label: @tr("Select by Mode 01 code (e.g. 010C)");
+                                    edited(value) => { root.select-live-code(value); }
+                                }
+                            }
+                            if root.live-selection-available && root.live-code != "" && root.live-index == 0 : Text {
+                                text: @tr("Enter a supported four-character code. No request sent.");
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
                             }
                             Button {
                                 preferred-height: WorkbenchTheme.control-height;

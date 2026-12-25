@@ -1370,8 +1370,8 @@ msgstr "{} respondeu negativamente ao serviço DTC {} (NRC {}). Não há resulta
 msgid "Entry {}: unverified freeze-frame request or reply"
 msgstr "Registo {}: pedido ou resposta de quadro congelado por validar"
 
-msgid "Entry {} · Frame 0x{} · {} · {}"
-msgstr "Registo {} · Quadro 0x{} · {} · {}"
+msgid "Entry {} · Frame 0x{} · {} · Raw bytes {} · {}"
+msgstr "Registo {} · Quadro 0x{} · {} · Bytes originais {} · {}"
 
 msgid "No associated code"
 msgstr "Sem código associado"
@@ -1405,3 +1405,9 @@ msgstr "Escala da ECU por confirmar"
 
 msgid "Legacy"
 msgstr "Protocolo antigo"
+
+msgid "Select by Mode 01 code (e.g. 010C)"
+msgstr "Selecionar pelo código do modo 01 (por exemplo, 010C)"
+
+msgid "Enter a supported four-character code. No request sent."
+msgstr "Introduza um código suportado de quatro carateres. Nenhum pedido enviado."

@@ -4,6 +4,8 @@
 
 ## Registos Slint
 
+- [F22 — Integração de Slint e critérios em aberto](2026-12-25-slint-integration.pt-PT.md)
+
 - [Landmarks acessíveis Slint — iniciado em 2026-12-02, atualizado em 2026-12-03](2026-12-02-slint-accessibility-landmarks.md)
 - [F22.05 — leitura Mode 22 definida pelo utilizador](2026-12-02-slint-custom-pid-read.md)
 - [Resposta negativa DTC na sessão Slint (#122) — 2026-12-02](2026-12-02-slint-dtc-nrc-122.md)

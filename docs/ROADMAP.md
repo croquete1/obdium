@@ -323,6 +323,8 @@ Dependências: nenhuma. Erros 008,011–013,017,026,029.
 
 **IN_PROGRESS** · [ADR-001](decisions/ADR-001-slint-migration.md) · [Pré-visualização](../experiments/slint-preview/README.md) · [Evidência](roadmap-history.md)
 
+A 25 de dezembro, a [reconciliação de 50 dos 51 PRs](progress/2026-12-25-slint-integration.pt-PT.md) inclui a verificação local do VIN, os bytes dos quadros congelados por ECU e a seleção manual de medições. O #127 aguarda revisão. Tauri continua em utilização.
+
 A prioridade é consolidar F01 e F22 mantendo a aplicação Tauri operacional. F14–F21 continuam propostas em [#13](https://github.com/croquete1/obdium/pull/13). O plano F23 foi integrado no [#162](https://github.com/croquete1/obdium/pull/162).
 
 | Âmbito | Critério de passagem |
