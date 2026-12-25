@@ -251,6 +251,10 @@ pub(crate) fn parse_legacy_bitmap_replies(
     Ok(probes)
 }
 
+// Standard functional OBD response identifiers in the supported CAN layouts.
+pub(crate) const CAN_11_RESPONSE_IDS: std::ops::RangeInclusive<u32> = 0x7E8..=0x7EF;
+pub(crate) const CAN_29_RESPONSE_IDS: std::ops::RangeInclusive<u32> = 0x18DA_F100..=0x18DA_F1FF;
+
 /// Source identifier and supported-PID bitmap from one validated CAN frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CanProbe {
@@ -275,22 +279,24 @@ pub fn parse_can_probes(reply: &str) -> Result<Vec<CanProbe>, ProtocolError> {
         if !identifier.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(ProtocolError::Malformed);
         }
-        let mut id = u32::from_str_radix(identifier, 16).map_err(|_| ProtocolError::Malformed)?;
-        let current_width = match identifier.len() {
-            3 if (0x7E8..=0x7EF).contains(&id) => 11,
-            8 if id & 0x1FFF_FF00 == 0x18DA_F100 && id <= 0x1FFF_FFFF => 29,
-            2 if id == 0x18 => {
-                for _ in 0..3 {
-                    let token = tokens.next().ok_or(ProtocolError::Malformed)?;
-                    id = (id << 8) | u32::from(parse_hex_byte(token)?);
-                }
-                if id & 0x1FFF_FF00 != 0x18DA_F100 {
-                    return Err(ProtocolError::Malformed);
-                }
-                29
+        let (id, current_width) = match identifier.len() {
+            2 => (
+                crate::isotp::split_extended_id(identifier, &mut tokens)
+                    .ok_or(ProtocolError::Malformed)?,
+                29,
+            ),
+            3 | 8 => {
+                let id =
+                    u32::from_str_radix(identifier, 16).map_err(|_| ProtocolError::Malformed)?;
+                (id, if identifier.len() == 3 { 11 } else { 29 })
             }
             _ => return Err(ProtocolError::Malformed),
         };
+        if (current_width == 11 && !CAN_11_RESPONSE_IDS.contains(&id))
+            || (current_width == 29 && !CAN_29_RESPONSE_IDS.contains(&id))
+        {
+            return Err(ProtocolError::Malformed);
+        }
         if width.is_some_and(|previous| previous != current_width) {
             return Err(ProtocolError::Malformed);
         }
