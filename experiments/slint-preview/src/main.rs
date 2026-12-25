@@ -129,11 +129,13 @@ fn refresh_demo_sensor_names(ui: &PreviewWindow, choices: &[diagnostic_view::Sen
 
 fn refresh_live_pid_names(ui: &PreviewWindow, pids: &[LivePid]) {
     let mut names = vec![ui.get_live_pid_select_label()];
-    names.extend(
-        pids.iter()
-            .copied()
-            .map(|pid| localized_live_pid_name(ui, pid)),
-    );
+    names.extend(pids.iter().map(|&pid| {
+        let name = localized_live_pid_name(ui, pid);
+        match pid.read_code() {
+            Some(code) => format!("{name} · {code}").into(),
+            None => name,
+        }
+    }));
     ui.set_live_names(ModelRc::new(VecModel::from(names)));
 }
 
@@ -292,6 +294,19 @@ fn verify_manual_selection(ui: &PreviewWindow) -> io::Result<()> {
     )
     .map_err(|_| io::Error::other("Invalid synthetic PID support"))?;
     refresh_live_pid_names(ui, &diagnostic_view::supported_live_pids(&snapshot));
+    let names = ui.get_live_names();
+    if names.row_count() != 3
+        || !names
+            .row_data(1)
+            .is_some_and(|label| label.ends_with(" · 010C"))
+        || !names
+            .row_data(2)
+            .is_some_and(|label| label.ends_with(" · 010D"))
+    {
+        return Err(io::Error::other(
+            "Supported Mode 01 codes missing from selector",
+        ));
+    }
     ui.on_live_code_index(move |code| diagnostic_view::live_code_index(Some(&snapshot), &code));
     let sent = Rc::new(Cell::new(false));
     let observed = Rc::clone(&sent);
@@ -1480,10 +1495,11 @@ fn verify_bundled_capability_translations(ui: &PreviewWindow) -> Result<(), io::
         || ui.get_live_pid_select_label().as_str()
             != "Selecionar uma medição indicada como suportada"
         || ui.get_demo_sensor_select_label().as_str() != "Selecionar um sensor registado"
-        || model_string_at(&ui.get_live_names(), 1).as_deref() != Some("Rotação do motor")
+        || model_string_at(&ui.get_live_names(), 1).as_deref() != Some("Rotação do motor · 010C")
         || model_string_at(&ui.get_live_names(), 3).as_deref()
-            != Some("Temperatura do ar de admissão")
-        || model_string_at(&ui.get_live_names(), 4).as_deref() != Some("Posição do acelerador")
+            != Some("Temperatura do ar de admissão · 010F")
+        || model_string_at(&ui.get_live_names(), 4).as_deref()
+            != Some("Posição do acelerador · 0111")
         || model_string_at(&ui.get_sensor_names(), 2).as_deref() != Some("Velocidade do veículo")
     {
         return Err(io::Error::other(
@@ -1523,9 +1539,10 @@ fn verify_bundled_capability_translations(ui: &PreviewWindow) -> Result<(), io::
         || ui.get_sensor_support_row_zero().as_str() != "CAN 7E8: supported"
         || ui.get_live_pid_select_label().as_str() != "Select a reported-supported measurement"
         || ui.get_demo_sensor_select_label().as_str() != "Select a recorded sensor"
-        || model_string_at(&ui.get_live_names(), 1).as_deref() != Some("Engine speed")
-        || model_string_at(&ui.get_live_names(), 3).as_deref() != Some("Intake air temperature")
-        || model_string_at(&ui.get_live_names(), 4).as_deref() != Some("Throttle position")
+        || model_string_at(&ui.get_live_names(), 1).as_deref() != Some("Engine speed · 010C")
+        || model_string_at(&ui.get_live_names(), 3).as_deref()
+            != Some("Intake air temperature · 010F")
+        || model_string_at(&ui.get_live_names(), 4).as_deref() != Some("Throttle position · 0111")
         || model_string_at(&ui.get_sensor_names(), 2).as_deref() != Some("Vehicle speed")
     {
         return Err(io::Error::other(

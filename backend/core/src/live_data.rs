@@ -59,6 +59,11 @@ impl LivePid {
         }
     }
 
+    /// Display identifier only. Session support and scale checks still govern reads.
+    pub fn read_code(self) -> Option<&'static str> {
+        std::str::from_utf8(self.command()).ok()
+    }
+
     /// Compare an exact four-byte Mode 01 selection without constructing a command from input.
     pub fn matches_read_code(self, code: &str) -> bool {
         code.as_bytes().eq_ignore_ascii_case(self.command())
@@ -202,6 +207,15 @@ mod tests {
 
     const ECU: EcuSource = EcuSource::Can11(0x7E8);
     const OTHER: EcuSource = EcuSource::Can11(0x7E9);
+
+    #[test]
+    fn displayed_codes_match_the_typed_mode_01_selector() {
+        for pid in LIVE_PIDS {
+            let code = pid.read_code().expect("ASCII code");
+            assert_eq!(code, format!("01{:02X}", pid.number()));
+            assert!(pid.matches_read_code(code));
+        }
+    }
 
     #[test]
     fn eight_standard_measurements_preserve_scaling_and_units() {
