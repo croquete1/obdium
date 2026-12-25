@@ -13,6 +13,7 @@ PAGES = (
     ("nav-demo", "Synthetic demo"),
     ("nav-recordings", "Offline recordings"),
     ("nav-settings", "Settings"),
+    ("nav-console", "Read-only console"),
 )
 
 
