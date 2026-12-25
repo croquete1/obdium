@@ -10,9 +10,30 @@ enum ReplayRequest {
     Next(LivePid),
 }
 
+pub(crate) struct LoadedReplay {
+    pub(crate) summary: ReplaySummary,
+    pub(crate) entries: Option<crate::recording::Entries>,
+    pub(crate) monitors: crate::monitor::RequestIndex,
+}
+
+impl LoadedReplay {
+    pub(crate) fn new(summary: ReplaySummary, entries: Option<crate::recording::Entries>) -> Self {
+        let entries = entries.filter(|_| !summary.incomplete_final_entry);
+        let monitors = entries
+            .as_deref()
+            .map(crate::monitor::RequestIndex::from_entries)
+            .unwrap_or_default();
+        Self {
+            summary,
+            entries,
+            monitors,
+        }
+    }
+}
+
 pub(crate) enum ReplayEvent {
     Monitor(crate::monitor::Query, crate::monitor::Results),
-    Ready(Result<(ReplaySummary, Option<crate::recording::Entries>), ReplayError>),
+    Ready(Result<LoadedReplay, ReplayError>),
     Response {
         pid: LivePid,
         result: Result<RecordedLiveRead, ReplayError>,
@@ -44,7 +65,7 @@ impl ReplayWorker {
             .spawn(move || {
                 let mut core = OBD::new();
                 let loaded = crate::recording::start_replay(&mut core, &path)
-                    .map(|summary| (summary, core.complete_ordered_entries()));
+                    .map(|summary| LoadedReplay::new(summary, core.complete_ordered_entries()));
                 let ready = loaded.is_ok();
                 if completion_sender.send(ReplayEvent::Ready(loaded)).is_err() || !ready {
                     return;
@@ -183,7 +204,7 @@ mod tests {
         );
         let mut worker = ReplayWorker::spawn(file.0.clone()).unwrap();
         assert!(
-            matches!(receive(&mut worker), ReplayEvent::Ready(Ok((summary, None))) if summary.incomplete_final_entry)
+            matches!(receive(&mut worker), ReplayEvent::Ready(Ok(data)) if data.summary.incomplete_final_entry && data.entries.is_none() && data.monitors.text.is_empty())
         );
         worker
             .submit_monitor(crate::monitor::Query::parse("1", "01").unwrap())
@@ -201,7 +222,9 @@ mod tests {
         {"request":"0601","request_type":"Arbitrary","response":"7E8 10 0A 46 01 A1 FE 80 01\r7E8 21 00 00 FF FF"},
         {"request":"010C","response":"41 0C 1A F8\r"}]"#);
         let mut worker = ReplayWorker::spawn(file.0.clone()).unwrap();
-        assert!(matches!(receive(&mut worker), ReplayEvent::Ready(Ok(_))));
+        assert!(
+            matches!(receive(&mut worker), ReplayEvent::Ready(Ok(data)) if data.monitors.text == "#1 0600 · #2 0601")
+        );
         std::fs::write(&file.0, b"[]").unwrap();
         let query = crate::monitor::Query::parse("1", "01").unwrap();
         worker.submit_monitor(query).unwrap();

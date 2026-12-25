@@ -520,6 +520,8 @@ export component PreviewWindow inherits Window {
     in property <string> monitor-identity;
     in property <[MonitorRow]> monitor-rows;
     in property <bool> monitor-limited;
+    in property <string> monitor-index-text;
+    in property <bool> monitor-index-limited;
     in-out property <string> monitor-entry;
     in-out property <string> monitor-mid;
     callback inspect-monitor(string, string);
@@ -2904,6 +2906,19 @@ export component PreviewWindow inherits Window {
                             alignment: start;
                             spacing: 8px;
                             Text { text: @tr("Recorded Mode 06 monitors (CAN)"); font-size: 18px; wrap: word-wrap; }
+                            Text {
+                                text: root.monitor-index-text == "" ? @tr("No Mode 06 requests with the required record type were found.")
+                                    : @tr("Recorded requests (entry and code). Use the last two digits of the test code as the MID.") + " " + root.monitor-index-text;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            if root.monitor-index-limited : Text {
+                                text: @tr("Only the first 32 requests are listed. Later entries can still be inspected.");
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
                             WorkbenchFormField {
                                 label: @tr("First entry of the 0600 discovery (from 1)");
                                 LineEdit {
