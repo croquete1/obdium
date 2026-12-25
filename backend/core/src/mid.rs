@@ -1,3 +1,6 @@
+mod recorded;
+pub use recorded::RecordedMonitorError;
+
 use std::collections::{BTreeMap, HashMap};
 
 use crate::{engine::CylinderNumber, BankNumber, SensorNumber, OBD};
