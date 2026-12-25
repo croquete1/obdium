@@ -90,6 +90,8 @@ pub enum Error {
     EmptyCommand,
     #[error("This operation is disabled by the read-only diagnostic policy")]
     CommandDisabled,
+    #[error("Read the pending adapter reply or disconnect before sending another command")]
+    ReplyPending,
     #[error("Failed to establish connection with adapter")]
     ConnectionFailed,
     #[error("Attempted to perform a read/write action via serial connection, but no serial connection to adapter is active")]
@@ -1089,11 +1091,14 @@ impl OBD {
         if !req.allowed_for_dispatch() {
             return Err(Error::CommandDisabled);
         }
+        // The next clear would discard an unread reply and reset its deadline.
+        if self.pending_transaction.is_some() {
+            return Err(Error::ReplyPending);
+        }
         // Any subsequent command may change adapter addressing, vehicle state,
         // or transaction provenance. Do not reuse a prior capability snapshot.
         self.current_pid00 = None;
 
-        self.pending_transaction = None;
         // Replay has no physical transaction.
         if self.replay_requests {
             return Ok(());
@@ -1272,6 +1277,9 @@ impl OBD {
 
     pub(crate) fn read_until(&mut self, until: u8) -> Result<String, Error> {
         self.ensure_active()?;
+        if self.replay_requests && self.pending_transaction.is_some() {
+            return Err(Error::ReplyPending);
+        }
         let pending = self.pending_transaction.take();
         let start = pending
             .as_ref()
@@ -3561,6 +3569,56 @@ mod serial_prompt_tests {
         assert!(state.events.is_empty());
         assert!(state.written.is_empty());
         assert_eq!(state.reads, 0);
+    }
+
+    #[test]
+    fn pending_reply_blocks_a_second_command_without_resetting_the_deadline() {
+        let (mut obd, state) = dtc_fixture(b"ELM327 v1.5\r>");
+        obd.send_command(&mut Command::new_at(b"ATI")).unwrap();
+        let start = obd.pending_transaction.as_ref().unwrap().started_at;
+        assert!(matches!(
+            obd.get_reported_protocol(),
+            Err(Error::ReplyPending)
+        ));
+        assert_eq!(obd.pending_transaction.as_ref().unwrap().started_at, start);
+        assert_eq!(
+            obd.get_at_response().unwrap().raw_response().as_deref(),
+            Some("ELM327 v1.5\r")
+        );
+        assert_eq!(state.lock().unwrap().events, ["timeout", "clear", "write"]);
+        obd.send_command(&mut Command::new_at(b"ATI")).unwrap();
+        assert_eq!(state.lock().unwrap().written, b"ATI\rATI\r");
+    }
+
+    #[test]
+    fn pending_reply_is_not_consumed_by_rejected_mode06() {
+        let (mut obd, state) = dtc_fixture(b"ELM327 v1.5\r>");
+        obd.send_command(&mut Command::new_at(b"ATI")).unwrap();
+        obd.get_test_results();
+        assert_eq!(state.lock().unwrap().reads, 0);
+        assert_eq!(state.lock().unwrap().written, b"ATI\r");
+        assert_eq!(
+            obd.get_at_response().unwrap().raw_response().as_deref(),
+            Some("ELM327 v1.5\r")
+        );
+    }
+
+    #[test]
+    fn pending_reply_survives_replay_without_physical_io() {
+        let (mut obd, state) = dtc_fixture(b"ELM327 v1.5\r>");
+        obd.send_command(&mut Command::new_at(b"ATI")).unwrap();
+        obd.replay_requests(true);
+        assert!(matches!(obd.get_at_response(), Err(Error::ReplyPending)));
+        assert_eq!(state.lock().unwrap().reads, 0);
+        obd.replay_requests(false);
+        assert!(matches!(
+            obd.get_reported_protocol(),
+            Err(Error::ReplyPending)
+        ));
+        assert_eq!(
+            obd.get_at_response().unwrap().raw_response().as_deref(),
+            Some("ELM327 v1.5\r")
+        );
     }
 
     #[test]
