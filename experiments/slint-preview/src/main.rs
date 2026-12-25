@@ -710,23 +710,92 @@ fn verify_demo_translations(ui: &PreviewWindow) -> io::Result<()> {
             return Err(io::Error::other("Synthetic sample language switch failed"));
         }
     }
-    apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
-    for (display, expected) in [
-        (SampleDisplay::Pending, "A aguardar a amostra"),
-        (
-            SampleDisplay::Stale,
-            "Amostra desatualizada — volte a pedir uma leitura",
-        ),
-        (SampleDisplay::Observed(Observation::NoData), "Sem dados"),
-        (
-            SampleDisplay::Observed(Observation::SourceDisconnected),
-            "Fonte desligada",
-        ),
-        (SampleDisplay::Unavailable, "Indisponível"),
-    ] {
-        render_demo_reading(ui, display, None);
-        if ui.get_rpm_text().as_str() != expected || !ui.get_sample_identity().is_empty() {
-            return Err(io::Error::other("Synthetic reading status smoke failed"));
+    for language in [UiLanguage::English, UiLanguage::PortuguesePortugal] {
+        apply_ui_language(ui, language).map_err(io::Error::other)?;
+        let localized = |english, portuguese| match language {
+            UiLanguage::English => english,
+            UiLanguage::PortuguesePortugal => portuguese,
+        };
+        for (value, expected) in [
+            (0.0, localized("0 rpm (synthetic)", "0 rpm (simulação)")),
+            (
+                1726.25,
+                localized("1726.25 rpm (synthetic)", "1726,25 rpm (simulação)"),
+            ),
+        ] {
+            render_demo_reading(
+                ui,
+                SampleDisplay::Observed(Observation::Rpm(value)),
+                Some(42),
+            );
+            if ui.get_rpm_text().as_str() != expected {
+                return Err(io::Error::other(format!(
+                    "Unexpected synthetic RPM for {language:?}: {value}"
+                )));
+            }
+        }
+        for (display, expected) in [
+            (
+                SampleDisplay::Pending,
+                localized("Waiting for sample", "A aguardar a amostra"),
+            ),
+            (
+                SampleDisplay::Timeout,
+                localized("Timed out", "Tempo de espera esgotado"),
+            ),
+            (
+                SampleDisplay::InvalidClock,
+                localized(
+                    "Invalid request clock",
+                    "Referência temporal do pedido inválida",
+                ),
+            ),
+            (
+                SampleDisplay::Stale,
+                localized(
+                    "Stale sample — request again",
+                    "Amostra desatualizada — volte a pedir uma leitura",
+                ),
+            ),
+            (
+                SampleDisplay::Observed(Observation::NoData),
+                localized("No data", "Sem dados"),
+            ),
+            (
+                SampleDisplay::Observed(Observation::Invalid),
+                localized("Invalid measurement", "Medição inválida"),
+            ),
+            (
+                SampleDisplay::Observed(Observation::SourceTimeout),
+                localized(
+                    "Source read timed out",
+                    "Tempo de espera pela leitura da fonte esgotado",
+                ),
+            ),
+            (
+                SampleDisplay::Observed(Observation::SourceDisconnected),
+                localized("Source disconnected", "Fonte desligada"),
+            ),
+            (
+                SampleDisplay::Observed(Observation::Unsupported),
+                localized("Unsupported observation", "Observação não suportada"),
+            ),
+            (
+                SampleDisplay::Observed(Observation::SourceFailure),
+                localized("Source read failed", "Falha na leitura da fonte"),
+            ),
+            (
+                SampleDisplay::Unavailable,
+                localized("Unavailable", "Indisponível"),
+            ),
+        ] {
+            render_demo_reading(ui, SampleDisplay::Observed(Observation::Rpm(0.5)), Some(42));
+            render_demo_reading(ui, display, None);
+            if ui.get_rpm_text().as_str() != expected || !ui.get_sample_identity().is_empty() {
+                return Err(io::Error::other(format!(
+                    "Synthetic reading status failed for {language:?}: {expected}"
+                )));
+            }
         }
     }
     render_demo_preview(ui, false);
