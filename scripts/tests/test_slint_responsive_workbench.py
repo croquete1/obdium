@@ -19,9 +19,9 @@ class SlintResponsiveWorkbenchTests(unittest.TestCase):
         self.assertIn("width: root.workbench-navigation-open ? WorkbenchTheme.navigation-width : 0px;", self.source)
         self.assertIn("navigation-toggle.focus();", self.source)
         self.assertIn("connection-toggle.focus();", self.source)
-        self.assertEqual(self.source.count("enabled: root.workbench-navigation-open;"), 7)
-        self.assertEqual(self.source.count("accessible-checkable: true;"), 6)
-        for page in range(1, 7):
+        self.assertEqual(self.source.count("enabled: root.workbench-navigation-open;"), 8)
+        self.assertEqual(self.source.count("accessible-checkable: true;"), 7)
+        for page in range(1, 8):
             self.assertIn(f"accessible-checked: root.workbench-page == {page};", self.source)
 
     def test_narrow_window_and_connection_width(self):
@@ -32,7 +32,7 @@ class SlintResponsiveWorkbenchTests(unittest.TestCase):
         self.assertIn("root.width < WorkbenchTheme.compact-breakpoint", self.source)
 
     def test_shared_scroll_columns_reserve_overlay_space(self):
-        self.assertEqual(self.source.count("WorkbenchColumn {"), 8)
+        self.assertEqual(self.source.count("WorkbenchColumn {"), 9)
         self.assertIn("padding-right: self.padding + 14px;", self.theme)
 
     def test_status_and_safety_actions_have_separate_rows(self):
