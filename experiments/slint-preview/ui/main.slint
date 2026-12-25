@@ -315,7 +315,7 @@ export struct OemRow {
 
 export enum MonitorKind { missing, no-data, raw }
 export enum MonitorSupport { advertised, not-advertised, page-missing, unknown-ecu }
-export enum MonitorStatus { idle, pending, input, observed, sequence, unsupported, empty, no-data, negative, invalid }
+export enum MonitorStatus { idle, pending, input, observed, sequence, unsupported, empty, no-data, negative, response-pending, invalid }
 export enum MonitorDisplayUnit { unknown, count, millivolt, volt, millisecond, celsius }
 export struct MonitorRow {
     source: string, support: MonitorSupport, kind: MonitorKind,
@@ -342,6 +342,8 @@ export enum UiStatus {
     native-read-complete,
     native-disconnecting,
     native-operation-failed,
+    native-response-pending,
+    native-dtc-response-pending,
     native-dtc-negative-response,
     native-adapter-reset,
     native-adapter-buffer-full,
@@ -442,6 +444,7 @@ export enum UiStatus {
     recorded-readiness-no-data,
     recorded-dtc-no-data,
     recorded-readiness-negative,
+    recorded-response-pending,
     recorded-dtc-negative,
     recorded-dtc-missing,
     recorded-dtc-end,
@@ -490,7 +493,7 @@ export struct RecordedFrame {
     source: string,
     code: string,
 }
-export enum ReplayKind { empty, no-data, measurement, negative, scale-required }
+export enum ReplayKind { empty, no-data, measurement, negative, response-pending, scale-required }
 export struct ReplayRow {
     sample: RecordedFrame,
     kind: ReplayKind,
@@ -599,6 +602,7 @@ export component PreviewWindow inherits Window {
         if status == MonitorStatus.unsupported { return @tr("No ECU advertised this MID."); }
         if status == MonitorStatus.empty { return @tr("Empty recorded monitor response."); }
         if status == MonitorStatus.no-data { return @tr("The adapter reported NO DATA for Mode 06."); }
+        if status == MonitorStatus.response-pending { return root.recorded-pending-label; }
         if status == MonitorStatus.negative { return @tr("Negative Mode 06 response recorded."); }
         if status == MonitorStatus.invalid { return @tr("The recorded Mode 06 sequence failed validation."); }
         return "";
@@ -672,6 +676,7 @@ export component PreviewWindow inherits Window {
         return prefix + @tr("Negative response NRC 0x{}", row.detail);
     }
 
+    private property <string> recorded-pending-label: @tr("Response pending. This entry has no final reply.");
     callback read-recorded-readiness();
     in property <UiStatus> recorded-readiness-status: UiStatus.none;
     in property <string> recorded-readiness-entry;
@@ -685,6 +690,7 @@ export component PreviewWindow inherits Window {
         if status == UiStatus.recording-replay-response { return entry + root.readiness-heading-text(ReadinessDisplayStatus.observed); }
         if status == UiStatus.recorded-readiness-empty { return @tr("Entry {} · Empty recorded response", root.recorded-readiness-entry); }
         if status == UiStatus.recorded-readiness-no-data { return entry + root.readiness-heading-text(ReadinessDisplayStatus.no-data); }
+        if status == UiStatus.recorded-response-pending { return entry + root.recorded-pending-label + " · " + root.recorded-readiness-negative; }
         if status == UiStatus.recorded-readiness-negative { return entry + @tr("Negative response") + " · " + root.recorded-readiness-negative; }
         if status == UiStatus.recorded-readiness-type { return @tr("Missing or incompatible recorded request type"); }
         return root.recording-replay-status-text(status);
@@ -707,6 +713,7 @@ export component PreviewWindow inherits Window {
         let prefix = entry + root.dtc-categories[root.recorded-dtc-service + 1] + " · ";
         if status == UiStatus.recorded-dtc-empty { return prefix + @tr("Empty recorded DTC response"); }
         if status == UiStatus.recorded-dtc-no-data { return prefix + @tr("Adapter reported NO DATA for the transaction"); }
+        if status == UiStatus.recorded-response-pending { return prefix + root.recorded-pending-label + " · " + root.recorded-dtc-negative; }
         if status == UiStatus.recorded-dtc-negative { return prefix + @tr("Negative response") + " · " + root.recorded-dtc-negative; }
         if status == UiStatus.recorded-dtc-missing { return prefix + @tr("No recorded request for this DTC category"); }
         if status == UiStatus.recorded-dtc-end { return prefix + @tr("End of recorded responses for this DTC category"); }
@@ -737,6 +744,7 @@ export component PreviewWindow inherits Window {
         if row.kind == ReplayKind.no-data { return @tr("Entry {} · Adapter reported NO DATA", row.sample.entry); }
         return @tr("Entry {} · {} · {} · Raw bytes {}", row.sample.entry,
             row.sample.source == "" ? @tr("Source not recorded") : row.sample.source,
+            row.kind == ReplayKind.response-pending ? @tr("Response pending (NRC 0x78)") :
             row.kind == ReplayKind.negative ? @tr("Negative response NRC 0x{}", row.nrc) :
             row.kind == ReplayKind.scale-required ? @tr("Unverified ECU scale") : root.recorded-measurement(row.sample), row.payload);
     }
@@ -1749,6 +1757,12 @@ export component PreviewWindow inherits Window {
         }
         if (status == UiStatus.native-failure-transport) {
             return @tr("Diagnostic transport failed; the result was discarded.");
+        }
+        if (status == UiStatus.native-response-pending) {
+            return @tr("{} reported a pending response (NRC {}). No final reply was received.", source, code);
+        }
+        if (status == UiStatus.native-dtc-response-pending) {
+            return @tr("{} reported a pending response for DTC service {} (NRC {}). No final reply was received. No automatic retry.", source, expected, code);
         }
         if (status == UiStatus.native-failure-negative-response) {
             return @tr("{} returned a negative response (code {}); result discarded.", source, code);

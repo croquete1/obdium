@@ -159,9 +159,16 @@ fn error_status(error: RecordedMonitorError) -> MonitorStatus {
         Error::Discovery(MonitorDiscoveryError::Parse(Mode06ParseError::NoData))
         | Error::Result(Mode06ParseError::NoData) => MonitorStatus::NoData,
         Error::Discovery(MonitorDiscoveryError::Parse(Mode06ParseError::NegativeResponse {
+            code,
             ..
         }))
-        | Error::Result(Mode06ParseError::NegativeResponse { .. }) => MonitorStatus::Negative,
+        | Error::Result(Mode06ParseError::NegativeResponse { code, .. }) => {
+            if code == crate::RESPONSE_PENDING_NRC {
+                MonitorStatus::ResponsePending
+            } else {
+                MonitorStatus::Negative
+            }
+        }
         _ => MonitorStatus::Invalid,
     }
 }

@@ -1651,3 +1651,12 @@ msgstr "Grupo de VIN {}"
 
 msgid "Response pending (NRC 0x78)"
 msgstr "Resposta pendente (NRC 0x78)"
+
+msgid "Response pending. This entry has no final reply."
+msgstr "Resposta pendente. Este registo não contém a resposta final."
+
+msgid "{} reported a pending response (NRC {}). No final reply was received."
+msgstr "{} indicou uma resposta pendente (NRC {}). Não foi recebida uma resposta final."
+
+msgid "{} reported a pending response for DTC service {} (NRC {}). No final reply was received. No automatic retry."
+msgstr "{} indicou uma resposta pendente para o serviço DTC {} (NRC {}). Não foi recebida uma resposta final. Não há nova tentativa automática."
