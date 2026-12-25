@@ -1,4 +1,4 @@
-import { connectElm } from "./features.js";
+import { addNotification, connectElm } from "./features.js";
 const { emit } = window.__TAURI__.event;
 
 // First choice is the Rust UnitPreferences default for each quantity.
@@ -137,19 +137,28 @@ export async function updateUnitConversionDropdowns() {
   }
 }
 
-async function settingChange(event) {
-  // get existing settings
-  const settings = readSettings();
+function saveVinPrivacy(toggle) {
+  const hidden = toggle.checked !== false;
+  try {
+    const settings = readSettings();
+    settings.showPartialVin = hidden;
+    localStorage.setItem("userSettings", JSON.stringify(settings));
+  } catch {
+    // A failed save must not expose the identifier or leave a misleading switch.
+    toggle.checked = true;
+    applyVinPrivacy(true);
+    addNotification("VIN PRIVACY", "Could not save the preference. The VIN is partially hidden for this session.");
+    return;
+  }
+  applyVinPrivacy(hidden);
+}
 
-  // settings to save to localStorage
-  // save dtcs
-  // auto check for codes
-  // auto connect startup
-  // show partial vin
-  // delete logs on exit
+async function settingChange(event) {
   const tId = event.target.id;
   const checked = event.target.checked;
+  if (tId === "hide-vin") return saveVinPrivacy(event.target);
 
+  const settings = readSettings();
   switch (tId) {
     case "save-dtcs":
       settings.saveDtcs = checked;
@@ -164,30 +173,24 @@ async function settingChange(event) {
         settings.connectionConfig = window.connectionConfig;
       }
       break;
-    case "hide-vin":
-      settings.showPartialVin = checked;
-      applyVinPrivacy(checked);
-      break;
     case "del-logs":
       settings.deleteLogsOnExit = checked;
       break;
-    // the rest will have the frontend send an event
-    // record response
-    // replay response
+    // These transient modes must never write an old settings snapshot after a delay.
     case "record-responses":
       // uncheck replay requests
       document.getElementById("replay-responses").checked = false;
       await new Promise((r) => setTimeout(r, 2000));
       emit("settings-changed", { tId: "replay-responses", checked: false });
       emit("settings-changed", { tId, checked, data: window.logFilePath });
-      break;
+      return;
     case "replay-responses":
       // uncheck record requests
       document.getElementById("record-responses").checked = false;
       await new Promise((r) => setTimeout(r, 2000));
       emit("settings-changed", { tId: "record-responses", checked: false });
       emit("settings-changed", { tId, checked });
-      break;
+      return;
     case "hide-notifications":
       settings.hideNotifications = checked;
       window.hideNotifications = settings.hideNotifications;
