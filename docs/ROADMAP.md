@@ -326,6 +326,8 @@ Dependências: nenhuma. Erros 008,011–013,017,026,029.
 
 A 25 de dezembro, a [reconciliação de 50 dos 51 PRs](progress/2026-12-25-slint-integration.pt-PT.md) inclui a verificação local do VIN, os bytes dos quadros congelados por ECU e a seleção manual de medições. O [#127](https://github.com/croquete1/obdium/pull/127) foi encerrado sem integração. O substituto [#287](https://github.com/croquete1/obdium/pull/287) aguarda a resolução de duas conversas. Os códigos Mode 01 acompanham os nomes das medições em direto e na reprodução desde o [#308](https://github.com/croquete1/obdium/pull/308). Tauri continua em utilização.
 
+**IN_PROGRESS** · F22.05–06 · O Slint permite consultar [DTC e prontidão por ECU](progress/2026-12-25-slint-integration.pt-PT.md#dtc-e-prontidão-por-ecu) em gravações CAN completas. A prontidão em direto também identifica a ECU de cada monitor e mostra os bytes originais no resumo.
+
 A prioridade é consolidar F01 e F22 mantendo a aplicação Tauri operacional. F14–F21 continuam propostas em [#13](https://github.com/croquete1/obdium/pull/13). O plano F23 foi integrado no [#162](https://github.com/croquete1/obdium/pull/162).
 
 | Âmbito | Critério de passagem |
