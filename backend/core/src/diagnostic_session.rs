@@ -1018,8 +1018,16 @@ fn read_failure(error: NativeReadError) -> DiagnosticSessionFailure {
         NativeReadError::ProbeRequired => DiagnosticSessionFailure::ProbeRequired,
         NativeReadError::UnsupportedProtocol => DiagnosticSessionFailure::UnsupportedProtocol,
         NativeReadError::UnresolvedLiveScale => DiagnosticSessionFailure::UnresolvedLiveScale,
+        NativeReadError::Transport(AdapterError::NoData) | NativeReadError::NoDtcData => {
+            DiagnosticSessionFailure::NoData
+        }
+        NativeReadError::Transport(AdapterError::InvalidResponse) => {
+            DiagnosticSessionFailure::InvalidResponse
+        }
+        NativeReadError::Transport(
+            AdapterError::ReplyIdleTimeout | AdapterError::ReplyDeadlineExceeded,
+        ) => DiagnosticSessionFailure::TimedOut,
         NativeReadError::Transport(_) => DiagnosticSessionFailure::TransportFailure,
-        NativeReadError::NoDtcData => DiagnosticSessionFailure::NoData,
         NativeReadError::UnexpectedSource(source) => {
             DiagnosticSessionFailure::UnexpectedSource(source)
         }
@@ -1640,6 +1648,27 @@ mod tests {
 
     #[test]
     fn failure_classification_distinguishes_no_data_timeout_and_negative_response() {
+        for (error, expected) in [
+            (AdapterError::NoData, DiagnosticSessionFailure::NoData),
+            (
+                AdapterError::InvalidResponse,
+                DiagnosticSessionFailure::InvalidResponse,
+            ),
+            (
+                AdapterError::ReplyIdleTimeout,
+                DiagnosticSessionFailure::TimedOut,
+            ),
+            (
+                AdapterError::ReplyDeadlineExceeded,
+                DiagnosticSessionFailure::TimedOut,
+            ),
+            (
+                AdapterError::AdapterReadWriteError(String::new()),
+                DiagnosticSessionFailure::TransportFailure,
+            ),
+        ] {
+            assert_eq!(read_failure(NativeReadError::Transport(error)), expected);
+        }
         let source = EcuSource::Can11(0x7E8);
         assert_eq!(
             read_failure(NativeReadError::NoDtcData),
