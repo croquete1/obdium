@@ -57,15 +57,7 @@ impl ReplayEntry {
     /// Strip only a matching first-line echo and a single terminal prompt.
     /// Callers enforce the adapter byte limit before scanning the envelope.
     pub(crate) fn elm_body(&self) -> Option<&str> {
-        let raw = &self.response;
-        if !raw.bytes().all(is_elm_text_byte) {
-            return None;
-        }
-        let text = raw.trim_ascii();
-        let text = text.strip_suffix('>').unwrap_or(text).trim_ascii_end();
-        if text.contains('>') {
-            return None;
-        }
+        let text = crate::obd::elm_envelope(&self.response)?;
         let (first, rest) = text.split_once(['\r', '\n']).unwrap_or((text, ""));
         let body = if first.trim_ascii_end().eq_ignore_ascii_case(&self.request) {
             rest.trim_ascii()

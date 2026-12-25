@@ -362,6 +362,50 @@ pub(crate) fn is_elm_text_byte(byte: u8) -> bool {
     byte.is_ascii_graphic() || matches!(byte, b' ' | b'\t' | b'\r' | b'\n')
 }
 
+/// Validate recorded or live text before interpreting line boundaries or echoes.
+pub(crate) fn elm_envelope(raw: &str) -> Option<&str> {
+    if !raw.bytes().all(is_elm_text_byte) {
+        return None;
+    }
+    let text = raw.trim_ascii();
+    let text = text.strip_suffix('>').unwrap_or(text).trim_ascii_end();
+    (!text.contains('>')).then_some(text)
+}
+
+fn protocol_label(raw: &str) -> Result<&str, Error> {
+    if raw.len() > MAX_ADAPTER_REPLY_BYTES {
+        return Err(Error::InvalidResponse);
+    }
+    let text = elm_envelope(raw).ok_or(Error::InvalidResponse)?;
+    if let Some(error) = adapter_reply_error(text) {
+        return Err(error);
+    }
+    let mut lines = text
+        .split(['\r', '\n'])
+        .map(str::trim_ascii)
+        .filter(|line| !line.is_empty());
+    let first = lines.next().ok_or(Error::InvalidResponse)?;
+    let is_echo =
+        |line: &str| line.eq_ignore_ascii_case("AT DP") || line.eq_ignore_ascii_case("ATDP");
+    let name = if is_echo(first) {
+        lines.next().ok_or(Error::InvalidResponse)?
+    } else {
+        first
+    };
+    if lines.next().is_some()
+        || is_echo(name)
+        || ["?", "OK", "ERROR", "SEARCHING..."]
+            .iter()
+            .any(|status| name.eq_ignore_ascii_case(status))
+    {
+        return Err(Error::InvalidResponse);
+    }
+    if crate::response::is_explicit_no_data(name) {
+        return Err(Error::NoData);
+    }
+    Ok(name)
+}
+
 /// Read a complete prompt-terminated reply without clearing or discarding input.
 /// A partial reply is never accepted on EOF, timeout or I/O failure.
 fn read_prompt_with_deadline(
@@ -1381,6 +1425,7 @@ impl OBD {
         self.unit_preferences = preferences;
     }
 
+    /// Adapter-provided display label only. Use a probe to verify ECU communication.
     pub fn get_protocol_name(&mut self) -> Result<String, Error> {
         let mut request = Command::new_at(b"AT DP");
         self.send_command(&mut request)?;
@@ -1391,11 +1436,17 @@ impl OBD {
             self.get_at_response()?
         };
 
-        if self.record_requests {
+        let name = protocol_label(
+            response
+                .raw_response
+                .as_deref()
+                .ok_or(Error::InvalidResponse)?,
+        );
+        if self.record_requests && matches!(name, Ok(_) | Err(Error::NoData)) {
             self.save_request(&request, &response);
         }
 
-        response.formatted_response.ok_or(Error::InvalidResponse)
+        name.map(str::to_owned)
     }
 
     /// Read the adapter's protocol configuration; this does not verify ECU communication.
@@ -4250,6 +4301,70 @@ mod serial_prompt_tests {
         assert_eq!(vin.get_vin(), "ABCDEFGHJKLMNPRST");
         assert!(obd.is_connected());
         assert_eq!(state.lock().unwrap().written, b"0902\r");
+    }
+
+    #[test]
+    fn protocol_name_rejects_empty_echo_status_and_multiple_lines() {
+        for reply in [
+            ">",
+            "\r\t >",
+            "AT DP\r>",
+            "ATDP\r>",
+            "?\r>",
+            "OK\r>",
+            "ERROR\r>",
+            "AT DP\rAT DP\r>",
+            "AUTO\rISO 9141-2\r>",
+        ] {
+            let (mut obd, state) = dtc_fixture(reply.as_bytes());
+            assert!(
+                matches!(obd.get_protocol_name(), Err(Error::InvalidResponse)),
+                "{reply:?}"
+            );
+            assert!(obd.is_connected());
+            assert_eq!(state.lock().unwrap().written, b"AT DP\r");
+        }
+    }
+
+    #[test]
+    fn protocol_name_distinguishes_absence_and_preserves_a_single_label() {
+        let (mut obd, state) = fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([
+                b"NO DATA\r>".to_vec(),
+                b"atdp\r\nAUTO, ISO 15765-4 CAN\r>".to_vec(),
+            ]),
+            ..Default::default()
+        });
+        assert!(matches!(obd.get_protocol_name(), Err(Error::NoData)));
+        assert_eq!(state.lock().unwrap().written, b"AT DP\r");
+        assert_eq!(obd.get_protocol_name().unwrap(), "AUTO, ISO 15765-4 CAN");
+        assert_eq!(state.lock().unwrap().written, b"AT DP\rAT DP\r");
+    }
+
+    #[test]
+    fn protocol_name_replay_validates_the_original_lines() {
+        let root = unique_temp_dir("protocol-name");
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("requests.json");
+        for (raw, expected) in [
+            ("AT DP\rAUTO\r>", Some("AUTO")),
+            ("ISO\rCAN\r>", None),
+            ("AUTO>>", None),
+        ] {
+            let entries =
+                serde_json::json!([{"request":"AT DP","request_type":"ATCommand","response":raw}]);
+            std::fs::write(&path, entries.to_string()).unwrap();
+            let mut obd = OBD::new();
+            obd.requests_path = path.to_string_lossy().into_owned();
+            obd.replay_requests(true);
+            let result = obd.get_protocol_name();
+            match expected {
+                Some(name) => assert_eq!(result.unwrap(), name),
+                None => assert!(matches!(result, Err(Error::InvalidResponse))),
+            }
+        }
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(root).unwrap();
     }
 
     #[test]
