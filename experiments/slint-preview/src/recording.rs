@@ -140,7 +140,6 @@ fn decode_frame_rows(
 /// Only indexed Mode 02 requests in complete recordings. Never associate
 /// different transactions by frame number or infer an index from the reply.
 pub(crate) fn recorded_frames(entries: &[RecordingEntry]) -> (Vec<crate::RecordedFrame>, bool) {
-    use obdium::live_data::LivePid;
     let mut rows = Vec::new();
     for (index, entry) in entries.iter().enumerate() {
         let Some(("02", rest)) = entry.request.split_at_checked(2) else {
@@ -149,13 +148,19 @@ pub(crate) fn recorded_frames(entries: &[RecordingEntry]) -> (Vec<crate::Recorde
         let Some((number, suffix)) = rest.split_at_checked(2) else {
             continue;
         };
-        let pid = match number {
-            "02" => None,
-            "05" => Some(LivePid::CoolantTemperature),
-            "0C" | "0c" => Some(LivePid::EngineSpeed),
-            "0D" | "0d" => Some(LivePid::VehicleSpeed),
-            "0F" | "0f" => Some(LivePid::IntakeAirTemperature),
-            _ => continue,
+        let pid = if number == "02" {
+            None
+        } else {
+            if !number.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                continue;
+            }
+            let Some(pid) = u8::from_str_radix(number, 16)
+                .ok()
+                .and_then(obdium::diagnostics::recorded_measurement_pid)
+            else {
+                continue;
+            };
+            Some(pid)
         };
         if rows.len() == MAX_FRAME_ROWS {
             return (rows, true);
@@ -297,6 +302,45 @@ pub(crate) mod tests {
         assert!(rows[2..]
             .iter()
             .all(|row| row.source.is_empty() && row.code.is_empty()));
+    }
+
+    #[test]
+    fn historical_percentages_keep_source_and_zero_without_live_fallback() {
+        use crate::CapabilityPidName;
+        let entries = [
+            frame_entry("02040A", "7E8 04 42 04 0A 00\r7E9 04 42 04 0A FF"),
+            frame_entry("02110a", "7E9 04 42 11 0A 33"),
+            frame_entry("02110A", "7E9 04 42 04 0A 33"),
+            frame_entry("0104", "7E8 03 41 04 FF"),
+            frame_entry("02+400", "7E8 04 42 04 00 FF"),
+        ];
+        let (rows, limited) = super::recorded_frames(&entries);
+        assert!(!limited);
+        assert_eq!(rows.len(), 4);
+        for (row, (pid, source, value, bytes)) in rows.iter().zip([
+            (CapabilityPidName::EngineLoad, "CAN 7E8", "0", "42 04 0A 00"),
+            (
+                CapabilityPidName::EngineLoad,
+                "CAN 7E9",
+                "100",
+                "42 04 0A FF",
+            ),
+            (
+                CapabilityPidName::ThrottlePosition,
+                "CAN 7E9",
+                "20",
+                "42 11 0A 33",
+            ),
+        ]) {
+            assert_eq!(row.pid, pid);
+            assert_eq!(row.source.as_str(), source);
+            assert_eq!(row.value.as_str(), value);
+            assert_eq!(row.unit.as_str(), "%");
+            assert_eq!(row.payload.as_str(), bytes);
+            assert_eq!(row.frame.as_str(), "0A");
+            assert!(row.alternate_value.is_empty());
+        }
+        assert!(rows[3].value.is_empty() && rows[3].payload.is_empty());
     }
 
     #[test]
