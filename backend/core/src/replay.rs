@@ -7,7 +7,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::{
     cmd::{Command, CommandType},
     live_data::{LivePid, LIVE_PIDS},
-    obd::{adapter_reply_error, ReplayError, ReplayMode, MAX_ADAPTER_REPLY_BYTES, OBD},
+    obd::{
+        adapter_reply_error, is_elm_text_byte, ReplayError, ReplayMode, MAX_ADAPTER_REPLY_BYTES,
+        OBD,
+    },
     response::{is_explicit_no_data, Response},
 };
 use rand::seq::IndexedRandom;
@@ -48,10 +51,7 @@ impl ReplayEntry {
     /// Callers enforce the adapter byte limit before scanning the envelope.
     pub(crate) fn elm_body(&self) -> Option<&str> {
         let raw = &self.response;
-        if !raw
-            .bytes()
-            .all(|b| b.is_ascii_graphic() || matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
-        {
+        if !raw.bytes().all(is_elm_text_byte) {
             return None;
         }
         let text = raw.trim_ascii();
