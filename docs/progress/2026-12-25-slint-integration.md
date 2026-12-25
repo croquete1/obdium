@@ -143,3 +143,7 @@ Verified main pushes (six workflows each)
 - [#329 · e1ee1d42](https://github.com/croquete1/obdium/pull/329#issuecomment-8072136742)
 - [#330 · ce170e6f](https://github.com/croquete1/obdium/pull/330#issuecomment-8072423033)
 - [#331 · 297a054e](https://github.com/croquete1/obdium/pull/331#issuecomment-8072641114)
+
+## F03.03 and F22.05 · IN_PROGRESS
+
+[Session errors](https://github.com/croquete1/obdium/pull/338) distinguish absence, malformed replies and timeouts. [Link loss](https://github.com/croquete1/obdium/pull/340) shows reconnection guidance only after session closure. Following [serial write timeouts](https://github.com/croquete1/obdium/pull/341), Slint preserves uncertain delivery during and after cleanup. The bilingual window and simulated session tests check the message and absence of retries. Physical validation remains pending.
