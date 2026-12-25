@@ -369,6 +369,9 @@ export enum UiStatus {
     native-failure-unexpected-service,
     native-failure-invalid-payload,
     native-failure-invalid-response,
+    native-failure-reply-pending,
+    native-failure-no-pending-command,
+    native-failure-serial-setup-timeout,
     native-failure-command-write-timeout,
     native-failure-timed-out,
     native-failure-worker-unavailable,
@@ -1720,6 +1723,15 @@ export component PreviewWindow inherits Window {
         }
         if (status == UiStatus.native-failure-invalid-response) {
             return @tr("Diagnostic response could not be validated; result discarded.");
+        }
+        if (status == UiStatus.native-failure-reply-pending) {
+            return @tr("Operation blocked because a previous command was awaiting a reply.");
+        }
+        if (status == UiStatus.native-failure-no-pending-command) {
+            return @tr("Read blocked because no command was awaiting a reply.");
+        }
+        if (status == UiStatus.native-failure-serial-setup-timeout) {
+            return @tr("Serial port configuration timed out.");
         }
         if (status == UiStatus.native-failure-command-write-timeout) {
             return @tr("Command transmission timed out. Delivery could not be confirmed.");

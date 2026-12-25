@@ -129,6 +129,9 @@ pub enum DiagnosticSessionFailure {
     },
     InvalidPayload(EcuSource),
     InvalidResponse,
+    ReplyPending,
+    NoPendingCommand,
+    SerialSetupTimeout,
     CommandWriteTimeout,
     TimedOut,
     WorkerUnavailable,
@@ -995,9 +998,12 @@ fn transport_failure(
     match error {
         AdapterError::NoConnection => DiagnosticSessionFailure::Disconnected,
         AdapterError::CommandWriteTimeout => DiagnosticSessionFailure::CommandWriteTimeout,
-        AdapterError::SerialSetupTimeout
-        | AdapterError::ReplyIdleTimeout
-        | AdapterError::ReplyDeadlineExceeded => DiagnosticSessionFailure::TimedOut,
+        AdapterError::ReplyPending => DiagnosticSessionFailure::ReplyPending,
+        AdapterError::NoPendingCommand => DiagnosticSessionFailure::NoPendingCommand,
+        AdapterError::SerialSetupTimeout => DiagnosticSessionFailure::SerialSetupTimeout,
+        AdapterError::ReplyIdleTimeout | AdapterError::ReplyDeadlineExceeded => {
+            DiagnosticSessionFailure::TimedOut
+        }
         _ => fallback,
     }
 }
@@ -1670,8 +1676,16 @@ mod tests {
                 DiagnosticSessionFailure::InvalidResponse,
             ),
             (
+                AdapterError::ReplyPending,
+                DiagnosticSessionFailure::ReplyPending,
+            ),
+            (
+                AdapterError::NoPendingCommand,
+                DiagnosticSessionFailure::NoPendingCommand,
+            ),
+            (
                 AdapterError::SerialSetupTimeout,
-                DiagnosticSessionFailure::TimedOut,
+                DiagnosticSessionFailure::SerialSetupTimeout,
             ),
             (
                 AdapterError::CommandWriteTimeout,
@@ -2433,7 +2447,12 @@ mod tests {
     fn init_transaction_failure_survives_session_cleanup() {
         use DiagnosticSessionFailure as Failure;
         for (error, expected) in [
-            (AdapterError::SerialSetupTimeout, Failure::TimedOut),
+            (
+                AdapterError::SerialSetupTimeout,
+                Failure::SerialSetupTimeout,
+            ),
+            (AdapterError::ReplyPending, Failure::ReplyPending),
+            (AdapterError::NoPendingCommand, Failure::NoPendingCommand),
             (AdapterError::ReplyDeadlineExceeded, Failure::TimedOut),
             (AdapterError::ReplyIdleTimeout, Failure::TimedOut),
             (

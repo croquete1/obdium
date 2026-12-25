@@ -1413,6 +1413,18 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
             "Não foi possível validar a resposta de diagnóstico; resultado descartado.",
         ),
         (
+            UiStatus::NativeFailureReplyPending,
+            "Operação bloqueada porque ainda se aguardava a resposta a um comando anterior.",
+        ),
+        (
+            UiStatus::NativeFailureNoPendingCommand,
+            "Leitura bloqueada porque nenhum comando aguardava resposta.",
+        ),
+        (
+            UiStatus::NativeFailureSerialSetupTimeout,
+            "A configuração da porta série excedeu o tempo limite.",
+        ),
+        (
             UiStatus::NativeFailureCommandWriteTimeout,
             "O envio excedeu o tempo limite. Não foi possível confirmar a entrega do comando.",
         ),
@@ -1529,6 +1541,9 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
             "Diagnostic transport failed; the result was discarded. Disconnecting the adapter session…",
             "Diagnostic transport failed; the result was discarded. Session closed.",
         ),
+        (UiStatus::NativeFailureReplyPending, "Operation blocked because a previous command was awaiting a reply. Disconnecting the adapter session…", "Operation blocked because a previous command was awaiting a reply. Session closed."),
+        (UiStatus::NativeFailureNoPendingCommand, "Read blocked because no command was awaiting a reply. Disconnecting the adapter session…", "Read blocked because no command was awaiting a reply. Session closed."),
+        (UiStatus::NativeFailureSerialSetupTimeout, "Serial port configuration timed out. Disconnecting the adapter session…", "Serial port configuration timed out. Session closed."),
         (
             UiStatus::NativeFailureCommandWriteTimeout,
             "Command transmission timed out. Delivery could not be confirmed. Disconnecting the adapter session…",
@@ -3155,6 +3170,9 @@ fn native_failure_status(failure: DiagnosticSessionFailure) -> (UiStatus, String
             UiStatus::NativeFailureInvalidPayload
         }
         DiagnosticSessionFailure::InvalidResponse => UiStatus::NativeFailureInvalidResponse,
+        DiagnosticSessionFailure::ReplyPending => UiStatus::NativeFailureReplyPending,
+        DiagnosticSessionFailure::NoPendingCommand => UiStatus::NativeFailureNoPendingCommand,
+        DiagnosticSessionFailure::SerialSetupTimeout => UiStatus::NativeFailureSerialSetupTimeout,
         DiagnosticSessionFailure::CommandWriteTimeout => UiStatus::NativeFailureCommandWriteTimeout,
         DiagnosticSessionFailure::TimedOut => UiStatus::NativeFailureTimedOut,
         DiagnosticSessionFailure::WorkerUnavailable => UiStatus::NativeFailureWorkerUnavailable,
@@ -6551,6 +6569,15 @@ mod core_boundary_tests {
             (
                 Error::InvalidResponse,
                 UiStatus::NativeFailureInvalidResponse,
+            ),
+            (Error::ReplyPending, UiStatus::NativeFailureReplyPending),
+            (
+                Error::NoPendingCommand,
+                UiStatus::NativeFailureNoPendingCommand,
+            ),
+            (
+                Error::SerialSetupTimeout,
+                UiStatus::NativeFailureSerialSetupTimeout,
             ),
             (
                 Error::CommandWriteTimeout,
