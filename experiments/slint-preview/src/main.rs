@@ -1388,12 +1388,29 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
         }
         ui.set_native_status_key(UiStatus::NativeFailureNegativeResponse);
     }
-    ui.set_cleanup_phase(CleanupPhase::Disconnecting);
-    ui.set_native_status_key(UiStatus::NativeFailureTimedOut);
-    if ui.get_native_status().as_str()
-        != "Tempo limite da operação de diagnóstico excedido; resultado descartado. A desligar o adaptador…"
-    {
-        return Err(io::Error::other("PT-PT closing status smoke failed"));
+    for (status, message) in [
+        (
+            UiStatus::NativeFailureNoData,
+            "O adaptador ou a ECU indicou NO DATA; não foi registado um valor zero.",
+        ),
+        (
+            UiStatus::NativeFailureInvalidResponse,
+            "Não foi possível validar a resposta de diagnóstico; resultado descartado.",
+        ),
+        (
+            UiStatus::NativeFailureTimedOut,
+            "Tempo limite da operação de diagnóstico excedido; resultado descartado.",
+        ),
+    ] {
+        ui.set_native_status_key(status);
+        ui.set_cleanup_phase(CleanupPhase::Disconnecting);
+        if ui.get_native_status().as_str() != format!("{message} A desligar o adaptador…") {
+            return Err(io::Error::other("PT-PT closing status smoke failed"));
+        }
+        ui.set_cleanup_phase(CleanupPhase::Closed);
+        if ui.get_native_status().as_str() != format!("{message} Sessão encerrada.") {
+            return Err(io::Error::other("PT-PT closed status smoke failed"));
+        }
     }
     ui.set_cleanup_phase(CleanupPhase::None);
     ui.set_native_status_key(UiStatus::NativeDisconnected);
@@ -1473,6 +1490,16 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     }
     // A failure must not claim closure while cleanup is still running.
     for (status, closing, closed) in [
+        (
+            UiStatus::NativeFailureNoData,
+            "Adapter or ECU reported NO DATA; no zero value was recorded. Disconnecting the adapter session…",
+            "Adapter or ECU reported NO DATA; no zero value was recorded. Session closed.",
+        ),
+        (
+            UiStatus::NativeFailureInvalidResponse,
+            "Diagnostic response could not be validated; result discarded. Disconnecting the adapter session…",
+            "Diagnostic response could not be validated; result discarded. Session closed.",
+        ),
         (
             UiStatus::NativeFailureTransport,
             "Diagnostic transport failed; the result was discarded. Disconnecting the adapter session…",
@@ -6435,6 +6462,44 @@ mod core_boundary_tests {
         assert_eq!(closed.status, UiStatus::NativeAdapterBufferFull);
         assert_eq!(closed.cleanup, CleanupPhase::None);
         assert_eq!(state.borrow().submitted_requests, 2);
+    }
+
+    #[test]
+    fn probe_status_survives_disconnect_without_retry() {
+        use obdium::obd::Error;
+        for (error, status) in [
+            (Error::NoData, UiStatus::NativeFailureNoData),
+            (
+                Error::InvalidResponse,
+                UiStatus::NativeFailureInvalidResponse,
+            ),
+            (Error::ReplyIdleTimeout, UiStatus::NativeFailureTimedOut),
+            (
+                Error::ReplyDeadlineExceeded,
+                UiStatus::NativeFailureTimedOut,
+            ),
+        ] {
+            let (mut session, state, target) = new_failure_session();
+            session.connect(target).expect("connect request");
+            queue_session_result(&state, DiagnosticResult::Connect(Ok(())));
+            assert!(session.poll());
+            session.probe().expect("probe");
+            queue_session_result(
+                &state,
+                DiagnosticResult::Probe(Err(NativeReadError::Transport(error))),
+            );
+            assert!(session.poll());
+            let closing = native_presentation(&session);
+            assert_eq!(closing.status, status);
+            assert_eq!(closing.cleanup, CleanupPhase::Disconnecting);
+            queue_session_result(&state, DiagnosticResult::Disconnected);
+            assert!(session.poll());
+            let closed = native_presentation(&session);
+            assert_eq!(closed.status, status);
+            assert_eq!(closed.cleanup, CleanupPhase::Closed);
+            assert!(session.capabilities().is_none());
+            assert_eq!(state.borrow().submitted_requests, 3);
+        }
     }
 
     #[test]
