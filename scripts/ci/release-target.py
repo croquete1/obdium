@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -20,6 +21,9 @@ RELEASE_TAG_PATTERN = "refs/tags/v*"
 REQUIRED_TAG_RULE_TYPES = frozenset({"update", "deletion"})
 REPOSITORY_PATTERN = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 SHA_PATTERN = re.compile(r"[0-9a-f]{40}")
+MAX_MANIFEST_BYTES = 256 * 1024
+CARGO_MANIFEST = "backend/Cargo.toml"
+TAURI_CONFIG = "backend/tauri.conf.json"
 VERSION_TAG_PATTERN = re.compile(
     r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 )
@@ -136,6 +140,42 @@ def local_tag_commit(workspace, tag):
     return commit
 
 
+def tagged_file(workspace, commit, path):
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(workspace), "show", f"{commit}:{path}"],
+            check=True,
+            capture_output=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        raise ValueError(f"{path} is unavailable in the release commit") from None
+    if len(result.stdout) > MAX_MANIFEST_BYTES:
+        raise ValueError(f"{path} exceeds the manifest size limit")
+    try:
+        return result.stdout.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError(f"{path} is not valid UTF-8") from None
+
+
+def release_manifest_versions(workspace, commit):
+    """Read the versions the binary and installer embed (BUG-013)."""
+    try:
+        cargo = tomllib.loads(tagged_file(workspace, commit, CARGO_MANIFEST))
+    except tomllib.TOMLDecodeError:
+        raise ValueError(f"{CARGO_MANIFEST} is not valid TOML") from None
+    try:
+        tauri = json.loads(tagged_file(workspace, commit, TAURI_CONFIG))
+    except json.JSONDecodeError:
+        raise ValueError(f"{TAURI_CONFIG} is not valid JSON") from None
+    package = cargo.get("package")
+    cargo_version = package.get("version") if isinstance(package, dict) else None
+    tauri_version = tauri.get("version") if isinstance(tauri, dict) else None
+    if not isinstance(cargo_version, str) or not isinstance(tauri_version, str):
+        raise ValueError("Release manifests must each declare a literal version")
+    return cargo_version, tauri_version
+
+
 def remote_tag_commit(repository, tag, token):
     encoded_tag = urllib.parse.quote(tag, safe="")
     reference = api_get(
@@ -177,6 +217,12 @@ def validate_release_target(
         raise ValueError("Release tag is not protected by a repository ruleset")
     if local_tag_commit(workspace, tag) != sha:
         raise ValueError("Checked-out tag does not match the workflow source SHA")
+    cargo_version, tauri_version = release_manifest_versions(workspace, sha)
+    if cargo_version != tag[1:] or tauri_version != tag[1:]:
+        raise ValueError(
+            f"Release tag {tag} does not match {CARGO_MANIFEST} ({cargo_version}) "
+            f"and {TAURI_CONFIG} ({tauri_version})"
+        )
     if not has_protective_release_ruleset(repository):
         raise ValueError(
             "No active refs/tags/v* ruleset prevents release-tag updates and deletions"
