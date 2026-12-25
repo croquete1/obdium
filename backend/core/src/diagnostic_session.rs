@@ -1027,7 +1027,9 @@ fn read_failure(error: NativeReadError) -> DiagnosticSessionFailure {
             DiagnosticSessionFailure::InvalidResponse
         }
         NativeReadError::Transport(
-            AdapterError::ReplyIdleTimeout | AdapterError::ReplyDeadlineExceeded,
+            AdapterError::CommandWriteTimeout
+            | AdapterError::ReplyIdleTimeout
+            | AdapterError::ReplyDeadlineExceeded,
         ) => DiagnosticSessionFailure::TimedOut,
         NativeReadError::Transport(_) => DiagnosticSessionFailure::TransportFailure,
         NativeReadError::UnexpectedSource(source) => {
@@ -1655,6 +1657,10 @@ mod tests {
             (
                 AdapterError::InvalidResponse,
                 DiagnosticSessionFailure::InvalidResponse,
+            ),
+            (
+                AdapterError::CommandWriteTimeout,
+                DiagnosticSessionFailure::TimedOut,
             ),
             (
                 AdapterError::ReplyIdleTimeout,
