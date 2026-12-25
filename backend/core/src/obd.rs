@@ -1921,7 +1921,8 @@ mod serial_prompt_tests {
     use super::*;
     use std::io::{self, Cursor};
 
-    use crate::diagnostics::DtcStatus;
+    use crate::air::SecondaryAirStatus;
+    use crate::diagnostics::{AuxiliaryInputStatus, DtcStatus, OBDStandard};
     use crate::dtc_transaction::DtcService;
     use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
@@ -2562,6 +2563,60 @@ mod serial_prompt_tests {
             assert!(obd.has_check_engine_light().is_err(), "{reply:?}");
             let (mut obd, _) = monitor_status_obd(reply);
             assert!(obd.get_num_trouble_codes().is_err(), "{reply:?}");
+        }
+    }
+
+    fn single_reply_obd(reply: &[u8]) -> (OBD, Arc<Mutex<FixtureState>>) {
+        fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([reply.to_vec()]),
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn categorical_pids_decode_their_validated_byte() {
+        let (mut obd, state) = single_reply_obd(b"7E8 03 41 1E 01\r>");
+        assert_eq!(obd.aux_input_status(), Ok(AuxiliaryInputStatus::InUse));
+        assert_eq!(state.lock().unwrap().written, b"011E\r");
+        // A genuine zero byte is a real "not in use", distinct from no data.
+        let (mut obd, _) = single_reply_obd(b"7E8 03 41 1E 00\r>");
+        assert_eq!(obd.aux_input_status(), Ok(AuxiliaryInputStatus::NotInUse));
+
+        let (mut obd, state) = single_reply_obd(b"7E8 03 41 1C 06\r>");
+        assert_eq!(obd.obd_standards(), Ok(OBDStandard::Standard("EOBD")));
+        assert_eq!(state.lock().unwrap().written, b"011C\r");
+
+        let (mut obd, state) = single_reply_obd(b"7E8 03 41 12 04\r>");
+        assert_eq!(
+            obd.secondary_air_status(),
+            Ok(SecondaryAirStatus::Status(
+                "From the outside atmosphere or off"
+            ))
+        );
+        assert_eq!(state.lock().unwrap().written, b"0112\r");
+    }
+
+    #[test]
+    fn categorical_pids_report_absent_or_malformed_bytes_as_errors() {
+        // BUG-006: a missing byte used to become NaN and then 0 through `as u8`,
+        // which decoded as "not in use" or a default status.
+        for reply in [
+            &b"NO DATA\r>"[..],
+            b"7E8 02 41 1E\r>",
+            b"7E8 03 41 1E ZZ\r>",
+            b"7E8 03 41 0D 01\r>",
+            b"?\r>",
+        ] {
+            let (mut obd, _) = single_reply_obd(reply);
+            assert!(obd.aux_input_status().is_err(), "{reply:?}");
+        }
+        for reply in [&b"NO DATA\r>"[..], b"7E8 02 41 1C\r>"] {
+            let (mut obd, _) = single_reply_obd(reply);
+            assert!(obd.obd_standards().is_err(), "{reply:?}");
+        }
+        for reply in [&b"NO DATA\r>"[..], b"7E8 02 41 12\r>"] {
+            let (mut obd, _) = single_reply_obd(reply);
+            assert!(obd.secondary_air_status().is_err(), "{reply:?}");
         }
     }
 
