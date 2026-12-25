@@ -246,6 +246,9 @@ Dependências: nenhuma. Erros 008,011–013,017,026,029.
 **Aceitação:** testes determinísticos reproduzem os bugs; qualquer sequência de bytes inválida produz erro tipado, nunca panic; modo demo continua funcional.
 
 ### F03 — Motor de comunicação e sessão (P0; F01/F02)
+
+**IN_PROGRESS** · F03.01–02 · [#19](https://github.com/croquete1/obdium/issues/19). A porta série mantém um único pedido pendente. A reinicialização preserva a resposta por ler e o prazo original. A sessão distingue falhas na configuração, no envio e na espera da resposta. O [#351](https://github.com/croquete1/obdium/pull/351) entrou em [102d24fe](https://github.com/croquete1/obdium/commit/102d24fe3134677836bc11c5ed48d6f9805443b4) com [18 verificações de CI aprovadas na main](https://github.com/croquete1/obdium/pull/351#issuecomment-8077210605). Falta validar os tempos dos controladores com adaptadores físicos.
+
 - [ ] F03.01 Interface Transport com open/read/write/close, cancelamento, deadlines, limites de buffer e classificação de erros; preservar backend serial existente.
 - [ ] F03.02 Corrigir RX clear e parsing de prompt; transações completas, timeout absoluto, retries limitados apenas para operações idempotentes; distinguir adaptador conectado de ECU comunicante.
 - [ ] F03.03 Sessão única com estados disconnected/connecting/ready/degraded/disconnecting; cancelar filas e listeners, rejeitar eventos antigos por session_id; reconectar sem repetir escritas.
@@ -265,6 +268,7 @@ Dependências: nenhuma. Erros 008,011–013,017,026,029.
   - [ ] F03.05.12 (P0) Validação física dos nove protocolos com veículos ou bancada apropriada; só leitura por defeito, sem novos comandos de escrita; Mode 04 sujeito à política F04/F11.
   - Referência técnica: [ELM327DSL](https://elmelectronics.com/wp-content/uploads/2020/05/ELM327DSL.pdf), AT SP, AT DP/DPN; configuração reportada não prova ligação ECU. J1939, UDS/OBDonUDS, DoIP, CAN FD, J2534 e KWP1281 ficam como extensões futuras separadas, não como opções ELM equivalentes.
 - [ ] F03.06 Parser binário com ISO-TP, sequência, length, timeout e ECU de origem; não misturar frames. Distinguir erros de transporte, resposta negativa, não suportado, indisponível e malformed.
+  - **REVIEW** · [#354](https://github.com/croquete1/obdium/pull/354) valida a origem, sequência, comprimento e conteúdo do VIN antes de o apresentar como resultado único. Em 100 ciclos com porta simulada, alternando CAN de 11 e 29 bits, a leitura aceitou as 50 respostas válidas e rejeitou as 50 com sequência incorreta. Cada ciclo enviou um único pedido de VIN. A abertura da porta pelo sistema operativo e a ligação USB continuam por validar.
 - [ ] F03.07 Descobrir ECUs OBD normalizadas e PIDs suportados por ECU; cache por sessão, sem sondagem OEM indiscriminada.
 - [ ] F03.08 Resolver valores ausentes/panics (BUG-005/006/010/014/015/024/027), testes de reconexão, stress e memória.
 **Aceitação:** 100 ciclos de reconexão no simulador sem duplicação, nenhuma leitura incorreta de resposta rápida, isolamento das ECUs, filas limitadas e validação com USB ELM/STN antes de declarar suporte físico.

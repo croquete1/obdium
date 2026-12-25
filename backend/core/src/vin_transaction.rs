@@ -1,6 +1,8 @@
 //! Strict, per-ECU decoding for a collected Mode 09 PID 02 transaction.
 
-use crate::isotp::{parse_elm_classic_can_reply, CanId, IsoTpError};
+use crate::isotp::{
+    parse_elm_classic_can_reply, parse_elm_split_extended_reply, CanReply, IsoTpError,
+};
 use crate::pid_support::EcuSource;
 use std::fmt;
 
@@ -16,6 +18,10 @@ pub struct VinValue(String);
 impl VinValue {
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    pub(crate) fn into_string(self) -> String {
+        self.0
     }
 }
 
@@ -95,6 +101,65 @@ pub enum VinTransactionError {
     InvalidCharacter { ecu: EcuSource, index: usize },
 }
 
+/// A split identifier is ambiguous without a 29-bit selection or probe.
+pub(crate) fn parse_vin_replies(raw: &str, can29: bool) -> Result<Vec<CanReply>, IsoTpError> {
+    // Bound the scan for a first token, including all-whitespace input.
+    if raw.len() > crate::isotp::MAX_ELM_REPLY_BYTES {
+        return Err(IsoTpError::ReplyTooLarge);
+    }
+    if can29 && raw.split_ascii_whitespace().next() == Some("18") {
+        parse_elm_split_extended_reply(raw)
+    } else {
+        parse_elm_classic_can_reply(raw)
+    }
+}
+
+/// Validate one complete, source-checked Mode 09 PID 02 payload.
+pub(crate) fn decode_vin_payload(
+    source: EcuSource,
+    payload: &[u8],
+) -> Result<VinValue, VinTransactionError> {
+    // A correlated negative response has its own three-byte format.
+    // Never interpret its NRC as a VIN character or retry automatically.
+    if let [0x7F, 0x09, code] = payload {
+        return Err(VinTransactionError::NegativeResponse {
+            ecu: source,
+            code: *code,
+        });
+    }
+    if payload.len() != 3 + VIN_LENGTH {
+        return Err(VinTransactionError::InvalidLength {
+            ecu: source,
+            actual: payload.len(),
+        });
+    }
+    if payload[..2] != [VIN_RESPONSE_SERVICE, VIN_RESPONSE_PID] {
+        return Err(VinTransactionError::UnexpectedHeader {
+            ecu: source,
+            actual: [payload[0], payload[1]],
+        });
+    }
+    if payload[2] != VIN_RECORD {
+        return Err(VinTransactionError::UnexpectedRecord {
+            ecu: source,
+            actual: payload[2],
+        });
+    }
+
+    let vin_bytes = &payload[3..];
+    for (index, byte) in vin_bytes.iter().copied().enumerate() {
+        let allowed = byte.is_ascii_digit()
+            || (byte.is_ascii_uppercase() && !matches!(byte, b'I' | b'O' | b'Q'));
+        if !allowed {
+            return Err(VinTransactionError::InvalidCharacter { ecu: source, index });
+        }
+    }
+
+    Ok(VinValue(
+        vin_bytes.iter().copied().map(char::from).collect(),
+    ))
+}
+
 /// Decode all classic-CAN ECU replies without combining or dropping ECU data.
 ///
 /// The caller owns transaction boundaries and must supply source identities
@@ -103,60 +168,21 @@ pub fn decode_elm_vin_transaction(
     raw: &str,
     expected_sources: &[EcuSource],
 ) -> Result<VinRead, VinTransactionError> {
-    let replies = parse_elm_classic_can_reply(raw)?;
+    let can29 = !expected_sources.is_empty() && expected_sources.iter().all(|source| {
+        matches!(source, EcuSource::Can29(id) if crate::protocol::CAN_29_RESPONSE_IDS.contains(id))
+    });
+    let replies = parse_vin_replies(raw, can29)?;
     let mut observed_sources = Vec::with_capacity(replies.len());
     let mut decoded = Vec::with_capacity(replies.len());
 
     for reply in replies {
-        let source = match reply.ecu {
-            CanId::Standard(id) => EcuSource::Can11(id),
-            CanId::Extended(id) => EcuSource::Can29(id),
-        };
+        let source = EcuSource::from(reply.ecu);
         if !expected_sources.contains(&source) {
             return Err(VinTransactionError::UnexpectedSource(source));
         }
-        // A correlated negative response has its own three-byte format.
-        // Never interpret its NRC as a VIN character or retry automatically.
-        if let [0x7F, 0x09, code] = reply.payload.as_slice() {
-            return Err(VinTransactionError::NegativeResponse {
-                ecu: source,
-                code: *code,
-            });
-        }
-        if reply.payload.len() != 3 + VIN_LENGTH {
-            return Err(VinTransactionError::InvalidLength {
-                ecu: source,
-                actual: reply.payload.len(),
-            });
-        }
-        if reply.payload[..2] != [VIN_RESPONSE_SERVICE, VIN_RESPONSE_PID] {
-            return Err(VinTransactionError::UnexpectedHeader {
-                ecu: source,
-                actual: [reply.payload[0], reply.payload[1]],
-            });
-        }
-        if reply.payload[2] != VIN_RECORD {
-            return Err(VinTransactionError::UnexpectedRecord {
-                ecu: source,
-                actual: reply.payload[2],
-            });
-        }
-
-        let vin_bytes = &reply.payload[3..];
-        for (index, byte) in vin_bytes.iter().copied().enumerate() {
-            let allowed = byte.is_ascii_digit()
-                || (byte.is_ascii_uppercase() && !matches!(byte, b'I' | b'O' | b'Q'));
-            if !allowed {
-                return Err(VinTransactionError::InvalidCharacter { ecu: source, index });
-            }
-        }
-
-        let vin = vin_bytes.iter().copied().map(char::from).collect();
+        let vin = decode_vin_payload(source, &reply.payload)?;
         observed_sources.push(source);
-        decoded.push(EcuVinReply {
-            source,
-            vin: VinValue(vin),
-        });
+        decoded.push(EcuVinReply { source, vin });
     }
 
     let missing_sources = expected_sources
@@ -190,6 +216,73 @@ mod tests {
             format!("{identifier} 21 {}", bytes(&payload[6..13])),
             format!("{identifier} 22 {}", bytes(&payload[13..])),
         ]
+    }
+
+    #[test]
+    fn split_vin_headers_preserve_probed_extended_sources() {
+        let first = ecu_reply("18 DA F1 10", [b'A'; VIN_LENGTH]);
+        let second = ecu_reply("18 da f1 11", [b'B'; VIN_LENGTH]);
+        let raw = first
+            .iter()
+            .zip(&second)
+            .flat_map(|(a, b)| [a.as_str(), b.as_str()])
+            .collect::<Vec<_>>()
+            .join("\r");
+        let sources = [EcuSource::Can29(0x18DAF110), EcuSource::Can29(0x18DAF111)];
+        let read = decode_elm_vin_transaction(&raw, &sources).unwrap();
+        assert_eq!(read.replies().len(), 2);
+        for (i, &byte) in b"AB".iter().enumerate() {
+            assert_eq!(read.replies()[i].source(), sources[i]);
+            assert_eq!(
+                read.replies()[i].vin().as_str().as_bytes(),
+                &[byte; VIN_LENGTH]
+            );
+        }
+        assert!(matches!(
+            decode_elm_vin_transaction(&raw, &sources[..1]),
+            Err(VinTransactionError::UnexpectedSource(EcuSource::Can29(
+                0x18DAF111
+            )))
+        ));
+        assert!(matches!(
+            decode_elm_vin_transaction("18 DA F1 10 03 7F 09 78", &sources),
+            Err(VinTransactionError::NegativeResponse {
+                ecu: EcuSource::Can29(0x18DAF110),
+                code: 0x78
+            })
+        ));
+    }
+
+    #[test]
+    fn split_vin_headers_reject_mixed_layouts_and_unverified_sources() {
+        let raw = ecu_reply("18 DA F1 10", [b'A'; VIN_LENGTH]).join("\r");
+        let source = EcuSource::Can29(0x18DAF110);
+        assert!(matches!(
+            decode_elm_vin_transaction(
+                &" ".repeat(crate::isotp::MAX_ELM_REPLY_BYTES + 1),
+                &[source]
+            ),
+            Err(VinTransactionError::Framing(IsoTpError::ReplyTooLarge))
+        ));
+        for bad in [
+            raw.replacen("18 DA F1 10", "18DAF110", 1),
+            raw.replace("18 DA F1 10 21", "18DAF110 21"),
+            raw.replace("18 DA F1 10 21", "18 DA F1 11 21"),
+            raw.replace("F1 10", "F1 1"),
+            raw.replace("F1 10", "F1 +1"),
+            raw.replace("F1 10", "F1 100"),
+            raw.replace("F1 10", "F1 GG"),
+            raw.replace("18 DA F1 10", "18 DA 10 F1"),
+        ] {
+            assert!(decode_elm_vin_transaction(&bad, &[source]).is_err());
+        }
+        for sources in [
+            &[][..],
+            &[EcuSource::Can11(0x7E8)],
+            &[source, EcuSource::Can11(0x7E8)],
+        ] {
+            assert!(decode_elm_vin_transaction(&raw, sources).is_err());
+        }
     }
 
     #[test]
