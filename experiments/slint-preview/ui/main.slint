@@ -330,7 +330,12 @@ export struct OemRow {
 export enum MonitorKind { missing, no-data, raw }
 export enum MonitorSupport { advertised, not-advertised, page-missing, unknown-ecu }
 export enum MonitorStatus { idle, pending, input, observed, sequence, unsupported, empty, no-data, negative, invalid }
-export struct MonitorRow { source: string, support: MonitorSupport, kind: MonitorKind, tid: string, scaling: string, words: string }
+export enum MonitorDisplayUnit { unknown, count, millivolt, volt, millisecond, celsius }
+export struct MonitorRow {
+    source: string, support: MonitorSupport, kind: MonitorKind,
+    tid: string, scaling: string, words: string,
+    unit: MonitorDisplayUnit, value: string, minimum: string, maximum: string, inverted: bool,
+}
 
 export enum DemoReading { unavailable, pending, timeout, invalid-clock, stale, no-data, invalid, source-timeout, disconnected, unsupported, failed, rpm }
 export enum CleanupPhase { none, disconnecting, stopping, closed }
@@ -546,7 +551,17 @@ export component PreviewWindow inherits Window {
         let prefix = row.source + " · " + support + " · ";
         if row.kind == MonitorKind.no-data { return prefix + @tr("Adapter reported NO DATA for the transaction"); }
         if row.kind == MonitorKind.missing { return prefix + @tr("No result from this ECU"); }
-        return prefix + @tr("TID {} · UASID {} · Value / minimum / maximum (hex) {}", row.tid, row.scaling, row.words);
+        let raw = prefix + @tr("TID {} · UASID {} · Value / minimum / maximum (hex) {}", row.tid, row.scaling, row.words);
+        if row.unit == MonitorDisplayUnit.unknown { return raw + " · " + @tr("Unsupported scale"); }
+        let unit = row.unit == MonitorDisplayUnit.count ? @tr("count")
+            : row.unit == MonitorDisplayUnit.millivolt ? "mV"
+            : row.unit == MonitorDisplayUnit.volt ? "V"
+            : row.unit == MonitorDisplayUnit.millisecond ? "ms" : "°C";
+        return raw + " · " + @tr("Value / minimum / maximum ({}) {} / {} / {}", unit,
+            root.measurement-text(row.value, root.language-index),
+            root.measurement-text(row.minimum, root.language-index),
+            root.measurement-text(row.maximum, root.language-index))
+            + (row.inverted ? " · " + @tr("Minimum exceeds maximum") : "");
     }
     in property <bool> recording-incomplete: false;
     in property <string> recorded-speed-unit;
