@@ -1643,8 +1643,8 @@ msgstr "Não foi possível ler as unidades guardadas. O ficheiro foi preservado.
 msgid "Could not confirm the save. The active units are unchanged."
 msgstr "Não foi possível confirmar a gravação. As unidades em uso mantêm-se."
 
-msgid "Choose a valid speed and temperature unit."
-msgstr "Selecione unidades de velocidade e temperatura válidas."
+msgid "Choose a unit from each list."
+msgstr "Selecione uma unidade em cada lista."
 
 msgid "Another window changed the units. The latest settings have been loaded."
 msgstr "Outra janela alterou as unidades. Foram carregadas as definições mais recentes."
@@ -1658,8 +1658,8 @@ msgstr "Unidades guardadas neste computador."
 msgid "Display units"
 msgstr "Unidades de apresentação"
 
-msgid "Choose units for readings, charts and recordings. Without an imported setting, the defaults are km/h and °C."
-msgstr "Escolha as unidades das leituras, dos gráficos e das gravações. Na ausência de uma definição importada, usam-se km/h e °C."
+msgid "Choose display units. Custom PID results keep their original values and show equivalents where available."
+msgstr "Escolha as unidades de apresentação. Os resultados dos PID personalizados mantêm os valores originais e mostram os equivalentes disponíveis."
 
 msgid "Speed unit"
 msgstr "Unidade de velocidade"
@@ -1672,3 +1672,27 @@ msgstr "Guardar unidades de apresentação"
 
 msgid "Discard unit changes"
 msgstr "Anular alterações às unidades"
+
+msgid "Distance {} · Torque {} · Pressure {} · Fuel flow {}"
+msgstr "Distância {} · Binário {} · Pressão {} · Caudal de combustível {}"
+
+msgid "Distance unit"
+msgstr "Unidade de distância"
+
+msgid "Torque unit"
+msgstr "Unidade de binário"
+
+msgid "Pressure unit"
+msgstr "Unidade de pressão"
+
+msgid "Fuel flow unit"
+msgstr "Unidade de caudal de combustível"
+
+msgid "US gal/h"
+msgstr "gal EUA/h"
+
+msgid "{} · Equivalent ≈ {} {}"
+msgstr "{} · Equivalente ≈ {} {}"
+
+msgid "{} · Conversion to {} unavailable"
+msgstr "{} · Conversão para {} indisponível"

@@ -76,12 +76,15 @@ export enum CustomPidDisplayStatus {
 
 export enum CustomPidResultKind {
     value,
+    invalid-measurement,
     negative-response,
     no-reply,
 }
 
 struct CustomPidResultRow {
     source: string,
+    equivalent-value: string,
+    equivalent-unit: string,
     value: string,
     unit: string,
     payload: string,
@@ -486,6 +489,22 @@ export struct ReplayRow {
     nrc: string,
 }
 
+component UnitChoiceField inherits WorkbenchFormField {
+    in property <[string]> choices;
+    in property <bool> active;
+    in-out property <int> selection;
+    callback edited();
+    ComboBox {
+        preferred-height: WorkbenchTheme.control-height;
+        enabled: root.active;
+        model: root.choices;
+        current-index <=> root.selection;
+        accessible-role: combobox;
+        accessible-label: root.label;
+        selected(value) => { root.edited(); }
+    }
+}
+
 component ReadCodeField inherits VerticalLayout {
     in property <string> caption;
     in property <string> error-message: "";
@@ -553,19 +572,48 @@ export component PreviewWindow inherits Window {
     out property <string> demo-status: demo-status-text(root.demo-status-key);
     in property <bool> unit-editable: false;
     in property <int> saved-speed-index;
-    in property <int> saved-temperature-index;
     in-out property <int> speed-choice;
+    in property <int> saved-temperature-index;
     in-out property <int> temperature-choice;
+    in property <int> saved-distance-index;
+    in-out property <int> distance-choice;
+    in property <int> saved-torque-index;
+    in-out property <int> torque-choice;
+    in property <int> saved-pressure-index;
+    in-out property <int> pressure-choice;
+    in property <int> saved-flow-rate-index;
+    in-out property <int> flow-rate-choice;
     in-out property <UnitStatus> unit-status: UnitStatus.unavailable;
-    out property <bool> units-dirty: root.speed-choice != root.saved-speed-index || root.temperature-choice != root.saved-temperature-index;
-    out property <bool> units-save-available: root.workbench-page == 6 && root.unit-editable && root.units-dirty;
+    in property <string> display-distance-unit: "km";
+    in property <string> display-torque-unit: "Nm";
+    in property <string> display-pressure-unit: "kPa";
+    in property <string> display-flow-rate-unit: "L/h";
+    out property <bool> unit-controls-enabled: root.workbench-page == 6 && root.unit-editable;
+    out property <bool> units-dirty:
+        root.speed-choice != root.saved-speed-index ||
+        root.temperature-choice != root.saved-temperature-index ||
+        root.distance-choice != root.saved-distance-index ||
+        root.torque-choice != root.saved-torque-index ||
+        root.pressure-choice != root.saved-pressure-index ||
+        root.flow-rate-choice != root.saved-flow-rate-index;
+    out property <bool> units-save-available: root.unit-controls-enabled && root.units-dirty;
+    public function discard-unit-changes() {
+        root.speed-choice = root.saved-speed-index;
+        root.temperature-choice = root.saved-temperature-index;
+        root.distance-choice = root.saved-distance-index;
+        root.torque-choice = root.saved-torque-index;
+        root.pressure-choice = root.saved-pressure-index;
+        root.flow-rate-choice = root.saved-flow-rate-index;
+        root.unit-status = UnitStatus.loaded;
+    }
+    out property <string> extra-units: @tr("Distance {} · Torque {} · Pressure {} · Fuel flow {}", root.display-distance-unit, root.unit-text(root.display-torque-unit), root.display-pressure-unit, root.flow-unit-text(root.display-flow-rate-unit));
     out property <string> inherited-unit: @tr("Use imported setting or default");
     out property <string> active-units: @tr("Current units · {} and {}", root.recorded-speed-unit == "" ? "km/h" : root.recorded-speed-unit, root.recorded-temperature-unit == "" ? "°C" : root.recorded-temperature-unit);
     out property <string> unit-message:
         root.unit-status == UnitStatus.unavailable ? @tr("Unit settings are unavailable.")
         : root.unit-status == UnitStatus.unreadable ? @tr("Could not read the saved units. The file was preserved. Using imported units or defaults.")
         : root.unit-status == UnitStatus.failed ? @tr("Could not confirm the save. The active units are unchanged.")
-        : root.unit-status == UnitStatus.invalid ? @tr("Choose a valid speed and temperature unit.")
+        : root.unit-status == UnitStatus.invalid ? @tr("Choose a unit from each list.")
         : root.unit-status == UnitStatus.changed ? @tr("Another window changed the units. The latest settings have been loaded.")
         : root.units-dirty ? @tr("Save to apply these units.")
         : root.unit-status == UnitStatus.saved ? @tr("Units saved on this computer.")
@@ -582,7 +630,7 @@ export component PreviewWindow inherits Window {
     out property <string> preferences-detail: !root.preference-summary.loaded ? "" :
         @tr("Save DTCs: {}. Check codes automatically: {}.", root.preference-answer(root.preference-summary.save-dtcs), root.preference-answer(root.preference-summary.auto-check-codes)) + "\n" +
         @tr("Hide notifications: {}. Show partial VIN: {}. Delete logs on exit: {}.", root.preference-answer(root.preference-summary.hide-notifications), root.preference-answer(root.preference-summary.show-partial-vin), root.preference-answer(root.preference-summary.delete-logs-on-exit)) + "\n" +
-        @tr("Units: speed {}, distance {}, temperature {}, torque {}, pressure {}, flow rate {}.", root.preference-summary.speed, root.preference-summary.distance, root.preference-summary.temperature, root.unit-text(root.preference-summary.torque), root.preference-summary.pressure, root.preference-summary.flow-rate) + "\n" +
+        @tr("Units: speed {}, distance {}, temperature {}, torque {}, pressure {}, flow rate {}.", root.preference-summary.speed, root.preference-summary.distance, root.preference-summary.temperature, root.unit-text(root.preference-summary.torque), root.preference-summary.pressure, root.flow-unit-text(root.preference-summary.flow-rate)) + "\n" +
         @tr("Local choices take priority over imported speed and temperature units. Other imported settings are informational.") + "\n" +
         @tr("Legacy auto-connect requested: {}. Native auto-connect remains disabled. Connection settings are stored locally. The serial port is hidden.", root.preference-answer(root.preference-summary.auto-connect));
     in-out property <bool> restore-preferences-confirmed: false;
@@ -984,7 +1032,13 @@ export component PreviewWindow inherits Window {
     out property <string> selection-detail: root.selection-host == "" ? "" :
         root.selection-host + " · " + @tr("Requested protocol · {}", root.protocol-label(root.selection-protocol));
 
+    pure function flow-unit-text(unit: string) -> string {
+        if (unit == "gal/h") { return @tr("US gal/h"); }
+        return unit;
+    }
+
     pure function unit-text(unit: string) -> string {
+        if (unit == "ft-lb") { return "ft·lbf"; }
         if (unit == "ratio") { return @tr("ratio"); }
         if (unit == "mg/stroke") { return @tr("mg/stroke"); }
         if (unit == "mins") { return "min"; }
@@ -994,7 +1048,7 @@ export component PreviewWindow inherits Window {
         return unit;
     }
 
-    out property <[string]> unit-choices: [@tr("Select unit"), "RPM", "°C", "°F", "km/h", "mph", "kPa", "Pa", "V", "%", root.unit-text("ratio"), "s", "h", root.unit-text("mins"), "km", "m", "mA", "L/h", root.unit-text("Nm"), root.unit-text("Kg/s"), "ppm", root.unit-text("mg/stroke"), "PSI", "mi", "ft", "gal/h", "ft-lb", "g/s", "°", root.unit-text("count")];
+    out property <[string]> unit-choices: [@tr("Select unit"), "RPM", "°C", "°F", "km/h", "mph", "kPa", "Pa", "V", "%", root.unit-text("ratio"), "s", "h", root.unit-text("mins"), "km", "m", "mA", "L/h", root.unit-text("Nm"), root.unit-text("Kg/s"), "ppm", root.unit-text("mg/stroke"), "PSI", "mi", "ft", root.flow-unit-text("gal/h"), root.unit-text("ft-lb"), "g/s", "°", root.unit-text("count")];
     out property <[string]> protocol-choices: [@tr("Automatic"), "J1850 PWM", "J1850 VPW", "ISO 9141-2", @tr("KWP · 5-baud init"), @tr("KWP · fast init"), @tr("CAN 11-bit 500 kbit/s"), @tr("CAN 29-bit 500 kbit/s"), @tr("CAN 11-bit 250 kbit/s"), @tr("CAN 29-bit 250 kbit/s")];
 
     pure function protocol-label(number: int) -> string {
@@ -1213,7 +1267,14 @@ export component PreviewWindow inherits Window {
 
     public pure function custom-pid-result-row-text(row: CustomPidResultRow) -> string {
         if (row.kind == CustomPidResultKind.value) {
-            return root.measurement-with-bytes(root.source-text(row.source), row.value, row.unit, row.payload);
+            let original = root.measurement-with-bytes(root.source-text(row.source), row.value, root.flow-unit-text(row.unit), row.payload);
+            if (row.equivalent-unit == "") { return original; }
+            let target = root.unit-text(root.flow-unit-text(row.equivalent-unit));
+            if (row.equivalent-value == "") { return @tr("{} · Conversion to {} unavailable", original, target); }
+            return @tr("{} · Equivalent ≈ {} {}", original, root.measurement-text(row.equivalent-value, root.language-index), target);
+        }
+        if (row.kind == CustomPidResultKind.invalid-measurement) {
+            return @tr("{}: invalid measurement", root.source-text(row.source));
         }
         if (row.kind == CustomPidResultKind.negative-response) {
             return @tr("{}: negative response NRC 0x{} — raw: {}", root.source-text(row.source), row.negative-response, row.payload);
@@ -3381,34 +3442,53 @@ export component PreviewWindow inherits Window {
                         Rectangle { height: 1px; background: WorkbenchTheme.border; }
                         Text { text: @tr("Display units"); font-size: 18px; wrap: word-wrap; }
                         Text {
-                            text: @tr("Choose units for readings, charts and recordings. Without an imported setting, the defaults are km/h and °C.");
+                            text: @tr("Choose display units. Custom PID results keep their original values and show equivalents where available.");
                             wrap: word-wrap;
                         }
-                        WorkbenchFormField {
+                        UnitChoiceField {
                             label: @tr("Speed unit");
-                            ComboBox {
-                                preferred-height: WorkbenchTheme.control-height;
-                                enabled: root.workbench-page == 6 && root.unit-editable;
-                                model: [root.inherited-unit, "km/h", "mph"];
-                                current-index <=> root.speed-choice;
-                                accessible-role: combobox;
-                                accessible-label: @tr("Speed unit");
-                                selected(value) => { root.unit-status = UnitStatus.loaded; }
-                            }
+                            active: root.unit-controls-enabled;
+                            choices: [root.inherited-unit, "km/h", "mph"];
+                            selection <=> root.speed-choice;
+                            edited => { root.unit-status = UnitStatus.loaded; }
                         }
-                        WorkbenchFormField {
+                        UnitChoiceField {
                             label: @tr("Temperature unit");
-                            ComboBox {
-                                preferred-height: WorkbenchTheme.control-height;
-                                enabled: root.workbench-page == 6 && root.unit-editable;
-                                model: [root.inherited-unit, "°C", "°F"];
-                                current-index <=> root.temperature-choice;
-                                accessible-role: combobox;
-                                accessible-label: @tr("Temperature unit");
-                                selected(value) => { root.unit-status = UnitStatus.loaded; }
-                            }
+                            active: root.unit-controls-enabled;
+                            choices: [root.inherited-unit, "°C", "°F"];
+                            selection <=> root.temperature-choice;
+                            edited => { root.unit-status = UnitStatus.loaded; }
+                        }
+                        UnitChoiceField {
+                            label: @tr("Distance unit");
+                            active: root.unit-controls-enabled;
+                            choices: [root.inherited-unit, "km", "m", "mi", "ft"];
+                            selection <=> root.distance-choice;
+                            edited => { root.unit-status = UnitStatus.loaded; }
+                        }
+                        UnitChoiceField {
+                            label: @tr("Torque unit");
+                            active: root.unit-controls-enabled;
+                            choices: [root.inherited-unit, "N·m", "ft·lbf"];
+                            selection <=> root.torque-choice;
+                            edited => { root.unit-status = UnitStatus.loaded; }
+                        }
+                        UnitChoiceField {
+                            label: @tr("Pressure unit");
+                            active: root.unit-controls-enabled;
+                            choices: [root.inherited-unit, "kPa", "Pa", "PSI"];
+                            selection <=> root.pressure-choice;
+                            edited => { root.unit-status = UnitStatus.loaded; }
+                        }
+                        UnitChoiceField {
+                            label: @tr("Fuel flow unit");
+                            active: root.unit-controls-enabled;
+                            choices: [root.inherited-unit, "L/h", root.flow-unit-text("gal/h")];
+                            selection <=> root.flow-rate-choice;
+                            edited => { root.unit-status = UnitStatus.loaded; }
                         }
                         Text { text: root.active-units; wrap: word-wrap; }
+                        Text { text: root.extra-units; wrap: word-wrap; }
                         Button {
                             preferred-height: WorkbenchTheme.control-height;
                             text: @tr("Save display units");
@@ -3423,11 +3503,7 @@ export component PreviewWindow inherits Window {
                             enabled: root.workbench-page == 6 && root.unit-editable;
                             accessible-role: button;
                             accessible-label: self.text;
-                            clicked => {
-                                root.speed-choice = root.saved-speed-index;
-                                root.temperature-choice = root.saved-temperature-index;
-                                root.unit-status = UnitStatus.loaded;
-                            }
+                            clicked => { root.discard-unit-changes(); }
                         }
                         if root.unit-message != "" : Text {
                             text: root.unit-message;

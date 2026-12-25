@@ -424,6 +424,8 @@ fn verify_bundled_translation(
     };
     let row = CustomPidResultRow {
         source: "CAN 7E8".into(),
+        equivalent_value: "".into(),
+        equivalent_unit: "".into(),
         value: "-2.50".into(),
         unit: "N.m".into(),
         payload: "62 F1 00 01".into(),
@@ -465,6 +467,44 @@ fn verify_bundled_translation(
         {
             return Err(io::Error::other("Custom unit localization failed"));
         }
+    }
+    for (number, english, portuguese) in [
+        ("3.5", "Equivalent ≈ 3.5 ft·lbf", "Equivalente ≈ 3,5 ft·lbf"),
+        (
+            "",
+            "Conversion to ft·lbf unavailable",
+            "Conversão para ft·lbf indisponível",
+        ),
+    ] {
+        let sample = CustomPidResultRow {
+            unit: "Nm".into(),
+            equivalent_unit: "ft-lb".into(),
+            equivalent_value: number.into(),
+            ..row.clone()
+        };
+        let suffix = if language == UiLanguage::English {
+            english
+        } else {
+            portuguese
+        };
+        if ui.invoke_custom_pid_result_row_text(sample).as_str()
+            != format!("CAN 7E8: {reading} N·m — {raw_label}: 62 F1 00 01 · {suffix}")
+        {
+            return Err(io::Error::other("Custom unit equivalent mismatch"));
+        }
+    }
+    let invalid = CustomPidResultRow {
+        kind: CustomPidResultKind::InvalidMeasurement,
+        ..row.clone()
+    };
+    let expected_error = match language {
+        UiLanguage::English => "CAN 7E8: invalid measurement",
+        UiLanguage::PortuguesePortugal => "CAN 7E8: medição inválida",
+    };
+    if ui.invoke_custom_pid_result_row_text(invalid) != expected_error {
+        return Err(io::Error::other(
+            "Invalid custom PID measurement was displayed",
+        ));
     }
     if ui.invoke_custom_pid_result_row_text(row).as_str()
         != format!("CAN 7E8: {reading} N.m — {raw_label}: 62 F1 00 01")
@@ -630,6 +670,9 @@ fn verify_protocol_translations(ui: &PreviewWindow) -> io::Result<()> {
                 (UiLanguage::PortuguesePortugal, "mg/stroke") => "mg/curso",
                 (UiLanguage::PortuguesePortugal, "count") => "contagem",
                 (_, "Nm") => "N·m",
+                (_, "ft-lb") => "ft·lbf",
+                (UiLanguage::English, "gal/h") => "US gal/h",
+                (UiLanguage::PortuguesePortugal, "gal/h") => "gal EUA/h",
                 (_, "mins") => "min",
                 (_, "Kg/s") => "kg/s",
                 _ => unit,
@@ -4298,16 +4341,21 @@ fn render_native_session(
             }
         });
         ui.set_custom_pid_result_rows(ModelRc::new(VecModel::from(
-            diagnostic_view::custom_pid_display_rows(read)
+            diagnostic_view::custom_pid_display_rows(read, unit_preferences)
                 .into_iter()
                 .map(|row| CustomPidResultRow {
                     source: row.source.into(),
+                    equivalent_value: row.equivalent_value.into(),
+                    equivalent_unit: row.equivalent_unit.into(),
                     value: row.value.into(),
                     unit: row.unit.into(),
                     payload: row.payload.into(),
                     negative_response: row.negative_response.into(),
                     kind: match row.kind {
                         diagnostic_view::CustomPidDisplayKind::Value => CustomPidResultKind::Value,
+                        diagnostic_view::CustomPidDisplayKind::InvalidMeasurement => {
+                            CustomPidResultKind::InvalidMeasurement
+                        }
                         diagnostic_view::CustomPidDisplayKind::NegativeResponse => {
                             CustomPidResultKind::NegativeResponse
                         }
