@@ -1388,6 +1388,15 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
         }
         ui.set_native_status_key(UiStatus::NativeFailureNegativeResponse);
     }
+    ui.set_native_status_key(UiStatus::NativeFailureDisconnected);
+    ui.set_cleanup_phase(CleanupPhase::Disconnecting);
+    if ui.get_native_status().as_str() != "Sem ligação ao adaptador. A encerrar a sessão…" {
+        return Err(io::Error::other("PT-PT disconnect cleanup mismatch"));
+    }
+    ui.set_cleanup_phase(CleanupPhase::Closed);
+    if ui.get_native_status().as_str() != "Sem ligação ao adaptador. Sessão encerrada. Volte a ligar o adaptador e verifique as capacidades antes de iniciar uma leitura." {
+        return Err(io::Error::other("PT-PT reconnect guidance mismatch"));
+    }
     for (status, message) in [
         (
             UiStatus::NativeFailureNoData,
@@ -1490,6 +1499,11 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     }
     // A failure must not claim closure while cleanup is still running.
     for (status, closing, closed) in [
+        (
+            UiStatus::NativeFailureDisconnected,
+            "Adapter connection unavailable. Closing the session…",
+            "Adapter connection unavailable. Session closed. Reconnect and check capabilities before reading.",
+        ),
         (
             UiStatus::NativeFailureNoData,
             "Adapter or ECU reported NO DATA; no zero value was recorded. Disconnecting the adapter session…",
@@ -6468,6 +6482,7 @@ mod core_boundary_tests {
     fn probe_status_survives_disconnect_without_retry() {
         use obdium::obd::Error;
         for (error, status) in [
+            (Error::NoConnection, UiStatus::NativeFailureDisconnected),
             (Error::NoData, UiStatus::NativeFailureNoData),
             (
                 Error::InvalidResponse,

@@ -736,7 +736,12 @@ export component PreviewWindow inherits Window {
     // True only after shutdown was observed (phase Disconnected); failures
     // must not claim a closed session while cleanup is still running.
     in property <CleanupPhase> cleanup-phase: CleanupPhase.none;
-    out property <string> native-status: native-status-text(root.native-status-key, root.source-text(root.native-status-source), root.native-status-code, root.native-status-expected) + cleanup-text(root.cleanup-phase);
+    out property <string> native-status:
+        root.native-status-key == UiStatus.native-failure-disconnected && root.cleanup-phase == CleanupPhase.disconnecting
+            ? @tr("Adapter connection unavailable. Closing the session…")
+        : root.native-status-key == UiStatus.native-failure-disconnected && root.cleanup-phase == CleanupPhase.closed
+            ? @tr("Adapter connection unavailable. Session closed. Reconnect and check capabilities before reading.")
+        : native-status-text(root.native-status-key, root.source-text(root.native-status-source), root.native-status-code, root.native-status-expected) + cleanup-text(root.cleanup-phase);
     in property <bool> native-active: false;
     in property <bool> connection-ready: false;
     in property <bool> probe-available: false;
@@ -1678,7 +1683,7 @@ export component PreviewWindow inherits Window {
             return @tr("Selected adapter is no longer available.");
         }
         if (status == UiStatus.native-failure-disconnected) {
-            return @tr("Adapter is disconnected; probe capabilities before reading.");
+            return @tr("Adapter connection unavailable.");
         }
         if (status == UiStatus.native-failure-probe-required) {
             return @tr("Capability probe required; no diagnostic result was accepted.");
