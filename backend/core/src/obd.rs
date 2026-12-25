@@ -1457,9 +1457,11 @@ impl OBD {
         }
         let mut request = Command::new_at(b"AT DPN");
         self.send_command(&mut request)?;
-        let response = self.get_at_response()?;
-        parse_reported_protocol(response.raw_response.as_deref().unwrap_or_default())
-            .map_err(|_| Error::InvalidResponse)
+        let raw = self.read_until(b'>')?;
+        if crate::response::is_explicit_no_data(&raw) {
+            return Err(Error::NoData);
+        }
+        parse_reported_protocol(&raw).map_err(|_| Error::InvalidResponse)
     }
 
     pub(crate) fn request_pid_bitmap(&mut self, command: &[u8; 4]) -> Result<String, Error> {
@@ -2340,6 +2342,67 @@ mod serial_prompt_tests {
             assert_eq!(obd.protocol, 0, "{failure}");
             assert!(obd.elm_version.is_none(), "{failure}");
         }
+    }
+
+    #[test]
+    fn reported_protocol_distinguishes_absence_from_unselected_and_malformed() {
+        let (mut obd, state) = dtc_fixture(b"A0\r>");
+        let report = obd.get_reported_protocol().unwrap();
+        assert!(report.automatic);
+        assert!(report.protocol.is_none());
+        assert_eq!(state.lock().unwrap().written, b"AT DPN\r");
+
+        for raw in [
+            ">",
+            "NO DATA\rA6\r>",
+            "A6\rNO DATA\r>",
+            "NO DATA\rNO DATA\r>",
+        ] {
+            let (mut obd, state) = dtc_fixture(raw.as_bytes());
+            assert!(
+                matches!(obd.get_reported_protocol(), Err(Error::InvalidResponse)),
+                "{raw:?}"
+            );
+            assert_eq!(state.lock().unwrap().written, b"AT DPN\r");
+        }
+        let (mut obd, state) = dtc_fixture(b"\t nodata \r>");
+        assert!(matches!(obd.get_reported_protocol(), Err(Error::NoData)));
+        assert!(obd.is_connected());
+        assert_eq!(state.lock().unwrap().written, b"AT DPN\r");
+    }
+
+    #[test]
+    fn reported_protocol_absence_stops_initial_and_final_inventory_confirmation() {
+        use crate::pid_collection::CollectionError;
+        let initial = b"7E8 06 41 00 00 00 00 01\r>";
+        let (mut obd, state) = fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([initial.to_vec(), b"NO DATA\r>".to_vec()]),
+            ..Default::default()
+        });
+        assert!(matches!(
+            obd.collect_pid_inventory(),
+            Err(CollectionError::Initial(Error::NoData))
+        ));
+        assert_eq!(state.lock().unwrap().written, b"0100\rAT DPN\r");
+
+        let (mut obd, state) = fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([
+                initial.to_vec(),
+                b"A6\r>".to_vec(),
+                b"7E8 06 41 20 80 00 00 00\r>".to_vec(),
+                b"NO DATA\r>".to_vec(),
+            ]),
+            ..Default::default()
+        });
+        assert!(matches!(
+            obd.collect_pid_inventory(),
+            Err(CollectionError::Protocol(Error::NoData))
+        ));
+        assert!(obd.current_pid00().is_none());
+        assert_eq!(
+            state.lock().unwrap().written,
+            b"0100\rAT DPN\r0120\rAT DPN\r"
+        );
     }
 
     #[test]
