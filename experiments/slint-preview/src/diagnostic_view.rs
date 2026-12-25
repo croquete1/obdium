@@ -457,7 +457,11 @@ pub(crate) fn observed_capability_rows(snapshot: &CapabilitySnapshot) -> Vec<Cap
     capability_detail_rows(snapshot, false)
 }
 
-fn chart_number(value: f32) -> String {
+fn chart_number(value: f32, unit: Unit) -> String {
+    // Match the live row for fractional RPM without losing PID 0C quarter steps.
+    if unit == Unit::RPM && value.fract() != 0.0 {
+        return value.to_string();
+    }
     format!("{value:.1}")
 }
 
@@ -625,9 +629,9 @@ pub(crate) fn observed_live_chart(
             source: source_text(series.source),
             sample_count: count.to_string(),
             sample_singular: count == 1,
-            minimum: chart_number(minimum),
-            maximum: chart_number(maximum),
-            latest: chart_number(latest.value),
+            minimum: chart_number(minimum, latest.unit),
+            maximum: chart_number(maximum, latest.unit),
+            latest: chart_number(latest.value, latest.unit),
             unit: unit.to_string(),
             age_seconds: age.to_string(),
             age_singular: age == 1,
@@ -1726,6 +1730,37 @@ mod tests {
         .enumerate()
         {
             assert_eq!(live_pid_index(pid), index as i32);
+        }
+    }
+
+    #[test]
+    fn live_chart_preserves_quarter_rpm_in_range_and_latest() {
+        let start = std::time::Instant::now();
+        let mut history = LiveHistory::default();
+        for (offset, low_byte, rpm) in [(0, 1, 960.25), (1, 3, 960.75), (2, 2, 960.5)] {
+            let read = LiveRead {
+                pid: LivePid::EngineSpeed,
+                readings: vec![EcuLiveReading {
+                    source: EcuSource::Can11(0x7E8),
+                    value: Scalar::new(rpm, Unit::RPM, None),
+                    payload: vec![0x41, 0x0C, 0x0F, low_byte],
+                }],
+                missing_sources: Vec::new(),
+            };
+            let now = start + std::time::Duration::from_secs(offset);
+            history.record(&read, now);
+            let preferences = UnitPreferences::default();
+            let chart = observed_live_chart(&history, Some(read.pid), now, preferences);
+            let series = &chart.series[0];
+            assert_eq!(
+                series.latest,
+                live_display_rows(&read, preferences)[0].value
+            );
+            assert_eq!(series.minimum, "960.25");
+            assert_eq!(
+                series.maximum,
+                if offset == 0 { "960.25" } else { "960.75" }
+            );
         }
     }
 
