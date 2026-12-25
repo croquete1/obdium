@@ -548,8 +548,10 @@ export component PreviewWindow inherits Window {
             row.kind == ReplayKind.negative ? @tr("Negative response NRC 0x{}", row.nrc) :
             row.kind == ReplayKind.scale-required ? @tr("Unverified ECU scale") : root.recorded-measurement(row.sample), row.payload);
     }
-    in property <CapabilityPidName> recording-replay-pid: CapabilityPidName.none;
-    out property <string> recording-replay-response-pid: root.recording-replay-pid == CapabilityPidName.none ? "" : root.capability-pid-name-text(root.recording-replay-pid);
+    in property <int> recording-response-index: 0;
+    out property <string> recording-replay-response-pid:
+        root.recording-response-index > 0 && root.recording-response-index < root.recording-replay-names.length
+            ? root.recording-replay-names[root.recording-response-index] : "";
     in property <bool> recording-summary-present: false;
     in property <OemStatus> oem-status-key: OemStatus.none;
     in property <OfflineCoverage> offline-coverage;
