@@ -991,14 +991,32 @@ impl DiagnosticSession {
     }
 }
 
+fn transport_failure(
+    error: AdapterError,
+    fallback: DiagnosticSessionFailure,
+) -> DiagnosticSessionFailure {
+    match error {
+        AdapterError::NoConnection => DiagnosticSessionFailure::Disconnected,
+        AdapterError::CommandWriteTimeout => DiagnosticSessionFailure::CommandWriteTimeout,
+        AdapterError::ReplyPending => DiagnosticSessionFailure::ReplyPending,
+        AdapterError::NoPendingCommand => DiagnosticSessionFailure::NoPendingCommand,
+        AdapterError::SerialSetupTimeout => DiagnosticSessionFailure::SerialSetupTimeout,
+        AdapterError::ReplyIdleTimeout | AdapterError::ReplyDeadlineExceeded => {
+            DiagnosticSessionFailure::TimedOut
+        }
+        _ => fallback,
+    }
+}
+
 fn connection_failure(error: AdapterConnectionError) -> DiagnosticSessionFailure {
     match error {
         AdapterConnectionError::AlreadyConfigured | AdapterConnectionError::SyntheticTarget => {
             DiagnosticSessionFailure::InvalidConnection
         }
         AdapterConnectionError::PortUnavailable => DiagnosticSessionFailure::AdapterUnavailable,
-        AdapterConnectionError::Discovery(_) | AdapterConnectionError::Initialization(_) => {
-            DiagnosticSessionFailure::ConnectionFailed
+        AdapterConnectionError::Discovery(_) => DiagnosticSessionFailure::ConnectionFailed,
+        AdapterConnectionError::Initialization(error) => {
+            transport_failure(error, DiagnosticSessionFailure::ConnectionFailed)
         }
     }
 }
@@ -1018,9 +1036,7 @@ fn read_failure(error: NativeReadError) -> DiagnosticSessionFailure {
                 DiagnosticSessionFailure::InvalidPayload(source)
             }
         },
-        NativeReadError::Disconnected | NativeReadError::Transport(AdapterError::NoConnection) => {
-            DiagnosticSessionFailure::Disconnected
-        }
+        NativeReadError::Disconnected => DiagnosticSessionFailure::Disconnected,
         NativeReadError::ProbeRequired => DiagnosticSessionFailure::ProbeRequired,
         NativeReadError::UnsupportedProtocol => DiagnosticSessionFailure::UnsupportedProtocol,
         NativeReadError::UnresolvedLiveScale => DiagnosticSessionFailure::UnresolvedLiveScale,
@@ -1030,22 +1046,9 @@ fn read_failure(error: NativeReadError) -> DiagnosticSessionFailure {
         NativeReadError::Transport(AdapterError::InvalidResponse) => {
             DiagnosticSessionFailure::InvalidResponse
         }
-        NativeReadError::Transport(AdapterError::ReplyPending) => {
-            DiagnosticSessionFailure::ReplyPending
+        NativeReadError::Transport(error) => {
+            transport_failure(error, DiagnosticSessionFailure::TransportFailure)
         }
-        NativeReadError::Transport(AdapterError::NoPendingCommand) => {
-            DiagnosticSessionFailure::NoPendingCommand
-        }
-        NativeReadError::Transport(AdapterError::SerialSetupTimeout) => {
-            DiagnosticSessionFailure::SerialSetupTimeout
-        }
-        NativeReadError::Transport(AdapterError::CommandWriteTimeout) => {
-            DiagnosticSessionFailure::CommandWriteTimeout
-        }
-        NativeReadError::Transport(
-            AdapterError::ReplyIdleTimeout | AdapterError::ReplyDeadlineExceeded,
-        ) => DiagnosticSessionFailure::TimedOut,
-        NativeReadError::Transport(_) => DiagnosticSessionFailure::TransportFailure,
         NativeReadError::UnexpectedSource(source) => {
             DiagnosticSessionFailure::UnexpectedSource(source)
         }
@@ -2437,6 +2440,44 @@ mod tests {
             assert_eq!(state.borrow().requests.len(), 3);
             assert!(session.connect(target()).is_ok());
             assert_eq!(session.notice(), DiagnosticSessionNotice::Connecting);
+        }
+    }
+
+    #[test]
+    fn init_transaction_failure_survives_session_cleanup() {
+        use DiagnosticSessionFailure as Failure;
+        for (error, expected) in [
+            (
+                AdapterError::SerialSetupTimeout,
+                Failure::SerialSetupTimeout,
+            ),
+            (AdapterError::ReplyPending, Failure::ReplyPending),
+            (AdapterError::NoPendingCommand, Failure::NoPendingCommand),
+            (AdapterError::ReplyDeadlineExceeded, Failure::TimedOut),
+            (AdapterError::ReplyIdleTimeout, Failure::TimedOut),
+            (
+                AdapterError::CommandWriteTimeout,
+                Failure::CommandWriteTimeout,
+            ),
+            (AdapterError::NoConnection, Failure::Disconnected),
+            (AdapterError::ConnectionFailed, Failure::ConnectionFailed),
+        ] {
+            let (mut session, state) = session_with_fake();
+            session.connect(target()).unwrap();
+            let sequence = last_sequence(&state);
+            complete(
+                &state,
+                sequence,
+                DiagnosticResult::Connect(Err(AdapterConnectionError::Initialization(error))),
+            );
+            assert!(session.poll());
+            assert_eq!(session.failure(), Some(expected));
+            assert!(!session.can_connect());
+            let sequence = last_sequence(&state);
+            complete(&state, sequence, DiagnosticResult::Disconnected);
+            assert!(session.poll());
+            assert_eq!(session.failure(), Some(expected));
+            assert_eq!(state.borrow().requests.len(), 2);
         }
     }
 
