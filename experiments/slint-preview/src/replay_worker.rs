@@ -221,6 +221,40 @@ mod tests {
     }
 
     #[test]
+    fn replay_rejects_mismatched_echo_then_projects_the_next_raw_reply() {
+        let file = TemporaryRecording::new(
+            br#"[
+            {"request":"010B","request_type":"PIDCommand","response":"010C\r7E8 03 41 0B 64\r>"},
+            {"request":"010B","request_type":"PIDCommand","response":"010B\r7E8 03 41 0B 65\r>"}
+            ]"#,
+        );
+        let mut worker = ReplayWorker::spawn(file.0.clone()).unwrap();
+        assert!(matches!(receive(&mut worker), ReplayEvent::Ready(Ok(_))));
+        let pid = LivePid::ManifoldAbsolutePressure;
+        worker.submit_next(pid).unwrap();
+        assert!(matches!(
+            receive(&mut worker),
+            ReplayEvent::Response {
+                result: Err(ReplayError::InvalidResponse),
+                ..
+            }
+        ));
+        worker.submit_next(pid).unwrap();
+        let ReplayEvent::Response {
+            result: Ok(read), ..
+        } = receive(&mut worker)
+        else {
+            panic!("expected the second recorded reply")
+        };
+        let rows = replay_rows(pid, read).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].sample.entry, "2");
+        assert_eq!(rows[0].kind, ReplayKind::ScaleRequired);
+        assert_eq!(rows[0].payload, "41 0B 65");
+        assert_eq!(rows[0].sample.source, "CAN 7E8");
+    }
+
+    #[test]
     fn replay_keeps_raw_scale_evidence_and_negative_replies_separate() {
         let file=TemporaryRecording::new(br#"[
         {"request":"010B","request_type":"PIDCommand","response":"7E8 03 41 0B 64\r7E9 03 7F 01 22"},
