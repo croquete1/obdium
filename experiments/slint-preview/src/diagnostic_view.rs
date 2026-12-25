@@ -703,6 +703,7 @@ pub(crate) enum ReadinessMonitorName {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ReadinessDisplayRow {
+    pub payload: String,
     pub source: String,
     pub dtc_count: String,
     pub mil_on: bool,
@@ -756,6 +757,7 @@ pub(crate) fn readiness_display(read: &ReadinessRead) -> ReadinessDisplay {
             monitor: ReadinessMonitorName::Unknown,
             availability: MonitorAvailability::Unknown,
             completeness: MonitorCompleteness::Unknown,
+            payload: String::new(),
             kind: ReadinessDisplayKind::NoValidatedReplies,
         });
     }
@@ -767,6 +769,7 @@ pub(crate) fn readiness_display(read: &ReadinessRead) -> ReadinessDisplay {
             monitor: ReadinessMonitorName::Unknown,
             availability: MonitorAvailability::Unknown,
             completeness: MonitorCompleteness::Unknown,
+            payload: payload_text(&reply.raw_payload),
             kind: ReadinessDisplayKind::EcuSummary,
         });
         rows.extend(reply.monitors.iter().map(|monitor| ReadinessDisplayRow {
@@ -776,6 +779,7 @@ pub(crate) fn readiness_display(read: &ReadinessRead) -> ReadinessDisplay {
             monitor: readiness_monitor_name(monitor.name),
             availability: monitor.availability,
             completeness: monitor.completeness,
+            payload: String::new(),
             kind: ReadinessDisplayKind::Monitor,
         }));
     }
@@ -789,6 +793,7 @@ pub(crate) fn readiness_display(read: &ReadinessRead) -> ReadinessDisplay {
                 monitor: ReadinessMonitorName::Unknown,
                 availability: MonitorAvailability::Unknown,
                 completeness: MonitorCompleteness::Unknown,
+                payload: String::new(),
                 kind: ReadinessDisplayKind::NoReply,
             }),
     );
@@ -802,6 +807,7 @@ pub(crate) fn readiness_display(read: &ReadinessRead) -> ReadinessDisplay {
                 monitor: ReadinessMonitorName::Unknown,
                 availability: MonitorAvailability::Unknown,
                 completeness: MonitorCompleteness::Unknown,
+                payload: String::new(),
                 kind: ReadinessDisplayKind::PidUnsupported,
             }),
     );
@@ -1315,6 +1321,35 @@ mod tests {
         assert_eq!(display.rows[12].source, "CAN 7E9");
         assert_eq!(display.rows[13].kind, ReadinessDisplayKind::PidUnsupported);
         assert_eq!(display.rows[13].source, "CAN 7EA");
+    }
+
+    #[test]
+    fn readiness_evidence_is_exclusive_to_the_responding_ecu_summary() {
+        let read = ReadinessRead {
+            status: ReadinessReadStatus::Observed,
+            replies: obdium::readiness::decode_can_readiness_transaction(
+                "7E8 06 41 01 82 01 01 00\r7E9 06 41 01 00 11 00 00",
+            )
+            .unwrap(),
+            missing_sources: vec![EcuSource::Can11(0x7EA)],
+            unsupported_sources: vec![EcuSource::Can11(0x7EB)],
+        };
+        let display = readiness_display(&read);
+        assert_eq!(display.rows.len(), 26);
+        for (start, source, payload) in [
+            (0, "CAN 7E8", "41 01 82 01 01 00"),
+            (12, "CAN 7E9", "41 01 00 11 00 00"),
+        ] {
+            assert_eq!(display.rows[start].payload, payload);
+            assert!(display.rows[start..start + 12]
+                .iter()
+                .all(|row| row.source == source));
+        }
+        assert!(display
+            .rows
+            .iter()
+            .filter(|row| row.kind != ReadinessDisplayKind::EcuSummary)
+            .all(|row| row.payload.is_empty()));
     }
 
     #[test]

@@ -1701,6 +1701,7 @@ fn slint_readiness_row(row: diagnostic_view::ReadinessDisplayRow) -> ReadinessRe
     ReadinessResultRow {
         source: row.source.into(),
         dtc_count: row.dtc_count.into(),
+        payload: row.payload.into(),
         mil_on: row.mil_on,
         monitor: slint_readiness_monitor_name(row.monitor),
         availability: match row.availability {
@@ -1794,13 +1795,13 @@ fn verify_bundled_readiness_translations(ui: &PreviewWindow) -> Result<(), io::E
 
     apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
     if ui.get_native_readiness_heading().as_str()
-        != "OBSERVADO MODE 01 PID 01 — prontidão por ECU; não é uma garantia para todo o veículo"
+        != "Modo 01, PID 01 — prontidão observada por ECU. Não garante a prontidão de todo o veículo."
         || ui.get_native_readiness_row_count() != 14
         || ui.get_native_readiness_row_zero().as_str()
-            != "CAN 7E8: MIL ATIVA; número de DTC comunicados: 2"
-        || ui.get_native_readiness_row_one().as_str() != "Componentes: não suportado, não aplicável"
+            != "CAN 7E8: MIL ATIVA; número de DTC comunicados: 2 · Bytes originais 41 01 82 01 01 00"
+        || ui.get_native_readiness_row_one().as_str() != "CAN 7E8 · Componentes: não suportado, não aplicável"
         || ui.get_native_readiness_row_three().as_str()
-            != "Falhas de combustão: suportado, completo"
+            != "CAN 7E8 · Falhas de combustão: suportado, completo"
         || ui.get_native_readiness_age_description().as_str()
             != "Conjunto de respostas concluído há 1 segundo"
     {
@@ -1818,16 +1819,17 @@ fn verify_bundled_readiness_translations(ui: &PreviewWindow) -> Result<(), io::E
     };
     set_native_readiness_read(ui, Some(&incomplete), None, now);
     if ui.get_native_readiness_row_zero().as_str()
-        != "CAN 7E8: MIL INATIVA; número de DTC comunicados: 0"
+        != "CAN 7E8: MIL INATIVA; número de DTC comunicados: 0 · Bytes originais 41 01 00 11 00 00"
         || ui.get_native_readiness_row_three().as_str()
-            != "Falhas de combustão: suportado, incompleto"
+            != "CAN 7E8 · Falhas de combustão: suportado, incompleto"
         || !ui.get_native_readiness_age_description().is_empty()
     {
         return Err(io::Error::other("PT-PT incomplete monitor smoke failed"));
     }
     apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
-    if ui.get_native_readiness_row_three().as_str() != "Misfire: supported, incomplete"
-        || ui.get_native_readiness_row_zero().as_str() != "CAN 7E8: MIL OFF; reported DTC count 0"
+    if ui.get_native_readiness_row_three().as_str() != "CAN 7E8 · Misfire: supported, incomplete"
+        || ui.get_native_readiness_row_zero().as_str()
+            != "CAN 7E8: MIL OFF; reported DTC count 0 · Raw bytes 41 01 00 11 00 00"
     {
         return Err(io::Error::other("English incomplete monitor smoke failed"));
     }
@@ -1896,8 +1898,9 @@ fn verify_bundled_readiness_translations(ui: &PreviewWindow) -> Result<(), io::E
     set_native_readiness_read(ui, Some(&observed), Some(now - Duration::from_secs(2)), now);
     if ui.get_native_readiness_heading().as_str()
         != "OBSERVED MODE 01 PID 01 — per-ECU readiness; not a vehicle-wide guarantee"
-        || ui.get_native_readiness_row_zero().as_str() != "CAN 7E8: MIL ON; reported DTC count 2"
-        || ui.get_native_readiness_row_three().as_str() != "Misfire: supported, complete"
+        || ui.get_native_readiness_row_zero().as_str()
+            != "CAN 7E8: MIL ON; reported DTC count 2 · Raw bytes 41 01 82 01 01 00"
+        || ui.get_native_readiness_row_three().as_str() != "CAN 7E8 · Misfire: supported, complete"
         || ui.get_native_readiness_age_description().as_str()
             != "Response batch completed 2 seconds ago"
     {
