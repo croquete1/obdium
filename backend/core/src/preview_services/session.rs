@@ -75,15 +75,24 @@ impl Observation {
     pub fn from_scalar(sample: &Scalar) -> Self {
         if sample.unit == Unit::NoData {
             Self::NoData
-        } else if sample.unit != Unit::RPM || !(0.0..=MAX_STANDARD_RPM).contains(&sample.value) {
+        } else if sample.unit != Unit::RPM {
             Self::Invalid
         } else {
-            Self::Rpm(sample.value)
+            Self::Rpm(sample.value).validated()
+        }
+    }
+
+    /// Directly constructed observations must obey the same limits as decoded samples.
+    #[must_use]
+    pub fn validated(self) -> Self {
+        match self {
+            Self::Rpm(value) if !(0.0..=MAX_STANDARD_RPM).contains(&value) => Self::Invalid,
+            other => other,
         }
     }
 
     pub fn text(self) -> String {
-        match self {
+        match self.validated() {
             Self::Rpm(value) => format!("{value} rpm (synthetic)"),
             Self::NoData => "No data".into(),
             Self::Invalid => "Invalid measurement".into(),
@@ -214,7 +223,7 @@ impl PreviewSession {
         }
         self.invalidate_pending();
         // Use request start as a conservative age bound, not UI receipt time.
-        self.sample = SampleState::Observed(sample, started);
+        self.sample = SampleState::Observed(sample.validated(), started);
         true
     }
 
@@ -346,6 +355,33 @@ mod tests {
         assert!(!session.is_active());
         assert_eq!(session.rpm_text(), "Unavailable");
         assert!(!session.complete(ticket, rpm(5000.0), now));
+    }
+
+    #[test]
+    fn direct_rpm_values_must_be_valid_to_receive_a_sample_identity() {
+        let now = Instant::now();
+        let mut session = PreviewSession::default();
+        assert!(session.start());
+        for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -0.25, 16384.0] {
+            let ticket = session.request(now).unwrap();
+            assert!(session.complete(ticket, Observation::Rpm(value), now));
+            assert_eq!(session.observed_rpm_sequence(), None);
+            assert_eq!(
+                session.sample_display(),
+                SampleDisplay::Observed(Observation::Invalid)
+            );
+            assert_eq!(session.rpm_text(), "Invalid measurement");
+            assert_eq!(Observation::Rpm(value).text(), "Invalid measurement");
+        }
+        for value in [0.0, 16383.75] {
+            let ticket = session.request(now).unwrap();
+            assert!(session.complete(ticket, Observation::Rpm(value), now));
+            assert!(session.observed_rpm_sequence().is_some());
+            assert_eq!(
+                session.sample_display(),
+                SampleDisplay::Observed(Observation::Rpm(value))
+            );
+        }
     }
 
     #[test]
