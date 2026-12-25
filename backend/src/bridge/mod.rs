@@ -187,8 +187,10 @@ pub(crate) static CUSTOM_PIDS_TRACKED: Lazy<Mutex<HashMap<String, CustomPid>>> =
 /// Very brief vehicle information
 /// No detailed information- use VehicleInfoExtended
 /// with the VIN struct for that instead.
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
 struct VehicleInfo {
+    session_id: String,
     vin: String,
     make: String,
     model: String,

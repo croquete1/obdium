@@ -167,6 +167,119 @@ test("failure of readiness dispatch is observed by caller", async () => {
   assert.deepEqual(events, ["get-pids", "get-readiness-tests"]);
 });
 
+function vehicleFixture() {
+  const source = readFileSync(new URL("../scripts/events.js", import.meta.url), "utf8");
+  const start = source.indexOf('listen("vehicle-details"');
+  const end = source.indexOf("const dtcScanButton =", start);
+  const helpers = source.indexOf("let connectionGeneration = 0;");
+  const statusEnd = source.indexOf('listen("update-pids",', helpers);
+  assert.ok(start >= 0 && end > start && helpers > end && statusEnd > helpers);
+
+  const dtcSession = createDtcSessionGuard();
+  const handlers = new Map();
+  const vin = { textContent: "VIN: ?????????????????" };
+  const make = { textContent: "UNAVAILABLE" };
+  const window = { connected: false, hideVin: false, addEventListener(name, fn) { handlers.set(name, fn); } };
+  const element = {
+    dataset: {}, style: {}, replaceChildren() {}, querySelectorAll: () => [],
+    querySelector: () => ({ textContent: "CAN" }),
+  };
+  runInNewContext(source.slice(start, end) + "\n" + source.slice(helpers, statusEnd), {
+    window, dtcSession, listen: (name, fn) => handlers.set(name, fn),
+    document: {
+      querySelector: selector => selector === ".vin" ? vin : make,
+      getElementById: () => element,
+    },
+    connectButton: {}, disconnectButton: {}, recordResponses: {}, replayResponses: {},
+    demoStatus: { style: {} }, connectionLabel: {}, connectionIcon: {},
+    cancelDisconnectConfirmation() {}, replaceReadinessSnapshot() {},
+    resumeGraphTracking() {}, stopGraphTracking() {}, addNotification() {},
+    saveConnectionConfig() {}, runConnectionQueries() {}, emit() {},
+  });
+  const status = (sessionId, connected) => handlers.get("connection-status")({
+    payload: { sessionId, connected, serialPort: "FAKE", baudRate: 38400, protocol: 6 },
+  });
+  const details = (sessionId, overrides = {}) => handlers.get("vehicle-details")({
+    payload: { sessionId, vin: "A".repeat(17), make: "Make", model: "Model", ...overrides },
+  });
+  return { status, details, vin, make, window, handlers };
+}
+
+test("vehicle details cannot outlive their connection or replace a new vehicle", async () => {
+  const app = vehicleFixture();
+  app.details("1");
+  assert.equal(app.make.textContent, "UNAVAILABLE");
+  await app.status("1", true);
+  app.details("1");
+  assert.equal(app.make.textContent, "MAKE MODEL");
+  assert.equal(app.vin.textContent, "VIN: " + "A".repeat(17));
+  await app.status("1", true);
+  assert.equal(app.make.textContent, "MAKE MODEL");
+  await app.status("2", true);
+  assert.equal(app.make.textContent, "UNAVAILABLE");
+  assert.equal(app.vin.textContent, "VIN: ?????????????????");
+  app.details("2", { vin: "B".repeat(17), model: "Second" });
+  app.details("1");
+  app.details("2", { model: "Unexpected duplicate" });
+  await app.status("1", false);
+  assert.equal(app.make.textContent, "MAKE SECOND");
+  assert.equal(app.vin.textContent, "VIN: " + "B".repeat(17));
+  await app.status("2", false);
+  app.details("2");
+  assert.equal(app.make.textContent, "UNAVAILABLE");
+  assert.equal(app.vin.textContent, "VIN: ?????????????????");
+});
+
+test("vehicle details ignore old replies before the first result of each new connection", async () => {
+  const app = vehicleFixture();
+  for (let cycle = 1; cycle <= 100; cycle++) {
+    const sessionId = String(cycle);
+    await app.status(sessionId, true);
+    app.details(String(cycle - 1), { model: "Retired" });
+    assert.equal(app.make.textContent, "UNAVAILABLE");
+    const vin = (cycle % 2 === 0 ? "A" : "B").repeat(17);
+    app.details(sessionId, { vin, model: "Current" });
+    assert.equal(app.vin.textContent, "VIN: " + vin);
+    assert.equal(app.make.textContent, "MAKE CURRENT");
+    await app.status(sessionId, false);
+    app.details(sessionId, { vin });
+    assert.equal(app.vin.textContent, "VIN: ?????????????????");
+    assert.equal(app.make.textContent, "UNAVAILABLE");
+  }
+});
+
+test("vehicle details require the active canonical session and valid fields", async () => {
+  const app = vehicleFixture();
+  await app.status("3", true);
+  for (const id of [null, undefined, "03", 3, "4"]) app.details(id);
+  for (const invalid of [
+    { vin: "A".repeat(16) }, { vin: "I".repeat(17) }, { vin: null },
+    { make: null }, { model: 3 }, { make: " " }, { model: "A".repeat(257) },
+    { make: "Bad\nlabel" },
+  ]) app.details("3", invalid);
+  assert.equal(app.make.textContent, "UNAVAILABLE");
+  assert.equal(app.vin.textContent, "VIN: ?????????????????");
+});
+
+test("vehicle details respect privacy changes and never restore a retired VIN", async () => {
+  const app = vehicleFixture();
+  const refresh = app.handlers.get("vin-privacy-changed");
+  await app.status("9", true);
+  delete app.window.hideVin;
+  app.details("9");
+  assert.equal(app.vin.textContent, "VIN: AAAAAA***********");
+  app.window.hideVin = false;
+  refresh();
+  assert.equal(app.vin.textContent, "VIN: " + "A".repeat(17));
+  app.window.hideVin = true;
+  refresh();
+  assert.equal(app.vin.textContent, "VIN: AAAAAA***********");
+  await app.status("9", false);
+  app.window.hideVin = false;
+  refresh();
+  assert.equal(app.vin.textContent, "VIN: ?????????????????");
+});
+
 test("actual status handler re-enables connection controls after failed connection", async () => {
   const source = readFileSync(new URL("../scripts/events.js", import.meta.url), "utf8");
   const start = source.indexOf("let connectionGeneration = 0;");
@@ -200,6 +313,7 @@ test("actual status handler re-enables connection controls after failed connecti
       window, dtcSession, connectButton, disconnectButton, recordResponses, replayResponses,
       demoStatus, connectionLabel, connectionIcon,
       document: {
+        querySelector: () => ({ textContent: "" }),
         getElementById: (id) => elements[id] ?? ({ ...status, replaceChildren() {}, querySelectorAll: () => [] }),
       },
       replaceReadinessSnapshot() {},
