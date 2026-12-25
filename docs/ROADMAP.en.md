@@ -87,7 +87,7 @@ Comparison sources checked on 25 November 2026: [plans](https://www.obdautodocto
 
 ## 4. Defects and risks
 
-All open at baseline. **C** confirmed by code inspection, **R** risk requiring reproduction, **U** upstream or community report. P0 blocks reliable releases, P1 is important and P2 covers enhancements. Links target the baseline SHA. Where applicable each test must fail before the fix and pass afterwards.
+All open at the 25/11/2026 baseline; current status is in the table below. **C** confirmed by code inspection, **R** risk requiring reproduction, **U** upstream or community report. P0 blocks reliable releases, P1 is important and P2 covers enhancements. Links target the baseline SHA. Where applicable each test must fail before the fix and pass afterwards.
 
 | ID | Priority/evidence | Problem and location | Fix and acceptance |
 | --- | --- | --- | --- |
@@ -122,6 +122,43 @@ All open at baseline. **C** confirmed by code inspection, **R** risk requiring r
 | BUG-029 | P1 U  | [#46](https://github.com/provrb/obdium/issues/46) [#16](https://github.com/provrb/obdium/issues/16) Fedora AppImage (#46) and libgcrypt incompatibility (#16). | Reproduce on a supported distribution, fix packaging, verify installation and startup and document limits. |
 | BUG-030 | P1 U  | [#41](https://github.com/provrb/obdium/issues/41) Incomplete documentation. | Base the manual and compatibility matrix on actual tests. |
 
+### Status verified on 25/12/2026
+
+Checked against `main` `070336a5` and merged PRs. PARTIAL and INTEGRATED do not mean DONE: the acceptance criteria above, including physical validation, still apply.
+
+| ID | Status | Evidence and what remains |
+|---|---|---|
+| BUG-001 | PARTIAL | [#4](https://github.com/croquete1/obdium/pull/4) keeps immediate replies and rejects incomplete serial reads. Real-adapter validation pending. |
+| BUG-002 | PARTIAL | [#5](https://github.com/croquete1/obdium/pull/5) and [#195](https://github.com/croquete1/obdium/pull/195) decode DTCs per ECU without a textual parser (P143C RED/GREEN). Headered classic CAN only; other protocols unvalidated. |
+| BUG-003 | PARTIAL | [#195](https://github.com/croquete1/obdium/pull/195) and [#196](https://github.com/croquete1/obdium/pull/196) read 03, 07 and 0A separately, with status and ECU per code, in the Tauri UI. |
+| BUG-004 | MITIGATED | The legacy clear is neither registered nor sent (`frontend/tests/dtc-clear-safety.test.mjs`). Mode 04 with confirmation and per-ECU ACK remains in F04.04. |
+| BUG-005 | PARTIAL | [#6](https://github.com/croquete1/obdium/pull/6) reassembles classic CAN ISO-TP per ECU. Non-normal addressing and CAN FD excluded. |
+| BUG-006 | PARTIAL | [#169](https://github.com/croquete1/obdium/pull/169) removes the `get_component` panic. Categorical consumers (`as u8`) still to migrate to `checked_pid_data`. |
+| BUG-007 | PARTIAL | `mid.rs` has no `todo!()`. Slint Mode 06 presentation is IN_PROGRESS (F05.04). |
+| BUG-008 | PARTIAL | Tauri 2 schema and active CSP ([#217](https://github.com/croquete1/obdium/pull/217)). Chart cleanup and Windows/Linux WebView validation outstanding. |
+| BUG-009 | OPEN | Only the DoIP-over-TCP prototype exists (`doip.rs`); no validated Bluetooth or TCP/ELM transport. |
+| BUG-010 | PARTIAL | [#200](https://github.com/croquete1/obdium/pull/200) ends loops of stale sessions; [#202](https://github.com/croquete1/obdium/pull/202) moves blocking I/O off the async executor; [#203](https://github.com/croquete1/obdium/pull/203) uses one polling scheduler per session; [#204](https://github.com/croquete1/obdium/pull/204) coalesces repeated read requests. The `PAUSE_OBD_COUNT` + 50 ms wait coordination is **BLOCKED** pending a bench test (owner decision, 25/12/2026). |
+| BUG-011 | PARTIAL | `publish.yml` uses current SHA-pinned actions. No release candidate published and verified. |
+| BUG-012 | PARTIAL | `ci.yml` runs fmt, clippy, tests, build and frontend tests on PR and push. Dependency and licence audit (F01.05) missing. |
+| BUG-013 | PARTIAL | `Cargo.toml` and `tauri.conf.json` agree on 1.5.0. No automatic version check. |
+| BUG-014 | PARTIAL | [#68](https://github.com/croquete1/obdium/pull/68), [#198](https://github.com/croquete1/obdium/pull/198) and [#215](https://github.com/croquete1/obdium/pull/215): listeners registered once per window and disconnects bound to the session generation. The 100-cycle test is outstanding. |
+| BUG-015 | PARTIAL | [#4](https://github.com/croquete1/obdium/pull/4), [#214](https://github.com/croquete1/obdium/pull/214), [#341](https://github.com/croquete1/obdium/pull/341) and [#342](https://github.com/croquete1/obdium/pull/342): deadlines and cancellation on serial write and setup. Physical validation pending. |
+| BUG-016 | PARTIAL | [#197](https://github.com/croquete1/obdium/pull/197) removes the 01→02 redirect. Explicit per-frame, per-ECU Mode 02 remains in F04.03. |
+| BUG-017 | RESOLVED (scope) | [#48](https://github.com/croquete1/obdium/pull/48): writes limited to `$APPDATA/dtc_log.json` and user-selected files; no removal. |
+| BUG-018 | INTEGRATED | [#173](https://github.com/croquete1/obdium/pull/173): append-only JSON Lines recording. Long-session performance unmeasured. |
+| BUG-019 | INTEGRATED | [#170](https://github.com/croquete1/obdium/pull/170) and [#173](https://github.com/croquete1/obdium/pull/173): no panic, atomic writes and corrupted recordings preserved. |
+| BUG-020 | PARTIAL | `ReplayMode::OrderedByRequest` gives deterministic replay ([#133](https://github.com/croquete1/obdium/pull/133)); random choice is kept as a separate demo mode (`ReplayMode::RandomDemo`). Virtual time and seek outstanding. |
+| BUG-021 | OPEN | The vPIC database still needs ~1.45 GB uncompressed. |
+| BUG-022 | PARTIAL | `prepare_vpic_database` leaves no partial database. Database hash and version unchecked. |
+| BUG-023 | RESOLVED | An explicit DTC read is no longer skipped on the PID 0101 count; an invalid count is an error, not zero (tests in `obd.rs`). |
+| BUG-024 | OPEN | Depends on hardware validation (#42). |
+| BUG-025 | PARTIAL | Typed readiness presentation (`frontend/tests/readiness-state.test.mjs`); diesel unvalidated. |
+| BUG-026 | PARTIAL | The Tauri app resolves resources and data through `RuntimePaths` ([#112](https://github.com/croquete1/obdium/pull/112)). `OBD::new()` without `RuntimePaths` still falls back to `./data/` (`lib.rs`). An installed test with an arbitrary working directory is outstanding. |
+| BUG-027 | RESOLVED | `get_vin_checked` has no `expect` on external replies. |
+| BUG-028 | OPEN | — |
+| BUG-029 | OPEN | — |
+| BUG-030 | PARTIAL | `docs/compatibility.md` exists; full manual outstanding. |
+
 ## 5. Incremental target architecture
 
 ```text
@@ -139,7 +176,7 @@ Possible Rust workspace: `obd-core`, `obd-protocols`, `obd-transport`, `obd-diag
 
 ## 6. Operational roadmap
 
-**States** TODO / IN_PROGRESS / REVIEW / BLOCKED / DONE. Items start at TODO. P0 comes first, P1 follows a reliable engine and P2 covers extensions. Closure requires acceptance criteria, a PR and evidence. Use stable IDs for issues and observe phase dependencies.
+**States** TODO / IN_PROGRESS / REVIEW / BLOCKED / DONE. Unchecked boxes do not mean no work: partial progress is in each item's notes, in the bug status (section 4) and in the [delivery records](progress/). P0 comes first, P1 follows a reliable engine and P2 covers extensions. Closure requires acceptance criteria, a PR and evidence. Use stable IDs for issues and observe phase dependencies.
 
 ### Caruspex — priorities and acceptance criteria
 
@@ -149,7 +186,7 @@ Possible Rust workspace: `obd-core`, `obd-protocols`, `obd-transport`, `obd-diag
 
 - Individually verified MIT code and tests may be considered with notices and licence intact. Prefer original synthetic cases and independent validation.
 - Assess OBDb and CC BY-SA 4.0 adaptations separately, including attribution, change notices and share-alike obligations. Check each OVMS, evDash, opendbc and DBC contribution, DTC text, translation, font, image and OEM datum. Inclusion remains **BLOCKED** until rights and obligations are resolved. Use original alternatives where necessary.
-- Reconcile data and decoders with [#13](https://github.com/croquete1/obdium/pull/13) and discovery with [#161](https://github.com/croquete1/obdium/issues/161) and [#162](https://github.com/croquete1/obdium/pull/162). F14–F21 remain proposals. F23 is in progress. Check the integrated diff before claiming gaps. PR references indicate overlap without implying acceptance.
+- Reconcile data and decoders with [#13](https://github.com/croquete1/obdium/pull/13) and discovery with [#161](https://github.com/croquete1/obdium/issues/161) and [#162](https://github.com/croquete1/obdium/pull/162). #13 was merged on 24/12/2026 with passive DBC decoding only; F14–F21 are not in the roadmap. F23 is in progress. Check the integrated diff before claiming gaps. PR references indicate overlap without implying acceptance.
 
 #### P0 — establish reliability before optimising
 
@@ -354,7 +391,7 @@ On December 25, [reconciliation of 50 of 51 PRs](progress/2026-12-25-slint-integ
 
 **IN_PROGRESS** · F22.05–06 · Slint displays [DTCs and readiness by ECU](progress/2026-12-25-slint-integration.md#dtcs-and-readiness-by-ecu) in complete CAN recordings. Live readiness also identifies each monitor’s ECU and shows the original bytes in the summary.
 
-Prioritise F01 and F22 while keeping Tauri operational. F14–F21 remain proposals in [#13](https://github.com/croquete1/obdium/pull/13). The F23 plan was merged in [#162](https://github.com/croquete1/obdium/pull/162).
+Prioritise F01 and F22 while keeping Tauri operational. F14–F21 were not adopted: [#13](https://github.com/croquete1/obdium/pull/13) was merged with passive DBC decoding. The F23 plan was merged in [#162](https://github.com/croquete1/obdium/pull/162).
 
 | Scope | Gate |
 | --- | --- |
@@ -377,9 +414,9 @@ Prioritise F01 and F22 while keeping Tauri operational. F14–F21 remain proposa
 - [ ] F23.07 Optional local cache per vehicle and ECU with session revalidation, invalidation and privacy.
 - [ ] F23.08 End-to-end acceptance with fake transport, replay, native Windows/Linux tests and an authorised hardware matrix.
 
-**Acceptance** — Demonstrate the integrated flow from connection through fallback, partial failures, absence of unauthorised commands, stale cache and replaced sessions. Preserve every AGENTS.md gate. Prioritise generic diagnosis and Slint integration. Reuse F03/F04/F05/F07/F09/F10/F22 and F14–F21 as their respective work is accepted (PR #13 remains frozen). Avoid duplicating parsers, orchestrators or active work. Sensitive operations remain in F11/F22.07.
+**Acceptance** — Demonstrate the integrated flow from connection through fallback, partial failures, absence of unauthorised commands, stale cache and replaced sessions. Preserve every AGENTS.md gate. Prioritise generic diagnosis and Slint integration. Reuse F03/F04/F05/F07/F09/F10/F22 as their respective work is accepted. Avoid duplicating parsers, orchestrators or active work. Sensitive operations remain in F11/F22.07.
 
-**Evidence on 09/12/2026** — IN_PROGRESS, partial, no completed items. Passing CI alone cannot establish acceptance. Unless marked as merged into main, these PRs were drafts without independent review.
+**Evidence on 09/12/2026** — IN_PROGRESS, partial, no completed items. Passing CI alone cannot establish acceptance. These PRs were drafts on that date. Since then #166 (19/12), #13, #167, #168 and #165 (24/12) have been merged.
 
 | Item | Implementation | Integration | Simulated validation | Physical validation |
 | --- | --- | --- | --- | --- |
