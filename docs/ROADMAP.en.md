@@ -136,7 +136,7 @@ Checked against `main` `070336a5` and merged PRs. PARTIAL and INTEGRATED do not 
 | BUG-006 | PARTIAL | [#169](https://github.com/croquete1/obdium/pull/169) removes the `get_component` panic. Categorical consumers (`as u8`) still to migrate to `checked_pid_data`. |
 | BUG-007 | PARTIAL | `mid.rs` has no `todo!()`. Slint Mode 06 presentation is IN_PROGRESS (F05.04). |
 | BUG-008 | PARTIAL | Tauri 2 schema and active CSP ([#217](https://github.com/croquete1/obdium/pull/217)). Chart cleanup and Windows/Linux WebView validation outstanding. |
-| BUG-009 | OPEN | No validated Bluetooth/TCP abstraction. |
+| BUG-009 | OPEN | Only the DoIP-over-TCP prototype exists (`doip.rs`); no validated Bluetooth or TCP/ELM transport. |
 | BUG-010 | PARTIAL | [#200](https://github.com/croquete1/obdium/pull/200) ends loops of stale sessions; [#202](https://github.com/croquete1/obdium/pull/202) moves blocking I/O off the async executor; [#203](https://github.com/croquete1/obdium/pull/203) uses one polling scheduler per session; [#204](https://github.com/croquete1/obdium/pull/204) coalesces repeated read requests. The `PAUSE_OBD_COUNT` + 50 ms wait coordination is **BLOCKED** pending a bench test (owner decision, 25/12/2026). |
 | BUG-011 | PARTIAL | `publish.yml` uses current SHA-pinned actions. No release candidate published and verified. |
 | BUG-012 | PARTIAL | `ci.yml` runs fmt, clippy, tests, build and frontend tests on PR and push. Dependency and licence audit (F01.05) missing. |
@@ -147,13 +147,13 @@ Checked against `main` `070336a5` and merged PRs. PARTIAL and INTEGRATED do not 
 | BUG-017 | RESOLVED (scope) | [#48](https://github.com/croquete1/obdium/pull/48): writes limited to `$APPDATA/dtc_log.json` and user-selected files; no removal. |
 | BUG-018 | INTEGRATED | [#173](https://github.com/croquete1/obdium/pull/173): append-only JSON Lines recording. Long-session performance unmeasured. |
 | BUG-019 | INTEGRATED | [#170](https://github.com/croquete1/obdium/pull/170) and [#173](https://github.com/croquete1/obdium/pull/173): no panic, atomic writes and corrupted recordings preserved. |
-| BUG-020 | PARTIAL | Deterministic chronological replay in Slint ([#133](https://github.com/croquete1/obdium/pull/133)). Legacy replay still picks responses at random (`replay.rs`). |
+| BUG-020 | PARTIAL | `ReplayMode::OrderedByRequest` gives deterministic replay ([#133](https://github.com/croquete1/obdium/pull/133)); random choice is kept as a separate demo mode (`ReplayMode::RandomDemo`). Virtual time and seek outstanding. |
 | BUG-021 | OPEN | The vPIC database still needs ~1.45 GB uncompressed. |
 | BUG-022 | PARTIAL | `prepare_vpic_database` leaves no partial database. Database hash and version unchecked. |
 | BUG-023 | RESOLVED | An explicit DTC read is no longer skipped on the PID 0101 count; an invalid count is an error, not zero (tests in `obd.rs`). |
 | BUG-024 | OPEN | Depends on hardware validation (#42). |
 | BUG-025 | PARTIAL | Typed readiness presentation (`frontend/tests/readiness-state.test.mjs`); diesel unvalidated. |
-| BUG-026 | OPEN | `lib.rs` still uses relative `./data/` paths for the DTC and Mode 22 databases. |
+| BUG-026 | PARTIAL | The Tauri app resolves resources and data through `RuntimePaths` ([#112](https://github.com/croquete1/obdium/pull/112)). `OBD::new()` without `RuntimePaths` still falls back to `./data/` (`lib.rs`). An installed test with an arbitrary working directory is outstanding. |
 | BUG-027 | RESOLVED | `get_vin_checked` has no `expect` on external replies. |
 | BUG-028 | OPEN | — |
 | BUG-029 | OPEN | — |
