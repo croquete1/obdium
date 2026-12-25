@@ -1,5 +1,6 @@
 mod console;
 mod diagnostic_view;
+mod display_preferences;
 mod monitor;
 mod oem_profiles;
 mod ports;
@@ -355,6 +356,7 @@ fn verify_bundled_translation(
     // Exercise the selector callback with persistence disabled in smoke mode.
     ui.invoke_select_language(language.index());
     console::verify_window(ui, language)?;
+    display_preferences::verify_window(ui, language)?;
     let (reading, warning) = match language {
         UiLanguage::PortuguesePortugal => ("-2,50", "Comprimento da resposta não verificado"),
         UiLanguage::English => ("-2.50", "Response length not verified"),
@@ -697,7 +699,7 @@ fn smoke_intake_replay() -> io::Result<ReplayRow> {
 }
 
 fn verify_recorded_units(ui: &PreviewWindow, language: UiLanguage) -> io::Result<()> {
-    use obdium::scalar::Unit;
+    use preferences::display_units::DisplayUnits;
     let entries: Vec<recording::RecordingEntry> = serde_json::from_str(
         r#"[
         {"request":"020D01","request_type":"Arbitrary","response":"7E8 04 42 0D 01 64"},
@@ -727,8 +729,9 @@ fn verify_recorded_units(ui: &PreviewWindow, language: UiLanguage) -> io::Result
         ),
     };
     let replay = smoke_intake_replay()?;
-    let mut preferences = UnitPreferences::default();
-    preferences.set_speed(Unit::MilesPerHour);
+    let preferences = DisplayUnits::from_indices(2, 0)
+        .ok_or_else(|| io::Error::other("Invalid speed selection"))?
+        .apply(UnitPreferences::default());
     apply_recorded_units(ui, preferences);
     if limited
         || !ui.invoke_recorded_frame_text(speed.clone()).ends_with(mph)
@@ -738,7 +741,9 @@ fn verify_recorded_units(ui: &PreviewWindow, language: UiLanguage) -> io::Result
     {
         return Err(io::Error::other("Recorded speed preference failed"));
     }
-    preferences.set_temp(Unit::Fahrenheit);
+    let preferences = DisplayUnits::from_indices(2, 2)
+        .ok_or_else(|| io::Error::other("Invalid temperature selection"))?
+        .apply(UnitPreferences::default());
     apply_recorded_units(ui, preferences);
     if !ui
         .invoke_recorded_frame_text(temperature.clone())
@@ -773,6 +778,7 @@ fn verify_preference_translations(ui: &PreviewWindow) -> io::Result<()> {
         save_dtcs: true,
         auto_connect: true,
         speed: "mph".into(),
+        torque: "Nm".into(),
         pressure: "PSI".into(),
         ..Default::default()
     });
@@ -790,7 +796,7 @@ fn verify_preference_translations(ui: &PreviewWindow) -> io::Result<()> {
     ] {
         apply_ui_language(ui, language).map_err(io::Error::other)?;
         let text = ui.get_preferences_detail();
-        if ![diagnostics, safety, "mph", "PSI"]
+        if ![diagnostics, safety, "mph", "PSI", "N·m"]
             .iter()
             .all(|part| text.contains(*part))
         {
@@ -3412,50 +3418,36 @@ fn render_preferences(
     ui: &PreviewWindow,
     store: Option<&PreferencesStore>,
     allow_import: bool,
-    unit_preferences: &Cell<UnitPreferences>,
+    unit_preferences: &display_preferences::State,
 ) {
-    let Some(store) = store else {
-        unit_preferences.set(UnitPreferences::default());
-        apply_recorded_units(ui, unit_preferences.get());
-        ui.set_preferences_import_available(false);
-        ui.set_preferences_backup_available(false);
-        ui.set_preferences_status_key(UiStatus::PreferencesStorageUnavailable);
-        ui.set_preference_summary(PreferenceSummary::default());
-        return;
+    ui.set_preferences_import_available(allow_import && store.is_some());
+    ui.set_preferences_backup_available(
+        store.is_some_and(|store| store.backup_available().unwrap_or(false)),
+    );
+    let snapshot = match store {
+        Some(store) => store.load(),
+        None => Err(PreferencesError::StorageUnavailable),
     };
-
-    ui.set_preferences_import_available(allow_import);
-    ui.set_preferences_backup_available(store.backup_available().unwrap_or(false));
-    let (status, detail) = match store.load() {
-        Ok(Some(preferences)) => {
-            unit_preferences.set(preferences.native_unit_preferences());
-            (UiStatus::PreferencesSnapshotLoaded, preferences.summary())
-        }
-        Ok(None) => {
-            unit_preferences.set(UnitPreferences::default());
-            (
-                UiStatus::PreferencesSnapshotMissing,
-                PreferenceSummary::default(),
-            )
-        }
-        Err(PreferencesError::CorruptSavedState) => {
-            unit_preferences.set(UnitPreferences::default());
-            (
-                UiStatus::PreferencesSnapshotCorrupt,
-                PreferenceSummary::default(),
-            )
-        }
-        Err(_) => {
-            unit_preferences.set(UnitPreferences::default());
-            (
-                UiStatus::PreferencesReadFailed,
-                PreferenceSummary::default(),
-            )
-        }
+    let (status, detail, inherited) = match snapshot {
+        Ok(Some(preferences)) => (
+            UiStatus::PreferencesSnapshotLoaded,
+            preferences.summary(),
+            preferences.native_unit_preferences(),
+        ),
+        Ok(None) => (
+            UiStatus::PreferencesSnapshotMissing,
+            PreferenceSummary::default(),
+            UnitPreferences::default(),
+        ),
+        Err(error) => (
+            preferences_error_status(error),
+            PreferenceSummary::default(),
+            UnitPreferences::default(),
+        ),
     };
     ui.set_preferences_status_key(status);
-    apply_recorded_units(ui, unit_preferences.get());
     ui.set_preference_summary(detail);
+    unit_preferences.load(ui, store, inherited);
 }
 
 fn preferences_error_status(error: PreferencesError) -> UiStatus {
@@ -5141,7 +5133,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let active_language = Rc::new(Cell::new(active_at_start));
     ui.set_language_status_key(startup_status.unwrap_or(UiStatus::None));
-    let unit_preferences = Rc::new(Cell::new(UnitPreferences::default()));
+    let unit_preferences = Rc::new(display_preferences::State::default());
+    display_preferences::configure(&ui, &preferences_store, &unit_preferences);
     render_preferences(
         &ui,
         preferences_store.as_ref().as_ref(),
@@ -6364,7 +6357,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         let scan_age_due = vehicle_scan.borrow().report().updated_at.is_some()
             && now.saturating_duration_since(last_scan_refresh) >= Duration::from_secs(1);
-        if scan_advanced || scan_age_due {
+        let units_changed = timer_unit_preferences.take_changed();
+        if scan_advanced
+            || scan_age_due
+            || (units_changed && vehicle_scan.borrow().report().updated_at.is_some())
+        {
             render_vehicle_scan(
                 &ui,
                 &vehicle_scan.borrow(),
@@ -6374,7 +6371,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
             last_scan_refresh = now;
         }
-        if native_changed || scan_advanced || scan_changed || age_refresh_due {
+        if native_changed || scan_advanced || scan_changed || age_refresh_due || units_changed {
             let session = timer_native.borrow();
             let inventory = timer_inventory.borrow();
             render_native_session(

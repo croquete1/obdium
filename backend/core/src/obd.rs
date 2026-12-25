@@ -11,17 +11,20 @@ use std::time::{Duration, Instant};
 use thiserror::Error;
 
 use crate::cmd::Command;
-use crate::pid_support::Pid00Inventory;
+use crate::isotp::CanId;
+use crate::pid_support::{EcuSource, Pid00Inventory};
 use crate::protocol::{
     confirm_automatic_probe, confirm_legacy_probe, correlate_can_probes, has_supported_probe_reply,
     parse_can_probes, parse_reported_protocol, validate_selection_ack, CanProbe, LegacyProbe,
-    ObdProtocol, ProtocolEvidence, ProtocolSelection, ReportedProtocol,
+    ObdProtocol, ProtocolEvidence, ProtocolSelection, ReportedProtocol, CAN_11_RESPONSE_IDS,
+    CAN_29_RESPONSE_IDS,
 };
 use crate::replay::ReplaySnapshotState;
 use crate::response::Response;
 use crate::runtime_paths::RuntimePaths;
 use crate::scalar::{Scalar, Unit, UnitPreferences};
 use crate::vin::VIN;
+use crate::vin_transaction::{decode_vin_payload, parse_vin_replies, VinTransactionError};
 use crate::MODE22_PIDS_DB_PATH;
 
 #[derive(Debug)]
@@ -118,6 +121,11 @@ pub enum Error {
     AdapterFeedbackError,
     #[error("Adapter reported an interrupted operation")]
     AdapterStopped,
+
+    #[error("VIN reading requires a supported CAN protocol")]
+    UnsupportedVinProtocol,
+    #[error("ECU {ecu:?} returned a negative Mode 09 response: {code:#04x}")]
+    VinNegativeResponse { ecu: EcuSource, code: u8 },
 
     #[error("Failed to initialize connection via adapter sending command: {0}")]
     InitFailedSendingCommand(String),
@@ -1331,102 +1339,67 @@ impl OBD {
         Ok(response)
     }
 
-    fn read_iso_tp_response_checked(&mut self) -> Result<Vec<String>, Error> {
-        // Reference table.
-        // Example response that may have multiple frames:
-        // (PID 0902 response):
-        // 7E8 10 14 49 02 01 4D 41 54 - Frame 1
-        // 7E8 21 34 30 33 30 39 36 42 - Frame 2
-        // 7E8 22 4E 4C 30 30 30 30 30 - Frame 3
-        //
-        // 10 - First frame indicator ISO-TP
-        // 14 - Total number of data bytes (20)
-        // 49 - 4 + 09
-        // 02 - response to 02 pid
-        // 01 - record 01.
-        // 4D 41 54 - payload starts
-        // 21 - 1st consecutive frame
-        // 22 - 2nd consecutive frame
-
-        // Payload. Array of hex characters
-        // (e.g ["4D", "41" ...])
-        let mut payload = Vec::new();
-
-        // Parsing
-        let raw = self.read_until(b'>')?;
-        let mut response = diagnostic_reply_data(&raw)?.into_owned();
-
-        let ecu_names = OBD::extract_ecu_names(&response);
-        OBD::strip_ecu_names(&mut response, ecu_names.as_slice());
-
-        let stack_frames: Vec<&str> = response
-            .split(['\r', '\n'])
-            .filter(|l| !l.trim().is_empty())
-            .collect();
-
-        // Parse each stack frame
-
-        for frame in stack_frames {
-            let clean = frame.trim();
-            let bytes: Vec<&str> = clean.split_whitespace().collect();
-            if bytes.len() < 2 {
-                continue;
-            }
-
-            let pci = match u8::from_str_radix(bytes[0], 16) {
-                Ok(b) => b,
-                Err(_) => continue,
-            };
-
-            let frame_type = pci >> 4;
-
-            match frame_type {
-                0x0 => {
-                    // single frame
-                    let length = (pci & 0x0F) as usize;
-                    if bytes.len() >= 2 + length {
-                        payload.extend(bytes[2..2 + length].iter().map(|&s| s.to_string()));
-                    }
-                }
-                // first frame
-                0x1 if bytes.len() >= 4 => {
-                    payload.extend(bytes[4..].iter().map(|&s| s.to_string()));
-                }
-                // consecutive frame
-                0x2 if !bytes.is_empty() => {
-                    payload.extend(bytes[1..].iter().map(|&s| s.to_string()));
-                }
-                _ => {}
-            }
-        }
-        Ok(payload)
-    }
-
     /// Compatibility wrapper. Use get_vin_checked to distinguish diagnostic failures.
     pub fn get_vin(&mut self) -> Option<VIN> {
         self.get_vin_checked().ok()
     }
 
-    /// Preserve transport errors and reject invalid VIN bytes without panicking.
-    /// Full per-ECU ISO-TP reassembly validation is tracked separately.
+    /// Legacy single-VIN projection. Require one complete, addressed reply.
+    /// Use the native per-ECU reader when several responders are expected.
     pub fn get_vin_checked(&mut self) -> Result<VIN, Error> {
+        self.ensure_active()?;
+        let selection = ProtocolSelection::try_from(self.protocol)
+            .map_err(|_| Error::InvalidProtocol(self.protocol))?;
+        let inventory = self.current_pid00();
+        let protocol = match selection {
+            ProtocolSelection::Manual(protocol) => Some(protocol),
+            ProtocolSelection::Automatic => inventory.map(Pid00Inventory::protocol),
+        };
+        let expected_width = match protocol {
+            Some(protocol) => {
+                let (bits, _) = protocol
+                    .can_parameters()
+                    .ok_or(Error::UnsupportedVinProtocol)?;
+                Some(bits)
+            }
+            None => None,
+        };
+        // Sending invalidates the probe. Retain its sources only for this request.
+        let expected_sources = inventory.map(|probe| {
+            probe
+                .ecus()
+                .iter()
+                .map(|ecu| ecu.source())
+                .collect::<Vec<_>>()
+        });
+
         self.send_command(&mut Command::new_pid(b"0902"))?;
-        let payload = self.read_iso_tp_response_checked()?;
-
-        let mut vin = String::new();
-        for byte in payload.iter().skip(1) {
-            if byte.len() != 2 {
-                return Err(Error::InvalidResponse);
-            }
-            let value = u8::from_str_radix(byte, 16).map_err(|_| Error::InvalidResponse)?;
-            if !(value.is_ascii_digit()
-                || (value.is_ascii_uppercase() && !matches!(value, b'I' | b'O' | b'Q')))
-            {
-                return Err(Error::InvalidResponse);
-            }
-            vin.push(char::from(value));
+        let raw = self.read_until(b'>')?;
+        let data = diagnostic_reply_data(&raw)?;
+        let replies = parse_vin_replies(&data, expected_width == Some(29))
+            .map_err(|_| Error::InvalidResponse)?;
+        let [reply] = replies.as_slice() else {
+            return Err(Error::InvalidResponse);
+        };
+        let actual_width = match reply.ecu {
+            CanId::Standard(id) if CAN_11_RESPONSE_IDS.contains(&u32::from(id)) => 11,
+            CanId::Extended(id) if CAN_29_RESPONSE_IDS.contains(&id) => 29,
+            _ => return Err(Error::InvalidResponse),
+        };
+        let source = EcuSource::from(reply.ecu);
+        if expected_width.is_some_and(|bits| bits != actual_width)
+            || expected_sources.is_some_and(|sources| !sources.contains(&source))
+        {
+            return Err(Error::InvalidResponse);
         }
+        let vin = decode_vin_payload(source, &reply.payload).map_err(|error| match error {
+            VinTransactionError::NegativeResponse { ecu, code } => {
+                Error::VinNegativeResponse { ecu, code }
+            }
+            _ => Error::InvalidResponse,
+        })?;
 
+        let vin = vin.into_string();
         let result = if let Some(paths) = &self.runtime_paths {
             VIN::new_with_database_path(vin, paths.vpic_database())
         } else {
@@ -2150,12 +2123,18 @@ mod serial_prompt_tests {
         }
     }
 
-    fn fixture_obd(state: FixtureState) -> (OBD, Arc<Mutex<FixtureState>>) {
+    fn attach_fixture_port(obd: &mut OBD, state: FixtureState) -> Arc<Mutex<FixtureState>> {
+        assert!(!obd.is_connected());
         let state = Arc::new(Mutex::new(state));
-        let mut obd = OBD::new();
         obd.connection = Some(Box::new(FixturePort {
             state: Arc::clone(&state),
         }));
+        state
+    }
+
+    fn fixture_obd(state: FixtureState) -> (OBD, Arc<Mutex<FixtureState>>) {
+        let mut obd = OBD::new();
+        let state = attach_fixture_port(&mut obd, state);
         (obd, state)
     }
 
@@ -2167,6 +2146,24 @@ mod serial_prompt_tests {
             b"OK\r>".to_vec(),
             selection_reply.to_vec(),
         ])
+    }
+
+    impl OBD {
+        /// Initialize a fresh simulated adapter on the existing engine.
+        pub(crate) fn attach_scripted_port(&mut self, replies: &[&[u8]]) -> impl Fn() -> Vec<u8> {
+            let mut scripted_replies = initialization_replies(b"OK\r>");
+            scripted_replies.extend(replies.iter().map(|reply| reply.to_vec()));
+            let state = attach_fixture_port(
+                self,
+                FixtureState {
+                    scripted_replies,
+                    ..Default::default()
+                },
+            );
+            self.initialize_protocol(ProtocolSelection::Automatic, 0)
+                .unwrap();
+            move || state.lock().unwrap().written.clone()
+        }
     }
 
     #[test]
@@ -4926,13 +4923,220 @@ mod serial_prompt_tests {
         assert_eq!(state.lock().unwrap().written, b"0902\r");
     }
 
+    const SYNTHETIC_VIN_REPLY: &str =
+        "7E8 10 14 49 02 01 41 42 43\r7E8 21 44 45 46 47 48 4A 4B\r7E8 22 4C 4D 4E 50 52 53 54\r>";
+
     #[test]
-    fn checked_vin_accepts_complete_synthetic_ascii_payload() {
-        let reply = b"7E8 10 14 49 02 01 41 42 43\r7E8 21 44 45 46 47 48 4A 4B\r7E8 22 4C 4D 4E 50 52 53 54\r>";
+    fn checked_vin_rejects_mixed_sources_and_invalid_frames() {
+        for (case, raw) in [
+            (
+                "foreign continuation",
+                SYNTHETIC_VIN_REPLY
+                    .replace('\r', "\r\n")
+                    .replace("7E8 21", "7E9 21"),
+            ),
+            (
+                "wrong sequence",
+                SYNTHETIC_VIN_REPLY.replace("7E8 21", "7E8 23"),
+            ),
+            (
+                "repeated sequence",
+                SYNTHETIC_VIN_REPLY.replace("7E8 22", "7E8 21"),
+            ),
+            (
+                "short declaration",
+                SYNTHETIC_VIN_REPLY.replace("10 14", "10 13"),
+            ),
+            (
+                "long declaration",
+                SYNTHETIC_VIN_REPLY.replace("10 14", "10 15"),
+            ),
+            (
+                "other service",
+                SYNTHETIC_VIN_REPLY.replace("49 02", "41 02"),
+            ),
+            ("other PID", SYNTHETIC_VIN_REPLY.replace("49 02", "49 04")),
+            (
+                "other record",
+                SYNTHETIC_VIN_REPLY.replace("02 01", "02 02"),
+            ),
+            ("request address", SYNTHETIC_VIN_REPLY.replace("7E8", "7E0")),
+            ("unaddressed", SYNTHETIC_VIN_REPLY.replace("7E8 ", "")),
+            ("stray input", format!("00\r{SYNTHETIC_VIN_REPLY}")),
+            ("truncated", SYNTHETIC_VIN_REPLY.replace(" 54\r>", "\r>")),
+            (
+                "two responders",
+                format!(
+                    "{}{}",
+                    SYNTHETIC_VIN_REPLY.trim_end_matches('>'),
+                    SYNTHETIC_VIN_REPLY.replace("7E8", "7E9")
+                ),
+            ),
+        ] {
+            let (mut obd, state) = single_reply_obd(raw.as_bytes());
+            assert!(
+                matches!(obd.get_vin_checked(), Err(Error::InvalidResponse)),
+                "{case}"
+            );
+            assert!(obd.is_connected());
+            assert_eq!(state.lock().unwrap().written, b"0902\r");
+        }
+    }
+
+    #[test]
+    fn checked_vin_correlates_can_width_with_selection() {
+        for (protocol, header, valid) in [
+            (0, "18DAF110", true),
+            (0, "18 DA F1 10", false),
+            (7, "18 DA F1 10", true),
+            (9, "18 DA F1 10", true),
+            (6, "18 DA F1 10", false),
+            (6, "7E8", true),
+            (7, "18DAF110", true),
+            (8, "7EF", true),
+            (9, "18DAF111", true),
+            (6, "18DAF110", false),
+            (9, "7E8", false),
+            (7, "18DA10F1", false),
+        ] {
+            let raw = SYNTHETIC_VIN_REPLY.replace("7E8", header);
+            let (mut obd, state) = single_reply_obd(raw.as_bytes());
+            obd.protocol = protocol;
+            let result = obd.get_vin_checked();
+            if valid {
+                assert_eq!(result.unwrap().get_vin(), "ABCDEFGHJKLMNPRST");
+            } else {
+                assert!(matches!(result, Err(Error::InvalidResponse)));
+            }
+            assert_eq!(state.lock().unwrap().written, b"0902\r");
+        }
+    }
+
+    #[test]
+    fn checked_vin_refuses_non_can_before_dispatch() {
+        for protocol in 1..=5 {
+            let (mut obd, state) = single_reply_obd(SYNTHETIC_VIN_REPLY.as_bytes());
+            obd.protocol = protocol;
+            assert!(matches!(
+                obd.get_vin_checked(),
+                Err(Error::UnsupportedVinProtocol)
+            ));
+            assert!(state.lock().unwrap().events.is_empty());
+        }
+    }
+
+    #[test]
+    fn checked_vin_correlates_negative_replies_without_retry() {
+        for code in [0x22, 0x78] {
+            let raw = format!("7E8 03 7F 09 {code:02X}\r>");
+            let (mut obd, state) = single_reply_obd(raw.as_bytes());
+            let result = obd.get_vin_checked();
+            assert!(matches!(
+                result,
+                Err(Error::VinNegativeResponse {
+                    ecu: EcuSource::Can11(0x7E8),
+                    code: actual
+                }) if actual == code
+            ));
+            assert_eq!(state.lock().unwrap().written, b"0902\r");
+        }
+        let (mut obd, _) = single_reply_obd(b"7E8 03 7F 01 22\r>");
+        assert!(matches!(obd.get_vin_checked(), Err(Error::InvalidResponse)));
+    }
+
+    #[test]
+    fn checked_vin_respects_the_current_probe_before_command_invalidation() {
+        for (header, expected) in [("7E8", true), ("7E9", false)] {
+            let (mut obd, state) = pid00_checkpoint_fixture();
+            obd.refresh_current_pid00().unwrap();
+            state
+                .lock()
+                .unwrap()
+                .scripted_replies
+                .push_back(SYNTHETIC_VIN_REPLY.replace("7E8", header).into_bytes());
+            let result = obd.get_vin_checked();
+            if expected {
+                assert_eq!(result.unwrap().get_vin(), "ABCDEFGHJKLMNPRST");
+            } else {
+                assert!(matches!(result, Err(Error::InvalidResponse)));
+            }
+            assert!(obd.current_pid00().is_none());
+            assert_eq!(state.lock().unwrap().written, b"0100\rAT DPN\r0902\r");
+        }
+    }
+
+    #[test]
+    fn checked_vin_isolates_one_hundred_simulated_connections() {
+        let mut obd = OBD::new();
+        for cycle in 0..100 {
+            let (header, report, vin) = if cycle % 2 == 0 {
+                ("7E8", "A6", "ABCDEFGHJKLMNPRST")
+            } else if cycle % 8 < 4 {
+                ("18 DA F1 10", "A9", "BBCDEFGHJKLMNPRST")
+            } else {
+                ("18DAF110", "A9", "BBCDEFGHJKLMNPRST")
+            };
+            let mut replies = initialization_replies(b"OK\r>");
+            replies.push_back(format!("{header} 06 41 00 80 00 00 00\r>").into_bytes());
+            replies.push_back(format!("{report}\r>").into_bytes());
+            let mut response = SYNTHETIC_VIN_REPLY.replace("7E8", header);
+            if cycle % 2 != 0 {
+                response = response.replace("01 41", "01 42");
+            }
+            if cycle % 4 >= 2 {
+                response = response.replace(" 21 ", " 23 ");
+            }
+            replies.push_back(response.into_bytes());
+            let state = attach_fixture_port(
+                &mut obd,
+                FixtureState {
+                    scripted_replies: replies,
+                    ..Default::default()
+                },
+            );
+
+            obd.initialize_protocol(ProtocolSelection::Automatic, 0)
+                .unwrap();
+            obd.refresh_current_pid00().unwrap();
+            let result = obd.get_vin_checked();
+            if cycle % 4 < 2 {
+                assert_eq!(result.unwrap().get_vin(), vin);
+            } else {
+                assert!(matches!(result, Err(Error::InvalidResponse)));
+            }
+            assert_eq!(
+                state.lock().unwrap().written,
+                b"ATZ\rATE0\rATL0\rATH1\rATSP0\r0100\rAT DPN\r0902\r"
+            );
+            assert!(obd.pending_transaction.is_none());
+            assert!(obd.current_pid00().is_none());
+            let generation = obd.session_generation();
+            obd.disconnect();
+            assert_ne!(obd.session_generation(), generation);
+            assert!(!obd.is_connected());
+            assert!(obd.elm_version.is_none());
+            assert_eq!(Arc::strong_count(&state), 1);
+        }
+    }
+
+    #[test]
+    fn checked_vin_keeps_prompt_boundaries_after_a_bad_sequence() {
         let (mut obd, state) = fixture_obd(FixtureState {
-            scripted_replies: VecDeque::from([reply.to_vec()]),
+            scripted_replies: VecDeque::from([
+                SYNTHETIC_VIN_REPLY.replace("7E8 21", "7E8 23").into_bytes(),
+                format!("SEARCHING...\r{SYNTHETIC_VIN_REPLY}").into_bytes(),
+            ]),
             ..Default::default()
         });
+        assert!(obd.get_vin().is_none());
+        assert_eq!(state.lock().unwrap().written, b"0902\r");
+        assert_eq!(obd.get_vin().unwrap().get_vin(), "ABCDEFGHJKLMNPRST");
+        assert_eq!(state.lock().unwrap().written, b"0902\r0902\r");
+    }
+
+    #[test]
+    fn checked_vin_accepts_complete_synthetic_ascii_payload() {
+        let (mut obd, state) = single_reply_obd(SYNTHETIC_VIN_REPLY.as_bytes());
         let vin = obd.get_vin_checked().unwrap();
         assert_eq!(vin.get_vin(), "ABCDEFGHJKLMNPRST");
         assert!(obd.is_connected());

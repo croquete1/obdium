@@ -509,7 +509,7 @@ test("connection listeners revoke pending exports and share one manual and autom
     requestDtcScan: (emit) => requestDtcScan(emit, dtcSession),
     dtcList,
     window: { connected: false, __TAURI__: { path: { BaseDirectory: { AppData: 14 } } } },
-    document: { getElementById(id) {
+    document: { querySelector: () => ({ textContent: "" }), getElementById(id) {
       if (!nodes.has(id)) nodes.set(id, {
         textContent: "", dataset: {}, replaceChildren() {},
         querySelector: () => ({ textContent: "Synthetic protocol" }),
