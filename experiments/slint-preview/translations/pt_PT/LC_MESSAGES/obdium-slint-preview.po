@@ -1288,12 +1288,6 @@ msgstr "relação"
 msgid "mg/stroke"
 msgstr "mg/curso"
 
-msgid "mins"
-msgstr "min"
-
-msgid "Kg/s"
-msgstr "kg/s"
-
 msgid "CAN 11-bit 500 kbit/s"
 msgstr "CAN 11 bits 500 kbit/s"
 
@@ -1567,3 +1561,12 @@ msgstr "Sem ligação ao adaptador. Sessão encerrada. Volte a ligar o adaptador
 
 msgid "Command transmission timed out. Delivery could not be confirmed."
 msgstr "O envio excedeu o tempo limite. Não foi possível confirmar a entrega do comando."
+
+msgid "Operation blocked because a previous command was awaiting a reply."
+msgstr "Operação bloqueada porque ainda se aguardava a resposta a um comando anterior."
+
+msgid "Read blocked because no command was awaiting a reply."
+msgstr "Leitura bloqueada porque nenhum comando aguardava resposta."
+
+msgid "Serial port configuration timed out."
+msgstr "A configuração da porta série excedeu o tempo limite."

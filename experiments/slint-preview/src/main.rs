@@ -428,14 +428,18 @@ fn verify_bundled_translation(
     };
     for (unit, localized) in [
         ("N.m", "N.m"),
+        ("Nm", "N·m"),
+        ("count", "contagem"),
+        ("°", "°"),
+        ("g/s", "g/s"),
         ("ratio", "relação"),
         ("mg/stroke", "mg/curso"),
         ("mins", "min"),
         ("Kg/s", "kg/s"),
     ] {
         let expected_unit = match language {
-            UiLanguage::PortuguesePortugal => localized,
-            UiLanguage::English => unit,
+            UiLanguage::English if matches!(unit, "ratio" | "mg/stroke" | "count") => unit,
+            _ => localized,
         };
         for (kind, suffix) in [
             (OemRowKind::Value, String::new()),
@@ -620,8 +624,10 @@ fn verify_protocol_translations(ui: &PreviewWindow) -> io::Result<()> {
             let expected = match (language, unit) {
                 (UiLanguage::PortuguesePortugal, "ratio") => "relação",
                 (UiLanguage::PortuguesePortugal, "mg/stroke") => "mg/curso",
-                (UiLanguage::PortuguesePortugal, "mins") => "min",
-                (UiLanguage::PortuguesePortugal, "Kg/s") => "kg/s",
+                (UiLanguage::PortuguesePortugal, "count") => "contagem",
+                (_, "Nm") => "N·m",
+                (_, "mins") => "min",
+                (_, "Kg/s") => "kg/s",
                 _ => unit,
             };
             if units.row_data(index + 1).as_deref() != Some(expected) {
@@ -1407,6 +1413,18 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
             "Não foi possível validar a resposta de diagnóstico; resultado descartado.",
         ),
         (
+            UiStatus::NativeFailureReplyPending,
+            "Operação bloqueada porque ainda se aguardava a resposta a um comando anterior.",
+        ),
+        (
+            UiStatus::NativeFailureNoPendingCommand,
+            "Leitura bloqueada porque nenhum comando aguardava resposta.",
+        ),
+        (
+            UiStatus::NativeFailureSerialSetupTimeout,
+            "A configuração da porta série excedeu o tempo limite.",
+        ),
+        (
             UiStatus::NativeFailureCommandWriteTimeout,
             "O envio excedeu o tempo limite. Não foi possível confirmar a entrega do comando.",
         ),
@@ -1523,6 +1541,9 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
             "Diagnostic transport failed; the result was discarded. Disconnecting the adapter session…",
             "Diagnostic transport failed; the result was discarded. Session closed.",
         ),
+        (UiStatus::NativeFailureReplyPending, "Operation blocked because a previous command was awaiting a reply. Disconnecting the adapter session…", "Operation blocked because a previous command was awaiting a reply. Session closed."),
+        (UiStatus::NativeFailureNoPendingCommand, "Read blocked because no command was awaiting a reply. Disconnecting the adapter session…", "Read blocked because no command was awaiting a reply. Session closed."),
+        (UiStatus::NativeFailureSerialSetupTimeout, "Serial port configuration timed out. Disconnecting the adapter session…", "Serial port configuration timed out. Session closed."),
         (
             UiStatus::NativeFailureCommandWriteTimeout,
             "Command transmission timed out. Delivery could not be confirmed. Disconnecting the adapter session…",
@@ -3149,6 +3170,9 @@ fn native_failure_status(failure: DiagnosticSessionFailure) -> (UiStatus, String
             UiStatus::NativeFailureInvalidPayload
         }
         DiagnosticSessionFailure::InvalidResponse => UiStatus::NativeFailureInvalidResponse,
+        DiagnosticSessionFailure::ReplyPending => UiStatus::NativeFailureReplyPending,
+        DiagnosticSessionFailure::NoPendingCommand => UiStatus::NativeFailureNoPendingCommand,
+        DiagnosticSessionFailure::SerialSetupTimeout => UiStatus::NativeFailureSerialSetupTimeout,
         DiagnosticSessionFailure::CommandWriteTimeout => UiStatus::NativeFailureCommandWriteTimeout,
         DiagnosticSessionFailure::TimedOut => UiStatus::NativeFailureTimedOut,
         DiagnosticSessionFailure::WorkerUnavailable => UiStatus::NativeFailureWorkerUnavailable,
@@ -3292,7 +3316,7 @@ fn session_error_status(error: DiagnosticSessionError) -> UiStatus {
     }
 }
 
-const CUSTOM_PID_UNITS: [&str; 26] = [
+const CUSTOM_PID_UNITS: [&str; 29] = [
     "RPM",
     "°C",
     "°F",
@@ -3319,6 +3343,9 @@ const CUSTOM_PID_UNITS: [&str; 26] = [
     "ft",
     "gal/h",
     "ft-lb",
+    "g/s",
+    "°",
+    "count",
 ];
 
 fn custom_pid_unit_at(index: i32) -> Option<&'static str> {
@@ -6489,6 +6516,51 @@ mod core_boundary_tests {
     }
 
     #[test]
+    fn custom_unit_indices_preserve_identifiers_through_definition() {
+        let expected = [
+            "RPM",
+            "°C",
+            "°F",
+            "km/h",
+            "mph",
+            "kPa",
+            "Pa",
+            "V",
+            "%",
+            "ratio",
+            "s",
+            "h",
+            "mins",
+            "km",
+            "m",
+            "mA",
+            "L/h",
+            "Nm",
+            "Kg/s",
+            "ppm",
+            "mg/stroke",
+            "PSI",
+            "mi",
+            "ft",
+            "gal/h",
+            "ft-lb",
+            "g/s",
+            "°",
+            "count",
+        ];
+        for (index, label) in (1..).zip(expected) {
+            let unit = super::custom_pid_unit_at(index).expect("missing selector unit");
+            let definition =
+                super::CustomPidDefinition::new("test", "F40D", 1, "A", unit, "fixture")
+                    .expect("selector unit rejected by core");
+            assert_eq!(definition.unit_label(), label);
+        }
+        for index in [-1, 0, 30, i32::MAX] {
+            assert!(super::custom_pid_unit_at(index).is_none());
+        }
+    }
+
+    #[test]
     fn probe_status_survives_disconnect_without_retry() {
         use obdium::obd::Error;
         for (error, status) in [
@@ -6497,6 +6569,15 @@ mod core_boundary_tests {
             (
                 Error::InvalidResponse,
                 UiStatus::NativeFailureInvalidResponse,
+            ),
+            (Error::ReplyPending, UiStatus::NativeFailureReplyPending),
+            (
+                Error::NoPendingCommand,
+                UiStatus::NativeFailureNoPendingCommand,
+            ),
+            (
+                Error::SerialSetupTimeout,
+                UiStatus::NativeFailureSerialSetupTimeout,
             ),
             (
                 Error::CommandWriteTimeout,

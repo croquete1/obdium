@@ -129,6 +129,9 @@ pub enum DiagnosticSessionFailure {
     },
     InvalidPayload(EcuSource),
     InvalidResponse,
+    ReplyPending,
+    NoPendingCommand,
+    SerialSetupTimeout,
     CommandWriteTimeout,
     TimedOut,
     WorkerUnavailable,
@@ -1027,13 +1030,20 @@ fn read_failure(error: NativeReadError) -> DiagnosticSessionFailure {
         NativeReadError::Transport(AdapterError::InvalidResponse) => {
             DiagnosticSessionFailure::InvalidResponse
         }
+        NativeReadError::Transport(AdapterError::ReplyPending) => {
+            DiagnosticSessionFailure::ReplyPending
+        }
+        NativeReadError::Transport(AdapterError::NoPendingCommand) => {
+            DiagnosticSessionFailure::NoPendingCommand
+        }
+        NativeReadError::Transport(AdapterError::SerialSetupTimeout) => {
+            DiagnosticSessionFailure::SerialSetupTimeout
+        }
         NativeReadError::Transport(AdapterError::CommandWriteTimeout) => {
             DiagnosticSessionFailure::CommandWriteTimeout
         }
         NativeReadError::Transport(
-            AdapterError::SerialSetupTimeout
-            | AdapterError::ReplyIdleTimeout
-            | AdapterError::ReplyDeadlineExceeded,
+            AdapterError::ReplyIdleTimeout | AdapterError::ReplyDeadlineExceeded,
         ) => DiagnosticSessionFailure::TimedOut,
         NativeReadError::Transport(_) => DiagnosticSessionFailure::TransportFailure,
         NativeReadError::UnexpectedSource(source) => {
@@ -1663,8 +1673,16 @@ mod tests {
                 DiagnosticSessionFailure::InvalidResponse,
             ),
             (
+                AdapterError::ReplyPending,
+                DiagnosticSessionFailure::ReplyPending,
+            ),
+            (
+                AdapterError::NoPendingCommand,
+                DiagnosticSessionFailure::NoPendingCommand,
+            ),
+            (
                 AdapterError::SerialSetupTimeout,
-                DiagnosticSessionFailure::TimedOut,
+                DiagnosticSessionFailure::SerialSetupTimeout,
             ),
             (
                 AdapterError::CommandWriteTimeout,
