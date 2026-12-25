@@ -1,9 +1,10 @@
 use crate::{
+    response::PidPayloadError,
     scalar::{Scalar, Unit},
     Command, SensorNumber, OBD,
 };
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum SecondaryAirStatus {
     Status(&'static str),
 }
@@ -21,9 +22,13 @@ impl SecondaryAirStatus {
 }
 
 impl OBD {
-    pub fn secondary_air_status(&mut self) -> SecondaryAirStatus {
-        let response = self.query(Command::new_pid(b"0112"));
-        SecondaryAirStatus::from_u8(response.a_value() as u8)
+    /// PID 01 12, one byte. An absent or malformed reply is an error, never
+    /// a decoded status (BUG-006: a missing byte used to read as zero).
+    pub fn secondary_air_status(&mut self) -> Result<SecondaryAirStatus, PidPayloadError> {
+        let [a] = self
+            .query(Command::new_pid(b"0112"))
+            .checked_pid_data::<1>(&[0x41, 0x12])?;
+        Ok(SecondaryAirStatus::from_u8(a))
     }
 
     pub fn intake_air_temp(&mut self) -> Scalar {

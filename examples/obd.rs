@@ -21,8 +21,9 @@ fn main() -> Result<(), Error> {
     }
 
     // Misc information
-    println!("OBD standard: {}", obd.obd_standards());
-    println!("Auxiliary input status: {}", obd.aux_input_status());
+    // Absent or malformed replies are errors, never a decoded value.
+    println!("OBD standard: {:?}", obd.obd_standards());
+    println!("Auxiliary input status: {:?}", obd.aux_input_status());
     println!("Control module voltage: {}V", obd.control_module_voltage());
     println!(
         "Distance traveled with malfunction indicator lamp: {}km",
