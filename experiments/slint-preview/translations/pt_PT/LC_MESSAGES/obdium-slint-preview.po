@@ -1483,3 +1483,15 @@ msgstr "Pedidos gravados (registo e código). Use os dois últimos algarismos do
 
 msgid "Only the first 32 requests are listed. Later entries can still be inspected."
 msgstr "Só aparecem os primeiros 32 pedidos. Pode consultar os registos seguintes."
+
+msgid "Unsupported scale"
+msgstr "Escala não suportada"
+
+msgid "count"
+msgstr "contagem"
+
+msgid "Value / minimum / maximum ({}) {} / {} / {}"
+msgstr "Valor / mínimo / máximo ({}) {} / {} / {}"
+
+msgid "Minimum exceeds maximum"
+msgstr "O mínimo é superior ao máximo"
