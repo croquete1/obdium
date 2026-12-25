@@ -11,25 +11,41 @@ function boot(raw) {
   const elements = new Map();
   const events = [];
   const saved = [];
+  const visibility = [];
   let start, writes = 0, connections = 0;
   const window = {
     __TAURI__: { event: { emit(name, data) { events.push([name, structuredClone(data)]); } } },
     addEventListener(_type, callback) { start = callback; },
+    dispatchEvent(event) {
+      if (event.type === "vin-privacy-changed") visibility.push(this.hideVin);
+    },
   };
   const saveUnit = runInNewContext(source + '\nsaveUnitPreference;', {
-    window, setTimeout: (callback) => callback(),
+    window, Event, setTimeout: (callback) => callback(),
     connectElm() { connections++; },
     localStorage: { getItem: () => raw, setItem(key, value) { writes++; saved.push([key, JSON.parse(value)]); } },
     document: {
       querySelectorAll: () => [],
       getElementById(id) {
-        if (!elements.has(id)) elements.set(id, { addEventListener() {} });
+        if (!elements.has(id)) elements.set(id, { addEventListener(type, fn) { this[type] = fn; } });
         return elements.get(id);
       },
     },
   });
-  return { window, elements, start, events, saved, saveUnit, writes: () => writes, connections: () => connections };
+  return { window, elements, start, events, saved, saveUnit, visibility, writes: () => writes, connections: () => connections };
 }
+
+test("VIN privacy is applied on load and on each explicit setting change", async () => {
+  const app = boot('{"showPartialVin":true}');
+  await app.start();
+  const toggle = app.elements.get("hide-vin");
+  for (const checked of [false, true]) {
+    await toggle.change({ target: { id: "hide-vin", checked } });
+    assert.equal(app.window.hideVin, checked);
+    assert.equal(app.saved.at(-1)[1].showPartialVin, checked);
+  }
+  assert.deepEqual(app.visibility, [true, false, true]);
+});
 
 test("Tauri settings start with safe defaults after malformed storage", async () => {
   const app = boot('{"autoConnect":true,');

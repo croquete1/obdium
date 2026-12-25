@@ -59,6 +59,11 @@ function readSettings() {
   };
 }
 
+function applyVinPrivacy(hidden) {
+  window.hideVin = hidden;
+  window.dispatchEvent(new Event("vin-privacy-changed"));
+}
+
 function importSettings() {
   const settings = readSettings();
 
@@ -67,7 +72,7 @@ function importSettings() {
     connectElm(baudRate, serialPort, 0);
   }
 
-  window.hideVin = settings.showPartialVin;
+  applyVinPrivacy(settings.showPartialVin);
   window.deleteLogsOnExit = settings.deleteLogsOnExit;
   window.autoCheckCodes = settings.autoCheckCodes;
   window.autoSaveCodes = settings.saveDtcs;
@@ -161,6 +166,7 @@ async function settingChange(event) {
       break;
     case "hide-vin":
       settings.showPartialVin = checked;
+      applyVinPrivacy(checked);
       break;
     case "del-logs":
       settings.deleteLogsOnExit = checked;

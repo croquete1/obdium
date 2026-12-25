@@ -119,28 +119,48 @@ listen("update-card", (event) => {
 });
 
 listen("vehicle-details", (event) => {
-  const vin = document.querySelector(".vin");
-  const makeModel = document.querySelector(".car-model");
+  const details = event?.payload;
+  const sessionId = dtcSession.activeSessionId();
+  if (!window.connected || sessionId === null || details?.sessionId !== sessionId) return;
+  if (currentVehicleVin !== null) return;
+  if (typeof details.vin !== "string" || !/^[A-HJ-NPR-Z0-9]{17}$/.test(details.vin)) return;
+  const validLabel = (label) => typeof label === "string" && label.length <= 256 &&
+    label.trim().length > 0 && !/[\u0000-\u001f\u007f]/.test(label);
+  if (!validLabel(details.make) || !validLabel(details.model)) return;
 
-  if (!hideVin) {
-    vin.textContent = "VIN: " + event.payload.vin.toUpperCase();
-  } else {
-    vin.textContent =
-      "VIN: " + event.payload.vin.toUpperCase().slice(0, 6) + "*".repeat(12);
-  }
-
-  makeModel.textContent = (
-    event.payload.make +
-    " " +
-    event.payload.model
-  ).toUpperCase();
+  currentVehicleVin = details.vin;
+  renderVehicleVin();
+  document.querySelector(".car-model").textContent =
+    (details.make + " " + details.model).toUpperCase();
 });
+
+window.addEventListener("vin-privacy-changed", renderVehicleVin);
 
 const dtcScanButton = document.getElementById("dtc-scan-button");
 dtcScanButton.addEventListener("click", scanCurrentTroubleCodes);
 
 let connectionGeneration = 0;
 let lastPidCatalogSignature = null;
+let currentVehicleVin = null;
+
+function renderVehicleVin() {
+  const vin = document.querySelector(".vin");
+  if (currentVehicleVin === null) {
+    vin.textContent = "VIN: ?????????????????";
+    return;
+  }
+  // Keep the identifier masked until local preferences have loaded.
+  const visible = window.hideVin === false
+    ? currentVehicleVin
+    : currentVehicleVin.slice(0, 6) + "*".repeat(11);
+  vin.textContent = "VIN: " + visible;
+}
+
+function clearVehicleDetails() {
+  currentVehicleVin = null;
+  renderVehicleVin();
+  document.querySelector(".car-model").textContent = "UNAVAILABLE";
+}
 
 function clearPidCatalog() {
   lastPidCatalogSignature = null;
@@ -188,6 +208,7 @@ listen("connection-status", async (event) => {
   const transition = dtcSession.observe(event?.payload);
   if (transition === "ignore" || transition === "duplicate") return;
   cancelDisconnectConfirmation();
+  clearVehicleDetails();
   const protocolDropdown = document.getElementById("protocol-menu");
   const protocolSelected = document.getElementById("protocol-selected");
   const status = document.getElementById("connection-details");
