@@ -93,15 +93,18 @@ pub(crate) struct CustomPidDisplayRow {
     pub kind: CustomPidDisplayKind,
 }
 
+pub(crate) fn payload_text(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .map(|byte| format!("{byte:02X}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 pub(crate) fn custom_pid_display_rows(read: &CustomPidRead) -> Vec<CustomPidDisplayRow> {
     let mut rows = Vec::with_capacity(read.replies.len() + read.missing_sources.len());
     for reply in &read.replies {
-        let payload = reply
-            .payload
-            .iter()
-            .map(|byte| format!("{byte:02X}"))
-            .collect::<Vec<_>>()
-            .join(" ");
+        let payload = payload_text(&reply.payload);
         let mut row = CustomPidDisplayRow {
             source: source_text(reply.source),
             value: String::new(),
@@ -270,7 +273,8 @@ pub(crate) enum LiveDisplayKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct LiveDisplayRow {
+pub(crate) struct LiveDisplayRow<'a> {
+    pub payload: &'a [u8],
     pub source: String,
     pub value: String,
     pub unit: String,
@@ -293,12 +297,13 @@ pub(crate) fn live_pid_index(pid: LivePid) -> i32 {
 pub(crate) fn live_display_rows(
     read: &LiveRead,
     preferences: UnitPreferences,
-) -> Vec<LiveDisplayRow> {
+) -> Vec<LiveDisplayRow<'_>> {
     if read.pid.requires_verified_ecu_scale() {
         return vec![LiveDisplayRow {
             source: String::new(),
             value: String::new(),
             unit: String::new(),
+            payload: &[],
             kind: LiveDisplayKind::UnverifiedScale,
         }];
     }
@@ -310,6 +315,7 @@ pub(crate) fn live_display_rows(
             source: String::new(),
             value: String::new(),
             unit: String::new(),
+            payload: &[],
             kind: LiveDisplayKind::NoValidatedReadings,
         });
     }
@@ -320,6 +326,7 @@ pub(crate) fn live_display_rows(
                 source,
                 value: String::new(),
                 unit: String::new(),
+                payload: &[],
                 kind: LiveDisplayKind::InvalidMeasurement,
             });
             continue;
@@ -330,6 +337,7 @@ pub(crate) fn live_display_rows(
                 source,
                 value: value.value.to_string(),
                 unit: unit.as_str().to_string(),
+                payload: &reading.payload,
                 kind: LiveDisplayKind::Value,
             });
         } else {
@@ -337,6 +345,7 @@ pub(crate) fn live_display_rows(
                 source,
                 value: String::new(),
                 unit: String::new(),
+                payload: &[],
                 kind: LiveDisplayKind::InvalidMeasurement,
             });
         }
@@ -346,6 +355,7 @@ pub(crate) fn live_display_rows(
             source: source_text(source),
             value: String::new(),
             unit: String::new(),
+            payload: &[],
             kind: LiveDisplayKind::NoReply,
         });
     }

@@ -38,15 +38,6 @@ fn recorded_measurement(
     result
 }
 
-fn payload_text(bytes: &[u8]) -> slint::SharedString {
-    bytes
-        .iter()
-        .map(|b| format!("{b:02X}"))
-        .collect::<Vec<_>>()
-        .join(" ")
-        .into()
-}
-
 pub(crate) fn replay_rows(
     pid: obdium::live_data::LivePid,
     read: obdium::replay::RecordedLiveRead,
@@ -89,7 +80,7 @@ pub(crate) fn replay_rows(
             }
             let mut row = ReplayRow {
                 sample: sample.clone(),
-                payload: payload_text(&reply.payload),
+                payload: crate::diagnostic_view::payload_text(&reply.payload).into(),
                 ..Default::default()
             };
             if let Some(id) = reply.source {
@@ -128,7 +119,7 @@ fn decode_frame_rows(
                     pid,
                     &crate::RecordedFrame {
                         source: source_text(can_source(reply.ecu)).into(),
-                        payload: payload_text(&reply.payload),
+                        payload: crate::diagnostic_view::payload_text(&reply.payload).into(),
                         ..row.clone()
                     },
                 )
@@ -139,7 +130,7 @@ fn decode_frame_rows(
         .into_iter()
         .map(|reply| crate::RecordedFrame {
             source: source_text(can_source(reply.ecu)).into(),
-            payload: payload_text(&reply.payload),
+            payload: crate::diagnostic_view::payload_text(&reply.payload).into(),
             code: reply.code.unwrap_or_default().into(),
             ..row.clone()
         })
