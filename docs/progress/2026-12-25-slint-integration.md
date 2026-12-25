@@ -133,3 +133,13 @@ If the adapter reports a fault, Slint identifies the entry and frame, displays t
 Checks on `main` after the changes to MAP and MAF bytes, Mode 01 echoes and ASCII separators, respectively.
 
 [#325 · 2b2fceeb · 4/4](https://github.com/croquete1/obdium/pull/325#issuecomment-8071130233) · [#327 · cf045bca · 6/6](https://github.com/croquete1/obdium/pull/327#issuecomment-8071373127) · [#326 · dac1f22d · 6/6](https://github.com/croquete1/obdium/pull/326#issuecomment-8071565126)
+
+## F03.05 and F22.05–06 · IN_PROGRESS
+
+The selector distinguishes KWP initialisation and spells out CAN rates. The selection summary names the requested protocol. A separate PID 00 row displays the protocol associated with the support reply. The bilingual window smoke checks automatic and nine manual choices, nine synthetic automatic probes, mismatched CAN widths and absent data. These fixtures do not measure bus speed or establish physical compatibility. Legacy live reads remain restricted.
+
+Verified main pushes (six workflows each)
+
+- [#329 · e1ee1d42](https://github.com/croquete1/obdium/pull/329#issuecomment-8072136742)
+- [#330 · ce170e6f](https://github.com/croquete1/obdium/pull/330#issuecomment-8072423033)
+- [#331 · 297a054e](https://github.com/croquete1/obdium/pull/331#issuecomment-8072641114)
