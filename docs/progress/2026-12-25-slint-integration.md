@@ -2,9 +2,9 @@
 
 [Português (Portugal)](2026-12-25-slint-integration.pt-PT.md) · [#29](https://github.com/croquete1/obdium/issues/29) · [ADR-001](../decisions/ADR-001-slint-migration.md)
 
-**IN_PROGRESS** at [b9f23707](https://github.com/croquete1/obdium/commit/b9f2370795418e09a8bbf7e97ef43bab6fed21cd). Of the 51 PRs in the December 24 queue, 25 merged directly into `main`, 24 via the integration branch and the changes from [#186](https://github.com/croquete1/obdium/pull/186) landed through [#286](https://github.com/croquete1/obdium/pull/286). All six files match. The original remains separate. Reconciliation PRs do not increase the count.
+**IN_PROGRESS** at [b9f23707](https://github.com/croquete1/obdium/commit/b9f2370795418e09a8bbf7e97ef43bab6fed21cd). Of the 51 PRs in the December 24 queue, 25 merged directly into `main`, 24 via the integration branch and the changes from [#186](https://github.com/croquete1/obdium/pull/186) landed through [#286](https://github.com/croquete1/obdium/pull/286). All six files match. The original closed without a direct merge. Reconciliation PRs do not increase the count.
 
-**BLOCKED** · [#127](https://github.com/croquete1/obdium/pull/127) and replacement [#287](https://github.com/croquete1/obdium/pull/287) await reviewer resolution of two threads. Recheck the base and CI before merging.
+**BLOCKED** · [#127](https://github.com/croquete1/obdium/pull/127) closed without merging. Replacement [#287](https://github.com/croquete1/obdium/pull/287) retains the fixes, but two threads on the original await reviewer resolution. Recheck the base and CI before merging.
 
 ## Direct merges
 
@@ -29,6 +29,19 @@
 
 ## Verification and limits
 
-Each PR links to its CI runs. The last functional change, [#297](https://github.com/croquete1/obdium/pull/297), combined [#283](https://github.com/croquete1/obdium/pull/283) and [#284](https://github.com/croquete1/obdium/pull/284). On Windows, 814 core tests, 113 Slint tests, 80 Slint Python tests and the PT-PT and English window smoke passed. Manual selection only accepts measurements available in the session. Typing a code sends no requests.
+Each PR links to its CI runs. [#297](https://github.com/croquete1/obdium/pull/297) combined [#283](https://github.com/croquete1/obdium/pull/283) and [#284](https://github.com/croquete1/obdium/pull/284). On Windows, 814 core tests, 113 Slint tests, 80 Slint Python tests and the PT-PT and English window smoke passed. Manual selection only accepts measurements available in the session. Typing a code sends no requests.
 
 Tauri remains operational. Cutover still requires nine-protocol coverage, read-only terminal parity, live scale verification, data preservation across upgrades and rollback, comparable performance measurements, accessibility evaluation and independent Windows and Linux acceptance. Integration does not authorize sensitive operations. Physical validation comes last and requires an authorized human.
+
+## Subsequent changes on main
+
+- [#299](https://github.com/croquete1/obdium/pull/299) · [561e1d97](https://github.com/croquete1/obdium/commit/561e1d973bfb8bce2effd68e2ffcc2c723169e1d) · Per-ECU Mode 01 bytes in manual readings.
+- [#300](https://github.com/croquete1/obdium/pull/300) · [970d5a26](https://github.com/croquete1/obdium/commit/970d5a264ab750af478f507facffab3c29da77fa) · Demo states in both languages.
+- [#301](https://github.com/croquete1/obdium/pull/301) · [d0db64c9](https://github.com/croquete1/obdium/commit/d0db64c91f778608a230cb23d2dd917c85fa001b) · Quarter RPM precision in chart summaries.
+- [#304](https://github.com/croquete1/obdium/pull/304) · [40120b2a](https://github.com/croquete1/obdium/commit/40120b2aa871e4ac107aeb3bb633b2c6099a1ae0) · Load and throttle position in Mode 02 recordings.
+- [#305](https://github.com/croquete1/obdium/pull/305) · [5767a105](https://github.com/croquete1/obdium/commit/5767a1050a09409e89715850069f67761e251ae2) · Recorded Mode 06 sequence validation in the core only.
+- [#306](https://github.com/croquete1/obdium/pull/306) · [4f52c87b](https://github.com/croquete1/obdium/commit/4f52c87b9a179c49b87237612c88027d1ea86dfc) · Mode 01 bytes in the identification report.
+- [#307](https://github.com/croquete1/obdium/pull/307) · [f077f5a7](https://github.com/croquete1/obdium/commit/f077f5a7a06610f2ec998840bb84beac79a0ab49) · Codes in the live measurement selector.
+- [#308](https://github.com/croquete1/obdium/pull/308) · [c7b7e05c](https://github.com/croquete1/obdium/commit/c7b7e05cb370b39200f5441378222455dda6eeee) · Replay codes and response identity independent of the next selection.
+
+The #307 candidate passed 819 core tests locally. The #308 candidate passed 116 Slint Rust tests, 80 Python tests and the window smoke. Response 010C retained its code after selecting 010D and changing languages.
