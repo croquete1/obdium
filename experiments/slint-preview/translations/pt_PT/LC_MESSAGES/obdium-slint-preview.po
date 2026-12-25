@@ -1069,8 +1069,8 @@ msgstr "Uma única amostra observada; sem eixo temporal."
 msgid "Samples in read order (not elapsed time)."
 msgstr "Amostras por ordem de leitura (não por tempo decorrido)."
 
-msgid "Navigation shortcuts: Ctrl+1 to Ctrl+6"
-msgstr "Atalhos de navegação: Ctrl+1 a Ctrl+6"
+msgid "Navigation shortcuts: Ctrl+1 to Ctrl+7"
+msgstr "Atalhos de navegação: Ctrl+1 a Ctrl+7"
 
 msgid "Offline OEM profiles"
 msgstr "Perfis OEM offline"
@@ -1573,3 +1573,57 @@ msgstr "A configuração da porta série excedeu o tempo limite."
 
 msgid "{} reported a pending Mode 22 response (NRC 0x78). No final reply was received."
 msgstr "{} indicou uma resposta pendente no modo 22 (NRC 0x78). Não foi recebida uma resposta final."
+
+msgid "Read-only console"
+msgstr "Consola de leitura"
+
+msgid "Stop the synthetic demo to use the console."
+msgstr "Pare a demonstração com dados simulados para usar a consola."
+
+msgid "Use one listed code without spaces. No command was sent."
+msgstr "Use um dos códigos indicados, sem espaços. Nenhum comando foi enviado."
+
+msgid "Connect an adapter before reading."
+msgstr "Ligue um adaptador antes da leitura."
+
+msgid "Wait for the current operation to finish."
+msgstr "Aguarde a conclusão da operação em curso."
+
+msgid "This read requires a verified classic CAN session."
+msgstr "Esta leitura requer uma sessão CAN clássica verificada."
+
+msgid "Run 0100 before the next read."
+msgstr "Execute 0100 antes da próxima leitura."
+
+msgid "No ECU reported support for this parameter."
+msgstr "Nenhuma ECU indicou que suporta este parâmetro."
+
+msgid "Ready for one read. Nothing has been sent yet."
+msgstr "Pode efetuar uma leitura. Ainda não foi enviado nenhum comando."
+
+msgid "Enter a read code."
+msgstr "Introduza um código de leitura."
+
+msgid "No console response to display."
+msgstr "Não há respostas a apresentar na consola."
+
+msgid "Last session response · {}"
+msgstr "Última resposta da sessão · {}"
+
+msgid "0100 checks the protocol and supported parameters. Repeat this check before each standard read."
+msgstr "O código 0100 verifica o protocolo e os parâmetros suportados. Repita a verificação antes de cada leitura normalizada."
+
+msgid "Read code"
+msgstr "Código de leitura"
+
+msgid "Run one read"
+msgstr "Efetuar uma leitura"
+
+msgid "Readiness · 0101    VIN · 0902"
+msgstr "Prontidão · 0101    VIN · 0902"
+
+msgid "DTCs · 03 confirmed, 07 pending, 0A permanent"
+msgstr "DTC · 03 confirmados, 07 pendentes, 0A permanentes"
+
+msgid "{} returned a VIN. View it under Vehicle and ECUs (Ctrl+3)."
+msgstr "{} devolveu um VIN. Consulte-o em Veículo e ECUs (Ctrl+3)."
