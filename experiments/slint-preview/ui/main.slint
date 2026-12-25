@@ -320,6 +320,7 @@ export struct ReplayRow {
 
 
 export struct OemRow {
+    payload: string,
     kind: OemRowKind,
     unit: string,
     label: string,
@@ -1002,9 +1003,13 @@ export component PreviewWindow inherits Window {
         return "";
     }
 
+    pure function measurement-with-bytes(label: string, value: string, unit: string, payload: string) -> string {
+        return @tr("{}: {} {} — raw: {}", label, root.measurement-text(value, root.language-index), root.unit-text(unit), payload);
+    }
+
     public pure function custom-pid-result-row-text(row: CustomPidResultRow) -> string {
         if (row.kind == CustomPidResultKind.value) {
-            return @tr("{}: {} {} — raw: {}", root.source-text(row.source), root.measurement-text(row.value, root.language-index), root.unit-text(row.unit), row.payload);
+            return root.measurement-with-bytes(root.source-text(row.source), row.value, row.unit, row.payload);
         }
         if (row.kind == CustomPidResultKind.negative-response) {
             return @tr("{}: negative response NRC 0x{} — raw: {}", root.source-text(row.source), row.negative-response, row.payload);
@@ -1125,7 +1130,7 @@ export component PreviewWindow inherits Window {
             return @tr("No validated ECU readings");
         }
         if (row.kind == LiveResultKind.value && row.payload != "") {
-            return @tr("{}: {} {} — raw: {}", root.source-text(row.source), root.measurement-text(row.value, root.language-index), root.unit-text(row.unit), row.payload);
+            return root.measurement-with-bytes(root.source-text(row.source), row.value, row.unit, row.payload);
         }
         if (row.kind == LiveResultKind.value) {
             return @tr("{}: {} {}", root.source-text(row.source), root.measurement-text(row.value, root.language-index), root.unit-text(row.unit));
@@ -1426,6 +1431,9 @@ export component PreviewWindow inherits Window {
         }
         if (row.kind == OemRowKind.definition-unavailable) {
             return root.source-text(row.label) + " | " + @tr("The definition file is missing, changed or unsupported");
+        }
+        if (row.kind == OemRowKind.value && row.payload != "") {
+            return root.measurement-with-bytes(row.label, row.value, row.unit, row.payload);
         }
         if (row.kind == OemRowKind.value || row.kind == OemRowKind.unverified-value) {
             return row.label + ": " + root.measurement-text(row.value, root.language-index)
