@@ -26,6 +26,7 @@ export enum LiveResultKind {
 }
 
 struct LiveResultRow {
+    payload: string,
     source: string,
     value: string,
     unit: string,
@@ -1122,6 +1123,9 @@ export component PreviewWindow inherits Window {
     public pure function live-result-row-text(row: LiveResultRow) -> string {
         if (row.kind == LiveResultKind.no-validated-readings) {
             return @tr("No validated ECU readings");
+        }
+        if (row.kind == LiveResultKind.value && row.payload != "") {
+            return @tr("{}: {} {} — raw: {}", root.source-text(row.source), root.measurement-text(row.value, root.language-index), root.unit-text(row.unit), row.payload);
         }
         if (row.kind == LiveResultKind.value) {
             return @tr("{}: {} {}", root.source-text(row.source), root.measurement-text(row.value, root.language-index), root.unit-text(row.unit));
