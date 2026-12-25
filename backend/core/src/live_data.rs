@@ -59,6 +59,11 @@ impl LivePid {
         }
     }
 
+    /// Compare an exact four-byte Mode 01 selection without constructing a command from input.
+    pub fn matches_read_code(self, code: &str) -> bool {
+        code.as_bytes().eq_ignore_ascii_case(self.command())
+    }
+
     pub(crate) fn command(self) -> &'static [u8; 4] {
         match self {
             Self::EngineLoad => b"0104",
