@@ -1627,3 +1627,27 @@ msgstr "DTC · 03 confirmados, 07 pendentes, 0A permanentes"
 
 msgid "{} returned a VIN. View it under Vehicle and ECUs (Ctrl+3)."
 msgstr "{} devolveu um VIN. Consulte-o em Veículo e ECUs (Ctrl+3)."
+
+msgid "Compare next recorded VIN replies (0902)"
+msgstr "Comparar as próximas respostas VIN gravadas (0902)"
+
+msgid "Equal VINs share a group within this entry only. A match does not confirm vehicle identity."
+msgstr "Neste registo, os VIN iguais pertencem ao mesmo grupo. A coincidência não confirma a identidade do veículo."
+
+msgid "VIN values match"
+msgstr "Os VIN coincidem"
+
+msgid "VIN values differ"
+msgstr "Os VIN são diferentes"
+
+msgid "Only one ECU returned a VIN"
+msgstr "Só uma ECU devolveu um VIN"
+
+msgid "No ECU returned a VIN value"
+msgstr "Nenhuma ECU devolveu um VIN"
+
+msgid "VIN group {}"
+msgstr "Grupo de VIN {}"
+
+msgid "Response pending (NRC 0x78)"
+msgstr "Resposta pendente (NRC 0x78)"

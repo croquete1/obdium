@@ -22,6 +22,19 @@ In the Slint preview, choose **Import legacy preferences** and select that file.
 
 This does not migrate SQLite data, logs, recordings, VIN history or custom PIDs. It is not feature parity or a desktop cutover. Normal interactive import/restore requires a local file picker and writable per-user configuration directory; the smoke path uses neither.
 
+## Comparing VIN replies in an offline recording
+
+Open **Offline recordings** with Ctrl+5, import a complete recording and choose
+**Compare next recorded VIN replies (0902)**. Each press advances only the recorded
+Mode 09 PID 02 stream. A typed PID request and compact CAN headers are required.
+Within one entry, the same group number means equal values. Numbers start again
+at the next entry. A single positive reply cannot establish agreement.
+The comparison preserves each ECU and any negative or pending response.
+It neither queries an adapter nor updates the live VIN or identifies missing ECUs.
+
+The result contains no VIN or fingerprint. The source recording may still contain
+identifiers. Treat it as private. Closing or replacing it clears the comparison.
+
 ## Explicit runtime paths — F22.06 candidate
 
 The Slint host now resolves its bundled `data` directory beside the executable, with a source-tree fallback for this non-shipping preview. Developers may set `OBDIUM_RESOURCE_DATA_DIR` to an existing absolute resource directory. The host resolves writable user data under `com.obdium.app` in the platform data root; Tauri passes its own resolved resource and app-data directories to the same core API. Roots must be absolute and representable as UTF-8. Overlap checks compare normalized components, ignoring case on Windows. These lexical checks do not resolve symbolic links or junctions. DTC descriptions, model PIDs and VPIC databases are opened read-only, and a missing VPIC database is not created as an empty SQLite file.

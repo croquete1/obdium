@@ -973,6 +973,7 @@ def run(executable: Path) -> int:
             raise AssertionError(f"Offline recordings page is missing {sorted(missing)}")
         recording_import = require_single_button(named, RECORDING_IMPORT_NAME, enabled=True)
         require_keyboard_focusable(recording_import, RECORDING_IMPORT_NAME)
+        require_single_button(named, "Compare next recorded VIN replies (0902)", enabled=False)
         require_absent_names(
             named, {SYNTHETIC_RPM_NAME, ACTIVE_DEMO_NAME}, "Offline recordings page",
         )
