@@ -358,6 +358,10 @@ fn write_command_with_deadline(
     Ok(())
 }
 
+pub(crate) fn is_elm_text_byte(byte: u8) -> bool {
+    byte.is_ascii_graphic() || matches!(byte, b' ' | b'\t' | b'\r' | b'\n')
+}
+
 /// Read a complete prompt-terminated reply without clearing or discarding input.
 /// A partial reply is never accepted on EOF, timeout or I/O failure.
 fn read_prompt_with_deadline(
@@ -366,6 +370,7 @@ fn read_prompt_with_deadline(
     mut read: impl FnMut(&mut [u8], Duration) -> Result<usize, Error>,
 ) -> Result<String, Error> {
     let mut response = String::new();
+    let mut has_nul = false;
     let mut buffer = [0u8; 1];
 
     loop {
@@ -381,9 +386,18 @@ fn read_prompt_with_deadline(
             Ok(1) => {
                 let byte = buffer[0];
                 if byte == until {
+                    // Only a recognized reset banner may carry a leading NUL prefix.
+                    if has_nul && reset_identification(&response).is_none() {
+                        return Err(Error::InvalidResponse);
+                    }
                     return Ok(response);
                 }
-                if !byte.is_ascii() || response.len() >= MAX_ADAPTER_REPLY_BYTES {
+                if response.len() >= MAX_ADAPTER_REPLY_BYTES {
+                    return Err(Error::InvalidResponse);
+                }
+                if byte == 0 {
+                    has_nul = true;
+                } else if !is_elm_text_byte(byte) {
                     return Err(Error::InvalidResponse);
                 }
                 response.push(char::from(byte));
@@ -3396,6 +3410,51 @@ mod serial_prompt_tests {
         state.lock().unwrap().pending = VecDeque::from(*b"ELM");
         assert!(matches!(obd.get_at_response(), Err(Error::InvalidResponse)));
         assert!(!obd.is_connected());
+    }
+
+    #[test]
+    fn serial_control_bytes_cannot_become_no_data_or_a_measurement() {
+        for reply in [
+            "\x0cNO DATA\r>",
+            "SEARCHING...\x0c\rNO DATA\r>",
+            "7E8 04 41 0C 00\x0c00\r>",
+            "7E8 04 41 0C 00 00\x7f\r>",
+            "\0NO DATA\r>",
+        ] {
+            let (mut obd, state) = dtc_fixture(reply.as_bytes());
+            let response = obd.query(Command::new_pid(b"010C"));
+            assert!(
+                matches!(response.query_error(), Some(Error::InvalidResponse)),
+                "{reply:?}"
+            );
+            assert!(response.raw_response().is_none());
+            assert!(response.get_payload().is_none());
+            assert!(!obd.is_connected());
+            assert_eq!(state.lock().unwrap().written, b"010C\r");
+        }
+    }
+
+    #[test]
+    fn serial_control_bytes_do_not_escape_into_at_text() {
+        for reply in ["ELM\x1b327\r>", "ELM\0BAD\r>", "\x07OK\r>"] {
+            let (mut obd, state) = dtc_fixture(reply.as_bytes());
+            obd.send_command(&mut Command::new_at(b"ATI")).unwrap();
+            assert!(matches!(obd.get_at_response(), Err(Error::InvalidResponse)));
+            assert!(!obd.is_connected());
+            assert_eq!(state.lock().unwrap().written, b"ATI\r");
+        }
+    }
+
+    #[test]
+    fn serial_control_policy_preserves_reset_prefix_and_text_separators() {
+        for reply in [
+            "\0\0\r\rELM327 v1.4b\r",
+            "\r\0\nATZ\rELM327 v1.5\r",
+            "\tOK \r\n",
+        ] {
+            let mut reader = Cursor::new(format!("{reply}>").into_bytes());
+            assert_eq!(read_prompt(&mut reader, b'>').unwrap(), reply);
+        }
     }
 
     #[test]
