@@ -1474,3 +1474,12 @@ msgstr "Consultar monitor gravado"
 
 msgid "Partial view. Further ECU groups exceed the 32-row limit."
 msgstr "Vista parcial. Os restantes grupos de ECU excedem o limite de 32 linhas."
+
+msgid "No Mode 06 requests with the required record type were found."
+msgstr "Não foram encontrados pedidos do modo 06 com o tipo de registo necessário."
+
+msgid "Recorded requests (entry and code). Use the last two digits of the test code as the MID."
+msgstr "Pedidos gravados (registo e código). Use os dois últimos algarismos do código de teste como MID."
+
+msgid "Only the first 32 requests are listed. Later entries can still be inspected."
+msgstr "Só aparecem os primeiros 32 pedidos. Pode consultar os registos seguintes."

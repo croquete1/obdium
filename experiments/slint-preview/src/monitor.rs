@@ -11,6 +11,41 @@ use slint::{ModelRc, VecModel};
 pub(crate) type Results = Result<Vec<MonitorObservation>, RecordedMonitorError>;
 const MAX_ROWS: usize = 32;
 
+/// Positions only. Discovery, adjacency and response validation remain in the core.
+#[derive(Default)]
+pub(crate) struct RequestIndex {
+    pub(crate) text: String,
+    pub(crate) limited: bool,
+}
+
+impl RequestIndex {
+    pub(crate) fn from_entries(entries: &[crate::recording::RecordingEntry]) -> Self {
+        let mut labels = Vec::new();
+        for (index, entry) in entries.iter().enumerate() {
+            if !entry.is_arbitrary() || entry.request.len() != 4 {
+                continue;
+            }
+            let Some(mid) = entry.request.strip_prefix("06") else {
+                continue;
+            };
+            if !mid.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                continue;
+            }
+            if labels.len() == MAX_ROWS {
+                return Self {
+                    text: labels.join(" · "),
+                    limited: true,
+                };
+            }
+            labels.push(format!("#{} 06{}", index + 1, mid.to_ascii_uppercase()));
+        }
+        Self {
+            text: labels.join(" · "),
+            limited: false,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Query {
     entry: usize,
@@ -212,6 +247,28 @@ pub(crate) fn verify_window(ui: &PreviewWindow) -> std::io::Result<()> {
 mod tests {
     use super::*;
     use obdium::{isotp::CanId, mid::RawMonitorResult};
+
+    #[test]
+    fn index_preserves_entry_numbers_without_echoing_untrusted_commands() {
+        let entries: Vec<crate::recording::RecordingEntry> = serde_json::from_str(
+            r#"[
+            {"request":"0600","request_type":"Arbitrary","response":""},
+            {"request":"0601","response":""},
+            {"request":"06+1","request_type":"Arbitrary","response":""},
+            {"request":"0601\r04","request_type":"Arbitrary","response":""},
+            {"request":"06af","request_type":"Arbitrary","response":""}
+        ]"#,
+        )
+        .unwrap();
+        let index = RequestIndex::from_entries(&entries);
+        assert_eq!(index.text, "#1 0600 · #5 06AF");
+        assert!(!index.limited);
+        let repeated = vec![entries[0].clone(); MAX_ROWS + 1];
+        assert!(!RequestIndex::from_entries(&repeated[..MAX_ROWS]).limited);
+        let index = RequestIndex::from_entries(&repeated);
+        assert!(index.limited);
+        assert!(index.text.ends_with("#32 0600"));
+    }
 
     #[test]
     fn only_positive_entries_and_single_monitor_ids_are_accepted() {

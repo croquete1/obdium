@@ -3586,6 +3586,8 @@ fn render_recording_summary(
     status: UiStatus,
 ) {
     monitor::clear(ui);
+    ui.set_monitor_index_text(Default::default());
+    ui.set_monitor_index_limited(false);
     ui.set_monitor_entry(Default::default());
     ui.set_monitor_mid(Default::default());
     ui.set_recorded_frames(ModelRc::default());
@@ -3656,8 +3658,14 @@ fn render_replay_event(
     imported_entries: &RefCell<Option<recording::Entries>>,
 ) {
     match event {
-        ReplayEvent::Ready(Ok((summary, entries))) => {
+        ReplayEvent::Ready(Ok(replay_worker::LoadedReplay {
+            summary,
+            entries,
+            monitors,
+        })) => {
             render_recording_summary(ui, Some(summary), UiStatus::RecordingImported);
+            ui.set_monitor_index_text(monitors.text.into());
+            ui.set_monitor_index_limited(monitors.limited);
             if let Some(data) = entries.as_deref() {
                 let (rows, limited) = recording::recorded_frames(data);
                 ui.set_recorded_frames(ModelRc::new(VecModel::from(rows)));
@@ -5008,19 +5016,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if smoke {
         verify_restore_confirmation(&ui)?;
         let entries: Vec<recording::RecordingEntry> = serde_json::from_str(
-            r#"[{"request":"020200","request_type":"Arbitrary","response":"7E8 05 42 02 00 03 00"}]"#,
+            r#"[{"request":"020200","request_type":"Arbitrary","response":"7E8 05 42 02 00 03 00"},{"request":"0600","request_type":"Arbitrary","response":"NO DATA"}]"#,
         )?;
         let summary = RecordingSummary {
-            entry_count: 1,
-            non_empty_response_count: 1,
+            entry_count: 2,
+            non_empty_response_count: 2,
             ..Default::default()
         };
         render_replay_event(
             &ui,
-            ReplayEvent::Ready(Ok((summary, Some(entries.into())))),
+            ReplayEvent::Ready(Ok(replay_worker::LoadedReplay::new(
+                summary,
+                Some(entries.into()),
+            ))),
             &imported_entries,
         );
         if !ui.get_recording_replay_available()
+            || ui.get_monitor_index_text() != "#2 0600"
             || imported_entries.borrow().is_none()
             || ui
                 .get_recorded_frames()
@@ -5104,6 +5116,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             || ui.get_recording_replay_rows().row_count() != 0
             || imported_entries.borrow().is_some()
             || ui.get_recorded_frames().row_count() != 0
+            || !ui.get_monitor_index_text().is_empty()
+            || ui.get_monitor_index_limited()
             || !ui.get_monitor_entry().is_empty()
             || !ui.get_monitor_mid().is_empty()
             || ui.get_monitor_limited()
