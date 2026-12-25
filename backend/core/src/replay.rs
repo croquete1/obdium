@@ -2148,6 +2148,76 @@ mod tests {
 
     // Selected offline replay tests (#154).
     #[test]
+    fn recorded_mode06_is_contiguous_and_bound_to_the_active_snapshot() {
+        use crate::isotp::CanId;
+        use crate::mid::{MonitorReadEvidence, MonitorSupportEvidence, RecordedMonitorError};
+        struct RecordingFile(PathBuf);
+        impl Drop for RecordingFile {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+                if let Some(parent) = self.0.parent() {
+                    let _ = std::fs::remove_dir(parent);
+                }
+            }
+        }
+        let root = unique_temp_dir();
+        std::fs::create_dir(&root).expect("new test directory");
+        let fixture = RecordingFile(root.join("mode06.jsonl"));
+        let path = fixture.0.as_path();
+        let lines = [
+            json!({"request":"ATI","request_type":"ATCommand","response":"ELM"}),
+            json!({"request":"0600","request_type":"Arbitrary","response":"0600\r7E8 06 46 00 00 00 00 01\r7E9 06 46 00 00 00 00 01\r>"}),
+            json!({"request":"0620","request_type":"Arbitrary","response":"0620\r\n7E8 06 46 20 80 00 00 00\r7E9 06 46 20 80 00 00 00\r>"}),
+            json!({"request":"0621","request_type":"Arbitrary","response":"0621\r7E8 10 0A 46 21 80 24 00 64\r7E8 21 00 00 00 C8\r>"}),
+        ].map(|v|v.to_string()).join("\n");
+        let mut core = OBD::new();
+        assert_eq!(
+            core.recorded_mode06_monitor(2, 0x21),
+            Err(RecordedMonitorError::NoRecording)
+        );
+        std::fs::write(path, &lines).unwrap();
+        core.start_ordered_replay_from(path).unwrap();
+        for start in [0, 1, 3, usize::MAX] {
+            assert!(core.recorded_mode06_monitor(start, 0x21).is_err());
+        }
+        let rows = core.recorded_mode06_monitor(2, 0x21).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].ecu, CanId::Standard(0x7E8));
+        assert_eq!(rows[0].support, MonitorSupportEvidence::Advertised);
+        let MonitorReadEvidence::Reported(records) = &rows[0].read else {
+            panic!("missing record")
+        };
+        assert_eq!(records.len(), 1);
+        let record = records[0];
+        assert_eq!(
+            (record.mid, record.tid, record.scaling_id),
+            (0x21, 0x80, 0x24)
+        );
+        assert_eq!(
+            (record.value_raw, record.min_raw, record.max_raw),
+            (100, 0, 200)
+        );
+        assert_eq!(rows[1].ecu, CanId::Standard(0x7E9));
+        assert_eq!(rows[1].read, MonitorReadEvidence::NotObserved);
+        assert_eq!(core.recorded_mode06_monitor(2, 0x21).unwrap(), rows);
+        core.replay_requests_per_request_in_recorded_order(false);
+        assert_eq!(
+            core.recorded_mode06_monitor(2, 0x21),
+            Err(RecordedMonitorError::NoRecording)
+        );
+        std::fs::write(path, format!("{lines}\n{{")).unwrap();
+        assert!(
+            core.start_ordered_replay_from(path)
+                .unwrap()
+                .incomplete_final_entry
+        );
+        assert_eq!(
+            core.recorded_mode06_monitor(2, 0x21),
+            Err(RecordedMonitorError::NoRecording)
+        );
+    }
+
+    #[test]
     fn offline_analysis_and_replay_share_one_immutable_recording() {
         let root = unique_temp_dir();
         std::fs::create_dir_all(&root).expect("temporary replay directory");
