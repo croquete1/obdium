@@ -1546,3 +1546,6 @@ msgstr "Selecionar o serviço de códigos de avaria na gravação (03, 07, 0A)"
 
 msgid "Enter 03, 07 or 0A to select a category. No read has started."
 msgstr "Introduza 03, 07 ou 0A para selecionar uma categoria. A leitura ainda não começou."
+
+msgid "Raw bytes only"
+msgstr "Só bytes originais"

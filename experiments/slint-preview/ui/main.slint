@@ -677,6 +677,7 @@ export component PreviewWindow inherits Window {
     }
     out property <string> recording-code-error: root.recording-code != "" && root.recording-replay-index == 0
         ? @tr("Enter a supported four-character code. The recording position has not changed.") : "";
+    out property <string> raw-only-label: @tr("Raw bytes only");
     out property <string> recording-replay-pid-select-label: @tr("Select a recorded Mode 01 PID");
     in property <UiStatus> recording-replay-status-key: UiStatus.none;
     out property <string> recording-replay-status: recording-replay-status-text(root.recording-replay-status-key);
