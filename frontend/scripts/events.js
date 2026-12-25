@@ -11,6 +11,7 @@ import {
 } from "./features.js";
 import { runConnectionQueries } from "./connection-lifecycle.mjs";
 import { replaceReadinessSnapshot, readinessLabels } from "./readiness-state.mjs";
+import { readPidCatalog } from "./pid-catalog.mjs";
 import { validateDtcScan, describeDtcScan } from "./dtc-scan.mjs";
 import { dtcSession, requestDtcScan } from "./dtc-session.mjs";
 import { nextVinRequestId } from "./request-sequence.mjs";
@@ -28,94 +29,44 @@ const disconnectButton = document.getElementById("btn-disconnect");
 const demoStatus = document.getElementById("demo-status");
 
 listen("update-card", (event) => {
-  const cards = document.querySelectorAll(".card");
-  const exists = Array.from(cards).some((card) => {
-    return card.textContent.includes(event.payload.name);
-  });
+  const payload = event?.payload;
+  const sessionId = dtcSession.activeSessionId();
+  if (!window.connected || sessionId === null || payload?.sessionId !== sessionId ||
+      window.obdViewPaused) return;
 
-  if (window.obdViewPaused) return;
+  const { name, unit, value } = payload;
+  if (typeof name !== "string" || name.length > 128 || !name.trim() ||
+      typeof unit !== "string" || unit.length > 128 ||
+      /[\u0000-\u001f\u007f]/.test(name + unit) || !Number.isFinite(value)) return;
 
-  // update any graphs that might be using this
-  emit("update-graphs", {
-    name: event.payload.name,
-    value: event.payload.value,
-    unit: event.payload.unit,
-  });
-
-  // create card if it doesnt exist
-  if (!exists) {
-    const container = document.querySelector(".grid");
-    if (!container) return;
-
-    // create the card
-    // has a header, value, and then unit
-    const card = document.createElement("div");
-    const h3 = document.createElement("h3");
-    const valueDiv = document.createElement("div");
-    const unitSpan = document.createElement("span");
-
+  // Graph listeners can run after a reconnect, even for an accepted card.
+  emit("update-graphs", { sessionId, name, value, unit });
+  const dashboard = document.getElementById("dashboard-cards");
+  if (!dashboard) return;
+  let card = Array.from(dashboard.querySelectorAll(".card")).find(
+    item => item.querySelector("h3")?.textContent === name,
+  );
+  if (!card) {
+    card = document.createElement("div");
     card.className = "card";
-    valueDiv.className = "value";
-    unitSpan.className = "unit";
-
-    h3.textContent = event.payload.name;
-    unitSpan.textContent =
-      event.payload.unit.toLowerCase() === "no data" ? "" : event.payload.unit;
-
-    // if the unit is no data meaning that scalar has 'no data'
-    // (see backend docs), then display 'N/A' for value
-    const valueText =
-      event.payload.unit.toLowerCase() === "no data"
-        ? "N/A"
-        : event.payload.value.toString();
-
-    // add value and unit to one div to align horizontally
-    valueDiv.appendChild(document.createTextNode(valueText + " "));
-    valueDiv.appendChild(unitSpan);
-
-    // append elements to card
-    card.appendChild(h3);
-    card.appendChild(valueDiv);
-
-    container.appendChild(card);
-
-    return;
+    const title = document.createElement("h3");
+    title.textContent = name;
+    const reading = document.createElement("div");
+    reading.className = "value";
+    const label = document.createElement("span");
+    label.className = "unit";
+    reading.appendChild(document.createTextNode(""));
+    reading.appendChild(label);
+    card.appendChild(title);
+    card.appendChild(reading);
+    dashboard.appendChild(card);
   }
+  if (card.classList.contains("dimmed")) return;
 
-  cards.forEach((card) => {
-    // Don't update card data.
-    if (card.classList.contains("dimmed")) {
-      return;
-    }
-
-    const h3 = card.querySelector("h3");
-    if (!h3) return;
-
-    const title = h3.textContent?.toLowerCase();
-    if (title == event.payload.name.toLowerCase()) {
-      const valueElem = card.querySelector(".value");
-
-      if (valueElem) {
-        const textNode = Array.from(valueElem.childNodes).find(
-          (node) => node.nodeType === Node.TEXT_NODE,
-        );
-
-        if (textNode) {
-          textNode.textContent =
-            event.payload.unit.toLowerCase() === "no data"
-              ? "N/A "
-              : event.payload.value.toString() + " ";
-
-          const unitElem = valueElem.querySelector(".unit");
-          unitElem.textContent =
-            event.payload.unit.toLowerCase() === "no data"
-              ? ""
-              : event.payload.unit;
-        }
-      }
-    }
-  });
-
+  const unavailable = unit.toUpperCase() === "NO DATA";
+  const reading = card.querySelector(".value");
+  reading.childNodes[0].textContent = unavailable ? "N/A " : value.toString() + " ";
+  reading.querySelector(".unit").textContent = unavailable ? "" : unit;
 });
 
 listen("vehicle-details", (event) => {
@@ -209,6 +160,7 @@ listen("connection-status", async (event) => {
   if (transition === "ignore" || transition === "duplicate") return;
   cancelDisconnectConfirmation();
   clearVehicleDetails();
+  document.getElementById("dashboard-cards").replaceChildren();
   const protocolDropdown = document.getElementById("protocol-menu");
   const protocolSelected = document.getElementById("protocol-selected");
   const status = document.getElementById("connection-details");
@@ -274,6 +226,7 @@ listen("connection-status", async (event) => {
     const isCurrent = () => window.connected && connectionGeneration === generation;
     try {
       await runConnectionQueries({
+        sessionId: event.payload.sessionId,
         isCurrent,
         delay: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
         emit,
@@ -313,27 +266,16 @@ listen("connection-status", async (event) => {
 });
 
 listen("update-pids", (event) => {
-  if (!window.connected) return;
-  const pids = event?.payload;
-  if (!Array.isArray(pids) || pids.length > 256 || !pids.every((entry) =>
-    entry && typeof entry.supported === "boolean" &&
-    entry.mode === "01" && typeof entry.pid === "string" &&
-    /^[0-9a-fA-F]{2}$/.test(entry.pid) &&
-    ["pidName", "unit", "formula"].every((key) => typeof entry[key] === "string")
-  )) {
-    clearPidCatalog();
-    return;
-  }
-  if (pids.length === 0) {
+  const sessionId = dtcSession.activeSessionId();
+  if (!window.connected || sessionId === null || event?.payload?.sessionId !== sessionId) return;
+  const pids = readPidCatalog(event.payload);
+  if (!pids) {
     clearPidCatalog();
     return;
   }
 
-  // Completion and explicit refresh may publish the same catalog.
-  // Compare the validated display fields, not just the number of rows.
-  const signature = JSON.stringify(pids.map(({ mode, pid, supported, pidName, unit, formula }) =>
-    [mode, pid, supported, pidName, unit, formula]
-  ));
+  // Completion and refresh can deliver the same validated snapshot.
+  const signature = JSON.stringify(pids);
   if (signature === lastPidCatalogSignature) return;
   clearPidCatalog();
   const pidList = document.getElementById("pid-list");
@@ -344,7 +286,7 @@ listen("update-pids", (event) => {
     pidGroup.innerHTML = `
         <div class="pid-container">
             <div class="info-row">
-            <button class="arrow-icon"><img src="/assets/icons/arrow-icon.png"></button>
+            <button type="button" class="arrow-icon" aria-expanded="false"><img src="/assets/icons/arrow-icon.png" alt=""></button>
             <span class="name"></span>
             </div>
             <div class="pid-details" style="display: none; height: 0;">
@@ -370,16 +312,16 @@ listen("update-pids", (event) => {
                 <div class="pid-value"></div>
                 </div>
             </div>
-            <button class="pid-button" id="remove-pid">REMOVE</button>
+            <div class="pid-sources"></div>
             </div>
         </div>
         `;
 
-    if (!pidInfo.supported) {
-      pidGroup.querySelector(".pid-container").style.opacity = "0.15";
-    }
     pidGroup.querySelector(".name").textContent =
-      (pidInfo.supported ? "[SUPPORTED]" : "[UNSUPPORTED]") + "  " + pidInfo.pidName.toUpperCase();
+      "[" + pidInfo.status + "]  " + pidInfo.pidName.toUpperCase();
+    pidGroup.querySelector(".arrow-icon").ariaLabel =
+      "PID " + pidInfo.pid + " " + pidInfo.pidName + " " + pidInfo.status;
+    pidGroup.querySelector(".pid-sources").textContent = pidInfo.evidence;
     const values = pidGroup.querySelectorAll(".pid-value");
     ["$" + pidInfo.mode, pidInfo.pid, pidInfo.mode + pidInfo.pid,
       pidInfo.formula || "??", pidInfo.unit.toUpperCase() || "??"]
@@ -396,9 +338,11 @@ listen("update-pids", (event) => {
     );
   }
 
-  document.getElementById("pid-list-header").textContent = "VIEW PIDS (" + pids.length + ")";
+  const available = event.payload.failure === undefined;
+  document.getElementById("pid-list-header").textContent = available
+    ? "VIEW PIDS (" + pids.length + ")" : "VIEW PIDS (SUPPORT UNAVAILABLE)";
   lastPidCatalogSignature = signature;
-  addNotification("PID INDEX", "Updated list of supported parameter ID's.");
+  addNotification("PID INDEX", available ? "Updated PID support by ECU." : pids[0].evidence);
 });
 
 const dtcList = document.getElementById("dtc-list");
