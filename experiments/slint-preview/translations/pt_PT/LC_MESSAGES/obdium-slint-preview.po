@@ -176,11 +176,11 @@ msgstr "Velocidade da porta série do computador (baud)"
 msgid "Automatic"
 msgstr "Automático"
 
-msgid "KWP slow"
-msgstr "KWP lento"
+msgid "KWP · 5-baud init"
+msgstr "KWP · início a 5 baud"
 
-msgid "KWP fast"
-msgstr "KWP rápido"
+msgid "KWP · fast init"
+msgstr "KWP · início rápido"
 
 msgid "Vehicle-side OBD protocol"
 msgstr "Protocolo OBD do veículo"
@@ -835,8 +835,11 @@ msgstr "Respostas de suporte do PID 00 observadas"
 msgid "SYNTHETIC — recorded PID 00 capabilities; example only"
 msgstr "SINTÉTICO — capacidades do PID 00 registadas; apenas exemplo"
 
-msgid "Protocol {}: {}"
-msgstr "Protocolo {}: {}"
+msgid "Requested protocol · {}"
+msgstr "Protocolo pedido · {}"
+
+msgid "PID 00 · Protocol {} · {}"
+msgstr "PID 00 · Protocolo {} · {}"
 
 msgid "Native live reads are not implemented for this protocol"
 msgstr "A aplicação nativa ainda não permite leituras em tempo real com este protocolo"
@@ -1291,16 +1294,16 @@ msgstr "min"
 msgid "Kg/s"
 msgstr "kg/s"
 
-msgid "CAN 11-bit 500k"
+msgid "CAN 11-bit 500 kbit/s"
 msgstr "CAN 11 bits 500 kbit/s"
 
-msgid "CAN 11-bit 250k"
+msgid "CAN 11-bit 250 kbit/s"
 msgstr "CAN 11 bits 250 kbit/s"
 
-msgid "CAN 29-bit 500k"
+msgid "CAN 29-bit 500 kbit/s"
 msgstr "CAN 29 bits 500 kbit/s"
 
-msgid "CAN 29-bit 250k"
+msgid "CAN 29-bit 250 kbit/s"
 msgstr "CAN 29 bits 250 kbit/s"
 
 msgid "Partial summary. The last line is incomplete. Recorded readiness, DTCs, freeze frames, Mode 06 monitors and OEM analysis are unavailable."

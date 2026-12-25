@@ -498,6 +498,45 @@ fn verify_observation_labels(ui: &PreviewWindow, language: UiLanguage) -> io::Re
     Ok(())
 }
 
+fn verify_probe_labels(ui: &PreviewWindow, protocol: &str, labels: &[&str; 10]) -> io::Result<()> {
+    use obdium::diagnostic_worker::CapabilitySnapshot;
+    let original = ui.get_native_capability_rows();
+    let kwp = "86 F1 10 41 00 00 00 00 01 C9";
+    let can11 = "7E8 06 41 00 00 00 00 00";
+    let can29 = "18DAF110 06 41 00 00 00 00 00";
+    let replies = [
+        "41 6B 10 41 00 00 00 00 01 81",
+        "48 6B 10 41 00 00 00 00 01 EB",
+        "48 6B 10 41 00 00 00 00 01 05",
+        kwp,
+        kwp,
+        can11,
+        can29,
+        can11,
+        can29,
+    ];
+    for (number, reply) in (1..).zip(replies) {
+        let snapshot =
+            CapabilitySnapshot::from_offline_automatic_probe(&format!("A{number}"), reply)
+                .map_err(|_| io::Error::other("Invalid synthetic protocol fixture"))?;
+        let rows =
+            slint_capability_detail_rows(diagnostic_view::observed_capability_rows(&snapshot));
+        ui.set_native_capability_rows(ModelRc::new(VecModel::from(rows)));
+        if ui.get_native_capability_row_one().as_str()
+            != format!("PID 00 · {protocol} {number} · {}", labels[number])
+        {
+            return Err(io::Error::other("PID 00 protocol localization failed"));
+        }
+    }
+    ui.set_native_capability_rows(original);
+    for (report, reply) in [("A6", can29), ("A7", can11), ("A6", "NO DATA")] {
+        if CapabilitySnapshot::from_offline_automatic_probe(report, reply).is_ok() {
+            return Err(io::Error::other("Unverified protocol accepted"));
+        }
+    }
+    Ok(())
+}
+
 fn verify_protocol_translations(ui: &PreviewWindow) -> io::Result<()> {
     ui.set_selection_host("COM4 · 115200 Bd".into());
     for (language, labels) in [
@@ -534,10 +573,40 @@ fn verify_protocol_translations(ui: &PreviewWindow) -> io::Result<()> {
     ] {
         apply_ui_language(ui, language).map_err(io::Error::other)?;
         let choices = ui.get_protocol_choices();
+        let (requested, protocol, slow, fast) = match language {
+            UiLanguage::PortuguesePortugal => (
+                "Protocolo pedido",
+                "Protocolo",
+                "KWP · início a 5 baud",
+                "KWP · início rápido",
+            ),
+            UiLanguage::English => (
+                "Requested protocol",
+                "Protocol",
+                "KWP · 5-baud init",
+                "KWP · fast init",
+            ),
+        };
+        let short = [
+            labels[0],
+            "J1850 PWM",
+            "J1850 VPW",
+            "ISO 9141-2",
+            slow,
+            fast,
+        ];
+        if choices.row_count() != labels.len()
+            || short
+                .iter()
+                .enumerate()
+                .any(|(i, label)| choices.row_data(i).as_deref() != Some(*label))
+        {
+            return Err(io::Error::other("Protocol selector localization failed"));
+        }
         for (index, bits, rate) in [(6, 11, 500), (7, 29, 500), (8, 11, 250), (9, 29, 250)] {
             let expected = match language {
                 UiLanguage::PortuguesePortugal => format!("CAN {bits} bits {rate} kbit/s"),
-                UiLanguage::English => format!("CAN {bits}-bit {rate}k"),
+                UiLanguage::English => format!("CAN {bits}-bit {rate} kbit/s"),
             };
             if choices.row_data(index).as_deref() != Some(expected.as_str()) {
                 return Err(io::Error::other("CAN selector localization failed"));
@@ -560,11 +629,16 @@ fn verify_protocol_translations(ui: &PreviewWindow) -> io::Result<()> {
             }
         }
         for (number, label) in (0..).zip(labels) {
-            ui.set_selection_protocol(number);
-            if ui.get_selection_detail().as_str() != format!("COM4 · 115200 Bd · {label}") {
+            let (_, selection) = ports::selection_parameters(2, number)
+                .ok_or_else(|| io::Error::other("Invalid protocol choice"))?;
+            ui.set_selection_protocol(selection_number(selection));
+            if ui.get_selection_detail().as_str()
+                != format!("COM4 · 115200 Bd · {requested} · {label}")
+            {
                 return Err(io::Error::other("Protocol selection localization failed"));
             }
         }
+        verify_probe_labels(ui, protocol, &labels)?;
     }
     ui.set_selection_host("".into());
     if !ui.get_selection_detail().is_empty() {
@@ -1538,7 +1612,7 @@ fn verify_bundled_capability_translations(ui: &PreviewWindow) -> Result<(), io::
     refresh_live_pid_names(ui, &live_pids);
     if ui.get_native_capability_row_zero().as_str() != "Respostas de suporte do PID 00 observadas"
         || ui.get_native_capability_row_one().as_str()
-            != "Protocolo 6: ISO 15765-4 CAN (ID de 11 bits, 500 kbit/s)"
+            != "PID 00 · Protocolo 6 · ISO 15765-4 CAN (ID de 11 bits, 500 kbit/s)"
         || ui.get_native_capability_row_last().as_str()
             != "CAN 7EA: Velocidade do veículo — desconhecido"
         || ui.get_native_capability_row_penultimate().as_str()
@@ -1585,7 +1659,7 @@ fn verify_bundled_capability_translations(ui: &PreviewWindow) -> Result<(), io::
     refresh_live_pid_names(ui, &live_pids);
     if ui.get_native_capability_row_zero().as_str() != "Observed PID 00 capability responses"
         || ui.get_native_capability_row_one().as_str()
-            != "Protocol 6: ISO 15765-4 CAN (11-bit ID, 500 kbit/s)"
+            != "PID 00 · Protocol 6 · ISO 15765-4 CAN (11-bit ID, 500 kbit/s)"
         || ui.get_native_capability_row_last().as_str() != "CAN 7EA: Vehicle speed — unknown"
         || ui.get_native_capability_row_penultimate().as_str()
             != "Native live reads are not implemented for this protocol"

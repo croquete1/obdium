@@ -133,3 +133,13 @@ Se o adaptador indicar uma falha, o Slint identifica o registo e o quadro, apres
 Verificações na `main` após as alterações aos bytes MAP e MAF, ao eco do modo 01 e aos separadores ASCII, respetivamente.
 
 [#325 · 2b2fceeb · 4/4](https://github.com/croquete1/obdium/pull/325#issuecomment-8071130233) · [#327 · cf045bca · 6/6](https://github.com/croquete1/obdium/pull/327#issuecomment-8071373127) · [#326 · dac1f22d · 6/6](https://github.com/croquete1/obdium/pull/326#issuecomment-8071565126)
+
+## F03.05 e F22.05–06 · IN_PROGRESS
+
+O seletor distingue os modos de inicialização KWP e explicita os débitos CAN. O resumo identifica o protocolo pedido. A linha do PID 00 mostra o protocolo associado à resposta de suporte. O teste da janela nos dois idiomas cobre a seleção automática e nove opções manuais, nove sondagens automáticas simuladas, larguras CAN incompatíveis e ausência de dados. A simulação não mede o débito do barramento nem comprova compatibilidade física. As leituras em tempo real dos protocolos antigos continuam limitadas.
+
+Validação na main (seis fluxos por integração)
+
+- [#329 · e1ee1d42](https://github.com/croquete1/obdium/pull/329#issuecomment-8072136742)
+- [#330 · ce170e6f](https://github.com/croquete1/obdium/pull/330#issuecomment-8072423033)
+- [#331 · 297a054e](https://github.com/croquete1/obdium/pull/331#issuecomment-8072641114)
