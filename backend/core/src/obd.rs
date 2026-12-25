@@ -140,6 +140,8 @@ pub enum Error {
         "Error occured during I/O operation via serial communication. Error details (if any): {0}"
     )]
     AdapterReadWriteError(String),
+    #[error("Adapter command write timed out. Delivery is uncertain")]
+    CommandWriteTimeout,
     #[error("Adapter reply exceeded the idle read timeout")]
     ReplyIdleTimeout,
     #[error("Adapter transaction exceeded the total deadline")]
@@ -333,20 +335,16 @@ fn map_serial_error(error: serialport::Error) -> Error {
     }
 }
 
-fn map_io_error(error: std::io::Error) -> Error {
-    if is_disconnect(error.kind()) {
-        Error::NoConnection
-    } else {
-        Error::AdapterReadWriteError(error.to_string())
+fn map_io_error(error: std::io::Error, timeout: Error) -> Error {
+    match error.kind() {
+        std::io::ErrorKind::TimedOut => timeout,
+        kind if is_disconnect(kind) => Error::NoConnection,
+        _ => Error::AdapterReadWriteError(error.to_string()),
     }
 }
 
 fn map_read_error(error: std::io::Error) -> Error {
-    if error.kind() == std::io::ErrorKind::TimedOut {
-        Error::ReplyIdleTimeout
-    } else {
-        map_io_error(error)
-    }
+    map_io_error(error, Error::ReplyIdleTimeout)
 }
 
 fn write_command_with_deadline(
@@ -1114,7 +1112,9 @@ impl OBD {
                     return Err(Error::ReplyDeadlineExceeded);
                 }
                 check_cancelled(stop)?;
-                let result = stream.write(bytes).map_err(map_io_error);
+                let result = stream
+                    .write(bytes)
+                    .map_err(|error| map_io_error(error, Error::CommandWriteTimeout));
                 check_cancelled(stop)?;
                 result
             },
@@ -3630,6 +3630,28 @@ mod serial_prompt_tests {
             Err(Error::NoConnection)
         ));
         assert_eq!(state.lock().unwrap().written, b"010C\r");
+    }
+
+    #[test]
+    fn command_write_timeout_reaches_pid_caller_without_retry_or_read() {
+        let (mut obd, state) = fixture_obd(FixtureState {
+            write_error: Some(io::ErrorKind::TimedOut),
+            ..Default::default()
+        });
+        let response = obd.query(Command::new_pid(b"010C"));
+        assert!(matches!(
+            response.query_error(),
+            Some(Error::CommandWriteTimeout)
+        ));
+        assert!(response.get_payload().is_none());
+        assert!(!obd.is_connected());
+        assert!(matches!(
+            obd.get_reported_protocol(),
+            Err(Error::NoConnection)
+        ));
+        let state = state.lock().unwrap();
+        assert_eq!(state.events, ["timeout", "clear", "write"]);
+        assert_eq!(state.reads, 0);
     }
 
     #[test]
