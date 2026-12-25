@@ -134,14 +134,14 @@ Verificado contra a `main` `070336a5` e os PRs integrados. PARCIAL e INTEGRADO n
 | BUG-003 | PARCIAL | [#195](https://github.com/croquete1/obdium/pull/195) e [#196](https://github.com/croquete1/obdium/pull/196) leem 03, 07 e 0A em separado, com estado e ECU por código, na UI Tauri. |
 | BUG-004 | MITIGADO | A limpeza legada não está registada nem é enviada (`frontend/tests/dtc-clear-safety.test.mjs`). O Mode 04 com confirmação e ACK por ECU continua em F04.04. |
 | BUG-005 | PARCIAL | [#6](https://github.com/croquete1/obdium/pull/6) monta ISO-TP CAN clássico por ECU. Endereçamento não normal e CAN FD excluídos. |
-| BUG-006 | PARCIAL | [#169](https://github.com/croquete1/obdium/pull/169) retira o panic de `get_component`. Consumidores categóricos (`as u8`) ainda por migrar para `checked_pid_data`. |
+| BUG-006 | PARCIAL | [#169](https://github.com/croquete1/obdium/pull/169) retira o panic de `get_component`. [#348](https://github.com/croquete1/obdium/pull/348) migra os PIDs categóricos 01 1C, 1E e 12 para `checked_pid_data` (ausência é erro, não zero). Falta fuzzing de bytes. |
 | BUG-007 | PARCIAL | `mid.rs` já não tem `todo!()`. A apresentação Mode 06 no Slint está IN_PROGRESS (F05.04). |
 | BUG-008 | PARCIAL | Schema Tauri 2 e CSP ativa ([#217](https://github.com/croquete1/obdium/pull/217)). Limpeza de gráficos e validação em WebView Windows/Linux por fazer. |
 | BUG-009 | ABERTO | Só existe o protótipo DoIP por TCP (`doip.rs`); sem transporte Bluetooth ou TCP/ELM validado. |
 | BUG-010 | PARCIAL | [#200](https://github.com/croquete1/obdium/pull/200) termina ciclos de sessões antigas; [#202](https://github.com/croquete1/obdium/pull/202) tira o I/O bloqueante do executor assíncrono; [#203](https://github.com/croquete1/obdium/pull/203) usa um agendador de polling por sessão; [#204](https://github.com/croquete1/obdium/pull/204) agrupa pedidos de leitura repetidos. A coordenação `PAUSE_OBD_COUNT` + espera de 50 ms fica **BLOCKED** até teste em bancada (decisão do proprietário, 25/12/2026). |
 | BUG-011 | PARCIAL | `publish.yml` usa actions atuais fixadas por SHA. Nenhuma release candidata publicada e verificada. |
 | BUG-012 | PARCIAL | `ci.yml` corre fmt, clippy, testes, build e testes frontend em PR e push. Auditoria de dependências e licenças (F01.05) em falta. |
-| BUG-013 | PARCIAL | `Cargo.toml` e `tauri.conf.json` coincidem em 1.5.0. Sem verificação automática da versão. |
+| BUG-013 | PARCIAL | [#346](https://github.com/croquete1/obdium/pull/346) falha o CI se `tauri.conf.json` e `Cargo.toml` divergirem; [#357](https://github.com/croquete1/obdium/pull/357) recusa uma tag de release diferente dessas versões. Falta fonte única. |
 | BUG-014 | PARCIAL | [#68](https://github.com/croquete1/obdium/pull/68), [#198](https://github.com/croquete1/obdium/pull/198) e [#215](https://github.com/croquete1/obdium/pull/215): listeners registados uma vez por janela e desconexão ligada à geração da sessão. Falta o ensaio de 100 ciclos. |
 | BUG-015 | PARCIAL | [#4](https://github.com/croquete1/obdium/pull/4), [#214](https://github.com/croquete1/obdium/pull/214), [#341](https://github.com/croquete1/obdium/pull/341) e [#342](https://github.com/croquete1/obdium/pull/342): prazos e cancelamento na escrita e preparação série. Validação física pendente. |
 | BUG-016 | PARCIAL | [#197](https://github.com/croquete1/obdium/pull/197) remove o redirecionamento 01→02. Mode 02 explícito por frame e ECU continua em F04.03. |
@@ -246,6 +246,9 @@ Dependências: nenhuma. Erros 008,011–013,017,026,029.
 **Aceitação:** testes determinísticos reproduzem os bugs; qualquer sequência de bytes inválida produz erro tipado, nunca panic; modo demo continua funcional.
 
 ### F03 — Motor de comunicação e sessão (P0; F01/F02)
+
+**IN_PROGRESS** · F03.01–02 · [#19](https://github.com/croquete1/obdium/issues/19). A porta série mantém um único pedido pendente. A reinicialização preserva a resposta por ler e o prazo original. A sessão distingue falhas na configuração, no envio e na espera da resposta. O [#351](https://github.com/croquete1/obdium/pull/351) entrou em [102d24fe](https://github.com/croquete1/obdium/commit/102d24fe3134677836bc11c5ed48d6f9805443b4) com [18 verificações de CI aprovadas na main](https://github.com/croquete1/obdium/pull/351#issuecomment-8077210605). Falta validar os tempos dos controladores com adaptadores físicos.
+
 - [ ] F03.01 Interface Transport com open/read/write/close, cancelamento, deadlines, limites de buffer e classificação de erros; preservar backend serial existente.
 - [ ] F03.02 Corrigir RX clear e parsing de prompt; transações completas, timeout absoluto, retries limitados apenas para operações idempotentes; distinguir adaptador conectado de ECU comunicante.
 - [ ] F03.03 Sessão única com estados disconnected/connecting/ready/degraded/disconnecting; cancelar filas e listeners, rejeitar eventos antigos por session_id; reconectar sem repetir escritas.
@@ -265,6 +268,7 @@ Dependências: nenhuma. Erros 008,011–013,017,026,029.
   - [ ] F03.05.12 (P0) Validação física dos nove protocolos com veículos ou bancada apropriada; só leitura por defeito, sem novos comandos de escrita; Mode 04 sujeito à política F04/F11.
   - Referência técnica: [ELM327DSL](https://elmelectronics.com/wp-content/uploads/2020/05/ELM327DSL.pdf), AT SP, AT DP/DPN; configuração reportada não prova ligação ECU. J1939, UDS/OBDonUDS, DoIP, CAN FD, J2534 e KWP1281 ficam como extensões futuras separadas, não como opções ELM equivalentes.
 - [ ] F03.06 Parser binário com ISO-TP, sequência, length, timeout e ECU de origem; não misturar frames. Distinguir erros de transporte, resposta negativa, não suportado, indisponível e malformed.
+  - **REVIEW** · [#354](https://github.com/croquete1/obdium/pull/354) valida a origem, sequência, comprimento e conteúdo do VIN antes de o apresentar como resultado único. Em 100 ciclos com porta simulada, alternando CAN de 11 e 29 bits, a leitura aceitou as 50 respostas válidas e rejeitou as 50 com sequência incorreta. Cada ciclo enviou um único pedido de VIN. A abertura da porta pelo sistema operativo e a ligação USB continuam por validar.
 - [ ] F03.07 Descobrir ECUs OBD normalizadas e PIDs suportados por ECU; cache por sessão, sem sondagem OEM indiscriminada.
 - [ ] F03.08 Resolver valores ausentes/panics (BUG-005/006/010/014/015/024/027), testes de reconexão, stress e memória.
 **Aceitação:** 100 ciclos de reconexão no simulador sem duplicação, nenhuma leitura incorreta de resposta rápida, isolamento das ECUs, filas limitadas e validação com USB ELM/STN antes de declarar suporte físico.
