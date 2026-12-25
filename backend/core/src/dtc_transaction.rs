@@ -21,6 +21,11 @@ impl DtcService {
         }
     }
 
+    /// Match a selector against a fixed service without accepting arbitrary commands.
+    pub fn matches_read_code(self, code: &str) -> bool {
+        code.as_bytes().eq_ignore_ascii_case(self.request())
+    }
+
     fn request_byte(self) -> u8 {
         match self {
             Self::Confirmed => 0x03,
@@ -127,6 +132,25 @@ pub fn decode_elm_dtc_transaction(
 mod tests {
     use super::*;
     use crate::diagnostics::DtcStatus;
+
+    #[test]
+    fn only_exact_read_codes_match_their_dtc_service() {
+        for (service, code) in [
+            (DtcService::Confirmed, "03"),
+            (DtcService::Pending, "07"),
+            (DtcService::Permanent, "0A"),
+        ] {
+            for input in [
+                "03", "07", "0A", "0a", "04", "08", "03 04", "03\r", " 03", "3", "０３", "", "ATI",
+            ] {
+                assert_eq!(
+                    service.matches_read_code(input),
+                    input.eq_ignore_ascii_case(code),
+                    "{input:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn interleaved_replies_preserve_ecu_identity_and_exact_codes() {
