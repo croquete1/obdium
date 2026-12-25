@@ -1015,6 +1015,24 @@ def run(executable: Path) -> int:
             application, REQUIRED_BOTTOM_COMBO_NAMES, reader=reader, deadline=page_deadline,
         )
 
+        stage = "verify display unit selectors and unchanged settings"
+        for label in ("Speed unit", "Temperature unit"):
+            unit_nodes = wait_for_visible_name(
+                application, window_id, label, page_deadline, down=True, reader=reader,
+            )
+            selectors = [
+                node for node in unit_nodes
+                if _role_for_named_node(node, label) == Atspi.Role.COMBO_BOX
+            ]
+            if len(selectors) != 1:
+                raise AssertionError(f"Expected one labelled {label} combo box")
+            require_keyboard_focusable(selectors[0], label)
+        wait_for_visible_name(
+            application, window_id, "Save display units", page_deadline, down=True, reader=reader,
+        )
+        named = read_names(application, page_deadline, reader)
+        require_single_button(named, "Save display units", enabled=False)
+
         stage = "verify restore confirmation name and role"
         restore_name = (
             "Confirm restore. I understand that restoring replaces the current preference snapshot"
