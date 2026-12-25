@@ -163,6 +163,22 @@ fn main() {
 }
 
 #[cfg(test)]
+mod version_tests {
+    /// BUG-013: the installer version comes from `tauri.conf.json`, the
+    /// binary's from `Cargo.toml`. They must not drift apart.
+    #[test]
+    fn tauri_config_version_matches_cargo_package_version() {
+        let config: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json"))
+            .expect("tauri.conf.json is valid JSON");
+        assert_eq!(
+            config["version"].as_str(),
+            Some(env!("CARGO_PKG_VERSION")),
+            "update tauri.conf.json and Cargo.toml together"
+        );
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::{run_on_blocking_executor, RuntimeHandle};
     use std::{sync::mpsc, thread, time::Duration};

@@ -92,6 +92,8 @@ pub enum Error {
     CommandDisabled,
     #[error("Read the pending adapter reply or disconnect before sending another command")]
     ReplyPending,
+    #[error("No adapter command is awaiting a reply")]
+    NoPendingCommand,
     #[error("Failed to establish connection with adapter")]
     ConnectionFailed,
     #[error("Attempted to perform a read/write action via serial connection, but no serial connection to adapter is active")]
@@ -1277,21 +1279,21 @@ impl OBD {
 
     pub(crate) fn read_until(&mut self, until: u8) -> Result<String, Error> {
         self.ensure_active()?;
-        if self.replay_requests && self.pending_transaction.is_some() {
-            return Err(Error::ReplyPending);
-        }
-        let pending = self.pending_transaction.take();
-        let start = pending
-            .as_ref()
-            .map_or_else(Instant::now, |tx| tx.started_at);
         if self.replay_requests {
-            return Ok(String::new());
+            return Err(if self.pending_transaction.is_some() {
+                Error::ReplyPending
+            } else {
+                Error::NoPendingCommand
+            });
         }
 
-        let port = match &mut self.connection {
-            Some(port) => port,
-            None => return Err(Error::NoConnection),
-        };
+        let port = self.connection.as_mut().ok_or(Error::NoConnection)?;
+        // A prompt consumes one command. Never give unsolicited bytes a fresh deadline.
+        let pending = self
+            .pending_transaction
+            .take()
+            .ok_or(Error::NoPendingCommand)?;
+        let start = pending.started_at;
 
         // The buffer is cleared before sending a command, never after it.
         // A fast adapter may already have returned the entire reply.
@@ -1308,7 +1310,7 @@ impl OBD {
 
         self.ensure_active()?;
         // A valid NUL-prefixed banner still belongs only to the reset that requested it.
-        if response.contains('\0') && !pending.is_some_and(|tx| tx.expects_reset) {
+        if response.contains('\0') && !pending.expects_reset {
             self.disconnect();
             return Err(Error::InvalidResponse);
         }
@@ -3674,6 +3676,59 @@ mod serial_prompt_tests {
             obd.get_at_response().unwrap().raw_response().as_deref(),
             Some("ELM327 v1.5\r")
         );
+    }
+
+    #[test]
+    fn unsolicited_pid_reply_cannot_be_read_before_dispatch() {
+        let stale = b"7E8 04 41 0C 00 00\r>";
+        let (mut obd, state) = fixture_obd(FixtureState {
+            pending: VecDeque::from(*stale),
+            scripted_replies: VecDeque::from([b"ELM327 v1.5\r>".to_vec()]),
+            ..Default::default()
+        });
+        assert!(matches!(
+            obd.get_pid_response(),
+            Err(Error::NoPendingCommand)
+        ));
+        assert_eq!(state.lock().unwrap().reads, 0);
+        obd.send_command(&mut Command::new_at(b"ATI")).unwrap();
+        assert_eq!(
+            obd.get_at_response().unwrap().raw_response().as_deref(),
+            Some("ELM327 v1.5\r")
+        );
+        assert_eq!(state.lock().unwrap().written, b"ATI\r");
+    }
+
+    #[test]
+    fn unsolicited_second_prompt_cannot_start_a_new_transaction() {
+        let (mut obd, state) = dtc_fixture(b"ELM327 v1.5\r>OK\r>");
+        obd.send_command(&mut Command::new_at(b"ATI")).unwrap();
+        assert_eq!(
+            obd.get_at_response().unwrap().raw_response().as_deref(),
+            Some("ELM327 v1.5\r")
+        );
+        let reads = state.lock().unwrap().reads;
+        assert!(matches!(
+            obd.get_at_response(),
+            Err(Error::NoPendingCommand)
+        ));
+        let state = state.lock().unwrap();
+        assert_eq!(state.reads, reads);
+        assert_eq!(state.pending, VecDeque::from(*b"OK\r>"));
+    }
+
+    #[test]
+    fn unsolicited_replay_read_never_returns_empty_success() {
+        let (mut obd, state) = fixture_obd(FixtureState::default());
+        obd.replay_requests(true);
+        assert!(matches!(
+            obd.get_at_response(),
+            Err(Error::NoPendingCommand)
+        ));
+        assert_eq!(state.lock().unwrap().reads, 0);
+        obd.replay_requests(false);
+        obd.disconnect();
+        assert!(matches!(obd.get_at_response(), Err(Error::NoConnection)));
     }
 
     #[test]

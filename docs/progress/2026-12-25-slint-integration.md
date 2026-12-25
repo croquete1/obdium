@@ -147,3 +147,9 @@ Verified main pushes (six workflows each)
 ## F03.03 and F22.05 · IN_PROGRESS
 
 [Session errors](https://github.com/croquete1/obdium/pull/338) distinguish absence, malformed replies and timeouts. [Link loss](https://github.com/croquete1/obdium/pull/340) shows reconnection guidance only after session closure. Following [serial write timeouts](https://github.com/croquete1/obdium/pull/341), Slint preserves uncertain delivery during and after cleanup. The bilingual window and simulated session tests check the message and absence of retries. Physical validation remains pending.
+
+## F22.05–06 · Custom units and command state · IN_PROGRESS
+
+[PR #349](https://github.com/croquete1/obdium/pull/349) added g/s, degrees and count after the original 26 choices. All 29 round-trip through the custom PID constructor. Display symbols leave stored identifiers unchanged. [All four push workflows passed](https://github.com/croquete1/obdium/pull/349#issuecomment-8075973931).
+
+The simulated session distinguishes a reply still pending (#347), an attempted read without a pending command (#350) and a serial configuration timeout (#342). The window retains each cause during and after cleanup in both languages. These checks do not establish hardware compatibility.
