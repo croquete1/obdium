@@ -14,9 +14,9 @@ use crate::blocking::{
     spawn_polling_thread, Ticker,
 };
 use crate::bridge::{
-    activate_and_publish, custom_pid, install_snapshot_if_current, read_active_session,
-    read_owned_session, retire_if_current, retire_owned_session, FrontendNotification,
-    SessionSnapshot, CUSTOM_PIDS_TRACKED,
+    activate_and_publish, custom_pid, install_snapshot_if_current, lock_if_current,
+    read_active_session, read_owned_session, retire_if_current, retire_owned_session,
+    FrontendNotification, SessionSnapshot, CUSTOM_PIDS_TRACKED,
 };
 use crate::{connect_obd, track_data, OBD};
 use obdium::dicts::{PidInfo, PID_INFOS};
@@ -300,7 +300,7 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>, runtime_paths: RuntimePat
         if let Some(obd) = obd {
             let obd = Arc::new(Mutex::new(obd));
 
-            {
+            let session_id = {
                 // Match the watchdog's OBD -> active -> catalog lock order.
                 let transport = obd.lock().unwrap();
                 let mut active = ACTIVE_OBD.lock().unwrap();
@@ -324,10 +324,10 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>, runtime_paths: RuntimePat
                         Some(session_id),
                     );
                 });
-            }
+                session_id
+            };
 
-            // Usually called once
-            do_send_vehicle_details(&window_arc, &obd);
+            do_send_vehicle_details(&window_arc, &obd, session_id);
 
             // Live tracking data
             track_data(&window_arc, &obd);
@@ -660,60 +660,62 @@ pub fn do_send_command_output(window: &Arc<WebviewWindow>, msg: String) {
     let _ = window.emit("update-command-output", msg);
 }
 
-pub fn do_send_vehicle_details(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
-    let obd = Arc::clone(obd);
+fn do_send_vehicle_details(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>, session_id: u64) {
+    let owner = Arc::clone(obd);
     let window = Arc::clone(window);
     dispatch_blocking(move || {
-        PAUSE_OBD_COUNT.fetch_add(1, Ordering::Relaxed);
-        std::thread::sleep(Duration::from_millis(4000));
-        // A poisoned session must not leave live polling paused forever.
-        let Ok(mut obd) = obd.lock() else {
-            PAUSE_OBD_COUNT.fetch_sub(1, Ordering::Relaxed);
+        read_current_vehicle_details(
+            &ACTIVE_OBD,
+            &owner,
+            session_id,
+            OBD::is_connected,
+            |obd| {
+                let _pause = PollingPause::new(&PAUSE_OBD_COUNT);
+                obd.get_vin_checked().ok()
+            },
+            |details| {
+                let _ = window.emit("vehicle-details", details);
+            },
+        );
+    });
+}
+
+fn read_current_vehicle_details<T>(
+    slot: &Mutex<Option<Arc<Mutex<T>>>>,
+    owner: &Arc<Mutex<T>>,
+    session_id: u64,
+    connected: impl Fn(&T) -> bool,
+    read: impl FnOnce(&mut T) -> Option<VIN>,
+    publish: impl FnOnce(VehicleInfo),
+) {
+    let vin = {
+        let Some(mut transport) = lock_if_current(slot, owner, &connected) else {
             return;
         };
-
-        // send the vin and vehicle details to the frontend
-        match obd.get_vin() {
-            Some(vin) => {
-                let make = match vin.get_vehicle_make() {
-                    Ok(make) => make,
-                    Err(err) => {
-                        println!(
-                            "failed to resolve vehicle make from vin: '{}'",
-                            vin.get_vin()
-                        );
-                        println!("error: {err}");
-                        "??".to_string()
-                    }
-                };
-
-                let model = match vin.get_vehicle_model() {
-                    Ok(model) => model,
-                    Err(err) => {
-                        println!(
-                            "failed to resolve vehicle model from vin: '{}'",
-                            vin.get_vin()
-                        );
-                        println!("error: {err}");
-                        "??".to_string()
-                    }
-                };
-
-                let v_info = VehicleInfo {
-                    vin: vin.get_vin().to_string(),
-                    make,
-                    model,
-                };
-
-                let _ = window.emit("vehicle-details", v_info);
-            }
-            None => {
-                println!("error: getting vin. vin is none.");
-            }
+        let Some(vin) = read(&mut transport) else {
+            return;
         };
+        vin
+    };
 
-        PAUSE_OBD_COUNT.fetch_sub(1, Ordering::Relaxed);
-    });
+    // VPIC lookups can block. Hold neither the adapter nor the active slot.
+    let details = VehicleInfo {
+        session_id: session_id.to_string(),
+        vin: vin.get_vin().to_owned(),
+        make: vin.get_vehicle_make().unwrap_or_else(|_| "??".into()),
+        model: vin.get_vehicle_model().unwrap_or_else(|_| "??".into()),
+    };
+
+    // Serialize the final check and emission with retirement and activation.
+    let Ok(transport) = owner.lock() else { return };
+    let Ok(active) = slot.lock() else { return };
+    if connected(&transport)
+        && active
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, owner))
+    {
+        publish(details);
+    }
 }
 
 pub fn do_send_connection_status(
@@ -741,6 +743,102 @@ fn connection_status(
         serial_port: obd.serial_port_name().unwrap_or_default(),
         baud_rate: obd.serial_port_baud_rate().unwrap_or_default(),
         protocol: obd.get_protocol_number(),
+    }
+}
+
+#[cfg(test)]
+mod vehicle_detail_tests {
+    use super::*;
+
+    fn synthetic_vin() -> VIN {
+        VIN::new_offline("A".repeat(17)).unwrap()
+    }
+
+    #[test]
+    fn current_vehicle_is_published_once_with_the_original_session() {
+        let owner = Arc::new(Mutex::new(true));
+        let active = Mutex::new(Some(Arc::clone(&owner)));
+        let mut published = None;
+        read_current_vehicle_details(
+            &active,
+            &owner,
+            u64::MAX,
+            |live| *live,
+            |_| {
+                assert!(active.try_lock().is_ok());
+                Some(synthetic_vin())
+            },
+            |details| {
+                assert!(active.try_lock().is_err());
+                published = Some(serde_json::to_value(details).unwrap());
+            },
+        );
+        let data = published.unwrap();
+        assert_eq!(data["sessionId"], u64::MAX.to_string());
+        assert_eq!(data["vin"], "A".repeat(17));
+        assert_eq!(data["make"], "??");
+        assert_eq!(data["model"], "??");
+    }
+
+    #[test]
+    fn queued_vehicle_read_skips_retired_replaced_or_dead_owners() {
+        let owner = Arc::new(Mutex::new(true));
+        let check = |current| {
+            read_current_vehicle_details(
+                &Mutex::new(current),
+                &owner,
+                1,
+                |live| *live,
+                |_| panic!("stale vehicle request"),
+                |_| panic!("stale vehicle result"),
+            );
+        };
+        check(None);
+        check(Some(Arc::new(Mutex::new(true))));
+        *owner.lock().unwrap() = false;
+        check(Some(Arc::clone(&owner)));
+    }
+
+    #[test]
+    fn failed_or_disconnected_vehicle_reads_do_not_publish() {
+        let owner = Arc::new(Mutex::new(true));
+        let active = Mutex::new(Some(Arc::clone(&owner)));
+        for disconnected in [false, true] {
+            let mut did_read = false;
+            read_current_vehicle_details(
+                &active,
+                &owner,
+                1,
+                |live| *live,
+                |live| {
+                    did_read = true;
+                    *live = !disconnected;
+                    disconnected.then(synthetic_vin)
+                },
+                |_| panic!("failed vehicle result"),
+            );
+            assert!(did_read);
+        }
+    }
+
+    #[test]
+    fn replacement_during_vehicle_read_prevents_publication() {
+        let owner = Arc::new(Mutex::new(true));
+        let active = Mutex::new(Some(Arc::clone(&owner)));
+        let mut did_read = false;
+        read_current_vehicle_details(
+            &active,
+            &owner,
+            1,
+            |live| *live,
+            |_| {
+                did_read = true;
+                *active.lock().unwrap() = Some(Arc::new(Mutex::new(true)));
+                Some(synthetic_vin())
+            },
+            |_| panic!("superseded vehicle result"),
+        );
+        assert!(did_read);
     }
 }
 
