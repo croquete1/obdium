@@ -438,11 +438,15 @@ export enum UiStatus {
     recording-file-too-large,
     recording-invalid,
     recording-read-failed,
+    recorded-readiness-empty,
     recorded-dtc-empty,
+    recorded-readiness-no-data,
     recorded-dtc-no-data,
+    recorded-readiness-negative,
     recorded-dtc-negative,
     recorded-dtc-missing,
     recorded-dtc-end,
+    recorded-readiness-type,
     recorded-dtc-type,
     recording-replay-ready,
     recording-replay-reading,
@@ -591,6 +595,24 @@ export component PreviewWindow inherits Window {
         return @tr("Entry {} · Frame 0x{} · {} · Raw bytes {} · {}", row.entry, row.frame, root.source-text(row.source), row.payload,
             row.code == "" ? @tr("No associated code") : row.code);
     }
+    callback read-recorded-readiness();
+    in property <UiStatus> recorded-readiness-status: UiStatus.none;
+    in property <string> recorded-readiness-entry;
+    in property <string> recorded-readiness-negative;
+    in property <[ReadinessResultRow]> recorded-readiness-rows;
+    out property <string> recorded-readiness-first: root.recorded-readiness-rows.length > 0 ? root.readiness-row-text(root.recorded-readiness-rows[0]) : "";
+    out property <string> recorded-readiness-message: root.recorded-readiness-text(root.recorded-readiness-status);
+    pure function recorded-readiness-text(status: UiStatus) -> string {
+        if status == UiStatus.none { return ""; }
+        let entry = root.recorded-readiness-entry == "" ? "" : @tr("Entry {} · ", root.recorded-readiness-entry);
+        if status == UiStatus.recording-replay-response { return entry + root.readiness-heading-text(ReadinessDisplayStatus.observed); }
+        if status == UiStatus.recorded-readiness-empty { return @tr("Entry {} · Empty recorded response", root.recorded-readiness-entry); }
+        if status == UiStatus.recorded-readiness-no-data { return entry + root.readiness-heading-text(ReadinessDisplayStatus.no-data); }
+        if status == UiStatus.recorded-readiness-negative { return entry + @tr("Negative response") + " · " + root.recorded-readiness-negative; }
+        if status == UiStatus.recorded-readiness-type { return @tr("Missing or incompatible recorded request type"); }
+        return root.recording-replay-status-text(status);
+    }
+
     callback read-recorded-dtcs(int);
     in property <UiStatus> recorded-dtc-status: UiStatus.none;
     in property <int> recorded-dtc-service: -1;
@@ -1315,7 +1337,7 @@ export component PreviewWindow inherits Window {
         if (status == UiStatus.recording-not-imported) {
             return @tr("No recording imported");
         }
-        if (status == UiStatus.recording-partial) { return @tr("Partial summary. The last line is incomplete. Recorded DTCs, freeze frames, Mode 06 monitors and OEM analysis are unavailable."); }
+        if (status == UiStatus.recording-partial) { return @tr("Partial summary. The last line is incomplete. Recorded readiness, DTCs, freeze frames, Mode 06 monitors and OEM analysis are unavailable."); }
         if (status == UiStatus.recording-loading) {
             return @tr("Loading the selected recording offline");
         }
@@ -2982,6 +3004,37 @@ export component PreviewWindow inherits Window {
                             }
                             for row in root.recorded-dtc-rows : Text {
                                 text: root.dtc-row-text(row);
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                        }
+                        if root.recording-replay-available && !root.recording-incomplete : VerticalBox {
+                            alignment: start;
+                            spacing: 8px;
+                            Text { text: @tr("Recorded readiness (CAN 0101)"); font-size: 18px; wrap: word-wrap; }
+                            Text {
+                                text: @tr("Historical responses only. Missing ECUs cannot be inferred.");
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            Button {
+                                preferred-height: WorkbenchTheme.control-height;
+                                enabled: root.workbench-page == 5 && !root.recording-replay-pending;
+                                text: @tr("Read next recorded readiness response");
+                                accessible-role: button;
+                                accessible-label: self.text;
+                                clicked => { root.read-recorded-readiness(); }
+                            }
+                            if root.recorded-readiness-message != "" : Text {
+                                text: root.recorded-readiness-message;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            for row in root.recorded-readiness-rows : Text {
+                                text: root.readiness-row-text(row);
                                 wrap: word-wrap;
                                 accessible-role: text;
                                 accessible-label: self.text;

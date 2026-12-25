@@ -1303,8 +1303,8 @@ msgstr "CAN 29 bits 500 kbit/s"
 msgid "CAN 29-bit 250k"
 msgstr "CAN 29 bits 250 kbit/s"
 
-msgid "Partial summary. The last line is incomplete. Recorded DTCs, freeze frames, Mode 06 monitors and OEM analysis are unavailable."
-msgstr "Resumo parcial. A última linha está incompleta. Os códigos de avaria gravados, os quadros congelados, os monitores do modo 06 e a análise OEM estão indisponíveis."
+msgid "Partial summary. The last line is incomplete. Recorded readiness, DTCs, freeze frames, Mode 06 monitors and OEM analysis are unavailable."
+msgstr "Resumo parcial. A última linha está incompleta. A prontidão gravada, os códigos de avaria, os quadros congelados, os monitores do modo 06 e a análise OEM estão indisponíveis."
 
 msgid "Close recording"
 msgstr "Fechar gravação"
@@ -1522,3 +1522,12 @@ msgstr "Apenas respostas históricas. Cada categoria avança de forma independen
 
 msgid "Read next recorded DTC response"
 msgstr "Ler a próxima resposta gravada de códigos de avaria"
+
+msgid "Recorded readiness (CAN 0101)"
+msgstr "Prontidão gravada (CAN 0101)"
+
+msgid "Historical responses only. Missing ECUs cannot be inferred."
+msgstr "Apenas respostas anteriores. Não é possível determinar quais as ECU em falta."
+
+msgid "Read next recorded readiness response"
+msgstr "Ler a próxima resposta de prontidão gravada"

@@ -13,6 +13,8 @@ use crate::{
 use rand::seq::IndexedRandom;
 use serde_json::{json, Value};
 
+mod can;
+pub use can::{RecordedCanOutcome, RecordedReadinessRead};
 mod dtc;
 pub use dtc::{RecordedDtcOutcome, RecordedDtcRead};
 mod live;
@@ -968,9 +970,67 @@ mod tests {
     }
 
     #[test]
+    fn recorded_readiness_consumes_only_validated_pid01_observations() {
+        use crate::isotp::CanId;
+        use RecordedCanOutcome::*;
+        let (root, mut core) = fixture(json!([
+            {"request":"0101","request_type":"PIDCommand","response":"0101\r7E8 06 41 01 82 01 01 00\r7E9 06 41 01 00 11 00 00\r>"},
+            {"request":"0101","request_type":"PIDCommand","response":"7E8 03 7F 01 22"},
+            {"request":"0101","request_type":"PIDCommand","response":"NO DATA"},
+            {"request":"0101","request_type":"PIDCommand","response":""},
+            {"request":"0101","request_type":"PIDCommand","response":"7E8 06 41 02 82 01 01 00"},
+            {"request":"0101","request_type":"PIDCommand","response":"7E8 06 41 01 82 01 01 00\r7E9 06 41 01"},
+            {"request":"0101","request_type":"ServiceQuery","response":"NO DATA"},
+            {"request":"0101","response":"NO DATA"},
+            {"request":"0101","request_type":"PIDCommand","response":"BUFFER FULL"}
+        ]));
+        core.start_ordered_replay_from(&root.join("requests.json"))
+            .unwrap();
+        let first = core.next_ordered_readiness_read().unwrap();
+        assert_eq!(first.entry, 1);
+        assert!(
+            matches!(first.outcome, Replies(rows) if rows.len()==2 && rows[0].source != rows[1].source)
+        );
+        assert!(matches!(
+            core.next_ordered_readiness_read().unwrap().outcome,
+            Negative {
+                ecu: CanId::Standard(0x7E8),
+                code: 0x22
+            }
+        ));
+        assert!(matches!(
+            core.next_ordered_readiness_read().unwrap().outcome,
+            NoData
+        ));
+        assert!(matches!(
+            core.next_ordered_readiness_read().unwrap().outcome,
+            Empty
+        ));
+        for _ in 0..2 {
+            assert!(matches!(
+                core.next_ordered_readiness_read(),
+                Err(ReplayError::InvalidResponse)
+            ));
+        }
+        assert!(matches!(
+            core.next_ordered_readiness_read(),
+            Err(ReplayError::CommandTypeMismatch)
+        ));
+        assert!(matches!(
+            core.next_ordered_readiness_read(),
+            Err(ReplayError::AdapterFailure(_))
+        ));
+        assert!(matches!(
+            core.next_ordered_readiness_read(),
+            Err(ReplayError::EndOfRequestStream)
+        ));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn ordered_dtc_reads_keep_service_source_and_failure_states_distinct() {
         use crate::{dtc_transaction::DtcService::*, isotp::CanId};
-        use RecordedDtcOutcome::*;
+        use RecordedCanOutcome::*;
         let (root, mut core) = fixture(json!([
             {"request":"03","request_type":"ServiceQuery","response":"03\r7E8 04 43 01 01 33\r7E9 02 43 00\r>"},
             {"request":"07","request_type":"ServiceQuery","response":"7E8 03 7F 07 22"},

@@ -7,6 +7,7 @@ use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 use std::thread::{self, JoinHandle};
 
 enum ReplayRequest {
+    Readiness,
     Dtcs(DtcService),
     Monitor(crate::monitor::Query),
     Next(LivePid),
@@ -34,6 +35,7 @@ impl LoadedReplay {
 }
 
 pub(crate) enum ReplayEvent {
+    Readiness(Result<obdium::replay::RecordedReadinessRead, ReplayError>),
     Dtcs(
         DtcService,
         Result<obdium::replay::RecordedDtcRead, ReplayError>,
@@ -79,6 +81,9 @@ impl ReplayWorker {
 
                 while let Ok(request) = command_receiver.recv() {
                     let event = match request {
+                        ReplayRequest::Readiness => {
+                            ReplayEvent::Readiness(core.next_ordered_readiness_read())
+                        }
                         ReplayRequest::Dtcs(service) => {
                             ReplayEvent::Dtcs(service, core.next_ordered_dtc_read(service))
                         }
@@ -104,6 +109,10 @@ impl ReplayWorker {
             pending: false,
             unavailable: false,
         })
+    }
+
+    pub(crate) fn submit_readiness(&mut self) -> Result<(), ReplaySubmitError> {
+        self.submit(ReplayRequest::Readiness)
     }
 
     pub(crate) fn submit_dtcs(&mut self, service: DtcService) -> Result<(), ReplaySubmitError> {
@@ -154,9 +163,10 @@ impl ReplayWorker {
         match event {
             ReplayEvent::Ready(Ok(_)) => self.ready = true,
             ReplayEvent::Ready(Err(_)) => self.unavailable = true,
-            ReplayEvent::Dtcs(..) | ReplayEvent::Response { .. } | ReplayEvent::Monitor(..) => {
-                self.pending = false
-            }
+            ReplayEvent::Readiness(_)
+            | ReplayEvent::Dtcs(..)
+            | ReplayEvent::Response { .. }
+            | ReplayEvent::Monitor(..) => self.pending = false,
             ReplayEvent::Unavailable => self.unavailable = true,
         }
     }
@@ -215,10 +225,17 @@ mod tests {
         let file = TemporaryRecording::new(
             br#"[
         {"request":"010C","response":"41 0C 1A F8\r"},
-        {"request":"07","request_type":"ServiceQuery","response":"7E8 04 47 01 03 00"}]"#,
+        {"request":"07","request_type":"ServiceQuery","response":"7E8 04 47 01 03 00"},
+        {"request":"0101","request_type":"PIDCommand","response":"7E8 06 41 01 82 01 01 00"}]"#,
         );
         let mut worker = ReplayWorker::spawn(file.0.clone()).unwrap();
         assert!(matches!(receive(&mut worker), ReplayEvent::Ready(Ok(_))));
+        worker.submit_readiness().unwrap();
+        assert_eq!(
+            worker.submit_dtcs(DtcService::Pending),
+            Err(ReplaySubmitError::Busy)
+        );
+        assert!(matches!(receive(&mut worker), ReplayEvent::Readiness(Ok(read)) if read.entry==3));
         worker.submit_dtcs(DtcService::Pending).unwrap();
         assert!(!worker.can_replace());
         assert_eq!(
@@ -251,6 +268,11 @@ mod tests {
         assert!(
             matches!(receive(&mut worker), ReplayEvent::Ready(Ok(data)) if data.summary.incomplete_final_entry && data.entries.is_none() && data.monitors.text.is_empty())
         );
+        worker.submit_readiness().unwrap();
+        assert!(matches!(
+            receive(&mut worker),
+            ReplayEvent::Readiness(Err(ReplayError::InvalidRecording))
+        ));
         worker.submit_dtcs(DtcService::Confirmed).unwrap();
         assert!(matches!(
             receive(&mut worker),
