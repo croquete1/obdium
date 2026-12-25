@@ -1,7 +1,7 @@
 //! Explicit, bounded Mode 01 capability collection. No automatic callers.
 
 use crate::pid_support::{Pid00Inventory, PidInventory, PidRangeError};
-use crate::{Command, Error, OBD};
+use crate::{Error, OBD};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CollectionError {
@@ -67,10 +67,7 @@ impl OBD {
         let mut requested = false;
         let inventory = collect_ranges(initial, |command| {
             requested = true;
-            self.send_command(&mut Command::new_pid(command))?;
-            self.get_at_response()?
-                .raw_response
-                .ok_or(Error::InvalidResponse)
+            self.request_pid_bitmap(command)
         })?;
         if requested {
             let report = self

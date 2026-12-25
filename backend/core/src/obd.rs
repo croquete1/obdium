@@ -1462,8 +1462,8 @@ impl OBD {
             .map_err(|_| Error::InvalidResponse)
     }
 
-    fn request_pid00_reply(&mut self) -> Result<String, Error> {
-        self.send_command(&mut Command::new_pid(b"0100"))?;
+    pub(crate) fn request_pid_bitmap(&mut self, command: &[u8; 4]) -> Result<String, Error> {
+        self.send_command(&mut Command::new_pid(command))?;
         let raw = self.read_until(b'>')?;
         // Only a standalone status after optional search progress means absence.
         // Leave mixed replies intact for the protocol-specific frame validators.
@@ -1503,7 +1503,7 @@ impl OBD {
         {
             return Err(Error::InvalidResponse);
         }
-        let raw = self.request_pid00_reply()?;
+        let raw = self.request_pid_bitmap(b"0100")?;
         let probes = parse_can_probes(&raw).map_err(|_| Error::InvalidResponse)?;
         let report = self.get_reported_protocol()?;
         let protocol =
@@ -1527,7 +1527,7 @@ impl OBD {
             return Err(Error::InvalidResponse);
         }
 
-        let raw = self.request_pid00_reply()?;
+        let raw = self.request_pid_bitmap(b"0100")?;
         // Validate all ECU frames before requesting adapter configuration.
         let expected = ReportedProtocol {
             automatic: false,
@@ -1544,7 +1544,7 @@ impl OBD {
         if self.replay_requests || self.protocol != 0 {
             return Err(Error::InvalidResponse);
         }
-        let raw = self.request_pid00_reply()?;
+        let raw = self.request_pid_bitmap(b"0100")?;
         if !has_supported_probe_reply(&raw) {
             return Err(Error::InvalidResponse);
         }
@@ -2930,6 +2930,78 @@ mod serial_prompt_tests {
             state.lock().unwrap().written,
             b"0100\rAT DPN\r0120\rAT DPN\r"
         );
+    }
+
+    #[test]
+    fn collection_preserves_absence_at_the_requested_range() {
+        use crate::pid_collection::CollectionError;
+
+        for (initial, report, absence) in [
+            ("7E8 06 41 00 00 00 00 01\r>", "A6\r>", "NO DATA\r>"),
+            (
+                "48 6B 10 41 00 00 00 00 01 05\r>",
+                "A3\r>",
+                "SEARCHING...\r\nnodata\r>",
+            ),
+        ] {
+            let (mut obd, state) = fixture_obd(FixtureState {
+                scripted_replies: [initial, report, absence]
+                    .map(|s| s.as_bytes().to_vec())
+                    .into(),
+                ..Default::default()
+            });
+            assert!(matches!(
+                obd.collect_pid_inventory(),
+                Err(CollectionError::Transport {
+                    base: 0x20,
+                    error: Error::NoData,
+                })
+            ));
+            assert_eq!(state.lock().unwrap().written, b"0100\rAT DPN\r0120\r");
+            assert!(obd.current_pid00().is_none());
+            assert!(obd.is_connected());
+        }
+    }
+
+    #[test]
+    fn collection_distinguishes_absence_from_mixed_data_after_a_valid_range() {
+        use crate::pid_collection::CollectionError;
+        use crate::pid_support::PidRangeError;
+
+        for (reply, absent) in [
+            ("NO DATA\r>", true),
+            ("7E8 06 41 40 00 00 00 00\rNO DATA\r>", false),
+            ("NO DATA\rNO DATA\r>", false),
+        ] {
+            let (mut obd, state) = fixture_obd(FixtureState {
+                scripted_replies: VecDeque::from([
+                    b"7E8 06 41 00 00 00 00 01\r>".to_vec(),
+                    b"A6\r>".to_vec(),
+                    b"7E8 06 41 20 00 00 00 01\r>".to_vec(),
+                    reply.as_bytes().to_vec(),
+                ]),
+                ..Default::default()
+            });
+            let error = obd.collect_pid_inventory().unwrap_err();
+            if absent {
+                assert!(matches!(
+                    error,
+                    CollectionError::Transport {
+                        base: 0x40,
+                        error: Error::NoData
+                    }
+                ));
+            } else {
+                assert!(matches!(
+                    error,
+                    CollectionError::InvalidRange {
+                        base: 0x40,
+                        error: PidRangeError::InvalidReply
+                    }
+                ));
+            }
+            assert_eq!(state.lock().unwrap().written, b"0100\rAT DPN\r0120\r0140\r");
+        }
     }
 
     #[test]
