@@ -1,4 +1,5 @@
 mod diagnostic_view;
+mod monitor;
 mod oem_profiles;
 mod ports;
 mod preferences;
@@ -1219,7 +1220,7 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     }
     ui.set_recording_status_key(UiStatus::RecordingPartial);
     if ui.get_recording_status().as_str()
-        != "Resumo parcial. A última linha está incompleta. Os quadros congelados e a análise OEM estão indisponíveis."
+        != "Resumo parcial. A última linha está incompleta. Os quadros congelados, os monitores do modo 06 e a análise OEM estão indisponíveis."
     {
         return Err(io::Error::other("Partial recording translation failed"));
     }
@@ -1317,7 +1318,7 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     }
     ui.set_recording_status_key(UiStatus::RecordingPartial);
     if ui.get_recording_status().as_str()
-        != "Partial summary. The last line is incomplete. Freeze frames and OEM analysis are unavailable."
+        != "Partial summary. The last line is incomplete. Freeze frames, Mode 06 monitors and OEM analysis are unavailable."
     {
         return Err(io::Error::other("Partial recording translation failed"));
     }
@@ -1414,11 +1415,11 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     for (language, warning) in [
         (
             UiLanguage::PortuguesePortugal,
-            "Resumo parcial. A última linha está incompleta. Os quadros congelados e a análise OEM estão indisponíveis.",
+            "Resumo parcial. A última linha está incompleta. Os quadros congelados, os monitores do modo 06 e a análise OEM estão indisponíveis.",
         ),
         (
             UiLanguage::English,
-            "Partial summary. The last line is incomplete. Freeze frames and OEM analysis are unavailable.",
+            "Partial summary. The last line is incomplete. Freeze frames, Mode 06 monitors and OEM analysis are unavailable.",
         ),
     ] {
         apply_ui_language(ui, language).map_err(io::Error::other)?;
@@ -3576,6 +3577,9 @@ fn render_recording_summary(
     summary: Option<RecordingSummary>,
     status: UiStatus,
 ) {
+    monitor::clear(ui);
+    ui.set_monitor_entry(Default::default());
+    ui.set_monitor_mid(Default::default());
     ui.set_recorded_frames(ModelRc::default());
     ui.set_recorded_frames_limited(false);
     let incomplete = summary.is_some_and(|summary| summary.incomplete_final_entry);
@@ -3601,6 +3605,7 @@ fn render_recording_summary(
 }
 
 fn show_replay_unavailable(ui: &PreviewWindow) {
+    monitor::clear(ui);
     ui.set_recording_replay_available(false);
     ui.set_recording_replay_pending(false);
     ui.set_recording_replay_rows(ModelRc::default());
@@ -3676,6 +3681,10 @@ fn render_replay_event(
                     ui.set_recording_replay_status_key(replay_error_status(error));
                 }
             }
+        }
+        ReplayEvent::Monitor(query, result) => {
+            ui.set_recording_replay_pending(false);
+            monitor::render(ui, query, result);
         }
         ReplayEvent::Unavailable => {
             show_replay_unavailable(ui);
@@ -4927,6 +4936,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let weak = ui.as_weak();
+    let monitor_worker = Rc::clone(&replay_worker);
+    ui.on_inspect_monitor(move |entry, mid| {
+        let Some(ui) = weak.upgrade() else { return };
+        if !ui.get_recording_replay_available()
+            || ui.get_recording_incomplete()
+            || ui.get_recording_replay_pending()
+        {
+            return;
+        }
+        monitor::clear(&ui);
+        let Some(query) = monitor::Query::parse(&entry, &mid) else {
+            ui.set_monitor_status(MonitorStatus::Input);
+            return;
+        };
+        match monitor_worker
+            .borrow_mut()
+            .as_mut()
+            .map(|worker| worker.submit_monitor(query))
+        {
+            Some(Ok(())) => {
+                ui.set_recording_replay_pending(true);
+                ui.set_monitor_status(MonitorStatus::Pending);
+            }
+            Some(Err(ReplaySubmitError::Busy)) => ui.set_recording_replay_pending(true),
+            Some(Err(ReplaySubmitError::Unavailable)) | None => show_replay_unavailable(&ui),
+        }
+    });
+
+    let weak = ui.as_weak();
     let callback_replay_worker = Rc::clone(&replay_worker);
     ui.on_read_next_recorded_response(move |index| {
         let Some(ui) = weak.upgrade() else {
@@ -4985,6 +5023,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         ui.set_oem_status_key(OemStatus::Evaluated);
         verify_recorded_fault_translations(&ui)?;
+        monitor::verify_window(&ui)?;
         ui.set_recording_replay_rows(ModelRc::new(VecModel::from(
             recording::replay_rows(LivePid::EngineSpeed, smoke_replay_read())
                 .map_err(io::Error::other)?,
@@ -5047,6 +5086,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             recording::replay_rows(LivePid::EngineSpeed, smoke_replay_read())
                 .map_err(io::Error::other)?,
         )));
+        ui.set_monitor_entry("1".into());
+        ui.set_monitor_mid("21".into());
+        ui.set_monitor_limited(true);
         ui.set_recorded_frames_limited(true);
         ui.invoke_close_recording();
         if ui.get_recording_summary_present()
@@ -5054,6 +5096,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             || ui.get_recording_replay_rows().row_count() != 0
             || imported_entries.borrow().is_some()
             || ui.get_recorded_frames().row_count() != 0
+            || !ui.get_monitor_entry().is_empty()
+            || !ui.get_monitor_mid().is_empty()
+            || ui.get_monitor_limited()
+            || ui.get_monitor_status() != MonitorStatus::Idle
             || ui.get_recorded_frames_limited()
             || ui.get_oem_status_key() != OemStatus::None
             || ui.get_recording_status_key() != UiStatus::RecordingNotImported
