@@ -656,6 +656,7 @@ impl OBD {
         // TODO. Test and get a mode 06 response
         if let Err(err) = self.send_command(&mut Command::new_svc(b"06")) {
             println!("when sending test results. mode 06: {err}");
+            return;
         }
 
         match self.read_until(b'>') {
