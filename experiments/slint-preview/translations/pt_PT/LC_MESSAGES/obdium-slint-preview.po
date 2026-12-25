@@ -191,8 +191,8 @@ msgstr "Validar seleção de ligação"
 msgid "Preference migration"
 msgstr "Migração de preferências"
 
-msgid "Import a legacy settings export explicitly. Speed and temperature units apply to native readings and charts. Other legacy settings remain informational; Slint never auto-connects from imported preferences."
-msgstr "Selecione o ficheiro de preferências exportado da versão anterior. As unidades de velocidade e temperatura aplicam-se às leituras e aos gráficos. As restantes definições são apenas informativas. As preferências importadas nunca iniciam uma ligação automática."
+msgid "Select a settings file exported by the previous version. Importing or restoring it keeps your display choices and never connects an adapter."
+msgstr "Selecione o ficheiro de definições exportado pela versão anterior. A importação e o restauro mantêm as unidades escolhidas e nunca iniciam uma ligação ao adaptador."
 
 msgid "Import legacy preferences…"
 msgstr "Importar preferências da versão anterior…"
@@ -1249,8 +1249,8 @@ msgstr "Ocultar notificações: {}. Mostrar parte do VIN: {}. Eliminar registos 
 msgid "Units: speed {}, distance {}, temperature {}, torque {}, pressure {}, flow rate {}."
 msgstr "Unidades: velocidade {}, distância {}, temperatura {}, binário {}, pressão {}, caudal {}."
 
-msgid "Speed and temperature units apply to native values and charts. Other imported settings remain informational."
-msgstr "As unidades de velocidade e temperatura aplicam-se aos valores e gráficos da aplicação nativa. As restantes definições importadas são apenas informativas."
+msgid "Local choices take priority over imported speed and temperature units. Other imported settings are informational."
+msgstr "As escolhas locais têm prioridade sobre as unidades de velocidade e temperatura importadas. As restantes definições importadas são informativas."
 
 msgid "Legacy auto-connect requested: {}. Native auto-connect remains disabled. Connection settings are stored locally. The serial port is hidden."
 msgstr "Ligação automática pedida na aplicação anterior: {}. A ligação automática na aplicação nativa continua desativada. As definições de ligação são guardadas localmente. A porta série está oculta."
@@ -1627,3 +1627,48 @@ msgstr "DTC · 03 confirmados, 07 pendentes, 0A permanentes"
 
 msgid "{} returned a VIN. View it under Vehicle and ECUs (Ctrl+3)."
 msgstr "{} devolveu um VIN. Consulte-o em Veículo e ECUs (Ctrl+3)."
+
+msgid "Use imported setting or default"
+msgstr "Usar a definição importada ou predefinida"
+
+msgid "Current units · {} and {}"
+msgstr "Unidades em uso · {} e {}"
+
+msgid "Unit settings are unavailable."
+msgstr "As definições de unidades estão indisponíveis."
+
+msgid "Could not read the saved units. The file was preserved. Using imported units or defaults."
+msgstr "Não foi possível ler as unidades guardadas. O ficheiro foi preservado. Estão em uso as unidades importadas ou predefinidas."
+
+msgid "Could not confirm the save. The active units are unchanged."
+msgstr "Não foi possível confirmar a gravação. As unidades em uso mantêm-se."
+
+msgid "Choose a valid speed and temperature unit."
+msgstr "Selecione unidades de velocidade e temperatura válidas."
+
+msgid "Another window changed the units. The latest settings have been loaded."
+msgstr "Outra janela alterou as unidades. Foram carregadas as definições mais recentes."
+
+msgid "Save to apply these units."
+msgstr "Guarde as alterações para aplicar estas unidades."
+
+msgid "Units saved on this computer."
+msgstr "Unidades guardadas neste computador."
+
+msgid "Display units"
+msgstr "Unidades de apresentação"
+
+msgid "Choose units for readings, charts and recordings. Without an imported setting, the defaults are km/h and °C."
+msgstr "Escolha as unidades das leituras, dos gráficos e das gravações. Na ausência de uma definição importada, usam-se km/h e °C."
+
+msgid "Speed unit"
+msgstr "Unidade de velocidade"
+
+msgid "Temperature unit"
+msgstr "Unidade de temperatura"
+
+msgid "Save display units"
+msgstr "Guardar unidades de apresentação"
+
+msgid "Discard unit changes"
+msgstr "Anular alterações às unidades"

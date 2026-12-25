@@ -1,7 +1,8 @@
-//! Explicit import and bounded persistence of legacy desktop preferences.
+//! Bounded local preferences and explicit import of legacy desktop settings.
 //!
 //! This module never connects an adapter or performs a diagnostic operation.
 
+pub(crate) mod display_units;
 use obdium::scalar::{Unit, UnitPreferences};
 use serde::de::{
     value::MapAccessDeserializer, DeserializeOwned, IntoDeserializer, MapAccess, Visitor,
@@ -661,10 +662,10 @@ mod tests {
 
     static NEXT_TEST_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
-    struct TestDirectory(PathBuf);
+    pub(super) struct TestDirectory(pub(super) PathBuf);
 
     impl TestDirectory {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             let path = std::env::temp_dir().join(format!(
                 "obdium-preferences-{}-{}",
                 std::process::id(),
@@ -708,8 +709,57 @@ mod tests {
         .expect("valid legacy export")
     }
 
-    fn store(directory: &TestDirectory) -> PreferencesStore {
+    pub(super) fn store(directory: &TestDirectory) -> PreferencesStore {
         PreferencesStore::new(directory.0.clone())
+    }
+
+    #[test]
+    fn native_display_units_preserve_import_backup_and_language() {
+        use display_units::DisplayUnits;
+        let directory = TestDirectory::new();
+        let store = store(&directory);
+        let inherit = DisplayUnits::default();
+        let first = DisplayUnits::from_indices(2, 1).unwrap();
+        assert_eq!(store.load_display_units(), Ok(inherit));
+        store.save_display_units(inherit, first).unwrap();
+        assert!(!directory.0.join(PREFERENCES_FILE).exists());
+        assert!(!directory.0.join(BACKUP_FILE).exists());
+        assert_eq!(first.indices(), (2, 1));
+        assert_eq!(
+            *first.apply(UnitPreferences::default()).speed(),
+            Unit::MilesPerHour
+        );
+        assert_eq!(
+            *first.apply(UnitPreferences::default()).temp(),
+            Unit::Celsius
+        );
+        let mut imported = exported_settings();
+        store.store(&imported).unwrap();
+        imported.settings.auto_connect = false;
+        store.store(&imported).unwrap();
+        store
+            .save_ui_language(UiLanguage::PortuguesePortugal)
+            .unwrap();
+        let snapshots = || {
+            [PREFERENCES_FILE, BACKUP_FILE, UI_LANGUAGE_FILE]
+                .map(|file| fs::read(directory.0.join(file)).unwrap())
+        };
+        let before = snapshots();
+        let reopened = PreferencesStore::new(directory.0.clone());
+        let base = reopened.load().unwrap().unwrap().native_unit_preferences();
+        assert_eq!(reopened.load_display_units(), Ok(first));
+        let partial = DisplayUnits::from_indices(1, 0).unwrap();
+        reopened.save_display_units(first, partial).unwrap();
+        let applied = reopened.load_display_units().unwrap().apply(base);
+        assert_eq!(*applied.speed(), Unit::KilometersPerHour);
+        assert_eq!(*applied.temp(), Unit::Fahrenheit);
+        reopened.save_display_units(partial, inherit).unwrap();
+        let reset = reopened.load_display_units().unwrap().apply(base);
+        assert_eq!(*reset.speed(), Unit::MilesPerHour);
+        assert_eq!(*reset.temp(), Unit::Fahrenheit);
+        assert_eq!(snapshots(), before);
+        assert_eq!(reopened.restore_backup().unwrap(), exported_settings());
+        assert_eq!(reopened.load_display_units(), Ok(inherit));
     }
 
     #[test]
