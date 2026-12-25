@@ -6,10 +6,12 @@ use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 use std::thread::{self, JoinHandle};
 
 enum ReplayRequest {
+    Monitor(crate::monitor::Query),
     Next(LivePid),
 }
 
 pub(crate) enum ReplayEvent {
+    Monitor(crate::monitor::Query, crate::monitor::Results),
     Ready(Result<(ReplaySummary, Option<crate::recording::Entries>), ReplayError>),
     Response {
         pid: LivePid,
@@ -48,12 +50,17 @@ impl ReplayWorker {
                     return;
                 }
 
-                while let Ok(ReplayRequest::Next(pid)) = command_receiver.recv() {
-                    let result = core.next_ordered_live_read(pid);
-                    if completion_sender
-                        .send(ReplayEvent::Response { pid, result })
-                        .is_err()
-                    {
+                while let Ok(request) = command_receiver.recv() {
+                    let event = match request {
+                        ReplayRequest::Next(pid) => ReplayEvent::Response {
+                            pid,
+                            result: core.next_ordered_live_read(pid),
+                        },
+                        ReplayRequest::Monitor(query) => {
+                            ReplayEvent::Monitor(query, query.read(&core))
+                        }
+                    };
+                    if completion_sender.send(event).is_err() {
                         return;
                     }
                 }
@@ -70,6 +77,17 @@ impl ReplayWorker {
     }
 
     pub(crate) fn submit_next(&mut self, pid: LivePid) -> Result<(), ReplaySubmitError> {
+        self.submit(ReplayRequest::Next(pid))
+    }
+
+    pub(crate) fn submit_monitor(
+        &mut self,
+        query: crate::monitor::Query,
+    ) -> Result<(), ReplaySubmitError> {
+        self.submit(ReplayRequest::Monitor(query))
+    }
+
+    fn submit(&mut self, request: ReplayRequest) -> Result<(), ReplaySubmitError> {
         if self.unavailable || !self.ready {
             return Err(ReplaySubmitError::Unavailable);
         }
@@ -81,7 +99,7 @@ impl ReplayWorker {
             return Err(ReplaySubmitError::Unavailable);
         };
 
-        match commands.try_send(ReplayRequest::Next(pid)) {
+        match commands.try_send(request) {
             Ok(()) => {
                 self.pending = true;
                 Ok(())
@@ -102,7 +120,7 @@ impl ReplayWorker {
         match event {
             ReplayEvent::Ready(Ok(_)) => self.ready = true,
             ReplayEvent::Ready(Err(_)) => self.unavailable = true,
-            ReplayEvent::Response { .. } => self.pending = false,
+            ReplayEvent::Response { .. } | ReplayEvent::Monitor(..) => self.pending = false,
             ReplayEvent::Unavailable => self.unavailable = true,
         }
     }
@@ -145,6 +163,73 @@ mod tests {
     use crate::recording::{replay_rows, tests::TemporaryRecording};
     use crate::ReplayKind;
 
+    fn receive(worker: &mut ReplayWorker) -> ReplayEvent {
+        let event = worker
+            .completions
+            .as_ref()
+            .unwrap()
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        worker.apply_event(&event);
+        event
+    }
+
+    #[test]
+    fn incomplete_snapshot_rejects_even_a_contiguous_monitor_prefix() {
+        let file = TemporaryRecording::new(
+            br#"{"request":"0600","request_type":"Arbitrary","response":"7E8 06 46 00 80 00 00 00"}
+{"request":"0601","request_type":"Arbitrary","response":"NO DATA"}
+{"request":"01"#,
+        );
+        let mut worker = ReplayWorker::spawn(file.0.clone()).unwrap();
+        assert!(
+            matches!(receive(&mut worker), ReplayEvent::Ready(Ok((summary, None))) if summary.incomplete_final_entry)
+        );
+        worker
+            .submit_monitor(crate::monitor::Query::parse("1", "01").unwrap())
+            .unwrap();
+        assert!(matches!(
+            receive(&mut worker),
+            ReplayEvent::Monitor(_, Err(obdium::mid::RecordedMonitorError::NoRecording))
+        ));
+    }
+
+    #[test]
+    fn monitor_uses_loaded_snapshot_and_does_not_consume_live_replay() {
+        let file = TemporaryRecording::new(br#"[
+        {"request":"0600","request_type":"Arbitrary","response":"7E8 06 46 00 80 00 00 00\r7E9 06 46 00 80 00 00 00"},
+        {"request":"0601","request_type":"Arbitrary","response":"7E8 10 0A 46 01 A1 FE 80 01\r7E8 21 00 00 FF FF"},
+        {"request":"010C","response":"41 0C 1A F8\r"}]"#);
+        let mut worker = ReplayWorker::spawn(file.0.clone()).unwrap();
+        assert!(matches!(receive(&mut worker), ReplayEvent::Ready(Ok(_))));
+        std::fs::write(&file.0, b"[]").unwrap();
+        let query = crate::monitor::Query::parse("1", "01").unwrap();
+        worker.submit_monitor(query).unwrap();
+        assert!(!worker.can_replace());
+        assert_eq!(
+            worker.submit_next(LivePid::EngineSpeed),
+            Err(ReplaySubmitError::Busy)
+        );
+        let ReplayEvent::Monitor(actual, Ok(rows)) = receive(&mut worker) else {
+            panic!("missing monitor evidence")
+        };
+        assert_eq!(actual, query);
+        assert!(worker.can_replace());
+        assert_eq!(rows.len(), 2);
+        let (display, limited) = crate::monitor::display_rows(&rows);
+        assert!(!limited);
+        assert_eq!(display[0].source, "CAN 7E8");
+        assert_eq!(display[0].words, "8001 / 0000 / FFFF");
+        assert_eq!(display[0].scaling, "FE");
+        assert_eq!(display[1].source, "CAN 7E9");
+        assert_eq!(display[1].kind, crate::MonitorKind::Missing);
+        assert!(display[1].words.is_empty());
+        worker.submit_next(LivePid::EngineSpeed).unwrap();
+        assert!(
+            matches!(receive(&mut worker), ReplayEvent::Response { result: Ok(read), .. } if read.entry == 3)
+        );
+    }
+
     #[test]
     fn response_display_accepts_only_bounded_hex_or_explicit_no_data() {
         let file = TemporaryRecording::new(
@@ -157,16 +242,6 @@ mod tests {
         {"request":"010C","response":""}]"#,
         );
         let mut worker = ReplayWorker::spawn(file.0.clone()).unwrap();
-        let receive = |worker: &mut ReplayWorker| {
-            let event = worker
-                .completions
-                .as_ref()
-                .unwrap()
-                .recv_timeout(std::time::Duration::from_secs(5))
-                .unwrap();
-            worker.apply_event(&event);
-            event
-        };
         assert!(matches!(receive(&mut worker), ReplayEvent::Ready(Ok(_))));
         assert!(worker.can_replace());
         let mut next = || {

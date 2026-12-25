@@ -1,0 +1,263 @@
+use crate::{
+    diagnostic_view::{can_source, source_text},
+    MonitorKind, MonitorRow, MonitorStatus, MonitorSupport, PreviewWindow,
+};
+use obdium::mid::{
+    Mode06ParseError, MonitorDiscoveryError, MonitorObservation, MonitorReadEvidence,
+    MonitorSupportEvidence, RecordedMonitorError,
+};
+use slint::{ModelRc, VecModel};
+
+pub(crate) type Results = Result<Vec<MonitorObservation>, RecordedMonitorError>;
+const MAX_ROWS: usize = 32;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Query {
+    entry: usize,
+    mid: u8,
+}
+
+impl Query {
+    pub(crate) fn parse(entry: &str, mid: &str) -> Option<Self> {
+        if entry.is_empty()
+            || entry.len() > 10
+            || !entry.bytes().all(|b| b.is_ascii_digit())
+            || mid.len() != 2
+            || !mid.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return None;
+        }
+        let entry = entry.parse::<usize>().ok()?;
+        let mid = u8::from_str_radix(mid, 16).ok()?;
+        (entry > 0 && mid & 0x1f != 0).then_some(Self { entry, mid })
+    }
+
+    pub(crate) fn read(self, core: &obdium::OBD) -> Results {
+        core.recorded_mode06_monitor(self.entry, self.mid)
+    }
+}
+
+pub(crate) fn display_rows(observations: &[MonitorObservation]) -> (Vec<MonitorRow>, bool) {
+    let mut rows = Vec::new();
+    for observation in observations {
+        let count = match &observation.read {
+            MonitorReadEvidence::Reported(records) => records.len(),
+            _ => 1,
+        };
+        // Do not truncate a single ECU's set of repeated TIDs.
+        if count > MAX_ROWS - rows.len() {
+            return (rows, true);
+        }
+        let base = MonitorRow {
+            source: source_text(can_source(observation.ecu)).into(),
+            support: match observation.support {
+                MonitorSupportEvidence::Advertised => MonitorSupport::Advertised,
+                MonitorSupportEvidence::NotAdvertised => MonitorSupport::NotAdvertised,
+                MonitorSupportEvidence::PageNotObserved => MonitorSupport::PageMissing,
+                MonitorSupportEvidence::EcuNotInventoried => MonitorSupport::UnknownEcu,
+            },
+            ..Default::default()
+        };
+        match &observation.read {
+            MonitorReadEvidence::NotObserved => rows.push(MonitorRow {
+                kind: MonitorKind::Missing,
+                ..base
+            }),
+            MonitorReadEvidence::AdapterNoData => rows.push(MonitorRow {
+                kind: MonitorKind::NoData,
+                ..base
+            }),
+            MonitorReadEvidence::Reported(records) => {
+                for record in records {
+                    rows.push(MonitorRow {
+                        kind: MonitorKind::Raw,
+                        tid: format!("{:02X}", record.tid).into(),
+                        scaling: format!("{:02X}", record.scaling_id).into(),
+                        words: format!(
+                            "{:04X} / {:04X} / {:04X}",
+                            record.value_raw, record.min_raw, record.max_raw
+                        )
+                        .into(),
+                        ..base.clone()
+                    });
+                }
+            }
+        }
+    }
+    (rows, false)
+}
+
+pub(crate) fn clear(ui: &PreviewWindow) {
+    ui.set_monitor_rows(ModelRc::default());
+    ui.set_monitor_status(MonitorStatus::Idle);
+    ui.set_monitor_identity(Default::default());
+    ui.set_monitor_limited(false);
+}
+
+fn error_status(error: RecordedMonitorError) -> MonitorStatus {
+    use RecordedMonitorError as Error;
+    match error {
+        Error::EmptyResponse => MonitorStatus::Empty,
+        Error::NotAdvertised => MonitorStatus::Unsupported,
+        Error::NoRecording | Error::MissingEntry | Error::UnexpectedRequest => {
+            MonitorStatus::Sequence
+        }
+        Error::Discovery(MonitorDiscoveryError::Parse(Mode06ParseError::NoData))
+        | Error::Result(Mode06ParseError::NoData) => MonitorStatus::NoData,
+        Error::Discovery(MonitorDiscoveryError::Parse(Mode06ParseError::NegativeResponse {
+            ..
+        }))
+        | Error::Result(Mode06ParseError::NegativeResponse { .. }) => MonitorStatus::Negative,
+        _ => MonitorStatus::Invalid,
+    }
+}
+
+pub(crate) fn render(ui: &PreviewWindow, query: Query, result: Results) {
+    clear(ui);
+    ui.set_monitor_identity(format!("#{} · MID {:02X}", query.entry, query.mid).into());
+    let status = match result {
+        Ok(observations) if !observations.is_empty() => {
+            let (rows, limited) = display_rows(&observations);
+            ui.set_monitor_rows(ModelRc::new(VecModel::from(rows)));
+            ui.set_monitor_limited(limited);
+            MonitorStatus::Observed
+        }
+        Ok(_) => MonitorStatus::Empty,
+        Err(error) => {
+            if let RecordedMonitorError::Discovery(MonitorDiscoveryError::Parse(
+                Mode06ParseError::NegativeResponse { ecu, code },
+            ))
+            | RecordedMonitorError::Result(Mode06ParseError::NegativeResponse { ecu, code }) =
+                error
+            {
+                let source = source_text(can_source(ecu));
+                ui.set_monitor_identity(
+                    format!(
+                        "{} · {source} · NRC 0x{code:02X}",
+                        ui.get_monitor_identity()
+                    )
+                    .into(),
+                );
+            }
+            error_status(error)
+        }
+    };
+    ui.set_monitor_status(status);
+}
+
+pub(crate) fn verify_window(ui: &PreviewWindow) -> std::io::Result<()> {
+    use crate::{apply_ui_language, UiLanguage};
+    use obdium::{isotp::CanId, mid::RawMonitorResult};
+    use slint::Model;
+    use std::io::Error;
+
+    let query = Query { entry: 1, mid: 1 };
+    let ecu = CanId::Standard(0x7E8);
+    let sample = RawMonitorResult {
+        ecu,
+        mid: 1,
+        tid: 2,
+        scaling_id: 0xFE,
+        value_raw: 0,
+        min_raw: 0,
+        max_raw: 1,
+    };
+    render(
+        ui,
+        query,
+        Ok(vec![MonitorObservation {
+            ecu,
+            mid: 1,
+            support: MonitorSupportEvidence::Advertised,
+            read: MonitorReadEvidence::Reported(vec![sample]),
+        }]),
+    );
+    let row = ui
+        .get_monitor_rows()
+        .row_data(0)
+        .ok_or_else(|| Error::other("Missing recorded monitor"))?;
+    for (language, expected) in [
+        (UiLanguage::PortuguesePortugal, "CAN 7E8 · Suporte para o MID indicado · TID 02 · UASID FE · Valor / mínimo / máximo (hex) 0000 / 0000 / 0001"),
+        (UiLanguage::English, "CAN 7E8 · MID advertised · TID 02 · UASID FE · Value / minimum / maximum (hex) 0000 / 0000 / 0001"),
+    ] {
+        apply_ui_language(ui, language).map_err(Error::other)?;
+        if ui.invoke_monitor_row_text(row.clone()) != expected || ui.get_monitor_identity() != "#1 · MID 01" {
+            return Err(Error::other("Recorded monitor language or identity mismatch"));
+        }
+    }
+    render(
+        ui,
+        query,
+        Err(RecordedMonitorError::Result(
+            Mode06ParseError::NegativeResponse { ecu, code: 0x22 },
+        )),
+    );
+    if ui.get_monitor_identity() != "#1 · MID 01 · CAN 7E8 · NRC 0x22"
+        || ui.get_monitor_status() != MonitorStatus::Negative
+        || ui.get_monitor_rows().row_count() != 0
+    {
+        return Err(Error::other("Negative monitor reply masked by stale data"));
+    }
+    ui.invoke_inspect_monitor("0".into(), "20".into());
+    if ui.get_monitor_status() != MonitorStatus::Input
+        || !ui.get_monitor_identity().is_empty()
+        || ui.get_recording_replay_pending()
+    {
+        return Err(Error::other("Invalid recorded monitor accepted"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use obdium::{isotp::CanId, mid::RawMonitorResult};
+
+    #[test]
+    fn only_positive_entries_and_single_monitor_ids_are_accepted() {
+        for entry in ["", "0", " 1", "+1", "1.0", "12345678901"] {
+            assert!(Query::parse(entry, "01").is_none());
+        }
+        for mid in ["", "0", "00", "20", "E0", "01 04", "+1", "٠", "zz"] {
+            assert!(Query::parse("1", mid).is_none());
+        }
+        assert_eq!(
+            Query::parse("2", "af"),
+            Some(Query {
+                entry: 2,
+                mid: 0xAF
+            })
+        );
+    }
+
+    #[test]
+    fn repeated_tests_are_kept_together_and_no_data_is_not_zero() {
+        let ecu = CanId::Standard(0x7E8);
+        let mut observation = MonitorObservation {
+            ecu,
+            mid: 1,
+            support: MonitorSupportEvidence::Advertised,
+            read: MonitorReadEvidence::AdapterNoData,
+        };
+        let row = display_rows(std::slice::from_ref(&observation)).0.remove(0);
+        assert_eq!(row.kind, MonitorKind::NoData);
+        assert!(row.words.is_empty());
+        let record = RawMonitorResult {
+            ecu,
+            mid: 1,
+            tid: 2,
+            scaling_id: 0xFE,
+            value_raw: 0,
+            min_raw: 0,
+            max_raw: 1,
+        };
+        observation.read = MonitorReadEvidence::Reported(vec![record; MAX_ROWS]);
+        let (rows, limited) = display_rows(std::slice::from_ref(&observation));
+        assert_eq!(rows.len(), MAX_ROWS);
+        assert!(!limited);
+        assert_eq!(rows[0].words, "0000 / 0000 / 0001");
+        observation.read = MonitorReadEvidence::Reported(vec![record; MAX_ROWS + 1]);
+        let (rows, limited) = display_rows(&[observation]);
+        assert!(rows.is_empty() && limited);
+    }
+}

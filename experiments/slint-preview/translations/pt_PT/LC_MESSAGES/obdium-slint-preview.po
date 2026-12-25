@@ -1303,8 +1303,8 @@ msgstr "CAN 29 bits 500 kbit/s"
 msgid "CAN 29-bit 250k"
 msgstr "CAN 29 bits 250 kbit/s"
 
-msgid "Partial summary. The last line is incomplete. Freeze frames and OEM analysis are unavailable."
-msgstr "Resumo parcial. A última linha está incompleta. Os quadros congelados e a análise OEM estão indisponíveis."
+msgid "Partial summary. The last line is incomplete. Freeze frames, Mode 06 monitors and OEM analysis are unavailable."
+msgstr "Resumo parcial. A última linha está incompleta. Os quadros congelados, os monitores do modo 06 e a análise OEM estão indisponíveis."
 
 msgid "Close recording"
 msgstr "Fechar gravação"
@@ -1411,3 +1411,66 @@ msgstr "Selecionar pelo código do modo 01 (por exemplo, 010C)"
 
 msgid "Enter a supported four-character code. No request sent."
 msgstr "Introduza um código suportado de quatro carateres. Nenhum pedido enviado."
+
+msgid "Reading the recorded sequence…"
+msgstr "A ler a sequência gravada…"
+
+msgid "Enter a positive entry number and a two-digit hexadecimal test MID."
+msgstr "Introduza um número de registo positivo e um MID de teste com dois algarismos hexadecimais."
+
+msgid "Recorded evidence only. Raw hexadecimal words do not establish a pass or failure."
+msgstr "Apenas dados gravados. Os valores hexadecimais em bruto não permitem concluir se o teste passou ou falhou."
+
+msgid "No matching contiguous discovery and test sequence at this entry."
+msgstr "Este registo não inicia uma sequência contínua de descoberta e teste correspondente."
+
+msgid "No ECU advertised this MID."
+msgstr "Nenhuma ECU indicou suporte para este MID."
+
+msgid "Empty recorded monitor response."
+msgstr "Resposta gravada do monitor vazia."
+
+msgid "The adapter reported NO DATA for Mode 06."
+msgstr "O adaptador indicou NO DATA no modo 06."
+
+msgid "Negative Mode 06 response recorded."
+msgstr "Resposta negativa gravada no modo 06."
+
+msgid "The recorded Mode 06 sequence failed validation."
+msgstr "A sequência gravada do modo 06 não passou na validação."
+
+msgid "MID advertised"
+msgstr "Suporte para o MID indicado"
+
+msgid "MID not advertised"
+msgstr "Suporte para o MID não indicado"
+
+msgid "Support page not observed"
+msgstr "Página de suporte não observada"
+
+msgid "ECU outside the inventory"
+msgstr "ECU fora do inventário"
+
+msgid "Adapter reported NO DATA for the transaction"
+msgstr "O adaptador indicou NO DATA para a transação"
+
+msgid "No result from this ECU"
+msgstr "Sem resultado desta ECU"
+
+msgid "TID {} · UASID {} · Value / minimum / maximum (hex) {}"
+msgstr "TID {} · UASID {} · Valor / mínimo / máximo (hex) {}"
+
+msgid "Recorded Mode 06 monitors (CAN)"
+msgstr "Monitores gravados do modo 06 (CAN)"
+
+msgid "First entry of the 0600 discovery (from 1)"
+msgstr "Registo inicial da descoberta 0600 (a partir de 1)"
+
+msgid "Test MID in hexadecimal (e.g. 21)"
+msgstr "MID de teste em hexadecimal (por exemplo, 21)"
+
+msgid "Inspect recorded monitor"
+msgstr "Consultar monitor gravado"
+
+msgid "Partial view. Further ECU groups exceed the 32-row limit."
+msgstr "Vista parcial. Os restantes grupos de ECU excedem o limite de 32 linhas."
