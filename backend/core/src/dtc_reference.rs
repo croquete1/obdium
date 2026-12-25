@@ -162,8 +162,15 @@ mod tests {
     use std::path::PathBuf;
 
     fn resource_paths() -> RuntimePaths {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        RuntimePaths::new(root.join("../data"), root.join("target/reference-fixture")).unwrap()
+        // The same lib is compiled by backend and backend/core. Resolve from the
+        // source file in both layouts, never from a guessed working directory.
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(file!());
+        let backend = source.ancestors().nth(3).unwrap();
+        RuntimePaths::new(
+            backend.join("data"),
+            backend.join("target/reference-fixture"),
+        )
+        .unwrap()
     }
 
     #[test]
