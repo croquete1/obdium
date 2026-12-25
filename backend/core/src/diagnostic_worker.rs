@@ -12,6 +12,7 @@ use crate::adapter_discovery::ConnectionTarget;
 use crate::custom_pid::{CustomPidDefinition, CustomPidRead};
 use crate::dtc_transaction::DtcService;
 use crate::live_data::{LivePid, LiveRead};
+use crate::obd::AdapterIdentity;
 use crate::pid_support::{EcuPid00, EcuSource, Pid00Inventory, PidSupport};
 use crate::protocol::{
     confirm_automatic_probe, parse_reported_protocol, ObdProtocol, ProtocolError,
@@ -29,6 +30,7 @@ use std::time::{Duration, Instant};
 pub enum DiagnosticRequest {
     Connect(ConnectionTarget),
     Probe,
+    ReadAdapterIdentity,
     ReadLive(LivePid),
     ReadDtcs(DtcService),
     ReadReadiness,
@@ -43,7 +45,8 @@ impl DiagnosticRequest {
         Duration::from_secs(match self {
             Self::Connect(_) => 30,
             Self::Probe => 12,
-            Self::ReadLive(_)
+            Self::ReadAdapterIdentity
+            | Self::ReadLive(_)
             | Self::ReadDtcs(_)
             | Self::ReadReadiness
             | Self::ReadVin
@@ -118,6 +121,7 @@ impl From<&Pid00Inventory> for CapabilitySnapshot {
 pub enum DiagnosticResult {
     Connect(Result<(), AdapterConnectionError>),
     Probe(Result<CapabilitySnapshot, NativeReadError>),
+    AdapterIdentity(Result<AdapterIdentity, NativeReadError>),
     Live(Result<LiveRead, NativeReadError>),
     Dtcs(Result<DtcRead, NativeReadError>),
     Readiness(Result<ReadinessRead, NativeReadError>),
@@ -178,6 +182,9 @@ impl DiagnosticWorker {
                 DiagnosticRequest::Probe => DiagnosticResult::Probe(
                     adapter.probe_capabilities().map(CapabilitySnapshot::from),
                 ),
+                DiagnosticRequest::ReadAdapterIdentity => {
+                    DiagnosticResult::AdapterIdentity(adapter.read_adapter_identity())
+                }
                 DiagnosticRequest::ReadLive(pid) => {
                     DiagnosticResult::Live(adapter.read_can_live(pid))
                 }

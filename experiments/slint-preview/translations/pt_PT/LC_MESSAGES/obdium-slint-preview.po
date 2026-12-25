@@ -1672,3 +1672,15 @@ msgstr "Guardar unidades de apresentação"
 
 msgid "Discard unit changes"
 msgstr "Anular alterações às unidades"
+
+msgid "Adapter identification received. Run 0100 before reading vehicle data."
+msgstr "Identificação do adaptador recebida. Execute 0100 antes de ler dados do veículo."
+
+msgid "Adapter reported {}"
+msgstr "O adaptador indicou {}"
+
+msgid "Adapter identification · ATI"
+msgstr "Identificação do adaptador · ATI"
+
+msgid "This reply does not verify firmware authenticity or communication with the vehicle."
+msgstr "Esta resposta não confirma a autenticidade do firmware nem a comunicação com o veículo."

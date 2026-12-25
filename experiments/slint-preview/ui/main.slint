@@ -335,6 +335,7 @@ export enum UiStatus {
     native-probe-unsupported-protocol,
     native-reading,
     native-read-complete,
+    native-adapter-identified,
     native-disconnecting,
     native-operation-failed,
     native-dtc-negative-response,
@@ -1803,6 +1804,9 @@ export component PreviewWindow inherits Window {
         if (status == UiStatus.native-reading) {
             return @tr("Waiting for the requested read-only response…");
         }
+        if (status == UiStatus.native-adapter-identified) {
+            return @tr("Adapter identification received. Run 0100 before reading vehicle data.");
+        }
         if (status == UiStatus.native-read-complete) {
             return @tr("Response observed; probe again before another read. This is not a complete vehicle health report");
         }
@@ -1969,6 +1973,10 @@ export component PreviewWindow inherits Window {
     in-out property <string> console-code;
     in-out property <ConsoleGate> console-gate: ConsoleGate.idle;
     in property <string> console-reply-code;
+    in property <string> console-adapter-name;
+    in property <string> console-adapter-age;
+    out property <string> console-adapter-result: root.console-reply-code == "ATI" && root.console-adapter-name != ""
+        ? @tr("Adapter reported {}", root.console-adapter-name) + " · " + root.observation-age(root.console-adapter-age) : "";
     out property <bool> console-available: root.workbench-page == 7 && !root.demo-active && root.console-gate == ConsoleGate.ready;
     out property <string> console-message:
         root.demo-active ? @tr("Stop the synthetic demo to use the console.")
@@ -3518,10 +3526,30 @@ export component PreviewWindow inherits Window {
                             Text { text: "0104 · " + root.engine-load-label + "    0105 · " + root.coolant-temperature-label; wrap: word-wrap; }
                             Text { text: "010C · " + root.engine-speed-label + "    010D · " + root.vehicle-speed-label; wrap: word-wrap; }
                             Text { text: "010F · " + root.intake-air-temperature-label + "    0111 · " + root.throttle-position-label; wrap: word-wrap; }
+                            Text {
+                                text: @tr("Adapter identification · ATI");
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
                             Text { text: @tr("Readiness · 0101    VIN · 0902"); wrap: word-wrap; }
                             Text { text: @tr("DTCs · 03 confirmed, 07 pending, 0A permanent"); wrap: word-wrap; }
                         }
                         Text { text: root.console-reply-heading; font-weight: 600; wrap: word-wrap; }
+                        if root.console-adapter-result != "" : WorkbenchResultCard {
+                            Text {
+                                text: root.console-adapter-result;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            Text {
+                                text: @tr("This reply does not verify firmware authenticity or communication with the vehicle.");
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                        }
                         if root.console-reply-code == "0100" : WorkbenchResultCard {
                             Text { text: root.native-capability-age-description; wrap: word-wrap; }
                             for row in root.native-capability-rows : Text {

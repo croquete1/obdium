@@ -19,7 +19,7 @@ use crate::readiness::{
 };
 use crate::runtime_paths::RuntimePaths;
 use crate::vin_transaction::{decode_elm_vin_transaction, VinTransactionError};
-use crate::{Command, Error, OBD};
+use crate::{AdapterIdentity, Command, Error, OBD};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
@@ -167,6 +167,22 @@ impl NativeAdapter {
     /// Local adapter handle state only; not a liveness or vehicle check.
     pub fn is_adapter_configured(&self) -> bool {
         self.obd.is_connected()
+    }
+
+    /// One local identification read. Never use a banner as a vehicle capability.
+    pub fn read_adapter_identity(&mut self) -> Result<AdapterIdentity, NativeReadError> {
+        self.read_capabilities = None;
+        if !self.is_adapter_configured() {
+            return Err(NativeReadError::Disconnected);
+        }
+        self.obd
+            .send_command(&mut Command::new_at(b"ATI"))
+            .map_err(NativeReadError::Transport)?;
+        let raw = self
+            .obd
+            .read_until(b'>')
+            .map_err(NativeReadError::Transport)?;
+        AdapterIdentity::from_ati_reply(&raw).map_err(NativeReadError::Transport)
     }
 
     /// Explicit read-only probe. Its source inventory is scoped to this adapter
@@ -542,6 +558,70 @@ mod tests {
             adapter.read_can_custom_pid(&custom_pid),
             Err(NativeReadError::Disconnected)
         ));
+    }
+
+    #[test]
+    fn adapter_identity_sends_only_ati_and_retires_the_vehicle_probe() {
+        let mut adapter = NativeAdapter::new();
+        assert!(matches!(
+            adapter.read_adapter_identity(),
+            Err(NativeReadError::Disconnected)
+        ));
+        let written = adapter.obd.attach_scripted_port(&[
+            b"7E8 06 41 00 80 10 00 00\r>",
+            b"A6\r>",
+            b"ATI\rELM327 v1.5\r>",
+        ]);
+        adapter.probe_capabilities().unwrap();
+        assert_eq!(
+            adapter.read_adapter_identity().unwrap().as_str(),
+            "ELM327 v1.5"
+        );
+        assert!(matches!(
+            adapter.read_can_dtcs(DtcService::Confirmed),
+            Err(NativeReadError::ProbeRequired)
+        ));
+        assert_eq!(
+            written(),
+            b"ATZ\rATE0\rATL0\rATH1\rATSP0\r0100\rAT DPN\rATI\r"
+        );
+    }
+
+    #[test]
+    fn adapter_identity_faults_do_not_publish_a_banner_or_retry() {
+        for response in [
+            b"ATZ\rELM327 v1.5\r>".as_slice(),
+            b"\0ELM327 v1.5\r>",
+            b"ELM327 v1.5\rLV RESET\r>",
+            b"ELM327 v1.5\rBUFFER FULL\r>",
+            b"ATI\rNO DATA\r>",
+        ] {
+            let mut adapter = NativeAdapter::new();
+            let written = adapter.obd.attach_scripted_port(&[response]);
+            let result = adapter.read_adapter_identity();
+            match response {
+                b"ELM327 v1.5\rLV RESET\r>" => {
+                    assert!(matches!(
+                        result,
+                        Err(NativeReadError::Transport(Error::AdapterReset("LV RESET")))
+                    ));
+                    assert!(!adapter.is_adapter_configured());
+                }
+                b"ELM327 v1.5\rBUFFER FULL\r>" => assert!(matches!(
+                    result,
+                    Err(NativeReadError::Transport(Error::AdapterBufferFull))
+                )),
+                b"ATI\rNO DATA\r>" => assert!(matches!(
+                    result,
+                    Err(NativeReadError::Transport(Error::NoData))
+                )),
+                _ => assert!(matches!(
+                    result,
+                    Err(NativeReadError::Transport(Error::InvalidResponse))
+                )),
+            }
+            assert_eq!(written(), b"ATZ\rATE0\rATL0\rATH1\rATSP0\rATI\r");
+        }
     }
 
     #[test]

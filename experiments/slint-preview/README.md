@@ -14,6 +14,14 @@ From this directory:
 
 The `--smoke-test` window path does not enumerate hardware, open file dialogs, or read/write preference and recording files. It checks localized recording labels with synthetic counts only. No measured startup, CPU or memory claim. Do not distribute this experiment.
 
+## Adapter identification
+
+In the read-only console (Ctrl+7), connect an adapter and submit **ATI** to request
+its reported model and version once. The result is a bounded, recognized banner,
+with the time since it was observed. It does not authenticate the firmware or
+establish vehicle communication. The previous probe expires. Run **0100** again
+before requesting vehicle data. The console never sends arbitrary input.
+
 ## Legacy preference migration — F22.06
 
 In the Tauri app, open **Preferences → Slint Migration → Export preferences for Slint**, then choose a JSON destination. The export contains only the known `userSettings` fields and is capped at 65,536 UTF-8 bytes. It can contain the previously selected serial-port name, so store the export privately. VINs, logs, recordings, telemetry and custom PID definitions are excluded.
