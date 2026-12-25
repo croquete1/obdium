@@ -12,7 +12,7 @@ use crate::{
     Command, Error, Response, CODE_DESC_DB_PATH, OBD,
 };
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum OBDStandard {
     Standard(&'static str),
 }
@@ -67,7 +67,7 @@ impl fmt::Display for OBDStandard {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum AuxiliaryInputStatus {
     InUse,
     NotInUse,
@@ -706,20 +706,26 @@ impl OBD {
         self.legacy_trouble_codes(DtcService::Confirmed)
     }
 
-    pub fn obd_standards(&mut self) -> OBDStandard {
-        let response = self.query(Command::new_pid(b"011C"));
-        OBDStandard::from_u8(response.a_value() as u8)
+    /// PID 01 1C, one byte. An absent or malformed reply is an error, never
+    /// a decoded standard (BUG-006: a missing byte used to read as zero).
+    pub fn obd_standards(&mut self) -> Result<OBDStandard, PidPayloadError> {
+        let [a] = self
+            .query(Command::new_pid(b"011C"))
+            .checked_pid_data::<1>(&[0x41, 0x1C])?;
+        Ok(OBDStandard::from_u8(a))
     }
 
-    pub fn aux_input_status(&mut self) -> AuxiliaryInputStatus {
-        let response = self.query(Command::new_pid(b"011E"));
-        let in_use = (response.a_value() as u32 & 1) != 0;
-
-        if in_use {
+    /// PID 01 1E bit 0 (power take-off). An absent or malformed reply is an
+    /// error, never "not in use" (BUG-006).
+    pub fn aux_input_status(&mut self) -> Result<AuxiliaryInputStatus, PidPayloadError> {
+        let [a] = self
+            .query(Command::new_pid(b"011E"))
+            .checked_pid_data::<1>(&[0x41, 0x1E])?;
+        Ok(if a & 1 != 0 {
             AuxiliaryInputStatus::InUse
         } else {
             AuxiliaryInputStatus::NotInUse
-        }
+        })
     }
 
     pub fn distance_traveled_with_mil(&mut self) -> Scalar {
