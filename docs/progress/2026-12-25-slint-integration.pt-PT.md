@@ -90,3 +90,24 @@ Leia a prontidão duas vezes. O registo 4 mostra as duas ECU. A `7E8` comunica M
 Verificações na `main` após cada integração de DTC gravados, prontidão em direto e prontidão gravada, respetivamente (Windows e Linux). A avaliação humana da acessibilidade e a validação física continuam pendentes.
 
 [#317 · 12ab252d · 6/6](https://github.com/croquete1/obdium/pull/317#issuecomment-8058321425) · [#318 · f2a4bdf3 · 4/4](https://github.com/croquete1/obdium/pull/318#issuecomment-8058655634) · [#319 · ce590895 · 6/6](https://github.com/croquete1/obdium/pull/319#issuecomment-8059136202)
+
+## Seleção por código sem adaptador
+
+**IN_PROGRESS** · F22.05–06 e F11.04
+
+1. Acrescente a linha abaixo ao fim de `diagnostico.jsonl` e volte a importar o ficheiro.
+2. No campo do modo 01, introduza `010C`. A seleção muda para «Rotação do motor». Só ao premir «Ler a resposta gravada seguinte» deve aparecer o registo 6, com `1726 RPM` da ECU `7E8`.
+3. No campo dos códigos de avaria, introduza `0a` e prima «Ler a próxima resposta gravada de códigos de avaria». O registo 3 mostra `P0300`. Use `03` para os confirmados e `07` para os pendentes.
+4. Introduza `03 04` ou `04`. A seleção fica vazia e a leitura fica desativada. Feche a gravação e confirme que os campos ficam limpos.
+
+```jsonl
+{"request":"010C","request_type":"PIDCommand","response":"7E8 04 41 0C 1A F8"}
+```
+
+A reprodução aceita `0104`, `0105`, `010C`, `010D`, `010F` e `0111`. Em direto, as leituras dependem das capacidades da sessão. Os seletores não executam comandos livres. A paridade do terminal continua parcial.
+
+Na demonstração, as RPM inválidas aparecem como «Medição inválida» sem identificador de amostra. Zero continua a ser uma medição válida.
+
+Verificações na `main` após a correção das RPM, a seleção de PID gravados e a seleção de serviços de avaria, respetivamente.
+
+[#321 · fec052f6 · 6/6](https://github.com/croquete1/obdium/pull/321#issuecomment-8068458932) · [#322 · bb9e0dce · 4/4](https://github.com/croquete1/obdium/pull/322#issuecomment-8068643926) · [#323 · 86ce577b · 6/6](https://github.com/croquete1/obdium/pull/323#issuecomment-8069008965)
