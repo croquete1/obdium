@@ -282,7 +282,8 @@ fn parse_elm_replies(
 
     let mut frames = Vec::new();
     for (index, line) in raw.split(['\r', '\n']).enumerate() {
-        let line = line.trim();
+        // Keep non-ASCII separators visible to the strict hex parser.
+        let line = line.trim_ascii();
         if line.is_empty() {
             continue;
         }
