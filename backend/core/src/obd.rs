@@ -140,6 +140,8 @@ pub enum Error {
         "Error occured during I/O operation via serial communication. Error details (if any): {0}"
     )]
     AdapterReadWriteError(String),
+    #[error("Adapter serial port setup timed out")]
+    SerialSetupTimeout,
     #[error("Adapter command write timed out. Delivery is uncertain")]
     CommandWriteTimeout,
     #[error("Adapter reply exceeded the idle read timeout")]
@@ -330,6 +332,7 @@ fn is_disconnect(kind: std::io::ErrorKind) -> bool {
 fn map_serial_error(error: serialport::Error) -> Error {
     match error.kind() {
         serialport::ErrorKind::NoDevice => Error::NoConnection,
+        serialport::ErrorKind::Io(std::io::ErrorKind::TimedOut) => Error::SerialSetupTimeout,
         serialport::ErrorKind::Io(kind) if is_disconnect(kind) => Error::NoConnection,
         _ => Error::AdapterReadWriteError(error.to_string()),
     }
@@ -345,6 +348,29 @@ fn map_io_error(error: std::io::Error, timeout: Error) -> Error {
 
 fn map_read_error(error: std::io::Error) -> Error {
     map_io_error(error, Error::ReplyIdleTimeout)
+}
+
+fn prepare_serial_command(
+    stream: &mut dyn SerialPort,
+    stop: Option<&AtomicBool>,
+    mut elapsed: impl FnMut() -> Duration,
+) -> Result<(), Error> {
+    let mut check_budget = || {
+        check_cancelled(stop)?;
+        if elapsed() >= ADAPTER_REPLY_DEADLINE {
+            return Err(Error::ReplyDeadlineExceeded);
+        }
+        Ok(())
+    };
+
+    // A driver error may arrive after cancellation or expiry, just like success.
+    check_budget()?;
+    let timeout = stream.set_timeout(ADAPTER_IDLE_TIMEOUT);
+    check_budget()?;
+    timeout.map_err(map_serial_error)?;
+    let cleared = stream.clear(serialport::ClearBuffer::All);
+    check_budget()?;
+    cleared.map_err(map_serial_error)
 }
 
 fn write_command_with_deadline(
@@ -1068,28 +1094,14 @@ impl OBD {
         };
 
         let start = Instant::now();
-        let setup = (|| {
-            check_cancelled(stop)?;
-            stream
-                .set_timeout(ADAPTER_IDLE_TIMEOUT)
-                .map_err(map_serial_error)?;
-            check_cancelled(stop)?;
-            if start.elapsed() >= ADAPTER_REPLY_DEADLINE {
-                return Err(Error::ReplyDeadlineExceeded);
-            }
-            stream
-                .clear(serialport::ClearBuffer::All)
-                .map_err(map_serial_error)?;
-            check_cancelled(stop)?;
-            if start.elapsed() >= ADAPTER_REPLY_DEADLINE {
-                return Err(Error::ReplyDeadlineExceeded);
-            }
-            Ok(())
-        })();
+        let setup = prepare_serial_command(stream.as_mut(), stop, || start.elapsed());
         if let Err(error) = setup {
             if matches!(
                 &error,
-                Error::NoConnection | Error::ReplyDeadlineExceeded | Error::Cancelled
+                Error::NoConnection
+                    | Error::SerialSetupTimeout
+                    | Error::ReplyDeadlineExceeded
+                    | Error::Cancelled
             ) {
                 self.disconnect();
             }
@@ -1931,6 +1943,7 @@ mod serial_prompt_tests {
         eof_when_empty: bool,
         scripted_replies: VecDeque<Vec<u8>>,
         cancel_on_read: Option<Arc<AtomicBool>>,
+        cancel_on_clear: Option<Arc<AtomicBool>>,
         cancel_on_write: Option<Arc<AtomicBool>>,
     }
 
@@ -2002,6 +2015,9 @@ mod serial_prompt_tests {
         fn clear(&self, _buffer: serialport::ClearBuffer) -> serialport::Result<()> {
             let mut state = self.state.lock().unwrap();
             state.events.push("clear");
+            if let Some(flag) = &state.cancel_on_clear {
+                flag.store(true, Ordering::Release);
+            }
             if let Some(kind) = state.clear_error {
                 return Err(serialport::Error::new(
                     serialport::ErrorKind::Io(kind),
@@ -3511,6 +3527,61 @@ mod serial_prompt_tests {
         assert_eq!(state.written, b"ATI\r");
         assert_eq!(state.events, ["timeout", "clear", "write"]);
         assert!(state.pending.is_empty());
+    }
+
+    #[test]
+    fn serial_setup_late_errors_cannot_mask_the_deadline() {
+        for (fail_timeout, late_call) in [(true, 1), (false, 2)] {
+            let state = Arc::new(Mutex::new(FixtureState {
+                fail_timeout,
+                fail_clear: true,
+                ..Default::default()
+            }));
+            let mut port = FixturePort {
+                state: Arc::clone(&state),
+            };
+            let result = prepare_serial_command(&mut port, None, || {
+                let calls = state.lock().unwrap().events.len();
+                if calls == late_call {
+                    ADAPTER_REPLY_DEADLINE
+                } else {
+                    Duration::ZERO
+                }
+            });
+            assert!(matches!(result, Err(Error::ReplyDeadlineExceeded)));
+        }
+    }
+
+    #[test]
+    fn serial_setup_cancellation_overrides_clear_failure() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (mut obd, state) = fixture_obd(FixtureState {
+            cancel_on_clear: Some(Arc::clone(&stop)),
+            fail_clear: true,
+            ..Default::default()
+        });
+        obd.shutdown = Some(stop);
+        assert!(matches!(obd.get_reported_protocol(), Err(Error::Cancelled)));
+        assert!(!obd.is_connected());
+        assert_eq!(state.lock().unwrap().events, ["timeout", "clear"]);
+    }
+
+    #[test]
+    fn serial_setup_driver_timeout_retires_session_without_writing() {
+        let (mut obd, state) = fixture_obd(FixtureState {
+            clear_error: Some(io::ErrorKind::TimedOut),
+            ..Default::default()
+        });
+        assert!(matches!(
+            obd.get_reported_protocol(),
+            Err(Error::SerialSetupTimeout)
+        ));
+        assert!(!obd.is_connected());
+        assert!(matches!(
+            obd.get_reported_protocol(),
+            Err(Error::NoConnection)
+        ));
+        assert_eq!(state.lock().unwrap().events, ["timeout", "clear"]);
     }
 
     #[test]
