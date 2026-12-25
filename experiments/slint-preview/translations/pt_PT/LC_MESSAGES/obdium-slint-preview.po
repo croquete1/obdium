@@ -1531,3 +1531,9 @@ msgstr "Apenas respostas anteriores. Não é possível determinar quais as ECU e
 
 msgid "Read next recorded readiness response"
 msgstr "Ler a próxima resposta de prontidão gravada"
+
+msgid "Select a recorded Mode 01 code (e.g. 010C)"
+msgstr "Selecionar um código do modo 01 na gravação (por exemplo, 010C)"
+
+msgid "Enter a supported four-character code. The recording position has not changed."
+msgstr "Introduza um código suportado de quatro carateres. A posição na gravação não mudou."

@@ -440,12 +440,14 @@ pub(crate) fn live_code_index(snapshot: Option<&CapabilitySnapshot>, code: &str)
     if code.len() != 4 {
         return 0;
     }
-    snapshot
-        .and_then(|snapshot| {
-            supported_live_pids(snapshot)
-                .iter()
-                .position(|pid| pid.matches_read_code(code))
-        })
+    snapshot.map_or(0, |snapshot| {
+        pid_code_index(&supported_live_pids(snapshot), code)
+    })
+}
+
+pub(crate) fn pid_code_index(pids: &[LivePid], code: &str) -> i32 {
+    pids.iter()
+        .position(|pid| pid.matches_read_code(code))
         .and_then(|index| i32::try_from(index + 1).ok())
         .unwrap_or_default()
 }
