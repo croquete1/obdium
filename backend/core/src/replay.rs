@@ -43,6 +43,13 @@ pub struct ReplayEntry {
     pub response: String,
 }
 
+/// Adapter envelope only. The payload must still match the requested PID and frame.
+pub enum RecordedFrameBody<'a> {
+    Empty,
+    NoData,
+    Payload(std::borrow::Cow<'a, str>),
+}
+
 impl ReplayEntry {
     /// Strip only a matching first-line echo and a single terminal prompt.
     /// Callers enforce the adapter byte limit before scanning the envelope.
@@ -68,7 +75,7 @@ impl ReplayEntry {
         Some(body)
     }
 
-    fn live_body(&self) -> Result<&str, ReplayError> {
+    fn measurement_body(&self) -> Result<&str, ReplayError> {
         let body = self.elm_body().ok_or(ReplayError::InvalidResponse)?;
         // An empty recording is distinct from an echo or prompt without a reply.
         if body.is_empty() && !self.response.is_empty() {
@@ -79,6 +86,33 @@ impl ReplayEntry {
             check_recorded_adapter(body)?;
         }
         Ok(body)
+    }
+
+    pub fn recorded_frame_body(&self) -> Result<RecordedFrameBody<'_>, ReplayError> {
+        if !self.is_arbitrary()
+            || self.request.len() != 6
+            || !self.request.starts_with("02")
+            || !self.request.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err(ReplayError::CommandTypeMismatch);
+        }
+        if self.response.len() > MAX_ADAPTER_REPLY_BYTES {
+            return Err(ReplayError::InvalidResponse);
+        }
+        if self.response.is_empty() {
+            return Ok(RecordedFrameBody::Empty);
+        }
+        check_recorded_adapter(&self.response)?;
+        let body = crate::response::strip_searching_status_lines(self.measurement_body()?);
+        if is_explicit_no_data(&body) {
+            Ok(RecordedFrameBody::NoData)
+        } else if body.trim_ascii().is_empty() || body.split(['\r', '\n']).any(is_explicit_no_data)
+        {
+            // An adapter status mixed with data or an unexpected echo is not a frame.
+            Err(ReplayError::InvalidResponse)
+        } else {
+            Ok(RecordedFrameBody::Payload(body))
+        }
     }
 
     pub fn is_arbitrary(&self) -> bool {
@@ -687,7 +721,7 @@ impl OBD {
     ) -> Result<RecordedLiveRead, ReplayError> {
         self.require_ordered_replay()?;
         let (index, entries) = self.select_recorded_entry(&Command::new_pid(pid.command()))?;
-        live::decode(index, pid, entries[index].live_body()?)
+        live::decode(index, pid, entries[index].measurement_body()?)
     }
 
     fn require_ordered_replay(&self) -> Result<(), ReplayError> {
@@ -872,7 +906,7 @@ impl OBD {
                 .into_iter()
                 .find(|pid| pid.command().eq_ignore_ascii_case(request.as_slice()))
             {
-                return live::decode(index, pid, entry.live_body()?)?
+                return live::decode(index, pid, entry.measurement_body()?)?
                     .single_response(recorded_response);
             }
             if let Some((pid, lengths)) = live::recorded_pid_layout(request.as_slice()) {
@@ -2542,6 +2576,53 @@ mod tests {
         ));
 
         std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn frame_status_requires_a_bounded_correlated_recording() {
+        let entry = |response: &str| ReplayEntry {
+            request: "020C01".into(),
+            request_type: Some(CommandType::Arbitrary),
+            response: response.into(),
+        };
+        assert!(matches!(
+            entry("020C01\rSEARCHING...\rNO DATA\r>").recorded_frame_body(),
+            Ok(RecordedFrameBody::NoData)
+        ));
+        assert!(matches!(
+            entry("").recorded_frame_body(),
+            Ok(RecordedFrameBody::Empty)
+        ));
+        for raw in [
+            "020C00\rNO DATA>",
+            "7E8 05 42 0C 01 00 04\rNO DATA>",
+            "NO DATA>>",
+            "020C01\r>",
+            "SEARCHING...",
+            "\u{00a0}NO DATA",
+        ] {
+            assert!(matches!(
+                entry(raw).recorded_frame_body(),
+                Err(ReplayError::InvalidResponse)
+            ));
+        }
+        assert!(matches!(
+            entry("020C01\rBUFFER FULL>").recorded_frame_body(),
+            Err(ReplayError::AdapterFailure(
+                crate::AdapterFailureKind::BufferFull
+            ))
+        ));
+        let oversized = format!("{}NO DATA", " ".repeat(MAX_ADAPTER_REPLY_BYTES));
+        assert!(matches!(
+            entry(&oversized).recorded_frame_body(),
+            Err(ReplayError::InvalidResponse)
+        ));
+        let mut wrong = entry("NO DATA");
+        wrong.request_type = Some(CommandType::PIDCommand);
+        assert!(matches!(
+            wrong.recorded_frame_body(),
+            Err(ReplayError::CommandTypeMismatch)
+        ));
     }
 
     #[test]

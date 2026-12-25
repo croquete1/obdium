@@ -143,6 +143,7 @@ fn decode_frame_rows(
 /// Only indexed Mode 02 requests in complete recordings. Never associate
 /// different transactions by frame number or infer an index from the reply.
 pub(crate) fn recorded_frames(entries: &[RecordingEntry]) -> (Vec<crate::RecordedFrame>, bool) {
+    use obdium::replay::RecordedFrameBody;
     let mut rows = Vec::new();
     for (index, entry) in entries.iter().enumerate() {
         let Some(("02", rest)) = entry.request.split_at_checked(2) else {
@@ -184,12 +185,24 @@ pub(crate) fn recorded_frames(entries: &[RecordingEntry]) -> (Vec<crate::Recorde
             continue;
         };
         row.frame = format!("{frame:02X}").into();
-        if entry.response.is_empty() {
-            row.empty_response = true;
-            rows.push(row);
-            continue;
-        }
-        let Ok(replies) = decode_frame_rows(&entry.response, frame, pid, &row) else {
+        let replies = match entry.recorded_frame_body() {
+            Ok(RecordedFrameBody::Payload(body)) => decode_frame_rows(&body, frame, pid, &row),
+            Ok(RecordedFrameBody::Empty) => {
+                row.empty_response = true;
+                rows.push(row);
+                continue;
+            }
+            Ok(RecordedFrameBody::NoData) => {
+                row.no_data = true;
+                rows.push(row);
+                continue;
+            }
+            Err(_) => {
+                rows.push(row);
+                continue;
+            }
+        };
+        let Ok(replies) = replies else {
             rows.push(row);
             continue;
         };
@@ -306,6 +319,50 @@ pub(crate) mod tests {
             serde_json::json!({"request":request,"response":response,"request_type":"Arbitrary"}),
         )
         .expect("fixture")
+    }
+
+    #[test]
+    fn frame_no_data_never_implies_an_empty_reply_or_absent_code() {
+        let entries = [
+            frame_entry("020200", "NO DATA"),
+            frame_entry("020C0A", "020C0A\rSEARCHING...\rNODATA\r>"),
+            frame_entry("020200", ""),
+            frame_entry("020200", "020201\rNO DATA>"),
+            frame_entry("020200", "7E8 05 42 02 00 00 00"),
+        ];
+        let (rows, limited) = super::recorded_frames(&entries);
+        assert!(!limited);
+        assert_eq!(rows.len(), 5);
+        assert_eq!(rows[1].frame, "0A");
+        assert_eq!(rows[1].entry, "2");
+        for (index, row) in rows.iter().enumerate() {
+            assert_eq!(row.no_data, index < 2);
+            assert_eq!(row.empty_response, index == 2);
+            assert_eq!(row.source.is_empty(), index != 4);
+        }
+        assert!(rows[4].code.is_empty());
+        assert_eq!(rows[4].payload, "42 02 00 00 00");
+    }
+
+    #[test]
+    fn recorded_frames_validate_echo_before_decoding_each_transaction() {
+        let entries = [
+            frame_entry("020200", "020200\r7E8 05 42 02 00 03 00\r>"),
+            frame_entry("020C0A", "020c0a\r7E9 05 42 0C 0A 1A F9\r>"),
+            frame_entry("020200", "020201\r7E8 05 42 02 00 03 00\r>"),
+            frame_entry("020C0A", "7E9 05 42 0C 0A 1A F9>>"),
+            frame_entry("020C0A", "020C0A\r>"),
+            frame_entry("020C0A", "NO DATA\r7E9 05 42 0C 0A 1A F9"),
+        ];
+        let (rows, limited) = super::recorded_frames(&entries);
+        assert!(!limited);
+        assert_eq!(rows.len(), entries.len());
+        assert_eq!(rows[0].code, "P0300");
+        assert_eq!(rows[1].source, "CAN 7E9");
+        assert_eq!(rows[1].value, "1726.25");
+        assert!(rows[2..]
+            .iter()
+            .all(|row| row.source.is_empty() && row.payload.is_empty() && !row.empty_response));
     }
 
     #[test]

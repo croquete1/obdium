@@ -357,6 +357,21 @@ fn verify_bundled_translation(
         UiLanguage::PortuguesePortugal => ("-2,50", "Comprimento da resposta não verificado"),
         UiLanguage::English => ("-2.50", "Response length not verified"),
     };
+    let no_data = RecordedFrame {
+        entry: "3".into(),
+        frame: "0A".into(),
+        no_data: true,
+        ..Default::default()
+    };
+    let expected = match language {
+        UiLanguage::PortuguesePortugal => "Registo 3 · Quadro 0x0A · O adaptador indicou NO DATA",
+        UiLanguage::English => "Entry 3 · Frame 0x0A · Adapter reported NO DATA",
+    };
+    if ui.invoke_recorded_frame_text(no_data) != expected {
+        return Err(io::Error::other(
+            "Recorded frame NO DATA translation failed",
+        ));
+    }
     let mut recorded = RecordedFrame {
         entry: "3".into(),
         frame: "0A".into(),

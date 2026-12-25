@@ -1549,3 +1549,6 @@ msgstr "Introduza 03, 07 ou 0A para selecionar uma categoria. A leitura ainda n�
 
 msgid "Raw bytes only"
 msgstr "Só bytes originais"
+
+msgid "Entry {} · Frame 0x{} · Adapter reported NO DATA"
+msgstr "Registo {} · Quadro 0x{} · O adaptador indicou NO DATA"
