@@ -1,6 +1,11 @@
+use super::scaling::{standard_oxygen_volts, standard_ratio};
 use crate::{
+    isotp::CanId,
+    pid_support::{EcuSource, Pid00Inventory},
+    protocol::{ProtocolSelection, CAN_11_RESPONSE_IDS, CAN_29_RESPONSE_IDS},
     response::PidPayloadError,
     scalar::{Scalar, Unit},
+    vin_transaction::parse_vin_replies as parse_addressed_replies,
     Command, SensorNumber, OBD,
 };
 
@@ -98,38 +103,76 @@ impl OBD {
         decode_narrowband_oxygen(&response, pid)
     }
 
-    // Returns 2 values
-    // ABCD stands for the bytes in the payload and
-    // what they represent.
-    //
-    // AB (AB Bytes) - Air-Fuel equivalance ratio
-    // CD (CD Bytes) - Voltage
-    //
-    // Unlike read_oxygen_sensor, this doesn't return the
-    // short term fuel trim.
+    /// Legacy Mode 01 base scales for lambda and voltage, in that order.
+    /// This two-scalar API cannot represent several responding ECUs. Never
+    /// select one silently, infer bank assignments or publish half a pair.
     pub fn read_oxygen_sensor_abcd(&mut self, sensor: &SensorNumber) -> (Scalar, Scalar) {
-        let command = match sensor {
-            SensorNumber::Sensor1 => Command::new_pid(b"0124"),
-            SensorNumber::Sensor2 => Command::new_pid(b"0125"),
-            SensorNumber::Sensor3 => Command::new_pid(b"0126"),
-            SensorNumber::Sensor4 => Command::new_pid(b"0127"),
-            SensorNumber::Sensor5 => Command::new_pid(b"0128"),
-            SensorNumber::Sensor6 => Command::new_pid(b"0129"),
-            SensorNumber::Sensor7 => Command::new_pid(b"012A"),
-            SensorNumber::Sensor8 => Command::new_pid(b"012B"),
-        };
-
-        let response = self.query(command);
-        if *response.get_payload_size() == 0 {
+        let Some((ratio, volts)) = self.read_wideband_pair(sensor) else {
             return (Scalar::no_data(), Scalar::no_data());
-        }
-
-        let ratio = (2.0 / 65536.0) * ((256.0 * response.a_value()) + response.b_value());
-        let voltage = (8.0 / 65536.0) * ((256.0 * response.c_value()) + response.d_value());
+        };
         (
             Scalar::new(ratio, Unit::Ratio, Some(self.unit_preferences)),
-            Scalar::new(voltage, Unit::Volts, Some(self.unit_preferences)),
+            Scalar::new(volts, Unit::Volts, Some(self.unit_preferences)),
         )
+    }
+
+    fn read_wideband_pair(&mut self, sensor: &SensorNumber) -> Option<(f32, f32)> {
+        let (pid, command) = match sensor {
+            SensorNumber::Sensor1 => (0x24, b"0124"),
+            SensorNumber::Sensor2 => (0x25, b"0125"),
+            SensorNumber::Sensor3 => (0x26, b"0126"),
+            SensorNumber::Sensor4 => (0x27, b"0127"),
+            SensorNumber::Sensor5 => (0x28, b"0128"),
+            SensorNumber::Sensor6 => (0x29, b"0129"),
+            SensorNumber::Sensor7 => (0x2A, b"012A"),
+            SensorNumber::Sensor8 => (0x2B, b"012B"),
+        };
+        // A send retires the probe. Retain only the evidence for this read.
+        let inventory = self.current_pid00();
+        let protocol = match ProtocolSelection::try_from(self.get_protocol_number()).ok()? {
+            ProtocolSelection::Manual(protocol) => Some(protocol),
+            ProtocolSelection::Automatic => inventory.map(Pid00Inventory::protocol),
+        };
+        let width = match protocol {
+            Some(protocol) => Some(protocol.can_parameters()?.0),
+            None => None,
+        };
+        let sources = inventory.map(|probe| {
+            probe
+                .ecus()
+                .iter()
+                .map(|ecu| ecu.source())
+                .collect::<Vec<_>>()
+        });
+
+        let response = self.query(Command::new_pid(command));
+        // Use the addressed frame. The flattened legacy payload can lose
+        // bytes when measurement data contains the textual ECU identifier.
+        let raw = response.raw_response.as_deref()?;
+        let replies = parse_addressed_replies(raw, width == Some(29)).ok()?;
+        let [reply] = replies.as_slice() else {
+            return None;
+        };
+        let bits = match reply.ecu {
+            CanId::Standard(id) if CAN_11_RESPONSE_IDS.contains(&u32::from(id)) => 11,
+            CanId::Extended(id) if CAN_29_RESPONSE_IDS.contains(&id) => 29,
+            _ => return None,
+        };
+        if width.is_some_and(|expected| expected != bits)
+            || sources.is_some_and(|known| !known.contains(&EcuSource::from(reply.ecu)))
+        {
+            return None;
+        }
+        let [0x41, actual, a, b, c, d] = reply.payload.as_slice() else {
+            return None;
+        };
+        if *actual != pid {
+            return None;
+        }
+        Some((
+            standard_ratio(f64::from(u16::from_be_bytes([*a, *b]))) as f32,
+            standard_oxygen_volts(f64::from(u16::from_be_bytes([*c, *d]))) as f32,
+        ))
     }
 
     /// Independent MAF A/B readings; unsupported is not a measured zero.
@@ -245,6 +288,182 @@ mod oxygen_reading_tests {
             assert_eq!(voltage.unit, Unit::Volts);
             assert_eq!(trim.value, 0.0);
             assert_eq!(trim.unit, Unit::Percent);
+        }
+    }
+
+    const WIDEBAND: [SensorNumber; 8] = [
+        SensorNumber::Sensor1,
+        SensorNumber::Sensor2,
+        SensorNumber::Sensor3,
+        SensorNumber::Sensor4,
+        SensorNumber::Sensor5,
+        SensorNumber::Sensor6,
+        SensorNumber::Sensor7,
+        SensorNumber::Sensor8,
+    ];
+
+    fn read_wideband(slot: usize, frame: &str) -> (Scalar, Scalar) {
+        let mut obd = OBD::new();
+        let reply = format!("{frame}\r>");
+        let written = obd.attach_scripted_port(&[reply.as_bytes()]);
+        let readings = obd.read_oxygen_sensor_abcd(&WIDEBAND[slot]);
+        let command = format!("ATZ\rATE0\rATL0\rATH1\rATSP0\r01{:02X}\r", 0x24 + slot);
+        assert_eq!(written(), command.as_bytes());
+        readings
+    }
+
+    fn assert_unavailable(pair: (Scalar, Scalar), case: &str) {
+        assert_eq!(
+            (pair.0.unit, pair.1.unit),
+            (Unit::NoData, Unit::NoData),
+            "{case}"
+        );
+    }
+
+    #[test]
+    fn wideband_service_and_slot_are_correlated_for_all_eight_requests() {
+        for slot in 0..8 {
+            let frame = format!("7E8 06 41 {:02X} 80 00 20 00", 0x24 + slot);
+            let (lambda, volts) = read_wideband(slot, &frame);
+            assert_eq!((lambda.unit, lambda.value), (Unit::Ratio, 1.0));
+            assert_eq!((volts.unit, volts.value), (Unit::Volts, 1.0));
+            assert_unavailable(read_wideband((slot + 1) % 8, &frame), &frame);
+        }
+        assert_unavailable(read_wideband(0, "7E8 06 42 24 80 00 20 00"), "service");
+    }
+
+    #[test]
+    fn wideband_partial_and_invalid_readings_never_publish_a_half_pair() {
+        for raw in [
+            "7E8 04 41 24 80 00",
+            "7E8 05 41 24 80 00 20",
+            "7E8 06 41 24 80 00 20",
+            "7E8 06 41 24 80 00 20 GG",
+            "7E8 06 41 24 80 00 2 000",
+            "7E8 07 41 24 80 00 20 00 00",
+            "7E8 06 41 24 80 00 20 00 00 00",
+            "7E8 03 7F 01 12",
+            "NO DATA",
+        ] {
+            assert_unavailable(read_wideband(0, raw), raw);
+        }
+    }
+
+    #[test]
+    fn wideband_requires_one_diagnostic_responder_and_never_chooses_the_first() {
+        for raw in [
+            "123 06 41 24 80 00 20 00",
+            "7E8 06 41 24 80 00 20 00\r7E9 06 41 24 40 00 10 00",
+            "7E8 06 41 24 80 00 20 00\r7E8 06 41 24 80 00 20 00",
+            "7E8 06 41 24 80 00 20 00\r7E9 03 7F 01 12",
+            "18DAF110 06 41 24 80 00 20 00\r7E9 06 41 24 40 00 10 00",
+            "18 DA F1 10 06 41 24 80 00 20 00",
+        ] {
+            assert_unavailable(read_wideband(0, raw), raw);
+        }
+    }
+
+    #[test]
+    fn wideband_retains_zeroes_fractions_and_data_that_resembles_a_header() {
+        for (frame, expected, voltage) in [
+            ("7E8 06 41 24 00 00 00 00", 0.0, 0.0),
+            ("7E8 06 41 24 7E 80 01 00", 0.98828125, 0.03125),
+            ("7E8 06 41 24 40 00 0A 00 AA", 0.5, 0.3125),
+            ("18DAF110 06 41 24 80 00 20 00", 1.0, 1.0),
+            (
+                "7EF 06 41 24 FF FF FF FF",
+                65535.0 / 32768.0,
+                65535.0 / 8192.0,
+            ),
+        ] {
+            let (lambda, volts) = read_wideband(0, frame);
+            assert_eq!(
+                (lambda.unit, lambda.value),
+                (Unit::Ratio, expected),
+                "{frame}"
+            );
+            assert_eq!((volts.unit, volts.value), (Unit::Volts, voltage), "{frame}");
+        }
+    }
+
+    #[test]
+    fn wideband_validates_a_prior_probe_before_sending_clears_its_evidence() {
+        for (frame, valid) in [
+            ("18 DA F1 10 06 41 24 80 00 20 00", true),
+            ("18DAF111 06 41 24 80 00 20 00", false),
+            ("7E8 06 41 24 80 00 20 00", false),
+        ] {
+            let mut obd = OBD::new();
+            let reply = format!("{frame}\r>");
+            let written = obd.attach_scripted_port(&[
+                b"18DAF110 06 41 00 00 00 00 01\r>",
+                b"A7\r>",
+                reply.as_bytes(),
+            ]);
+            obd.refresh_current_pid00().unwrap();
+            let pair = obd.read_oxygen_sensor_abcd(&SensorNumber::Sensor1);
+            if valid {
+                assert_eq!((pair.0.unit, pair.0.value), (Unit::Ratio, 1.0));
+                assert_eq!((pair.1.unit, pair.1.value), (Unit::Volts, 1.0));
+            } else {
+                assert_unavailable(pair, frame);
+            }
+            assert!(obd.current_pid00().is_none());
+            assert_eq!(
+                written(),
+                b"ATZ\rATE0\rATL0\rATH1\rATSP0\r0100\rAT DPN\r0124\r"
+            );
+        }
+    }
+
+    #[test]
+    fn wideband_ordered_replay_keeps_fractional_samples_and_absences_separate() {
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file!());
+        let path = source
+            .ancestors()
+            .nth(4)
+            .unwrap()
+            .join("data/requests.json");
+        let mut obd = OBD::new();
+        obd.start_ordered_replay_from(&path).unwrap();
+        for (ab, cd) in [(32842u16, 27633u16), (32881, 27633), (32391, 26993)] {
+            let (lambda, volts) = obd.read_oxygen_sensor_abcd(&SensorNumber::Sensor1);
+            assert_eq!(
+                (lambda.unit, lambda.value),
+                (Unit::Ratio, f32::from(ab) / 32768.0)
+            );
+            assert_eq!(
+                (volts.unit, volts.value),
+                (Unit::Volts, f32::from(cd) / 8192.0)
+            );
+        }
+        assert_unavailable(
+            obd.read_oxygen_sensor_abcd(&SensorNumber::Sensor1),
+            "exhausted",
+        );
+        for slot in &WIDEBAND[1..] {
+            assert_unavailable(obd.read_oxygen_sensor_abcd(slot), "no data");
+        }
+        assert!(!obd.is_connected());
+    }
+
+    #[test]
+    fn wideband_metadata_retains_two_live_series_for_every_slot() {
+        for sensor in 1..=8 {
+            let pid = format!("{:02X}", 0x23 + sensor);
+            let entries: Vec<_> = crate::dicts::PID_INFOS
+                .iter()
+                .filter(|entry| entry.mode == "01" && entry.pid == pid)
+                .collect();
+            assert_eq!(entries.len(), 2);
+            assert_eq!(entries[0].pid_name, format!("O2 Sensor ({sensor}) AFR"));
+            assert_eq!(
+                entries[1].pid_name,
+                format!("O2 Sensor ({sensor}) Voltage (2)")
+            );
+            assert_eq!((entries[0].unit, entries[1].unit), ("ratio", "V"));
+            assert_eq!(entries[0].formula, "2/65536(256A+B)");
+            assert_eq!(entries[1].formula, "8/65536(256C+D)");
         }
     }
 }

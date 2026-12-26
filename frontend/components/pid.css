@@ -66,6 +66,21 @@
   transform: translateY(0);
 }
 
+.pid-group[data-obd-catalog] .info-row.expanded + .pid-details {
+  height: auto !important;
+}
+
+.pid-group[data-obd-catalog] .arrow-icon:focus-visible {
+  outline: 2px solid #f7f3ff;
+  outline-offset: 3px;
+}
+
+.pid-sources {
+  padding: 8px 0;
+  color: #f7f3ff;
+  overflow-wrap: anywhere;
+}
+
 .pid-data-columns {
   display: flex;
   gap: 40px;

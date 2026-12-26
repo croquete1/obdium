@@ -2,7 +2,7 @@
 //! No adapter commands are sent by this module.
 
 use crate::diagnostics::{decode_can_dtc_payload, DecodedDtc, DtcPayloadError};
-use crate::isotp::{parse_elm_classic_can_reply, CanId, IsoTpError};
+use crate::isotp::{parse_elm_classic_can_reply, CanId, CanReply, IsoTpError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DtcService {
@@ -89,43 +89,54 @@ pub fn decode_elm_dtc_transaction(
     raw: &str,
     service: DtcService,
 ) -> Result<Vec<EcuDtcReply>, DtcTransactionError> {
-    let expected = service.response();
-    parse_elm_classic_can_reply(raw)?
+    decode_dtc_replies(parse_elm_classic_can_reply(raw)?, service)
+}
+
+pub(crate) fn decode_dtc_replies(
+    replies: Vec<CanReply>,
+    service: DtcService,
+) -> Result<Vec<EcuDtcReply>, DtcTransactionError> {
+    replies
         .into_iter()
-        .map(|reply| {
-            // A negative response belongs to this request only when its
-            // complete payload echoes the requested service.
-            if let [0x7F, echoed, code] = reply.payload.as_slice() {
-                if *echoed == service.request_byte() {
-                    return Err(DtcTransactionError::NegativeResponse {
-                        ecu: reply.ecu,
-                        service: *echoed,
-                        code: *code,
-                    });
-                }
-            }
-            if let Some(&actual) = reply.payload.first() {
-                if actual != expected {
-                    return Err(DtcTransactionError::UnexpectedService {
-                        ecu: reply.ecu,
-                        expected,
-                        actual,
-                    });
-                }
-            }
-            let codes = decode_can_dtc_payload(&reply.payload).map_err(|source| {
-                DtcTransactionError::Payload {
-                    ecu: reply.ecu,
-                    source,
-                }
-            })?;
-            Ok(EcuDtcReply {
-                ecu: reply.ecu,
-                payload: reply.payload,
-                codes,
-            })
-        })
+        .map(|reply| decode_dtc_reply(reply, service))
         .collect()
+}
+
+pub(crate) fn decode_dtc_reply(
+    reply: CanReply,
+    service: DtcService,
+) -> Result<EcuDtcReply, DtcTransactionError> {
+    let expected = service.response();
+    // A negative response belongs to this request only when its
+    // complete payload echoes the requested service.
+    if let [0x7F, echoed, code] = reply.payload.as_slice() {
+        if *echoed == service.request_byte() {
+            return Err(DtcTransactionError::NegativeResponse {
+                ecu: reply.ecu,
+                service: *echoed,
+                code: *code,
+            });
+        }
+    }
+    if let Some(&actual) = reply.payload.first() {
+        if actual != expected {
+            return Err(DtcTransactionError::UnexpectedService {
+                ecu: reply.ecu,
+                expected,
+                actual,
+            });
+        }
+    }
+    let codes =
+        decode_can_dtc_payload(&reply.payload).map_err(|source| DtcTransactionError::Payload {
+            ecu: reply.ecu,
+            source,
+        })?;
+    Ok(EcuDtcReply {
+        ecu: reply.ecu,
+        payload: reply.payload,
+        codes,
+    })
 }
 
 #[cfg(test)]

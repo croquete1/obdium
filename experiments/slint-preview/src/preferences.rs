@@ -110,13 +110,13 @@ struct LegacyUnitPreferences {
     flow_rate: LegacyFlowRateUnit,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 enum LegacySpeedUnit {
     KilometersPerHour,
     MilesPerHour,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 enum LegacyDistanceUnit {
     Meters,
     Kilometers,
@@ -124,19 +124,19 @@ enum LegacyDistanceUnit {
     Feet,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 enum LegacyTemperatureUnit {
     Celsius,
     Fahrenheit,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 enum LegacyTorqueUnit {
     NewtonMeters,
     FootPounds,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 enum LegacyPressureUnit {
     Pascal,
     #[serde(alias = "Kilopascal")]
@@ -145,7 +145,7 @@ enum LegacyPressureUnit {
     Psi,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 enum LegacyFlowRateUnit {
     LitresPerHour,
     GallonsPerHour,
@@ -256,6 +256,10 @@ impl ExportedPreferences {
         let mut preferences = UnitPreferences::default();
         preferences.set_speed(self.settings.unit_preferences.speed.as_core_unit());
         preferences.set_temp(self.settings.unit_preferences.temperature.as_core_unit());
+        preferences.set_distance(self.settings.unit_preferences.distance.as_core_unit());
+        preferences.set_torque(self.settings.unit_preferences.torque.as_core_unit());
+        preferences.set_pressure(self.settings.unit_preferences.pressure.as_core_unit());
+        preferences.set_flow_rate(self.settings.unit_preferences.flow_rate.as_core_unit());
         preferences
     }
 
@@ -289,21 +293,7 @@ impl LegacySpeedUnit {
     }
 
     fn label(self) -> &'static str {
-        match self {
-            Self::KilometersPerHour => "km/h",
-            Self::MilesPerHour => "mph",
-        }
-    }
-}
-
-impl LegacyDistanceUnit {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Meters => "m",
-            Self::Kilometers => "km",
-            Self::Miles => "mi",
-            Self::Feet => "ft",
-        }
+        self.as_core_unit().as_str()
     }
 }
 
@@ -316,38 +306,62 @@ impl LegacyTemperatureUnit {
     }
 
     fn label(self) -> &'static str {
+        self.as_core_unit().as_str()
+    }
+}
+
+impl LegacyDistanceUnit {
+    fn as_core_unit(self) -> Unit {
         match self {
-            Self::Celsius => "°C",
-            Self::Fahrenheit => "°F",
+            Self::Kilometers => Unit::Kilometers,
+            Self::Meters => Unit::Meters,
+            Self::Miles => Unit::Miles,
+            Self::Feet => Unit::Feet,
         }
+    }
+
+    fn label(self) -> &'static str {
+        self.as_core_unit().as_str()
     }
 }
 
 impl LegacyTorqueUnit {
-    fn label(self) -> &'static str {
+    fn as_core_unit(self) -> Unit {
         match self {
-            Self::NewtonMeters => "Nm",
-            Self::FootPounds => "ft-lb",
+            Self::NewtonMeters => Unit::NewtonMeters,
+            Self::FootPounds => Unit::FootPounds,
         }
+    }
+
+    fn label(self) -> &'static str {
+        self.as_core_unit().as_str()
     }
 }
 
 impl LegacyPressureUnit {
-    fn label(self) -> &'static str {
+    fn as_core_unit(self) -> Unit {
         match self {
-            Self::Pascal => "Pa",
-            Self::KiloPascal => "kPa",
-            Self::Psi => "PSI",
+            Self::KiloPascal => Unit::KiloPascal,
+            Self::Pascal => Unit::Pascal,
+            Self::Psi => Unit::PSI,
         }
+    }
+
+    fn label(self) -> &'static str {
+        self.as_core_unit().as_str()
     }
 }
 
 impl LegacyFlowRateUnit {
-    fn label(self) -> &'static str {
+    fn as_core_unit(self) -> Unit {
         match self {
-            Self::LitresPerHour => "L/h",
-            Self::GallonsPerHour => "gal/h",
+            Self::LitresPerHour => Unit::LitresPerHour,
+            Self::GallonsPerHour => Unit::GallonsPerHour,
         }
+    }
+
+    fn label(self) -> &'static str {
+        self.as_core_unit().as_str()
     }
 }
 
@@ -696,7 +710,14 @@ mod tests {
         store.save_display_units(inherit, first).unwrap();
         assert!(!directory.0.join(PREFERENCES_FILE).exists());
         assert!(!directory.0.join(BACKUP_FILE).exists());
-        assert_eq!(first.indices(), (2, 1));
+        assert_eq!(
+            first.indices(),
+            display_units::UnitIndices {
+                speed: 2,
+                temperature: 1,
+                ..Default::default()
+            }
+        );
         assert_eq!(
             *first.apply(UnitPreferences::default()).speed(),
             Unit::MilesPerHour
@@ -875,6 +896,10 @@ mod tests {
     #[test]
     fn legacy_speed_and_temperature_units_map_to_native_preferences() {
         let native = exported_settings().native_unit_preferences();
+        assert_eq!(*native.distance(), Unit::Miles);
+        assert_eq!(*native.torque(), Unit::FootPounds);
+        assert_eq!(*native.pressure(), Unit::PSI);
+        assert_eq!(*native.flow_rate(), Unit::GallonsPerHour);
         let speed = obdium::scalar::Scalar::new(100.0, Unit::KilometersPerHour, Some(native));
         let temperature = obdium::scalar::Scalar::new(0.0, Unit::Celsius, Some(native));
 

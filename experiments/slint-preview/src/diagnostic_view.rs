@@ -80,12 +80,15 @@ pub(crate) fn source_text(source: EcuSource) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CustomPidDisplayKind {
     Value,
+    InvalidMeasurement,
     NegativeResponse,
     NoReply,
 }
 
 pub(crate) struct CustomPidDisplayRow {
     pub source: String,
+    pub equivalent_value: String,
+    pub equivalent_unit: String,
     pub value: String,
     pub unit: String,
     pub payload: String,
@@ -101,7 +104,23 @@ pub(crate) fn payload_text(bytes: &[u8]) -> String {
         .join(" ")
 }
 
-pub(crate) fn custom_pid_display_rows(read: &CustomPidRead) -> Vec<CustomPidDisplayRow> {
+// Keep the defined value intact. Only the supplementary display is rounded,
+// with scientific notation outside the ordinary range to avoid false zeroes.
+fn equivalent_text(value: f64) -> String {
+    if value == 0.0 {
+        return "0".into();
+    }
+    if !(0.001..1e9).contains(&value.abs()) {
+        return format!("{value:.6e}");
+    }
+    let text = format!("{value:.6}");
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+pub(crate) fn custom_pid_display_rows(
+    read: &CustomPidRead,
+    preferences: UnitPreferences,
+) -> Vec<CustomPidDisplayRow> {
     let mut rows = Vec::with_capacity(read.replies.len() + read.missing_sources.len());
     for reply in &read.replies {
         let payload = payload_text(&reply.payload);
@@ -109,14 +128,28 @@ pub(crate) fn custom_pid_display_rows(read: &CustomPidRead) -> Vec<CustomPidDisp
             source: source_text(reply.source),
             value: String::new(),
             unit: String::new(),
+            equivalent_value: String::new(),
+            equivalent_unit: String::new(),
             payload,
             negative_response: String::new(),
             kind: CustomPidDisplayKind::Value,
         };
         match &reply.status {
+            CustomPidEcuStatus::Value(value)
+                if !value.value.is_finite() || value.unit != read.definition.unit() =>
+            {
+                row.kind = CustomPidDisplayKind::InvalidMeasurement;
+            }
             CustomPidEcuStatus::Value(value) => {
                 row.value = value.value.to_string();
                 row.unit = read.definition.unit_label().to_owned();
+                let target = preferences.preferred_unit(value.unit);
+                if target != value.unit {
+                    row.equivalent_unit = target.as_str().to_owned();
+                    if let Some(converted) = value.unit.convert_value(value.value, target) {
+                        row.equivalent_value = equivalent_text(converted);
+                    }
+                }
             }
             CustomPidEcuStatus::NegativeResponse { code } => {
                 row.kind = CustomPidDisplayKind::NegativeResponse;
@@ -133,6 +166,8 @@ pub(crate) fn custom_pid_display_rows(read: &CustomPidRead) -> Vec<CustomPidDisp
                 source: source_text(source),
                 value: String::new(),
                 unit: String::new(),
+                equivalent_value: String::new(),
+                equivalent_unit: String::new(),
                 payload: String::new(),
                 negative_response: String::new(),
                 kind: CustomPidDisplayKind::NoReply,
@@ -266,6 +301,19 @@ fn preferred_live_unit(pid: LivePid, preferences: UnitPreferences) -> Unit {
     }
 }
 
+// A chart must not silently mix canonical and requested units if conversion fails.
+fn live_display_sample(pid: LivePid, value: f32, unit: Unit, target: Unit) -> Option<Scalar> {
+    if pid.requires_verified_ecu_scale() || unit != canonical_live_unit(pid) || !value.is_finite() {
+        return None;
+    }
+    let raw = Scalar { value, unit };
+    if unit == target {
+        Some(raw)
+    } else {
+        raw.convert(target)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LiveDisplayKind {
     NoValidatedReadings,
@@ -310,7 +358,6 @@ pub(crate) fn live_display_rows(
             kind: LiveDisplayKind::UnverifiedScale,
         }];
     }
-    let canonical_unit = canonical_live_unit(read.pid);
     let unit = preferred_live_unit(read.pid, preferences);
     let mut rows = Vec::new();
     if read.readings.is_empty() {
@@ -324,18 +371,9 @@ pub(crate) fn live_display_rows(
     }
     for reading in &read.readings {
         let source = source_text(reading.source);
-        if reading.value.unit != canonical_unit {
-            rows.push(LiveDisplayRow {
-                source,
-                value: String::new(),
-                unit: String::new(),
-                payload: &[],
-                kind: LiveDisplayKind::InvalidMeasurement,
-            });
-            continue;
-        }
-        let value = Scalar::new(reading.value.value, reading.value.unit, Some(preferences));
-        if value.unit == unit && value.value.is_finite() {
+        if let Some(value) =
+            live_display_sample(read.pid, reading.value.value, reading.value.unit, unit)
+        {
             rows.push(LiveDisplayRow {
                 source,
                 value: value.value.to_string(),
@@ -597,20 +635,15 @@ pub(crate) fn observed_live_chart(
 
     let mut chart_series = Vec::new();
     let mut conversion_failed = false;
+    let target = preferred_live_unit(pid, preferences);
     for series in history.series_for(pid) {
         let mut samples = Vec::new();
         for sample in series.samples() {
-            if sample.unit != canonical_live_unit(pid) {
+            let Some(value) = live_display_sample(pid, sample.value, sample.unit, target) else {
                 conversion_failed = true;
                 samples.clear();
                 break;
-            }
-            let value = Scalar::new(sample.value, sample.unit, Some(preferences));
-            if !value.value.is_finite() {
-                conversion_failed = true;
-                samples.clear();
-                break;
-            }
+            };
             samples.push(LiveHistorySample {
                 observed_at: sample.observed_at,
                 value: value.value,
@@ -1046,7 +1079,19 @@ mod tests {
             missing_sources: vec![EcuSource::Can11(0x7EA)],
         };
 
-        let rows = custom_pid_display_rows(&read);
+        let rows = custom_pid_display_rows(&read, UnitPreferences::default());
+        assert!(rows[0].equivalent_value.is_empty() && rows[0].equivalent_unit.is_empty());
+        let mut preferred = UnitPreferences::default();
+        preferred.set_temp(Unit::Fahrenheit);
+        let converted = custom_pid_display_rows(&read, preferred);
+        assert_eq!(converted[0].equivalent_value, "32");
+        assert_eq!(converted[0].equivalent_unit, "°F");
+        assert_eq!(converted[0].value, "0");
+        assert_eq!(converted[0].unit, "°C");
+        assert_eq!(converted[0].payload, "62 F4 0D 28");
+        assert!(converted[1..]
+            .iter()
+            .all(|row| row.equivalent_unit.is_empty() && row.equivalent_value.is_empty()));
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[0].source, "CAN 7E8");
         assert_eq!(rows[0].value, "0");
@@ -1060,6 +1105,70 @@ mod tests {
         assert_eq!(rows[2].source, "CAN 7EA");
         assert_eq!(rows[2].kind, CustomPidDisplayKind::NoReply);
         assert!(rows[2].value.is_empty());
+    }
+
+    #[test]
+    fn custom_display_keeps_extreme_values_and_reports_unavailable_equivalents() {
+        let definition =
+            CustomPidDefinition::new("Gauge", "F40D", 1, "A", "PSI", "Synthetic").unwrap();
+        let mut preferred = UnitPreferences::default();
+        preferred.set_pressure(Unit::Pascal);
+        for (original, equivalent) in [
+            (1.0, "6894.757293"),
+            (1e-50, "6.894757e-47"),
+            (1e90, "6.894757e93"),
+            (f64::MAX, ""),
+        ] {
+            let read = CustomPidRead {
+                definition: definition.clone(),
+                status: CustomPidReadStatus::Observed,
+                replies: vec![CustomPidEcuReply {
+                    source: EcuSource::Can11(0x7E8),
+                    status: CustomPidEcuStatus::Value(obdium::custom_pid::CustomPidMeasurement {
+                        value: original,
+                        unit: Unit::PSI,
+                    }),
+                    payload: vec![0x62, 0xF4, 0x0D, 1],
+                }],
+                missing_sources: vec![],
+            };
+            let rows = custom_pid_display_rows(&read, preferred);
+            assert_eq!(rows[0].value, original.to_string());
+            assert_eq!(rows[0].unit, "PSI");
+            assert_eq!(rows[0].equivalent_unit, "Pa");
+            assert_eq!(rows[0].equivalent_value, equivalent);
+        }
+    }
+
+    #[test]
+    fn inconsistent_custom_results_never_borrow_the_unit_of_a_different_definition() {
+        let read = CustomPidRead {
+            definition: CustomPidDefinition::new("Pressure", "F40D", 1, "A", "kPa", "Synthetic")
+                .unwrap(),
+            status: CustomPidReadStatus::Observed,
+            replies: [
+                (0x7E8, 1.0, Unit::Celsius),
+                (0x7E9, f64::INFINITY, Unit::KiloPascal),
+            ]
+            .into_iter()
+            .map(|(id, value, unit)| CustomPidEcuReply {
+                source: EcuSource::Can11(id),
+                status: CustomPidEcuStatus::Value(obdium::custom_pid::CustomPidMeasurement {
+                    value,
+                    unit,
+                }),
+                payload: vec![0x62, 0xF4, 0x0D, 1],
+            })
+            .collect(),
+            missing_sources: vec![],
+        };
+        let rows = custom_pid_display_rows(&read, UnitPreferences::default());
+        assert_eq!(rows.len(), 2);
+        for row in rows {
+            assert_eq!(row.kind, CustomPidDisplayKind::InvalidMeasurement);
+            assert!(row.value.is_empty() && row.unit.is_empty());
+            assert!(row.equivalent_value.is_empty() && row.equivalent_unit.is_empty());
+        }
     }
 
     #[test]
@@ -2011,6 +2120,44 @@ mod tests {
             assert_eq!(rows[1].kind, LiveDisplayKind::NoReply);
             assert_eq!(rows[1].source, "CAN 7E9");
         }
+    }
+
+    #[test]
+    fn failed_conversion_isolated_to_the_affected_series_and_current_row() {
+        let now = std::time::Instant::now();
+        let mut history = LiveHistory::default();
+        let mut preferences = UnitPreferences::default();
+        preferences.set_temp(Unit::Fahrenheit);
+        let mut read = LiveRead {
+            pid: LivePid::CoolantTemperature,
+            readings: [(0x7E8, 0.0), (0x7E9, -40.0)]
+                .into_iter()
+                .map(|(id, number)| EcuLiveReading {
+                    source: EcuSource::Can11(id),
+                    value: Scalar::new(number, Unit::Celsius, None),
+                    payload: vec![],
+                })
+                .collect(),
+            missing_sources: vec![],
+        };
+        history.record(&read, now);
+        read.readings[0].value.value = f32::MAX;
+        let next = now + std::time::Duration::from_secs(1);
+        history.record(&read, next);
+        let rows = live_display_rows(&read, preferences);
+        assert_eq!(rows[0].kind, LiveDisplayKind::InvalidMeasurement);
+        assert!(rows[0].value.is_empty() && rows[0].unit.is_empty());
+        assert_eq!(rows[1].value, "-40");
+        assert_eq!(rows[1].unit, "°F");
+        let chart = observed_live_chart(&history, Some(read.pid), next, preferences);
+        assert!(chart.conversion_failed);
+        assert_eq!(chart.series.len(), 1);
+        assert_eq!(chart.series[0].source, "CAN 7E9");
+        assert_eq!(chart.series[0].unit, "°F");
+        let canonical =
+            observed_live_chart(&history, Some(read.pid), next, UnitPreferences::default());
+        assert!(!canonical.conversion_failed);
+        assert_eq!(canonical.series.len(), 2);
     }
 
     #[test]

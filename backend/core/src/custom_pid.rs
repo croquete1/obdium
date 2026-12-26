@@ -4,8 +4,8 @@
 //! supported or correctly described. The service and request shape are fixed;
 //! callers cannot supply an adapter command.
 
-use crate::isotp::{parse_elm_classic_can_reply, CanId, IsoTpError};
-use crate::pid_support::EcuSource;
+use crate::isotp::IsoTpError;
+use crate::pid_support::{parse_probed_can_replies, EcuSource};
 use crate::response::is_explicit_no_data;
 use crate::scalar::Unit;
 use std::str::FromStr;
@@ -224,6 +224,7 @@ pub enum CustomPidReadError {
     InvalidPayload,
 }
 
+/// The expected sources must come from the same session's explicit PID 00 probe.
 pub fn decode_custom_pid_response(
     raw: &str,
     definition: &CustomPidDefinition,
@@ -251,14 +252,13 @@ pub fn decode_custom_pid_response(
     }
 
     let mut replies = Vec::new();
-    for reply in parse_elm_classic_can_reply(raw)? {
-        let source = match reply.ecu {
-            CanId::Standard(id) => EcuSource::Can11(id),
-            CanId::Extended(id) => EcuSource::Can29(id),
-        };
-        if !expected_sources.contains(&source) {
-            return Err(CustomPidReadError::UnexpectedSource(source));
-        }
+    for reply in parse_probed_can_replies(
+        raw,
+        expected_sources,
+        CustomPidReadError::Framing,
+        CustomPidReadError::UnexpectedSource,
+    )? {
+        let source = EcuSource::from(reply.ecu);
         if replies
             .iter()
             .any(|existing: &CustomPidEcuReply| existing.source == source)
