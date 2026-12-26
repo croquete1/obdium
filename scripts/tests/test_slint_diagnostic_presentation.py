@@ -38,6 +38,19 @@ class SlintDiagnosticPresentationTests(unittest.TestCase):
         self.assertIn('Text { text: @tr("VIN") + ": " + reply.value; wrap: char-wrap; }', self.ui)
         self.assertIn('visible: root.vin-result-present;', self.ui)
 
+    def test_vin_prerequisites_cannot_present_a_value_in_the_console(self):
+        alert = 'if root.console-reply-code == "0900" || root.console-reply-code == "0901" : WorkbenchAlert {'
+        card = 'if root.console-reply-code == "0902" : WorkbenchResultCard {'
+        self.assertIn(alert, self.ui)
+        self.assertIn(card, self.ui)
+        warning, result = self.ui.split(alert, 1)[1].split(card, 1)
+        self.assertIn("root.vin-outcome", warning)
+        self.assertNotIn("vin-replies", warning)
+        self.assertIn("for reply in root.vin-replies", result)
+        self.assertNotIn("reply.value", result)
+        self.assertIn("root.vin-missing-text(source)", result)
+        self.assertIn("root.vin-unsupported-text(source)", result)
+
     def test_synthetic_values_follow_visible_warning_and_active_session(self):
         self.assertRegex(self.ui, r'if root\.demo-active : WorkbenchAlert \{\s*text: root\.synthetic-preview-heading;\s*\}\s*if root\.demo-active : WorkbenchResultCard \{\s*Text \{\s*text: @tr\("Engine speed"\);')
         self.assertIn("if root.demo-active && root.sensor-index >= 0 : WorkbenchResultCard {", self.ui)

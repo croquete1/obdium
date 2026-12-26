@@ -1,5 +1,8 @@
 //! Strict, per-ECU decoding for a collected Mode 09 PID 02 transaction.
 
+mod legacy;
+pub(crate) use legacy::{LegacyVinRequest, LegacyVinStep};
+
 // Preserve the VIN entry point for callers with an explicit header policy.
 pub(crate) use crate::isotp::parse_elm_obd_can_reply as parse_vin_replies;
 use crate::isotp::IsoTpError;
@@ -51,6 +54,8 @@ impl EcuVinReply {
 #[derive(Debug, PartialEq, Eq)]
 pub struct VinRead {
     status: VinReadStatus,
+    request: VinRequest,
+    unsupported_sources: Vec<EcuSource>,
     replies: Vec<EcuVinReply>,
     missing_sources: Vec<EcuSource>,
 }
@@ -59,9 +64,38 @@ pub struct VinRead {
 pub enum VinReadStatus {
     Observed,
     NoData,
+    /// No source advertised the required pair of information types.
+    Unsupported,
+    /// An expected source did not reply to a prerequisite request.
+    Incomplete,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VinRequest {
+    Support,
+    Count,
+    Value,
+}
+
+impl VinRequest {
+    pub fn command(self) -> &'static [u8; 4] {
+        match self {
+            Self::Support => b"0900",
+            Self::Count => b"0901",
+            Self::Value => b"0902",
+        }
+    }
 }
 
 impl VinRead {
+    pub fn last_request(&self) -> VinRequest {
+        self.request
+    }
+
+    pub fn unsupported_sources(&self) -> &[EcuSource] {
+        &self.unsupported_sources
+    }
+
     pub fn status(&self) -> VinReadStatus {
         self.status
     }
@@ -77,6 +111,8 @@ impl VinRead {
     pub(crate) fn no_data(expected_sources: &[EcuSource]) -> Self {
         Self {
             status: VinReadStatus::NoData,
+            request: VinRequest::Value,
+            unsupported_sources: Vec::new(),
             replies: Vec::new(),
             missing_sources: expected_sources.to_vec(),
         }
@@ -85,6 +121,13 @@ impl VinRead {
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum VinTransactionError {
+    #[error("Invalid legacy Mode 09 message or sequence from ECU {0:?}")]
+    InvalidMessage(EcuSource),
+    #[error("ECUs returned negative responses to {request:?} in Mode 09")]
+    Refusals {
+        request: VinRequest,
+        replies: Vec<(EcuSource, u8)>,
+    },
     #[error("VIN response framing failed: {0}")]
     Framing(#[from] IsoTpError),
     #[error("VIN response came from an ECU outside the current probe: {0:?}")]
@@ -133,7 +176,16 @@ pub(crate) fn decode_vin_payload(
         });
     }
 
-    let vin_bytes = &payload[3..];
+    decode_characters(source, &payload[3..])
+}
+
+fn decode_characters(source: EcuSource, vin_bytes: &[u8]) -> Result<VinValue, VinTransactionError> {
+    if vin_bytes.len() != VIN_LENGTH {
+        return Err(VinTransactionError::InvalidLength {
+            ecu: source,
+            actual: vin_bytes.len(),
+        });
+    }
     for (index, byte) in vin_bytes.iter().copied().enumerate() {
         let allowed = byte.is_ascii_digit()
             || (byte.is_ascii_uppercase() && !matches!(byte, b'I' | b'O' | b'Q'));
@@ -178,6 +230,8 @@ pub fn decode_elm_vin_transaction(
         .collect();
     Ok(VinRead {
         status: VinReadStatus::Observed,
+        request: VinRequest::Value,
+        unsupported_sources: Vec::new(),
         replies: decoded,
         missing_sources,
     })
