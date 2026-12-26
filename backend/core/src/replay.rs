@@ -1311,6 +1311,36 @@ mod tests {
     }
 
     #[test]
+    fn can29_recordings_do_not_infer_split_headers_without_a_probe() {
+        use crate::{dtc_transaction::DtcService, live_data::LivePid};
+        let (root, mut core) = fixture(json!([
+            {"request":"0101","request_type":"PIDCommand","response":"18 DA F1 10 06 41 01 00 01 01 00"},
+            {"request":"03","request_type":"ServiceQuery","response":"18 DA F1 10 02 43 00"},
+            {"request":"010C","request_type":"PIDCommand","response":"18 DA F1 10 04 41 0C 0F A0"},
+            {"request":"03","request_type":"ServiceQuery","response":"18DAF110 02 43 00"}
+        ]));
+        core.start_ordered_replay_from(&root.join("requests.json"))
+            .unwrap();
+        assert!(matches!(
+            core.next_ordered_readiness_read(),
+            Err(ReplayError::InvalidResponse)
+        ));
+        assert!(matches!(
+            core.next_ordered_dtc_read(DtcService::Confirmed),
+            Err(ReplayError::InvalidResponse)
+        ));
+        assert!(matches!(
+            core.next_ordered_live_read(LivePid::EngineSpeed),
+            Err(ReplayError::InvalidResponse)
+        ));
+        let valid = core.next_ordered_dtc_read(DtcService::Confirmed).unwrap();
+        assert!(
+            matches!(valid.outcome, RecordedCanOutcome::Replies(rows) if rows.len() == 1 && rows[0].codes.is_empty())
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn legacy_pid_record_is_decoded_by_the_requested_type() {
         let (root, mut obd) = fixture(json!([
             {"request":"010C","response":"7E8 04 41 0C 1A F8\r"},
