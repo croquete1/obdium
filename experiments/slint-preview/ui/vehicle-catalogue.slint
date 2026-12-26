@@ -1,0 +1,434 @@
+import { Button, CheckBox, ComboBox } from "std-widgets.slint";
+import { WorkbenchTheme, WorkbenchResultCard, WorkbenchFormField } from "workbench-theme.slint";
+
+export enum CatalogueAttribute {
+    make,
+    model,
+    model-year,
+    manufacturer,
+    body-class,
+    trim,
+    gross-weight-rating,
+    seats,
+    seat-rows,
+    base-price-dollars,
+    engine-model,
+    engine-manufacturer,
+    cylinders,
+    displacement-litres,
+    fuel-type,
+    fuel-delivery,
+    drive-type,
+    transmission,
+    transmission-speeds,
+    steering,
+    axles,
+    front-wheel-inches,
+    rear-wheel-inches,
+    top-speed-mph,
+    brakes,
+    abs,
+    traction-control,
+    dynamic-brake-support,
+    front-airbags,
+    side-airbags,
+    curtain-airbags,
+    knee-airbags,
+    crash-notification,
+    reversing-camera,
+    daytime-lights,
+    headlamp-switching,
+    window-auto-reverse,
+    keyless-ignition,
+    plant-country,
+    plant-state,
+    plant-city,
+}
+
+export enum CatalogueProblem { none, missing, ambiguous, invalid, unsupported, unavailable }
+
+export enum CatalogueStatus {
+    idle,
+    invalid,
+    searching,
+    missing,
+    installing,
+    stopping,
+    cancelled,
+    installed,
+    ready,
+    partial,
+    no-matches,
+    busy,
+    unsafe-files,
+    unknown-database,
+    lookup-failed,
+    no-space,
+    space-unavailable,
+    existing-files,
+    invalid-archive,
+    install-failed,
+    interrupted,
+}
+
+export struct CatalogueRow {
+    attribute: CatalogueAttribute,
+    section: int,
+    problem: CatalogueProblem,
+    raw: string,
+    decimal: bool,
+}
+
+export component VehicleCatalogue inherits VerticalLayout {
+    in property <bool> active;
+    in property <bool> has-input;
+    in property <bool> synthetic;
+    in property <string> identity;
+    in property <string> bytes;
+    in property <CatalogueStatus> status;
+    in property <[CatalogueRow]> rows;
+    in-out property <bool> original;
+    in-out property <int> section;
+    out property <string> message: root.describe(root.status);
+    private property <bool> busy: root.status == CatalogueStatus.searching
+        || root.status == CatalogueStatus.installing || root.status == CatalogueStatus.stopping;
+    callback lookup();
+    callback confirm();
+    callback cancel();
+    pure callback format-number(string) -> string;
+
+    pure function describe(state: CatalogueStatus) -> string {
+        if (state == CatalogueStatus.invalid) {
+            return @tr("Check the VIN format before searching.");
+        }
+        if (state == CatalogueStatus.searching) {
+            return @tr("Verifying the local catalogue and looking up the VIN…");
+        }
+        if (state == CatalogueStatus.missing) {
+            return @tr("The catalogue is not installed. Extract the bundled copy to your local profile? This requires at least {} bytes of free space. Existing files will be kept.", root.bytes);
+        }
+        if (state == CatalogueStatus.installing) {
+            return @tr("Installing and verifying the local catalogue…");
+        }
+        if (state == CatalogueStatus.stopping) {
+            return @tr("Cancellation requested. Waiting for the operation to finish…");
+        }
+        if (state == CatalogueStatus.cancelled) {
+            return @tr("Catalogue operation cancelled.");
+        }
+        if (state == CatalogueStatus.installed) {
+            return @tr("Local catalogue installed. Choose Look up VIN to search.");
+        }
+        if (state == CatalogueStatus.ready) {
+            return @tr("Catalogue details for the entered VIN.");
+        }
+        if (state == CatalogueStatus.partial) {
+            return @tr("Partial catalogue results. Check the status of each field.");
+        }
+        if (state == CatalogueStatus.no-matches) {
+            return @tr("No matching data in this catalogue.");
+        }
+        if (state == CatalogueStatus.busy) {
+            return @tr("The catalogue is in use. Try again after the other operation finishes.");
+        }
+        if (state == CatalogueStatus.unsafe-files) {
+            return @tr("The catalogue files could not be opened safely. They have been left in place.");
+        }
+        if (state == CatalogueStatus.unknown-database) {
+            return @tr("The local database does not match the bundled catalogue. The database has been preserved.");
+        }
+        if (state == CatalogueStatus.lookup-failed) {
+            return @tr("Unable to read the local catalogue. Check access to the data folder.");
+        }
+        if (state == CatalogueStatus.no-space) {
+            return @tr("Not enough space to install the local catalogue. Check your storage quota and free space.");
+        }
+        if (state == CatalogueStatus.space-unavailable) {
+            return @tr("Unable to check available space. Installation did not start.");
+        }
+        if (state == CatalogueStatus.existing-files) {
+            return @tr("Existing catalogue files were found. Nothing was replaced.");
+        }
+        if (state == CatalogueStatus.invalid-archive) {
+            return @tr("The bundled catalogue failed verification. Check your application installation.");
+        }
+        if (state == CatalogueStatus.install-failed) {
+            return @tr("Unable to install the catalogue. Check the application files and access to the data folder.");
+        }
+        if (state == CatalogueStatus.interrupted) {
+            return @tr("The operation stopped unexpectedly. Look up the VIN again to check the catalogue.");
+        }
+        return "";
+    }
+
+    public pure function field-name(field: CatalogueAttribute) -> string {
+        if (field == CatalogueAttribute.make) { return @tr("Make"); }
+        if (field == CatalogueAttribute.model) { return @tr("Model"); }
+        if (field == CatalogueAttribute.model-year) { return @tr("Model year"); }
+        if (field == CatalogueAttribute.manufacturer) { return @tr("Manufacturer"); }
+        if (field == CatalogueAttribute.body-class) { return @tr("Body class"); }
+        if (field == CatalogueAttribute.trim) { return @tr("Trim"); }
+        if (field == CatalogueAttribute.gross-weight-rating) { return @tr("Gross vehicle weight rating"); }
+        if (field == CatalogueAttribute.seats) { return @tr("Seats"); }
+        if (field == CatalogueAttribute.seat-rows) { return @tr("Seat rows"); }
+        if (field == CatalogueAttribute.base-price-dollars) { return @tr("Base price ($)"); }
+        if (field == CatalogueAttribute.engine-model) { return @tr("Engine model"); }
+        if (field == CatalogueAttribute.engine-manufacturer) { return @tr("Engine manufacturer"); }
+        if (field == CatalogueAttribute.cylinders) { return @tr("Cylinders"); }
+        if (field == CatalogueAttribute.displacement-litres) { return @tr("Displacement (L)"); }
+        if (field == CatalogueAttribute.fuel-type) { return @tr("Fuel type"); }
+        if (field == CatalogueAttribute.fuel-delivery) { return @tr("Fuel delivery"); }
+        if (field == CatalogueAttribute.drive-type) { return @tr("Drive type"); }
+        if (field == CatalogueAttribute.transmission) { return @tr("Transmission"); }
+        if (field == CatalogueAttribute.transmission-speeds) { return @tr("Transmission speeds"); }
+        if (field == CatalogueAttribute.steering) { return @tr("Steering position"); }
+        if (field == CatalogueAttribute.axles) { return @tr("Axles"); }
+        if (field == CatalogueAttribute.front-wheel-inches) { return @tr("Front wheel size (in)"); }
+        if (field == CatalogueAttribute.rear-wheel-inches) { return @tr("Rear wheel size (in)"); }
+        if (field == CatalogueAttribute.top-speed-mph) { return @tr("Top speed (mph)"); }
+        if (field == CatalogueAttribute.brakes) { return @tr("Brake system"); }
+        if (field == CatalogueAttribute.abs) { return @tr("Anti-lock brakes (ABS)"); }
+        if (field == CatalogueAttribute.traction-control) { return @tr("Traction control"); }
+        if (field == CatalogueAttribute.dynamic-brake-support) { return @tr("Dynamic brake support"); }
+        if (field == CatalogueAttribute.front-airbags) { return @tr("Front airbags"); }
+        if (field == CatalogueAttribute.side-airbags) { return @tr("Side airbags"); }
+        if (field == CatalogueAttribute.curtain-airbags) { return @tr("Curtain airbags"); }
+        if (field == CatalogueAttribute.knee-airbags) { return @tr("Knee airbags"); }
+        if (field == CatalogueAttribute.crash-notification) { return @tr("Automatic crash notification"); }
+        if (field == CatalogueAttribute.reversing-camera) { return @tr("Reversing camera"); }
+        if (field == CatalogueAttribute.daytime-lights) { return @tr("Daytime running lights"); }
+        if (field == CatalogueAttribute.headlamp-switching) { return @tr("Semi-automatic headlamp switching"); }
+        if (field == CatalogueAttribute.window-auto-reverse) { return @tr("Automatic window reversal"); }
+        if (field == CatalogueAttribute.keyless-ignition) { return @tr("Keyless ignition"); }
+        if (field == CatalogueAttribute.plant-country) { return @tr("Plant country"); }
+        if (field == CatalogueAttribute.plant-state) { return @tr("Plant state or region"); }
+        if (field == CatalogueAttribute.plant-city) { return @tr("Plant city"); }
+        return "";
+    }
+
+    pure function equipment(field: CatalogueAttribute) -> bool {
+        return field == CatalogueAttribute.abs
+            || field == CatalogueAttribute.traction-control
+            || field == CatalogueAttribute.dynamic-brake-support
+            || field == CatalogueAttribute.crash-notification
+            || field == CatalogueAttribute.reversing-camera
+            || field == CatalogueAttribute.daytime-lights
+            || field == CatalogueAttribute.headlamp-switching
+            || field == CatalogueAttribute.window-auto-reverse
+            || field == CatalogueAttribute.keyless-ignition;
+    }
+
+    public pure function value-text(row: CatalogueRow) -> string {
+        if (row.problem == CatalogueProblem.missing) { return @tr("No data"); }
+        if (row.problem == CatalogueProblem.ambiguous) { return @tr("Multiple possible values"); }
+        if (row.problem == CatalogueProblem.invalid) { return @tr("Invalid catalogue value"); }
+        if (row.problem == CatalogueProblem.unsupported) { return @tr("Unsupported field"); }
+        if (row.problem == CatalogueProblem.unavailable) { return @tr("Could not read this field"); }
+        if (root.original) { return row.raw; }
+        if (row.decimal) { return root.format-number(row.raw); }
+        if (root.equipment(row.attribute)) {
+            if (row.raw == "Standard") { return @tr("Standard"); }
+            if (row.raw == "Not Available") { return @tr("Not Available"); }
+            if (row.raw == "Optional") { return @tr("Optional"); }
+        }
+        if (row.attribute == CatalogueAttribute.fuel-type) {
+            if (row.raw == "Diesel") { return @tr("Diesel"); }
+            if (row.raw == "Electric") { return @tr("Electric"); }
+            if (row.raw == "Gasoline") { return @tr("Gasoline"); }
+            if (row.raw == "Compressed Natural Gas (CNG)") { return @tr("Compressed Natural Gas (CNG)"); }
+            if (row.raw == "Liquefied Natural Gas (LNG)") { return @tr("Liquefied Natural Gas (LNG)"); }
+            if (row.raw == "Compressed Hydrogen/Hydrogen") { return @tr("Compressed Hydrogen/Hydrogen"); }
+            if (row.raw == "Liquefied Petroleum Gas (propane or LPG)") { return @tr("Liquefied Petroleum Gas (propane or LPG)"); }
+            if (row.raw == "Ethanol (E85)") { return @tr("Ethanol (E85)"); }
+            if (row.raw == "Neat Ethanol (E100)") { return @tr("Neat Ethanol (E100)"); }
+            if (row.raw == "Methanol (M85)") { return @tr("Methanol (M85)"); }
+            if (row.raw == "Neat Methanol (M100)") { return @tr("Neat Methanol (M100)"); }
+            if (row.raw == "Flexible Fuel Vehicle (FFV)") { return @tr("Flexible Fuel Vehicle (FFV)"); }
+            if (row.raw == "Natural Gas") { return @tr("Natural Gas"); }
+            if (row.raw == "Fuel Cell") { return @tr("Fuel Cell"); }
+        }
+        if (row.attribute == CatalogueAttribute.fuel-delivery) {
+            if (row.raw == "Stoichiometric Gasoline Direct Injection (SGDI)") { return @tr("Stoichiometric Gasoline Direct Injection (SGDI)"); }
+            if (row.raw == "Lean-Burn Gasoline Direct Injection (LBGDI)") { return @tr("Lean-Burn Gasoline Direct Injection (LBGDI)"); }
+            if (row.raw == "Multipoint Fuel Injection (MPFI)") { return @tr("Multipoint Fuel Injection (MPFI)"); }
+            if (row.raw == "Sequential Fuel Injection (SFI)") { return @tr("Sequential Fuel Injection (SFI)"); }
+            if (row.raw == "Throttle Body Fuel Injection (TBI)") { return @tr("Throttle Body Fuel Injection (TBI)"); }
+            if (row.raw == "Common Rail Direct Injection Diesel (CRDI)") { return @tr("Common Rail Direct Injection Diesel (CRDI)"); }
+            if (row.raw == "Unit Injector Direct Injection Diesel (UDI)") { return @tr("Unit Injector Direct Injection Diesel (UDI)"); }
+            if (row.raw == "Compression Ignition") { return @tr("Compression Ignition"); }
+            if (row.raw == "Transistor Controlled Ignition (TCI)") { return @tr("Transistor Controlled Ignition (TCI)"); }
+        }
+        if (row.attribute == CatalogueAttribute.transmission) {
+            if (row.raw == "Automatic") { return @tr("Automatic transmission"); }
+            if (row.raw == "Manual/Standard") { return @tr("Manual/Standard"); }
+            if (row.raw == "Electronic Continuously Variable (e-CVT)") { return @tr("Electronic Continuously Variable (e-CVT)"); }
+            if (row.raw == "Continuously Variable Transmission (CVT)") { return @tr("Continuously Variable Transmission (CVT)"); }
+            if (row.raw == "Automated Manual Transmission (AMT)") { return @tr("Automated Manual Transmission (AMT)"); }
+            if (row.raw == "Motorcycle - Shaft Drive") { return @tr("Motorcycle - Shaft Drive"); }
+            if (row.raw == "Motorcycle - Chain Drive") { return @tr("Motorcycle - Chain Drive"); }
+            if (row.raw == "Motorcycle - Shaft Drive Off-Road") { return @tr("Motorcycle - Shaft Drive Off-Road"); }
+            if (row.raw == "Motorcycle - CVT Belt Drive") { return @tr("Motorcycle - CVT Belt Drive"); }
+            if (row.raw == "Motorcycle - Chain Drive Off-Road") { return @tr("Motorcycle - Chain Drive Off-Road"); }
+            if (row.raw == "Dual-Clutch Transmission (DCT)") { return @tr("Dual-Clutch Transmission (DCT)"); }
+        }
+        if (row.attribute == CatalogueAttribute.steering) {
+            if (row.raw == "Left-Hand Drive (LHD)") { return @tr("Left-Hand Drive (LHD)"); }
+            if (row.raw == "Right-Hand Drive (RHD)") { return @tr("Right-Hand Drive (RHD)"); }
+        }
+        if (row.attribute == CatalogueAttribute.brakes) {
+            if (row.raw == "Air") { return @tr("Air"); }
+            if (row.raw == "Hydraulic") { return @tr("Hydraulic"); }
+            if (row.raw == "Air and Hydraulic") { return @tr("Air and Hydraulic"); }
+            if (row.raw == "Electric") { return @tr("Electric"); }
+            if (row.raw == "Mechanical") { return @tr("Mechanical"); }
+        }
+        if (row.attribute == CatalogueAttribute.drive-type) {
+            if (row.raw == "FWD/Front-Wheel Drive") { return @tr("FWD/Front-Wheel Drive"); }
+            if (row.raw == "4WD/4-Wheel Drive/4x4") { return @tr("4WD/4-Wheel Drive/4x4"); }
+            if (row.raw == "AWD/All-Wheel Drive") { return @tr("AWD/All-Wheel Drive"); }
+            if (row.raw == "RWD/Rear-Wheel Drive") { return @tr("RWD/Rear-Wheel Drive"); }
+            if (row.raw == "Other") { return @tr("Other"); }
+        }
+        if (row.attribute == CatalogueAttribute.front-airbags
+            || row.attribute == CatalogueAttribute.side-airbags
+            || row.attribute == CatalogueAttribute.curtain-airbags
+            || row.attribute == CatalogueAttribute.knee-airbags) {
+            if (row.raw == "Driver Seat Only") { return @tr("Driver Seat Only"); }
+            if (row.raw == "Passenger Seat Only") { return @tr("Passenger Seat Only"); }
+            if (row.raw == "1st Row (Driver and Passenger)") { return @tr("1st Row (Driver and Passenger)"); }
+            if (row.raw == "1st and 2nd Rows") { return @tr("1st and 2nd Rows"); }
+            if (row.raw == "1st and 2nd and 3rd Rows") { return @tr("1st and 2nd and 3rd Rows"); }
+            if (row.raw == "All Rows") { return @tr("All Rows"); }
+        }
+        return row.raw;
+    }
+
+    spacing: 8px;
+    alignment: start;
+    Text {
+        text: @tr("Local vPIC catalogue");
+        color: WorkbenchTheme.foreground;
+        font-weight: 600;
+        wrap: word-wrap;
+        accessible-role: text;
+        accessible-label: self.text;
+    }
+    Text {
+        text: @tr("Only the manually entered VIN is used. It stays on this device.");
+        wrap: word-wrap;
+        accessible-role: text;
+        accessible-label: self.text;
+    }
+    if !root.synthetic : Text {
+        text: @tr("Bundled NHTSA vPIC data (SHA-256 {}…). Coverage varies by market, particularly outside the US. Catalogue data cannot confirm the equipment fitted to a vehicle.", root.identity);
+        wrap: word-wrap;
+        accessible-role: text;
+        accessible-label: self.text;
+    }
+    if root.synthetic : Text {
+        text: @tr("Synthetic catalogue example");
+        color: WorkbenchTheme.accent;
+        font-weight: 600;
+        wrap: word-wrap;
+        accessible-role: text;
+        accessible-label: self.text;
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        Button {
+            text: @tr("Look up VIN");
+            preferred-height: WorkbenchTheme.control-height;
+            enabled: root.active && root.has-input && !root.busy && !root.synthetic;
+            accessible-role: button;
+            accessible-label: self.text;
+            clicked => { root.lookup(); }
+        }
+        if root.busy : Button {
+            text: @tr("Cancel operation");
+            preferred-height: WorkbenchTheme.control-height;
+            enabled: root.active && root.status != CatalogueStatus.stopping;
+            accessible-role: button;
+            accessible-label: self.text;
+            clicked => { root.cancel(); }
+        }
+    }
+    if root.message != "" : Text {
+        text: root.message;
+        color: WorkbenchTheme.foreground;
+        font-weight: 600;
+        wrap: word-wrap;
+        accessible-role: text;
+        accessible-label: self.text;
+        accessible-live-region: polite;
+    }
+    if root.status == CatalogueStatus.missing : HorizontalLayout {
+        spacing: 8px;
+        Button {
+            text: @tr("Do not install");
+            preferred-height: WorkbenchTheme.control-height;
+            enabled: root.active && !root.synthetic;
+            accessible-role: button;
+            accessible-label: self.text;
+            clicked => { root.cancel(); }
+        }
+        Button {
+            text: @tr("Confirm installation");
+            preferred-height: WorkbenchTheme.control-height;
+            enabled: root.active && !root.synthetic;
+            accessible-role: button;
+            accessible-label: self.text;
+            clicked => { root.confirm(); }
+        }
+    }
+    if root.rows.length > 0 : WorkbenchResultCard {
+        WorkbenchFormField {
+            label: @tr("Catalogue section");
+            ComboBox {
+                model: [
+                @tr("Vehicle and body"),
+                @tr("Engine and fuel"),
+                @tr("Transmission and wheels"),
+                @tr("Brakes and airbags"),
+                @tr("Equipment"),
+                @tr("Assembly plant"),
+                ];
+                current-index <=> root.section;
+                enabled: root.active;
+                preferred-height: WorkbenchTheme.control-height;
+                accessible-role: combobox;
+                accessible-label: @tr("Catalogue section");
+            }
+        }
+        CheckBox {
+            text: @tr("Show original catalogue values");
+            checked <=> root.original;
+            enabled: root.active;
+            accessible-label: self.text;
+        }
+        VerticalLayout {
+            spacing: 0px;
+            for row in root.rows : VerticalLayout {
+                if row.section == root.section : HorizontalLayout {
+                    padding-top: 6px;
+                    spacing: 10px;
+                    Text {
+                        text: root.field-name(row.attribute);
+                        width: 43%;
+                        wrap: word-wrap;
+                        font-weight: 600;
+                        color: WorkbenchTheme.foreground;
+                        accessible-role: text;
+                        accessible-label: self.text;
+                    }
+                    Text {
+                        text: root.value-text(row);
+                        wrap: char-wrap;
+                        color: WorkbenchTheme.foreground;
+                        accessible-role: text;
+                        accessible-label: root.field-name(row.attribute) + " · " + self.text;
+                    }
+                }
+            }
+        }
+    }
+}

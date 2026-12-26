@@ -16,7 +16,7 @@ SPEC.loader.exec_module(CAPTURE)
 class SlintVisualEvidenceTests(unittest.TestCase):
     def test_matrix_has_every_page_language_theme_and_size(self):
         cases = list(CAPTURE.cases())
-        self.assertEqual(len(cases), 73)
+        self.assertEqual(len(cases), 89)
         self.assertEqual(len(set(cases)), len(cases))
         for page in range(1, 8):
             for appearance in (1, 2):
@@ -34,6 +34,16 @@ class SlintVisualEvidenceTests(unittest.TestCase):
             for appearance in (1, 2)
             for language in ("en", "pt_PT")
             for size in CAPTURE.SIZES
+        })
+
+    def test_catalogue_result_and_confirmation_cover_both_viewports(self):
+        cases = {case for case in CAPTURE.cases() if case[-1].startswith("catalogue")}
+        self.assertEqual(cases, {
+            (3, appearance, language, *size, "open", 1.0, fixture)
+            for appearance in (1, 2)
+            for language in ("en", "pt_PT")
+            for size in CAPTURE.SIZES
+            for fixture in ("catalogue", "catalogue-install")
         })
 
     def test_render_report_must_confirm_actual_size_and_scale(self):

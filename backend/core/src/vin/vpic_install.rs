@@ -44,6 +44,9 @@ const BUNDLED_VPIC: VpicBundle = VpicBundle {
         ],
     },
 };
+/// Identifies the snapshot without guessing a release date from vehicle data.
+pub const VPIC_DATABASE_SHA256: [u8; 32] = BUNDLED_VPIC.database.sha256;
+
 const XZ_DECODER_MEMORY_LIMIT_BYTES: u64 = 128 * 1024 * 1024;
 const SQLITE_HEADER: &[u8; 16] = b"SQLite format 3\0";
 const MAX_QUARANTINE_NAMES: u32 = 100;

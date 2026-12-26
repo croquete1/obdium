@@ -5732,7 +5732,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     imported_connection::configure(&ui);
     ui.on_dtc_code_index(|code| dtc_code_index(&code));
     configure_measurements(&ui);
-    vin_view::configure(&ui);
+    let catalogue = vin_view::configure(&ui, (!smoke).then(|| runtime_paths.clone()));
     if verify_upgrade {
         upgrade_profile::verify(&ui, &runtime_paths)
             .map_err(|_| io::Error::other("Synthetic upgrade profile verification failed"))?;
@@ -5864,6 +5864,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         verify_manual_selection(&ui)?;
         verify_protocol_translations(&ui)?;
         vin_view::verify_window(&ui)?;
+        vin_view::catalogue::synthetic::verify_window(&ui)?;
         verify_preference_translations(&ui)?;
         verify_demo_translations(&ui)?;
         verify_offline_coverage(&ui)?;
@@ -6902,12 +6903,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let timer_native = Rc::clone(&native_session);
     let timer_unit_preferences = Rc::clone(&unit_preferences);
     let timer_replay = Rc::clone(&replay_worker);
+    let polling_catalogue = catalogue.clone();
     let mut last_age_refresh = Instant::now();
     let mut last_scan_refresh = last_age_refresh;
     timer.start(TimerMode::Repeated, Duration::from_millis(50), move || {
         let Some(ui) = weak.upgrade() else {
             return;
         };
+        polling_catalogue.refresh(&ui);
         dtc_lookup.borrow_mut().refresh(&ui, Instant::now());
         let mut scan_changed = false;
         {
@@ -7077,8 +7080,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let close_session = Rc::clone(&native_session);
     let close_replay = Rc::clone(&replay_worker);
+    let closing_catalogue = catalogue.clone();
     let close_weak = ui.as_weak();
     ui.window().on_close_requested(move || {
+        closing_catalogue.cancel();
         close_replay.borrow_mut().take();
         let mut session = close_session.borrow_mut();
         if let Some(status) = begin_native_shutdown(&mut session) {
@@ -7104,6 +7109,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     smoke_timer.stop();
     timer.stop();
     port_scan.borrow_mut().take();
+    catalogue.shutdown();
     state.borrow_mut().stop();
     replay_worker.borrow_mut().take();
     drop(worker.borrow_mut().take());
