@@ -54,14 +54,14 @@ pub(super) fn route(session: &DiagnosticSession, code: &str) -> Result<Query, Co
     };
     if available {
         Ok(query)
-    } else if session
-        .capabilities()
-        .is_some_and(|snapshot| snapshot.protocol.can_parameters().is_none())
+    } else if !session.has_current_probe() {
+        Err(ConsoleGate::ProbeRequired)
+    } else if !matches!(query, Query::Live(_))
+        && session
+            .capabilities()
+            .is_some_and(|snapshot| snapshot.protocol.can_parameters().is_none())
     {
         Err(ConsoleGate::Protocol)
-    } else if !session.can_read_dtcs() {
-        // All standard reads share the same one-use CAN capability check.
-        Err(ConsoleGate::ProbeRequired)
     } else {
         Err(ConsoleGate::Unsupported)
     }

@@ -1873,7 +1873,7 @@ fn verify_bundled_capability_translations(ui: &PreviewWindow) -> Result<(), io::
         || ui.get_native_capability_row_last().as_str()
             != "CAN 7EA: Velocidade do veículo — desconhecido"
         || ui.get_native_capability_row_penultimate().as_str()
-            != "A aplicação nativa ainda não permite leituras em tempo real com este protocolo"
+            != "A leitura de DTC, prontidão, VIN e PID personalizados requer CAN clássico."
         || ui.get_native_capability_age_description().as_str()
             != "Conjunto de respostas concluído há 1 segundo"
         || ui.get_demo_capability_row_zero().as_str()
@@ -1919,7 +1919,7 @@ fn verify_bundled_capability_translations(ui: &PreviewWindow) -> Result<(), io::
             != "PID 00 · Protocol 6 · ISO 15765-4 CAN (11-bit ID, 500 kbit/s)"
         || ui.get_native_capability_row_last().as_str() != "CAN 7EA: Vehicle speed — unknown"
         || ui.get_native_capability_row_penultimate().as_str()
-            != "Native live reads are not implemented for this protocol"
+            != "DTCs, readiness, VIN and custom PIDs require classic CAN."
         || ui.get_native_capability_age_description().as_str()
             != "Response batch completed 1 second ago"
         || ui.get_demo_capability_row_zero().as_str()
@@ -6836,6 +6836,57 @@ mod core_boundary_tests {
         assert!(console::submit(&mut session, "0100").unwrap());
         assert_eq!(console::response_code(&session), "");
         assert!(session.adapter_identity().is_none());
+        assert_eq!(state.borrow().submitted_requests, 3);
+    }
+
+    #[test]
+    fn legacy_live_console_and_selector_follow_the_same_explicit_probe() {
+        let (mut session, state, _) = new_failure_session();
+        let target =
+            ConnectionTarget::test_fixture_for(obdium::protocol::ProtocolSelection::Automatic)
+                .unwrap();
+        session.connect(target).unwrap();
+        queue_session_result(&state, DiagnosticResult::Connect(Ok(())));
+        assert!(session.poll());
+        assert!(console::submit(&mut session, "0100").unwrap());
+        let inventory =
+            CapabilitySnapshot::from_offline_automatic_probe("A3", "48 6B 10 41 00 00 18 00 00 1C")
+                .unwrap();
+        queue_session_result(&state, DiagnosticResult::Probe(Ok(inventory)));
+        assert!(session.poll());
+        let snapshot = session.capabilities().unwrap();
+        assert_eq!(
+            diagnostic_view::supported_live_pids(snapshot),
+            [LivePid::EngineSpeed, LivePid::VehicleSpeed]
+        );
+        assert_eq!(diagnostic_view::live_code_index(Some(snapshot), "010D"), 2);
+        assert_eq!(diagnostic_view::live_code_index(Some(snapshot), "010B"), 0);
+        assert_eq!(
+            console::route(&session, "0104"),
+            Err(ConsoleGate::Unsupported)
+        );
+        for code in ["03", "0902", "0101"] {
+            assert_eq!(console::route(&session, code), Err(ConsoleGate::Protocol));
+            assert!(!console::submit(&mut session, code).unwrap());
+        }
+        assert_eq!(state.borrow().submitted_requests, 2);
+        assert!(console::submit(&mut session, "010D").unwrap());
+        assert!(matches!(
+            state.borrow().last_request,
+            Some(DiagnosticRequest::ReadLive(LivePid::VehicleSpeed))
+        ));
+        let mut read = diagnostic_view::synthetic_diagnostic_preview();
+        read.readings.truncate(1);
+        read.readings[0].source = obdium::pid_support::EcuSource::Legacy(0x10);
+        read.missing_sources.clear();
+        queue_session_result(&state, DiagnosticResult::Live(Ok(read)));
+        assert!(session.poll());
+        assert_eq!(console::response_code(&session), "010D");
+        assert_eq!(
+            console::route(&session, "010D"),
+            Err(ConsoleGate::ProbeRequired)
+        );
+        assert!(!console::submit(&mut session, "010D").unwrap());
         assert_eq!(state.borrow().submitted_requests, 3);
     }
 

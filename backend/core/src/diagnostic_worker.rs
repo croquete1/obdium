@@ -92,9 +92,16 @@ impl CapabilitySnapshot {
         self.ecus.iter().map(EcuPid00::source)
     }
 
+    /// The detached report is sufficient for display, never for dispatch.
+    pub fn supports_live(&self, pid: LivePid) -> bool {
+        !pid.requires_verified_ecu_scale()
+            && self
+                .ecus
+                .iter()
+                .any(|ecu| ecu.support(pid.number()) == PidSupport::ReportedSupported)
+    }
+
     /// Reported PID support, not permission to dispatch or proof of liveness.
-    /// A legacy protocol can report support even though the native reader
-    /// currently accepts only classic CAN.
     pub fn reported_support(&self, source: EcuSource, pid: LivePid) -> PidSupport {
         self.reported_pid_support(source, pid.number())
     }
@@ -185,9 +192,7 @@ impl DiagnosticWorker {
                 DiagnosticRequest::ReadAdapterIdentity => {
                     DiagnosticResult::AdapterIdentity(adapter.read_adapter_identity())
                 }
-                DiagnosticRequest::ReadLive(pid) => {
-                    DiagnosticResult::Live(adapter.read_can_live(pid))
-                }
+                DiagnosticRequest::ReadLive(pid) => DiagnosticResult::Live(adapter.read_live(pid)),
                 DiagnosticRequest::ReadDtcs(service) => {
                     DiagnosticResult::Dtcs(adapter.read_can_dtcs(service))
                 }

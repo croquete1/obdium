@@ -401,30 +401,24 @@ impl DiagnosticSession {
     }
 
     pub fn can_read_live(&self, pid: LivePid) -> bool {
-        if pid.requires_verified_ecu_scale()
-            || self.phase != DiagnosticSessionPhase::Connected
-            || self.pending.is_some()
-            || !self.capability_checkpoint_available
-        {
-            return false;
-        }
-        let Some(snapshot) = self.capabilities.as_ref() else {
-            return false;
-        };
-        snapshot.protocol.can_parameters().is_some()
-            && snapshot.sources().any(|source| {
-                snapshot.reported_support(source, pid) == PidSupport::ReportedSupported
-            })
+        self.has_current_probe()
+            && self
+                .capabilities
+                .as_ref()
+                .is_some_and(|snapshot| snapshot.supports_live(pid))
     }
 
     pub fn can_read_dtcs(&self) -> bool {
-        self.phase == DiagnosticSessionPhase::Connected
-            && self.pending.is_none()
-            && self.capability_checkpoint_available
+        self.has_current_probe()
             && self
                 .capabilities
                 .as_ref()
                 .is_some_and(|snapshot| snapshot.protocol.can_parameters().is_some())
+    }
+
+    /// The displayed capabilities outlive permission to use a one-shot probe.
+    pub fn has_current_probe(&self) -> bool {
+        self.can_probe() && self.capability_checkpoint_available && self.capabilities.is_some()
     }
 
     pub fn can_read_readiness(&self) -> bool {
@@ -514,7 +508,7 @@ impl DiagnosticSession {
         self.failure = None;
         self.clear_capabilities();
         self.clear_read_results();
-        // Keep ECU-scoped trend samples visible until this adapter session ends.
+        // Keep trends across refreshes while the observed protocol stays the same.
         self.dispatch(
             DiagnosticRequest::Probe,
             Operation::Probe,
@@ -531,18 +525,12 @@ impl DiagnosticSession {
         if !self.capability_checkpoint_available {
             return Err(DiagnosticSessionError::CapabilityProbeRequired);
         }
-        if snapshot.protocol.can_parameters().is_none() {
-            return Err(DiagnosticSessionError::UnsupportedProtocol);
-        }
         if pid.requires_verified_ecu_scale() {
             self.live_read = None;
             self.live_observed_at = None;
             return Err(DiagnosticSessionError::UnresolvedLiveScale);
         }
-        if !snapshot
-            .sources()
-            .any(|source| snapshot.reported_support(source, pid) == PidSupport::ReportedSupported)
-        {
+        if !snapshot.supports_live(pid) {
             return Err(DiagnosticSessionError::UnsupportedMeasurement);
         }
         self.failure = None;
@@ -842,11 +830,16 @@ impl DiagnosticSession {
             }
             (Operation::Probe, DiagnosticResult::Probe(Ok(snapshot))) => {
                 self.failure = None;
-                if snapshot.protocol.can_parameters().is_none() {
-                    self.notice = DiagnosticSessionNotice::ProtocolUnsupported;
+                self.notice = if snapshot.protocol.can_parameters().is_some()
+                    || crate::live_data::LIVE_PIDS
+                        .into_iter()
+                        .any(|pid| snapshot.supports_live(pid))
+                {
+                    DiagnosticSessionNotice::ProbeComplete
                 } else {
-                    self.notice = DiagnosticSessionNotice::ProbeComplete;
-                }
+                    DiagnosticSessionNotice::ProtocolUnsupported
+                };
+                self.live_history.observe_protocol(snapshot.protocol);
                 self.capabilities = Some(snapshot);
                 self.capabilities_observed_at = Some(observed_at);
                 self.capability_checkpoint_available = true;
@@ -1109,7 +1102,9 @@ fn read_failure(error: NativeReadError) -> DiagnosticSessionFailure {
         NativeReadError::Live(error) => match error {
             LiveReadError::NotReportedSupported => DiagnosticSessionFailure::UnsupportedMeasurement,
             LiveReadError::NoData => DiagnosticSessionFailure::NoData,
-            LiveReadError::Framing(_) => DiagnosticSessionFailure::InvalidResponse,
+            LiveReadError::Framing(_) | LiveReadError::LegacyFraming => {
+                DiagnosticSessionFailure::InvalidResponse
+            }
             LiveReadError::UnexpectedSource(source) => {
                 DiagnosticSessionFailure::UnexpectedSource(source)
             }
@@ -1271,6 +1266,10 @@ mod tests {
     }
 
     fn target() -> ConnectionTarget {
+        target_for(6)
+    }
+
+    fn target_for(protocol: u8) -> ConnectionTarget {
         let inventory = crate::adapter_discovery::discover_with(|| {
             Ok(vec![serialport::SerialPortInfo {
                 port_name: "fixture-port".into(),
@@ -1279,7 +1278,7 @@ mod tests {
         })
         .expect("synthetic inventory");
         let baud = NonZeroU32::new(38_400).expect("nonzero fixture baud");
-        let protocol = ProtocolSelection::try_from(6_u8).expect("CAN protocol fixture");
+        let protocol = ProtocolSelection::try_from(protocol).expect("protocol fixture");
         inventory
             .select("fixture-port", baud, protocol)
             .expect("synthetic target")
@@ -1388,6 +1387,118 @@ mod tests {
         let sequence = last_sequence(state);
         complete(state, sequence, DiagnosticResult::Probe(Ok(can_snapshot())));
         assert!(session.poll());
+    }
+
+    #[test]
+    fn legacy_live_history_never_joins_identical_addresses_from_different_protocols() {
+        let (mut session, state) = session_with_fake();
+        session.connect(target_for(0)).unwrap();
+        complete_connect(&mut session, &state);
+        let pid = LivePid::VehicleSpeed;
+        let probe = |session: &mut DiagnosticSession, report: &str| {
+            session.probe().unwrap();
+            let snapshot = CapabilitySnapshot::from_offline_automatic_probe(
+                report,
+                "86 F1 10 41 00 00 18 00 00 E0",
+            )
+            .unwrap();
+            complete(
+                &state,
+                last_sequence(&state),
+                DiagnosticResult::Probe(Ok(snapshot)),
+            );
+            assert!(session.poll());
+        };
+        probe(&mut session, "A4");
+        session.read_live(pid).unwrap();
+        let mut observed = speed_read();
+        observed.readings[0].source = EcuSource::Legacy(0x10);
+        complete(
+            &state,
+            last_sequence(&state),
+            DiagnosticResult::Live(Ok(observed)),
+        );
+        assert!(session.poll());
+        probe(&mut session, "A4");
+        assert_eq!(session.live_history().series_for(pid).count(), 1);
+        probe(&mut session, "A5");
+        assert!(session.live_history().series_for(pid).next().is_none());
+        assert!(session.can_read_live(pid));
+    }
+
+    #[test]
+    fn legacy_live_requires_fresh_evidence_and_preserves_a_real_zero() {
+        for (report, raw) in [
+            ("A1", "41 6B 10 41 00 00 18 00 00 88"),
+            ("A2", "48 6B 10 41 00 00 18 00 00 E2"),
+            ("A3", "48 6B 10 41 00 00 18 00 00 1C"),
+            ("A4", "86 F1 10 41 00 00 18 00 00 E0"),
+            ("A5", "86 F1 10 41 00 00 18 00 00 E0"),
+        ] {
+            let (mut session, state) = session_with_fake();
+            session.connect(target_for(0)).unwrap();
+            complete_connect(&mut session, &state);
+            session.probe().unwrap();
+            let snapshot = CapabilitySnapshot::from_offline_automatic_probe(report, raw).unwrap();
+            complete(
+                &state,
+                last_sequence(&state),
+                DiagnosticResult::Probe(Ok(snapshot)),
+            );
+            assert!(session.poll());
+            let pid = LivePid::VehicleSpeed;
+            assert_eq!(session.notice(), DiagnosticSessionNotice::ProbeComplete);
+            assert!(session.can_read_live(pid), "{report}");
+            assert!(session.can_read_live(LivePid::EngineSpeed));
+            assert!(!session.can_read_dtcs());
+            assert!(!session.can_read_vin());
+            assert!(!session.can_read_custom_pid());
+            assert_eq!(
+                session.read_live(LivePid::EngineLoad),
+                Err(DiagnosticSessionError::UnsupportedMeasurement)
+            );
+            assert_eq!(
+                session.read_live(LivePid::MassAirFlow),
+                Err(DiagnosticSessionError::UnresolvedLiveScale)
+            );
+            assert_eq!(state.borrow().requests.len(), 2);
+            session.read_live(pid).unwrap();
+            assert!(!session.can_read_live(pid));
+            assert!(matches!(
+                state.borrow().requests[2].1,
+                DiagnosticRequest::ReadLive(LivePid::VehicleSpeed)
+            ));
+            let mut observed = speed_read();
+            observed.readings[0].source = EcuSource::Legacy(0x10);
+            complete(
+                &state,
+                last_sequence(&state),
+                DiagnosticResult::Live(Ok(observed)),
+            );
+            assert!(session.poll());
+            let sample = &session.live_read().unwrap().readings[0];
+            assert_eq!(sample.source, EcuSource::Legacy(0x10));
+            assert_eq!(sample.value.value, 0.0);
+            assert!(session.live_observed_at().is_some());
+            assert_eq!(
+                session
+                    .live_history()
+                    .series_for(pid)
+                    .next()
+                    .unwrap()
+                    .samples()
+                    .count(),
+                1
+            );
+            assert_eq!(
+                session.read_live(pid),
+                Err(DiagnosticSessionError::CapabilityProbeRequired)
+            );
+            session.disconnect().unwrap();
+            assert!(session.live_read().is_none());
+            assert!(session.live_history().series_for(pid).next().is_none());
+            assert!(!session.can_read_live(pid));
+        }
     }
 
     #[test]

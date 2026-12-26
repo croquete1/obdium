@@ -143,6 +143,8 @@ pub enum LiveReadError {
     NoData,
     #[error(transparent)]
     Framing(#[from] IsoTpError),
+    #[error("Invalid legacy response framing")]
+    LegacyFraming,
     #[error("Unexpected or unadvertised responding ECU: {0:?}")]
     UnexpectedSource(EcuSource),
     #[error("ECU {source_ecu:?} returned negative response {code:#04x}")]
@@ -162,29 +164,76 @@ pub(crate) fn decode_can_read(
     if crate::response::is_explicit_no_data(raw) {
         return Err(LiveReadError::NoData);
     }
-    let mut readings = Vec::new();
-    for reply in parse_probed_can_replies(
+    let replies = parse_probed_can_replies(
         raw,
         expected,
         LiveReadError::Framing,
         LiveReadError::UnexpectedSource,
-    )? {
-        let source = EcuSource::from(reply.ecu);
-        let value = match pid.decode_reply(&reply.payload) {
+    )?;
+    decode_readings(
+        pid,
+        expected,
+        replies
+            .into_iter()
+            .map(|reply| (EcuSource::from(reply.ecu), reply.payload)),
+    )
+}
+
+pub(crate) fn decode_legacy_read(
+    protocol: crate::protocol::ObdProtocol,
+    raw: &str,
+    pid: LivePid,
+    expected: &[EcuSource],
+) -> Result<LiveRead, LiveReadError> {
+    if expected.is_empty() {
+        return Err(LiveReadError::NotReportedSupported);
+    }
+    if crate::response::is_explicit_no_data(raw) {
+        return Err(LiveReadError::NoData);
+    }
+    let frames = crate::protocol::parse_legacy_replies(protocol, raw)
+        .map_err(|_| LiveReadError::LegacyFraming)?;
+    for frame in &frames {
+        let source = EcuSource::Legacy(frame.source);
+        if !expected.contains(&source) {
+            return Err(LiveReadError::UnexpectedSource(source));
+        }
+    }
+    decode_readings(
+        pid,
+        expected,
+        frames
+            .into_iter()
+            .map(|frame| (EcuSource::Legacy(frame.source), frame.payload)),
+    )
+}
+
+fn decode_readings(
+    pid: LivePid,
+    expected: &[EcuSource],
+    replies: impl Iterator<Item = (EcuSource, Vec<u8>)>,
+) -> Result<LiveRead, LiveReadError> {
+    let mut readings = Vec::new();
+    let mut negative = None;
+    for (source, payload) in replies {
+        match pid.decode_reply(&payload) {
             Some(LivePayload::Negative(code)) => {
-                return Err(LiveReadError::NegativeResponse {
+                // Validate the entire transaction before accepting even an NRC.
+                negative.get_or_insert(LiveReadError::NegativeResponse {
                     source_ecu: source,
                     code,
                 });
             }
-            Some(LivePayload::Value(value)) => value,
+            Some(LivePayload::Value(value)) => readings.push(EcuLiveReading {
+                source,
+                value,
+                payload,
+            }),
             None => return Err(LiveReadError::InvalidPayload(source)),
-        };
-        readings.push(EcuLiveReading {
-            source,
-            value,
-            payload: reply.payload,
-        });
+        }
+    }
+    if let Some(error) = negative {
+        return Err(error);
     }
     let missing_sources = expected
         .iter()

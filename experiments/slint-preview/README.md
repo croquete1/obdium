@@ -30,6 +30,36 @@ with the time since it was observed. It does not authenticate the firmware or
 establish vehicle communication. The previous probe expires. Run **0100** again
 before requesting vehicle data. The console never sends arbitrary input.
 
+## Individual Mode 01 readings on all nine protocol selections
+
+After one explicit PID 00 probe, the live selector and the read-only console
+offer only supported readings. The six candidates are engine load, coolant
+temperature, engine speed, vehicle speed, intake air temperature and throttle
+position. MAP and MAF remain unavailable without verified per-ECU scaling.
+One measurement consumes the probe. Selection alone sends no requests.
+A protocol change clears the session chart history, even if an address matches.
+
+For J1850 PWM, J1850 VPW, ISO 9141-2 and both KWP initialization methods,
+the reader requires three header bytes, a matching probed ECU address,
+the exact service and PID, the expected data length and a valid checksum.
+The supported ELM profile reserves F1 for the tester. A local AT DPN check
+after a positive or negative reply rejects protocol and selection changes.
+Bus timing and initialization method are still adapter reports. Headers-off,
+extended-length KWP and segmented legacy layouts are outside this scope.
+A malformed response invalidates the batch. A negative response withholds
+measurements. A missing ECU is distinct from an ECU reporting zero.
+
+The automatic identification sequence remains probe-only on these five
+protocols. A change of protocol or responding ECU set during a repeated
+probe interrupts identification before the next request. The individual
+mode does not enable VIN, readiness, DTC or custom PID requests on those
+protocols. Tests use synthetic serial transcripts, with no physical
+compatibility claim.
+
+The frame layout follows the existing PID 00 profile, the
+[ELM327L data sheet, pp. 41–42](https://www.elmelectronics.com/wp-content/uploads/2017/04/ELM327L_DSB.pdf#page=41)
+and [ISO 14230-4:2000 §4.2](https://law.resource.org/pub/us/cfr/ibr/004/iso.14230-4.2000.pdf#page=8).
+
 ## Legacy preference migration — F22.06
 
 In the Tauri app, open **Preferences → Slint Migration → Export preferences for Slint**, then choose a JSON destination. The export contains only the known `userSettings` fields and is capped at 65,536 UTF-8 bytes. It can contain the previously selected serial-port name, so store the export privately. VINs, logs, recordings, telemetry and custom PID definitions are excluded.

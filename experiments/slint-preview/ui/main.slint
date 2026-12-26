@@ -1413,7 +1413,7 @@ export component PreviewWindow inherits Window {
             return @tr("PID 00 · Protocol {} · {}", row.protocol-number, root.protocol-label(row.protocol-number));
         }
         if (row.kind == CapabilityDetailKind.unsupported-protocol) {
-            return @tr("Native live reads are not implemented for this protocol");
+            return @tr("DTCs, readiness, VIN and custom PIDs require classic CAN.");
         }
         if (row.kind == CapabilityDetailKind.ecu-support) {
             return @tr("{}: {} — {}", root.source-text(row.source), capability-pid-name-text(row.pid), capability-support-text(row.status));
@@ -1847,7 +1847,7 @@ export component PreviewWindow inherits Window {
             return @tr("Capability probe required; no diagnostic result was accepted.");
         }
         if (status == UiStatus.native-failure-unsupported-protocol) {
-            return @tr("Native reads support classic CAN only.");
+            return @tr("This read requires a verified classic CAN session.");
         }
         if (status == UiStatus.native-failure-unsupported-measurement) {
             return @tr("This ECU did not report the measurement as supported.");
@@ -1931,7 +1931,7 @@ export component PreviewWindow inherits Window {
             return @tr("Capability responses observed; this does not guarantee current vehicle liveness");
         }
         if (status == UiStatus.native-probe-unsupported-protocol) {
-            return @tr("Capability responses observed; native live reads support classic CAN only");
+            return @tr("PID 00 received. No supported live measurements are available.");
         }
         if (status == UiStatus.native-reading) {
             return @tr("Waiting for the requested read-only response…");
@@ -2000,7 +2000,7 @@ export component PreviewWindow inherits Window {
             return @tr("Probe capabilities before reading");
         }
         if (status == UiStatus.native-unsupported-protocol) {
-            return @tr("Native live reads support classic CAN only");
+            return @tr("This read requires a verified classic CAN session.");
         }
         if (status == UiStatus.native-unsupported-measurement) {
             return @tr("Measurement was not reported as supported");

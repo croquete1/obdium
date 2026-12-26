@@ -354,8 +354,8 @@ msgstr "A ler uma vez o protocolo e as capacidades de PID…"
 msgid "Capability responses observed; this does not guarantee current vehicle liveness"
 msgstr "Foram observadas respostas de capacidade; isto não garante que o veículo continue ativo"
 
-msgid "Capability responses observed; native live reads support classic CAN only"
-msgstr "Foram observadas respostas de capacidade; as leituras nativas suportam apenas CAN clássico"
+msgid "PID 00 received. No supported live measurements are available."
+msgstr "PID 00 recebido. Não há medições em tempo real suportadas."
 
 msgid "Waiting for the requested read-only response…"
 msgstr "À espera da resposta de leitura solicitada…"
@@ -389,9 +389,6 @@ msgstr "Limite de pedidos da sessão atingido; é necessário voltar a ligar"
 
 msgid "Probe capabilities before reading"
 msgstr "Sonde as capacidades antes de ler"
-
-msgid "Native live reads support classic CAN only"
-msgstr "As leituras nativas suportam apenas CAN clássico"
 
 msgid "Measurement was not reported as supported"
 msgstr "A medição não foi indicada como suportada"
@@ -540,9 +537,6 @@ msgstr "Sem ligação ao adaptador."
 
 msgid "Capability probe required; no diagnostic result was accepted."
 msgstr "É necessário verificar as capacidades; nenhum resultado de diagnóstico foi aceite."
-
-msgid "Native reads support classic CAN only."
-msgstr "As leituras nativas suportam apenas CAN clássico."
 
 msgid "This ECU did not report the measurement as supported."
 msgstr "Esta ECU não indicou suporte para a medição."
@@ -841,8 +835,8 @@ msgstr "Protocolo pedido · {}"
 msgid "PID 00 · Protocol {} · {}"
 msgstr "PID 00 · Protocolo {} · {}"
 
-msgid "Native live reads are not implemented for this protocol"
-msgstr "A aplicação nativa ainda não permite leituras em tempo real com este protocolo"
+msgid "DTCs, readiness, VIN and custom PIDs require classic CAN."
+msgstr "A leitura de DTC, prontidão, VIN e PID personalizados requer CAN clássico."
 
 msgid "{}: {} — {}"
 msgstr "{}: {} — {}"

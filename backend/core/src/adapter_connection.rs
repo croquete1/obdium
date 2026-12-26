@@ -8,7 +8,9 @@ use crate::custom_pid::{
     decode_custom_pid_response, CustomPidDefinition, CustomPidRead, CustomPidReadError,
 };
 use crate::dtc_transaction::{decode_dtc_replies, DtcService, DtcTransactionError, EcuDtcReply};
-use crate::live_data::{decode_can_read, expected_sources, LivePid, LiveRead, LiveReadError};
+use crate::live_data::{
+    decode_can_read, decode_legacy_read, expected_sources, LivePid, LiveRead, LiveReadError,
+};
 use crate::pid_support::{parse_probed_can_replies, EcuPid00, EcuSource, Pid00Inventory};
 use crate::protocol::{ObdProtocol, ProtocolSelection};
 use crate::readiness::{
@@ -226,6 +228,44 @@ impl NativeAdapter {
         })
     }
 
+    /// One approved Mode 01 request against the most recent explicit probe.
+    /// KWP slow and fast replies have the same addressing, so re-check the
+    /// adapter report before attributing a legacy response to that protocol.
+    pub(crate) fn read_live(&mut self, pid: LivePid) -> Result<LiveRead, NativeReadError> {
+        let capabilities = self.current_capabilities()?;
+        let protocol = capabilities.protocol;
+        if protocol.can_parameters().is_some() {
+            return self.read_can_live(pid);
+        }
+        let expected = expected_sources(&capabilities.ecus, pid);
+        validate_live_request(&expected, pid)?;
+        let generation = capabilities.generation;
+        let automatic = self.obd.get_protocol_number() == 0;
+        self.read_capabilities = None;
+        self.obd
+            .send_command(&mut Command::new_pid(pid.command()))
+            .map_err(NativeReadError::Transport)?;
+        let raw = self
+            .obd
+            .read_until(b'>')
+            .map_err(NativeReadError::Transport)?;
+        let result = decode_legacy_read(protocol, &raw, pid, &expected);
+        if !matches!(result, Ok(_) | Err(LiveReadError::NegativeResponse { .. })) {
+            return result.map_err(NativeReadError::Live);
+        }
+        let reported = self
+            .obd
+            .get_reported_protocol()
+            .map_err(NativeReadError::Transport)?;
+        if reported.protocol != Some(protocol)
+            || reported.automatic != automatic
+            || self.obd.session_generation() != generation
+        {
+            return Err(NativeReadError::Transport(Error::InvalidResponse));
+        }
+        result.map_err(NativeReadError::Live)
+    }
+
     /// Read one supported standard measurement, preserving ECU provenance.
     /// Uses the last explicit session probe; it does not auto-probe or retry.
     pub fn read_can_live(&mut self, pid: LivePid) -> Result<LiveRead, NativeReadError> {
@@ -313,17 +353,22 @@ impl NativeAdapter {
     }
 }
 
-fn read_live(
-    expected: &[EcuSource],
-    pid: LivePid,
-    request: impl FnOnce(&[u8; 4]) -> Result<String, Error>,
-) -> Result<LiveRead, NativeReadError> {
+fn validate_live_request(expected: &[EcuSource], pid: LivePid) -> Result<(), NativeReadError> {
     if expected.is_empty() {
         return Err(LiveReadError::NotReportedSupported.into());
     }
     if pid.requires_verified_ecu_scale() {
         return Err(NativeReadError::UnresolvedLiveScale);
     }
+    Ok(())
+}
+
+fn read_live(
+    expected: &[EcuSource],
+    pid: LivePid,
+    request: impl FnOnce(&[u8; 4]) -> Result<String, Error>,
+) -> Result<LiveRead, NativeReadError> {
+    validate_live_request(expected, pid)?;
     let raw = request(pid.command()).map_err(NativeReadError::Transport)?;
     Ok(decode_can_read(&raw, pid, expected)?)
 }
@@ -479,6 +524,7 @@ mod tests {
     use std::num::NonZeroU32;
 
     mod can29;
+    mod legacy;
 
     fn inventory(names: &[&str]) -> SerialPortInventory {
         discover_with(|| {
