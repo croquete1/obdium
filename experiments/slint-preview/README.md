@@ -22,6 +22,31 @@ Only the classic two-byte P0, P2, B0, C0 and U0 ranges are eligible. The lookup 
 
 The English text comes from the existing offline resource and is labelled in both UI languages. The revision is the first 12 hexadecimal characters of its verified SHA-256. A changed, unverifiable or unavailable resource produces a separate error. When changing the catalogue, review provenance and redistribution rights before updating the file and row fingerprints. No external catalogue is downloaded.
 
+## Manual DTC and readiness exports
+
+On **Diagnostics** (Ctrl+2), export the current connected-session response to
+a new JSON file. The two buttons refer to the displayed reading. Changing
+the category selector does not relabel an earlier response. A new read, probe,
+disconnection or shutdown invalidates the previous result. File selection is
+limited to five minutes after the export request. Cancelling leaves the
+destination unchanged. No export is automatic, including after importing old
+settings. The export path does not send any command to the vehicle.
+
+The JSON format is **obdium-diagnostic-observation** version 1. It records
+the request time in Unix milliseconds, the age of the observation at that
+instant in milliseconds and the returned evidence by ECU. DTC categories
+correspond to services 03, 07 and 0A. An empty code list is a confirmed zero
+for that source. Readiness reports 0101, MIL state, count, monitor states and
+the six decoded response bytes. Missing and unsupported sources are separate.
+No VIN, adapter details, logs, database descriptions or file paths are included.
+Treat the file as private diagnostic evidence. It does not establish vehicle safety.
+
+Choose a writable local folder supporting hard links and a new filename ending
+in .json. The exporter stages and syncs the completed file before linking it
+without replacement. It keeps the original file open and checks its contents
+before and after publication. Use a private folder. If confirmation fails,
+check the selected location before retrying. The preview has no importer for this observation format.
+
 ## Adapter identification
 
 In the read-only console (Ctrl+7), connect an adapter and submit **ATI** to request
@@ -97,6 +122,13 @@ The frame layout follows the existing PID 00 profile, the
 [ELM327L data sheet, pp. 41–42](https://www.elmelectronics.com/wp-content/uploads/2017/04/ELM327L_DSB.pdf#page=41)
 and [ISO 14230-4:2000 §4.2](https://law.resource.org/pub/us/cfr/ibr/004/iso.14230-4.2000.pdf#page=8).
 
+Mode 01 reads validate all responding ECUs before reporting a refusal.
+With multiple responding ECUs, a failed read retains every NRC and the
+identities of positive responders without publishing any readings to the
+live chart. A pending response is distinct from a final refusal. The
+worker checks its original deadline before the request and before
+confirming the legacy protocol. No request is retried.
+
 ## Legacy preference migration — F22.06
 
 In the Tauri app, open **Preferences → Slint Migration → Export preferences for Slint**, then choose a JSON destination. The export contains only the known `userSettings` fields and is capped at 65,536 UTF-8 bytes. It can contain the previously selected serial-port name, so store the export privately. VINs, logs, recordings, telemetry and custom PID definitions are excluded.
@@ -133,6 +165,22 @@ It neither queries an adapter nor updates the live VIN or identifies missing ECU
 
 The result contains no VIN or fingerprint. The source recording may still contain
 identifiers. Treat it as private. Closing or replacing it clears the comparison.
+
+## Reading DTCs and readiness in an offline recording
+
+Open **Offline recordings** with Ctrl+5 and import a complete recording. Each
+DTC category (03, 07 or 0A) and readiness (0101) advances independently. In a
+multi-ECU entry, negative and pending responses appear first with the CAN
+address and NRC. Positive rows follow, including any ECU reporting zero codes.
+An entry with only negative or pending replies supplies no DTC count or
+readiness observation. No missing ECU is inferred.
+
+Only compact CAN response addresses of one width are accepted in each entry.
+The same address check applies to recorded VIN and Mode 01 sensor responses.
+A single unframed Mode 01 measurement remains unattributed.
+If any payload, source or service is invalid, the whole entry is rejected.
+The next explicit read advances to the following entry for that request.
+Reading a recording neither queries the vehicle nor updates a live session.
 
 ## Reading freeze frames in an offline recording
 

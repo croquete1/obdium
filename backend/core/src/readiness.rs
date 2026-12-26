@@ -6,14 +6,16 @@
 use crate::isotp::{parse_elm_classic_can_reply, CanId, CanReply, IsoTpError};
 use crate::pid_support::EcuSource;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum MonitorAvailability {
     Supported,
     Unsupported,
     Unknown,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum MonitorCompleteness {
     Complete,
     Incomplete,
@@ -21,14 +23,14 @@ pub enum MonitorCompleteness {
     Unknown,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct ReadinessMonitor {
     pub name: &'static str,
     pub availability: MonitorAvailability,
     pub completeness: MonitorCompleteness,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct EcuReadiness {
     pub source: EcuSource,
     pub mil_on: bool,
@@ -61,6 +63,11 @@ pub enum ReadinessDecodeError<S = CanId> {
     Transport(#[from] IsoTpError),
     #[error("ECU {ecu:?} returned a negative response to PID 01: {code:#04x}")]
     NegativeResponse { ecu: S, code: u8 },
+    #[error("Not all ECU replies for PID 01 were positive")]
+    MultipleResponses {
+        refusals: Vec<(S, u8)>,
+        positives: Vec<EcuSource>,
+    },
     #[error("ECU {ecu:?} returned an invalid negative response for PID 01")]
     InvalidNegativeResponse { ecu: S },
     #[error("ECU {ecu:?} returned unexpected service {actual:#04x} for readiness")]
@@ -93,7 +100,7 @@ fn monitor(name: &'static str, availability_bit: bool, incomplete_bit: bool) -> 
     }
 }
 
-fn decode_pid01<S: Copy + Into<EcuSource>>(
+pub(crate) fn decode_pid01<S: Copy + Into<EcuSource>>(
     ecu: S,
     payload: &[u8],
 ) -> Result<EcuReadiness, ReadinessDecodeError<S>> {
@@ -228,13 +235,13 @@ fn decode_replies<S: Copy + Into<EcuSource>>(
     replies: impl ExactSizeIterator<Item = (S, Vec<u8>)>,
 ) -> Result<Vec<EcuReadiness>, ReadinessDecodeError<S>> {
     let mut readiness = Vec::with_capacity(replies.len());
-    let mut negative = None;
+    let mut refusals = Vec::new();
     for (source, payload) in replies {
         let decoded = match decode_pid01(source, &payload) {
             Ok(read) => read,
-            Err(error @ ReadinessDecodeError::NegativeResponse { .. }) => {
+            Err(ReadinessDecodeError::NegativeResponse { ecu, code }) => {
                 // A valid refusal cannot hide a malformed reply from a peer.
-                negative.get_or_insert(error);
+                refusals.push((ecu, code));
                 continue;
             }
             Err(error) => return Err(error),
@@ -247,8 +254,17 @@ fn decode_replies<S: Copy + Into<EcuSource>>(
         }
         readiness.push(decoded);
     }
-    if let Some(error) = negative {
-        return Err(error);
+    if !refusals.is_empty() {
+        if let ([(ecu, code)], []) = (refusals.as_slice(), readiness.as_slice()) {
+            return Err(ReadinessDecodeError::NegativeResponse {
+                ecu: *ecu,
+                code: *code,
+            });
+        }
+        return Err(ReadinessDecodeError::MultipleResponses {
+            refusals,
+            positives: readiness.into_iter().map(|reply| reply.source).collect(),
+        });
     }
     Ok(readiness)
 }

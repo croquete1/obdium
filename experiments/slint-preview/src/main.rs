@@ -8,10 +8,13 @@ mod pid_inventory;
 mod ports;
 mod preferences;
 mod recorded_dtc;
+mod recorded_nrc;
 mod recorded_readiness;
 mod recorded_vin;
 mod recording;
 mod replay_worker;
+mod report_export;
+mod staged_file;
 mod vin_view;
 mod visual_evidence;
 
@@ -1439,12 +1442,42 @@ fn verify_pending_response(
         ]
         .into(),
     };
+    let (multi, partial) = match language {
+        UiLanguage::English => (
+            "010D · ECU 0x10 · NRC 0x12 / ECU 0x11 · NRC 0x11. No values displayed. No automatic retry.",
+            "010D · CAN 7E8 · NRC 0x78. No final reply for NRC 0x78. Positive replies from CAN 7E9. No values displayed. No automatic retry.",
+        ),
+        UiLanguage::PortuguesePortugal => (
+            "010D · ECU 0x10 · NRC 0x12 / ECU 0x11 · NRC 0x11. Os valores não são apresentados. Não há nova tentativa automática.",
+            "010D · CAN 7E8 · NRC 0x78. Falta a resposta final para o NRC 0x78. Respostas positivas de CAN 7E9. Os valores não são apresentados. Não há nova tentativa automática.",
+        ),
+    };
     for (failure, message) in [
         (refusals(0x12), multiple),
         (refusals(0x78), pending),
         (
             DiagnosticSessionFailure::DtcCountMismatch(EcuSource::Legacy(0x10)),
             mismatch,
+        ),
+        (
+            DiagnosticSessionFailure::MultipleMode01Responses {
+                pid: 0x0D,
+                refusals: [
+                    (EcuSource::Legacy(0x10), 0x12),
+                    (EcuSource::Legacy(0x11), 0x11),
+                ]
+                .into(),
+                positives: [].into(),
+            },
+            multi,
+        ),
+        (
+            DiagnosticSessionFailure::MultipleMode01Responses {
+                pid: 0x0D,
+                refusals: [(source, 0x78)].into(),
+                positives: [EcuSource::Can11(0x7E9)].into(),
+            },
+            partial,
         ),
         (
             DiagnosticSessionFailure::NegativeResponse { source, code },
@@ -3416,6 +3449,21 @@ fn render_session(ui: &PreviewWindow, state: &PreviewSession) {
 
 const RESPONSE_PENDING_NRC: u8 = 0x78;
 
+fn response_source(source: obdium::pid_support::EcuSource) -> String {
+    match source {
+        obdium::pid_support::EcuSource::Legacy(id) => format!("ECU 0x{id:02X}"),
+        _ => diagnostic_view::source_text(source),
+    }
+}
+
+fn refusal_list(replies: &[(obdium::pid_support::EcuSource, u8)]) -> String {
+    replies
+        .iter()
+        .map(|(ecu, code)| format!("{} · NRC 0x{code:02X}", response_source(*ecu)))
+        .collect::<Vec<_>>()
+        .join(" / ")
+}
+
 fn native_failure_status(failure: DiagnosticSessionFailure) -> (UiStatus, String, String, String) {
     let mut source_text = String::new();
     let mut code_text = String::new();
@@ -3477,23 +3525,35 @@ fn native_failure_status(failure: DiagnosticSessionFailure) -> (UiStatus, String
             expected_text = format!("0x{expected:02X}");
             UiStatus::NativeFailureUnexpectedService
         }
+        DiagnosticSessionFailure::MultipleMode01Responses {
+            pid,
+            refusals,
+            positives,
+        } => {
+            expected_text = format!("01{pid:02X}");
+            code_text = refusal_list(&refusals);
+            source_text = positives
+                .iter()
+                .copied()
+                .map(response_source)
+                .collect::<Vec<_>>()
+                .join(" / ");
+            if refusals
+                .iter()
+                .any(|(_, code)| *code == RESPONSE_PENDING_NRC)
+            {
+                UiStatus::NativeReadPending
+            } else {
+                UiStatus::NativeReadRefusals
+            }
+        }
         DiagnosticSessionFailure::CustomPidPending(source) => {
             source_text = diagnostic_view::source_text(source);
             UiStatus::NativeCustomPidPending
         }
         DiagnosticSessionFailure::MultipleDtcRefusals { service, replies } => {
             expected_text = format!("0x{service:02X}");
-            code_text = replies
-                .iter()
-                .map(|(ecu, code)| {
-                    let identity = match ecu {
-                        obdium::pid_support::EcuSource::Legacy(id) => format!("ECU 0x{id:02X}"),
-                        _ => diagnostic_view::source_text(*ecu),
-                    };
-                    format!("{identity} · NRC 0x{code:02X}")
-                })
-                .collect::<Vec<_>>()
-                .join(" / ");
+            code_text = refusal_list(&replies);
             if replies
                 .iter()
                 .any(|(_, code)| *code == RESPONSE_PENDING_NRC)
@@ -4598,6 +4658,7 @@ fn render_native_session(
     }
     ui.set_native_active(active);
     native_presentation(session).apply(ui);
+    report_export::update(ui, session);
     let capability_rows = session
         .capabilities()
         .map(diagnostic_view::observed_capability_rows)
@@ -5592,6 +5653,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let native_session = Rc::new(RefCell::new(DiagnosticSession::new_with_runtime_paths(
         runtime_paths.clone(),
     )));
+    let report_export = report_export::attach(&ui, Rc::clone(&native_session));
     let callback_session = Rc::clone(&native_session);
     let weak = ui.as_weak();
     ui.on_edit_console(move |code| {
@@ -5981,9 +6043,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         verify_recorded_fault_translations(&ui)?;
         monitor::verify_window(&ui)?;
         recorded_dtc::verify_window(&ui)?;
+        report_export::verify_window(&ui, &native_session.borrow())?;
         recorded_readiness::verify_window(&ui)?;
         recorded_vin::verify_window(&ui)?;
         verify_recorded_pending(&ui)?;
+        recorded_nrc::verify_window(&ui)?;
         ui.set_recording_replay_rows(ModelRc::new(VecModel::from(
             recording::replay_rows(LivePid::EngineSpeed, smoke_replay_read())
                 .map_err(io::Error::other)?,
@@ -6783,6 +6847,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         let now = Instant::now();
         let native_changed = timer_native.borrow_mut().poll();
+        if let Some(status) = report_export.borrow_mut().poll() {
+            ui.set_report_status(status);
+        }
         // F23.01: the connection itself can start the identification. The
         // notice is only set when a connection completes, so this runs once.
         let just_connected = native_changed
@@ -6992,6 +7059,82 @@ mod core_boundary_tests {
         let target = ConnectionTarget::test_fixture().expect("synthetic connection target");
 
         (session, state, target)
+    }
+
+    #[test]
+    fn report_export_checks_the_actual_session_after_the_picker_and_publishes_once() {
+        use obdium::diagnostic_session::report::ReportKind;
+        use obdium::dtc_transaction::decode_elm_dtc_transaction;
+        use std::{fs, sync::mpsc::sync_channel};
+        let root =
+            std::env::temp_dir().join(format!("obdium-export-picker-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let target_path = root.join("leitura.json");
+        let (mut session, state, target) = new_failure_session();
+        let mut export = report_export::Export::default();
+        let kind = ReportKind::Dtcs;
+        assert_eq!(
+            export.start(&session, kind, |_| panic!("unexpected picker")),
+            ReportStatus::Expired
+        );
+        session.connect(target).unwrap();
+        queue_session_result(&state, DiagnosticResult::Connect(Ok(())));
+        assert!(session.poll());
+        session.probe().unwrap();
+        let capabilities =
+            CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 80 00 00 00")
+                .unwrap();
+        queue_session_result(&state, DiagnosticResult::Probe(Ok(capabilities)));
+        assert!(session.poll());
+        let service = DtcService::Confirmed;
+        session.read_dtcs(service).unwrap();
+        let replies = decode_elm_dtc_transaction("7E8 04 43 01 03 00", service).unwrap();
+        queue_session_result(
+            &state,
+            DiagnosticResult::Dtcs(Ok(DtcRead::from_can(service, replies, vec![]))),
+        );
+        assert!(session.poll());
+        assert_eq!(
+            export.start(&session, kind, |_| None),
+            ReportStatus::Choosing
+        );
+        assert_eq!(export.finish_for_test(), ReportStatus::Cancelled);
+        assert!(!target_path.exists());
+        let target = target_path.clone();
+        assert_eq!(
+            export.start(&session, kind, move |_| Some(target)),
+            ReportStatus::Choosing
+        );
+        assert_eq!(export.finish_for_test(), ReportStatus::Saved);
+        let data: serde_json::Value =
+            serde_json::from_slice(&fs::read(&target_path).unwrap()).unwrap();
+        assert_eq!(data["observation"]["service"], "03");
+        assert_eq!(
+            data["observation"]["replies"][0]["codes"],
+            serde_json::json!(["P0300"])
+        );
+        fs::remove_file(&target_path).unwrap();
+        let target = target_path.clone();
+        let (send, recv) = sync_channel(1);
+        assert_eq!(
+            export.start(&session, kind, move |_| {
+                recv.recv_timeout(std::time::Duration::from_secs(10))
+                    .unwrap();
+                Some(target)
+            }),
+            ReportStatus::Choosing
+        );
+        assert_eq!(
+            export.start(&session, kind, |_| panic!("duplicate picker")),
+            ReportStatus::Choosing
+        );
+        assert!(export.poll().is_none());
+        assert_eq!(state.borrow().submitted_requests, 3);
+        session.disconnect().unwrap();
+        send.send(()).unwrap();
+        assert_eq!(export.finish_for_test(), ReportStatus::Expired);
+        assert!(!target_path.exists());
+        fs::remove_dir(root).unwrap();
     }
 
     #[test]

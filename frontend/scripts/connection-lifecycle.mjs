@@ -1,3 +1,4 @@
+import { parsePositiveU64 } from "./request-sequence.mjs";
 import { requestReadiness } from "./dtc-session.mjs";
 
 // Reserve ownership before an asynchronous listener registration begins.
@@ -45,10 +46,11 @@ export function createTrackerRegistry(onCleanupError = console.error) {
 }
 
 // Delayed queries belong only to the connection that scheduled them.
-export async function runConnectionQueries({ isCurrent, delay, emit, firstDelay, readiness }) {
+export async function runConnectionQueries({ sessionId, isCurrent, delay, emit, firstDelay, readiness }) {
+  if (parsePositiveU64(sessionId) === null) return;
   await delay(firstDelay);
   if (!isCurrent()) return;
-  await emit("get-pids");
+  await emit("get-pids", sessionId);
   if (!isCurrent()) return;
   await delay(2000);
   if (!isCurrent()) return;
