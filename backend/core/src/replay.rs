@@ -17,7 +17,7 @@ use rand::seq::IndexedRandom;
 use serde_json::{json, Value};
 
 mod can;
-pub use can::{RecordedCanOutcome, RecordedReadinessRead};
+pub use can::{RecordedCanOutcome, RecordedNrc, RecordedReadinessRead};
 mod dtc;
 pub use dtc::{RecordedDtcOutcome, RecordedDtcRead};
 mod vin;
@@ -1175,6 +1175,212 @@ mod tests {
             Err(ReplayError::InvalidRecording)
         ));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recorded_mode01_sources_reject_mixed_widths_and_wrong_addresses_before_projection() {
+        use crate::{isotp::CanId::Standard, live_data::LivePid::EngineSpeed};
+        let (root, mut core) = fixture(json!([
+            {"request":"010C","request_type":"PIDCommand","response":"7E8 04 41 0C 00 04\r18DAF110 03 7F 01 22"},
+            {"request":"010C","request_type":"PIDCommand","response":"7E7 04 41 0C 00 00"},
+            {"request":"010C","request_type":"PIDCommand","response":"18DA10F1 03 7F 01 78"},
+            {"request":"010C","request_type":"PIDCommand","response":"7E8 04 41 0C 00 00\r7EF 03 7F 01 22"},
+            {"request":"010C","request_type":"PIDCommand","response":"41 0C 00 04"}
+        ]));
+        core.start_ordered_replay_from(&root.join("requests.json"))
+            .unwrap();
+        for entry in 1..=3 {
+            let result = core.next_ordered_live_read(EngineSpeed);
+            assert!(
+                matches!(result, Err(ReplayError::InvalidResponse)),
+                "entry {entry}: {result:?}"
+            );
+        }
+        let RecordedLiveOutcome::Replies(rows) =
+            core.next_ordered_live_read(EngineSpeed).unwrap().outcome
+        else {
+            panic!("missing ECU evidence")
+        };
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].source, Some(Standard(0x7E8)));
+        assert_eq!(rows[1].source, Some(Standard(0x7EF)));
+        assert!(
+            matches!(&rows[0].value,RecordedLiveValue::Measurement(scalar) if scalar.value==0.0)
+        );
+        assert!(matches!(
+            rows[1].value,
+            RecordedLiveValue::Negative { code: 0x22 }
+        ));
+        let RecordedLiveOutcome::Replies(rows) =
+            core.next_ordered_live_read(EngineSpeed).unwrap().outcome
+        else {
+            panic!("missing headerless evidence")
+        };
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].source, None);
+        assert!(
+            matches!(&rows[0].value,RecordedLiveValue::Measurement(scalar) if scalar.value==1.0)
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recorded_mode01_sources_also_guard_fuel_and_torque_compatibility_reads() {
+        let (root, mut core) = replay_fixture(json!([
+            {"request":"0106","response":"7E0 03 41 06 80"},
+            {"request":"0163","response":"18DA11F1 04 41 63 00 04"},
+            {"request":"0106","response":"7E8 03 41 06 80"},
+            {"request":"0163","response":"18DAF111 04 41 63 00 04"}
+        ]));
+        for request in [b"0106", b"0163"] {
+            let rejected = core.query(Command::new_pid(request));
+            assert_eq!(rejected.replay_error(), Some(ReplayError::InvalidResponse));
+            assert_eq!(rejected.get_payload(), None);
+            assert!(rejected.responding_ecus.is_empty());
+        }
+        let fuel = core.query(Command::new_pid(b"0106"));
+        assert_eq!(fuel.responding_ecus, ["7E8"]);
+        assert_eq!(fuel.checked_pid_data::<1>(&[0x41, 0x06]), Ok([0x80]));
+        let torque = core.query(Command::new_pid(b"0163"));
+        assert_eq!(torque.responding_ecus, ["18DAF111"]);
+        assert_eq!(torque.checked_pid_data::<2>(&[0x41, 0x63]), Ok([0, 4]));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn mixed_recorded_dtcs_preserve_valid_codes_zero_and_each_nrc_per_service() {
+        use crate::{dtc_transaction::DtcService::*, isotp::CanId::Standard};
+        let (root, mut core) = fixture(json!([
+            {"request":"03","request_type":"ServiceQuery","response":"7E8 02 43 00\r7E9 03 7F 03 78\r7EA 04 43 01 03 00\r7EB 03 7F 03 22"},
+            {"request":"07","request_type":"ServiceQuery","response":"7EA 03 7F 07 22\r7EB 03 7F 07 78"},
+            {"request":"0A","request_type":"ServiceQuery","response":"7E9 03 7F 0A 31\r7E8 02 4A 00"},
+            {"request":"03","request_type":"ServiceQuery","response":"7E9 02 43 00"}
+        ]));
+        core.start_ordered_replay_from(&root.join("requests.json"))
+            .unwrap();
+        let nrc = |id, code| RecordedNrc {
+            ecu: Standard(id),
+            code,
+        };
+        let read = core.next_ordered_dtc_read(Confirmed).unwrap();
+        let RecordedCanOutcome::Mixed { replies, negatives } = read.outcome else {
+            panic!("missing replies")
+        };
+        assert_eq!(read.entry, 1);
+        assert_eq!(replies.len(), 2);
+        assert_eq!(replies[0].ecu, Standard(0x7E8));
+        assert!(replies[0].codes.is_empty());
+        assert_eq!(replies[1].ecu, Standard(0x7EA));
+        assert_eq!(replies[1].codes.len(), 1);
+        assert_eq!(replies[1].codes[0].code, "P0300");
+        assert_eq!(negatives, [nrc(0x7E9, 0x78), nrc(0x7EB, 0x22)]);
+        let read = core.next_ordered_dtc_read(Permanent).unwrap();
+        assert_eq!(read.entry, 3);
+        assert!(
+            matches!(read.outcome, RecordedCanOutcome::Mixed { replies,negatives } if
+            replies.len()==1 && replies[0].ecu==Standard(0x7E8) && replies[0].codes.is_empty() && negatives==[nrc(0x7E9,0x31)])
+        );
+        let read = core.next_ordered_dtc_read(Pending).unwrap();
+        assert_eq!(read.entry, 2);
+        assert!(
+            matches!(read.outcome, RecordedCanOutcome::Mixed { replies,negatives } if replies.is_empty() && negatives==[nrc(0x7EA,0x22),nrc(0x7EB,0x78)])
+        );
+        let next = core.next_ordered_dtc_read(Confirmed).unwrap();
+        assert_eq!(next.entry, 4);
+        assert!(
+            matches!(next.outcome,RecordedCanOutcome::Replies(rows) if rows.len()==1 && rows[0].ecu==Standard(0x7E9) && rows[0].codes.is_empty())
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn mixed_recorded_readiness_keeps_the_responding_ecu_and_both_nrcs() {
+        use crate::{isotp::CanId::Extended, pid_support::EcuSource};
+        let (root, mut core) = fixture(json!([
+            {"request":"0101","request_type":"PIDCommand","response":"18DAF110 03 7F 01 22\r18DAF111 06 41 01 82 01 01 00\r18DAF112 03 7F 01 78"},
+            {"request":"0101","request_type":"PIDCommand","response":"18DAF112 06 41 01 00 01 01 00"}
+        ]));
+        core.start_ordered_replay_from(&root.join("requests.json"))
+            .unwrap();
+        let read = core.next_ordered_readiness_read().unwrap();
+        let RecordedCanOutcome::Mixed { replies, negatives } = read.outcome else {
+            panic!("missing replies")
+        };
+        assert_eq!(replies.len(), 1);
+        assert_eq!(replies[0].source, EcuSource::Can29(0x18DA_F111));
+        assert!(replies[0].mil_on);
+        assert_eq!(replies[0].reported_dtc_count, 2);
+        assert_eq!(
+            negatives,
+            [
+                RecordedNrc {
+                    ecu: Extended(0x18DA_F110),
+                    code: 0x22
+                },
+                RecordedNrc {
+                    ecu: Extended(0x18DA_F112),
+                    code: 0x78
+                },
+            ]
+        );
+        let next = core.next_ordered_readiness_read().unwrap();
+        assert_eq!(next.entry, 2);
+        assert!(
+            matches!(next.outcome,RecordedCanOutcome::Replies(rows) if rows.len()==1 && rows[0].source==EcuSource::Can29(0x18DA_F112) && !rows[0].mil_on && rows[0].reported_dtc_count==0)
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recorded_dtc_refusal_cannot_hide_a_later_invalid_reply_or_change_the_stream() {
+        use crate::dtc_transaction::DtcService::Confirmed;
+        let (root, mut core) = fixture(json!([
+            {"request":"03","request_type":"ServiceQuery","response":"7E8 03 7F 03 22\r7E9 02 47 00"},
+            {"request":"03","request_type":"ServiceQuery","response":"7E8 03 7F 03 78\r7E9 02 43 01"},
+            {"request":"03","request_type":"ServiceQuery","response":"7E8 02 43 00\r18DAF110 02 43 00"},
+            {"request":"03","request_type":"ServiceQuery","response":"7E7 02 43 00"},
+            {"request":"03","request_type":"ServiceQuery","response":"7E8 02 43 00\r7E8 03 7F 03 78"},
+            {"request":"03","request_type":"ServiceQuery","response":"7E9 02 43 00"}
+        ]));
+        core.start_ordered_replay_from(&root.join("requests.json"))
+            .unwrap();
+        for entry in 1..=5 {
+            let result = core.next_ordered_dtc_read(Confirmed);
+            assert!(
+                matches!(result, Err(ReplayError::InvalidResponse)),
+                "entry {entry}: {result:?}"
+            );
+        }
+        let last = core.next_ordered_dtc_read(Confirmed).unwrap();
+        assert_eq!(last.entry, 6);
+        assert!(
+            matches!(last.outcome, RecordedCanOutcome::Replies(rows) if rows.len()==1 && rows[0].codes.is_empty())
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recorded_readiness_refusal_cannot_hide_a_wrong_pid_or_unknown_source() {
+        let (root, mut core) = fixture(json!([
+            {"request":"0101","request_type":"PIDCommand","response":"7E8 03 7F 01 78\r7E9 06 41 02 00 01 01 00"},
+            {"request":"0101","request_type":"PIDCommand","response":"7E8 03 7F 01 22\r7E9 03 7F 03 22"},
+            {"request":"0101","request_type":"PIDCommand","response":"18DAF110 03 7F 01 22\r18DA1011 06 41 01 00 01 01 00"},
+            {"request":"0101","request_type":"PIDCommand","response":"7E8 06 41 01 00 01 01 00\r18DAF110 03 7F 01 22"},
+            {"request":"0101","request_type":"PIDCommand","response":"NO DATA"}
+        ]));
+        core.start_ordered_replay_from(&root.join("requests.json"))
+            .unwrap();
+        for entry in 1..=4 {
+            let result = core.next_ordered_readiness_read();
+            assert!(
+                matches!(result, Err(ReplayError::InvalidResponse)),
+                "entry {entry}: {result:?}"
+            );
+        }
+        let last = core.next_ordered_readiness_read().unwrap();
+        assert_eq!(last.entry, 5);
+        assert!(matches!(last.outcome, RecordedCanOutcome::NoData));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -201,7 +201,9 @@ impl DiagnosticWorker {
                 DiagnosticRequest::ReadAdapterIdentity => {
                     DiagnosticResult::AdapterIdentity(adapter.read_adapter_identity())
                 }
-                DiagnosticRequest::ReadLive(pid) => DiagnosticResult::Live(adapter.read_live(pid)),
+                DiagnosticRequest::ReadLive(pid) => {
+                    DiagnosticResult::Live(adapter.read_live(pid, || Instant::now() < deadline))
+                }
                 DiagnosticRequest::ReadDtcs(service) => {
                     DiagnosticResult::Dtcs(adapter.read_dtcs(service, || Instant::now() < deadline))
                 }

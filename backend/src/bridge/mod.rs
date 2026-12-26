@@ -1,6 +1,7 @@
 mod custom_pid;
 mod dtc_scan;
 pub mod events;
+mod pid_catalog;
 mod session_request;
 
 use obdium::OBD;
@@ -177,6 +178,31 @@ pub(crate) fn lock_if_current<'a, T>(
         .as_ref()
         .is_some_and(|active| Arc::ptr_eq(active, owner));
     (current && alive(&guard)).then_some(guard)
+}
+
+/// Serialize a bounded publication with retirement and activation. Transport
+/// I/O must already be complete. Keep the watchdog's transport -> slot order.
+pub(crate) fn publish_if_current<T>(
+    slot: &Mutex<Option<Arc<Mutex<T>>>>,
+    owner: &Arc<Mutex<T>>,
+    connected: impl FnOnce(&T) -> bool,
+    publish: impl FnOnce(&Option<Arc<Mutex<T>>>),
+) -> bool {
+    let Ok(transport) = owner.lock() else {
+        return false;
+    };
+    let Ok(active) = slot.lock() else {
+        return false;
+    };
+    if !connected(&transport)
+        || !active
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, owner))
+    {
+        return false;
+    }
+    publish(&active);
+    true
 }
 
 pub(crate) static CUSTOM_PIDS_TRACKED: Lazy<Mutex<HashMap<String, CustomPid>>> =

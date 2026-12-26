@@ -79,7 +79,7 @@ impl NativeAdapter {
             decoded,
             Ok(_)
                 | Err(DtcTransactionError::NegativeResponse { .. }
-                    | DtcTransactionError::MultipleNegativeResponses { .. })
+                    | DtcTransactionError::MultipleResponses { .. })
         ) {
             check_budget(&before_deadline).map_err(NativeReadError::Transport)?;
             self.confirm_legacy_protocol(protocol, generation, automatic)?;

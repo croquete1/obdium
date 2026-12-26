@@ -12,8 +12,19 @@ pub(crate) fn clear(ui: &PreviewWindow) {
     ui.set_recorded_dtc_rows(ModelRc::default());
     ui.set_recorded_dtc_entry(Default::default());
     ui.set_recorded_dtc_negative(Default::default());
+    ui.set_recorded_dtc_nrcs(ModelRc::default());
     ui.set_recorded_dtc_service(-1);
     ui.set_recorded_dtc_status(UiStatus::None);
+}
+
+fn show_replies(
+    ui: &PreviewWindow,
+    service: DtcService,
+    replies: Vec<obdium::dtc_transaction::EcuDtcReply>,
+) {
+    // The file has no authoritative inventory of expected responders.
+    let read = DtcRead::from_can(service, replies, Vec::new());
+    ui.set_recorded_dtc_rows(ModelRc::new(VecModel::from(slint_dtc_rows(&read))));
 }
 
 pub(crate) fn render(
@@ -48,10 +59,19 @@ pub(crate) fn render(
                 RecordedDtcOutcome::Replies(replies) if replies.is_empty() => {
                     UiStatus::RecordingReplayResponseInvalid
                 }
+                RecordedDtcOutcome::Mixed { replies, negatives } => {
+                    let Some(rows) = crate::recorded_nrc::rows(negatives, replies.len()) else {
+                        return ui
+                            .set_recorded_dtc_status(UiStatus::RecordingReplayResponseInvalid);
+                    };
+                    ui.set_recorded_dtc_nrcs(rows);
+                    if !replies.is_empty() {
+                        show_replies(ui, service, replies);
+                    }
+                    UiStatus::RecordedMixed
+                }
                 RecordedDtcOutcome::Replies(replies) => {
-                    // The file has no authoritative inventory of expected responders.
-                    let read = DtcRead::from_can(service, replies, Vec::new());
-                    ui.set_recorded_dtc_rows(ModelRc::new(VecModel::from(slint_dtc_rows(&read))));
+                    show_replies(ui, service, replies);
                     UiStatus::RecordingReplayResponse
                 }
             }

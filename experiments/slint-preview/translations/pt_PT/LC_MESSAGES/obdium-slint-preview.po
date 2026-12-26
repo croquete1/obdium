@@ -1793,6 +1793,51 @@ msgstr "{} indicou uma resposta pendente (NRC {}). Não foi recebida uma respost
 msgid "{} reported a pending response for DTC service {} (NRC {}). No final reply was received. No automatic retry."
 msgstr "{} indicou uma resposta pendente para o serviço DTC {} (NRC {}). Não foi recebida uma resposta final. Não há nova tentativa automática."
 
+msgid "Responses by ECU"
+msgstr "Respostas por ECU"
+
+msgid "Response pending. No final reply for this ECU."
+msgstr "Resposta pendente. Não há resposta final desta ECU."
+
+msgid "Export DTCs to JSON"
+msgstr "Exportar códigos de avaria para JSON"
+
+msgid "Export readiness to JSON"
+msgstr "Exportar prontidão para JSON"
+
+msgid "Choose a new JSON file within five minutes. Existing files are preserved."
+msgstr "Escolha um novo ficheiro JSON no prazo de cinco minutos. Os ficheiros existentes são preservados."
+
+msgid "JSON file saved."
+msgstr "Ficheiro JSON guardado."
+
+msgid "No file selected."
+msgstr "Nenhum ficheiro selecionado."
+
+msgid "The reading is unavailable or the five-minute limit expired. No file was saved."
+msgstr "A leitura não está disponível ou passaram cinco minutos. Não foi guardado nenhum ficheiro."
+
+msgid "Choose a local file ending in .json."
+msgstr "Escolha um ficheiro local com a extensão .json."
+
+msgid "This file already exists. Choose another name."
+msgstr "Este ficheiro já existe. Escolha outro nome."
+
+msgid "Could not save the export. Choose a writable folder that supports hard links."
+msgstr "Não foi possível guardar a exportação. Escolha uma pasta com permissão de escrita e suporte para ligações físicas."
+
+msgid "The export could not be verified. Check the destination before trying again."
+msgstr "Não foi possível verificar a exportação. Confirme o destino antes de voltar a tentar."
+
+msgid "No final reply for NRC 0x78."
+msgstr "Falta a resposta final para o NRC 0x78."
+
+msgid "Positive replies from {}."
+msgstr "Respostas positivas de {}."
+
+msgid "No values displayed. No automatic retry."
+msgstr "Os valores não são apresentados. Não há nova tentativa automática."
+
 msgid "{}: the 0101 count is missing or does not match 03. No codes displayed. Run a new probe."
 msgstr "{}: falta a contagem de 0101 ou esta não corresponde a 03. Os códigos não são apresentados. Faça uma nova sondagem."
 

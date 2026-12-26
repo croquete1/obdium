@@ -278,7 +278,10 @@ fn legacy_dtcs_validate_every_group_before_accepting_a_code_or_an_nrc() {
             .unwrap_err();
         assert!(!matches!(
             error,
-            NativeReadError::LegacyDtc(DtcTransactionError::NegativeResponse { .. })
+            NativeReadError::LegacyDtc(
+                DtcTransactionError::NegativeResponse { .. }
+                    | DtcTransactionError::MultipleResponses { .. }
+            )
         ));
         assert_eq!(
             writes(),
@@ -398,8 +401,46 @@ fn legacy_dtcs_never_reduce_multiple_refusals_to_one_ecu() {
     adapter.probe_capabilities().unwrap();
     let error = adapter.read_dtcs(DtcService::Pending, || true).unwrap_err();
     assert!(matches!(error,
-        NativeReadError::LegacyDtc(DtcTransactionError::MultipleNegativeResponses {service: 7, replies})
-        if replies == [(FIRST, 0x78), (SECOND, 0x11)]
+        NativeReadError::LegacyDtc(DtcTransactionError::MultipleResponses {service: 7, refusals, positives})
+        if refusals == [(FIRST, 0x78), (SECOND, 0x11)] && positives.is_empty()
+    ));
+    assert_eq!(writes(), [START, b"07\rAT DPN\r"].concat());
+}
+
+#[test]
+fn legacy_dtcs_stop_on_multiple_refusals_to_0101() {
+    let mut adapter = NativeAdapter::new();
+    let writes = adapter.obd.attach_scripted_port(&[
+        PROBE_TWO,
+        A3,
+        b"48 6B 10 7F 01 78 BB\r48 6B 11 7F 01 12 56\r>",
+        A3,
+    ]);
+    adapter.probe_capabilities().unwrap();
+    let error = adapter
+        .read_dtcs(DtcService::Confirmed, || true)
+        .unwrap_err();
+    assert!(matches!(error,
+        NativeReadError::LegacyReadiness(crate::readiness::ReadinessDecodeError::MultipleResponses {refusals, positives})
+        if refusals == [(FIRST, 0x78), (SECOND, 0x12)] && positives.is_empty()
+    ));
+    assert_eq!(writes(), [START, b"0101\rAT DPN\r"].concat());
+}
+
+#[test]
+fn legacy_dtcs_retain_positive_sources_without_publishing_partial_codes() {
+    let mut adapter = NativeAdapter::new();
+    let writes = adapter.obd.attach_scripted_port(&[
+        PROBE_TWO,
+        A3,
+        b"48 6B 10 7F 07 78 C1\r48 6B 11 47 01 33 00 00 00 00 3F\r>",
+        A3,
+    ]);
+    adapter.probe_capabilities().unwrap();
+    let error = adapter.read_dtcs(DtcService::Pending, || true).unwrap_err();
+    assert!(matches!(error,
+        NativeReadError::LegacyDtc(DtcTransactionError::MultipleResponses {service: 7, refusals, positives})
+        if refusals == [(FIRST, 0x78)] && positives == [SECOND]
     ));
     assert_eq!(writes(), [START, b"07\rAT DPN\r"].concat());
 }

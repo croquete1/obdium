@@ -59,8 +59,14 @@ pub enum DtcTransactionError<S = CanId> {
     UnexpectedService { ecu: S, expected: u8, actual: u8 },
     #[error("ECU {ecu:?} returned negative response {code:#04x} for service {service:#04x}")]
     NegativeResponse { ecu: S, service: u8, code: u8 },
-    #[error("Multiple ECUs returned negative responses for service {service:#04x}")]
-    MultipleNegativeResponses { service: u8, replies: Vec<(S, u8)> },
+    #[error(
+        "DTC service {service:#04X}: negative responses (ECU, NRC) {refusals:02X?}, positive sources {positives:02X?} (hexadecimal)"
+    )]
+    MultipleResponses {
+        service: u8,
+        refusals: Vec<(S, u8)>,
+        positives: Vec<S>,
+    },
     #[error("Invalid DTC payload from ECU {ecu:?}: {source}")]
     Payload {
         ecu: S,
@@ -99,43 +105,76 @@ pub(crate) fn decode_dtc_replies(
     replies: Vec<CanReply>,
     service: DtcService,
 ) -> Result<Vec<EcuDtcReply>, DtcTransactionError> {
+    let mut positives = Vec::new();
+    let mut refusals = Vec::new();
+    for reply in replies {
+        match decode_dtc_reply(reply, service) {
+            Ok(reply) => positives.push(reply),
+            Err(DtcTransactionError::NegativeResponse { ecu, code, .. }) => {
+                refusals.push((ecu, code));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    finalize_replies(service, positives, refusals)
+}
+
+// Delay reporting refusals until all peer payloads have been validated.
+// A mixed result identifies the responders but must never publish codes.
+fn finalize_replies<S: Copy>(
+    service: DtcService,
+    replies: Vec<EcuDtcReply<S>>,
+    refusals: Vec<(S, u8)>,
+) -> Result<Vec<EcuDtcReply<S>>, DtcTransactionError<S>> {
+    let service = service.request_byte();
+    match refusals.as_slice() {
+        [] => Ok(replies),
+        &[(ecu, code)] if replies.is_empty() => {
+            Err(DtcTransactionError::NegativeResponse { ecu, service, code })
+        }
+        _ => Err(DtcTransactionError::MultipleResponses {
+            service,
+            refusals,
+            positives: replies.into_iter().map(|reply| reply.ecu).collect(),
+        }),
+    }
+}
+
+pub(crate) fn decode_dtc_reply(
+    reply: CanReply,
+    service: DtcService,
+) -> Result<EcuDtcReply, DtcTransactionError> {
     let expected = service.response();
-    replies
-        .into_iter()
-        .map(|reply| {
-            // A negative response belongs to this request only when its
-            // complete payload echoes the requested service.
-            if let [0x7F, echoed, code] = reply.payload.as_slice() {
-                if *echoed == service.request_byte() {
-                    return Err(DtcTransactionError::NegativeResponse {
-                        ecu: reply.ecu,
-                        service: *echoed,
-                        code: *code,
-                    });
-                }
-            }
-            if let Some(&actual) = reply.payload.first() {
-                if actual != expected {
-                    return Err(DtcTransactionError::UnexpectedService {
-                        ecu: reply.ecu,
-                        expected,
-                        actual,
-                    });
-                }
-            }
-            let codes = decode_can_dtc_payload(&reply.payload).map_err(|source| {
-                DtcTransactionError::Payload {
-                    ecu: reply.ecu,
-                    source,
-                }
-            })?;
-            Ok(EcuDtcReply {
+    // A negative response belongs to this request only when its
+    // complete payload echoes the requested service.
+    if let [0x7F, echoed, code] = reply.payload.as_slice() {
+        if *echoed == service.request_byte() {
+            return Err(DtcTransactionError::NegativeResponse {
                 ecu: reply.ecu,
-                payload: reply.payload,
-                codes,
-            })
-        })
-        .collect()
+                service: *echoed,
+                code: *code,
+            });
+        }
+    }
+    if let Some(&actual) = reply.payload.first() {
+        if actual != expected {
+            return Err(DtcTransactionError::UnexpectedService {
+                ecu: reply.ecu,
+                expected,
+                actual,
+            });
+        }
+    }
+    let codes =
+        decode_can_dtc_payload(&reply.payload).map_err(|source| DtcTransactionError::Payload {
+            ecu: reply.ecu,
+            source,
+        })?;
+    Ok(EcuDtcReply {
+        ecu: reply.ecu,
+        payload: reply.payload,
+        codes,
+    })
 }
 
 #[cfg(test)]
@@ -226,15 +265,56 @@ mod tests {
     }
 
     #[test]
+    fn dtc_refusal_cannot_hide_a_malformed_peer_or_a_second_refusal() {
+        let read = |raw| decode_elm_dtc_transaction(raw, DtcService::Confirmed);
+        assert!(matches!(
+            read("7E8 03 7F 03 78\r7E9 02 43 01"),
+            Err(DtcTransactionError::Payload {
+                ecu: CanId::Standard(0x7E9),
+                source: DtcPayloadError::InvalidLength
+            })
+        ));
+        assert_eq!(
+            read("7E8 03 7F 03 78\r7E9 03 7F 03 12"),
+            Err(DtcTransactionError::MultipleResponses {
+                service: 3,
+                refusals: vec![
+                    (CanId::Standard(0x7E8), 0x78),
+                    (CanId::Standard(0x7E9), 0x12)
+                ],
+                positives: Vec::new(),
+            })
+        );
+    }
+
+    #[test]
     fn negative_reply_rejects_otherwise_valid_batch() {
         assert_eq!(
             decode_elm_dtc_transaction("7E8 02 43 00\r7E9 03 7F 03 11", DtcService::Confirmed),
-            Err(DtcTransactionError::NegativeResponse {
-                ecu: CanId::Standard(0x7E9),
+            Err(DtcTransactionError::MultipleResponses {
                 service: 0x03,
-                code: 0x11,
+                refusals: vec![(CanId::Standard(0x7E9), 0x11)],
+                positives: vec![CanId::Standard(0x7E8)],
             })
         );
+    }
+
+    #[test]
+    fn dtc_mixed_error_keeps_service_sources_and_nrc_in_bridge_detail() {
+        let detail =
+            decode_elm_dtc_transaction("7E8 03 7F 07 78\r7E9 04 47 01 03 00", DtcService::Pending)
+                .unwrap_err()
+                .to_string();
+        for field in [
+            "0x07",
+            "(Standard(7E8), 78)",
+            "positive sources [Standard(7E9)]",
+            "NRC",
+            "hexadecimal",
+        ] {
+            assert!(detail.contains(field), "{detail}");
+        }
+        assert!(!detail.contains("P0300"));
     }
 
     #[test]
