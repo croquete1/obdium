@@ -3,6 +3,7 @@ mod diagnostic_view;
 mod display_preferences;
 mod monitor;
 mod oem_profiles;
+mod pid_inventory;
 mod ports;
 mod preferences;
 mod recorded_dtc;
@@ -356,6 +357,7 @@ fn verify_bundled_translation(
     // Exercise the selector callback with persistence disabled in smoke mode.
     ui.invoke_select_language(language.index());
     console::verify_window(ui, language)?;
+    pid_inventory::verify_window(ui, language)?;
     display_preferences::verify_window(ui, language)?;
     let (reading, warning) = match language {
         UiLanguage::PortuguesePortugal => ("-2,50", "Comprimento da resposta não verificado"),
@@ -2925,6 +2927,14 @@ mod localization_tests {
                 UiStatus::NativeProbeComplete,
             ),
             (
+                DiagnosticSessionNotice::CollectingInventory,
+                UiStatus::NativeInventoryReading,
+            ),
+            (
+                DiagnosticSessionNotice::InventoryComplete,
+                UiStatus::NativeInventoryComplete,
+            ),
+            (
                 DiagnosticSessionNotice::ProtocolUnsupported,
                 UiStatus::NativeProbeUnsupportedProtocol,
             ),
@@ -3160,6 +3170,13 @@ fn native_failure_status(failure: DiagnosticSessionFailure) -> (UiStatus, String
         DiagnosticSessionFailure::UnsupportedMeasurement => {
             UiStatus::NativeFailureUnsupportedMeasurement
         }
+        DiagnosticSessionFailure::InvalidInventoryRange(base) => {
+            code_text = format!("0x{base:02X}");
+            UiStatus::NativeInventoryInvalidRange
+        }
+        DiagnosticSessionFailure::InventoryProtocolChanged => {
+            UiStatus::NativeInventoryProtocolChanged
+        }
         DiagnosticSessionFailure::UnresolvedLiveScale => UiStatus::NativeFailureUnresolvedScale,
         DiagnosticSessionFailure::NoData => UiStatus::NativeFailureNoData,
         DiagnosticSessionFailure::TransportFailure => UiStatus::NativeFailureTransport,
@@ -3287,6 +3304,8 @@ fn native_session_status(notice: DiagnosticSessionNotice) -> UiStatus {
         DiagnosticSessionNotice::ConnectedNeedsProbe => UiStatus::NativeConnectedNeedsProbe,
         DiagnosticSessionNotice::Probing => UiStatus::NativeProbing,
         DiagnosticSessionNotice::ProbeComplete => UiStatus::NativeProbeComplete,
+        DiagnosticSessionNotice::CollectingInventory => UiStatus::NativeInventoryReading,
+        DiagnosticSessionNotice::InventoryComplete => UiStatus::NativeInventoryComplete,
         DiagnosticSessionNotice::ProtocolUnsupported => UiStatus::NativeProbeUnsupportedProtocol,
         DiagnosticSessionNotice::Reading => UiStatus::NativeReading,
         DiagnosticSessionNotice::ReadComplete => UiStatus::NativeReadComplete,
@@ -4139,6 +4158,22 @@ struct NativeViewOptions {
     scanning_enabled: bool,
 }
 
+fn render_capability_age(ui: &PreviewWindow, session: &DiagnosticSession, now: Instant) {
+    if let Some(observed_at) = session
+        .capabilities_observed_at()
+        .or_else(|| session.pid_inventory().map(|(_, at)| at))
+    {
+        let age_seconds = now.saturating_duration_since(observed_at).as_secs();
+        ui.set_native_capability_age_present(true);
+        ui.set_native_capability_age_value(age_seconds.to_string().into());
+        ui.set_native_capability_age_singular(age_seconds == 1);
+    } else {
+        ui.set_native_capability_age_present(false);
+        ui.set_native_capability_age_value("".into());
+        ui.set_native_capability_age_singular(false);
+    }
+}
+
 fn render_native_session(
     ui: &PreviewWindow,
     session: &DiagnosticSession,
@@ -4176,16 +4211,8 @@ fn render_native_session(
     ui.set_native_capability_rows(ModelRc::new(VecModel::from(slint_capability_detail_rows(
         capability_rows,
     ))));
-    if let Some(observed_at) = session.capabilities_observed_at() {
-        let age_seconds = now.saturating_duration_since(observed_at).as_secs();
-        ui.set_native_capability_age_present(true);
-        ui.set_native_capability_age_value(age_seconds.to_string().into());
-        ui.set_native_capability_age_singular(age_seconds == 1);
-    } else {
-        ui.set_native_capability_age_present(false);
-        ui.set_native_capability_age_value("".into());
-        ui.set_native_capability_age_singular(false);
-    }
+    pid_inventory::render(ui, session);
+    render_capability_age(ui, session, now);
     console::refresh(ui, session, now);
     let live_read = session.live_read();
     ui.set_live_result_present(live_read.is_some());
@@ -5154,6 +5181,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // retains callback closures until component destruction.
     let worker = Rc::new(RefCell::new(Some(worker)));
     ui.set_demo_available(true);
+    let vehicle_scan = Rc::new(RefCell::new(VehicleScan::default()));
     let native_session = Rc::new(RefCell::new(DiagnosticSession::new_with_runtime_paths(
         runtime_paths.clone(),
     )));
@@ -5861,23 +5889,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let callback_inventory = Rc::clone(&port_inventory);
     let callback_scan = Rc::clone(&port_scan);
     let callback_unit_preferences = Rc::clone(&unit_preferences);
-    let run_read = move |from_console: bool| {
+    enum ExplicitRead {
+        Probe,
+        Console,
+        Inventory,
+    }
+    let callback_vehicle = Rc::clone(&vehicle_scan);
+    let run_read = move |action: ExplicitRead| {
         let Some(ui) = weak.upgrade() else {
             return;
         };
         let mut session = callback_session.borrow_mut();
-        let outcome = if from_console {
-            if !ui.get_console_available() || ui.get_demo_active() {
-                return;
+        let outcome = match action {
+            ExplicitRead::Probe => session.probe(),
+            ExplicitRead::Inventory => {
+                if ui.get_demo_active() || callback_vehicle.borrow().state() == ScanState::Running {
+                    return;
+                }
+                session.collect_pid_inventory()
             }
-            let result = console::submit(&mut session, &ui.get_console_code());
-            if !matches!(result, Ok(false)) {
-                ui.set_console_code(Default::default());
-                ui.set_console_gate(ConsoleGate::Idle);
+            ExplicitRead::Console => {
+                if !ui.get_console_available() || ui.get_demo_active() {
+                    return;
+                }
+                let result = console::submit(&mut session, &ui.get_console_code());
+                if !matches!(result, Ok(false)) {
+                    ui.set_console_code(Default::default());
+                    ui.set_console_gate(ConsoleGate::Idle);
+                }
+                result.map(|_| ())
             }
-            result.map(|_| ())
-        } else {
-            session.probe()
         };
         let error = outcome.err().map(session_error_status);
         render_native_session(
@@ -5897,8 +5938,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     let probe = run_read.clone();
-    ui.on_probe_adapter(move || probe(false));
-    ui.on_submit_console(move || run_read(true));
+    let collect = run_read.clone();
+    ui.on_probe_adapter(move || probe(ExplicitRead::Probe));
+    ui.on_collect_pid_inventory(move || collect(ExplicitRead::Inventory));
+    ui.on_submit_console(move || run_read(ExplicitRead::Console));
+    pid_inventory::configure(&ui, &native_session);
 
     let weak = ui.as_weak();
     let callback_session = Rc::clone(&native_session);
@@ -6181,7 +6225,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    let vehicle_scan = Rc::new(RefCell::new(VehicleScan::default()));
     let cache_rows = Rc::new(RefCell::new(Vec::<OemRow>::new()));
     let cache_path = runtime_paths.app_data_dir().join("capability-cache.json");
     let weak = ui.as_weak();
@@ -6355,6 +6398,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let age_refresh_due = {
             let session = timer_native.borrow();
+            // Age-only updates leave the selected inventory page and keyboard focus intact.
+            if session.pid_inventory().is_some()
+                && now.saturating_duration_since(last_age_refresh) >= Duration::from_secs(1)
+            {
+                render_capability_age(&ui, &session, now);
+                last_age_refresh = now;
+            }
             (session.capabilities().is_some()
                 || session.adapter_identity().is_some()
                 || session.live_read().is_some()

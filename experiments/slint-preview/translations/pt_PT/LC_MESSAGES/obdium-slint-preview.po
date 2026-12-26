@@ -315,6 +315,39 @@ msgstr "Restaurar as preferências anteriores"
 msgid "Connect selected adapter"
 msgstr "Ligar ao adaptador selecionado"
 
+msgid "Mode 01 inventory · Protocol {} · {}"
+msgstr "Inventário do modo 01 · Protocolo {} · {}"
+
+msgid "{} · Block not observed. PID support unknown."
+msgstr "{} · Bloco não observado. Desconhece-se o suporte dos PID."
+
+msgid "{} · Reported as supported: {} · Reported as unsupported: {}"
+msgstr "{} · Indicados como suportados: {} · Indicados como não suportados: {}"
+
+msgid "None"
+msgstr "Nenhum"
+
+msgid "Checking the PID blocks advertised by each ECU…"
+msgstr "A verificar os blocos de PID anunciados por cada ECU…"
+
+msgid "PID inventory collected. Probe again before reading a value."
+msgstr "Inventário de PID recolhido. Repita a sondagem antes de ler um valor."
+
+msgid "PID block {} was incomplete or invalid. The inventory was discarded."
+msgstr "O bloco de PID {} estava incompleto ou era inválido. O inventário foi descartado."
+
+msgid "The protocol changed during discovery. The inventory was discarded."
+msgstr "O protocolo mudou durante a deteção. O inventário foi descartado."
+
+msgid "Checks PID 00 and only the continuation blocks advertised by each ECU. A support bit does not verify a sensor or its scale."
+msgstr "Consulta o PID 00 e apenas os blocos seguintes anunciados por cada ECU. A indicação de suporte não confirma o funcionamento do sensor nem a sua escala."
+
+msgid "Check PID support by ECU"
+msgstr "Verificar o suporte de PID por ECU"
+
+msgid "Data PIDs (hexadecimal)"
+msgstr "PID de dados (hexadecimal)"
+
 msgid "Probe capabilities once"
 msgstr "Consultar capacidades uma vez"
 

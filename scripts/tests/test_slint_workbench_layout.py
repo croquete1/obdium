@@ -70,7 +70,7 @@ class SlintWorkbenchLayoutTests(unittest.TestCase):
             ("!root.live-result-present", "No live result in this session."),
             ("!root.native-dtc-result-present", "No DTC results in this session."),
             ("root.native-readiness-status-key == ReadinessDisplayStatus.none", "No readiness results in this session."),
-            ("root.native-capability-rows.length == 0", "No capability results in this session."),
+            ("root.native-capability-rows.length == 0 && root.pid-inventory-rows.length == 0", "No capability results in this session."),
         ):
             with self.subTest(label=label):
                 self.assertRegex(self.source, rf'if {re.escape(condition)} : WorkbenchEmptyState \{{\s*text: @tr\("{re.escape(label)}"\);')
