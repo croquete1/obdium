@@ -1,10 +1,10 @@
-# F22.08 · Offline startup on Linux
+# F22.08 · Startup on Linux and Windows
 
 [Português (Portugal)](README.pt-PT.md) · [#416](https://github.com/croquete1/obdium/issues/416) · [ADR-001](../../docs/decisions/ADR-001-slint-migration.md)
 
-On 26 December 2026, with vPIC already installed, median time to open Settings was 164 ms for Slint and 1,177 ms for Tauri. These results apply to this virtual environment with a private X11 display, no network and no adapters. The Windows comparison and chart refresh measurements remain open.
+On Linux on 26 December 2026, with vPIC already installed, median time to open Settings was 164 ms for Slint and 1,177 ms for Tauri. These results apply to this virtual environment with a private X11 display, no network and no adapters. The [Windows comparison](#windows) used a different runner. Chart refresh measurements with identical samples remain open.
 
-## Results
+## Linux results
 
 Each cell gives the median of five runs and the range from minimum to maximum.
 
@@ -17,7 +17,7 @@ Each cell gives the median of five runs and the range from minimum to maximum.
 
 Each run starts with a disposable home directory. A prepared profile contains only the verified vPIC database. Tauri installs the database automatically on an empty profile and verifies an existing file. Slint waits for an explicit user action. This difference contributes to initial CPU time. Profile preparation, external file verification and shutdown are outside the measurement. System caches may be warm.
 
-## Measurements
+## Linux measurements
 
 - **Window** runs from process launch until X11 reports a visible OBDium window owned by the process. Polling takes place every 25 ms plus query time.
 - **Settings** runs from the same start until one AT-SPI activation has a confirmed effect. Slint's language selector or Tauri's preferences export button must become visible and enabled. The test does not export data. Reading the two accessibility trees has different costs.
@@ -26,7 +26,7 @@ Each run starts with a disposable home directory. A prepared profile contains on
 
 All 20 runs succeeded without AT-SPI snapshot recovery. The first sample was taken between 15.0008 and 15.0017 s. The second interval was between 4.9992 and 5.0001 s. A change in the process set between samples invalidates the run. Process identity includes both the PID and kernel start time.
 
-## Reproduction
+## Reproduce on Linux
 
 The following identify the source tree, executable SHA-256 digests and local test image.
 
@@ -66,3 +66,33 @@ docker run --pull=never --rm --init --network none --read-only \
 ~~~
 
 Use the JSON line only on exit code zero. In rounds 1, 3 and 5, run Tauri then Slint on the prepared profile, followed by Slint then Tauri on the empty profile. In rounds 2 and 4, reverse the profiles while keeping the same sequence of applications. Record deviations and investigate any rejection before starting a new series. Run the deterministic tests with `python3 -B -m unittest discover -s scripts/tests -p 'test_slint_startup_linux.py'`.
+
+## Windows
+
+Across [12 launches](https://github.com/croquete1/obdium/actions/runs/51939786226/job/160587570334) of the [same revision](https://github.com/croquete1/obdium/commit/babfde80a31fd0c836c84aa7c7dc236d85322ffc), the Tauri window appeared first and Slint reached usable Settings sooner in all five prepared pairs. The time until a window appears alone would miss this difference in the first interaction.
+
+| Measurement | Slint | Tauri |
+| --- | --- | --- |
+| Identified window (ms) | 99.22 (84.35–106.89) | 54.68 (38.26–70.76) |
+| Settings (ms) | 127.15 (123.80–134.14) | 846.83 (834.79–875.64) |
+| Initial CPU (s) | 0.1250 (0.1094–0.1562) | 3.3906 (3.2500–3.4688) |
+| Working set (MiB) | 51.58 (51.56–51.64) | 334.41 (331.90–334.96) |
+| Private memory (MiB) | 18.56 (18.50–18.61) | 113.15 (111.63–113.55) |
+| Idle CPU (% of one core) | 0.000 (0.000–0.626) | 0.000 (0.000–0.314) |
+
+Each cell shows the median of five launches and the observed range. Application order alternated within one disposable profile. The initial pair is separate. Slint started without installing the catalogue and reached Settings in 477.58 ms. Tauri automatically prepared vPIC and reached Settings in 8,059.67 ms. This pair used the 45 and 50 s samples. All five subsequent pairs started with the installed, verified catalogue. The test did not reset OS caches.
+
+The clock starts before process creation. The observer identifies the window by title and process. It activates Settings once via UI Automation and verifies the language selector in Slint or the preference export button in Tauri. It does not activate the export.
+
+The test sums [CPU time](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.totalprocessortime?view=netframework-4.8.1) at 15 s and measures the change over the following five seconds. Median idle CPU fell below counter resolution for both applications. At 20 s it sums process [working sets](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.workingset64?view=netframework-4.8.1) and [private memory](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.privatememorysize64?view=netframework-4.8.1). The first sum can count shared pages more than once. The observer found two processes for Slint and seven for Tauri, including six WebView2 processes.
+
+### Reproduce on Windows
+
+Use the `windows_startup` option in a manual [CI](../../.github/workflows/ci.yml) run on a reviewed revision of the development fork. Use only a disposable GitHub-hosted Windows runner. [slint_startup_windows.ps1](slint_startup_windows.ps1) refuses an existing profile. The workflow tests counters, builds both release executables with locked dependencies, verifies copies and uses `CreateNoWindow`. This excludes a separate console. Runner networking was available. Offline startup on Windows needs separate evidence.
+
+Accept the series only if the job succeeds and produces all 12 `OBDIUM_STARTUP` lines in the expected order. Check the revision, executables, child processes, intervals, catalogue and shutdown. Counter tests also run separately from the repository root with `pwsh -NoProfile -File scripts/tests/test-slint-windows-metrics.ps1`.
+
+SHA-256 digests of the binaries measured at [babfde80](https://github.com/croquete1/obdium/commit/babfde80a31fd0c836c84aa7c7dc236d85322ffc)
+
+- Slint `f6dc26932a8e5e428698dbcb81906dbe36962fc3b3a459eaf48842808217dcd8`
+- Tauri `9e5478c2eeffe3ab289473f69c1d91672d7214dd254a32c60a0e714bc6c1a286`
