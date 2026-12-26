@@ -219,11 +219,7 @@ fn gauge_pressure(map: &Scalar, baro: &Scalar) -> Scalar {
         }
         match value.unit {
             Unit::PSI => Some(value.value),
-            Unit::KiloPascal => value.convert(Unit::PSI).map(|v| v.value),
-            Unit::Pascal => value
-                .convert(Unit::KiloPascal)
-                .and_then(|v| v.convert(Unit::PSI))
-                .map(|v| v.value),
+            Unit::KiloPascal | Unit::Pascal => value.convert(Unit::PSI).map(|v| v.value),
             _ => None,
         }
     }
@@ -263,11 +259,12 @@ mod exhaust_reading_tests {
     #[test]
     fn boost_preserves_vacuum_zero_and_positive_pressure() {
         let baro = Scalar::new(100.0, Unit::KiloPascal, None);
-        for (map, difference) in [(0.0, -100.0), (100.0, 0.0), (200.0, 100.0)] {
+        // Independent gauge values at -100, 0 and +100 kPa, in psi.
+        for (map, expected_psi) in [(0.0, -14.503_774), (100.0, 0.0), (200.0, 14.503_774)] {
             let map = Scalar::new(map, Unit::KiloPascal, None);
             let result = gauge_pressure(&map, &baro);
             assert_eq!(result.unit, Unit::PSI);
-            assert!((result.value - difference / 6.895).abs() < 0.0001);
+            assert!((result.value - expected_psi).abs() < 0.00001);
         }
     }
 
@@ -283,7 +280,7 @@ mod exhaust_reading_tests {
         let baro = Scalar::new(100.0, Unit::KiloPascal, None);
         let result = gauge_pressure(&map, &baro);
         assert_eq!(result.unit, Unit::PSI);
-        assert!((result.value - 100.0 / 6.895).abs() < 0.0001);
+        assert!((result.value - 14.503_774).abs() < 0.00001);
     }
 
     #[test]

@@ -20,6 +20,8 @@ mod can;
 pub use can::{RecordedCanOutcome, RecordedReadinessRead};
 mod dtc;
 pub use dtc::{RecordedDtcOutcome, RecordedDtcRead};
+mod vin;
+pub use vin::{RecordedVinRead, RecordedVinReply, RecordedVinStatus};
 mod live;
 pub use live::{RecordedLiveOutcome, RecordedLiveRead, RecordedLiveReply, RecordedLiveValue};
 
@@ -1014,6 +1016,165 @@ mod tests {
         let mut obd = OBD::new();
         obd.requests_path = path.to_string_lossy().into_owned();
         (root, obd)
+    }
+
+    fn vin_frames(id: &str, value: u8) -> [String; 3] {
+        let byte = format!(" {value:02X}");
+        [
+            format!("{id} 10 14 49 02 01{}", byte.repeat(3)),
+            format!("{id} 21{}", byte.repeat(7)),
+            format!("{id} 22{}", byte.repeat(7)),
+        ]
+    }
+
+    fn vin_entry(response: &str) -> Value {
+        json!({"request":"0902","request_type":"PIDCommand","response":response})
+    }
+
+    #[test]
+    fn recorded_vin_compares_only_this_entry_and_keeps_each_source_private() {
+        use crate::isotp::CanId::{Extended, Standard};
+        use RecordedVinStatus::*;
+        let a = vin_frames("7E8", b'A');
+        let b = vin_frames("7EA", b'B');
+        let c = vin_frames("7EF", b'A');
+        let frames = (0..3)
+            .flat_map(|i| [&a[i], &b[i], &c[i]])
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join("\r");
+        let (root, mut core) = fixture(json!([
+            {"request":"0101","request_type":"PIDCommand","response":"NO DATA"},
+            vin_entry(&format!("0902\rSEARCHING...\r{frames}\r7EB 03 7F 09 22\r7EC 03 7F 09 78\r>")),
+            vin_entry(&format!("{}\r{}", vin_frames("18DAF100", b'B').join("\r"), vin_frames("18DAF1FF", b'B').join("\r"))),
+            vin_entry("NO DATA"), vin_entry(""), vin_entry("7E9 03 7F 09 78"),
+        ]));
+        assert!(matches!(
+            core.next_ordered_vin_read(),
+            Err(ReplayError::ReplayNotActive)
+        ));
+        core.start_ordered_replay_from(&root.join("requests.json"))
+            .unwrap();
+        let read = core.next_ordered_vin_read().unwrap();
+        assert_eq!(read.entry, 2);
+        let debug = format!("{read:?}");
+        for sensitive in [
+            "AAAAAAAAAAAAAAAAA",
+            "BBBBBBBBBBBBBBBBB",
+            "41 41 41",
+            "66, 66, 66",
+        ] {
+            assert!(!debug.contains(sensitive));
+        }
+        let RecordedCanOutcome::Replies(rows) = read.outcome else {
+            panic!()
+        };
+        assert_eq!(
+            rows.iter().map(|r| (r.ecu, r.status)).collect::<Vec<_>>(),
+            [
+                (Standard(0x7E8), Group(1)),
+                (Standard(0x7EA), Group(2)),
+                (Standard(0x7EB), Negative(0x22)),
+                (Standard(0x7EC), Pending),
+                (Standard(0x7EF), Group(1))
+            ]
+        );
+        let RecordedCanOutcome::Replies(rows) = core.next_ordered_vin_read().unwrap().outcome
+        else {
+            panic!()
+        };
+        assert_eq!(
+            rows.iter().map(|r| (r.ecu, r.status)).collect::<Vec<_>>(),
+            [
+                (Extended(0x18DAF100), Group(1)),
+                (Extended(0x18DAF1FF), Group(1))
+            ]
+        );
+        assert!(matches!(
+            core.next_ordered_vin_read().unwrap().outcome,
+            RecordedCanOutcome::NoData
+        ));
+        assert!(matches!(
+            core.next_ordered_vin_read().unwrap().outcome,
+            RecordedCanOutcome::Empty
+        ));
+        assert!(
+            matches!(core.next_ordered_vin_read().unwrap().outcome, RecordedCanOutcome::Replies(rows)
+            if rows.len()==1 && rows[0].status==Pending)
+        );
+        assert!(matches!(
+            core.next_ordered_vin_read(),
+            Err(ReplayError::EndOfRequestStream)
+        ));
+        assert_eq!(core.next_ordered_readiness_read().unwrap().entry, 1);
+        assert!(!core.is_connected());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recorded_vin_rejects_an_entire_ambiguous_transaction_and_consumes_it_once() {
+        let good = vin_frames("7E8", b'Z').join("\r");
+        let bad = [
+            good.replace("49 02 01", "41 02 01"),
+            good.replace("49 02 01", "49 04 01"),
+            good.replace("49 02 01", "49 02 02"),
+            good.replace("10 14", "10 15"),
+            good.replace(" 22 ", " 23 "),
+            good.replace("7E8", "7E7"),
+            good.replace("7E8", "18DAF200"),
+            good.replace("7E8", "18 DA F1 10"),
+            format!("{good}\r{}", vin_frames("7E9", b'I').join("\r")),
+            format!("{good}\r7E8 03 7F 09 22"),
+            format!("{good}\r18DAF110 03 7F 09 22"),
+            format!("{good}\r7EA 03 7F 01 22"),
+            format!("{good}\r7EA 10 14 49 02 01 41 41 41"),
+        ];
+        let mut entries = bad.iter().map(|s| vin_entry(s)).collect::<Vec<_>>();
+        entries.push(json!({"request":"0902","response":good}));
+        entries.push(vin_entry(&good));
+        let (root, mut core) = fixture(Value::Array(entries));
+        core.start_ordered_replay_from(&root.join("requests.json"))
+            .unwrap();
+        for index in 0..bad.len() {
+            assert!(
+                matches!(
+                    core.next_ordered_vin_read(),
+                    Err(ReplayError::InvalidResponse)
+                ),
+                "invalid transaction {index}"
+            );
+        }
+        assert!(matches!(
+            core.next_ordered_vin_read(),
+            Err(ReplayError::CommandTypeMismatch)
+        ));
+        assert_eq!(core.next_ordered_vin_read().unwrap().entry, bad.len() + 2);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recorded_vin_refuses_wrong_command_types_and_incomplete_recordings() {
+        let (root, mut core) = fixture(
+            json!([{"request":"0902","request_type":"ServiceQuery","response":"7E8 03 7F 09 78"}]),
+        );
+        let path = root.join("requests.json");
+        core.start_ordered_replay_from(&path).unwrap();
+        assert!(matches!(
+            core.next_ordered_vin_read(),
+            Err(ReplayError::CommandTypeMismatch)
+        ));
+        core.replay_requests(false);
+        fs::write(&path, format!("{}\n{{\"req", vin_entry("7E8 03 7F 09 78"))).unwrap();
+        assert!(
+            core.start_ordered_replay_from(&path)
+                .unwrap()
+                .incomplete_final_entry
+        );
+        assert!(matches!(
+            core.next_ordered_vin_read(),
+            Err(ReplayError::InvalidRecording)
+        ));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
