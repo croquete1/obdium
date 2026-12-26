@@ -92,6 +92,8 @@ struct CustomPidResultRow {
     kind: CustomPidResultKind,
 }
 
+export enum ReportStatus { idle, choosing, saved, cancelled, expired, invalid, occupied, failed, unverified }
+
 export enum DtcResultKind {
     no-validated-replies,
     zero-codes,
@@ -2190,6 +2192,25 @@ export component PreviewWindow inherits Window {
     callback select-inventory-range(int);
     callback select-live-pid(int);
     callback read-live(int);
+    callback export-report(bool);
+    in property <bool> dtc-export-available;
+    in property <bool> readiness-export-available;
+    in property <ReportStatus> report-status: ReportStatus.idle;
+    out property <string> report-message: report-status-text(root.report-status);
+    in property <bool> reporting-readiness;
+    out property <string> dtc-export-feedback: root.reporting-readiness ? "" : root.report-message;
+    out property <string> readiness-export-feedback: root.reporting-readiness ? root.report-message : "";
+    pure function report-status-text(status: ReportStatus) -> string {
+        if status == ReportStatus.choosing { return @tr("Choose a new JSON file within five minutes. Existing files are preserved."); }
+        if status == ReportStatus.saved { return @tr("JSON file saved."); }
+        if status == ReportStatus.cancelled { return @tr("No file selected."); }
+        if status == ReportStatus.expired { return @tr("The reading is unavailable or the five-minute limit expired. No file was saved."); }
+        if status == ReportStatus.invalid { return @tr("Choose a local file ending in .json."); }
+        if status == ReportStatus.occupied { return @tr("This file already exists. Choose another name."); }
+        if status == ReportStatus.failed { return @tr("Could not save the export. Choose a writable folder that supports hard links."); }
+        if status == ReportStatus.unverified { return @tr("The export could not be verified. Check the destination before trying again."); }
+        return "";
+    }
     callback read-dtcs(int);
     callback read-readiness();
     callback read-vin();
@@ -2775,6 +2796,21 @@ export component PreviewWindow inherits Window {
                                 clicked => { root.read-dtcs(dtc-choice.current-index - 1); }
                             }
                         }
+                        Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("Export DTCs to JSON");
+                            enabled: root.workbench-page == 2 && root.dtc-export-available && root.report-status != ReportStatus.choosing;
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.export-report(false); }
+                        }
+                        if root.dtc-export-feedback != "" : Text {
+                            text: root.dtc-export-feedback;
+                            wrap: word-wrap;
+                            color: WorkbenchTheme.foreground;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                        }
                         if !root.native-dtc-result-present : WorkbenchEmptyState {
                             text: @tr("No DTC results in this session.");
                         }
@@ -2843,6 +2879,21 @@ export component PreviewWindow inherits Window {
                             accessible-role: button;
                             accessible-label: self.text;
                             clicked => { root.read-readiness(); }
+                        }
+                        Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("Export readiness to JSON");
+                            enabled: root.workbench-page == 2 && root.readiness-export-available && root.report-status != ReportStatus.choosing;
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.export-report(true); }
+                        }
+                        if root.readiness-export-feedback != "" : Text {
+                            text: root.readiness-export-feedback;
+                            wrap: word-wrap;
+                            color: WorkbenchTheme.foreground;
+                            accessible-role: text;
+                            accessible-label: self.text;
                         }
                         if root.native-readiness-status-key == ReadinessDisplayStatus.none : WorkbenchEmptyState {
                             text: @tr("No readiness results in this session.");
