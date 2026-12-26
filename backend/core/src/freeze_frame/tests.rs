@@ -43,8 +43,9 @@ fn only_mode_02_support_and_a_stored_code_enable_a_measurement() {
     );
     let sample = next(identity, "7E9 05 42 02 00 C1 23", "020D00");
     let report = finish(sample, "7E9 04 42 0D 00 00");
-    assert_eq!(report.requested, Some(LivePid::VehicleSpeed));
-    assert_eq!(report.sources.len(), 2);
+    assert_eq!(report.protocol(), ObdProtocol::Can11At500);
+    assert_eq!(report.requested(), Some(LivePid::VehicleSpeed));
+    assert_eq!(report.sources().len(), 2);
     assert!(matches!(report.sources[&FIRST].identity, Unsupported));
     assert!(matches!(report.sources[&FIRST].measurement, Unsupported));
     let row = &report.sources[&SECOND];
@@ -215,7 +216,9 @@ fn accepts_all_six_fixed_scales_on_split_extended_can_without_changing_the_index
             sample,
             &format!("18 DA F1 10 {len} 42 {} 00 {data}", &command[2..4]),
         );
-        let row = &report.sources[&EcuSource::Can29(0x18DAF110)];
+        assert_eq!(report.protocol(), ObdProtocol::Can29At500);
+        assert_eq!(report.requested(), Some(pid));
+        let row = &report.sources()[&EcuSource::Can29(0x18DAF110)];
         let Value(sample) = &row.measurement else {
             panic!("no measurement")
         };

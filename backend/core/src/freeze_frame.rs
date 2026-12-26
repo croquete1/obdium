@@ -11,6 +11,7 @@ use crate::live_data::LivePid;
 use crate::pid_support::{
     bitmap_support, parse_probed_can_replies, EcuPid00, EcuSource, Pid00Inventory, PidSupport,
 };
+use crate::protocol::ObdProtocol;
 use std::collections::BTreeMap;
 
 pub const FRAME_NUMBER: u8 = 0;
@@ -100,10 +101,26 @@ impl EcuFrame {
     }
 }
 
+/// Immutable result tied to the protocol, selection and sources of one request.
 #[derive(Debug)]
 pub struct FrameRead {
-    pub requested: Option<LivePid>,
-    pub sources: BTreeMap<EcuSource, EcuFrame>,
+    protocol: ObdProtocol,
+    requested: Option<LivePid>,
+    sources: BTreeMap<EcuSource, EcuFrame>,
+}
+
+impl FrameRead {
+    pub fn protocol(&self) -> ObdProtocol {
+        self.protocol
+    }
+
+    pub fn requested(&self) -> Option<LivePid> {
+        self.requested
+    }
+
+    pub fn sources(&self) -> &BTreeMap<EcuSource, EcuFrame> {
+        &self.sources
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -135,7 +152,7 @@ impl FrameRequest {
     }
 
     pub(crate) fn new(
-        protocol: crate::protocol::ObdProtocol,
+        protocol: ObdProtocol,
         ecus: &[EcuPid00],
         requested: Option<LivePid>,
     ) -> Result<Self, FrameError> {
@@ -173,7 +190,11 @@ impl FrameRequest {
         }
         Ok(Self {
             stage: Stage::Availability,
-            read: FrameRead { requested, sources },
+            read: FrameRead {
+                protocol,
+                requested,
+                sources,
+            },
         })
     }
 
