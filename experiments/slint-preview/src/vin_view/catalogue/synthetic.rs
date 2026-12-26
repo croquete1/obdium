@@ -81,6 +81,60 @@ pub(crate) fn populate(ui: &PreviewWindow, installation: bool) {
     }
 }
 
+fn verify_reference_names(ui: &PreviewWindow, language: UiLanguage) -> io::Result<()> {
+    use CatalogueAttribute::*;
+    for (attribute, source, portuguese) in [
+        (PlantCountry, "GERMANY", "Alemanha"),
+        (PlantCountry, "CÔTE D'IVOIRE", "Costa do Marfim"),
+        (PlantCountry, "ANTIGUA AND  BARBUDA", "Antígua e Barbuda"),
+        (PlantCountry, "PALESTINE", "Palestina"),
+        (BodyClass, "Wagon", "Carrinha familiar"),
+        (
+            BodyClass,
+            "Motorcycle - Three-Wheeled Motorcycle (2 Rear Wheels)",
+            "Motociclo de três rodas com duas rodas traseiras",
+        ),
+        (
+            GrossWeightRating,
+            "Class 1: 6,000 lb or less (2,722 kg or less)",
+            "Classe 1 · 6\u{a0}000 lb ou menos (2\u{a0}722 kg ou menos)",
+        ),
+        (
+            GrossWeightRating,
+            "Class 2H: 9,001 - 10,000 lb (4,082 - 4,536 kg)",
+            "Classe 2H · 9\u{a0}001 a 10\u{a0}000 lb (4\u{a0}082 a 4\u{a0}536 kg)",
+        ),
+        (
+            GrossWeightRating,
+            "Class 8: 33,001 lb and above (14,969 kg and above)",
+            "Classe 8 · 33\u{a0}001 lb ou mais (14\u{a0}969 kg ou mais)",
+        ),
+        (Model, "Wagon", "Wagon"),
+        (Make, "GERMANY", "GERMANY"),
+        (PlantCountry, "Wagon", "Wagon"),
+        (BodyClass, "Unknown body S.2", "Unknown body S.2"),
+        (DriveType, "6x2", "6x2"),
+    ] {
+        let row = crate::CatalogueRow {
+            attribute,
+            raw: source.into(),
+            ..Default::default()
+        };
+        let expected = if language == UiLanguage::PortuguesePortugal && !ui.get_catalogue_original()
+        {
+            portuguese
+        } else {
+            source
+        };
+        if ui.invoke_catalogue_value(row) != expected {
+            return Err(io::Error::other(
+                "Incorrect catalogue classification or original",
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn verify_window(ui: &PreviewWindow) -> io::Result<()> {
     ui.set_offline_vin_input("invalid".into());
     ui.invoke_lookup_catalogue();
@@ -135,6 +189,7 @@ pub(crate) fn verify_window(ui: &PreviewWindow) -> io::Result<()> {
         ),
     ] {
         ui.invoke_select_language(language.index());
+        verify_reference_names(ui, language)?;
         let names = entries
             .iter()
             .map(|row| ui.invoke_catalogue_field(row.attribute).to_string())
@@ -155,6 +210,7 @@ pub(crate) fn verify_window(ui: &PreviewWindow) -> io::Result<()> {
             ));
         }
         ui.set_catalogue_original(true);
+        verify_reference_names(ui, language)?;
         if value(DisplacementLitres).as_deref() != Some("1.65")
             || value(Abs).as_deref() != Some("Standard")
             || value(FuelType).as_deref() != Some("Gasoline")
