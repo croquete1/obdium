@@ -95,6 +95,82 @@ class PackageTests(unittest.TestCase):
         package.verify_profile_result(b"Synthetic upgrade profile verified\r\n"
                                       b"Native window smoke passed\r\n")
 
+    def make_baseline(self):
+        baseline = self.root / ".baseline"
+        for item in self.files.values():
+            path = baseline / item.source.relative_to(self.root)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(item.source.read_bytes())
+        return baseline, baseline / self.files[self.binary].source.relative_to(self.root)
+
+    def test_rejects_reusing_the_candidate_even_with_a_distinct_licence(self):
+        baseline, executable = self.make_baseline()
+        (baseline / "LICENSE").write_bytes(b"old licence")
+        with self.assertRaisesRegex(ValueError, "same executable"):
+            package.previous_inventory(self.root, self.files, self.binary, baseline)
+        self.assertFalse((self.root / "previous-license").exists())
+        executable.rename(executable.with_suffix(""))
+        with self.assertRaisesRegex(ValueError, "invalid package input"):
+            package.previous_inventory(self.root, self.files, self.binary, baseline)
+        executable.touch()
+        with self.assertRaisesRegex(ValueError, "invalid package input"):
+            package.previous_inventory(self.root, self.files, self.binary, baseline)
+
+    def test_installed_executable_must_change_both_ways_even_if_marker_is_correct(self):
+        baseline, executable = self.make_baseline()
+        executable.write_bytes(b"earlier")
+        old = package.previous_inventory(self.root, self.files, self.binary, baseline)
+        self.assertEqual(old["LICENSE"].source.read_bytes(), b"fixture\n")
+        self.assertEqual(self.files["LICENSE"].source.read_bytes(), b"fixture")
+        installed = package.portable(self.root, old)
+        package.verify(installed, old)
+        (installed / "LICENSE").write_bytes(b"fixture")
+        with self.assertRaisesRegex(ValueError, "mismatch: " + package.NAME):
+            package.verify(installed, self.files)
+        (installed / self.binary).write_bytes(b"fixture")
+        package.verify(installed, self.files)
+        (installed / "LICENSE").write_bytes(b"fixture\n")
+        with self.assertRaisesRegex(ValueError, "mismatch: " + package.NAME):
+            package.verify(installed, old)
+        (installed / self.binary).write_bytes(b"earlier")
+        package.verify(installed, old)
+        executable.write_bytes(b"changed")
+        (installed / self.binary).write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "mismatch: " + package.NAME):
+            package.verify(installed, old)
+
+    def test_windows_staging_separates_versions_and_rejects_changed_sources(self):
+        baseline, executable = self.make_baseline()
+        executable.write_bytes(b"earlier")
+        (baseline / "backend/data/requests.json").write_bytes(b"old data")
+        previous = package.previous_inventory(self.root, self.files, self.binary, baseline)
+        payload = self.root / "payload"
+        package.stage_payload(payload, previous, self.binary)
+        self.assertEqual((payload / self.binary).read_bytes(), b"earlier")
+        self.assertEqual((payload / "data/requests.json").read_bytes(), b"old data")
+        with self.assertRaises(FileExistsError):
+            package.stage_payload(payload, self.files, self.binary)
+        self.assertEqual((payload / self.binary).read_bytes(), b"earlier")
+        current = self.root / "current"
+        package.stage_payload(current, self.files, self.binary)
+        self.assertEqual((current / self.binary).read_bytes(), b"fixture")
+        self.assertEqual((current / "data/requests.json").read_bytes(), b"fixture")
+        executable.write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "mismatch: " + package.NAME):
+            package.stage_payload(self.root / "corrupted", previous, self.binary)
+
+    def test_windows_staging_validates_paths_before_writing(self):
+        files = {**self.files, "../escape": self.files["LICENSE"]}
+        with self.assertRaisesRegex(ValueError, "manifest"):
+            package.stage_payload(self.root / "payload", files, self.binary)
+        self.assertFalse((self.root / "escape").exists())
+        self.assertFalse((self.root / "payload").exists())
+
+    def test_regular_fixture_still_distinguishes_the_previous_licence(self):
+        previous = package.previous_inventory(self.root, self.files, self.binary, None)
+        self.assertEqual(previous[self.binary], self.files[self.binary])
+        self.assertNotEqual(previous["LICENSE"].sha256, self.files["LICENSE"].sha256)
+
     def test_portable_roundtrip_excludes_unrelated_files(self):
         installed = package.portable(self.root, self.files)
         package.verify(installed, self.files)

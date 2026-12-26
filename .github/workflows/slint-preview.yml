@@ -137,6 +137,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Check out the earlier Slint profile reader (#396)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 57447fe3ad83543dc9c9b4b498ac9ce1ff7db7a3
+          path: .baseline
+          persist-credentials: false
       - name: Install pinned Rust toolchain
         run: |
           rustup toolchain install 1.100.0 --profile minimal --component clippy
@@ -278,6 +285,30 @@ jobs:
           path: ${{ runner.temp }}/slint-visual-evidence
           if-no-files-found: error
           retention-days: 7
+      # Keep the regular same-build controls. A manual run also exercises two
+      # independent builds without adding a cold Rust build to every push.
+      - name: Build the pinned earlier Slint executable
+        if: github.event_name == 'workflow_dispatch'
+        timeout-minutes: 20
+        working-directory: .baseline
+        shell: bash
+        run: |
+          test "$(git rev-parse --verify HEAD)" = "57447fe3ad83543dc9c9b4b498ac9ce1ff7db7a3"
+          state="$(git status --porcelain --ignored)"
+          test -z "$state"
+          cargo build --manifest-path experiments/slint-preview/Cargo.toml --release --locked --target-dir experiments/slint-preview/target
+          git diff --no-ext-diff --exit-code --name-status --
+          git diff --no-ext-diff --cached --exit-code --name-status --
+      - name: Verify DEB recovery across Slint builds
+        if: github.event_name == 'workflow_dispatch' && runner.os == 'Linux'
+        working-directory: .
+        timeout-minutes: 5
+        run: python -B scripts/ci/slint_package.py --compare-baseline
+      - name: Verify MSI rollback across Slint builds
+        if: github.event_name == 'workflow_dispatch' && runner.os == 'Windows'
+        working-directory: .
+        timeout-minutes: 10
+        run: python -B scripts/ci/slint_windows_install.py msi --compare-baseline
       - name: Verify tracked sources and manifests unchanged
         working-directory: .
         shell: bash
