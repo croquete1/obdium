@@ -85,6 +85,13 @@ The frame layout follows the existing PID 00 profile, the
 [ELM327L data sheet, pp. 41–42](https://www.elmelectronics.com/wp-content/uploads/2017/04/ELM327L_DSB.pdf#page=41)
 and [ISO 14230-4:2000 §4.2](https://law.resource.org/pub/us/cfr/ibr/004/iso.14230-4.2000.pdf#page=8).
 
+Mode 01 reads validate all responding ECUs before reporting a refusal.
+With multiple responding ECUs, a failed read retains every NRC and the
+identities of positive responders without publishing any readings to the
+live chart. A pending response is distinct from a final refusal. The
+worker checks its original deadline before the request and before
+confirming the legacy protocol. No request is retried.
+
 ## Legacy preference migration — F22.06
 
 In the Tauri app, open **Preferences → Slint Migration → Export preferences for Slint**, then choose a JSON destination. The export contains only the known `userSettings` fields and is capped at 65,536 UTF-8 bytes. It can contain the previously selected serial-port name, so store the export privately. VINs, logs, recordings, telemetry and custom PID definitions are excluded.

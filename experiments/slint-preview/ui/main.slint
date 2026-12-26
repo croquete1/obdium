@@ -371,6 +371,8 @@ export enum UiStatus {
     native-response-pending,
     native-dtc-response-pending,
     native-dtc-negative-response,
+    native-read-refusals,
+    native-read-pending,
     native-adapter-reset,
     native-adapter-buffer-full,
     native-adapter-bus-busy,
@@ -2009,6 +2011,11 @@ export component PreviewWindow inherits Window {
         }
         if (status == UiStatus.native-operation-failed) {
             return @tr("Operation failed; results cleared and the adapter session is closed");
+        }
+        if (status == UiStatus.native-read-refusals || status == UiStatus.native-read-pending) {
+            let pending = status == UiStatus.native-read-pending ? " " + @tr("No final reply for NRC 0x78.") : "";
+            let positive = source == "" ? "" : " " + @tr("Positive replies from {}.", source);
+            return expected + " · " + code + "." + pending + positive + " " + @tr("No values displayed. No automatic retry.");
         }
         if (status == UiStatus.native-dtc-negative-response) {
             return @tr("{} returned a negative response for DTC service {} (NRC {}). No DTC result is current. No automatic retry.", source, expected, code);

@@ -1828,3 +1828,12 @@ msgstr "Não foi possível guardar a exportação. Escolha uma pasta com permiss
 
 msgid "The export could not be verified. Check the destination before trying again."
 msgstr "Não foi possível verificar a exportação. Confirme o destino antes de voltar a tentar."
+
+msgid "No final reply for NRC 0x78."
+msgstr "Falta a resposta final para o NRC 0x78."
+
+msgid "Positive replies from {}."
+msgstr "Respostas positivas de {}."
+
+msgid "No values displayed. No automatic retry."
+msgstr "Os valores não são apresentados. Não há nova tentativa automática."

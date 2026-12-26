@@ -104,7 +104,7 @@ pub enum DiagnosticSessionError {
     UnsupportedCustomPid,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DiagnosticSessionFailure {
     ConnectionFailed,
     InvalidConnection,
@@ -134,6 +134,11 @@ pub enum DiagnosticSessionFailure {
         source: EcuSource,
         expected: u8,
         actual: u8,
+    },
+    MultipleMode01Responses {
+        pid: u8,
+        refusals: std::sync::Arc<[(EcuSource, u8)]>,
+        positives: std::sync::Arc<[EcuSource]>,
     },
     CustomPidPending(EcuSource),
     InvalidPayload(EcuSource),
@@ -334,7 +339,7 @@ impl DiagnosticSession {
     }
 
     pub fn failure(&self) -> Option<DiagnosticSessionFailure> {
-        self.failure
+        self.failure.clone()
     }
 
     pub fn capabilities(&self) -> Option<&CapabilitySnapshot> {
@@ -1174,6 +1179,15 @@ fn read_failure(error: NativeReadError) -> DiagnosticSessionFailure {
             LiveReadError::UnexpectedSource(source) => {
                 DiagnosticSessionFailure::UnexpectedSource(source)
             }
+            LiveReadError::MultipleResponses {
+                pid,
+                refusals,
+                positives,
+            } => DiagnosticSessionFailure::MultipleMode01Responses {
+                pid: pid.number(),
+                refusals: refusals.into(),
+                positives: positives.into(),
+            },
             LiveReadError::NegativeResponse { source_ecu, code } => {
                 DiagnosticSessionFailure::NegativeResponse {
                     source: source_ecu,
@@ -2539,7 +2553,7 @@ mod tests {
                 DiagnosticResult::CustomPid(Err(error.into())),
             );
             assert!(session.poll());
-            assert_eq!(session.failure(), Some(expected));
+            assert_eq!(session.failure().as_ref(), Some(&expected));
             assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnecting);
             assert!(session.custom_pid_read().is_none());
             assert!(session.custom_pid_observed_at().is_none());
@@ -2554,7 +2568,7 @@ mod tests {
                 DiagnosticResult::Disconnected,
             );
             assert!(session.poll());
-            assert_eq!(session.failure(), Some(expected));
+            assert_eq!(session.failure().as_ref(), Some(&expected));
             assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
             assert_eq!(state.borrow().requests.len(), 4);
         }
@@ -2751,7 +2765,7 @@ mod tests {
             assert!(session.pid_inventory().is_none());
             complete(&state, last_sequence(&state), result);
             assert!(session.poll());
-            assert_eq!(session.failure(), Some(failure));
+            assert_eq!(session.failure().as_ref(), Some(&failure));
             assert!(matches!(
                 state.borrow().requests.last(),
                 Some((_, DiagnosticRequest::Disconnect))
@@ -2762,7 +2776,7 @@ mod tests {
                 DiagnosticResult::Disconnected,
             );
             assert!(session.poll());
-            assert_eq!(session.failure(), Some(failure));
+            assert_eq!(session.failure().as_ref(), Some(&failure));
             assert!(session.pid_inventory().is_none());
             assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
             assert_eq!(state.borrow().requests.len(), 4);
@@ -2969,7 +2983,7 @@ mod tests {
             assert!(session.poll());
             assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnecting);
             let failure = DiagnosticSessionFailure::NegativeResponse { source, code };
-            assert_eq!(session.failure(), Some(failure));
+            assert_eq!(session.failure().as_ref(), Some(&failure));
             assert!(session.vin_read().is_none());
             assert!(session.vin_observed_at().is_none());
             assert!(!session.can_read_vin());
@@ -2986,7 +3000,7 @@ mod tests {
             );
             assert!(session.poll());
             assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
-            assert_eq!(session.failure(), Some(failure));
+            assert_eq!(session.failure().as_ref(), Some(&failure));
             assert!(session.vin_read().is_none());
             assert_eq!(state.borrow().requests.len(), 4);
         }
@@ -3191,12 +3205,12 @@ mod tests {
                 DiagnosticResult::Connect(Err(AdapterConnectionError::Initialization(error))),
             );
             assert!(session.poll());
-            assert_eq!(session.failure(), Some(expected));
+            assert_eq!(session.failure().as_ref(), Some(&expected));
             assert!(!session.can_connect());
             let sequence = last_sequence(&state);
             complete(&state, sequence, DiagnosticResult::Disconnected);
             assert!(session.poll());
-            assert_eq!(session.failure(), Some(expected));
+            assert_eq!(session.failure().as_ref(), Some(&expected));
             assert_eq!(state.borrow().requests.len(), 2);
         }
     }

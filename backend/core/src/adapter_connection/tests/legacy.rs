@@ -56,7 +56,7 @@ fn legacy_live_automatic_and_manual_routes_preserve_headers_and_check_the_report
                 adapter.read_can_live(LivePid::EngineSpeed),
                 Err(NativeReadError::UnsupportedProtocol)
             ));
-            let read = adapter.read_live(LivePid::EngineSpeed).unwrap();
+            let read = adapter.read_live(LivePid::EngineSpeed, || true).unwrap();
             assert!(read.missing_sources.is_empty());
             assert_eq!(read.readings.len(), 1);
             let rpm = &read.readings[0];
@@ -65,7 +65,7 @@ fn legacy_live_automatic_and_manual_routes_preserve_headers_and_check_the_report
             assert_eq!(rpm.value.unit, Unit::RPM);
             assert_eq!(rpm.payload, [0x41, 0x0C, 0x0F, 0xA0]);
             assert!(matches!(
-                adapter.read_live(LivePid::EngineSpeed),
+                adapter.read_live(LivePid::EngineSpeed, || true),
                 Err(NativeReadError::ProbeRequired)
             ));
             assert_eq!(
@@ -121,11 +121,11 @@ fn legacy_live_only_reads_advertised_and_verified_measurements() {
         adapter.probe_capabilities().unwrap();
         for blocked in [LivePid::ManifoldAbsolutePressure, LivePid::MassAirFlow] {
             assert!(matches!(
-                adapter.read_live(blocked),
+                adapter.read_live(blocked, || true),
                 Err(NativeReadError::UnresolvedLiveScale)
             ));
         }
-        let read = adapter.read_live(pid).unwrap();
+        let read = adapter.read_live(pid, || true).unwrap();
         assert_eq!(read.pid, pid);
         assert_eq!(read.readings[0].value.value, expected);
         assert_eq!(read.readings[0].value.unit, unit);
@@ -147,10 +147,10 @@ fn legacy_live_retains_each_source_and_reports_missing_peers() {
                 .attach_scripted_port(&[both, A3, format!("{raw}\r>").as_bytes(), A3]);
         adapter.probe_capabilities().unwrap();
         assert!(matches!(
-            adapter.read_live(LivePid::EngineLoad),
+            adapter.read_live(LivePid::EngineLoad, || true),
             Err(NativeReadError::Live(LiveReadError::NotReportedSupported))
         ));
-        let read = adapter.read_live(LivePid::VehicleSpeed).unwrap();
+        let read = adapter.read_live(LivePid::VehicleSpeed, || true).unwrap();
         assert_eq!(read.readings[0].source, EcuSource::Legacy(0x11));
         assert_eq!(read.readings[0].value.value, 64.0);
         if raw.contains('\r') {
@@ -175,7 +175,7 @@ fn legacy_live_non_ascii_reply_is_rejected_by_transport_before_decoding() {
         .attach_scripted_port(&[ISO, A3, format!("{raw}\r>").as_bytes()]);
     adapter.probe_capabilities().unwrap();
     assert!(matches!(
-        adapter.read_live(LivePid::VehicleSpeed),
+        adapter.read_live(LivePid::VehicleSpeed, || true),
         Err(NativeReadError::Transport(Error::InvalidResponse))
     ));
     assert_eq!(writes(), [START, b"010D\r"].concat());
@@ -206,7 +206,7 @@ fn legacy_live_rejects_bad_frames_and_statuses_without_retry() {
             .obd
             .attach_scripted_port(&[ISO, A3, format!("{raw}\r>").as_bytes()]);
         adapter.probe_capabilities().unwrap();
-        let read = adapter.read_live(LivePid::VehicleSpeed);
+        let read = adapter.read_live(LivePid::VehicleSpeed, || true);
         assert!(
             matches!(
                 read,
@@ -251,7 +251,7 @@ fn legacy_live_distinguishes_pending_no_data_and_invalid_responders() {
                 .obd
                 .attach_scripted_port(&[ISO, A3, format!("{raw}\r>").as_bytes(), A3]);
         adapter.probe_capabilities().unwrap();
-        let result = adapter.read_live(LivePid::VehicleSpeed);
+        let result = adapter.read_live(LivePid::VehicleSpeed, || true);
         let suffix: &[u8] = if raw.contains('\r') {
             assert!(matches!(
                 result,
@@ -292,13 +292,13 @@ fn legacy_live_never_publishes_after_protocol_change_or_cancellation() {
         ]);
         adapter.probe_capabilities().unwrap();
         assert!(matches!(
-            adapter.read_live(LivePid::VehicleSpeed),
+            adapter.read_live(LivePid::VehicleSpeed, || true),
             Err(NativeReadError::Transport(
                 Error::InvalidResponse | Error::NoData
             ))
         ));
         assert!(matches!(
-            adapter.read_live(LivePid::VehicleSpeed),
+            adapter.read_live(LivePid::VehicleSpeed, || true),
             Err(NativeReadError::ProbeRequired)
         ));
         assert_eq!(writes(), [START, b"010D\rAT DPN\r"].concat());
@@ -309,8 +309,83 @@ fn legacy_live_never_publishes_after_protocol_change_or_cancellation() {
     adapter.probe_capabilities().unwrap();
     shutdown.store(true, std::sync::atomic::Ordering::Release);
     assert!(matches!(
-        adapter.read_live(LivePid::VehicleSpeed),
+        adapter.read_live(LivePid::VehicleSpeed, || true),
         Err(NativeReadError::Transport(Error::Cancelled))
     ));
     assert_eq!(writes(), START);
+}
+
+#[test]
+fn legacy_live_never_attributes_two_refusals_to_just_one_ecu() {
+    let both = b"48 6B 10 41 00 00 18 00 00 1C\r48 6B 11 41 00 00 18 00 00 1D\r>";
+    let raw = b"48 6B 10 7F 01 78 BB\r48 6B 11 7F 01 12 56\r>";
+    let mut adapter = NativeAdapter::new();
+    let writes = adapter.obd.attach_scripted_port(&[both, A3, raw, A3]);
+    adapter.probe_capabilities().unwrap();
+    let error = adapter
+        .read_live(LivePid::VehicleSpeed, || true)
+        .unwrap_err();
+    assert!(matches!(error,
+        NativeReadError::Live(LiveReadError::MultipleResponses { pid: LivePid::VehicleSpeed, refusals, positives })
+        if refusals == [(SOURCE,0x78),(EcuSource::Legacy(0x11),0x12)] && positives.is_empty()));
+
+    assert!(writes().ends_with(b"010D\rAT DPN\r"));
+}
+
+#[test]
+fn legacy_live_mixed_outcome_keeps_the_positive_source_without_publishing_a_value() {
+    let both = b"48 6B 10 41 00 00 18 00 00 1C\r48 6B 11 41 00 00 18 00 00 1D\r>";
+    let raw = b"48 6B 11 41 0D 40 52\r48 6B 10 7F 01 78 BB\r>";
+    let mut adapter = NativeAdapter::new();
+    let writes = adapter.obd.attach_scripted_port(&[both, A3, raw, A3]);
+    adapter.probe_capabilities().unwrap();
+    let result = adapter.read_live(LivePid::VehicleSpeed, || true);
+    assert!(matches!(result,
+        Err(NativeReadError::Live(LiveReadError::MultipleResponses { pid:LivePid::VehicleSpeed, refusals, positives }))
+        if refusals == [(SOURCE,0x78)] && positives == [EcuSource::Legacy(0x11)]));
+    assert_eq!(writes(), [START, b"010D\rAT DPN\r"].concat());
+}
+
+#[test]
+fn legacy_live_stops_when_the_original_worker_deadline_expires() {
+    use std::cell::Cell;
+    for available in [0, 1] {
+        let mut adapter = NativeAdapter::new();
+        let writes = adapter
+            .obd
+            .attach_scripted_port(&[ISO, A3, b"48 6B 10 41 0D 00 11\r>", A3]);
+        adapter.probe_capabilities().unwrap();
+        let step = Cell::new(0);
+        let result = adapter.read_live(LivePid::VehicleSpeed, || {
+            let at = step.get();
+            step.set(at + 1);
+            at < available
+        });
+        assert!(matches!(
+            result,
+            Err(NativeReadError::Transport(Error::ReplyDeadlineExceeded))
+        ));
+        let suffix: &[u8] = if available == 0 { b"" } else { b"010D\r" };
+        assert_eq!(writes(), [START, suffix].concat());
+        assert!(matches!(
+            adapter.read_live(LivePid::VehicleSpeed, || true),
+            Err(NativeReadError::ProbeRequired)
+        ));
+    }
+}
+
+#[test]
+fn legacy_live_and_can_keep_the_same_multi_ecu_evidence() {
+    let first = EcuSource::Can11(0x7E8);
+    let second = EcuSource::Can11(0x7E9);
+    let decode = |raw| decode_can_read(raw, LivePid::VehicleSpeed, &[first, second]);
+    assert!(matches!(decode("7E8 03 7F 01 78\r7E9 03 7F 01 12"),
+        Err(LiveReadError::MultipleResponses { pid:LivePid::VehicleSpeed, refusals, positives })
+        if refusals == [(first,0x78),(second,0x12)] && positives.is_empty()));
+    assert!(matches!(decode("7E8 03 7F 01 78\r7E9 03 41 0D 00"),
+        Err(LiveReadError::MultipleResponses { pid:LivePid::VehicleSpeed, refusals, positives })
+        if refusals == [(first,0x78)] && positives == [second]));
+    assert!(
+        matches!(decode("7E8 03 7F 01 78\r7E9 03 41 0C 00"),Err(LiveReadError::InvalidPayload(ecu)) if ecu == second)
+    );
 }
