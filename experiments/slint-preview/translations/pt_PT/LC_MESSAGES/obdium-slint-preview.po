@@ -3166,3 +3166,33 @@ msgstr "Nenhuma pasta selecionada."
 
 msgid "If the dialog did not open, check your system’s file chooser."
 msgstr "Se a janela não abriu, verifique o seletor de ficheiros do sistema."
+
+msgid "Recorded trends by ECU"
+msgstr "Tendências por ECU na gravação"
+
+msgid "{} · Entry {}"
+msgstr "{} · Registo {}"
+
+msgid "{} · Responses shown: {} · Entries {}–{}"
+msgstr "{} · Respostas apresentadas: {} · Registos {}–{}"
+
+msgid "Each step represents one response to this request. A break in the line means there is no measurement for that ECU. Spacing does not indicate time."
+msgstr "Cada posição representa uma resposta a este pedido. A linha é interrompida quando falta uma medição dessa ECU. O espaçamento não indica tempo."
+
+msgid "Only the most recent responses are shown."
+msgstr "São apresentadas apenas as respostas mais recentes."
+
+msgid "Measurements without a CAN address appear only in the response text."
+msgstr "As medições sem endereço CAN aparecem apenas no texto da resposta."
+
+msgid "Too many ECUs for this chart. Use the individual responses."
+msgstr "Há demasiadas ECU para este gráfico. Consulte as respostas individuais."
+
+msgid "Some measurements could not be converted to the selected unit."
+msgstr "Não foi possível converter algumas medições para a unidade selecionada."
+
+msgid "{} · Measurements: {} · Gaps: {}"
+msgstr "{} · Medições: {} · Posições sem medição: {}"
+
+msgid "Minimum {} · Maximum {} · Last measurement {} {} at entry {}"
+msgstr "Mínimo {} · Máximo {} · Última medição de {} {} no registo {}"

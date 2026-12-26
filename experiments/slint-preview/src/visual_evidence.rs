@@ -35,6 +35,11 @@ fn capture(ui: &PreviewWindow, path: &Path) -> io::Result<()> {
             "Catalogue controls require horizontal scrolling",
         ));
     }
+    if !ui.get_recorded_history().positions.is_empty() && !ui.get_recorded_chart_fits() {
+        return Err(io::Error::other(
+            "Recorded chart outside the expected viewport",
+        ));
+    }
     if !ui.window().is_visible() {
         return Err(io::Error::other("visual evidence window is not visible"));
     }
@@ -89,30 +94,60 @@ fn populate_chart(ui: &PreviewWindow) {
         now,
         UnitPreferences::default(),
     );
-    let series = chart
-        .series
-        .into_iter()
-        .map(|series| {
-            let [tick_top, tick_middle, tick_bottom] = series.ticks;
-            super::LiveTrend {
-                source: series.source.into(),
-                sample_count: series.sample_count.into(),
-                sample_singular: series.sample_singular,
-                minimum: series.minimum.into(),
-                maximum: series.maximum.into(),
-                latest: series.latest.into(),
-                unit: series.unit.into(),
-                age_seconds: series.age_seconds.into(),
-                age_singular: series.age_singular,
-                commands: series.commands.into(),
-                tick_top: tick_top.into(),
-                tick_middle: tick_middle.into(),
-                tick_bottom: tick_bottom.into(),
-            }
-        })
-        .collect::<Vec<_>>();
     ui.set_live_chart_instruction_key(super::LiveChartInstructionKind::TrendAvailable);
-    ui.set_live_trends(ModelRc::new(VecModel::from(series)));
+    ui.set_live_trends(super::native_ages::trends(chart.series));
+}
+
+fn populate_recorded_chart(ui: &PreviewWindow) -> io::Result<()> {
+    use obdium::isotp::CanId;
+    use obdium::replay::{
+        RecordedLiveOutcome, RecordedLiveRead, RecordedLiveReply, RecordedLiveValue,
+    };
+
+    let pid = LivePid::VehicleSpeed;
+    let mut history = super::recorded_trends::History::default();
+    let mut rows = Vec::new();
+    for (index, speed) in [
+        Some(0_u8),
+        Some(42),
+        None,
+        Some(31),
+        Some(50),
+        Some(24),
+        None,
+        Some(60),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let outcome = match speed {
+            None => RecordedLiveOutcome::NoData,
+            Some(speed) => RecordedLiveOutcome::Replies(vec![RecordedLiveReply {
+                source: Some(CanId::Standard(0x7E8)),
+                payload: vec![0x41, 0x0D, speed],
+                value: RecordedLiveValue::Measurement(Scalar {
+                    value: f32::from(speed),
+                    unit: Unit::KilometersPerHour,
+                }),
+            }]),
+        };
+        rows = history
+            .receive(
+                pid,
+                Ok(RecordedLiveRead {
+                    entry: index + 1,
+                    pid,
+                    outcome,
+                }),
+            )
+            .map_err(io::Error::other)?;
+    }
+    super::refresh_recording_replay_names(ui);
+    ui.set_recording_replay_available(true);
+    ui.set_recording_response_index(super::replay_response_index(pid));
+    ui.set_recording_replay_rows(ModelRc::new(VecModel::from(rows)));
+    ui.set_recorded_history(history.display(pid, UnitPreferences::default()));
+    Ok(())
 }
 
 pub(super) fn run(
@@ -139,12 +174,13 @@ pub(super) fn run(
         || !matches!(panels.as_str(), "open" | "closed")
         || !matches!(
             fixture.as_str(),
-            "default" | "chart" | "imported" | "catalogue" | "catalogue-install"
+            "default" | "chart" | "recorded-chart" | "imported" | "catalogue" | "catalogue-install"
         )
         || (matches!(fixture.as_str(), "catalogue" | "catalogue-install")
             && (page != 3 || panels != "open"))
         || (fixture == "imported" && (page != 6 || panels != "open"))
         || (fixture == "chart" && page != 1)
+        || (fixture == "recorded-chart" && (page != 5 || panels != "closed"))
         || args.next().is_some()
     {
         return Err(io::Error::other("invalid visual evidence case").into());
@@ -156,7 +192,7 @@ pub(super) fn run(
     ui.set_demo_available(true);
     ui.set_demo_status_key(super::UiStatus::DemoStopped);
     let open = panels == "open";
-    let chart_fixture = fixture == "chart";
+    let chart_fixture = matches!(fixture.as_str(), "chart" | "recorded-chart");
     ui.invoke_prepare_visual_evidence(page, appearance, open, open, chart_fixture);
     // Show an explicitly identified synthetic sample only on the demo page.
     if page == 4 {
@@ -168,8 +204,10 @@ pub(super) fn run(
             None,
         );
     }
-    if chart_fixture {
+    if fixture == "chart" {
         populate_chart(&ui);
+    } else if fixture == "recorded-chart" {
+        populate_recorded_chart(&ui)?;
     }
     if matches!(fixture.as_str(), "catalogue" | "catalogue-install") {
         ui.set_visual_evidence_catalogue(true);
@@ -189,6 +227,9 @@ pub(super) fn run(
     ui.window()
         .set_size(LogicalSize::new(width as f32, height as f32));
     ui.show()?;
+    if fixture == "recorded-chart" {
+        ui.invoke_show_recorded_chart_evidence();
+    }
     if ui.get_visual_evidence_catalogue() {
         ui.invoke_show_catalogue_evidence();
     }

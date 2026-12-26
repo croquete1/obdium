@@ -11,28 +11,37 @@ pub(crate) fn start_replay(
     core.start_ordered_replay_file(file)
 }
 
-const MAX_FRAME_ROWS: usize = 32;
+pub(crate) const MAX_FRAME_ROWS: usize = 32;
+
+pub(crate) fn recorded_number(value: f32, unit: obdium::scalar::Unit) -> String {
+    use obdium::scalar::Unit;
+    match unit {
+        Unit::MilesPerHour => format!("{value:.2}"),
+        Unit::Fahrenheit => format!("{value:.1}"),
+        _ => value.to_string(),
+    }
+}
 
 fn recorded_measurement(
-    value: obdium::scalar::Scalar,
+    value: &obdium::scalar::Scalar,
     pid: obdium::live_data::LivePid,
     row: &crate::RecordedFrame,
 ) -> crate::RecordedFrame {
     use obdium::scalar::Unit;
     let mut result = crate::RecordedFrame {
         pid: crate::slint_capability_pid_name(pid),
-        value: value.value.to_string().into(),
+        value: recorded_number(value.value, value.unit).into(),
         unit: value.unit.as_str().into(),
         ..row.clone()
     };
     // Derive both displays from the original sample, never from a rounded value.
-    let (target, decimals) = match value.unit {
-        Unit::KilometersPerHour => (Unit::MilesPerHour, 2),
-        Unit::Celsius => (Unit::Fahrenheit, 1),
+    let target = match value.unit {
+        Unit::KilometersPerHour => Unit::MilesPerHour,
+        Unit::Celsius => Unit::Fahrenheit,
         _ => return result,
     };
     if let Some(converted) = value.convert(target) {
-        result.alternate_value = format!("{:.*}", decimals, converted.value).into();
+        result.alternate_value = recorded_number(converted.value, converted.unit).into();
         result.alternate_unit = converted.unit.as_str().into();
     }
     result
@@ -40,7 +49,7 @@ fn recorded_measurement(
 
 pub(crate) fn replay_rows(
     pid: obdium::live_data::LivePid,
-    read: obdium::replay::RecordedLiveRead,
+    read: &obdium::replay::RecordedLiveRead,
 ) -> Result<Vec<crate::ReplayRow>, obdium::ReplayError> {
     use crate::{
         diagnostic_view::{can_source, source_text},
@@ -57,7 +66,7 @@ pub(crate) fn replay_rows(
         entry: read.entry.to_string().into(),
         ..Default::default()
     };
-    let replies = match read.outcome {
+    let replies = match &read.outcome {
         Outcome::Replies(replies) if (1..=MAX_FRAME_ROWS).contains(&replies.len()) => replies,
         Outcome::Replies(_) => return Err(ReplayError::InvalidResponse),
         other => {
@@ -73,7 +82,7 @@ pub(crate) fn replay_rows(
         }
     };
     replies
-        .into_iter()
+        .iter()
         .map(|reply| {
             if !(3..=4).contains(&reply.payload.len()) {
                 return Err(ReplayError::InvalidResponse);
@@ -86,7 +95,7 @@ pub(crate) fn replay_rows(
             if let Some(id) = reply.source {
                 row.sample.source = source_text(can_source(id)).into();
             }
-            row.kind = match reply.value {
+            row.kind = match &reply.value {
                 Value::Measurement(_) if pid.requires_verified_ecu_scale() => {
                     return Err(ReplayError::InvalidResponse);
                 }
@@ -96,7 +105,7 @@ pub(crate) fn replay_rows(
                 }
                 Value::Negative { code } => {
                     row.nrc = format!("{code:02X}").into();
-                    if code == crate::RESPONSE_PENDING_NRC {
+                    if *code == crate::RESPONSE_PENDING_NRC {
                         ReplayKind::ResponsePending
                     } else {
                         ReplayKind::Negative
@@ -131,9 +140,11 @@ fn decode_frame_rows(
                 code: identity.code.unwrap_or_default().into(),
                 ..with_source(identity.ecu, &identity.payload)
             },
-            RecordedFrameReply::Measurement { pid, sample } => {
-                recorded_measurement(sample.value, pid, &with_source(sample.ecu, &sample.payload))
-            }
+            RecordedFrameReply::Measurement { pid, sample } => recorded_measurement(
+                &sample.value,
+                pid,
+                &with_source(sample.ecu, &sample.payload),
+            ),
             RecordedFrameReply::Negative { ecu, payload } => {
                 let [_, _, code] = payload;
                 crate::RecordedFrame {
@@ -270,7 +281,7 @@ pub(crate) mod tests {
                 }]),
             };
             assert!(matches!(
-                super::replay_rows(pid, read),
+                super::replay_rows(pid, &read),
                 Err(ReplayError::InvalidResponse)
             ));
         }

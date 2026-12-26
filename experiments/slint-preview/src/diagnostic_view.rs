@@ -293,7 +293,7 @@ fn canonical_live_unit(pid: LivePid) -> Unit {
     }
 }
 
-fn preferred_live_unit(pid: LivePid, preferences: UnitPreferences) -> Unit {
+pub(crate) fn preferred_live_unit(pid: LivePid, preferences: UnitPreferences) -> Unit {
     match pid {
         LivePid::CoolantTemperature | LivePid::IntakeAirTemperature => *preferences.temp(),
         LivePid::VehicleSpeed => *preferences.speed(),
@@ -302,7 +302,12 @@ fn preferred_live_unit(pid: LivePid, preferences: UnitPreferences) -> Unit {
 }
 
 // A chart must not silently mix canonical and requested units if conversion fails.
-fn live_display_sample(pid: LivePid, value: f32, unit: Unit, target: Unit) -> Option<Scalar> {
+pub(crate) fn live_display_sample(
+    pid: LivePid,
+    value: f32,
+    unit: Unit,
+    target: Unit,
+) -> Option<Scalar> {
     if pid.requires_verified_ecu_scale() || unit != canonical_live_unit(pid) || !value.is_finite() {
         return None;
     }
@@ -498,9 +503,9 @@ fn chart_number(value: f32, unit: Unit) -> String {
     format!("{value:.1}")
 }
 
-struct ChartPlot {
-    commands: String,
-    ticks: [String; 3],
+pub(crate) struct ChartPlot {
+    pub commands: String,
+    pub ticks: [String; 3],
 }
 
 fn chart_tick_number(value: f64, step: f64) -> String {
@@ -513,16 +518,28 @@ fn chart_tick_number(value: f64, step: f64) -> String {
 }
 
 fn chart_plot(samples: &[LiveHistorySample]) -> Option<ChartPlot> {
-    let first = samples.first()?;
-    let (minimum, maximum) = samples.iter().fold(
-        (f64::from(first.value), f64::from(first.value)),
-        |(minimum, maximum), sample| {
-            (
-                minimum.min(f64::from(sample.value)),
-                maximum.max(f64::from(sample.value)),
-            )
-        },
-    );
+    chart_slots(samples.iter().map(|sample| Some(sample.value)))
+}
+
+/// One position per request, including missing measurements. A gap must
+/// start a new subpath, and a point without neighbours still needs a mark.
+pub(crate) fn chart_slots(
+    values: impl ExactSizeIterator<Item = Option<f32>> + Clone,
+) -> Option<ChartPlot> {
+    use std::fmt::Write;
+
+    let count = values.len();
+    let mut measured = values.clone().flatten();
+    let first = f64::from(measured.next()?);
+    if !first.is_finite() {
+        return None;
+    }
+    let (minimum, maximum) = measured.try_fold((first, first), |(low, high), sample| {
+        let value = f64::from(sample);
+        value
+            .is_finite()
+            .then_some((low.min(value), high.max(value)))
+    })?;
     let span = maximum - minimum;
     let padding = if span == 0.0 {
         (minimum.abs() * 0.05).max(0.1)
@@ -542,39 +559,47 @@ fn chart_plot(samples: &[LiveHistorySample]) -> Option<ChartPlot> {
         chart_tick_number(value, step)
     });
     let point = |index: usize, value: f32| {
-        let x = if samples.len() == 1 {
+        let x = if count == 1 {
             50.0
         } else {
-            plot_left + (index as f64 / (samples.len() - 1) as f64) * plot_width
+            plot_left + (index as f64 / (count - 1) as f64) * plot_width
         };
         let y = plot_bottom - ((f64::from(value) - lower) / range) * plot_height;
         (x, y)
     };
 
-    if samples.len() == 1 {
-        let (x, y) = point(0, first.value);
-        let commands = format!(
-            "M {:.2} {:.2} L {:.2} {:.2} M {:.2} {:.2} L {:.2} {:.2}",
-            x - 1.5,
-            y,
-            x + 1.5,
-            y,
-            x,
-            y - 1.5,
-            x,
-            y + 1.5
-        );
-        return Some(ChartPlot { commands, ticks });
-    }
-
     let mut commands = String::new();
-    for (index, sample) in samples.iter().enumerate() {
-        let (x, y) = point(index, sample.value);
-        if index == 0 {
-            commands.push_str(&format!("M {x:.2} {y:.2}"));
-        } else {
-            commands.push_str(&format!(" L {x:.2} {y:.2}"));
+    let mut connected = false;
+    let mut positions = values.enumerate().peekable();
+    while let Some((index, value)) = positions.next() {
+        let Some(value) = value else {
+            connected = false;
+            continue;
+        };
+        let (x, y) = point(index, value);
+        if !commands.is_empty() {
+            commands.push(' ');
         }
+        if connected {
+            write!(commands, "L {x:.2} {y:.2}").ok()?;
+        } else if positions.peek().is_some_and(|(_, next)| next.is_some()) {
+            write!(commands, "M {x:.2} {y:.2}").ok()?;
+        } else {
+            write!(
+                commands,
+                "M {:.2} {:.2} L {:.2} {:.2} M {:.2} {:.2} L {:.2} {:.2}",
+                x - 1.5,
+                y,
+                x + 1.5,
+                y,
+                x,
+                y - 1.5,
+                x,
+                y + 1.5,
+            )
+            .ok()?;
+        }
+        connected = true;
     }
     Some(ChartPlot { commands, ticks })
 }

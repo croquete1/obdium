@@ -4,6 +4,32 @@ import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard,
 import { VehicleCatalogue, CatalogueAttribute, CatalogueProblem, CatalogueRow, CatalogueStatus } from "vehicle-catalogue.slint";
 export { CatalogueAttribute, CatalogueProblem, CatalogueRow, CatalogueStatus }
 
+struct RecordedTrend {
+    source: string,
+    sample-count: string,
+    gaps: string,
+    minimum: string,
+    maximum: string,
+    latest: string,
+    latest-entry: string,
+    unit: string,
+    commands: string,
+    tick-top: string,
+    tick-middle: string,
+    tick-bottom: string,
+}
+
+struct RecordedHistory {
+    first-entry: string,
+    last-entry: string,
+    positions: string,
+    truncated: bool,
+    anonymous: bool,
+    too-many-sources: bool,
+    conversion-failed: bool,
+    charts: [RecordedTrend],
+}
+
 struct LiveTrend {
     source: string,
     sample-count: string,
@@ -876,6 +902,22 @@ export component PreviewWindow inherits Window {
     out property <string> recording-replay-pid-select-label: @tr("Select a recorded Mode 01 PID");
     in property <UiStatus> recording-replay-status-key: UiStatus.none;
     out property <string> recording-replay-status: recording-replay-status-text(root.recording-replay-status-key);
+    in property <RecordedHistory> recorded-history;
+    out property <string> recorded-history-range: root.recorded-history.first-entry == "" ? "" :
+        root.recorded-history.first-entry == root.recorded-history.last-entry
+            ? @tr("{} · Entry {}", root.recording-replay-response-pid, root.recorded-history.first-entry)
+            : @tr("{} · Responses shown: {} · Entries {}–{}", root.recording-replay-response-pid,
+                root.recorded-history.positions, root.recorded-history.first-entry, root.recorded-history.last-entry);
+    public pure function recorded-trend-heading(trend: RecordedTrend) -> string {
+        return @tr("{} · Measurements: {} · Gaps: {}", trend.source, trend.sample-count, trend.gaps);
+    }
+    public pure function recorded-trend-summary(trend: RecordedTrend) -> string {
+        return @tr("Minimum {} · Maximum {} · Last measurement {} {} at entry {}",
+            root.measurement-text(trend.minimum, root.language-index),
+            root.measurement-text(trend.maximum, root.language-index),
+            root.measurement-text(trend.latest, root.language-index),
+            root.unit-text(trend.unit), trend.latest-entry);
+    }
     in property <[ReplayRow]> recording-replay-rows: [];
     public pure function replay-row-text(row: ReplayRow) -> string {
         if row.kind == ReplayKind.empty { return @tr("Entry {} · Empty recorded response", row.sample.entry); }
@@ -2361,6 +2403,15 @@ export component PreviewWindow inherits Window {
     private property <bool> workbench-connection-open: true;
     private property <bool> workbench-navigation-open: true;
     private property <bool> visual-evidence-chart: false;
+    out property <bool> recorded-chart-fits: recordings-scroll.content-width <= recordings-scroll.visible-width
+        && recorded-charts.y + recordings-scroll.content-y >= -1px
+        && recorded-charts.y + recordings-scroll.content-y + recorded-charts.height <= recordings-scroll.visible-height + 1px;
+    public function show-recorded-chart-evidence() {
+        if root.visual-evidence-chart && root.workbench-page == 5 {
+            recordings-scroll.content-y = min(0px, max(recordings-scroll.visible-height - recordings-scroll.content-height, -recorded-charts.y));
+        }
+    }
+
     in property <bool> visual-evidence-import: false;
     out property <bool> imported-panel-fits: connection-scroll.content-width <= connection-scroll.visible-width;
     public function show-imported-settings-evidence() {
@@ -3549,7 +3600,7 @@ export component PreviewWindow inherits Window {
                         }
                     }
                 }
-                ScrollView {
+                recordings-scroll := ScrollView {
                     visible: root.workbench-page == 5;
                     x: 0px;
                     y: 0px;
@@ -3677,6 +3728,78 @@ export component PreviewWindow inherits Window {
                                 spacing: 3px;
                                 Text { text: @tr("Recorded response for") + ": " + root.recording-replay-response-pid; }
                                 for row in root.recording-replay-rows : Text { text: root.replay-row-text(row); wrap: word-wrap; accessible-role: text; accessible-label: self.text; }
+                            }
+                            if root.recorded-history.anonymous : WorkbenchAlert {
+                                text: @tr("Measurements without a CAN address appear only in the response text.");
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            if root.recorded-history.too-many-sources : WorkbenchAlert {
+                                text: @tr("Too many ECUs for this chart. Use the individual responses.");
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            if root.recorded-history.conversion-failed : WorkbenchAlert {
+                                text: @tr("Some measurements could not be converted to the selected unit.");
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                        }
+                        recorded-charts := VerticalLayout {
+                            visible: root.recording-replay-available && root.recorded-history.charts.length > 0;
+                            alignment: start;
+                            spacing: 6px;
+                            Text {
+                                text: @tr("Recorded trends by ECU");
+                                font-size: 18px;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            Text {
+                                text: root.recorded-history-range;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            if root.recorded-history.truncated : WorkbenchAlert {
+                                text: @tr("Only the most recent responses are shown.");
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            Text {
+                                text: @tr("Each step represents one response to this request. A break in the line means there is no measurement for that ECU. Spacing does not indicate time.");
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            for trend in root.recorded-history.charts : WorkbenchResultCard {
+                                Text {
+                                    text: root.recorded-trend-heading(trend);
+                                    font-weight: 600;
+                                    wrap: word-wrap;
+                                    accessible-role: text;
+                                    accessible-label: self.text;
+                                }
+                                Text {
+                                    text: @tr("Independent automatic vertical scale for each ECU ({}). Axis labels are rounded.", root.unit-text(trend.unit));
+                                    wrap: word-wrap;
+                                    accessible-role: text;
+                                    accessible-label: self.text;
+                                }
+                                WorkbenchChart {
+                                    compact: root.height < 640px;
+                                    commands: trend.commands;
+                                    tick-top: root.measurement-text(trend.tick-top, root.language-index);
+                                    tick-middle: root.measurement-text(trend.tick-middle, root.language-index);
+                                    tick-bottom: root.measurement-text(trend.tick-bottom, root.language-index);
+                                }
+                                Text {
+                                    text: root.recorded-trend-summary(trend);
+                                    wrap: word-wrap;
+                                    accessible-role: text;
+                                    accessible-label: self.text;
+                                }
                             }
                         }
                         if root.recording-replay-available && !root.recording-incomplete : VerticalBox {
