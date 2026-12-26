@@ -4,12 +4,15 @@ Ubuntu 24.04's weston package supplies the headless backend, Pixman renderer,
 kiosk shell and readiness module. No systemd service or Xwayland is started.
 The server trace proves buffer submission, not physical display or usability.
 """
+from contextlib import contextmanager
+import os
 from pathlib import Path
 import re
 import socket
 import subprocess
 import sys
 import tempfile
+from typing import BinaryIO, Iterator
 
 DISPLAY_NAME = "wayland-obdium"
 LOG_LIMIT = 4 * 1024 * 1024
@@ -77,6 +80,28 @@ def verify_window(trace: bytes, client: bytes) -> None:
     raise ValueError("No complete Wayland buffer submission for the configured OBDium window")
 
 
+@contextmanager
+def bounded_log() -> Iterator[BinaryIO]:
+    # RLIMIT_FSIZE would also restrict the shared graphics buffers. Seal
+    # only these two anonymous Linux files against any change in size.
+    import fcntl
+    fd = os.memfd_create("slint-wayland", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
+    with os.fdopen(fd, "r+b", buffering=0) as output:
+        output.truncate(LOG_LIMIT)
+        fcntl.fcntl(fd, fcntl.F_ADD_SEALS,
+                    fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL)
+        yield output
+
+
+def captured(output: BinaryIO) -> bytes:
+    # The child shares the open file offset. Ignore the preallocated tail.
+    length = output.tell()
+    if length >= LOG_LIMIT:
+        raise ValueError("Wayland output limit reached")
+    output.seek(0)
+    return output.read(length)
+
+
 def stop_weston(process: subprocess.Popen) -> None:
     if process.poll() is not None:
         raise RuntimeError("The private compositor stopped prematurely")
@@ -100,8 +125,7 @@ def run(root: Path) -> None:
         "--idle-time=0", "--width=1440", "--height=880", f"--socket={DISPLAY_NAME}",
     ]
     with (socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notifications,
-          tempfile.TemporaryFile(dir=root) as trace,
-          tempfile.TemporaryFile(dir=root) as client):
+          bounded_log() as trace, bounded_log() as client):
         notifications.bind(str(notify))
         notifications.settimeout(8)
         server = subprocess.Popen(
@@ -114,24 +138,22 @@ def run(root: Path) -> None:
             if (notifications.recv(256) != b"READY=1" or server.poll() is not None
                     or not (root / DISPLAY_NAME).is_socket()):
                 raise RuntimeError("The private Wayland display was not ready")
+            # Start a private bus for desktop settings. GNU timeout also
+            # covers its child process group. Keep client diagnostics visible.
             subprocess.run(
-                [RELEASE, "--smoke-test"], cwd=root, env=env, stdin=subprocess.DEVNULL,
-                stdout=client, stderr=subprocess.STDOUT, timeout=30, check=True,
+                ["/usr/bin/timeout", "--kill-after=5s", "30s",
+                 "/usr/bin/dbus-run-session", "--", RELEASE, "--smoke-test"],
+                cwd=root, env=env, stdin=subprocess.DEVNULL,
+                stdout=client, timeout=40, check=True,
             )
         finally:
             stop_weston(server)
-        trace.seek(0)
-        client.seek(0)
-        verify_window(trace.read(LOG_LIMIT), client.read(LOG_LIMIT))
+        verify_window(captured(trace), captured(client))
 
 
 def main() -> None:
     if sys.platform != "linux" or not RELEASE.is_file() or RELEASE.resolve() != RELEASE:
         raise SystemExit("Requires the local Linux Slint release executable")
-    import resource
-    soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
-    bound = LOG_LIMIT if soft == resource.RLIM_INFINITY else min(soft, LOG_LIMIT)
-    resource.setrlimit(resource.RLIMIT_FSIZE, (bound, hard))
     with tempfile.TemporaryDirectory(prefix="slint-wl-", dir="/tmp") as name:
         run(Path(name))
     print("Wayland smoke passed: private Weston, configured window, released buffer and demo")

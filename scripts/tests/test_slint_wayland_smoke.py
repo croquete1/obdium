@@ -1,6 +1,7 @@
 """Wayland window evidence must come from the same configured surface."""
 import os
 import subprocess
+import sys
 from pathlib import Path
 import tempfile
 import unittest
@@ -51,6 +52,23 @@ class WaylandSmokeTests(unittest.TestCase):
                 smoke.verify_window(TRACE, output)
         with self.assertRaises(ValueError):
             smoke.verify_window(TRACE + b"x" * smoke.LOG_LIMIT, CLIENT)
+
+    if sys.platform == "linux":
+        def test_sealed_log_limits_only_output_not_the_graphics_buffer(self):
+            with smoke.bounded_log() as log:
+                with self.assertRaises(PermissionError):
+                    log.truncate(smoke.LOG_LIMIT + 1)
+                # A 1440 x 880 surface needs over 4 MiB even before rounding.
+                subprocess.run([
+                    sys.executable, "-B", "-c",
+                    "import tempfile\nwith tempfile.TemporaryFile() as shared:\n"
+                    "    shared.truncate(1440 * 880 * 4)\nprint('ok')",
+                ], stdout=log, check=True, timeout=5)
+                self.assertEqual(smoke.captured(log), b"ok\n")
+                log.seek(smoke.LOG_LIMIT - 1)
+                self.assertEqual(log.write(b"ab"), 1)
+                with self.assertRaises(ValueError):
+                    smoke.captured(log)
 
     def test_a_premature_exit_or_stuck_compositor_never_passes(self):
         ended = Mock()
