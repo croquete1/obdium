@@ -3,6 +3,8 @@
 //! This synchronous service is intended for an owned background worker, not
 //! a GUI callback. A configured adapter is not evidence of ECU communication.
 
+mod legacy_dtcs;
+
 use crate::adapter_discovery::{ConnectionTarget, SerialPortInventory};
 use crate::custom_pid::{
     decode_custom_pid_response, CustomPidDefinition, CustomPidRead, CustomPidReadError,
@@ -58,6 +60,8 @@ pub enum NativeReadError {
     NoDtcData,
     #[error("DTC response failed validation: {0}")]
     Dtc(#[from] DtcTransactionError),
+    #[error("DTC response failed validation: {0}")]
+    LegacyDtc(#[from] DtcTransactionError<EcuSource>),
     #[error("Live measurement failed validation: {0}")]
     Live(#[from] LiveReadError),
     #[error("Readiness response failed validation: {0}")]
@@ -76,9 +80,30 @@ pub enum NativeReadError {
 #[derive(Debug)]
 pub struct DtcRead {
     pub service: DtcService,
-    pub replies: Vec<EcuDtcReply>,
+    pub replies: Vec<EcuDtcReply<EcuSource>>,
     /// Previously probed ECUs that did not respond to this DTC request.
     pub missing_sources: Vec<EcuSource>,
+}
+
+impl DtcRead {
+    pub fn from_can(
+        service: DtcService,
+        replies: Vec<EcuDtcReply>,
+        missing_sources: Vec<EcuSource>,
+    ) -> Self {
+        Self {
+            service,
+            replies: replies
+                .into_iter()
+                .map(|reply| EcuDtcReply {
+                    ecu: EcuSource::from(reply.ecu),
+                    payload: reply.payload,
+                    codes: reply.codes,
+                })
+                .collect(),
+            missing_sources,
+        }
+    }
 }
 
 pub use crate::vin_transaction::VinRead;
@@ -587,11 +612,7 @@ fn read_dtcs(
                 .any(|reply| EcuSource::from(reply.ecu) == *source)
         })
         .collect();
-    Ok(DtcRead {
-        service,
-        replies,
-        missing_sources,
-    })
+    Ok(DtcRead::from_can(service, replies, missing_sources))
 }
 
 fn protocol_number(selection: ProtocolSelection) -> u8 {
@@ -636,6 +657,7 @@ mod tests {
 
     mod can29;
     mod legacy;
+    mod legacy_dtcs;
 
     fn inventory(names: &[&str]) -> SerialPortInventory {
         discover_with(|| {
@@ -911,7 +933,7 @@ mod tests {
         assert_eq!(idle.readings[0].source, EcuSource::Can11(0x7E9));
         assert_eq!(idle.readings[0].value.value, 0.0);
         let dtcs = adapter.read_can_dtcs(DtcService::Confirmed).unwrap();
-        assert_eq!(dtcs.replies[0].ecu, CanId::Standard(0x7E9));
+        assert_eq!(dtcs.replies[0].ecu, EcuSource::Can11(0x7E9));
         assert!(dtcs.replies[0].codes.is_empty());
         assert!(dtcs.missing_sources.is_empty());
         assert_eq!(
@@ -1413,7 +1435,7 @@ mod tests {
         })
         .expect("observed subset");
         assert_eq!(replies.replies.len(), 1);
-        assert_eq!(replies.replies[0].ecu, CanId::Standard(0x7E8));
+        assert_eq!(replies.replies[0].ecu, EcuSource::Can11(0x7E8));
         assert_eq!(replies.replies[0].codes[0].code, "P143C");
         assert_eq!(replies.missing_sources, [EcuSource::Can11(0x7E9)]);
     }

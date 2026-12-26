@@ -66,10 +66,10 @@ fn dtcs_keep_interleaved_frames_and_zero_count_separate() {
         let [first, second] = read.replies.as_slice() else {
             panic!("expected two ECU replies")
         };
-        assert_eq!(first.ecu, CanId::Extended(0x18DA_F110));
+        assert_eq!(first.ecu, FIRST);
         let codes: Vec<_> = first.codes.iter().map(|dtc| dtc.code.as_str()).collect();
         assert_eq!(codes, ["P143C", "P0300", "C034A"]);
-        assert_eq!(second.ecu, CanId::Extended(0x18DA_F111));
+        assert_eq!(second.ecu, SECOND);
         assert!(second.codes.is_empty());
         assert_eq!(read.missing_sources, [THIRD]);
     });

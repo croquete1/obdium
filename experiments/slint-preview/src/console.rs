@@ -48,7 +48,7 @@ pub(super) fn route(session: &DiagnosticSession, code: &str) -> Result<Query, Co
     let available = match query {
         Query::AdapterIdentity | Query::Probe => true,
         Query::Live(pid) => session.can_read_live(pid),
-        Query::Dtcs(_) => session.can_read_dtcs(),
+        Query::Dtcs(service) => session.can_read_dtc_service(service),
         Query::Readiness => session.can_read_readiness(),
         Query::Vin => session.can_read_vin(),
     };
@@ -56,7 +56,7 @@ pub(super) fn route(session: &DiagnosticSession, code: &str) -> Result<Query, Co
         Ok(query)
     } else if !session.has_current_probe() {
         Err(ConsoleGate::ProbeRequired)
-    } else if !matches!(query, Query::Live(_) | Query::Readiness)
+    } else if matches!(query, Query::Vin | Query::Dtcs(DtcService::Permanent))
         && session
             .capabilities()
             .is_some_and(|snapshot| snapshot.protocol.can_parameters().is_none())

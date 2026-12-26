@@ -408,6 +408,9 @@ export enum UiStatus {
     native-failure-unexpected-service,
     native-custom-pid-pending,
     native-failure-invalid-payload,
+    native-dtc-count-mismatch,
+    native-dtc-multiple-refusals,
+    native-dtc-multiple-pending,
     native-failure-invalid-response,
     native-failure-reply-pending,
     native-failure-no-pending-command,
@@ -914,6 +917,17 @@ export component PreviewWindow inherits Window {
     in property <bool> live-selection-available: false;
     in property <bool> live-read-available: false;
     in property <bool> dtc-read-available: false;
+    in property <bool> dtc-confirmed-available: false;
+    in property <bool> dtc-permanent-available: false;
+    in property <bool> legacy-dtc-protocol: false;
+    out property <bool> selected-dtc-available: root.dtc-read-available && (
+        (root.dtc-selection == 1 && root.dtc-confirmed-available)
+        || root.dtc-selection == 2
+        || (root.dtc-selection == 3 && root.dtc-permanent-available));
+    out property <string> confirmed-dtc-sequence: @tr("03 first checks the count with 0101, then reads confirmed codes. No automatic retry.");
+    out property <string> missing-dtc-count: @tr("03 requires a probe reporting support for PID 01.");
+    out property <string> legacy-dtc-guidance: root.dtc-confirmed-available
+        ? root.confirmed-dtc-sequence : root.missing-dtc-count;
     in property <bool> readiness-read-available: false;
     in property <bool> disconnect-available: false;
     in property <bool> cancel-available: false;
@@ -1465,7 +1479,7 @@ export component PreviewWindow inherits Window {
             return @tr("PID 00 · Protocol {} · {}", row.protocol-number, root.protocol-label(row.protocol-number));
         }
         if (row.kind == CapabilityDetailKind.unsupported-protocol) {
-            return @tr("DTCs, VIN and custom PIDs require classic CAN.");
+            return @tr("Permanent DTCs, VIN and custom PIDs require classic CAN.");
         }
         if (row.kind == CapabilityDetailKind.ecu-support) {
             return @tr("{}: {} — {}", root.source-text(row.source), capability-pid-name-text(row.pid), capability-support-text(row.status));
@@ -1931,6 +1945,15 @@ export component PreviewWindow inherits Window {
         if (status == UiStatus.native-custom-pid-pending) {
             return @tr("{} reported a pending Mode 22 response (NRC 0x78). No final reply was received.", source);
         }
+        if (status == UiStatus.native-dtc-multiple-refusals) {
+            return @tr("Service {} · {}. No codes displayed. No automatic retry.", expected, code) + (source == "" ? "" : " " + @tr("Positive replies from {}.", source));
+        }
+        if (status == UiStatus.native-dtc-multiple-pending) {
+            return @tr("Service {} · {}. NRC 0x78 means no final reply yet. No codes displayed. No automatic retry.", expected, code) + (source == "" ? "" : " " + @tr("Positive replies from {}.", source));
+        }
+        if (status == UiStatus.native-dtc-count-mismatch) {
+            return @tr("{}: the 0101 count is missing or does not match 03. No codes displayed. Run a new probe.", source);
+        }
         if (status == UiStatus.native-failure-invalid-payload) {
             return @tr("{} response payload failed validation; result discarded.", source);
         }
@@ -2186,6 +2209,8 @@ export component PreviewWindow inherits Window {
         : root.console-gate == ConsoleGate.busy ? @tr("Wait for the current operation to finish.")
         : root.console-gate == ConsoleGate.protocol ? @tr("This read requires a verified classic CAN session.")
         : root.console-gate == ConsoleGate.probe-required ? @tr("Run 0100 before the next read.")
+        : root.legacy-dtc-protocol && root.console-code == "03" && root.console-gate == ConsoleGate.unsupported ? root.missing-dtc-count
+        : root.legacy-dtc-protocol && root.console-code == "03" && root.console-gate == ConsoleGate.ready ? root.confirmed-dtc-sequence
         : root.console-gate == ConsoleGate.unsupported ? @tr("No ECU reported support for this parameter.")
         : root.console-gate == ConsoleGate.ready ? @tr("Ready for one read. Nothing has been sent yet.")
         : @tr("Enter a read code.");
@@ -2774,6 +2799,13 @@ export component PreviewWindow inherits Window {
                             wrap: word-wrap;
                         }
                         Text { text: @tr("Diagnostic trouble codes"); color: WorkbenchTheme.foreground; font-weight: 600; wrap: word-wrap; }
+                        if root.legacy-dtc-protocol && root.dtc-read-available : Text {
+                            text: root.legacy-dtc-guidance + " " + @tr("07 reads pending codes. 0A requires CAN.");
+                            color: WorkbenchTheme.foreground;
+                            wrap: word-wrap;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                        }
                         VerticalLayout {
                             alignment: start;
                             padding: 0px;
@@ -2797,7 +2829,7 @@ export component PreviewWindow inherits Window {
                             Button {
                                 preferred-height: WorkbenchTheme.control-height;
                                 text: @tr("Read selected DTC category once");
-                                enabled: (root.workbench-page == 2) && (root.dtc-read-available && dtc-choice.current-index > 0);
+                                enabled: root.workbench-page == 2 && root.selected-dtc-available;
                                 accessible-role: button;
                                 accessible-label: self.text;
                                 clicked => { root.read-dtcs(dtc-choice.current-index - 1); }
