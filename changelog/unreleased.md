@@ -17,6 +17,7 @@ Seleção de alterações já integradas em `main`.
 
 ### Núcleo de diagnóstico
 
+- As leituras de massa de ar conservam os dados válidos que se parecem com um cabeçalho CAN e rejeitam respostas ambíguas. [#391](https://github.com/croquete1/obdium/pull/391)
 - Os sensores de oxigénio convencionais preservam a tensão válida quando a correção de combustível está indisponível ou os dados se parecem com um cabeçalho CAN. [#388](https://github.com/croquete1/obdium/pull/388)
 - A leitura do VIN rejeita respostas incompletas ou ambíguas. Após uma perda de ligação, o adaptador nativo exige nova sondagem antes de usar as capacidades das ECU. [#354](https://github.com/croquete1/obdium/pull/354) · [#360](https://github.com/croquete1/obdium/pull/360)
 - A leitura de uma sonda de oxigénio de banda estreita conserva a tensão válida quando o campo de correção de combustível não é utilizado. [#95](https://github.com/croquete1/obdium/pull/95)
@@ -37,6 +38,7 @@ Selected changes merged into `main`.
 
 ### Diagnostic core
 
+- Mass airflow readings preserve valid data bytes that resemble a CAN header and reject ambiguous replies. [#391](https://github.com/croquete1/obdium/pull/391)
 - Conventional oxygen sensors retain valid voltage readings when fuel trim is unavailable or data bytes resemble a CAN header. [#388](https://github.com/croquete1/obdium/pull/388)
 - VIN reads reject incomplete or ambiguous replies. After a lost connection, the native adapter requires a new probe before using ECU capabilities. [#354](https://github.com/croquete1/obdium/pull/354) · [#360](https://github.com/croquete1/obdium/pull/360)
 - Narrowband oxygen sensor readings retain valid voltage when the fuel trim field is unused. [#95](https://github.com/croquete1/obdium/pull/95)
