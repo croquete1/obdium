@@ -96,7 +96,11 @@ pub(crate) fn replay_rows(
                 }
                 Value::Negative { code } => {
                     row.nrc = format!("{code:02X}").into();
-                    ReplayKind::Negative
+                    if code == crate::RESPONSE_PENDING_NRC {
+                        ReplayKind::ResponsePending
+                    } else {
+                        ReplayKind::Negative
+                    }
                 }
                 Value::ScaleRequired => ReplayKind::ScaleRequired,
             };

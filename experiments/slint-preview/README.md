@@ -46,6 +46,14 @@ For a custom PID, the original result, unit and bytes stay visible. A compatible
 
 This does not migrate SQLite data, logs, recordings, VIN history or custom PIDs. It is not feature parity or a desktop cutover. Normal interactive import/restore requires a local file picker and writable per-user configuration directory; the smoke path uses neither.
 
+## Pending responses
+
+A negative response with [NRC 0x78](https://www.autosar.org/fileadmin/standards/R24-11/CP/AUTOSAR_CP_SWS_DiagnosticCommunicationManager.pdf#page=64)
+means the ECU reported that the response was pending. When a decoded observation
+contains only this reply from that ECU, the console and recording views identify
+the missing final result. This is separate from pending trouble codes (service 07).
+The preview does not retry the command or join replies across recording entries.
+
 ## Comparing VIN replies in an offline recording
 
 Open **Offline recordings** with Ctrl+5, import a complete recording and choose

@@ -1768,3 +1768,12 @@ msgstr "Identificação do adaptador · ATI"
 
 msgid "This reply does not verify firmware authenticity or communication with the vehicle."
 msgstr "Esta resposta não confirma a autenticidade do firmware nem a comunicação com o veículo."
+
+msgid "Response pending. This entry has no final reply."
+msgstr "Resposta pendente. Este registo não contém a resposta final."
+
+msgid "{} reported a pending response (NRC {}). No final reply was received."
+msgstr "{} indicou uma resposta pendente (NRC {}). Não foi recebida uma resposta final."
+
+msgid "{} reported a pending response for DTC service {} (NRC {}). No final reply was received. No automatic retry."
+msgstr "{} indicou uma resposta pendente para o serviço DTC {} (NRC {}). Não foi recebida uma resposta final. Não há nova tentativa automática."
