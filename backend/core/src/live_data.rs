@@ -1,8 +1,8 @@
 //! Checked, ECU-specific readings of a small standard Mode 01 PID set.
 //! No serial I/O, automatic polling, arbitrary commands or OEM assumptions.
 
-use crate::isotp::{parse_elm_classic_can_reply, CanId, IsoTpError};
-use crate::pid_support::{EcuPid00, EcuSource, PidSupport};
+use crate::isotp::IsoTpError;
+use crate::pid_support::{parse_probed_can_replies, EcuPid00, EcuSource, PidSupport};
 use crate::scalar::{Scalar, Unit, UnitPreferences};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,14 +163,13 @@ pub(crate) fn decode_can_read(
         return Err(LiveReadError::NoData);
     }
     let mut readings = Vec::new();
-    for reply in parse_elm_classic_can_reply(raw)? {
-        let source = match reply.ecu {
-            CanId::Standard(id) => EcuSource::Can11(id),
-            CanId::Extended(id) => EcuSource::Can29(id),
-        };
-        if !expected.contains(&source) {
-            return Err(LiveReadError::UnexpectedSource(source));
-        }
+    for reply in parse_probed_can_replies(
+        raw,
+        expected,
+        LiveReadError::Framing,
+        LiveReadError::UnexpectedSource,
+    )? {
+        let source = EcuSource::from(reply.ecu);
         let value = match pid.decode_reply(&reply.payload) {
             Some(LivePayload::Negative(code)) => {
                 return Err(LiveReadError::NegativeResponse {

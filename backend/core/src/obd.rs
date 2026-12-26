@@ -278,21 +278,54 @@ fn diagnostic_reply_data(raw: &str) -> Result<std::borrow::Cow<'_, str>, Error> 
 /// Some compatible adapters emit leading NUL bytes and a command echo.
 /// A recognized banner is not proof of genuine firmware or vehicle readiness.
 fn reset_identification(raw: &str) -> Option<&str> {
+    let body = raw.trim_start_matches(['\0', '\r', '\n']);
+    recognized_banner(identification_line(body, "ATZ")?)
+}
+
+/// One validated report from the adapter. It does not establish ECU communication.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AdapterIdentity(String);
+
+impl AdapterIdentity {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Parse one ATI reply, after the serial prompt has been consumed.
+    pub fn from_ati_reply(raw: &str) -> Result<Self, Error> {
+        // Bound both the envelope and the label, even for syntactically valid versions.
+        const MAX_ATI_BYTES: usize = 128;
+        if raw.len() > MAX_ATI_BYTES
+            || !raw
+                .bytes()
+                .all(|b| matches!(b, b' '..=b'~' | b'\r' | b'\n'))
+        {
+            return Err(Error::InvalidResponse);
+        }
+        let line = identification_line(raw, "ATI").ok_or(Error::InvalidResponse)?;
+        if crate::response::is_explicit_no_data(line) {
+            return Err(Error::NoData);
+        }
+        let banner = recognized_banner(line).ok_or(Error::InvalidResponse)?;
+        Ok(Self(banner.to_owned()))
+    }
+}
+
+fn identification_line<'a>(raw: &'a str, echo: &str) -> Option<&'a str> {
     let mut lines = raw
-        .trim_start_matches(['\0', '\r', '\n'])
         .split(['\r', '\n'])
         .map(str::trim)
         .filter(|line| !line.is_empty());
     let first = lines.next()?;
-    let banner = if first.eq_ignore_ascii_case("ATZ") {
+    let banner = if first.eq_ignore_ascii_case(echo) {
         lines.next()?
     } else {
         first
     };
-    if lines.next().is_some() {
-        return None;
-    }
+    lines.next().is_none().then_some(banner)
+}
 
+fn recognized_banner(banner: &str) -> Option<&str> {
     fn version_valid(version: &str) -> bool {
         let version = version.strip_prefix('v').unwrap_or(version);
         let numeric = version.trim_end_matches(|c: char| c.is_ascii_alphabetic());
@@ -2264,6 +2297,59 @@ mod serial_prompt_tests {
             assert_eq!(state.written, expected);
             assert!(state.pending.is_empty());
         }
+    }
+
+    #[test]
+    fn ati_identification_has_a_strict_envelope_and_does_not_inherit_the_reset_exception() {
+        for (raw, expected) in [
+            ("ELM327 v1.5\r", "ELM327 v1.5"),
+            ("\rati\r\nELM327 v1.3a\r\n", "ELM327 v1.3a"),
+            ("ATI\rSTN1100 v1.2.3\r", "STN1100 v1.2.3"),
+            (
+                "ELM327/ELM-USB v1.0 (c) SECONS Ltd.\r",
+                "ELM327/ELM-USB v1.0 (c) SECONS Ltd.",
+            ),
+        ] {
+            assert_eq!(
+                AdapterIdentity::from_ati_reply(raw).unwrap().as_str(),
+                expected
+            );
+        }
+        for raw in [
+            "",
+            "ATI",
+            "OK",
+            "?",
+            "ATI\rATI\rSTN1100",
+            "ATZ\rELM327 v1.5",
+            "\0ELM327 v1.5",
+            "ELM327 v1.5\0",
+            "ELM327 v1.5\rOK",
+            "STN1100\t1.0",
+            "STN1100\rLV RESET",
+            "ELM327 v1.5\rNO DATA",
+            "STN1100\rSTN1101",
+            "ELM327 v1.5>",
+            "ELM327 v1.5\u{200E}",
+            "STN1100\r7E8 03 7F 01 22",
+        ] {
+            assert!(matches!(
+                AdapterIdentity::from_ati_reply(raw),
+                Err(Error::InvalidResponse)
+            ));
+        }
+        let limit = format!("ELM327 1.{}", "1".repeat(119));
+        assert_eq!(limit.len(), 128);
+        assert!(AdapterIdentity::from_ati_reply(&limit).is_ok());
+        assert!(matches!(
+            AdapterIdentity::from_ati_reply(&(limit + "1")),
+            Err(Error::InvalidResponse)
+        ));
+        assert!(matches!(
+            AdapterIdentity::from_ati_reply("ATI\rNO DATA"),
+            Err(Error::NoData)
+        ));
+        assert_eq!(reset_identification("ATI\rELM327 v1.5"), None);
     }
 
     #[test]
