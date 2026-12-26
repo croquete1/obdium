@@ -11,6 +11,7 @@ use crate::adapter_connection::{
 use crate::adapter_discovery::ConnectionTarget;
 use crate::custom_pid::{CustomPidDefinition, CustomPidRead};
 use crate::dtc_transaction::DtcService;
+use crate::freeze_frame::FrameRead;
 use crate::live_data::{LivePid, LiveRead};
 use crate::obd::AdapterIdentity;
 use crate::pid_collection::CollectionError;
@@ -34,6 +35,7 @@ pub enum DiagnosticRequest {
     ReadLive(LivePid),
     ReadDtcs(DtcService),
     ReadReadiness,
+    ReadFrame(Option<LivePid>),
     ReadVin,
     ReadCustomPid(CustomPidDefinition),
     Disconnect,
@@ -44,7 +46,7 @@ impl DiagnosticRequest {
     fn budget(&self) -> Duration {
         Duration::from_secs(match self {
             Self::Connect(_) => 30,
-            Self::Probe | Self::CollectPidInventory => 12,
+            Self::Probe | Self::CollectPidInventory | Self::ReadFrame(_) => 12,
             Self::ReadAdapterIdentity
             | Self::ReadLive(_)
             | Self::ReadDtcs(_)
@@ -138,6 +140,7 @@ pub enum DiagnosticResult {
     Live(Result<LiveRead, NativeReadError>),
     Dtcs(Result<DtcRead, NativeReadError>),
     Readiness(Result<ReadinessRead, NativeReadError>),
+    Frame(Result<FrameRead, NativeReadError>),
     Vin(Result<VinRead, NativeReadError>),
     CustomPid(Result<CustomPidRead, NativeReadError>),
     Disconnected,
@@ -209,6 +212,9 @@ impl DiagnosticWorker {
                 }
                 DiagnosticRequest::ReadReadiness => DiagnosticResult::Readiness(
                     adapter.read_readiness_while(|| Instant::now() < deadline),
+                ),
+                DiagnosticRequest::ReadFrame(requested) => DiagnosticResult::Frame(
+                    adapter.read_frame(requested, || Instant::now() < deadline),
                 ),
                 DiagnosticRequest::ReadVin => {
                     DiagnosticResult::Vin(adapter.read_vin(|| Instant::now() < deadline))
@@ -824,6 +830,33 @@ mod tests {
             assert!(Instant::now() < deadline, "worker did not complete");
             thread::yield_now();
         }
+    }
+
+    #[test]
+    fn native_worker_rejects_a_frame_without_connecting_or_probing() {
+        let mut worker = DiagnosticWorker::spawn().unwrap();
+        let request = DiagnosticRequest::ReadFrame(Some(LivePid::VehicleSpeed));
+        let deadline = Instant::now() + request.budget();
+        let sequence = worker.submit(request).unwrap();
+        assert_eq!(
+            worker.submit(DiagnosticRequest::Probe),
+            Err(SubmitError::Busy)
+        );
+        loop {
+            if let Some(completion) = worker.poll().unwrap() {
+                assert_eq!(completion.sequence, sequence);
+                assert!(matches!(
+                    completion.result,
+                    DiagnosticResult::Frame(Err(NativeReadError::Disconnected))
+                ));
+                assert!(worker.poll().unwrap().is_none());
+                break;
+            }
+            assert!(Instant::now() < deadline, "frame worker did not complete");
+            thread::yield_now();
+        }
+        worker.begin_shutdown();
+        wait_for_shutdown(&mut worker);
     }
 
     #[test]

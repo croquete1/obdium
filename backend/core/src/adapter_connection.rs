@@ -10,6 +10,7 @@ use crate::custom_pid::{
     decode_custom_pid_response, CustomPidDefinition, CustomPidRead, CustomPidReadError,
 };
 use crate::dtc_transaction::{decode_dtc_replies, DtcService, DtcTransactionError, EcuDtcReply};
+use crate::freeze_frame::{FrameError, FrameRead, FrameRequest, FrameStep};
 use crate::live_data::{
     decode_can_read, decode_legacy_read, expected_sources, LivePid, LiveRead, LiveReadError,
 };
@@ -62,6 +63,8 @@ pub enum NativeReadError {
     Dtc(#[from] DtcTransactionError),
     #[error("DTC response failed validation: {0}")]
     LegacyDtc(#[from] DtcTransactionError<EcuSource>),
+    #[error(transparent)]
+    Frame(#[from] FrameError),
     #[error("Live measurement failed validation: {0}")]
     Live(#[from] LiveReadError),
     #[error("Readiness response failed validation: {0}")]
@@ -307,11 +310,11 @@ impl NativeAdapter {
             return result.map_err(NativeReadError::Live);
         }
         check_budget(&before_deadline).map_err(NativeReadError::Transport)?;
-        self.confirm_legacy_protocol(protocol, generation, automatic)?;
+        self.confirm_protocol(protocol, generation, automatic)?;
         result.map_err(NativeReadError::Live)
     }
 
-    fn confirm_legacy_protocol(
+    fn confirm_protocol(
         &mut self,
         protocol: ObdProtocol,
         generation: u64,
@@ -328,6 +331,44 @@ impl NativeAdapter {
             return Err(NativeReadError::Transport(Error::InvalidResponse));
         }
         Ok(())
+    }
+
+    /// One user-selected frame, never part of a capability probe or retry.
+    /// Only the adapter's protocol query may follow a terminal ECU response.
+    pub(crate) fn read_frame(
+        &mut self,
+        requested: Option<LivePid>,
+        before_deadline: impl Fn() -> bool,
+    ) -> Result<FrameRead, NativeReadError> {
+        let capabilities = self.current_capabilities()?;
+        let protocol = capabilities.protocol;
+        let generation = capabilities.generation;
+        let automatic = self.obd.get_protocol_number() == 0;
+        let mut request = FrameRequest::new(protocol, &capabilities.ecus, requested)?;
+        self.read_capabilities = None;
+        let budget = || check_budget(&before_deadline).map_err(NativeReadError::Transport);
+
+        let read = loop {
+            budget()?;
+            if self.obd.session_generation() != generation {
+                return Err(NativeReadError::ProbeRequired);
+            }
+            self.obd
+                .send_command(&mut Command::new_frame(&request))
+                .map_err(NativeReadError::Transport)?;
+            let raw = self
+                .obd
+                .read_until(b'>')
+                .map_err(NativeReadError::Transport)?;
+            match request.advance(&raw)? {
+                FrameStep::Next(next) => request = next,
+                FrameStep::Complete(read) => break read,
+            }
+        };
+        budget()?;
+        self.confirm_protocol(protocol, generation, automatic)?;
+        budget()?;
+        Ok(read)
     }
 
     /// Read one supported standard measurement, preserving ECU provenance.
@@ -421,7 +462,7 @@ impl NativeAdapter {
                 ))
             ) {
                 check_budget(&before_deadline).map_err(NativeReadError::Transport)?;
-                self.confirm_legacy_protocol(protocol, generation, automatic)?;
+                self.confirm_protocol(protocol, generation, automatic)?;
             }
             return result;
         }
@@ -478,7 +519,7 @@ impl NativeAdapter {
             let result = request.advance(frames);
             if matches!(result, Ok(_) | Err(VinTransactionError::Refusals { .. })) {
                 check_budget(&before_deadline).map_err(NativeReadError::Transport)?;
-                self.confirm_legacy_protocol(protocol, generation, automatic)?;
+                self.confirm_protocol(protocol, generation, automatic)?;
             }
             match result? {
                 LegacyVinStep::Next(next) => request = next,
@@ -707,6 +748,7 @@ mod tests {
     use std::num::NonZeroU32;
 
     mod can29;
+    mod freeze_frame;
     mod legacy;
     mod legacy_dtcs;
     mod legacy_vin;
