@@ -30,7 +30,9 @@ export component ComboBox inherits FocusScope {
     accessible-enabled: root.available;
     accessible-expandable: root.available;
     accessible-expanded: root.expanded;
-    accessible-action-expand => { root.open(); }
+    // AT-SPI exposes the default action. UI Automation also requests a specific direction.
+    accessible-action-default => { root.toggle-menu(); }
+    accessible-action-expand => { root.toggle-menu(); }
     accessible-action-set-value(value) => {
         if root.available {
             let position = ChoiceLookup.unique-position(root.model, value);
@@ -59,6 +61,11 @@ export component ComboBox inherits FocusScope {
         }
     }
 
+    function toggle-menu() {
+        if !root.available { return; }
+        if root.expanded { menu.close(); } else { root.open(); }
+    }
+
     changed available => {
         if !root.available && root.expanded { menu.close(); }
     }
@@ -68,7 +75,7 @@ export component ComboBox inherits FocusScope {
         if event.text == Key.Escape && root.expanded {
             menu.close();
         } else if event.text == Key.Return || event.text == " " || (event.modifiers.alt && event.text == Key.DownArrow) {
-            if root.expanded { menu.close(); } else { root.open(); }
+            root.toggle-menu();
         } else if event.text == Key.UpArrow {
             root.step(-1);
         } else if event.text == Key.DownArrow {

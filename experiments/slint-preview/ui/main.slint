@@ -2588,9 +2588,12 @@ export component PreviewWindow inherits Window {
                         text: root.workbench-navigation-open ? @tr("Hide navigation") : @tr("Show navigation");
                         accessible-role: button;
                         accessible-label: self.text;
+                        accessible-enabled: self.enabled;
                         accessible-expandable: true;
                         accessible-expanded: root.workbench-navigation-open;
-                        clicked => {
+                        accessible-action-expand => { self.toggle-panel(); }
+                        clicked => { self.toggle-panel(); }
+                        function toggle-panel() {
                             root.workbench-navigation-open = !root.workbench-navigation-open;
                             navigation-toggle.focus();
                         }
@@ -2600,9 +2603,12 @@ export component PreviewWindow inherits Window {
                         text: root.workbench-connection-open ? @tr("Hide connection panel") : @tr("Show connection panel");
                         accessible-role: button;
                         accessible-label: self.text;
+                        accessible-enabled: self.enabled;
                         accessible-expandable: true;
                         accessible-expanded: root.workbench-connection-open;
-                        clicked => {
+                        accessible-action-expand => { self.toggle-panel(); }
+                        clicked => { self.toggle-panel(); }
+                        function toggle-panel() {
                             root.workbench-connection-open = !root.workbench-connection-open;
                             connection-toggle.focus();
                         }

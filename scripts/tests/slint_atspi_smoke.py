@@ -525,6 +525,58 @@ def require_keyboard_focusable(button: object, name: str) -> None:
         raise AssertionError(f"AT-SPI button {name!r} is not keyboard focusable")
 
 
+def verify_language_popup(
+    selector: ControlSnapshot, reader: TransitionSnapshots, deadline: float,
+) -> None:
+    """Open and dismiss without choosing a language or repeating an action."""
+    options = {"English", "Português (Portugal)"}
+    for opening in (True, False):
+        require_keyboard_focusable(selector, "Language")
+        control = selector.target
+        if (
+            not selector.get_state_set().contains(Atspi.StateType.ENABLED)
+            or control.get_process_id() != reader.process.pid
+            or control.get_n_actions() != 1
+            or control.get_localized_name(0) != "click"
+        ):
+            raise AssertionError("Expected the enabled Language selector's single click action")
+        if reader.process.poll() is not None or time.monotonic() >= deadline:
+            raise RuntimeError("Language selector is no longer available")
+        if not control.do_action(0):
+            raise AssertionError("Language selector refused its default action")
+
+        while time.monotonic() < deadline:
+            named = reader.read(deadline, controls=options | {"Language"})
+            selectors = [
+                node for name, node in named
+                if name == "Language" and node.get_role() == Atspi.Role.COMBO_BOX
+            ]
+            entries = [
+                (name, node) for name, node in named
+                if name in options and node.get_role() == Atspi.Role.LIST_ITEM
+            ]
+            if len(selectors) > 1 or len(entries) != len({name for name, _ in entries}):
+                raise AssertionError("Duplicate language selector or option")
+            if len(selectors) == 1:
+                selector = selectors[0]
+                if opening and len(entries) == len(options):
+                    selected = [
+                        name for name, node in entries
+                        if node.get_state_set().contains(Atspi.StateType.SELECTED)
+                    ]
+                    if selected != ["English"]:
+                        raise AssertionError("Opening the list changed the selected language")
+                    break
+                if (
+                    not opening and not entries
+                    and selector.get_state_set().contains(Atspi.StateType.FOCUSED)
+                ):
+                    break
+            time.sleep(0.05)
+        else:
+            raise TimeoutError("Language list or focus did not reach the requested state")
+
+
 def focus_window(window_id: str) -> None:
     try:
         subprocess.run(
@@ -1100,6 +1152,9 @@ def run(executable: Path) -> int:
         ]
         if len(language_combos) != 1:
             raise AssertionError("AT-SPI must expose exactly one Language combo box")
+        stage = "open and dismiss the language selector without changing the selection"
+        verify_language_popup(language_combos[0], reader, page_deadline)
+        application = reader.application
         stage = "verify connection combo boxes stay exposed across pages"
         require_combo_labels(
             application, REQUIRED_BOTTOM_COMBO_NAMES, reader=reader, deadline=page_deadline,
