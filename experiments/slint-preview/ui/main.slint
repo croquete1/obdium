@@ -1,6 +1,9 @@
 import { Palette, Button, CheckBox, ComboBox, HorizontalBox, LineEdit, ScrollView, VerticalBox } from "std-widgets.slint";
 import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard, WorkbenchAlert, WorkbenchEmptyState, WorkbenchFormField, WorkbenchNavigation, WorkbenchToolbar, WorkbenchChart, WorkbenchShortcutScope } from "workbench-theme.slint";
 
+import { VehicleCatalogue, CatalogueAttribute, CatalogueProblem, CatalogueRow, CatalogueStatus } from "vehicle-catalogue.slint";
+export { CatalogueAttribute, CatalogueProblem, CatalogueRow, CatalogueStatus }
+
 struct LiveTrend {
     source: string,
     sample-count: string,
@@ -891,7 +894,7 @@ export component PreviewWindow inherits Window {
     in-out property <bool> identify-after-connect: false;
     out property <string> vehicle-access-note: (root.identify-after-connect
         ? @tr("Vehicle identification starts automatically after connecting.")
-        : @tr("After connecting, start vehicle identification manually.")) + " " + @tr("Vehicle access requires Connect. No continuous polling, automatic retries, ECU writes or database writes.");
+        : @tr("After connecting, start vehicle identification manually.")) + " " + @tr("Vehicle access requires a connection. No continuous polling, automatic retries or ECU writes. Installing the local catalogue requires confirmation.");
     in property <ForgetStatus> forget-status: ForgetStatus.none;
     out property <string> capability-cache-status: root.forget-status == ForgetStatus.forgotten
         ? @tr("Remembered capabilities were forgotten")
@@ -1100,6 +1103,29 @@ export component PreviewWindow inherits Window {
     }
     public pure function vin-unsupported-text(source: string) -> string {
         return @tr("{} did not report support for both 0901 and 0902.", root.source-text(source));
+    }
+    in-out property <CatalogueStatus> catalogue-status;
+    in-out property <[CatalogueRow]> catalogue-rows;
+    in-out property <int> catalogue-section;
+    in-out property <bool> catalogue-original;
+    in-out property <string> catalogue-identity;
+    in-out property <string> catalogue-bytes;
+    in property <bool> visual-evidence-catalogue;
+    out property <bool> catalogue-panel-fits: vehicle-scroll.content-width <= vehicle-scroll.visible-width;
+    public function show-catalogue-evidence() {
+        if (root.visual-evidence-catalogue) {
+            vehicle-scroll.content-y = min(0px, vehicle-scroll.visible-height - vehicle-scroll.content-height);
+        }
+    }
+    out property <string> catalogue-message: catalogue.message;
+    callback lookup-catalogue();
+    callback install-catalogue();
+    callback cancel-catalogue();
+    public pure function catalogue-value(row: CatalogueRow) -> string {
+        return catalogue.value-text(row);
+    }
+    public pure function catalogue-field(field: CatalogueAttribute) -> string {
+        return catalogue.field-name(field);
     }
     in-out property <string> offline-vin-input;
     in-out property <OfflineVinResult> offline-vin-result;
@@ -2380,7 +2406,7 @@ export component PreviewWindow inherits Window {
                 padding: 8px;
                 spacing: 10px;
                 Text { text: "OBDium"; color: WorkbenchTheme.header-text; font-size: 21px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
-                Text { text: root.demo-active || root.visual-evidence-chart || root.visual-evidence-import ? root.synthetic-preview-heading : @tr("Diagnostic workspace"); color: WorkbenchTheme.header-secondary; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 2; }
+                Text { text: root.demo-active || root.visual-evidence-chart || root.visual-evidence-import || root.visual-evidence-catalogue ? root.synthetic-preview-heading : @tr("Diagnostic workspace"); color: WorkbenchTheme.header-secondary; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 2; }
             }
         }
         Rectangle {
@@ -3152,7 +3178,7 @@ export component PreviewWindow inherits Window {
                         }
                     }
                 }
-                ScrollView {
+                vehicle-scroll := ScrollView {
                     visible: root.workbench-page == 3;
                     x: 0px;
                     y: 0px;
@@ -3382,6 +3408,21 @@ export component PreviewWindow inherits Window {
                                 accessible-label: self.text;
                                 accessible-live-region: polite;
                             }
+                        }
+                        catalogue := VehicleCatalogue {
+                            active: root.workbench-page == 3;
+                            has-input: root.offline-vin-input != "";
+                            identity: root.catalogue-identity;
+                            bytes: root.catalogue-bytes;
+                            status: root.catalogue-status;
+                            rows: root.catalogue-rows;
+                            section <=> root.catalogue-section;
+                            original <=> root.catalogue-original;
+                            synthetic: root.visual-evidence-catalogue;
+                            format-number(text) => { return root.measurement-text(text, root.language-index); }
+                            lookup => { root.lookup-catalogue(); }
+                            confirm => { root.install-catalogue(); }
+                            cancel => { root.cancel-catalogue(); }
                         }
                     }
                 }

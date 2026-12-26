@@ -348,8 +348,8 @@ msgstr "A identificação do veículo começa automaticamente após a ligação.
 msgid "After connecting, start vehicle identification manually."
 msgstr "Após a ligação, inicie a identificação do veículo manualmente."
 
-msgid "Vehicle access requires Connect. No continuous polling, automatic retries, ECU writes or database writes."
-msgstr "O acesso ao veículo requer uma ligação. Sem consultas contínuas, novas tentativas automáticas ou escritas na ECU ou na base de dados."
+msgid "Vehicle access requires a connection. No continuous polling, automatic retries or ECU writes. Installing the local catalogue requires confirmation."
+msgstr "O acesso ao veículo requer uma ligação. Sem consultas contínuas, novas tentativas automáticas ou escritas na ECU. A instalação do catálogo local exige confirmação."
 
 msgid "Core: initialized, disconnected"
 msgstr "Núcleo: inicializado, desligado"
@@ -1888,3 +1888,408 @@ msgstr "As definições de ligação importadas estão indisponíveis. Escolha m
 
 msgid "Apply to selection"
 msgstr "Aplicar à seleção"
+
+msgid "Make"
+msgstr "Marca"
+
+msgid "Model"
+msgstr "Modelo"
+
+msgid "Model year"
+msgstr "Ano do modelo"
+
+msgid "Manufacturer"
+msgstr "Fabricante"
+
+msgid "Body class"
+msgstr "Tipo de carroçaria"
+
+msgid "Trim"
+msgstr "Nível de acabamento"
+
+msgid "Gross vehicle weight rating"
+msgstr "Massa máxima autorizada"
+
+msgid "Seats"
+msgstr "Lugares"
+
+msgid "Seat rows"
+msgstr "Filas de bancos"
+
+msgid "Base price ($)"
+msgstr "Preço base ($)"
+
+msgid "Engine model"
+msgstr "Modelo do motor"
+
+msgid "Engine manufacturer"
+msgstr "Fabricante do motor"
+
+msgid "Cylinders"
+msgstr "Cilindros"
+
+msgid "Displacement (L)"
+msgstr "Cilindrada (L)"
+
+msgid "Fuel type"
+msgstr "Tipo de combustível"
+
+msgid "Fuel delivery"
+msgstr "Alimentação de combustível"
+
+msgid "Drive type"
+msgstr "Tração"
+
+msgid "Transmission"
+msgstr "Caixa de velocidades"
+
+msgid "Transmission speeds"
+msgstr "Número de velocidades"
+
+msgid "Steering position"
+msgstr "Posição do volante"
+
+msgid "Axles"
+msgstr "Eixos"
+
+msgid "Front wheel size (in)"
+msgstr "Diâmetro das jantes dianteiras (pol.)"
+
+msgid "Rear wheel size (in)"
+msgstr "Diâmetro das jantes traseiras (pol.)"
+
+msgid "Top speed (mph)"
+msgstr "Velocidade máxima (mph)"
+
+msgid "Brake system"
+msgstr "Sistema de travagem"
+
+msgid "Anti-lock brakes (ABS)"
+msgstr "Sistema antibloqueio de travões (ABS)"
+
+msgid "Traction control"
+msgstr "Controlo de tração"
+
+msgid "Dynamic brake support"
+msgstr "Assistência dinâmica à travagem"
+
+msgid "Front airbags"
+msgstr "Airbags frontais"
+
+msgid "Side airbags"
+msgstr "Airbags laterais"
+
+msgid "Curtain airbags"
+msgstr "Airbags de cortina"
+
+msgid "Knee airbags"
+msgstr "Airbags de joelhos"
+
+msgid "Automatic crash notification"
+msgstr "Aviso automático de acidente"
+
+msgid "Reversing camera"
+msgstr "Câmara de marcha-atrás"
+
+msgid "Daytime running lights"
+msgstr "Luzes diurnas"
+
+msgid "Semi-automatic headlamp switching"
+msgstr "Comutação semiautomática dos faróis"
+
+msgid "Automatic window reversal"
+msgstr "Proteção antientalamento dos vidros"
+
+msgid "Keyless ignition"
+msgstr "Ignição sem chave"
+
+msgid "Plant country"
+msgstr "País de fabrico"
+
+msgid "Plant state or region"
+msgstr "Estado ou região de fabrico"
+
+msgid "Plant city"
+msgstr "Cidade de fabrico"
+
+msgid "Check the VIN format before searching."
+msgstr "Verifique o formato do VIN antes de consultar o catálogo."
+
+msgid "Verifying the local catalogue and looking up the VIN…"
+msgstr "A verificar o catálogo local e a consultar o VIN…"
+
+msgid "The catalogue is not installed. Extract the bundled copy to your local profile? This requires at least {} bytes of free space. Existing files will be kept."
+msgstr "O catálogo não está instalado. Pretende extrair a cópia incluída para o seu perfil local? São necessários pelo menos {} bytes livres. Os ficheiros existentes serão preservados."
+
+msgid "Installing and verifying the local catalogue…"
+msgstr "A instalar e a verificar o catálogo local…"
+
+msgid "Cancellation requested. Waiting for the operation to finish…"
+msgstr "Cancelamento pedido. A aguardar o fim da operação…"
+
+msgid "Catalogue operation cancelled."
+msgstr "Operação do catálogo cancelada."
+
+msgid "Local catalogue installed. Choose Look up VIN to search."
+msgstr "Catálogo local instalado. Selecione Consultar VIN para pesquisar."
+
+msgid "Catalogue details for the entered VIN."
+msgstr "Dados do catálogo para o VIN introduzido."
+
+msgid "Partial catalogue results. Check the status of each field."
+msgstr "Resultados parciais do catálogo. Consulte o estado de cada campo."
+
+msgid "No matching data in this catalogue."
+msgstr "Este catálogo não contém dados correspondentes."
+
+msgid "The catalogue is in use. Try again after the other operation finishes."
+msgstr "O catálogo está a ser utilizado. Tente novamente quando a outra operação terminar."
+
+msgid "The catalogue files could not be opened safely. They have been left in place."
+msgstr "Não foi possível abrir os ficheiros do catálogo em segurança. Os ficheiros foram preservados."
+
+msgid "The local database does not match the bundled catalogue. The database has been preserved."
+msgstr "A base de dados local não corresponde ao catálogo incluído. A base de dados foi preservada."
+
+msgid "Unable to read the local catalogue. Check access to the data folder."
+msgstr "Não foi possível ler o catálogo local. Verifique o acesso à pasta de dados."
+
+msgid "Not enough space to install the local catalogue. Check your storage quota and free space."
+msgstr "Espaço insuficiente para instalar o catálogo local. Verifique a sua quota de armazenamento e o espaço livre."
+
+msgid "Unable to check available space. Installation did not start."
+msgstr "Não foi possível verificar o espaço disponível. A instalação não foi iniciada."
+
+msgid "Existing catalogue files were found. Nothing was replaced."
+msgstr "Foram encontrados ficheiros do catálogo. Nenhum foi substituído."
+
+msgid "The bundled catalogue failed verification. Check your application installation."
+msgstr "O catálogo incluído não passou na verificação. Verifique a instalação da aplicação."
+
+msgid "Unable to install the catalogue. Check the application files and access to the data folder."
+msgstr "Não foi possível instalar o catálogo. Verifique os ficheiros da aplicação e o acesso à pasta de dados."
+
+msgid "The operation stopped unexpectedly. Look up the VIN again to check the catalogue."
+msgstr "A operação foi interrompida de forma inesperada. Volte a consultar o VIN para verificar o catálogo."
+
+msgid "Multiple possible values"
+msgstr "Vários valores possíveis"
+
+msgid "Invalid catalogue value"
+msgstr "Valor inválido no catálogo"
+
+msgid "Unsupported field"
+msgstr "Campo não suportado"
+
+msgid "Could not read this field"
+msgstr "Não foi possível ler este campo"
+
+msgid "Vehicle and body"
+msgstr "Veículo e carroçaria"
+
+msgid "Engine and fuel"
+msgstr "Motor e combustível"
+
+msgid "Transmission and wheels"
+msgstr "Transmissão e rodas"
+
+msgid "Brakes and airbags"
+msgstr "Travões e airbags"
+
+msgid "Equipment"
+msgstr "Equipamento"
+
+msgid "Assembly plant"
+msgstr "Fábrica de montagem"
+
+msgid "Standard"
+msgstr "De série"
+
+msgid "Not Available"
+msgstr "Não disponível"
+
+msgid "Optional"
+msgstr "Opcional"
+
+msgid "Local vPIC catalogue"
+msgstr "Catálogo vPIC local"
+
+msgid "Only the manually entered VIN is used. It stays on this device."
+msgstr "Apenas é utilizado o VIN introduzido manualmente. O VIN permanece neste dispositivo."
+
+msgid "Bundled NHTSA vPIC data (SHA-256 {}…). Coverage varies by market, particularly outside the US. Catalogue data cannot confirm the equipment fitted to a vehicle."
+msgstr "Dados da NHTSA vPIC incluídos na aplicação (SHA-256 {}…). A cobertura varia consoante o mercado, sobretudo fora dos EUA. Os dados do catálogo não confirmam o equipamento instalado no veículo."
+
+msgid "Synthetic catalogue example"
+msgstr "Exemplo de catálogo com dados simulados"
+
+msgid "Look up VIN"
+msgstr "Consultar VIN"
+
+msgid "Cancel operation"
+msgstr "Cancelar operação"
+
+msgid "Do not install"
+msgstr "Não instalar"
+
+msgid "Confirm installation"
+msgstr "Confirmar instalação"
+
+msgid "Catalogue section"
+msgstr "Secção do catálogo"
+
+msgid "Show original catalogue values"
+msgstr "Mostrar valores originais do catálogo"
+
+msgid "Diesel"
+msgstr "Gasóleo"
+
+msgid "Electric"
+msgstr "Elétrico"
+
+msgid "Gasoline"
+msgstr "Gasolina"
+
+msgid "Compressed Natural Gas (CNG)"
+msgstr "Gás natural comprimido (GNC)"
+
+msgid "Liquefied Natural Gas (LNG)"
+msgstr "Gás natural liquefeito (GNL)"
+
+msgid "Compressed Hydrogen/Hydrogen"
+msgstr "Hidrogénio comprimido ou hidrogénio"
+
+msgid "Liquefied Petroleum Gas (propane or LPG)"
+msgstr "Gás de petróleo liquefeito (propano ou GPL)"
+
+msgid "Ethanol (E85)"
+msgstr "Etanol (E85)"
+
+msgid "Neat Ethanol (E100)"
+msgstr "Etanol puro (E100)"
+
+msgid "Methanol (M85)"
+msgstr "Metanol (M85)"
+
+msgid "Neat Methanol (M100)"
+msgstr "Metanol puro (M100)"
+
+msgid "Flexible Fuel Vehicle (FFV)"
+msgstr "Veículo multicombustível (FFV)"
+
+msgid "Natural Gas"
+msgstr "Gás natural"
+
+msgid "Fuel Cell"
+msgstr "Pilha de combustível"
+
+msgid "Stoichiometric Gasoline Direct Injection (SGDI)"
+msgstr "Injeção direta de gasolina com mistura estequiométrica (SGDI)"
+
+msgid "Lean-Burn Gasoline Direct Injection (LBGDI)"
+msgstr "Injeção direta de gasolina com mistura pobre (LBGDI)"
+
+msgid "Multipoint Fuel Injection (MPFI)"
+msgstr "Injeção multiponto (MPFI)"
+
+msgid "Sequential Fuel Injection (SFI)"
+msgstr "Injeção sequencial (SFI)"
+
+msgid "Throttle Body Fuel Injection (TBI)"
+msgstr "Injeção no corpo da borboleta (TBI)"
+
+msgid "Common Rail Direct Injection Diesel (CRDI)"
+msgstr "Injeção direta de gasóleo com rampa comum (CRDI)"
+
+msgid "Unit Injector Direct Injection Diesel (UDI)"
+msgstr "Injeção direta de gasóleo com injetor-bomba (UDI)"
+
+msgid "Compression Ignition"
+msgstr "Ignição por compressão"
+
+msgid "Transistor Controlled Ignition (TCI)"
+msgstr "Ignição transistorizada (TCI)"
+
+msgid "Manual/Standard"
+msgstr "Manual"
+
+msgid "Electronic Continuously Variable (e-CVT)"
+msgstr "Variação contínua eletrónica (e-CVT)"
+
+msgid "Continuously Variable Transmission (CVT)"
+msgstr "Variação contínua (CVT)"
+
+msgid "Automated Manual Transmission (AMT)"
+msgstr "Manual robotizada (AMT)"
+
+msgid "Motorcycle - Shaft Drive"
+msgstr "Motociclo com transmissão por veio"
+
+msgid "Motorcycle - Chain Drive"
+msgstr "Motociclo com transmissão por corrente"
+
+msgid "Motorcycle - Shaft Drive Off-Road"
+msgstr "Motociclo todo-o-terreno com transmissão por veio"
+
+msgid "Motorcycle - CVT Belt Drive"
+msgstr "Motociclo com transmissão por correia (CVT)"
+
+msgid "Motorcycle - Chain Drive Off-Road"
+msgstr "Motociclo todo-o-terreno com transmissão por corrente"
+
+msgid "Dual-Clutch Transmission (DCT)"
+msgstr "Dupla embraiagem (DCT)"
+
+msgid "Left-Hand Drive (LHD)"
+msgstr "Volante à esquerda (LHD)"
+
+msgid "Right-Hand Drive (RHD)"
+msgstr "Volante à direita (RHD)"
+
+msgid "Air"
+msgstr "Pneumático"
+
+msgid "Hydraulic"
+msgstr "Hidráulico"
+
+msgid "Air and Hydraulic"
+msgstr "Pneumático e hidráulico"
+
+msgid "Mechanical"
+msgstr "Mecânico"
+
+msgid "FWD/Front-Wheel Drive"
+msgstr "Tração dianteira (FWD)"
+
+msgid "4WD/4-Wheel Drive/4x4"
+msgstr "Tração às quatro rodas (4WD/4x4)"
+
+msgid "AWD/All-Wheel Drive"
+msgstr "Tração integral (AWD)"
+
+msgid "RWD/Rear-Wheel Drive"
+msgstr "Tração traseira (RWD)"
+
+msgid "Other"
+msgstr "Outro tipo"
+
+msgid "Driver Seat Only"
+msgstr "Apenas no lugar do condutor"
+
+msgid "Passenger Seat Only"
+msgstr "Apenas no lugar do passageiro"
+
+msgid "1st Row (Driver and Passenger)"
+msgstr "1.ª fila (condutor e passageiro)"
+
+msgid "1st and 2nd Rows"
+msgstr "1.ª e 2.ª filas"
+
+msgid "1st and 2nd and 3rd Rows"
+msgstr "1.ª, 2.ª e 3.ª filas"
+
+msgid "All Rows"
+msgstr "Todas as filas"
+
+msgid "Automatic transmission"
+msgstr "Caixa automática"

@@ -30,6 +30,11 @@ fn capture(ui: &PreviewWindow, path: &Path) -> io::Result<()> {
             "Imported connection controls require horizontal scrolling",
         ));
     }
+    if ui.get_visual_evidence_catalogue() && !ui.get_catalogue_panel_fits() {
+        return Err(io::Error::other(
+            "Catalogue controls require horizontal scrolling",
+        ));
+    }
     if !ui.window().is_visible() {
         return Err(io::Error::other("visual evidence window is not visible"));
     }
@@ -132,7 +137,12 @@ pub(super) fn run(
         || !(0..=2).contains(&appearance)
         || !matches!((width, height), (960, 540) | (1440, 880))
         || !matches!(panels.as_str(), "open" | "closed")
-        || !matches!(fixture.as_str(), "default" | "chart" | "imported")
+        || !matches!(
+            fixture.as_str(),
+            "default" | "chart" | "imported" | "catalogue" | "catalogue-install"
+        )
+        || (matches!(fixture.as_str(), "catalogue" | "catalogue-install")
+            && (page != 3 || panels != "open"))
         || (fixture == "imported" && (page != 6 || panels != "open"))
         || (fixture == "chart" && page != 1)
         || args.next().is_some()
@@ -161,6 +171,10 @@ pub(super) fn run(
     if chart_fixture {
         populate_chart(&ui);
     }
+    if matches!(fixture.as_str(), "catalogue" | "catalogue-install") {
+        ui.set_visual_evidence_catalogue(true);
+        super::vin_view::catalogue::synthetic::populate(&ui, fixture == "catalogue-install");
+    }
     if fixture == "imported" {
         let preferences = super::imported_connection::synthetic_preferences()?;
         ui.set_visual_evidence_import(true);
@@ -175,6 +189,9 @@ pub(super) fn run(
     ui.window()
         .set_size(LogicalSize::new(width as f32, height as f32));
     ui.show()?;
+    if ui.get_visual_evidence_catalogue() {
+        ui.invoke_show_catalogue_evidence();
+    }
     if ui.get_visual_evidence_import() {
         ui.invoke_show_imported_settings_evidence();
     }

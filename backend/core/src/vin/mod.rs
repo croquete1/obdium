@@ -10,7 +10,7 @@ mod wmi;
 pub use profile::{CatalogueValue, FieldProblem, VehicleField, VehicleProfile};
 pub use vpic_install::{
     install_vpic_if_missing, lookup_vehicle_profile, prepare_vpic_database, VpicInstallError,
-    VpicLookupError, VpicPreparation, VPIC_DATABASE_BYTES,
+    VpicLookupError, VpicPreparation, VPIC_DATABASE_BYTES, VPIC_DATABASE_SHA256,
 };
 
 #[deprecated]

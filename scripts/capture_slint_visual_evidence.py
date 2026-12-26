@@ -28,6 +28,8 @@ def cases():
         yield 1, appearance, language, 1440, 880, "closed", 1.0, "chart"
         for size in SIZES:
             yield 6, appearance, language, *size, "open", 1.0, "imported"
+            yield 3, appearance, language, *size, "open", 1.0, "catalogue"
+            yield 3, appearance, language, *size, "open", 1.0, "catalogue-install"
 
 
 def png_chunk(kind, data):
