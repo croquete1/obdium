@@ -1215,6 +1215,17 @@ fn readiness_failure<S: Into<EcuSource>>(
 ) -> DiagnosticSessionFailure {
     match error {
         ReadinessDecodeError::Transport(_) => DiagnosticSessionFailure::TransportFailure,
+        ReadinessDecodeError::MultipleResponses {
+            refusals,
+            positives,
+        } => DiagnosticSessionFailure::MultipleMode01Responses {
+            pid: 0x01,
+            refusals: refusals
+                .into_iter()
+                .map(|(ecu, code)| (ecu.into(), code))
+                .collect(),
+            positives: positives.into(),
+        },
         ReadinessDecodeError::NegativeResponse { ecu, code } => {
             DiagnosticSessionFailure::NegativeResponse {
                 source: ecu.into(),
@@ -2370,48 +2381,63 @@ mod tests {
 
     #[test]
     fn legacy_readiness_retains_the_pending_ecu_through_disconnect() {
-        let (mut session, state) = session_with_fake();
-        session.connect(target_for(0)).unwrap();
-        complete_connect(&mut session, &state);
-        session.probe().unwrap();
-        let snapshot =
-            CapabilitySnapshot::from_offline_automatic_probe("A3", "48 6B 10 41 00 80 00 00 00 84")
-                .unwrap();
-        complete(
-            &state,
-            last_sequence(&state),
-            DiagnosticResult::Probe(Ok(snapshot)),
-        );
-        assert!(session.poll());
-        session.read_readiness().unwrap();
         let source = EcuSource::Legacy(0x10);
-        let pending = ReadinessDecodeError::NegativeResponse {
-            ecu: source,
-            code: 0x78,
-        };
-        complete(
-            &state,
-            last_sequence(&state),
-            DiagnosticResult::Readiness(Err(NativeReadError::LegacyReadiness(pending))),
-        );
-        assert!(session.poll());
-        assert!(session.readiness_read().is_none());
-        assert!(matches!(
-            state.borrow().requests[3].1,
-            DiagnosticRequest::Disconnect
-        ));
-        complete(
-            &state,
-            last_sequence(&state),
-            DiagnosticResult::Disconnected,
-        );
-        assert!(session.poll());
-        assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
-        assert_eq!(
-            session.failure(),
-            Some(DiagnosticSessionFailure::NegativeResponse { source, code: 0x78 })
-        );
-        assert_eq!(state.borrow().requests.len(), 4);
+        let peer = EcuSource::Legacy(0x11);
+        for (raw, pending, expected) in [
+            (
+                "48 6B 10 41 00 80 00 00 00 84",
+                ReadinessDecodeError::NegativeResponse {
+                    ecu: source,
+                    code: 0x78,
+                },
+                DiagnosticSessionFailure::NegativeResponse { source, code: 0x78 },
+            ),
+            (
+                "48 6B 10 41 00 80 00 00 00 84\r48 6B 11 41 00 80 00 00 00 85",
+                ReadinessDecodeError::MultipleResponses {
+                    refusals: vec![(source, 0x78)],
+                    positives: vec![peer],
+                },
+                DiagnosticSessionFailure::MultipleMode01Responses {
+                    pid: 1,
+                    refusals: [(source, 0x78)].into(),
+                    positives: [peer].into(),
+                },
+            ),
+        ] {
+            let (mut session, state) = session_with_fake();
+            session.connect(target_for(0)).unwrap();
+            complete_connect(&mut session, &state);
+            session.probe().unwrap();
+            let snapshot = CapabilitySnapshot::from_offline_automatic_probe("A3", raw).unwrap();
+            complete(
+                &state,
+                last_sequence(&state),
+                DiagnosticResult::Probe(Ok(snapshot)),
+            );
+            assert!(session.poll());
+            session.read_readiness().unwrap();
+            complete(
+                &state,
+                last_sequence(&state),
+                DiagnosticResult::Readiness(Err(NativeReadError::LegacyReadiness(pending))),
+            );
+            assert!(session.poll());
+            assert!(session.readiness_read().is_none());
+            assert!(matches!(
+                state.borrow().requests[3].1,
+                DiagnosticRequest::Disconnect
+            ));
+            complete(
+                &state,
+                last_sequence(&state),
+                DiagnosticResult::Disconnected,
+            );
+            assert!(session.poll());
+            assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
+            assert_eq!(session.failure(), Some(expected));
+            assert_eq!(state.borrow().requests.len(), 4);
+        }
     }
 
     #[test]

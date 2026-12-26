@@ -644,3 +644,73 @@ fn legacy_readiness_cancellation_prevents_dispatch() {
     ));
     assert_eq!(writes(), START);
 }
+
+#[test]
+fn legacy_readiness_valid_refusals_do_not_erase_peer_responses() {
+    let both = b"48 6B 10 7F 01 78 BB\r48 6B 11 7F 01 12 56\r>";
+    let mixed = b"48 6B 11 41 01 00 00 00 00 06\r48 6B 10 7F 01 78 BB\r>";
+    for raw in [both.as_slice(), mixed.as_slice()] {
+        let mut adapter = NativeAdapter::new();
+        let writes = adapter.obd.attach_scripted_port(&[READY_TWO, A3, raw, A3]);
+        adapter.probe_capabilities().unwrap();
+        let error = adapter.read_readiness().unwrap_err();
+        let peer = EcuSource::Legacy(0x11);
+        let (expected, positive) = if raw == both {
+            (vec![(SOURCE, 0x78), (peer, 0x12)], vec![])
+        } else {
+            (vec![(SOURCE, 0x78)], vec![peer])
+        };
+        assert!(matches!(error,
+            NativeReadError::LegacyReadiness(ReadinessDecodeError::MultipleResponses{refusals,positives})
+            if refusals==expected && positives==positive));
+        assert_eq!(writes(), [START, b"0101\rAT DPN\r"].concat());
+    }
+}
+
+#[test]
+fn legacy_readiness_and_can_keep_multiple_responses_distinct() {
+    use crate::isotp::CanId;
+    use crate::readiness::decode_can_readiness_transaction as decode;
+    let first = CanId::Standard(0x7E8);
+    let second = CanId::Standard(0x7E9);
+    assert!(matches!(decode("7E8 03 7F 01 78\r7E9 03 7F 01 12"),
+        Err(ReadinessDecodeError::MultipleResponses{refusals, positives})
+        if refusals==[(first,0x78),(second,0x12)] && positives.is_empty()));
+    assert!(
+        matches!(decode("7E8 03 7F 01 78\r7E9 06 41 01 00 00 00 00"),
+        Err(ReadinessDecodeError::MultipleResponses{refusals, positives})
+        if refusals==[(first,0x78)] && positives==[EcuSource::Can11(0x7E9)])
+    );
+    assert!(
+        matches!(decode("7E8 03 7F 01 78\r7E9 06 41 02 00 00 00 00"),
+        Err(ReadinessDecodeError::UnexpectedPid{ecu, ..}) if ecu == second)
+    );
+}
+
+#[test]
+fn legacy_readiness_keeps_the_original_deadline_after_the_reply() {
+    for available in [0, 1] {
+        let mut adapter = NativeAdapter::new();
+        let writes =
+            adapter
+                .obd
+                .attach_scripted_port(&[READY, A3, b"48 6B 10 41 01 00 00 00 00 05\r>", A3]);
+        adapter.probe_capabilities().unwrap();
+        let step = std::cell::Cell::new(0);
+        let result = adapter.read_readiness_while(|| {
+            let at = step.get();
+            step.set(at + 1);
+            at < available
+        });
+        assert!(matches!(
+            result,
+            Err(NativeReadError::Transport(Error::ReplyDeadlineExceeded))
+        ));
+        let suffix: &[u8] = if available == 0 { b"" } else { b"0101\r" };
+        assert_eq!(writes(), [START, suffix].concat());
+        assert!(matches!(
+            adapter.read_readiness(),
+            Err(NativeReadError::ProbeRequired)
+        ));
+    }
+}

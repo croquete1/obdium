@@ -333,6 +333,13 @@ impl NativeAdapter {
     }
 
     pub(crate) fn read_readiness(&mut self) -> Result<ReadinessRead, NativeReadError> {
+        self.read_readiness_while(|| true)
+    }
+
+    pub(crate) fn read_readiness_while(
+        &mut self,
+        before_deadline: impl Fn() -> bool,
+    ) -> Result<ReadinessRead, NativeReadError> {
         let capabilities = self.current_capabilities()?;
         if capabilities.ecus.is_empty() {
             return Err(NativeReadError::ProbeRequired);
@@ -363,6 +370,7 @@ impl NativeAdapter {
                 &unsupported_sources,
                 |command| {
                     self.read_capabilities = None;
+                    check_budget(&before_deadline)?;
                     self.obd.send_command(&mut Command::new_pid(command))?;
                     self.obd.read_until(b'>')
                 },
@@ -384,14 +392,17 @@ impl NativeAdapter {
                     ..
                 }) | Err(NativeReadError::LegacyReadiness(
                     ReadinessDecodeError::NegativeResponse { .. }
+                        | ReadinessDecodeError::MultipleResponses { .. }
                 ))
             ) {
+                check_budget(&before_deadline).map_err(NativeReadError::Transport)?;
                 self.confirm_legacy_protocol(protocol, generation, automatic)?;
             }
             return result;
         }
 
         read_readiness(&supported_sources, &unsupported_sources, |command| {
+            check_budget(&before_deadline)?;
             self.obd.send_command(&mut Command::new_pid(command))?;
             self.obd
                 .get_at_response()?

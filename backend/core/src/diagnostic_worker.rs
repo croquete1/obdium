@@ -207,9 +207,9 @@ impl DiagnosticWorker {
                 DiagnosticRequest::ReadDtcs(service) => {
                     DiagnosticResult::Dtcs(adapter.read_can_dtcs(service))
                 }
-                DiagnosticRequest::ReadReadiness => {
-                    DiagnosticResult::Readiness(adapter.read_readiness())
-                }
+                DiagnosticRequest::ReadReadiness => DiagnosticResult::Readiness(
+                    adapter.read_readiness_while(|| Instant::now() < deadline),
+                ),
                 DiagnosticRequest::ReadVin => DiagnosticResult::Vin(adapter.read_can_vin()),
                 DiagnosticRequest::ReadCustomPid(definition) => {
                     DiagnosticResult::CustomPid(adapter.read_can_custom_pid(&definition))
