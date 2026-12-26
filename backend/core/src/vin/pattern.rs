@@ -478,6 +478,78 @@ mod vin_pattern_integrity_tests {
         }
     }
 
+    fn specification_with_key(element: i64, reversed: bool) -> VIN {
+        let vin = scoped_fixture(reversed);
+        vin.vspec_schema_id.set(50).unwrap();
+        let con = vin.vpic_connection().unwrap();
+        con.execute(
+            "CREATE TABLE VSpecSchemaPattern (Id INTEGER, SchemaId INTEGER);
+             INSERT INTO VSpecSchemaPattern VALUES (1,50), (2,50);
+             CREATE TABLE VehicleSpecPattern (Id INTEGER, VSpecSchemaPatternId INTEGER, IsKey INTEGER, ElementId INTEGER, AttributeId TEXT);
+             INSERT INTO VehicleSpecPattern VALUES (1,1,1,0,'A'), (2,2,1,0,'B'), (3,1,0,33,'5'), (4,2,0,33,'7');",
+        )
+        .unwrap();
+        for sql in [
+            "INSERT INTO Pattern VALUES (10,10,?,'12345','A')",
+            "UPDATE VehicleSpecPattern SET ElementId = ? WHERE IsKey = 1",
+        ] {
+            let mut statement = con.prepare(sql).unwrap();
+            statement.bind((1, element)).unwrap();
+            assert_eq!(statement.next().unwrap(), State::Done);
+        }
+        vin
+    }
+
+    #[test]
+    fn public_specification_keys_select_the_matching_equipment_only() {
+        for reversed in [false, true] {
+            for element in [4, 34, 60, 64, 66, 109, 110, 111, 112, 126] {
+                let mut vin = specification_with_key(element, reversed);
+                assert_eq!(vin.number_of_seats().unwrap(), 5);
+                let _ = vin.vspec_pattern_id.take();
+                vin.vpic_connection()
+                    .unwrap()
+                    .execute("UPDATE Pattern SET AttributeId = 'B' WHERE Id = 10")
+                    .unwrap();
+                assert_eq!(vin.number_of_seats().unwrap(), 7);
+                let _ = vin.vspec_pattern_id.take();
+                vin.vpic_connection()
+                    .unwrap()
+                    .execute("UPDATE VehicleSpecPattern SET AttributeId = 'B' WHERE IsKey = 1")
+                    .unwrap();
+                assert!(matches!(
+                    vin.number_of_seats(),
+                    Err(Error::AmbiguousVehicleDefinition)
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn missing_private_or_unrecognized_keys_never_imply_equipment() {
+        let vin = specification_with_key(34, false);
+        let con = vin.vpic_connection().unwrap();
+        con.execute("UPDATE Pattern SET AttributeId = 'C' WHERE Id = 10")
+            .unwrap();
+        assert!(matches!(
+            vin.number_of_seats(),
+            Err(Error::InvalidVSpecPatternId)
+        ));
+        con.execute("DELETE FROM Pattern WHERE Id = 10").unwrap();
+        assert!(matches!(
+            vin.number_of_seats(),
+            Err(Error::NoResultsFound(_))
+        ));
+        // The bundled catalogue marks element 97 private.
+        for element in [97, 65535, -1, 65540] {
+            let vin = specification_with_key(element, false);
+            assert!(matches!(
+                vin.number_of_seats(),
+                Err(Error::InvalidVSpecPatternId)
+            ));
+        }
+    }
+
     #[test]
     fn specification_candidates_require_every_key_and_unique_match() {
         for reversed in [false, true] {
