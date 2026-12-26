@@ -1,0 +1,185 @@
+import { ScrollView } from "std-widgets.slint";
+import { WorkbenchTheme } from "workbench-theme.slint";
+
+export global ChoiceLookup {
+    // One-based so an unbound callback cannot select the first item.
+    pure callback unique-position([string], string) -> int;
+}
+
+// Use the same selection path for the keyboard, pointer and accessibility API.
+export component ComboBox inherits FocusScope {
+    in property <[string]> model;
+    in-out property <int> current-index: 0;
+    out property <string> current-value: root.current-index >= 0 && root.current-index < root.model.length
+        ? root.model[root.current-index] : "";
+    callback selected(string);
+    private property <bool> available: root.enabled && root.model.length > 0;
+    private property <bool> expanded: menu.is-open;
+    private property <int> visible-rows: min(6, root.model.length);
+    private property <length> row-height: WorkbenchTheme.control-height;
+    private property <length> wheel-threshold: 2px;
+    private property <bool> highlighted: root.has-focus || root.expanded;
+
+    horizontal-stretch: 1;
+    vertical-stretch: 0;
+    min-width: 60px;
+    min-height: WorkbenchTheme.toolbar-height;
+    preferred-height: WorkbenchTheme.control-height;
+    accessible-role: combobox;
+    accessible-value: root.current-value;
+    accessible-enabled: root.available;
+    accessible-expandable: root.available;
+    accessible-expanded: root.expanded;
+    accessible-action-expand => { root.open(); }
+    accessible-action-set-value(value) => {
+        if root.available {
+            let position = ChoiceLookup.unique-position(root.model, value);
+            if position > 0 {
+                root.choose(position - 1, true);
+            }
+        }
+    }
+
+    function choose(index: int, dismiss: bool) {
+        if !root.available || index < 0 || index >= root.model.length { return; }
+        if dismiss && root.expanded { menu.close(); }
+        root.current-index = index;
+        root.selected(root.model[index]);
+    }
+
+    function step(direction: int) {
+        let next = min(root.model.length - 1, max(0, root.current-index + direction));
+        if next != root.current-index { root.choose(next, false); }
+    }
+
+    function open() {
+        if root.available && !root.expanded {
+            root.focus();
+            menu.show();
+        }
+    }
+
+    changed available => {
+        if !root.available && root.expanded { menu.close(); }
+    }
+
+    function handle-key(event: KeyEvent) -> EventResult {
+        if !root.available || event.modifiers.control || event.modifiers.meta { return reject; }
+        if event.text == Key.Escape && root.expanded {
+            menu.close();
+        } else if event.text == Key.Return || event.text == " " || (event.modifiers.alt && event.text == Key.DownArrow) {
+            if root.expanded { menu.close(); } else { root.open(); }
+        } else if event.text == Key.UpArrow {
+            root.step(-1);
+        } else if event.text == Key.DownArrow {
+            root.step(1);
+        } else if event.text == Key.Home {
+            root.choose(0, false);
+        } else if event.text == Key.End {
+            root.choose(root.model.length - 1, false);
+        } else {
+            return reject;
+        }
+        return accept;
+    }
+
+    key-pressed(event) => { return root.handle-key(event); }
+
+    Rectangle {
+        background: !root.available || trigger.has-hover ? WorkbenchTheme.panel : WorkbenchTheme.plot;
+        border-width: root.highlighted ? 2px : 1px;
+        border-color: root.highlighted ? WorkbenchTheme.accent : root.available ? WorkbenchTheme.chart-grid : WorkbenchTheme.border;
+        border-radius: 5px;
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 8px;
+            Text {
+                text: root.current-value;
+                color: WorkbenchTheme.foreground;
+                font-size: WorkbenchTheme.body-font-size;
+                overflow: elide;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+            Rectangle {
+                width: 12px;
+                if root.available : Path {
+                    width: 12px;
+                    height: 7px;
+                    y: (parent.height - self.height) / 2;
+                    stroke: WorkbenchTheme.accent;
+                    stroke-width: 1.5px;
+                    commands: "M 0 0 L 5 5 L 10 0";
+                }
+            }
+        }
+        trigger := TouchArea {
+            enabled: root.available;
+            clicked => { root.open(); }
+            scroll-event(event) => {
+                if !root.available || !root.has-focus || root.expanded
+                    || abs(event.delta-y) <= root.wheel-threshold { return reject; }
+                root.step(event.delta-y < 0px ? 1 : -1);
+                return accept;
+            }
+        }
+    }
+
+    menu := PopupWindow {
+        width: root.width;
+        height: root.visible-rows * root.row-height + 4px;
+        y: -2px;
+        close-policy: close-on-click-outside;
+        forward-focus: keys;
+        keys := FocusScope {
+            key-pressed(event) => { return root.handle-key(event); }
+            Rectangle {
+                border-color: WorkbenchTheme.accent;
+                border-width: 1px;
+                background: WorkbenchTheme.plot;
+                VerticalLayout {
+                    padding: 2px;
+                    ScrollView {
+                        content-y: -max(0, root.current-index + 1 - root.visible-rows) * root.row-height;
+                        VerticalLayout {
+                            for label[index] in root.model : Rectangle {
+                                height: root.row-height;
+                                property <bool> current: index == root.current-index;
+                                background: self.current || hit.has-hover ? WorkbenchTheme.panel : WorkbenchTheme.plot;
+                                accessible-role: list-item;
+                                accessible-label: label;
+                                accessible-enabled: root.available;
+                                accessible-item-selectable: true;
+                                accessible-item-selected: self.current;
+                                accessible-item-index: index;
+                                accessible-action-default => { root.choose(index, true); }
+                                Rectangle {
+                                    width: 3px;
+                                    visible: parent.current;
+                                    background: WorkbenchTheme.accent;
+                                }
+                                Text {
+                                    x: 10px;
+                                    width: max(0px, parent.width - 16px);
+                                    height: parent.height;
+                                    text: label;
+                                    font-size: WorkbenchTheme.body-font-size;
+                                    font-weight: parent.current ? 700 : 400;
+                                    color: WorkbenchTheme.foreground;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    accessible-role: none;
+                                }
+                                hit := TouchArea {
+                                    enabled: root.available;
+                                    clicked => { root.choose(index, true); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

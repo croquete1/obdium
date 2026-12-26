@@ -1,4 +1,5 @@
 mod catalogue_space;
+mod choice;
 mod console;
 mod diagnostic_view;
 mod display_preferences;
@@ -5676,6 +5677,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         runtime_paths.ensure_app_data_dir()?;
     }
     let ui = PreviewWindow::new()?;
+    ui.global::<ChoiceLookup>()
+        .on_unique_position(choice::unique_position);
     imported_connection::configure(&ui);
     ui.on_dtc_code_index(|code| dtc_code_index(&code));
     configure_measurements(&ui);
