@@ -88,7 +88,8 @@ class SlintResultPresentationTests(unittest.TestCase):
             self.assertIn(f"{predicate} WorkbenchResultCard {{", self.ui)
         self.assertIn("for trend in root.live-trends: WorkbenchResultCard {", self.ui)
         self.assertIn("if root.custom-pid-result-present : WorkbenchResultCard {", self.ui)
-        self.assertEqual(self.ui.count("WorkbenchResultCard {"), 24)
+        self.assertIn("for trend in root.recorded-history.charts : WorkbenchResultCard {", self.ui)
+        self.assertEqual(self.ui.count("WorkbenchResultCard {"), 25)
         self.assertIn("export component WorkbenchResultCard inherits Rectangle", self.theme)
         self.assertIn("@children", self.theme)
 
@@ -113,8 +114,27 @@ class SlintResultPresentationTests(unittest.TestCase):
         self.assertIn("accessible-live-region: polite;", manual)
         self.assertNotIn("root.read-vin()", manual)
 
+    def test_recorded_chart_keeps_response_text_and_accessible_measurements(self):
+        replay = self.ui.split("if root.recording-replay-available : VerticalBox {", 1)[1]
+        before, charts = replay.split("recorded-charts := VerticalLayout {", 1)
+        self.assertIn("visible: root.recording-replay-available && root.recorded-history.charts.length > 0;", charts)
+        self.assertIn("text: root.replay-row-text(row);", before)
+        self.assertIn("if root.recorded-history.anonymous : WorkbenchAlert {", before)
+        self.assertIn("if root.recorded-history.too-many-sources : WorkbenchAlert {", before)
+        self.assertIn("if root.recorded-history.conversion-failed : WorkbenchAlert {", before)
+        card = charts.split("for trend in root.recorded-history.charts : WorkbenchResultCard {", 1)[1]
+        card = card.split("if root.recording-replay-available && !root.recording-incomplete", 1)[0]
+        self.assertIn("text: root.recorded-trend-heading(trend);", card)
+        self.assertIn("text: root.recorded-trend-summary(trend);", card)
+        self.assertIn("commands: trend.commands;", card)
+        self.assertIn("compact: root.height < 640px;", card)
+        self.assertEqual(card.count("accessible-role: text;"), 3)
+        self.assertEqual(card.count("accessible-label: self.text;"), 3)
+        self.assertNotIn("root.read-live", card)
+
     def test_chart_is_bounded_and_preserves_summary(self):
-        self.assertIn("height: min(220px, max(144px, self.width * 0.4));", self.theme)
+        self.assertIn("height: min(root.compact ? 176px : 220px, max(144px, self.width * 0.4));", self.theme)
+        self.assertIn("in property <bool> compact: false;", self.theme)
         self.assertIn("text: root.live-trend-summary(trend);", self.ui)
         self.assertIn('text: @tr("Oldest");', self.ui)
         self.assertIn('text: @tr("Newest");', self.ui)

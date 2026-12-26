@@ -14,6 +14,7 @@ mod preferences;
 mod recorded_dtc;
 mod recorded_nrc;
 mod recorded_readiness;
+mod recorded_trends;
 mod recorded_vin;
 mod recording;
 mod replay_worker;
@@ -748,7 +749,7 @@ fn smoke_intake_replay() -> io::Result<ReplayRow> {
             }),
         }]),
     };
-    recording::replay_rows(pid, read)
+    recording::replay_rows(pid, &read)
         .map_err(io::Error::other)?
         .pop()
         .ok_or_else(|| io::Error::other("Missing recorded intake temperature"))
@@ -1609,7 +1610,7 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     ui.set_recording_response_index(replay_response_index(LivePid::EngineSpeed));
     ui.set_recording_replay_index(4);
     ui.set_recording_replay_rows(ModelRc::new(VecModel::from(
-        recording::replay_rows(LivePid::EngineSpeed, smoke_replay_read())
+        recording::replay_rows(LivePid::EngineSpeed, &smoke_replay_read())
             .map_err(io::Error::other)?,
     )));
     render_recording_summary(
@@ -4298,6 +4299,7 @@ fn render_recording_summary(
     summary: Option<RecordingSummary>,
     status: UiStatus,
 ) {
+    ui.set_recorded_history(RecordedHistory::default());
     recorded_dtc::clear(ui);
     recorded_readiness::clear(ui);
     recorded_vin::clear(ui);
@@ -4331,6 +4333,7 @@ fn render_recording_summary(
 }
 
 fn clear_replay_selection(ui: &PreviewWindow) {
+    ui.set_recorded_history(RecordedHistory::default());
     ui.set_recorded_dtc_code(Default::default());
     ui.set_recorded_dtc_selection(0);
     ui.set_recording_code(Default::default());
@@ -4645,6 +4648,8 @@ fn render_replay_event(
     ui: &PreviewWindow,
     event: ReplayEvent,
     imported_entries: &RefCell<Option<recording::Entries>>,
+    history: &mut recorded_trends::History,
+    preferences: UnitPreferences,
 ) {
     match event {
         ReplayEvent::Ready(Ok(replay_worker::LoadedReplay {
@@ -4676,7 +4681,9 @@ fn render_replay_event(
         ReplayEvent::Response { pid, result } => {
             ui.set_recording_replay_pending(false);
             ui.set_recording_response_index(replay_response_index(pid));
-            match result.and_then(|read| recording::replay_rows(pid, read)) {
+            let response = history.receive(pid, result);
+            ui.set_recorded_history(history.display(pid, preferences));
+            match response {
                 Ok(rows) => {
                     ui.set_recording_replay_rows(ModelRc::new(VecModel::from(rows)));
                     ui.set_recording_replay_status_key(UiStatus::RecordingReplayResponse);
@@ -6032,6 +6039,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
 
         ui.set_recording_replay_pending(true);
+        ui.set_recorded_history(RecordedHistory::default());
         ui.set_recording_replay_rows(ModelRc::default());
         ui.set_recording_response_index(replay_response_index(pid));
         ui.set_recording_replay_status_key(UiStatus::RecordingReplayReading);
@@ -6056,6 +6064,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let entries: Vec<recording::RecordingEntry> = serde_json::from_str(
             r#"[{"request":"020200","request_type":"Arbitrary","response":"7E8 05 42 02 00 03 00\r7E9 03 7F 02 78"},{"request":"0600","request_type":"Arbitrary","response":"NO DATA"}]"#,
         )?;
+        let mut history = recorded_trends::History::default();
         let summary = RecordingSummary {
             entry_count: 2,
             non_empty_response_count: 2,
@@ -6068,6 +6077,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Some(entries.into()),
             ))),
             &imported_entries,
+            &mut history,
+            UnitPreferences::default(),
         );
         if !ui.get_recording_replay_available()
             || ui.get_monitor_index_text() != "#2 0600"
@@ -6098,7 +6109,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         verify_recorded_pending(&ui)?;
         recorded_nrc::verify_window(&ui)?;
         ui.set_recording_replay_rows(ModelRc::new(VecModel::from(
-            recording::replay_rows(LivePid::EngineSpeed, smoke_replay_read())
+            recording::replay_rows(LivePid::EngineSpeed, &smoke_replay_read())
                 .map_err(io::Error::other)?,
         )));
         ui.set_recording_replay_pending(true);
@@ -6109,6 +6120,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 result: Err(ReplayError::AdapterFailure(AdapterFailureKind::BufferFull)),
             },
             &imported_entries,
+            &mut history,
+            UnitPreferences::default(),
         );
         for (language, message) in [
             (
@@ -6140,11 +6153,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 result: Ok(smoke_replay_read()),
             },
             &imported_entries,
+            &mut history,
+            UnitPreferences::default(),
         );
+        recorded_trends::verify_window(&ui)?;
         verify_dtc_code_selection(&ui)?;
         verify_recording_code_selection(&ui)?;
         ui.set_recording_replay_pending(true);
-        render_replay_event(&ui, ReplayEvent::Unavailable, &imported_entries);
+        render_replay_event(
+            &ui,
+            ReplayEvent::Unavailable,
+            &imported_entries,
+            &mut history,
+            UnitPreferences::default(),
+        );
         if ui.get_recorded_dtc_selection() != 0
             || !ui.get_recorded_dtc_code().is_empty()
             || ui.get_recording_replay_index() != 0
@@ -6155,6 +6177,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if ui.get_recording_replay_available()
             || ui.get_recording_replay_pending()
             || ui.get_recording_replay_rows().row_count() != 0
+            || ui.get_recorded_history().charts.row_count() != 0
             || ui.get_recorded_vin_rows().row_count() != 0
             || !ui.get_recorded_vin_message().is_empty()
             || ui.get_recorded_readiness_rows().row_count() != 0
@@ -6171,7 +6194,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .into());
         }
         ui.set_recording_replay_rows(ModelRc::new(VecModel::from(
-            recording::replay_rows(LivePid::EngineSpeed, smoke_replay_read())
+            recording::replay_rows(LivePid::EngineSpeed, &smoke_replay_read())
                 .map_err(io::Error::other)?,
         )));
         ui.set_monitor_entry("1".into());
@@ -6868,7 +6891,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut replay_slot = timer_replay.borrow_mut();
             if let Some(replay) = replay_slot.as_mut() {
                 if let Some(event) = replay.poll() {
-                    render_replay_event(&ui, event, &imported_entries);
+                    render_replay_event(
+                        &ui,
+                        event,
+                        &imported_entries,
+                        &mut replay.trends,
+                        timer_unit_preferences.get(),
+                    );
                 }
                 ui.set_recording_import_available(!smoke && replay.can_replace());
             } else {
@@ -6944,6 +6973,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let scan_age_due = vehicle_scan.borrow().report().updated_at.is_some()
             && now.saturating_duration_since(last_scan_refresh) >= Duration::from_secs(1);
         let units_changed = timer_unit_preferences.take_changed();
+        if units_changed
+            && ui.get_recording_replay_available()
+            && ui.get_recording_replay_status_key() != UiStatus::RecordingReplayReading
+        {
+            if let (Some(replay), Some(pid)) = (
+                timer_replay.borrow().as_ref(),
+                replay_live_pid(ui.get_recording_response_index()),
+            ) {
+                ui.set_recorded_history(replay.trends.display(pid, timer_unit_preferences.get()));
+            }
+        }
         if scan_advanced
             || scan_age_due
             || (units_changed && vehicle_scan.borrow().report().updated_at.is_some())
