@@ -13,11 +13,13 @@ use crate::live_data::{
 };
 use crate::pid_collection::CollectionError;
 use crate::pid_support::{
-    parse_probed_can_replies, EcuPid00, EcuSource, Pid00Inventory, PidInventory,
+    parse_probed_can_replies, parse_probed_legacy_replies, EcuPid00, EcuSource, Pid00Inventory,
+    PidInventory,
 };
 use crate::protocol::{ObdProtocol, ProtocolSelection};
 use crate::readiness::{
-    decode_readiness_replies, ReadinessDecodeError, ReadinessRead, ReadinessReadStatus,
+    decode_legacy_readiness_replies, decode_readiness_replies, EcuReadiness, ReadinessDecodeError,
+    ReadinessRead, ReadinessReadStatus,
 };
 use crate::runtime_paths::RuntimePaths;
 use crate::vin_transaction::{decode_elm_vin_transaction, VinTransactionError};
@@ -60,6 +62,8 @@ pub enum NativeReadError {
     Live(#[from] LiveReadError),
     #[error("Readiness response failed validation: {0}")]
     Readiness(#[from] ReadinessDecodeError),
+    #[error("Readiness response failed validation: {0}")]
+    LegacyReadiness(#[from] ReadinessDecodeError<EcuSource>),
     #[error("VIN response failed validation: {0}")]
     Vin(#[from] VinTransactionError),
     #[error("custom PID response failed validation: {0}")]
@@ -266,6 +270,16 @@ impl NativeAdapter {
         if !matches!(result, Ok(_) | Err(LiveReadError::NegativeResponse { .. })) {
             return result.map_err(NativeReadError::Live);
         }
+        self.confirm_legacy_protocol(protocol, generation, automatic)?;
+        result.map_err(NativeReadError::Live)
+    }
+
+    fn confirm_legacy_protocol(
+        &mut self,
+        protocol: ObdProtocol,
+        generation: u64,
+        automatic: bool,
+    ) -> Result<(), NativeReadError> {
         let reported = self
             .obd
             .get_reported_protocol()
@@ -276,7 +290,7 @@ impl NativeAdapter {
         {
             return Err(NativeReadError::Transport(Error::InvalidResponse));
         }
-        result.map_err(NativeReadError::Live)
+        Ok(())
     }
 
     /// Read one supported standard measurement, preserving ECU provenance.
@@ -303,6 +317,11 @@ impl NativeAdapter {
         if capabilities.protocol.can_parameters().is_none() {
             return Err(NativeReadError::UnsupportedProtocol);
         }
+        self.read_readiness()
+    }
+
+    pub(crate) fn read_readiness(&mut self) -> Result<ReadinessRead, NativeReadError> {
+        let capabilities = self.current_capabilities()?;
         if capabilities.ecus.is_empty() {
             return Err(NativeReadError::ProbeRequired);
         }
@@ -321,6 +340,43 @@ impl NativeAdapter {
                     return Err(NativeReadError::ProbeRequired);
                 }
             }
+        }
+
+        let protocol = capabilities.protocol;
+        if protocol.can_parameters().is_none() {
+            let generation = capabilities.generation;
+            let automatic = self.obd.get_protocol_number() == 0;
+            let result = request_readiness(
+                &supported_sources,
+                &unsupported_sources,
+                |command| {
+                    self.read_capabilities = None;
+                    self.obd.send_command(&mut Command::new_pid(command))?;
+                    self.obd.read_until(b'>')
+                },
+                |raw, expected| {
+                    let replies = parse_probed_legacy_replies(
+                        protocol,
+                        raw,
+                        expected,
+                        |_| NativeReadError::Transport(Error::InvalidResponse),
+                        NativeReadError::UnexpectedSource,
+                    )?;
+                    Ok(decode_legacy_readiness_replies(replies)?)
+                },
+            );
+            if matches!(
+                result,
+                Ok(ReadinessRead {
+                    status: ReadinessReadStatus::Observed,
+                    ..
+                }) | Err(NativeReadError::LegacyReadiness(
+                    ReadinessDecodeError::NegativeResponse { .. }
+                ))
+            ) {
+                self.confirm_legacy_protocol(protocol, generation, automatic)?;
+            }
+            return result;
         }
 
         read_readiness(&supported_sources, &unsupported_sources, |command| {
@@ -403,6 +459,23 @@ fn read_readiness(
     unsupported_sources: &[EcuSource],
     request: impl FnOnce(&[u8; 4]) -> Result<String, Error>,
 ) -> Result<ReadinessRead, NativeReadError> {
+    request_readiness(expected, unsupported_sources, request, |raw, expected| {
+        let replies = parse_probed_can_replies(
+            raw,
+            expected,
+            |error| NativeReadError::Readiness(ReadinessDecodeError::Transport(error)),
+            NativeReadError::UnexpectedSource,
+        )?;
+        Ok(decode_readiness_replies(replies)?)
+    })
+}
+
+fn request_readiness(
+    expected: &[EcuSource],
+    unsupported_sources: &[EcuSource],
+    request: impl FnOnce(&[u8; 4]) -> Result<String, Error>,
+    decode: impl FnOnce(&str, &[EcuSource]) -> Result<Vec<EcuReadiness>, NativeReadError>,
+) -> Result<ReadinessRead, NativeReadError> {
     if expected.is_empty() {
         return Ok(ReadinessRead {
             status: ReadinessReadStatus::Unsupported,
@@ -422,13 +495,7 @@ fn read_readiness(
         });
     }
 
-    let can_replies = parse_probed_can_replies(
-        &raw,
-        expected,
-        |error| NativeReadError::Readiness(ReadinessDecodeError::Transport(error)),
-        NativeReadError::UnexpectedSource,
-    )?;
-    let replies = decode_readiness_replies(can_replies)?;
+    let replies = decode(&raw, expected)?;
     let missing_sources = expected
         .iter()
         .copied()

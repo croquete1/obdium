@@ -191,14 +191,13 @@ pub(crate) fn decode_legacy_read(
     if crate::response::is_explicit_no_data(raw) {
         return Err(LiveReadError::NoData);
     }
-    let frames = crate::protocol::parse_legacy_replies(protocol, raw)
-        .map_err(|_| LiveReadError::LegacyFraming)?;
-    for frame in &frames {
-        let source = EcuSource::Legacy(frame.source);
-        if !expected.contains(&source) {
-            return Err(LiveReadError::UnexpectedSource(source));
-        }
-    }
+    let frames = crate::pid_support::parse_probed_legacy_replies(
+        protocol,
+        raw,
+        expected,
+        |_| LiveReadError::LegacyFraming,
+        LiveReadError::UnexpectedSource,
+    )?;
     decode_readings(
         pid,
         expected,

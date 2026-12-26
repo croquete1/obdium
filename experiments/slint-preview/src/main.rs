@@ -1876,7 +1876,7 @@ fn verify_bundled_capability_translations(ui: &PreviewWindow) -> Result<(), io::
         || ui.get_native_capability_row_last().as_str()
             != "CAN 7EA: Velocidade do veículo — desconhecido"
         || ui.get_native_capability_row_penultimate().as_str()
-            != "A leitura de DTC, prontidão, VIN e PID personalizados requer CAN clássico."
+            != "A leitura de DTC, VIN e PID personalizados requer CAN clássico."
         || ui.get_native_capability_age_description().as_str()
             != "Conjunto de respostas concluído há 1 segundo"
         || ui.get_demo_capability_row_zero().as_str()
@@ -1922,7 +1922,7 @@ fn verify_bundled_capability_translations(ui: &PreviewWindow) -> Result<(), io::
             != "PID 00 · Protocol 6 · ISO 15765-4 CAN (11-bit ID, 500 kbit/s)"
         || ui.get_native_capability_row_last().as_str() != "CAN 7EA: Vehicle speed — unknown"
         || ui.get_native_capability_row_penultimate().as_str()
-            != "DTCs, readiness, VIN and custom PIDs require classic CAN."
+            != "DTCs, VIN and custom PIDs require classic CAN."
         || ui.get_native_capability_age_description().as_str()
             != "Response batch completed 1 second ago"
         || ui.get_demo_capability_row_zero().as_str()
@@ -2181,6 +2181,17 @@ fn verify_bundled_readiness_translations(ui: &PreviewWindow) -> Result<(), io::E
         ));
     }
 
+    let mut legacy = observed.clone();
+    legacy.replies[0].source = obdium::pid_support::EcuSource::Legacy(0x10);
+    legacy.missing_sources.clear();
+    legacy.unsupported_sources.clear();
+    set_native_readiness_read(ui, Some(&legacy), Some(now), now);
+    if ui.get_native_readiness_row_zero().as_str()
+        != "Protocolo antigo 10: MIL ATIVA; número de DTC comunicados: 2 · Bytes originais 41 01 82 01 01 00"
+    {
+        return Err(io::Error::other("PT-PT legacy readiness source mismatch"));
+    }
+
     let incomplete = ReadinessRead {
         status: ReadinessReadStatus::Observed,
         replies: obdium::readiness::decode_can_readiness_transaction("7E8 06 41 01 00 11 00 00")
@@ -2278,6 +2289,13 @@ fn verify_bundled_readiness_translations(ui: &PreviewWindow) -> Result<(), io::E
         return Err(io::Error::other(
             "English readiness translation smoke failed",
         ));
+    }
+
+    set_native_readiness_read(ui, Some(&legacy), Some(now), now);
+    if ui.get_native_readiness_row_zero().as_str()
+        != "Legacy 10: MIL ON; reported DTC count 2 · Raw bytes 41 01 82 01 01 00"
+    {
+        return Err(io::Error::other("English legacy readiness source mismatch"));
     }
 
     set_native_readiness_read(ui, None, None, now);
@@ -6933,6 +6951,46 @@ mod core_boundary_tests {
     }
 
     #[test]
+    fn legacy_readiness_console_only_dispatches_after_explicit_support() {
+        let (mut session, state, _) = new_failure_session();
+        let target =
+            ConnectionTarget::test_fixture_for(obdium::protocol::ProtocolSelection::Automatic)
+                .unwrap();
+        session.connect(target).unwrap();
+        queue_session_result(&state, DiagnosticResult::Connect(Ok(())));
+        assert!(session.poll());
+        assert!(!console::submit(&mut session, "0101").unwrap());
+        assert!(console::submit(&mut session, "0100").unwrap());
+        let inventory =
+            CapabilitySnapshot::from_offline_automatic_probe("A3", "48 6B 10 41 00 80 00 00 00 84")
+                .unwrap();
+        queue_session_result(&state, DiagnosticResult::Probe(Ok(inventory)));
+        assert!(session.poll());
+        assert!(session.can_read_readiness());
+        assert_eq!(state.borrow().submitted_requests, 2);
+        assert!(console::submit(&mut session, "0101").unwrap());
+        assert!(matches!(
+            state.borrow().last_request,
+            Some(DiagnosticRequest::ReadReadiness)
+        ));
+        let read = ReadinessRead {
+            status: ReadinessReadStatus::NoData,
+            replies: Vec::new(),
+            missing_sources: vec![obdium::pid_support::EcuSource::Legacy(0x10)],
+            unsupported_sources: Vec::new(),
+        };
+        queue_session_result(&state, DiagnosticResult::Readiness(Ok(read)));
+        assert!(session.poll());
+        assert_eq!(console::response_code(&session), "0101");
+        assert_eq!(
+            console::route(&session, "0101"),
+            Err(ConsoleGate::ProbeRequired)
+        );
+        assert!(!console::submit(&mut session, "0101").unwrap());
+        assert_eq!(state.borrow().submitted_requests, 3);
+    }
+
+    #[test]
     fn legacy_live_console_and_selector_follow_the_same_explicit_probe() {
         let (mut session, state, _) = new_failure_session();
         let target =
@@ -6958,7 +7016,12 @@ mod core_boundary_tests {
             console::route(&session, "0104"),
             Err(ConsoleGate::Unsupported)
         );
-        for code in ["03", "0902", "0101"] {
+        assert_eq!(
+            console::route(&session, "0101"),
+            Err(ConsoleGate::Unsupported)
+        );
+        assert!(!console::submit(&mut session, "0101").unwrap());
+        for code in ["03", "0902"] {
             assert_eq!(console::route(&session, code), Err(ConsoleGate::Protocol));
             assert!(!console::submit(&mut session, code).unwrap());
         }

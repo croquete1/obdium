@@ -498,7 +498,7 @@ mod tests {
         scan.start(&mut session, now).unwrap();
         assert!(session.poll());
         session.capabilities = Some(
-            CapabilitySnapshot::from_offline_automatic_probe("A3", "48 6B 10 41 00 00 18 00 00 1C")
+            CapabilitySnapshot::from_offline_automatic_probe("A3", "48 6B 10 41 00 80 18 00 00 9C")
                 .unwrap(),
         );
         assert!(scan.advance(&mut session, now));
@@ -509,6 +509,8 @@ mod tests {
         assert_eq!(scan.report().ecus, [EcuSource::Legacy(0x10)]);
         assert!(session.can_read_live(LivePid::VehicleSpeed));
         assert!(scan.report().live.is_empty());
+        assert!(session.can_read_readiness());
+        assert!(scan.report().readiness.is_none());
     }
 
     #[test]

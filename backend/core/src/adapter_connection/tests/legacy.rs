@@ -314,3 +314,258 @@ fn legacy_live_never_publishes_after_protocol_change_or_cancellation() {
     ));
     assert_eq!(writes(), START);
 }
+
+const READY: &[u8] = b"48 6B 10 41 00 80 00 00 00 84\r>";
+const READY_TWO: &[u8] = b"48 6B 10 41 00 80 00 00 00 84\r48 6B 11 41 00 80 00 00 00 85\r>";
+const READY_MIXED: &[u8] = b"48 6B 10 41 00 80 00 00 00 84\r48 6B 11 41 00 80 00 00 00 85\r48 6B 12 41 00 00 00 00 00 06\r>";
+
+#[test]
+fn legacy_readiness_dispatches_only_one_explicit_pid01_and_rechecks_protocol() {
+    for (number, probe, raw) in [
+        (
+            1,
+            "41 6B 10 41 00 80 00 00 00 A9",
+            "41 6B 10 41 01 82 01 01 00 27",
+        ),
+        (
+            2,
+            "48 6B 10 41 00 80 00 00 00 C3",
+            "48 6B 10 41 01 82 01 01 00 4D",
+        ),
+        (
+            3,
+            "48 6B 10 41 00 80 00 00 00 84",
+            "48 6B 10 41 01 82 01 01 00 89",
+        ),
+        (
+            4,
+            "86 F1 10 41 00 80 00 00 00 48",
+            "86 F1 10 41 01 82 01 01 00 4D",
+        ),
+        (
+            5,
+            "86 F1 10 41 00 80 00 00 00 48",
+            "86 F1 10 41 01 82 01 01 00 4D",
+        ),
+    ] {
+        for selected in [0, number] {
+            let report = format!("{}{number}\r>", if selected == 0 { "A" } else { "" });
+            let mut adapter = NativeAdapter::new();
+            let writes = adapter.obd.attach_scripted_protocol(
+                selected,
+                &[
+                    format!("{probe}\r>").as_bytes(),
+                    report.as_bytes(),
+                    format!("{raw}\r>").as_bytes(),
+                    report.as_bytes(),
+                ],
+            );
+            adapter.probe_capabilities().unwrap();
+            assert!(matches!(
+                adapter.read_can_readiness(),
+                Err(NativeReadError::UnsupportedProtocol)
+            ));
+            let read = adapter.read_readiness().unwrap();
+            assert_eq!(read.status, ReadinessReadStatus::Observed);
+            assert!(read.missing_sources.is_empty());
+            assert!(read.unsupported_sources.is_empty());
+            assert_eq!(read.replies.len(), 1);
+            let ecu = &read.replies[0];
+            assert_eq!(ecu.source, SOURCE);
+            assert_eq!(ecu.raw_payload, [0x41, 1, 0x82, 1, 1, 0]);
+            assert!(ecu.mil_on);
+            assert_eq!(ecu.reported_dtc_count, 2);
+            assert_eq!(ecu.monitors[10].name, "Catalyst");
+            assert_eq!(
+                ecu.monitors[10].completeness,
+                crate::readiness::MonitorCompleteness::Complete
+            );
+            assert!(matches!(
+                adapter.read_readiness(),
+                Err(NativeReadError::ProbeRequired)
+            ));
+            assert_eq!(
+                writes(),
+                format!("ATZ\rATE0\rATL0\rATH1\rATSP{selected}\r0100\rAT DPN\r0101\rAT DPN\r")
+                    .as_bytes()
+            );
+        }
+    }
+}
+
+#[test]
+fn legacy_readiness_distinguishes_unsupported_missing_and_no_data_from_zero() {
+    let mut adapter = NativeAdapter::new();
+    let writes = adapter.obd.attach_scripted_port(&[ISO, A3]);
+    adapter.probe_capabilities().unwrap();
+    let unsupported = adapter.read_readiness().unwrap();
+    assert_eq!(unsupported.status, ReadinessReadStatus::Unsupported);
+    assert_eq!(unsupported.unsupported_sources, [SOURCE]);
+    assert!(unsupported.replies.is_empty());
+    assert_eq!(writes(), START);
+
+    for empty in [true, false] {
+        let reply: &[u8] = if empty {
+            b"NO DATA\r>"
+        } else {
+            b"48 6B 10 41 01 00 00 00 00 05\r>"
+        };
+        let mut adapter = NativeAdapter::new();
+        let writes = adapter
+            .obd
+            .attach_scripted_port(&[READY_MIXED, A3, reply, A3]);
+        adapter.probe_capabilities().unwrap();
+        let read = adapter.read_readiness().unwrap();
+        assert_eq!(read.unsupported_sources, [EcuSource::Legacy(0x12)]);
+        if empty {
+            assert_eq!(read.status, ReadinessReadStatus::NoData);
+            assert!(read.replies.is_empty());
+            assert_eq!(read.missing_sources, [SOURCE, EcuSource::Legacy(0x11)]);
+            assert_eq!(writes(), [START, b"0101\r"].concat());
+        } else {
+            assert_eq!(read.status, ReadinessReadStatus::Observed);
+            assert_eq!(read.missing_sources, [EcuSource::Legacy(0x11)]);
+            assert_eq!(read.replies.len(), 1);
+            assert_eq!(read.replies[0].source, SOURCE);
+            assert_eq!(read.replies[0].reported_dtc_count, 0);
+            assert!(!read.replies[0].mil_on);
+            assert_eq!(writes(), [START, b"0101\rAT DPN\r"].concat());
+        }
+        assert!(matches!(
+            adapter.read_readiness(),
+            Err(NativeReadError::ProbeRequired)
+        ));
+    }
+}
+
+#[test]
+fn legacy_readiness_keeps_reserved_bits_unknown_and_ignition_profiles_separate() {
+    use crate::readiness::{MonitorAvailability, MonitorCompleteness};
+    let mut adapter = NativeAdapter::new();
+    let writes = adapter.obd.attach_scripted_port(&[
+        READY_TWO,
+        A3,
+        b"48 6B 10 41 01 00 00 10 10 25\r48 6B 11 41 01 00 08 50 40 9E\r>",
+        A3,
+    ]);
+    adapter.probe_capabilities().unwrap();
+    let read = adapter.read_readiness().unwrap();
+    assert!(read.missing_sources.is_empty());
+    assert_eq!(read.replies.len(), 2);
+    let spark = &read.replies[0];
+    assert_eq!(spark.source, SOURCE);
+    assert_eq!(spark.raw_payload, [0x41, 1, 0, 0, 0x10, 0x10]);
+    assert_eq!(spark.monitors[6].availability, MonitorAvailability::Unknown);
+    assert_eq!(spark.monitors[6].completeness, MonitorCompleteness::Unknown);
+    assert_eq!(spark.monitors[6].name, "Reserved");
+    let diesel = &read.replies[1];
+    assert_eq!(diesel.source, EcuSource::Legacy(0x11));
+    assert_eq!(diesel.monitors[4].name, "PM filter monitoring");
+    assert_eq!(
+        diesel.monitors[4].completeness,
+        MonitorCompleteness::Incomplete
+    );
+    assert_eq!(
+        diesel.monitors[6].availability,
+        MonitorAvailability::Unknown
+    );
+    assert_eq!(
+        diesel.monitors[8].availability,
+        MonitorAvailability::Unknown
+    );
+    assert_eq!(writes(), [START, b"0101\rAT DPN\r"].concat());
+}
+
+#[test]
+fn legacy_readiness_validates_all_sources_and_payloads_even_after_a_refusal() {
+    for invalid in [
+        "48 6B 10 41 01 00 00 00 00 04", // checksum
+        "48 6B 10 41 01 41 46",          // truncated
+        "48 6B 10 7F 02 78 BC",          // unrelated NRC
+        "48 6B 10 41 02 00 00 00 00 06",
+        "48 6B 10 41 01 00 00 00 00 05\r48 6B 10 41 01 00 00 00 00 05",
+        "48 6B 10 7F 01 78 BB\r48 6B 11 41 02 00 00 00 00 07",
+        "48 6B 10 7F 01 78 BB\r48 6B 12 41 01 00 00 00 00 07",
+    ] {
+        let mut adapter = NativeAdapter::new();
+        let writes = adapter.obd.attach_scripted_port(&[
+            READY_MIXED,
+            A3,
+            format!("{invalid}\r>").as_bytes(),
+            A3,
+        ]);
+        adapter.probe_capabilities().unwrap();
+        let error = adapter.read_readiness().unwrap_err();
+        assert!(
+            matches!(
+                error,
+                NativeReadError::Transport(Error::InvalidResponse)
+                    | NativeReadError::LegacyReadiness(
+                        ReadinessDecodeError::UnexpectedService { .. }
+                            | ReadinessDecodeError::InvalidLength { .. }
+                            | ReadinessDecodeError::UnexpectedPid { .. }
+                    )
+                    | NativeReadError::UnexpectedSource(EcuSource::Legacy(0x12))
+            ),
+            "{invalid}: {error:?}"
+        );
+        assert_eq!(writes(), [START, b"0101\r"].concat());
+    }
+}
+
+#[test]
+fn legacy_readiness_attributes_pending_only_after_protocol_confirmation() {
+    for after in ["A4", "A5", "4", "A6"] {
+        let mut adapter = NativeAdapter::new();
+        let writes = adapter.obd.attach_scripted_port(&[
+            b"86 F1 10 41 00 80 00 00 00 48\r>",
+            b"A4\r>",
+            b"83 F1 10 7F 01 78 7C\r>",
+            format!("{after}\r>").as_bytes(),
+        ]);
+        adapter.probe_capabilities().unwrap();
+        let error = adapter.read_readiness().unwrap_err();
+        if after == "A4" {
+            assert!(matches!(
+                error,
+                NativeReadError::LegacyReadiness(ReadinessDecodeError::NegativeResponse {
+                    ecu: SOURCE,
+                    code: 0x78
+                })
+            ));
+        } else {
+            assert!(matches!(
+                error,
+                NativeReadError::Transport(Error::InvalidResponse)
+            ));
+        }
+        assert_eq!(writes(), [START, b"0101\rAT DPN\r"].concat());
+    }
+    let mut adapter = NativeAdapter::new();
+    let writes = adapter.obd.attach_scripted_port(&[
+        READY,
+        A3,
+        b"48 6B 10 41 01 00 00 00 00 05\r>",
+        b"A2\r>",
+    ]);
+    adapter.probe_capabilities().unwrap();
+    assert!(matches!(
+        adapter.read_readiness(),
+        Err(NativeReadError::Transport(Error::InvalidResponse))
+    ));
+    assert_eq!(writes(), [START, b"0101\rAT DPN\r"].concat());
+}
+
+#[test]
+fn legacy_readiness_cancellation_prevents_dispatch() {
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let mut adapter = NativeAdapter::with_shutdown(Arc::clone(&shutdown));
+    let writes = adapter.obd.attach_scripted_port(&[READY, A3]);
+    adapter.probe_capabilities().unwrap();
+    shutdown.store(true, std::sync::atomic::Ordering::Release);
+    assert!(matches!(
+        adapter.read_readiness(),
+        Err(NativeReadError::Transport(Error::Cancelled))
+    ));
+    assert_eq!(writes(), START);
+}
