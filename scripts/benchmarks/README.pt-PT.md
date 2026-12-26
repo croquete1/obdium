@@ -1,0 +1,68 @@
+# F22.08 · Arranque offline em Linux
+
+[English](README.md) · [#416](https://github.com/croquete1/obdium/issues/416) · [ADR-001](../../docs/decisions/ADR-001-slint-migration.md)
+
+Em 26 de dezembro de 2026, com a base vPIC já instalada, a mediana até abrir as Definições foi de 164 ms no Slint e 1 177 ms no Tauri. Os resultados dizem respeito a este ambiente virtual, com um ecrã X11 privado, sem rede nem adaptadores. A comparação no Windows e a medição da atualização de gráficos continuam em aberto.
+
+## Resultados
+
+Cada célula mostra a mediana de cinco execuções e o intervalo entre o mínimo e o máximo.
+
+| Perfil | Aplicação | Janela (ms) | Definições (ms) | CPU inicial (s) | RSS (MiB) | CPU em repouso (%) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Vazio | Slint | 59,56 (59,01–59,65) | 164,81 (137,97–171,12) | 0,09 (0,09–0,10) | 42,13 (41,29–42,48) | 0,00 (0,00–0,20) |
+| Vazio | Tauri | 87,94 (87,17–126,60) | 1077,04 (1013,79–1237,52) | 15,27 (15,16–17,41) | 561,68 (560,84–561,99) | 0,20 (0,00–2,80) |
+| Preparado | Slint | 59,13 (58,73–63,79) | 163,53 (163,16–215,29) | 0,09 (0,09–0,11) | 42,03 (41,82–42,30) | 0,20 (0,20–0,40) |
+| Preparado | Tauri | 89,17 (87,47–206,27) | 1176,96 (1037,66–1420,59) | 2,43 (2,37–2,95) | 555,00 (554,24–556,19) | 0,00 (0,00–0,20) |
+
+Cada execução começa com uma pasta de utilizador descartável. O perfil preparado contém apenas a base vPIC verificada. O Tauri instala automaticamente a base num perfil vazio e verifica o ficheiro se já existir. O Slint espera por uma ação do utilizador. Esta diferença faz parte do custo inicial de CPU. A preparação do perfil, a verificação externa dos ficheiros e o encerramento ficam fora da medição. As caches do sistema podem estar quentes.
+
+## O que se mede
+
+- **Janela** conta o tempo desde o lançamento do processo até o X11 mostrar uma janela OBDium visível desse processo. A pesquisa é feita a cada 25 ms, acrescidos do tempo de consulta.
+- **Definições** conta o tempo desde o mesmo início até confirmar o efeito de uma única ativação pelo AT-SPI. O seletor de idioma do Slint ou o botão de exportação de preferências do Tauri tem de ficar visível e disponível. O ensaio não exporta dados. As duas árvores de acessibilidade têm custos de leitura diferentes.
+- **CPU inicial** soma o tempo de utilizador e de sistema até à amostra dos 15 s. Com dois processadores virtuais, a soma pode ultrapassar 15 s. **CPU em repouso** mede a diferença até aos 20 s em percentagem de um núcleo. Com 100 impulsos por segundo e uma janela de 5 s, a resolução é cerca de 0,2 pontos percentuais. Um valor de zero pode refletir esse limite.
+- **RSS** soma as páginas residentes aos 20 s, com 4 096 bytes por página neste sistema. O valor de [proc_pid_stat](https://man7.org/linux/man-pages/man5/proc_pid_stat.5.html) é aproximado. As páginas partilhadas podem contar várias vezes. A soma inclui o processo do Slint ou os três processos do Tauri, incluindo os dois do WebKit. Exclui o servidor gráfico, o observador e os processos que terminaram antes da primeira amostra.
+
+As 20 execuções tiveram êxito, sem recuperação de leituras AT-SPI. A primeira amostra ficou entre 15,0008 e 15,0017 s e o intervalo seguinte entre 4,9992 e 5,0001 s. Uma alteração do conjunto de processos entre as amostras invalida a medição. O identificador do processo é combinado com a hora de arranque no núcleo do sistema.
+
+## Reprodução
+
+Identidades da árvore, dos executáveis e da imagem local de teste. Os resumos dos executáveis são SHA-256.
+
+- [main a1c3f040](https://github.com/croquete1/obdium/commit/a1c3f040194fa6d1020e44a9ea30381de84342cf) · Git `fcb83174e30f6d596fdd85f497a2817791aafe94`
+- Slint `e6b83404a3d5a857f26cdffcbf925e5528b087ba959607e52bcb20676385ab1e`
+- Tauri `372f1ff6f3dfa0cee23c68fe3f48b353a721e5daee83ea8ae6871f56252ed2ab`
+- Docker `sha256:0cf1f0df0b8c91fb3874ba07bc2f6bcae2ead0619f3c53d07dce0fb44e65b492`
+- Ubuntu 24.04 x86-64 · Rust 1.100.0 · Python 3.12.3 · WebKitGTK 2.52.6 · AT-SPI 2.52.0 · Xvfb 21.1.12 · 1920 × 1200
+
+Usar duas compilações de produção da mesma árvore revista e uma pasta de compilação dedicada. A cache de dependências deve estar pronta. O Tauri precisa dos recursos da interface integrados. Manter a estrutura `target/release/data` com os quatro recursos de `backend/data`. Outra localização pode impedir o Tauri de encontrar a base. O ensaio recusa esse resultado.
+
+~~~sh
+export CARGO_TARGET_DIR="$PWD/target"
+cargo build --release --locked --offline --manifest-path backend/Cargo.toml --features custom-protocol
+cargo build --release --locked --offline --manifest-path experiments/slint-preview/Cargo.toml
+sha256sum "$CARGO_TARGET_DIR/release/obdium" "$CARGO_TARGET_DIR/release/obdium-slint-preview"
+~~~
+
+Na raiz da revisão que contém os ensaios, definir `CARGO_TARGET_DIR` para a pasta acima e `IMAGE` para a imagem local revista. A imagem deve conter as bibliotecas dos dois executáveis, Python 3.12, python3-gi, gir1.2-atspi-2.0, at-spi2-core, dbus, busctl, xvfb, xauth e xdotool. Não montar pastas pessoais, dispositivos nem sockets do computador. Definir `APP` como `slint` ou `tauri`, `PROFILE` como `empty` ou `prepared` e `SHA256` como o resumo esperado do executável escolhido.
+
+~~~sh
+docker run --pull=never --rm --init --network none --read-only \
+  --memory 5g --shm-size=256m --pids-limit 192 --cpus 2 --cap-drop ALL \
+  --security-opt no-new-privileges --tmpfs /tmp:rw,exec,nosuid,nodev,size=3300m \
+  --user 10001:10001 --entrypoint /usr/bin/timeout \
+  --mount "type=bind,source=$CARGO_TARGET_DIR/release,target=/bench/target/release,readonly" \
+  --mount "type=bind,source=$PWD/scripts,target=/probe,readonly" \
+  "${IMAGE:?}" --kill-after=5 80 bash -euc '
+    umask 077
+    mkdir /tmp/user /tmp/runtime-private
+    cd /tmp/user
+    exec env -i HOME=/tmp/user OBDIUM_PRIVATE_ATSPI_BUS=1 PATH=/usr/bin:/bin \
+      LC_ALL=C.UTF-8 XDG_RUNTIME_DIR=/tmp/runtime-private \
+      xvfb-run -a -s "-screen 0 1920x1200x24" dbus-run-session -- \
+      /usr/bin/python3 -B /probe/benchmarks/slint_startup_linux.py "$@"
+  ' measure "${APP:?}" "${PROFILE:?}" "${SHA256:?}"
+~~~
+
+Usar a linha JSON apenas se o processo terminar com código zero. Nas rondas 1, 3 e 5, correr primeiro Tauri e depois Slint com a base preparada, seguidos de Slint e Tauri com o perfil vazio. Nas rondas 2 e 4, inverter a ordem dos perfis, mantendo a ordem das aplicações por posição. Guardar os desvios e investigar qualquer recusa antes de iniciar uma nova série. Os testes determinísticos correm com `python3 -B -m unittest discover -s scripts/tests -p 'test_slint_startup_linux.py'`.
