@@ -21,6 +21,18 @@ impl RecordedRead {
     pub fn entry_count(&self) -> usize {
         self.entries
     }
+
+    /// Build a test delivery through the same bounded collector as a real probe.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn test_probe(response: &str, protocol: &str) -> Option<Self> {
+        let mut group = ReadCapture::default();
+        group.sent(&Command::new_pid(b"0100"));
+        group.received(response);
+        group.sent(&Command::new_at(b"AT DPN"));
+        group.received(protocol);
+        group.finish()
+    }
 }
 
 impl std::fmt::Debug for RecordedRead {

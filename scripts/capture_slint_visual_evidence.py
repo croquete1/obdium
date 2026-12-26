@@ -30,6 +30,8 @@ def cases():
             yield 2, appearance, language, *size, "closed", 1.0, "frame"
             yield 5, appearance, language, *size, "closed", 1.0, "recorded-chart"
             yield 6, appearance, language, *size, "open", 1.0, "imported"
+            for recording in ("capture-consent", "capture-active", "capture-unsaved"):
+                yield 6, appearance, language, *size, "open", 1.0, recording
             yield 3, appearance, language, *size, "open", 1.0, "catalogue"
             yield 3, appearance, language, *size, "open", 1.0, "catalogue-install"
 
