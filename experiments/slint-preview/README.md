@@ -108,8 +108,11 @@ source, extra messages after padding, invalid checksums and more than
 127 codes per ECU fail closed. For pending codes, 127 is an application
 resource limit. Without a pending count the result describes observed
 messages only. A silent ECU never supplies an invented zero. Negative
-responses withhold the live batch, keeping each responding negative
-source and its NRC. The selection and layout are based on the historical
+responses withhold the live batch. On CAN and non-CAN selections all
+peers are validated before reporting negative responses. The display
+identifies the positive sources and each source that returned an NRC.
+A response pending (NRC 78 hex) does not establish a final refusal.
+The selection and layout are based on the historical
 [SAE J1979 sections 6.3](https://www.autonerdz.com/yabbfiles/Attachments/1979v3.pdf#page=41)
 and [6.7](https://www.autonerdz.com/yabbfiles/Attachments/1979v3.pdf#page=56).
 

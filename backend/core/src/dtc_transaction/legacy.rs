@@ -97,20 +97,11 @@ pub(crate) fn decode_legacy_dtc_replies(
         });
         append_message(reply, payload, status)?;
     }
-    if refusals.len() > 1 {
-        return Err(Failure::MultipleNegativeResponses {
-            service: service.request_byte(),
-            replies: refusals.into_iter().collect(),
-        });
-    }
-    if let Some((ecu, code)) = refusals.into_iter().next() {
-        return Err(Failure::NegativeResponse {
-            ecu,
-            service: service.request_byte(),
-            code,
-        });
-    }
-    Ok(replies.into_values().collect())
+    super::finalize_replies(
+        service,
+        replies.into_values().collect(),
+        refusals.into_iter().collect(),
+    )
 }
 
 #[cfg(test)]

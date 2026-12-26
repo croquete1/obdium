@@ -1424,19 +1424,20 @@ fn verify_pending_response(
     };
     let (multiple, pending, mismatch) = match language {
         UiLanguage::English => (
-            "Service 0x07 · ECU 0x10 · NRC 0x12 / ECU 0x11 · NRC 0x11. No codes displayed. No automatic retry.",
-            "Service 0x07 · ECU 0x10 · NRC 0x78 / ECU 0x11 · NRC 0x11. NRC 0x78 means no final reply yet. No codes displayed. No automatic retry.",
+            "Service 0x07 · ECU 0x10 · NRC 0x12 / ECU 0x11 · NRC 0x11. No codes displayed. No automatic retry. Positive replies from ECU 0x12.",
+            "Service 0x07 · ECU 0x10 · NRC 0x78 / ECU 0x11 · NRC 0x11. NRC 0x78 means no final reply yet. No codes displayed. No automatic retry. Positive replies from ECU 0x12.",
             "Legacy 10: the 0101 count is missing or does not match 03. No codes displayed. Run a new probe.",
         ),
         UiLanguage::PortuguesePortugal => (
-            "Serviço 0x07 · ECU 0x10 · NRC 0x12 / ECU 0x11 · NRC 0x11. Os códigos não são apresentados. Não há nova tentativa automática.",
-            "Serviço 0x07 · ECU 0x10 · NRC 0x78 / ECU 0x11 · NRC 0x11. O NRC 0x78 indica que ainda não há resposta final. Os códigos não são apresentados. Não há nova tentativa automática.",
+            "Serviço 0x07 · ECU 0x10 · NRC 0x12 / ECU 0x11 · NRC 0x11. Os códigos não são apresentados. Não há nova tentativa automática. Respostas positivas de ECU 0x12.",
+            "Serviço 0x07 · ECU 0x10 · NRC 0x78 / ECU 0x11 · NRC 0x11. O NRC 0x78 indica que ainda não há resposta final. Os códigos não são apresentados. Não há nova tentativa automática. Respostas positivas de ECU 0x12.",
             "Protocolo antigo 10: falta a contagem de 0101 ou esta não corresponde a 03. Os códigos não são apresentados. Faça uma nova sondagem.",
         ),
     };
-    let refusals = |first| DiagnosticSessionFailure::MultipleDtcRefusals {
+    let refusals = |first| DiagnosticSessionFailure::MultipleDtcResponses {
         service: 7,
-        replies: [
+        positives: [EcuSource::Legacy(0x12)].into(),
+        refusals: [
             (EcuSource::Legacy(0x10), first),
             (EcuSource::Legacy(0x11), 0x11),
         ]
@@ -3456,6 +3457,15 @@ fn response_source(source: obdium::pid_support::EcuSource) -> String {
     }
 }
 
+fn positive_sources(positives: &[obdium::pid_support::EcuSource]) -> String {
+    positives
+        .iter()
+        .copied()
+        .map(response_source)
+        .collect::<Vec<_>>()
+        .join(" / ")
+}
+
 fn refusal_list(replies: &[(obdium::pid_support::EcuSource, u8)]) -> String {
     replies
         .iter()
@@ -3532,12 +3542,7 @@ fn native_failure_status(failure: DiagnosticSessionFailure) -> (UiStatus, String
         } => {
             expected_text = format!("01{pid:02X}");
             code_text = refusal_list(&refusals);
-            source_text = positives
-                .iter()
-                .copied()
-                .map(response_source)
-                .collect::<Vec<_>>()
-                .join(" / ");
+            source_text = positive_sources(&positives);
             if refusals
                 .iter()
                 .any(|(_, code)| *code == RESPONSE_PENDING_NRC)
@@ -3551,10 +3556,15 @@ fn native_failure_status(failure: DiagnosticSessionFailure) -> (UiStatus, String
             source_text = diagnostic_view::source_text(source);
             UiStatus::NativeCustomPidPending
         }
-        DiagnosticSessionFailure::MultipleDtcRefusals { service, replies } => {
+        DiagnosticSessionFailure::MultipleDtcResponses {
+            service,
+            refusals,
+            positives,
+        } => {
             expected_text = format!("0x{service:02X}");
-            code_text = refusal_list(&replies);
-            if replies
+            code_text = refusal_list(&refusals);
+            source_text = positive_sources(&positives);
+            if refusals
                 .iter()
                 .any(|(_, code)| *code == RESPONSE_PENDING_NRC)
             {
@@ -7185,16 +7195,18 @@ mod core_boundary_tests {
     #[test]
     fn legacy_dtcs_multiple_nrcs_remain_distinct_in_the_native_status() {
         use obdium::pid_support::EcuSource;
-        let failure = DiagnosticSessionFailure::MultipleDtcRefusals {
+        let failure = DiagnosticSessionFailure::MultipleDtcResponses {
             service: 7,
-            replies: [
+            positives: [EcuSource::Legacy(0x12)].into(),
+            refusals: [
                 (EcuSource::Legacy(0x10), 0x78),
                 (EcuSource::Legacy(0x11), 0x11),
             ]
             .into(),
         };
-        let (status, _, codes, service) = native_failure_status(failure);
+        let (status, sources, codes, service) = native_failure_status(failure);
         assert_eq!(status, UiStatus::NativeDtcMultiplePending);
+        assert_eq!(sources, "ECU 0x12");
         assert_eq!(codes, "ECU 0x10 · NRC 0x78 / ECU 0x11 · NRC 0x11");
         assert_eq!(service, "0x07");
     }

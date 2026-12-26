@@ -142,9 +142,10 @@ pub enum DiagnosticSessionFailure {
     CustomPidPending(EcuSource),
     InvalidPayload(EcuSource),
     DtcCountMismatch(EcuSource),
-    MultipleDtcRefusals {
+    MultipleDtcResponses {
         service: u8,
-        replies: std::sync::Arc<[(EcuSource, u8)]>,
+        refusals: std::sync::Arc<[(EcuSource, u8)]>,
+        positives: std::sync::Arc<[EcuSource]>,
     },
     InvalidResponse,
     ReplyPending,
@@ -1260,15 +1261,18 @@ fn submit_failure(error: SubmitError) -> DiagnosticSessionFailure {
 fn dtc_failure<S: Into<EcuSource>>(error: DtcTransactionError<S>) -> DiagnosticSessionFailure {
     match error {
         DtcTransactionError::Transport(_) => DiagnosticSessionFailure::TransportFailure,
-        DtcTransactionError::MultipleNegativeResponses { service, replies } => {
-            DiagnosticSessionFailure::MultipleDtcRefusals {
-                service,
-                replies: replies
-                    .into_iter()
-                    .map(|(ecu, code)| (ecu.into(), code))
-                    .collect(),
-            }
-        }
+        DtcTransactionError::MultipleResponses {
+            service,
+            refusals,
+            positives,
+        } => DiagnosticSessionFailure::MultipleDtcResponses {
+            service,
+            positives: positives.into_iter().map(Into::into).collect(),
+            refusals: refusals
+                .into_iter()
+                .map(|(ecu, code)| (ecu.into(), code))
+                .collect(),
+        },
         DtcTransactionError::UnexpectedService {
             ecu,
             expected,
@@ -2109,6 +2113,79 @@ mod tests {
         session.disconnect().unwrap();
         assert!(report.json().is_none());
         assert!(session.prepare_report(ReportKind::Readiness).is_none());
+    }
+
+    #[test]
+    fn legacy_dtcs_export_distinguishes_missing_sources_and_invalidates_on_mixed_failure() {
+        use super::report::ReportKind;
+        use crate::dtc_transaction::decode_legacy_dtc_replies;
+        use crate::protocol::LegacyReply;
+        let (mut session, state) = session_with_fake();
+        session.connect(target_for(0)).unwrap();
+        complete_connect(&mut session, &state);
+        let service = DtcService::Pending;
+        let request = |session: &mut DiagnosticSession| {
+            session.probe().unwrap();
+            let snapshot = CapabilitySnapshot::from_offline_automatic_probe(
+                "A3",
+                "48 6B 10 41 00 80 00 00 00 84\r48 6B 11 41 00 80 00 00 00 85",
+            )
+            .unwrap();
+            complete(
+                &state,
+                last_sequence(&state),
+                DiagnosticResult::Probe(Ok(snapshot)),
+            );
+            assert!(session.poll());
+            session.read_dtcs(service).unwrap();
+        };
+        let observed = || LegacyReply {
+            source: 0x10,
+            payload: vec![0x47, 0x03, 0, 0, 0, 0, 0],
+        };
+        request(&mut session);
+        complete(
+            &state,
+            last_sequence(&state),
+            DiagnosticResult::Dtcs(Ok(DtcRead {
+                service,
+                replies: decode_legacy_dtc_replies(vec![observed()], service).unwrap(),
+                missing_sources: vec![EcuSource::Legacy(0x11)],
+            })),
+        );
+        assert!(session.poll());
+        let report = session.prepare_report(ReportKind::Dtcs).unwrap();
+        let data: serde_json::Value = serde_json::from_slice(report.json().unwrap()).unwrap();
+        assert_eq!(
+            data["observation"],
+            serde_json::json!({
+                "kind":"dtcs", "service":"07", "category":"pending",
+                "replies":[{"source":{"kind":"legacy","identifier":16},"codes":["P0300"]}],
+                "missing_sources":[{"kind":"legacy","identifier":17}]
+            })
+        );
+        request(&mut session);
+        let refusal = LegacyReply {
+            source: 0x11,
+            payload: vec![0x7F, 0x07, 0x78],
+        };
+        let error = decode_legacy_dtc_replies(vec![refusal, observed()], service).unwrap_err();
+        complete(
+            &state,
+            last_sequence(&state),
+            DiagnosticResult::Dtcs(Err(NativeReadError::LegacyDtc(error))),
+        );
+        assert!(session.poll());
+        assert_eq!(
+            session.failure(),
+            Some(DiagnosticSessionFailure::MultipleDtcResponses {
+                service: 7,
+                refusals: [(EcuSource::Legacy(0x11), 0x78)].into(),
+                positives: [EcuSource::Legacy(0x10)].into(),
+            })
+        );
+        assert!(report.json().is_none());
+        assert!(session.prepare_report(ReportKind::Dtcs).is_none());
     }
 
     #[test]

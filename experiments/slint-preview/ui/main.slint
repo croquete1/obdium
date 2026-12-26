@@ -1946,10 +1946,10 @@ export component PreviewWindow inherits Window {
             return @tr("{} reported a pending Mode 22 response (NRC 0x78). No final reply was received.", source);
         }
         if (status == UiStatus.native-dtc-multiple-refusals) {
-            return @tr("Service {} · {}. No codes displayed. No automatic retry.", expected, code);
+            return @tr("Service {} · {}. No codes displayed. No automatic retry.", expected, code) + (source == "" ? "" : " " + @tr("Positive replies from {}.", source));
         }
         if (status == UiStatus.native-dtc-multiple-pending) {
-            return @tr("Service {} · {}. NRC 0x78 means no final reply yet. No codes displayed. No automatic retry.", expected, code);
+            return @tr("Service {} · {}. NRC 0x78 means no final reply yet. No codes displayed. No automatic retry.", expected, code) + (source == "" ? "" : " " + @tr("Positive replies from {}.", source));
         }
         if (status == UiStatus.native-dtc-count-mismatch) {
             return @tr("{}: the 0101 count is missing or does not match 03. No codes displayed. Run a new probe.", source);
