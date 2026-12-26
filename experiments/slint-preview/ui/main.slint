@@ -1766,7 +1766,8 @@ export component PreviewWindow inherits Window {
     }
 
     pure function core-status-text(status: UiStatus) -> string {
-        if (status == UiStatus.core-disconnected) {
+        // The startup probe belongs to a different OBD instance from the adapter session.
+        if (status == UiStatus.core-disconnected && !root.native-active) {
             return @tr("Core: initialized, disconnected");
         }
         if (status == UiStatus.core-unexpected-connected) {
@@ -2826,13 +2827,14 @@ export component PreviewWindow inherits Window {
                             font-size: 14px;
                             wrap: word-wrap;
                         }
-                        Text {
-                            visible: root.demo-active || !root.native-active;
+                        if root.demo-active || !root.native-active : Text {
                             text: root.demo-active ? @tr("SYNTHETIC DEMO — no vehicle connected") : @tr("DISCONNECTED — no vehicle connected");
                             wrap: word-wrap;
                         }
-                        Text {
+                        if root.core-status != "" : Text {
                             text: root.core-status;
+                            accessible-role: text;
+                            accessible-label: self.text;
                             wrap: word-wrap;
                         }
                         Button {
