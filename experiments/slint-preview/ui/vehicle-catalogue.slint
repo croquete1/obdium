@@ -1,4 +1,5 @@
 import { Button, CheckBox, ComboBox } from "std-widgets.slint";
+import { CatalogueClassifications } from "catalogue-classifications.slint";
 import { WorkbenchTheme, WorkbenchResultCard, WorkbenchFormField } from "workbench-theme.slint";
 
 export enum CatalogueAttribute {
@@ -226,6 +227,15 @@ export component VehicleCatalogue inherits VerticalLayout {
         if (row.problem == CatalogueProblem.unavailable) { return @tr("Could not read this field"); }
         if (root.original) { return row.raw; }
         if (row.decimal) { return root.format-number(row.raw); }
+        if (row.attribute == CatalogueAttribute.body-class) {
+            return CatalogueClassifications.body-style(row.raw);
+        }
+        if (row.attribute == CatalogueAttribute.plant-country) {
+            return CatalogueClassifications.plant-country(row.raw);
+        }
+        if (row.attribute == CatalogueAttribute.gross-weight-rating) {
+            return CatalogueClassifications.weight-rating(row.raw);
+        }
         if (root.equipment(row.attribute)) {
             if (row.raw == "Standard") { return @tr("Standard"); }
             if (row.raw == "Not Available") { return @tr("Not Available"); }

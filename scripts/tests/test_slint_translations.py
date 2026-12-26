@@ -104,6 +104,30 @@ class SlintTranslationTests(unittest.TestCase):
             with self.subTest(message=key):
                 self.assertIn("NO DATA", catalog[key])
 
+    def test_catalogue_weight_classes_preserve_units_limits_and_direction(self):
+        catalog = read_catalog(CATALOG_PATH)
+        classes = {
+            key: value for key, value in catalog.items()
+            if re.match(r"^Class [1-8][A-H]?: ", key)
+        }
+        expected = "1 2 3 4 5 6 7 8 1A 1B 1C 1D 2E 2F 2G 2H".split()
+        self.assertEqual(len(classes), len(expected))
+        self.assertEqual({key.split(":")[0][6:] for key in classes}, set(expected))
+        for source, target in classes.items():
+            with self.subTest(source=source):
+                code, limits = source.split(": ", 1)
+                self.assertTrue(target.startswith(f"Classe {code[6:]} \u00b7 "))
+                original = limits.replace(",", "")
+                translated = target.split(" \u00b7 ", 1)[1].replace("\u00a0", "")
+                self.assertEqual(
+                    re.findall(r"\d+|lb|kg", translated),
+                    re.findall(r"\d+|lb|kg", original),
+                )
+                for english, portuguese in (
+                    ("or less", "ou menos"), ("and above", "ou mais"), (" - ", " a ")
+                ):
+                    self.assertEqual(translated.count(portuguese), original.count(english))
+
     def test_dynamic_messages_are_included_in_the_catalog_check(self):
         sample = '@tr("Unexpected ECU {}; response rejected.", source)'
         self.assertEqual(TRANSLATED_STRING.findall(sample), ["Unexpected ECU {}; response rejected."])

@@ -2293,3 +2293,861 @@ msgstr "Todas as filas"
 
 msgid "Automatic transmission"
 msgstr "Caixa automática"
+
+msgid "Class 1: 6,000 lb or less (2,722 kg or less)"
+msgstr "Classe 1 · 6 000 lb ou menos (2 722 kg ou menos)"
+
+msgid "Class 2: 6,001 - 10,000 lb (2,722 - 4,536 kg)"
+msgstr "Classe 2 · 6 001 a 10 000 lb (2 722 a 4 536 kg)"
+
+msgid "Class 3: 10,001 - 14,000 lb (4,536 - 6,350 kg)"
+msgstr "Classe 3 · 10 001 a 14 000 lb (4 536 a 6 350 kg)"
+
+msgid "Class 4: 14,001 - 16,000 lb (6,350 - 7,258 kg)"
+msgstr "Classe 4 · 14 001 a 16 000 lb (6 350 a 7 258 kg)"
+
+msgid "Class 5: 16,001 - 19,500 lb (7,258 - 8,845 kg)"
+msgstr "Classe 5 · 16 001 a 19 500 lb (7 258 a 8 845 kg)"
+
+msgid "Class 6: 19,501 - 26,000 lb (8,845 - 11,794 kg)"
+msgstr "Classe 6 · 19 501 a 26 000 lb (8 845 a 11 794 kg)"
+
+msgid "Class 7: 26,001 - 33,000 lb (11,794 - 14,969 kg)"
+msgstr "Classe 7 · 26 001 a 33 000 lb (11 794 a 14 969 kg)"
+
+msgid "Class 8: 33,001 lb and above (14,969 kg and above)"
+msgstr "Classe 8 · 33 001 lb ou mais (14 969 kg ou mais)"
+
+msgid "Class 1A: 3,000 lb or less (1,360 kg or less)"
+msgstr "Classe 1A · 3 000 lb ou menos (1 360 kg ou menos)"
+
+msgid "Class 1B: 3,001 - 4,000 lb (1,360 - 1,814 kg)"
+msgstr "Classe 1B · 3 001 a 4 000 lb (1 360 a 1 814 kg)"
+
+msgid "Class 1C: 4,001 - 5,000 lb (1,814 - 2,268 kg)"
+msgstr "Classe 1C · 4 001 a 5 000 lb (1 814 a 2 268 kg)"
+
+msgid "Class 1D: 5,001 - 6,000 lb (2,268 - 2,722 kg)"
+msgstr "Classe 1D · 5 001 a 6 000 lb (2 268 a 2 722 kg)"
+
+msgid "Class 2E: 6,001 - 7,000 lb (2,722 - 3,175 kg)"
+msgstr "Classe 2E · 6 001 a 7 000 lb (2 722 a 3 175 kg)"
+
+msgid "Class 2F: 7,001 - 8,000 lb (3,175 - 3,629 kg)"
+msgstr "Classe 2F · 7 001 a 8 000 lb (3 175 a 3 629 kg)"
+
+msgid "Class 2G: 8,001 - 9,000 lb (3,629 - 4,082 kg)"
+msgstr "Classe 2G · 8 001 a 9 000 lb (3 629 a 4 082 kg)"
+
+msgid "Class 2H: 9,001 - 10,000 lb (4,082 - 4,536 kg)"
+msgstr "Classe 2H · 9 001 a 10 000 lb (4 082 a 4 536 kg)"
+
+msgid "Convertible/Cabriolet"
+msgstr "Descapotável ou cabriolé"
+
+msgid "Minivan"
+msgstr "Monovolume"
+
+msgid "Coupe"
+msgstr "Coupé"
+
+msgid "Low Speed Vehicle (LSV) / Neighborhood Electric Vehicle (NEV)"
+msgstr "Veículo de baixa velocidade (LSV) ou veículo elétrico de proximidade (NEV)"
+
+msgid "Hatchback/Liftback/Notchback"
+msgstr "Hatchback, liftback ou notchback"
+
+msgid "Motorcycle - Standard"
+msgstr "Motociclo convencional"
+
+msgid "Sport Utility Vehicle (SUV)/Multi-Purpose Vehicle (MPV)"
+msgstr "Veículo utilitário desportivo (SUV) ou polivalente (MPV)"
+
+msgid "Crossover Utility Vehicle (CUV)"
+msgstr "Veículo utilitário crossover (CUV)"
+
+msgid "Van"
+msgstr "Furgão"
+
+msgid "Roadster"
+msgstr "Roadster"
+
+msgid "Truck"
+msgstr "Camião"
+
+msgid "Motorcycle - Scooter"
+msgstr "Motociclo do tipo scooter"
+
+msgid "Sedan/Saloon"
+msgstr "Berlina"
+
+msgid "Wagon"
+msgstr "Carrinha familiar"
+
+msgid "Bus"
+msgstr "Autocarro"
+
+msgid "Pickup"
+msgstr "Pick-up"
+
+msgid "Trailer"
+msgstr "Reboque"
+
+msgid "Incomplete - Cutaway"
+msgstr "Veículo incompleto com cabina aberta atrás (cutaway)"
+
+msgid "Incomplete - Chassis Cab (Single Cab)"
+msgstr "Veículo incompleto com chassis e cabina simples"
+
+msgid "Incomplete - Glider"
+msgstr "Veículo incompleto do tipo glider"
+
+msgid "Incomplete"
+msgstr "Veículo incompleto"
+
+msgid "Truck-Tractor"
+msgstr "Trator de semirreboque"
+
+msgid "Incomplete - Stripped Chassis"
+msgstr "Veículo incompleto com chassis nu"
+
+msgid "Streetcar / Trolley"
+msgstr "Elétrico ou trólei"
+
+msgid "Off-road Vehicle - All Terrain Vehicle (ATV) (Motorcycle-style)"
+msgstr "Veículo todo-o-terreno (ATV) do tipo motociclo"
+
+msgid "Incomplete - Chassis Cab (Double Cab)"
+msgstr "Veículo incompleto com chassis e cabina dupla"
+
+msgid "Incomplete - School Bus Chassis"
+msgstr "Veículo incompleto com chassis de autocarro escolar"
+
+msgid "Incomplete - Commercial Bus Chassis"
+msgstr "Veículo incompleto com chassis de autocarro comercial"
+
+msgid "Bus - School Bus"
+msgstr "Autocarro escolar"
+
+msgid "Incomplete - Chassis Cab (Number of Cab Unknown)"
+msgstr "Veículo incompleto com chassis e cabina de configuração desconhecida"
+
+msgid "Incomplete - Transit Bus Chassis"
+msgstr "Veículo incompleto com chassis de autocarro urbano"
+
+msgid "Incomplete - Motor Coach Chassis"
+msgstr "Veículo incompleto com chassis de autocarro de turismo"
+
+msgid "Incomplete - Shuttle Bus Chassis"
+msgstr "Veículo incompleto com chassis de autocarro de ligação"
+
+msgid "Incomplete - Motor Home Chassis"
+msgstr "Veículo incompleto com chassis de autocaravana"
+
+msgid "Motorcycle - Sport"
+msgstr "Motociclo desportivo"
+
+msgid "Motorcycle - Touring / Sport Touring"
+msgstr "Motociclo de turismo ou turismo desportivo"
+
+msgid "Motorcycle - Cruiser"
+msgstr "Motociclo do tipo cruiser"
+
+msgid "Motorcycle - Three-Wheeled Motorcycle (2 Rear Wheels)"
+msgstr "Motociclo de três rodas com duas rodas traseiras"
+
+msgid "Off-road Vehicle - Dirt Bike / Off-Road"
+msgstr "Motociclo todo-o-terreno"
+
+msgid "Motorcycle - Dual Sport / Adventure / Supermoto / On/Off-road"
+msgstr "Motociclo de utilização mista, aventura ou supermoto"
+
+msgid "Off-road Vehicle - Enduro (Off-road long distance racing)"
+msgstr "Veículo todo-o-terreno de enduro (provas de longa distância)"
+
+msgid "Motorcycle - Small / Minibike"
+msgstr "Motociclo pequeno ou minimoto"
+
+msgid "Off-road Vehicle - Go Kart"
+msgstr "Kart todo-o-terreno"
+
+msgid "Motorcycle - Side Car"
+msgstr "Motociclo com carro lateral"
+
+msgid "Motorcycle - Custom"
+msgstr "Motociclo do tipo custom"
+
+msgid "Cargo Van"
+msgstr "Furgão de mercadorias"
+
+msgid "Off-road Vehicle - Snowmobile"
+msgstr "Mota de neve"
+
+msgid "Motorcycle - Street"
+msgstr "Motociclo de estrada"
+
+msgid "Motorcycle - Enclosed Three Wheeled or Enclosed Autocycle [1 Rear Wheel]"
+msgstr "Motociclo de três rodas ou autociclo fechado com uma roda traseira"
+
+msgid "Motorcycle - Unenclosed Three Wheeled or Open Autocycle [1 Rear Wheel]"
+msgstr "Motociclo de três rodas ou autociclo aberto com uma roda traseira"
+
+msgid "Motorcycle - Moped"
+msgstr "Ciclomotor"
+
+msgid "Off-road Vehicle - Multipurpose Off-Highway Utility Vehicle [MOHUV] or Recreational Off-Highway Vehicle [ROV]"
+msgstr "Veículo utilitário polivalente todo-o-terreno (MOHUV) ou veículo recreativo todo-o-terreno (ROV)"
+
+msgid "Incomplete - Bus Chassis"
+msgstr "Veículo incompleto com chassis de autocarro"
+
+msgid "Motorhome"
+msgstr "Autocaravana"
+
+msgid "Motorcycle - Cross Country"
+msgstr "Motociclo de corta-mato"
+
+msgid "Motorcycle - Underbone"
+msgstr "Motociclo com quadro rebaixado (underbone)"
+
+msgid "Step Van / Walk-in Van"
+msgstr "Furgão de distribuição com acesso a pé ao compartimento de carga"
+
+msgid "Incomplete - Commercial Chassis"
+msgstr "Veículo incompleto com chassis comercial"
+
+msgid "Off-road Vehicle - Motocross (Off-road short distance, closed track racing)"
+msgstr "Veículo de motocrosse (provas curtas em circuito fechado)"
+
+msgid "Motorcycle - Competition"
+msgstr "Motociclo de competição"
+
+msgid "Incomplete - Trailer Chassis"
+msgstr "Veículo incompleto com chassis de reboque"
+
+msgid "Limousine"
+msgstr "Limusina"
+
+msgid "Sport Utility Truck (SUT)"
+msgstr "Camião utilitário desportivo (SUT)"
+
+msgid "Off-road Vehicle - Golf Cart"
+msgstr "Carrinho de golfe todo-o-terreno"
+
+msgid "Motorcycle - Unknown Body Class"
+msgstr "Motociclo de tipo de carroçaria desconhecido"
+
+msgid "Off-road Vehicle - Farm Equipment"
+msgstr "Equipamento agrícola todo-o-terreno"
+
+msgid "Off-road Vehicle - Construction Equipment"
+msgstr "Equipamento de construção todo-o-terreno"
+
+msgid "Ambulance"
+msgstr "Ambulância"
+
+msgid "Street Sweeper"
+msgstr "Varredora de ruas"
+
+msgid "Fire Apparatus"
+msgstr "Veículo de combate a incêndios"
+
+msgid "Motorcycle - Three Wheeled, Unknown Enclosure or Autocycle, Unknown Enclosure"
+msgstr "Motociclo de três rodas ou autociclo sem indicação de carroçaria aberta ou fechada"
+
+msgid "AFGHANISTAN"
+msgstr "Afeganistão"
+
+msgid "ALBANIA"
+msgstr "Albânia"
+
+msgid "ALGERIA"
+msgstr "Argélia"
+
+msgid "ANDORRA"
+msgstr "Andorra"
+
+msgid "ANGOLA"
+msgstr "Angola"
+
+msgid "ANTIGUA AND  BARBUDA"
+msgstr "Antígua e Barbuda"
+
+msgid "ARGENTINA"
+msgstr "Argentina"
+
+msgid "ARMENIA"
+msgstr "Arménia"
+
+msgid "AUSTRALIA"
+msgstr "Austrália"
+
+msgid "AUSTRIA"
+msgstr "Áustria"
+
+msgid "AZERBAIJAN"
+msgstr "Azerbaijão"
+
+msgid "BAHAMAS"
+msgstr "Baamas"
+
+msgid "BAHRAIN"
+msgstr "Barém"
+
+msgid "BANGLADESH"
+msgstr "Bangladeche"
+
+msgid "BARBADOS"
+msgstr "Barbados"
+
+msgid "BELARUS"
+msgstr "Bielorrússia"
+
+msgid "BELGIUM"
+msgstr "Bélgica"
+
+msgid "BELIZE"
+msgstr "Belize"
+
+msgid "BENIN"
+msgstr "Benim"
+
+msgid "BHUTAN"
+msgstr "Butão"
+
+msgid "BOLIVIA"
+msgstr "Bolívia"
+
+msgid "BOSNIA AND HERZEGOVINA"
+msgstr "Bósnia e Herzegovina"
+
+msgid "BOTSWANA"
+msgstr "Botsuana"
+
+msgid "BRAZIL"
+msgstr "Brasil"
+
+msgid "BRUNEI"
+msgstr "Brunei"
+
+msgid "BULGARIA"
+msgstr "Bulgária"
+
+msgid "BURKINA FASO"
+msgstr "Burquina Faso"
+
+msgid "BURUNDI"
+msgstr "Burúndi"
+
+msgid "CABO VERDE"
+msgstr "Cabo Verde"
+
+msgid "CAMBODIA"
+msgstr "Camboja"
+
+msgid "CAMEROON"
+msgstr "Camarões"
+
+msgid "CANADA"
+msgstr "Canadá"
+
+msgid "CENTRAL  AFRICAN REPUBLIC"
+msgstr "República Centro-Africana"
+
+msgid "CHAD"
+msgstr "Chade"
+
+msgid "CHILE"
+msgstr "Chile"
+
+msgid "CHINA"
+msgstr "China"
+
+msgid "COLOMBIA"
+msgstr "Colômbia"
+
+msgid "COMOROS"
+msgstr "Comores"
+
+msgid "CONGO (BRAZZAVILLE)"
+msgstr "Congo (Brazzaville)"
+
+msgid "CONGO (KINSHASA)"
+msgstr "Congo (Quinxassa)"
+
+msgid "COSTA RICA"
+msgstr "Costa Rica"
+
+msgid "CROATIA"
+msgstr "Croácia"
+
+msgid "CUBA"
+msgstr "Cuba"
+
+msgid "CYPRUS"
+msgstr "Chipre"
+
+msgid "CZECH REPUBLIC"
+msgstr "República Checa"
+
+msgid "CÔTE D'IVOIRE"
+msgstr "Costa do Marfim"
+
+msgid "DENMARK"
+msgstr "Dinamarca"
+
+msgid "DJIBOUTI"
+msgstr "Jibuti"
+
+msgid "DOMINICA"
+msgstr "Domínica"
+
+msgid "DOMINICAN REPUBLIC"
+msgstr "República Dominicana"
+
+msgid "ECUADOR"
+msgstr "Equador"
+
+msgid "EGYPT"
+msgstr "Egito"
+
+msgid "EL SALVADOR"
+msgstr "Salvador"
+
+msgid "ENGLAND"
+msgstr "Inglaterra"
+
+msgid "EQUATORIAL GUINEA"
+msgstr "Guiné Equatorial"
+
+msgid "ERITREA"
+msgstr "Eritreia"
+
+msgid "ESTONIA"
+msgstr "Estónia"
+
+msgid "ESWATINI"
+msgstr "Essuatíni"
+
+msgid "ETHIOPIA"
+msgstr "Etiópia"
+
+msgid "FEDERATED STATES OF MICRONESIA"
+msgstr "Estados Federados da Micronésia"
+
+msgid "FIJI"
+msgstr "Fiji"
+
+msgid "FINLAND"
+msgstr "Finlândia"
+
+msgid "FRANCE"
+msgstr "França"
+
+msgid "GABON"
+msgstr "Gabão"
+
+msgid "GAMBIA"
+msgstr "Gâmbia"
+
+msgid "GEORGIA"
+msgstr "Geórgia"
+
+msgid "GERMANY"
+msgstr "Alemanha"
+
+msgid "GHANA"
+msgstr "Gana"
+
+msgid "GREECE"
+msgstr "Grécia"
+
+msgid "GRENADA"
+msgstr "Granada"
+
+msgid "GUATEMALA"
+msgstr "Guatemala"
+
+msgid "GUINEA-BISSAU"
+msgstr "Guiné-Bissau"
+
+msgid "GUYANA"
+msgstr "Guiana"
+
+msgid "HAITI"
+msgstr "Haiti"
+
+msgid "HONDURAS"
+msgstr "Honduras"
+
+msgid "HONG KONG"
+msgstr "Hong Kong"
+
+msgid "HUNGARY"
+msgstr "Hungria"
+
+msgid "ICELAND"
+msgstr "Islândia"
+
+msgid "INDIA"
+msgstr "Índia"
+
+msgid "INDONESIA"
+msgstr "Indonésia"
+
+msgid "IRAN"
+msgstr "Irão"
+
+msgid "IRAQ"
+msgstr "Iraque"
+
+msgid "IRELAND"
+msgstr "Irlanda"
+
+msgid "ISRAEL"
+msgstr "Israel"
+
+msgid "ITALY"
+msgstr "Itália"
+
+msgid "JAMAICA"
+msgstr "Jamaica"
+
+msgid "JAPAN"
+msgstr "Japão"
+
+msgid "JORDAN"
+msgstr "Jordânia"
+
+msgid "KAZAKHSTAN"
+msgstr "Cazaquistão"
+
+msgid "KENYA"
+msgstr "Quénia"
+
+msgid "KIRIBATI"
+msgstr "Quiribáti"
+
+msgid "KOSOVO"
+msgstr "Kosovo"
+
+msgid "KUWAIT"
+msgstr "Koweit"
+
+msgid "KYRGYZSTAN"
+msgstr "Quirguistão"
+
+msgid "LAOS"
+msgstr "Laos"
+
+msgid "LATVIA"
+msgstr "Letónia"
+
+msgid "LEBANON"
+msgstr "Líbano"
+
+msgid "LESOTHO"
+msgstr "Lesoto"
+
+msgid "LIBERIA"
+msgstr "Libéria"
+
+msgid "LIBYA"
+msgstr "Líbia"
+
+msgid "LIECHTENSTEIN"
+msgstr "Listenstaine"
+
+msgid "LITHUANIA"
+msgstr "Lituânia"
+
+msgid "LUXEMBOURG"
+msgstr "Luxemburgo"
+
+msgid "MADAGASCAR"
+msgstr "Madagáscar"
+
+msgid "MALAWI"
+msgstr "Maláui"
+
+msgid "MALAYSIA"
+msgstr "Malásia"
+
+msgid "MALDIVES"
+msgstr "Maldivas"
+
+msgid "MALI"
+msgstr "Mali"
+
+msgid "MALTA"
+msgstr "Malta"
+
+msgid "MARSHALL ISLANDS"
+msgstr "Ilhas Marshall"
+
+msgid "MAURITANIA"
+msgstr "Mauritânia"
+
+msgid "MAURITIUS"
+msgstr "Maurícia"
+
+msgid "MEXICO"
+msgstr "México"
+
+msgid "MOLDOVA"
+msgstr "Moldávia"
+
+msgid "MONACO"
+msgstr "Mónaco"
+
+msgid "MONGOLIA"
+msgstr "Mongólia"
+
+msgid "MONTENEGRO"
+msgstr "Montenegro"
+
+msgid "MOROCCO"
+msgstr "Marrocos"
+
+msgid "MOZAMBIQUE"
+msgstr "Moçambique"
+
+msgid "MYANMAR (BURMA)"
+msgstr "Mianmar (Birmânia)"
+
+msgid "NAMIBIA"
+msgstr "Namíbia"
+
+msgid "NAURU"
+msgstr "Nauru"
+
+msgid "NEPAL"
+msgstr "Nepal"
+
+msgid "NETHERLANDS"
+msgstr "Países Baixos"
+
+msgid "NEW ZEALAND"
+msgstr "Nova Zelândia"
+
+msgid "NICARAGUA"
+msgstr "Nicarágua"
+
+msgid "NIGER"
+msgstr "Níger"
+
+msgid "NIGERIA"
+msgstr "Nigéria"
+
+msgid "NORTH KOREA"
+msgstr "Coreia do Norte"
+
+msgid "NORTH MACEDONIA"
+msgstr "Macedónia do Norte"
+
+msgid "NORWAY"
+msgstr "Noruega"
+
+msgid "OMAN"
+msgstr "Omã"
+
+msgid "PAKISTAN"
+msgstr "Paquistão"
+
+msgid "PALAU"
+msgstr "Palau"
+
+msgid "PALESTINE"
+msgstr "Palestina"
+
+msgid "PANAMA"
+msgstr "Panamá"
+
+msgid "PAPUA NEW GUINEA"
+msgstr "Papua-Nova Guiné"
+
+msgid "PARAGUAY"
+msgstr "Paraguai"
+
+msgid "PERU"
+msgstr "Peru"
+
+msgid "PHILIPPINES"
+msgstr "Filipinas"
+
+msgid "POLAND"
+msgstr "Polónia"
+
+msgid "PORTUGAL"
+msgstr "Portugal"
+
+msgid "PUERTO RICO"
+msgstr "Porto Rico"
+
+msgid "QATAR"
+msgstr "Catar"
+
+msgid "ROMANIA"
+msgstr "Roménia"
+
+msgid "RUSSIA"
+msgstr "Rússia"
+
+msgid "RWANDA"
+msgstr "Ruanda"
+
+msgid "SAINT KITTS AND NEVIS"
+msgstr "São Cristóvão e Neves"
+
+msgid "SAINT LUCIA"
+msgstr "Santa Lúcia"
+
+msgid "SAINT VINCENT AND  THE GRENADINES"
+msgstr "São Vicente e Granadinas"
+
+msgid "SAMOA"
+msgstr "Samoa"
+
+msgid "SAN MARINO"
+msgstr "São Marinho"
+
+msgid "SAO TOME AND PRINCIPE"
+msgstr "São Tomé e Príncipe"
+
+msgid "SAUDI ARABIA"
+msgstr "Arábia Saudita"
+
+msgid "SENEGAL"
+msgstr "Senegal"
+
+msgid "SERBIA"
+msgstr "Sérvia"
+
+msgid "SEYCHELLES"
+msgstr "Seicheles"
+
+msgid "SIERRA LEONE"
+msgstr "Serra Leoa"
+
+msgid "SINGAPORE"
+msgstr "Singapura"
+
+msgid "SLOVAKIA"
+msgstr "Eslováquia"
+
+msgid "SLOVENIA"
+msgstr "Eslovénia"
+
+msgid "SOLOMON ISLANDS"
+msgstr "Ilhas Salomão"
+
+msgid "SOMALIA"
+msgstr "Somália"
+
+msgid "SOUTH AFRICA"
+msgstr "África do Sul"
+
+msgid "SOUTH KOREA"
+msgstr "Coreia do Sul"
+
+msgid "SOUTH SUDAN"
+msgstr "Sudão do Sul"
+
+msgid "SPAIN"
+msgstr "Espanha"
+
+msgid "SRI LANKA"
+msgstr "Sri Lanca"
+
+msgid "SUDAN"
+msgstr "Sudão"
+
+msgid "SURINAME"
+msgstr "Suriname"
+
+msgid "SWEDEN"
+msgstr "Suécia"
+
+msgid "SWITZERLAND"
+msgstr "Suíça"
+
+msgid "SYRIA"
+msgstr "Síria"
+
+msgid "TAIWAN"
+msgstr "Taiwan"
+
+msgid "TAJIKISTAN"
+msgstr "Tajiquistão"
+
+msgid "TANZANIA"
+msgstr "Tanzânia"
+
+msgid "THAILAND"
+msgstr "Tailândia"
+
+msgid "TIMOR-LESTE"
+msgstr "Timor-Leste"
+
+msgid "TOGO"
+msgstr "Togo"
+
+msgid "TONGA"
+msgstr "Tonga"
+
+msgid "TRINIDAD AND TOBAGO"
+msgstr "Trindade e Tobago"
+
+msgid "TUNISIA"
+msgstr "Tunísia"
+
+msgid "TURKEY"
+msgstr "Turquia"
+
+msgid "TURKMENISTAN"
+msgstr "Turquemenistão"
+
+msgid "TUVALU"
+msgstr "Tuvalu"
+
+msgid "UGANDA"
+msgstr "Uganda"
+
+msgid "UKRAINE"
+msgstr "Ucrânia"
+
+msgid "UNITED ARAB EMIRATES"
+msgstr "Emirados Árabes Unidos"
+
+msgid "UNITED KINGDOM (UK)"
+msgstr "Reino Unido (UK)"
+
+msgid "UNITED STATES (USA)"
+msgstr "Estados Unidos (EUA)"
+
+msgid "URUGUAY"
+msgstr "Uruguai"
+
+msgid "UZBEKISTAN"
+msgstr "Usbequistão"
+
+msgid "VANUATU"
+msgstr "Vanuatu"
+
+msgid "VATICAN CITY (HOLY SEE)"
+msgstr "Cidade do Vaticano (Santa Sé)"
+
+msgid "VENEZUELA"
+msgstr "Venezuela"
+
+msgid "VIETNAM"
+msgstr "Vietname"
+
+msgid "YEMEN"
+msgstr "Iémen"
+
+msgid "ZAMBIA"
+msgstr "Zâmbia"
+
+msgid "ZIMBABWE"
+msgstr "Zimbabué"
