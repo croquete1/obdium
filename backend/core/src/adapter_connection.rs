@@ -3,6 +3,8 @@
 //! This synchronous service is intended for an owned background worker, not
 //! a GUI callback. A configured adapter is not evidence of ECU communication.
 
+mod legacy_dtcs;
+
 use crate::adapter_discovery::{ConnectionTarget, SerialPortInventory};
 use crate::custom_pid::{
     decode_custom_pid_response, CustomPidDefinition, CustomPidRead, CustomPidReadError,
@@ -58,6 +60,8 @@ pub enum NativeReadError {
     NoDtcData,
     #[error("DTC response failed validation: {0}")]
     Dtc(#[from] DtcTransactionError),
+    #[error("DTC response failed validation: {0}")]
+    LegacyDtc(#[from] DtcTransactionError<EcuSource>),
     #[error("Live measurement failed validation: {0}")]
     Live(#[from] LiveReadError),
     #[error("Readiness response failed validation: {0}")]
@@ -76,9 +80,30 @@ pub enum NativeReadError {
 #[derive(Debug)]
 pub struct DtcRead {
     pub service: DtcService,
-    pub replies: Vec<EcuDtcReply>,
+    pub replies: Vec<EcuDtcReply<EcuSource>>,
     /// Previously probed ECUs that did not respond to this DTC request.
     pub missing_sources: Vec<EcuSource>,
+}
+
+impl DtcRead {
+    pub fn from_can(
+        service: DtcService,
+        replies: Vec<EcuDtcReply>,
+        missing_sources: Vec<EcuSource>,
+    ) -> Self {
+        Self {
+            service,
+            replies: replies
+                .into_iter()
+                .map(|reply| EcuDtcReply {
+                    ecu: EcuSource::from(reply.ecu),
+                    payload: reply.payload,
+                    codes: reply.codes,
+                })
+                .collect(),
+            missing_sources,
+        }
+    }
 }
 
 pub use crate::vin_transaction::VinRead;
@@ -411,6 +436,57 @@ impl NativeAdapter {
         })
     }
 
+    /// One explicit action. Each legacy step requires the complete result
+    /// of the previous one and a matching protocol report in this session.
+    pub(crate) fn read_vin(
+        &mut self,
+        before_deadline: impl Fn() -> bool,
+    ) -> Result<VinRead, NativeReadError> {
+        use crate::vin_transaction::{LegacyVinRequest, LegacyVinStep};
+
+        let capabilities = self.current_capabilities()?;
+        let protocol = capabilities.protocol;
+        if protocol.can_parameters().is_some() {
+            check_budget(&before_deadline).map_err(NativeReadError::Transport)?;
+            return self.read_can_vin();
+        }
+        let generation = capabilities.generation;
+        let automatic = self.obd.get_protocol_number() == 0;
+        let expected: Vec<_> = capabilities.ecus.iter().map(|ecu| ecu.source()).collect();
+        if expected.is_empty() {
+            return Err(NativeReadError::ProbeRequired);
+        }
+        self.read_capabilities = None;
+        let mut request = LegacyVinRequest::new(expected);
+        // Only Support -> Count -> Value. No continuation on a refusal.
+        loop {
+            check_budget(&before_deadline).map_err(NativeReadError::Transport)?;
+            self.obd
+                .send_command(&mut Command::new_pid(request.command()))
+                .map_err(NativeReadError::Transport)?;
+            let raw = self
+                .obd
+                .read_until(b'>')
+                .map_err(NativeReadError::Transport)?;
+            if crate::response::is_explicit_no_data(&crate::response::strip_searching_status_lines(
+                &raw,
+            )) {
+                return Ok(request.no_data());
+            }
+            let frames = crate::protocol::parse_legacy_messages(protocol, &raw)
+                .map_err(|_| NativeReadError::Transport(Error::InvalidResponse))?;
+            let result = request.advance(frames);
+            if matches!(result, Ok(_) | Err(VinTransactionError::Refusals { .. })) {
+                check_budget(&before_deadline).map_err(NativeReadError::Transport)?;
+                self.confirm_legacy_protocol(protocol, generation, automatic)?;
+            }
+            match result? {
+                LegacyVinStep::Next(next) => request = next,
+                LegacyVinStep::Complete(read) => return Ok(read),
+            }
+        }
+    }
+
     /// Read Mode 09 PID 02 once and preserve each validated ECU reply.
     /// Uses this adapter session's last explicit PID 00 probe; VIN values stay
     /// in memory only.
@@ -587,11 +663,7 @@ fn read_dtcs(
                 .any(|reply| EcuSource::from(reply.ecu) == *source)
         })
         .collect();
-    Ok(DtcRead {
-        service,
-        replies,
-        missing_sources,
-    })
+    Ok(DtcRead::from_can(service, replies, missing_sources))
 }
 
 fn protocol_number(selection: ProtocolSelection) -> u8 {
@@ -636,6 +708,8 @@ mod tests {
 
     mod can29;
     mod legacy;
+    mod legacy_dtcs;
+    mod legacy_vin;
 
     fn inventory(names: &[&str]) -> SerialPortInventory {
         discover_with(|| {
@@ -911,7 +985,7 @@ mod tests {
         assert_eq!(idle.readings[0].source, EcuSource::Can11(0x7E9));
         assert_eq!(idle.readings[0].value.value, 0.0);
         let dtcs = adapter.read_can_dtcs(DtcService::Confirmed).unwrap();
-        assert_eq!(dtcs.replies[0].ecu, CanId::Standard(0x7E9));
+        assert_eq!(dtcs.replies[0].ecu, EcuSource::Can11(0x7E9));
         assert!(dtcs.replies[0].codes.is_empty());
         assert!(dtcs.missing_sources.is_empty());
         assert_eq!(
@@ -1413,7 +1487,7 @@ mod tests {
         })
         .expect("observed subset");
         assert_eq!(replies.replies.len(), 1);
-        assert_eq!(replies.replies[0].ecu, CanId::Standard(0x7E8));
+        assert_eq!(replies.replies[0].ecu, EcuSource::Can11(0x7E8));
         assert_eq!(replies.replies[0].codes[0].code, "P143C");
         assert_eq!(replies.missing_sources, [EcuSource::Can11(0x7E9)]);
     }

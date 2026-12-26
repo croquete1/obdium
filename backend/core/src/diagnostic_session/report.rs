@@ -115,7 +115,7 @@ impl DiagnosticSession {
                     .replies
                     .iter()
                     .map(|reply| Codes {
-                        source: reply.ecu.into(),
+                        source: reply.ecu,
                         codes: reply.codes.iter().map(|code| code.code.as_str()).collect(),
                     })
                     .collect();

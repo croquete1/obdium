@@ -48,7 +48,7 @@ pub(super) fn route(session: &DiagnosticSession, code: &str) -> Result<Query, Co
     let available = match query {
         Query::AdapterIdentity | Query::Probe => true,
         Query::Live(pid) => session.can_read_live(pid),
-        Query::Dtcs(_) => session.can_read_dtcs(),
+        Query::Dtcs(service) => session.can_read_dtc_service(service),
         Query::Readiness => session.can_read_readiness(),
         Query::Vin => session.can_read_vin(),
     };
@@ -56,7 +56,7 @@ pub(super) fn route(session: &DiagnosticSession, code: &str) -> Result<Query, Co
         Ok(query)
     } else if !session.has_current_probe() {
         Err(ConsoleGate::ProbeRequired)
-    } else if !matches!(query, Query::Live(_) | Query::Readiness)
+    } else if matches!(query, Query::Dtcs(DtcService::Permanent))
         && session
             .capabilities()
             .is_some_and(|snapshot| snapshot.protocol.can_parameters().is_none())
@@ -86,6 +86,11 @@ pub(super) fn submit(
     Ok(true)
 }
 
+pub(super) fn vin_code(request: obdium::vin_transaction::VinRequest) -> &'static str {
+    // All three variants contain four fixed ASCII digits.
+    std::str::from_utf8(request.command()).unwrap_or_default()
+}
+
 /// Derive the label from the completed observation, never from mutable input or a previous probe.
 pub(super) fn response_code(session: &DiagnosticSession) -> &'static str {
     if session.phase() != DiagnosticSessionPhase::Connected || session.is_closing() {
@@ -109,8 +114,8 @@ pub(super) fn response_code(session: &DiagnosticSession) -> &'static str {
                 }
             } else if session.readiness_read().is_some() {
                 "0101"
-            } else if session.vin_read().is_some() {
-                "0902"
+            } else if let Some(read) = session.vin_read() {
+                vin_code(read.last_request())
             } else {
                 ""
             }

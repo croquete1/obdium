@@ -7,7 +7,6 @@ use super::{
 };
 use crate::capability_cache::ObservedEcu;
 use crate::dtc_transaction::DtcService;
-use crate::isotp::CanId;
 use crate::live_data::{LivePid, LiveRead, LIVE_PIDS};
 use crate::pid_support::EcuSource;
 use crate::pid_support::PidSupport;
@@ -287,10 +286,7 @@ impl VehicleScan {
                     read.replies
                         .iter()
                         .map(|reply| {
-                            let source = match reply.ecu {
-                                CanId::Standard(id) => EcuSource::Can11(id),
-                                CanId::Extended(id) => EcuSource::Can29(id),
-                            };
+                            let source = reply.ecu;
                             let codes = reply.codes.iter().map(|code| code.code.clone());
                             (source, codes.collect())
                         })
@@ -428,11 +424,7 @@ mod tests {
                 DiagnosticRequest::ReadDtcs(DtcService::Confirmed) => {
                     let replies =
                         decode_elm_dtc_transaction("7E8 04 43 01 01 33", DtcService::Confirmed);
-                    let read = DtcRead {
-                        service: DtcService::Confirmed,
-                        replies: replies.unwrap(),
-                        missing_sources: missing,
-                    };
+                    let read = DtcRead::from_can(DtcService::Confirmed, replies.unwrap(), missing);
                     ("dtcs", DiagnosticResult::Dtcs(Ok(read)))
                 }
                 other => panic!("unplanned request: {other:?}"),

@@ -1,5 +1,8 @@
 //! Strict, per-ECU decoding for a collected Mode 09 PID 02 transaction.
 
+mod legacy;
+pub(crate) use legacy::{LegacyVinRequest, LegacyVinStep};
+
 // Preserve the VIN entry point for callers with an explicit header policy.
 pub(crate) use crate::isotp::parse_elm_obd_can_reply as parse_vin_replies;
 use crate::isotp::IsoTpError;
@@ -51,6 +54,8 @@ impl EcuVinReply {
 #[derive(Debug, PartialEq, Eq)]
 pub struct VinRead {
     status: VinReadStatus,
+    request: VinRequest,
+    unsupported_sources: Vec<EcuSource>,
     replies: Vec<EcuVinReply>,
     missing_sources: Vec<EcuSource>,
 }
@@ -59,9 +64,38 @@ pub struct VinRead {
 pub enum VinReadStatus {
     Observed,
     NoData,
+    /// No source advertised the required pair of information types.
+    Unsupported,
+    /// An expected source did not reply to a prerequisite request.
+    Incomplete,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VinRequest {
+    Support,
+    Count,
+    Value,
+}
+
+impl VinRequest {
+    pub fn command(self) -> &'static [u8; 4] {
+        match self {
+            Self::Support => b"0900",
+            Self::Count => b"0901",
+            Self::Value => b"0902",
+        }
+    }
 }
 
 impl VinRead {
+    pub fn last_request(&self) -> VinRequest {
+        self.request
+    }
+
+    pub fn unsupported_sources(&self) -> &[EcuSource] {
+        &self.unsupported_sources
+    }
+
     pub fn status(&self) -> VinReadStatus {
         self.status
     }
@@ -77,6 +111,8 @@ impl VinRead {
     pub(crate) fn no_data(expected_sources: &[EcuSource]) -> Self {
         Self {
             status: VinReadStatus::NoData,
+            request: VinRequest::Value,
+            unsupported_sources: Vec::new(),
             replies: Vec::new(),
             missing_sources: expected_sources.to_vec(),
         }
@@ -85,6 +121,14 @@ impl VinRead {
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum VinTransactionError {
+    #[error("Invalid legacy Mode 09 message or sequence from ECU {0:?}")]
+    InvalidMessage(EcuSource),
+    #[error("ECUs returned negative responses to {request:?} in Mode 09")]
+    Refusals {
+        request: VinRequest,
+        replies: Vec<(EcuSource, u8)>,
+        positives: Vec<EcuSource>,
+    },
     #[error("VIN response framing failed: {0}")]
     Framing(#[from] IsoTpError),
     #[error("VIN response came from an ECU outside the current probe: {0:?}")]
@@ -133,7 +177,16 @@ pub(crate) fn decode_vin_payload(
         });
     }
 
-    let vin_bytes = &payload[3..];
+    decode_characters(source, &payload[3..])
+}
+
+fn decode_characters(source: EcuSource, vin_bytes: &[u8]) -> Result<VinValue, VinTransactionError> {
+    if vin_bytes.len() != VIN_LENGTH {
+        return Err(VinTransactionError::InvalidLength {
+            ecu: source,
+            actual: vin_bytes.len(),
+        });
+    }
     for (index, byte) in vin_bytes.iter().copied().enumerate() {
         let allowed = byte.is_ascii_digit()
             || (byte.is_ascii_uppercase() && !matches!(byte, b'I' | b'O' | b'Q'));
@@ -164,11 +217,35 @@ pub fn decode_elm_vin_transaction(
     let mut observed_sources = Vec::with_capacity(replies.len());
     let mut decoded = Vec::with_capacity(replies.len());
 
+    let mut refusals = Vec::new();
     for reply in replies {
         let source = EcuSource::from(reply.ecu);
-        let vin = decode_vin_payload(source, &reply.payload)?;
-        observed_sources.push(source);
-        decoded.push(EcuVinReply { source, vin });
+        match decode_vin_payload(source, &reply.payload) {
+            Ok(vin) => {
+                observed_sources.push(source);
+                decoded.push(EcuVinReply { source, vin });
+            }
+            Err(VinTransactionError::NegativeResponse { ecu, code }) => {
+                refusals.push((ecu, code));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+
+    // Validate every payload before reporting a refusal. Retain the
+    // responding addresses only. The error must never contain a VIN.
+    match refusals.as_slice() {
+        [] => {}
+        &[(ecu, code)] if decoded.is_empty() => {
+            return Err(VinTransactionError::NegativeResponse { ecu, code });
+        }
+        _ => {
+            return Err(VinTransactionError::Refusals {
+                request: VinRequest::Value,
+                replies: refusals,
+                positives: observed_sources,
+            })
+        }
     }
 
     let missing_sources = expected_sources
@@ -178,6 +255,8 @@ pub fn decode_elm_vin_transaction(
         .collect();
     Ok(VinRead {
         status: VinReadStatus::Observed,
+        request: VinRequest::Value,
+        unsupported_sources: Vec::new(),
         replies: decoded,
         missing_sources,
     })
@@ -269,6 +348,27 @@ mod tests {
         ] {
             assert!(decode_elm_vin_transaction(&raw, sources).is_err());
         }
+    }
+
+    #[test]
+    fn vin_refusal_cannot_hide_a_malformed_peer_or_another_nrc() {
+        let sources = [EcuSource::Can11(0x7E8), EcuSource::Can11(0x7E9)];
+        let read = |raw| decode_elm_vin_transaction(raw, &sources);
+        assert_eq!(
+            read("7E8 03 7F 09 78\r7E9 04 49 02 01 41"),
+            Err(VinTransactionError::InvalidLength {
+                ecu: sources[1],
+                actual: 4
+            })
+        );
+        assert_eq!(
+            read("7E8 03 7F 09 78\r7E9 03 7F 09 12"),
+            Err(VinTransactionError::Refusals {
+                request: VinRequest::Value,
+                replies: vec![(sources[0], 0x78), (sources[1], 0x12)],
+                positives: Vec::new(),
+            })
+        );
     }
 
     #[test]
@@ -374,13 +474,17 @@ mod tests {
 
         let positive = ecu_reply("7E8", [b'A'; VIN_LENGTH]).join("\r");
         let raw = format!("{positive}\r7E9 03 7F 09 22");
+        let error =
+            decode_elm_vin_transaction(&raw, &[source, EcuSource::Can11(0x7E9)]).unwrap_err();
         assert_eq!(
-            decode_elm_vin_transaction(&raw, &[source, EcuSource::Can11(0x7E9)]),
-            Err(VinTransactionError::NegativeResponse {
-                ecu: EcuSource::Can11(0x7E9),
-                code: 0x22,
-            })
+            error,
+            VinTransactionError::Refusals {
+                request: VinRequest::Value,
+                replies: vec![(EcuSource::Can11(0x7E9), 0x22)],
+                positives: vec![source],
+            }
         );
+        assert!(!format!("{error:?} {error}").contains(&"A".repeat(VIN_LENGTH)));
     }
 
     #[test]

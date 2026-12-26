@@ -205,12 +205,14 @@ impl DiagnosticWorker {
                     DiagnosticResult::Live(adapter.read_live(pid, || Instant::now() < deadline))
                 }
                 DiagnosticRequest::ReadDtcs(service) => {
-                    DiagnosticResult::Dtcs(adapter.read_can_dtcs(service))
+                    DiagnosticResult::Dtcs(adapter.read_dtcs(service, || Instant::now() < deadline))
                 }
                 DiagnosticRequest::ReadReadiness => DiagnosticResult::Readiness(
                     adapter.read_readiness_while(|| Instant::now() < deadline),
                 ),
-                DiagnosticRequest::ReadVin => DiagnosticResult::Vin(adapter.read_can_vin()),
+                DiagnosticRequest::ReadVin => {
+                    DiagnosticResult::Vin(adapter.read_vin(|| Instant::now() < deadline))
+                }
                 DiagnosticRequest::ReadCustomPid(definition) => {
                     DiagnosticResult::CustomPid(adapter.read_can_custom_pid(&definition))
                 }
