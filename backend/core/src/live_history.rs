@@ -5,6 +5,7 @@
 
 use crate::live_data::{LivePid, LiveRead};
 use crate::pid_support::EcuSource;
+use crate::protocol::ObdProtocol;
 use crate::scalar::Unit;
 use std::collections::VecDeque;
 use std::time::Instant;
@@ -34,6 +35,7 @@ impl LiveHistorySeries {
 
 #[derive(Debug, Default, PartialEq)]
 pub struct LiveHistory {
+    protocol: Option<ObdProtocol>,
     series: Vec<LiveHistorySeries>,
     capacity_reached: bool,
 }
@@ -102,7 +104,16 @@ impl LiveHistory {
         }
     }
 
+    /// Identical source addresses can belong to different vehicle networks.
+    pub(crate) fn observe_protocol(&mut self, protocol: ObdProtocol) {
+        if self.protocol != Some(protocol) {
+            self.clear();
+            self.protocol = Some(protocol);
+        }
+    }
+
     pub fn clear(&mut self) {
+        self.protocol = None;
         self.series.clear();
         self.capacity_reached = false;
     }

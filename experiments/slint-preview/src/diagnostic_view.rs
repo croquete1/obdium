@@ -456,20 +456,10 @@ const SENSOR_OPTIONS: [(&str, LivePid); 8] = [
 ];
 
 pub(crate) fn supported_live_pids(snapshot: &CapabilitySnapshot) -> Vec<LivePid> {
-    if snapshot.protocol.can_parameters().is_none() {
-        return Vec::new();
-    }
     SENSOR_OPTIONS
         .into_iter()
-        .filter(|&(_, pid)| !pid.requires_verified_ecu_scale())
-        .filter_map(|(_, pid)| {
-            snapshot
-                .sources()
-                .any(|source| {
-                    snapshot.reported_support(source, pid) == PidSupport::ReportedSupported
-                })
-                .then_some(pid)
-        })
+        .map(|(_, pid)| pid)
+        .filter(|&pid| snapshot.supports_live(pid))
         .collect()
 }
 
@@ -856,18 +846,9 @@ pub(crate) struct SensorChoice {
 }
 
 fn sensor_choices(snapshot: &CapabilitySnapshot) -> Vec<SensorChoice> {
-    if snapshot.protocol.can_parameters().is_none() {
-        return Vec::new();
-    }
-    SENSOR_OPTIONS
+    supported_live_pids(snapshot)
         .into_iter()
-        .filter(|&(_, pid)| {
-            !pid.requires_verified_ecu_scale()
-                && snapshot.sources().any(|source| {
-                    snapshot.reported_support(source, pid) == PidSupport::ReportedSupported
-                })
-        })
-        .map(|(_, pid)| {
+        .map(|pid| {
             let support_rows = snapshot
                 .sources()
                 .map(|source| CapabilitySupportRow {

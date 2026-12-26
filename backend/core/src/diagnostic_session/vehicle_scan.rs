@@ -165,6 +165,22 @@ impl VehicleScan {
                 true
             }
             DiagnosticSessionPhase::Connected => {
+                // A fresh probe may arrive while the adapter still belongs to
+                // this session but the responding vehicle network has changed.
+                if matches!(self.current, Some(Step::Reprobe))
+                    && session.capabilities().is_some_and(|snapshot| {
+                        self.report.protocol != Some(snapshot.protocol as u8)
+                            || snapshot.sources().count() != self.report.ecus.len()
+                            || snapshot
+                                .sources()
+                                .any(|source| !self.report.ecus.contains(&source))
+                    })
+                {
+                    self.report.incomplete_read = true;
+                    session.capability_checkpoint_available = false;
+                    self.state = ScanState::Interrupted;
+                    return true;
+                }
                 self.collect(session, now);
                 self.state = match self.next(session) {
                     Ok(true) => ScanState::Running,
@@ -218,6 +234,16 @@ impl VehicleScan {
                         .collect();
                 }
                 self.report.incomplete_read |= self.report.ecus.is_empty();
+                // The new legacy measurements are individual requests only.
+                // Keep identification (including auto-start) at probe-only scope.
+                if session
+                    .capabilities()
+                    .is_some_and(|snapshot| snapshot.protocol.can_parameters().is_none())
+                {
+                    self.report.incomplete_read = true;
+                    self.report.updated_at = Some(now);
+                    return;
+                }
                 if session.can_read_vin() {
                     self.queue.push_back(Step::Vin);
                 }
@@ -462,6 +488,55 @@ mod tests {
         }));
         session.phase = DiagnosticSessionPhase::Connected;
         (session, requests)
+    }
+
+    #[test]
+    fn legacy_live_is_manual_even_after_an_identification_probe() {
+        let (mut session, requests) = connected(false);
+        let mut scan = VehicleScan::default();
+        let now = Instant::now();
+        scan.start(&mut session, now).unwrap();
+        assert!(session.poll());
+        session.capabilities = Some(
+            CapabilitySnapshot::from_offline_automatic_probe("A3", "48 6B 10 41 00 00 18 00 00 1C")
+                .unwrap(),
+        );
+        assert!(scan.advance(&mut session, now));
+        assert_eq!(*requests.borrow(), ["probe"]);
+        assert_eq!(scan.state(), ScanState::Complete);
+        assert!(scan.report().is_partial());
+        assert_eq!(scan.report().protocol, Some(3));
+        assert_eq!(scan.report().ecus, [EcuSource::Legacy(0x10)]);
+        assert!(session.can_read_live(LivePid::VehicleSpeed));
+        assert!(scan.report().live.is_empty());
+    }
+
+    #[test]
+    fn legacy_live_and_other_protocol_changes_interrupt_queued_identification_reads() {
+        for (report, response) in [
+            ("A3", "48 6B 10 41 00 00 18 00 00 1C"),
+            ("A8", "7E8 06 41 00 80 18 00 00"),
+            ("A6", "7E9 06 41 00 80 18 00 00"),
+        ] {
+            let (mut session, requests) = connected(false);
+            let mut scan = VehicleScan::default();
+            let now = Instant::now();
+            scan.start(&mut session, now).unwrap();
+            for _ in 0..2 {
+                assert!(session.poll());
+                assert!(scan.advance(&mut session, now));
+            }
+            assert!(session.poll());
+            session.capabilities =
+                Some(CapabilitySnapshot::from_offline_automatic_probe(report, response).unwrap());
+            assert!(scan.advance(&mut session, now));
+            assert_eq!(scan.state(), ScanState::Interrupted);
+            assert!(scan.report().is_partial());
+            assert_eq!(*requests.borrow(), ["probe", "vin", "probe"]);
+            assert!(!session.has_current_probe());
+            assert!(!scan.advance(&mut session, now));
+            assert!(scan.report().live.is_empty());
+        }
     }
 
     #[test]
