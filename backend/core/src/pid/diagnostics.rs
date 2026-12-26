@@ -422,6 +422,7 @@ pub enum FreezeFrameError {
 }
 
 /// Historical values in canonical units, never published as current readings.
+#[derive(Debug)]
 pub struct RecordedMeasurement {
     pub payload: Vec<u8>,
     pub ecu: crate::isotp::CanId,
@@ -507,7 +508,7 @@ pub fn decode_recorded_measurements(
         .collect()
 }
 
-fn decode_measurement_reply(
+pub(crate) fn decode_measurement_reply(
     reply: crate::isotp::CanReply,
     pid: crate::live_data::LivePid,
     frame: u8,
@@ -540,7 +541,7 @@ pub fn decode_freeze_frame_identity(
         .collect()
 }
 
-fn decode_identity_reply(
+pub(crate) fn decode_identity_reply(
     reply: crate::isotp::CanReply,
     frame: Option<u8>,
 ) -> Result<FreezeFrameIdentity, FreezeFrameError> {

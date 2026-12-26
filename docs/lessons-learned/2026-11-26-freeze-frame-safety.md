@@ -9,3 +9,32 @@ F04 / BUG-016 partial mitigation. The settings UI emitted use-freeze-frame, but 
 Extracted only this mitigation from historical PR #8 at `0eb25c1` onto main `50020deaf`. Preserved current connection/graph/DTC-clear fixes. Reused the four original static regressions and added a separate CI step. Agent checked equivalent assertions against baseline and candidate source: first three false before and true after, normal connection/scan/export control true in both. This is not an executed Node test suite or official Rustfmt run; exact-head CI, final review and physical snapshot validation remain pending. No changes to the lower-level API or terminal, no vehicle access.
 
 CI follow-up: frontend job 141403303497 of run 46281126492 failed four existing disconnect tests at the same fixture boundary assertion: the source extraction ended at the now-removed freezeFrameDisclaimer function. No disconnect behavior was executed by those four tests. Move the end boundary to the immediately following surviving clearObdView function, preserving all behavioral assertions and test names. Recheck the entire frontend suite, not only the new safety guards. Lesson: search test fixtures for references to removed symbols, including unrelated source-extraction anchors; a structural fixture failure is distinct from a runtime regression. New exact-head CI pending.
+
+## Frame 00 on a verified CAN profile, 26 December 2026
+
+[BUG-016 and F04.03](https://github.com/croquete1/obdium/issues/436)
+follow [the removal of implicit redirection](https://github.com/croquete1/obdium/pull/197).
+The core now models an explicit series of historical observations.
+A Mode 01 probe identifies the CAN profile and sources. A separate
+Mode 02 bitmap establishes which parameters each ECU reports for frame 00.
+
+The supported scope follows
+[AUTOSAR DCM R24-11, sections 7.4.3.4.1–3](https://www.autosar.org/fileadmin/standards/R24-11/CP/AUTOSAR_CP_SWS_DiagnosticCommunicationManager.pdf#page=229)
+and the [request and response layout](https://x-engineer.org/obd-diagnostic-service-mode-02-request-powertrain-freeze-frame-data/).
+The frame number in the linked example differs. OBDium uses 00 throughout.
+
+1. Check the bitmap with `02 00 00`. Only a complete, validated observation
+   can lead to the next step. A missing reply, refusal or pending response
+   ends the sequence. Preserve the observed bytes for each responding ECU.
+2. Check `02 02 00` only for sources reporting PID 02. An explicit `00 00`
+   indicates no stored code. Silence and adapter-wide `NO DATA` are distinct.
+3. At most one selected measurement follows, only for sources reporting
+   support and a code. The six fixed scales are shared with the recording
+   decoder. No inferred MAP or MAF scaling. The ECU can replace a frame
+   between requests. Present the observations separately.
+
+In an early test, trailing or leading spaces allowed an oversized status to
+avoid the ISO-TP size check. Check the 64 KiB limit before recognising a status.
+Run `cargo test --locked --manifest-path backend/core/Cargo.toml --lib freeze_frame`
+for boundary, addressing, multi-ECU and scaling cases. The transaction model
+has no serial access. Offline probes cannot authorise a vehicle operation.

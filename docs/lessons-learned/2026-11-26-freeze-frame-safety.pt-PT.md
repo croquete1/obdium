@@ -9,3 +9,33 @@ F04 / BUG-016, mitigação parcial. A interface de definições emitia use-freez
 Extraiu-se apenas esta mitigação do PR histórico #8 em `0eb25c1` para a main `50020deaf`. Preservaram-se as correções atuais de ligação, gráficos e limpeza de DTC. Reutilizaram-se as quatro regressões estáticas originais e acrescentou-se um passo separado de CI. O agente verificou asserções equivalentes no código de base e da proposta. As três primeiras eram falsas antes e verdadeiras depois. O controlo de ligação, pesquisa e exportação normais foi verdadeiro em ambas. Esta comparação não equivale à execução da bateria Node ou do Rustfmt oficial. Faltam CI no HEAD exato, revisão final e validação física da captura. Sem alterações à API de baixo nível ou terminal e sem acesso a veículos.
 
 Seguimento da CI — na tarefa da interface 141403303497 da execução 46281126492, quatro testes de desligação existentes falharam na mesma asserção de limite dos dados de teste. A extração de código terminava na função freezeFrameDisclaimer entretanto removida. Nenhum dos quatro chegou a exercitar a desligação. Mover o limite final para a função sobrevivente imediatamente seguinte clearObdView, preservando todas as asserções de comportamento e nomes dos testes. Voltar a verificar toda a bateria da interface, além das novas proteções de segurança. Procurar referências a símbolos removidos nos dados de teste, incluindo delimitadores de extração de código sem relação aparente. Uma falha estrutural dos testes distingue-se de uma regressão em execução. Nova CI na revisão exata pendente.
+
+## Quadro 00 com perfil CAN verificado, 26 de dezembro de 2026
+
+O trabalho do [BUG-016 e F04.03](https://github.com/croquete1/obdium/issues/436)
+prossegue após a [remoção do redirecionamento implícito](https://github.com/croquete1/obdium/pull/197).
+O núcleo representa uma sequência explícita de observações históricas.
+A sondagem do modo 01 identifica o perfil CAN e as origens. O mapa próprio
+do modo 02 indica os parâmetros que cada ECU declara para o quadro 00.
+
+O âmbito segue o
+[AUTOSAR DCM R24-11, secções 7.4.3.4.1–3](https://www.autosar.org/fileadmin/standards/R24-11/CP/AUTOSAR_CP_SWS_DiagnosticCommunicationManager.pdf#page=229)
+e a [estrutura dos pedidos e das respostas](https://x-engineer.org/obd-diagnostic-service-mode-02-request-powertrain-freeze-frame-data/).
+O exemplo usa outro índice. O OBDium mantém o índice 00 em todos os passos.
+
+1. Consultar o mapa com `02 00 00`. Avançar apenas após uma observação
+   completa e validada. A falta de resposta, a recusa ou uma resposta
+   pendente interrompem a sequência. Conservar os bytes observados por ECU.
+2. Consultar `02 02 00` apenas para as origens que indicam suporte do PID 02.
+   A indicação explícita `00 00` significa que não foi indicado um código
+   guardado. Distinguir o silêncio de uma ECU do `NO DATA` do adaptador.
+3. Consultar, no máximo, uma medição escolhida, apenas para as origens com
+   suporte declarado e um código. As seis escalas fixas são as usadas pelo
+   descodificador de gravações. Não inferir escalas de MAP ou MAF. A ECU
+   pode substituir o quadro entre pedidos. Apresentar as observações separadas.
+
+Num teste inicial, os espaços junto à mensagem de estado permitiam ultrapassar
+o limite de tamanho do ISO-TP. Verificar os 64 KiB antes de reconhecer o estado.
+Executar `cargo test --locked --manifest-path backend/core/Cargo.toml --lib freeze_frame`
+para verificar limites, endereços, várias ECU e escalas. O modelo de transação
+não acede à porta série. Uma sondagem gravada não autoriza operações no veículo.
