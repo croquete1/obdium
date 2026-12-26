@@ -145,6 +145,7 @@ pub enum DiagnosticSessionFailure {
     VinRefusals {
         request: crate::vin_transaction::VinRequest,
         replies: std::sync::Arc<[(EcuSource, u8)]>,
+        positives: std::sync::Arc<[EcuSource]>,
     },
     MultipleDtcResponses {
         service: u8,
@@ -1191,12 +1192,15 @@ fn read_failure(error: NativeReadError) -> DiagnosticSessionFailure {
         NativeReadError::Vin(error) => {
             use crate::vin_transaction::VinTransactionError;
             match error {
-                VinTransactionError::Refusals { request, replies } => {
-                    DiagnosticSessionFailure::VinRefusals {
-                        request,
-                        replies: replies.into(),
-                    }
-                }
+                VinTransactionError::Refusals {
+                    request,
+                    replies,
+                    positives,
+                } => DiagnosticSessionFailure::VinRefusals {
+                    request,
+                    replies: replies.into(),
+                    positives: positives.into(),
+                },
                 VinTransactionError::InvalidMessage(ecu) => {
                     DiagnosticSessionFailure::InvalidPayload(ecu)
                 }

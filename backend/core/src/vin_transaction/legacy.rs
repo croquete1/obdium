@@ -66,6 +66,7 @@ impl LegacyVinRequest {
 
         let mut replies = Vec::new();
         let mut refusals = Vec::new();
+        let mut positives = Vec::new();
         let mut missing = Vec::new();
         let mut eligible = Vec::new();
         for &ecu in &self.expected {
@@ -106,11 +107,13 @@ impl LegacyVinRequest {
                     vin: decode_sequence(ecu, messages)?,
                 }),
             }
+            positives.push(ecu);
         }
         if !refusals.is_empty() {
             return Err(VinTransactionError::Refusals {
                 request: self.request,
                 replies: refusals,
+                positives,
             });
         }
         // Every prerequisite must be observed before issuing the next

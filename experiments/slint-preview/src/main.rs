@@ -1486,18 +1486,19 @@ fn verify_pending_response(
             "Protocolo antigo 10: falta a contagem de 0101 ou esta não corresponde a 03. Os códigos não são apresentados. Faça uma nova sondagem.",
         ),
     };
-    let (vin_pending,vin_refused) = match language {
+    let (vin_pending, vin_refused) = match language {
         UiLanguage::English => (
-            "0901 · ECU 0x10 · NRC 0x78 / ECU 0x11 · NRC 0x11. NRC 0x78 means no final reply yet. No VIN displayed. No automatic retry.",
-            "0901 · ECU 0x10 · NRC 0x12 / ECU 0x11 · NRC 0x11. No VIN displayed. No automatic retry.",
+            "0901 · ECU 0x10 · NRC 0x78 / ECU 0x11 · NRC 0x11. NRC 0x78 means no final reply yet. No VIN displayed. No automatic retry. Positive replies from ECU 0x12.",
+            "0901 · ECU 0x10 · NRC 0x12 / ECU 0x11 · NRC 0x11. No VIN displayed. No automatic retry. Positive replies from ECU 0x12.",
         ),
         UiLanguage::PortuguesePortugal => (
-            "0901 · ECU 0x10 · NRC 0x78 / ECU 0x11 · NRC 0x11. O NRC 0x78 indica que ainda não há resposta final. O VIN não é apresentado. Não há nova tentativa automática.",
-            "0901 · ECU 0x10 · NRC 0x12 / ECU 0x11 · NRC 0x11. O VIN não é apresentado. Não há nova tentativa automática.",
+            "0901 · ECU 0x10 · NRC 0x78 / ECU 0x11 · NRC 0x11. O NRC 0x78 indica que ainda não há resposta final. O VIN não é apresentado. Não há nova tentativa automática. Respostas positivas de ECU 0x12.",
+            "0901 · ECU 0x10 · NRC 0x12 / ECU 0x11 · NRC 0x11. O VIN não é apresentado. Não há nova tentativa automática. Respostas positivas de ECU 0x12.",
         ),
     };
     let vin_failure = |first| DiagnosticSessionFailure::VinRefusals {
         request: obdium::vin_transaction::VinRequest::Count,
+        positives: [EcuSource::Legacy(0x12)].into(),
         replies: [
             (EcuSource::Legacy(0x10), first),
             (EcuSource::Legacy(0x11), 0x11),
@@ -3645,8 +3646,13 @@ fn native_failure_status(failure: DiagnosticSessionFailure) -> (UiStatus, String
                 UiStatus::NativeDtcMultipleRefusals
             }
         }
-        DiagnosticSessionFailure::VinRefusals { request, replies } => {
+        DiagnosticSessionFailure::VinRefusals {
+            request,
+            replies,
+            positives,
+        } => {
             expected_text = console::vin_code(request).to_owned();
+            source_text = positive_sources(&positives);
             code_text = refusal_list(&replies);
             if replies
                 .iter()
@@ -7333,6 +7339,7 @@ mod core_boundary_tests {
         let failure = VinTransactionError::Refusals {
             request: VinRequest::Count,
             replies: vec![(EcuSource::Legacy(0x10), 0x78)],
+            positives: Vec::new(),
         };
         queue_session_result(
             &state,

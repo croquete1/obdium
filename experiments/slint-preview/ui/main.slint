@@ -1968,10 +1968,10 @@ export component PreviewWindow inherits Window {
             return root.vin-outcome;
         }
         if (status == UiStatus.native-vin-refusals) {
-            return @tr("{} · {}. No VIN displayed. No automatic retry.", expected, code);
+            return @tr("{} · {}. No VIN displayed. No automatic retry.", expected, code) + (source == "" ? "" : " " + @tr("Positive replies from {}.", source));
         }
         if (status == UiStatus.native-vin-pending) {
-            return @tr("{} · {}. NRC 0x78 means no final reply yet. No VIN displayed. No automatic retry.", expected, code);
+            return @tr("{} · {}. NRC 0x78 means no final reply yet. No VIN displayed. No automatic retry.", expected, code) + (source == "" ? "" : " " + @tr("Positive replies from {}.", source));
         }
         if (status == UiStatus.native-dtc-multiple-refusals) {
             return @tr("Service {} · {}. No codes displayed. No automatic retry.", expected, code) + (source == "" ? "" : " " + @tr("Positive replies from {}.", source));

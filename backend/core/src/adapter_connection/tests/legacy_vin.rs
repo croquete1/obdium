@@ -255,6 +255,30 @@ fn legacy_vin_never_completes_an_invalid_or_foreign_sequence() {
 }
 
 #[test]
+fn legacy_vin_mixed_prerequisites_keep_sources_and_prevent_further_requests() {
+    let support = b"48 6B 10 7F 09 78 C3\r48 6B 11 49 00 01 C0 00 00 00 CE\r>".as_slice();
+    let count = b"48 6B 10 7F 09 78 C3\r48 6B 11 49 01 05 13\r>".as_slice();
+    for (responses, last, expected) in [
+        (
+            vec![TWO, A3, support, A3],
+            VinRequest::Support,
+            [START, SUPPORT_READ].concat(),
+        ),
+        (
+            vec![TWO, A3, SUPPORT_BOTH, A3, count, A3],
+            VinRequest::Count,
+            [START, SUPPORT_READ, COUNT_READ].concat(),
+        ),
+    ] {
+        let (result, writes) = request(&responses);
+        assert!(matches!(result,
+            Err(NativeReadError::Vin(VinTransactionError::Refusals { request, replies, positives }))
+            if request == last && replies == [(FIRST,0x78)] && positives == [SECOND]));
+        assert_eq!(writes, expected);
+    }
+}
+
+#[test]
 fn legacy_vin_keeps_each_refusal_at_the_right_step_and_does_not_retry() {
     for (responses, last) in [
         (vec![TWO, A3, REFUSALS, A3], VinRequest::Support),
@@ -269,8 +293,8 @@ fn legacy_vin_keeps_each_refusal_at_the_right_step_and_does_not_retry() {
     ] {
         let (result, writes) = request(&responses);
         assert!(matches!(result,
-            Err(NativeReadError::Vin(VinTransactionError::Refusals { request, replies }))
-            if request == last && replies == [(FIRST,0x78),(SECOND,0x12)]));
+            Err(NativeReadError::Vin(VinTransactionError::Refusals { request, replies, positives }))
+            if request == last && replies == [(FIRST,0x78),(SECOND,0x12)] && positives.is_empty()));
         let mut expected = [START, SUPPORT_READ].concat();
         if last != VinRequest::Support {
             expected.extend(COUNT_READ);
@@ -283,8 +307,8 @@ fn legacy_vin_keeps_each_refusal_at_the_right_step_and_does_not_retry() {
     let negative = b"48 6B 11 7F 09 78 C4\r48 6B 10 49 02 01 00 00 00 58 67\r48 6B 10 49 02 02 31 32 33 34 DA\r48 6B 10 49 02 03 35 36 37 38 EB\r48 6B 10 49 02 04 39 41 42 43 11\r48 6B 10 49 02 05 44 45 46 47 29\r>";
     let (result, _) = request(&[TWO, A3, SUPPORT_BOTH, A3, COUNT_BOTH, A3, negative, A3]);
     assert!(matches!(result,
-        Err(NativeReadError::Vin(VinTransactionError::Refusals { request:VinRequest::Value, replies }))
-        if replies == [(SECOND,0x78)]));
+        Err(NativeReadError::Vin(VinTransactionError::Refusals { request:VinRequest::Value, replies, positives }))
+        if replies == [(SECOND,0x78)] && positives == [FIRST]));
     let broken_peer = b"48 6B 10 7F 09 78 C3\r48 6B 11 49 02 01 00 00 00 59 69\r>";
     let (result, _) = request(&[TWO, A3, SUPPORT_BOTH, A3, COUNT_BOTH, A3, broken_peer]);
     assert!(matches!(

@@ -101,8 +101,11 @@ Only sources from the current probe may respond. For each eligible ECU the
 five 0902 messages must arrive in order, with three leading zero bytes in
 the first record and exactly 17 permitted ASCII characters. A partial set
 of messages from one ECU or a negative response withholds the entire VIN
-batch. A completely silent peer is identified separately from a validated
-VIN. No cross-ECU assembly, persistence, network request, new automatic
+batch. The reader validates all peer responses before reporting negative
+responses. It distinguishes pending from final replies and retains both
+the positive sources and each source that returned an NRC, without any
+VIN in the error. A completely silent peer is identified separately from
+a validated VIN. No cross-ECU assembly, persistence, network request, new automatic
 identification step or automatic retry is involved. VIN values remain
 redacted in the typed debug output. A manual read is not proof of identity.
 The existing worker deadline covers all steps and each protocol check.
