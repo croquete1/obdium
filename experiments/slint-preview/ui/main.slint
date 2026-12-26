@@ -486,7 +486,11 @@ export enum UiStatus {
     language-saved-locale-unavailable,
 }
 
+export enum FrameResponse { positive, negative, pending }
 export struct RecordedFrame {
+    response: FrameResponse,
+    requested-pid: string,
+    nrc: string,
     fault: UiStatus,
     payload: string,
     alternate-value: string,
@@ -718,6 +722,11 @@ export component PreviewWindow inherits Window {
         if row.no-data { return @tr("Entry {} · Frame 0x{} · Adapter reported NO DATA", row.entry, row.frame); }
         if row.empty-response { return @tr("Entry {} · Frame 0x{} · Empty recorded response", row.entry, row.frame); }
         if row.source == "" { return @tr("Entry {}: unverified freeze-frame request or reply", row.entry); }
+        if row.response != FrameResponse.positive {
+            return @tr("Entry {} · Requested PID 0x{}, frame 0x{} · {} · Raw bytes {} · {}",
+                row.entry, row.requested-pid, row.frame, root.source-text(row.source), row.payload,
+                row.response == FrameResponse.pending ? @tr("Response pending (NRC 0x78)") : @tr("Negative response NRC 0x{}", row.nrc));
+        }
         if row.pid != CapabilityPidName.none {
             return @tr("Entry {} · Frame 0x{} · {} · Raw bytes {} · {}", row.entry, row.frame, root.source-text(row.source), row.payload,
                 capability-pid-name-text(row.pid) + ": " + root.recorded-measurement(row));

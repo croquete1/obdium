@@ -420,6 +420,7 @@ fn verify_bundled_translation(
         return Err(io::Error::other("Recorded measurement translation failed"));
     }
     verify_recorded_units(ui, language)?;
+    verify_recorded_frame_responses(ui, language)?;
     let raw_label = match language {
         UiLanguage::PortuguesePortugal => "bruto",
         UiLanguage::English => "raw",
@@ -4258,6 +4259,39 @@ fn verify_recording_code_selection(ui: &PreviewWindow) -> io::Result<()> {
     Ok(())
 }
 
+fn verify_recorded_frame_responses(ui: &PreviewWindow, language: UiLanguage) -> io::Result<()> {
+    let entries: Vec<recording::RecordingEntry> = serde_json::from_str(r#"[
+        {"request":"020c0a","request_type":"Arbitrary","response":"7E8 05 42 0C 0A 00 00\r7E9 03 7F 02 78"},
+        {"request":"02020B","request_type":"Arbitrary","response":"18DAF110 03 7F 02 22\r18DAF111 05 42 02 0B 03 00"}
+    ]"#).map_err(io::Error::other)?;
+    let (frames, limited) = recording::recorded_frames(&entries);
+    let expected = match language {
+        UiLanguage::PortuguesePortugal => [
+            "Registo 1 · Quadro 0x0A · CAN 7E8 · Bytes originais 42 0C 0A 00 00 · Rotação do motor: 0 RPM",
+            "Registo 1 · Pedido do PID 0x0C, quadro 0x0A · CAN 7E9 · Bytes originais 7F 02 78 · Resposta pendente (NRC 0x78)",
+            "Registo 2 · Pedido do PID 0x02, quadro 0x0B · CAN 18DAF110 · Bytes originais 7F 02 22 · Resposta negativa NRC 0x22",
+            "Registo 2 · Quadro 0x0B · CAN 18DAF111 · Bytes originais 42 02 0B 03 00 · P0300",
+        ],
+        UiLanguage::English => [
+            "Entry 1 · Frame 0x0A · CAN 7E8 · Raw bytes 42 0C 0A 00 00 · Engine speed: 0 RPM",
+            "Entry 1 · Requested PID 0x0C, frame 0x0A · CAN 7E9 · Raw bytes 7F 02 78 · Response pending (NRC 0x78)",
+            "Entry 2 · Requested PID 0x02, frame 0x0B · CAN 18DAF110 · Raw bytes 7F 02 22 · Negative response NRC 0x22",
+            "Entry 2 · Frame 0x0B · CAN 18DAF111 · Raw bytes 42 02 0B 03 00 · P0300",
+        ],
+    };
+    if limited || frames.len() != expected.len() {
+        return Err(io::Error::other("Incomplete recorded frame response set"));
+    }
+    for (row, label) in frames.into_iter().zip(expected) {
+        if ui.invoke_recorded_frame_text(row) != label {
+            return Err(io::Error::other(
+                "Recorded frame response or request context changed",
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn verify_recorded_fault_translations(ui: &PreviewWindow) -> io::Result<()> {
     let entries: Vec<recording::RecordingEntry> = serde_json::from_str(
         r#"[
@@ -5774,7 +5808,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if smoke {
         verify_restore_confirmation(&ui)?;
         let entries: Vec<recording::RecordingEntry> = serde_json::from_str(
-            r#"[{"request":"020200","request_type":"Arbitrary","response":"7E8 05 42 02 00 03 00"},{"request":"0600","request_type":"Arbitrary","response":"NO DATA"}]"#,
+            r#"[{"request":"020200","request_type":"Arbitrary","response":"7E8 05 42 02 00 03 00\r7E9 03 7F 02 78"},{"request":"0600","request_type":"Arbitrary","response":"NO DATA"}]"#,
         )?;
         let summary = RecordingSummary {
             entry_count: 2,
@@ -5796,6 +5830,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .get_recorded_frames()
                 .row_data(0)
                 .is_none_or(|row| row.code != "P0300")
+            || ui.get_recorded_frames().row_count() != 2
+            || ui.get_recorded_frames().row_data(1).is_none_or(|row| {
+                row.entry != "1"
+                    || row.source != "CAN 7E9"
+                    || row.response != FrameResponse::Pending
+                    || row.payload != "7F 02 78"
+                    || !row.code.is_empty()
+                    || !row.value.is_empty()
+            })
         {
             return Err(io::Error::other("Replay and historical evidence diverged").into());
         }
@@ -5834,7 +5877,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 || !ui.get_recording_replay_available()
                 || ui.get_recording_replay_rows().row_count() != 0
                 || ui.get_recording_replay_status() != message
-                || ui.get_recorded_frames().row_count() != 1
+                || ui.get_recorded_frames().row_count() != 2
             {
                 return Err(io::Error::other(
                     "Recorded overflow retained data or lost its warning",
@@ -5872,7 +5915,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             || ui.get_recorded_dtc_rows().row_count() != 0
             || !ui.get_recording_replay_response_pid().is_empty()
             || ui.get_recording_replay_status().as_str() != "Offline replay worker is unavailable"
-            || ui.get_recorded_frames().row_count() != 1
+            || ui.get_recorded_frames().row_count() != 2
         {
             return Err(io::Error::other(
                 "Unavailable replay retained a stale response or lost historical data",
