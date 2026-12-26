@@ -125,7 +125,8 @@ run_dependency_boundary() {
     tree_file="$(mktemp)"
     cargo tree --manifest-path "$manifest" --locked --prefix none --edges normal,build --format '{p}' > "$tree_file"
     bash scripts/tests/test-native-deps.sh
-    bash scripts/check-native-deps.sh "$mode_name" "$tree_file"
+    # The current target tree cannot reveal dependencies of inactive platforms.
+    bash scripts/check-native-deps.sh "$mode_name" "$tree_file" "${manifest%.toml}.lock"
     rm -f "$tree_file"
 }
 

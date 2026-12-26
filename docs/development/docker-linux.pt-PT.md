@@ -2,6 +2,8 @@
 
 [English](docker-linux.md)
 
+O validador verifica a árvore de dependências ativa e o Cargo.lock completo de cada manifesto do núcleo sem interface e do Slint. Na imagem, o comando `python` usa o interpretador Python 3 instalado. A construção verifica se o utilizador da aplicação consegue importar `tomllib`. O Python do anfitrião mantém-se inalterado. A cópia do repositório tem de incluir o verificador que aceita o ficheiro Cargo.lock.
+
 A imagem Ubuntu 24.04 permite executar as verificações Linux a partir de uma árvore de trabalho Windows, sem instalar as bibliotecas de sistema do Tauri e do Slint no anfitrião. Só o ambiente de desenvolvimento usa Docker. A imagem fixa o resumo criptográfico da base, o pacote rustup e o Rust 1.100.0. Os pacotes de desenvolvimento do Ubuntu são resolvidos durante a construção. Reveja as alterações destas referências antes de as aplicar.
 
 ## PowerShell no Windows

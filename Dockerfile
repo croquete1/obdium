@@ -68,8 +68,13 @@ COPY scripts/docker/validate-linux.sh /usr/local/bin/obdium-validate-linux
 # Windows checkouts can give the interpreter line a trailing carriage return.
 RUN sed -i 's/\r$//' /usr/local/bin/obdium-validate-linux && chmod 0755 /usr/local/bin/obdium-validate-linux
 
+# The shared Cargo.lock gate runs "python" on Windows and Linux.
+# Provide the same interpreter name only inside this validation image.
+RUN ln -s /usr/bin/python3 /usr/local/bin/python
+
 USER obdium
 WORKDIR /workspace
+RUN python -I -B -c "import tomllib"
 # Exercise the installed executable as the runtime user before accepting the image.
 RUN status=0; output="$(/usr/local/bin/obdium-validate-linux invalid-mode 2>&1)" || status=$?; test "$status" -eq 2 && test "$output" = 'Usage: obdium-validate-linux fetch|validate'
 ENTRYPOINT ["/usr/local/bin/obdium-validate-linux"]

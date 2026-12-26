@@ -2,6 +2,8 @@
 
 [Português (Portugal)](docker-linux.pt-PT.md)
 
+The validator checks both the active Cargo tree and the complete Cargo.lock for each headless core and Slint manifest. The image maps `python` to the installed Python 3 interpreter and checks for `tomllib` as the application user. This does not change Python on the host. A checkout must include the lockfile-aware dependency checker for these checks to run.
+
 The pinned Ubuntu 24.04 image runs the repository's existing Linux checks from Windows worktrees through a Linux Docker engine, without installing Tauri and Slint system libraries on the host. It is development tooling only; the desktop app does not depend on Docker.
 
 The image pins the Ubuntu base digest, rustup package version and Rust 1.100.0 toolchain. Ubuntu development packages are resolved from Ubuntu's package repositories when the image is built. Update the digest, package pins or Rust version only with a reviewed change.

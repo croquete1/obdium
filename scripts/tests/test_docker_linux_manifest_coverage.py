@@ -19,7 +19,8 @@ class DockerManifestCoverageTests(unittest.TestCase):
         source = script.read_text(encoding="utf-8")
         cls.flow = "set -euo pipefail\nmode=\"$1\"\n" + source[source.index("manifests=("):]
 
-    def run_fixture(self, manifests, mode="validate", missing_lock=None, mutate=False, maintenance=None, native_support=False):
+    def run_fixture(self, manifests, mode="validate", missing_lock=None, mutate=False,
+                    maintenance=None, native_support=False, lock_packages=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for manifest in manifests:
@@ -30,12 +31,24 @@ class DockerManifestCoverageTests(unittest.TestCase):
                     content = "[features]\ntest-support = []\n"
                 path.write_text(content, encoding="utf-8")
                 if manifest != missing_lock:
-                    path.with_suffix(".lock").write_text("locked\n", encoding="utf-8")
+                    lock = "locked\n"
+                    if lock_packages and manifest in lock_packages:
+                        lock = "version = 4\n" + "".join(
+                            f'[[package]]\nname = "{name}"\nversion = "1.0.0"\n'
+                            for name in lock_packages[manifest]
+                        )
+                    path.with_suffix(".lock").write_text(lock, encoding="utf-8")
             for helper in ("scripts/tests/test-core-manifest.sh", "scripts/check-core-manifest.sh",
                            "scripts/tests/test-native-deps.sh", "scripts/check-native-deps.sh"):
                 path = root / helper
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text("exit 0\n", encoding="utf-8", newline="\n")
+                if lock_packages and helper == "scripts/check-native-deps.sh":
+                    # Use the repository parser, including its TOML and family checks.
+                    checker = Path(__file__).resolve().parents[2] / helper
+                    content = checker.read_text(encoding="utf-8")
+                else:
+                    content = "exit 0\n"
+                path.write_text(content, encoding="utf-8", newline="\n")
             if maintenance is not None:
                 suite = root / "dev-maintenance"
                 suite.mkdir()
@@ -56,6 +69,10 @@ set -eu
 printf '%s\\n' "$*" >> "$CALL_LOG"
 if [[ "$1" == test && "$2" == --manifest-path && "$3" == backend/core/Cargo.toml && "$MUTATE" == 1 ]]; then
     printf 'changed\\n' >> backend/core/Cargo.lock
+fi
+if [[ "$1" == tree ]]; then
+    echo 'obdium-core-probe v0.1.0'
+    if [[ "$3" == experiments/slint-preview/Cargo.toml ]]; then echo 'slint v1.19.1'; fi
 fi
 if [[ "$1" == metadata ]]; then printf '{}\\n'; fi
 ''', encoding="utf-8", newline="\n")
@@ -135,6 +152,26 @@ if [[ "$1" == metadata ]]; then printf '{}\\n'; fi
                 self.assertEqual(result.returncode, 0, result.stderr)
                 for command in ("metadata", "fmt", "clippy", "test", "build", "tree"):
                     self.assertIn(f"{command} --manifest-path {core}", calls)
+
+    def test_dependency_boundary_checks_each_package_lockfile(self):
+        for manifest, allowed, forbidden in (
+            ("backend/core/Cargo.toml", ["obdium-core-probe"], "i-slint-core"),
+            ("experiments/core-probe/Cargo.toml", ["obdium-core-probe"], "slint"),
+            ("experiments/slint-preview/Cargo.toml", ["obdium-core-probe", "slint"], "wry"),
+        ):
+            with self.subTest(manifest=manifest):
+                def validate(packages):
+                    result, _ = self.run_fixture(
+                        ["backend/Cargo.toml", manifest], lock_packages={manifest: packages}
+                    )
+                    return result
+
+                clean = validate(allowed)
+                self.assertEqual(clean.returncode, 0, clean.stderr)
+                rejected = validate([*allowed, forbidden])
+                self.assertEqual(rejected.returncode, 1, rejected.stderr)
+                self.assertIn("Forbidden GUI or legacy WebView package in Cargo.lock", rejected.stderr)
+                self.assertNotIn("Linux validation completed", rejected.stdout)
 
     def test_extracted_core_requires_lock_before_cargo(self):
         result, calls = self.run_fixture(["backend/Cargo.toml", "backend/core/Cargo.toml"],
