@@ -1,0 +1,75 @@
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot '../benchmarks/windows_process.ps1')
+foreach ($scriptName in @('windows_settings', 'slint_startup_windows')) {
+    $file = (Resolve-Path (Join-Path $PSScriptRoot "../benchmarks/$scriptName.ps1")).Path
+    $errors = $null
+    $null = [Management.Automation.Language.Parser]::ParseFile($file, [ref]$null, [ref]$errors)
+    if ($errors.Count) { throw 'Invalid Windows probe syntax' }
+}
+
+function Assert-Rejection([scriptblock]$Operation, [string]$Reason) {
+    try { & $Operation | Out-Null } catch {
+        if ($_.Exception.Message -ne $Reason) { throw }
+        return
+    }
+    throw "Expected rejection for $Reason"
+}
+
+$origin = [datetime]::new(2026, 12, 1)
+function New-FixtureProcess([int]$Id, [int]$Parent, [int]$Seconds) {
+    [pscustomobject]@{ ProcessId = $Id; ParentProcessId = $Parent; CreationDate = $origin.AddSeconds($Seconds) }
+}
+
+$rows = @(
+    New-FixtureProcess 4 2 3
+    New-FixtureProcess 3 1 4
+    New-FixtureProcess 2 1 2
+    New-FixtureProcess 8 7 0
+    New-FixtureProcess 1 7 0
+)
+$tree = Select-StartupTree $rows 1 $origin
+if ($tree.Count -ne 4 -or !$tree.ContainsKey(4) -or $tree.ContainsKey(8)) { throw 'Incorrect process membership' }
+Assert-Rejection { Select-StartupTree $rows 9 $origin } 'Missing or replaced leader'
+Assert-Rejection { Select-StartupTree $rows 1 ($origin.AddMilliseconds(5)) } 'Missing or replaced leader'
+Assert-Rejection { Select-StartupTree ($rows + $rows[1]) 1 $origin } 'Duplicate process identity'
+Assert-Rejection { Select-StartupTree ($rows + (New-FixtureProcess 7 4 3)) 1 $origin } 'Child predates its parent'
+Assert-Rejection { Select-StartupTree @((New-FixtureProcess 1 1 0)) 1 $origin } 'Invalid process tree'
+
+function New-Snapshot([double]$At, [long]$Ticks) {
+    [pscustomobject]@{
+        At = $At
+        WebViews = 2
+        Working = 512MB
+        PrivateBytes = 360MB
+        Members = @{
+            1 = @{ Started = $origin; Cpu = 15000000L }
+            2 = @{ Started = $origin.AddSeconds(1); Cpu = $Ticks }
+            3 = @{ Started = $origin.AddSeconds(2); Cpu = 1000000L }
+        }
+    }
+}
+
+$first = New-Snapshot 15.05 10000000
+$last = New-Snapshot 20.05 12500000
+$usage = Measure-StartupCounters $first $last 15 $true
+if ($usage.processes -ne 3 -or $usage.startup_cpu_s -ne 2.6 -or $usage.idle_one_core_pct -ne 5 -or
+    $usage.idle_working_set_bytes -ne 512MB -or $usage.idle_private_bytes -ne 360MB) { throw 'Wrong counters' }
+Assert-Rejection { Measure-StartupCounters $first $last 15 $false } 'Unexpected WebView2 process count'
+Assert-Rejection { Measure-StartupCounters $first (New-Snapshot 20.26 12500000) 15 $true } 'Sampling outside the observation window'
+Assert-Rejection { Measure-StartupCounters $first (New-Snapshot 19.99 12500000) 15 $true } 'Sampling outside the observation window'
+Assert-Rejection { Measure-StartupCounters $first (New-Snapshot 20.05 1) 15 $true } 'Invalid CPU counters'
+$last.Members[2].Started = $origin.AddSeconds(5)
+Assert-Rejection { Measure-StartupCounters $first $last 15 $true } 'Process identity changed during idle'
+$last.Members.Remove(2)
+Assert-Rejection { Measure-StartupCounters $first $last 15 $true } 'Different process counts'
+$last.Members[7] = $first.Members[2]
+Assert-Rejection { Measure-StartupCounters $first $last 15 $true } 'Process identity changed during idle'
+$first.WebViews = $last.WebViews = 0
+$last.Members = $first.Members = @{ 1 = $first.Members[1] }
+$native = Measure-StartupCounters $first $last 15 $false
+if ($native.processes -ne 1 -or $native.idle_one_core_pct -ne 0) { throw 'Unexpected idle CPU' }
+Assert-Rejection { Measure-StartupCounters $first $last 15 $true } 'Unexpected WebView2 process count'
+$last.Working = 0
+Assert-Rejection { Measure-StartupCounters $first $last 15 $false } 'Missing memory counters'
+Write-Output 'Windows startup counter tests passed'
