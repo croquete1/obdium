@@ -8,6 +8,7 @@ mod ports;
 mod preferences;
 mod recorded_dtc;
 mod recorded_readiness;
+mod recorded_vin;
 mod recording;
 mod replay_worker;
 mod vin_view;
@@ -3857,6 +3858,7 @@ fn render_recording_summary(
 ) {
     recorded_dtc::clear(ui);
     recorded_readiness::clear(ui);
+    recorded_vin::clear(ui);
     monitor::clear(ui);
     ui.set_monitor_index_text(Default::default());
     ui.set_monitor_index_limited(false);
@@ -3893,10 +3895,39 @@ fn clear_replay_selection(ui: &PreviewWindow) {
     ui.set_recording_replay_index(0);
 }
 
+fn submit_recorded_read(
+    ui: &PreviewWindow,
+    worker: &RefCell<Option<ReplayWorker>>,
+    submit: fn(&mut ReplayWorker) -> Result<(), ReplaySubmitError>,
+) -> bool {
+    if !ui.get_recording_replay_available()
+        || ui.get_recording_incomplete()
+        || ui.get_recording_replay_pending()
+    {
+        return false;
+    }
+    let result = worker.borrow_mut().as_mut().map(submit);
+    match result {
+        Some(Ok(())) => {
+            ui.set_recording_replay_pending(true);
+            true
+        }
+        Some(Err(ReplaySubmitError::Busy)) => {
+            ui.set_recording_replay_pending(true);
+            false
+        }
+        Some(Err(ReplaySubmitError::Unavailable)) | None => {
+            show_replay_unavailable(ui);
+            false
+        }
+    }
+}
+
 fn show_replay_unavailable(ui: &PreviewWindow) {
     clear_replay_selection(ui);
     recorded_dtc::clear(ui);
     recorded_readiness::clear(ui);
+    recorded_vin::clear(ui);
     monitor::clear(ui);
     ui.set_recording_replay_available(false);
     ui.set_recording_replay_pending(false);
@@ -4152,6 +4183,10 @@ fn render_replay_event(
                     ui.set_recording_replay_status_key(replay_error_status(error));
                 }
             }
+        }
+        ReplayEvent::Vin(result) => {
+            ui.set_recording_replay_pending(false);
+            recorded_vin::render(ui, result);
         }
         ReplayEvent::Readiness(result) => {
             ui.set_recording_replay_pending(false);
@@ -5440,27 +5475,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let weak = ui.as_weak();
+    let vin_worker = Rc::clone(&replay_worker);
+    ui.on_read_recorded_vin(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        if submit_recorded_read(&ui, &vin_worker, ReplayWorker::submit_vin) {
+            recorded_vin::clear(&ui);
+            ui.set_recorded_vin_status(UiStatus::RecordingReplayReading);
+        }
+    });
+
+    let weak = ui.as_weak();
     let readiness_worker = Rc::clone(&replay_worker);
     ui.on_read_recorded_readiness(move || {
         let Some(ui) = weak.upgrade() else { return };
-        if !ui.get_recording_replay_available()
-            || ui.get_recording_incomplete()
-            || ui.get_recording_replay_pending()
-        {
-            return;
-        }
-        recorded_readiness::clear(&ui);
-        match readiness_worker
-            .borrow_mut()
-            .as_mut()
-            .map(|worker| worker.submit_readiness())
-        {
-            Some(Ok(())) => {
-                ui.set_recording_replay_pending(true);
-                ui.set_recorded_readiness_status(UiStatus::RecordingReplayReading);
-            }
-            Some(Err(ReplaySubmitError::Busy)) => ui.set_recording_replay_pending(true),
-            Some(Err(ReplaySubmitError::Unavailable)) | None => show_replay_unavailable(&ui),
+        if submit_recorded_read(&ui, &readiness_worker, ReplayWorker::submit_readiness) {
+            recorded_readiness::clear(&ui);
+            ui.set_recorded_readiness_status(UiStatus::RecordingReplayReading);
         }
     });
 
@@ -5588,6 +5618,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         monitor::verify_window(&ui)?;
         recorded_dtc::verify_window(&ui)?;
         recorded_readiness::verify_window(&ui)?;
+        recorded_vin::verify_window(&ui)?;
         ui.set_recording_replay_rows(ModelRc::new(VecModel::from(
             recording::replay_rows(LivePid::EngineSpeed, smoke_replay_read())
                 .map_err(io::Error::other)?,
@@ -5646,6 +5677,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if ui.get_recording_replay_available()
             || ui.get_recording_replay_pending()
             || ui.get_recording_replay_rows().row_count() != 0
+            || ui.get_recorded_vin_rows().row_count() != 0
+            || !ui.get_recorded_vin_message().is_empty()
             || ui.get_recorded_readiness_rows().row_count() != 0
             || !ui.get_recorded_readiness_message().is_empty()
             || !ui.get_recorded_dtc_message().is_empty()
@@ -5669,6 +5702,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ui.set_recorded_frames_limited(true);
         ui.set_recording_code("010C".into());
         ui.set_recording_replay_index(3);
+        recorded_vin::verify_window(&ui)?;
         ui.invoke_close_recording();
         if ui.get_recording_replay_index() != 0
             || !ui.get_recording_code().is_empty()
@@ -5677,6 +5711,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             || ui.get_recording_replay_rows().row_count() != 0
             || imported_entries.borrow().is_some()
             || ui.get_recorded_frames().row_count() != 0
+            || ui.get_recorded_vin_rows().row_count() != 0
+            || !ui.get_recorded_vin_message().is_empty()
             || ui.get_recorded_readiness_rows().row_count() != 0
             || !ui.get_recorded_readiness_message().is_empty()
             || !ui.get_recorded_dtc_message().is_empty()
