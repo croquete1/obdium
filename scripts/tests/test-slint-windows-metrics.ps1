@@ -8,6 +8,17 @@ foreach ($scriptName in @('windows_settings', 'slint_startup_windows')) {
     if ($errors.Count) { throw 'Invalid Windows probe syntax' }
 }
 
+. (Join-Path $PSScriptRoot '../benchmarks/windows_settings.ps1')
+$window = [IntPtr]::new(1)
+if ((Test-StartupWindow $window '' $false) -or
+    (Test-StartupWindow $window 'OBDium' $false) -or
+    (Test-StartupWindow $window 'OBDium | Slint preview' $true) -or
+    (Test-StartupWindow ([IntPtr]::Zero) 'OBDium' $true) -or
+    !(Test-StartupWindow $window 'OBDium | Slint preview' $false) -or
+    !(Test-StartupWindow $window 'OBDium' $true)) {
+    throw 'The event target or wrong window was accepted, or a supported title was rejected'
+}
+
 function Assert-Rejection([scriptblock]$Operation, [string]$Reason) {
     try { & $Operation | Out-Null } catch {
         if ($_.Exception.Message -ne $Reason) { throw }

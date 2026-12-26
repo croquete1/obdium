@@ -27,6 +27,13 @@ function Assert-ControlOwner {
     }
 }
 
+function Test-StartupWindow {
+    param([IntPtr]$Handle, [string]$Title, [bool]$Legacy)
+    # Winit can briefly expose its untitled thread event target as the main window.
+    $expected = if ($Legacy) { 'OBDium' } else { 'OBDium | Slint preview' }
+    return $Handle -ne [IntPtr]::Zero -and $Title -ceq $expected
+}
+
 function Measure-Settings {
     param([Diagnostics.Process]$Leader, [Diagnostics.Stopwatch]$Clock, [bool]$Legacy, [int]$Deadline)
     $button = [Windows.Automation.ControlType]::Button
@@ -40,12 +47,15 @@ function Measure-Settings {
         $Leader.Refresh()
         if ($Leader.HasExited) { throw 'Application closed before settings' }
         if ($handle -eq [IntPtr]::Zero) {
-            $handle = $Leader.MainWindowHandle
-            if ($handle -eq [IntPtr]::Zero) {
+            $candidate = $Leader.MainWindowHandle
+            if (!(Test-StartupWindow $candidate $Leader.MainWindowTitle $Legacy)) {
                 Start-Sleep -Milliseconds 25
                 continue
             }
+            $handle = $candidate
             $visible = $Clock.Elapsed.TotalMilliseconds
+        } elseif ($Leader.MainWindowHandle -ne $handle) {
+            throw 'Application window changed'
         }
         try {
             $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
