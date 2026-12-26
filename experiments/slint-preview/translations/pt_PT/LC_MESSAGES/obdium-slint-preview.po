@@ -3328,3 +3328,60 @@ msgstr "Tensão alta no sistema elétrico"
 
 msgid "Processor in the engine or powertrain control module (ECM/PCM)"
 msgstr "Processador do módulo de controlo do motor ou do grupo motopropulsor (ECM/PCM)"
+
+msgid "Stored DTC only"
+msgstr "Apenas o DTC guardado"
+
+msgid "Query started {} second ago"
+msgstr "Consulta iniciada há {} segundo"
+
+msgid "Query started {} seconds ago"
+msgstr "Consulta iniciada há {} segundos"
+
+msgid "Not requested"
+msgstr "Não solicitado"
+
+msgid "PID not supported in Mode 02"
+msgstr "PID não suportado no modo 02"
+
+msgid "Adapter reported NO DATA"
+msgstr "O adaptador indicou NO DATA"
+
+msgid "Mode 02 support map"
+msgstr "Mapa de suporte do modo 02"
+
+msgid "Stored DTC {}"
+msgstr "DTC guardado {}"
+
+msgid "{} · PID 0x{} · {}"
+msgstr "{} · PID 0x{} · {}"
+
+msgid "{} · Raw bytes {}"
+msgstr "{} · Bytes originais {}"
+
+msgid "Frame 00 replies received. Run 0100 before another read."
+msgstr "Recebidas as respostas para o quadro 00. Execute 0100 antes de uma nova leitura."
+
+msgid "Frame 00 incomplete or unavailable. Check the results for each ECU and run 0100 before another read."
+msgstr "Quadro 00 incompleto ou indisponível. Verifique os resultados de cada ECU e execute 0100 antes de uma nova leitura."
+
+msgid "Select a valid option for frame 00."
+msgstr "Selecione uma opção válida para o quadro 00."
+
+msgid "Freeze frame 00 (Mode 02)"
+msgstr "Quadro congelado 00 (modo 02)"
+
+msgid "Run 0100 on classic CAN first. A single query checks Mode 02 support, then requests the stored DTC and, if available, one measurement."
+msgstr "Execute primeiro 0100 em CAN clássico. A consulta verifica o suporte do modo 02 e pede o DTC guardado e, se disponível, uma medição."
+
+msgid "Historical data"
+msgstr "Dados históricos"
+
+msgid "Read frame 00 once"
+msgstr "Ler o quadro 00 uma vez"
+
+msgid "Frame 00 · Historical data by ECU"
+msgstr "Quadro 00 · Dados históricos por ECU"
+
+msgid "The capture time is unknown. Separate replies may refer to different events. The PID and frame identify the request."
+msgstr "Desconhece-se a hora do registo. As respostas podem referir-se a ocorrências distintas. O PID e o quadro identificam o pedido."

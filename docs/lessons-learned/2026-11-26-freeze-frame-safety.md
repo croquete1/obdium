@@ -38,3 +38,26 @@ avoid the ISO-TP size check. Check the 64 KiB limit before recognising a status.
 Run `cargo test --locked --manifest-path backend/core/Cargo.toml --lib freeze_frame`
 for boundary, addressing, multi-ECU and scaling cases. The transaction model
 has no serial access. Offline probes cannot authorise a vehicle operation.
+
+## Native session and final human check
+
+The Slint preview consumes the current 0100 probe for a single explicit
+read. The [transaction](https://github.com/croquete1/obdium/pull/439) and
+[session](https://github.com/croquete1/obdium/pull/444) stop at incomplete
+evidence. The interface preserves each result and its source. A completed
+exchange can still contain no measurement. The elapsed time refers to the
+start of the query. It cannot date a stored event.
+
+From the repository root, run
+`cargo test --locked --manifest-path experiments/slint-preview/Cargo.toml --features test-support vehicle_frame`.
+The two-ECU tests cover different reply orders, cancellation, a replacement
+worker, invalid selections, unit and language changes and the displayed
+state after a refusal. They do not use a physical port.
+
+Physical acceptance remains open. At the end, an authorised human must
+use an approved stationary setup and a known read-only reference, record
+the OS, adapter and protocol without identifiers, and compare the frame
+index, source, code and one supported value per ECU. Check that selecting
+a parameter sends nothing and that the next read requires another probe.
+Record missing evidence as such. Never cause a fault, clear codes or
+modify a vehicle to populate the frame. Stop on any ambiguous result.

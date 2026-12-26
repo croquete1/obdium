@@ -22,7 +22,7 @@ pub(crate) fn recorded_number(value: f32, unit: obdium::scalar::Unit) -> String 
     }
 }
 
-fn recorded_measurement(
+pub(super) fn recorded_measurement(
     value: &obdium::scalar::Scalar,
     pid: obdium::live_data::LivePid,
     row: &crate::RecordedFrame,
@@ -118,6 +118,20 @@ pub(crate) fn replay_rows(
         .collect()
 }
 
+pub(super) fn negative_frame(bytes: [u8; 3], row: crate::RecordedFrame) -> crate::RecordedFrame {
+    let [_, _, code] = bytes;
+    crate::RecordedFrame {
+        response: if code == crate::RESPONSE_PENDING_NRC {
+            crate::FrameResponse::Pending
+        } else {
+            crate::FrameResponse::Negative
+        },
+        nrc: format!("{code:02X}").into(),
+        payload: crate::diagnostic_view::payload_text(&bytes).into(),
+        ..row
+    }
+}
+
 fn decode_frame_rows(
     response: &str,
     frame: u8,
@@ -125,7 +139,6 @@ fn decode_frame_rows(
     row: &crate::RecordedFrame,
 ) -> Result<Vec<crate::RecordedFrame>, obdium::diagnostics::FreezeFrameError> {
     use crate::diagnostic_view::{can_source, payload_text, source_text};
-    use crate::FrameResponse;
     use obdium::diagnostics::{decode_recorded_frame_replies, RecordedFrameReply};
 
     let with_source = |ecu, bytes: &[u8]| crate::RecordedFrame {
@@ -145,18 +158,13 @@ fn decode_frame_rows(
                 pid,
                 &with_source(sample.ecu, &sample.payload),
             ),
-            RecordedFrameReply::Negative { ecu, payload } => {
-                let [_, _, code] = payload;
+            RecordedFrameReply::Negative { ecu, payload } => negative_frame(
+                payload,
                 crate::RecordedFrame {
-                    response: if code == crate::RESPONSE_PENDING_NRC {
-                        FrameResponse::Pending
-                    } else {
-                        FrameResponse::Negative
-                    },
-                    nrc: format!("{code:02X}").into(),
-                    ..with_source(ecu, &payload)
-                }
-            }
+                    source: source_text(can_source(ecu)).into(),
+                    ..row.clone()
+                },
+            ),
         })
         .collect())
 }

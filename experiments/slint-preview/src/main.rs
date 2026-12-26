@@ -22,6 +22,7 @@ mod replay_worker;
 mod report_export;
 mod staged_file;
 mod upgrade_profile;
+mod vehicle_frame;
 mod vin_view;
 mod visual_evidence;
 
@@ -3720,7 +3721,12 @@ fn native_presentation(session: &DiagnosticSession) -> NativePresentation {
         && matches!(session.notice(), DiagnosticSessionNotice::AdapterFailure(_));
     let Some(failure) = session.failure().filter(|_| !confirmed_adapter_fault) else {
         return NativePresentation {
-            status: if session.notice() == DiagnosticSessionNotice::ReadComplete
+            status: if let Some((frame, _)) = session
+                .frame_read()
+                .filter(|_| session.notice() == DiagnosticSessionNotice::ReadComplete)
+            {
+                vehicle_frame::status(frame)
+            } else if session.notice() == DiagnosticSessionNotice::ReadComplete
                 && session
                     .vin_read()
                     .is_some_and(|read| read.status() != VinReadStatus::Observed)
@@ -4732,6 +4738,29 @@ struct NativeViewOptions {
     scanning_enabled: bool,
 }
 
+fn bind_diagnostic_reads(
+    ui: &PreviewWindow,
+    session: Rc<RefCell<DiagnosticSession>>,
+    render: impl Fn(&PreviewWindow, &DiagnosticSession) + 'static,
+) {
+    type Read = fn(&PreviewWindow, &mut DiagnosticSession) -> Result<(), UiStatus>;
+    let weak = ui.as_weak();
+    let dispatch = Rc::new(move |read: Read| {
+        let Some(ui) = weak.upgrade() else { return };
+        let mut session = session.borrow_mut();
+        let result = read(&ui, &mut session);
+        render(&ui, &session);
+        if let Err(error) = result {
+            show_native_notice(&ui, error);
+        }
+    });
+    let readiness = Rc::clone(&dispatch);
+    ui.on_read_readiness(move || {
+        readiness(|_, session| session.read_readiness().map_err(session_error_status));
+    });
+    ui.on_read_frame(move || dispatch(vehicle_frame::request));
+}
+
 fn render_native_session(
     ui: &PreviewWindow,
     session: &DiagnosticSession,
@@ -4844,6 +4873,10 @@ fn render_native_session_at(
         session.readiness_observed_at(),
         now,
     );
+    vehicle_frame::show(ui, session.frame_read().map(|(frame, _)| frame));
+    if !active {
+        ui.set_native_frame_index(0);
+    }
     let custom_pid_read = session.custom_pid_read();
     ui.set_custom_pid_result_present(custom_pid_read.is_some());
     if let Some(read) = custom_pid_read {
@@ -4955,6 +4988,7 @@ fn render_native_session_at(
             .is_some_and(|snapshot| snapshot.protocol.can_parameters().is_none()),
     );
     ui.set_readiness_read_available(session.can_read_readiness());
+    ui.set_frame_read_available(!demo_active && session.can_read_frame(None));
     ui.set_custom_pid_read_available(session.can_read_custom_pid());
     ui.set_vin_read_available(session.can_read_vin());
     ui.set_disconnect_available(session.can_disconnect());
@@ -5102,6 +5136,8 @@ fn smoke_idle(ui: &PreviewWindow) -> bool {
         && ui.get_rpm_text().as_str() == "Unavailable"
         && ui.get_sample_identity().is_empty()
         && ui.get_demo_live_rows().row_count() == 0
+        && !ui.get_frame_read_available()
+        && ui.get_native_frame_rows().row_count() == 0
         && model_string_at(&ui.get_live_names(), 0).as_deref()
             == Some("Select a reported-supported measurement")
         && ui.get_sensor_index() == -1
@@ -5753,6 +5789,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     refresh_demo_sensor_names(&ui, &choices);
     refresh_live_pid_names(&ui, &[]);
     refresh_recording_replay_names(&ui);
+    vehicle_frame::refresh_choices(&ui);
     let language_choices = choices.clone();
     let weak = ui.as_weak();
     let callback_active_language = Rc::clone(&active_language);
@@ -5780,6 +5817,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .unwrap_or_default();
                 refresh_live_pid_names(&ui, &supported);
                 refresh_recording_replay_names(&ui);
+                vehicle_frame::refresh_choices(&ui);
                 let saved = callback_preferences_store
                     .as_ref()
                     .as_ref()
@@ -6612,21 +6650,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    let weak = ui.as_weak();
-    let callback_session = Rc::clone(&native_session);
     let callback_prepared = Rc::clone(&prepared_target);
     let callback_inventory = Rc::clone(&port_inventory);
     let callback_scan = Rc::clone(&port_scan);
     let callback_unit_preferences = Rc::clone(&unit_preferences);
-    ui.on_read_readiness(move || {
-        let Some(ui) = weak.upgrade() else {
-            return;
-        };
-        let mut session = callback_session.borrow_mut();
-        let error = session.read_readiness().err().map(session_error_status);
+    bind_diagnostic_reads(&ui, Rc::clone(&native_session), move |ui, session| {
         render_native_session(
-            &ui,
-            &session,
+            ui,
+            session,
             callback_prepared.borrow().is_some(),
             ui.get_demo_active(),
             native_view_options(
@@ -6636,9 +6667,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ),
             callback_unit_preferences.get(),
         );
-        if let Some(error) = error {
-            show_native_notice(&ui, error);
-        }
     });
 
     let weak = ui.as_weak();
@@ -7084,6 +7112,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if ui.get_live_index() != 0 || ui.get_live_read_available() {
             return Err(io::Error::other("Disconnected manual selection accepted").into());
         }
+        ui.invoke_prepare_visual_evidence(2, 0, true, true, false);
+        ui.invoke_read_frame();
+        if ui.get_native_status_key() != UiStatus::NativeInvalidState
+            || ui.get_frame_read_available()
+            || ui.get_native_frame_rows().row_count() != 0
+            || native_session.borrow().phase() != DiagnosticSessionPhase::Disconnected
+        {
+            return Err(io::Error::other("Disconnected historical read accepted").into());
+        }
+        native_presentation(&native_session.borrow()).apply(&ui);
+        ui.invoke_prepare_visual_evidence(1, 0, true, true, false);
         start_window_smoke(&ui, &smoke_timer, Rc::clone(&smoke_passed), runtime_paths)?;
     }
     let result = ui.run();
@@ -7115,6 +7154,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(all(test, feature = "test-support"))]
 mod core_boundary_tests {
     mod ages;
+    mod vehicle_frame;
     mod window;
     pub(super) use window::headless_window;
 
