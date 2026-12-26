@@ -340,8 +340,8 @@ impl VehicleScan {
 #[cfg(test)]
 mod tests {
     use super::super::{
-        CapabilitySnapshot, DiagnosticCompletion, DiagnosticRequest, DiagnosticResult,
-        DiagnosticWorkerClient, SubmitError,
+        CapabilitySnapshot, DiagnosticCompletion, DiagnosticDelivery, DiagnosticRequest,
+        DiagnosticResult, DiagnosticWorkerClient, SubmitError,
     };
     use super::*;
     use crate::adapter_connection::DtcRead;
@@ -369,7 +369,8 @@ mod tests {
     }
 
     impl DiagnosticWorkerClient for Vehicle {
-        fn submit(&mut self, request: DiagnosticRequest) -> Result<u64, SubmitError> {
+        fn submit(&mut self, request: DiagnosticRequest, record: bool) -> Result<u64, SubmitError> {
+            assert!(!record, "a scan never opts in to recording by itself");
             let missing = if self.multi {
                 vec![EcuSource::Can11(0x7e9)]
             } else {
@@ -435,13 +436,16 @@ mod tests {
             Ok(self.sequence)
         }
 
-        fn poll(&mut self) -> Result<Option<DiagnosticCompletion>, SubmitError> {
+        fn poll(&mut self) -> Result<Option<DiagnosticDelivery>, SubmitError> {
             let now = Instant::now();
-            Ok(self.pending.take().map(|result| DiagnosticCompletion {
-                sequence: self.sequence,
-                started: now,
-                finished: now,
-                result,
+            Ok(self.pending.take().map(|result| DiagnosticDelivery {
+                recording: None,
+                completion: DiagnosticCompletion {
+                    sequence: self.sequence,
+                    started: now,
+                    finished: now,
+                    result,
+                },
             }))
         }
 

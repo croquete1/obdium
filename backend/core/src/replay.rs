@@ -31,7 +31,7 @@ mod live;
 pub use live::{RecordedLiveOutcome, RecordedLiveRead, RecordedLiveReply, RecordedLiveValue};
 
 const MAX_REPLAY_BYTES: u64 = 16 * 1024 * 1024;
-const MAX_REQUEST_RECORDING_ENTRIES: usize = 100_000;
+pub(crate) const MAX_REQUEST_RECORDING_ENTRIES: usize = 100_000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ReplaySummary {

@@ -25,6 +25,15 @@ pub struct DiagnosticReport {
     bytes: Vec<u8>,
 }
 
+pub(super) fn selection_current(owner: &Weak<()>, requested: Instant, now: Instant) -> bool {
+    // On Windows a small backwards step can produce Some(Duration::ZERO).
+    now >= requested
+        && owner.strong_count() == 1
+        && now
+            .checked_duration_since(requested)
+            .is_some_and(|age| age < SELECTION_LIMIT)
+}
+
 impl DiagnosticReport {
     pub fn json(&self) -> Option<&[u8]> {
         self.current_at(Instant::now())
@@ -32,12 +41,7 @@ impl DiagnosticReport {
     }
 
     fn current_at(&self, now: Instant) -> bool {
-        // On Windows a small backwards step can produce Some(Duration::ZERO).
-        now >= self.requested
-            && self.owner.strong_count() == 1
-            && now
-                .checked_duration_since(self.requested)
-                .is_some_and(|age| age < SELECTION_LIMIT)
+        selection_current(&self.owner, self.requested, now)
     }
 }
 
