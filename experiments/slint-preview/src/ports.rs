@@ -83,7 +83,7 @@ pub(crate) fn selection_number(selection: ProtocolSelection) -> i32 {
 }
 
 // Selection is deliberately based on exact inventory entries, not display text.
-const BAUD_RATES: [u32; 6] = [38_400, 9_600, 115_200, 57_600, 230_400, 4_800];
+pub(crate) const BAUD_RATES: [u32; 6] = [38_400, 9_600, 115_200, 57_600, 230_400, 4_800];
 
 pub(crate) fn selection_parameters(
     baud_index: i32,
@@ -92,6 +92,17 @@ pub(crate) fn selection_parameters(
     let baud = *BAUD_RATES.get(usize::try_from(baud_index).ok()?)?;
     let protocol = ProtocolSelection::try_from(u8::try_from(protocol_index).ok()?).ok()?;
     Some((NonZeroU32::new(baud)?, protocol))
+}
+
+/// A stored rate is a literal value, never a selector index or a port.
+pub(crate) fn imported_selection(rate: &str, protocol: u8) -> Option<(i32, i32)> {
+    let baud = rate.parse::<u32>().ok()?;
+    if baud.to_string() != rate {
+        return None;
+    }
+    let index = i32::try_from(BAUD_RATES.iter().position(|&value| value == baud)?).ok()?;
+    let (_, selection) = selection_parameters(index, i32::from(protocol))?;
+    Some((index, selection_number(selection)))
 }
 
 pub(crate) fn prepare_target(
@@ -121,6 +132,31 @@ mod tests {
         assert!(selection_parameters(0, 256).is_none());
         assert!(prepare_target(&SerialPortInventory::default(), 0, 0, 0).is_none());
         assert!(prepare_target(&SerialPortInventory::default(), -1, 0, 0).is_none());
+    }
+
+    #[test]
+    fn imported_selection_only_accepts_a_complete_supported_pair() {
+        for (index, rate) in ["38400", "9600", "115200", "57600", "230400", "4800"]
+            .iter()
+            .enumerate()
+        {
+            for protocol in 0..=9 {
+                let (selected, number) = imported_selection(rate, protocol).unwrap();
+                assert_eq!(selected, index as i32);
+                assert_eq!(number, i32::from(protocol));
+                let (baud, selection) = selection_parameters(selected, number).unwrap();
+                assert_eq!(baud.to_string(), *rate);
+                assert_eq!(selection, ProtocolSelection::try_from(protocol).unwrap());
+            }
+        }
+        for rate in [
+            "", "0", "2", "12345", "09600", "+9600", "9600 ", "500000", "9600\n",
+        ] {
+            assert_eq!(imported_selection(rate, 6), None, "{rate:?}");
+        }
+        for protocol in [10, 255] {
+            assert_eq!(imported_selection("38400", protocol), None);
+        }
     }
 
     #[test]

@@ -266,7 +266,13 @@ impl ExportedPreferences {
     pub(crate) fn summary(&self) -> crate::PreferenceSummary {
         let settings = &self.settings;
         let units = &settings.unit_preferences;
+        let config = &settings.connection_config;
+        let (baud_index, protocol_index) =
+            crate::ports::imported_selection(&config.baud_rate, config.protocol)
+                .unwrap_or((-1, -1));
         crate::PreferenceSummary {
+            baud_index,
+            protocol_index,
             loaded: true,
             save_dtcs: settings.save_dtcs,
             auto_check_codes: settings.auto_check_codes,
@@ -879,6 +885,7 @@ mod tests {
         let summary = preferences.summary();
         assert!(summary.loaded && summary.save_dtcs && summary.auto_connect);
         assert!(!summary.auto_check_codes);
+        assert_eq!((summary.baud_index, summary.protocol_index), (0, 6));
         assert_eq!(summary.speed.as_str(), "mph");
         assert_eq!(summary.pressure.as_str(), "PSI");
         for label in [
@@ -891,6 +898,18 @@ mod tests {
         ] {
             assert!(!label.contains("COM4"));
         }
+    }
+
+    #[test]
+    fn unsupported_rate_retains_the_snapshot_but_neither_selector() {
+        let mut preferences = exported_settings();
+        preferences.settings.connection_config.baud_rate = "12345".into();
+        preferences.validate().unwrap();
+        let summary = preferences.summary();
+        assert!(summary.loaded);
+        assert_eq!((summary.baud_index, summary.protocol_index), (-1, -1));
+        assert_eq!(summary.speed.as_str(), "mph");
+        assert_eq!(preferences.settings.connection_config.baud_rate, "12345");
     }
 
     #[test]
