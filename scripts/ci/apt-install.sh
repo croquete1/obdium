@@ -58,6 +58,79 @@ apt_options=(
   -o DPkg::Lock::Timeout=120
 )
 
+# On GitHub-hosted Noble a steady trickle can outlast the deadline
+# without the mirror transport ever trying its next configured priority.
+# Use a private source list for just the next update/install pair.
+retry_dir=''
+retry_options=()
+
+clear_retry_sources() {
+  local entry
+  retry_options=()
+  if [[ -n "$retry_dir" && -d "$retry_dir" && ! -L "$retry_dir" ]]; then
+    for entry in "$retry_dir"/*.{list,sources}; do
+      if [[ -L "$entry" || "$entry" == "$retry_dir/ubuntu.sources" ]]; then
+        unlink -- "$entry"
+      fi
+    done
+    rmdir -- "$retry_dir"
+    retry_dir=''
+  fi
+}
+trap clear_retry_sources EXIT
+
+select_retry_archive() {
+  local apt_root=/etc/apt
+  local priority="$1" uri entry
+  local parts="$apt_root/sources.list.d" mirrors="$apt_root/apt-mirrors.txt"
+  local ubuntu="$parts/ubuntu.sources"
+  case "$priority" in
+    2) uri=https://archive.ubuntu.com/ubuntu/ ;;
+    3) uri=https://security.ubuntu.com/ubuntu/ ;;
+    *) return 0 ;;
+  esac
+  if [[ ${GITHUB_ACTIONS-} != true || ${RUNNER_ENVIRONMENT-} != github-hosted ||
+        ${RUNNER_OS-} != Linux || ! -d "$parts" || -L "$parts" ||
+        ! -r "$parts" || ! -x "$parts" ||
+        ! -f "$ubuntu" || -L "$ubuntu" || ! -r "$ubuntu" ||
+        ! -f "$mirrors" || -L "$mirrors" || ! -r "$mirrors" ]] ||
+    ! grep -Fxq "$uri"$'\tpriority:'"$priority" "$mirrors"; then
+    return 0
+  fi
+  # Only recognise the runner's signed Ubuntu entries. Keep the original
+  # configuration for other suites, keyrings or scoped mirror entries.
+  if ! awk '
+    function finish() {
+      if (fields && (types != 1 || urls != 1 || keys != 1 || suites != 1)) bad = 1
+      fields = types = urls = keys = suites = 0
+    }
+    /^#/ { next }
+    /^[[:space:]]*$/ { finish(); next }
+    { fields++ }
+    /^Types: deb$/ { types++; next }
+    /^URIs: mirror\+file:\/etc\/apt\/apt-mirrors\.txt$/ { urls++; next }
+    /^Signed-By: \/usr\/share\/keyrings\/ubuntu-archive-keyring\.gpg$/ { keys++; next }
+    /^Suites: noble noble-updates noble-backports$/ { suites++; main++; next }
+    /^Suites: noble-security$/ { suites++; security++; next }
+    /^Components: / { next }
+    { bad = 1 }
+    END { finish(); exit (bad || main != 1 || security != 1) }
+  ' "$ubuntu"; then
+    return 0
+  fi
+  retry_dir="$(mktemp -d -- /tmp/obdium-apt.XXXXXXXXXX)"
+  for entry in "$parts"/*.{list,sources}; do
+    if [[ "$entry" != "$ubuntu" && ( -e "$entry" || -L "$entry" ) ]]; then
+      ln -s -- "$entry" "$retry_dir/"
+    fi
+  done
+  sed "s|^URIs: mirror+file:/etc/apt/apt-mirrors\\.txt$|URIs: $uri|" \
+    "$ubuntu" > "$retry_dir/ubuntu.sources"
+  # Preserve the runner's ordinary mirror indexes during this transient update.
+  retry_options=(-o "Dir::Etc::sourceparts=$retry_dir" -o APT::Get::List-Cleanup=false)
+  echo "apt-install: retry with configured Ubuntu archive priority $priority ($uri)"
+}
+
 describe() {
   case "$1" in
     124) echo "timed out after $2 s" ;;
@@ -73,7 +146,7 @@ run_phase() {
   shift
   local status=0
   sudo -n env DEBIAN_FRONTEND=noninteractive timeout --kill-after=30 "$limit" \
-    apt-get "${apt_options[@]}" "$@" || status=$?
+    apt-get "${apt_options[@]}" "${retry_options[@]}" "$@" || status=$?
   return "$status"
 }
 
@@ -124,5 +197,9 @@ while :; do
       exit 1
     fi
   fi
+  clear_retry_sources
   attempt=$((attempt + 1))
+  if [[ "$status" -eq 124 || "$status" -eq 137 ]]; then
+    select_retry_archive "$attempt"
+  fi
 done
