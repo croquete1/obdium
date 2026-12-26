@@ -76,8 +76,66 @@ function Assert-DisabledPort {
     }
 }
 
+function Set-Expansion {
+    param(
+        [string]$Label, [string]$Next, [Windows.Automation.ControlType]$Role,
+        [string]$ChildLabel, [Windows.Automation.ControlType]$ChildRole, [bool]$Expanded
+    )
+    $before = Get-TestControl $Label $Role
+    $pattern = [Windows.Automation.ExpandCollapsePattern]::Pattern
+    $action = $before.GetCurrentPattern($pattern)
+    $state = if ($Expanded) {
+        [Windows.Automation.ExpandCollapseState]::Expanded
+    } else {
+        [Windows.Automation.ExpandCollapseState]::Collapsed
+    }
+    if ($action.Current.ExpandCollapseState -eq $state) { throw "Unexpected initial state: $Label" }
+    if ($Expanded) { $action.Expand() } else { $action.Collapse() }
+
+    $deadline = $clock.Elapsed.TotalSeconds + 5
+    do {
+        $window = Get-TestWindow
+        $after = Find-StartupControl $window $Next $Role
+        $content = Find-StartupControl $window $ChildLabel $ChildRole
+        if ($after -and [bool]$content -eq $Expanded) {
+            Assert-ControlOwner $child $handle $after
+            if ($content) { Assert-ControlOwner $child $handle $content }
+            $updated = $after.GetCurrentPattern($pattern)
+            if ($updated.Current.ExpandCollapseState -eq $state) {
+                # This provider rejects a redundant request. It must never invert the state.
+                try {
+                    if ($Expanded) { $updated.Expand() } else { $updated.Collapse() }
+                } catch [InvalidOperationException] {
+                    if ($updated.Current.ExpandCollapseState -ne $state) { throw }
+                }
+                return
+            }
+        }
+        Start-Sleep -Milliseconds 25
+    } while ($clock.Elapsed.TotalSeconds -lt $deadline)
+    throw "Expansion state or visible content did not change: $Label"
+}
+
+function Assert-ExpansionEffects {
+    $choices = [Windows.Automation.ControlType]::ComboBox
+    $item = [Windows.Automation.ControlType]::ListItem
+    $button = [Windows.Automation.ControlType]::Button
+    Assert-Selection 'Language' 'English'
+    Set-Expansion 'Language' 'Language' $choices 'Português (Portugal)' $item $true
+    Set-Expansion 'Language' 'Language' $choices 'Português (Portugal)' $item $false
+    Assert-Selection 'Language' 'English'
+    if (Test-Path -LiteralPath $languagePath) { throw 'Closing the menu saved a language' }
+    Set-Expansion 'Hide navigation' 'Show navigation' $button 'Diagnostics' $button $false
+    Set-Expansion 'Show navigation' 'Hide navigation' $button 'Diagnostics' $button $true
+    Set-Expansion 'Hide connection panel' 'Show connection panel' $button 'List serial ports' $button $false
+    Set-Expansion 'Show connection panel' 'Hide connection panel' $button 'List serial ports' $button $true
+    Assert-DisabledPort
+    Assert-Selection 'Language' 'English'
+}
+
 function Assert-ChoiceEffects {
     Assert-DisabledPort
+    Assert-ExpansionEffects
     (Get-ChoiceValue 'Language').SetValue('Português')
     # Wait for the next action to take effect before checking the invalid one.
     (Get-ChoiceValue 'Appearance').SetValue('Light')
@@ -172,4 +230,4 @@ try {
     }
     Write-Verbose ('Isolated test data: ' + $homeDir)
 }
-'Windows UI Automation verified selection, disabled state, saved language, draft units and translated DTC.'
+'Windows UI Automation verified expansion, selection, disabled state, saved language, draft units and translated DTC.'

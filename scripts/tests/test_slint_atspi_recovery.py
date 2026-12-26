@@ -35,10 +35,10 @@ def _load_smoke_module() -> types.ModuleType:
     repository.Atspi = types.SimpleNamespace(
         Role=types.SimpleNamespace(
             PUSH_BUTTON="push-button", TOGGLE_BUTTON="toggle-button",
-            LABEL="label", COMBO_BOX="combo-box", LANDMARK="landmark",
+            LABEL="label", COMBO_BOX="combo-box", LANDMARK="landmark", LIST_ITEM="list-item",
         ),
         StateType=types.SimpleNamespace(
-            FOCUSED="focused", PRESSED="pressed", ENABLED="enabled", FOCUSABLE="focusable",
+            FOCUSED="focused", PRESSED="pressed", ENABLED="enabled", FOCUSABLE="focusable", SELECTED="selected",
         ),
     )
     gi.repository = repository
@@ -293,6 +293,61 @@ class _UiNode(_Node):
 
     def get_state_set(self) -> _State:
         return _State(self.states)
+
+
+class LanguagePopupTests(unittest.TestCase):
+    def setUp(self):
+        self.selector = _UiNode("Language", smoke.Atspi.Role.COMBO_BOX, {"enabled", "focusable"})
+        self.selector.get_process_id = lambda: _Process.pid
+        self.selector.get_n_actions = lambda: 1
+        self.selector.get_localized_name = lambda _: "click"
+        self.actions = []
+        self.selector.do_action = self.activate
+        self.window = _Node("window", [self.selector])
+        self.reader = smoke.TransitionSnapshots(
+            _Node("app", [self.window]), _Desktop([]), _Process(), recoveries=1,
+        )
+
+    def activate(self, index):
+        self.actions.append(index)
+        if len(self.actions) == 1:
+            self.window.children += [
+                _UiNode("English", smoke.Atspi.Role.LIST_ITEM, {"selected"}),
+                _UiNode("Português (Portugal)", smoke.Atspi.Role.LIST_ITEM),
+            ]
+        else:
+            self.window.children = [self.selector]
+            self.selector.states.add("focused")
+        return True
+
+    def exercise(self, deadline=float("inf")):
+        snapshot = smoke.ControlSnapshot(self.selector, "application/0/0")
+        smoke.verify_language_popup(snapshot, self.reader, deadline)
+
+    def test_one_click_per_transition_and_focus_returns_to_same_language(self):
+        self.exercise(time.monotonic() + 1)
+        self.assertEqual(self.actions, [0, 0])
+
+    def test_cannot_invoke_another_process_or_continue_after_timeout(self):
+        self.selector.get_process_id = lambda: _Process.pid + 1
+        with self.assertRaises(AssertionError):
+            self.exercise()
+        self.selector.get_process_id = lambda: _Process.pid
+        with self.assertRaises(RuntimeError):
+            self.exercise(0.0)
+        self.assertEqual(self.actions, [])
+
+    def test_an_unexpected_action_does_not_run(self):
+        self.selector.get_localized_name = lambda _: "select"
+        with self.assertRaises(AssertionError):
+            self.exercise()
+        self.assertEqual(self.actions, [])
+
+    def test_a_rejected_action_is_never_replayed(self):
+        self.selector.do_action = lambda index: self.actions.append(index) or False
+        with self.assertRaises(AssertionError):
+            self.exercise()
+        self.assertEqual(self.actions, [0])
 
 
 class _FakeWorkbench:
