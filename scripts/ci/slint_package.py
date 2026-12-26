@@ -153,6 +153,13 @@ class UpgradeProfile:
                 stream.write("\n")
         return cls(home, tuple(PackageFile.capture(path) for path in payload))
 
+    def launch_directory(self, work: Path) -> Path:
+        # Windows Installer may supply the 8.3 spelling of the same temp path.
+        directory = work.resolve(strict=True)
+        if directory / "test home" != self.home:
+            raise ValueError("The launch directory does not own this profile")
+        return directory
+
     def environment(self) -> dict[str, str]:
         env = os.environ.copy()
         env.pop("OBDIUM_RESOURCE_DATA_DIR", None)
@@ -171,13 +178,26 @@ class UpgradeProfile:
                 raise ValueError(f"Upgrade changed user data: {path.name}")
 
 
+PROFILE_VERIFIED = b"Synthetic upgrade profile verified"
+PROFILE_REJECTED = b"Synthetic upgrade profile verification failed"
+
+
+def verify_profile_rejection(status: int, stdout: bytes, stderr: bytes) -> None:
+    # Ubuntu's xvfb-run merges the child's stderr into stdout. Keep the two
+    # captures separate when counting, so a split marker cannot pass.
+    markers = stdout.count(PROFILE_REJECTED) + stderr.count(PROFILE_REJECTED)
+    if status != 1 or markers != 1 or PROFILE_VERIFIED in stdout or PROFILE_VERIFIED in stderr:
+        raise ValueError(f"Unexpected negative profile result (status {status}, markers {markers})")
+
+
 def verify_profile_result(stdout: bytes) -> None:
-    if stdout.splitlines().count(b"Synthetic upgrade profile verified") != 1:
+    if stdout.splitlines().count(PROFILE_VERIFIED) != 1 or PROFILE_REJECTED in stdout:
         raise ValueError("Missing or ambiguous installed profile verification")
 
 
 def smoke(work: Path, installed: Path, files: dict[str, PackageFile],
           profile: UpgradeProfile, *, negative_control: bool = False) -> None:
+    work = profile.launch_directory(work)
     verify(installed, files)
     profile.verify()
     windows = sys.platform == "win32"
@@ -195,12 +215,10 @@ def smoke(work: Path, installed: Path, files: dict[str, PackageFile],
             invalid = UpgradeProfile.create(isolated)
             config = invalid.home / ".config/obdium"
             shutil.copyfile(config / "preferences.json", config / "preferences.json.bak")
-            failure = subprocess.run(command, cwd=isolated, env=invalid.environment(),
+            failure = subprocess.run(command, cwd=invalid.launch_directory(isolated),
+                                     env=invalid.environment(),
                                      capture_output=True, timeout=limit)
-            if (failure.returncode != 1
-                    or b"Synthetic upgrade profile verification failed" not in failure.stderr
-                    or b"Synthetic upgrade profile verified" in failure.stdout):
-                raise ValueError("The installed reader did not reject an inconsistent backup")
+            verify_profile_rejection(failure.returncode, failure.stdout, failure.stderr)
         verify(installed, files)
         profile.verify()
     result = subprocess.run(command, cwd=work, env=profile.environment(), check=True,

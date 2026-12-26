@@ -62,10 +62,34 @@ class PackageTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 profile.verify()
 
+    def test_installer_alias_uses_the_same_directory_as_the_profile(self):
+        profile = package.UpgradeProfile.create(self.root)
+        nested = self.root / "staging"
+        nested.mkdir()
+        # A non-canonical spelling also occurs with Windows RUNNER~1 paths.
+        self.assertEqual(profile.launch_directory(nested / ".."), self.root.resolve())
+        with self.assertRaises(ValueError):
+            profile.launch_directory(nested)
+
+    def test_expected_rejection_survives_xvfb_combined_output_only_with_status_one(self):
+        message = b"Synthetic upgrade profile verification failed\n"
+        # xvfb-run redirects the child's stderr to stdout. Windows keeps them separate.
+        for stdout, stderr in ((message, b""), (b"", message)):
+            package.verify_profile_rejection(1, stdout, stderr)
+        for status, stdout, stderr in (
+            (0, message, b""), (2, b"", message), (1, b"", b"unrelated failure"),
+            (1, message, message), (1, b"Synthetic upgrade profile verified\n", message),
+            (1, message, b"Synthetic upgrade profile verified\n"),
+            (1, message[:10], message[10:]),
+        ):
+            with self.subTest(status=status, output=stdout), self.assertRaises(ValueError):
+                package.verify_profile_rejection(status, stdout, stderr)
+
     def test_old_binary_ignoring_the_profile_flag_cannot_pass(self):
         for result in (b"", b"Native window smoke passed\n",
                        b"Unexpected Synthetic upgrade profile verified\n",
-                       b"Synthetic upgrade profile verified\n" * 2):
+                       b"Synthetic upgrade profile verified\n" * 2,
+                       b"Synthetic upgrade profile verified\nSynthetic upgrade profile verification failed\n"):
             with self.assertRaises(ValueError):
                 package.verify_profile_result(result)
         package.verify_profile_result(b"Synthetic upgrade profile verified\r\n"
