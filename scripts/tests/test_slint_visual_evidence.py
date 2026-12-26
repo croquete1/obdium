@@ -16,7 +16,7 @@ SPEC.loader.exec_module(CAPTURE)
 class SlintVisualEvidenceTests(unittest.TestCase):
     def test_matrix_has_every_page_language_theme_and_size(self):
         cases = list(CAPTURE.cases())
-        self.assertEqual(len(cases), 97)
+        self.assertEqual(len(cases), 101)
         self.assertEqual(len(set(cases)), len(cases))
         for page in range(1, 8):
             for appearance in (1, 2):
@@ -25,7 +25,13 @@ class SlintVisualEvidenceTests(unittest.TestCase):
                         self.assertIn((page, appearance, language, *size, "open", 1.0, "default"), cases)
         self.assertEqual({case[-2] for case in cases}, {1.0, 1.25, 1.5, 2.0})
         charts = [case for case in cases if case[-1] == "chart"]
-        self.assertEqual(len(charts), 4)
+        self.assertEqual(len(charts), 8)
+        self.assertEqual(set(charts), {
+            (1, appearance, language, *size, "closed", 1.0, "chart")
+            for appearance in (1, 2)
+            for language in ("en", "pt_PT")
+            for size in CAPTURE.SIZES
+        })
         self.assertEqual({(case[1], case[2]) for case in charts}, {(1, "en"), (1, "pt_PT"), (2, "en"), (2, "pt_PT")})
         self.assertTrue(all(case[0] == 1 for case in charts))
         imports = {case for case in cases if case[-1] == "imported"}

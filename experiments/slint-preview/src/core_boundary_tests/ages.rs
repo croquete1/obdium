@@ -20,14 +20,15 @@ fn refresh(
     changed: bool,
     units: UnitPreferences,
 ) {
-    native_ages::tick(ui, session, now, last, changed, || {
-        render_native_session(
+    native_ages::tick(ui, session, now, last, changed, |at| {
+        render_native_session_at(
             ui,
             session,
             false,
             false,
             native_view_options(&None, false, false),
             units,
+            at,
         )
     });
 }
@@ -168,6 +169,10 @@ fn age_ticks_keep_models_and_advance_independent_ecu_clocks() {
     assert_eq!(older.source.as_str(), "CAN 7E9");
     assert_eq!(older.age_seconds.as_str(), "3");
     assert!(!older.age_singular);
+    assert_eq!(older.gap_count, "1");
+    assert!(older.ends_in_gap);
+    assert_eq!(ui.invoke_live_gap_text(older.clone()), "Interrupções: 1. Cada uma indica um ou mais pedidos sem medição desta ECU. O pedido mais recente não devolveu uma medição desta ECU.");
+    assert!(ui.invoke_live_gap_text(current).is_empty());
     refresh(
         &ui,
         &session,
@@ -187,6 +192,10 @@ fn age_ticks_keep_models_and_advance_independent_ecu_clocks() {
     let converted = ui.get_live_trends().row_data(0).unwrap();
     assert_eq!(converted.unit.as_str(), "mph");
     assert_eq!(converted.latest.as_str(), "62.1");
+    let converted_older = ui.get_live_trends().row_data(1).unwrap();
+    assert_eq!(converted_older.gap_count, older.gap_count);
+    assert!(converted_older.ends_in_gap);
+    assert_eq!(converted_older.age_seconds, "7");
     assert_eq!(state.borrow().submitted_requests, 121);
     session.disconnect().unwrap();
     refresh(&ui, &session, last, &mut last, true, units);

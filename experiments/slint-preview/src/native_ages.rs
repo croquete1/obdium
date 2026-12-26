@@ -12,10 +12,10 @@ pub(super) fn tick(
     now: Instant,
     last: &mut Instant,
     changed: bool,
-    render: impl FnOnce(),
+    render: impl FnOnce(Instant),
 ) {
     if changed {
-        render();
+        render(now);
     } else if now.saturating_duration_since(*last) >= Duration::from_secs(1)
         && (session.capabilities().is_some()
             || session.pid_inventory().is_some()
@@ -150,6 +150,8 @@ pub(super) fn trends(series: Vec<LiveChartSeries>) -> ModelRc<LiveTrend> {
                 source: series.source.into(),
                 sample_count: series.sample_count.into(),
                 sample_singular: series.sample_singular,
+                gap_count: series.gap_count.to_string().into(),
+                ends_in_gap: series.ends_in_gap,
                 minimum: series.minimum.into(),
                 maximum: series.maximum.into(),
                 latest: series.latest.into(),

@@ -34,6 +34,8 @@ struct LiveTrend {
     source: string,
     sample-count: string,
     sample-singular: bool,
+    gap-count: string,
+    ends-in-gap: bool,
     minimum: string,
     maximum: string,
     latest: string,
@@ -1695,6 +1697,15 @@ export component PreviewWindow inherits Window {
         return @tr("Observed range: {} to {} {}", root.measurement-text(trend.minimum, root.language-index), root.measurement-text(trend.maximum, root.language-index), root.unit-text(trend.unit));
     }
 
+    public pure function live-gap-text(trend: LiveTrend) -> string {
+        if (trend.gap-count == "" || trend.gap-count == "0") { return ""; }
+        let gaps = @tr("Gaps: {}. Each represents one or more requests without a measurement from this ECU.", trend.gap-count);
+        if (trend.ends-in-gap) {
+            return gaps + " " + @tr("No measurement from this ECU on the latest request.");
+        }
+        return gaps;
+    }
+
     pure function live-trend-summary(trend: LiveTrend) -> string {
         if (trend.sample-singular) {
             return @tr("1 sample; min {}; max {}; latest {} {} ({})", root.measurement-text(trend.minimum, root.language-index), root.measurement-text(trend.maximum, root.language-index), root.measurement-text(trend.latest, root.language-index), root.unit-text(trend.unit), live-trend-age-text(trend));
@@ -2403,6 +2414,15 @@ export component PreviewWindow inherits Window {
     private property <bool> workbench-connection-open: true;
     private property <bool> workbench-navigation-open: true;
     private property <bool> visual-evidence-chart: false;
+    out property <bool> live-chart-fits: live-scroll.content-width <= live-scroll.visible-width
+        && live-charts.y + live-scroll.content-y >= -1px
+        && live-charts.y + live-scroll.content-y + live-charts.height <= live-scroll.visible-height + 1px;
+    public function show-live-chart-evidence() {
+        if root.visual-evidence-chart && root.workbench-page == 1 && !root.live-chart-fits {
+            live-scroll.content-y = min(0px, max(live-scroll.visible-height - live-scroll.content-height, -live-charts.y));
+        }
+    }
+
     out property <bool> recorded-chart-fits: recordings-scroll.content-width <= recordings-scroll.visible-width
         && recorded-charts.y + recordings-scroll.content-y >= -1px
         && recorded-charts.y + recordings-scroll.content-y + recorded-charts.height <= recordings-scroll.visible-height + 1px;
@@ -2804,7 +2824,7 @@ export component PreviewWindow inherits Window {
                 accessible-role: main;
                 accessible-label: @tr("Main content");
                 accessible-id: "workbench-main";
-                ScrollView {
+                live-scroll := ScrollView {
                     visible: root.workbench-page == 1;
                     x: 0px;
                     y: 0px;
@@ -2907,6 +2927,11 @@ export component PreviewWindow inherits Window {
                                 text: root.live-chart-conversion-warning;
                                 error: true;
                             }
+                        }
+                        live-charts := VerticalLayout {
+                            visible: (root.native-active || root.visual-evidence-chart) && root.live-trends.length > 0;
+                            alignment: start;
+                            spacing: 8px;
                             for trend in root.live-trends: WorkbenchResultCard {
                                 Text {
                                     text: root.source-text(trend.source);
@@ -2925,12 +2950,14 @@ export component PreviewWindow inherits Window {
                                     wrap: word-wrap;
                                 }
                                 WorkbenchChart {
+                                    compact: root.height < 640px;
                                     commands: trend.commands;
                                     tick-top: root.measurement-text(trend.tick-top, root.language-index);
                                     tick-middle: root.measurement-text(trend.tick-middle, root.language-index);
                                     tick-bottom: root.measurement-text(trend.tick-bottom, root.language-index);
                                 }
                                 if !trend.sample-singular : HorizontalBox {
+                                    padding: 0px;
                                     Text { text: @tr("Oldest"); }
                                     Text {
                                         text: @tr("Newest");
@@ -2941,9 +2968,17 @@ export component PreviewWindow inherits Window {
                                     text: trend.sample-singular ? @tr("Single observed sample; no time axis.") : @tr("Samples in read order (not elapsed time).");
                                     wrap: word-wrap;
                                 }
+                                if root.live-gap-text(trend) != "" : Text {
+                                    text: root.live-gap-text(trend);
+                                    wrap: word-wrap;
+                                    accessible-role: text;
+                                    accessible-label: self.text;
+                                }
                                 Text {
                                     text: root.live-trend-summary(trend);
                                     wrap: word-wrap;
+                                    accessible-role: text;
+                                    accessible-label: self.text;
                                 }
                             }
                         }

@@ -2842,6 +2842,8 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         source: "CAN 7E8".into(),
         sample_count: "2".into(),
         sample_singular: false,
+        gap_count: "0".into(),
+        ends_in_gap: false,
         minimum: "0.0".into(),
         maximum: "62.2".into(),
         latest: "62.2".into(),
@@ -2867,6 +2869,8 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         source: "CAN 7E8".into(),
         sample_count: "1".into(),
         sample_singular: true,
+        gap_count: "1".into(),
+        ends_in_gap: true,
         minimum: "0.0".into(),
         maximum: "0.0".into(),
         latest: "0.0".into(),
@@ -2878,8 +2882,13 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         tick_middle: "0.0000".into(),
         tick_bottom: "-0.0543".into(),
     }])));
+    let Some(interrupted) = ui.get_live_trends().row_data(0) else {
+        return Err(io::Error::other("Missing live trend"));
+    };
     if ui.get_live_trend_zero().as_str()
         != "1 amostra; mín. 0,0; máx. 0,0; mais recente 0,0 RPM (há 1 segundo)"
+        || ui.invoke_live_gap_text(interrupted.clone()).as_str()
+            != "Interrupções: 1. Cada uma indica um ou mais pedidos sem medição desta ECU. O pedido mais recente não devolveu uma medição desta ECU."
     {
         return Err(io::Error::other(
             "PT-PT singular live trend translation smoke failed",
@@ -2898,6 +2907,8 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
             != "Trend from explicit one-shot reads. Each ECU has its own vertical scale; points run oldest to newest."
         || ui.get_live_trend_zero().as_str()
             != "1 sample; min 0.0; max 0.0; latest 0.0 RPM (1 second ago)"
+        || ui.invoke_live_gap_text(interrupted).as_str()
+            != "Gaps: 1. Each represents one or more requests without a measurement from this ECU. No measurement from this ECU on the latest request."
     {
         return Err(io::Error::other("English live result translation smoke failed"));
     }
@@ -4728,12 +4739,31 @@ fn render_native_session(
     options: NativeViewOptions,
     unit_preferences: UnitPreferences,
 ) {
+    render_native_session_at(
+        ui,
+        session,
+        has_target,
+        demo_active,
+        options,
+        unit_preferences,
+        Instant::now(),
+    );
+}
+
+fn render_native_session_at(
+    ui: &PreviewWindow,
+    session: &DiagnosticSession,
+    has_target: bool,
+    demo_active: bool,
+    options: NativeViewOptions,
+    unit_preferences: UnitPreferences,
+    now: Instant,
+) {
     let NativeViewOptions {
         ports_available,
         scan_pending,
         scanning_enabled,
     } = options;
-    let now = Instant::now();
     let phase = session.phase();
     let active = phase != DiagnosticSessionPhase::Disconnected || session.is_closing();
     let supported = session
@@ -7008,15 +7038,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             now,
             &mut last_age_refresh,
             native_changed || scan_advanced || scan_changed || units_changed,
-            || {
+            |at| {
                 let inventory = timer_inventory.borrow();
-                render_native_session(
+                render_native_session_at(
                     &ui,
                     &session,
                     timer_prepared.borrow().is_some(),
                     ui.get_demo_active(),
                     native_view_options(&inventory, timer_scan.borrow().is_some(), !smoke),
                     timer_unit_preferences.get(),
+                    at,
                 );
             },
         );

@@ -3196,3 +3196,9 @@ msgstr "{} · Medições: {} · Posições sem medição: {}"
 
 msgid "Minimum {} · Maximum {} · Last measurement {} {} at entry {}"
 msgstr "Mínimo {} · Máximo {} · Última medição de {} {} no registo {}"
+
+msgid "Gaps: {}. Each represents one or more requests without a measurement from this ECU."
+msgstr "Interrupções: {}. Cada uma indica um ou mais pedidos sem medição desta ECU."
+
+msgid "No measurement from this ECU on the latest request."
+msgstr "O pedido mais recente não devolveu uma medição desta ECU."

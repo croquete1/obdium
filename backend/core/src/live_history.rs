@@ -24,12 +24,56 @@ pub struct LiveHistorySample {
 pub struct LiveHistorySeries {
     pub pid: LivePid,
     pub source: EcuSource,
-    samples: VecDeque<LiveHistorySample>,
+    points: VecDeque<HistoryPoint>,
+    last_request: Instant,
+}
+
+#[derive(Debug, PartialEq)]
+struct HistoryPoint {
+    sample: LiveHistorySample,
+    gap_after: bool,
+}
+
+impl HistoryPoint {
+    fn new(sample: LiveHistorySample) -> Self {
+        Self {
+            sample,
+            gap_after: false,
+        }
+    }
 }
 
 impl LiveHistorySeries {
     pub fn samples(&self) -> impl Iterator<Item = &LiveHistorySample> {
-        self.samples.iter()
+        self.points.iter().map(|point| &point.sample)
+    }
+
+    /// Each None marks one or more requests with no measurement for this
+    /// source. A break does not consume any of the bounded measurement slots.
+    pub fn positions(&self) -> impl Iterator<Item = Option<&LiveHistorySample>> {
+        self.points.iter().flat_map(|point| {
+            std::iter::once(Some(&point.sample)).chain(point.gap_after.then_some(None))
+        })
+    }
+
+    fn observe(&mut self, sample: LiveHistorySample) {
+        if sample.observed_at <= self.last_request {
+            return;
+        }
+        if self.points.len() == MAX_LIVE_HISTORY_SAMPLES_PER_SERIES {
+            self.points.pop_front();
+        }
+        self.last_request = sample.observed_at;
+        self.points.push_back(HistoryPoint::new(sample));
+    }
+
+    fn miss(&mut self, at: Instant) {
+        if at > self.last_request {
+            if let Some(point) = self.points.back_mut() {
+                point.gap_after = true;
+                self.last_request = at;
+            }
+        }
     }
 }
 
@@ -51,57 +95,53 @@ impl LiveHistory {
     }
 
     /// Add only finite decoder results with the expected unit from one completed
-    /// explicit read. A sample with an older timestamp cannot rewrite history.
+    /// explicit read. Missing or invalid values can break an existing series,
+    /// but an older timestamp cannot rewrite or interrupt it.
     pub fn record(&mut self, read: &LiveRead, observed_at: Instant) {
         if read.pid.requires_verified_ecu_scale() {
             return;
         }
         let expected_unit = unit_for(read.pid);
+        for &source in &read.missing_sources {
+            if let Some(series) = self.series_mut(read.pid, source) {
+                series.miss(observed_at);
+            }
+        }
         for reading in &read.readings {
-            if !reading.value.value.is_finite() || reading.value.unit != expected_unit {
+            let source = reading.source;
+            if read.missing_sources.contains(&source) {
                 continue;
             }
-
+            if !reading.value.value.is_finite() || reading.value.unit != expected_unit {
+                if let Some(series) = self.series_mut(read.pid, source) {
+                    series.miss(observed_at);
+                }
+                continue;
+            }
             let sample = LiveHistorySample {
                 observed_at,
                 value: reading.value.value,
                 unit: reading.value.unit,
             };
-            let index = self
-                .series
-                .iter()
-                .position(|series| series.pid == read.pid && series.source == reading.source);
-            let index = match index {
-                Some(index) => index,
-                None if self.series.len() < MAX_LIVE_HISTORY_SERIES => {
-                    self.series.push(LiveHistorySeries {
-                        pid: read.pid,
-                        source: reading.source,
-                        samples: VecDeque::new(),
-                    });
-                    self.series.len() - 1
-                }
-                None => {
-                    self.capacity_reached = true;
-                    continue;
-                }
-            };
-            let Some(series) = self.series.get_mut(index) else {
-                continue;
-            };
-
-            if series
-                .samples
-                .back()
-                .is_some_and(|previous| sample.observed_at <= previous.observed_at)
-            {
-                continue;
+            if let Some(series) = self.series_mut(read.pid, source) {
+                series.observe(sample);
+            } else if self.series.len() < MAX_LIVE_HISTORY_SERIES {
+                self.series.push(LiveHistorySeries {
+                    pid: read.pid,
+                    source,
+                    points: VecDeque::from([HistoryPoint::new(sample)]),
+                    last_request: observed_at,
+                });
+            } else {
+                self.capacity_reached = true;
             }
-            if series.samples.len() == MAX_LIVE_HISTORY_SAMPLES_PER_SERIES {
-                series.samples.pop_front();
-            }
-            series.samples.push_back(sample);
         }
+    }
+
+    fn series_mut(&mut self, pid: LivePid, source: EcuSource) -> Option<&mut LiveHistorySeries> {
+        self.series
+            .iter_mut()
+            .find(|series| series.pid == pid && series.source == source)
     }
 
     /// Identical source addresses can belong to different vehicle networks.
@@ -283,6 +323,84 @@ mod tests {
             .collect();
         assert_eq!(samples.len(), 1);
         assert_eq!(samples[0].value, 1200.0);
+    }
+
+    fn missing(source: EcuSource) -> LiveRead {
+        LiveRead {
+            pid: LivePid::EngineSpeed,
+            readings: Vec::new(),
+            missing_sources: vec![source],
+        }
+    }
+
+    fn values(history: &LiveHistory) -> Vec<Option<f32>> {
+        history
+            .series_for(LivePid::EngineSpeed)
+            .next()
+            .unwrap()
+            .positions()
+            .map(|position| position.map(|sample| sample.value))
+            .collect()
+    }
+
+    #[test]
+    fn missing_requests_are_scoped_ordered_and_do_not_create_series() {
+        let start = Instant::now();
+        let at = |second| start + Duration::from_secs(second);
+        let source = EcuSource::Can11(0x7e8);
+        let mut history = LiveHistory::default();
+        history.record(&missing(source), at(0));
+        assert!(history.series_for(LivePid::EngineSpeed).next().is_none());
+        history.record(&read(source, 0.0), at(1));
+        history.record(&missing(source), at(1));
+        history.record(&missing(EcuSource::Can29(0x18DAF110)), at(2));
+        let mut other = missing(source);
+        other.pid = LivePid::VehicleSpeed;
+        history.record(&other, at(3));
+        assert_eq!(values(&history), [Some(0.0)]);
+
+        history.record(&missing(source), at(4));
+        history.record(&missing(source), at(6));
+        history.record(&read(source, 500.0), at(5));
+        assert_eq!(values(&history), [Some(0.0), None]);
+        history.record(&read(source, 1000.0), at(7));
+        history.record(&missing(source), at(6));
+        assert_eq!(values(&history), [Some(0.0), None, Some(1000.0)]);
+        let mut inconsistent = read(source, 2000.0);
+        inconsistent.missing_sources.push(source);
+        history.record(&inconsistent, at(8));
+        assert_eq!(values(&history), [Some(0.0), None, Some(1000.0), None]);
+        history.clear();
+        assert!(history.series_for(LivePid::EngineSpeed).next().is_none());
+    }
+
+    #[test]
+    fn breaks_are_bounded_without_evicting_valid_measurements() {
+        let source = EcuSource::Can11(0x7e8);
+        let mut history = LiveHistory::default();
+        let start = Instant::now();
+        for n in 0..=MAX_LIVE_HISTORY_SAMPLES_PER_SERIES {
+            let at = start + Duration::from_secs(3 * n as u64);
+            history.record(&read(source, n as f32), at);
+            history.record(&missing(source), at + Duration::from_secs(1));
+            history.record(&missing(source), at + Duration::from_secs(2));
+        }
+        let positions = values(&history);
+        assert_eq!(positions.len(), 2 * MAX_LIVE_HISTORY_SAMPLES_PER_SERIES);
+        let (pairs, remainder) = positions.as_chunks::<2>();
+        assert!(remainder.is_empty());
+        for (index, pair) in pairs.iter().enumerate() {
+            assert_eq!(*pair, [Some((index + 1) as f32), None]);
+        }
+        let measured = history.series_for(LivePid::EngineSpeed).next().unwrap();
+        assert_eq!(
+            measured.samples().count(),
+            MAX_LIVE_HISTORY_SAMPLES_PER_SERIES
+        );
+        assert_eq!(
+            measured.samples().last().unwrap().observed_at,
+            start + Duration::from_secs(3 * MAX_LIVE_HISTORY_SAMPLES_PER_SERIES as u64)
+        );
     }
 
     #[test]
