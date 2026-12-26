@@ -159,7 +159,7 @@ msgid "Serial port"
 msgstr "Porta série"
 
 msgid "Selection changed; validate again"
-msgstr "Seleção alterada; valide novamente"
+msgstr "Seleção alterada. Valide-a novamente"
 
 msgid "Host serial baud rate"
 msgstr "Velocidade da porta série do computador (baud)"
@@ -485,13 +485,13 @@ msgid "Preference snapshot loaded"
 msgstr "Conjunto de preferências carregado"
 
 msgid "No imported preference snapshot is stored"
-msgstr "Não existe um conjunto importado de preferências guardado"
+msgstr "Ainda não foram guardadas preferências importadas"
 
 msgid "Preference storage is unavailable"
 msgstr "O armazenamento de preferências não está disponível"
 
 msgid "Saved preferences are corrupt; existing files were preserved. Restore a valid backup if available."
-msgstr "As preferências guardadas estão corrompidas; os ficheiros existentes foram preservados. Restaure uma cópia de segurança válida, se disponível."
+msgstr "As preferências guardadas estão corrompidas. Os ficheiros existentes foram preservados. Se tiver uma cópia de segurança válida, restaure-a."
 
 msgid "Could not read the saved preference snapshot"
 msgstr "Não foi possível ler o conjunto de preferências guardado"
@@ -512,7 +512,7 @@ msgid "No valid preference backup is available"
 msgstr "Não existe uma cópia de segurança válida das preferências"
 
 msgid "Preferences could not be saved; the previous file was preserved"
-msgstr "Não foi possível guardar as preferências; o ficheiro anterior foi preservado"
+msgstr "Não foi possível guardar as preferências. O ficheiro anterior foi preservado"
 
 msgid "Language saved: English"
 msgstr "Idioma guardado: inglês"
@@ -1064,7 +1064,7 @@ msgid "Show navigation"
 msgstr "Mostrar menu"
 
 msgid "Restoring replaces the current preference snapshot."
-msgstr "O restauro substitui o instantâneo atual de preferências."
+msgstr "O restauro substitui o conjunto atual de preferências."
 
 msgid "Confirm restore"
 msgstr "Confirmar restauro"
@@ -1261,8 +1261,8 @@ msgstr "Ocultar notificações: {}. Mostrar parte do VIN: {}. Eliminar registos 
 msgid "Units: speed {}, distance {}, temperature {}, torque {}, pressure {}, flow rate {}."
 msgstr "Unidades: velocidade {}, distância {}, temperatura {}, binário {}, pressão {}, caudal {}."
 
-msgid "Local choices take priority over imported speed and temperature units. Other imported settings are informational."
-msgstr "As escolhas locais têm prioridade sobre as unidades de velocidade e temperatura importadas. As restantes definições importadas são informativas."
+msgid "Local choices take priority over each of the six imported units. Apply the imported baud rate and protocol in Connection. Other settings are for reference only."
+msgstr "As escolhas locais têm prioridade sobre cada uma das seis unidades importadas. Em Ligação, pode aplicar a velocidade da porta série e o protocolo importados. As restantes definições são apenas informativas."
 
 msgid "Legacy auto-connect requested: {}. Native auto-connect remains disabled. Connection settings are stored locally. The serial port is hidden."
 msgstr "Ligação automática pedida na aplicação anterior: {}. A ligação automática na aplicação nativa continua desativada. As definições de ligação são guardadas localmente. A porta série está oculta."
@@ -1879,3 +1879,12 @@ msgstr "{} não indicou suporte para 0901 e 0902 em conjunto."
 
 msgid "{} · No reply to {}."
 msgstr "{} · Sem resposta a {}."
+
+msgid "Imported settings · {} Bd · {}"
+msgstr "Definições importadas · {} Bd · {}"
+
+msgid "The imported connection settings are unavailable. Choose the baud rate and protocol manually."
+msgstr "As definições de ligação importadas estão indisponíveis. Escolha manualmente a velocidade da porta série e o protocolo."
+
+msgid "Apply to selection"
+msgstr "Aplicar à seleção"

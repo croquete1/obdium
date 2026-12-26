@@ -308,6 +308,8 @@ export enum OemRowKind {
 
 export struct PreferenceSummary {
     loaded: bool,
+    baud-index: int,
+    protocol-index: int,
     save-dtcs: bool,
     auto-check-codes: bool,
     hide-notifications: bool,
@@ -682,7 +684,7 @@ export component PreviewWindow inherits Window {
         @tr("Save DTCs: {}. Check codes automatically: {}.", root.preference-answer(root.preference-summary.save-dtcs), root.preference-answer(root.preference-summary.auto-check-codes)) + "\n" +
         @tr("Hide notifications: {}. Show partial VIN: {}. Delete logs on exit: {}.", root.preference-answer(root.preference-summary.hide-notifications), root.preference-answer(root.preference-summary.show-partial-vin), root.preference-answer(root.preference-summary.delete-logs-on-exit)) + "\n" +
         @tr("Units: speed {}, distance {}, temperature {}, torque {}, pressure {}, flow rate {}.", root.preference-summary.speed, root.preference-summary.distance, root.preference-summary.temperature, root.unit-text(root.preference-summary.torque), root.preference-summary.pressure, root.flow-unit-text(root.preference-summary.flow-rate)) + "\n" +
-        @tr("Local choices take priority over imported speed and temperature units. Other imported settings are informational.") + "\n" +
+        @tr("Local choices take priority over each of the six imported units. Apply the imported baud rate and protocol in Connection. Other settings are for reference only.") + "\n" +
         @tr("Legacy auto-connect requested: {}. Native auto-connect remains disabled. Connection settings are stored locally. The serial port is hidden.", root.preference-answer(root.preference-summary.auto-connect));
     in-out property <bool> restore-preferences-confirmed: false;
     in property <bool> recording-import-available: false;
@@ -1176,6 +1178,29 @@ export component PreviewWindow inherits Window {
     in property <[string]> port-names;
     in-out property <int> port-index: -1;
     in property <bool> selection-available: false;
+    in property <[string]> baud-choices;
+    in-out property <int> baud-index: 0;
+    in-out property <int> protocol-index: 0;
+    out property <bool> has-imported-connection: root.preference-summary.loaded
+        && root.preference-summary.baud-index >= 0
+        && root.preference-summary.baud-index < root.baud-choices.length
+        && root.preference-summary.protocol-index >= 0
+        && root.preference-summary.protocol-index < root.protocol-choices.length;
+    out property <string> imported-connection: !root.preference-summary.loaded ? ""
+        : root.has-imported-connection
+            ? @tr("Imported settings · {} Bd · {}", root.baud-choices[root.preference-summary.baud-index], root.protocol-choices[root.preference-summary.protocol-index])
+            : @tr("The imported connection settings are unavailable. Choose the baud rate and protocol manually.");
+    out property <bool> can-apply-imported-connection: root.workbench-connection-open
+        && root.has-imported-connection && root.selection-available
+        && !root.native-active && !root.demo-active;
+    public function apply-imported-connection() {
+        if (root.can-apply-imported-connection) {
+            root.invalidate-connection-selection();
+            root.baud-index = root.preference-summary.baud-index;
+            root.protocol-index = root.preference-summary.protocol-index;
+            root.selection-status-key = UiStatus.selection-changed;
+        }
+    }
     in-out property <UiStatus> selection-status-key: UiStatus.selection-none;
     out property <string> selection-status: selection-status-text(root.selection-status-key);
     in-out property <string> selection-host: "";
@@ -2296,6 +2321,14 @@ export component PreviewWindow inherits Window {
     private property <bool> workbench-connection-open: true;
     private property <bool> workbench-navigation-open: true;
     private property <bool> visual-evidence-chart: false;
+    in property <bool> visual-evidence-import: false;
+    out property <bool> imported-panel-fits: connection-scroll.content-width <= connection-scroll.visible-width;
+    public function show-imported-settings-evidence() {
+        if (root.visual-evidence-import) {
+            connection-scroll.content-y = min(0px, connection-scroll.visible-height - connection-scroll.content-height);
+            settings-scroll.content-y = min(0px, settings-scroll.visible-height - settings-scroll.content-height);
+        }
+    }
 
     // Both pointer activation and keyboard navigation use this single page state.
     function select-workbench-page(page: int) {
@@ -2347,7 +2380,7 @@ export component PreviewWindow inherits Window {
                 padding: 8px;
                 spacing: 10px;
                 Text { text: "OBDium"; color: WorkbenchTheme.header-text; font-size: 21px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
-                Text { text: root.demo-active || root.visual-evidence-chart ? root.synthetic-preview-heading : @tr("Diagnostic workspace"); color: WorkbenchTheme.header-secondary; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 2; }
+                Text { text: root.demo-active || root.visual-evidence-chart || root.visual-evidence-import ? root.synthetic-preview-heading : @tr("Diagnostic workspace"); color: WorkbenchTheme.header-secondary; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 2; }
             }
         }
         Rectangle {
@@ -2534,7 +2567,7 @@ export component PreviewWindow inherits Window {
                 width: root.workbench-connection-open ? (root.width < WorkbenchTheme.compact-breakpoint ? WorkbenchTheme.compact-connection-width : WorkbenchTheme.connection-width) : 0px;
                 clip: true;
                 background: WorkbenchTheme.panel;
-                ScrollView {
+                connection-scroll := ScrollView {
 
                     x: 0px;
                     y: 0px;
@@ -2595,7 +2628,8 @@ export component PreviewWindow inherits Window {
                             label: @tr("Host serial baud rate");
                             baud-choice := ComboBox {
                                 preferred-height: WorkbenchTheme.control-height;
-                                model: ["38400", "9600", "115200", "57600", "230400", "4800"];
+                                model: root.baud-choices;
+                                current-index <=> root.baud-index;
                                 enabled: (root.workbench-connection-open) && (root.selection-available);
                                 accessible-role: combobox;
                                 accessible-label: @tr("Host serial baud rate");
@@ -2611,6 +2645,7 @@ export component PreviewWindow inherits Window {
                             protocol-choice := ComboBox {
                                 preferred-height: WorkbenchTheme.control-height;
                                 model: root.protocol-choices;
+                                current-index <=> root.protocol-index;
                                 enabled: (root.workbench-connection-open) && (root.selection-available);
                                 accessible-role: combobox;
                                 accessible-label: @tr("Vehicle-side OBD protocol");
@@ -2620,6 +2655,18 @@ export component PreviewWindow inherits Window {
                                     root.invalidate-connection-selection();
                                 }
                             }
+                        }
+                        if root.preference-summary.loaded : Text {
+                            text: root.imported-connection;
+                            wrap: word-wrap;
+                        }
+                        if root.has-imported-connection : Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("Apply to selection");
+                            enabled: root.can-apply-imported-connection;
+                            accessible-role: button;
+                            accessible-label: self.text + ". " + root.imported-connection;
+                            clicked => { root.apply-imported-connection(); }
                         }
                         Button {
                             preferred-height: WorkbenchTheme.control-height;
@@ -3778,7 +3825,7 @@ export component PreviewWindow inherits Window {
                         }
                     }
                 }
-                ScrollView {
+                settings-scroll := ScrollView {
                     visible: root.workbench-page == 6;
                     x: 0px;
                     y: 0px;

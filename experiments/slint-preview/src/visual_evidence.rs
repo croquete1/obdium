@@ -25,6 +25,11 @@ fn number(args: &mut impl Iterator<Item = OsString>) -> io::Result<i32> {
 }
 
 fn capture(ui: &PreviewWindow, path: &Path) -> io::Result<()> {
+    if ui.get_visual_evidence_import() && !ui.get_imported_panel_fits() {
+        return Err(io::Error::other(
+            "Imported connection controls require horizontal scrolling",
+        ));
+    }
     if !ui.window().is_visible() {
         return Err(io::Error::other("visual evidence window is not visible"));
     }
@@ -127,7 +132,8 @@ pub(super) fn run(
         || !(0..=2).contains(&appearance)
         || !matches!((width, height), (960, 540) | (1440, 880))
         || !matches!(panels.as_str(), "open" | "closed")
-        || !matches!(fixture.as_str(), "default" | "chart")
+        || !matches!(fixture.as_str(), "default" | "chart" | "imported")
+        || (fixture == "imported" && (page != 6 || panels != "open"))
         || (fixture == "chart" && page != 1)
         || args.next().is_some()
     {
@@ -135,6 +141,7 @@ pub(super) fn run(
     }
     let ui = PreviewWindow::new()?;
     super::configure_measurements(&ui);
+    super::imported_connection::configure(&ui);
     apply_ui_language(&ui, language)?;
     ui.set_demo_available(true);
     ui.set_demo_status_key(super::UiStatus::DemoStopped);
@@ -154,9 +161,23 @@ pub(super) fn run(
     if chart_fixture {
         populate_chart(&ui);
     }
+    if fixture == "imported" {
+        let preferences = super::imported_connection::synthetic_preferences()?;
+        ui.set_visual_evidence_import(true);
+        ui.set_preference_summary(preferences.summary());
+        ui.set_preferences_status_key(super::UiStatus::PreferencesSnapshotLoaded);
+        super::display_preferences::State::default().load(
+            &ui,
+            None,
+            preferences.native_unit_preferences(),
+        );
+    }
     ui.window()
         .set_size(LogicalSize::new(width as f32, height as f32));
     ui.show()?;
+    if ui.get_visual_evidence_import() {
+        ui.invoke_show_imported_settings_evidence();
+    }
     let result = Rc::new(RefCell::new(None));
     let completed = Rc::clone(&result);
     let weak = ui.as_weak();
