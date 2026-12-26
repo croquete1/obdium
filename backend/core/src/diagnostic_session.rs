@@ -142,6 +142,11 @@ pub enum DiagnosticSessionFailure {
     CustomPidPending(EcuSource),
     InvalidPayload(EcuSource),
     DtcCountMismatch(EcuSource),
+    VinRefusals {
+        request: crate::vin_transaction::VinRequest,
+        replies: std::sync::Arc<[(EcuSource, u8)]>,
+        positives: std::sync::Arc<[EcuSource]>,
+    },
     MultipleDtcResponses {
         service: u8,
         refusals: std::sync::Arc<[(EcuSource, u8)]>,
@@ -469,13 +474,11 @@ impl DiagnosticSession {
     }
 
     pub fn can_read_vin(&self) -> bool {
-        self.phase == DiagnosticSessionPhase::Connected
-            && self.pending.is_none()
-            && self.capability_checkpoint_available
+        self.has_current_probe()
             && self
                 .capabilities
                 .as_ref()
-                .is_some_and(|snapshot| snapshot.protocol.can_parameters().is_some())
+                .is_some_and(|snapshot| snapshot.sources().next().is_some())
     }
 
     /// Mode 22 has no Mode 01 support bitmap. This only gates on the current
@@ -653,7 +656,7 @@ impl DiagnosticSession {
         if !self.capability_checkpoint_available {
             return Err(DiagnosticSessionError::CapabilityProbeRequired);
         }
-        if snapshot.protocol.can_parameters().is_none() {
+        if snapshot.sources().next().is_none() {
             return Err(DiagnosticSessionError::UnsupportedProtocol);
         }
         self.failure = None;
@@ -1189,6 +1192,18 @@ fn read_failure(error: NativeReadError) -> DiagnosticSessionFailure {
         NativeReadError::Vin(error) => {
             use crate::vin_transaction::VinTransactionError;
             match error {
+                VinTransactionError::Refusals {
+                    request,
+                    replies,
+                    positives,
+                } => DiagnosticSessionFailure::VinRefusals {
+                    request,
+                    replies: replies.into(),
+                    positives: positives.into(),
+                },
+                VinTransactionError::InvalidMessage(ecu) => {
+                    DiagnosticSessionFailure::InvalidPayload(ecu)
+                }
                 VinTransactionError::Framing(_) => DiagnosticSessionFailure::InvalidResponse,
                 VinTransactionError::UnexpectedSource(source) => {
                     DiagnosticSessionFailure::UnexpectedSource(source)
@@ -1559,6 +1574,34 @@ mod tests {
     }
 
     #[test]
+    fn legacy_vin_requires_an_explicit_action_and_consumes_one_probe() {
+        let (mut session, state) = session_with_fake();
+        session.connect(target_for(0)).unwrap();
+        complete_connect(&mut session, &state);
+        assert!(session.read_vin().is_err());
+        session.probe().unwrap();
+        let snapshot =
+            CapabilitySnapshot::from_offline_automatic_probe("A3", "48 6B 10 41 00 80 00 00 00 84")
+                .unwrap();
+        complete(
+            &state,
+            last_sequence(&state),
+            DiagnosticResult::Probe(Ok(snapshot)),
+        );
+        assert!(session.poll());
+        assert_eq!(state.borrow().requests.len(), 2);
+        assert!(session.can_read_vin());
+        assert_eq!(session.read_vin(), Ok(()));
+        assert!(matches!(
+            state.borrow().requests[2].1,
+            DiagnosticRequest::ReadVin
+        ));
+        assert!(!session.can_read_vin());
+        assert!(session.read_vin().is_err());
+        assert_eq!(state.borrow().requests.len(), 3);
+    }
+
+    #[test]
     fn legacy_dtcs_require_explicit_supported_service_and_never_repeat() {
         for service in [DtcService::Confirmed, DtcService::Pending] {
             let (mut session, state) = session_with_fake();
@@ -1615,7 +1658,7 @@ mod tests {
             assert!(session.can_read_readiness(), "{report}");
             assert_eq!(session.notice(), DiagnosticSessionNotice::ProbeComplete);
             assert!(!session.can_read_dtcs());
-            assert!(!session.can_read_vin());
+            assert!(session.can_read_vin());
             assert!(!session.can_read_custom_pid());
             assert_eq!(state.borrow().requests.len(), 2);
             session.read_readiness().unwrap();
@@ -1667,7 +1710,7 @@ mod tests {
             assert!(session.can_read_live(pid), "{report}");
             assert!(session.can_read_live(LivePid::EngineSpeed));
             assert!(!session.can_read_dtcs());
-            assert!(!session.can_read_vin());
+            assert!(session.can_read_vin());
             assert!(!session.can_read_custom_pid());
             assert_eq!(
                 session.read_live(LivePid::EngineLoad),

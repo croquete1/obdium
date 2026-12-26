@@ -436,6 +436,57 @@ impl NativeAdapter {
         })
     }
 
+    /// One explicit action. Each legacy step requires the complete result
+    /// of the previous one and a matching protocol report in this session.
+    pub(crate) fn read_vin(
+        &mut self,
+        before_deadline: impl Fn() -> bool,
+    ) -> Result<VinRead, NativeReadError> {
+        use crate::vin_transaction::{LegacyVinRequest, LegacyVinStep};
+
+        let capabilities = self.current_capabilities()?;
+        let protocol = capabilities.protocol;
+        if protocol.can_parameters().is_some() {
+            check_budget(&before_deadline).map_err(NativeReadError::Transport)?;
+            return self.read_can_vin();
+        }
+        let generation = capabilities.generation;
+        let automatic = self.obd.get_protocol_number() == 0;
+        let expected: Vec<_> = capabilities.ecus.iter().map(|ecu| ecu.source()).collect();
+        if expected.is_empty() {
+            return Err(NativeReadError::ProbeRequired);
+        }
+        self.read_capabilities = None;
+        let mut request = LegacyVinRequest::new(expected);
+        // Only Support -> Count -> Value. No continuation on a refusal.
+        loop {
+            check_budget(&before_deadline).map_err(NativeReadError::Transport)?;
+            self.obd
+                .send_command(&mut Command::new_pid(request.command()))
+                .map_err(NativeReadError::Transport)?;
+            let raw = self
+                .obd
+                .read_until(b'>')
+                .map_err(NativeReadError::Transport)?;
+            if crate::response::is_explicit_no_data(&crate::response::strip_searching_status_lines(
+                &raw,
+            )) {
+                return Ok(request.no_data());
+            }
+            let frames = crate::protocol::parse_legacy_messages(protocol, &raw)
+                .map_err(|_| NativeReadError::Transport(Error::InvalidResponse))?;
+            let result = request.advance(frames);
+            if matches!(result, Ok(_) | Err(VinTransactionError::Refusals { .. })) {
+                check_budget(&before_deadline).map_err(NativeReadError::Transport)?;
+                self.confirm_legacy_protocol(protocol, generation, automatic)?;
+            }
+            match result? {
+                LegacyVinStep::Next(next) => request = next,
+                LegacyVinStep::Complete(read) => return Ok(read),
+            }
+        }
+    }
+
     /// Read Mode 09 PID 02 once and preserve each validated ECU reply.
     /// Uses this adapter session's last explicit PID 00 probe; VIN values stay
     /// in memory only.
@@ -658,6 +709,7 @@ mod tests {
     mod can29;
     mod legacy;
     mod legacy_dtcs;
+    mod legacy_vin;
 
     fn inventory(names: &[&str]) -> SerialPortInventory {
         discover_with(|| {

@@ -853,8 +853,8 @@ msgstr "Protocolo pedido · {}"
 msgid "PID 00 · Protocol {} · {}"
 msgstr "PID 00 · Protocolo {} · {}"
 
-msgid "Permanent DTCs, VIN and custom PIDs require classic CAN."
-msgstr "A leitura de DTC permanentes, VIN e PID personalizados requer CAN clássico."
+msgid "Permanent DTCs and custom PIDs require classic CAN."
+msgstr "A leitura de DTC permanentes e PID personalizados requer CAN clássico."
 
 msgid "{}: {} — {}"
 msgstr "{}: {} — {}"
@@ -1855,3 +1855,27 @@ msgstr "Serviço {} · {}. O NRC 0x78 indica que ainda não há resposta final. 
 
 msgid "Service {} · {}. No codes displayed. No automatic retry."
 msgstr "Serviço {} · {}. Os códigos não são apresentados. Não há nova tentativa automática."
+
+msgid "0902 checks support with 0900, then the message count with 0901 before reading the VIN. No automatic retry."
+msgstr "Antes de ler o VIN, 0902 verifica o suporte com 0900 e a contagem de mensagens com 0901. Não há nova tentativa automática."
+
+msgid "{} · {}. No VIN displayed. No automatic retry."
+msgstr "{} · {}. O VIN não é apresentado. Não há nova tentativa automática."
+
+msgid "{} · {}. NRC 0x78 means no final reply yet. No VIN displayed. No automatic retry."
+msgstr "{} · {}. O NRC 0x78 indica que ainda não há resposta final. O VIN não é apresentado. Não há nova tentativa automática."
+
+msgid "{} · NO DATA. The VIN request stopped before 0902."
+msgstr "{} · NO DATA. A leitura do VIN parou antes de 0902."
+
+msgid "{} · Missing replies. The VIN request stopped before 0902."
+msgstr "{} · Faltam respostas. A leitura do VIN parou antes de 0902."
+
+msgid "0900 · No ECU reported support for both 0901 and 0902."
+msgstr "0900 · Nenhuma ECU indicou suporte para 0901 e 0902 em conjunto."
+
+msgid "{} did not report support for both 0901 and 0902."
+msgstr "{} não indicou suporte para 0901 e 0902 em conjunto."
+
+msgid "{} · No reply to {}."
+msgstr "{} · Sem resposta a {}."

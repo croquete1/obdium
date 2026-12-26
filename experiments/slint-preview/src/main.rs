@@ -1256,6 +1256,57 @@ fn verify_forget_status_translations(ui: &PreviewWindow) -> io::Result<()> {
     Ok(())
 }
 
+fn verify_vin_steps(ui: &PreviewWindow, language: UiLanguage) -> io::Result<()> {
+    let (sequence, no_data, incomplete, unsupported, missing, peer) = match language {
+        UiLanguage::English => (
+            "0902 checks support with 0900, then the message count with 0901 before reading the VIN. No automatic retry.",
+            "0901 · NO DATA. The VIN request stopped before 0902.",
+            "0901 · Missing replies. The VIN request stopped before 0902.",
+            "0900 · No ECU reported support for both 0901 and 0902.",
+            "Legacy 10 · No reply to 0901.",
+            "Legacy 10 did not report support for both 0901 and 0902.",
+        ),
+        UiLanguage::PortuguesePortugal => (
+            "Antes de ler o VIN, 0902 verifica o suporte com 0900 e a contagem de mensagens com 0901. Não há nova tentativa automática.",
+            "0901 · NO DATA. A leitura do VIN parou antes de 0902.",
+            "0901 · Faltam respostas. A leitura do VIN parou antes de 0902.",
+            "0900 · Nenhuma ECU indicou suporte para 0901 e 0902 em conjunto.",
+            "Protocolo antigo 10 · Sem resposta a 0901.",
+            "Protocolo antigo 10 não indicou suporte para 0901 e 0902 em conjunto.",
+        ),
+    };
+    ui.set_legacy_protocol(true);
+    ui.set_console_code("0902".into());
+    ui.set_console_gate(ConsoleGate::Ready);
+    ui.set_vin_last_command("0901".into());
+    if ui.get_vin_sequence() != sequence
+        || ui.get_console_message() != sequence
+        || ui.get_vin_outcome() != no_data
+        || ui.invoke_vin_missing_text("Legacy 10".into()) != missing
+        || ui.invoke_vin_unsupported_text("Legacy 10".into()) != peer
+    {
+        return Err(io::Error::other("VIN prerequisite text mismatch"));
+    }
+    ui.set_vin_no_data(false);
+    ui.set_vin_incomplete(true);
+    if ui.get_vin_outcome() != incomplete {
+        return Err(io::Error::other("VIN prerequisites must not imply a value"));
+    }
+    ui.set_vin_incomplete(false);
+    ui.set_vin_last_command("0900".into());
+    ui.set_vin_unsupported(true);
+    if ui.get_vin_outcome() != unsupported {
+        return Err(io::Error::other("VIN support status lost"));
+    }
+    ui.set_vin_unsupported(false);
+    ui.set_vin_last_command(Default::default());
+    ui.set_vin_no_data(true);
+    ui.set_console_code(Default::default());
+    ui.set_console_gate(ConsoleGate::Idle);
+    ui.set_legacy_protocol(false);
+    Ok(())
+}
+
 fn verify_no_data_messages(ui: &PreviewWindow) -> Result<(), io::Error> {
     let ecu = obdium::pid_support::EcuSource::Can11(0x7e8);
     let report = ScanReport {
@@ -1294,6 +1345,7 @@ fn verify_no_data_messages(ui: &PreviewWindow) -> Result<(), io::Error> {
         ),
     ] {
         apply_ui_language(ui, language).map_err(io::Error::other)?;
+        verify_vin_steps(ui, language)?;
         if ui.get_vin_no_data_message().as_str() != vin
             || ui.get_custom_pid_display_status().as_str() != pid
         {
@@ -1434,6 +1486,25 @@ fn verify_pending_response(
             "Protocolo antigo 10: falta a contagem de 0101 ou esta não corresponde a 03. Os códigos não são apresentados. Faça uma nova sondagem.",
         ),
     };
+    let (vin_pending, vin_refused) = match language {
+        UiLanguage::English => (
+            "0901 · ECU 0x10 · NRC 0x78 / ECU 0x11 · NRC 0x11. NRC 0x78 means no final reply yet. No VIN displayed. No automatic retry. Positive replies from ECU 0x12.",
+            "0901 · ECU 0x10 · NRC 0x12 / ECU 0x11 · NRC 0x11. No VIN displayed. No automatic retry. Positive replies from ECU 0x12.",
+        ),
+        UiLanguage::PortuguesePortugal => (
+            "0901 · ECU 0x10 · NRC 0x78 / ECU 0x11 · NRC 0x11. O NRC 0x78 indica que ainda não há resposta final. O VIN não é apresentado. Não há nova tentativa automática. Respostas positivas de ECU 0x12.",
+            "0901 · ECU 0x10 · NRC 0x12 / ECU 0x11 · NRC 0x11. O VIN não é apresentado. Não há nova tentativa automática. Respostas positivas de ECU 0x12.",
+        ),
+    };
+    let vin_failure = |first| DiagnosticSessionFailure::VinRefusals {
+        request: obdium::vin_transaction::VinRequest::Count,
+        positives: [EcuSource::Legacy(0x12)].into(),
+        replies: [
+            (EcuSource::Legacy(0x10), first),
+            (EcuSource::Legacy(0x11), 0x11),
+        ]
+        .into(),
+    };
     let refusals = |first| DiagnosticSessionFailure::MultipleDtcResponses {
         service: 7,
         positives: [EcuSource::Legacy(0x12)].into(),
@@ -1454,6 +1525,8 @@ fn verify_pending_response(
         ),
     };
     for (failure, message) in [
+        (vin_failure(0x78), vin_pending),
+        (vin_failure(0x12), vin_refused),
         (refusals(0x12), multiple),
         (refusals(0x78), pending),
         (
@@ -1936,7 +2009,7 @@ fn verify_bundled_capability_translations(ui: &PreviewWindow) -> Result<(), io::
         || ui.get_native_capability_row_last().as_str()
             != "CAN 7EA: Velocidade do veículo — desconhecido"
         || ui.get_native_capability_row_penultimate().as_str()
-            != "A leitura de DTC permanentes, VIN e PID personalizados requer CAN clássico."
+            != "A leitura de DTC permanentes e PID personalizados requer CAN clássico."
         || ui.get_native_capability_age_description().as_str()
             != "Conjunto de respostas concluído há 1 segundo"
         || ui.get_demo_capability_row_zero().as_str()
@@ -1982,7 +2055,7 @@ fn verify_bundled_capability_translations(ui: &PreviewWindow) -> Result<(), io::
             != "PID 00 · Protocol 6 · ISO 15765-4 CAN (11-bit ID, 500 kbit/s)"
         || ui.get_native_capability_row_last().as_str() != "CAN 7EA: Vehicle speed — unknown"
         || ui.get_native_capability_row_penultimate().as_str()
-            != "Permanent DTCs, VIN and custom PIDs require classic CAN."
+            != "Permanent DTCs and custom PIDs require classic CAN."
         || ui.get_native_capability_age_description().as_str()
             != "Response batch completed 1 second ago"
         || ui.get_demo_capability_row_zero().as_str()
@@ -3573,6 +3646,23 @@ fn native_failure_status(failure: DiagnosticSessionFailure) -> (UiStatus, String
                 UiStatus::NativeDtcMultipleRefusals
             }
         }
+        DiagnosticSessionFailure::VinRefusals {
+            request,
+            replies,
+            positives,
+        } => {
+            expected_text = console::vin_code(request).to_owned();
+            source_text = positive_sources(&positives);
+            code_text = refusal_list(&replies);
+            if replies
+                .iter()
+                .any(|(_, code)| *code == RESPONSE_PENDING_NRC)
+            {
+                UiStatus::NativeVinPending
+            } else {
+                UiStatus::NativeVinRefusals
+            }
+        }
         DiagnosticSessionFailure::DtcCountMismatch(source) => {
             source_text = diagnostic_view::source_text(source);
             UiStatus::NativeDtcCountMismatch
@@ -3621,7 +3711,15 @@ fn native_presentation(session: &DiagnosticSession) -> NativePresentation {
         && matches!(session.notice(), DiagnosticSessionNotice::AdapterFailure(_));
     let Some(failure) = session.failure().filter(|_| !confirmed_adapter_fault) else {
         return NativePresentation {
-            status: native_session_status(session.notice()),
+            status: if session.notice() == DiagnosticSessionNotice::ReadComplete
+                && session
+                    .vin_read()
+                    .is_some_and(|read| read.status() != VinReadStatus::Observed)
+            {
+                UiStatus::NativeVinUnavailable
+            } else {
+                native_session_status(session.notice())
+            },
             source: String::new(),
             code: String::new(),
             expected: String::new(),
@@ -4318,7 +4416,7 @@ fn verify_dtc_code_selection(ui: &PreviewWindow) -> io::Result<()> {
             }
         }
     }
-    ui.set_legacy_dtc_protocol(true);
+    ui.set_legacy_protocol(true);
     for (language, sequence, missing) in [
         (UiLanguage::English,
          "03 first checks the count with 0101, then reads confirmed codes. No automatic retry.",
@@ -4344,7 +4442,7 @@ fn verify_dtc_code_selection(ui: &PreviewWindow) -> io::Result<()> {
             }
         }
     }
-    ui.set_legacy_dtc_protocol(false);
+    ui.set_legacy_protocol(false);
     apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
     ui.invoke_select_dtc_code("03".into());
     ui.set_recording_replay_pending(true);
@@ -4842,6 +4940,16 @@ fn render_native_session(
     let vin_read = session.vin_read();
     ui.set_vin_result_present(vin_read.is_some());
     ui.set_vin_no_data(vin_read.is_some_and(|read| read.status() == VinReadStatus::NoData));
+    ui.set_vin_incomplete(vin_read.is_some_and(|read| read.status() == VinReadStatus::Incomplete));
+    ui.set_vin_unsupported(
+        vin_read.is_some_and(|read| read.status() == VinReadStatus::Unsupported),
+    );
+    ui.set_vin_last_command(
+        vin_read
+            .map(|read| console::vin_code(read.last_request()))
+            .unwrap_or_default()
+            .into(),
+    );
     ui.set_vin_replies(ModelRc::new(VecModel::from(
         vin_read
             .into_iter()
@@ -4852,14 +4960,21 @@ fn render_native_session(
             })
             .collect::<Vec<_>>(),
     )));
-    ui.set_vin_missing_sources(ModelRc::new(VecModel::from(
-        vin_read
-            .into_iter()
-            .flat_map(|read| read.missing_sources())
-            .copied()
-            .map(|source| SharedString::from(diagnostic_view::source_text(source)))
-            .collect::<Vec<_>>(),
-    )));
+    let vin_sources = |sources: &[obdium::pid_support::EcuSource]| {
+        ModelRc::new(VecModel::from(
+            sources
+                .iter()
+                .copied()
+                .map(|source| SharedString::from(diagnostic_view::source_text(source)))
+                .collect::<Vec<_>>(),
+        ))
+    };
+    ui.set_vin_missing_sources(vin_sources(
+        vin_read.map_or(&[], |read| read.missing_sources()),
+    ));
+    ui.set_vin_unsupported_sources(vin_sources(
+        vin_read.map_or(&[], |read| read.unsupported_sources()),
+    ));
     if let Some(observed_at) = session.vin_observed_at() {
         let age_seconds = now.saturating_duration_since(observed_at).as_secs();
         ui.set_vin_age_value(age_seconds.to_string().into());
@@ -4881,7 +4996,7 @@ fn render_native_session(
     ui.set_dtc_read_available(session.can_read_dtc_service(DtcService::Pending));
     ui.set_dtc_confirmed_available(session.can_read_dtc_service(DtcService::Confirmed));
     ui.set_dtc_permanent_available(session.can_read_dtc_service(DtcService::Permanent));
-    ui.set_legacy_dtc_protocol(
+    ui.set_legacy_protocol(
         session
             .capabilities()
             .is_some_and(|snapshot| snapshot.protocol.can_parameters().is_none()),
@@ -7193,6 +7308,60 @@ mod core_boundary_tests {
     }
 
     #[test]
+    fn legacy_vin_console_uses_one_action_and_retains_refused_step_after_disconnect() {
+        use obdium::adapter_connection::NativeReadError;
+        use obdium::pid_support::EcuSource;
+        use obdium::vin_transaction::{VinRequest, VinTransactionError};
+        let (mut session, state, _) = new_failure_session();
+        let target =
+            ConnectionTarget::test_fixture_for(obdium::protocol::ProtocolSelection::Automatic)
+                .unwrap();
+        session.connect(target).unwrap();
+        queue_session_result(&state, DiagnosticResult::Connect(Ok(())));
+        assert!(session.poll());
+        assert!(!console::submit(&mut session, "0902").unwrap());
+        assert!(console::submit(&mut session, "0100").unwrap());
+        let inventory =
+            CapabilitySnapshot::from_offline_automatic_probe("A3", "48 6B 10 41 00 80 00 00 00 84")
+                .unwrap();
+        queue_session_result(&state, DiagnosticResult::Probe(Ok(inventory)));
+        assert!(session.poll());
+        for code in ["0900", "0901", "0902 0902", "0903", "09"] {
+            assert!(!console::submit(&mut session, code).unwrap());
+        }
+        assert_eq!(state.borrow().submitted_requests, 2);
+        assert!(console::submit(&mut session, "0902").unwrap());
+        assert!(!console::submit(&mut session, "0902").unwrap());
+        assert!(matches!(
+            state.borrow().last_request,
+            Some(DiagnosticRequest::ReadVin)
+        ));
+        let failure = VinTransactionError::Refusals {
+            request: VinRequest::Count,
+            replies: vec![(EcuSource::Legacy(0x10), 0x78)],
+            positives: Vec::new(),
+        };
+        queue_session_result(
+            &state,
+            DiagnosticResult::Vin(Err(NativeReadError::Vin(failure))),
+        );
+        assert!(session.poll());
+        assert!(matches!(
+            state.borrow().last_request,
+            Some(DiagnosticRequest::Disconnect)
+        ));
+        queue_session_result(&state, DiagnosticResult::Disconnected);
+        assert!(session.poll());
+        assert_eq!(state.borrow().submitted_requests, 4);
+        assert!(session.vin_read().is_none());
+        assert_eq!(console::response_code(&session), "");
+        let (status, _, code, request) = native_failure_status(session.failure().unwrap());
+        assert_eq!(status, UiStatus::NativeVinPending);
+        assert_eq!(code, "ECU 0x10 · NRC 0x78");
+        assert_eq!(request, "0901");
+    }
+
+    #[test]
     fn legacy_dtcs_multiple_nrcs_remain_distinct_in_the_native_status() {
         use obdium::pid_support::EcuSource;
         let failure = DiagnosticSessionFailure::MultipleDtcResponses {
@@ -7231,7 +7400,7 @@ mod core_boundary_tests {
                 .unwrap();
         queue_session_result(&state, DiagnosticResult::Probe(Ok(inventory)));
         assert!(session.poll());
-        for code in ["0A", "04", "03 07", "0902"] {
+        for code in ["0A", "04", "03 07", "0900", "0901"] {
             assert!(!console::submit(&mut session, code).unwrap());
         }
         assert!(session.can_read_dtc_service(DtcService::Confirmed));
@@ -7343,10 +7512,9 @@ mod core_boundary_tests {
         );
         assert!(!console::submit(&mut session, "03").unwrap());
         assert!(console::route(&session, "07").is_ok());
-        for code in ["0A", "0902"] {
-            assert_eq!(console::route(&session, code), Err(ConsoleGate::Protocol));
-            assert!(!console::submit(&mut session, code).unwrap());
-        }
+        assert!(console::route(&session, "0902").is_ok());
+        assert_eq!(console::route(&session, "0A"), Err(ConsoleGate::Protocol));
+        assert!(!console::submit(&mut session, "0A").unwrap());
         assert_eq!(state.borrow().submitted_requests, 2);
         assert!(console::submit(&mut session, "010D").unwrap());
         assert!(matches!(
