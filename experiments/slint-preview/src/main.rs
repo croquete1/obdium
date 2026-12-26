@@ -2,6 +2,7 @@ mod console;
 mod diagnostic_view;
 mod display_preferences;
 mod dtc_lookup;
+mod imported_connection;
 mod monitor;
 mod oem_profiles;
 mod pid_inventory;
@@ -833,21 +834,23 @@ fn verify_preference_translations(ui: &PreviewWindow) -> io::Result<()> {
         pressure: "PSI".into(),
         ..Default::default()
     });
-    for (language, diagnostics, safety) in [
+    for (language, diagnostics, precedence, safety) in [
         (
             UiLanguage::PortuguesePortugal,
             "Guardar DTC: sim. Verificar códigos automaticamente: não.",
+            "As escolhas locais têm prioridade sobre cada uma das seis unidades importadas.",
             "A ligação automática na aplicação nativa continua desativada.",
         ),
         (
             UiLanguage::English,
             "Save DTCs: yes. Check codes automatically: no.",
+            "Local choices take priority over each of the six imported units.",
             "Native auto-connect remains disabled.",
         ),
     ] {
         apply_ui_language(ui, language).map_err(io::Error::other)?;
         let text = ui.get_preferences_detail();
-        if ![diagnostics, safety, "mph", "PSI", "N·m"]
+        if ![diagnostics, precedence, safety, "mph", "PSI", "N·m"]
             .iter()
             .all(|part| text.contains(*part))
         {
@@ -5723,6 +5726,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         runtime_paths.ensure_app_data_dir()?;
     }
     let ui = PreviewWindow::new()?;
+    imported_connection::configure(&ui);
     ui.on_dtc_code_index(|code| dtc_code_index(&code));
     configure_measurements(&ui);
     vin_view::configure(&ui);
@@ -6418,6 +6422,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ui.set_selection_host("".into());
         }
     });
+
+    if smoke {
+        imported_connection::verify_window(&ui)?;
+    }
 
     let weak = ui.as_weak();
     let callback_prepared = Rc::clone(&prepared_target);
