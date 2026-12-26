@@ -205,6 +205,14 @@ pub(super) fn verify_window(
     }
     for (input, status, marker) in [
         ("p0300", DtcLookupStatus::Found, source),
+        ("P0201", DtcLookupStatus::Found, source),
+        ("P0212", DtcLookupStatus::Found, source),
+        ("P0309", DtcLookupStatus::Found, source),
+        ("p0310", DtcLookupStatus::Found, source),
+        ("P0312", DtcLookupStatus::Found, source),
+        ("P0102", DtcLookupStatus::Found, source),
+        ("P0103", DtcLookupStatus::Found, source),
+        ("P0313", DtcLookupStatus::Found, source),
         ("P1000", DtcLookupStatus::Context, context),
         ("P0FFF", DtcLookupStatus::Missing, "P0FFF"),
         ("P0000", DtcLookupStatus::Invalid, "P0300"),
@@ -217,6 +225,25 @@ pub(super) fn verify_window(
         }
         ui.invoke_find_dtc();
         let text = ui.get_dtc_reference_text();
+        let expected = match input {
+            "p0300" => "Falhas de combustão aleatórias ou em vários cilindros",
+            "P0201" => "Circuito do injetor do cilindro 1",
+            "P0212" => "Circuito do injetor do cilindro 12",
+            "P0309" => "Falha de combustão no cilindro 9",
+            "p0310" => "Falha de combustão no cilindro 10",
+            "P0312" => "Falha de combustão no cilindro 12",
+            "P0102" => "Circuito do medidor de caudal de ar · Sinal baixo",
+            "P0103" => "Circuito do medidor de caudal de ar · Sinal alto",
+            _ => "",
+        };
+        let translated = language == UiLanguage::PortuguesePortugal && !expected.is_empty();
+        if text.starts_with("Nota técnica · ") != translated
+            || (translated && !text.contains(expected))
+        {
+            return Err(io::Error::other(format!(
+                "DTC technical note mismatch for {input}"
+            )));
+        }
         if ui.get_dtc_lookup_status() != status
             || !text.contains(marker)
             || (status == DtcLookupStatus::Found) == ui.get_dtc_reference_description().is_empty()
@@ -355,6 +382,107 @@ mod tests {
             lookup.poll(now).unwrap().status,
             DtcLookupStatus::Unavailable
         );
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn only_reviewed_reference_keys_gain_a_portuguese_note() {
+        let ui = crate::core_boundary_tests::headless_window();
+        crate::apply_ui_language(&ui, UiLanguage::PortuguesePortugal).unwrap();
+        let catalog = DtcCatalog::load(&paths()).unwrap();
+        let mut notes = 0;
+        for raw in 1..=0xFFF {
+            let code = format!("P0{raw:03X}");
+            let key = DtcKey::parse(&code).unwrap();
+            let original = catalog.lookup(&key);
+            Reply::from_catalog(&catalog, key).render(&ui);
+            let text = ui.get_dtc_reference_text();
+            let note = text.lines().next().unwrap().strip_prefix("Nota técnica · ");
+            let number = code[2..].parse::<u16>().ok();
+            let reviewed = matches!(
+                number,
+                Some(
+                    100..=124
+                    | 128
+                    | 170..=175
+                    | 200..=212
+                    | 300..=312
+                    | 335..=344
+                    | 400..=406
+                    | 420
+                    | 430
+                    | 440..=442
+                    | 455
+                    | 456
+                    | 500..=503
+                    | 560..=563
+                    | 606,
+                )
+            );
+            assert_eq!(note.is_some(), reviewed, "{code}");
+            if let Some(summary) = note {
+                notes += 1;
+                let Reference::English(english) = original else {
+                    panic!("no verified original for {code}");
+                };
+                assert_eq!(ui.get_dtc_reference_description(), english);
+                assert!(text.contains(&format!("{code} · Referência local em inglês")));
+                assert!(!summary.is_empty() && !summary.contains("{}"));
+                match number.unwrap() {
+                    n @ 201..=212 => assert_eq!(
+                        summary,
+                        format!(
+                            "Circuito do injetor do cilindro {} com possível interrupção elétrica",
+                            n - 200
+                        )
+                    ),
+                    n @ 301..=312 => assert_eq!(
+                        summary,
+                        format!("Falha de combustão no cilindro {}", n - 300)
+                    ),
+                    562 => assert_eq!(summary, "Tensão baixa no sistema elétrico"),
+                    563 => assert_eq!(summary, "Tensão alta no sistema elétrico"),
+                    _ => {}
+                }
+            }
+        }
+        assert_eq!(notes, 91);
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn switching_language_rebinds_the_same_reference_and_never_resurrects_a_note() {
+        let ui = crate::core_boundary_tests::headless_window();
+        let key = DtcKey::parse("P0456").unwrap();
+        let catalog = DtcCatalog::load(&paths()).unwrap();
+        crate::apply_ui_language(&ui, UiLanguage::English).unwrap();
+        Reply::from_catalog(&catalog, key.clone()).render(&ui);
+        let english = ui.get_dtc_reference_description();
+        let caption = ui.get_dtc_reference_text();
+        assert!(caption.starts_with("P0456 · Local reference in English"));
+        crate::apply_ui_language(&ui, UiLanguage::PortuguesePortugal).unwrap();
+        assert!(ui
+            .get_dtc_reference_text()
+            .starts_with("Nota técnica · Detetada uma fuga muito pequena"));
+        assert_eq!(ui.get_dtc_reference_description(), english);
+        crate::apply_ui_language(&ui, UiLanguage::English).unwrap();
+        assert_eq!(ui.get_dtc_reference_text(), caption);
+
+        crate::apply_ui_language(&ui, UiLanguage::PortuguesePortugal).unwrap();
+        for status in [
+            DtcLookupStatus::Loading,
+            DtcLookupStatus::Unavailable,
+            DtcLookupStatus::Unverified,
+            DtcLookupStatus::Expired,
+            DtcLookupStatus::Missing,
+            DtcLookupStatus::Context,
+        ] {
+            Reply::from_catalog(&catalog, key.clone()).render(&ui);
+            assert!(ui.get_dtc_reference_text().starts_with("Nota técnica"));
+            Reply::new(status, Some(key.clone())).render(&ui);
+            assert!(!ui.get_dtc_reference_text().contains("Nota técnica"));
+            assert!(ui.get_dtc_reference_description().is_empty());
+        }
     }
 
     #[test]

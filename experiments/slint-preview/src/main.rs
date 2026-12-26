@@ -7112,6 +7112,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(all(test, feature = "test-support"))]
 mod core_boundary_tests {
     mod ages;
+    mod window;
+    pub(super) use window::headless_window;
 
     use super::*;
     use crate::session::Observation;

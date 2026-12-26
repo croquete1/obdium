@@ -22,6 +22,23 @@ Only the classic two-byte P0, P2, B0, C0 and U0 ranges are eligible. The lookup 
 
 The English text comes from the existing offline resource and is labelled in both UI languages. The revision is the first 12 hexadecimal characters of its verified SHA-256. A changed, unverifiable or unavailable resource produces a separate error. When changing the catalogue, review provenance and redistribution rights before updating the file and row fingerprints. No external catalogue is downloaded.
 
+In Portuguese (Portugal), a short OBDium note supplements 91 reviewed P0
+entries. The original, its language and its revision stay visible. A note
+only appears after the verified lookup succeeds. It describes the reported
+condition and cannot identify a faulty component, a cause or a repair.
+
+We checked code meanings against the [Delaware inspection reference](https://services.dmv.de.gov/VehicleServices/inspections/pdfs/dtc_list.pdf)
+and checked individual examples for
+[P0110](https://static.nhtsa.gov/odi/tsbs/2016/MC-10089685-0699.pdf#page=148),
+[P0128](https://static.nhtsa.gov/odi/tsbs/2020/MC-10180322-9999.pdf#page=1),
+[P0310](https://static.nhtsa.gov/odi/tsbs/2013/SB-10062087-2280.pdf#page=2)
+and [P0456](https://static.nhtsa.gov/odi/tsbs/2015/SB-10105447-2532.pdf#page=1).
+These examples establish neither applicability to another vehicle nor rights
+to redistribute a catalogue. Keep bank, cylinder and sensor identifiers
+within the scope of the installed entry. Review the notes again if that
+resource changes. The test visits every nonzero P0 key and checks both
+language switching and loss of a verified result.
+
 ## Manual DTC and readiness exports
 
 On **Diagnostics** (Ctrl+2), export the current connected-session response to

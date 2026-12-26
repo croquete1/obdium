@@ -2,15 +2,6 @@ mod scan;
 
 use super::*;
 use obdium::pid_support::EcuSource;
-use slint::platform::{software_renderer::MinimalSoftwareWindow, Platform, WindowAdapter};
-
-struct Headless;
-
-impl Platform for Headless {
-    fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
-        Ok(MinimalSoftwareWindow::new(Default::default()))
-    }
-}
 
 fn refresh(
     ui: &PreviewWindow,
@@ -91,11 +82,6 @@ fn observations(
             DiagnosticResult::Live(Ok(read)),
         );
     }
-}
-
-fn headless_window() -> PreviewWindow {
-    slint::platform::set_platform(Box::new(Headless)).unwrap();
-    PreviewWindow::new().unwrap()
 }
 
 #[test]
