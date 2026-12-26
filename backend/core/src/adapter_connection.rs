@@ -7,16 +7,15 @@ use crate::adapter_discovery::{ConnectionTarget, SerialPortInventory};
 use crate::custom_pid::{
     decode_custom_pid_response, CustomPidDefinition, CustomPidRead, CustomPidReadError,
 };
-use crate::dtc_transaction::{
-    decode_elm_dtc_transaction, DtcService, DtcTransactionError, EcuDtcReply,
-};
-use crate::isotp::CanId;
+use crate::dtc_transaction::{decode_dtc_replies, DtcService, DtcTransactionError, EcuDtcReply};
 use crate::live_data::{decode_can_read, expected_sources, LivePid, LiveRead, LiveReadError};
 use crate::pid_collection::CollectionError;
-use crate::pid_support::{EcuPid00, EcuSource, Pid00Inventory, PidInventory};
+use crate::pid_support::{
+    parse_probed_can_replies, EcuPid00, EcuSource, Pid00Inventory, PidInventory,
+};
 use crate::protocol::{ObdProtocol, ProtocolSelection};
 use crate::readiness::{
-    decode_can_readiness_transaction, ReadinessDecodeError, ReadinessRead, ReadinessReadStatus,
+    decode_readiness_replies, ReadinessDecodeError, ReadinessRead, ReadinessReadStatus,
 };
 use crate::runtime_paths::RuntimePaths;
 use crate::vin_transaction::{decode_elm_vin_transaction, VinTransactionError};
@@ -378,17 +377,17 @@ fn read_readiness(
         });
     }
 
-    let replies = decode_can_readiness_transaction(&raw)?;
-    for reply in &replies {
-        if !expected.contains(&reply.source) {
-            return Err(NativeReadError::UnexpectedSource(reply.source));
-        }
-    }
-    let observed: Vec<_> = replies.iter().map(|reply| reply.source).collect();
+    let can_replies = parse_probed_can_replies(
+        &raw,
+        expected,
+        |error| NativeReadError::Readiness(ReadinessDecodeError::Transport(error)),
+        NativeReadError::UnexpectedSource,
+    )?;
+    let replies = decode_readiness_replies(can_replies)?;
     let missing_sources = expected
         .iter()
         .copied()
-        .filter(|source| !observed.contains(source))
+        .filter(|source| !replies.iter().any(|reply| reply.source == *source))
         .collect();
     Ok(ReadinessRead {
         status: ReadinessReadStatus::Observed,
@@ -425,40 +424,25 @@ fn read_dtcs(
     if expected.is_empty() {
         return Err(NativeReadError::ProbeRequired);
     }
-    let command = match service {
-        DtcService::Confirmed => b"03",
-        DtcService::Pending => b"07",
-        DtcService::Permanent => b"0A",
-    };
-    let raw = request(command).map_err(NativeReadError::Transport)?;
+    let raw = request(service.request()).map_err(NativeReadError::Transport)?;
     if crate::response::is_explicit_no_data(&raw) {
         return Err(NativeReadError::NoDtcData);
     }
-    let checked_source = |ecu| {
-        let source = match ecu {
-            CanId::Standard(id) => EcuSource::Can11(id),
-            CanId::Extended(id) => EcuSource::Can29(id),
-        };
-        if !expected.contains(&source) {
-            return Err(NativeReadError::UnexpectedSource(source));
-        }
-        Ok(source)
-    };
-    let decoded = decode_elm_dtc_transaction(&raw, service);
-    // A negative reply exits the decoder before the successful reply loop.
-    if let Err(DtcTransactionError::NegativeResponse { ecu, .. }) = &decoded {
-        checked_source(*ecu)?;
-    }
-    let replies = decoded?;
-    let mut observed = Vec::with_capacity(replies.len());
-    for reply in &replies {
-        let source = checked_source(reply.ecu)?;
-        observed.push(source);
-    }
+    let can_replies = parse_probed_can_replies(
+        &raw,
+        expected,
+        |error| NativeReadError::Dtc(DtcTransactionError::Transport(error)),
+        NativeReadError::UnexpectedSource,
+    )?;
+    let replies = decode_dtc_replies(can_replies, service)?;
     let missing_sources = expected
         .iter()
         .copied()
-        .filter(|source| !observed.contains(source))
+        .filter(|source| {
+            !replies
+                .iter()
+                .any(|reply| EcuSource::from(reply.ecu) == *source)
+        })
         .collect();
     Ok(DtcRead {
         service,
@@ -503,8 +487,11 @@ fn connect_selected(
 mod tests {
     use super::*;
     use crate::adapter_discovery::discover_with;
+    use crate::isotp::CanId;
     use crate::vin_transaction::VinReadStatus;
     use std::num::NonZeroU32;
+
+    mod can29;
 
     fn inventory(names: &[&str]) -> SerialPortInventory {
         discover_with(|| {

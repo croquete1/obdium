@@ -924,6 +924,24 @@ def run(executable: Path) -> int:
         )
         application = reader.application
         require_combo_labels(application, {"DTC category"}, reader=reader, deadline=page_deadline)
+        stage = "verify disconnected local DTC search controls"
+        search_fields = wait_for_visible_name(
+            application, window_id, "DTC to look up", page_deadline, down=True, reader=reader,
+        )
+        entries = [
+            node for node in search_fields
+            if _role_for_named_node(node, "DTC to look up") == Atspi.Role.ENTRY
+        ]
+        if len(entries) != 1 or not entries[0].get_state_set().contains(Atspi.StateType.ENABLED):
+            raise AssertionError("Expected one enabled local DTC search field")
+        require_keyboard_focusable(entries[0], "DTC to look up")
+        wait_for_visible_name(
+            application, window_id, "Look up DTC", page_deadline, down=True, reader=reader,
+        )
+        require_single_button(
+            read_names(application, page_deadline, reader), "Look up DTC", enabled=False,
+        )
+
         stage = "verify readiness control is accessible and gated while disconnected"
         wait_for_visible_name(
             application, window_id, READINESS_BUTTON_NAME, page_deadline, down=True, reader=reader,
@@ -981,6 +999,7 @@ def run(executable: Path) -> int:
             raise AssertionError(f"Offline recordings page is missing {sorted(missing)}")
         recording_import = require_single_button(named, RECORDING_IMPORT_NAME, enabled=True)
         require_keyboard_focusable(recording_import, RECORDING_IMPORT_NAME)
+        require_single_button(named, "Compare next recorded VIN replies (0902)", enabled=False)
         require_absent_names(
             named, {SYNTHETIC_RPM_NAME, ACTIVE_DEMO_NAME}, "Offline recordings page",
         )
@@ -1024,7 +1043,10 @@ def run(executable: Path) -> int:
         )
 
         stage = "verify display unit selectors and unchanged settings"
-        for label in ("Speed unit", "Temperature unit"):
+        for label in (
+            "Speed unit", "Temperature unit", "Distance unit", "Torque unit",
+            "Pressure unit", "Fuel flow unit",
+        ):
             unit_nodes = wait_for_visible_name(
                 application, window_id, label, page_deadline, down=True, reader=reader,
             )

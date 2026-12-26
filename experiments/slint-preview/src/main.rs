@@ -1,6 +1,7 @@
 mod console;
 mod diagnostic_view;
 mod display_preferences;
+mod dtc_lookup;
 mod monitor;
 mod oem_profiles;
 mod pid_inventory;
@@ -8,6 +9,7 @@ mod ports;
 mod preferences;
 mod recorded_dtc;
 mod recorded_readiness;
+mod recorded_vin;
 mod recording;
 mod replay_worker;
 mod vin_view;
@@ -420,12 +422,15 @@ fn verify_bundled_translation(
         return Err(io::Error::other("Recorded measurement translation failed"));
     }
     verify_recorded_units(ui, language)?;
+    verify_recorded_frame_responses(ui, language)?;
     let raw_label = match language {
         UiLanguage::PortuguesePortugal => "bruto",
         UiLanguage::English => "raw",
     };
     let row = CustomPidResultRow {
         source: "CAN 7E8".into(),
+        equivalent_value: "".into(),
+        equivalent_unit: "".into(),
         value: "-2.50".into(),
         unit: "N.m".into(),
         payload: "62 F1 00 01".into(),
@@ -467,6 +472,44 @@ fn verify_bundled_translation(
         {
             return Err(io::Error::other("Custom unit localization failed"));
         }
+    }
+    for (number, english, portuguese) in [
+        ("3.5", "Equivalent ≈ 3.5 ft·lbf", "Equivalente ≈ 3,5 ft·lbf"),
+        (
+            "",
+            "Conversion to ft·lbf unavailable",
+            "Conversão para ft·lbf indisponível",
+        ),
+    ] {
+        let sample = CustomPidResultRow {
+            unit: "Nm".into(),
+            equivalent_unit: "ft-lb".into(),
+            equivalent_value: number.into(),
+            ..row.clone()
+        };
+        let suffix = if language == UiLanguage::English {
+            english
+        } else {
+            portuguese
+        };
+        if ui.invoke_custom_pid_result_row_text(sample).as_str()
+            != format!("CAN 7E8: {reading} N·m — {raw_label}: 62 F1 00 01 · {suffix}")
+        {
+            return Err(io::Error::other("Custom unit equivalent mismatch"));
+        }
+    }
+    let invalid = CustomPidResultRow {
+        kind: CustomPidResultKind::InvalidMeasurement,
+        ..row.clone()
+    };
+    let expected_error = match language {
+        UiLanguage::English => "CAN 7E8: invalid measurement",
+        UiLanguage::PortuguesePortugal => "CAN 7E8: medição inválida",
+    };
+    if ui.invoke_custom_pid_result_row_text(invalid) != expected_error {
+        return Err(io::Error::other(
+            "Invalid custom PID measurement was displayed",
+        ));
     }
     if ui.invoke_custom_pid_result_row_text(row).as_str()
         != format!("CAN 7E8: {reading} N.m — {raw_label}: 62 F1 00 01")
@@ -632,6 +675,9 @@ fn verify_protocol_translations(ui: &PreviewWindow) -> io::Result<()> {
                 (UiLanguage::PortuguesePortugal, "mg/stroke") => "mg/curso",
                 (UiLanguage::PortuguesePortugal, "count") => "contagem",
                 (_, "Nm") => "N·m",
+                (_, "ft-lb") => "ft·lbf",
+                (UiLanguage::English, "gal/h") => "US gal/h",
+                (UiLanguage::PortuguesePortugal, "gal/h") => "gal EUA/h",
                 (_, "mins") => "min",
                 (_, "Kg/s") => "kg/s",
                 _ => unit,
@@ -1284,6 +1330,125 @@ fn verify_no_data_messages(ui: &PreviewWindow) -> Result<(), io::Error> {
     Ok(())
 }
 
+fn verify_recorded_pending(ui: &PreviewWindow) -> io::Result<()> {
+    use obdium::{
+        dtc_transaction::DtcService,
+        isotp::CanId,
+        mid::{Mode06ParseError, MonitorDiscoveryError, RecordedMonitorError},
+        replay::{RecordedCanOutcome, RecordedDtcRead, RecordedReadinessRead},
+    };
+    use slint::Model;
+    let ecu = CanId::Standard(0x7EA);
+    let code = 0x78;
+    let service = DtcService::Pending;
+    recorded_dtc::render(
+        ui,
+        service,
+        Ok(RecordedDtcRead {
+            entry: 8,
+            service,
+            outcome: RecordedCanOutcome::Negative { ecu, code },
+        }),
+    );
+    recorded_readiness::render(
+        ui,
+        Ok(RecordedReadinessRead {
+            entry: 9,
+            outcome: RecordedCanOutcome::Negative { ecu, code },
+        }),
+    );
+    let query = monitor::Query::parse("10", "01")
+        .ok_or_else(|| io::Error::other("Invalid monitor fixture"))?;
+    let cause = Mode06ParseError::NegativeResponse { ecu, code };
+    for error in [
+        RecordedMonitorError::Discovery(MonitorDiscoveryError::Parse(cause)),
+        RecordedMonitorError::Result(cause),
+    ] {
+        monitor::render(ui, query, Err(error));
+        for (language, waiting, category) in [
+            (
+                UiLanguage::PortuguesePortugal,
+                "Resposta pendente. Este registo não contém a resposta final.",
+                "Pendentes",
+            ),
+            (
+                UiLanguage::English,
+                "Response pending. This entry has no final reply.",
+                "Pending",
+            ),
+        ] {
+            apply_ui_language(ui, language).map_err(io::Error::other)?;
+            let dtc = ui.get_recorded_dtc_message();
+            let readiness = ui.get_recorded_readiness_message();
+            let detail = format!("{waiting} · CAN 7EA · NRC 0x78");
+            if !dtc.contains(category)
+                || !dtc.ends_with(&detail)
+                || !readiness.ends_with(&detail)
+                || ui.get_monitor_message() != waiting
+                || ui.get_monitor_identity() != "#10 · MID 01 · CAN 7EA · NRC 0x78"
+                || ui.get_recorded_dtc_rows().row_count() != 0
+                || ui.get_recorded_readiness_rows().row_count() != 0
+                || ui.get_monitor_rows().row_count() != 0
+            {
+                return Err(io::Error::other(format!(
+                    "Recorded pending evidence mismatch: {dtc} / {readiness} / {}",
+                    ui.get_monitor_message()
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn verify_pending_response(
+    ui: &PreviewWindow,
+    cleanup: CleanupPhase,
+    suffix: &str,
+    language: UiLanguage,
+) -> io::Result<()> {
+    use obdium::pid_support::EcuSource;
+    let source = EcuSource::Can11(0x7E8);
+    let code = 0x78;
+    let (generic,dtc)=match language {
+        UiLanguage::English=>(
+            "CAN 7E8 reported a pending response (NRC 0x78). No final reply was received.",
+            "CAN 7E8 reported a pending response for DTC service 0x03 (NRC 0x78). No final reply was received. No automatic retry.",
+        ),
+        UiLanguage::PortuguesePortugal=>(
+            "CAN 7E8 indicou uma resposta pendente (NRC 0x78). Não foi recebida uma resposta final.",
+            "CAN 7E8 indicou uma resposta pendente para o serviço DTC 0x03 (NRC 0x78). Não foi recebida uma resposta final. Não há nova tentativa automática.",
+        ),
+    };
+    for (failure, message) in [
+        (
+            DiagnosticSessionFailure::NegativeResponse { source, code },
+            generic,
+        ),
+        (
+            DiagnosticSessionFailure::DtcNegativeResponse {
+                source,
+                service: 0x03,
+                code,
+            },
+            dtc,
+        ),
+    ] {
+        let (status, source, code, expected) = native_failure_status(failure);
+        NativePresentation {
+            status,
+            source,
+            code,
+            expected,
+            cleanup,
+        }
+        .apply(ui);
+        if ui.get_native_status().as_str() != format!("{message} {suffix}") {
+            return Err(io::Error::other("Pending ECU response or cleanup mismatch"));
+        }
+    }
+    Ok(())
+}
+
 fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Error> {
     apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
     ui.set_native_status_key(UiStatus::NativeDisconnected);
@@ -1332,6 +1497,7 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
             != "Reprodução offline pronta. Os fluxos de resposta PID avançam de forma independente."
         || ui.get_recording_replay_rows().row_data(0).is_none_or(|row|ui.invoke_replay_row_text(row) != "Registo 1 · CAN 7E8 · 1726 RPM · Bytes originais 41 0C 1A F8")
         || ui.get_recording_replay_rows().row_data(1).is_none_or(|row| ui.invoke_replay_row_text(row) != "Registo 1 · CAN 7E9 · Resposta negativa NRC 0x22 · Bytes originais 7F 01 22")
+        || ui.get_recording_replay_rows().row_data(2).is_none_or(|row| ui.invoke_replay_row_text(row) != "Registo 1 · CAN 7EA · Resposta pendente (NRC 0x78) · Bytes originais 7F 01 78")
         || ui.get_recording_replay_response_pid().as_str() != "Rotação do motor · 010C"
         || ui.get_recording_replay_index() != 4
         || model_string_at(&ui.get_recording_replay_names(), 4).as_deref() != Some("Velocidade do veículo · 010D")
@@ -1376,10 +1542,10 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     }
     apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
     ui.set_native_status_expected("".into());
-    ui.set_native_status_code("0x78".into());
+    ui.set_native_status_code("0x22".into());
     ui.set_native_status_key(UiStatus::NativeFailureNegativeResponse);
     if ui.get_native_status().as_str()
-        != "CAN 7E8 devolveu uma resposta negativa (código 0x78); resultado descartado."
+        != "CAN 7E8 devolveu uma resposta negativa (código 0x22); resultado descartado."
     {
         return Err(io::Error::other(
             "PT-PT negative response status smoke failed",
@@ -1394,18 +1560,20 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
         (CleanupPhase::Closed, "Sessão encerrada."),
     ] {
         ui.set_cleanup_phase(phase);
-        if ui.get_native_status().as_str() != format!("CAN 7E8 devolveu uma resposta negativa (código 0x78); resultado descartado. {suffix}") {
+        if ui.get_native_status().as_str() != format!("CAN 7E8 devolveu uma resposta negativa (código 0x22); resultado descartado. {suffix}") {
             return Err(io::Error::other("PT-PT cleanup status smoke failed"));
         }
         ui.set_native_status_expected("0x03".into());
         ui.set_native_status_key(UiStatus::NativeDtcNegativeResponse);
-        if ui.get_native_status().as_str() != format!("CAN 7E8 respondeu negativamente ao serviço DTC 0x03 (NRC 0x78). Não há resultados DTC atuais. Não há nova tentativa automática. {suffix}") {
+        if ui.get_native_status().as_str() != format!("CAN 7E8 respondeu negativamente ao serviço DTC 0x03 (NRC 0x22). Não há resultados DTC atuais. Não há nova tentativa automática. {suffix}") {
             return Err(io::Error::other("PT-PT DTC negative response smoke failed"));
         }
+        verify_pending_response(ui, phase, suffix, UiLanguage::PortuguesePortugal)?;
         ui.set_native_status_key(UiStatus::NativeCustomPidPending);
         if ui.get_native_status().as_str() != format!("CAN 7E8 indicou uma resposta pendente no modo 22 (NRC 0x78). Não foi recebida uma resposta final. {suffix}") {
             return Err(io::Error::other("PT-PT pending Mode 22 response smoke failed"));
         }
+        ui.set_native_status_code("0x22".into());
         ui.set_native_status_key(UiStatus::NativeFailureNegativeResponse);
     }
     ui.set_native_status_key(UiStatus::NativeFailureDisconnected);
@@ -1477,6 +1645,7 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
             != "Offline replay ready. PID response streams advance independently."
         || ui.get_recording_replay_rows().row_data(0).is_none_or(|row|ui.invoke_replay_row_text(row) != "Entry 1 · CAN 7E8 · 1726 RPM · Raw bytes 41 0C 1A F8")
         || ui.get_recording_replay_rows().row_data(1).is_none_or(|row| ui.invoke_replay_row_text(row) != "Entry 1 · CAN 7E9 · Negative response NRC 0x22 · Raw bytes 7F 01 22")
+        || ui.get_recording_replay_rows().row_data(2).is_none_or(|row| ui.invoke_replay_row_text(row) != "Entry 1 · CAN 7EA · Response pending (NRC 0x78) · Raw bytes 7F 01 78")
         || ui.get_recording_replay_response_pid().as_str() != "Engine speed · 010C"
         || ui.get_recording_replay_index() != 4
         || model_string_at(&ui.get_recording_replay_names(), 4).as_deref() != Some("Vehicle speed · 010D")
@@ -1506,7 +1675,7 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     }
     ui.set_native_status_key(UiStatus::NativeFailureNegativeResponse);
     if ui.get_native_status().as_str()
-        != "CAN 7E8 returned a negative response (code 0x78); result discarded."
+        != "CAN 7E8 returned a negative response (code 0x22); result discarded."
     {
         return Err(io::Error::other(
             "English negative response status smoke failed",
@@ -1522,19 +1691,21 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     ] {
         ui.set_cleanup_phase(phase);
         let expected =
-            format!("CAN 7E8 returned a negative response (code 0x78); result discarded. {suffix}");
+            format!("CAN 7E8 returned a negative response (code 0x22); result discarded. {suffix}");
         if ui.get_native_status().as_str() != expected {
             return Err(io::Error::other("English cleanup status smoke failed"));
         }
         ui.set_native_status_expected("0x03".into());
         ui.set_native_status_key(UiStatus::NativeDtcNegativeResponse);
-        if ui.get_native_status().as_str() != format!("CAN 7E8 returned a negative response for DTC service 0x03 (NRC 0x78). No DTC result is current. No automatic retry. {suffix}") {
+        if ui.get_native_status().as_str() != format!("CAN 7E8 returned a negative response for DTC service 0x03 (NRC 0x22). No DTC result is current. No automatic retry. {suffix}") {
             return Err(io::Error::other("English DTC negative response smoke failed"));
         }
+        verify_pending_response(ui, phase, suffix, UiLanguage::English)?;
         ui.set_native_status_key(UiStatus::NativeCustomPidPending);
         if ui.get_native_status().as_str() != format!("CAN 7E8 reported a pending Mode 22 response (NRC 0x78). No final reply was received. {suffix}") {
             return Err(io::Error::other("English pending Mode 22 response smoke failed"));
         }
+        ui.set_native_status_code("0x22".into());
         ui.set_native_status_key(UiStatus::NativeFailureNegativeResponse);
     }
     // A failure must not claim closure while cleanup is still running.
@@ -2685,6 +2856,47 @@ mod localization_tests {
     use obdium::ReplayError;
 
     #[test]
+    fn response_pending_keeps_origin_and_is_distinct_from_a_final_negative_reply() {
+        use obdium::diagnostic_session::DiagnosticSessionFailure;
+        use obdium::pid_support::EcuSource;
+        let source = EcuSource::Can11(0x7EA);
+        for service in [None, Some(0x03), Some(0x07), Some(0x0A)] {
+            let present = |code| {
+                super::native_failure_status(match service {
+                    Some(service) => DiagnosticSessionFailure::DtcNegativeResponse {
+                        source,
+                        service,
+                        code,
+                    },
+                    None => DiagnosticSessionFailure::NegativeResponse { source, code },
+                })
+            };
+            let negative = present(0x22);
+            let pending = present(0x78);
+            assert_ne!(pending.0, negative.0);
+            assert_eq!(
+                negative.0,
+                if service.is_some() {
+                    UiStatus::NativeDtcNegativeResponse
+                } else {
+                    UiStatus::NativeFailureNegativeResponse
+                }
+            );
+            assert_eq!(pending.1, "CAN 7EA");
+            assert_eq!(negative.1, pending.1);
+            assert_eq!(negative.2, "0x22");
+            assert_eq!(pending.2, "0x78");
+            assert_eq!(
+                pending.3,
+                service
+                    .map(|value| format!("0x{value:02X}"))
+                    .unwrap_or_default()
+            );
+            assert_eq!(negative.3, pending.3);
+        }
+    }
+
+    #[test]
     fn correlated_failures_keep_ecu_and_service_evidence() {
         use obdium::diagnostic_session::DiagnosticSessionFailure;
         use obdium::pid_support::EcuSource;
@@ -2694,7 +2906,7 @@ mod localization_tests {
                 source: EcuSource::Can11(0x7E8),
                 code: 0x78,
             });
-        assert_eq!(status, UiStatus::NativeFailureNegativeResponse);
+        assert_eq!(status, UiStatus::NativeResponsePending);
         assert_eq!(source, "CAN 7E8");
         assert_eq!(code, "0x78");
         assert!(expected.is_empty());
@@ -2716,7 +2928,7 @@ mod localization_tests {
                 service: 0x07,
                 code: 0x78,
             });
-        assert_eq!(status, UiStatus::NativeDtcNegativeResponse);
+        assert_eq!(status, UiStatus::NativeDtcResponsePending);
         assert_eq!(
             source,
             super::diagnostic_view::source_text(EcuSource::Can29(0x18DAF110))
@@ -3156,6 +3368,8 @@ fn render_session(ui: &PreviewWindow, state: &PreviewSession) {
     ))));
 }
 
+const RESPONSE_PENDING_NRC: u8 = 0x78;
+
 fn native_failure_status(failure: DiagnosticSessionFailure) -> (UiStatus, String, String, String) {
     let mut source_text = String::new();
     let mut code_text = String::new();
@@ -3183,7 +3397,11 @@ fn native_failure_status(failure: DiagnosticSessionFailure) -> (UiStatus, String
         DiagnosticSessionFailure::NegativeResponse { source, code } => {
             source_text = diagnostic_view::source_text(source);
             code_text = format!("0x{code:02X}");
-            UiStatus::NativeFailureNegativeResponse
+            if code == RESPONSE_PENDING_NRC {
+                UiStatus::NativeResponsePending
+            } else {
+                UiStatus::NativeFailureNegativeResponse
+            }
         }
         DiagnosticSessionFailure::DtcNegativeResponse {
             source,
@@ -3193,7 +3411,11 @@ fn native_failure_status(failure: DiagnosticSessionFailure) -> (UiStatus, String
             source_text = diagnostic_view::source_text(source);
             code_text = format!("0x{code:02X}");
             expected_text = format!("0x{service:02X}");
-            UiStatus::NativeDtcNegativeResponse
+            if code == RESPONSE_PENDING_NRC {
+                UiStatus::NativeDtcResponsePending
+            } else {
+                UiStatus::NativeDtcNegativeResponse
+            }
         }
         DiagnosticSessionFailure::UnexpectedSource(source) => {
             source_text = diagnostic_view::source_text(source);
@@ -3826,6 +4048,11 @@ fn smoke_replay_read() -> obdium::replay::RecordedLiveRead {
                 payload: vec![0x7F, 0x01, 0x22],
                 value: RecordedLiveValue::Negative { code: 0x22 },
             },
+            RecordedLiveReply {
+                source: Some(obdium::isotp::CanId::Standard(0x7EA)),
+                payload: vec![0x7F, 0x01, 0x78],
+                value: RecordedLiveValue::Negative { code: 0x78 },
+            },
         ]),
     }
 }
@@ -3837,6 +4064,7 @@ fn render_recording_summary(
 ) {
     recorded_dtc::clear(ui);
     recorded_readiness::clear(ui);
+    recorded_vin::clear(ui);
     monitor::clear(ui);
     ui.set_monitor_index_text(Default::default());
     ui.set_monitor_index_limited(false);
@@ -3873,10 +4101,39 @@ fn clear_replay_selection(ui: &PreviewWindow) {
     ui.set_recording_replay_index(0);
 }
 
+fn submit_recorded_read(
+    ui: &PreviewWindow,
+    worker: &RefCell<Option<ReplayWorker>>,
+    submit: fn(&mut ReplayWorker) -> Result<(), ReplaySubmitError>,
+) -> bool {
+    if !ui.get_recording_replay_available()
+        || ui.get_recording_incomplete()
+        || ui.get_recording_replay_pending()
+    {
+        return false;
+    }
+    let result = worker.borrow_mut().as_mut().map(submit);
+    match result {
+        Some(Ok(())) => {
+            ui.set_recording_replay_pending(true);
+            true
+        }
+        Some(Err(ReplaySubmitError::Busy)) => {
+            ui.set_recording_replay_pending(true);
+            false
+        }
+        Some(Err(ReplaySubmitError::Unavailable)) | None => {
+            show_replay_unavailable(ui);
+            false
+        }
+    }
+}
+
 fn show_replay_unavailable(ui: &PreviewWindow) {
     clear_replay_selection(ui);
     recorded_dtc::clear(ui);
     recorded_readiness::clear(ui);
+    recorded_vin::clear(ui);
     monitor::clear(ui);
     ui.set_recording_replay_available(false);
     ui.set_recording_replay_pending(false);
@@ -4021,6 +4278,39 @@ fn verify_recording_code_selection(ui: &PreviewWindow) -> io::Result<()> {
     Ok(())
 }
 
+fn verify_recorded_frame_responses(ui: &PreviewWindow, language: UiLanguage) -> io::Result<()> {
+    let entries: Vec<recording::RecordingEntry> = serde_json::from_str(r#"[
+        {"request":"020c0a","request_type":"Arbitrary","response":"7E8 05 42 0C 0A 00 00\r7E9 03 7F 02 78"},
+        {"request":"02020B","request_type":"Arbitrary","response":"18DAF110 03 7F 02 22\r18DAF111 05 42 02 0B 03 00"}
+    ]"#).map_err(io::Error::other)?;
+    let (frames, limited) = recording::recorded_frames(&entries);
+    let expected = match language {
+        UiLanguage::PortuguesePortugal => [
+            "Registo 1 · Quadro 0x0A · CAN 7E8 · Bytes originais 42 0C 0A 00 00 · Rotação do motor: 0 RPM",
+            "Registo 1 · Pedido do PID 0x0C, quadro 0x0A · CAN 7E9 · Bytes originais 7F 02 78 · Resposta pendente (NRC 0x78)",
+            "Registo 2 · Pedido do PID 0x02, quadro 0x0B · CAN 18DAF110 · Bytes originais 7F 02 22 · Resposta negativa NRC 0x22",
+            "Registo 2 · Quadro 0x0B · CAN 18DAF111 · Bytes originais 42 02 0B 03 00 · P0300",
+        ],
+        UiLanguage::English => [
+            "Entry 1 · Frame 0x0A · CAN 7E8 · Raw bytes 42 0C 0A 00 00 · Engine speed: 0 RPM",
+            "Entry 1 · Requested PID 0x0C, frame 0x0A · CAN 7E9 · Raw bytes 7F 02 78 · Response pending (NRC 0x78)",
+            "Entry 2 · Requested PID 0x02, frame 0x0B · CAN 18DAF110 · Raw bytes 7F 02 22 · Negative response NRC 0x22",
+            "Entry 2 · Frame 0x0B · CAN 18DAF111 · Raw bytes 42 02 0B 03 00 · P0300",
+        ],
+    };
+    if limited || frames.len() != expected.len() {
+        return Err(io::Error::other("Incomplete recorded frame response set"));
+    }
+    for (row, label) in frames.into_iter().zip(expected) {
+        if ui.invoke_recorded_frame_text(row) != label {
+            return Err(io::Error::other(
+                "Recorded frame response or request context changed",
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn verify_recorded_fault_translations(ui: &PreviewWindow) -> io::Result<()> {
     let entries: Vec<recording::RecordingEntry> = serde_json::from_str(
         r#"[
@@ -4132,6 +4422,10 @@ fn render_replay_event(
                     ui.set_recording_replay_status_key(replay_error_status(error));
                 }
             }
+        }
+        ReplayEvent::Vin(result) => {
+            ui.set_recording_replay_pending(false);
+            recorded_vin::render(ui, result);
         }
         ReplayEvent::Readiness(result) => {
             ui.set_recording_replay_pending(false);
@@ -4330,16 +4624,21 @@ fn render_native_session(
             }
         });
         ui.set_custom_pid_result_rows(ModelRc::new(VecModel::from(
-            diagnostic_view::custom_pid_display_rows(read)
+            diagnostic_view::custom_pid_display_rows(read, unit_preferences)
                 .into_iter()
                 .map(|row| CustomPidResultRow {
                     source: row.source.into(),
+                    equivalent_value: row.equivalent_value.into(),
+                    equivalent_unit: row.equivalent_unit.into(),
                     value: row.value.into(),
                     unit: row.unit.into(),
                     payload: row.payload.into(),
                     negative_response: row.negative_response.into(),
                     kind: match row.kind {
                         diagnostic_view::CustomPidDisplayKind::Value => CustomPidResultKind::Value,
+                        diagnostic_view::CustomPidDisplayKind::InvalidMeasurement => {
+                            CustomPidResultKind::InvalidMeasurement
+                        }
                         diagnostic_view::CustomPidDisplayKind::NegativeResponse => {
                             CustomPidResultKind::NegativeResponse
                         }
@@ -5175,6 +5474,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let core = OBD::new_with_runtime_paths(runtime_paths.clone());
     ui.set_core_status_key(core_status(&core));
+    let dtc_lookup = dtc_lookup::configure(&ui, runtime_paths.clone());
     let state = Rc::new(RefCell::new(PreviewSession::default()));
     let (worker, thread) = DemoWorker::spawn()?;
     // Explicitly close both channels after the event loop, even if the UI
@@ -5252,6 +5552,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "Native desktop migration preview",
             "Language",
         )?;
+        for language in [UiLanguage::PortuguesePortugal, UiLanguage::English] {
+            apply_ui_language(&ui, language).map_err(io::Error::other)?;
+            dtc_lookup::verify_window(&ui, language, &dtc_lookup, &runtime_paths)?;
+        }
         verify_manual_selection(&ui)?;
         verify_protocol_translations(&ui)?;
         vin_view::verify_window(&ui)?;
@@ -5419,27 +5723,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let weak = ui.as_weak();
+    let vin_worker = Rc::clone(&replay_worker);
+    ui.on_read_recorded_vin(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        if submit_recorded_read(&ui, &vin_worker, ReplayWorker::submit_vin) {
+            recorded_vin::clear(&ui);
+            ui.set_recorded_vin_status(UiStatus::RecordingReplayReading);
+        }
+    });
+
+    let weak = ui.as_weak();
     let readiness_worker = Rc::clone(&replay_worker);
     ui.on_read_recorded_readiness(move || {
         let Some(ui) = weak.upgrade() else { return };
-        if !ui.get_recording_replay_available()
-            || ui.get_recording_incomplete()
-            || ui.get_recording_replay_pending()
-        {
-            return;
-        }
-        recorded_readiness::clear(&ui);
-        match readiness_worker
-            .borrow_mut()
-            .as_mut()
-            .map(|worker| worker.submit_readiness())
-        {
-            Some(Ok(())) => {
-                ui.set_recording_replay_pending(true);
-                ui.set_recorded_readiness_status(UiStatus::RecordingReplayReading);
-            }
-            Some(Err(ReplaySubmitError::Busy)) => ui.set_recording_replay_pending(true),
-            Some(Err(ReplaySubmitError::Unavailable)) | None => show_replay_unavailable(&ui),
+        if submit_recorded_read(&ui, &readiness_worker, ReplayWorker::submit_readiness) {
+            recorded_readiness::clear(&ui);
+            ui.set_recorded_readiness_status(UiStatus::RecordingReplayReading);
         }
     });
 
@@ -5537,7 +5836,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if smoke {
         verify_restore_confirmation(&ui)?;
         let entries: Vec<recording::RecordingEntry> = serde_json::from_str(
-            r#"[{"request":"020200","request_type":"Arbitrary","response":"7E8 05 42 02 00 03 00"},{"request":"0600","request_type":"Arbitrary","response":"NO DATA"}]"#,
+            r#"[{"request":"020200","request_type":"Arbitrary","response":"7E8 05 42 02 00 03 00\r7E9 03 7F 02 78"},{"request":"0600","request_type":"Arbitrary","response":"NO DATA"}]"#,
         )?;
         let summary = RecordingSummary {
             entry_count: 2,
@@ -5559,6 +5858,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .get_recorded_frames()
                 .row_data(0)
                 .is_none_or(|row| row.code != "P0300")
+            || ui.get_recorded_frames().row_count() != 2
+            || ui.get_recorded_frames().row_data(1).is_none_or(|row| {
+                row.entry != "1"
+                    || row.source != "CAN 7E9"
+                    || row.response != FrameResponse::Pending
+                    || row.payload != "7F 02 78"
+                    || !row.code.is_empty()
+                    || !row.value.is_empty()
+            })
         {
             return Err(io::Error::other("Replay and historical evidence diverged").into());
         }
@@ -5567,6 +5875,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         monitor::verify_window(&ui)?;
         recorded_dtc::verify_window(&ui)?;
         recorded_readiness::verify_window(&ui)?;
+        recorded_vin::verify_window(&ui)?;
+        verify_recorded_pending(&ui)?;
         ui.set_recording_replay_rows(ModelRc::new(VecModel::from(
             recording::replay_rows(LivePid::EngineSpeed, smoke_replay_read())
                 .map_err(io::Error::other)?,
@@ -5595,7 +5905,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 || !ui.get_recording_replay_available()
                 || ui.get_recording_replay_rows().row_count() != 0
                 || ui.get_recording_replay_status() != message
-                || ui.get_recorded_frames().row_count() != 1
+                || ui.get_recorded_frames().row_count() != 2
             {
                 return Err(io::Error::other(
                     "Recorded overflow retained data or lost its warning",
@@ -5625,13 +5935,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if ui.get_recording_replay_available()
             || ui.get_recording_replay_pending()
             || ui.get_recording_replay_rows().row_count() != 0
+            || ui.get_recorded_vin_rows().row_count() != 0
+            || !ui.get_recorded_vin_message().is_empty()
             || ui.get_recorded_readiness_rows().row_count() != 0
             || !ui.get_recorded_readiness_message().is_empty()
             || !ui.get_recorded_dtc_message().is_empty()
             || ui.get_recorded_dtc_rows().row_count() != 0
             || !ui.get_recording_replay_response_pid().is_empty()
             || ui.get_recording_replay_status().as_str() != "Offline replay worker is unavailable"
-            || ui.get_recorded_frames().row_count() != 1
+            || ui.get_recorded_frames().row_count() != 2
         {
             return Err(io::Error::other(
                 "Unavailable replay retained a stale response or lost historical data",
@@ -5648,6 +5960,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ui.set_recorded_frames_limited(true);
         ui.set_recording_code("010C".into());
         ui.set_recording_replay_index(3);
+        recorded_vin::verify_window(&ui)?;
         ui.invoke_close_recording();
         if ui.get_recording_replay_index() != 0
             || !ui.get_recording_code().is_empty()
@@ -5656,6 +5969,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             || ui.get_recording_replay_rows().row_count() != 0
             || imported_entries.borrow().is_some()
             || ui.get_recorded_frames().row_count() != 0
+            || ui.get_recorded_vin_rows().row_count() != 0
+            || !ui.get_recorded_vin_message().is_empty()
             || ui.get_recorded_readiness_rows().row_count() != 0
             || !ui.get_recorded_readiness_message().is_empty()
             || !ui.get_recorded_dtc_message().is_empty()
@@ -6282,6 +6597,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let Some(ui) = weak.upgrade() else {
             return;
         };
+        dtc_lookup.borrow_mut().refresh(&ui, Instant::now());
         let mut scan_changed = false;
         {
             let mut pending = timer_scan.borrow_mut();

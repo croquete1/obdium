@@ -70,3 +70,49 @@ class PackageTests(unittest.TestCase):
         expected = ["payload/" + name for name in self.files]
         for files in (sources, directives):
             self.assertCountEqual([path.replace(chr(92), "/") for path in files], expected)
+
+    def test_debian_build_rejects_an_unexpected_or_escaping_payload_before_staging(self):
+        files = dict(self.files)
+        files[package.NAME] = files.pop(self.binary)
+        files["../../../escape"] = files["LICENSE"]
+        with self.assertRaisesRegex(ValueError, "manifest"):
+            package.build_deb(self.root, files, package.CURRENT_VERSION)
+        self.assertFalse((self.root / "escape").exists())
+
+    def test_debian_build_rejects_unreviewed_version_or_path(self):
+        for version in ["", "../not-a-version", "0.1.0\nDepends: test"]:
+            with self.subTest(version=version), self.assertRaisesRegex(ValueError, "version"):
+                package.build_deb(self.root, self.files, version)
+
+    def test_private_root_requires_a_new_directory_and_preserves_existing_state(self):
+        root = package.create_private_root(self.root)
+        status = root / "var/lib/dpkg/status"
+        self.assertEqual(status.read_bytes(), b"")
+        status.write_bytes(b"existing installation")
+        with self.assertRaises(FileExistsError):
+            package.create_private_root(self.root)
+        self.assertEqual(status.read_bytes(), b"existing installation")
+
+    def test_debian_registration_requires_the_exact_version_state_and_scope(self):
+        version = "0.1.0~ci1"
+        installed = f"{package.NAME}\tinstall ok installed\t{version}\n"
+        package.verify_registration(installed, version)
+        package.verify_registration("", None)
+        for actual, expected in [
+            (installed, None), ("", version), (installed, "0.0.9~ci1"),
+            (installed.replace("installed", "unpacked"), version),
+            (installed.replace(package.NAME, "other"), version),
+            (installed + installed, version),
+        ]:
+            with self.subTest(actual=actual), self.assertRaisesRegex(ValueError, "registration"):
+                package.verify_registration(actual, expected)
+
+    def test_only_the_deliberately_invalid_archive_error_is_expected(self):
+        diagnostic = "dpkg-deb: error: 'invalid.deb' is not a Debian format archive\n"
+        package.verify_rejection(1, diagnostic)
+        for status, error in [
+            (0, diagnostic), (2, diagnostic), (1, "lock unavailable"),
+            (1, diagnostic.replace("invalid.deb", "other.deb")),
+        ]:
+            with self.subTest(status=status), self.assertRaisesRegex(ValueError, "rejection"):
+                package.verify_rejection(status, error)
