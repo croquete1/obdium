@@ -1,0 +1,124 @@
+import { Button, CheckBox } from "std-widgets.slint";
+import { WorkbenchAlert, WorkbenchResultCard, WorkbenchTheme } from "workbench-theme.slint";
+
+export enum CapturePhase { idle, recording, stopped, interrupted, limit-reached }
+export enum CaptureAction { start, stop, save, discard }
+
+export component SessionRecording inherits WorkbenchResultCard {
+    in property <CapturePhase> phase;
+    in property <bool> start-available;
+    in property <bool> has-data;
+    in property <bool> busy;
+    in property <bool> page-active;
+    in property <string> summary;
+    in property <string> feedback;
+    in property <string> warning;
+    in-out property <bool> consent;
+    in-out property <bool> confirm-discard;
+    callback action(CaptureAction);
+    private property <bool> recording: root.phase == CapturePhase.recording;
+    private property <bool> finished: !root.recording && root.has-data;
+
+    Text {
+        text: @tr("Session recording");
+        font-size: 18px;
+        font-weight: 600;
+        color: WorkbenchTheme.foreground;
+        wrap: word-wrap;
+    }
+    if root.warning != "" : WorkbenchAlert {
+        wrap: word-wrap;
+        text: root.warning;
+        accessible-role: text;
+        accessible-live-region: assertive;
+        accessible-label: self.text;
+    }
+    if root.summary != "" : Text {
+        text: root.summary;
+        color: root.phase == CapturePhase.interrupted || root.phase == CapturePhase.limit-reached
+            ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+        wrap: word-wrap;
+        accessible-role: text;
+        accessible-live-region: polite;
+        accessible-label: self.text;
+    }
+    if root.feedback != "" : Text {
+        text: root.feedback;
+        wrap: word-wrap;
+        accessible-role: text;
+        accessible-live-region: polite;
+        accessible-label: self.text;
+    }
+    if root.recording : Button {
+        preferred-height: WorkbenchTheme.control-height;
+        text: @tr("Stop recording");
+        enabled: root.page-active;
+        accessible-label: self.text;
+        clicked => { root.action(CaptureAction.stop); }
+    }
+    if root.recording : Text {
+        text: @tr("Stopping excludes any reply still in progress. Completed requests stay in memory until you save or discard them.");
+        wrap: word-wrap;
+    }
+    if !root.recording && !root.has-data : VerticalLayout {
+        spacing: 6px;
+        Text {
+            text: @tr("Record complete exchanges for the protocol check, Mode 01, Mode 02 and trouble codes. VIN requests, adapter identification and custom commands are excluded.");
+            wrap: word-wrap;
+        }
+        WorkbenchAlert {
+            wrap: word-wrap;
+            text: @tr("Other replies can still contain a VIN or personal data. Record only with permission. Unsaved data is lost if the application stops unexpectedly.");
+            accessible-role: text;
+            accessible-label: self.text;
+        }
+        Text {
+            text: @tr("In memory only. Up to 100,000 requests and 16 MiB including conversion to the older format.");
+            wrap: word-wrap;
+        }
+        if !root.start-available : Text {
+            text: @tr("Connect an adapter and wait for the current operation to finish.");
+            wrap: word-wrap;
+        }
+        CheckBox {
+            text: @tr("I have permission to record");
+            enabled: root.page-active && root.start-available && !root.busy;
+            checked <=> root.consent;
+            accessible-label: self.text;
+        }
+        Button {
+            preferred-height: WorkbenchTheme.control-height;
+            text: @tr("Start recording");
+            enabled: root.page-active && root.start-available && root.consent && !root.busy;
+            accessible-label: self.text;
+            clicked => { root.action(CaptureAction.start); }
+        }
+    }
+    if root.finished : VerticalLayout {
+        spacing: 6px;
+        Text {
+            text: @tr("Choose a private folder and a new .jsonl file. A verified save clears the copy in memory. Open the file under Offline recordings (Ctrl+5).");
+            wrap: word-wrap;
+        }
+        Button {
+            preferred-height: WorkbenchTheme.control-height;
+            text: @tr("Save recording…");
+            enabled: root.page-active && !root.busy;
+            accessible-label: self.text;
+            clicked => { root.action(CaptureAction.save); }
+        }
+        CheckBox {
+            text: @tr("Discard the copy in memory");
+            enabled: root.page-active && !root.busy;
+            checked <=> root.confirm-discard;
+            accessible-label: self.text;
+        }
+        Button {
+            preferred-height: WorkbenchTheme.control-height;
+            text: @tr("Confirm discard");
+            enabled: root.page-active && root.confirm-discard && !root.busy;
+            accessible-label: self.text;
+            clicked => { root.action(CaptureAction.discard); }
+        }
+    }
+}

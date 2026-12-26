@@ -43,6 +43,15 @@ within the scope of the installed entry. Review the notes again if that
 resource changes. The test visits every nonzero P0 key and checks both
 language switching and loss of a verified result.
 
+## Optional request recording
+
+[Record a session](../../docs/progress/2026-12-26-slint-session-recording.md) · [Gravar uma sessão em PT-PT](../../docs/progress/2026-12-26-slint-session-recording.pt-PT.md)
+
+Open Settings (Ctrl+6) on an idle connection to start or stop recording.
+The in-memory recording can contain personal data. Saving to a new local
+`.jsonl` file is explicit. The offline reader (Ctrl+5) can reopen it.
+Neither starting nor stopping sends a command.
+
 ## Manual DTC and readiness exports
 
 On **Diagnostics** (Ctrl+2), export the current connected-session response to

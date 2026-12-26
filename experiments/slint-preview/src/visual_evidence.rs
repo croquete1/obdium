@@ -35,6 +35,11 @@ fn capture(ui: &PreviewWindow, path: &Path) -> io::Result<()> {
             "Catalogue controls require horizontal scrolling",
         ));
     }
+    if ui.get_visual_evidence_capture() && !ui.get_capture_panel_fits() {
+        return Err(io::Error::other(
+            "Session recording requires horizontal scrolling",
+        ));
+    }
     if ui.get_visual_evidence_frame() && !ui.get_frame_results_fit() {
         return Err(io::Error::other(
             "Frame results outside the expected viewport",
@@ -257,12 +262,16 @@ pub(super) fn run(
                 | "chart"
                 | "recorded-chart"
                 | "frame"
+                | "capture-consent"
+                | "capture-active"
+                | "capture-unsaved"
                 | "imported"
                 | "catalogue"
                 | "catalogue-install"
         )
         || (matches!(fixture.as_str(), "catalogue" | "catalogue-install")
             && (page != 3 || panels != "open"))
+        || (fixture.starts_with("capture-") && (page != 6 || panels != "open"))
         || (fixture == "imported" && (page != 6 || panels != "open"))
         || (fixture == "chart" && page != 1)
         || (fixture == "frame" && (page != 2 || panels != "closed"))
@@ -301,6 +310,27 @@ pub(super) fn run(
     if matches!(fixture.as_str(), "catalogue" | "catalogue-install") {
         ui.set_visual_evidence_catalogue(true);
         super::vin_view::catalogue::synthetic::populate(&ui, fixture == "catalogue-install");
+    }
+    if fixture.starts_with("capture-") {
+        ui.set_visual_evidence_capture(true);
+        ui.set_native_active(true);
+        ui.set_native_status_key(super::UiStatus::NativeConnectedNeedsProbe);
+        ui.set_capture_start_available(fixture == "capture-consent");
+        if fixture != "capture-consent" {
+            let unsaved = fixture == "capture-unsaved";
+            ui.set_capture_phase(if unsaved {
+                super::CapturePhase::Interrupted
+            } else {
+                super::CapturePhase::Recording
+            });
+            ui.set_capture_count(100_000);
+            ui.set_capture_bytes(12_000_000);
+            ui.set_capture_exit_notice(unsaved);
+            if unsaved {
+                ui.set_native_active(false);
+                ui.set_native_status_key(super::UiStatus::NativeOperationFailed);
+            }
+        }
     }
     if fixture == "imported" {
         let preferences = super::imported_connection::synthetic_preferences()?;
