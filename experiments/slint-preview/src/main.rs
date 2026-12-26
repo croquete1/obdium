@@ -1,12 +1,14 @@
 mod console;
 mod diagnostic_view;
 mod display_preferences;
+mod dtc_lookup;
 mod monitor;
 mod oem_profiles;
 mod ports;
 mod preferences;
 mod recorded_dtc;
 mod recorded_readiness;
+mod recorded_vin;
 mod recording;
 mod replay_worker;
 mod vin_view;
@@ -424,6 +426,8 @@ fn verify_bundled_translation(
     };
     let row = CustomPidResultRow {
         source: "CAN 7E8".into(),
+        equivalent_value: "".into(),
+        equivalent_unit: "".into(),
         value: "-2.50".into(),
         unit: "N.m".into(),
         payload: "62 F1 00 01".into(),
@@ -465,6 +469,44 @@ fn verify_bundled_translation(
         {
             return Err(io::Error::other("Custom unit localization failed"));
         }
+    }
+    for (number, english, portuguese) in [
+        ("3.5", "Equivalent ≈ 3.5 ft·lbf", "Equivalente ≈ 3,5 ft·lbf"),
+        (
+            "",
+            "Conversion to ft·lbf unavailable",
+            "Conversão para ft·lbf indisponível",
+        ),
+    ] {
+        let sample = CustomPidResultRow {
+            unit: "Nm".into(),
+            equivalent_unit: "ft-lb".into(),
+            equivalent_value: number.into(),
+            ..row.clone()
+        };
+        let suffix = if language == UiLanguage::English {
+            english
+        } else {
+            portuguese
+        };
+        if ui.invoke_custom_pid_result_row_text(sample).as_str()
+            != format!("CAN 7E8: {reading} N·m — {raw_label}: 62 F1 00 01 · {suffix}")
+        {
+            return Err(io::Error::other("Custom unit equivalent mismatch"));
+        }
+    }
+    let invalid = CustomPidResultRow {
+        kind: CustomPidResultKind::InvalidMeasurement,
+        ..row.clone()
+    };
+    let expected_error = match language {
+        UiLanguage::English => "CAN 7E8: invalid measurement",
+        UiLanguage::PortuguesePortugal => "CAN 7E8: medição inválida",
+    };
+    if ui.invoke_custom_pid_result_row_text(invalid) != expected_error {
+        return Err(io::Error::other(
+            "Invalid custom PID measurement was displayed",
+        ));
     }
     if ui.invoke_custom_pid_result_row_text(row).as_str()
         != format!("CAN 7E8: {reading} N.m — {raw_label}: 62 F1 00 01")
@@ -630,6 +672,9 @@ fn verify_protocol_translations(ui: &PreviewWindow) -> io::Result<()> {
                 (UiLanguage::PortuguesePortugal, "mg/stroke") => "mg/curso",
                 (UiLanguage::PortuguesePortugal, "count") => "contagem",
                 (_, "Nm") => "N·m",
+                (_, "ft-lb") => "ft·lbf",
+                (UiLanguage::English, "gal/h") => "US gal/h",
+                (UiLanguage::PortuguesePortugal, "gal/h") => "gal EUA/h",
                 (_, "mins") => "min",
                 (_, "Kg/s") => "kg/s",
                 _ => unit,
@@ -3818,6 +3863,7 @@ fn render_recording_summary(
 ) {
     recorded_dtc::clear(ui);
     recorded_readiness::clear(ui);
+    recorded_vin::clear(ui);
     monitor::clear(ui);
     ui.set_monitor_index_text(Default::default());
     ui.set_monitor_index_limited(false);
@@ -3854,10 +3900,39 @@ fn clear_replay_selection(ui: &PreviewWindow) {
     ui.set_recording_replay_index(0);
 }
 
+fn submit_recorded_read(
+    ui: &PreviewWindow,
+    worker: &RefCell<Option<ReplayWorker>>,
+    submit: fn(&mut ReplayWorker) -> Result<(), ReplaySubmitError>,
+) -> bool {
+    if !ui.get_recording_replay_available()
+        || ui.get_recording_incomplete()
+        || ui.get_recording_replay_pending()
+    {
+        return false;
+    }
+    let result = worker.borrow_mut().as_mut().map(submit);
+    match result {
+        Some(Ok(())) => {
+            ui.set_recording_replay_pending(true);
+            true
+        }
+        Some(Err(ReplaySubmitError::Busy)) => {
+            ui.set_recording_replay_pending(true);
+            false
+        }
+        Some(Err(ReplaySubmitError::Unavailable)) | None => {
+            show_replay_unavailable(ui);
+            false
+        }
+    }
+}
+
 fn show_replay_unavailable(ui: &PreviewWindow) {
     clear_replay_selection(ui);
     recorded_dtc::clear(ui);
     recorded_readiness::clear(ui);
+    recorded_vin::clear(ui);
     monitor::clear(ui);
     ui.set_recording_replay_available(false);
     ui.set_recording_replay_pending(false);
@@ -4114,6 +4189,10 @@ fn render_replay_event(
                 }
             }
         }
+        ReplayEvent::Vin(result) => {
+            ui.set_recording_replay_pending(false);
+            recorded_vin::render(ui, result);
+        }
         ReplayEvent::Readiness(result) => {
             ui.set_recording_replay_pending(false);
             recorded_readiness::render(ui, result);
@@ -4303,16 +4382,21 @@ fn render_native_session(
             }
         });
         ui.set_custom_pid_result_rows(ModelRc::new(VecModel::from(
-            diagnostic_view::custom_pid_display_rows(read)
+            diagnostic_view::custom_pid_display_rows(read, unit_preferences)
                 .into_iter()
                 .map(|row| CustomPidResultRow {
                     source: row.source.into(),
+                    equivalent_value: row.equivalent_value.into(),
+                    equivalent_unit: row.equivalent_unit.into(),
                     value: row.value.into(),
                     unit: row.unit.into(),
                     payload: row.payload.into(),
                     negative_response: row.negative_response.into(),
                     kind: match row.kind {
                         diagnostic_view::CustomPidDisplayKind::Value => CustomPidResultKind::Value,
+                        diagnostic_view::CustomPidDisplayKind::InvalidMeasurement => {
+                            CustomPidResultKind::InvalidMeasurement
+                        }
                         diagnostic_view::CustomPidDisplayKind::NegativeResponse => {
                             CustomPidResultKind::NegativeResponse
                         }
@@ -5148,6 +5232,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let core = OBD::new_with_runtime_paths(runtime_paths.clone());
     ui.set_core_status_key(core_status(&core));
+    let dtc_lookup = dtc_lookup::configure(&ui, runtime_paths.clone());
     let state = Rc::new(RefCell::new(PreviewSession::default()));
     let (worker, thread) = DemoWorker::spawn()?;
     // Explicitly close both channels after the event loop, even if the UI
@@ -5224,6 +5309,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "Native desktop migration preview",
             "Language",
         )?;
+        for language in [UiLanguage::PortuguesePortugal, UiLanguage::English] {
+            apply_ui_language(&ui, language).map_err(io::Error::other)?;
+            dtc_lookup::verify_window(&ui, language, &dtc_lookup, &runtime_paths)?;
+        }
         verify_manual_selection(&ui)?;
         verify_protocol_translations(&ui)?;
         vin_view::verify_window(&ui)?;
@@ -5391,27 +5480,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let weak = ui.as_weak();
+    let vin_worker = Rc::clone(&replay_worker);
+    ui.on_read_recorded_vin(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        if submit_recorded_read(&ui, &vin_worker, ReplayWorker::submit_vin) {
+            recorded_vin::clear(&ui);
+            ui.set_recorded_vin_status(UiStatus::RecordingReplayReading);
+        }
+    });
+
+    let weak = ui.as_weak();
     let readiness_worker = Rc::clone(&replay_worker);
     ui.on_read_recorded_readiness(move || {
         let Some(ui) = weak.upgrade() else { return };
-        if !ui.get_recording_replay_available()
-            || ui.get_recording_incomplete()
-            || ui.get_recording_replay_pending()
-        {
-            return;
-        }
-        recorded_readiness::clear(&ui);
-        match readiness_worker
-            .borrow_mut()
-            .as_mut()
-            .map(|worker| worker.submit_readiness())
-        {
-            Some(Ok(())) => {
-                ui.set_recording_replay_pending(true);
-                ui.set_recorded_readiness_status(UiStatus::RecordingReplayReading);
-            }
-            Some(Err(ReplaySubmitError::Busy)) => ui.set_recording_replay_pending(true),
-            Some(Err(ReplaySubmitError::Unavailable)) | None => show_replay_unavailable(&ui),
+        if submit_recorded_read(&ui, &readiness_worker, ReplayWorker::submit_readiness) {
+            recorded_readiness::clear(&ui);
+            ui.set_recorded_readiness_status(UiStatus::RecordingReplayReading);
         }
     });
 
@@ -5539,6 +5623,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         monitor::verify_window(&ui)?;
         recorded_dtc::verify_window(&ui)?;
         recorded_readiness::verify_window(&ui)?;
+        recorded_vin::verify_window(&ui)?;
         ui.set_recording_replay_rows(ModelRc::new(VecModel::from(
             recording::replay_rows(LivePid::EngineSpeed, smoke_replay_read())
                 .map_err(io::Error::other)?,
@@ -5597,6 +5682,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if ui.get_recording_replay_available()
             || ui.get_recording_replay_pending()
             || ui.get_recording_replay_rows().row_count() != 0
+            || ui.get_recorded_vin_rows().row_count() != 0
+            || !ui.get_recorded_vin_message().is_empty()
             || ui.get_recorded_readiness_rows().row_count() != 0
             || !ui.get_recorded_readiness_message().is_empty()
             || !ui.get_recorded_dtc_message().is_empty()
@@ -5620,6 +5707,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ui.set_recorded_frames_limited(true);
         ui.set_recording_code("010C".into());
         ui.set_recording_replay_index(3);
+        recorded_vin::verify_window(&ui)?;
         ui.invoke_close_recording();
         if ui.get_recording_replay_index() != 0
             || !ui.get_recording_code().is_empty()
@@ -5628,6 +5716,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             || ui.get_recording_replay_rows().row_count() != 0
             || imported_entries.borrow().is_some()
             || ui.get_recorded_frames().row_count() != 0
+            || ui.get_recorded_vin_rows().row_count() != 0
+            || !ui.get_recorded_vin_message().is_empty()
             || ui.get_recorded_readiness_rows().row_count() != 0
             || !ui.get_recorded_readiness_message().is_empty()
             || !ui.get_recorded_dtc_message().is_empty()
@@ -6239,6 +6329,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let Some(ui) = weak.upgrade() else {
             return;
         };
+        dtc_lookup.borrow_mut().refresh(&ui, Instant::now());
         let mut scan_changed = false;
         {
             let mut pending = timer_scan.borrow_mut();

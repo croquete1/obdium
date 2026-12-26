@@ -1643,8 +1643,8 @@ msgstr "Não foi possível ler as unidades guardadas. O ficheiro foi preservado.
 msgid "Could not confirm the save. The active units are unchanged."
 msgstr "Não foi possível confirmar a gravação. As unidades em uso mantêm-se."
 
-msgid "Choose a valid speed and temperature unit."
-msgstr "Selecione unidades de velocidade e temperatura válidas."
+msgid "Choose a unit from each list."
+msgstr "Selecione uma unidade em cada lista."
 
 msgid "Another window changed the units. The latest settings have been loaded."
 msgstr "Outra janela alterou as unidades. Foram carregadas as definições mais recentes."
@@ -1658,8 +1658,8 @@ msgstr "Unidades guardadas neste computador."
 msgid "Display units"
 msgstr "Unidades de apresentação"
 
-msgid "Choose units for readings, charts and recordings. Without an imported setting, the defaults are km/h and °C."
-msgstr "Escolha as unidades das leituras, dos gráficos e das gravações. Na ausência de uma definição importada, usam-se km/h e °C."
+msgid "Choose display units. Custom PID results keep their original values and show equivalents where available."
+msgstr "Escolha as unidades de apresentação. Os resultados dos PID personalizados mantêm os valores originais e mostram os equivalentes disponíveis."
 
 msgid "Speed unit"
 msgstr "Unidade de velocidade"
@@ -1672,6 +1672,90 @@ msgstr "Guardar unidades de apresentação"
 
 msgid "Discard unit changes"
 msgstr "Anular alterações às unidades"
+
+msgid "Enter one five-character DTC, for example P0300."
+msgstr "Introduza um único DTC de cinco caracteres, por exemplo P0300."
+
+msgid "{} · Vehicle-specific information is required. No generic description was applied."
+msgstr "{} · São necessários dados específicos do veículo. Não foi aplicada nenhuma descrição genérica."
+
+msgid "Checking the local catalogue for {}…"
+msgstr "A procurar {} no catálogo local…"
+
+msgid "{} · Local reference in English · code-descriptions.sqlite · SHA-256 {}"
+msgstr "{} · Referência local em inglês · code-descriptions.sqlite · SHA-256 {}"
+
+msgid "{} has no entry in this local catalogue."
+msgstr "O código {} não consta deste catálogo local."
+
+msgid "The local DTC catalogue is unavailable."
+msgstr "O catálogo local de DTC está indisponível."
+
+msgid "The local DTC catalogue could not be verified. No description was displayed."
+msgstr "Não foi possível verificar o catálogo local de DTC. Nenhuma descrição foi apresentada."
+
+msgid "The catalogue took too long to load. No result was applied."
+msgstr "O carregamento do catálogo excedeu o tempo limite. Nenhum resultado foi aplicado."
+
+msgid "Offline DTC lookup"
+msgstr "Pesquisa local de DTC"
+
+msgid "This search does not query the vehicle. A description alone cannot identify a faulty part."
+msgstr "A pesquisa não consulta o veículo. A descrição, por si só, não identifica uma peça avariada."
+
+msgid "DTC to look up"
+msgstr "DTC a pesquisar"
+
+msgid "Look up DTC"
+msgstr "Pesquisar DTC"
+
+msgid "Distance {} · Torque {} · Pressure {} · Fuel flow {}"
+msgstr "Distância {} · Binário {} · Pressão {} · Caudal de combustível {}"
+
+msgid "Distance unit"
+msgstr "Unidade de distância"
+
+msgid "Torque unit"
+msgstr "Unidade de binário"
+
+msgid "Pressure unit"
+msgstr "Unidade de pressão"
+
+msgid "Fuel flow unit"
+msgstr "Unidade de caudal de combustível"
+
+msgid "US gal/h"
+msgstr "gal EUA/h"
+
+msgid "{} · Equivalent ≈ {} {}"
+msgstr "{} · Equivalente ≈ {} {}"
+
+msgid "{} · Conversion to {} unavailable"
+msgstr "{} · Conversão para {} indisponível"
+
+msgid "Compare next recorded VIN replies (0902)"
+msgstr "Comparar as próximas respostas VIN gravadas (0902)"
+
+msgid "Equal VINs share a group within this entry only. A match does not confirm vehicle identity."
+msgstr "Neste registo, os VIN iguais pertencem ao mesmo grupo. A coincidência não confirma a identidade do veículo."
+
+msgid "VIN values match"
+msgstr "Os VIN coincidem"
+
+msgid "VIN values differ"
+msgstr "Os VIN são diferentes"
+
+msgid "Only one ECU returned a VIN"
+msgstr "Só uma ECU devolveu um VIN"
+
+msgid "No ECU returned a VIN value"
+msgstr "Nenhuma ECU devolveu um VIN"
+
+msgid "VIN group {}"
+msgstr "Grupo de VIN {}"
+
+msgid "Response pending (NRC 0x78)"
+msgstr "Resposta pendente (NRC 0x78)"
 
 msgid "Adapter identification received. Run 0100 before reading vehicle data."
 msgstr "Identificação do adaptador recebida. Execute 0100 antes de ler dados do veículo."

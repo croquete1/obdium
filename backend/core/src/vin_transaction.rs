@@ -1,9 +1,9 @@
 //! Strict, per-ECU decoding for a collected Mode 09 PID 02 transaction.
 
-use crate::isotp::{
-    parse_elm_classic_can_reply, parse_elm_split_extended_reply, CanReply, IsoTpError,
-};
-use crate::pid_support::EcuSource;
+// Preserve the VIN entry point for callers with an explicit header policy.
+pub(crate) use crate::isotp::parse_elm_obd_can_reply as parse_vin_replies;
+use crate::isotp::IsoTpError;
+use crate::pid_support::{parse_probed_can_replies, EcuSource};
 use std::fmt;
 
 const VIN_RESPONSE_SERVICE: u8 = 0x49;
@@ -101,19 +101,6 @@ pub enum VinTransactionError {
     InvalidCharacter { ecu: EcuSource, index: usize },
 }
 
-/// A split identifier is ambiguous without a 29-bit selection or probe.
-pub(crate) fn parse_vin_replies(raw: &str, can29: bool) -> Result<Vec<CanReply>, IsoTpError> {
-    // Bound the scan for a first token, including all-whitespace input.
-    if raw.len() > crate::isotp::MAX_ELM_REPLY_BYTES {
-        return Err(IsoTpError::ReplyTooLarge);
-    }
-    if can29 && raw.split_ascii_whitespace().next() == Some("18") {
-        parse_elm_split_extended_reply(raw)
-    } else {
-        parse_elm_classic_can_reply(raw)
-    }
-}
-
 /// Validate one complete, source-checked Mode 09 PID 02 payload.
 pub(crate) fn decode_vin_payload(
     source: EcuSource,
@@ -168,18 +155,17 @@ pub fn decode_elm_vin_transaction(
     raw: &str,
     expected_sources: &[EcuSource],
 ) -> Result<VinRead, VinTransactionError> {
-    let can29 = !expected_sources.is_empty() && expected_sources.iter().all(|source| {
-        matches!(source, EcuSource::Can29(id) if crate::protocol::CAN_29_RESPONSE_IDS.contains(id))
-    });
-    let replies = parse_vin_replies(raw, can29)?;
+    let replies = parse_probed_can_replies(
+        raw,
+        expected_sources,
+        VinTransactionError::Framing,
+        VinTransactionError::UnexpectedSource,
+    )?;
     let mut observed_sources = Vec::with_capacity(replies.len());
     let mut decoded = Vec::with_capacity(replies.len());
 
     for reply in replies {
         let source = EcuSource::from(reply.ecu);
-        if !expected_sources.contains(&source) {
-            return Err(VinTransactionError::UnexpectedSource(source));
-        }
         let vin = decode_vin_payload(source, &reply.payload)?;
         observed_sources.push(source);
         decoded.push(EcuVinReply { source, vin });
