@@ -327,13 +327,15 @@ impl OBD {
     }
 
     pub fn evap_system_vapor_pressure(&mut self) -> Scalar {
-        self.query(Command::new_pid(b"0132")).map_no_data(|r| {
-            Scalar::new(
-                ((256.0 * r.a_value()) + r.b_value()) / 4.0,
-                Unit::Pascal,
-                Some(self.unit_preferences),
-            )
-        })
+        let Some([a, b]) = self.read_addressed_pid_data(0x32, b"0132") else {
+            return Scalar::no_data();
+        };
+        // Preserve the legacy scale pending verified PID 32 signedness evidence (#95).
+        Scalar::new(
+            (256.0 * f32::from(a) + f32::from(b)) / 4.0,
+            Unit::Pascal,
+            Some(self.unit_preferences),
+        )
     }
 
     pub fn cylinder_fuel_rate(&mut self) -> Scalar {
@@ -348,6 +350,57 @@ impl OBD {
 #[cfg(test)]
 mod fuel_measurement_tests {
     use super::*;
+
+    fn read_evap(frame: &str) -> Scalar {
+        let mut obd = OBD::new();
+        let reply = format!("{frame}\r>");
+        let written = obd.attach_scripted_port(&[reply.as_bytes()]);
+        let pressure = obd.evap_system_vapor_pressure();
+        assert_eq!(written(), b"ATZ\rATE0\rATL0\rATH1\rATSP0\r0132\r");
+        pressure
+    }
+
+    #[test]
+    fn evap_frame_preserves_zero_and_existing_pressure_units() {
+        for (frame, expected) in [
+            ("7E8 04 41 32 00 00", 0.0),
+            ("7E8 04 41 32 0F A0 AA AA AA", 1.0),
+            ("18DAF110 04 41 32 07 D0", 0.5),
+        ] {
+            let value = read_evap(frame);
+            assert_eq!(
+                (value.unit, value.value),
+                (Unit::KiloPascal, expected),
+                "{frame}"
+            );
+        }
+    }
+
+    #[test]
+    fn evap_frame_requires_matching_service_pid_and_length() {
+        for frame in [
+            "7E8 03 41 32 01",
+            "7E8 05 41 32 00 01 02",
+            "7E8 04 41 32 00 GG",
+            "7E8 04 41 33 00 01",
+            "7E8 04 42 32 00 01",
+            "7E8 03 7F 01 12",
+            "NO DATA",
+        ] {
+            assert_eq!(read_evap(frame).unit, Unit::NoData, "{frame}");
+        }
+    }
+
+    #[test]
+    fn evap_frame_requires_one_diagnostic_responder() {
+        for frame in [
+            "123 04 41 32 00 01",
+            "7E8 04 41 32 00 01\r7E9 04 41 32 00 02",
+            "7E8 04 41 32 00 01\r7E9 03 7F 01 78",
+        ] {
+            assert_eq!(read_evap(frame).unit, Unit::NoData, "{frame}");
+        }
+    }
 
     fn fixture(payload: &str) -> Response {
         Response {
