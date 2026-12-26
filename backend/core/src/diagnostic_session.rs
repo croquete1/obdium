@@ -861,6 +861,7 @@ impl DiagnosticSession {
                     self.failure = Some(DiagnosticSessionFailure::InvalidInventoryRange(base));
                     self.cleanup_failure(DiagnosticSessionNotice::OperationFailed);
                 } else {
+                    self.live_history.observe_protocol(inventory.protocol());
                     self.pid_inventory = Some((inventory, observed_at));
                     self.phase = DiagnosticSessionPhase::Connected;
                     self.notice = DiagnosticSessionNotice::InventoryComplete;
@@ -1468,21 +1469,32 @@ mod tests {
             );
             assert!(session.poll());
         };
+        let read_speed = |session: &mut DiagnosticSession| {
+            session.read_live(pid).unwrap();
+            let mut observed = speed_read();
+            observed.readings[0].source = EcuSource::Legacy(0x10);
+            complete(
+                &state,
+                last_sequence(&state),
+                DiagnosticResult::Live(Ok(observed)),
+            );
+            assert!(session.poll());
+        };
         probe(&mut session, "A4");
-        session.read_live(pid).unwrap();
-        let mut observed = speed_read();
-        observed.readings[0].source = EcuSource::Legacy(0x10);
-        complete(
-            &state,
-            last_sequence(&state),
-            DiagnosticResult::Live(Ok(observed)),
-        );
-        assert!(session.poll());
+        read_speed(&mut session);
         probe(&mut session, "A4");
         assert_eq!(session.live_history().series_for(pid).count(), 1);
         probe(&mut session, "A5");
         assert!(session.live_history().series_for(pid).next().is_none());
         assert!(session.can_read_live(pid));
+        read_speed(&mut session);
+        assert_eq!(session.live_history().series_for(pid).count(), 1);
+        session.collect_pid_inventory().unwrap();
+        complete(&state, last_sequence(&state), inventory_result(true));
+        assert!(session.poll());
+        assert!(session.pid_inventory().is_some());
+        assert!(session.live_history().series_for(pid).next().is_none());
+        assert!(!session.has_current_probe());
     }
 
     #[test]
