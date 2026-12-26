@@ -35,8 +35,9 @@ Treat the file as private diagnostic evidence. It does not establish vehicle saf
 
 Choose a writable local folder supporting hard links and a new filename ending
 in .json. The exporter stages and syncs the completed file before linking it
-without replacement. If confirmation fails, check the selected location before
-retrying. The preview has no importer for this observation format.
+without replacement. It keeps the original file open and checks its contents
+before and after publication. Use a private folder. If confirmation fails,
+check the selected location before retrying. The preview has no importer for this observation format.
 
 ## Adapter identification
 

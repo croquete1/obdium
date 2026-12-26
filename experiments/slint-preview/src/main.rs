@@ -5570,7 +5570,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         verify_recorded_fault_translations(&ui)?;
         monitor::verify_window(&ui)?;
         recorded_dtc::verify_window(&ui)?;
-        report_export::verify_window(&ui)?;
+        report_export::verify_window(&ui, &native_session.borrow())?;
         recorded_readiness::verify_window(&ui)?;
         ui.set_recording_replay_rows(ModelRc::new(VecModel::from(
             recording::replay_rows(LivePid::EngineSpeed, smoke_replay_read())

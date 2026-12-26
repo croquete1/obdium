@@ -57,9 +57,12 @@ fn destination(path: &Path) -> Option<PathBuf> {
 fn publish(path: &Path, bytes: &[u8], current: impl FnOnce() -> bool) -> Result<(), ReportStatus> {
     let target = destination(path).ok_or(ReportStatus::Invalid)?;
     let parent = target.parent().ok_or(ReportStatus::Invalid)?;
-    let stage = TemporaryFile::write(parent, bytes).map_err(|_| ReportStatus::Failed)?;
+    let stage = TemporaryFile::write_for_link(parent, bytes).map_err(|_| ReportStatus::Failed)?;
     if !current() {
         return Err(ReportStatus::Expired);
+    }
+    if !stage.verifies(stage.path(), bytes) {
+        return Err(ReportStatus::Failed);
     }
     // Commit the fully synced file without replacing anything, even a dangling
     // link or a file created while the user was choosing a destination.
@@ -70,6 +73,9 @@ fn publish(path: &Path, bytes: &[u8], current: impl FnOnce() -> bool) -> Result<
             ReportStatus::Failed
         }
     })?;
+    if !stage.verifies(&target, bytes) {
+        return Err(ReportStatus::Unverified);
+    }
     drop(stage);
     #[cfg(unix)]
     if fs::File::open(parent)
@@ -179,24 +185,27 @@ pub(super) fn update(ui: &PreviewWindow, session: &DiagnosticSession) {
     let kind = session.report_kind();
     ui.set_dtc_export_available(kind == Some(ReportKind::Dtcs));
     ui.set_readiness_export_available(kind == Some(ReportKind::Readiness));
-    if kind.is_none() && ui.get_report_status() != ReportStatus::Choosing {
+    if kind.is_none() && ui.get_report_status() == ReportStatus::Saved {
         ui.set_report_status(ReportStatus::Idle);
     }
 }
 
-pub(super) fn verify_window(ui: &PreviewWindow) -> std::io::Result<()> {
+pub(super) fn verify_window(
+    ui: &PreviewWindow,
+    session: &DiagnosticSession,
+) -> std::io::Result<()> {
     use crate::{apply_ui_language, UiLanguage};
     use std::io::Error;
     for (language, saved, expired) in [
         (
             UiLanguage::English,
             "JSON file saved.",
-            "The reading is no longer available. No file was saved.",
+            "The reading is unavailable or the five-minute limit expired. No file was saved.",
         ),
         (
             UiLanguage::PortuguesePortugal,
             "Ficheiro JSON guardado.",
-            "A leitura deixou de estar disponível. Não foi guardado nenhum ficheiro.",
+            "A leitura não está disponível ou passaram cinco minutos. Não foi guardado nenhum ficheiro.",
         ),
     ] {
         apply_ui_language(ui, language).map_err(Error::other)?;
@@ -205,6 +214,7 @@ pub(super) fn verify_window(ui: &PreviewWindow) -> std::io::Result<()> {
         }
         for readiness in [false, true] {
             ui.invoke_export_report(readiness);
+            update(ui, session);
             if ui.get_report_message() != expired {
                 return Err(Error::other("Disconnected export was not rejected"));
             }
@@ -217,6 +227,15 @@ pub(super) fn verify_window(ui: &PreviewWindow) -> std::io::Result<()> {
                 return Err(Error::other(
                     "Confirmation must stay beside the selected action",
                 ));
+            }
+            update(ui, session);
+            if ui.get_report_status() != ReportStatus::Idle {
+                return Err(Error::other("Stale export confirmation"));
+            }
+            ui.set_report_status(ReportStatus::Unverified);
+            update(ui, session);
+            if ui.get_report_status() != ReportStatus::Unverified {
+                return Err(Error::other("Refresh hid an uncertain export outcome"));
             }
         }
     }
@@ -269,6 +288,38 @@ mod tests {
         assert_eq!(fs::read(&file).unwrap(), b"original");
         fs::remove_file(file).unwrap();
         fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn report_publication_cannot_confirm_a_replaced_temporary_file() {
+        let root = directory();
+        let file = root.join("result.json");
+        let mut replacement = None;
+        let result = publish(&file, b"typed", || {
+            let path = fs::read_dir(&root).unwrap().next().unwrap().unwrap().path();
+            if fs::remove_file(&path).is_ok() {
+                fs::write(&path, b"other").unwrap();
+                replacement = Some(path);
+            }
+            true
+        });
+        let saved = fs::read(&file).ok();
+        if saved.is_some() {
+            fs::remove_file(&file).unwrap();
+        }
+        let retained = replacement.as_ref().and_then(|path| fs::read(path).ok());
+        if let Some(path) = replacement.as_ref().filter(|path| path.exists()) {
+            fs::remove_file(path).unwrap();
+        }
+        fs::remove_dir(&root).unwrap();
+        if replacement.is_some() {
+            assert_eq!(result, Err(ReportStatus::Failed));
+            assert_eq!(saved, None);
+            assert_eq!(retained.as_deref(), Some(b"other".as_slice()));
+        } else {
+            assert_eq!(result, Ok(()));
+            assert_eq!(saved.as_deref(), Some(b"typed".as_slice()));
+        }
     }
 
     #[test]
@@ -329,6 +380,21 @@ mod tests {
             assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o077, 0);
         }
         fs::remove_file(file).unwrap();
+        fs::remove_dir(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn report_publication_rejects_an_in_place_change_of_equal_length() {
+        let root = directory();
+        let file = root.join("result.json");
+        let result = publish(&file, b"typed", || {
+            let path = fs::read_dir(&root).unwrap().next().unwrap().unwrap().path();
+            fs::write(path, b"other").unwrap();
+            true
+        });
+        assert_eq!(result, Err(ReportStatus::Failed));
+        assert!(!file.exists());
         fs::remove_dir(root).unwrap();
     }
 

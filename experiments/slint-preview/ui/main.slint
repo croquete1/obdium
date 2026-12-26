@@ -2047,7 +2047,7 @@ export component PreviewWindow inherits Window {
         if status == ReportStatus.choosing { return @tr("Choose a new JSON file within five minutes. Existing files are preserved."); }
         if status == ReportStatus.saved { return @tr("JSON file saved."); }
         if status == ReportStatus.cancelled { return @tr("No file selected."); }
-        if status == ReportStatus.expired { return @tr("The reading is no longer available. No file was saved."); }
+        if status == ReportStatus.expired { return @tr("The reading is unavailable or the five-minute limit expired. No file was saved."); }
         if status == ReportStatus.invalid { return @tr("Choose a local file ending in .json."); }
         if status == ReportStatus.occupied { return @tr("This file already exists. Choose another name."); }
         if status == ReportStatus.failed { return @tr("Could not save the export. Choose a writable folder that supports hard links."); }

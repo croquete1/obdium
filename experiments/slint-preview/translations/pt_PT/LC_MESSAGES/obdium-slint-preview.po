@@ -1733,8 +1733,8 @@ msgstr "Ficheiro JSON guardado."
 msgid "No file selected."
 msgstr "Nenhum ficheiro selecionado."
 
-msgid "The reading is no longer available. No file was saved."
-msgstr "A leitura deixou de estar disponível. Não foi guardado nenhum ficheiro."
+msgid "The reading is unavailable or the five-minute limit expired. No file was saved."
+msgstr "A leitura não está disponível ou passaram cinco minutos. Não foi guardado nenhum ficheiro."
 
 msgid "Choose a local file ending in .json."
 msgstr "Escolha um ficheiro local com a extensão .json."
