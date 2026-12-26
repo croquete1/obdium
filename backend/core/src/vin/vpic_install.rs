@@ -1,11 +1,13 @@
 //! Offline VPIC preparation, independent of any desktop toolkit.
 //! Call on an owned I/O worker, with trusted resource and app-data paths.
 
+mod first_install;
 mod reader;
+pub use first_install::{install_vpic_if_missing, VpicInstallError, VPIC_DATABASE_BYTES};
 pub use reader::{lookup_vehicle_profile, VpicLookupError};
 
 use sha2::{Digest, Sha256};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use xz2::{read::XzDecoder, stream::Stream};
@@ -70,18 +72,35 @@ pub fn prepare_vpic_database(archive: &Path, destination: &Path) -> io::Result<V
     prepare_database(archive, destination, BUNDLED_VPIC)
 }
 
-// Return false only for proven content mismatches. An I/O error is not
-// evidence of corruption and must never cause a preserved file to move.
-fn matches_identity(file: &mut File, expected: FileIdentity) -> io::Result<bool> {
-    matches_identity_while(file, expected, &|| false)
+fn copy_while(
+    input: impl Read,
+    output: &mut impl Write,
+    limit: u64,
+    cancelled: &dyn Fn() -> bool,
+) -> io::Result<u64> {
+    const CHUNK_BYTES: u64 = 1024 * 1024;
+    let mut reader = input.take(limit);
+    let mut count = 0;
+    while count < limit {
+        if cancelled() {
+            return Err(io::Error::from(io::ErrorKind::Interrupted));
+        }
+        let bytes = io::copy(&mut reader.by_ref().take(CHUNK_BYTES), output)?;
+        if bytes == 0 {
+            break;
+        }
+        count += bytes;
+    }
+    Ok(count)
 }
 
+// Return false only for proven content mismatches. An I/O error is not
+// evidence of corruption and must never cause a preserved file to move.
 fn matches_identity_while(
     file: &mut File,
     expected: FileIdentity,
     cancelled: &dyn Fn() -> bool,
 ) -> io::Result<bool> {
-    const CHUNK_BYTES: u64 = 1024 * 1024;
     if file.metadata()?.len() != expected.bytes {
         return Ok(false);
     }
@@ -91,18 +110,7 @@ fn matches_identity_while(
         .checked_add(1)
         .ok_or_else(|| io::Error::other("Invalid VPIC size limit"))?;
     let mut hash = Sha256::new();
-    let mut reader = file.take(limit);
-    let mut count = 0;
-    while count < limit {
-        if cancelled() {
-            return Err(io::Error::from(io::ErrorKind::Interrupted));
-        }
-        let bytes = io::copy(&mut reader.by_ref().take(CHUNK_BYTES), &mut hash)?;
-        if bytes == 0 {
-            break;
-        }
-        count += bytes;
-    }
+    let count = copy_while(file, &mut hash, limit, cancelled)?;
     if count != expected.bytes {
         return Err(io::Error::other("VPIC file changed during validation"));
     }
@@ -110,7 +118,11 @@ fn matches_identity_while(
     Ok(digest == expected.sha256)
 }
 
-fn matches_database(file: &mut File, expected: FileIdentity) -> io::Result<bool> {
+fn matches_database(
+    file: &mut File,
+    expected: FileIdentity,
+    cancelled: &dyn Fn() -> bool,
+) -> io::Result<bool> {
     if file.metadata()?.len() != expected.bytes {
         return Ok(false);
     }
@@ -120,10 +132,14 @@ fn matches_database(file: &mut File, expected: FileIdentity) -> io::Result<bool>
     if &header != SQLITE_HEADER {
         return Ok(false);
     }
-    matches_identity(file, expected)
+    matches_identity_while(file, expected, cancelled)
 }
 
-fn open_archive(path: &Path, expected: FileIdentity) -> io::Result<File> {
+fn open_archive(
+    path: &Path,
+    expected: FileIdentity,
+    cancelled: &dyn Fn() -> bool,
+) -> io::Result<File> {
     if !fs::symlink_metadata(path)?.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -131,7 +147,7 @@ fn open_archive(path: &Path, expected: FileIdentity) -> io::Result<File> {
         ));
     }
     let mut input = File::open(path)?;
-    if !matches_identity(&mut input, expected)? {
+    if !matches_identity_while(&mut input, expected, cancelled)? {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "Unknown VPIC archive",
@@ -163,7 +179,52 @@ fn require_standalone_database(destination: &Path) -> io::Result<()> {
 
 // The staging filename is reserved with create_new, never truncated. The
 // destination directory must be controlled by the application/user.
-struct StagingFile(PathBuf);
+struct StagingFile {
+    path: PathBuf,
+    created: Metadata,
+}
+
+fn catalogue_options() -> OpenOptions {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        options.share_mode(FILE_SHARE_READ);
+    }
+    options
+}
+
+fn same_file(original: &Metadata, current: &Metadata) -> bool {
+    if !original.is_file() || !current.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        original.dev() == current.dev() && original.ino() == current.ino()
+    }
+    #[cfg(not(unix))]
+    {
+        // Windows also excludes writes and renames while our handle is open.
+        matches!((original.created(), current.created()), (Ok(a), Ok(b)) if a == b)
+    }
+}
+
+fn file_unchanged(path: &Path, original: &Metadata) -> io::Result<bool> {
+    let current = fs::symlink_metadata(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if original.ctime() != current.ctime() || original.ctime_nsec() != current.ctime_nsec() {
+            return Ok(false);
+        }
+    }
+    Ok(same_file(original, &current)
+        && original.len() == current.len()
+        && original.modified()? == current.modified()?)
+}
 
 /// Moves `path` to the first free `<path>.invalid-N` without clobbering:
 /// a hard link to a new name, then removal of the original name.
@@ -233,7 +294,10 @@ fn staging_path(destination: &Path) -> PathBuf {
 
 impl Drop for StagingFile {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        if fs::symlink_metadata(&self.path).is_ok_and(|current| same_file(&self.created, &current))
+        {
+            let _ = fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -256,7 +320,8 @@ fn prepare_database_with_memory_limit(
     require_standalone_database(destination)?;
     match fs::symlink_metadata(destination) {
         Ok(metadata) if metadata.is_file() => {
-            let matches = matches_database(&mut File::open(destination)?, bundle.database)?;
+            let matches =
+                matches_database(&mut File::open(destination)?, bundle.database, &|| false)?;
             require_standalone_database(destination)?;
             if matches {
                 return Ok(VpicPreparation::AlreadyPresent);
@@ -273,22 +338,52 @@ fn prepare_database_with_memory_limit(
         Err(error) => return Err(error),
     }
 
+    publish_database(
+        archive,
+        destination,
+        bundle,
+        decoder_memory_limit,
+        StagingPolicy::Recover,
+        &|| false,
+    )?;
+    Ok(VpicPreparation::Installed)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StagingPolicy {
+    Preserve,
+    Recover,
+}
+
+// Call only while holding the installation lock for this destination.
+fn publish_database(
+    archive: &Path,
+    destination: &Path,
+    bundle: VpicBundle,
+    decoder_memory_limit: u64,
+    policy: StagingPolicy,
+    cancelled: &dyn Fn() -> bool,
+) -> io::Result<()> {
+    if cancelled() {
+        return Err(io::Error::from(io::ErrorKind::Interrupted));
+    }
     let limit = bundle
         .database
         .bytes
         .checked_add(1)
         .ok_or_else(|| io::Error::other("Invalid VPIC size limit"))?;
-    let input = open_archive(archive, bundle.archive)?;
+    let input = open_archive(archive, bundle.archive, cancelled)?;
     let staging_path = staging_path(destination);
     let open_staging = || {
-        OpenOptions::new()
-            .read(true)
+        catalogue_options()
             .write(true)
             .create_new(true)
             .open(&staging_path)
     };
-    let mut output = match open_staging() {
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+    let output = match open_staging() {
+        Err(error)
+            if policy == StagingPolicy::Recover && error.kind() == io::ErrorKind::AlreadyExists =>
+        {
             // Left by an interrupted installation (the lock proves no other
             // installation is active): preserve it and retry once.
             if !fs::symlink_metadata(&staging_path)?.is_file() {
@@ -299,11 +394,16 @@ fn prepare_database_with_memory_limit(
         }
         result => result?,
     };
-    let staging = StagingFile(staging_path);
+    let staging = StagingFile {
+        path: staging_path,
+        created: output.metadata()?,
+    };
+    // Close the handle before the staging guard runs, including cancellation paths.
+    let mut output = output;
 
     let stream = Stream::new_stream_decoder(decoder_memory_limit, 0).map_err(io::Error::other)?;
     let decoder = XzDecoder::new_stream(input.take(bundle.archive.bytes), stream);
-    let count = io::copy(&mut decoder.take(limit), &mut output)?;
+    let count = copy_while(decoder, &mut output, limit, cancelled)?;
     if count != bundle.database.bytes {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -312,24 +412,31 @@ fn prepare_database_with_memory_limit(
     }
     output.flush()?;
     output.sync_all()?;
-    if !matches_database(&mut output, bundle.database)? {
+    let written = output.metadata()?;
+    if !matches_database(&mut output, bundle.database, cancelled)? {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "Unknown VPIC database",
         ));
     }
-    drop(output);
 
     // Same-directory hard link publishes the validated file without clobbering
     // a destination created by another process. Unsupported filesystems fail
     // safely; no rename-over-existing fallback.
+    if cancelled() {
+        return Err(io::Error::from(io::ErrorKind::Interrupted));
+    }
+    if !file_unchanged(&staging.path, &written)? {
+        return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+    }
     require_standalone_database(destination)?;
-    fs::hard_link(&staging.0, destination)?;
-    Ok(VpicPreparation::Installed)
+    drop(output);
+    fs::hard_link(&staging.path, destination)
 }
 
 #[cfg(test)]
 mod tests {
+    mod first_use;
     mod lookup;
 
     use super::*;
@@ -450,7 +557,7 @@ mod tests {
             .nth(4)
             .unwrap()
             .join("data/vpic.sqlite.xz");
-        let mut file = open_archive(&archive, BUNDLED_VPIC.archive).unwrap();
+        let mut file = open_archive(&archive, BUNDLED_VPIC.archive, &|| false).unwrap();
         assert_eq!(file.stream_position().unwrap(), 0);
     }
 
