@@ -149,6 +149,12 @@ pub enum LiveReadError {
     UnexpectedSource(EcuSource),
     #[error("ECU {source_ecu:?} returned negative response {code:#04x}")]
     NegativeResponse { source_ecu: EcuSource, code: u8 },
+    #[error("Not all ECU replies for {pid:?} were positive")]
+    MultipleResponses {
+        pid: LivePid,
+        refusals: Vec<(EcuSource, u8)>,
+        positives: Vec<EcuSource>,
+    },
     #[error("Invalid or mismatched PID payload from ECU {0:?}")]
     InvalidPayload(EcuSource),
 }
@@ -213,15 +219,12 @@ fn decode_readings(
     replies: impl Iterator<Item = (EcuSource, Vec<u8>)>,
 ) -> Result<LiveRead, LiveReadError> {
     let mut readings = Vec::new();
-    let mut negative = None;
+    let mut refusals = Vec::new();
     for (source, payload) in replies {
         match pid.decode_reply(&payload) {
             Some(LivePayload::Negative(code)) => {
                 // Validate the entire transaction before accepting even an NRC.
-                negative.get_or_insert(LiveReadError::NegativeResponse {
-                    source_ecu: source,
-                    code,
-                });
+                refusals.push((source, code));
             }
             Some(LivePayload::Value(value)) => readings.push(EcuLiveReading {
                 source,
@@ -231,8 +234,18 @@ fn decode_readings(
             None => return Err(LiveReadError::InvalidPayload(source)),
         }
     }
-    if let Some(error) = negative {
-        return Err(error);
+    if !refusals.is_empty() {
+        if let ([(source_ecu, code)], []) = (refusals.as_slice(), readings.as_slice()) {
+            return Err(LiveReadError::NegativeResponse {
+                source_ecu: *source_ecu,
+                code: *code,
+            });
+        }
+        return Err(LiveReadError::MultipleResponses {
+            pid,
+            refusals,
+            positives: readings.into_iter().map(|reading| reading.source).collect(),
+        });
     }
     let missing_sources = expected
         .iter()

@@ -188,7 +188,7 @@ impl DiagnosticWorker {
                 Some(paths) => NativeAdapter::with_shutdown_and_runtime_paths(shutdown, paths),
                 None => NativeAdapter::with_shutdown(shutdown),
             };
-            move |request| match request {
+            move |request, deadline| match request {
                 DiagnosticRequest::Connect(target) => {
                     DiagnosticResult::Connect(adapter.connect(&target))
                 }
@@ -201,7 +201,9 @@ impl DiagnosticWorker {
                 DiagnosticRequest::ReadAdapterIdentity => {
                     DiagnosticResult::AdapterIdentity(adapter.read_adapter_identity())
                 }
-                DiagnosticRequest::ReadLive(pid) => DiagnosticResult::Live(adapter.read_live(pid)),
+                DiagnosticRequest::ReadLive(pid) => {
+                    DiagnosticResult::Live(adapter.read_live(pid, || Instant::now() < deadline))
+                }
                 DiagnosticRequest::ReadDtcs(service) => {
                     DiagnosticResult::Dtcs(adapter.read_can_dtcs(service))
                 }
@@ -363,7 +365,7 @@ fn admission_start(stopping: &AtomicBool, deadline: Instant, now: Instant) -> Op
 fn spawn_worker<F, H>(factory: F) -> io::Result<DiagnosticWorker>
 where
     F: FnOnce(Arc<AtomicBool>) -> H + Send + 'static,
-    H: FnMut(DiagnosticRequest) -> DiagnosticResult,
+    H: FnMut(DiagnosticRequest, Instant) -> DiagnosticResult,
 {
     let (commands, requests) = mpsc::sync_channel::<RequestEnvelope>(1);
     let (replies, completions) = mpsc::sync_channel(1);
@@ -384,7 +386,7 @@ where
                     worker_stopping.store(true, Ordering::Release);
                     break;
                 };
-                let result = handle(request);
+                let result = handle(request, deadline);
                 let finished = Instant::now();
                 if worker_stopping.load(Ordering::Acquire) || finished >= deadline {
                     worker_stopping.store(true, Ordering::Release);
@@ -660,7 +662,7 @@ mod tests {
         let (executed, observed) = mpsc::channel();
         let mut worker = spawn_worker(move |_| {
             ready.recv().unwrap();
-            move |_| {
+            move |_, _| {
                 executed.send(()).unwrap();
                 DiagnosticResult::Disconnected
             }
@@ -691,7 +693,7 @@ mod tests {
         let (executed, observed) = mpsc::channel();
         let mut worker = spawn_worker(move |_| {
             ready.recv().unwrap();
-            move |_| {
+            move |_, _| {
                 executed.send(()).unwrap();
                 DiagnosticResult::Disconnected
             }
@@ -717,7 +719,7 @@ mod tests {
         let (entered, admission) = mpsc::channel();
         let (release, finish) = mpsc::channel();
         let mut worker = spawn_worker(move |_| {
-            move |_| {
+            move |_, _| {
                 entered.send(()).unwrap();
                 finish.recv().unwrap();
                 DiagnosticResult::Disconnected
@@ -742,7 +744,7 @@ mod tests {
     fn worker_panic_remains_an_error_on_every_shutdown_poll() {
         let (entered, admission) = mpsc::channel();
         let mut worker = spawn_worker(move |_| {
-            move |_| {
+            move |_, _| {
                 entered.send(()).unwrap();
                 panic!("synthetic worker failure");
             }
@@ -773,7 +775,7 @@ mod tests {
 
     #[test]
     fn shutdown_requires_explicit_request_and_is_idempotent() {
-        let mut worker = spawn_worker(|_| |_| DiagnosticResult::Disconnected).unwrap();
+        let mut worker = spawn_worker(|_| |_, _| DiagnosticResult::Disconnected).unwrap();
         assert!(worker.poll_shutdown().is_err());
         worker.begin_shutdown();
         worker.begin_shutdown();
@@ -783,7 +785,7 @@ mod tests {
 
     #[test]
     fn single_flight_rejects_second_request_until_completion_consumed() {
-        let mut worker = spawn_worker(|_| |_| DiagnosticResult::Disconnected).unwrap();
+        let mut worker = spawn_worker(|_| |_, _| DiagnosticResult::Disconnected).unwrap();
         let first = worker.submit(DiagnosticRequest::Disconnect).unwrap();
         assert_eq!(
             worker.submit(DiagnosticRequest::Probe),

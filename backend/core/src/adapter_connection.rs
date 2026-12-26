@@ -248,10 +248,15 @@ impl NativeAdapter {
     /// One approved Mode 01 request against the most recent explicit probe.
     /// KWP slow and fast replies have the same addressing, so re-check the
     /// adapter report before attributing a legacy response to that protocol.
-    pub(crate) fn read_live(&mut self, pid: LivePid) -> Result<LiveRead, NativeReadError> {
+    pub(crate) fn read_live(
+        &mut self,
+        pid: LivePid,
+        before_deadline: impl Fn() -> bool,
+    ) -> Result<LiveRead, NativeReadError> {
         let capabilities = self.current_capabilities()?;
         let protocol = capabilities.protocol;
         if protocol.can_parameters().is_some() {
+            check_budget(&before_deadline).map_err(NativeReadError::Transport)?;
             return self.read_can_live(pid);
         }
         let expected = expected_sources(&capabilities.ecus, pid);
@@ -259,6 +264,7 @@ impl NativeAdapter {
         let generation = capabilities.generation;
         let automatic = self.obd.get_protocol_number() == 0;
         self.read_capabilities = None;
+        check_budget(&before_deadline).map_err(NativeReadError::Transport)?;
         self.obd
             .send_command(&mut Command::new_pid(pid.command()))
             .map_err(NativeReadError::Transport)?;
@@ -267,9 +273,15 @@ impl NativeAdapter {
             .read_until(b'>')
             .map_err(NativeReadError::Transport)?;
         let result = decode_legacy_read(protocol, &raw, pid, &expected);
-        if !matches!(result, Ok(_) | Err(LiveReadError::NegativeResponse { .. })) {
+        if !matches!(
+            result,
+            Ok(_)
+                | Err(LiveReadError::NegativeResponse { .. }
+                    | LiveReadError::MultipleResponses { .. })
+        ) {
             return result.map_err(NativeReadError::Live);
         }
+        check_budget(&before_deadline).map_err(NativeReadError::Transport)?;
         self.confirm_legacy_protocol(protocol, generation, automatic)?;
         result.map_err(NativeReadError::Live)
     }
@@ -420,6 +432,14 @@ impl NativeAdapter {
         self.read_capabilities = None;
         self.obd.disconnect();
     }
+}
+
+// Admission at the worker boundary cannot cover time spent waiting for
+// earlier replies in a multi-command read.
+fn check_budget(before_deadline: &impl Fn() -> bool) -> Result<(), Error> {
+    before_deadline()
+        .then_some(())
+        .ok_or(Error::ReplyDeadlineExceeded)
 }
 
 fn validate_live_request(expected: &[EcuSource], pid: LivePid) -> Result<(), NativeReadError> {
