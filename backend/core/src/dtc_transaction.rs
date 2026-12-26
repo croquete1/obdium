@@ -89,7 +89,14 @@ pub fn decode_elm_dtc_transaction(
     raw: &str,
     service: DtcService,
 ) -> Result<Vec<EcuDtcReply>, DtcTransactionError> {
-    parse_elm_classic_can_reply(raw)?
+    decode_dtc_replies(parse_elm_classic_can_reply(raw)?, service)
+}
+
+pub(crate) fn decode_dtc_replies(
+    replies: Vec<CanReply>,
+    service: DtcService,
+) -> Result<Vec<EcuDtcReply>, DtcTransactionError> {
+    replies
         .into_iter()
         .map(|reply| decode_dtc_reply(reply, service))
         .collect()

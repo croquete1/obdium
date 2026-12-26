@@ -3,7 +3,7 @@
 //! This module only decodes collected replies. It does not dispatch commands
 //! or infer a vehicle-wide readiness result from missing ECU responses.
 
-use crate::isotp::{parse_elm_classic_can_reply, CanId, IsoTpError};
+use crate::isotp::{parse_elm_classic_can_reply, CanId, CanReply, IsoTpError};
 use crate::pid_support::EcuSource;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -201,7 +201,12 @@ pub(crate) fn decode_pid01(
 pub fn decode_can_readiness_transaction(
     raw: &str,
 ) -> Result<Vec<EcuReadiness>, ReadinessDecodeError> {
-    let replies = parse_elm_classic_can_reply(raw)?;
+    decode_readiness_replies(parse_elm_classic_can_reply(raw)?)
+}
+
+pub(crate) fn decode_readiness_replies(
+    replies: Vec<CanReply>,
+) -> Result<Vec<EcuReadiness>, ReadinessDecodeError> {
     let mut readiness = Vec::with_capacity(replies.len());
     for reply in replies {
         let decoded = decode_pid01(reply.ecu, &reply.payload)?;

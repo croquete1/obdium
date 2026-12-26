@@ -76,12 +76,15 @@ export enum CustomPidDisplayStatus {
 
 export enum CustomPidResultKind {
     value,
+    invalid-measurement,
     negative-response,
     no-reply,
 }
 
 struct CustomPidResultRow {
     source: string,
+    equivalent-value: string,
+    equivalent-unit: string,
     value: string,
     unit: string,
     payload: string,
@@ -202,6 +205,13 @@ export enum CapabilitySupportStatus {
     unsupported,
     unknown,
     scale-unverified,
+}
+
+export struct InventoryRow {
+    source: string,
+    supported: string,
+    unsupported: string,
+    observed: bool,
 }
 
 struct CapabilityDetailRow {
@@ -331,6 +341,10 @@ export struct MonitorRow {
 export enum DemoReading { unavailable, pending, timeout, invalid-clock, stale, no-data, invalid, source-timeout, disconnected, unsupported, failed, rpm }
 export enum CleanupPhase { none, disconnecting, stopping, closed }
 
+export enum UnitStatus { unavailable, loaded, saved, invalid, unreadable, changed, failed }
+
+export enum DtcLookupStatus { idle, loading, invalid, context, found, missing, unavailable, unverified, expired }
+
 export enum ConsoleGate { idle, invalid, disconnected, busy, probe-required, unsupported, protocol, ready }
 
 export enum UiStatus {
@@ -342,9 +356,14 @@ export enum UiStatus {
     native-connected-needs-probe,
     native-probing,
     native-probe-complete,
+    native-inventory-reading,
+    native-inventory-complete,
+    native-inventory-invalid-range,
+    native-inventory-protocol-changed,
     native-probe-unsupported-protocol,
     native-reading,
     native-read-complete,
+    native-adapter-identified,
     native-disconnecting,
     native-operation-failed,
     native-response-pending,
@@ -511,6 +530,22 @@ export struct ReplayRow {
     nrc: string,
 }
 
+component UnitChoiceField inherits WorkbenchFormField {
+    in property <[string]> choices;
+    in property <bool> active;
+    in-out property <int> selection;
+    callback edited();
+    ComboBox {
+        preferred-height: WorkbenchTheme.control-height;
+        enabled: root.active;
+        model: root.choices;
+        current-index <=> root.selection;
+        accessible-role: combobox;
+        accessible-label: root.label;
+        selected(value) => { root.edited(); }
+    }
+}
+
 component ReadCodeField inherits VerticalLayout {
     in property <string> caption;
     in property <string> error-message: "";
@@ -576,6 +611,55 @@ export component PreviewWindow inherits Window {
     out property <string> core-status: core-status-text(root.core-status-key);
     in property <UiStatus> demo-status-key: UiStatus.none;
     out property <string> demo-status: demo-status-text(root.demo-status-key);
+    in property <bool> unit-editable: false;
+    in property <int> saved-speed-index;
+    in-out property <int> speed-choice;
+    in property <int> saved-temperature-index;
+    in-out property <int> temperature-choice;
+    in property <int> saved-distance-index;
+    in-out property <int> distance-choice;
+    in property <int> saved-torque-index;
+    in-out property <int> torque-choice;
+    in property <int> saved-pressure-index;
+    in-out property <int> pressure-choice;
+    in property <int> saved-flow-rate-index;
+    in-out property <int> flow-rate-choice;
+    in-out property <UnitStatus> unit-status: UnitStatus.unavailable;
+    in property <string> display-distance-unit: "km";
+    in property <string> display-torque-unit: "Nm";
+    in property <string> display-pressure-unit: "kPa";
+    in property <string> display-flow-rate-unit: "L/h";
+    out property <bool> unit-controls-enabled: root.workbench-page == 6 && root.unit-editable;
+    out property <bool> units-dirty:
+        root.speed-choice != root.saved-speed-index ||
+        root.temperature-choice != root.saved-temperature-index ||
+        root.distance-choice != root.saved-distance-index ||
+        root.torque-choice != root.saved-torque-index ||
+        root.pressure-choice != root.saved-pressure-index ||
+        root.flow-rate-choice != root.saved-flow-rate-index;
+    out property <bool> units-save-available: root.unit-controls-enabled && root.units-dirty;
+    public function discard-unit-changes() {
+        root.speed-choice = root.saved-speed-index;
+        root.temperature-choice = root.saved-temperature-index;
+        root.distance-choice = root.saved-distance-index;
+        root.torque-choice = root.saved-torque-index;
+        root.pressure-choice = root.saved-pressure-index;
+        root.flow-rate-choice = root.saved-flow-rate-index;
+        root.unit-status = UnitStatus.loaded;
+    }
+    out property <string> extra-units: @tr("Distance {} · Torque {} · Pressure {} · Fuel flow {}", root.display-distance-unit, root.unit-text(root.display-torque-unit), root.display-pressure-unit, root.flow-unit-text(root.display-flow-rate-unit));
+    out property <string> inherited-unit: @tr("Use imported setting or default");
+    out property <string> active-units: @tr("Current units · {} and {}", root.recorded-speed-unit == "" ? "km/h" : root.recorded-speed-unit, root.recorded-temperature-unit == "" ? "°C" : root.recorded-temperature-unit);
+    out property <string> unit-message:
+        root.unit-status == UnitStatus.unavailable ? @tr("Unit settings are unavailable.")
+        : root.unit-status == UnitStatus.unreadable ? @tr("Could not read the saved units. The file was preserved. Using imported units or defaults.")
+        : root.unit-status == UnitStatus.failed ? @tr("Could not confirm the save. The active units are unchanged.")
+        : root.unit-status == UnitStatus.invalid ? @tr("Choose a unit from each list.")
+        : root.unit-status == UnitStatus.changed ? @tr("Another window changed the units. The latest settings have been loaded.")
+        : root.units-dirty ? @tr("Save to apply these units.")
+        : root.unit-status == UnitStatus.saved ? @tr("Units saved on this computer.")
+        : "";
+    callback save-units();
     in property <bool> preferences-import-available: false;
     in property <bool> preferences-backup-available: false;
     in property <UiStatus> preferences-status-key: UiStatus.preferences-storage-unavailable;
@@ -587,8 +671,8 @@ export component PreviewWindow inherits Window {
     out property <string> preferences-detail: !root.preference-summary.loaded ? "" :
         @tr("Save DTCs: {}. Check codes automatically: {}.", root.preference-answer(root.preference-summary.save-dtcs), root.preference-answer(root.preference-summary.auto-check-codes)) + "\n" +
         @tr("Hide notifications: {}. Show partial VIN: {}. Delete logs on exit: {}.", root.preference-answer(root.preference-summary.hide-notifications), root.preference-answer(root.preference-summary.show-partial-vin), root.preference-answer(root.preference-summary.delete-logs-on-exit)) + "\n" +
-        @tr("Units: speed {}, distance {}, temperature {}, torque {}, pressure {}, flow rate {}.", root.preference-summary.speed, root.preference-summary.distance, root.preference-summary.temperature, root.preference-summary.torque, root.preference-summary.pressure, root.preference-summary.flow-rate) + "\n" +
-        @tr("Speed and temperature units apply to native values and charts. Other imported settings remain informational.") + "\n" +
+        @tr("Units: speed {}, distance {}, temperature {}, torque {}, pressure {}, flow rate {}.", root.preference-summary.speed, root.preference-summary.distance, root.preference-summary.temperature, root.unit-text(root.preference-summary.torque), root.preference-summary.pressure, root.flow-unit-text(root.preference-summary.flow-rate)) + "\n" +
+        @tr("Local choices take priority over imported speed and temperature units. Other imported settings are informational.") + "\n" +
         @tr("Legacy auto-connect requested: {}. Native auto-connect remains disabled. Connection settings are stored locally. The serial port is hidden.", root.preference-answer(root.preference-summary.auto-connect));
     in-out property <bool> restore-preferences-confirmed: false;
     in property <bool> recording-import-available: false;
@@ -829,6 +913,18 @@ export component PreviewWindow inherits Window {
     in property <bool> readiness-read-available: false;
     in property <bool> disconnect-available: false;
     in property <bool> cancel-available: false;
+    in property <[InventoryRow]> pid-inventory-rows;
+    in property <int> pid-inventory-protocol;
+    in-out property <int> pid-inventory-page: 0;
+    out property <string> pid-inventory-title: @tr("Mode 01 inventory · Protocol {} · {}", root.pid-inventory-protocol, root.protocol-label(root.pid-inventory-protocol));
+    public pure function pid-inventory-row-text(row: InventoryRow) -> string {
+        if (!row.observed) {
+            return @tr("{} · Block not observed. PID support unknown.", root.source-text(row.source));
+        }
+        return @tr("{} · Reported as supported: {} · Reported as unsupported: {}", root.source-text(row.source),
+            row.supported == "" ? @tr("None") : row.supported, row.unsupported == "" ? @tr("None") : row.unsupported);
+    }
+
     in property <[CapabilityDetailRow]> native-capability-rows;
     out property <int> native-capability-row-count: root.native-capability-rows.length;
     out property <string> native-capability-row-zero: root.native-capability-rows.length > 0 ? capability-detail-row-text(root.native-capability-rows[0]) : "";
@@ -887,6 +983,23 @@ export component PreviewWindow inherits Window {
     out property <int> live-trend-count: root.live-trends.length;
     out property <string> live-range-zero: root.live-trends.length > 0 ? chart-range(root.live-trends[0]) : "";
     out property <string> live-trend-zero: root.live-trends.length > 0 ? live-trend-summary(root.live-trends[0]) : "";
+    in-out property <string> dtc-search-input;
+    in property <DtcLookupStatus> dtc-lookup-status: DtcLookupStatus.idle;
+    in property <string> dtc-reference-code;
+    in property <string> dtc-reference-description;
+    in property <string> dtc-reference-revision;
+    out property <string> dtc-reference-text:
+        root.dtc-lookup-status == DtcLookupStatus.invalid ? @tr("Enter one five-character DTC, for example P0300.")
+        : root.dtc-lookup-status == DtcLookupStatus.context ? @tr("{} · Vehicle-specific information is required. No generic description was applied.", root.dtc-reference-code)
+        : root.dtc-lookup-status == DtcLookupStatus.loading ? @tr("Checking the local catalogue for {}…", root.dtc-reference-code)
+        : root.dtc-lookup-status == DtcLookupStatus.found ? @tr("{} · Local reference in English · code-descriptions.sqlite · SHA-256 {}", root.dtc-reference-code, root.dtc-reference-revision)
+        : root.dtc-lookup-status == DtcLookupStatus.missing ? @tr("{} has no entry in this local catalogue.", root.dtc-reference-code)
+        : root.dtc-lookup-status == DtcLookupStatus.unavailable ? @tr("The local DTC catalogue is unavailable.")
+        : root.dtc-lookup-status == DtcLookupStatus.unverified ? @tr("The local DTC catalogue could not be verified. No description was displayed.")
+        : root.dtc-lookup-status == DtcLookupStatus.expired ? @tr("The catalogue took too long to load. No result was applied.")
+        : "";
+    callback edit-dtc-search(string);
+    callback find-dtc();
     in property <bool> native-dtc-result-present: false;
     callback dtc-code-index(string) -> int;
     in-out property <int> dtc-selection;
@@ -1033,7 +1146,13 @@ export component PreviewWindow inherits Window {
     out property <string> selection-detail: root.selection-host == "" ? "" :
         root.selection-host + " · " + @tr("Requested protocol · {}", root.protocol-label(root.selection-protocol));
 
+    pure function flow-unit-text(unit: string) -> string {
+        if (unit == "gal/h") { return @tr("US gal/h"); }
+        return unit;
+    }
+
     pure function unit-text(unit: string) -> string {
+        if (unit == "ft-lb") { return "ft·lbf"; }
         if (unit == "ratio") { return @tr("ratio"); }
         if (unit == "mg/stroke") { return @tr("mg/stroke"); }
         if (unit == "mins") { return "min"; }
@@ -1043,7 +1162,7 @@ export component PreviewWindow inherits Window {
         return unit;
     }
 
-    out property <[string]> unit-choices: [@tr("Select unit"), "RPM", "°C", "°F", "km/h", "mph", "kPa", "Pa", "V", "%", root.unit-text("ratio"), "s", "h", root.unit-text("mins"), "km", "m", "mA", "L/h", root.unit-text("Nm"), root.unit-text("Kg/s"), "ppm", root.unit-text("mg/stroke"), "PSI", "mi", "ft", "gal/h", "ft-lb", "g/s", "°", root.unit-text("count")];
+    out property <[string]> unit-choices: [@tr("Select unit"), "RPM", "°C", "°F", "km/h", "mph", "kPa", "Pa", "V", "%", root.unit-text("ratio"), "s", "h", root.unit-text("mins"), "km", "m", "mA", "L/h", root.unit-text("Nm"), root.unit-text("Kg/s"), "ppm", root.unit-text("mg/stroke"), "PSI", "mi", "ft", root.flow-unit-text("gal/h"), root.unit-text("ft-lb"), "g/s", "°", root.unit-text("count")];
     out property <[string]> protocol-choices: [@tr("Automatic"), "J1850 PWM", "J1850 VPW", "ISO 9141-2", @tr("KWP · 5-baud init"), @tr("KWP · fast init"), @tr("CAN 11-bit 500 kbit/s"), @tr("CAN 29-bit 500 kbit/s"), @tr("CAN 11-bit 250 kbit/s"), @tr("CAN 29-bit 250 kbit/s")];
 
     pure function protocol-label(number: int) -> string {
@@ -1262,7 +1381,14 @@ export component PreviewWindow inherits Window {
 
     public pure function custom-pid-result-row-text(row: CustomPidResultRow) -> string {
         if (row.kind == CustomPidResultKind.value) {
-            return root.measurement-with-bytes(root.source-text(row.source), row.value, row.unit, row.payload);
+            let original = root.measurement-with-bytes(root.source-text(row.source), row.value, root.flow-unit-text(row.unit), row.payload);
+            if (row.equivalent-unit == "") { return original; }
+            let target = root.unit-text(root.flow-unit-text(row.equivalent-unit));
+            if (row.equivalent-value == "") { return @tr("{} · Conversion to {} unavailable", original, target); }
+            return @tr("{} · Equivalent ≈ {} {}", original, root.measurement-text(row.equivalent-value, root.language-index), target);
+        }
+        if (row.kind == CustomPidResultKind.invalid-measurement) {
+            return @tr("{}: invalid measurement", root.source-text(row.source));
         }
         if (row.kind == CustomPidResultKind.negative-response) {
             return @tr("{}: negative response NRC 0x{} — raw: {}", root.source-text(row.source), row.negative-response, row.payload);
@@ -1849,6 +1975,18 @@ export component PreviewWindow inherits Window {
         if (status == UiStatus.native-probing) {
             return @tr("Reading protocol and PID capabilities once…");
         }
+        if (status == UiStatus.native-inventory-reading) {
+            return @tr("Checking the PID blocks advertised by each ECU…");
+        }
+        if (status == UiStatus.native-inventory-complete) {
+            return @tr("PID inventory collected. Probe again before reading a value.");
+        }
+        if (status == UiStatus.native-inventory-invalid-range) {
+            return @tr("PID block {} was incomplete or invalid. The inventory was discarded.", code);
+        }
+        if (status == UiStatus.native-inventory-protocol-changed) {
+            return @tr("The protocol changed during discovery. The inventory was discarded.");
+        }
         if (status == UiStatus.native-probe-complete) {
             return @tr("Capability responses observed; this does not guarantee current vehicle liveness");
         }
@@ -1857,6 +1995,9 @@ export component PreviewWindow inherits Window {
         }
         if (status == UiStatus.native-reading) {
             return @tr("Waiting for the requested read-only response…");
+        }
+        if (status == UiStatus.native-adapter-identified) {
+            return @tr("Adapter identification received. Run 0100 before reading vehicle data.");
         }
         if (status == UiStatus.native-read-complete) {
             return @tr("Response observed; probe again before another read. This is not a complete vehicle health report");
@@ -2024,6 +2165,10 @@ export component PreviewWindow inherits Window {
     in-out property <string> console-code;
     in-out property <ConsoleGate> console-gate: ConsoleGate.idle;
     in property <string> console-reply-code;
+    in property <string> console-adapter-name;
+    in property <string> console-adapter-age;
+    out property <string> console-adapter-result: root.console-reply-code == "ATI" && root.console-adapter-name != ""
+        ? @tr("Adapter reported {}", root.console-adapter-name) + " · " + root.observation-age(root.console-adapter-age) : "";
     out property <bool> console-available: root.workbench-page == 7 && !root.demo-active && root.console-gate == ConsoleGate.ready;
     out property <string> console-message:
         root.demo-active ? @tr("Stop the synthetic demo to use the console.")
@@ -2041,6 +2186,8 @@ export component PreviewWindow inherits Window {
     callback edit-console(string);
     callback submit-console();
     callback probe-adapter();
+    callback collect-pid-inventory();
+    callback select-inventory-range(int);
     callback select-live-pid(int);
     callback read-live(int);
     callback read-dtcs(int);
@@ -2100,9 +2247,9 @@ export component PreviewWindow inherits Window {
         Palette.color-scheme = appearance == 1 ? ColorScheme.light : appearance == 2 ? ColorScheme.dark : ColorScheme.unknown;
     }
     private property <brush> workbench-status-color:
-        (root.native-status-key == UiStatus.native-operation-failed || root.native-status-key == UiStatus.native-worker-unavailable || root.native-status-key == UiStatus.native-adapter-reset || root.native-status-key == UiStatus.native-adapter-buffer-full || root.native-status-key == UiStatus.native-adapter-bus-error || root.native-status-key == UiStatus.native-adapter-can-error || root.native-status-key == UiStatus.native-adapter-data-error || root.native-status-key == UiStatus.native-adapter-rx-error || root.native-status-key == UiStatus.native-adapter-feedback-error || root.native-status-key == UiStatus.native-adapter-stopped) ? WorkbenchTheme.error
-        : (root.demo-active || (root.native-status-key == UiStatus.native-connecting || root.native-status-key == UiStatus.native-probing || root.native-status-key == UiStatus.native-reading || root.native-status-key == UiStatus.native-disconnecting || root.native-status-key == UiStatus.native-cancelling || root.native-status-key == UiStatus.native-waiting-for-shutdown || root.native-status-key == UiStatus.native-shutdown-retrying || root.cleanup-phase == CleanupPhase.stopping || root.native-status-key == UiStatus.native-adapter-bus-busy)) ? WorkbenchTheme.warning
-        : (root.native-status-key == UiStatus.native-probe-complete || root.native-status-key == UiStatus.native-read-complete) ? WorkbenchTheme.observed
+        (root.native-status-key == UiStatus.native-inventory-invalid-range || root.native-status-key == UiStatus.native-inventory-protocol-changed || root.native-status-key == UiStatus.native-operation-failed || root.native-status-key == UiStatus.native-worker-unavailable || root.native-status-key == UiStatus.native-adapter-reset || root.native-status-key == UiStatus.native-adapter-buffer-full || root.native-status-key == UiStatus.native-adapter-bus-error || root.native-status-key == UiStatus.native-adapter-can-error || root.native-status-key == UiStatus.native-adapter-data-error || root.native-status-key == UiStatus.native-adapter-rx-error || root.native-status-key == UiStatus.native-adapter-feedback-error || root.native-status-key == UiStatus.native-adapter-stopped) ? WorkbenchTheme.error
+        : (root.demo-active || (root.native-status-key == UiStatus.native-connecting || root.native-status-key == UiStatus.native-probing || root.native-status-key == UiStatus.native-inventory-reading || root.native-status-key == UiStatus.native-reading || root.native-status-key == UiStatus.native-disconnecting || root.native-status-key == UiStatus.native-cancelling || root.native-status-key == UiStatus.native-waiting-for-shutdown || root.native-status-key == UiStatus.native-shutdown-retrying || root.cleanup-phase == CleanupPhase.stopping || root.native-status-key == UiStatus.native-adapter-bus-busy)) ? WorkbenchTheme.warning
+        : (root.native-status-key == UiStatus.native-probe-complete || root.native-status-key == UiStatus.native-inventory-complete || root.native-status-key == UiStatus.native-read-complete) ? WorkbenchTheme.observed
         : WorkbenchTheme.foreground;
     background: WorkbenchTheme.surface;
 
@@ -2652,6 +2799,42 @@ export component PreviewWindow inherits Window {
                                 wrap: word-wrap;
                             }
                         }
+                        Rectangle { height: 1px; background: WorkbenchTheme.border; }
+                        Text { text: @tr("Offline DTC lookup"); color: WorkbenchTheme.foreground; font-weight: 600; wrap: word-wrap; }
+                        Text {
+                            text: @tr("This search does not query the vehicle. A description alone cannot identify a faulty part.");
+                            color: WorkbenchTheme.foreground;
+                            wrap: word-wrap;
+                        }
+                        ReadCodeField {
+                            caption: @tr("DTC to look up");
+                            active: root.workbench-page == 2;
+                            code <=> root.dtc-search-input;
+                            select-code(value) => { root.edit-dtc-search(value); }
+                        }
+                        Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("Look up DTC");
+                            enabled: root.workbench-page == 2 && root.dtc-search-input != "" && root.dtc-lookup-status != DtcLookupStatus.loading;
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.find-dtc(); }
+                        }
+                        if root.dtc-reference-text != "" : Text {
+                            text: root.dtc-reference-text;
+                            color: WorkbenchTheme.foreground;
+                            wrap: word-wrap;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                        }
+                        if root.dtc-lookup-status == DtcLookupStatus.found : Text {
+                            text: root.dtc-reference-description;
+                            color: WorkbenchTheme.foreground;
+                            wrap: word-wrap;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                        }
+                        Rectangle { height: 1px; background: WorkbenchTheme.border; }
                         Text { text: @tr("Emissions readiness"); color: WorkbenchTheme.foreground; font-weight: 600; wrap: word-wrap; }
                         Button {
                             preferred-height: WorkbenchTheme.control-height;
@@ -2884,7 +3067,39 @@ export component PreviewWindow inherits Window {
                             wrap: word-wrap;
                         }
                         Text { text: @tr("ECU capabilities"); color: WorkbenchTheme.foreground; font-weight: 600; wrap: word-wrap; }
-                        if root.native-capability-rows.length == 0 : WorkbenchEmptyState {
+                        Text {
+                            text: @tr("Checks PID 00 and only the continuation blocks advertised by each ECU. A support bit does not verify a sensor or its scale.");
+                            wrap: word-wrap;
+                        }
+                        Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("Check PID support by ECU");
+                            enabled: root.workbench-page == 3 && root.probe-available && !root.demo-active;
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.collect-pid-inventory(); }
+                        }
+                        if root.pid-inventory-rows.length > 0 : WorkbenchResultCard {
+                            Text { text: root.pid-inventory-title; font-weight: 600; wrap: word-wrap; }
+                            Text { text: root.native-capability-age-description; wrap: word-wrap; }
+                            Text { text: @tr("Data PIDs (hexadecimal)"); wrap: word-wrap; }
+                            ComboBox {
+                                preferred-height: WorkbenchTheme.control-height;
+                                model: ["01–1F", "21–3F", "41–5F", "61–7F", "81–9F", "A1–BF", "C1–DF", "E1–FF"];
+                                current-index <=> root.pid-inventory-page;
+                                enabled: root.workbench-page == 3;
+                                accessible-role: combobox;
+                                accessible-label: @tr("Data PIDs (hexadecimal)");
+                                selected(value) => { root.select-inventory-range(self.current-index); }
+                            }
+                            for row in root.pid-inventory-rows : Text {
+                                text: root.pid-inventory-row-text(row);
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                        }
+                        if root.native-capability-rows.length == 0 && root.pid-inventory-rows.length == 0 : WorkbenchEmptyState {
                             text: @tr("No capability results in this session.");
                         }
                         if root.native-capability-rows.length > 0 : WorkbenchResultCard {
@@ -3472,12 +3687,85 @@ export component PreviewWindow inherits Window {
                             text: root.language-status;
                             wrap: word-wrap;
                         }
+                        Rectangle { height: 1px; background: WorkbenchTheme.border; }
+                        Text { text: @tr("Display units"); font-size: 18px; wrap: word-wrap; }
+                        Text {
+                            text: @tr("Choose display units. Custom PID results keep their original values and show equivalents where available.");
+                            wrap: word-wrap;
+                        }
+                        UnitChoiceField {
+                            label: @tr("Speed unit");
+                            active: root.unit-controls-enabled;
+                            choices: [root.inherited-unit, "km/h", "mph"];
+                            selection <=> root.speed-choice;
+                            edited => { root.unit-status = UnitStatus.loaded; }
+                        }
+                        UnitChoiceField {
+                            label: @tr("Temperature unit");
+                            active: root.unit-controls-enabled;
+                            choices: [root.inherited-unit, "°C", "°F"];
+                            selection <=> root.temperature-choice;
+                            edited => { root.unit-status = UnitStatus.loaded; }
+                        }
+                        UnitChoiceField {
+                            label: @tr("Distance unit");
+                            active: root.unit-controls-enabled;
+                            choices: [root.inherited-unit, "km", "m", "mi", "ft"];
+                            selection <=> root.distance-choice;
+                            edited => { root.unit-status = UnitStatus.loaded; }
+                        }
+                        UnitChoiceField {
+                            label: @tr("Torque unit");
+                            active: root.unit-controls-enabled;
+                            choices: [root.inherited-unit, "N·m", "ft·lbf"];
+                            selection <=> root.torque-choice;
+                            edited => { root.unit-status = UnitStatus.loaded; }
+                        }
+                        UnitChoiceField {
+                            label: @tr("Pressure unit");
+                            active: root.unit-controls-enabled;
+                            choices: [root.inherited-unit, "kPa", "Pa", "PSI"];
+                            selection <=> root.pressure-choice;
+                            edited => { root.unit-status = UnitStatus.loaded; }
+                        }
+                        UnitChoiceField {
+                            label: @tr("Fuel flow unit");
+                            active: root.unit-controls-enabled;
+                            choices: [root.inherited-unit, "L/h", root.flow-unit-text("gal/h")];
+                            selection <=> root.flow-rate-choice;
+                            edited => { root.unit-status = UnitStatus.loaded; }
+                        }
+                        Text { text: root.active-units; wrap: word-wrap; }
+                        Text { text: root.extra-units; wrap: word-wrap; }
+                        Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("Save display units");
+                            enabled: root.units-save-available;
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.save-units(); }
+                        }
+                        if root.units-dirty : Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("Discard unit changes");
+                            enabled: root.workbench-page == 6 && root.unit-editable;
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.discard-unit-changes(); }
+                        }
+                        if root.unit-message != "" : Text {
+                            text: root.unit-message;
+                            wrap: word-wrap;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                        }
+                        Rectangle { height: 1px; background: WorkbenchTheme.border; }
                         Text {
                             text: @tr("Preference migration");
                             font-size: 18px;
                         }
                         Text {
-                            text: @tr("Import a legacy settings export explicitly. Speed and temperature units apply to native readings and charts. Other legacy settings remain informational; Slint never auto-connects from imported preferences.");
+                            text: @tr("Select a settings file exported by the previous version. Importing or restoring it keeps your display choices and never connects an adapter.");
                             wrap: word-wrap;
                         }
                         Button {
@@ -3554,10 +3842,30 @@ export component PreviewWindow inherits Window {
                             Text { text: "0104 · " + root.engine-load-label + "    0105 · " + root.coolant-temperature-label; wrap: word-wrap; }
                             Text { text: "010C · " + root.engine-speed-label + "    010D · " + root.vehicle-speed-label; wrap: word-wrap; }
                             Text { text: "010F · " + root.intake-air-temperature-label + "    0111 · " + root.throttle-position-label; wrap: word-wrap; }
+                            Text {
+                                text: @tr("Adapter identification · ATI");
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
                             Text { text: @tr("Readiness · 0101    VIN · 0902"); wrap: word-wrap; }
                             Text { text: @tr("DTCs · 03 confirmed, 07 pending, 0A permanent"); wrap: word-wrap; }
                         }
                         Text { text: root.console-reply-heading; font-weight: 600; wrap: word-wrap; }
+                        if root.console-adapter-result != "" : WorkbenchResultCard {
+                            Text {
+                                text: root.console-adapter-result;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            Text {
+                                text: @tr("This reply does not verify firmware authenticity or communication with the vehicle.");
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                        }
                         if root.console-reply-code == "0100" : WorkbenchResultCard {
                             Text { text: root.native-capability-age-description; wrap: word-wrap; }
                             for row in root.native-capability-rows : Text {
