@@ -376,7 +376,7 @@ A 25 de dezembro, a [reconciliação de 50 dos 51 PRs](progress/2026-12-25-slint
 
 **IN_PROGRESS** · F22.05–06 · O Slint permite consultar [DTC e prontidão por ECU](progress/2026-12-25-slint-integration.pt-PT.md#dtc-e-prontidão-por-ecu) em gravações CAN completas. A prontidão em direto também identifica a ECU de cada monitor e mostra os bytes originais no resumo.
 
-**IN_PROGRESS** · F22.05–08 · O [balanço de 26 de dezembro](progress/2026-12-26-slint-parity.pt-PT.md) inclui as leituras individuais nos nove protocolos com respostas simuladas, as seis unidades de apresentação, a exportação de DTC e prontidão e a leitura do perfil PT-PT após instalação e reversão. A validação física fica para o fim.
+**IN_PROGRESS** · F22.05–08 · O [balanço de 26 de dezembro](progress/2026-12-26-slint-parity.pt-PT.md) inclui as leituras individuais nos nove protocolos com respostas simuladas, as seis unidades de apresentação, a exportação de DTC e prontidão e a leitura do perfil PT-PT após instalação e reversão. O Slint permite consultar 41 campos do catálogo vPIC local, instalar a base a pedido e alternar entre a tradução PT-PT e os valores originais. A validação física fica para o fim.
 
 A prioridade é consolidar F01 e F22 mantendo a aplicação Tauri operacional. F14–F21 não foram adotadas: o [#13](https://github.com/croquete1/obdium/pull/13) foi integrado com a descodificação DBC passiva. O plano F23 foi integrado no [#162](https://github.com/croquete1/obdium/pull/162).
 
