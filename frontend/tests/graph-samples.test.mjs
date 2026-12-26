@@ -135,6 +135,15 @@ test("actual graph listener ignores malformed identities and uses monotonic elap
   tick();
   assert.equal(graph.options.scales.y.title.text, "MPH");
   assert.deepEqual(Array.from(graph.data.datasets[0].data), [42]);
+  // The card bridge sends Unit::Ratio as an empty unit string.
+  const name = "O2 Sensor (1) AFR";
+  await context.trackGraph("rpm", name, "ratio");
+  listener({ payload: { sessionId: "2", name, value: 0.98828125, unit: "" } });
+  monotonic += 1000;
+  tick();
+  assert.equal(graph.options.scales.y.title.text, "RATIO");
+  assert.deepEqual(Array.from(graph.data.datasets[0].data), [0.98828125]);
+
   await context.trackGraph("rpm", "ratio", "");
   assert.equal(graph.options.scales.y.title.text, "");
   assert.deepEqual(Array.from(graph.data.datasets[0].data), []);

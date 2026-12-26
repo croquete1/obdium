@@ -264,13 +264,18 @@ export async function trackGraph(graphId, name, unit) {
     }
 
     const sample = sampler.take();
-    if (sample && graph.options.scales.y.title.text.toUpperCase() !== sample.unit) {
+    // Ratio cards have no suffix. Keep the explicit quantity on a ratio
+    // axis without inventing units for other dimensionless measurements.
+    const axisUnit = sample?.unit === "" && unit.trim().toUpperCase() === "RATIO"
+      ? "RATIO"
+      : sample?.unit;
+    if (sample && graph.options.scales.y.title.text.toUpperCase() !== axisUnit) {
       // Never mix measurements expressed in different units on one axis.
       graph.data.labels = [];
       graph.data.datasets.forEach((dataset) => {
         dataset.data = [];
       });
-      graph.options.scales.y.title.text = sample.unit;
+      graph.options.scales.y.title.text = axisUnit;
     }
 
     graph.data.datasets[0].data.push(sample ? sample.value : null);
