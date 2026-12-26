@@ -1,3 +1,4 @@
+mod catalogue_space;
 mod console;
 mod diagnostic_view;
 mod display_preferences;
