@@ -191,8 +191,8 @@ msgstr "Validar seleção de ligação"
 msgid "Preference migration"
 msgstr "Migração de preferências"
 
-msgid "Import a legacy settings export explicitly. Speed and temperature units apply to native readings and charts. Other legacy settings remain informational; Slint never auto-connects from imported preferences."
-msgstr "Selecione o ficheiro de preferências exportado da versão anterior. As unidades de velocidade e temperatura aplicam-se às leituras e aos gráficos. As restantes definições são apenas informativas. As preferências importadas nunca iniciam uma ligação automática."
+msgid "Select a settings file exported by the previous version. Importing or restoring it keeps your display choices and never connects an adapter."
+msgstr "Selecione o ficheiro de definições exportado pela versão anterior. A importação e o restauro mantêm as unidades escolhidas e nunca iniciam uma ligação ao adaptador."
 
 msgid "Import legacy preferences…"
 msgstr "Importar preferências da versão anterior…"
@@ -1249,8 +1249,8 @@ msgstr "Ocultar notificações: {}. Mostrar parte do VIN: {}. Eliminar registos 
 msgid "Units: speed {}, distance {}, temperature {}, torque {}, pressure {}, flow rate {}."
 msgstr "Unidades: velocidade {}, distância {}, temperatura {}, binário {}, pressão {}, caudal {}."
 
-msgid "Speed and temperature units apply to native values and charts. Other imported settings remain informational."
-msgstr "As unidades de velocidade e temperatura aplicam-se aos valores e gráficos da aplicação nativa. As restantes definições importadas são apenas informativas."
+msgid "Local choices take priority over imported speed and temperature units. Other imported settings are informational."
+msgstr "As escolhas locais têm prioridade sobre as unidades de velocidade e temperatura importadas. As restantes definições importadas são informativas."
 
 msgid "Legacy auto-connect requested: {}. Native auto-connect remains disabled. Connection settings are stored locally. The serial port is hidden."
 msgstr "Ligação automática pedida na aplicação anterior: {}. A ligação automática na aplicação nativa continua desativada. As definições de ligação são guardadas localmente. A porta série está oculta."
@@ -1628,6 +1628,111 @@ msgstr "DTC · 03 confirmados, 07 pendentes, 0A permanentes"
 msgid "{} returned a VIN. View it under Vehicle and ECUs (Ctrl+3)."
 msgstr "{} devolveu um VIN. Consulte-o em Veículo e ECUs (Ctrl+3)."
 
+msgid "Use imported setting or default"
+msgstr "Usar a definição importada ou predefinida"
+
+msgid "Current units · {} and {}"
+msgstr "Unidades em uso · {} e {}"
+
+msgid "Unit settings are unavailable."
+msgstr "As definições de unidades estão indisponíveis."
+
+msgid "Could not read the saved units. The file was preserved. Using imported units or defaults."
+msgstr "Não foi possível ler as unidades guardadas. O ficheiro foi preservado. Estão em uso as unidades importadas ou predefinidas."
+
+msgid "Could not confirm the save. The active units are unchanged."
+msgstr "Não foi possível confirmar a gravação. As unidades em uso mantêm-se."
+
+msgid "Choose a unit from each list."
+msgstr "Selecione uma unidade em cada lista."
+
+msgid "Another window changed the units. The latest settings have been loaded."
+msgstr "Outra janela alterou as unidades. Foram carregadas as definições mais recentes."
+
+msgid "Save to apply these units."
+msgstr "Guarde as alterações para aplicar estas unidades."
+
+msgid "Units saved on this computer."
+msgstr "Unidades guardadas neste computador."
+
+msgid "Display units"
+msgstr "Unidades de apresentação"
+
+msgid "Choose display units. Custom PID results keep their original values and show equivalents where available."
+msgstr "Escolha as unidades de apresentação. Os resultados dos PID personalizados mantêm os valores originais e mostram os equivalentes disponíveis."
+
+msgid "Speed unit"
+msgstr "Unidade de velocidade"
+
+msgid "Temperature unit"
+msgstr "Unidade de temperatura"
+
+msgid "Save display units"
+msgstr "Guardar unidades de apresentação"
+
+msgid "Discard unit changes"
+msgstr "Anular alterações às unidades"
+
+msgid "Enter one five-character DTC, for example P0300."
+msgstr "Introduza um único DTC de cinco caracteres, por exemplo P0300."
+
+msgid "{} · Vehicle-specific information is required. No generic description was applied."
+msgstr "{} · São necessários dados específicos do veículo. Não foi aplicada nenhuma descrição genérica."
+
+msgid "Checking the local catalogue for {}…"
+msgstr "A procurar {} no catálogo local…"
+
+msgid "{} · Local reference in English · code-descriptions.sqlite · SHA-256 {}"
+msgstr "{} · Referência local em inglês · code-descriptions.sqlite · SHA-256 {}"
+
+msgid "{} has no entry in this local catalogue."
+msgstr "O código {} não consta deste catálogo local."
+
+msgid "The local DTC catalogue is unavailable."
+msgstr "O catálogo local de DTC está indisponível."
+
+msgid "The local DTC catalogue could not be verified. No description was displayed."
+msgstr "Não foi possível verificar o catálogo local de DTC. Nenhuma descrição foi apresentada."
+
+msgid "The catalogue took too long to load. No result was applied."
+msgstr "O carregamento do catálogo excedeu o tempo limite. Nenhum resultado foi aplicado."
+
+msgid "Offline DTC lookup"
+msgstr "Pesquisa local de DTC"
+
+msgid "This search does not query the vehicle. A description alone cannot identify a faulty part."
+msgstr "A pesquisa não consulta o veículo. A descrição, por si só, não identifica uma peça avariada."
+
+msgid "DTC to look up"
+msgstr "DTC a pesquisar"
+
+msgid "Look up DTC"
+msgstr "Pesquisar DTC"
+
+msgid "Distance {} · Torque {} · Pressure {} · Fuel flow {}"
+msgstr "Distância {} · Binário {} · Pressão {} · Caudal de combustível {}"
+
+msgid "Distance unit"
+msgstr "Unidade de distância"
+
+msgid "Torque unit"
+msgstr "Unidade de binário"
+
+msgid "Pressure unit"
+msgstr "Unidade de pressão"
+
+msgid "Fuel flow unit"
+msgstr "Unidade de caudal de combustível"
+
+msgid "US gal/h"
+msgstr "gal EUA/h"
+
+msgid "{} · Equivalent ≈ {} {}"
+msgstr "{} · Equivalente ≈ {} {}"
+
+msgid "{} · Conversion to {} unavailable"
+msgstr "{} · Conversão para {} indisponível"
+
 msgid "Compare next recorded VIN replies (0902)"
 msgstr "Comparar as próximas respostas VIN gravadas (0902)"
 
@@ -1651,6 +1756,18 @@ msgstr "Grupo de VIN {}"
 
 msgid "Response pending (NRC 0x78)"
 msgstr "Resposta pendente (NRC 0x78)"
+
+msgid "Adapter identification received. Run 0100 before reading vehicle data."
+msgstr "Identificação do adaptador recebida. Execute 0100 antes de ler dados do veículo."
+
+msgid "Adapter reported {}"
+msgstr "O adaptador indicou {}"
+
+msgid "Adapter identification · ATI"
+msgstr "Identificação do adaptador · ATI"
+
+msgid "This reply does not verify firmware authenticity or communication with the vehicle."
+msgstr "Esta resposta não confirma a autenticidade do firmware nem a comunicação com o veículo."
 
 msgid "Response pending. This entry has no final reply."
 msgstr "Resposta pendente. Este registo não contém a resposta final."

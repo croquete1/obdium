@@ -2,7 +2,7 @@
 //!
 //! All vehicle-facing requests are explicit and read-only. A successful adapter
 //! connection is not proof of ECU communication; a capability probe is required
-//! before reads in each session. Its support evidence remains scoped to that
+//! before vehicle reads in each session. Its support evidence remains scoped to that
 //! session until another probe, disconnect or failure clears it. Any failed
 //! request closes the session before another connection can be attempted.
 
@@ -20,7 +20,7 @@ use crate::isotp::CanId;
 use crate::live_data::{LivePid, LiveRead, LiveReadError};
 use crate::live_history::LiveHistory;
 pub use crate::obd::AdapterFailureKind;
-use crate::obd::Error as AdapterError;
+use crate::obd::{AdapterIdentity, Error as AdapterError};
 use crate::pid_support::{EcuSource, PidSupport};
 use crate::readiness::{ReadinessDecodeError, ReadinessRead};
 use crate::runtime_paths::RuntimePaths;
@@ -33,6 +33,7 @@ pub enum DiagnosticSessionPhase {
     Connecting,
     Connected,
     Probing,
+    ReadingAdapterIdentity,
     ReadingLive,
     ReadingDtcs,
     ReadingReadiness,
@@ -52,6 +53,7 @@ pub enum DiagnosticSessionNotice {
     ProtocolUnsupported,
     Reading,
     ReadComplete,
+    AdapterIdentified,
     Disconnecting,
     Disconnected,
     CleaningUp,
@@ -207,6 +209,7 @@ enum DisconnectKind {
 enum Operation {
     Connect,
     Probe,
+    AdapterIdentity,
     Live(LivePid),
     Dtcs(DtcService),
     Readiness,
@@ -235,6 +238,7 @@ pub struct DiagnosticSession {
     capability_checkpoint_available: bool,
     capabilities: Option<CapabilitySnapshot>,
     capabilities_observed_at: Option<Instant>,
+    adapter_identity: Option<(AdapterIdentity, Instant)>,
     live_read: Option<LiveRead>,
     live_observed_at: Option<Instant>,
     live_history: LiveHistory,
@@ -280,6 +284,7 @@ impl DiagnosticSession {
             capability_checkpoint_available: false,
             capabilities: None,
             capabilities_observed_at: None,
+            adapter_identity: None,
             live_read: None,
             live_observed_at: None,
             live_history: LiveHistory::default(),
@@ -327,6 +332,12 @@ impl DiagnosticSession {
 
     pub fn capabilities_observed_at(&self) -> Option<Instant> {
         self.capabilities_observed_at
+    }
+
+    pub fn adapter_identity(&self) -> Option<(&AdapterIdentity, Instant)> {
+        self.adapter_identity
+            .as_ref()
+            .map(|(value, time)| (value, *time))
     }
 
     pub fn live_read(&self) -> Option<&LiveRead> {
@@ -481,6 +492,20 @@ impl DiagnosticSession {
             Operation::Connect,
             DiagnosticSessionPhase::Connecting,
             DiagnosticSessionNotice::Connecting,
+        )
+    }
+
+    /// One local command, with the same ordering and cancellation rules as a probe.
+    pub fn read_adapter_identity(&mut self) -> Result<(), DiagnosticSessionError> {
+        self.require_phase(DiagnosticSessionPhase::Connected)?;
+        self.failure = None;
+        self.clear_capabilities();
+        self.clear_read_results();
+        self.dispatch(
+            DiagnosticRequest::ReadAdapterIdentity,
+            Operation::AdapterIdentity,
+            DiagnosticSessionPhase::ReadingAdapterIdentity,
+            DiagnosticSessionNotice::Reading,
         )
     }
 
@@ -807,6 +832,14 @@ impl DiagnosticSession {
                 self.failure = Some(connection_failure(error));
                 self.cleanup_failure(notice);
             }
+            (Operation::AdapterIdentity, DiagnosticResult::AdapterIdentity(Ok(identity))) => {
+                self.adapter_identity = Some((identity, observed_at));
+                self.phase = DiagnosticSessionPhase::Connected;
+                self.notice = DiagnosticSessionNotice::AdapterIdentified;
+            }
+            (Operation::AdapterIdentity, DiagnosticResult::AdapterIdentity(Err(error))) => {
+                self.cleanup_read_failure(error);
+            }
             (Operation::Probe, DiagnosticResult::Probe(Ok(snapshot))) => {
                 self.failure = None;
                 if snapshot.protocol.can_parameters().is_none() {
@@ -926,6 +959,7 @@ impl DiagnosticSession {
     }
 
     fn clear_read_results(&mut self) {
+        self.adapter_identity = None;
         self.live_read = None;
         self.live_observed_at = None;
         self.dtc_read = None;
@@ -2268,6 +2302,114 @@ mod tests {
         session.disconnect().expect("explicit disconnect");
         assert!(session.custom_pid_read().is_none());
         assert!(session.custom_pid_observed_at().is_none());
+    }
+
+    fn adapter_result() -> DiagnosticResult {
+        DiagnosticResult::AdapterIdentity(Ok(
+            AdapterIdentity::from_ati_reply("ELM327 v1.5").unwrap()
+        ))
+    }
+
+    #[test]
+    fn adapter_identity_does_not_authorize_an_ecu_read_and_is_scoped_to_the_session() {
+        let (mut session, state) = session_with_fake();
+        assert_eq!(
+            session.read_adapter_identity(),
+            Err(DiagnosticSessionError::InvalidState)
+        );
+        session.connect(target()).unwrap();
+        complete_connect(&mut session, &state);
+        session.read_adapter_identity().unwrap();
+        assert_eq!(
+            session.phase(),
+            DiagnosticSessionPhase::ReadingAdapterIdentity
+        );
+        assert!(matches!(
+            state.borrow().requests.last(),
+            Some((_, DiagnosticRequest::ReadAdapterIdentity))
+        ));
+        assert_eq!(session.probe(), Err(DiagnosticSessionError::InvalidState));
+        complete(&state, last_sequence(&state), adapter_result());
+        let observed_at = state.borrow().completions.back().unwrap().finished;
+        assert!(session.poll());
+        let (identity, time) = session.adapter_identity().unwrap();
+        assert_eq!(identity.as_str(), "ELM327 v1.5");
+        assert_eq!(time, observed_at);
+        assert_eq!(session.notice(), DiagnosticSessionNotice::AdapterIdentified);
+        assert!(!session.can_read_dtcs());
+        session.probe().unwrap();
+        assert!(session.adapter_identity().is_none());
+        complete_probe(&mut session, &state);
+        assert!(session.can_read_dtcs());
+        session.read_adapter_identity().unwrap();
+        assert!(session.capabilities().is_none());
+        complete(&state, last_sequence(&state), adapter_result());
+        assert!(session.poll());
+        assert!(session.adapter_identity().is_some());
+        assert!(!session.can_read_dtcs());
+        assert_eq!(
+            session.read_vin(),
+            Err(DiagnosticSessionError::MissingCapabilitySnapshot)
+        );
+        session.disconnect().unwrap();
+        assert!(session.adapter_identity().is_none());
+    }
+
+    #[test]
+    fn cancelled_or_mismatched_adapter_reads_cannot_publish() {
+        for cancelled in [true, false] {
+            let (mut session, state) = session_with_fake();
+            session.connect(target()).unwrap();
+            complete_connect(&mut session, &state);
+            session.read_adapter_identity().unwrap();
+            let sequence = last_sequence(&state);
+            if cancelled {
+                session.cancel().unwrap();
+                complete(&state, sequence, adapter_result());
+                assert!(!session.poll());
+            } else {
+                complete(&state, sequence + 1, adapter_result());
+                assert!(session.poll());
+                assert_eq!(
+                    session.failure(),
+                    Some(DiagnosticSessionFailure::StaleResponse)
+                );
+            }
+            assert!(session.adapter_identity().is_none());
+            assert!(!session.can_probe());
+            state.borrow_mut().shutdown_complete = true;
+            assert!(session.poll());
+            assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
+        }
+    }
+
+    #[test]
+    fn adapter_read_failure_clears_earlier_observations_and_only_dispatches_cleanup() {
+        let (mut session, state) = session_with_fake();
+        session.connect(target()).unwrap();
+        complete_connect(&mut session, &state);
+        session.read_adapter_identity().unwrap();
+        complete(&state, last_sequence(&state), adapter_result());
+        assert!(session.poll());
+        assert!(session.adapter_identity().is_some());
+        session.read_adapter_identity().unwrap();
+        assert!(session.adapter_identity().is_none());
+        complete(
+            &state,
+            last_sequence(&state),
+            DiagnosticResult::AdapterIdentity(Err(NativeReadError::Transport(
+                AdapterError::NoData,
+            ))),
+        );
+        assert!(session.poll());
+        assert_eq!(session.failure(), Some(DiagnosticSessionFailure::NoData));
+        assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnecting);
+        assert!(matches!(
+            state.borrow().requests.last(),
+            Some((_, DiagnosticRequest::Disconnect))
+        ));
+        assert_eq!(state.borrow().requests.len(), 4);
+        assert!(session.adapter_identity().is_none());
     }
 
     #[test]

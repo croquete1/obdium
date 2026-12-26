@@ -1,5 +1,7 @@
 mod console;
 mod diagnostic_view;
+mod display_preferences;
+mod dtc_lookup;
 mod monitor;
 mod oem_profiles;
 mod ports;
@@ -356,6 +358,7 @@ fn verify_bundled_translation(
     // Exercise the selector callback with persistence disabled in smoke mode.
     ui.invoke_select_language(language.index());
     console::verify_window(ui, language)?;
+    display_preferences::verify_window(ui, language)?;
     let (reading, warning) = match language {
         UiLanguage::PortuguesePortugal => ("-2,50", "Comprimento da resposta não verificado"),
         UiLanguage::English => ("-2.50", "Response length not verified"),
@@ -423,6 +426,8 @@ fn verify_bundled_translation(
     };
     let row = CustomPidResultRow {
         source: "CAN 7E8".into(),
+        equivalent_value: "".into(),
+        equivalent_unit: "".into(),
         value: "-2.50".into(),
         unit: "N.m".into(),
         payload: "62 F1 00 01".into(),
@@ -464,6 +469,44 @@ fn verify_bundled_translation(
         {
             return Err(io::Error::other("Custom unit localization failed"));
         }
+    }
+    for (number, english, portuguese) in [
+        ("3.5", "Equivalent ≈ 3.5 ft·lbf", "Equivalente ≈ 3,5 ft·lbf"),
+        (
+            "",
+            "Conversion to ft·lbf unavailable",
+            "Conversão para ft·lbf indisponível",
+        ),
+    ] {
+        let sample = CustomPidResultRow {
+            unit: "Nm".into(),
+            equivalent_unit: "ft-lb".into(),
+            equivalent_value: number.into(),
+            ..row.clone()
+        };
+        let suffix = if language == UiLanguage::English {
+            english
+        } else {
+            portuguese
+        };
+        if ui.invoke_custom_pid_result_row_text(sample).as_str()
+            != format!("CAN 7E8: {reading} N·m — {raw_label}: 62 F1 00 01 · {suffix}")
+        {
+            return Err(io::Error::other("Custom unit equivalent mismatch"));
+        }
+    }
+    let invalid = CustomPidResultRow {
+        kind: CustomPidResultKind::InvalidMeasurement,
+        ..row.clone()
+    };
+    let expected_error = match language {
+        UiLanguage::English => "CAN 7E8: invalid measurement",
+        UiLanguage::PortuguesePortugal => "CAN 7E8: medição inválida",
+    };
+    if ui.invoke_custom_pid_result_row_text(invalid) != expected_error {
+        return Err(io::Error::other(
+            "Invalid custom PID measurement was displayed",
+        ));
     }
     if ui.invoke_custom_pid_result_row_text(row).as_str()
         != format!("CAN 7E8: {reading} N.m — {raw_label}: 62 F1 00 01")
@@ -629,6 +672,9 @@ fn verify_protocol_translations(ui: &PreviewWindow) -> io::Result<()> {
                 (UiLanguage::PortuguesePortugal, "mg/stroke") => "mg/curso",
                 (UiLanguage::PortuguesePortugal, "count") => "contagem",
                 (_, "Nm") => "N·m",
+                (_, "ft-lb") => "ft·lbf",
+                (UiLanguage::English, "gal/h") => "US gal/h",
+                (UiLanguage::PortuguesePortugal, "gal/h") => "gal EUA/h",
                 (_, "mins") => "min",
                 (_, "Kg/s") => "kg/s",
                 _ => unit,
@@ -698,7 +744,7 @@ fn smoke_intake_replay() -> io::Result<ReplayRow> {
 }
 
 fn verify_recorded_units(ui: &PreviewWindow, language: UiLanguage) -> io::Result<()> {
-    use obdium::scalar::Unit;
+    use preferences::display_units::DisplayUnits;
     let entries: Vec<recording::RecordingEntry> = serde_json::from_str(
         r#"[
         {"request":"020D01","request_type":"Arbitrary","response":"7E8 04 42 0D 01 64"},
@@ -728,8 +774,9 @@ fn verify_recorded_units(ui: &PreviewWindow, language: UiLanguage) -> io::Result
         ),
     };
     let replay = smoke_intake_replay()?;
-    let mut preferences = UnitPreferences::default();
-    preferences.set_speed(Unit::MilesPerHour);
+    let preferences = DisplayUnits::from_indices(2, 0)
+        .ok_or_else(|| io::Error::other("Invalid speed selection"))?
+        .apply(UnitPreferences::default());
     apply_recorded_units(ui, preferences);
     if limited
         || !ui.invoke_recorded_frame_text(speed.clone()).ends_with(mph)
@@ -739,7 +786,9 @@ fn verify_recorded_units(ui: &PreviewWindow, language: UiLanguage) -> io::Result
     {
         return Err(io::Error::other("Recorded speed preference failed"));
     }
-    preferences.set_temp(Unit::Fahrenheit);
+    let preferences = DisplayUnits::from_indices(2, 2)
+        .ok_or_else(|| io::Error::other("Invalid temperature selection"))?
+        .apply(UnitPreferences::default());
     apply_recorded_units(ui, preferences);
     if !ui
         .invoke_recorded_frame_text(temperature.clone())
@@ -774,6 +823,7 @@ fn verify_preference_translations(ui: &PreviewWindow) -> io::Result<()> {
         save_dtcs: true,
         auto_connect: true,
         speed: "mph".into(),
+        torque: "Nm".into(),
         pressure: "PSI".into(),
         ..Default::default()
     });
@@ -791,7 +841,7 @@ fn verify_preference_translations(ui: &PreviewWindow) -> io::Result<()> {
     ] {
         apply_ui_language(ui, language).map_err(io::Error::other)?;
         let text = ui.get_preferences_detail();
-        if ![diagnostics, safety, "mph", "PSI"]
+        if ![diagnostics, safety, "mph", "PSI", "N·m"]
             .iter()
             .all(|part| text.contains(*part))
         {
@@ -3091,6 +3141,10 @@ mod localization_tests {
             ),
             (DiagnosticSessionNotice::Reading, UiStatus::NativeReading),
             (
+                DiagnosticSessionNotice::AdapterIdentified,
+                UiStatus::NativeAdapterIdentified,
+            ),
+            (
                 DiagnosticSessionNotice::ReadComplete,
                 UiStatus::NativeReadComplete,
             ),
@@ -3457,6 +3511,7 @@ fn native_session_status(notice: DiagnosticSessionNotice) -> UiStatus {
         DiagnosticSessionNotice::ProtocolUnsupported => UiStatus::NativeProbeUnsupportedProtocol,
         DiagnosticSessionNotice::Reading => UiStatus::NativeReading,
         DiagnosticSessionNotice::ReadComplete => UiStatus::NativeReadComplete,
+        DiagnosticSessionNotice::AdapterIdentified => UiStatus::NativeAdapterIdentified,
         DiagnosticSessionNotice::Disconnecting | DiagnosticSessionNotice::CleaningUp => {
             UiStatus::NativeDisconnecting
         }
@@ -3589,50 +3644,36 @@ fn render_preferences(
     ui: &PreviewWindow,
     store: Option<&PreferencesStore>,
     allow_import: bool,
-    unit_preferences: &Cell<UnitPreferences>,
+    unit_preferences: &display_preferences::State,
 ) {
-    let Some(store) = store else {
-        unit_preferences.set(UnitPreferences::default());
-        apply_recorded_units(ui, unit_preferences.get());
-        ui.set_preferences_import_available(false);
-        ui.set_preferences_backup_available(false);
-        ui.set_preferences_status_key(UiStatus::PreferencesStorageUnavailable);
-        ui.set_preference_summary(PreferenceSummary::default());
-        return;
+    ui.set_preferences_import_available(allow_import && store.is_some());
+    ui.set_preferences_backup_available(
+        store.is_some_and(|store| store.backup_available().unwrap_or(false)),
+    );
+    let snapshot = match store {
+        Some(store) => store.load(),
+        None => Err(PreferencesError::StorageUnavailable),
     };
-
-    ui.set_preferences_import_available(allow_import);
-    ui.set_preferences_backup_available(store.backup_available().unwrap_or(false));
-    let (status, detail) = match store.load() {
-        Ok(Some(preferences)) => {
-            unit_preferences.set(preferences.native_unit_preferences());
-            (UiStatus::PreferencesSnapshotLoaded, preferences.summary())
-        }
-        Ok(None) => {
-            unit_preferences.set(UnitPreferences::default());
-            (
-                UiStatus::PreferencesSnapshotMissing,
-                PreferenceSummary::default(),
-            )
-        }
-        Err(PreferencesError::CorruptSavedState) => {
-            unit_preferences.set(UnitPreferences::default());
-            (
-                UiStatus::PreferencesSnapshotCorrupt,
-                PreferenceSummary::default(),
-            )
-        }
-        Err(_) => {
-            unit_preferences.set(UnitPreferences::default());
-            (
-                UiStatus::PreferencesReadFailed,
-                PreferenceSummary::default(),
-            )
-        }
+    let (status, detail, inherited) = match snapshot {
+        Ok(Some(preferences)) => (
+            UiStatus::PreferencesSnapshotLoaded,
+            preferences.summary(),
+            preferences.native_unit_preferences(),
+        ),
+        Ok(None) => (
+            UiStatus::PreferencesSnapshotMissing,
+            PreferenceSummary::default(),
+            UnitPreferences::default(),
+        ),
+        Err(error) => (
+            preferences_error_status(error),
+            PreferenceSummary::default(),
+            UnitPreferences::default(),
+        ),
     };
     ui.set_preferences_status_key(status);
-    apply_recorded_units(ui, unit_preferences.get());
     ui.set_preference_summary(detail);
+    unit_preferences.load(ui, store, inherited);
 }
 
 fn preferences_error_status(error: PreferencesError) -> UiStatus {
@@ -4405,7 +4446,7 @@ fn render_native_session(
         ui.set_native_capability_age_value("".into());
         ui.set_native_capability_age_singular(false);
     }
-    console::refresh(ui, session);
+    console::refresh(ui, session, now);
     let live_read = session.live_read();
     ui.set_live_result_present(live_read.is_some());
     if let Some(read) = live_read {
@@ -4522,16 +4563,21 @@ fn render_native_session(
             }
         });
         ui.set_custom_pid_result_rows(ModelRc::new(VecModel::from(
-            diagnostic_view::custom_pid_display_rows(read)
+            diagnostic_view::custom_pid_display_rows(read, unit_preferences)
                 .into_iter()
                 .map(|row| CustomPidResultRow {
                     source: row.source.into(),
+                    equivalent_value: row.equivalent_value.into(),
+                    equivalent_unit: row.equivalent_unit.into(),
                     value: row.value.into(),
                     unit: row.unit.into(),
                     payload: row.payload.into(),
                     negative_response: row.negative_response.into(),
                     kind: match row.kind {
                         diagnostic_view::CustomPidDisplayKind::Value => CustomPidResultKind::Value,
+                        diagnostic_view::CustomPidDisplayKind::InvalidMeasurement => {
+                            CustomPidResultKind::InvalidMeasurement
+                        }
                         diagnostic_view::CustomPidDisplayKind::NegativeResponse => {
                             CustomPidResultKind::NegativeResponse
                         }
@@ -5357,7 +5403,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let active_language = Rc::new(Cell::new(active_at_start));
     ui.set_language_status_key(startup_status.unwrap_or(UiStatus::None));
-    let unit_preferences = Rc::new(Cell::new(UnitPreferences::default()));
+    let unit_preferences = Rc::new(display_preferences::State::default());
+    display_preferences::configure(&ui, &preferences_store, &unit_preferences);
     render_preferences(
         &ui,
         preferences_store.as_ref().as_ref(),
@@ -5366,6 +5413,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let core = OBD::new_with_runtime_paths(runtime_paths.clone());
     ui.set_core_status_key(core_status(&core));
+    let dtc_lookup = dtc_lookup::configure(&ui, runtime_paths.clone());
     let state = Rc::new(RefCell::new(PreviewSession::default()));
     let (worker, thread) = DemoWorker::spawn()?;
     // Explicitly close both channels after the event loop, even if the UI
@@ -5442,6 +5490,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "Native desktop migration preview",
             "Language",
         )?;
+        for language in [UiLanguage::PortuguesePortugal, UiLanguage::English] {
+            apply_ui_language(&ui, language).map_err(io::Error::other)?;
+            dtc_lookup::verify_window(&ui, language, &dtc_lookup, &runtime_paths)?;
+        }
         verify_manual_selection(&ui)?;
         verify_protocol_translations(&ui)?;
         vin_view::verify_window(&ui)?;
@@ -6459,6 +6511,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let Some(ui) = weak.upgrade() else {
             return;
         };
+        dtc_lookup.borrow_mut().refresh(&ui, Instant::now());
         let mut scan_changed = false;
         {
             let mut pending = timer_scan.borrow_mut();
@@ -6576,13 +6629,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let age_refresh_due = {
             let session = timer_native.borrow();
             (session.capabilities().is_some()
+                || session.adapter_identity().is_some()
                 || session.live_read().is_some()
                 || session.dtc_read().is_some())
                 && now.saturating_duration_since(last_age_refresh) >= Duration::from_secs(1)
         };
         let scan_age_due = vehicle_scan.borrow().report().updated_at.is_some()
             && now.saturating_duration_since(last_scan_refresh) >= Duration::from_secs(1);
-        if scan_advanced || scan_age_due {
+        let units_changed = timer_unit_preferences.take_changed();
+        if scan_advanced
+            || scan_age_due
+            || (units_changed && vehicle_scan.borrow().report().updated_at.is_some())
+        {
             render_vehicle_scan(
                 &ui,
                 &vehicle_scan.borrow(),
@@ -6592,7 +6650,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
             last_scan_refresh = now;
         }
-        if native_changed || scan_advanced || scan_changed || age_refresh_due {
+        if native_changed || scan_advanced || scan_changed || age_refresh_due || units_changed {
             let session = timer_native.borrow();
             let inventory = timer_inventory.borrow();
             render_native_session(
@@ -6734,6 +6792,51 @@ mod core_boundary_tests {
         let target = ConnectionTarget::test_fixture().expect("synthetic connection target");
 
         (session, state, target)
+    }
+
+    #[test]
+    fn console_recognizes_only_the_exact_adapter_identification_code() {
+        let (mut session, state, target) = new_failure_session();
+        for code in ["ATI", "ati", "aTi"] {
+            assert_eq!(
+                console::route(&session, code),
+                Err(ConsoleGate::Disconnected)
+            );
+        }
+        session.connect(target).unwrap();
+        queue_session_result(&state, DiagnosticResult::Connect(Ok(())));
+        assert!(session.poll());
+        for code in [
+            "ATI ", " ATI", "AT I", "ATI\r", "ATZ", "ATD", "ATI\0", "ＡTI", "ATI\n04",
+        ] {
+            assert!(!console::submit(&mut session, code).unwrap());
+        }
+        assert_eq!(state.borrow().submitted_requests, 1);
+        assert!(console::submit(&mut session, "aTi").unwrap());
+        assert!(!console::submit(&mut session, "ATI").unwrap());
+        assert_eq!(state.borrow().submitted_requests, 2);
+        assert!(matches!(
+            state.borrow().last_request,
+            Some(DiagnosticRequest::ReadAdapterIdentity)
+        ));
+        queue_session_result(
+            &state,
+            DiagnosticResult::AdapterIdentity(Ok(obdium::AdapterIdentity::from_ati_reply(
+                "ATI\rELM327 v1.5",
+            )
+            .unwrap())),
+        );
+        assert!(session.poll());
+        assert_eq!(console::response_code(&session), "ATI");
+        assert_eq!(
+            console::route(&session, "03"),
+            Err(ConsoleGate::ProbeRequired)
+        );
+        assert!(!console::submit(&mut session, "03").unwrap());
+        assert!(console::submit(&mut session, "0100").unwrap());
+        assert_eq!(console::response_code(&session), "");
+        assert!(session.adapter_identity().is_none());
+        assert_eq!(state.borrow().submitted_requests, 3);
     }
 
     #[test]
