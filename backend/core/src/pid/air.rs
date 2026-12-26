@@ -2,12 +2,8 @@ use super::scaling::{
     explicit_maf_maximum, maf_configuration_byte, standard_oxygen_volts, standard_ratio,
 };
 use crate::{
-    isotp::CanId,
-    pid_support::{EcuSource, Pid00Inventory},
-    protocol::{ProtocolSelection, CAN_11_RESPONSE_IDS, CAN_29_RESPONSE_IDS},
     response::PidPayloadError,
     scalar::{Scalar, Unit},
-    vin_transaction::parse_vin_replies as parse_addressed_replies,
     Command, SensorNumber, OBD,
 };
 
@@ -57,7 +53,7 @@ impl OBD {
     }
 
     pub fn maf_air_flow_rate(&mut self) -> Scalar {
-        let Some(bytes) = self.read_addressed_air_data(0x10, b"0110") else {
+        let Some(bytes) = self.read_addressed_pid_data(0x10, b"0110") else {
             return Scalar::no_data();
         };
         Scalar::new(
@@ -80,7 +76,7 @@ impl OBD {
 
     pub fn max_air_flow_rate_from_maf(&mut self) -> Scalar {
         let Some(limit) = self
-            .read_addressed_air_data(0x50, b"0150")
+            .read_addressed_pid_data(0x50, b"0150")
             .and_then(maf_configuration_byte)
             .and_then(explicit_maf_maximum)
         else {
@@ -106,7 +102,7 @@ impl OBD {
             SensorNumber::Sensor7 => (0x1A, b"011A"),
             SensorNumber::Sensor8 => (0x1B, b"011B"),
         };
-        let Some([voltage, trim]) = self.read_addressed_air_data(pid, command) else {
+        let Some([voltage, trim]) = self.read_addressed_pid_data(pid, command) else {
             return (Scalar::no_data(), Scalar::no_data());
         };
         decode_narrowband_oxygen(voltage, trim)
@@ -136,63 +132,16 @@ impl OBD {
             SensorNumber::Sensor7 => (0x2A, b"012A"),
             SensorNumber::Sensor8 => (0x2B, b"012B"),
         };
-        let [a, b, c, d] = self.read_addressed_air_data(pid, command)?;
+        let [a, b, c, d] = self.read_addressed_pid_data(pid, command)?;
         Some((
             standard_ratio(f64::from(u16::from_be_bytes([a, b]))) as f32,
             standard_oxygen_volts(f64::from(u16::from_be_bytes([c, d]))) as f32,
         ))
     }
 
-    fn read_addressed_air_data<const N: usize>(
-        &mut self,
-        pid: u8,
-        command: &[u8; 4],
-    ) -> Option<[u8; N]> {
-        // A send retires the probe. Retain only the evidence for this read.
-        let inventory = self.current_pid00();
-        let protocol = match ProtocolSelection::try_from(self.get_protocol_number()).ok()? {
-            ProtocolSelection::Manual(protocol) => Some(protocol),
-            ProtocolSelection::Automatic => inventory.map(Pid00Inventory::protocol),
-        };
-        let width = match protocol {
-            Some(protocol) => Some(protocol.can_parameters()?.0),
-            None => None,
-        };
-        let sources = inventory.map(|probe| {
-            probe
-                .ecus()
-                .iter()
-                .map(|ecu| ecu.source())
-                .collect::<Vec<_>>()
-        });
-
-        let response = self.query(Command::new_pid(command));
-        // Use the addressed frame. The flattened legacy payload can lose
-        // bytes when measurement data contains the textual ECU identifier.
-        let raw = response.raw_response.as_deref()?;
-        let replies = parse_addressed_replies(raw, width == Some(29)).ok()?;
-        let [reply] = replies.as_slice() else {
-            return None;
-        };
-        let bits = match reply.ecu {
-            CanId::Standard(id) if CAN_11_RESPONSE_IDS.contains(&u32::from(id)) => 11,
-            CanId::Extended(id) if CAN_29_RESPONSE_IDS.contains(&id) => 29,
-            _ => return None,
-        };
-        if width.is_some_and(|expected| expected != bits)
-            || sources.is_some_and(|known| !known.contains(&EcuSource::from(reply.ecu)))
-        {
-            return None;
-        }
-        match reply.payload.as_slice() {
-            [0x41, actual, data @ ..] if *actual == pid => data.try_into().ok(),
-            _ => None,
-        }
-    }
-
     /// Independent MAF A/B readings; unsupported is not a measured zero.
     pub fn read_mass_air_flow_sensor(&mut self) -> (Scalar, Scalar) {
-        let Some([support, b, c, d, e]) = self.read_addressed_air_data(0x66, b"0166") else {
+        let Some([support, b, c, d, e]) = self.read_addressed_pid_data(0x66, b"0166") else {
             return (Scalar::no_data(), Scalar::no_data());
         };
         if support & !0x03 != 0 {
