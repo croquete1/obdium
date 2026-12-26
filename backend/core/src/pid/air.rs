@@ -55,14 +55,14 @@ impl OBD {
     }
 
     pub fn maf_air_flow_rate(&mut self) -> Scalar {
-        self.query(Command::new_pid(b"0110"))
-            .map_checked_pid_data::<2>(&[0x41, 0x10], |bytes| {
-                Scalar::new(
-                    f32::from(u16::from_be_bytes(bytes)) / 100.0,
-                    Unit::GramsPerSecond,
-                    Some(self.unit_preferences),
-                )
-            })
+        let Some(bytes) = self.read_addressed_air_data(0x10, b"0110") else {
+            return Scalar::no_data();
+        };
+        Scalar::new(
+            f32::from(u16::from_be_bytes(bytes)) / 100.0,
+            Unit::GramsPerSecond,
+            Some(self.unit_preferences),
+        )
     } // Mass airflow sensor
 
     pub fn ambient_air_temp(&mut self) -> Scalar {
@@ -99,7 +99,7 @@ impl OBD {
             SensorNumber::Sensor7 => (0x1A, b"011A"),
             SensorNumber::Sensor8 => (0x1B, b"011B"),
         };
-        let Some([voltage, trim]) = self.read_oxygen_bytes(pid, command) else {
+        let Some([voltage, trim]) = self.read_addressed_air_data(pid, command) else {
             return (Scalar::no_data(), Scalar::no_data());
         };
         decode_narrowband_oxygen(voltage, trim)
@@ -129,14 +129,18 @@ impl OBD {
             SensorNumber::Sensor7 => (0x2A, b"012A"),
             SensorNumber::Sensor8 => (0x2B, b"012B"),
         };
-        let [a, b, c, d] = self.read_oxygen_bytes(pid, command)?;
+        let [a, b, c, d] = self.read_addressed_air_data(pid, command)?;
         Some((
             standard_ratio(f64::from(u16::from_be_bytes([a, b]))) as f32,
             standard_oxygen_volts(f64::from(u16::from_be_bytes([c, d]))) as f32,
         ))
     }
 
-    fn read_oxygen_bytes<const N: usize>(&mut self, pid: u8, command: &[u8; 4]) -> Option<[u8; N]> {
+    fn read_addressed_air_data<const N: usize>(
+        &mut self,
+        pid: u8,
+        command: &[u8; 4],
+    ) -> Option<[u8; N]> {
         // A send retires the probe. Retain only the evidence for this read.
         let inventory = self.current_pid00();
         let protocol = match ProtocolSelection::try_from(self.get_protocol_number()).ok()? {
@@ -181,8 +185,7 @@ impl OBD {
 
     /// Independent MAF A/B readings; unsupported is not a measured zero.
     pub fn read_mass_air_flow_sensor(&mut self) -> (Scalar, Scalar) {
-        let response = self.query(Command::new_pid(b"0166"));
-        let Ok([support, b, c, d, e]) = response.checked_pid_data::<5>(&[0x41, 0x66]) else {
+        let Some([support, b, c, d, e]) = self.read_addressed_air_data(0x66, b"0166") else {
             return (Scalar::no_data(), Scalar::no_data());
         };
         if support & !0x03 != 0 {
@@ -225,6 +228,90 @@ fn decode_narrowband_oxygen(voltage: u8, trim: u8) -> (Scalar, Scalar) {
         Scalar::new(f32::from(voltage) / 200.0, Unit::Volts, None),
         trim,
     )
+}
+
+#[cfg(test)]
+fn ordered_air_replay() -> OBD {
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file!());
+    let path = source
+        .ancestors()
+        .nth(4)
+        .unwrap()
+        .join("data/requests.json");
+    let mut obd = OBD::new();
+    obd.start_ordered_replay_from(&path).unwrap();
+    obd
+}
+
+#[cfg(test)]
+mod maf_tests {
+    use super::*;
+
+    #[test]
+    fn maf_ordered_replay_keeps_fractional_samples() {
+        let mut obd = ordered_air_replay();
+        for expected in [44.43, 0.20, 6.46] {
+            let flow = obd.maf_air_flow_rate();
+            assert_eq!((flow.unit, flow.value), (Unit::GramsPerSecond, expected));
+        }
+        assert!(!obd.is_connected());
+    }
+
+    #[test]
+    fn maf_preserves_header_like_octets_padding_and_zero() {
+        let mut obd = OBD::new();
+        let written = obd.attach_scripted_port(&[
+            b"7E8 04 41 10 7E 80\r>",
+            b"18DAF110 04 41 10 00 00 AA AA AA\r>",
+            b"7E8 07 41 66 03 7E 80 00 10\r>",
+        ]);
+        for expected in [323.84, 0.0] {
+            let flow = obd.maf_air_flow_rate();
+            assert_eq!((flow.unit, flow.value), (Unit::GramsPerSecond, expected));
+        }
+        let (a, b) = obd.read_mass_air_flow_sensor();
+        assert_eq!((a.unit, a.value), (Unit::GramsPerSecond, 1012.0));
+        assert_eq!((b.unit, b.value), (Unit::GramsPerSecond, 0.5));
+        assert_eq!(
+            written(),
+            b"ATZ\rATE0\rATL0\rATH1\rATSP0\r0110\r0110\r0166\r"
+        );
+    }
+
+    #[test]
+    fn maf_rejects_unrelated_or_ambiguous_frames() {
+        for raw in [
+            "123 04 41 10 00 64",
+            "7E8 03 41 10 00 64",
+            "7E8 04 41 10 00",
+            "7E8 04 41 0C 00 64",
+            "7E8 04 42 10 00 64",
+            "7E8 04 41 10 00 GG",
+            "7E8 04 41 10 00 64\r7E9 04 41 10 00 65",
+            "7E8 03 7F 01 78",
+            "NO DATA",
+        ] {
+            let mut obd = OBD::new();
+            let reply = format!("{raw}\r>");
+            let written = obd.attach_scripted_port(&[reply.as_bytes()]);
+            assert_eq!(obd.maf_air_flow_rate().unit, Unit::NoData, "{raw}");
+            assert_eq!(written(), b"ATZ\rATE0\rATL0\rATH1\rATSP0\r0110\r");
+        }
+    }
+
+    #[test]
+    fn maf_checks_the_compound_responder_before_applying_the_mask() {
+        let mut obd = OBD::new();
+        let written = obd.attach_scripted_port(&[
+            b"123 07 41 66 03 00 00 00 10\r>",
+            b"7E8 07 41 66 03 00 00 00 10\r7E9 03 7F 01 12\r>",
+        ]);
+        for _ in 0..2 {
+            let (a, b) = obd.read_mass_air_flow_sensor();
+            assert_eq!((a.unit, b.unit), (Unit::NoData, Unit::NoData));
+        }
+        assert_eq!(written(), b"ATZ\rATE0\rATL0\rATH1\rATSP0\r0166\r0166\r");
+    }
 }
 
 #[cfg(test)]
@@ -449,21 +536,9 @@ mod oxygen_reading_tests {
         }
     }
 
-    fn ordered_oxygen_replay() -> OBD {
-        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file!());
-        let path = source
-            .ancestors()
-            .nth(4)
-            .unwrap()
-            .join("data/requests.json");
-        let mut obd = OBD::new();
-        obd.start_ordered_replay_from(&path).unwrap();
-        obd
-    }
-
     #[test]
     fn narrowband_ordered_replay_preserves_voltage_without_trim() {
-        let mut obd = ordered_oxygen_replay();
+        let mut obd = ordered_air_replay();
         for expected in [0.015, 0.74, 0.21] {
             assert_unavailable(obd.read_oxygen_sensor(&SensorNumber::Sensor1), "no data");
             let (voltage, trim) = obd.read_oxygen_sensor(&SensorNumber::Sensor2);
@@ -476,7 +551,7 @@ mod oxygen_reading_tests {
 
     #[test]
     fn wideband_ordered_replay_keeps_fractional_samples_and_absences_separate() {
-        let mut obd = ordered_oxygen_replay();
+        let mut obd = ordered_air_replay();
         for (ab, cd) in [(32842u16, 27633u16), (32881, 27633), (32391, 26993)] {
             let (lambda, volts) = obd.read_oxygen_sensor_abcd(&SensorNumber::Sensor1);
             assert_eq!(
