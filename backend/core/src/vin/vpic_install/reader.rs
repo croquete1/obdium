@@ -7,7 +7,7 @@ use super::{
 };
 use crate::vin::{profile::read_fields, VehicleProfile, VIN};
 use crate::RuntimePaths;
-use std::fs::{self, File, Metadata, OpenOptions};
+use std::fs::{self, Metadata};
 use std::io;
 use std::path::Path;
 
@@ -48,41 +48,9 @@ fn check_cancelled(cancelled: &dyn Fn() -> bool) -> Result<(), VpicLookupError> 
     Ok(())
 }
 
-fn open_database_file(path: &Path) -> Result<File, VpicLookupError> {
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        const FILE_SHARE_READ: u32 = 1;
-        options.share_mode(FILE_SHARE_READ);
-    }
-    options.open(path).map_err(|_| VpicLookupError::Unavailable)
-}
-
 fn require_same_file(path: &Path, original: &Metadata) -> Result<(), VpicLookupError> {
-    let current = fs::symlink_metadata(path).map_err(|_| VpicLookupError::Unavailable)?;
-    if !current.is_file()
-        || original.len() != current.len()
-        || original
-            .modified()
-            .map_err(|_| VpicLookupError::Unavailable)?
-            != current
-                .modified()
-                .map_err(|_| VpicLookupError::Unavailable)?
-    {
+    if !super::file_unchanged(path, original).map_err(|_| VpicLookupError::Unavailable)? {
         return Err(VpicLookupError::UnsafeFiles);
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if original.dev() != current.dev()
-            || original.ino() != current.ino()
-            || original.ctime() != current.ctime()
-            || original.ctime_nsec() != current.ctime_nsec()
-        {
-            return Err(VpicLookupError::UnsafeFiles);
-        }
     }
     require_standalone_database(path).map_err(|_| VpicLookupError::UnsafeFiles)
 }
@@ -115,7 +83,9 @@ pub(super) fn read_verified(
         _ => Unavailable,
     })?;
     require_standalone_database(destination).map_err(|_| UnsafeFiles)?;
-    let mut source = open_database_file(destination)?;
+    let mut source = super::catalogue_options()
+        .open(destination)
+        .map_err(|_| Unavailable)?;
     let original = source.metadata().map_err(|_| Unavailable)?;
     let verified = matches_identity_while(&mut source, expected, cancelled).map_err(|error| {
         if error.kind() == io::ErrorKind::Interrupted {
