@@ -580,6 +580,7 @@ fn chart_plot(samples: &[LiveHistorySample]) -> Option<ChartPlot> {
 }
 
 pub(crate) struct LiveChartSeries {
+    pub observed_at: std::time::Instant,
     pub source: String,
     pub sample_count: String,
     pub sample_singular: bool,
@@ -654,6 +655,7 @@ pub(crate) fn observed_live_chart(
             continue;
         };
         chart_series.push(LiveChartSeries {
+            observed_at: latest.observed_at,
             source: source_text(series.source),
             sample_count: count.to_string(),
             sample_singular: count == 1,

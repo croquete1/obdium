@@ -6,6 +6,7 @@ mod dtc_lookup;
 mod import_dialog;
 mod imported_connection;
 mod monitor;
+mod native_ages;
 mod oem_profiles;
 mod pid_inventory;
 mod ports;
@@ -2268,9 +2269,7 @@ fn set_native_readiness_read(
     let Some(read) = read else {
         ui.set_native_readiness_status_key(ReadinessDisplayStatus::None);
         ui.set_native_readiness_rows(ModelRc::new(VecModel::from(Vec::new())));
-        ui.set_native_readiness_age_present(false);
-        ui.set_native_readiness_age_value("".into());
-        ui.set_native_readiness_age_singular(false);
+        native_ages::readiness(ui, None, now);
         return;
     };
 
@@ -2279,16 +2278,7 @@ fn set_native_readiness_read(
     ui.set_native_readiness_rows(ModelRc::new(VecModel::from(slint_readiness_rows(
         display.rows,
     ))));
-    if let Some(observed_at) = observed_at {
-        let age_seconds = now.saturating_duration_since(observed_at).as_secs();
-        ui.set_native_readiness_age_present(true);
-        ui.set_native_readiness_age_value(age_seconds.to_string().into());
-        ui.set_native_readiness_age_singular(age_seconds == 1);
-    } else {
-        ui.set_native_readiness_age_present(false);
-        ui.set_native_readiness_age_value("".into());
-        ui.set_native_readiness_age_singular(false);
-    }
+    native_ages::readiness(ui, observed_at, now);
 }
 
 fn verify_bundled_readiness_translations(ui: &PreviewWindow) -> Result<(), io::Error> {
@@ -4726,22 +4716,6 @@ struct NativeViewOptions {
     scanning_enabled: bool,
 }
 
-fn render_capability_age(ui: &PreviewWindow, session: &DiagnosticSession, now: Instant) {
-    if let Some(observed_at) = session
-        .capabilities_observed_at()
-        .or_else(|| session.pid_inventory().map(|(_, at)| at))
-    {
-        let age_seconds = now.saturating_duration_since(observed_at).as_secs();
-        ui.set_native_capability_age_present(true);
-        ui.set_native_capability_age_value(age_seconds.to_string().into());
-        ui.set_native_capability_age_singular(age_seconds == 1);
-    } else {
-        ui.set_native_capability_age_present(false);
-        ui.set_native_capability_age_value("".into());
-        ui.set_native_capability_age_singular(false);
-    }
-}
-
 fn render_native_session(
     ui: &PreviewWindow,
     session: &DiagnosticSession,
@@ -4781,7 +4755,7 @@ fn render_native_session(
         capability_rows,
     ))));
     pid_inventory::render(ui, session);
-    render_capability_age(ui, session, now);
+    native_ages::refresh(ui, session, now);
     console::refresh(ui, session, now);
     let live_read = session.live_read();
     ui.set_live_result_present(live_read.is_some());
@@ -4794,16 +4768,6 @@ fn render_native_session(
     } else {
         ui.set_live_result_pid_index(-1);
         ui.set_live_result_rows(ModelRc::new(VecModel::from(Vec::new())));
-    }
-    if let Some(observed_at) = session.live_observed_at() {
-        let age_seconds = now.saturating_duration_since(observed_at).as_secs();
-        ui.set_live_age_present(true);
-        ui.set_live_age_value(age_seconds.to_string().into());
-        ui.set_live_age_singular(age_seconds == 1);
-    } else {
-        ui.set_live_age_present(false);
-        ui.set_live_age_value("".into());
-        ui.set_live_age_singular(false);
     }
     let selected_pid = ui.get_live_index().checked_sub(1).and_then(|index| {
         session
@@ -4829,51 +4793,15 @@ fn render_native_session(
     });
     ui.set_live_chart_capacity_reached(chart.capacity_reached);
     ui.set_live_chart_conversion_failed(chart.conversion_failed);
-    ui.set_live_trends(ModelRc::new(VecModel::from(
-        chart
-            .series
-            .into_iter()
-            .map(|series| {
-                let [tick_top, tick_middle, tick_bottom] = series.ticks;
-                LiveTrend {
-                    source: series.source.into(),
-                    sample_count: series.sample_count.into(),
-                    sample_singular: series.sample_singular,
-                    minimum: series.minimum.into(),
-                    maximum: series.maximum.into(),
-                    latest: series.latest.into(),
-                    unit: series.unit.into(),
-                    age_seconds: series.age_seconds.into(),
-                    age_singular: series.age_singular,
-                    commands: series.commands.into(),
-                    tick_top: tick_top.into(),
-                    tick_middle: tick_middle.into(),
-                    tick_bottom: tick_bottom.into(),
-                }
-            })
-            .collect::<Vec<_>>(),
-    )));
+    ui.set_live_trends(native_ages::trends(chart.series));
     if let Some(read) = session.dtc_read() {
         ui.set_native_dtc_result_present(true);
         ui.set_native_dtc_service_index(diagnostic_view::dtc_service_index(read.service));
         ui.set_native_dtc_rows(ModelRc::new(VecModel::from(slint_dtc_rows(read))));
-        if let Some(observed_at) = session.dtc_observed_at() {
-            let age_seconds = now.saturating_duration_since(observed_at).as_secs();
-            ui.set_native_dtc_age_present(true);
-            ui.set_native_dtc_age_value(age_seconds.to_string().into());
-            ui.set_native_dtc_age_singular(age_seconds == 1);
-        } else {
-            ui.set_native_dtc_age_present(false);
-            ui.set_native_dtc_age_value("".into());
-            ui.set_native_dtc_age_singular(false);
-        }
     } else {
         ui.set_native_dtc_result_present(false);
         ui.set_native_dtc_service_index(-1);
         ui.set_native_dtc_rows(ModelRc::new(VecModel::from(Vec::new())));
-        ui.set_native_dtc_age_present(false);
-        ui.set_native_dtc_age_value("".into());
-        ui.set_native_dtc_age_singular(false);
     }
     set_native_readiness_read(
         ui,
@@ -4933,16 +4861,6 @@ fn render_native_session(
         ui.set_custom_pid_result_data_length("".into());
         ui.set_custom_pid_result_rows(ModelRc::new(VecModel::from(Vec::new())));
     }
-    if let Some(observed_at) = session.custom_pid_observed_at() {
-        let age_seconds = now.saturating_duration_since(observed_at).as_secs();
-        ui.set_custom_pid_age_present(true);
-        ui.set_custom_pid_age_value(age_seconds.to_string().into());
-        ui.set_custom_pid_age_singular(age_seconds == 1);
-    } else {
-        ui.set_custom_pid_age_present(false);
-        ui.set_custom_pid_age_value("".into());
-        ui.set_custom_pid_age_singular(false);
-    }
     let vin_read = session.vin_read();
     ui.set_vin_result_present(vin_read.is_some());
     ui.set_vin_no_data(vin_read.is_some_and(|read| read.status() == VinReadStatus::NoData));
@@ -4981,12 +4899,6 @@ fn render_native_session(
     ui.set_vin_unsupported_sources(vin_sources(
         vin_read.map_or(&[], |read| read.unsupported_sources()),
     ));
-    if let Some(observed_at) = session.vin_observed_at() {
-        let age_seconds = now.saturating_duration_since(observed_at).as_secs();
-        ui.set_vin_age_value(age_seconds.to_string().into());
-    } else {
-        ui.set_vin_age_value("".into());
-    }
     ui.set_connection_ready(has_target && session.can_connect() && !demo_active);
     ui.set_probe_available(session.can_probe());
     ui.set_live_selection_available(
@@ -7029,21 +6941,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             *cache_rows.borrow_mut() =
                 remember_capabilities(&vehicle_scan.borrow(), package, &cache_path);
         }
-        let age_refresh_due = {
-            let session = timer_native.borrow();
-            // Age-only updates leave the selected inventory page and keyboard focus intact.
-            if session.pid_inventory().is_some()
-                && now.saturating_duration_since(last_age_refresh) >= Duration::from_secs(1)
-            {
-                render_capability_age(&ui, &session, now);
-                last_age_refresh = now;
-            }
-            (session.capabilities().is_some()
-                || session.adapter_identity().is_some()
-                || session.live_read().is_some()
-                || session.dtc_read().is_some())
-                && now.saturating_duration_since(last_age_refresh) >= Duration::from_secs(1)
-        };
         let scan_age_due = vehicle_scan.borrow().report().updated_at.is_some()
             && now.saturating_duration_since(last_scan_refresh) >= Duration::from_secs(1);
         let units_changed = timer_unit_preferences.take_changed();
@@ -7060,20 +6957,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
             last_scan_refresh = now;
         }
-        if native_changed || scan_advanced || scan_changed || age_refresh_due || units_changed {
-            let session = timer_native.borrow();
-            let inventory = timer_inventory.borrow();
-            render_native_session(
-                &ui,
-                &session,
-                timer_prepared.borrow().is_some(),
-                ui.get_demo_active(),
-                native_view_options(&inventory, timer_scan.borrow().is_some(), !smoke),
-                timer_unit_preferences.get(),
-            );
-            last_age_refresh = now;
-        }
-        if timer_native.borrow().close_ready() && slint::quit_event_loop().is_err() {
+        let session = timer_native.borrow();
+        native_ages::tick(
+            &ui,
+            &session,
+            now,
+            &mut last_age_refresh,
+            native_changed || scan_advanced || scan_changed || units_changed,
+            || {
+                let inventory = timer_inventory.borrow();
+                render_native_session(
+                    &ui,
+                    &session,
+                    timer_prepared.borrow().is_some(),
+                    ui.get_demo_active(),
+                    native_view_options(&inventory, timer_scan.borrow().is_some(), !smoke),
+                    timer_unit_preferences.get(),
+                );
+            },
+        );
+        if session.close_ready() && slint::quit_event_loop().is_err() {
             show_native_notice(&ui, UiStatus::NativeShutdownRetrying);
         }
     });
@@ -7133,6 +7036,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(all(test, feature = "test-support"))]
 mod core_boundary_tests {
+    mod ages;
+
     use super::*;
     use crate::session::Observation;
     use obdium::adapter_discovery::ConnectionTarget;
