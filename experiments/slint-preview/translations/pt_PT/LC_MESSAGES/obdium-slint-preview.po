@@ -3151,3 +3151,18 @@ msgstr "Zâmbia"
 
 msgid "ZIMBABWE"
 msgstr "Zimbabué"
+
+msgid "Open legacy preferences"
+msgstr "Abrir preferências da versão anterior"
+
+msgid "Open a request recording"
+msgstr "Abrir uma gravação de pedidos"
+
+msgid "Choose an OEM profile folder"
+msgstr "Escolher uma pasta de perfis OEM"
+
+msgid "No folder selected."
+msgstr "Nenhuma pasta selecionada."
+
+msgid "If the dialog did not open, check your system’s file chooser."
+msgstr "Se a janela não abriu, verifique o seletor de ficheiros do sistema."

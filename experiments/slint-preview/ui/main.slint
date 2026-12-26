@@ -95,6 +95,7 @@ struct CustomPidResultRow {
     kind: CustomPidResultKind,
 }
 
+export enum ImportPicker { none, preferences, recording, profiles }
 export enum ReportStatus { idle, choosing, saved, cancelled, expired, invalid, occupied, failed, unverified }
 
 export enum DtcResultKind {
@@ -675,6 +676,19 @@ export component PreviewWindow inherits Window {
         : root.unit-status == UnitStatus.saved ? @tr("Units saved on this computer.")
         : "";
     callback save-units();
+    in property <ImportPicker> empty-import: ImportPicker.none;
+    out property <string> import-notice: root.empty-import == ImportPicker.none ? ""
+        : root.missing-selection(root.empty-import == ImportPicker.profiles);
+    public pure function import-title(picker: ImportPicker) -> string {
+        if picker == ImportPicker.preferences { return @tr("Open legacy preferences"); }
+        if picker == ImportPicker.recording { return @tr("Open a request recording"); }
+        if picker == ImportPicker.profiles { return @tr("Choose an OEM profile folder"); }
+        return "";
+    }
+    pure function missing-selection(folder: bool) -> string {
+        return (folder ? @tr("No folder selected.") : @tr("No file selected.")) + " "
+            + @tr("If the dialog did not open, check your system’s file chooser.");
+    }
     in property <bool> preferences-import-available: false;
     in property <bool> preferences-backup-available: false;
     in property <UiStatus> preferences-status-key: UiStatus.preferences-storage-unavailable;
@@ -2315,7 +2329,7 @@ export component PreviewWindow inherits Window {
     pure function report-status-text(status: ReportStatus) -> string {
         if status == ReportStatus.choosing { return @tr("Choose a new JSON file within five minutes. Existing files are preserved."); }
         if status == ReportStatus.saved { return @tr("JSON file saved."); }
-        if status == ReportStatus.cancelled { return @tr("No file selected."); }
+        if status == ReportStatus.cancelled { return root.missing-selection(false); }
         if status == ReportStatus.expired { return @tr("The reading is unavailable or the five-minute limit expired. No file was saved."); }
         if status == ReportStatus.invalid { return @tr("Choose a local file ending in .json."); }
         if status == ReportStatus.occupied { return @tr("This file already exists. Choose another name."); }
@@ -3562,6 +3576,11 @@ export component PreviewWindow inherits Window {
                             accessible-label: self.text;
                             clicked => { root.import-recording(); }
                         }
+                        if root.empty-import == ImportPicker.recording : WorkbenchAlert {
+                            text: root.import-notice;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                        }
                         if root.recording-summary-present : Button {
                             preferred-height: WorkbenchTheme.control-height;
                             text: @tr("Close recording");
@@ -3846,6 +3865,11 @@ export component PreviewWindow inherits Window {
                             accessible-label: self.text;
                             clicked => { root.apply-oem-profiles(); }
                         }
+                        if root.empty-import == ImportPicker.profiles : WorkbenchAlert {
+                            text: root.import-notice;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                        }
                         Text {
                             text: root.oem-status-text(root.oem-status-key);
                             wrap: word-wrap;
@@ -3995,6 +4019,11 @@ export component PreviewWindow inherits Window {
                             accessible-role: button;
                             accessible-label: self.text;
                             clicked => { root.import-preferences(); }
+                        }
+                        if root.empty-import == ImportPicker.preferences : WorkbenchAlert {
+                            text: root.import-notice;
+                            accessible-role: text;
+                            accessible-label: self.text;
                         }
                         WorkbenchAlert {
                             text: @tr("Restoring replaces the current preference snapshot.");

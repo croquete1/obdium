@@ -3,6 +3,7 @@ mod console;
 mod diagnostic_view;
 mod display_preferences;
 mod dtc_lookup;
+mod import_dialog;
 mod imported_connection;
 mod monitor;
 mod oem_profiles;
@@ -5925,10 +5926,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ui.set_preference_summary(PreferenceSummary::default());
             return;
         };
-        let selected_file = rfd::FileDialog::new()
-            .add_filter(ui.get_preferences_filter_label().as_str(), &["json"])
-            .pick_file();
-        let Some(path) = selected_file else {
+        let Some(path) = import_dialog::pick(&ui, ImportPicker::Preferences) else {
             return;
         };
         match store.import_file(&path) {
@@ -5956,6 +5954,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ui.set_preference_summary(PreferenceSummary::default());
             return;
         };
+        if ui.get_empty_import() == ImportPicker::Preferences {
+            ui.set_empty_import(ImportPicker::None);
+        }
         match store.restore_backup() {
             Ok(_) => render_preferences(&ui, Some(store), true, &callback_unit_preferences),
             Err(error) => {
@@ -5973,6 +5974,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         closing_replay.borrow_mut().take();
         clear_entries.borrow_mut().take();
         if let Some(ui) = weak.upgrade() {
+            import_dialog::clear_recording_notice(&ui);
             render_oem_report(&ui, OemStatus::None, None);
             ui.set_recording_replay_available(false);
             ui.set_recording_replay_pending(false);
@@ -5999,10 +6001,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         {
             return;
         }
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter(ui.get_recording_filter_label().as_str(), &["json", "jsonl"])
-            .pick_file()
-        else {
+        let Some(path) = import_dialog::pick(&ui, ImportPicker::Recording) else {
             return;
         };
 
@@ -6141,6 +6140,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if smoke {
         verify_restore_confirmation(&ui)?;
+        import_dialog::verify_window(&ui)?;
         let entries: Vec<recording::RecordingEntry> = serde_json::from_str(
             r#"[{"request":"020200","request_type":"Arbitrary","response":"7E8 05 42 02 00 03 00\r7E9 03 7F 02 78"},{"request":"0600","request_type":"Arbitrary","response":"NO DATA"}]"#,
         )?;
@@ -6309,7 +6309,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let Some(entries) = recording_entries.borrow().clone() else {
             return;
         };
-        let Some(folder) = rfd::FileDialog::new().pick_folder() else {
+        let Some(folder) = import_dialog::pick(&ui, ImportPicker::Profiles) else {
             return;
         };
         // The native folder picker can run a nested event loop.
