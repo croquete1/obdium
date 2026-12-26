@@ -56,7 +56,7 @@ pub(super) fn route(session: &DiagnosticSession, code: &str) -> Result<Query, Co
         Ok(query)
     } else if !session.has_current_probe() {
         Err(ConsoleGate::ProbeRequired)
-    } else if !matches!(query, Query::Live(_))
+    } else if !matches!(query, Query::Live(_) | Query::Readiness)
         && session
             .capabilities()
             .is_some_and(|snapshot| snapshot.protocol.can_parameters().is_none())

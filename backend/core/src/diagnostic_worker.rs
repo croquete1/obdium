@@ -100,6 +100,12 @@ impl CapabilitySnapshot {
                 .any(|ecu| ecu.support(pid.number()) == PidSupport::ReportedSupported)
     }
 
+    pub fn supports_readiness(&self) -> bool {
+        self.ecus
+            .iter()
+            .any(|ecu| ecu.support(0x01) == PidSupport::ReportedSupported)
+    }
+
     /// Reported PID support, not permission to dispatch or proof of liveness.
     pub fn reported_support(&self, source: EcuSource, pid: LivePid) -> PidSupport {
         self.reported_pid_support(source, pid.number())
@@ -201,9 +207,9 @@ impl DiagnosticWorker {
                 DiagnosticRequest::ReadDtcs(service) => {
                     DiagnosticResult::Dtcs(adapter.read_can_dtcs(service))
                 }
-                DiagnosticRequest::ReadReadiness => {
-                    DiagnosticResult::Readiness(adapter.read_can_readiness())
-                }
+                DiagnosticRequest::ReadReadiness => DiagnosticResult::Readiness(
+                    adapter.read_readiness_while(|| Instant::now() < deadline),
+                ),
                 DiagnosticRequest::ReadVin => DiagnosticResult::Vin(adapter.read_can_vin()),
                 DiagnosticRequest::ReadCustomPid(definition) => {
                     DiagnosticResult::CustomPid(adapter.read_can_custom_pid(&definition))

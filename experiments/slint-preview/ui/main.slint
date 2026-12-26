@@ -1465,7 +1465,7 @@ export component PreviewWindow inherits Window {
             return @tr("PID 00 · Protocol {} · {}", row.protocol-number, root.protocol-label(row.protocol-number));
         }
         if (row.kind == CapabilityDetailKind.unsupported-protocol) {
-            return @tr("DTCs, readiness, VIN and custom PIDs require classic CAN.");
+            return @tr("DTCs, VIN and custom PIDs require classic CAN.");
         }
         if (row.kind == CapabilityDetailKind.ecu-support) {
             return @tr("{}: {} — {}", root.source-text(row.source), capability-pid-name-text(row.pid), capability-support-text(row.status));

@@ -45,6 +45,25 @@ pub(crate) fn parse_probed_can_replies<E>(
     Ok(replies)
 }
 
+/// Check every source against the current PID-specific probe before
+/// interpreting any payload, including negative responses.
+pub(crate) fn parse_probed_legacy_replies<E>(
+    protocol: ObdProtocol,
+    raw: &str,
+    expected: &[EcuSource],
+    framing_error: impl FnOnce(crate::protocol::ProtocolError) -> E,
+    unexpected_source: impl FnOnce(EcuSource) -> E,
+) -> Result<Vec<crate::protocol::LegacyReply>, E> {
+    let replies = crate::protocol::parse_legacy_replies(protocol, raw).map_err(framing_error)?;
+    for reply in &replies {
+        let source = EcuSource::Legacy(reply.source);
+        if !expected.contains(&source) {
+            return Err(unexpected_source(source));
+        }
+    }
+    Ok(replies)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PidSupport {

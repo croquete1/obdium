@@ -853,8 +853,8 @@ msgstr "Protocolo pedido · {}"
 msgid "PID 00 · Protocol {} · {}"
 msgstr "PID 00 · Protocolo {} · {}"
 
-msgid "DTCs, readiness, VIN and custom PIDs require classic CAN."
-msgstr "A leitura de DTC, prontidão, VIN e PID personalizados requer CAN clássico."
+msgid "DTCs, VIN and custom PIDs require classic CAN."
+msgstr "A leitura de DTC, VIN e PID personalizados requer CAN clássico."
 
 msgid "{}: {} — {}"
 msgstr "{}: {} — {}"
