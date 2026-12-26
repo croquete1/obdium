@@ -199,10 +199,13 @@ export async function trackGraph(graphId, name, unit) {
   if (window.charts && !Object.hasOwn(window.charts, graphId)) return;
   graphSelections.set(graphId, { name, unit });
   const ticket = activeTrackers.begin(graphId);
+  const sessionId = dtcSession.activeSessionId();
+  const isCurrent = () => ticket.isCurrent() && window.connected && sessionId !== null &&
+    sessionId === dtcSession.activeSessionId();
   let graph;
   try {
     graph = Chart.getChart(graphId);
-    if (!graph || !window.connected) {
+    if (!graph || !isCurrent()) {
       ticket.stop();
       return;
     }
@@ -227,9 +230,8 @@ export async function trackGraph(graphId, name, unit) {
   const myName = name.trim().toUpperCase();
 
   const listener = (event) => {
-    if (!ticket.isCurrent()) return;
     const payload = event?.payload;
-    if (typeof payload?.name !== "string") return;
+    if (!isCurrent() || payload?.sessionId !== sessionId || typeof payload.name !== "string") return;
     if (payload.name.trim().toUpperCase() === myName) {
       sampler.push(payload);
     }
@@ -240,9 +242,10 @@ export async function trackGraph(graphId, name, unit) {
     unlisten = await listen("update-graphs", listener);
   } catch (error) {
     console.error("Graph listener registration failed", error);
-    if (ticket.isCurrent()) window.disableGraph(graphId);
+    if (isCurrent()) window.disableGraph(graphId);
     return;
   }
+  if (!isCurrent()) ticket.stop();
   if (!ticket.attach(unlisten)) return;
 
   function drawSample() {
@@ -276,7 +279,10 @@ export async function trackGraph(graphId, name, unit) {
   }
 
   const intervalId = setInterval(() => {
-    if (!ticket.isCurrent()) return;
+    if (!isCurrent()) {
+      ticket.stop();
+      return;
+    }
     try {
       if (!graph.config?.options) {
         window.disableGraph(graphId);
@@ -358,6 +364,8 @@ export function listenExpandPID(pidGroup) {
 
   row.addEventListener("click", () => {
     const expanded = row.classList.contains("expanded");
+    const toggle = row.querySelector("button[aria-expanded]");
+    if (toggle) toggle.setAttribute("aria-expanded", String(!expanded));
 
     if (expanded) {
       details.style.height = details.scrollHeight + "px";

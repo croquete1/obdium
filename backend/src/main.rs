@@ -13,14 +13,13 @@ use obdium::{
     vin::{prepare_vpic_database, VpicPreparation, APP_DATA_DIR},
     RuntimePaths, OBD,
 };
-use stats::start_live_polling;
 
 use std::{
     io::Error,
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
+        Arc,
     },
     time::Duration,
 };
@@ -67,10 +66,6 @@ fn try_load_vpic_database(
         },
     );
     result.map(|_| ())
-}
-
-fn track_data(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
-    start_live_polling(window, obd);
 }
 
 fn connect_obd(
