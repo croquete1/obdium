@@ -1,10 +1,10 @@
-# F22.08 · Arranque offline em Linux
+# F22.08 · Arranque em Linux e Windows
 
 [English](README.md) · [#416](https://github.com/croquete1/obdium/issues/416) · [ADR-001](../../docs/decisions/ADR-001-slint-migration.md)
 
-Em 26 de dezembro de 2026, com a base vPIC já instalada, a mediana até abrir as Definições foi de 164 ms no Slint e 1 177 ms no Tauri. Os resultados dizem respeito a este ambiente virtual, com um ecrã X11 privado, sem rede nem adaptadores. A comparação no Windows e a medição da atualização de gráficos continuam em aberto.
+Em Linux, a 26 de dezembro de 2026, com a base vPIC já instalada, a mediana até abrir as Definições foi de 164 ms no Slint e 1 177 ms no Tauri. Os resultados dizem respeito a este ambiente virtual, com um ecrã X11 privado, sem rede nem adaptadores. O [ensaio em Windows](#windows) foi realizado num executor diferente. As medições da atualização dos gráficos com as mesmas amostras continuam em aberto.
 
-## Resultados
+## Resultados em Linux
 
 Cada célula mostra a mediana de cinco execuções e o intervalo entre o mínimo e o máximo.
 
@@ -17,7 +17,7 @@ Cada célula mostra a mediana de cinco execuções e o intervalo entre o mínimo
 
 Cada execução começa com uma pasta de utilizador descartável. O perfil preparado contém apenas a base vPIC verificada. O Tauri instala automaticamente a base num perfil vazio e verifica o ficheiro se já existir. O Slint espera por uma ação do utilizador. Esta diferença faz parte do custo inicial de CPU. A preparação do perfil, a verificação externa dos ficheiros e o encerramento ficam fora da medição. As caches do sistema podem estar quentes.
 
-## O que se mede
+## O que se mede em Linux
 
 - **Janela** conta o tempo desde o lançamento do processo até o X11 mostrar uma janela OBDium visível desse processo. A pesquisa é feita a cada 25 ms, acrescidos do tempo de consulta.
 - **Definições** conta o tempo desde o mesmo início até confirmar o efeito de uma única ativação pelo AT-SPI. O seletor de idioma do Slint ou o botão de exportação de preferências do Tauri tem de ficar visível e disponível. O ensaio não exporta dados. As duas árvores de acessibilidade têm custos de leitura diferentes.
@@ -26,7 +26,7 @@ Cada execução começa com uma pasta de utilizador descartável. O perfil prepa
 
 As 20 execuções tiveram êxito, sem recuperação de leituras AT-SPI. A primeira amostra ficou entre 15,0008 e 15,0017 s e o intervalo seguinte entre 4,9992 e 5,0001 s. Uma alteração do conjunto de processos entre as amostras invalida a medição. O identificador do processo é combinado com a hora de arranque no núcleo do sistema.
 
-## Reprodução
+## Repetir em Linux
 
 Identidades da árvore, dos executáveis e da imagem local de teste. Os resumos dos executáveis são SHA-256.
 
@@ -66,3 +66,33 @@ docker run --pull=never --rm --init --network none --read-only \
 ~~~
 
 Usar a linha JSON apenas se o processo terminar com código zero. Nas rondas 1, 3 e 5, correr primeiro Tauri e depois Slint com a base preparada, seguidos de Slint e Tauri com o perfil vazio. Nas rondas 2 e 4, inverter a ordem dos perfis, mantendo a ordem das aplicações por posição. Guardar os desvios e investigar qualquer recusa antes de iniciar uma nova série. Os testes determinísticos correm com `python3 -B -m unittest discover -s scripts/tests -p 'test_slint_startup_linux.py'`.
+
+## Windows
+
+Em [12 arranques](https://github.com/croquete1/obdium/actions/runs/51939786226/job/160587570334) da [mesma revisão](https://github.com/croquete1/obdium/commit/babfde80a31fd0c836c84aa7c7dc236d85322ffc), a janela do Tauri apareceu primeiro e o Slint permitiu usar as Definições mais cedo nos cinco pares preparados. O tempo até se ver uma janela, por si só, seria insuficiente para comparar a primeira interação.
+
+| Medição | Slint | Tauri |
+| --- | --- | --- |
+| Janela identificada (ms) | 99,22 (84,35–106,89) | 54,68 (38,26–70,76) |
+| Definições (ms) | 127,15 (123,80–134,14) | 846,83 (834,79–875,64) |
+| CPU inicial (s) | 0,1250 (0,1094–0,1562) | 3,3906 (3,2500–3,4688) |
+| Memória residente (MiB) | 51,58 (51,56–51,64) | 334,41 (331,90–334,96) |
+| Memória privada (MiB) | 18,56 (18,50–18,61) | 113,15 (111,63–113,55) |
+| CPU em repouso (% de um núcleo) | 0,000 (0,000–0,626) | 0,000 (0,000–0,314) |
+
+Cada célula indica a mediana de cinco execuções e os extremos observados. O ensaio alternou a ordem das duas aplicações no mesmo perfil descartável. O primeiro par ficou separado. O Slint iniciou sem instalar o catálogo e abriu as Definições em 477,58 ms. O Tauri preparou automaticamente o vPIC e chegou às Definições em 8 059,67 ms. Nesse par, as leituras foram aos 45 e 50 s. Os cinco pares seguintes partiram do catálogo instalado e verificado. O estado das caches do sistema não foi reposto.
+
+O relógio começa antes da criação do processo. O observador identifica a janela pelo título e pelo processo. Ativa as Definições uma vez por UI Automation e confirma a presença do seletor de idioma no Slint ou do botão de exportação de preferências no Tauri. Não ativa a exportação.
+
+O ensaio soma o [tempo de CPU](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.totalprocessortime?view=netframework-4.8.1) aos 15 s e observa a diferença durante os cinco segundos seguintes. A mediana em repouso ficou abaixo da resolução do contador em ambas as aplicações. Aos 20 s soma os [conjuntos de trabalho](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.workingset64?view=netframework-4.8.1) e a [memória privada](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.privatememorysize64?view=netframework-4.8.1) dos processos. O primeiro total pode contar páginas partilhadas mais de uma vez. Foram observados dois processos no Slint e sete no Tauri, incluindo seis processos WebView2.
+
+### Repetir no Windows
+
+Usar a opção `windows_startup` na execução manual de [CI](../../.github/workflows/ci.yml) numa revisão revista do repositório de desenvolvimento. Usar apenas um executor Windows descartável alojado pelo GitHub. [slint_startup_windows.ps1](slint_startup_windows.ps1) recusa um perfil preexistente. O fluxo valida os contadores, compila os dois executáveis em modo de distribuição com dependências fixadas, verifica as cópias e usa `CreateNoWindow`. Uma consola separada fica fora do ensaio. A rede do executor não foi isolada. Este ensaio não estabelece o arranque offline do Windows.
+
+Aceitar a série apenas se a tarefa terminar com êxito e produzir as 12 linhas `OBDIUM_STARTUP` pela ordem prevista. Confirmar a revisão, os executáveis, os processos auxiliares, os intervalos, o catálogo e o encerramento. Os testes dos contadores podem correr separadamente com `pwsh -NoProfile -File scripts/tests/test-slint-windows-metrics.ps1` a partir da raiz.
+
+Resumos SHA-256 dos executáveis medidos em [babfde80](https://github.com/croquete1/obdium/commit/babfde80a31fd0c836c84aa7c7dc236d85322ffc)
+
+- Slint `f6dc26932a8e5e428698dbcb81906dbe36962fc3b3a459eaf48842808217dcd8`
+- Tauri `9e5478c2eeffe3ab289473f69c1d91672d7214dd254a32c60a0e714bc6c1a286`
