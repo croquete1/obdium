@@ -11,15 +11,6 @@ msgstr "OBDium | pré-visualização Slint"
 msgid "Unavailable"
 msgstr "Indisponível"
 
-msgid "Core: not initialized"
-msgstr "Núcleo: não inicializado"
-
-msgid "Preference migration is unavailable"
-msgstr "Migração de preferências indisponível"
-
-msgid "Native session: disconnected"
-msgstr "Sessão nativa: desligada"
-
 msgid "Serial ports not scanned"
 msgstr "Portas série ainda não pesquisadas"
 
@@ -215,9 +206,6 @@ msgstr "A carregar a gravação selecionada em modo offline"
 msgid "Recording loaded for offline replay"
 msgstr "Gravação carregada para reprodução offline"
 
-msgid "Recording loaded for offline replay. The incomplete final entry was skipped."
-msgstr "Gravação carregada para reprodução offline. O último registo estava incompleto e foi ignorado."
-
 msgid "The recording exceeds the 16 MiB import limit"
 msgstr "A gravação excede o limite de importação de 16 MiB"
 
@@ -292,9 +280,6 @@ msgstr "O adaptador não conseguiu estabelecer um protocolo nesta gravação (UN
 
 msgid "Offline replay worker is unavailable"
 msgstr "Serviço de reprodução offline indisponível"
-
-msgid "JSON preferences"
-msgstr "Preferências em JSON"
 
 
 msgid "Entries"

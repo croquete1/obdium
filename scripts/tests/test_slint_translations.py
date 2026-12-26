@@ -3,6 +3,7 @@ import ast
 import re
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -15,7 +16,18 @@ TRANSLATED_STRING = re.compile(r'@tr\(\s*"((?:[^"\\]|\\.)*)"\s*[,)]')
 
 
 def quoted_value(value: str) -> str:
-    return ast.literal_eval(value)
+    decoded = ast.literal_eval(value)
+    if not isinstance(decoded, str):
+        raise ValueError(f"Expected a quoted string, got {value!r}")
+    return decoded
+
+
+def translation_keys(root: Path) -> set[str]:
+    return {
+        quoted_value(f'"{match}"')
+        for component in root.rglob("*.slint")
+        for match in TRANSLATED_STRING.findall(component.read_text(encoding="utf-8"))
+    }
 
 
 def read_catalog(path: Path) -> dict[str, str]:
@@ -25,8 +37,13 @@ def read_catalog(path: Path) -> dict[str, str]:
     field: str | None = None
 
     def store_entry() -> None:
-        if message_id is not None and message is not None:
-            entries[message_id] = message
+        if message_id is None:
+            return
+        if message is None:
+            raise ValueError(f"{path}: missing msgstr for {message_id!r}")
+        if message_id in entries:
+            raise ValueError(f"{path}: duplicate msgid {message_id!r}")
+        entries[message_id] = message
 
     for line in path.read_text(encoding="utf-8").splitlines():
         if line.startswith("msgid "):
@@ -35,14 +52,20 @@ def read_catalog(path: Path) -> dict[str, str]:
             message = None
             field = "msgid"
         elif line.startswith("msgstr "):
+            if message_id is None or message is not None:
+                raise ValueError(f"{path}: unexpected msgstr for {message_id!r}")
             message = quoted_value(line.removeprefix("msgstr "))
             field = "msgstr"
         elif line.startswith('"') and field == "msgid":
             message_id = (message_id or "") + quoted_value(line)
         elif line.startswith('"') and field == "msgstr":
             message = (message or "") + quoted_value(line)
-        else:
+        elif not line.strip() or line.startswith("#"):
             field = None
+        else:
+            # This catalogue uses plain singular messages. Extend the reader
+            # before adding contexts or plurals so they cannot be silently lost.
+            raise ValueError(f"{path}: unsupported PO content {line!r}")
 
     store_entry()
     return entries
@@ -85,20 +108,64 @@ class SlintTranslationTests(unittest.TestCase):
         sample = '@tr("Unexpected ECU {}; response rejected.", source)'
         self.assertEqual(TRANSLATED_STRING.findall(sample), ["Unexpected ECU {}; response rejected."])
 
+    def test_repeated_or_incomplete_messages_are_never_silently_replaced(self):
+        first = 'msgid "JSON preferences"\nmsgstr "Preferências em JSON"\n'
+        invalid_messages = (
+            first + first,
+            first + 'msgid "JSON "\n"preferences"\nmsgstr "Outra tradução"\n',
+            first + 'msgid "Missing translation"\n',
+            'msgid "Missing translation"\n' + first,
+            first + 'msgstr "Outra tradução"\n',
+            'msgstr "Sem chave"\n' + first,
+            first + '\n"orphaned text"\n',
+            'msgctxt "unsupported context"\n' + first,
+            'msgid 123\nmsgstr "Sem aspas"\n',
+            'msgid "Open"\nmsgstr 42\n',
+        )
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "messages.po"
+            for text in invalid_messages:
+                with self.subTest(catalog=text):
+                    path.write_text(text, encoding="utf-8")
+                    with self.assertRaises(ValueError):
+                        read_catalog(path)
+
+    def test_catalog_accepts_multiline_keys_text_and_escaped_quotes(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "messages.po"
+            path.write_text(
+                'msgid ""\nmsgstr ""\n"Language: pt_PT\\n"\n\n'
+                'msgid "Open "\n"\\"{}\\""\nmsgstr "Abrir "\n"\\"{}\\""\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                read_catalog(path),
+                {"": "Language: pt_PT\n", 'Open "{}"': 'Abrir "{}"'},
+            )
+
+    def test_translation_keys_include_nested_components_and_shared_labels(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "main.slint").write_text('@tr("Open")', encoding="utf-8")
+            controls = root / "controls"
+            controls.mkdir()
+            (controls / "row.slint").write_text(
+                '@tr("Open")\n@tr("Entry {}", row.entry)', encoding="utf-8",
+            )
+            self.assertEqual(translation_keys(root), {"Open", "Entry {}"})
+
     def test_every_slint_translation_has_nonempty_pt_pt_text(self):
-        source = UI_PATH.read_text(encoding="utf-8")
-        keys = {
-            quoted_value(f'"{match}"')
-            for match in TRANSLATED_STRING.findall(source)
-        }
+        keys = translation_keys(UI_PATH.parent)
         catalog = read_catalog(CATALOG_PATH)
 
         self.assertTrue(keys)
+        self.assertIn("Language: pt_PT", catalog.get("", "").splitlines())
         for key in keys:
             with self.subTest(message=key):
                 self.assertEqual(key.count("{}"), catalog.get(key, "").count("{}"),
                                  "PT-PT must preserve dynamic values")
         self.assertFalse(keys - catalog.keys(), "missing PT-PT translation")
+        self.assertEqual(set(catalog) - {""} - keys, set(), "unused PT-PT translation")
         self.assertFalse(
             [key for key in keys if not catalog[key].strip()],
             "PT-PT translation must not be empty",
