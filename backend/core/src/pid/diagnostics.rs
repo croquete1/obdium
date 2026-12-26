@@ -811,13 +811,15 @@ impl OBD {
     }
 
     pub fn control_module_voltage(&mut self) -> Scalar {
-        self.query(Command::new_pid(b"0142")).map_no_data(|r| {
-            Scalar::new(
-                ((256.0 * r.a_value()) + r.b_value()) / 1000.0,
-                Unit::Volts,
-                Some(self.unit_preferences),
-            )
-        })
+        let Some(bytes) = self.read_addressed_pid_data(0x42, b"0142") else {
+            return Scalar::no_data();
+        };
+        let millivolts = u16::from_be_bytes(bytes);
+        Scalar::new(
+            f32::from(millivolts) / 1000.0,
+            Unit::Volts,
+            Some(self.unit_preferences),
+        )
     }
 
     pub fn time_since_codes_cleared(&mut self) -> Scalar {
@@ -1197,7 +1199,7 @@ mod monitor_status_tests {
 }
 
 #[cfg(test)]
-mod diagnostic_counter_tests {
+mod diagnostic_measurement_tests {
     use super::{Scalar, Unit, OBD};
 
     type Reader = fn(&mut OBD) -> Scalar;
@@ -1222,6 +1224,53 @@ mod diagnostic_counter_tests {
             format!("ATZ\rATE0\rATL0\rATH1\rATSP0\r01{pid}\r").as_bytes()
         );
         result
+    }
+
+    #[test]
+    fn module_voltage_preserves_zero_millivolts_and_full_scale() {
+        for (frame, volts) in [
+            ("7E8 04 41 42 00 00", 0.0),
+            ("7E8 04 41 42 00 01", 0.001),
+            ("7E8 04 41 42 30 39 AA AA AA", 12.345),
+            ("18DAF110 04 41 42 FF FF", 65.535),
+        ] {
+            let result = read("42", OBD::control_module_voltage, frame);
+            assert_eq!((result.unit, result.value), (Unit::Volts, volts), "{frame}");
+        }
+    }
+
+    #[test]
+    fn module_voltage_requires_two_matching_bytes() {
+        for frame in [
+            "7E8 03 41 42 30",
+            "7E8 05 41 42 30 39 00",
+            "7E8 04 41 42 30 GG",
+            "7E8 04 41 43 30 39",
+            "7E8 04 42 42 30 39",
+            "7E8 03 7F 01 12",
+            "NO DATA",
+        ] {
+            assert_eq!(
+                read("42", OBD::control_module_voltage, frame).unit,
+                Unit::NoData,
+                "{frame}"
+            );
+        }
+    }
+
+    #[test]
+    fn module_voltage_requires_one_diagnostic_responder() {
+        for frame in [
+            "123 04 41 42 30 39",
+            "7E8 04 41 42 30 39\r7E9 04 41 42 30 40",
+            "7E8 04 41 42 30 39\r7E9 03 7F 01 78",
+        ] {
+            assert_eq!(
+                read("42", OBD::control_module_voltage, frame).unit,
+                Unit::NoData,
+                "{frame}"
+            );
+        }
     }
 
     #[test]
