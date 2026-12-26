@@ -1,5 +1,6 @@
 """Regression tests for the native installation fixtures."""
 from pathlib import Path
+import sys
 import tempfile
 import xml.etree.ElementTree as ET
 import unittest
@@ -22,6 +23,53 @@ class PackageTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"fixture")
         self.files = package.inventory(self.root, self.binary)
+
+    def test_upgrade_profile_preserves_import_backup_units_and_recording(self):
+        profile = package.UpgradeProfile.create(self.root)
+        env = profile.environment()
+        self.assertNotIn("OBDIUM_RESOURCE_DATA_DIR", env)
+        for key in ("APPDATA", "HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME"):
+            self.assertTrue(Path(env[key]).is_relative_to(self.root.resolve()))
+        config = Path(env["XDG_CONFIG_HOME"]) / "obdium"
+        data = Path(env["XDG_DATA_HOME"]) / "com.obdium.app"
+        self.assertNotEqual((config / "preferences.json").read_bytes(),
+                            (config / "preferences.json.bak").read_bytes())
+        for path in (config / "preferences.json", config / "preferences.json.bak",
+                     config / "display-units.json", config / "ui-language.json",
+                     data / "requests.json"):
+            with self.subTest(file=path.name):
+                original = path.read_bytes()
+                path.write_bytes(original[:-1] + b"!")
+                with self.assertRaises(ValueError):
+                    profile.verify()
+                path.unlink()
+                with self.assertRaises(ValueError):
+                    profile.verify()
+                self.assertFalse(path.exists())
+                path.write_bytes(original)
+                profile.verify()
+
+    def test_profile_never_overwrites_an_existing_home_or_follows_a_replacement(self):
+        profile = package.UpgradeProfile.create(self.root)
+        with self.assertRaises(FileExistsError):
+            package.UpgradeProfile.create(self.root)
+        profile.verify()
+        if sys.platform == "linux":
+            config = Path(profile.environment()["XDG_CONFIG_HOME"]) / "obdium"
+            replacement = self.root / "redirected"
+            config.rename(replacement)
+            config.symlink_to(replacement, target_is_directory=True)
+            with self.assertRaises(ValueError):
+                profile.verify()
+
+    def test_old_binary_ignoring_the_profile_flag_cannot_pass(self):
+        for result in (b"", b"Native window smoke passed\n",
+                       b"Unexpected Synthetic upgrade profile verified\n",
+                       b"Synthetic upgrade profile verified\n" * 2):
+            with self.assertRaises(ValueError):
+                package.verify_profile_result(result)
+        package.verify_profile_result(b"Synthetic upgrade profile verified\r\n"
+                                      b"Native window smoke passed\r\n")
 
     def test_portable_roundtrip_excludes_unrelated_files(self):
         installed = package.portable(self.root, self.files)

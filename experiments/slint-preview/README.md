@@ -382,10 +382,10 @@ DEB, extracts it into a fresh path, verifies the binary, licence and four
 bundled data files against their SHA-256 digests, runs the native synthetic
 window smoke from another directory and verifies the files again.
 
-These private fixtures are deleted after use. This verifies extraction and
-launch on a prepared host. It does not establish clean-machine dependencies,
-installer registration, upgrade, recovery of user data, signing, distribution
-rights, Wayland support or physical acceptance. The development resource
+These private fixtures are deleted after use. Extraction and launch on a
+prepared host do not establish clean-machine dependencies, recovery of real
+user data, signing, distribution rights, Wayland support or physical acceptance.
+The development resource
 fallback remains available. Tauri stays the production desktop.
 
 The Windows CI runner uses its WiX 3 toolset for MSI installation, removal and an administrative image
@@ -398,3 +398,25 @@ inside the MSI transaction. CI must detect that specific error, verify the
 restored payload and launch it, then upgrade to 0.1.0 and verify it again.
 Both versions use the same binary. This does not establish compatibility
 with a historical release, migration of real user data or distribution acceptance.
+
+### Installed profile continuity
+
+The ZIP, NSIS, MSI and private DEB checks run the installed binary with
+`--smoke-test --verify-upgrade` from the package test directory. This is a
+fixture-only check. The ordinary window smoke stays independent of saved
+state. Only the child process receives the isolated config and application
+data locations. The test sets up one synthetic profile per installer run,
+outside the package. It does not seed it again between versions.
+
+The installed reader must recover PT-PT, the imported connection summary
+and a distinct earlier backup. Two v1 metric overrides must coexist with
+four inherited imperial units. The recording reader must preserve the order
+and distinguish a response from an unanswered request. No serial port is
+selected, even though auto-connect is true in the fixture. The checker
+verifies the file hashes before and after each launch and after removal.
+A separate inconsistent backup must fail in both the ZIP and DEB checks.
+The private DEB cycle verifies recovery by removal and reinstallation after
+an upgrade and rejects an invalid archive. MSI tests transactional rollback.
+These tests use the current executable in both package versions. They do
+not alter the production installers or demonstrate historical binary or
+database migrations.
