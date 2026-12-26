@@ -1,6 +1,7 @@
 import { Palette, Button, CheckBox, ComboBox, HorizontalBox, LineEdit, ScrollView, VerticalBox } from "std-widgets.slint";
 import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard, WorkbenchAlert, WorkbenchEmptyState, WorkbenchFormField, WorkbenchNavigation, WorkbenchToolbar, WorkbenchChart, WorkbenchShortcutScope } from "workbench-theme.slint";
 
+import { DtcReferenceNotes } from "dtc-reference-notes.slint";
 import { VehicleCatalogue, CatalogueAttribute, CatalogueProblem, CatalogueRow, CatalogueStatus } from "vehicle-catalogue.slint";
 export { CatalogueAttribute, CatalogueProblem, CatalogueRow, CatalogueStatus }
 
@@ -1072,11 +1073,16 @@ export component PreviewWindow inherits Window {
     in property <string> dtc-reference-code;
     in property <string> dtc-reference-description;
     in property <string> dtc-reference-revision;
+    // The local catalogue is already in English. A PT-PT note supplements it.
+    private property <string> dtc-reference-note: root.dtc-lookup-status == DtcLookupStatus.found
+        && root.language-index == 1 ? DtcReferenceNotes.summary(root.dtc-reference-code) : "";
     out property <string> dtc-reference-text:
         root.dtc-lookup-status == DtcLookupStatus.invalid ? @tr("Enter one five-character DTC, for example P0300.")
         : root.dtc-lookup-status == DtcLookupStatus.context ? @tr("{} · Vehicle-specific information is required. No generic description was applied.", root.dtc-reference-code)
         : root.dtc-lookup-status == DtcLookupStatus.loading ? @tr("Checking the local catalogue for {}…", root.dtc-reference-code)
-        : root.dtc-lookup-status == DtcLookupStatus.found ? @tr("{} · Local reference in English · code-descriptions.sqlite · SHA-256 {}", root.dtc-reference-code, root.dtc-reference-revision)
+        : root.dtc-lookup-status == DtcLookupStatus.found
+            ? (root.dtc-reference-note == "" ? "" : @tr("Technical note · {}", root.dtc-reference-note) + "\n")
+                + @tr("{} · Local reference in English · code-descriptions.sqlite · SHA-256 {}", root.dtc-reference-code, root.dtc-reference-revision)
         : root.dtc-lookup-status == DtcLookupStatus.missing ? @tr("{} has no entry in this local catalogue.", root.dtc-reference-code)
         : root.dtc-lookup-status == DtcLookupStatus.unavailable ? @tr("The local DTC catalogue is unavailable.")
         : root.dtc-lookup-status == DtcLookupStatus.unverified ? @tr("The local DTC catalogue could not be verified. No description was displayed.")
