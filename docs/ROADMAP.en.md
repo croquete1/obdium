@@ -281,7 +281,8 @@ No dependencies. Defects 008, 011–013, 017, 026 and 029.
 - [ ] F03.08 Fix missing values and panics (BUG-005/006/010/014/015/024/027). Test reconnection, stress and memory.
   - **IN_PROGRESS** · [#380](https://github.com/croquete1/obdium/pull/380) · [2dd87e21](https://github.com/croquete1/obdium/commit/2dd87e21e00e86daf9596112f7c12175223ec5d4) · [CI 18/18](https://github.com/croquete1/obdium/pull/380#issuecomment-8082276315). PIDs 24–2B require a complete reply before either series is displayed. The menus offer 121 series. Other legacy readers and physical testing remain open.
   - **IN_PROGRESS** · [#388](https://github.com/croquete1/obdium/pull/388) · [d1e7cdff](https://github.com/croquete1/obdium/commit/d1e7cdffac595d74dc8258dedf5b749608f85e22) · [CI 18/18](https://github.com/croquete1/obdium/pull/388#issuecomment-8083073329) · PIDs 14–1B share the CAN source and length checks. Ordered replay preserves voltage when fuel trim is unavailable.
-  - **REVIEW** · [#21](https://github.com/croquete1/obdium/issues/21#issuecomment-8082928691) · MAF PIDs 10 and 66 validate the CAN source and data length before applying the existing scales and support mask.
+  - **IN_PROGRESS** · [#391](https://github.com/croquete1/obdium/pull/391) · [51096b9e](https://github.com/croquete1/obdium/commit/51096b9e971ea8d833810d63663e2ed958690229) · [CI 18/18](https://github.com/croquete1/obdium/pull/391#issuecomment-8084618867) · MAF PIDs 10 and 66 validate the CAN source and data length before applying the existing scales and support mask.
+  - **REVIEW** · [#21](https://github.com/croquete1/obdium/issues/21#issuecomment-8084475451) · PID 50 requires a complete MAF configuration. The base scale leaves the maximum unspecified. PID 10 still reports a measured zero.
 
 **Acceptance** — 100 simulator reconnect cycles without duplication, correct fast responses, ECU isolation, bounded queues and USB ELM/STN validation before claiming physical support.
 
