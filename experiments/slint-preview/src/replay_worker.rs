@@ -333,6 +333,49 @@ mod tests {
     }
 
     #[test]
+    fn mixed_replay_delivers_every_ecu_and_rejects_a_malformed_follow_up() {
+        use obdium::{
+            isotp::CanId::Standard,
+            replay::{RecordedCanOutcome, RecordedNrc},
+        };
+        let file = TemporaryRecording::new(
+            br#"[
+        {"request":"0101","request_type":"PIDCommand","response":"7E8 03 7F 01 22\r7E9 06 41 01 00 01 01 00"},
+        {"request":"03","request_type":"ServiceQuery","response":"7E9 02 43 00\r7EA 03 7F 03 78"},
+        {"request":"03","request_type":"ServiceQuery","response":"7EA 03 7F 03 22\r7E9 02 4A 00"}]"#,
+        );
+        let mut worker = ReplayWorker::spawn(file.0.clone()).unwrap();
+        assert!(matches!(receive(&mut worker), ReplayEvent::Ready(Ok(_))));
+        let service = DtcService::Confirmed;
+        worker.submit_dtcs(service).unwrap();
+        assert_eq!(worker.submit_readiness(), Err(ReplaySubmitError::Busy));
+        let ReplayEvent::Dtcs(DtcService::Confirmed, Ok(read)) = receive(&mut worker) else {
+            panic!("missing DTC event")
+        };
+        assert_eq!(read.entry, 2);
+        assert!(
+            matches!(read.outcome, RecordedCanOutcome::Mixed{replies,negatives} if
+            replies.len()==1 && replies[0].ecu==Standard(0x7E9) && replies[0].codes.is_empty() &&
+            negatives==[RecordedNrc{ecu: Standard(0x7EA), code:0x78}])
+        );
+        worker.submit_readiness().unwrap();
+        let ReplayEvent::Readiness(Ok(read)) = receive(&mut worker) else {
+            panic!("missing readiness event")
+        };
+        assert_eq!(read.entry, 1);
+        assert!(
+            matches!(read.outcome, RecordedCanOutcome::Mixed{replies,negatives} if
+            replies.len()==1 && !replies[0].mil_on && negatives==[RecordedNrc{ecu:Standard(0x7E8),code:0x22}])
+        );
+        worker.submit_dtcs(service).unwrap();
+        assert!(matches!(
+            receive(&mut worker),
+            ReplayEvent::Dtcs(DtcService::Confirmed, Err(ReplayError::InvalidResponse))
+        ));
+        assert!(worker.can_replace());
+    }
+
+    #[test]
     fn dtc_replay_is_single_flight_and_independent_of_live_pid_reads() {
         let file = TemporaryRecording::new(
             br#"[

@@ -100,7 +100,10 @@ fn monitor(name: &'static str, availability_bit: bool, incomplete_bit: bool) -> 
     }
 }
 
-fn decode_pid01(ecu: CanId, payload: &[u8]) -> Result<EcuReadiness, ReadinessDecodeError> {
+pub(crate) fn decode_pid01(
+    ecu: CanId,
+    payload: &[u8],
+) -> Result<EcuReadiness, ReadinessDecodeError> {
     match payload.first().copied() {
         Some(0x7F) if payload.get(1) == Some(&0x01) => {
             return match payload {

@@ -96,6 +96,11 @@ export enum DtcResultKind {
     no-reply,
 }
 
+struct RecordedNrcRow {
+    identity: string,
+    pending: bool,
+}
+
 struct DtcResultRow {
     source: string,
     codes: string,
@@ -445,6 +450,7 @@ export enum UiStatus {
     recorded-dtc-no-data,
     recorded-readiness-negative,
     recorded-response-pending,
+    recorded-mixed,
     recorded-dtc-negative,
     recorded-dtc-missing,
     recorded-dtc-end,
@@ -686,10 +692,16 @@ export component PreviewWindow inherits Window {
     }
 
     private property <string> recorded-pending-label: @tr("Response pending. This entry has no final reply.");
+    pure function recorded-nrc-text(row: RecordedNrcRow) -> string {
+        let status = row.pending ? @tr("Response pending. No final reply for this ECU.") : @tr("Negative response");
+        return row.identity + " · " + status;
+    }
     callback read-recorded-readiness();
     in property <UiStatus> recorded-readiness-status: UiStatus.none;
     in property <string> recorded-readiness-entry;
     in property <string> recorded-readiness-negative;
+    in property <[RecordedNrcRow]> recorded-readiness-nrcs;
+    out property <string> recorded-readiness-first-nrc: root.recorded-readiness-nrcs.length > 0 ? root.recorded-nrc-text(root.recorded-readiness-nrcs[0]) : "";
     in property <[ReadinessResultRow]> recorded-readiness-rows;
     out property <string> recorded-readiness-first: root.recorded-readiness-rows.length > 0 ? root.readiness-row-text(root.recorded-readiness-rows[0]) : "";
     out property <string> recorded-readiness-message: root.recorded-readiness-text(root.recorded-readiness-status);
@@ -697,6 +709,7 @@ export component PreviewWindow inherits Window {
         if status == UiStatus.none { return ""; }
         let entry = root.recorded-readiness-entry == "" ? "" : @tr("Entry {} · ", root.recorded-readiness-entry);
         if status == UiStatus.recording-replay-response { return entry + root.readiness-heading-text(ReadinessDisplayStatus.observed); }
+        if status == UiStatus.recorded-mixed { return entry + @tr("Responses by ECU"); }
         if status == UiStatus.recorded-readiness-empty { return @tr("Entry {} · Empty recorded response", root.recorded-readiness-entry); }
         if status == UiStatus.recorded-readiness-no-data { return entry + root.readiness-heading-text(ReadinessDisplayStatus.no-data); }
         if status == UiStatus.recorded-response-pending { return entry + root.recorded-pending-label + " · " + root.recorded-readiness-negative; }
@@ -710,6 +723,8 @@ export component PreviewWindow inherits Window {
     in property <int> recorded-dtc-service: -1;
     in property <string> recorded-dtc-entry;
     in property <string> recorded-dtc-negative;
+    in property <[RecordedNrcRow]> recorded-dtc-nrcs;
+    out property <string> recorded-dtc-first-nrc: root.recorded-dtc-nrcs.length > 0 ? root.recorded-nrc-text(root.recorded-dtc-nrcs[0]) : "";
     in property <[DtcResultRow]> recorded-dtc-rows;
     out property <string> recorded-dtc-first: root.recorded-dtc-rows.length > 0 ? root.dtc-row-text(root.recorded-dtc-rows[0]) : "";
     out property <string> recorded-dtc-second: root.recorded-dtc-rows.length > 1 ? root.dtc-row-text(root.recorded-dtc-rows[1]) : "";
@@ -720,6 +735,7 @@ export component PreviewWindow inherits Window {
         let entry = root.recorded-dtc-entry == "" ? "" : @tr("Entry {} · ", root.recorded-dtc-entry);
         if status == UiStatus.recording-replay-response { return entry + root.dtc-heading-text(root.recorded-dtc-service); }
         let prefix = entry + root.dtc-categories[root.recorded-dtc-service + 1] + " · ";
+        if status == UiStatus.recorded-mixed { return prefix + @tr("Responses by ECU"); }
         if status == UiStatus.recorded-dtc-empty { return prefix + @tr("Empty recorded DTC response"); }
         if status == UiStatus.recorded-dtc-no-data { return prefix + @tr("Adapter reported NO DATA for the transaction"); }
         if status == UiStatus.recorded-response-pending { return prefix + root.recorded-pending-label + " · " + root.recorded-dtc-negative; }
@@ -3249,6 +3265,12 @@ export component PreviewWindow inherits Window {
                                 accessible-role: text;
                                 accessible-label: self.text;
                             }
+                            for row in root.recorded-dtc-nrcs : Text {
+                                text: root.recorded-nrc-text(row);
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
                             for row in root.recorded-dtc-rows : Text {
                                 text: root.dtc-row-text(row);
                                 wrap: word-wrap;
@@ -3276,6 +3298,12 @@ export component PreviewWindow inherits Window {
                             }
                             if root.recorded-readiness-message != "" : Text {
                                 text: root.recorded-readiness-message;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            for row in root.recorded-readiness-nrcs : Text {
+                                text: root.recorded-nrc-text(row);
                                 wrap: word-wrap;
                                 accessible-role: text;
                                 accessible-label: self.text;

@@ -43,6 +43,20 @@ It neither queries an adapter nor updates the live VIN or identifies missing ECU
 The result contains no VIN or fingerprint. The source recording may still contain
 identifiers. Treat it as private. Closing or replacing it clears the comparison.
 
+## Reading DTCs and readiness in an offline recording
+
+Open **Offline recordings** with Ctrl+5 and import a complete recording. Each
+DTC category (03, 07 or 0A) and readiness (0101) advances independently. In a
+multi-ECU entry, negative and pending responses appear first with the CAN
+address and NRC. Positive rows follow, including any ECU reporting zero codes.
+An entry with only negative or pending replies supplies no DTC count or
+readiness observation. No missing ECU is inferred.
+
+Only compact CAN response addresses of one width are accepted in each entry.
+If any payload, source or service is invalid, the whole entry is rejected.
+The next explicit read advances to the following entry for that request.
+Reading a recording neither queries the vehicle nor updates a live session.
+
 ## Reading freeze frames in an offline recording
 
 Open **Offline recordings** with Ctrl+5 and import a complete recording. Each

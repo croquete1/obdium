@@ -5,6 +5,7 @@ mod oem_profiles;
 mod ports;
 mod preferences;
 mod recorded_dtc;
+mod recorded_nrc;
 mod recorded_readiness;
 mod recorded_vin;
 mod recording;
@@ -5797,6 +5798,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         recorded_readiness::verify_window(&ui)?;
         recorded_vin::verify_window(&ui)?;
         verify_recorded_pending(&ui)?;
+        recorded_nrc::verify_window(&ui)?;
         ui.set_recording_replay_rows(ModelRc::new(VecModel::from(
             recording::replay_rows(LivePid::EngineSpeed, smoke_replay_read())
                 .map_err(io::Error::other)?,
