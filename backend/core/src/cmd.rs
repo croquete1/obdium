@@ -13,6 +13,9 @@ pub(crate) enum CommandType {
     /// e.g, this is used for Mode 22 PIDs because PIds are strictly 4 characters (the service # and PID #), but
     /// an arbitrary command payload can be any length, useful for 6 character mode 22 pids (22xxyy)
     Arbitrary,
+    /// Only constructed from the next validated Mode 02 step.
+    #[serde(skip)]
+    FreezeFrameRead,
     #[default]
     Default,
 }
@@ -27,7 +30,7 @@ pub struct Command {
     at_command: &'static [u8],
     /// If command_type is ServiceQuery, contans the 2 character service #/mode #
     svc_command: [u8; 2],
-    /// If command_type is Arbitrary, contains a variable length string
+    /// Wire bytes for arbitrary messages and typed freeze-frame reads.
     arbitrary_message: String,
 }
 
@@ -76,6 +79,14 @@ impl Command {
         Self {
             command_type: CommandType::Arbitrary,
             arbitrary_message: arbitrary_msg.to_owned(),
+            ..Default::default()
+        }
+    }
+
+    pub(crate) fn new_frame(request: &crate::freeze_frame::FrameRequest) -> Self {
+        Self {
+            command_type: CommandType::FreezeFrameRead,
+            arbitrary_message: request.command(),
             ..Default::default()
         }
     }
@@ -182,7 +193,9 @@ impl Command {
             CommandType::PIDCommand => &self.pid_command,
             CommandType::ATCommand => self.at_command,
             CommandType::ServiceQuery => &self.svc_command,
-            CommandType::Arbitrary => self.arbitrary_message.as_bytes(),
+            CommandType::Arbitrary | CommandType::FreezeFrameRead => {
+                self.arbitrary_message.as_bytes()
+            }
             CommandType::Default => &[],
         }
     }
@@ -218,6 +231,17 @@ impl Command {
             CommandType::Arbitrary => {
                 Self::is_parameter_read(bytes) || matches!(bytes, b"ATI" | b"03" | b"07" | b"0A")
             }
+            CommandType::FreezeFrameRead => matches!(
+                bytes,
+                b"020000"
+                    | b"020200"
+                    | b"020400"
+                    | b"020500"
+                    | b"020C00"
+                    | b"020D00"
+                    | b"020F00"
+                    | b"021100"
+            ),
             CommandType::Default => false,
         }
     }
@@ -231,6 +255,48 @@ impl Command {
 #[cfg(test)]
 mod tests {
     use super::{Command, CommandType};
+
+    #[test]
+    fn only_a_typed_frame_zero_request_can_cross_the_dispatch_boundary() {
+        use crate::freeze_frame::FrameRequest;
+        use crate::pid_support::Pid00Inventory;
+
+        let inventory =
+            Pid00Inventory::from_offline_automatic_probe("A6", "7E8 06 41 00 00 00 00 00").unwrap();
+        let request = FrameRequest::from_probe(&inventory, None).unwrap();
+        let mut typed = Command::new_frame(&request);
+        assert_eq!(typed.as_slice(), b"020000");
+        assert!(typed.allowed_for_dispatch());
+        assert!(serde_json::to_string(typed.command_type()).is_err());
+        assert!(serde_json::from_str::<CommandType>(r#""FreezeFrameRead""#).is_err());
+        for command in [
+            "020000", "020200", "020400", "020500", "020C00", "020D00", "020F00", "021100",
+        ] {
+            typed.arbitrary_message = command.into();
+            assert!(typed.allowed_for_dispatch());
+            assert!(!Command::is_parameter_read(command.as_bytes()));
+            assert!(!Command::new_arb(command).allowed_for_dispatch());
+        }
+        for invalid in [
+            "0200",
+            "020201",
+            "020B00",
+            "021000",
+            "020d00",
+            "020100",
+            "020D00\r04",
+            "04",
+            "08",
+            "22F40D",
+            "ATZ",
+            "",
+        ] {
+            typed.arbitrary_message = invalid.into();
+            assert!(!typed.allowed_for_dispatch());
+        }
+        assert!(!Command::new_pid(b"020C").allowed_for_dispatch());
+        assert!(!Command::new_svc(b"02").allowed_for_dispatch());
+    }
 
     #[test]
     fn mode22_command_contains_only_service_and_fixed_width_did() {

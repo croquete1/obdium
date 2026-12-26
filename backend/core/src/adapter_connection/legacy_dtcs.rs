@@ -82,7 +82,7 @@ impl NativeAdapter {
                     | DtcTransactionError::MultipleResponses { .. })
         ) {
             check_budget(&before_deadline).map_err(NativeReadError::Transport)?;
-            self.confirm_legacy_protocol(protocol, generation, automatic)?;
+            self.confirm_protocol(protocol, generation, automatic)?;
         }
         let replies = decoded?;
         let missing_sources = expected

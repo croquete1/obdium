@@ -17,6 +17,7 @@ use crate::diagnostic_worker::{
     DiagnosticWorker, SubmitError,
 };
 use crate::dtc_transaction::{DtcService, DtcTransactionError};
+use crate::freeze_frame::{FrameError, FrameRead};
 use crate::live_data::{LivePid, LiveRead, LiveReadError};
 use crate::live_history::LiveHistory;
 pub use crate::obd::AdapterFailureKind;
@@ -38,6 +39,7 @@ pub enum DiagnosticSessionPhase {
     ReadingLive,
     ReadingDtcs,
     ReadingReadiness,
+    ReadingFrame,
     ReadingVin,
     ReadingCustomPid,
     Disconnecting,
@@ -235,6 +237,7 @@ enum Operation {
     Live(LivePid),
     Dtcs(DtcService),
     Readiness,
+    Frame(Option<LivePid>),
     Vin,
     CustomPid(CustomPidDefinition),
     Disconnect(DisconnectKind),
@@ -270,6 +273,7 @@ pub struct DiagnosticSession {
     dtc_observed_at: Option<Instant>,
     readiness_read: Option<ReadinessRead>,
     readiness_observed_at: Option<Instant>,
+    frame_read: Option<(FrameRead, Instant)>,
     vin_read: Option<VinRead>,
     vin_observed_at: Option<Instant>,
     custom_pid_read: Option<CustomPidRead>,
@@ -318,6 +322,7 @@ impl DiagnosticSession {
             dtc_observed_at: None,
             readiness_read: None,
             readiness_observed_at: None,
+            frame_read: None,
             vin_read: None,
             vin_observed_at: None,
             custom_pid_read: None,
@@ -399,6 +404,10 @@ impl DiagnosticSession {
 
     pub fn readiness_observed_at(&self) -> Option<Instant> {
         self.readiness_observed_at
+    }
+
+    pub fn frame_read(&self) -> Option<(&FrameRead, Instant)> {
+        self.frame_read.as_ref().map(|(read, at)| (read, *at))
     }
 
     pub fn vin_read(&self) -> Option<&VinRead> {
@@ -646,6 +655,45 @@ impl DiagnosticSession {
             self.capability_checkpoint_available = false;
         }
         result
+    }
+
+    fn frame_checkpoint(&self, requested: Option<LivePid>) -> Result<(), DiagnosticSessionError> {
+        self.require_phase(DiagnosticSessionPhase::Connected)?;
+        let snapshot = self
+            .capabilities
+            .as_ref()
+            .ok_or(DiagnosticSessionError::MissingCapabilitySnapshot)?;
+        if !self.capability_checkpoint_available {
+            return Err(DiagnosticSessionError::CapabilityProbeRequired);
+        }
+        if snapshot.protocol.can_parameters().is_none() || snapshot.sources().next().is_none() {
+            return Err(DiagnosticSessionError::UnsupportedProtocol);
+        }
+        if requested.is_some_and(|pid| {
+            crate::diagnostics::recorded_measurement_pid(pid.number()) != Some(pid)
+        }) {
+            return Err(DiagnosticSessionError::UnresolvedLiveScale);
+        }
+        Ok(())
+    }
+
+    /// The Mode 01 probe supplies addressing only. Support is checked in Mode 02.
+    pub fn can_read_frame(&self, requested: Option<LivePid>) -> bool {
+        self.frame_checkpoint(requested).is_ok()
+    }
+
+    pub fn read_frame(&mut self, requested: Option<LivePid>) -> Result<(), DiagnosticSessionError> {
+        self.frame_checkpoint(requested)?;
+        self.failure = None;
+        self.clear_read_results();
+        self.dispatch(
+            DiagnosticRequest::ReadFrame(requested),
+            Operation::Frame(requested),
+            DiagnosticSessionPhase::ReadingFrame,
+            DiagnosticSessionNotice::Reading,
+        )?;
+        self.capability_checkpoint_available = false;
+        Ok(())
     }
 
     pub fn read_vin(&mut self) -> Result<(), DiagnosticSessionError> {
@@ -945,6 +993,26 @@ impl DiagnosticSession {
             (Operation::Readiness, DiagnosticResult::Readiness(Err(error))) => {
                 self.cleanup_read_failure(error);
             }
+            (Operation::Frame(requested), DiagnosticResult::Frame(Ok(read)))
+                if read.requested() == requested
+                    && self.capabilities.as_ref().is_some_and(|snapshot| {
+                        snapshot.protocol == read.protocol()
+                            && snapshot.sources().count() == read.sources().len()
+                            && snapshot
+                                .sources()
+                                .all(|source| read.sources().contains_key(&source))
+                    }) =>
+            {
+                // A frame spans multiple requests. Bound its age by the start,
+                // and invalidate the adapter checkpoint consumed by this read.
+                self.clear_capabilities();
+                self.frame_read = Some((read, completion.started));
+                self.phase = DiagnosticSessionPhase::Connected;
+                self.notice = DiagnosticSessionNotice::ReadComplete;
+            }
+            (Operation::Frame(_), DiagnosticResult::Frame(Err(error))) => {
+                self.cleanup_read_failure(error);
+            }
             (Operation::Vin, DiagnosticResult::Vin(Ok(read))) => {
                 self.vin_read = Some(read);
                 self.vin_observed_at = Some(observed_at);
@@ -1041,6 +1109,7 @@ impl DiagnosticSession {
         self.dtc_observed_at = None;
         self.readiness_read = None;
         self.readiness_observed_at = None;
+        self.frame_read = None;
         self.vin_read = None;
         self.vin_observed_at = None;
         self.custom_pid_read = None;
@@ -1156,7 +1225,17 @@ fn read_failure(error: NativeReadError) -> DiagnosticSessionFailure {
         NativeReadError::Transport(error) => {
             transport_failure(error, DiagnosticSessionFailure::TransportFailure)
         }
-        NativeReadError::UnexpectedSource(source) => {
+        NativeReadError::Frame(FrameError::UnsupportedProbe) => {
+            DiagnosticSessionFailure::UnsupportedProtocol
+        }
+        NativeReadError::Frame(FrameError::UnsupportedParameter) => {
+            DiagnosticSessionFailure::UnresolvedLiveScale
+        }
+        NativeReadError::Frame(FrameError::InvalidReply(_)) => {
+            DiagnosticSessionFailure::InvalidResponse
+        }
+        NativeReadError::Frame(FrameError::UnexpectedSource(source))
+        | NativeReadError::UnexpectedSource(source) => {
             DiagnosticSessionFailure::UnexpectedSource(source)
         }
         NativeReadError::Dtc(error) => dtc_failure(error),
@@ -1322,6 +1401,8 @@ impl Default for DiagnosticSession {
 
 #[cfg(test)]
 mod tests {
+    mod freeze_frame;
+
     use super::*;
     use crate::isotp::CanId;
     use crate::live_data::{EcuLiveReading, LiveRead};
