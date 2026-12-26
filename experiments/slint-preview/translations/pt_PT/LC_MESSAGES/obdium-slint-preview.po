@@ -3385,3 +3385,93 @@ msgstr "Quadro 00 · Dados históricos por ECU"
 
 msgid "The capture time is unknown. Separate replies may refer to different events. The PID and frame identify the request."
 msgstr "Desconhece-se a hora do registo. As respostas podem referir-se a ocorrências distintas. O PID e o quadro identificam o pedido."
+
+msgid "Session recording"
+msgstr "Gravação da sessão"
+
+msgid "Stop recording"
+msgstr "Parar gravação"
+
+msgid "Stopping excludes any reply still in progress. Completed requests stay in memory until you save or discard them."
+msgstr "Ao parar, a resposta em curso fica de fora. Os pedidos concluídos permanecem na memória até os guardar ou eliminar."
+
+msgid "Record complete exchanges for the protocol check, Mode 01, Mode 02 and trouble codes. VIN requests, adapter identification and custom commands are excluded."
+msgstr "Grave os pedidos e as respostas completos da verificação do protocolo, do modo 01, do modo 02 e dos códigos de avaria. Ficam de fora os pedidos de VIN, a identificação do adaptador e os comandos personalizados."
+
+msgid "Other replies can still contain a VIN or personal data. Record only with permission. Unsaved data is lost if the application stops unexpectedly."
+msgstr "Outras respostas podem conter o VIN ou dados pessoais. Grave apenas com autorização. Se a aplicação terminar inesperadamente, perde os dados por guardar."
+
+msgid "In memory only. Up to 100,000 requests and 16 MiB including conversion to the older format."
+msgstr "Apenas em memória. Até 100 000 pedidos e 16 MiB, incluindo a conversão para o formato anterior."
+
+msgid "Connect an adapter and wait for the current operation to finish."
+msgstr "Ligue um adaptador e aguarde o fim da operação em curso."
+
+msgid "I have permission to record"
+msgstr "Tenho autorização para gravar"
+
+msgid "Start recording"
+msgstr "Iniciar gravação"
+
+msgid "Choose a private folder and a new .jsonl file. A verified save clears the copy in memory. Open the file under Offline recordings (Ctrl+5)."
+msgstr "Escolha uma pasta privada e um novo ficheiro .jsonl. Após a verificação do ficheiro, a aplicação elimina a cópia em memória. Abra o ficheiro em Gravações offline (Ctrl+5)."
+
+msgid "Save recording…"
+msgstr "Guardar gravação…"
+
+msgid "Discard the copy in memory"
+msgstr "Eliminar a cópia em memória"
+
+msgid "Confirm discard"
+msgstr "Confirmar eliminação"
+
+msgid "Save a request recording"
+msgstr "Guardar uma gravação de pedidos"
+
+msgid "Recording · {} · Ctrl+6"
+msgstr "A gravar · {} · Ctrl+6"
+
+msgid "Unsaved recording · Ctrl+6"
+msgstr "Gravação por guardar · Ctrl+6"
+
+msgid "Record requests…"
+msgstr "Gravar pedidos…"
+
+msgid "Save or discard this recording before closing the application."
+msgstr "Guarde ou elimine esta gravação antes de fechar a aplicação."
+
+msgid "Recording action unavailable. Check the connection and the confirmation."
+msgstr "Ação indisponível. Verifique a ligação e a confirmação."
+
+msgid "Recording in memory"
+msgstr "A gravar em memória"
+
+msgid "Recording interrupted"
+msgstr "Gravação interrompida"
+
+msgid "Recording limit reached"
+msgstr "Limite de gravação atingido"
+
+msgid "Recording stopped"
+msgstr "Gravação parada"
+
+msgid "{} · Complete exchanges {} · {} bytes"
+msgstr "{} · Pedidos com resposta completa {} · {} bytes"
+
+msgid "Choose a new .jsonl file within five minutes. Existing files are preserved."
+msgstr "Escolha um novo ficheiro .jsonl no prazo de cinco minutos. Os ficheiros existentes são preservados."
+
+msgid "Recording saved as JSON Lines. The copy in memory was cleared."
+msgstr "Gravação guardada em JSON Lines. A cópia em memória foi eliminada."
+
+msgid "This recording is unavailable or the five-minute limit expired. No file was saved."
+msgstr "Esta gravação não está disponível ou passaram cinco minutos. Não foi guardado nenhum ficheiro."
+
+msgid "Choose a local file ending in .jsonl."
+msgstr "Escolha um ficheiro local com a extensão .jsonl."
+
+msgid "Recording interrupted · Ctrl+6"
+msgstr "Gravação interrompida · Ctrl+6"
+
+msgid "Recording limit reached · Ctrl+6"
+msgstr "Limite de gravação atingido · Ctrl+6"

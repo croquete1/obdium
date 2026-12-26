@@ -3,6 +3,8 @@ import { ChoiceLookup, ComboBox } from "choice.slint";
 export { ChoiceLookup }
 import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard, WorkbenchAlert, WorkbenchEmptyState, WorkbenchFormField, WorkbenchNavigation, WorkbenchToolbar, WorkbenchChart, WorkbenchShortcutScope } from "workbench-theme.slint";
 
+import { CaptureAction, CapturePhase, SessionRecording } from "session-recording.slint";
+export { CaptureAction, CapturePhase }
 import { DtcReferenceNotes } from "dtc-reference-notes.slint";
 import { VehicleCatalogue, CatalogueAttribute, CatalogueProblem, CatalogueRow, CatalogueStatus } from "vehicle-catalogue.slint";
 export { CatalogueAttribute, CatalogueProblem, CatalogueRow, CatalogueStatus }
@@ -2430,6 +2432,49 @@ export component PreviewWindow inherits Window {
     callback select-inventory-range(int);
     callback select-live-pid(int);
     callback read-live(int);
+    callback control-capture(CaptureAction);
+    in property <CapturePhase> capture-phase: CapturePhase.idle;
+    in property <int> capture-count;
+    in property <int> capture-bytes;
+    in property <bool> capture-start-available;
+    in property <ReportStatus> capture-save-status: ReportStatus.idle;
+    in property <bool> capture-exit-notice;
+    in property <bool> capture-denied;
+    in-out property <bool> capture-consent;
+    in-out property <bool> capture-confirm-discard;
+    private property <bool> capture-visible: root.native-active
+        || root.capture-phase != CapturePhase.idle
+        || root.capture-save-status != ReportStatus.idle
+        || root.capture-denied;
+    private property <bool> exporting: root.report-status == ReportStatus.choosing
+        || root.capture-save-status == ReportStatus.choosing;
+    out property <string> capture-picker-title: @tr("Save a request recording");
+    out property <string> capture-heading: root.capture-phase == CapturePhase.recording
+        ? @tr("Recording · {} · Ctrl+6", root.capture-count)
+        : root.capture-phase == CapturePhase.interrupted ? @tr("Recording interrupted · Ctrl+6")
+        : root.capture-phase == CapturePhase.limit-reached ? @tr("Recording limit reached · Ctrl+6")
+        : root.capture-count > 0 ? @tr("Unsaved recording · Ctrl+6") : @tr("Record requests…");
+    out property <string> capture-warning: root.capture-exit-notice
+        ? @tr("Save or discard this recording before closing the application.")
+        : root.capture-denied ? @tr("Recording action unavailable. Check the connection and the confirmation.") : "";
+    out property <string> capture-summary: {
+        if root.capture-phase == CapturePhase.idle { return ""; }
+        let state = root.capture-phase == CapturePhase.recording ? @tr("Recording in memory")
+            : root.capture-phase == CapturePhase.interrupted ? @tr("Recording interrupted")
+            : root.capture-phase == CapturePhase.limit-reached ? @tr("Recording limit reached")
+            : @tr("Recording stopped");
+        return @tr("{} · Complete exchanges {} · {} bytes", state, root.capture-count, root.capture-bytes);
+    }
+    out property <string> capture-feedback: {
+        if root.capture-save-status == ReportStatus.choosing { return @tr("Choose a new .jsonl file within five minutes. Existing files are preserved."); }
+        if root.capture-save-status == ReportStatus.saved { return @tr("Recording saved as JSON Lines. The copy in memory was cleared."); }
+        if root.capture-save-status == ReportStatus.expired { return @tr("This recording is unavailable or the five-minute limit expired. No file was saved."); }
+        if root.capture-save-status == ReportStatus.invalid { return @tr("Choose a local file ending in .jsonl."); }
+        return root.report-status-text(root.capture-save-status);
+    }
+    public function show-session-recording() {
+        root.select-workbench-page(6);
+    }
     callback export-report(bool);
     in property <bool> dtc-export-available;
     in property <bool> readiness-export-available;
@@ -2491,6 +2536,8 @@ export component PreviewWindow inherits Window {
         }
     }
 
+    in property <bool> visual-evidence-capture;
+    out property <bool> capture-panel-fits: settings-scroll.content-width <= settings-scroll.visible-width;
     in property <bool> visual-evidence-frame;
     out property <bool> frame-results-fit: diagnostics-scroll.content-width <= diagnostics-scroll.visible-width
         && frame-results.y + diagnostics-scroll.content-y >= -1px
@@ -2516,10 +2563,13 @@ export component PreviewWindow inherits Window {
             root.workbench-navigation-open = true;
             if page != root.workbench-page {
                 root.restore-preferences-confirmed = false;
+                root.capture-consent = false;
+                root.capture-confirm-discard = false;
                 root.console-code = "";
                 root.console-gate = ConsoleGate.idle;
             }
             root.workbench-page = page;
+            if page == 6 && root.capture-visible { settings-scroll.content-y = 0px; }
             if (page == 1) { nav-live.focus(); }
             else if (page == 2) { nav-diagnostics.focus(); }
             else if (page == 3) { nav-vehicle.focus(); }
@@ -2560,7 +2610,14 @@ export component PreviewWindow inherits Window {
                 padding: 8px;
                 spacing: 10px;
                 Text { text: "OBDium"; color: WorkbenchTheme.header-text; font-size: 21px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
-                Text { text: root.demo-active || root.visual-evidence-chart || root.visual-evidence-import || root.visual-evidence-catalogue || root.visual-evidence-frame ? root.synthetic-preview-heading : @tr("Diagnostic workspace"); color: WorkbenchTheme.header-secondary; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 2; }
+                Text { text: root.demo-active || root.visual-evidence-chart || root.visual-evidence-import || root.visual-evidence-catalogue || root.visual-evidence-frame || root.visual-evidence-capture ? root.synthetic-preview-heading : @tr("Diagnostic workspace"); color: WorkbenchTheme.header-secondary; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 2; }
+                if root.capture-visible : Button {
+                    preferred-height: WorkbenchTheme.toolbar-height;
+                    text: root.capture-heading;
+                    accessible-role: button;
+                    accessible-label: self.text;
+                    clicked => { root.show-session-recording(); }
+                }
             }
         }
         Rectangle {
@@ -3115,7 +3172,7 @@ export component PreviewWindow inherits Window {
                         Button {
                             preferred-height: WorkbenchTheme.control-height;
                             text: @tr("Export DTCs to JSON");
-                            enabled: root.workbench-page == 2 && root.dtc-export-available && root.report-status != ReportStatus.choosing;
+                            enabled: root.workbench-page == 2 && root.dtc-export-available && !root.exporting;
                             accessible-role: button;
                             accessible-label: self.text;
                             clicked => { root.export-report(false); }
@@ -3199,7 +3256,7 @@ export component PreviewWindow inherits Window {
                         Button {
                             preferred-height: WorkbenchTheme.control-height;
                             text: @tr("Export readiness to JSON");
-                            enabled: root.workbench-page == 2 && root.readiness-export-available && root.report-status != ReportStatus.choosing;
+                            enabled: root.workbench-page == 2 && root.readiness-export-available && !root.exporting;
                             accessible-role: button;
                             accessible-label: self.text;
                             clicked => { root.export-report(true); }
@@ -4188,6 +4245,19 @@ export component PreviewWindow inherits Window {
                         padding: 16px;
                         spacing: 8px;
                         WorkbenchHeading { text: @tr("Settings"); }
+                        if root.capture-visible : SessionRecording {
+                            phase: root.capture-phase;
+                            start-available: root.capture-start-available;
+                            has-data: root.capture-count > 0;
+                            busy: root.exporting;
+                            page-active: root.workbench-page == 6;
+                            summary: root.capture-summary;
+                            feedback: root.capture-feedback;
+                            warning: root.capture-warning;
+                            consent <=> root.capture-consent;
+                            confirm-discard <=> root.capture-confirm-discard;
+                            action(command) => { root.control-capture(command); }
+                        }
                         Rectangle { height: 1px; background: WorkbenchTheme.border; }
                         WorkbenchFormField {
                             label: @tr("Appearance");
