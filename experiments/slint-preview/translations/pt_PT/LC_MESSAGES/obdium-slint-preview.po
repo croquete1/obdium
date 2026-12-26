@@ -853,8 +853,8 @@ msgstr "Protocolo pedido · {}"
 msgid "PID 00 · Protocol {} · {}"
 msgstr "PID 00 · Protocolo {} · {}"
 
-msgid "DTCs, VIN and custom PIDs require classic CAN."
-msgstr "A leitura de DTC, VIN e PID personalizados requer CAN clássico."
+msgid "Permanent DTCs, VIN and custom PIDs require classic CAN."
+msgstr "A leitura de DTC permanentes, VIN e PID personalizados requer CAN clássico."
 
 msgid "{}: {} — {}"
 msgstr "{}: {} — {}"
@@ -1792,3 +1792,21 @@ msgstr "{} indicou uma resposta pendente (NRC {}). Não foi recebida uma respost
 
 msgid "{} reported a pending response for DTC service {} (NRC {}). No final reply was received. No automatic retry."
 msgstr "{} indicou uma resposta pendente para o serviço DTC {} (NRC {}). Não foi recebida uma resposta final. Não há nova tentativa automática."
+
+msgid "{}: the 0101 count is missing or does not match 03. No codes displayed. Run a new probe."
+msgstr "{}: falta a contagem de 0101 ou esta não corresponde a 03. Os códigos não são apresentados. Faça uma nova sondagem."
+
+msgid "03 first checks the count with 0101, then reads confirmed codes. No automatic retry."
+msgstr "03 consulta primeiro a contagem com 0101 e depois lê os códigos confirmados. Não há nova tentativa automática."
+
+msgid "03 requires a probe reporting support for PID 01."
+msgstr "03 requer uma sondagem que confirme o suporte do PID 01."
+
+msgid "07 reads pending codes. 0A requires CAN."
+msgstr "07 lê os códigos pendentes. 0A requer CAN."
+
+msgid "Service {} · {}. NRC 0x78 means no final reply yet. No codes displayed. No automatic retry."
+msgstr "Serviço {} · {}. O NRC 0x78 indica que ainda não há resposta final. Os códigos não são apresentados. Não há nova tentativa automática."
+
+msgid "Service {} · {}. No codes displayed. No automatic retry."
+msgstr "Serviço {} · {}. Os códigos não são apresentados. Não há nova tentativa automática."

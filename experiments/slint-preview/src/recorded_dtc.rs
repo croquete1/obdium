@@ -50,11 +50,7 @@ pub(crate) fn render(
                 }
                 RecordedDtcOutcome::Replies(replies) => {
                     // The file has no authoritative inventory of expected responders.
-                    let read = DtcRead {
-                        service,
-                        replies,
-                        missing_sources: Vec::new(),
-                    };
+                    let read = DtcRead::from_can(service, replies, Vec::new());
                     ui.set_recorded_dtc_rows(ModelRc::new(VecModel::from(slint_dtc_rows(&read))));
                     UiStatus::RecordingReplayResponse
                 }

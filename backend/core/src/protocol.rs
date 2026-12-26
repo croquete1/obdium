@@ -269,21 +269,33 @@ pub(crate) fn parse_legacy_replies(
     protocol: ObdProtocol,
     reply: &str,
 ) -> Result<Vec<LegacyReply>, ProtocolError> {
+    let frames = parse_legacy_messages(protocol, reply)?;
+    let mut seen = [false; 256];
+    for frame in &frames {
+        let source = usize::from(frame.source);
+        if seen[source] {
+            return Err(ProtocolError::Malformed);
+        }
+        seen[source] = true;
+    }
+    Ok(frames)
+}
+
+/// Some services span multiple messages per ECU. Their service-specific
+/// validators must check repetition, ordering and total lengths.
+pub(crate) fn parse_legacy_messages(
+    protocol: ObdProtocol,
+    reply: &str,
+) -> Result<Vec<LegacyReply>, ProtocolError> {
     if protocol.can_parameters().is_some() || reply.len() > 64 * 1024 {
         return Err(ProtocolError::Malformed);
     }
-    let mut seen = [false; 256];
     let mut frames = Vec::new();
     for line in reply.split(['\r', '\n']).map(str::trim_ascii) {
         if line.is_empty() || (frames.is_empty() && line == "SEARCHING...") {
             continue;
         }
         let frame = parse_legacy_frame(protocol, line)?;
-        let source = usize::from(frame.source);
-        if seen[source] {
-            return Err(ProtocolError::Malformed);
-        }
-        seen[source] = true;
         frames.push(frame);
     }
     if frames.is_empty() {

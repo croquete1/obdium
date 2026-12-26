@@ -1,5 +1,8 @@
-//! Read-only decoding of a single collected classic CAN DTC transaction.
+//! Read-only decoding of collected diagnostic trouble code transactions.
 //! No adapter commands are sent by this module.
+
+mod legacy;
+pub(crate) use legacy::decode_legacy_dtc_replies;
 
 use crate::diagnostics::{decode_can_dtc_payload, DecodedDtc, DtcPayloadError};
 use crate::isotp::{parse_elm_classic_can_reply, CanId, CanReply, IsoTpError};
@@ -26,7 +29,7 @@ impl DtcService {
         code.as_bytes().eq_ignore_ascii_case(self.request())
     }
 
-    fn request_byte(self) -> u8 {
+    pub(crate) fn request_byte(self) -> u8 {
         match self {
             Self::Confirmed => 0x03,
             Self::Pending => 0x07,
@@ -34,33 +37,33 @@ impl DtcService {
         }
     }
 
-    fn response(self) -> u8 {
+    pub(crate) fn response(self) -> u8 {
         self.request_byte() + 0x40
     }
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub struct EcuDtcReply {
-    pub ecu: CanId,
+pub struct EcuDtcReply<S = CanId> {
+    pub ecu: S,
+    /// Reassembled CAN payload or consecutive, intact seven-byte legacy
+    /// application messages from this source, each with its own service byte.
     pub payload: Vec<u8>,
     pub codes: Vec<DecodedDtc>,
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
-pub enum DtcTransactionError {
+pub enum DtcTransactionError<S = CanId> {
     #[error(transparent)]
     Transport(#[from] IsoTpError),
     #[error("ECU {ecu:?} returned service {actual:#04x}, expected {expected:#04x}")]
-    UnexpectedService {
-        ecu: CanId,
-        expected: u8,
-        actual: u8,
-    },
+    UnexpectedService { ecu: S, expected: u8, actual: u8 },
     #[error("ECU {ecu:?} returned negative response {code:#04x} for service {service:#04x}")]
-    NegativeResponse { ecu: CanId, service: u8, code: u8 },
+    NegativeResponse { ecu: S, service: u8, code: u8 },
+    #[error("Multiple ECUs returned negative responses for service {service:#04x}")]
+    MultipleNegativeResponses { service: u8, replies: Vec<(S, u8)> },
     #[error("Invalid DTC payload from ECU {ecu:?}: {source}")]
     Payload {
-        ecu: CanId,
+        ecu: S,
         #[source]
         source: DtcPayloadError,
     },

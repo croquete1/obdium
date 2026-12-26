@@ -136,7 +136,7 @@ pub enum DtcStatus {
     Permanent,
 }
 
-/// One code decoded from a complete, reassembled CAN diagnostic message.
+/// One code decoded from a validated diagnostic message.
 /// ECU identity and transport framing belong to the caller.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodedDtc {
@@ -154,6 +154,10 @@ pub enum DtcPayloadError {
     InvalidLength,
     #[error("CAN DTC response contains a zero code inside the declared count")]
     InvalidZeroCode,
+    #[error("Invalid non-CAN DTC group, padding or sequence")]
+    InvalidLegacyGroup,
+    #[error("Confirmed code count does not match the PID 01 observation")]
+    CountMismatch,
 }
 
 /// Decode exactly one reassembled SAE CAN Mode 03, 07 or 0A positive payload.
@@ -177,25 +181,30 @@ pub fn decode_can_dtc_payload(payload: &[u8]) -> Result<Vec<DecodedDtc>, DtcPayl
 
     let mut codes = Vec::with_capacity(usize::from(*count));
     for pair in data.as_chunks::<2>().0 {
-        let left = pair[0];
-        let right = pair[1];
-        if left == 0 && right == 0 {
-            return Err(DtcPayloadError::InvalidZeroCode);
-        }
-        let category = match left >> 6 {
-            0 => 'P',
-            1 => 'C',
-            2 => 'B',
-            _ => 'U',
-        };
-        let code = format!(
-            "{category}{:X}{:X}{right:02X}",
-            (left >> 4) & 0x03,
-            left & 0x0F
-        );
-        codes.push(DecodedDtc { code, status });
+        codes.push(decode_dtc_pair(*pair, status)?);
     }
     Ok(codes)
+}
+
+pub(crate) fn decode_dtc_pair(
+    [left, right]: [u8; 2],
+    status: DtcStatus,
+) -> Result<DecodedDtc, DtcPayloadError> {
+    if left == 0 && right == 0 {
+        return Err(DtcPayloadError::InvalidZeroCode);
+    }
+    let category = match left >> 6 {
+        0 => 'P',
+        1 => 'C',
+        2 => 'B',
+        _ => 'U',
+    };
+    let code = format!(
+        "{category}{:X}{:X}{right:02X}",
+        (left >> 4) & 0x03,
+        left & 0x0F
+    );
+    Ok(DecodedDtc { code, status })
 }
 
 fn category_from_code(code: &str) -> Option<TroubleCodeCategory> {

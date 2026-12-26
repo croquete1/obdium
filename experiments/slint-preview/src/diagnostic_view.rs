@@ -219,7 +219,7 @@ pub(crate) fn dtc_display_rows(read: &DtcRead) -> Vec<DtcDisplayRow> {
         });
     }
     for reply in &read.replies {
-        let source = can_source(reply.ecu);
+        let source = reply.ecu;
         if reply.codes.is_empty() {
             rows.push(DtcDisplayRow {
                 source: source_text(source),
@@ -1003,11 +1003,7 @@ pub(crate) fn synthetic_dtc_read(active: bool, index: i32) -> Option<DtcRead> {
         _ => return None,
     };
     let replies = decode_elm_dtc_transaction(raw, service).ok()?;
-    Some(DtcRead {
-        service,
-        replies,
-        missing_sources,
-    })
+    Some(DtcRead::from_can(service, replies, missing_sources))
 }
 
 #[cfg(test)]
@@ -1376,11 +1372,11 @@ mod tests {
         assert_eq!(live_rows[1].source, "CAN 7E9");
 
         let service = DtcService::Permanent;
-        let dtcs = DtcRead {
+        let dtcs = DtcRead::from_can(
             service,
-            replies: decode_elm_dtc_transaction("7E9 02 4A 00", service).unwrap(),
-            missing_sources: vec![EcuSource::Can11(0x7E8)],
-        };
+            decode_elm_dtc_transaction("7E9 02 4A 00", service).unwrap(),
+            vec![EcuSource::Can11(0x7E8)],
+        );
         let dtc_detail = observed_dtc_detail(&dtcs);
         assert!(dtc_detail.starts_with("OBSERVED RESPONSE"));
         assert!(dtc_detail.contains("CAN 7E9: Zero codes reported"));
@@ -2213,7 +2209,7 @@ mod tests {
         let read = DtcRead {
             service: DtcService::Confirmed,
             replies: vec![EcuDtcReply {
-                ecu: CanId::Standard(0x7E8),
+                ecu: EcuSource::Can11(0x7E8),
                 codes: decode_can_dtc_payload(&payload).unwrap(),
                 payload: payload.into(),
             }],
@@ -2239,11 +2235,11 @@ mod tests {
     fn dtc_detail_preserves_every_code_from_multiframe_reply() {
         let service = DtcService::Confirmed;
         let raw = "7E8 10 0C 43 05 14 3C 03 00\r7E8 21 43 4A 03 01 03 02";
-        let read = DtcRead {
+        let read = DtcRead::from_can(
             service,
-            replies: decode_elm_dtc_transaction(raw, service).unwrap(),
-            missing_sources: vec![EcuSource::Can11(0x7E9)],
-        };
+            decode_elm_dtc_transaction(raw, service).unwrap(),
+            vec![EcuSource::Can11(0x7E9)],
+        );
         assert_eq!(
             format_dtc_read(&read),
             "Confirmed DTCs — observed responses\nCAN 7E8: P143C, P0300, C034A, P0301 (+1 more)\nCAN 7E8: P0302\nCAN 7E9: no reply"
@@ -2252,11 +2248,11 @@ mod tests {
 
     #[test]
     fn dtc_display_rows_distinguish_zero_codes_from_no_validated_replies() {
-        let zero_codes = DtcRead {
-            service: DtcService::Pending,
-            replies: decode_elm_dtc_transaction("7E8 02 47 00", DtcService::Pending).unwrap(),
-            missing_sources: Vec::new(),
-        };
+        let zero_codes = DtcRead::from_can(
+            DtcService::Pending,
+            decode_elm_dtc_transaction("7E8 02 47 00", DtcService::Pending).unwrap(),
+            Vec::new(),
+        );
         let zero_rows = dtc_display_rows(&zero_codes);
         assert_eq!(zero_rows.len(), 1);
         assert_eq!(zero_rows[0].kind, DtcDisplayKind::ZeroCodes);
@@ -2277,11 +2273,11 @@ mod tests {
     #[test]
     fn zero_codes_does_not_imply_silent_ecu_is_clear() {
         let service = DtcService::Pending;
-        let read = DtcRead {
+        let read = DtcRead::from_can(
             service,
-            replies: decode_elm_dtc_transaction("7E8 02 47 00", service).unwrap(),
-            missing_sources: vec![EcuSource::Can11(0x7E9)],
-        };
+            decode_elm_dtc_transaction("7E8 02 47 00", service).unwrap(),
+            vec![EcuSource::Can11(0x7E9)],
+        );
         let text = format_dtc_read(&read);
         assert!(text.contains("Pending DTCs"));
         assert!(text.contains("CAN 7E8: Zero codes reported"));

@@ -16,7 +16,6 @@ use crate::diagnostic_worker::{
     DiagnosticWorker, SubmitError,
 };
 use crate::dtc_transaction::{DtcService, DtcTransactionError};
-use crate::isotp::CanId;
 use crate::live_data::{LivePid, LiveRead, LiveReadError};
 use crate::live_history::LiveHistory;
 pub use crate::obd::AdapterFailureKind;
@@ -103,7 +102,7 @@ pub enum DiagnosticSessionError {
     UnsupportedCustomPid,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DiagnosticSessionFailure {
     ConnectionFailed,
     InvalidConnection,
@@ -136,6 +135,11 @@ pub enum DiagnosticSessionFailure {
     },
     CustomPidPending(EcuSource),
     InvalidPayload(EcuSource),
+    DtcCountMismatch(EcuSource),
+    MultipleDtcRefusals {
+        service: u8,
+        replies: std::sync::Arc<[(EcuSource, u8)]>,
+    },
     InvalidResponse,
     ReplyPending,
     NoPendingCommand,
@@ -331,7 +335,7 @@ impl DiagnosticSession {
     }
 
     pub fn failure(&self) -> Option<DiagnosticSessionFailure> {
-        self.failure
+        self.failure.clone()
     }
 
     pub fn capabilities(&self) -> Option<&CapabilitySnapshot> {
@@ -423,12 +427,23 @@ impl DiagnosticSession {
                 .is_some_and(|snapshot| snapshot.supports_live(pid))
     }
 
+    pub fn can_read_dtc_service(&self, service: DtcService) -> bool {
+        if !self.has_current_probe() {
+            return false;
+        }
+        self.capabilities.as_ref().is_some_and(|snapshot| {
+            snapshot.protocol.can_parameters().is_some()
+                || match service {
+                    DtcService::Confirmed => snapshot.supports_readiness(),
+                    DtcService::Pending => snapshot.sources().next().is_some(),
+                    DtcService::Permanent => false,
+                }
+        })
+    }
+
+    /// Whether all three standard DTC services are available.
     pub fn can_read_dtcs(&self) -> bool {
-        self.has_current_probe()
-            && self
-                .capabilities
-                .as_ref()
-                .is_some_and(|snapshot| snapshot.protocol.can_parameters().is_some())
+        self.can_read_dtc_service(DtcService::Permanent)
     }
 
     /// The displayed capabilities outlive permission to use a one-shot probe.
@@ -576,7 +591,10 @@ impl DiagnosticSession {
         if !self.capability_checkpoint_available {
             return Err(DiagnosticSessionError::CapabilityProbeRequired);
         }
-        if snapshot.protocol.can_parameters().is_none() {
+        if !self.can_read_dtc_service(service) {
+            if service == DtcService::Confirmed && !snapshot.supports_readiness() {
+                return Err(DiagnosticSessionError::UnsupportedReadiness);
+            }
             return Err(DiagnosticSessionError::UnsupportedProtocol);
         }
         self.failure = None;
@@ -1126,28 +1144,8 @@ fn read_failure(error: NativeReadError) -> DiagnosticSessionFailure {
         NativeReadError::UnexpectedSource(source) => {
             DiagnosticSessionFailure::UnexpectedSource(source)
         }
-        NativeReadError::Dtc(error) => match error {
-            DtcTransactionError::Transport(_) => DiagnosticSessionFailure::TransportFailure,
-            DtcTransactionError::UnexpectedService {
-                ecu,
-                expected,
-                actual,
-            } => DiagnosticSessionFailure::UnexpectedService {
-                source: source_from_can_id(ecu),
-                expected,
-                actual,
-            },
-            DtcTransactionError::Payload { ecu, .. } => {
-                DiagnosticSessionFailure::InvalidPayload(source_from_can_id(ecu))
-            }
-            DtcTransactionError::NegativeResponse { ecu, service, code } => {
-                DiagnosticSessionFailure::DtcNegativeResponse {
-                    source: source_from_can_id(ecu),
-                    service,
-                    code,
-                }
-            }
-        },
+        NativeReadError::Dtc(error) => dtc_failure(error),
+        NativeReadError::LegacyDtc(error) => dtc_failure(error),
         NativeReadError::Live(error) => match error {
             LiveReadError::NotReportedSupported => DiagnosticSessionFailure::UnsupportedMeasurement,
             LiveReadError::NoData => DiagnosticSessionFailure::NoData,
@@ -1228,10 +1226,41 @@ fn submit_failure(error: SubmitError) -> DiagnosticSessionFailure {
     }
 }
 
-fn source_from_can_id(ecu: CanId) -> EcuSource {
-    match ecu {
-        CanId::Standard(id) => EcuSource::Can11(id),
-        CanId::Extended(id) => EcuSource::Can29(id),
+fn dtc_failure<S: Into<EcuSource>>(error: DtcTransactionError<S>) -> DiagnosticSessionFailure {
+    match error {
+        DtcTransactionError::Transport(_) => DiagnosticSessionFailure::TransportFailure,
+        DtcTransactionError::MultipleNegativeResponses { service, replies } => {
+            DiagnosticSessionFailure::MultipleDtcRefusals {
+                service,
+                replies: replies
+                    .into_iter()
+                    .map(|(ecu, code)| (ecu.into(), code))
+                    .collect(),
+            }
+        }
+        DtcTransactionError::UnexpectedService {
+            ecu,
+            expected,
+            actual,
+        } => DiagnosticSessionFailure::UnexpectedService {
+            source: ecu.into(),
+            expected,
+            actual,
+        },
+        DtcTransactionError::Payload {
+            ecu,
+            source: crate::diagnostics::DtcPayloadError::CountMismatch,
+        } => DiagnosticSessionFailure::DtcCountMismatch(ecu.into()),
+        DtcTransactionError::Payload { ecu, .. } => {
+            DiagnosticSessionFailure::InvalidPayload(ecu.into())
+        }
+        DtcTransactionError::NegativeResponse { ecu, service, code } => {
+            DiagnosticSessionFailure::DtcNegativeResponse {
+                source: ecu.into(),
+                service,
+                code,
+            }
+        }
     }
 }
 
@@ -1244,6 +1273,7 @@ impl Default for DiagnosticSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::isotp::CanId;
     use crate::live_data::{EcuLiveReading, LiveRead};
     use crate::pid_support::{EcuSource, PidSupport};
     use crate::protocol::ProtocolSelection;
@@ -1491,6 +1521,39 @@ mod tests {
         assert!(session.pid_inventory().is_some());
         assert!(session.live_history().series_for(pid).next().is_none());
         assert!(!session.has_current_probe());
+    }
+
+    #[test]
+    fn legacy_dtcs_require_explicit_supported_service_and_never_repeat() {
+        for service in [DtcService::Confirmed, DtcService::Pending] {
+            let (mut session, state) = session_with_fake();
+            session.connect(target_for(0)).unwrap();
+            complete_connect(&mut session, &state);
+            assert!(session.read_dtcs(service).is_err());
+            session.probe().unwrap();
+            let snapshot = CapabilitySnapshot::from_offline_automatic_probe(
+                "A3",
+                "48 6B 10 41 00 80 00 00 00 84",
+            )
+            .unwrap();
+            complete(
+                &state,
+                last_sequence(&state),
+                DiagnosticResult::Probe(Ok(snapshot)),
+            );
+            assert!(session.poll());
+            assert_eq!(
+                session.read_dtcs(DtcService::Permanent),
+                Err(DiagnosticSessionError::UnsupportedProtocol)
+            );
+            assert_eq!(state.borrow().requests.len(), 2);
+            assert_eq!(session.read_dtcs(service), Ok(()), "{service:?}");
+            assert!(
+                matches!(state.borrow().requests[2].1, DiagnosticRequest::ReadDtcs(actual) if actual == service)
+            );
+            assert!(session.read_dtcs(service).is_err());
+            assert_eq!(state.borrow().requests.len(), 3);
+        }
     }
 
     #[test]
@@ -2497,7 +2560,7 @@ mod tests {
                 DiagnosticResult::CustomPid(Err(error.into())),
             );
             assert!(session.poll());
-            assert_eq!(session.failure(), Some(expected));
+            assert_eq!(session.failure().as_ref(), Some(&expected));
             assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnecting);
             assert!(session.custom_pid_read().is_none());
             assert!(session.custom_pid_observed_at().is_none());
@@ -2512,7 +2575,7 @@ mod tests {
                 DiagnosticResult::Disconnected,
             );
             assert!(session.poll());
-            assert_eq!(session.failure(), Some(expected));
+            assert_eq!(session.failure().as_ref(), Some(&expected));
             assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
             assert_eq!(state.borrow().requests.len(), 4);
         }
@@ -2709,7 +2772,7 @@ mod tests {
             assert!(session.pid_inventory().is_none());
             complete(&state, last_sequence(&state), result);
             assert!(session.poll());
-            assert_eq!(session.failure(), Some(failure));
+            assert_eq!(session.failure().as_ref(), Some(&failure));
             assert!(matches!(
                 state.borrow().requests.last(),
                 Some((_, DiagnosticRequest::Disconnect))
@@ -2720,7 +2783,7 @@ mod tests {
                 DiagnosticResult::Disconnected,
             );
             assert!(session.poll());
-            assert_eq!(session.failure(), Some(failure));
+            assert_eq!(session.failure().as_ref(), Some(&failure));
             assert!(session.pid_inventory().is_none());
             assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
             assert_eq!(state.borrow().requests.len(), 4);
@@ -2927,7 +2990,7 @@ mod tests {
             assert!(session.poll());
             assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnecting);
             let failure = DiagnosticSessionFailure::NegativeResponse { source, code };
-            assert_eq!(session.failure(), Some(failure));
+            assert_eq!(session.failure().as_ref(), Some(&failure));
             assert!(session.vin_read().is_none());
             assert!(session.vin_observed_at().is_none());
             assert!(!session.can_read_vin());
@@ -2944,7 +3007,7 @@ mod tests {
             );
             assert!(session.poll());
             assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
-            assert_eq!(session.failure(), Some(failure));
+            assert_eq!(session.failure().as_ref(), Some(&failure));
             assert!(session.vin_read().is_none());
             assert_eq!(state.borrow().requests.len(), 4);
         }
@@ -3149,12 +3212,12 @@ mod tests {
                 DiagnosticResult::Connect(Err(AdapterConnectionError::Initialization(error))),
             );
             assert!(session.poll());
-            assert_eq!(session.failure(), Some(expected));
+            assert_eq!(session.failure().as_ref(), Some(&expected));
             assert!(!session.can_connect());
             let sequence = last_sequence(&state);
             complete(&state, sequence, DiagnosticResult::Disconnected);
             assert!(session.poll());
-            assert_eq!(session.failure(), Some(expected));
+            assert_eq!(session.failure().as_ref(), Some(&expected));
             assert_eq!(state.borrow().requests.len(), 2);
         }
     }

@@ -1419,7 +1419,33 @@ fn verify_pending_response(
             "CAN 7E8 indicou uma resposta pendente para o serviço DTC 0x03 (NRC 0x78). Não foi recebida uma resposta final. Não há nova tentativa automática.",
         ),
     };
+    let (multiple, pending, mismatch) = match language {
+        UiLanguage::English => (
+            "Service 0x07 · ECU 0x10 · NRC 0x12 / ECU 0x11 · NRC 0x11. No codes displayed. No automatic retry.",
+            "Service 0x07 · ECU 0x10 · NRC 0x78 / ECU 0x11 · NRC 0x11. NRC 0x78 means no final reply yet. No codes displayed. No automatic retry.",
+            "Legacy 10: the 0101 count is missing or does not match 03. No codes displayed. Run a new probe.",
+        ),
+        UiLanguage::PortuguesePortugal => (
+            "Serviço 0x07 · ECU 0x10 · NRC 0x12 / ECU 0x11 · NRC 0x11. Os códigos não são apresentados. Não há nova tentativa automática.",
+            "Serviço 0x07 · ECU 0x10 · NRC 0x78 / ECU 0x11 · NRC 0x11. O NRC 0x78 indica que ainda não há resposta final. Os códigos não são apresentados. Não há nova tentativa automática.",
+            "Protocolo antigo 10: falta a contagem de 0101 ou esta não corresponde a 03. Os códigos não são apresentados. Faça uma nova sondagem.",
+        ),
+    };
+    let refusals = |first| DiagnosticSessionFailure::MultipleDtcRefusals {
+        service: 7,
+        replies: [
+            (EcuSource::Legacy(0x10), first),
+            (EcuSource::Legacy(0x11), 0x11),
+        ]
+        .into(),
+    };
     for (failure, message) in [
+        (refusals(0x12), multiple),
+        (refusals(0x78), pending),
+        (
+            DiagnosticSessionFailure::DtcCountMismatch(EcuSource::Legacy(0x10)),
+            mismatch,
+        ),
         (
             DiagnosticSessionFailure::NegativeResponse { source, code },
             generic,
@@ -1876,7 +1902,7 @@ fn verify_bundled_capability_translations(ui: &PreviewWindow) -> Result<(), io::
         || ui.get_native_capability_row_last().as_str()
             != "CAN 7EA: Velocidade do veículo — desconhecido"
         || ui.get_native_capability_row_penultimate().as_str()
-            != "A leitura de DTC, VIN e PID personalizados requer CAN clássico."
+            != "A leitura de DTC permanentes, VIN e PID personalizados requer CAN clássico."
         || ui.get_native_capability_age_description().as_str()
             != "Conjunto de respostas concluído há 1 segundo"
         || ui.get_demo_capability_row_zero().as_str()
@@ -1922,7 +1948,7 @@ fn verify_bundled_capability_translations(ui: &PreviewWindow) -> Result<(), io::
             != "PID 00 · Protocol 6 · ISO 15765-4 CAN (11-bit ID, 500 kbit/s)"
         || ui.get_native_capability_row_last().as_str() != "CAN 7EA: Vehicle speed — unknown"
         || ui.get_native_capability_row_penultimate().as_str()
-            != "DTCs, VIN and custom PIDs require classic CAN."
+            != "Permanent DTCs, VIN and custom PIDs require classic CAN."
         || ui.get_native_capability_age_description().as_str()
             != "Response batch completed 1 second ago"
         || ui.get_demo_capability_row_zero().as_str()
@@ -2313,7 +2339,9 @@ fn set_synthetic_dtc_read(ui: &PreviewWindow, read: Option<DtcRead>) {
 }
 
 fn verify_dtc_counts(ui: &PreviewWindow, language: UiLanguage) -> io::Result<()> {
-    use obdium::{diagnostics::decode_can_dtc_payload, dtc_transaction::EcuDtcReply, isotp::CanId};
+    use obdium::{
+        diagnostics::decode_can_dtc_payload, dtc_transaction::EcuDtcReply, pid_support::EcuSource,
+    };
     let (one, many, second, seconds) = match language {
         UiLanguage::PortuguesePortugal => (
             " (+1 adicional)",
@@ -2342,7 +2370,7 @@ fn verify_dtc_counts(ui: &PreviewWindow, language: UiLanguage) -> io::Result<()>
         let read = DtcRead {
             service: DtcService::Pending,
             replies: vec![EcuDtcReply {
-                ecu: CanId::Standard(0x7E8),
+                ecu: EcuSource::Can11(0x7E8),
                 codes,
                 payload,
             }],
@@ -3453,6 +3481,32 @@ fn native_failure_status(failure: DiagnosticSessionFailure) -> (UiStatus, String
             source_text = diagnostic_view::source_text(source);
             UiStatus::NativeCustomPidPending
         }
+        DiagnosticSessionFailure::MultipleDtcRefusals { service, replies } => {
+            expected_text = format!("0x{service:02X}");
+            code_text = replies
+                .iter()
+                .map(|(ecu, code)| {
+                    let identity = match ecu {
+                        obdium::pid_support::EcuSource::Legacy(id) => format!("ECU 0x{id:02X}"),
+                        _ => diagnostic_view::source_text(*ecu),
+                    };
+                    format!("{identity} · NRC 0x{code:02X}")
+                })
+                .collect::<Vec<_>>()
+                .join(" / ");
+            if replies
+                .iter()
+                .any(|(_, code)| *code == RESPONSE_PENDING_NRC)
+            {
+                UiStatus::NativeDtcMultiplePending
+            } else {
+                UiStatus::NativeDtcMultipleRefusals
+            }
+        }
+        DiagnosticSessionFailure::DtcCountMismatch(source) => {
+            source_text = diagnostic_view::source_text(source);
+            UiStatus::NativeDtcCountMismatch
+        }
         DiagnosticSessionFailure::InvalidPayload(source) => {
             source_text = diagnostic_view::source_text(source);
             UiStatus::NativeFailureInvalidPayload
@@ -4194,6 +4248,34 @@ fn verify_dtc_code_selection(ui: &PreviewWindow) -> io::Result<()> {
             }
         }
     }
+    ui.set_legacy_dtc_protocol(true);
+    for (language, sequence, missing) in [
+        (UiLanguage::English,
+         "03 first checks the count with 0101, then reads confirmed codes. No automatic retry.",
+         "03 requires a probe reporting support for PID 01."),
+        (UiLanguage::PortuguesePortugal,
+         "03 consulta primeiro a contagem com 0101 e depois lê os códigos confirmados. Não há nova tentativa automática.",
+         "03 requer uma sondagem que confirme o suporte do PID 01."),
+    ] {
+        apply_ui_language(ui, language).map_err(io::Error::other)?;
+        ui.set_dtc_confirmed_available(true);
+        ui.invoke_select_dtc_code("03".into());
+        if !ui.get_selected_dtc_available() || ui.get_legacy_dtc_guidance() != sequence {
+            return Err(io::Error::other("Missing legacy 03 sequence"));
+        }
+        ui.set_dtc_confirmed_available(false);
+        if ui.get_selected_dtc_available() || ui.get_legacy_dtc_guidance() != missing {
+            return Err(io::Error::other("Legacy 03 requires PID 01"));
+        }
+        for (code, allowed) in [("07", true), ("0A", false), ("04", false)] {
+            ui.invoke_select_dtc_code(code.into());
+            if ui.get_selected_dtc_available() != allowed {
+                return Err(io::Error::other("Invalid legacy DTC service selection"));
+            }
+        }
+    }
+    ui.set_legacy_dtc_protocol(false);
+    apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
     ui.invoke_select_dtc_code("03".into());
     ui.set_recording_replay_pending(true);
     ui.invoke_select_recorded_dtc_code("07".into());
@@ -4725,7 +4807,14 @@ fn render_native_session(
         ui.set_dtc_code(Default::default());
         ui.set_dtc_selection(0);
     }
-    ui.set_dtc_read_available(session.can_read_dtcs());
+    ui.set_dtc_read_available(session.can_read_dtc_service(DtcService::Pending));
+    ui.set_dtc_confirmed_available(session.can_read_dtc_service(DtcService::Confirmed));
+    ui.set_dtc_permanent_available(session.can_read_dtc_service(DtcService::Permanent));
+    ui.set_legacy_dtc_protocol(
+        session
+            .capabilities()
+            .is_some_and(|snapshot| snapshot.protocol.can_parameters().is_none()),
+    );
     ui.set_readiness_read_available(session.can_read_readiness());
     ui.set_custom_pid_read_available(session.can_read_custom_pid());
     ui.set_vin_read_available(session.can_read_vin());
@@ -6951,6 +7040,78 @@ mod core_boundary_tests {
     }
 
     #[test]
+    fn legacy_dtcs_multiple_nrcs_remain_distinct_in_the_native_status() {
+        use obdium::pid_support::EcuSource;
+        let failure = DiagnosticSessionFailure::MultipleDtcRefusals {
+            service: 7,
+            replies: [
+                (EcuSource::Legacy(0x10), 0x78),
+                (EcuSource::Legacy(0x11), 0x11),
+            ]
+            .into(),
+        };
+        let (status, _, codes, service) = native_failure_status(failure);
+        assert_eq!(status, UiStatus::NativeDtcMultiplePending);
+        assert_eq!(codes, "ECU 0x10 · NRC 0x78 / ECU 0x11 · NRC 0x11");
+        assert_eq!(service, "0x07");
+    }
+
+    #[test]
+    fn legacy_dtcs_gate_the_selected_console_service_and_preserve_count_failure() {
+        use obdium::adapter_connection::NativeReadError;
+        use obdium::diagnostics::DtcPayloadError;
+        use obdium::dtc_transaction::DtcTransactionError;
+        use obdium::pid_support::EcuSource;
+
+        let (mut session, state, _) = new_failure_session();
+        let target =
+            ConnectionTarget::test_fixture_for(obdium::protocol::ProtocolSelection::Automatic)
+                .unwrap();
+        session.connect(target).unwrap();
+        queue_session_result(&state, DiagnosticResult::Connect(Ok(())));
+        assert!(session.poll());
+        assert!(console::submit(&mut session, "0100").unwrap());
+        let inventory =
+            CapabilitySnapshot::from_offline_automatic_probe("A3", "48 6B 10 41 00 80 00 00 00 84")
+                .unwrap();
+        queue_session_result(&state, DiagnosticResult::Probe(Ok(inventory)));
+        assert!(session.poll());
+        for code in ["0A", "04", "03 07", "0902"] {
+            assert!(!console::submit(&mut session, code).unwrap());
+        }
+        assert!(session.can_read_dtc_service(DtcService::Confirmed));
+        assert!(session.can_read_dtc_service(DtcService::Pending));
+        assert!(!session.can_read_dtc_service(DtcService::Permanent));
+        assert_eq!(state.borrow().submitted_requests, 2);
+        assert!(console::submit(&mut session, "03").unwrap());
+        assert!(matches!(
+            state.borrow().last_request,
+            Some(DiagnosticRequest::ReadDtcs(DtcService::Confirmed))
+        ));
+        let source = EcuSource::Legacy(0x10);
+        let error = NativeReadError::LegacyDtc(DtcTransactionError::Payload {
+            ecu: source,
+            source: DtcPayloadError::CountMismatch,
+        });
+        queue_session_result(&state, DiagnosticResult::Dtcs(Err(error)));
+        assert!(session.poll());
+        assert!(session.dtc_read().is_none());
+        assert!(!console::submit(&mut session, "03").unwrap());
+        assert!(matches!(
+            state.borrow().last_request,
+            Some(DiagnosticRequest::Disconnect)
+        ));
+        queue_session_result(&state, DiagnosticResult::Disconnected);
+        assert!(session.poll());
+        assert_eq!(state.borrow().submitted_requests, 4);
+        let failure = session.failure().unwrap();
+        assert_eq!(failure, DiagnosticSessionFailure::DtcCountMismatch(source));
+        let (status, ecu, _, _) = native_failure_status(failure);
+        assert_eq!(status, UiStatus::NativeDtcCountMismatch);
+        assert_eq!(ecu, "Legacy 10");
+    }
+
+    #[test]
     fn legacy_readiness_console_only_dispatches_after_explicit_support() {
         let (mut session, state, _) = new_failure_session();
         let target =
@@ -7021,7 +7182,13 @@ mod core_boundary_tests {
             Err(ConsoleGate::Unsupported)
         );
         assert!(!console::submit(&mut session, "0101").unwrap());
-        for code in ["03", "0902"] {
+        assert_eq!(
+            console::route(&session, "03"),
+            Err(ConsoleGate::Unsupported)
+        );
+        assert!(!console::submit(&mut session, "03").unwrap());
+        assert!(console::route(&session, "07").is_ok());
+        for code in ["0A", "0902"] {
             assert_eq!(console::route(&session, code), Err(ConsoleGate::Protocol));
             assert!(!console::submit(&mut session, code).unwrap());
         }
