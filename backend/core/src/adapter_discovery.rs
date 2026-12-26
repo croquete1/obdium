@@ -68,10 +68,16 @@ impl ConnectionTarget {
     #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn test_fixture() -> Option<Self> {
+        Self::test_fixture_for(ProtocolSelection::try_from(6_u8).ok()?)
+    }
+
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn test_fixture_for(protocol: ProtocolSelection) -> Option<Self> {
         Some(Self {
             port: "synthetic-test-port".into(),
             baud_rate: NonZeroU32::new(38_400)?,
-            protocol: ProtocolSelection::try_from(6_u8).ok()?,
+            protocol,
         })
     }
 }

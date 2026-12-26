@@ -1422,7 +1422,37 @@ fn verify_pending_response(
             "CAN 7E8 indicou uma resposta pendente para o serviço DTC 0x03 (NRC 0x78). Não foi recebida uma resposta final. Não há nova tentativa automática.",
         ),
     };
+    let (multi, partial) = match language {
+        UiLanguage::English => (
+            "010D · ECU 0x10 · NRC 0x12 / ECU 0x11 · NRC 0x11. No values displayed. No automatic retry.",
+            "010D · CAN 7E8 · NRC 0x78. No final reply for NRC 0x78. Positive replies from CAN 7E9. No values displayed. No automatic retry.",
+        ),
+        UiLanguage::PortuguesePortugal => (
+            "010D · ECU 0x10 · NRC 0x12 / ECU 0x11 · NRC 0x11. Os valores não são apresentados. Não há nova tentativa automática.",
+            "010D · CAN 7E8 · NRC 0x78. Falta a resposta final para o NRC 0x78. Respostas positivas de CAN 7E9. Os valores não são apresentados. Não há nova tentativa automática.",
+        ),
+    };
     for (failure, message) in [
+        (
+            DiagnosticSessionFailure::MultipleMode01Responses {
+                pid: 0x0D,
+                refusals: [
+                    (EcuSource::Legacy(0x10), 0x12),
+                    (EcuSource::Legacy(0x11), 0x11),
+                ]
+                .into(),
+                positives: [].into(),
+            },
+            multi,
+        ),
+        (
+            DiagnosticSessionFailure::MultipleMode01Responses {
+                pid: 0x0D,
+                refusals: [(source, 0x78)].into(),
+                positives: [EcuSource::Can11(0x7E9)].into(),
+            },
+            partial,
+        ),
         (
             DiagnosticSessionFailure::NegativeResponse { source, code },
             generic,
@@ -1879,7 +1909,7 @@ fn verify_bundled_capability_translations(ui: &PreviewWindow) -> Result<(), io::
         || ui.get_native_capability_row_last().as_str()
             != "CAN 7EA: Velocidade do veículo — desconhecido"
         || ui.get_native_capability_row_penultimate().as_str()
-            != "A aplicação nativa ainda não permite leituras em tempo real com este protocolo"
+            != "A leitura de DTC, prontidão, VIN e PID personalizados requer CAN clássico."
         || ui.get_native_capability_age_description().as_str()
             != "Conjunto de respostas concluído há 1 segundo"
         || ui.get_demo_capability_row_zero().as_str()
@@ -1925,7 +1955,7 @@ fn verify_bundled_capability_translations(ui: &PreviewWindow) -> Result<(), io::
             != "PID 00 · Protocol 6 · ISO 15765-4 CAN (11-bit ID, 500 kbit/s)"
         || ui.get_native_capability_row_last().as_str() != "CAN 7EA: Vehicle speed — unknown"
         || ui.get_native_capability_row_penultimate().as_str()
-            != "Native live reads are not implemented for this protocol"
+            != "DTCs, readiness, VIN and custom PIDs require classic CAN."
         || ui.get_native_capability_age_description().as_str()
             != "Response batch completed 1 second ago"
         || ui.get_demo_capability_row_zero().as_str()
@@ -3373,6 +3403,21 @@ fn render_session(ui: &PreviewWindow, state: &PreviewSession) {
 
 const RESPONSE_PENDING_NRC: u8 = 0x78;
 
+fn response_source(source: obdium::pid_support::EcuSource) -> String {
+    match source {
+        obdium::pid_support::EcuSource::Legacy(id) => format!("ECU 0x{id:02X}"),
+        _ => diagnostic_view::source_text(source),
+    }
+}
+
+fn refusal_list(replies: &[(obdium::pid_support::EcuSource, u8)]) -> String {
+    replies
+        .iter()
+        .map(|(ecu, code)| format!("{} · NRC 0x{code:02X}", response_source(*ecu)))
+        .collect::<Vec<_>>()
+        .join(" / ")
+}
+
 fn native_failure_status(failure: DiagnosticSessionFailure) -> (UiStatus, String, String, String) {
     let mut source_text = String::new();
     let mut code_text = String::new();
@@ -3433,6 +3478,28 @@ fn native_failure_status(failure: DiagnosticSessionFailure) -> (UiStatus, String
             code_text = format!("0x{actual:02X}");
             expected_text = format!("0x{expected:02X}");
             UiStatus::NativeFailureUnexpectedService
+        }
+        DiagnosticSessionFailure::MultipleMode01Responses {
+            pid,
+            refusals,
+            positives,
+        } => {
+            expected_text = format!("01{pid:02X}");
+            code_text = refusal_list(&refusals);
+            source_text = positives
+                .iter()
+                .copied()
+                .map(response_source)
+                .collect::<Vec<_>>()
+                .join(" / ");
+            if refusals
+                .iter()
+                .any(|(_, code)| *code == RESPONSE_PENDING_NRC)
+            {
+                UiStatus::NativeReadPending
+            } else {
+                UiStatus::NativeReadRefusals
+            }
         }
         DiagnosticSessionFailure::CustomPidPending(source) => {
             source_text = diagnostic_view::source_text(source);
@@ -7019,6 +7086,57 @@ mod core_boundary_tests {
         assert!(console::submit(&mut session, "0100").unwrap());
         assert_eq!(console::response_code(&session), "");
         assert!(session.adapter_identity().is_none());
+        assert_eq!(state.borrow().submitted_requests, 3);
+    }
+
+    #[test]
+    fn legacy_live_console_and_selector_follow_the_same_explicit_probe() {
+        let (mut session, state, _) = new_failure_session();
+        let target =
+            ConnectionTarget::test_fixture_for(obdium::protocol::ProtocolSelection::Automatic)
+                .unwrap();
+        session.connect(target).unwrap();
+        queue_session_result(&state, DiagnosticResult::Connect(Ok(())));
+        assert!(session.poll());
+        assert!(console::submit(&mut session, "0100").unwrap());
+        let inventory =
+            CapabilitySnapshot::from_offline_automatic_probe("A3", "48 6B 10 41 00 00 18 00 00 1C")
+                .unwrap();
+        queue_session_result(&state, DiagnosticResult::Probe(Ok(inventory)));
+        assert!(session.poll());
+        let snapshot = session.capabilities().unwrap();
+        assert_eq!(
+            diagnostic_view::supported_live_pids(snapshot),
+            [LivePid::EngineSpeed, LivePid::VehicleSpeed]
+        );
+        assert_eq!(diagnostic_view::live_code_index(Some(snapshot), "010D"), 2);
+        assert_eq!(diagnostic_view::live_code_index(Some(snapshot), "010B"), 0);
+        assert_eq!(
+            console::route(&session, "0104"),
+            Err(ConsoleGate::Unsupported)
+        );
+        for code in ["03", "0902", "0101"] {
+            assert_eq!(console::route(&session, code), Err(ConsoleGate::Protocol));
+            assert!(!console::submit(&mut session, code).unwrap());
+        }
+        assert_eq!(state.borrow().submitted_requests, 2);
+        assert!(console::submit(&mut session, "010D").unwrap());
+        assert!(matches!(
+            state.borrow().last_request,
+            Some(DiagnosticRequest::ReadLive(LivePid::VehicleSpeed))
+        ));
+        let mut read = diagnostic_view::synthetic_diagnostic_preview();
+        read.readings.truncate(1);
+        read.readings[0].source = obdium::pid_support::EcuSource::Legacy(0x10);
+        read.missing_sources.clear();
+        queue_session_result(&state, DiagnosticResult::Live(Ok(read)));
+        assert!(session.poll());
+        assert_eq!(console::response_code(&session), "010D");
+        assert_eq!(
+            console::route(&session, "010D"),
+            Err(ConsoleGate::ProbeRequired)
+        );
+        assert!(!console::submit(&mut session, "010D").unwrap());
         assert_eq!(state.borrow().submitted_requests, 3);
     }
 
