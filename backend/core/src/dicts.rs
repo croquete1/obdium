@@ -296,7 +296,7 @@ pub const PID_INFOS: &[PidInfo] = &[
         supported: false,
         pid: "24",
         mode: "01",
-        unit: "ratio",
+        unit: "V",
         pid_name: "O2 Sensor (1) Voltage (2)",
         formula: "8/65536(256C+D)",
     },
@@ -306,7 +306,7 @@ pub const PID_INFOS: &[PidInfo] = &[
         mode: "01",
         unit: "ratio",
         pid_name: "O2 Sensor (2) AFR",
-        formula: "ratio: 2/65536(256A+B)",
+        formula: "2/65536(256A+B)",
     },
     PidInfo {
         supported: false,
@@ -314,7 +314,7 @@ pub const PID_INFOS: &[PidInfo] = &[
         mode: "01",
         unit: "V",
         pid_name: "O2 Sensor (2) Voltage (2)",
-        formula: " 8/65536(256C+D",
+        formula: "8/65536(256C+D)",
     },
     PidInfo {
         supported: false,
@@ -353,7 +353,7 @@ pub const PID_INFOS: &[PidInfo] = &[
         pid: "28",
         mode: "01",
         unit: "ratio",
-        pid_name: "O2 Sensor (5) AFR (2)",
+        pid_name: "O2 Sensor (5) AFR",
         formula: "2/65536(256A+B)",
     },
     PidInfo {

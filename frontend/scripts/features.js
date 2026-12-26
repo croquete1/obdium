@@ -136,18 +136,22 @@ export async function addGraphDropdownOption(pid, name, unit, equation) {
     return;
   }
 
+  const label = name.toUpperCase();
   const graphs = document.querySelectorAll("canvas");
   for (const graph of graphs) {
     const graphId = graph.id;
     const dropDownMenu = document.getElementById(graphId + "-menu");
 
-    const existingOption = dropDownMenu.querySelector(
-      `li[data-value="${pid}"]`,
+    // A single PID can supply multiple chart series, such as lambda and
+    // voltage. Deduplicate deliveries of the same signal, not the whole PID.
+    const exists = Array.prototype.some.call(
+      dropDownMenu.children,
+      (option) => option.dataset.value === pid && option.textContent === label,
     );
-    if (existingOption) continue;
+    if (exists) continue;
 
     const pidOption = document.createElement("li");
-    pidOption.textContent = name.toUpperCase();
+    pidOption.textContent = label;
     pidOption.dataset.value = pid;
 
     dropDownMenu.appendChild(pidOption);
