@@ -101,6 +101,19 @@ impl Pid00Inventory {
         &self.ecus
     }
 
+    /// Decode detached PID 00 evidence without a connection or a read checkpoint.
+    pub fn from_offline_automatic_probe(
+        protocol_reply: &str,
+        pid00_reply: &str,
+    ) -> Result<Self, crate::protocol::ProtocolError> {
+        use crate::protocol::{confirm_automatic_probe, parse_reported_protocol};
+        let report = parse_reported_protocol(protocol_reply)?;
+        Ok(Self::from_probe(confirm_automatic_probe(
+            report,
+            pid00_reply,
+        )?))
+    }
+
     // Called only with the evidence returned by the existing validated probes.
     pub(crate) fn from_probe(evidence: ProtocolEvidence) -> Self {
         match evidence {
@@ -358,6 +371,11 @@ impl PidInventory {
         self.expected = expected;
         self.ranges.push(replies);
         Ok(())
+    }
+
+    /// Protocol confirmed when this inventory was collected.
+    pub fn protocol(&self) -> ObdProtocol {
+        self.initial.protocol()
     }
 
     /// Sources observed in the initial validated response.
