@@ -94,6 +94,24 @@ class SlintTranslationTests(unittest.TestCase):
                     f"{label} — respostas observadas",
                 )
 
+    def test_diagnostic_modes_and_ecu_references_use_consistent_pt_pt_terms(self):
+        catalog = read_catalog(CATALOG_PATH)
+        for key, message in catalog.items():
+            for mode in re.findall(r"\bMode ([0-9A-F]{2})\b", key):
+                with self.subTest(key=key):
+                    self.assertIn(f"modo {mode}", message.lower())
+            if re.search(r"\bECUs?\b", key):
+                with self.subTest(key=key):
+                    self.assertNotRegex(message, r"\bECUs\b")
+        page = catalog["Vehicle and ECUs"]
+        self.assertEqual(page, "Veículo e ECU")
+        self.assertIn(
+            f"{page} (Ctrl+3)",
+            catalog["{} returned a VIN. View it under Vehicle and ECUs (Ctrl+3)."],
+        )
+        self.assertEqual(catalog["ECU capabilities"], "Capacidades das ECU")
+        self.assertEqual(catalog["Mode 22 data identifier"], "Identificador de dados do modo 22")
+
     def test_pt_pt_preserves_adapter_no_data_token(self):
         catalog = read_catalog(CATALOG_PATH)
         messages = [key for key in catalog if "NO DATA" in key]

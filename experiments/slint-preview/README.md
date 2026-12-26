@@ -226,6 +226,24 @@ If any payload, source or service is invalid, the whole entry is rejected.
 The next explicit read advances to the following entry for that request.
 Reading a recording neither queries the vehicle nor updates a live session.
 
+## Reading frame 00 on a verified session
+
+Diagnostics (Ctrl+2) has a separate **Freeze frame 00 (Mode 02)** section.
+After a current 0100 probe on classic CAN, choose **Stored DTC only** or
+one historical measurement. **Read frame 00 once** checks the Mode 02 map
+then requests the stored code and, when supported and associated with a
+code, the measurement. The six fixed-scale choices use the same decoder as
+offline frames. The selection alone never starts a read. Run 0100 again
+before the next read. Responses are grouped by ECU with the requested PID
+and the actual payload. Query age starts at the first request. The stored
+event could be much older and may change between replies.
+
+This does not extend the live chart or the current DTC service lists.
+Missing replies, unsupported PIDs, negative and pending responses, NO DATA,
+no indicated code and a measured zero are distinct. Read-only synthetic
+tests and the final human validation procedure are described in the
+[frame safety note](../../docs/lessons-learned/2026-11-26-freeze-frame-safety.md).
+
 ## Reading freeze frames in an offline recording
 
 Open **Offline recordings** with Ctrl+5 and import a complete recording. Each
@@ -376,7 +394,26 @@ The explicit Linux window smoke spawns the Rust DiagnosticWorker and drives it f
 
 Each preview ComboBox has an accessible label describing its purpose. The Linux AT-SPI smoke verifies the initial and active labels, checks button focusability, focuses the native X11 window, verifies keyboard focus on the start and sample buttons, starts the synthetic demo with Space and reads the sample with Enter. The test drives only the synthetic demo; it does not enumerate ports, open an adapter, send ECU commands or write data. xdotool is a Linux CI smoke prerequisite, not an application runtime dependency.
 
-This verifies accessible names, enabled and focused states for these buttons, and two keyboard activation paths. Rendered focus indication, full screen-reader review, all-control keyboard traversal and parity with legacy screens remain open. No physical hardware or vehicle test is involved.
+Use the arrow keys or Home and End on a focused selector. Enter and Space
+open and close its list. Escape closes it and keeps the selected value.
+The wheel changes the selection only while the field has focus. Windows
+UI Automation can select an item or set a unique, exact label. Changing the
+language updates the interface and saves the language while keeping unsaved
+unit choices separate. A port selection never starts a connection.
+
+On Windows, run the following from the repository root in PowerShell 7
+with a local build and an interactive desktop.
+
+    cargo build --manifest-path experiments/slint-preview/Cargo.toml --locked
+    pwsh -NoProfile -File scripts/tests/slint_windows_choices.ps1 -Executable experiments/slint-preview/target/debug/obdium-slint-preview.exe
+
+The test uses the application's own window, UI Automation and a new temporary
+profile. It sends no global input. It checks an unavailable port, an unknown
+language, a draft unit, both language directions, persistence and the original
+DTC description alongside the Portuguese note. Use `-Verbose` to locate the
+isolated test data. These checks complement the Linux AT-SPI test. Full
+screen-reader review, rendered focus and all-control keyboard traversal
+remain open. No adapter or vehicle is needed.
 
 ## 2026-12-01 — Bounded live trend candidate
 

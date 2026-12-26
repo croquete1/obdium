@@ -146,9 +146,13 @@ class ImportDialogs:
         smoke.wait_for_visible_name(
             self.reader.application, self.window, label, until, down=True, reader=self.reader,
         )
-        button = smoke.wait_for_button(
+        observation = smoke.wait_for_button(
             self.reader.application, label, until, enabled=True, reader=self.reader,
         )
+        if not isinstance(observation, smoke.ControlSnapshot):
+            raise RuntimeError("expected an observed import button")
+        # Only the read-only snapshot can be reacquired. Never repeat an action.
+        button = observation.target
         if button.get_process_id() != self.child.pid:
             raise RuntimeError("unrelated import button")
         if button.get_n_actions() != 1 or not button.do_action(0):

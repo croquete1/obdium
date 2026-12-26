@@ -1,0 +1,233 @@
+# Verify the actual Windows accessibility provider without global input.
+param([Parameter(Mandatory)][string]$Executable)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+if (!$IsWindows) { throw 'The selection test requires Windows and PowerShell 7' }
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+. (Join-Path $PSScriptRoot '../benchmarks/windows_process.ps1')
+. (Join-Path $PSScriptRoot '../benchmarks/windows_settings.ps1')
+
+function Get-TestWindow {
+    $child.Refresh()
+    if ($child.HasExited -or $child.MainWindowHandle -ne $handle) { throw 'Window changed' }
+    $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
+    if ($window.Current.ProcessId -ne $child.Id) { throw 'Window owner changed' }
+    return $window
+}
+
+function Get-TestControl([string]$Label, [Windows.Automation.ControlType]$Role) {
+    $deadline = $clock.Elapsed.TotalSeconds + 5
+    do {
+        $node = Find-StartupControl (Get-TestWindow) $Label $Role
+        if ($node) {
+            Assert-ControlOwner $child $handle $node
+            return $node
+        }
+        Start-Sleep -Milliseconds 25
+    } while ($clock.Elapsed.TotalSeconds -lt $deadline)
+    throw "Unavailable control: $Label"
+}
+
+function Get-ChoiceValue([string]$Label) {
+    $node = Get-TestControl $Label ([Windows.Automation.ControlType]::ComboBox)
+    return $node.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+}
+
+function Assert-Selection([string]$Label, [string]$Expected) {
+    $deadline = $clock.Elapsed.TotalSeconds + 5
+    do {
+        $value = Get-ChoiceValue $Label
+        if ($value.Current.Value -ceq $Expected) { return }
+        Start-Sleep -Milliseconds 25
+    } while ($clock.Elapsed.TotalSeconds -lt $deadline)
+    throw "Selection did not change: $Label"
+}
+
+function Select-ListItem([string]$Label, [string]$Choice) {
+    $node = Get-TestControl $Label ([Windows.Automation.ControlType]::ComboBox)
+    $popup = $node.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $popup.Expand()
+    $item = Get-TestControl $Choice ([Windows.Automation.ControlType]::ListItem)
+    $item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+}
+
+function Select-Section([string]$Label) {
+    $button = Get-TestControl $Label ([Windows.Automation.ControlType]::Button)
+    $toggle = $button.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+    if ($toggle.Current.ToggleState -ne [Windows.Automation.ToggleState]::Off) {
+        throw 'Unexpected navigation state'
+    }
+    $toggle.Toggle()
+}
+
+function Assert-DisabledPort {
+    $condition = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ComboBox)
+    $nodes = (Get-TestWindow).FindAll([Windows.Automation.TreeScope]::Descendants, $condition)
+    $ports = @($nodes | Where-Object { $_.Current.Name -ceq 'Serial port' })
+    if ($ports.Count -ne 1 -or $ports[0].Current.IsEnabled) { throw 'Port should be disabled' }
+    Assert-ControlOwner $child $handle $ports[0]
+    $port = $ports[0].GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+    try {
+        $port.SetValue('synthetic unavailable port')
+        throw 'Disabled selector accepted a value'
+    } catch [Windows.Automation.ElementNotEnabledException] {
+        if ($port.Current.Value -ne '') { throw 'Disabled selector changed' }
+    }
+}
+
+function Set-Expansion {
+    param(
+        [string]$Label, [string]$Next, [Windows.Automation.ControlType]$Role,
+        [string]$ChildLabel, [Windows.Automation.ControlType]$ChildRole, [bool]$Expanded
+    )
+    $before = Get-TestControl $Label $Role
+    $pattern = [Windows.Automation.ExpandCollapsePattern]::Pattern
+    $action = $before.GetCurrentPattern($pattern)
+    $state = if ($Expanded) {
+        [Windows.Automation.ExpandCollapseState]::Expanded
+    } else {
+        [Windows.Automation.ExpandCollapseState]::Collapsed
+    }
+    if ($action.Current.ExpandCollapseState -eq $state) { throw "Unexpected initial state: $Label" }
+    if ($Expanded) { $action.Expand() } else { $action.Collapse() }
+
+    $deadline = $clock.Elapsed.TotalSeconds + 5
+    do {
+        $window = Get-TestWindow
+        $after = Find-StartupControl $window $Next $Role
+        $content = Find-StartupControl $window $ChildLabel $ChildRole
+        if ($after -and [bool]$content -eq $Expanded) {
+            Assert-ControlOwner $child $handle $after
+            if ($content) { Assert-ControlOwner $child $handle $content }
+            $updated = $after.GetCurrentPattern($pattern)
+            if ($updated.Current.ExpandCollapseState -eq $state) {
+                # This provider rejects a redundant request. It must never invert the state.
+                try {
+                    if ($Expanded) { $updated.Expand() } else { $updated.Collapse() }
+                } catch [InvalidOperationException] {
+                    if ($updated.Current.ExpandCollapseState -ne $state) { throw }
+                }
+                return
+            }
+        }
+        Start-Sleep -Milliseconds 25
+    } while ($clock.Elapsed.TotalSeconds -lt $deadline)
+    throw "Expansion state or visible content did not change: $Label"
+}
+
+function Assert-ExpansionEffects {
+    $choices = [Windows.Automation.ControlType]::ComboBox
+    $item = [Windows.Automation.ControlType]::ListItem
+    $button = [Windows.Automation.ControlType]::Button
+    Assert-Selection 'Language' 'English'
+    Set-Expansion 'Language' 'Language' $choices 'Português (Portugal)' $item $true
+    Set-Expansion 'Language' 'Language' $choices 'Português (Portugal)' $item $false
+    Assert-Selection 'Language' 'English'
+    if (Test-Path -LiteralPath $languagePath) { throw 'Closing the menu saved a language' }
+    Set-Expansion 'Hide navigation' 'Show navigation' $button 'Diagnostics' $button $false
+    Set-Expansion 'Show navigation' 'Hide navigation' $button 'Diagnostics' $button $true
+    Set-Expansion 'Hide connection panel' 'Show connection panel' $button 'List serial ports' $button $false
+    Set-Expansion 'Show connection panel' 'Hide connection panel' $button 'List serial ports' $button $true
+    Assert-DisabledPort
+    Assert-Selection 'Language' 'English'
+}
+
+function Assert-ChoiceEffects {
+    Assert-DisabledPort
+    Assert-ExpansionEffects
+    (Get-ChoiceValue 'Language').SetValue('Português')
+    # Wait for the next action to take effect before checking the invalid one.
+    (Get-ChoiceValue 'Appearance').SetValue('Light')
+    Assert-Selection 'Appearance' 'Light'
+    Assert-Selection 'Language' 'English'
+    if (Test-Path -LiteralPath $languagePath) { throw 'Invalid value was persisted' }
+    Select-ListItem 'Speed unit' 'mph'
+    Assert-Selection 'Speed unit' 'mph'
+
+    Select-Section 'Diagnostics'
+    $entry = Get-TestControl 'DTC to look up' ([Windows.Automation.ControlType]::Edit)
+    $entry.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('P0310')
+    $button = Get-TestControl 'Look up DTC' ([Windows.Automation.ControlType]::Button)
+    $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $text = [Windows.Automation.ControlType]::Text
+    $null = Get-TestControl 'Cylinder 10 Misfire Detected' $text
+    Select-Section 'Settings'
+    Select-ListItem 'Language' 'Português (Portugal)'
+    Assert-Selection 'Idioma' 'Português (Portugal)'
+    Assert-Selection 'Unidade de velocidade' 'mph'
+    $saved = Get-Content -LiteralPath $languagePath -Raw | ConvertFrom-Json
+    if ($saved.language -cne 'portuguese_portugal') { throw 'Incorrect saved language' }
+    Select-Section 'Diagnóstico'
+    $null = Get-TestControl 'Cylinder 10 Misfire Detected' $text
+    $deadline = $clock.Elapsed.TotalSeconds + 5
+    do {
+        $nodes = (Get-TestWindow).FindAll([Windows.Automation.TreeScope]::Descendants,
+            [Windows.Automation.Condition]::TrueCondition)
+        $notes = @($nodes | Where-Object {
+            $_.Current.ProcessId -eq $child.Id -and $_.Current.Name.StartsWith('Nota técnica · Falha de combustão no cilindro 10')
+        })
+        if ($notes.Count -eq 1) { break }
+        Start-Sleep -Milliseconds 25
+    } while ($clock.Elapsed.TotalSeconds -lt $deadline)
+    if ($notes.Count -ne 1) { throw 'Missing or duplicate Portuguese technical note' }
+
+    Select-Section 'Definições'
+    (Get-ChoiceValue 'Idioma').SetValue('English')
+    Assert-Selection 'Language' 'English'
+    Assert-Selection 'Speed unit' 'mph'
+    $saved = Get-Content -LiteralPath $languagePath -Raw | ConvertFrom-Json
+    if ($saved.language -cne 'english') { throw 'English selection was not saved' }
+    if (Test-Path -LiteralPath (Join-Path $homeDir 'obdium/preferences.json')) {
+        throw 'An unsaved unit edit was committed'
+    }
+}
+
+$program = Get-Item -LiteralPath $Executable
+if ($program.PSIsContainer -or $program.Name -cne 'obdium-slint-preview.exe' -or
+    ($program.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw 'Expected a local Slint preview binary'
+}
+$start = [Diagnostics.ProcessStartInfo]::new($program.FullName)
+$start.UseShellExecute = $false
+$start.CreateNoWindow = $true
+$start.RedirectStandardOutput = $true
+$start.RedirectStandardError = $true
+$start.Environment.Clear()
+foreach ($key in 'PATH','SystemDrive','SystemRoot','windir','ComSpec','PATHEXT','PROCESSOR_ARCHITECTURE','NUMBER_OF_PROCESSORS') {
+    $start.Environment[$key] = [Environment]::GetEnvironmentVariable($key)
+}
+$start.Environment['OBDIUM_RESOURCE_DATA_DIR'] = (Resolve-Path (Join-Path $PSScriptRoot '../../backend/data')).Path
+$homeDir = [IO.Directory]::CreateTempSubdirectory('obdium-uia-').FullName
+$languagePath = Join-Path $homeDir 'obdium/ui-language.json'
+$child = $null
+try {
+    $start.WorkingDirectory = $homeDir
+    foreach ($key in 'USERPROFILE','APPDATA','LOCALAPPDATA','TEMP','TMP','HOME') {
+        $start.Environment[$key] = $homeDir
+    }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $child = [Diagnostics.Process]::Start($start)
+    $child.BeginOutputReadLine()
+    $child.BeginErrorReadLine()
+    $null = Measure-Settings $child $clock $false 12
+    $child.Refresh()
+    $handle = $child.MainWindowHandle
+    Assert-ChoiceEffects
+    if (!$child.CloseMainWindow() -or !$child.WaitForExit(6000) -or $child.ExitCode -ne 0) {
+        throw 'Slint did not exit cleanly'
+    }
+} finally {
+    if ($child) {
+        if (!$child.HasExited) {
+            $null = $child.CloseMainWindow()
+            if (!$child.WaitForExit(6000)) {
+                $child.Kill()
+                if (!$child.WaitForExit(3000)) { throw 'Unable to stop the test process' }
+            }
+        }
+        $child.Dispose()
+    }
+    Write-Verbose ('Isolated test data: ' + $homeDir)
+}
+'Windows UI Automation verified expansion, selection, disabled state, saved language, draft units and translated DTC.'

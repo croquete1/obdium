@@ -35,6 +35,11 @@ fn capture(ui: &PreviewWindow, path: &Path) -> io::Result<()> {
             "Catalogue controls require horizontal scrolling",
         ));
     }
+    if ui.get_visual_evidence_frame() && !ui.get_frame_results_fit() {
+        return Err(io::Error::other(
+            "Frame results outside the expected viewport",
+        ));
+    }
     if ui.get_live_trend_count() > 0 && !ui.get_live_chart_fits() {
         return Err(io::Error::other("Live chart outside the expected viewport"));
     }
@@ -129,6 +134,49 @@ fn populate_chart(ui: &PreviewWindow) -> io::Result<()> {
     Ok(())
 }
 
+// Feed the same decoder and presentation as the native session without starting a worker.
+fn populate_frame(ui: &PreviewWindow) -> io::Result<()> {
+    use obdium::freeze_frame::{FrameRequest, FrameStep};
+    use obdium::pid_support::Pid00Inventory;
+
+    let invalid = || io::Error::other("invalid synthetic Mode 02 exchange");
+    let probe = Pid00Inventory::from_offline_automatic_probe(
+        "A6",
+        "7E8 06 41 00 00 00 00 00\r7E9 06 41 00 00 00 00 00",
+    )
+    .map_err(|_| invalid())?;
+    let request =
+        FrameRequest::from_probe(&probe, Some(LivePid::VehicleSpeed)).map_err(|_| invalid())?;
+    let FrameStep::Next(identity) = request
+        .advance("7E8 07 42 00 00 40 08 00 00\r7E9 07 42 00 00 40 08 00 00")
+        .map_err(|_| invalid())?
+    else {
+        return Err(invalid());
+    };
+    let FrameStep::Next(measurement) = identity
+        .advance("7E8 05 42 02 00 03 10\r7E9 05 42 02 00 04 56")
+        .map_err(|_| invalid())?
+    else {
+        return Err(invalid());
+    };
+    let FrameStep::Complete(frame) = measurement
+        .advance("7E9 03 7F 02 78\r7E8 04 42 0D 00 64")
+        .map_err(|_| invalid())?
+    else {
+        return Err(invalid());
+    };
+    if super::vehicle_frame::status(&frame) != super::UiStatus::NativeFrameIncomplete {
+        return Err(invalid());
+    }
+    let mut units = UnitPreferences::default();
+    units.set_speed(Unit::MilesPerHour);
+    super::apply_recorded_units(ui, units);
+    ui.set_visual_evidence_frame(true);
+    super::vehicle_frame::show(ui, Some(&frame));
+    ui.set_native_frame_age_value("2".into());
+    Ok(())
+}
+
 fn populate_recorded_chart(ui: &PreviewWindow) -> io::Result<()> {
     use obdium::isotp::CanId;
     use obdium::replay::{
@@ -205,12 +253,19 @@ pub(super) fn run(
         || !matches!(panels.as_str(), "open" | "closed")
         || !matches!(
             fixture.as_str(),
-            "default" | "chart" | "recorded-chart" | "imported" | "catalogue" | "catalogue-install"
+            "default"
+                | "chart"
+                | "recorded-chart"
+                | "frame"
+                | "imported"
+                | "catalogue"
+                | "catalogue-install"
         )
         || (matches!(fixture.as_str(), "catalogue" | "catalogue-install")
             && (page != 3 || panels != "open"))
         || (fixture == "imported" && (page != 6 || panels != "open"))
         || (fixture == "chart" && page != 1)
+        || (fixture == "frame" && (page != 2 || panels != "closed"))
         || (fixture == "recorded-chart" && (page != 5 || panels != "closed"))
         || args.next().is_some()
     {
@@ -220,6 +275,7 @@ pub(super) fn run(
     super::configure_measurements(&ui);
     super::imported_connection::configure(&ui);
     apply_ui_language(&ui, language)?;
+    super::vehicle_frame::refresh_choices(&ui);
     ui.set_demo_available(true);
     ui.set_demo_status_key(super::UiStatus::DemoStopped);
     let open = panels == "open";
@@ -239,6 +295,8 @@ pub(super) fn run(
         populate_chart(&ui)?;
     } else if fixture == "recorded-chart" {
         populate_recorded_chart(&ui)?;
+    } else if fixture == "frame" {
+        populate_frame(&ui)?;
     }
     if matches!(fixture.as_str(), "catalogue" | "catalogue-install") {
         ui.set_visual_evidence_catalogue(true);
@@ -262,6 +320,8 @@ pub(super) fn run(
         ui.invoke_show_live_chart_evidence();
     } else if fixture == "recorded-chart" {
         ui.invoke_show_recorded_chart_evidence();
+    } else if fixture == "frame" {
+        ui.invoke_show_frame_evidence();
     }
     if ui.get_visual_evidence_catalogue() {
         ui.invoke_show_catalogue_evidence();

@@ -11,12 +11,14 @@ use crate::adapter_connection::{
 use crate::adapter_discovery::ConnectionTarget;
 use crate::custom_pid::{CustomPidDefinition, CustomPidRead};
 use crate::dtc_transaction::DtcService;
+use crate::freeze_frame::FrameRead;
 use crate::live_data::{LivePid, LiveRead};
 use crate::obd::AdapterIdentity;
 use crate::pid_collection::CollectionError;
 use crate::pid_support::{EcuPid00, EcuSource, Pid00Inventory, PidInventory, PidSupport};
 use crate::protocol::{ObdProtocol, ProtocolError};
 use crate::readiness::ReadinessRead;
+use crate::replay::RecordedRead;
 use crate::runtime_paths::RuntimePaths;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -34,17 +36,32 @@ pub enum DiagnosticRequest {
     ReadLive(LivePid),
     ReadDtcs(DtcService),
     ReadReadiness,
+    ReadFrame(Option<LivePid>),
     ReadVin,
     ReadCustomPid(CustomPidDefinition),
     Disconnect,
 }
 
 impl DiagnosticRequest {
+    /// Adapter identification, VIN and custom DIDs can carry identifiers.
+    /// Never capture them, connection setup or teardown as ordinary reads.
+    pub fn can_record(&self) -> bool {
+        matches!(
+            self,
+            Self::Probe
+                | Self::CollectPidInventory
+                | Self::ReadLive(_)
+                | Self::ReadDtcs(_)
+                | Self::ReadReadiness
+                | Self::ReadFrame(_)
+        )
+    }
+
     // Conservative candidate budgets, not measured adapter performance.
     fn budget(&self) -> Duration {
         Duration::from_secs(match self {
             Self::Connect(_) => 30,
-            Self::Probe | Self::CollectPidInventory => 12,
+            Self::Probe | Self::CollectPidInventory | Self::ReadFrame(_) => 12,
             Self::ReadAdapterIdentity
             | Self::ReadLive(_)
             | Self::ReadDtcs(_)
@@ -60,6 +77,7 @@ struct RequestEnvelope {
     sequence: u64,
     deadline: Instant,
     request: DiagnosticRequest,
+    record: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -138,9 +156,39 @@ pub enum DiagnosticResult {
     Live(Result<LiveRead, NativeReadError>),
     Dtcs(Result<DtcRead, NativeReadError>),
     Readiness(Result<ReadinessRead, NativeReadError>),
+    Frame(Result<FrameRead, NativeReadError>),
     Vin(Result<VinRead, NativeReadError>),
     CustomPid(Result<CustomPidRead, NativeReadError>),
     Disconnected,
+}
+
+impl DiagnosticResult {
+    fn accepts_recording(&self) -> bool {
+        matches!(
+            self,
+            Self::Probe(Ok(_))
+                | Self::Live(Ok(_))
+                | Self::Dtcs(Ok(_))
+                | Self::Readiness(Ok(_))
+                | Self::Frame(Ok(_))
+        ) || matches!(self, Self::PidInventory(Ok(inventory)) if inventory.next_base().is_none())
+    }
+}
+
+/// A recording travels in the same bounded reply as its completion. Consumers
+/// must check session ownership and the requested operation before using either.
+pub struct DiagnosticDelivery {
+    pub completion: DiagnosticCompletion,
+    pub recording: Option<RecordedRead>,
+}
+
+impl std::fmt::Debug for DiagnosticDelivery {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DiagnosticDelivery")
+            .field("sequence", &self.completion.sequence)
+            .field("recording", &self.recording)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug)]
@@ -165,7 +213,7 @@ pub struct DiagnosticWorker {
     stopping: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
     shutdown_panicked: bool,
-    completions: Receiver<DiagnosticCompletion>,
+    completions: Receiver<DiagnosticDelivery>,
     sequence: u64,
     pending: Option<Pending>,
     unavailable: bool,
@@ -183,49 +231,85 @@ impl DiagnosticWorker {
     }
 
     fn spawn_with_optional_runtime_paths(runtime_paths: Option<RuntimePaths>) -> io::Result<Self> {
+        Self::spawn_for_adapter(move |shutdown| match runtime_paths {
+            Some(paths) => NativeAdapter::with_shutdown_and_runtime_paths(shutdown, paths),
+            None => NativeAdapter::with_shutdown(shutdown),
+        })
+    }
+
+    pub(crate) fn spawn_for_adapter(
+        factory: impl FnOnce(Arc<AtomicBool>) -> NativeAdapter + Send + 'static,
+    ) -> io::Result<Self> {
         spawn_worker(move |shutdown| {
-            let mut adapter = match runtime_paths {
-                Some(paths) => NativeAdapter::with_shutdown_and_runtime_paths(shutdown, paths),
-                None => NativeAdapter::with_shutdown(shutdown),
-            };
-            move |request, deadline| match request {
-                DiagnosticRequest::Connect(target) => {
-                    DiagnosticResult::Connect(adapter.connect(&target))
+            let mut adapter = factory(shutdown);
+            move |request, deadline, record| {
+                let capture = record && request.can_record();
+                let run = |adapter: &mut NativeAdapter| Self::execute(adapter, request, deadline);
+                if !capture {
+                    return (run(&mut adapter), None);
                 }
-                DiagnosticRequest::Probe => DiagnosticResult::Probe(
-                    adapter.probe_capabilities().map(CapabilitySnapshot::from),
-                ),
-                DiagnosticRequest::CollectPidInventory => {
-                    DiagnosticResult::PidInventory(adapter.collect_pid_inventory())
-                }
-                DiagnosticRequest::ReadAdapterIdentity => {
-                    DiagnosticResult::AdapterIdentity(adapter.read_adapter_identity())
-                }
-                DiagnosticRequest::ReadLive(pid) => {
-                    DiagnosticResult::Live(adapter.read_live(pid, || Instant::now() < deadline))
-                }
-                DiagnosticRequest::ReadDtcs(service) => {
-                    DiagnosticResult::Dtcs(adapter.read_dtcs(service, || Instant::now() < deadline))
-                }
-                DiagnosticRequest::ReadReadiness => DiagnosticResult::Readiness(
-                    adapter.read_readiness_while(|| Instant::now() < deadline),
-                ),
-                DiagnosticRequest::ReadVin => {
-                    DiagnosticResult::Vin(adapter.read_vin(|| Instant::now() < deadline))
-                }
-                DiagnosticRequest::ReadCustomPid(definition) => {
-                    DiagnosticResult::CustomPid(adapter.read_can_custom_pid(&definition))
-                }
-                DiagnosticRequest::Disconnect => {
-                    adapter.disconnect();
-                    DiagnosticResult::Disconnected
-                }
+                let (result, recording) = adapter.capture_read(run);
+                let recording = recording.filter(|_| result.accepts_recording());
+                (result, recording)
             }
         })
     }
 
+    fn execute(
+        adapter: &mut NativeAdapter,
+        request: DiagnosticRequest,
+        deadline: Instant,
+    ) -> DiagnosticResult {
+        match request {
+            DiagnosticRequest::Connect(target) => {
+                DiagnosticResult::Connect(adapter.connect(&target))
+            }
+            DiagnosticRequest::Probe => {
+                DiagnosticResult::Probe(adapter.probe_capabilities().map(CapabilitySnapshot::from))
+            }
+            DiagnosticRequest::CollectPidInventory => {
+                DiagnosticResult::PidInventory(adapter.collect_pid_inventory())
+            }
+            DiagnosticRequest::ReadAdapterIdentity => {
+                DiagnosticResult::AdapterIdentity(adapter.read_adapter_identity())
+            }
+            DiagnosticRequest::ReadLive(pid) => {
+                DiagnosticResult::Live(adapter.read_live(pid, || Instant::now() < deadline))
+            }
+            DiagnosticRequest::ReadDtcs(service) => {
+                DiagnosticResult::Dtcs(adapter.read_dtcs(service, || Instant::now() < deadline))
+            }
+            DiagnosticRequest::ReadReadiness => DiagnosticResult::Readiness(
+                adapter.read_readiness_while(|| Instant::now() < deadline),
+            ),
+            DiagnosticRequest::ReadFrame(requested) => {
+                DiagnosticResult::Frame(adapter.read_frame(requested, || Instant::now() < deadline))
+            }
+            DiagnosticRequest::ReadVin => {
+                DiagnosticResult::Vin(adapter.read_vin(|| Instant::now() < deadline))
+            }
+            DiagnosticRequest::ReadCustomPid(definition) => {
+                DiagnosticResult::CustomPid(adapter.read_can_custom_pid(&definition))
+            }
+            DiagnosticRequest::Disconnect => {
+                adapter.disconnect();
+                DiagnosticResult::Disconnected
+            }
+        }
+    }
+
     /// At most one outstanding request, including an unread completion.
     pub fn submit(&mut self, request: DiagnosticRequest) -> Result<u64, SubmitError> {
+        self.submit_with_recording(request, false)
+    }
+
+    /// Opt in for this request only. The flag never grants permission to
+    /// execute an operation and is ignored for requests outside can_record().
+    pub fn submit_with_recording(
+        &mut self,
+        request: DiagnosticRequest,
+        record: bool,
+    ) -> Result<u64, SubmitError> {
         if self.unavailable {
             return Err(SubmitError::Unavailable);
         }
@@ -244,6 +328,7 @@ impl DiagnosticWorker {
             sequence,
             deadline,
             request,
+            record,
         }) {
             Ok(()) => {
                 self.sequence = sequence;
@@ -264,13 +349,20 @@ impl DiagnosticWorker {
 
     /// Nonblocking. Any channel loss or mismatched sequence fails closed.
     pub fn poll(&mut self) -> Result<Option<DiagnosticCompletion>, SubmitError> {
+        Ok(self
+            .poll_with_recording()?
+            .map(|delivery| delivery.completion))
+    }
+
+    /// Apply the same deadline, sequence and cancellation checks to both parts.
+    pub fn poll_with_recording(&mut self) -> Result<Option<DiagnosticDelivery>, SubmitError> {
         self.poll_with_clock(Instant::now)
     }
 
     fn poll_with_clock(
         &mut self,
         mut clock: impl FnMut() -> Instant,
-    ) -> Result<Option<DiagnosticCompletion>, SubmitError> {
+    ) -> Result<Option<DiagnosticDelivery>, SubmitError> {
         if self.unavailable {
             return Err(SubmitError::Unavailable);
         }
@@ -297,8 +389,9 @@ impl DiagnosticWorker {
             return Err(SubmitError::TimedOut);
         }
         match result {
-            Ok(completion)
+            Ok(delivery)
                 if self.pending.is_some_and(|pending| {
+                    let completion = &delivery.completion;
                     pending.sequence == completion.sequence
                         && pending.submitted <= completion.started
                         && completion.started <= completion.finished
@@ -306,7 +399,7 @@ impl DiagnosticWorker {
                 }) =>
             {
                 self.pending = None;
-                Ok(Some(completion))
+                Ok(Some(delivery))
             }
             Ok(_) | Err(TryRecvError::Disconnected) => {
                 self.begin_shutdown();
@@ -367,7 +460,7 @@ fn admission_start(stopping: &AtomicBool, deadline: Instant, now: Instant) -> Op
 fn spawn_worker<F, H>(factory: F) -> io::Result<DiagnosticWorker>
 where
     F: FnOnce(Arc<AtomicBool>) -> H + Send + 'static,
-    H: FnMut(DiagnosticRequest, Instant) -> DiagnosticResult,
+    H: FnMut(DiagnosticRequest, Instant, bool) -> (DiagnosticResult, Option<RecordedRead>),
 {
     let (commands, requests) = mpsc::sync_channel::<RequestEnvelope>(1);
     let (replies, completions) = mpsc::sync_channel(1);
@@ -382,13 +475,14 @@ where
                     sequence,
                     deadline,
                     request,
+                    record,
                 } = envelope;
                 let Some(started) = admission_start(&worker_stopping, deadline, Instant::now())
                 else {
                     worker_stopping.store(true, Ordering::Release);
                     break;
                 };
-                let result = handle(request, deadline);
+                let (result, recording) = handle(request, deadline, record);
                 let finished = Instant::now();
                 if worker_stopping.load(Ordering::Acquire) || finished >= deadline {
                     worker_stopping.store(true, Ordering::Release);
@@ -400,7 +494,13 @@ where
                     finished,
                     result,
                 };
-                if replies.send(completion).is_err() {
+                if replies
+                    .send(DiagnosticDelivery {
+                        completion,
+                        recording,
+                    })
+                    .is_err()
+                {
                     break;
                 }
             }
@@ -518,11 +618,14 @@ mod tests {
             unavailable: false,
         };
         replies
-            .send(DiagnosticCompletion {
-                sequence: 1,
-                started,
-                finished: started,
-                result: DiagnosticResult::Disconnected,
+            .send(DiagnosticDelivery {
+                completion: DiagnosticCompletion {
+                    sequence: 1,
+                    started,
+                    finished: started,
+                    result: DiagnosticResult::Disconnected,
+                },
+                recording: None,
             })
             .unwrap();
         assert!(matches!(
@@ -534,6 +637,54 @@ mod tests {
             worker.submit(DiagnosticRequest::Probe),
             Err(SubmitError::Unavailable)
         );
+    }
+
+    fn recorded_probe() -> (DiagnosticResult, Option<RecordedRead>) {
+        use crate::protocol::{confirm_automatic_probe, parse_reported_protocol};
+        let raw = "7E8 06 41 00 80 10 00 00";
+        let report = parse_reported_protocol("A6").unwrap();
+        let inventory = Pid00Inventory::from_probe(confirm_automatic_probe(report, raw).unwrap());
+        let mut capture = crate::replay::ReadCapture::default();
+        capture.sent(&crate::Command::new_pid(b"0100"));
+        capture.received(raw);
+        capture.sent(&crate::Command::new_at(b"AT DPN"));
+        capture.received("A6");
+        (
+            DiagnosticResult::Probe(Ok(CapabilitySnapshot::from(&inventory))),
+            capture.finish(),
+        )
+    }
+
+    #[test]
+    fn revocation_drops_an_inflight_recording_with_its_result() {
+        let (entered, admission) = mpsc::channel();
+        let (release, finish) = mpsc::channel();
+        let mut worker = spawn_worker(move |_| {
+            move |request, _, record| {
+                assert!(record && matches!(request, DiagnosticRequest::Probe));
+                let reply = recorded_probe();
+                assert!(reply.1.is_some());
+                entered.send(()).unwrap();
+                finish.recv().unwrap();
+                reply
+            }
+        })
+        .unwrap();
+        worker
+            .submit_with_recording(DiagnosticRequest::Probe, true)
+            .unwrap();
+        admission.recv_timeout(Duration::from_secs(5)).unwrap();
+        worker.begin_shutdown();
+        release.send(()).unwrap();
+        wait_for_shutdown(&mut worker);
+        assert!(matches!(
+            worker.poll_with_recording(),
+            Err(SubmitError::Unavailable)
+        ));
+        assert!(matches!(
+            worker.completions.try_recv(),
+            Err(TryRecvError::Disconnected)
+        ));
     }
 
     #[test]
@@ -564,12 +715,16 @@ mod tests {
                 }),
                 unavailable: false,
             };
+            let (result, recording) = recorded_probe();
             replies
-                .send(DiagnosticCompletion {
-                    sequence: 1,
-                    started,
-                    finished,
-                    result: DiagnosticResult::Disconnected,
+                .send(DiagnosticDelivery {
+                    completion: DiagnosticCompletion {
+                        sequence: 1,
+                        started,
+                        finished,
+                        result,
+                    },
+                    recording,
                 })
                 .unwrap();
             let mut times = [before, received].into_iter();
@@ -577,8 +732,10 @@ mod tests {
             assert!(times.next().is_none());
             match expected {
                 None => {
-                    let completion = result.unwrap().expect("timely result");
-                    assert_eq!(completion.sequence, 1);
+                    let delivery = result.unwrap().expect("timely result");
+                    assert_eq!(delivery.completion.sequence, 1);
+                    assert!(!format!("{delivery:?}").contains("7E8"));
+                    assert_eq!(delivery.recording.unwrap().entry_count(), 2);
                     assert!(!worker.stopping.load(Ordering::Acquire));
                     assert!(worker.pending.is_none());
                 }
@@ -619,11 +776,14 @@ mod tests {
                 unavailable: false,
             };
             replies
-                .send(DiagnosticCompletion {
-                    sequence: 1,
-                    started,
-                    finished: submitted,
-                    result: DiagnosticResult::Disconnected,
+                .send(DiagnosticDelivery {
+                    completion: DiagnosticCompletion {
+                        sequence: 1,
+                        started,
+                        finished: submitted,
+                        result: DiagnosticResult::Disconnected,
+                    },
+                    recording: None,
                 })
                 .unwrap();
 
@@ -664,9 +824,9 @@ mod tests {
         let (executed, observed) = mpsc::channel();
         let mut worker = spawn_worker(move |_| {
             ready.recv().unwrap();
-            move |_, _| {
+            move |_, _, _| {
                 executed.send(()).unwrap();
-                DiagnosticResult::Disconnected
+                (DiagnosticResult::Disconnected, None)
             }
         })
         .unwrap();
@@ -678,6 +838,7 @@ mod tests {
                 sequence: 1,
                 deadline: Instant::now(),
                 request: DiagnosticRequest::Probe,
+                record: false,
             })
             .unwrap();
         release.send(()).unwrap();
@@ -695,9 +856,9 @@ mod tests {
         let (executed, observed) = mpsc::channel();
         let mut worker = spawn_worker(move |_| {
             ready.recv().unwrap();
-            move |_, _| {
+            move |_, _, _| {
                 executed.send(()).unwrap();
-                DiagnosticResult::Disconnected
+                (DiagnosticResult::Disconnected, None)
             }
         })
         .unwrap();
@@ -721,10 +882,10 @@ mod tests {
         let (entered, admission) = mpsc::channel();
         let (release, finish) = mpsc::channel();
         let mut worker = spawn_worker(move |_| {
-            move |_, _| {
+            move |_, _, _| {
                 entered.send(()).unwrap();
                 finish.recv().unwrap();
-                DiagnosticResult::Disconnected
+                (DiagnosticResult::Disconnected, None)
             }
         })
         .unwrap();
@@ -746,7 +907,7 @@ mod tests {
     fn worker_panic_remains_an_error_on_every_shutdown_poll() {
         let (entered, admission) = mpsc::channel();
         let mut worker = spawn_worker(move |_| {
-            move |_, _| {
+            move |_, _, _| {
                 entered.send(()).unwrap();
                 panic!("synthetic worker failure");
             }
@@ -777,7 +938,8 @@ mod tests {
 
     #[test]
     fn shutdown_requires_explicit_request_and_is_idempotent() {
-        let mut worker = spawn_worker(|_| |_, _| DiagnosticResult::Disconnected).unwrap();
+        let mut worker =
+            spawn_worker(|_| |_, _, _| (DiagnosticResult::Disconnected, None)).unwrap();
         assert!(worker.poll_shutdown().is_err());
         worker.begin_shutdown();
         worker.begin_shutdown();
@@ -787,7 +949,8 @@ mod tests {
 
     #[test]
     fn single_flight_rejects_second_request_until_completion_consumed() {
-        let mut worker = spawn_worker(|_| |_, _| DiagnosticResult::Disconnected).unwrap();
+        let mut worker =
+            spawn_worker(|_| |_, _, _| (DiagnosticResult::Disconnected, None)).unwrap();
         let first = worker.submit(DiagnosticRequest::Disconnect).unwrap();
         assert_eq!(
             worker.submit(DiagnosticRequest::Probe),
@@ -824,6 +987,33 @@ mod tests {
             assert!(Instant::now() < deadline, "worker did not complete");
             thread::yield_now();
         }
+    }
+
+    #[test]
+    fn native_worker_rejects_a_frame_without_connecting_or_probing() {
+        let mut worker = DiagnosticWorker::spawn().unwrap();
+        let request = DiagnosticRequest::ReadFrame(Some(LivePid::VehicleSpeed));
+        let deadline = Instant::now() + request.budget();
+        let sequence = worker.submit(request).unwrap();
+        assert_eq!(
+            worker.submit(DiagnosticRequest::Probe),
+            Err(SubmitError::Busy)
+        );
+        loop {
+            if let Some(completion) = worker.poll().unwrap() {
+                assert_eq!(completion.sequence, sequence);
+                assert!(matches!(
+                    completion.result,
+                    DiagnosticResult::Frame(Err(NativeReadError::Disconnected))
+                ));
+                assert!(worker.poll().unwrap().is_none());
+                break;
+            }
+            assert!(Instant::now() < deadline, "frame worker did not complete");
+            thread::yield_now();
+        }
+        worker.begin_shutdown();
+        wait_for_shutdown(&mut worker);
     }
 
     #[test]
@@ -896,11 +1086,14 @@ mod tests {
         };
         let now = Instant::now();
         replies
-            .send(DiagnosticCompletion {
-                sequence: 2,
-                started: now,
-                finished: now,
-                result: DiagnosticResult::Disconnected,
+            .send(DiagnosticDelivery {
+                completion: DiagnosticCompletion {
+                    sequence: 2,
+                    started: now,
+                    finished: now,
+                    result: DiagnosticResult::Disconnected,
+                },
+                recording: None,
             })
             .unwrap();
         assert!(matches!(worker.poll(), Err(SubmitError::Unavailable)));

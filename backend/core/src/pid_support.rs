@@ -197,7 +197,7 @@ pub enum PidRangeError {
 /// Compatibility name for the initial continuation decoder.
 pub type Pid20Error = PidRangeError;
 
-fn bitmap_support(base: u8, bitmap: [u8; 4], pid: u8) -> PidSupport {
+pub(crate) fn bitmap_support(base: u8, bitmap: [u8; 4], pid: u8) -> PidSupport {
     let distance = i16::from(pid) - i16::from(base);
     if !(1..=32).contains(&distance) {
         return PidSupport::Unknown;

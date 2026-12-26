@@ -216,10 +216,10 @@ msgid "The selected recording could not be read"
 msgstr "Não foi possível ler a gravação selecionada"
 
 msgid "Select a recorded Mode 01 PID"
-msgstr "Selecionar um PID Mode 01 gravado"
+msgstr "Selecionar um PID do modo 01 na gravação"
 
 msgid "Replay a recorded Mode 01 response"
-msgstr "Reproduzir uma resposta gravada de Mode 01"
+msgstr "Reproduzir uma resposta gravada do modo 01"
 
 msgid "Recorded live PID"
 msgstr "PID de leitura gravado"
@@ -902,7 +902,7 @@ msgid "Diagnostics"
 msgstr "Diagnóstico"
 
 msgid "Vehicle and ECUs"
-msgstr "Veículo e ECUs"
+msgstr "Veículo e ECU"
 
 msgid "Synthetic demo"
 msgstr "Demonstração sintética"
@@ -941,7 +941,7 @@ msgid "Dark"
 msgstr "Escuro"
 
 msgid "User-defined: {} (Mode 22 DID {})"
-msgstr "Definido pelo utilizador: {} (DID Mode 22 {})"
+msgstr "Definido pelo utilizador: {} (DID {} do modo 22)"
 
 msgid "Source: {}"
 msgstr "Fonte: {}"
@@ -983,7 +983,7 @@ msgid "{}: negative response NRC 0x{} — raw: {}"
 msgstr "{}: resposta negativa NRC 0x{} — bruto: {}"
 
 msgid "User-defined Mode 22 PID — unverified"
-msgstr "PID Mode 22 definido pelo utilizador — não verificado"
+msgstr "PID do modo 22 definido pelo utilizador — não verificado"
 
 msgid "A single read is sent only after you press the button. The app does not verify OEM support or the definition source."
 msgstr "Só é enviada uma leitura depois de premir o botão. A aplicação não verifica o suporte OEM nem a fonte da definição."
@@ -1004,7 +1004,7 @@ msgid "Custom PID name"
 msgstr "Nome do PID personalizado"
 
 msgid "Mode 22 data identifier"
-msgstr "Identificador de dados Mode 22"
+msgstr "Identificador de dados do modo 22"
 
 msgid "Expected response data byte count"
 msgstr "Quantidade de bytes de dados esperada na resposta"
@@ -1052,7 +1052,7 @@ msgid "No readiness results in this session."
 msgstr "Ainda não existem resultados de prontidão nesta sessão."
 
 msgid "ECU capabilities"
-msgstr "Capacidades das ECUs"
+msgstr "Capacidades das ECU"
 
 msgid "No capability results in this session."
 msgstr "Ainda não existem resultados de capacidades nesta sessão."
@@ -1157,7 +1157,7 @@ msgid "Identification took too long and was cancelled"
 msgstr "A identificação demorou demasiado e foi cancelada"
 
 msgid "ECUs reported different VINs. Generic OBD values only."
-msgstr "As ECUs comunicaram VIN diferentes. Apenas valores OBD genéricos."
+msgstr "As ECU comunicaram VIN diferentes. Apenas valores OBD genéricos."
 
 msgid "Warning lamp on; trouble codes reported"
 msgstr "Luz de avaria ligada; códigos de avaria comunicados"
@@ -1641,7 +1641,7 @@ msgid "DTCs · 03 confirmed, 07 pending, 0A permanent"
 msgstr "DTC · 03 confirmados, 07 pendentes, 0A permanentes"
 
 msgid "{} returned a VIN. View it under Vehicle and ECUs (Ctrl+3)."
-msgstr "{} devolveu um VIN. Consulte-o em Veículo e ECUs (Ctrl+3)."
+msgstr "{} devolveu um VIN. Consulte-o em Veículo e ECU (Ctrl+3)."
 
 msgid "Use imported setting or default"
 msgstr "Usar a definição importada ou predefinida"
@@ -3328,3 +3328,60 @@ msgstr "Tensão alta no sistema elétrico"
 
 msgid "Processor in the engine or powertrain control module (ECM/PCM)"
 msgstr "Processador do módulo de controlo do motor ou do grupo motopropulsor (ECM/PCM)"
+
+msgid "Stored DTC only"
+msgstr "Apenas o DTC guardado"
+
+msgid "Query started {} second ago"
+msgstr "Consulta iniciada há {} segundo"
+
+msgid "Query started {} seconds ago"
+msgstr "Consulta iniciada há {} segundos"
+
+msgid "Not requested"
+msgstr "Não solicitado"
+
+msgid "PID not supported in Mode 02"
+msgstr "PID não suportado no modo 02"
+
+msgid "Adapter reported NO DATA"
+msgstr "O adaptador indicou NO DATA"
+
+msgid "Mode 02 support map"
+msgstr "Mapa de suporte do modo 02"
+
+msgid "Stored DTC {}"
+msgstr "DTC guardado {}"
+
+msgid "{} · PID 0x{} · {}"
+msgstr "{} · PID 0x{} · {}"
+
+msgid "{} · Raw bytes {}"
+msgstr "{} · Bytes originais {}"
+
+msgid "Frame 00 replies received. Run 0100 before another read."
+msgstr "Recebidas as respostas para o quadro 00. Execute 0100 antes de uma nova leitura."
+
+msgid "Frame 00 incomplete or unavailable. Check the results for each ECU and run 0100 before another read."
+msgstr "Quadro 00 incompleto ou indisponível. Verifique os resultados de cada ECU e execute 0100 antes de uma nova leitura."
+
+msgid "Select a valid option for frame 00."
+msgstr "Selecione uma opção válida para o quadro 00."
+
+msgid "Freeze frame 00 (Mode 02)"
+msgstr "Quadro congelado 00 (modo 02)"
+
+msgid "Run 0100 on classic CAN first. A single query checks Mode 02 support, then requests the stored DTC and, if available, one measurement."
+msgstr "Execute primeiro 0100 em CAN clássico. A consulta verifica o suporte do modo 02 e pede o DTC guardado e, se disponível, uma medição."
+
+msgid "Historical data"
+msgstr "Dados históricos"
+
+msgid "Read frame 00 once"
+msgstr "Ler o quadro 00 uma vez"
+
+msgid "Frame 00 · Historical data by ECU"
+msgstr "Quadro 00 · Dados históricos por ECU"
+
+msgid "The capture time is unknown. Separate replies may refer to different events. The PID and frame identify the request."
+msgstr "Desconhece-se a hora do registo. As respostas podem referir-se a ocorrências distintas. O PID e o quadro identificam o pedido."
