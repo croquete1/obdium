@@ -3202,3 +3202,129 @@ msgstr "Interrupções: {}. Cada uma indica um ou mais pedidos sem medição des
 
 msgid "No measurement from this ECU on the latest request."
 msgstr "O pedido mais recente não devolveu uma medição desta ECU."
+
+msgid "Technical note · {}"
+msgstr "Nota técnica · {}"
+
+msgid "{} · Outside operating range or expected performance"
+msgstr "{} · Fora do intervalo previsto ou com desempenho anómalo"
+
+msgid "{} · Low signal"
+msgstr "{} · Sinal baixo"
+
+msgid "{} · High signal"
+msgstr "{} · Sinal alto"
+
+msgid "{} · Intermittent signal"
+msgstr "{} · Sinal intermitente"
+
+msgid "Cylinder {} injector circuit, possibly open"
+msgstr "Circuito do injetor do cilindro {} com possível interrupção elétrica"
+
+msgid "Misfire on cylinder {}"
+msgstr "Falha de combustão no cilindro {}"
+
+msgid "Air flow meter circuit"
+msgstr "Circuito do medidor de caudal de ar"
+
+msgid "Manifold absolute pressure or barometric pressure circuit"
+msgstr "Circuito da pressão absoluta no coletor de admissão ou da pressão barométrica"
+
+msgid "Intake air temperature sensor 1 circuit"
+msgstr "Circuito do sensor 1 de temperatura do ar de admissão"
+
+msgid "Engine coolant temperature circuit"
+msgstr "Circuito da temperatura do líquido de arrefecimento do motor"
+
+msgid "Throttle or pedal position sensor or switch A circuit"
+msgstr "Circuito do sensor ou interruptor A de posição da borboleta ou do pedal"
+
+msgid "Crankshaft position sensor A circuit"
+msgstr "Circuito do sensor A de posição da cambota"
+
+msgid "Camshaft position sensor A circuit"
+msgstr "Circuito do sensor A de posição da árvore de cames"
+
+msgid "Coolant temperature below the thermostat setting"
+msgstr "Temperatura do líquido de arrefecimento abaixo do valor de regulação do termóstato"
+
+msgid "Fuel delivery correction"
+msgstr "Correção da quantidade de combustível"
+
+msgid "Air and fuel mixture too lean"
+msgstr "Mistura de ar e combustível demasiado pobre"
+
+msgid "Air and fuel mixture too rich"
+msgstr "Mistura de ar e combustível demasiado rica"
+
+msgid "Injector circuit, possibly open"
+msgstr "Circuito de injeção com possível interrupção elétrica"
+
+msgid "Random misfires or misfires across several cylinders"
+msgstr "Falhas de combustão aleatórias ou em vários cilindros"
+
+msgid "Exhaust gas recirculation flow"
+msgstr "Caudal de recirculação dos gases de escape"
+
+msgid "Too little exhaust gas recirculation"
+msgstr "Caudal insuficiente de recirculação dos gases de escape"
+
+msgid "Too much exhaust gas recirculation"
+msgstr "Caudal excessivo de recirculação dos gases de escape"
+
+msgid "Exhaust gas recirculation control circuit"
+msgstr "Circuito de comando da recirculação dos gases de escape"
+
+msgid "Exhaust gas recirculation control circuit outside its operating range or expected performance"
+msgstr "Circuito de comando da recirculação dos gases de escape fora do intervalo previsto ou com desempenho anómalo"
+
+msgid "Low signal from exhaust gas recirculation sensor A circuit"
+msgstr "Sinal baixo no circuito do sensor A de recirculação dos gases de escape"
+
+msgid "High signal from exhaust gas recirculation sensor A circuit"
+msgstr "Sinal alto no circuito do sensor A de recirculação dos gases de escape"
+
+msgid "Catalytic converter system efficiency below the required threshold"
+msgstr "Eficiência do sistema catalisador abaixo do limiar previsto"
+
+msgid "Evaporative emissions control system"
+msgstr "Sistema de controlo das emissões por evaporação"
+
+msgid "Incorrect purge flow in the evaporative emissions system"
+msgstr "Caudal de purga incorreto no sistema de controlo das emissões por evaporação"
+
+msgid "Small leak detected in the evaporative emissions system"
+msgstr "Detetada uma pequena fuga no sistema de controlo das emissões por evaporação"
+
+msgid "Large leak detected in the evaporative emissions system"
+msgstr "Detetada uma fuga de grandes dimensões no sistema de controlo das emissões por evaporação"
+
+msgid "Very small leak detected in the evaporative emissions system"
+msgstr "Detetada uma fuga muito pequena no sistema de controlo das emissões por evaporação"
+
+msgid "Vehicle speed sensor A"
+msgstr "Sensor A de velocidade do veículo"
+
+msgid "Vehicle speed sensor A outside its operating range or expected performance"
+msgstr "Sensor A de velocidade do veículo fora do intervalo previsto ou com desempenho anómalo"
+
+msgid "Low input from the vehicle speed sensor A circuit"
+msgstr "Sinal de entrada baixo no circuito do sensor A de velocidade do veículo"
+
+msgid "Intermittent, erratic or high signal from vehicle speed sensor A"
+msgstr "Sinal intermitente, irregular ou alto do sensor A de velocidade do veículo"
+
+msgid "Electrical system voltage"
+msgstr "Tensão do sistema elétrico"
+
+msgid "Unstable electrical system voltage"
+msgstr "Tensão instável no sistema elétrico"
+
+msgid "Low electrical system voltage"
+msgstr "Tensão baixa no sistema elétrico"
+
+msgid "High electrical system voltage"
+msgstr "Tensão alta no sistema elétrico"
+
+msgid "Processor in the engine or powertrain control module (ECM/PCM)"
+msgstr "Processador do módulo de controlo do motor ou do grupo motopropulsor (ECM/PCM)"
