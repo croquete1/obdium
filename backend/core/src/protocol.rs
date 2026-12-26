@@ -296,6 +296,20 @@ pub(crate) fn parse_legacy_replies(
 pub(crate) const CAN_11_RESPONSE_IDS: std::ops::RangeInclusive<u32> = 0x7E8..=0x7EF;
 pub(crate) const CAN_29_RESPONSE_IDS: std::ops::RangeInclusive<u32> = 0x18DA_F100..=0x18DA_F1FF;
 
+/// Recordings have no session probe to establish an address width.
+/// ISO-TP has already checked the source count and duplicate replies.
+pub(crate) fn recorded_can_sources_valid(frames: &[crate::isotp::CanReply]) -> bool {
+    use crate::isotp::CanId;
+    let Some(first) = frames.first() else {
+        return false;
+    };
+    frames.iter().all(|frame| match (first.ecu, frame.ecu) {
+        (CanId::Standard(_), CanId::Standard(id)) => CAN_11_RESPONSE_IDS.contains(&u32::from(id)),
+        (CanId::Extended(_), CanId::Extended(id)) => CAN_29_RESPONSE_IDS.contains(&id),
+        _ => false,
+    })
+}
+
 /// Source identifier and supported-PID bitmap from one validated CAN frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CanProbe {

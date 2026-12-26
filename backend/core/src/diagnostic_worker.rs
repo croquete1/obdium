@@ -13,10 +13,9 @@ use crate::custom_pid::{CustomPidDefinition, CustomPidRead};
 use crate::dtc_transaction::DtcService;
 use crate::live_data::{LivePid, LiveRead};
 use crate::obd::AdapterIdentity;
-use crate::pid_support::{EcuPid00, EcuSource, Pid00Inventory, PidSupport};
-use crate::protocol::{
-    confirm_automatic_probe, parse_reported_protocol, ObdProtocol, ProtocolError,
-};
+use crate::pid_collection::CollectionError;
+use crate::pid_support::{EcuPid00, EcuSource, Pid00Inventory, PidInventory, PidSupport};
+use crate::protocol::{ObdProtocol, ProtocolError};
 use crate::readiness::ReadinessRead;
 use crate::runtime_paths::RuntimePaths;
 use std::io;
@@ -30,6 +29,7 @@ use std::time::{Duration, Instant};
 pub enum DiagnosticRequest {
     Connect(ConnectionTarget),
     Probe,
+    CollectPidInventory,
     ReadAdapterIdentity,
     ReadLive(LivePid),
     ReadDtcs(DtcService),
@@ -44,7 +44,7 @@ impl DiagnosticRequest {
     fn budget(&self) -> Duration {
         Duration::from_secs(match self {
             Self::Connect(_) => 30,
-            Self::Probe => 12,
+            Self::Probe | Self::CollectPidInventory => 12,
             Self::ReadAdapterIdentity
             | Self::ReadLive(_)
             | Self::ReadDtcs(_)
@@ -83,8 +83,7 @@ impl CapabilitySnapshot {
         protocol_reply: &str,
         pid00_reply: &str,
     ) -> Result<Self, ProtocolError> {
-        let report = parse_reported_protocol(protocol_reply)?;
-        let inventory = Pid00Inventory::from_probe(confirm_automatic_probe(report, pid00_reply)?);
+        let inventory = Pid00Inventory::from_offline_automatic_probe(protocol_reply, pid00_reply)?;
         Ok(Self::from(&inventory))
     }
 
@@ -128,6 +127,7 @@ impl From<&Pid00Inventory> for CapabilitySnapshot {
 pub enum DiagnosticResult {
     Connect(Result<(), AdapterConnectionError>),
     Probe(Result<CapabilitySnapshot, NativeReadError>),
+    PidInventory(Result<PidInventory, CollectionError>),
     AdapterIdentity(Result<AdapterIdentity, NativeReadError>),
     Live(Result<LiveRead, NativeReadError>),
     Dtcs(Result<DtcRead, NativeReadError>),
@@ -189,6 +189,9 @@ impl DiagnosticWorker {
                 DiagnosticRequest::Probe => DiagnosticResult::Probe(
                     adapter.probe_capabilities().map(CapabilitySnapshot::from),
                 ),
+                DiagnosticRequest::CollectPidInventory => {
+                    DiagnosticResult::PidInventory(adapter.collect_pid_inventory())
+                }
                 DiagnosticRequest::ReadAdapterIdentity => {
                     DiagnosticResult::AdapterIdentity(adapter.read_adapter_identity())
                 }
@@ -809,6 +812,33 @@ mod tests {
                 break;
             }
             assert!(Instant::now() < deadline, "worker did not complete");
+            thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn native_inventory_worker_checks_connection_before_any_probe() {
+        let mut worker = DiagnosticWorker::spawn().unwrap();
+        let sequence = worker
+            .submit(DiagnosticRequest::CollectPidInventory)
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(completion) = worker.poll().unwrap() {
+                assert_eq!(completion.sequence, sequence);
+                assert!(matches!(
+                    completion.result,
+                    DiagnosticResult::PidInventory(Err(CollectionError::Initial(
+                        crate::Error::NoConnection
+                    )))
+                ));
+                assert!(worker.poll().unwrap().is_none());
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "inventory worker did not complete"
+            );
             thread::yield_now();
         }
     }

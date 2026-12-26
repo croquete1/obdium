@@ -97,11 +97,37 @@ It neither queries an adapter nor updates the live VIN or identifies missing ECU
 The result contains no VIN or fingerprint. The source recording may still contain
 identifiers. Treat it as private. Closing or replacing it clears the comparison.
 
+## Reading freeze frames in an offline recording
+
+Open **Offline recordings** with Ctrl+5 and import a complete recording. Each
+supported, indexed Mode 02 request is treated separately. The table retains
+the application bytes and source of each compact CAN reply. For a negative
+reply the PID and frame identify the request only. A pending response does
+not supply a final result. An invalid reply or ambiguous source makes the
+entire entry unverified. The view stops before splitting a transaction across
+the 32-row limit. No recorded value is published as a live measurement.
+
+## Inspecting reported PID support by ECU
+
+In **Vehicle and ECUs** (Ctrl+3), **Check PID support by ECU** starts a
+separate read-only inventory on an explicitly connected adapter. It checks
+PID 00 and follows only the continuation blocks advertised by each source,
+up to E0. A missing required source, a malformed response or a change of
+protocol invalidates the inventory. No automatic retry is made.
+
+Use **Data PIDs (hexadecimal)** to inspect each block locally. Discovery
+positions 00, 20, 40, 60, 80, A0, C0 and E0 are excluded. An unobserved
+block has unknown support even if a different ECU reported a value.
+The inventory shows the protocol and elapsed time since collection.
+It does not establish a working sensor, scale or permission to read.
+Use the separate single probe before taking a reading. The report is
+discarded when a new probe starts or the session ends.
+
 ## Explicit runtime paths — F22.06 candidate
 
 The Slint host now resolves its bundled `data` directory beside the executable, with a source-tree fallback for this non-shipping preview. Developers may set `OBDIUM_RESOURCE_DATA_DIR` to an existing absolute resource directory. The host resolves writable user data under `com.obdium.app` in the platform data root; Tauri passes its own resolved resource and app-data directories to the same core API. Roots must be absolute and representable as UTF-8. Overlap checks compare normalized components, ignoring case on Windows. These lexical checks do not resolve symbolic links or junctions. DTC descriptions, model PIDs and VPIC databases are opened read-only, and a missing VPIC database is not created as an empty SQLite file.
 
-The bundled `requests.json` remains the default offline replay fixture and replay no longer rewrites it. New default recordings go to the per-user app-data directory; an explicitly selected save path remains supported. The default destination uses the shared recording implementation from #173, including the destination lock, JSON Lines append, 16 MiB limit and backup before legacy conversion or torn-tail recovery. Existing recordings are not copied or deleted automatically. The Slint preview can import a user-selected JSON or JSON Lines recording for a read-only summary, bounded to 16 MiB and 100,000 entries. It reports only the entry count and counts of empty/non-empty response fields, and flags when the shared reader skips an incomplete final entry. It does not retain or display raw values, replay requests, or send vehicle commands. Package-layout validation remains open F22.06 work. Tauri stays operational until F22.09 acceptance; this path change does not authorize cutover.
+The bundled `requests.json` remains the default offline replay fixture and replay no longer rewrites it. New default recordings go to the per-user app-data directory; an explicitly selected save path remains supported. The default destination uses the shared recording implementation from #173, including the destination lock, JSON Lines append, 16 MiB limit and backup before legacy conversion or torn-tail recovery. Existing recordings are not copied or deleted automatically. The Slint preview can import a user-selected JSON or JSON Lines recording for a read-only summary, bounded to 16 MiB and 100,000 entries. The summary reports entry and response counts and flags an incomplete final entry. A complete recording also supports offline replay and historical analysis, including raw application bytes for supported responses. Opening it does not send vehicle commands. Package-layout validation remains open F22.06 work. Tauri stays operational until F22.09 acceptance; this path change does not authorize cutover.
 
 ## Native interface localization — F22.06 (partial)
 

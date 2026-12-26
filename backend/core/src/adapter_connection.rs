@@ -11,7 +11,10 @@ use crate::dtc_transaction::{decode_dtc_replies, DtcService, DtcTransactionError
 use crate::live_data::{
     decode_can_read, decode_legacy_read, expected_sources, LivePid, LiveRead, LiveReadError,
 };
-use crate::pid_support::{parse_probed_can_replies, EcuPid00, EcuSource, Pid00Inventory};
+use crate::pid_collection::CollectionError;
+use crate::pid_support::{
+    parse_probed_can_replies, EcuPid00, EcuSource, Pid00Inventory, PidInventory,
+};
 use crate::protocol::{ObdProtocol, ProtocolSelection};
 use crate::readiness::{
     decode_readiness_replies, ReadinessDecodeError, ReadinessRead, ReadinessReadStatus,
@@ -199,6 +202,16 @@ impl NativeAdapter {
             .map_err(NativeReadError::Transport)?;
         self.read_capabilities = Some(ReadCapabilities::from_inventory(inventory, generation));
         Ok(inventory)
+    }
+
+    /// Explicit, bounded discovery. Its detached report cannot authorize a read.
+    /// Retire the last one-shot probe even if the new collection fails.
+    pub fn collect_pid_inventory(&mut self) -> Result<PidInventory, CollectionError> {
+        self.read_capabilities = None;
+        if !self.is_adapter_configured() {
+            return Err(CollectionError::Initial(Error::NoConnection));
+        }
+        self.obd.collect_pid_inventory()
     }
 
     fn current_capabilities(&self) -> Result<&ReadCapabilities, NativeReadError> {
@@ -589,6 +602,84 @@ mod tests {
             adapter.read_can_custom_pid(&custom_pid),
             Err(NativeReadError::Disconnected)
         ));
+    }
+
+    #[test]
+    fn native_inventory_follows_each_source_without_arming_or_repeating_a_read() {
+        use crate::pid_support::PidSupport;
+        let mut adapter = NativeAdapter::new();
+        assert!(matches!(
+            adapter.collect_pid_inventory(),
+            Err(CollectionError::Initial(Error::NoConnection))
+        ));
+        let writes = adapter.obd.attach_scripted_port(&[
+            b"7E8 06 41 00 80 10 00 00\r>",
+            b"A6\r>",
+            b"7E8 06 41 00 80 10 00 01\r7E9 06 41 00 80 00 00 00\r>",
+            b"A6\r>",
+            b"7E8 06 41 20 80 00 00 01\r>",
+            b"7E8 06 41 40 40 00 00 00\r>",
+            b"A6\r>",
+        ]);
+        adapter.probe_capabilities().unwrap();
+        assert!(adapter.current_capabilities().is_ok());
+        let inventory = adapter.collect_pid_inventory().unwrap();
+        assert_eq!(inventory.protocol(), ObdProtocol::Can11At500);
+        assert!(inventory.next_base().is_none());
+        let a = EcuSource::Can11(0x7E8);
+        let b = EcuSource::Can11(0x7E9);
+        assert_eq!(inventory.support(a, 0x21), PidSupport::ReportedSupported);
+        assert_eq!(inventory.support(a, 0x41), PidSupport::ReportedUnsupported);
+        assert_eq!(inventory.support(a, 0x42), PidSupport::ReportedSupported);
+        assert_eq!(inventory.support(b, 0x21), PidSupport::Unknown);
+        assert_eq!(inventory.support(b, 0x42), PidSupport::Unknown);
+        assert_eq!(inventory.support(a, 0x61), PidSupport::Unknown);
+        assert!(matches!(
+            adapter.read_can_live(LivePid::EngineSpeed),
+            Err(NativeReadError::ProbeRequired)
+        ));
+        assert!(adapter.obd.current_pid00().is_none());
+        assert_eq!(
+            writes(),
+            b"ATZ\rATE0\rATL0\rATH1\rATSP0\r0100\rAT DPN\r0100\rAT DPN\r0120\r0140\rAT DPN\r"
+        );
+    }
+
+    #[test]
+    fn native_inventory_discards_missing_sources_and_protocol_changes() {
+        use crate::pid_support::PidRangeError;
+        let mut adapter = NativeAdapter::new();
+        let writes = adapter.obd.attach_scripted_port(&[
+            b"7E8 06 41 00 80 00 00 01\r7E9 06 41 00 80 00 00 01\r>",
+            b"A6\r>",
+            b"7E8 06 41 20 80 00 00 01\r>",
+        ]);
+        assert!(matches!(
+            adapter.collect_pid_inventory(),
+            Err(CollectionError::InvalidRange {
+                base: 0x20,
+                error: PidRangeError::MissingSource
+            })
+        ));
+        assert_eq!(
+            writes(),
+            b"ATZ\rATE0\rATL0\rATH1\rATSP0\r0100\rAT DPN\r0120\r"
+        );
+        let mut adapter = NativeAdapter::new();
+        let writes = adapter.obd.attach_scripted_port(&[
+            b"7E8 06 41 00 80 00 00 01\r>",
+            b"A6\r>",
+            b"7E8 06 41 20 80 00 00 00\r>",
+            b"A7\r>",
+        ]);
+        assert!(matches!(
+            adapter.collect_pid_inventory(),
+            Err(CollectionError::ProtocolChanged)
+        ));
+        assert_eq!(
+            writes(),
+            b"ATZ\rATE0\rATL0\rATH1\rATSP0\r0100\rAT DPN\r0120\rAT DPN\r"
+        );
     }
 
     #[test]

@@ -202,6 +202,13 @@ export enum CapabilitySupportStatus {
     scale-unverified,
 }
 
+export struct InventoryRow {
+    source: string,
+    supported: string,
+    unsupported: string,
+    observed: bool,
+}
+
 struct CapabilityDetailRow {
     kind: CapabilityDetailKind,
     source: string,
@@ -344,6 +351,10 @@ export enum UiStatus {
     native-connected-needs-probe,
     native-probing,
     native-probe-complete,
+    native-inventory-reading,
+    native-inventory-complete,
+    native-inventory-invalid-range,
+    native-inventory-protocol-changed,
     native-probe-unsupported-protocol,
     native-reading,
     native-read-complete,
@@ -486,7 +497,11 @@ export enum UiStatus {
     language-saved-locale-unavailable,
 }
 
+export enum FrameResponse { positive, negative, pending }
 export struct RecordedFrame {
+    response: FrameResponse,
+    requested-pid: string,
+    nrc: string,
     fault: UiStatus,
     payload: string,
     alternate-value: string,
@@ -718,6 +733,11 @@ export component PreviewWindow inherits Window {
         if row.no-data { return @tr("Entry {} · Frame 0x{} · Adapter reported NO DATA", row.entry, row.frame); }
         if row.empty-response { return @tr("Entry {} · Frame 0x{} · Empty recorded response", row.entry, row.frame); }
         if row.source == "" { return @tr("Entry {}: unverified freeze-frame request or reply", row.entry); }
+        if row.response != FrameResponse.positive {
+            return @tr("Entry {} · Requested PID 0x{}, frame 0x{} · {} · Raw bytes {} · {}",
+                row.entry, row.requested-pid, row.frame, root.source-text(row.source), row.payload,
+                row.response == FrameResponse.pending ? @tr("Response pending (NRC 0x78)") : @tr("Negative response NRC 0x{}", row.nrc));
+        }
         if row.pid != CapabilityPidName.none {
             return @tr("Entry {} · Frame 0x{} · {} · Raw bytes {} · {}", row.entry, row.frame, root.source-text(row.source), row.payload,
                 capability-pid-name-text(row.pid) + ": " + root.recorded-measurement(row));
@@ -877,6 +897,18 @@ export component PreviewWindow inherits Window {
     in property <bool> readiness-read-available: false;
     in property <bool> disconnect-available: false;
     in property <bool> cancel-available: false;
+    in property <[InventoryRow]> pid-inventory-rows;
+    in property <int> pid-inventory-protocol;
+    in-out property <int> pid-inventory-page: 0;
+    out property <string> pid-inventory-title: @tr("Mode 01 inventory · Protocol {} · {}", root.pid-inventory-protocol, root.protocol-label(root.pid-inventory-protocol));
+    public pure function pid-inventory-row-text(row: InventoryRow) -> string {
+        if (!row.observed) {
+            return @tr("{} · Block not observed. PID support unknown.", root.source-text(row.source));
+        }
+        return @tr("{} · Reported as supported: {} · Reported as unsupported: {}", root.source-text(row.source),
+            row.supported == "" ? @tr("None") : row.supported, row.unsupported == "" ? @tr("None") : row.unsupported);
+    }
+
     in property <[CapabilityDetailRow]> native-capability-rows;
     out property <int> native-capability-row-count: root.native-capability-rows.length;
     out property <string> native-capability-row-zero: root.native-capability-rows.length > 0 ? capability-detail-row-text(root.native-capability-rows[0]) : "";
@@ -1927,6 +1959,18 @@ export component PreviewWindow inherits Window {
         if (status == UiStatus.native-probing) {
             return @tr("Reading protocol and PID capabilities once…");
         }
+        if (status == UiStatus.native-inventory-reading) {
+            return @tr("Checking the PID blocks advertised by each ECU…");
+        }
+        if (status == UiStatus.native-inventory-complete) {
+            return @tr("PID inventory collected. Probe again before reading a value.");
+        }
+        if (status == UiStatus.native-inventory-invalid-range) {
+            return @tr("PID block {} was incomplete or invalid. The inventory was discarded.", code);
+        }
+        if (status == UiStatus.native-inventory-protocol-changed) {
+            return @tr("The protocol changed during discovery. The inventory was discarded.");
+        }
         if (status == UiStatus.native-probe-complete) {
             return @tr("Capability responses observed; this does not guarantee current vehicle liveness");
         }
@@ -2126,6 +2170,8 @@ export component PreviewWindow inherits Window {
     callback edit-console(string);
     callback submit-console();
     callback probe-adapter();
+    callback collect-pid-inventory();
+    callback select-inventory-range(int);
     callback select-live-pid(int);
     callback read-live(int);
     callback read-dtcs(int);
@@ -2185,9 +2231,9 @@ export component PreviewWindow inherits Window {
         Palette.color-scheme = appearance == 1 ? ColorScheme.light : appearance == 2 ? ColorScheme.dark : ColorScheme.unknown;
     }
     private property <brush> workbench-status-color:
-        (root.native-status-key == UiStatus.native-operation-failed || root.native-status-key == UiStatus.native-worker-unavailable || root.native-status-key == UiStatus.native-adapter-reset || root.native-status-key == UiStatus.native-adapter-buffer-full || root.native-status-key == UiStatus.native-adapter-bus-error || root.native-status-key == UiStatus.native-adapter-can-error || root.native-status-key == UiStatus.native-adapter-data-error || root.native-status-key == UiStatus.native-adapter-rx-error || root.native-status-key == UiStatus.native-adapter-feedback-error || root.native-status-key == UiStatus.native-adapter-stopped) ? WorkbenchTheme.error
-        : (root.demo-active || (root.native-status-key == UiStatus.native-connecting || root.native-status-key == UiStatus.native-probing || root.native-status-key == UiStatus.native-reading || root.native-status-key == UiStatus.native-disconnecting || root.native-status-key == UiStatus.native-cancelling || root.native-status-key == UiStatus.native-waiting-for-shutdown || root.native-status-key == UiStatus.native-shutdown-retrying || root.cleanup-phase == CleanupPhase.stopping || root.native-status-key == UiStatus.native-adapter-bus-busy)) ? WorkbenchTheme.warning
-        : (root.native-status-key == UiStatus.native-probe-complete || root.native-status-key == UiStatus.native-read-complete) ? WorkbenchTheme.observed
+        (root.native-status-key == UiStatus.native-inventory-invalid-range || root.native-status-key == UiStatus.native-inventory-protocol-changed || root.native-status-key == UiStatus.native-operation-failed || root.native-status-key == UiStatus.native-worker-unavailable || root.native-status-key == UiStatus.native-adapter-reset || root.native-status-key == UiStatus.native-adapter-buffer-full || root.native-status-key == UiStatus.native-adapter-bus-error || root.native-status-key == UiStatus.native-adapter-can-error || root.native-status-key == UiStatus.native-adapter-data-error || root.native-status-key == UiStatus.native-adapter-rx-error || root.native-status-key == UiStatus.native-adapter-feedback-error || root.native-status-key == UiStatus.native-adapter-stopped) ? WorkbenchTheme.error
+        : (root.demo-active || (root.native-status-key == UiStatus.native-connecting || root.native-status-key == UiStatus.native-probing || root.native-status-key == UiStatus.native-inventory-reading || root.native-status-key == UiStatus.native-reading || root.native-status-key == UiStatus.native-disconnecting || root.native-status-key == UiStatus.native-cancelling || root.native-status-key == UiStatus.native-waiting-for-shutdown || root.native-status-key == UiStatus.native-shutdown-retrying || root.cleanup-phase == CleanupPhase.stopping || root.native-status-key == UiStatus.native-adapter-bus-busy)) ? WorkbenchTheme.warning
+        : (root.native-status-key == UiStatus.native-probe-complete || root.native-status-key == UiStatus.native-inventory-complete || root.native-status-key == UiStatus.native-read-complete) ? WorkbenchTheme.observed
         : WorkbenchTheme.foreground;
     background: WorkbenchTheme.surface;
 
@@ -3005,7 +3051,39 @@ export component PreviewWindow inherits Window {
                             wrap: word-wrap;
                         }
                         Text { text: @tr("ECU capabilities"); color: WorkbenchTheme.foreground; font-weight: 600; wrap: word-wrap; }
-                        if root.native-capability-rows.length == 0 : WorkbenchEmptyState {
+                        Text {
+                            text: @tr("Checks PID 00 and only the continuation blocks advertised by each ECU. A support bit does not verify a sensor or its scale.");
+                            wrap: word-wrap;
+                        }
+                        Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("Check PID support by ECU");
+                            enabled: root.workbench-page == 3 && root.probe-available && !root.demo-active;
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.collect-pid-inventory(); }
+                        }
+                        if root.pid-inventory-rows.length > 0 : WorkbenchResultCard {
+                            Text { text: root.pid-inventory-title; font-weight: 600; wrap: word-wrap; }
+                            Text { text: root.native-capability-age-description; wrap: word-wrap; }
+                            Text { text: @tr("Data PIDs (hexadecimal)"); wrap: word-wrap; }
+                            ComboBox {
+                                preferred-height: WorkbenchTheme.control-height;
+                                model: ["01–1F", "21–3F", "41–5F", "61–7F", "81–9F", "A1–BF", "C1–DF", "E1–FF"];
+                                current-index <=> root.pid-inventory-page;
+                                enabled: root.workbench-page == 3;
+                                accessible-role: combobox;
+                                accessible-label: @tr("Data PIDs (hexadecimal)");
+                                selected(value) => { root.select-inventory-range(self.current-index); }
+                            }
+                            for row in root.pid-inventory-rows : Text {
+                                text: root.pid-inventory-row-text(row);
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                        }
+                        if root.native-capability-rows.length == 0 && root.pid-inventory-rows.length == 0 : WorkbenchEmptyState {
                             text: @tr("No capability results in this session.");
                         }
                         if root.native-capability-rows.length > 0 : WorkbenchResultCard {

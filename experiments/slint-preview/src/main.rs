@@ -4,6 +4,7 @@ mod display_preferences;
 mod dtc_lookup;
 mod monitor;
 mod oem_profiles;
+mod pid_inventory;
 mod ports;
 mod preferences;
 mod recorded_dtc;
@@ -358,6 +359,7 @@ fn verify_bundled_translation(
     // Exercise the selector callback with persistence disabled in smoke mode.
     ui.invoke_select_language(language.index());
     console::verify_window(ui, language)?;
+    pid_inventory::verify_window(ui, language)?;
     display_preferences::verify_window(ui, language)?;
     let (reading, warning) = match language {
         UiLanguage::PortuguesePortugal => ("-2,50", "Comprimento da resposta não verificado"),
@@ -420,6 +422,7 @@ fn verify_bundled_translation(
         return Err(io::Error::other("Recorded measurement translation failed"));
     }
     verify_recorded_units(ui, language)?;
+    verify_recorded_frame_responses(ui, language)?;
     let raw_label = match language {
         UiLanguage::PortuguesePortugal => "bruto",
         UiLanguage::English => "raw",
@@ -3136,6 +3139,14 @@ mod localization_tests {
                 UiStatus::NativeProbeComplete,
             ),
             (
+                DiagnosticSessionNotice::CollectingInventory,
+                UiStatus::NativeInventoryReading,
+            ),
+            (
+                DiagnosticSessionNotice::InventoryComplete,
+                UiStatus::NativeInventoryComplete,
+            ),
+            (
                 DiagnosticSessionNotice::ProtocolUnsupported,
                 UiStatus::NativeProbeUnsupportedProtocol,
             ),
@@ -3373,6 +3384,13 @@ fn native_failure_status(failure: DiagnosticSessionFailure) -> (UiStatus, String
         DiagnosticSessionFailure::UnsupportedMeasurement => {
             UiStatus::NativeFailureUnsupportedMeasurement
         }
+        DiagnosticSessionFailure::InvalidInventoryRange(base) => {
+            code_text = format!("0x{base:02X}");
+            UiStatus::NativeInventoryInvalidRange
+        }
+        DiagnosticSessionFailure::InventoryProtocolChanged => {
+            UiStatus::NativeInventoryProtocolChanged
+        }
         DiagnosticSessionFailure::UnresolvedLiveScale => UiStatus::NativeFailureUnresolvedScale,
         DiagnosticSessionFailure::NoData => UiStatus::NativeFailureNoData,
         DiagnosticSessionFailure::TransportFailure => UiStatus::NativeFailureTransport,
@@ -3508,6 +3526,8 @@ fn native_session_status(notice: DiagnosticSessionNotice) -> UiStatus {
         DiagnosticSessionNotice::ConnectedNeedsProbe => UiStatus::NativeConnectedNeedsProbe,
         DiagnosticSessionNotice::Probing => UiStatus::NativeProbing,
         DiagnosticSessionNotice::ProbeComplete => UiStatus::NativeProbeComplete,
+        DiagnosticSessionNotice::CollectingInventory => UiStatus::NativeInventoryReading,
+        DiagnosticSessionNotice::InventoryComplete => UiStatus::NativeInventoryComplete,
         DiagnosticSessionNotice::ProtocolUnsupported => UiStatus::NativeProbeUnsupportedProtocol,
         DiagnosticSessionNotice::Reading => UiStatus::NativeReading,
         DiagnosticSessionNotice::ReadComplete => UiStatus::NativeReadComplete,
@@ -4258,6 +4278,39 @@ fn verify_recording_code_selection(ui: &PreviewWindow) -> io::Result<()> {
     Ok(())
 }
 
+fn verify_recorded_frame_responses(ui: &PreviewWindow, language: UiLanguage) -> io::Result<()> {
+    let entries: Vec<recording::RecordingEntry> = serde_json::from_str(r#"[
+        {"request":"020c0a","request_type":"Arbitrary","response":"7E8 05 42 0C 0A 00 00\r7E9 03 7F 02 78"},
+        {"request":"02020B","request_type":"Arbitrary","response":"18DAF110 03 7F 02 22\r18DAF111 05 42 02 0B 03 00"}
+    ]"#).map_err(io::Error::other)?;
+    let (frames, limited) = recording::recorded_frames(&entries);
+    let expected = match language {
+        UiLanguage::PortuguesePortugal => [
+            "Registo 1 · Quadro 0x0A · CAN 7E8 · Bytes originais 42 0C 0A 00 00 · Rotação do motor: 0 RPM",
+            "Registo 1 · Pedido do PID 0x0C, quadro 0x0A · CAN 7E9 · Bytes originais 7F 02 78 · Resposta pendente (NRC 0x78)",
+            "Registo 2 · Pedido do PID 0x02, quadro 0x0B · CAN 18DAF110 · Bytes originais 7F 02 22 · Resposta negativa NRC 0x22",
+            "Registo 2 · Quadro 0x0B · CAN 18DAF111 · Bytes originais 42 02 0B 03 00 · P0300",
+        ],
+        UiLanguage::English => [
+            "Entry 1 · Frame 0x0A · CAN 7E8 · Raw bytes 42 0C 0A 00 00 · Engine speed: 0 RPM",
+            "Entry 1 · Requested PID 0x0C, frame 0x0A · CAN 7E9 · Raw bytes 7F 02 78 · Response pending (NRC 0x78)",
+            "Entry 2 · Requested PID 0x02, frame 0x0B · CAN 18DAF110 · Raw bytes 7F 02 22 · Negative response NRC 0x22",
+            "Entry 2 · Frame 0x0B · CAN 18DAF111 · Raw bytes 42 02 0B 03 00 · P0300",
+        ],
+    };
+    if limited || frames.len() != expected.len() {
+        return Err(io::Error::other("Incomplete recorded frame response set"));
+    }
+    for (row, label) in frames.into_iter().zip(expected) {
+        if ui.invoke_recorded_frame_text(row) != label {
+            return Err(io::Error::other(
+                "Recorded frame response or request context changed",
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn verify_recorded_fault_translations(ui: &PreviewWindow) -> io::Result<()> {
     let entries: Vec<recording::RecordingEntry> = serde_json::from_str(
         r#"[
@@ -4399,6 +4452,22 @@ struct NativeViewOptions {
     scanning_enabled: bool,
 }
 
+fn render_capability_age(ui: &PreviewWindow, session: &DiagnosticSession, now: Instant) {
+    if let Some(observed_at) = session
+        .capabilities_observed_at()
+        .or_else(|| session.pid_inventory().map(|(_, at)| at))
+    {
+        let age_seconds = now.saturating_duration_since(observed_at).as_secs();
+        ui.set_native_capability_age_present(true);
+        ui.set_native_capability_age_value(age_seconds.to_string().into());
+        ui.set_native_capability_age_singular(age_seconds == 1);
+    } else {
+        ui.set_native_capability_age_present(false);
+        ui.set_native_capability_age_value("".into());
+        ui.set_native_capability_age_singular(false);
+    }
+}
+
 fn render_native_session(
     ui: &PreviewWindow,
     session: &DiagnosticSession,
@@ -4436,16 +4505,8 @@ fn render_native_session(
     ui.set_native_capability_rows(ModelRc::new(VecModel::from(slint_capability_detail_rows(
         capability_rows,
     ))));
-    if let Some(observed_at) = session.capabilities_observed_at() {
-        let age_seconds = now.saturating_duration_since(observed_at).as_secs();
-        ui.set_native_capability_age_present(true);
-        ui.set_native_capability_age_value(age_seconds.to_string().into());
-        ui.set_native_capability_age_singular(age_seconds == 1);
-    } else {
-        ui.set_native_capability_age_present(false);
-        ui.set_native_capability_age_value("".into());
-        ui.set_native_capability_age_singular(false);
-    }
+    pid_inventory::render(ui, session);
+    render_capability_age(ui, session, now);
     console::refresh(ui, session, now);
     let live_read = session.live_read();
     ui.set_live_result_present(live_read.is_some());
@@ -5420,6 +5481,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // retains callback closures until component destruction.
     let worker = Rc::new(RefCell::new(Some(worker)));
     ui.set_demo_available(true);
+    let vehicle_scan = Rc::new(RefCell::new(VehicleScan::default()));
     let native_session = Rc::new(RefCell::new(DiagnosticSession::new_with_runtime_paths(
         runtime_paths.clone(),
     )));
@@ -5774,7 +5836,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if smoke {
         verify_restore_confirmation(&ui)?;
         let entries: Vec<recording::RecordingEntry> = serde_json::from_str(
-            r#"[{"request":"020200","request_type":"Arbitrary","response":"7E8 05 42 02 00 03 00"},{"request":"0600","request_type":"Arbitrary","response":"NO DATA"}]"#,
+            r#"[{"request":"020200","request_type":"Arbitrary","response":"7E8 05 42 02 00 03 00\r7E9 03 7F 02 78"},{"request":"0600","request_type":"Arbitrary","response":"NO DATA"}]"#,
         )?;
         let summary = RecordingSummary {
             entry_count: 2,
@@ -5796,6 +5858,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .get_recorded_frames()
                 .row_data(0)
                 .is_none_or(|row| row.code != "P0300")
+            || ui.get_recorded_frames().row_count() != 2
+            || ui.get_recorded_frames().row_data(1).is_none_or(|row| {
+                row.entry != "1"
+                    || row.source != "CAN 7E9"
+                    || row.response != FrameResponse::Pending
+                    || row.payload != "7F 02 78"
+                    || !row.code.is_empty()
+                    || !row.value.is_empty()
+            })
         {
             return Err(io::Error::other("Replay and historical evidence diverged").into());
         }
@@ -5834,7 +5905,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 || !ui.get_recording_replay_available()
                 || ui.get_recording_replay_rows().row_count() != 0
                 || ui.get_recording_replay_status() != message
-                || ui.get_recorded_frames().row_count() != 1
+                || ui.get_recorded_frames().row_count() != 2
             {
                 return Err(io::Error::other(
                     "Recorded overflow retained data or lost its warning",
@@ -5872,7 +5943,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             || ui.get_recorded_dtc_rows().row_count() != 0
             || !ui.get_recording_replay_response_pid().is_empty()
             || ui.get_recording_replay_status().as_str() != "Offline replay worker is unavailable"
-            || ui.get_recorded_frames().row_count() != 1
+            || ui.get_recorded_frames().row_count() != 2
         {
             return Err(io::Error::other(
                 "Unavailable replay retained a stale response or lost historical data",
@@ -6133,23 +6204,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let callback_inventory = Rc::clone(&port_inventory);
     let callback_scan = Rc::clone(&port_scan);
     let callback_unit_preferences = Rc::clone(&unit_preferences);
-    let run_read = move |from_console: bool| {
+    enum ExplicitRead {
+        Probe,
+        Console,
+        Inventory,
+    }
+    let callback_vehicle = Rc::clone(&vehicle_scan);
+    let run_read = move |action: ExplicitRead| {
         let Some(ui) = weak.upgrade() else {
             return;
         };
         let mut session = callback_session.borrow_mut();
-        let outcome = if from_console {
-            if !ui.get_console_available() || ui.get_demo_active() {
-                return;
+        let outcome = match action {
+            ExplicitRead::Probe => session.probe(),
+            ExplicitRead::Inventory => {
+                if ui.get_demo_active() || callback_vehicle.borrow().state() == ScanState::Running {
+                    return;
+                }
+                session.collect_pid_inventory()
             }
-            let result = console::submit(&mut session, &ui.get_console_code());
-            if !matches!(result, Ok(false)) {
-                ui.set_console_code(Default::default());
-                ui.set_console_gate(ConsoleGate::Idle);
+            ExplicitRead::Console => {
+                if !ui.get_console_available() || ui.get_demo_active() {
+                    return;
+                }
+                let result = console::submit(&mut session, &ui.get_console_code());
+                if !matches!(result, Ok(false)) {
+                    ui.set_console_code(Default::default());
+                    ui.set_console_gate(ConsoleGate::Idle);
+                }
+                result.map(|_| ())
             }
-            result.map(|_| ())
-        } else {
-            session.probe()
         };
         let error = outcome.err().map(session_error_status);
         render_native_session(
@@ -6169,8 +6253,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     let probe = run_read.clone();
-    ui.on_probe_adapter(move || probe(false));
-    ui.on_submit_console(move || run_read(true));
+    let collect = run_read.clone();
+    ui.on_probe_adapter(move || probe(ExplicitRead::Probe));
+    ui.on_collect_pid_inventory(move || collect(ExplicitRead::Inventory));
+    ui.on_submit_console(move || run_read(ExplicitRead::Console));
+    pid_inventory::configure(&ui, &native_session);
 
     let weak = ui.as_weak();
     let callback_session = Rc::clone(&native_session);
@@ -6453,7 +6540,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    let vehicle_scan = Rc::new(RefCell::new(VehicleScan::default()));
     let cache_rows = Rc::new(RefCell::new(Vec::<OemRow>::new()));
     let cache_path = runtime_paths.app_data_dir().join("capability-cache.json");
     let weak = ui.as_weak();
@@ -6628,6 +6714,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let age_refresh_due = {
             let session = timer_native.borrow();
+            // Age-only updates leave the selected inventory page and keyboard focus intact.
+            if session.pid_inventory().is_some()
+                && now.saturating_duration_since(last_age_refresh) >= Duration::from_secs(1)
+            {
+                render_capability_age(&ui, &session, now);
+                last_age_refresh = now;
+            }
             (session.capabilities().is_some()
                 || session.adapter_identity().is_some()
                 || session.live_read().is_some()
