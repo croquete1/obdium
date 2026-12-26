@@ -287,3 +287,26 @@ fn the_ordered_reader_reopens_the_stopped_session_and_its_legacy_copy() {
         assert_eq!(value.value, 0.0);
     }
 }
+
+#[test]
+fn an_old_file_confirmation_cannot_release_an_identical_new_recording() {
+    let (mut session, state) = recording_with_probe();
+    session.stop_recording().unwrap();
+    let first = session.prepare_recording_export().unwrap();
+    let bytes = first.json_lines().unwrap().to_vec();
+    session.discard_recording().unwrap();
+    session.start_recording().unwrap();
+    assert!(!session.release_saved_recording(&first));
+    session.probe().unwrap();
+    state.borrow_mut().recorded = Some(probe_group());
+    complete_probe(&mut session, &state);
+    session.stop_recording().unwrap();
+    let next = session.prepare_recording_export().unwrap();
+    assert_eq!(next.json_lines().unwrap(), bytes);
+    assert!(!session.release_saved_recording(&first));
+    assert_eq!(next.json_lines().unwrap(), bytes);
+    assert!(session.release_saved_recording(&next.clone()));
+    assert_eq!(session.recording_summary().phase, RecordingPhase::Idle);
+    assert!(next.json_lines().is_none());
+    assert!(!session.release_saved_recording(&next));
+}

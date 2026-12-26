@@ -20,6 +20,7 @@ mod recorded_vin;
 mod recording;
 mod replay_worker;
 mod report_export;
+mod session_recording;
 mod staged_file;
 mod upgrade_profile;
 mod vehicle_frame;
@@ -4811,6 +4812,7 @@ fn render_native_session_at(
     ui.set_native_active(active);
     native_presentation(session).apply(ui);
     report_export::update(ui, session);
+    session_recording::update(ui, session);
     let capability_rows = session
         .capabilities()
         .map(diagnostic_view::observed_capability_rows)
@@ -5777,6 +5779,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         runtime_paths.clone(),
     )));
     let report_export = report_export::attach(&ui, Rc::clone(&native_session));
+    session_recording::attach(&ui, Rc::clone(&native_session), Rc::clone(&report_export));
+    let close_export = Rc::clone(&report_export);
     let callback_session = Rc::clone(&native_session);
     let weak = ui.as_weak();
     ui.on_edit_console(move |code| {
@@ -6996,8 +7000,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         let now = Instant::now();
         let native_changed = timer_native.borrow_mut().poll();
-        if let Some(status) = report_export.borrow_mut().poll() {
-            ui.set_report_status(status);
+        if let Some(outcome) = report_export.borrow_mut().poll() {
+            session_recording::finish(&ui, &mut timer_native.borrow_mut(), outcome);
         }
         // F23.01: the connection itself can start the identification. The
         // notice is only set when a connection completes, so this runs once.
@@ -7092,6 +7096,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let closing_catalogue = catalogue.clone();
     let close_weak = ui.as_weak();
     ui.window().on_close_requested(move || {
+        if let Some(ui) = close_weak.upgrade() {
+            if session_recording::hold_close(
+                &ui,
+                &mut close_session.borrow_mut(),
+                &close_export.borrow(),
+            ) {
+                return slint::CloseRequestResponse::KeepWindowShown;
+            }
+        }
         closing_catalogue.cancel();
         close_replay.borrow_mut().take();
         let mut session = close_session.borrow_mut();
@@ -7154,6 +7167,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(all(test, feature = "test-support"))]
 mod core_boundary_tests {
     mod ages;
+    mod session_recording;
     mod vehicle_frame;
     mod window;
     pub(super) use window::headless_window;
@@ -7173,6 +7187,7 @@ mod core_boundary_tests {
         sequence: u64,
         submitted_requests: usize,
         last_request: Option<DiagnosticRequest>,
+        recorded: Option<(u64, obdium::replay::RecordedRead)>,
         completions: VecDeque<DiagnosticCompletion>,
         shutdown_requested: bool,
         shutdown_complete: bool,
@@ -7194,6 +7209,12 @@ mod core_boundary_tests {
 
         fn poll(&mut self) -> Result<Option<DiagnosticCompletion>, SubmitError> {
             Ok(self.0.borrow_mut().completions.pop_front())
+        }
+
+        fn take_recording(&mut self, sequence: u64) -> Option<obdium::replay::RecordedRead> {
+            let (owner, group) = self.0.borrow_mut().recorded.take()?;
+            assert_eq!(owner, sequence);
+            Some(group)
         }
 
         fn begin_shutdown(&mut self) {

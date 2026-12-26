@@ -128,6 +128,7 @@ impl SessionRecording {
 
 /// Immutable handoff to a background file picker. An export is revoked when
 /// its buffer is discarded, the session is dropped or selection times out.
+#[derive(Clone)]
 pub struct RecordingExport {
     owner: Weak<()>,
     requested: Instant,
@@ -203,6 +204,19 @@ impl DiagnosticSession {
             requested: Instant::now(),
             buffer: Arc::clone(buffer),
         })
+    }
+
+    /// A delayed acknowledgement must never clear a later recording, even
+    /// if both contain exactly the same bytes. Publication has already ended.
+    pub fn release_saved_recording(&mut self, saved: &RecordingExport) -> bool {
+        let State::Finished { owner, buffer, .. } = &self.recording.0 else {
+            return false;
+        };
+        if !saved.owner.ptr_eq(&Arc::downgrade(owner)) || !Arc::ptr_eq(&saved.buffer, buffer) {
+            return false;
+        }
+        self.recording.0 = State::Idle;
+        true
     }
 
     pub fn discard_recording(&mut self) -> Result<(), DiagnosticSessionError> {

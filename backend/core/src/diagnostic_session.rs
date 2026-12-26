@@ -181,6 +181,9 @@ trait DiagnosticWorkerClient {
 pub trait DiagnosticSessionTestWorker {
     fn submit(&mut self, request: DiagnosticRequest) -> Result<u64, SubmitError>;
     fn poll(&mut self) -> Result<Option<DiagnosticCompletion>, SubmitError>;
+    fn take_recording(&mut self, _sequence: u64) -> Option<crate::replay::RecordedRead> {
+        None
+    }
     fn begin_shutdown(&mut self);
     fn poll_shutdown(&mut self) -> io::Result<bool>;
 }
@@ -196,8 +199,8 @@ impl DiagnosticWorkerClient for TestWorkerAdapter {
 
     fn poll(&mut self) -> Result<Option<DiagnosticDelivery>, SubmitError> {
         Ok(self.0.poll()?.map(|completion| DiagnosticDelivery {
+            recording: self.0.take_recording(completion.sequence),
             completion,
-            recording: None,
         }))
     }
 

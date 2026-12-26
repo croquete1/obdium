@@ -1,8 +1,7 @@
-//! Explicit one-shot JSON export. The native picker and filesystem run off the UI thread.
+//! Exclusive JSON and JSON Lines exports. Only the UI thread obtains the parent handle.
 use crate::{staged_file::TemporaryFile, PreviewWindow, ReportStatus};
 use obdium::diagnostic_session::{
-    report::{DiagnosticReport, ReportKind},
-    DiagnosticSession,
+    recording::RecordingExport, report::ReportKind, DiagnosticSession,
 };
 use slint::ComponentHandle;
 use std::cell::RefCell;
@@ -11,12 +10,17 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{sync_channel, Receiver, TryRecvError};
 
-fn select_destination(kind: ReportKind) -> Option<PathBuf> {
+pub(super) fn dialog(ui: &PreviewWindow) -> rfd::FileDialog {
+    // The close handler keeps the parent window alive until the export ends.
+    rfd::FileDialog::new().set_parent(&ui.window().window_handle())
+}
+
+fn select_destination(dialog: rfd::FileDialog, kind: ReportKind) -> Option<PathBuf> {
     let name = match kind {
         ReportKind::Dtcs => "obdium-dtc.json",
         ReportKind::Readiness => "obdium-0101.json",
     };
-    rfd::FileDialog::new()
+    dialog
         .add_filter("JSON", &["json"])
         .set_file_name(name)
         .save_file()
@@ -29,9 +33,9 @@ fn drive_path(path: &Path) -> bool {
         if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
 }
 
-fn destination(path: &Path) -> Option<PathBuf> {
+fn destination(path: &Path, extension: &str) -> Option<PathBuf> {
     if !path.is_absolute()
-        || !path.extension()?.eq_ignore_ascii_case("json")
+        || !path.extension()?.eq_ignore_ascii_case(extension)
         || path
             .components()
             .any(|part| matches!(part, std::path::Component::ParentDir))
@@ -54,12 +58,17 @@ fn destination(path: &Path) -> Option<PathBuf> {
     Some(directory.join(file))
 }
 
-fn publish(
+fn publish(path: &Path, bytes: &[u8], current: impl FnMut() -> bool) -> Result<(), ReportStatus> {
+    publish_file(path, bytes, "json", current)
+}
+
+fn publish_file(
     path: &Path,
     bytes: &[u8],
+    extension: &str,
     mut current: impl FnMut() -> bool,
 ) -> Result<(), ReportStatus> {
-    let target = destination(path).ok_or(ReportStatus::Invalid)?;
+    let target = destination(path, extension).ok_or(ReportStatus::Invalid)?;
     let parent = target.parent().ok_or(ReportStatus::Invalid)?;
     let stage = TemporaryFile::write_for_link(parent, bytes).map_err(|_| ReportStatus::Failed)?;
     if !current() {
@@ -100,67 +109,119 @@ fn publish(
     Ok(())
 }
 
-fn save(report: DiagnosticReport, path: Option<PathBuf>) -> ReportStatus {
-    let Some(path) = path else {
-        return ReportStatus::Cancelled;
-    };
-    let Some(bytes) = report.json() else {
-        return ReportStatus::Expired;
-    };
-    match publish(&path, bytes, || report.json().is_some()) {
-        Ok(()) => ReportStatus::Saved,
-        Err(status) => status,
-    }
+struct Pending {
+    result: Receiver<ReportStatus>,
+    recording: Option<RecordingExport>,
+}
+
+pub(super) enum Outcome {
+    Report(ReportStatus),
+    Recording(RecordingExport, ReportStatus),
 }
 
 #[derive(Default)]
 pub(super) struct Export {
-    pending: Option<Receiver<ReportStatus>>,
+    pending: Option<Pending>,
 }
 
 impl Export {
+    pub(super) fn busy(&self) -> bool {
+        self.pending.is_some()
+    }
+
     pub(super) fn start(
         &mut self,
         session: &DiagnosticSession,
         kind: ReportKind,
         picker: impl FnOnce(ReportKind) -> Option<PathBuf> + Send + 'static,
     ) -> ReportStatus {
-        if self.pending.is_some() {
+        if self.busy() {
             return ReportStatus::Choosing;
         }
         let Some(report) = session.prepare_report(kind) else {
             return ReportStatus::Expired;
         };
-        let (sender, receiver) = sync_channel(1);
+        self.spawn(None, move || {
+            let path = picker(kind).ok_or(ReportStatus::Cancelled)?;
+            let bytes = report.json().ok_or(ReportStatus::Expired)?;
+            publish(&path, bytes, || report.json().is_some())
+        })
+    }
+
+    pub(super) fn start_recording(
+        &mut self,
+        session: &DiagnosticSession,
+        picker: impl FnOnce() -> Option<PathBuf> + Send + 'static,
+    ) -> ReportStatus {
+        if self.busy() {
+            return ReportStatus::Choosing;
+        }
+        let Some(recording) = session.prepare_recording_export() else {
+            return ReportStatus::Expired;
+        };
+        self.spawn(Some(recording.clone()), move || {
+            let path = picker().ok_or(ReportStatus::Cancelled)?;
+            let bytes = recording.json_lines().ok_or(ReportStatus::Expired)?;
+            publish_file(&path, bytes, "jsonl", || recording.json_lines().is_some())
+        })
+    }
+
+    fn spawn(
+        &mut self,
+        recording: Option<RecordingExport>,
+        task: impl FnOnce() -> Result<(), ReportStatus> + Send + 'static,
+    ) -> ReportStatus {
+        let (sender, result) = sync_channel(1);
         let spawn = std::thread::Builder::new()
             .name("diagnostic-export".into())
             .spawn(move || {
-                let _ = sender.send(save(report, picker(kind)));
+                let status = match task() {
+                    Ok(()) => ReportStatus::Saved,
+                    Err(status) => status,
+                };
+                let _ = sender.send(status);
             });
         if spawn.is_err() {
             return ReportStatus::Failed;
         }
-        self.pending = Some(receiver);
+        self.pending = Some(Pending { result, recording });
         ReportStatus::Choosing
     }
 
     #[cfg(all(test, feature = "test-support"))]
-    pub(super) fn finish_for_test(&mut self) -> ReportStatus {
-        self.pending
-            .take()
+    pub(super) fn outcome_for_test(&mut self) -> Outcome {
+        let status = self
+            .pending
+            .as_ref()
             .unwrap()
+            .result
             .recv_timeout(std::time::Duration::from_secs(10))
-            .unwrap()
+            .unwrap();
+        self.complete(status).unwrap()
     }
 
-    pub(super) fn poll(&mut self) -> Option<ReportStatus> {
-        let status = match self.pending.as_ref()?.try_recv() {
+    #[cfg(all(test, feature = "test-support"))]
+    pub(super) fn finish_for_test(&mut self) -> ReportStatus {
+        let Outcome::Report(status) = self.outcome_for_test() else {
+            panic!("expected report");
+        };
+        status
+    }
+
+    fn complete(&mut self, status: ReportStatus) -> Option<Outcome> {
+        Some(match self.pending.take()?.recording {
+            Some(recording) => Outcome::Recording(recording, status),
+            None => Outcome::Report(status),
+        })
+    }
+
+    pub(super) fn poll(&mut self) -> Option<Outcome> {
+        let status = match self.pending.as_ref()?.result.try_recv() {
             Ok(status) => status,
             Err(TryRecvError::Empty) => return None,
             Err(TryRecvError::Disconnected) => ReportStatus::Unverified,
         };
-        self.pending = None;
-        Some(status)
+        self.complete(status)
     }
 }
 
@@ -173,7 +234,7 @@ pub(super) fn attach(
     let weak = ui.as_weak();
     ui.on_export_report(move |readiness| {
         let Some(ui) = weak.upgrade() else { return };
-        if callback.borrow().pending.is_some() {
+        if callback.borrow().busy() {
             return;
         }
         ui.set_reporting_readiness(readiness);
@@ -182,9 +243,12 @@ pub(super) fn attach(
         } else {
             ReportKind::Dtcs
         };
+        let owner = dialog(&ui);
         let status = callback
             .borrow_mut()
-            .start(&session.borrow(), kind, select_destination);
+            .start(&session.borrow(), kind, move |kind| {
+                select_destination(owner, kind)
+            });
         ui.set_report_status(status);
     });
     export
@@ -287,6 +351,20 @@ mod tests {
             assert!(!drive_path(Path::new(value)));
         }
         assert!(drive_path(Path::new(r"C:\reports\a.json")));
+    }
+
+    #[test]
+    fn staged_readback_checks_the_last_partial_block_and_rewinds() {
+        let root = directory();
+        let mut bytes = vec![b'a'; 16_385];
+        let stage = TemporaryFile::write_for_link(&root, &bytes).unwrap();
+        assert!(stage.verifies(stage.path(), &bytes));
+        *bytes.last_mut().unwrap() = b'b';
+        assert!(!stage.verifies(stage.path(), &bytes));
+        *bytes.last_mut().unwrap() = b'a';
+        assert!(stage.verifies(stage.path(), &bytes));
+        drop(stage);
+        fs::remove_dir(root).unwrap();
     }
 
     #[test]

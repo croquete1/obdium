@@ -95,8 +95,16 @@ impl TemporaryFile {
             return false;
         }
         // Never open a potentially substituted path for read-back.
-        let mut saved = vec![0; bytes.len()];
-        file.rewind().is_ok() && file.read_exact(&mut saved).is_ok() && saved == bytes
+        // A recording may occupy 16 MiB. Verify it without duplicating it.
+        let mut block = [0_u8; 8192];
+        file.rewind().is_ok()
+            && bytes.chunks(block.len()).all(|expected| {
+                let read = &mut block[..expected.len()];
+                file.read_exact(read).is_ok() && read == expected
+            })
+            && file
+                .metadata()
+                .is_ok_and(|info| info.len() == bytes.len() as u64)
     }
 }
 

@@ -16,7 +16,7 @@ SPEC.loader.exec_module(CAPTURE)
 class SlintVisualEvidenceTests(unittest.TestCase):
     def test_matrix_has_every_page_language_theme_and_size(self):
         cases = list(CAPTURE.cases())
-        self.assertEqual(len(cases), 109)
+        self.assertEqual(len(cases), 133)
         self.assertEqual(len(set(cases)), len(cases))
         for page in range(1, 8):
             for appearance in (1, 2):
@@ -40,6 +40,16 @@ class SlintVisualEvidenceTests(unittest.TestCase):
             for appearance in (1, 2)
             for language in ("en", "pt_PT")
             for size in CAPTURE.SIZES
+        })
+
+    def test_session_recording_consent_indicator_and_unsaved_warning(self):
+        cases = {case for case in CAPTURE.cases() if case[-1].startswith("capture-")}
+        self.assertEqual(cases, {
+            (6, appearance, language, *size, "open", 1.0, recording)
+            for appearance in (1, 2)
+            for language in ("en", "pt_PT")
+            for size in CAPTURE.SIZES
+            for recording in ("capture-consent", "capture-active", "capture-unsaved")
         })
 
     def test_frame_results_cover_both_languages_themes_and_sizes(self):
