@@ -396,8 +396,8 @@ These unsigned test packages are disposable. The MSI removal check must preserve
 failure package interrupts its replacement after removal of the prior product
 inside the MSI transaction. CI must detect that specific error, verify the
 restored payload and launch it, then upgrade to 0.1.0 and verify it again.
-Both versions use the same binary. This does not establish compatibility
-with a historical release, migration of real user data or distribution acceptance.
+Regular PR and push runs use the same binary for this control. The manual
+workflow also checks replacement of the executable.
 
 ### Installed profile continuity
 
@@ -417,6 +417,25 @@ verifies the file hashes before and after each launch and after removal.
 A separate inconsistent backup must fail in both the ZIP and DEB checks.
 The private DEB cycle verifies recovery by removal and reinstallation after
 an upgrade and rejects an invalid archive. MSI tests transactional rollback.
-These tests use the current executable in both package versions. They do
-not alter the production installers or demonstrate historical binary or
-database migrations.
+
+### Upgrade and recovery across two Slint builds
+
+Run **Slint preview** manually on the candidate branch to repeat the MSI and
+DEB cycles with the earlier profile reader from [#396](https://github.com/croquete1/obdium/pull/396)
+(`57447fe3ad83543dc9c9b4b498ac9ce1ff7db7a3`). The job checks the pinned
+checkout and builds it from source with its own lockfile and target directory.
+This extra cold build only runs on manual dispatch. The ordinary checks still
+run first, including the ZIP, NSIS and invalid-profile controls.
+
+With the earlier build under `.baseline`, the additional checks run
+`python -B scripts/ci/slint_package.py --compare-baseline` on Linux and
+`python -B scripts/ci/slint_windows_install.py msi --compare-baseline` on a
+disposable Windows Actions runner. Identical executables fail before either
+installation. Each launch checks the installed files against the expected
+build and the same external profile. The licence marker is checked separately.
+MSI must restore the earlier build after the injected failure. DEB recovery
+removes the upgraded package and explicitly reinstalls the earlier build.
+
+These are two development revisions with synthetic installer versions.
+Real user databases, signed releases and production upgrades remain outside
+this test.
