@@ -417,6 +417,7 @@ verifies the file hashes before and after each launch and after removal.
 A separate inconsistent backup must fail in both the ZIP and DEB checks.
 The private DEB cycle verifies recovery by removal and reinstallation after
 an upgrade and rejects an invalid archive. MSI tests transactional rollback.
+
 ### Upgrade and recovery across two Slint builds
 
 Run **Slint preview** manually on the candidate branch to repeat the MSI and
