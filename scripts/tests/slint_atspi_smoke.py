@@ -991,6 +991,7 @@ def run(executable: Path) -> int:
             raise AssertionError(f"Offline recordings page is missing {sorted(missing)}")
         recording_import = require_single_button(named, RECORDING_IMPORT_NAME, enabled=True)
         require_keyboard_focusable(recording_import, RECORDING_IMPORT_NAME)
+        require_single_button(named, "Compare next recorded VIN replies (0902)", enabled=False)
         require_absent_names(
             named, {SYNTHETIC_RPM_NAME, ACTIVE_DEMO_NAME}, "Offline recordings page",
         )
@@ -1034,7 +1035,10 @@ def run(executable: Path) -> int:
         )
 
         stage = "verify display unit selectors and unchanged settings"
-        for label in ("Speed unit", "Temperature unit"):
+        for label in (
+            "Speed unit", "Temperature unit", "Distance unit", "Torque unit",
+            "Pressure unit", "Fuel flow unit",
+        ):
             unit_nodes = wait_for_visible_name(
                 application, window_id, label, page_deadline, down=True, reader=reader,
             )

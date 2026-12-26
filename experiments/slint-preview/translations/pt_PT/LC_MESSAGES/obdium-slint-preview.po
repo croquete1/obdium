@@ -11,15 +11,6 @@ msgstr "OBDium | pré-visualização Slint"
 msgid "Unavailable"
 msgstr "Indisponível"
 
-msgid "Core: not initialized"
-msgstr "Núcleo: não inicializado"
-
-msgid "Preference migration is unavailable"
-msgstr "Migração de preferências indisponível"
-
-msgid "Native session: disconnected"
-msgstr "Sessão nativa: desligada"
-
 msgid "Serial ports not scanned"
 msgstr "Portas série ainda não pesquisadas"
 
@@ -215,9 +206,6 @@ msgstr "A carregar a gravação selecionada em modo offline"
 msgid "Recording loaded for offline replay"
 msgstr "Gravação carregada para reprodução offline"
 
-msgid "Recording loaded for offline replay. The incomplete final entry was skipped."
-msgstr "Gravação carregada para reprodução offline. O último registo estava incompleto e foi ignorado."
-
 msgid "The recording exceeds the 16 MiB import limit"
 msgstr "A gravação excede o limite de importação de 16 MiB"
 
@@ -292,9 +280,6 @@ msgstr "O adaptador não conseguiu estabelecer um protocolo nesta gravação (UN
 
 msgid "Offline replay worker is unavailable"
 msgstr "Serviço de reprodução offline indisponível"
-
-msgid "JSON preferences"
-msgstr "Preferências em JSON"
 
 
 msgid "Entries"
@@ -1367,6 +1352,9 @@ msgstr "{} respondeu negativamente ao serviço DTC {} (NRC {}). Não há resulta
 msgid "Entry {}: unverified freeze-frame request or reply"
 msgstr "Registo {}: pedido ou resposta de quadro congelado por validar"
 
+msgid "Entry {} · Requested PID 0x{}, frame 0x{} · {} · Raw bytes {} · {}"
+msgstr "Registo {} · Pedido do PID 0x{}, quadro 0x{} · {} · Bytes originais {} · {}"
+
 msgid "Entry {} · Frame 0x{} · {} · Raw bytes {} · {}"
 msgstr "Registo {} · Quadro 0x{} · {} · Bytes originais {} · {}"
 
@@ -1643,8 +1631,8 @@ msgstr "Não foi possível ler as unidades guardadas. O ficheiro foi preservado.
 msgid "Could not confirm the save. The active units are unchanged."
 msgstr "Não foi possível confirmar a gravação. As unidades em uso mantêm-se."
 
-msgid "Choose a valid speed and temperature unit."
-msgstr "Selecione unidades de velocidade e temperatura válidas."
+msgid "Choose a unit from each list."
+msgstr "Selecione uma unidade em cada lista."
 
 msgid "Another window changed the units. The latest settings have been loaded."
 msgstr "Outra janela alterou as unidades. Foram carregadas as definições mais recentes."
@@ -1658,8 +1646,8 @@ msgstr "Unidades guardadas neste computador."
 msgid "Display units"
 msgstr "Unidades de apresentação"
 
-msgid "Choose units for readings, charts and recordings. Without an imported setting, the defaults are km/h and °C."
-msgstr "Escolha as unidades das leituras, dos gráficos e das gravações. Na ausência de uma definição importada, usam-se km/h e °C."
+msgid "Choose display units. Custom PID results keep their original values and show equivalents where available."
+msgstr "Escolha as unidades de apresentação. Os resultados dos PID personalizados mantêm os valores originais e mostram os equivalentes disponíveis."
 
 msgid "Speed unit"
 msgstr "Unidade de velocidade"
@@ -1708,3 +1696,72 @@ msgstr "DTC a pesquisar"
 
 msgid "Look up DTC"
 msgstr "Pesquisar DTC"
+
+msgid "Distance {} · Torque {} · Pressure {} · Fuel flow {}"
+msgstr "Distância {} · Binário {} · Pressão {} · Caudal de combustível {}"
+
+msgid "Distance unit"
+msgstr "Unidade de distância"
+
+msgid "Torque unit"
+msgstr "Unidade de binário"
+
+msgid "Pressure unit"
+msgstr "Unidade de pressão"
+
+msgid "Fuel flow unit"
+msgstr "Unidade de caudal de combustível"
+
+msgid "US gal/h"
+msgstr "gal EUA/h"
+
+msgid "{} · Equivalent ≈ {} {}"
+msgstr "{} · Equivalente ≈ {} {}"
+
+msgid "{} · Conversion to {} unavailable"
+msgstr "{} · Conversão para {} indisponível"
+
+msgid "Compare next recorded VIN replies (0902)"
+msgstr "Comparar as próximas respostas VIN gravadas (0902)"
+
+msgid "Equal VINs share a group within this entry only. A match does not confirm vehicle identity."
+msgstr "Neste registo, os VIN iguais pertencem ao mesmo grupo. A coincidência não confirma a identidade do veículo."
+
+msgid "VIN values match"
+msgstr "Os VIN coincidem"
+
+msgid "VIN values differ"
+msgstr "Os VIN são diferentes"
+
+msgid "Only one ECU returned a VIN"
+msgstr "Só uma ECU devolveu um VIN"
+
+msgid "No ECU returned a VIN value"
+msgstr "Nenhuma ECU devolveu um VIN"
+
+msgid "VIN group {}"
+msgstr "Grupo de VIN {}"
+
+msgid "Response pending (NRC 0x78)"
+msgstr "Resposta pendente (NRC 0x78)"
+
+msgid "Adapter identification received. Run 0100 before reading vehicle data."
+msgstr "Identificação do adaptador recebida. Execute 0100 antes de ler dados do veículo."
+
+msgid "Adapter reported {}"
+msgstr "O adaptador indicou {}"
+
+msgid "Adapter identification · ATI"
+msgstr "Identificação do adaptador · ATI"
+
+msgid "This reply does not verify firmware authenticity or communication with the vehicle."
+msgstr "Esta resposta não confirma a autenticidade do firmware nem a comunicação com o veículo."
+
+msgid "Response pending. This entry has no final reply."
+msgstr "Resposta pendente. Este registo não contém a resposta final."
+
+msgid "{} reported a pending response (NRC {}). No final reply was received."
+msgstr "{} indicou uma resposta pendente (NRC {}). Não foi recebida uma resposta final."
+
+msgid "{} reported a pending response for DTC service {} (NRC {}). No final reply was received. No automatic retry."
+msgstr "{} indicou uma resposta pendente para o serviço DTC {} (NRC {}). Não foi recebida uma resposta final. Não há nova tentativa automática."

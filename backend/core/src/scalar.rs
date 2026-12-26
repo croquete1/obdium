@@ -5,8 +5,6 @@ use std::{
     str::FromStr,
 };
 
-const KILOMETERS_PER_INTERNATIONAL_MILE: f32 = 1.609_344;
-
 #[derive(Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
 pub enum Unit {
     Percent,
@@ -157,91 +155,96 @@ impl Add for Scalar {
     }
 }
 
+// International foot, pound, standard gravity and US liquid gallon. Conversion
+// factors agree with NIST SP 811, Appendix B.8. The legacy gal/h is US gallons.
+const METRES_PER_FOOT: f64 = 0.3048;
+const METRES_PER_MILE: f64 = 1609.344;
+const NEWTONS_PER_POUND_FORCE: f64 = 0.453_592_37 * 9.806_65;
+const PASCALS_PER_PSI: f64 = NEWTONS_PER_POUND_FORCE / (0.0254 * 0.0254);
+const LITRES_PER_US_GALLON: f64 = 3.785_411_784;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Quantity {
+    Distance,
+    Speed,
+    Duration,
+    Flow,
+    Torque,
+    Pressure,
+}
+
+impl Unit {
+    fn scale(self) -> Option<(Quantity, f64)> {
+        use Unit::*;
+        Some(match self {
+            Meters => (Quantity::Distance, 1.0),
+            Kilometers => (Quantity::Distance, 1000.0),
+            Miles => (Quantity::Distance, METRES_PER_MILE),
+            Feet => (Quantity::Distance, METRES_PER_FOOT),
+            KilometersPerHour => (Quantity::Speed, 1000.0),
+            MilesPerHour => (Quantity::Speed, METRES_PER_MILE),
+            Seconds => (Quantity::Duration, 1.0),
+            Minutes => (Quantity::Duration, 60.0),
+            Hours => (Quantity::Duration, 3600.0),
+            LitresPerHour => (Quantity::Flow, 1.0),
+            GallonsPerHour => (Quantity::Flow, LITRES_PER_US_GALLON),
+            NewtonMeters => (Quantity::Torque, 1.0),
+            FootPounds => (Quantity::Torque, NEWTONS_PER_POUND_FORCE * METRES_PER_FOOT),
+            Pascal => (Quantity::Pressure, 1.0),
+            KiloPascal => (Quantity::Pressure, 1000.0),
+            PSI => (Quantity::Pressure, PASCALS_PER_PSI),
+            _ => return None,
+        })
+    }
+
+    /// Convert between distinct, compatible units without narrowing custom PID values.
+    pub fn convert_value(self, value: f64, target: Self) -> Option<f64> {
+        if self == target || !value.is_finite() {
+            return None;
+        }
+        let result = match (self, target) {
+            (Self::Celsius, Self::Fahrenheit) => value * 1.8 + 32.0,
+            (Self::Fahrenheit, Self::Celsius) => (value - 32.0) / 1.8,
+            _ => {
+                let (from, source_scale) = self.scale()?;
+                let (to, target_scale) = target.scale()?;
+                if from != to {
+                    return None;
+                }
+                let scaled = value * (source_scale / target_scale);
+                if value != 0.0 && scaled == 0.0 {
+                    return None;
+                }
+                scaled
+            }
+        };
+        result.is_finite().then_some(result)
+    }
+}
+
 impl Scalar {
     pub fn convert(&self, target_unit: Unit) -> Option<Self> {
-        use Unit::*;
-
-        match (&self.unit, target_unit) {
-            // Distance and speed
-            (Kilometers, Meters) => Some(Scalar::new(self.value * 1000.0, Meters, None)),
-            (Meters, Kilometers) => Some(Scalar::new(self.value / 1000.0, Kilometers, None)),
-
-            (KilometersPerHour, MilesPerHour) | (Kilometers, Miles) => Some(Scalar::new(
-                self.value / KILOMETERS_PER_INTERNATIONAL_MILE,
-                target_unit,
-                None,
-            )),
-
-            (MilesPerHour, KilometersPerHour) | (Miles, Kilometers) => Some(Scalar::new(
-                self.value * KILOMETERS_PER_INTERNATIONAL_MILE,
-                target_unit,
-                None,
-            )),
-
-            (Kilometers, Feet) => Some(Scalar::new(self.value / 0.0003048, Feet, None)),
-            (Feet, Kilometers) => Some(Scalar::new(self.value * 0.0003048, Kilometers, None)),
-
-            // Temperature
-            (Celsius, Fahrenheit) => Some(Scalar::new((self.value * 1.8) + 32.0, Fahrenheit, None)),
-            (Fahrenheit, Celsius) => Some(Scalar::new((self.value - 32.0) / 1.8, Celsius, None)),
-
-            // Time
-            (Seconds, Minutes) => Some(Scalar::new(self.value / 60.0, Minutes, None)),
-            (Seconds, Hours) => Some(Scalar::new(self.value / 3600.0, Hours, None)),
-            (Minutes, Seconds) => Some(Scalar::new(self.value * 60.0, Seconds, None)),
-            (Minutes, Hours) => Some(Scalar::new(self.value / 60.0, Hours, None)),
-            (Hours, Seconds) => Some(Scalar::new(self.value * 3600.0, Seconds, None)),
-            (Hours, Minutes) => Some(Scalar::new(self.value * 60.0, Minutes, None)),
-
-            // Volume
-            (LitresPerHour, GallonsPerHour) => {
-                Some(Scalar::new(self.value * 0.264172, GallonsPerHour, None))
-            }
-            (GallonsPerHour, LitresPerHour) => {
-                Some(Scalar::new(self.value / 0.264172, LitresPerHour, None))
-            }
-
-            // Energy
-            (NewtonMeters, FootPounds) => Some(Scalar::new(self.value * 0.73756, FootPounds, None)),
-            (FootPounds, NewtonMeters) => {
-                Some(Scalar::new(self.value / 0.73756, NewtonMeters, None))
-            }
-
-            // Pressure
-            (KiloPascal, PSI) => Some(Scalar::new(self.value / 6.895, Unit::PSI, None)),
-            (PSI, KiloPascal) => Some(Scalar::new(self.value * 6.895, Unit::KiloPascal, None)),
-            (KiloPascal, Pascal) => Some(Scalar::new(self.value * 1000.0, Unit::Pascal, None)),
-            (Pascal, KiloPascal) => Some(Scalar::new(self.value / 1000.0, Unit::KiloPascal, None)),
-
-            (_, _) => None,
+        let converted = self
+            .unit
+            .convert_value(f64::from(self.value), target_unit)?;
+        let value = converted as f32;
+        if !value.is_finite() || (converted != 0.0 && value == 0.0) {
+            return None;
         }
+        Some(Self {
+            value,
+            unit: target_unit,
+        })
     }
 
     pub fn new(value: f32, unit: Unit, preferences: Option<UnitPreferences>) -> Self {
+        let original = Self { value, unit };
         if let Some(preferences) = preferences {
-            let target_unit = *match &unit {
-                Unit::KilometersPerHour | Unit::MilesPerHour => preferences.speed(),
-                Unit::Kilometers | Unit::Miles | Unit::Meters | Unit::Feet => {
-                    preferences.distance()
-                }
-                Unit::Celsius | Unit::Fahrenheit | Unit::Degrees => preferences.temp(),
-                Unit::NewtonMeters | Unit::FootPounds => preferences.torque(),
-                Unit::KiloPascal | Unit::Pascal | Unit::PSI => preferences.pressure(),
-                Unit::LitresPerHour | Unit::GallonsPerHour => preferences.flow_rate(),
-                _ => &unit,
-            };
-
-            if target_unit != unit {
-                if let Some(converted) = Scalar::new(value, unit, None).convert(target_unit) {
-                    return converted;
-                }
+            if let Some(converted) = original.convert(preferences.preferred_unit(unit)) {
+                return converted;
             }
-
-            // unit is already target unit
-            return Self { value, unit };
         }
-
-        Self { value, unit }
+        original
     }
 
     pub fn no_data() -> Self {
@@ -252,7 +255,7 @@ impl Scalar {
     }
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UnitPreferences {
     speed: Unit,
@@ -279,6 +282,20 @@ impl Default for UnitPreferences {
 }
 
 impl UnitPreferences {
+    pub fn preferred_unit(&self, source: Unit) -> Unit {
+        if matches!(source, Unit::Fahrenheit | Unit::Celsius) {
+            return self.temperature;
+        }
+        match source.scale().map(|(quantity, _)| quantity) {
+            Some(Quantity::Speed) => self.speed,
+            Some(Quantity::Distance) => self.distance,
+            Some(Quantity::Flow) => self.flow_rate,
+            Some(Quantity::Torque) => self.torque,
+            Some(Quantity::Pressure) => self.pressure,
+            Some(Quantity::Duration) | None => source,
+        }
+    }
+
     pub fn speed(&self) -> &Unit {
         &self.speed
     }
@@ -386,5 +403,95 @@ mod conversion_tests {
         assert!((temperature.value - 100.0).abs() < 0.001);
         let missing = Scalar::no_data();
         assert!(missing.convert(Unit::Celsius).is_none());
+    }
+
+    #[test]
+    fn converts_each_distance_pair_including_non_metric_sources() {
+        let mile = [
+            (Unit::Miles, 1.0),
+            (Unit::Feet, 5280.0),
+            (Unit::Kilometers, 1.609_344),
+            (Unit::Meters, 1609.344),
+        ];
+        for (from, value) in mile {
+            for (to, expected) in mile {
+                if from != to {
+                    let result = Scalar::new(value, from, None).convert(to).unwrap();
+                    assert_eq!(result.unit, to);
+                    assert!((result.value - expected).abs() < 0.0006);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn converts_pascals_directly_to_psi_and_back() {
+        let psi = Scalar::new(101325.0, Unit::Pascal, None)
+            .convert(Unit::PSI)
+            .unwrap();
+        assert!((psi.value - 14.695949).abs() < 0.00001);
+        let back = psi.convert(Unit::Pascal).unwrap();
+        assert!((back.value - 101325.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn pressure_conversion_preserves_a_standard_atmosphere() {
+        let psi = Scalar::new(101.325, Unit::KiloPascal, None)
+            .convert(Unit::PSI)
+            .unwrap();
+        assert!((psi.value - 14.695949).abs() < 0.00001);
+    }
+
+    #[test]
+    fn unsupported_or_non_representable_conversions_do_not_fabricate_values() {
+        for value in [f32::MAX, f32::INFINITY, f32::NAN] {
+            assert!(Scalar::new(value, Unit::Kilometers, None)
+                .convert(Unit::Meters)
+                .is_none());
+        }
+        let tiny = Scalar::new(f32::from_bits(1), Unit::Pascal, None);
+        assert!(tiny.convert(Unit::KiloPascal).is_none());
+        assert!(Scalar::new(1.0, Unit::Degrees, None)
+            .convert(Unit::Fahrenheit)
+            .is_none());
+        assert!(Scalar::new(1.0, Unit::Miles, None)
+            .convert(Unit::Meters)
+            .is_some());
+    }
+    #[test]
+    fn double_precision_reference_points_do_not_narrow_or_cross_quantities() {
+        for (from, value, to, expected) in [
+            (Unit::PSI, 1.0, Unit::Pascal, 6894.75729316836),
+            (
+                Unit::FootPounds,
+                1.0,
+                Unit::NewtonMeters,
+                1.3558179483314004,
+            ),
+            (Unit::GallonsPerHour, 1.0, Unit::LitresPerHour, 3.785411784),
+            (Unit::Celsius, -40.0, Unit::Fahrenheit, -40.0),
+            (Unit::Hours, 0.125, Unit::Seconds, 450.0),
+            (Unit::Miles, 1e90, Unit::Feet, 5.28e93),
+        ] {
+            let result = from.convert_value(value, to).unwrap();
+            assert!((result - expected).abs() <= expected.abs() * 1e-14);
+            let reverse = to.convert_value(result, from).unwrap();
+            assert!((reverse - value).abs() <= value.abs() * 1e-14);
+        }
+        assert_eq!(
+            Unit::Fahrenheit.convert_value(32.0, Unit::Celsius),
+            Some(0.0)
+        );
+        assert_eq!(Unit::Pascal.convert_value(0.0, Unit::PSI), Some(0.0));
+        assert!(Unit::PSI.convert_value(f64::MAX, Unit::Pascal).is_none());
+        assert!(Unit::Pascal
+            .convert_value(f64::from_bits(1), Unit::KiloPascal)
+            .is_none());
+        assert!(Unit::Miles.convert_value(1.0, Unit::MilesPerHour).is_none());
+        assert!(Unit::Degrees.convert_value(90.0, Unit::Celsius).is_none());
+        assert_eq!(
+            UnitPreferences::default().preferred_unit(Unit::Degrees),
+            Unit::Degrees
+        );
     }
 }

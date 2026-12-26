@@ -2,7 +2,7 @@
 //! No adapter commands are sent by this module.
 
 use crate::diagnostics::{decode_can_dtc_payload, DecodedDtc, DtcPayloadError};
-use crate::isotp::{parse_elm_classic_can_reply, CanId, IsoTpError};
+use crate::isotp::{parse_elm_classic_can_reply, CanId, CanReply, IsoTpError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DtcService {
@@ -89,8 +89,15 @@ pub fn decode_elm_dtc_transaction(
     raw: &str,
     service: DtcService,
 ) -> Result<Vec<EcuDtcReply>, DtcTransactionError> {
+    decode_dtc_replies(parse_elm_classic_can_reply(raw)?, service)
+}
+
+pub(crate) fn decode_dtc_replies(
+    replies: Vec<CanReply>,
+    service: DtcService,
+) -> Result<Vec<EcuDtcReply>, DtcTransactionError> {
     let expected = service.response();
-    parse_elm_classic_can_reply(raw)?
+    replies
         .into_iter()
         .map(|reply| {
             // A negative response belongs to this request only when its

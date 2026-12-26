@@ -22,23 +22,66 @@ Only the classic two-byte P0, P2, B0, C0 and U0 ranges are eligible. The lookup 
 
 The English text comes from the existing offline resource and is labelled in both UI languages. The revision is the first 12 hexadecimal characters of its verified SHA-256. A changed, unverifiable or unavailable resource produces a separate error. When changing the catalogue, review provenance and redistribution rights before updating the file and row fingerprints. No external catalogue is downloaded.
 
+## Adapter identification
+
+In the read-only console (Ctrl+7), connect an adapter and submit **ATI** to request
+its reported model and version once. The result is a bounded, recognized banner,
+with the time since it was observed. It does not authenticate the firmware or
+establish vehicle communication. The previous probe expires. Run **0100** again
+before requesting vehicle data. The console never sends arbitrary input.
+
 ## Legacy preference migration — F22.06
 
 In the Tauri app, open **Preferences → Slint Migration → Export preferences for Slint**, then choose a JSON destination. The export contains only the known `userSettings` fields and is capped at 65,536 UTF-8 bytes. It can contain the previously selected serial-port name, so store the export privately. VINs, logs, recordings, telemetry and custom PID definitions are excluded.
 
 In the Slint preview, choose **Import legacy preferences** and select that file. Import validates format/version, fields, units and bounds before saving to the current user's configuration directory. Replacing a valid snapshot stages a same-directory temporary file and keeps the previous snapshot as `preferences.json.bak`; restoring it requires the visible confirmation checkbox. Corrupt current files are preserved; when restoring a valid backup over a corrupt file, the corrupt file is retained as a hidden recovery link before restoration. Imported speed and temperature units apply when the corresponding display choice uses the imported setting. The other imported settings are informational. Import and restore never initiate a connection.
 
-Open **Settings** with **Ctrl+6** to choose speed and temperature units independently, even without an import. **Save display units** applies the selection to readings, charts and recorded data. **Discard unit changes** cancels a pending edit. Choose **Use imported setting or default** and save to follow an import again. The defaults are km/h and °C.
+Open **Settings** with **Ctrl+6** to choose speed, temperature, distance, torque, pressure and fuel flow units independently, even without an import. **Save display units** applies the selection to readings, charts and recorded data. **Discard unit changes** cancels a pending edit. Choose **Use imported setting or default** and save to follow an import again. The defaults are km/h, °C, km, N·m, kPa and L/h.
 
 Local choices use a separate versioned file, `display-units.json`, in the configuration directory. Saving checks for a concurrent change under a nonblocking file lock and replaces the file atomically. If another window saved first, review the reloaded values before editing again. An unreadable file is preserved and the application uses the imported units or defaults. The original measurements, exported settings and their backup remain unchanged.
 
+Version 1 choices for speed and temperature are read without rewriting the file. The four remaining fields inherit the imported values or defaults. After an explicit change the application writes version 2. A null value in any of its six fields means “inherit”. A preview that only understands version 1 will leave this newer document untouched and use its fallback units. To restore the exact earlier choices when testing a downgrade, keep a copy of the old units file before changing the settings.
+
+For a custom PID, the original result, unit and bytes stay visible. A compatible preference adds an approximate equivalent using the original double-precision value. When a conversion would overflow or underflow the display reports that the equivalent is unavailable. The unit list identifies the existing US liquid gallon convention. The shared core now handles all distance and pressure pairs, using the international foot and mile, conventional pound-force and US liquid gallon as in [NIST SP 811, Appendix B.8](https://www.nist.gov/pml/special-publication-811/nist-guide-si-appendix-b-conversion-factors/nist-guide-si-appendix-b8). This refines the previously rounded pressure, torque and fuel flow factors in both interfaces. It does not change stored samples, enable new queries or supply missing scale information.
+
 This does not migrate SQLite data, logs, recordings, VIN history or custom PIDs. It is not feature parity or a desktop cutover. Normal interactive import/restore requires a local file picker and writable per-user configuration directory; the smoke path uses neither.
+
+## Pending responses
+
+A negative response with [NRC 0x78](https://www.autosar.org/fileadmin/standards/R24-11/CP/AUTOSAR_CP_SWS_DiagnosticCommunicationManager.pdf#page=64)
+means the ECU reported that the response was pending. When a decoded observation
+contains only this reply from that ECU, the console and recording views identify
+the missing final result. This is separate from pending trouble codes (service 07).
+The preview does not retry the command or join replies across recording entries.
+
+## Comparing VIN replies in an offline recording
+
+Open **Offline recordings** with Ctrl+5, import a complete recording and choose
+**Compare next recorded VIN replies (0902)**. Each press advances only the recorded
+Mode 09 PID 02 stream. A typed PID request and compact CAN headers are required.
+Within one entry, the same group number means equal values. Numbers start again
+at the next entry. A single positive reply cannot establish agreement.
+The comparison preserves each ECU and any negative or pending response.
+It neither queries an adapter nor updates the live VIN or identifies missing ECUs.
+
+The result contains no VIN or fingerprint. The source recording may still contain
+identifiers. Treat it as private. Closing or replacing it clears the comparison.
+
+## Reading freeze frames in an offline recording
+
+Open **Offline recordings** with Ctrl+5 and import a complete recording. Each
+supported, indexed Mode 02 request is treated separately. The table retains
+the application bytes and source of each compact CAN reply. For a negative
+reply the PID and frame identify the request only. A pending response does
+not supply a final result. An invalid reply or ambiguous source makes the
+entire entry unverified. The view stops before splitting a transaction across
+the 32-row limit. No recorded value is published as a live measurement.
 
 ## Explicit runtime paths — F22.06 candidate
 
 The Slint host now resolves its bundled `data` directory beside the executable, with a source-tree fallback for this non-shipping preview. Developers may set `OBDIUM_RESOURCE_DATA_DIR` to an existing absolute resource directory. The host resolves writable user data under `com.obdium.app` in the platform data root; Tauri passes its own resolved resource and app-data directories to the same core API. Roots must be absolute and representable as UTF-8. Overlap checks compare normalized components, ignoring case on Windows. These lexical checks do not resolve symbolic links or junctions. DTC descriptions, model PIDs and VPIC databases are opened read-only, and a missing VPIC database is not created as an empty SQLite file.
 
-The bundled `requests.json` remains the default offline replay fixture and replay no longer rewrites it. New default recordings go to the per-user app-data directory; an explicitly selected save path remains supported. The default destination uses the shared recording implementation from #173, including the destination lock, JSON Lines append, 16 MiB limit and backup before legacy conversion or torn-tail recovery. Existing recordings are not copied or deleted automatically. The Slint preview can import a user-selected JSON or JSON Lines recording for a read-only summary, bounded to 16 MiB and 100,000 entries. It reports only the entry count and counts of empty/non-empty response fields, and flags when the shared reader skips an incomplete final entry. It does not retain or display raw values, replay requests, or send vehicle commands. Package-layout validation remains open F22.06 work. Tauri stays operational until F22.09 acceptance; this path change does not authorize cutover.
+The bundled `requests.json` remains the default offline replay fixture and replay no longer rewrites it. New default recordings go to the per-user app-data directory; an explicitly selected save path remains supported. The default destination uses the shared recording implementation from #173, including the destination lock, JSON Lines append, 16 MiB limit and backup before legacy conversion or torn-tail recovery. Existing recordings are not copied or deleted automatically. The Slint preview can import a user-selected JSON or JSON Lines recording for a read-only summary, bounded to 16 MiB and 100,000 entries. The summary reports entry and response counts and flags an incomplete final entry. A complete recording also supports offline replay and historical analysis, including raw application bytes for supported responses. Opening it does not send vehicle commands. Package-layout validation remains open F22.06 work. Tauri stays operational until F22.09 acceptance; this path change does not authorize cutover.
 
 ## Native interface localization — F22.06 (partial)
 

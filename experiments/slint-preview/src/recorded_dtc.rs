@@ -39,7 +39,11 @@ pub(crate) fn render(
                 RecordedDtcOutcome::Negative { ecu, code } => {
                     let source = diagnostic_view::source_text(diagnostic_view::can_source(ecu));
                     ui.set_recorded_dtc_negative(format!("{source} · NRC 0x{code:02X}").into());
-                    UiStatus::RecordedDtcNegative
+                    if code == crate::RESPONSE_PENDING_NRC {
+                        UiStatus::RecordedResponsePending
+                    } else {
+                        UiStatus::RecordedDtcNegative
+                    }
                 }
                 RecordedDtcOutcome::Replies(replies) if replies.is_empty() => {
                     UiStatus::RecordingReplayResponseInvalid

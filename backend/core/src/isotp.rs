@@ -277,9 +277,21 @@ enum ElmHeader {
     SplitExtended,
 }
 
-/// Opt in only for a known 29-bit ELM layout. Use the same layout for every frame.
-pub(crate) fn parse_elm_split_extended_reply(raw: &str) -> Result<Vec<CanReply>, IsoTpError> {
-    parse_elm_replies(raw, ReceivePadding::Ignore, false, ElmHeader::SplitExtended)
+/// Only an established 29-bit OBD session may opt in to four header bytes.
+/// Choose once for the whole transaction. Never retry a malformed layout.
+pub(crate) fn parse_elm_obd_can_reply(
+    raw: &str,
+    confirmed_can29: bool,
+) -> Result<Vec<CanReply>, IsoTpError> {
+    // Limit the first-token scan even on input containing only whitespace.
+    if raw.len() > MAX_ELM_REPLY_BYTES {
+        return Err(IsoTpError::ReplyTooLarge);
+    }
+    if confirmed_can29 && raw.split_ascii_whitespace().next() == Some("18") {
+        parse_elm_replies(raw, ReceivePadding::Ignore, false, ElmHeader::SplitExtended)
+    } else {
+        parse_elm_classic_can_reply(raw)
+    }
 }
 
 fn frame_byte(token: &str) -> Option<u8> {

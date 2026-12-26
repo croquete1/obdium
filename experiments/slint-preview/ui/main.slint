@@ -76,12 +76,15 @@ export enum CustomPidDisplayStatus {
 
 export enum CustomPidResultKind {
     value,
+    invalid-measurement,
     negative-response,
     no-reply,
 }
 
 struct CustomPidResultRow {
     source: string,
+    equivalent-value: string,
+    equivalent-unit: string,
     value: string,
     unit: string,
     payload: string,
@@ -150,6 +153,13 @@ export enum ReadinessMonitorCompleteness {
     incomplete,
     not-applicable,
     unknown,
+}
+
+export enum RecordedVinKind { group, pending, negative }
+struct RecordedVinRow {
+    source: string,
+    kind: RecordedVinKind,
+    detail: string,
 }
 
 struct ReadinessResultRow {
@@ -308,7 +318,7 @@ export struct OemRow {
 
 export enum MonitorKind { missing, no-data, raw }
 export enum MonitorSupport { advertised, not-advertised, page-missing, unknown-ecu }
-export enum MonitorStatus { idle, pending, input, observed, sequence, unsupported, empty, no-data, negative, invalid }
+export enum MonitorStatus { idle, pending, input, observed, sequence, unsupported, empty, no-data, negative, response-pending, invalid }
 export enum MonitorDisplayUnit { unknown, count, millivolt, volt, millisecond, celsius }
 export struct MonitorRow {
     source: string, support: MonitorSupport, kind: MonitorKind,
@@ -337,8 +347,11 @@ export enum UiStatus {
     native-probe-unsupported-protocol,
     native-reading,
     native-read-complete,
+    native-adapter-identified,
     native-disconnecting,
     native-operation-failed,
+    native-response-pending,
+    native-dtc-response-pending,
     native-dtc-negative-response,
     native-adapter-reset,
     native-adapter-buffer-full,
@@ -427,11 +440,19 @@ export enum UiStatus {
     recording-file-too-large,
     recording-invalid,
     recording-read-failed,
+    recorded-vin-empty,
+    recorded-vin-no-data,
+    recorded-vin-type,
+    recorded-vin-matched,
+    recorded-vin-different,
+    recorded-vin-single,
+    recorded-vin-no-value,
     recorded-readiness-empty,
     recorded-dtc-empty,
     recorded-readiness-no-data,
     recorded-dtc-no-data,
     recorded-readiness-negative,
+    recorded-response-pending,
     recorded-dtc-negative,
     recorded-dtc-missing,
     recorded-dtc-end,
@@ -465,7 +486,11 @@ export enum UiStatus {
     language-saved-locale-unavailable,
 }
 
+export enum FrameResponse { positive, negative, pending }
 export struct RecordedFrame {
+    response: FrameResponse,
+    requested-pid: string,
+    nrc: string,
     fault: UiStatus,
     payload: string,
     alternate-value: string,
@@ -480,12 +505,28 @@ export struct RecordedFrame {
     source: string,
     code: string,
 }
-export enum ReplayKind { empty, no-data, measurement, negative, scale-required }
+export enum ReplayKind { empty, no-data, measurement, negative, response-pending, scale-required }
 export struct ReplayRow {
     sample: RecordedFrame,
     kind: ReplayKind,
     payload: string,
     nrc: string,
+}
+
+component UnitChoiceField inherits WorkbenchFormField {
+    in property <[string]> choices;
+    in property <bool> active;
+    in-out property <int> selection;
+    callback edited();
+    ComboBox {
+        preferred-height: WorkbenchTheme.control-height;
+        enabled: root.active;
+        model: root.choices;
+        current-index <=> root.selection;
+        accessible-role: combobox;
+        accessible-label: root.label;
+        selected(value) => { root.edited(); }
+    }
 }
 
 component ReadCodeField inherits VerticalLayout {
@@ -555,19 +596,48 @@ export component PreviewWindow inherits Window {
     out property <string> demo-status: demo-status-text(root.demo-status-key);
     in property <bool> unit-editable: false;
     in property <int> saved-speed-index;
-    in property <int> saved-temperature-index;
     in-out property <int> speed-choice;
+    in property <int> saved-temperature-index;
     in-out property <int> temperature-choice;
+    in property <int> saved-distance-index;
+    in-out property <int> distance-choice;
+    in property <int> saved-torque-index;
+    in-out property <int> torque-choice;
+    in property <int> saved-pressure-index;
+    in-out property <int> pressure-choice;
+    in property <int> saved-flow-rate-index;
+    in-out property <int> flow-rate-choice;
     in-out property <UnitStatus> unit-status: UnitStatus.unavailable;
-    out property <bool> units-dirty: root.speed-choice != root.saved-speed-index || root.temperature-choice != root.saved-temperature-index;
-    out property <bool> units-save-available: root.workbench-page == 6 && root.unit-editable && root.units-dirty;
+    in property <string> display-distance-unit: "km";
+    in property <string> display-torque-unit: "Nm";
+    in property <string> display-pressure-unit: "kPa";
+    in property <string> display-flow-rate-unit: "L/h";
+    out property <bool> unit-controls-enabled: root.workbench-page == 6 && root.unit-editable;
+    out property <bool> units-dirty:
+        root.speed-choice != root.saved-speed-index ||
+        root.temperature-choice != root.saved-temperature-index ||
+        root.distance-choice != root.saved-distance-index ||
+        root.torque-choice != root.saved-torque-index ||
+        root.pressure-choice != root.saved-pressure-index ||
+        root.flow-rate-choice != root.saved-flow-rate-index;
+    out property <bool> units-save-available: root.unit-controls-enabled && root.units-dirty;
+    public function discard-unit-changes() {
+        root.speed-choice = root.saved-speed-index;
+        root.temperature-choice = root.saved-temperature-index;
+        root.distance-choice = root.saved-distance-index;
+        root.torque-choice = root.saved-torque-index;
+        root.pressure-choice = root.saved-pressure-index;
+        root.flow-rate-choice = root.saved-flow-rate-index;
+        root.unit-status = UnitStatus.loaded;
+    }
+    out property <string> extra-units: @tr("Distance {} · Torque {} · Pressure {} · Fuel flow {}", root.display-distance-unit, root.unit-text(root.display-torque-unit), root.display-pressure-unit, root.flow-unit-text(root.display-flow-rate-unit));
     out property <string> inherited-unit: @tr("Use imported setting or default");
     out property <string> active-units: @tr("Current units · {} and {}", root.recorded-speed-unit == "" ? "km/h" : root.recorded-speed-unit, root.recorded-temperature-unit == "" ? "°C" : root.recorded-temperature-unit);
     out property <string> unit-message:
         root.unit-status == UnitStatus.unavailable ? @tr("Unit settings are unavailable.")
         : root.unit-status == UnitStatus.unreadable ? @tr("Could not read the saved units. The file was preserved. Using imported units or defaults.")
         : root.unit-status == UnitStatus.failed ? @tr("Could not confirm the save. The active units are unchanged.")
-        : root.unit-status == UnitStatus.invalid ? @tr("Choose a valid speed and temperature unit.")
+        : root.unit-status == UnitStatus.invalid ? @tr("Choose a unit from each list.")
         : root.unit-status == UnitStatus.changed ? @tr("Another window changed the units. The latest settings have been loaded.")
         : root.units-dirty ? @tr("Save to apply these units.")
         : root.unit-status == UnitStatus.saved ? @tr("Units saved on this computer.")
@@ -584,7 +654,7 @@ export component PreviewWindow inherits Window {
     out property <string> preferences-detail: !root.preference-summary.loaded ? "" :
         @tr("Save DTCs: {}. Check codes automatically: {}.", root.preference-answer(root.preference-summary.save-dtcs), root.preference-answer(root.preference-summary.auto-check-codes)) + "\n" +
         @tr("Hide notifications: {}. Show partial VIN: {}. Delete logs on exit: {}.", root.preference-answer(root.preference-summary.hide-notifications), root.preference-answer(root.preference-summary.show-partial-vin), root.preference-answer(root.preference-summary.delete-logs-on-exit)) + "\n" +
-        @tr("Units: speed {}, distance {}, temperature {}, torque {}, pressure {}, flow rate {}.", root.preference-summary.speed, root.preference-summary.distance, root.preference-summary.temperature, root.unit-text(root.preference-summary.torque), root.preference-summary.pressure, root.preference-summary.flow-rate) + "\n" +
+        @tr("Units: speed {}, distance {}, temperature {}, torque {}, pressure {}, flow rate {}.", root.preference-summary.speed, root.preference-summary.distance, root.preference-summary.temperature, root.unit-text(root.preference-summary.torque), root.preference-summary.pressure, root.flow-unit-text(root.preference-summary.flow-rate)) + "\n" +
         @tr("Local choices take priority over imported speed and temperature units. Other imported settings are informational.") + "\n" +
         @tr("Legacy auto-connect requested: {}. Native auto-connect remains disabled. Connection settings are stored locally. The serial port is hidden.", root.preference-answer(root.preference-summary.auto-connect));
     in-out property <bool> restore-preferences-confirmed: false;
@@ -609,6 +679,7 @@ export component PreviewWindow inherits Window {
         if status == MonitorStatus.unsupported { return @tr("No ECU advertised this MID."); }
         if status == MonitorStatus.empty { return @tr("Empty recorded monitor response."); }
         if status == MonitorStatus.no-data { return @tr("The adapter reported NO DATA for Mode 06."); }
+        if status == MonitorStatus.response-pending { return root.recorded-pending-label; }
         if status == MonitorStatus.negative { return @tr("Negative Mode 06 response recorded."); }
         if status == MonitorStatus.invalid { return @tr("The recorded Mode 06 sequence failed validation."); }
         return "";
@@ -651,6 +722,11 @@ export component PreviewWindow inherits Window {
         if row.no-data { return @tr("Entry {} · Frame 0x{} · Adapter reported NO DATA", row.entry, row.frame); }
         if row.empty-response { return @tr("Entry {} · Frame 0x{} · Empty recorded response", row.entry, row.frame); }
         if row.source == "" { return @tr("Entry {}: unverified freeze-frame request or reply", row.entry); }
+        if row.response != FrameResponse.positive {
+            return @tr("Entry {} · Requested PID 0x{}, frame 0x{} · {} · Raw bytes {} · {}",
+                row.entry, row.requested-pid, row.frame, root.source-text(row.source), row.payload,
+                row.response == FrameResponse.pending ? @tr("Response pending (NRC 0x78)") : @tr("Negative response NRC 0x{}", row.nrc));
+        }
         if row.pid != CapabilityPidName.none {
             return @tr("Entry {} · Frame 0x{} · {} · Raw bytes {} · {}", row.entry, row.frame, root.source-text(row.source), row.payload,
                 capability-pid-name-text(row.pid) + ": " + root.recorded-measurement(row));
@@ -658,6 +734,31 @@ export component PreviewWindow inherits Window {
         return @tr("Entry {} · Frame 0x{} · {} · Raw bytes {} · {}", row.entry, row.frame, root.source-text(row.source), row.payload,
             row.code == "" ? @tr("No associated code") : row.code);
     }
+    callback read-recorded-vin();
+    in property <UiStatus> recorded-vin-status: UiStatus.none;
+    in property <string> recorded-vin-entry;
+    in property <[RecordedVinRow]> recorded-vin-rows;
+    out property <string> recorded-vin-message: root.recorded-vin-text(root.recorded-vin-status);
+    pure function recorded-vin-text(status: UiStatus) -> string {
+        if status == UiStatus.none { return ""; }
+        if status == UiStatus.recorded-vin-type { return @tr("Missing or incompatible recorded request type"); }
+        if status == UiStatus.recorded-vin-empty { return @tr("Entry {} · Empty recorded response", root.recorded-vin-entry); }
+        if status == UiStatus.recorded-vin-no-data { return @tr("Entry {} · Adapter reported NO DATA", root.recorded-vin-entry); }
+        let entry = @tr("Entry {} · ", root.recorded-vin-entry);
+        if status == UiStatus.recorded-vin-matched { return entry + @tr("VIN values match"); }
+        if status == UiStatus.recorded-vin-different { return entry + @tr("VIN values differ"); }
+        if status == UiStatus.recorded-vin-single { return entry + @tr("Only one ECU returned a VIN"); }
+        if status == UiStatus.recorded-vin-no-value { return entry + @tr("No ECU returned a VIN value"); }
+        return root.recording-replay-status-text(status);
+    }
+    public pure function recorded-vin-row-text(row: RecordedVinRow) -> string {
+        let prefix = row.source + " · ";
+        if row.kind == RecordedVinKind.group { return prefix + @tr("VIN group {}", row.detail); }
+        if row.kind == RecordedVinKind.pending { return prefix + @tr("Response pending (NRC 0x78)"); }
+        return prefix + @tr("Negative response NRC 0x{}", row.detail);
+    }
+
+    private property <string> recorded-pending-label: @tr("Response pending. This entry has no final reply.");
     callback read-recorded-readiness();
     in property <UiStatus> recorded-readiness-status: UiStatus.none;
     in property <string> recorded-readiness-entry;
@@ -671,6 +772,7 @@ export component PreviewWindow inherits Window {
         if status == UiStatus.recording-replay-response { return entry + root.readiness-heading-text(ReadinessDisplayStatus.observed); }
         if status == UiStatus.recorded-readiness-empty { return @tr("Entry {} · Empty recorded response", root.recorded-readiness-entry); }
         if status == UiStatus.recorded-readiness-no-data { return entry + root.readiness-heading-text(ReadinessDisplayStatus.no-data); }
+        if status == UiStatus.recorded-response-pending { return entry + root.recorded-pending-label + " · " + root.recorded-readiness-negative; }
         if status == UiStatus.recorded-readiness-negative { return entry + @tr("Negative response") + " · " + root.recorded-readiness-negative; }
         if status == UiStatus.recorded-readiness-type { return @tr("Missing or incompatible recorded request type"); }
         return root.recording-replay-status-text(status);
@@ -693,6 +795,7 @@ export component PreviewWindow inherits Window {
         let prefix = entry + root.dtc-categories[root.recorded-dtc-service + 1] + " · ";
         if status == UiStatus.recorded-dtc-empty { return prefix + @tr("Empty recorded DTC response"); }
         if status == UiStatus.recorded-dtc-no-data { return prefix + @tr("Adapter reported NO DATA for the transaction"); }
+        if status == UiStatus.recorded-response-pending { return prefix + root.recorded-pending-label + " · " + root.recorded-dtc-negative; }
         if status == UiStatus.recorded-dtc-negative { return prefix + @tr("Negative response") + " · " + root.recorded-dtc-negative; }
         if status == UiStatus.recorded-dtc-missing { return prefix + @tr("No recorded request for this DTC category"); }
         if status == UiStatus.recorded-dtc-end { return prefix + @tr("End of recorded responses for this DTC category"); }
@@ -723,6 +826,7 @@ export component PreviewWindow inherits Window {
         if row.kind == ReplayKind.no-data { return @tr("Entry {} · Adapter reported NO DATA", row.sample.entry); }
         return @tr("Entry {} · {} · {} · Raw bytes {}", row.sample.entry,
             row.sample.source == "" ? @tr("Source not recorded") : row.sample.source,
+            row.kind == ReplayKind.response-pending ? @tr("Response pending (NRC 0x78)") :
             row.kind == ReplayKind.negative ? @tr("Negative response NRC 0x{}", row.nrc) :
             row.kind == ReplayKind.scale-required ? @tr("Unverified ECU scale") : root.recorded-measurement(row.sample), row.payload);
     }
@@ -1003,7 +1107,13 @@ export component PreviewWindow inherits Window {
     out property <string> selection-detail: root.selection-host == "" ? "" :
         root.selection-host + " · " + @tr("Requested protocol · {}", root.protocol-label(root.selection-protocol));
 
+    pure function flow-unit-text(unit: string) -> string {
+        if (unit == "gal/h") { return @tr("US gal/h"); }
+        return unit;
+    }
+
     pure function unit-text(unit: string) -> string {
+        if (unit == "ft-lb") { return "ft·lbf"; }
         if (unit == "ratio") { return @tr("ratio"); }
         if (unit == "mg/stroke") { return @tr("mg/stroke"); }
         if (unit == "mins") { return "min"; }
@@ -1013,7 +1123,7 @@ export component PreviewWindow inherits Window {
         return unit;
     }
 
-    out property <[string]> unit-choices: [@tr("Select unit"), "RPM", "°C", "°F", "km/h", "mph", "kPa", "Pa", "V", "%", root.unit-text("ratio"), "s", "h", root.unit-text("mins"), "km", "m", "mA", "L/h", root.unit-text("Nm"), root.unit-text("Kg/s"), "ppm", root.unit-text("mg/stroke"), "PSI", "mi", "ft", "gal/h", "ft-lb", "g/s", "°", root.unit-text("count")];
+    out property <[string]> unit-choices: [@tr("Select unit"), "RPM", "°C", "°F", "km/h", "mph", "kPa", "Pa", "V", "%", root.unit-text("ratio"), "s", "h", root.unit-text("mins"), "km", "m", "mA", "L/h", root.unit-text("Nm"), root.unit-text("Kg/s"), "ppm", root.unit-text("mg/stroke"), "PSI", "mi", "ft", root.flow-unit-text("gal/h"), root.unit-text("ft-lb"), "g/s", "°", root.unit-text("count")];
     out property <[string]> protocol-choices: [@tr("Automatic"), "J1850 PWM", "J1850 VPW", "ISO 9141-2", @tr("KWP · 5-baud init"), @tr("KWP · fast init"), @tr("CAN 11-bit 500 kbit/s"), @tr("CAN 29-bit 500 kbit/s"), @tr("CAN 11-bit 250 kbit/s"), @tr("CAN 29-bit 250 kbit/s")];
 
     pure function protocol-label(number: int) -> string {
@@ -1232,7 +1342,14 @@ export component PreviewWindow inherits Window {
 
     public pure function custom-pid-result-row-text(row: CustomPidResultRow) -> string {
         if (row.kind == CustomPidResultKind.value) {
-            return root.measurement-with-bytes(root.source-text(row.source), row.value, row.unit, row.payload);
+            let original = root.measurement-with-bytes(root.source-text(row.source), row.value, root.flow-unit-text(row.unit), row.payload);
+            if (row.equivalent-unit == "") { return original; }
+            let target = root.unit-text(root.flow-unit-text(row.equivalent-unit));
+            if (row.equivalent-value == "") { return @tr("{} · Conversion to {} unavailable", original, target); }
+            return @tr("{} · Equivalent ≈ {} {}", original, root.measurement-text(row.equivalent-value, root.language-index), target);
+        }
+        if (row.kind == CustomPidResultKind.invalid-measurement) {
+            return @tr("{}: invalid measurement", root.source-text(row.source));
         }
         if (row.kind == CustomPidResultKind.negative-response) {
             return @tr("{}: negative response NRC 0x{} — raw: {}", root.source-text(row.source), row.negative-response, row.payload);
@@ -1753,6 +1870,12 @@ export component PreviewWindow inherits Window {
         if (status == UiStatus.native-failure-transport) {
             return @tr("Diagnostic transport failed; the result was discarded.");
         }
+        if (status == UiStatus.native-response-pending) {
+            return @tr("{} reported a pending response (NRC {}). No final reply was received.", source, code);
+        }
+        if (status == UiStatus.native-dtc-response-pending) {
+            return @tr("{} reported a pending response for DTC service {} (NRC {}). No final reply was received. No automatic retry.", source, expected, code);
+        }
         if (status == UiStatus.native-failure-negative-response) {
             return @tr("{} returned a negative response (code {}); result discarded.", source, code);
         }
@@ -1821,6 +1944,9 @@ export component PreviewWindow inherits Window {
         }
         if (status == UiStatus.native-reading) {
             return @tr("Waiting for the requested read-only response…");
+        }
+        if (status == UiStatus.native-adapter-identified) {
+            return @tr("Adapter identification received. Run 0100 before reading vehicle data.");
         }
         if (status == UiStatus.native-read-complete) {
             return @tr("Response observed; probe again before another read. This is not a complete vehicle health report");
@@ -1988,6 +2114,10 @@ export component PreviewWindow inherits Window {
     in-out property <string> console-code;
     in-out property <ConsoleGate> console-gate: ConsoleGate.idle;
     in property <string> console-reply-code;
+    in property <string> console-adapter-name;
+    in property <string> console-adapter-age;
+    out property <string> console-adapter-result: root.console-reply-code == "ATI" && root.console-adapter-name != ""
+        ? @tr("Adapter reported {}", root.console-adapter-name) + " · " + root.observation-age(root.console-adapter-age) : "";
     out property <bool> console-available: root.workbench-page == 7 && !root.demo-active && root.console-gate == ConsoleGate.ready;
     out property <string> console-message:
         root.demo-active ? @tr("Stop the synthetic demo to use the console.")
@@ -3153,6 +3283,33 @@ export component PreviewWindow inherits Window {
                             accessible-role: text;
                             accessible-label: self.text;
                         }
+                        Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            enabled: root.workbench-page == 5 && root.recording-replay-available
+                                && !root.recording-incomplete && !root.recording-replay-pending;
+                            text: @tr("Compare next recorded VIN replies (0902)");
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.read-recorded-vin(); }
+                        }
+                        if root.recorded-vin-message != "" : Text {
+                            text: root.recorded-vin-message;
+                            wrap: word-wrap;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                        }
+                        if root.recorded-vin-rows.length > 0 : Text {
+                            text: @tr("Equal VINs share a group within this entry only. A match does not confirm vehicle identity.");
+                            wrap: word-wrap;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                        }
+                        for row in root.recorded-vin-rows : Text {
+                            text: root.recorded-vin-row-text(row);
+                            wrap: word-wrap;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                        }
                         if root.recording-replay-available : VerticalBox {
                             alignment: start;
                             spacing: 8px;
@@ -3436,34 +3593,53 @@ export component PreviewWindow inherits Window {
                         Rectangle { height: 1px; background: WorkbenchTheme.border; }
                         Text { text: @tr("Display units"); font-size: 18px; wrap: word-wrap; }
                         Text {
-                            text: @tr("Choose units for readings, charts and recordings. Without an imported setting, the defaults are km/h and °C.");
+                            text: @tr("Choose display units. Custom PID results keep their original values and show equivalents where available.");
                             wrap: word-wrap;
                         }
-                        WorkbenchFormField {
+                        UnitChoiceField {
                             label: @tr("Speed unit");
-                            ComboBox {
-                                preferred-height: WorkbenchTheme.control-height;
-                                enabled: root.workbench-page == 6 && root.unit-editable;
-                                model: [root.inherited-unit, "km/h", "mph"];
-                                current-index <=> root.speed-choice;
-                                accessible-role: combobox;
-                                accessible-label: @tr("Speed unit");
-                                selected(value) => { root.unit-status = UnitStatus.loaded; }
-                            }
+                            active: root.unit-controls-enabled;
+                            choices: [root.inherited-unit, "km/h", "mph"];
+                            selection <=> root.speed-choice;
+                            edited => { root.unit-status = UnitStatus.loaded; }
                         }
-                        WorkbenchFormField {
+                        UnitChoiceField {
                             label: @tr("Temperature unit");
-                            ComboBox {
-                                preferred-height: WorkbenchTheme.control-height;
-                                enabled: root.workbench-page == 6 && root.unit-editable;
-                                model: [root.inherited-unit, "°C", "°F"];
-                                current-index <=> root.temperature-choice;
-                                accessible-role: combobox;
-                                accessible-label: @tr("Temperature unit");
-                                selected(value) => { root.unit-status = UnitStatus.loaded; }
-                            }
+                            active: root.unit-controls-enabled;
+                            choices: [root.inherited-unit, "°C", "°F"];
+                            selection <=> root.temperature-choice;
+                            edited => { root.unit-status = UnitStatus.loaded; }
+                        }
+                        UnitChoiceField {
+                            label: @tr("Distance unit");
+                            active: root.unit-controls-enabled;
+                            choices: [root.inherited-unit, "km", "m", "mi", "ft"];
+                            selection <=> root.distance-choice;
+                            edited => { root.unit-status = UnitStatus.loaded; }
+                        }
+                        UnitChoiceField {
+                            label: @tr("Torque unit");
+                            active: root.unit-controls-enabled;
+                            choices: [root.inherited-unit, "N·m", "ft·lbf"];
+                            selection <=> root.torque-choice;
+                            edited => { root.unit-status = UnitStatus.loaded; }
+                        }
+                        UnitChoiceField {
+                            label: @tr("Pressure unit");
+                            active: root.unit-controls-enabled;
+                            choices: [root.inherited-unit, "kPa", "Pa", "PSI"];
+                            selection <=> root.pressure-choice;
+                            edited => { root.unit-status = UnitStatus.loaded; }
+                        }
+                        UnitChoiceField {
+                            label: @tr("Fuel flow unit");
+                            active: root.unit-controls-enabled;
+                            choices: [root.inherited-unit, "L/h", root.flow-unit-text("gal/h")];
+                            selection <=> root.flow-rate-choice;
+                            edited => { root.unit-status = UnitStatus.loaded; }
                         }
                         Text { text: root.active-units; wrap: word-wrap; }
+                        Text { text: root.extra-units; wrap: word-wrap; }
                         Button {
                             preferred-height: WorkbenchTheme.control-height;
                             text: @tr("Save display units");
@@ -3478,11 +3654,7 @@ export component PreviewWindow inherits Window {
                             enabled: root.workbench-page == 6 && root.unit-editable;
                             accessible-role: button;
                             accessible-label: self.text;
-                            clicked => {
-                                root.speed-choice = root.saved-speed-index;
-                                root.temperature-choice = root.saved-temperature-index;
-                                root.unit-status = UnitStatus.loaded;
-                            }
+                            clicked => { root.discard-unit-changes(); }
                         }
                         if root.unit-message != "" : Text {
                             text: root.unit-message;
@@ -3573,10 +3745,30 @@ export component PreviewWindow inherits Window {
                             Text { text: "0104 · " + root.engine-load-label + "    0105 · " + root.coolant-temperature-label; wrap: word-wrap; }
                             Text { text: "010C · " + root.engine-speed-label + "    010D · " + root.vehicle-speed-label; wrap: word-wrap; }
                             Text { text: "010F · " + root.intake-air-temperature-label + "    0111 · " + root.throttle-position-label; wrap: word-wrap; }
+                            Text {
+                                text: @tr("Adapter identification · ATI");
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
                             Text { text: @tr("Readiness · 0101    VIN · 0902"); wrap: word-wrap; }
                             Text { text: @tr("DTCs · 03 confirmed, 07 pending, 0A permanent"); wrap: word-wrap; }
                         }
                         Text { text: root.console-reply-heading; font-weight: 600; wrap: word-wrap; }
+                        if root.console-adapter-result != "" : WorkbenchResultCard {
+                            Text {
+                                text: root.console-adapter-result;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            Text {
+                                text: @tr("This reply does not verify firmware authenticity or communication with the vehicle.");
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                        }
                         if root.console-reply-code == "0100" : WorkbenchResultCard {
                             Text { text: root.native-capability-age-description; wrap: word-wrap; }
                             for row in root.native-capability-rows : Text {
