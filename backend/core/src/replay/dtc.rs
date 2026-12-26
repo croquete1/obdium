@@ -1,7 +1,7 @@
 //! One recorded read-only service at a time. Never access a live adapter.
 use crate::{
     cmd::Command,
-    dtc_transaction::{decode_elm_dtc_transaction, DtcService, DtcTransactionError, EcuDtcReply},
+    dtc_transaction::{decode_dtc_reply, DtcService, DtcTransactionError, EcuDtcReply},
     replay::RecordedCanOutcome,
     ReplayError, OBD,
 };
@@ -23,13 +23,14 @@ impl OBD {
     ) -> Result<RecordedDtcRead, ReplayError> {
         let (entry, outcome) =
             self.next_complete_can_response(&Command::new_svc(service.request()), |body| {
-                match decode_elm_dtc_transaction(body, service) {
-                    Ok(replies) => Ok(RecordedDtcOutcome::Replies(replies)),
-                    Err(DtcTransactionError::NegativeResponse { ecu, code, .. }) => {
-                        Ok(RecordedDtcOutcome::Negative { ecu, code })
-                    }
-                    _ => Err(ReplayError::InvalidResponse),
-                }
+                RecordedDtcOutcome::diagnostics(
+                    body,
+                    |reply| decode_dtc_reply(reply, service),
+                    |error| match error {
+                        DtcTransactionError::NegativeResponse { code, .. } => Some(code),
+                        _ => None,
+                    },
+                )
             })?;
         Ok(RecordedDtcRead {
             entry,

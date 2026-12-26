@@ -11,7 +11,20 @@ pub(crate) fn clear(ui: &PreviewWindow) {
     ui.set_recorded_readiness_rows(ModelRc::default());
     ui.set_recorded_readiness_entry(Default::default());
     ui.set_recorded_readiness_negative(Default::default());
+    ui.set_recorded_readiness_nrcs(ModelRc::default());
     ui.set_recorded_readiness_status(UiStatus::None);
+}
+
+fn show_replies(ui: &PreviewWindow, replies: Vec<obdium::readiness::EcuReadiness>) {
+    let display = diagnostic_view::readiness_display(&ReadinessRead {
+        status: ReadinessReadStatus::Observed,
+        replies,
+        missing_sources: vec![],
+        unsupported_sources: vec![],
+    });
+    ui.set_recorded_readiness_rows(ModelRc::new(VecModel::from(slint_readiness_rows(
+        display.rows,
+    ))));
 }
 
 pub(crate) fn render(ui: &PreviewWindow, result: Result<RecordedReadinessRead, ReplayError>) {
@@ -39,16 +52,20 @@ pub(crate) fn render(ui: &PreviewWindow, result: Result<RecordedReadinessRead, R
                 RecordedCanOutcome::Replies(replies) if replies.is_empty() => {
                     UiStatus::RecordingReplayResponseInvalid
                 }
+                RecordedCanOutcome::Mixed { replies, negatives } => {
+                    let Some(rows) = crate::recorded_nrc::rows(negatives, replies.len()) else {
+                        return ui.set_recorded_readiness_status(
+                            UiStatus::RecordingReplayResponseInvalid,
+                        );
+                    };
+                    ui.set_recorded_readiness_nrcs(rows);
+                    if !replies.is_empty() {
+                        show_replies(ui, replies);
+                    }
+                    UiStatus::RecordedMixed
+                }
                 RecordedCanOutcome::Replies(replies) => {
-                    let display = diagnostic_view::readiness_display(&ReadinessRead {
-                        status: ReadinessReadStatus::Observed,
-                        replies,
-                        missing_sources: vec![],
-                        unsupported_sources: vec![],
-                    });
-                    ui.set_recorded_readiness_rows(ModelRc::new(VecModel::from(
-                        slint_readiness_rows(display.rows),
-                    )));
+                    show_replies(ui, replies);
                     UiStatus::RecordingReplayResponse
                 }
             }

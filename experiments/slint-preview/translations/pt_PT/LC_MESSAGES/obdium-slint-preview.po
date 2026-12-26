@@ -1798,3 +1798,9 @@ msgstr "{} indicou uma resposta pendente (NRC {}). Não foi recebida uma respost
 
 msgid "{} reported a pending response for DTC service {} (NRC {}). No final reply was received. No automatic retry."
 msgstr "{} indicou uma resposta pendente para o serviço DTC {} (NRC {}). Não foi recebida uma resposta final. Não há nova tentativa automática."
+
+msgid "Responses by ECU"
+msgstr "Respostas por ECU"
+
+msgid "Response pending. No final reply for this ECU."
+msgstr "Resposta pendente. Não há resposta final desta ECU."
