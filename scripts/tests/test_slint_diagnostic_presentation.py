@@ -24,6 +24,15 @@ class SlintDiagnosticPresentationTests(unittest.TestCase):
         self.assertIn("commands: trend.commands;", self.ui)
         self.assertIn("text: root.live-trend-summary(trend);", self.ui)
 
+    def test_live_chart_gap_and_summary_expose_their_visible_labels(self):
+        card = self.ui.split("for trend in root.live-trends: WorkbenchResultCard {", 1)[1]
+        card = card.split("visible: root.workbench-page == 2;", 1)[0]
+        self.assertIn('if root.live-gap-text(trend) != "" : Text {', card)
+        for label in ("live-gap-text", "live-trend-summary"):
+            block = card.split(f"text: root.{label}(trend);", 1)[1].split("}", 1)[0]
+            self.assertIn("accessible-role: text;", block)
+            self.assertIn("accessible-label: self.text;", block)
+
     def test_chart_warnings_are_conditional_and_explicit(self):
         self.assertRegex(self.ui, r"if root\.live-chart-capacity-reached : WorkbenchAlert \{\s*text: root\.live-chart-capacity-warning;\s*error: false;")
         self.assertRegex(self.ui, r"if root\.live-chart-conversion-failed : WorkbenchAlert \{\s*text: root\.live-chart-conversion-warning;\s*error: true;")

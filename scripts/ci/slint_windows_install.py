@@ -6,7 +6,9 @@ import subprocess
 import sys
 import tempfile
 
-from slint_package import NAME, ROOT, PackageFile, inventory, verify
+from slint_package import (
+    NAME, ROOT, PackageFile, UpgradeProfile, inventory, previous_inventory, smoke, stage_payload,
+)
 
 BINARY = NAME + ".exe"
 
@@ -48,26 +50,14 @@ def run_msi(work: Path, package: Path, action: str) -> None:
                    cwd=work, env=env, check=True, timeout=90)
 
 
-def smoke(work: Path, installed: Path, files: dict[str, PackageFile]) -> None:
-    env = os.environ.copy()
-    env.pop("OBDIUM_RESOURCE_DATA_DIR", None)
-    verify(installed, files)
-    subprocess.run([installed / BINARY, "--smoke-test"], cwd=work,
-                   check=True, timeout=30, env=env)
-    verify(installed, files)
-    print(f"Verified native launch and payload in {installed.name}")
-
-
-def check_msi(work: Path, files: dict[str, PackageFile]) -> None:
+def check_msi(work: Path, files: dict[str, PackageFile], profile: UpgradeProfile,
+              *, baseline: Path | None) -> None:
     wix = Path(os.environ["WIX"]) / "bin"
-    # Distinguish the old payload without touching any tracked resource.
-    old_license = work / "previous-license"
-    old_license.write_bytes(files["LICENSE"].source.read_bytes() + b"\n")
-    old_entry = PackageFile.capture(old_license)
-    staged = work / "payload/LICENSE"
-    shutil.copyfile(old_license, staged)
-    previous = compile_msi(work, wix, "0.0.9")
-    shutil.copyfile(files["LICENSE"].source, staged)
+    previous_files = previous_inventory(work, files, BINARY, baseline)
+    earlier = work / "previous"
+    stage_payload(earlier / "payload", previous_files, BINARY)
+    previous = compile_msi(earlier, wix, "0.0.9")
+    stage_payload(work / "payload", files, BINARY)
     interrupted = compile_msi(work, wix, "0.1.0", fail_upgrade=True)
     package = compile_msi(work, wix, "0.1.0")
 
@@ -77,15 +67,16 @@ def check_msi(work: Path, files: dict[str, PackageFile]) -> None:
     marker = installed / "preserve.txt"
     run_msi(work, package, "install")
     try:
-        smoke(work, installed, files)
+        smoke(work, installed, files, profile)
     finally:
         run_msi(work, package, "remove")
+    profile.verify()
     current = previous
     run_msi(work, previous, "install")
     try:
-        verify(installed, {**files, "LICENSE": old_entry})
+        smoke(work, installed, previous_files, profile)
         shutil.copyfile(expected_marker, marker)
-        expected = {**files, "preserve.txt": PackageFile.capture(expected_marker)}
+        extra = {"preserve.txt": PackageFile.capture(expected_marker)}
         (work / "install.log").unlink()
         try:
             run_msi(work, interrupted, "install")
@@ -97,12 +88,13 @@ def check_msi(work: Path, files: dict[str, PackageFile]) -> None:
         else:
             current = interrupted
             raise ValueError("The simulated MSI failure did not fire")
-        smoke(work, installed, {**expected, "LICENSE": old_entry})
+        smoke(work, installed, {**previous_files, **extra}, profile)
         run_msi(work, package, "install")
         current = package
-        smoke(work, installed, expected)
+        smoke(work, installed, {**files, **extra}, profile)
     finally:
         run_msi(work, current, "remove")
+    profile.verify()
     if marker.read_bytes() != b"unmanaged" or any((installed / f).exists() for f in files):
         raise ValueError("MSI uninstall did not preserve the expected file ownership")
 
@@ -111,7 +103,7 @@ def check_msi(work: Path, files: dict[str, PackageFile]) -> None:
     binaries = list(image.rglob(BINARY))
     if len(binaries) != 1:
         raise ValueError("Expected one native executable in the MSI image")
-    smoke(work, binaries[0].parent, files)
+    smoke(work, binaries[0].parent, files, profile)
 
 
 def install_nsis(work: Path, compiler: Path) -> Path:
@@ -136,16 +128,15 @@ def main() -> None:
     files = inventory(ROOT, BINARY)
     with tempfile.TemporaryDirectory(prefix="slint-install-") as directory:
         work = Path(directory)
-        for name, item in files.items():
-            target = work / "payload" / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(item.source, target)
-        if sys.argv[1:] == ["msi"]:
-            check_msi(work, files)
+        profile = UpgradeProfile.create(work)
+        if sys.argv[1:] in (["msi"], ["msi", "--compare-baseline"]):
+            baseline = ROOT / ".baseline" if len(sys.argv) == 3 else None
+            check_msi(work, files, profile, baseline=baseline)
         elif sys.argv[1:] == ["nsis"]:
-            smoke(work, install_nsis(work, Path(os.environ["NSIS_COMPILER"])), files)
+            stage_payload(work / "payload", files, BINARY)
+            smoke(work, install_nsis(work, Path(os.environ["NSIS_COMPILER"])), files, profile)
         else:
-            raise SystemExit("Expected msi or nsis")
+            raise SystemExit("Expected msi [--compare-baseline] or nsis")
 
 
 if __name__ == "__main__":

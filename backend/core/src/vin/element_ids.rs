@@ -10,6 +10,9 @@ use num_enum::TryFromPrimitive;
 #[derive(Debug, Copy, Clone, TryFromPrimitive)]
 #[repr(u16)] // Max Element id is 203 - Future proof with u16
 pub enum ElementId {
+    // Also used for exact matching against public VehicleSpecPattern keys.
+    // Keep private and unrecognized identifiers outside this allowlist.
+    BodyCabType = 4,
     BodyClass = 5,
     ManufacturerCountry = 8,
     EngineCylinderCount = 9,
@@ -22,6 +25,7 @@ pub enum ElementId {
     VehicleModel = 28,
     PlantCity = 31,
     NumberOfSeats = 33,
+    Series = 34,
     SteeringLocation = 36,
     TransmissionStyle = 37,
     Trim = 38,
@@ -30,10 +34,13 @@ pub enum ElementId {
     BrakeSystem = 42,
     AirbagLocationsCurtain = 55,
     AirbagLocationsSeatCushion = 56,
+    WheelBaseType = 60,
     NumberOfRows = 61,
     ValveTrainDesign = 62,
     TransmissionSpeeds = 63,
+    EngineConfiguration = 64,
     AirbagLocationsFront = 65,
+    FuelTypeSecondary = 66,
     FuelDeliveryType = 67,
     AirbagLocationsKnee = 69,
     PlantCountry = 75,
@@ -45,8 +52,13 @@ pub enum ElementId {
     TractionControl = 100,
     BackupCamera = 104,
     AirbagLocationsSide = 107,
+    Trim2 = 109,
+    Series2 = 110,
+    WheelBaseShort = 111,
+    WheelBaseLong = 112,
     WheelSizeFront = 119,
     WheelSizeRear = 120,
+    ElectrificationLevel = 126,
     TopSpeedMPH = 139,
     EngineManufacturer = 146,
     VehicleBasePrice = 136,

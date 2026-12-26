@@ -1,10 +1,42 @@
 import { Palette, Button, CheckBox, ComboBox, HorizontalBox, LineEdit, ScrollView, VerticalBox } from "std-widgets.slint";
 import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard, WorkbenchAlert, WorkbenchEmptyState, WorkbenchFormField, WorkbenchNavigation, WorkbenchToolbar, WorkbenchChart, WorkbenchShortcutScope } from "workbench-theme.slint";
 
+import { DtcReferenceNotes } from "dtc-reference-notes.slint";
+import { VehicleCatalogue, CatalogueAttribute, CatalogueProblem, CatalogueRow, CatalogueStatus } from "vehicle-catalogue.slint";
+export { CatalogueAttribute, CatalogueProblem, CatalogueRow, CatalogueStatus }
+
+struct RecordedTrend {
+    source: string,
+    sample-count: string,
+    gaps: string,
+    minimum: string,
+    maximum: string,
+    latest: string,
+    latest-entry: string,
+    unit: string,
+    commands: string,
+    tick-top: string,
+    tick-middle: string,
+    tick-bottom: string,
+}
+
+struct RecordedHistory {
+    first-entry: string,
+    last-entry: string,
+    positions: string,
+    truncated: bool,
+    anonymous: bool,
+    too-many-sources: bool,
+    conversion-failed: bool,
+    charts: [RecordedTrend],
+}
+
 struct LiveTrend {
     source: string,
     sample-count: string,
     sample-singular: bool,
+    gap-count: string,
+    ends-in-gap: bool,
     minimum: string,
     maximum: string,
     latest: string,
@@ -92,6 +124,7 @@ struct CustomPidResultRow {
     kind: CustomPidResultKind,
 }
 
+export enum ImportPicker { none, preferences, recording, profiles }
 export enum ReportStatus { idle, choosing, saved, cancelled, expired, invalid, occupied, failed, unverified }
 
 export enum DtcResultKind {
@@ -672,6 +705,19 @@ export component PreviewWindow inherits Window {
         : root.unit-status == UnitStatus.saved ? @tr("Units saved on this computer.")
         : "";
     callback save-units();
+    in property <ImportPicker> empty-import: ImportPicker.none;
+    out property <string> import-notice: root.empty-import == ImportPicker.none ? ""
+        : root.missing-selection(root.empty-import == ImportPicker.profiles);
+    public pure function import-title(picker: ImportPicker) -> string {
+        if picker == ImportPicker.preferences { return @tr("Open legacy preferences"); }
+        if picker == ImportPicker.recording { return @tr("Open a request recording"); }
+        if picker == ImportPicker.profiles { return @tr("Choose an OEM profile folder"); }
+        return "";
+    }
+    pure function missing-selection(folder: bool) -> string {
+        return (folder ? @tr("No folder selected.") : @tr("No file selected.")) + " "
+            + @tr("If the dialog did not open, check your system’s file chooser.");
+    }
     in property <bool> preferences-import-available: false;
     in property <bool> preferences-backup-available: false;
     in property <UiStatus> preferences-status-key: UiStatus.preferences-storage-unavailable;
@@ -859,6 +905,22 @@ export component PreviewWindow inherits Window {
     out property <string> recording-replay-pid-select-label: @tr("Select a recorded Mode 01 PID");
     in property <UiStatus> recording-replay-status-key: UiStatus.none;
     out property <string> recording-replay-status: recording-replay-status-text(root.recording-replay-status-key);
+    in property <RecordedHistory> recorded-history;
+    out property <string> recorded-history-range: root.recorded-history.first-entry == "" ? "" :
+        root.recorded-history.first-entry == root.recorded-history.last-entry
+            ? @tr("{} · Entry {}", root.recording-replay-response-pid, root.recorded-history.first-entry)
+            : @tr("{} · Responses shown: {} · Entries {}–{}", root.recording-replay-response-pid,
+                root.recorded-history.positions, root.recorded-history.first-entry, root.recorded-history.last-entry);
+    public pure function recorded-trend-heading(trend: RecordedTrend) -> string {
+        return @tr("{} · Measurements: {} · Gaps: {}", trend.source, trend.sample-count, trend.gaps);
+    }
+    public pure function recorded-trend-summary(trend: RecordedTrend) -> string {
+        return @tr("Minimum {} · Maximum {} · Last measurement {} {} at entry {}",
+            root.measurement-text(trend.minimum, root.language-index),
+            root.measurement-text(trend.maximum, root.language-index),
+            root.measurement-text(trend.latest, root.language-index),
+            root.unit-text(trend.unit), trend.latest-entry);
+    }
     in property <[ReplayRow]> recording-replay-rows: [];
     public pure function replay-row-text(row: ReplayRow) -> string {
         if row.kind == ReplayKind.empty { return @tr("Entry {} · Empty recorded response", row.sample.entry); }
@@ -891,7 +953,7 @@ export component PreviewWindow inherits Window {
     in-out property <bool> identify-after-connect: false;
     out property <string> vehicle-access-note: (root.identify-after-connect
         ? @tr("Vehicle identification starts automatically after connecting.")
-        : @tr("After connecting, start vehicle identification manually.")) + " " + @tr("Vehicle access requires Connect. No continuous polling, automatic retries, ECU writes or database writes.");
+        : @tr("After connecting, start vehicle identification manually.")) + " " + @tr("Vehicle access requires a connection. No continuous polling, automatic retries or ECU writes. Installing the local catalogue requires confirmation.");
     in property <ForgetStatus> forget-status: ForgetStatus.none;
     out property <string> capability-cache-status: root.forget-status == ForgetStatus.forgotten
         ? @tr("Remembered capabilities were forgotten")
@@ -1011,11 +1073,16 @@ export component PreviewWindow inherits Window {
     in property <string> dtc-reference-code;
     in property <string> dtc-reference-description;
     in property <string> dtc-reference-revision;
+    // The local catalogue is already in English. A PT-PT note supplements it.
+    private property <string> dtc-reference-note: root.dtc-lookup-status == DtcLookupStatus.found
+        && root.language-index == 1 ? DtcReferenceNotes.summary(root.dtc-reference-code) : "";
     out property <string> dtc-reference-text:
         root.dtc-lookup-status == DtcLookupStatus.invalid ? @tr("Enter one five-character DTC, for example P0300.")
         : root.dtc-lookup-status == DtcLookupStatus.context ? @tr("{} · Vehicle-specific information is required. No generic description was applied.", root.dtc-reference-code)
         : root.dtc-lookup-status == DtcLookupStatus.loading ? @tr("Checking the local catalogue for {}…", root.dtc-reference-code)
-        : root.dtc-lookup-status == DtcLookupStatus.found ? @tr("{} · Local reference in English · code-descriptions.sqlite · SHA-256 {}", root.dtc-reference-code, root.dtc-reference-revision)
+        : root.dtc-lookup-status == DtcLookupStatus.found
+            ? (root.dtc-reference-note == "" ? "" : @tr("Technical note · {}", root.dtc-reference-note) + "\n")
+                + @tr("{} · Local reference in English · code-descriptions.sqlite · SHA-256 {}", root.dtc-reference-code, root.dtc-reference-revision)
         : root.dtc-lookup-status == DtcLookupStatus.missing ? @tr("{} has no entry in this local catalogue.", root.dtc-reference-code)
         : root.dtc-lookup-status == DtcLookupStatus.unavailable ? @tr("The local DTC catalogue is unavailable.")
         : root.dtc-lookup-status == DtcLookupStatus.unverified ? @tr("The local DTC catalogue could not be verified. No description was displayed.")
@@ -1100,6 +1167,29 @@ export component PreviewWindow inherits Window {
     }
     public pure function vin-unsupported-text(source: string) -> string {
         return @tr("{} did not report support for both 0901 and 0902.", root.source-text(source));
+    }
+    in-out property <CatalogueStatus> catalogue-status;
+    in-out property <[CatalogueRow]> catalogue-rows;
+    in-out property <int> catalogue-section;
+    in-out property <bool> catalogue-original;
+    in-out property <string> catalogue-identity;
+    in-out property <string> catalogue-bytes;
+    in property <bool> visual-evidence-catalogue;
+    out property <bool> catalogue-panel-fits: vehicle-scroll.content-width <= vehicle-scroll.visible-width;
+    public function show-catalogue-evidence() {
+        if (root.visual-evidence-catalogue) {
+            vehicle-scroll.content-y = min(0px, vehicle-scroll.visible-height - vehicle-scroll.content-height);
+        }
+    }
+    out property <string> catalogue-message: catalogue.message;
+    callback lookup-catalogue();
+    callback install-catalogue();
+    callback cancel-catalogue();
+    public pure function catalogue-value(row: CatalogueRow) -> string {
+        return catalogue.value-text(row);
+    }
+    public pure function catalogue-field(field: CatalogueAttribute) -> string {
+        return catalogue.field-name(field);
     }
     in-out property <string> offline-vin-input;
     in-out property <OfflineVinResult> offline-vin-result;
@@ -1611,6 +1701,15 @@ export component PreviewWindow inherits Window {
 
     pure function chart-range(trend: LiveTrend) -> string {
         return @tr("Observed range: {} to {} {}", root.measurement-text(trend.minimum, root.language-index), root.measurement-text(trend.maximum, root.language-index), root.unit-text(trend.unit));
+    }
+
+    public pure function live-gap-text(trend: LiveTrend) -> string {
+        if (trend.gap-count == "" || trend.gap-count == "0") { return ""; }
+        let gaps = @tr("Gaps: {}. Each represents one or more requests without a measurement from this ECU.", trend.gap-count);
+        if (trend.ends-in-gap) {
+            return gaps + " " + @tr("No measurement from this ECU on the latest request.");
+        }
+        return gaps;
     }
 
     pure function live-trend-summary(trend: LiveTrend) -> string {
@@ -2289,7 +2388,7 @@ export component PreviewWindow inherits Window {
     pure function report-status-text(status: ReportStatus) -> string {
         if status == ReportStatus.choosing { return @tr("Choose a new JSON file within five minutes. Existing files are preserved."); }
         if status == ReportStatus.saved { return @tr("JSON file saved."); }
-        if status == ReportStatus.cancelled { return @tr("No file selected."); }
+        if status == ReportStatus.cancelled { return root.missing-selection(false); }
         if status == ReportStatus.expired { return @tr("The reading is unavailable or the five-minute limit expired. No file was saved."); }
         if status == ReportStatus.invalid { return @tr("Choose a local file ending in .json."); }
         if status == ReportStatus.occupied { return @tr("This file already exists. Choose another name."); }
@@ -2321,6 +2420,24 @@ export component PreviewWindow inherits Window {
     private property <bool> workbench-connection-open: true;
     private property <bool> workbench-navigation-open: true;
     private property <bool> visual-evidence-chart: false;
+    out property <bool> live-chart-fits: live-scroll.content-width <= live-scroll.visible-width
+        && live-charts.y + live-scroll.content-y >= -1px
+        && live-charts.y + live-scroll.content-y + live-charts.height <= live-scroll.visible-height + 1px;
+    public function show-live-chart-evidence() {
+        if root.visual-evidence-chart && root.workbench-page == 1 && !root.live-chart-fits {
+            live-scroll.content-y = min(0px, max(live-scroll.visible-height - live-scroll.content-height, -live-charts.y));
+        }
+    }
+
+    out property <bool> recorded-chart-fits: recordings-scroll.content-width <= recordings-scroll.visible-width
+        && recorded-charts.y + recordings-scroll.content-y >= -1px
+        && recorded-charts.y + recordings-scroll.content-y + recorded-charts.height <= recordings-scroll.visible-height + 1px;
+    public function show-recorded-chart-evidence() {
+        if root.visual-evidence-chart && root.workbench-page == 5 {
+            recordings-scroll.content-y = min(0px, max(recordings-scroll.visible-height - recordings-scroll.content-height, -recorded-charts.y));
+        }
+    }
+
     in property <bool> visual-evidence-import: false;
     out property <bool> imported-panel-fits: connection-scroll.content-width <= connection-scroll.visible-width;
     public function show-imported-settings-evidence() {
@@ -2380,7 +2497,7 @@ export component PreviewWindow inherits Window {
                 padding: 8px;
                 spacing: 10px;
                 Text { text: "OBDium"; color: WorkbenchTheme.header-text; font-size: 21px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
-                Text { text: root.demo-active || root.visual-evidence-chart || root.visual-evidence-import ? root.synthetic-preview-heading : @tr("Diagnostic workspace"); color: WorkbenchTheme.header-secondary; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 2; }
+                Text { text: root.demo-active || root.visual-evidence-chart || root.visual-evidence-import || root.visual-evidence-catalogue ? root.synthetic-preview-heading : @tr("Diagnostic workspace"); color: WorkbenchTheme.header-secondary; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 2; }
             }
         }
         Rectangle {
@@ -2713,7 +2830,7 @@ export component PreviewWindow inherits Window {
                 accessible-role: main;
                 accessible-label: @tr("Main content");
                 accessible-id: "workbench-main";
-                ScrollView {
+                live-scroll := ScrollView {
                     visible: root.workbench-page == 1;
                     x: 0px;
                     y: 0px;
@@ -2816,6 +2933,11 @@ export component PreviewWindow inherits Window {
                                 text: root.live-chart-conversion-warning;
                                 error: true;
                             }
+                        }
+                        live-charts := VerticalLayout {
+                            visible: (root.native-active || root.visual-evidence-chart) && root.live-trends.length > 0;
+                            alignment: start;
+                            spacing: 8px;
                             for trend in root.live-trends: WorkbenchResultCard {
                                 Text {
                                     text: root.source-text(trend.source);
@@ -2834,12 +2956,14 @@ export component PreviewWindow inherits Window {
                                     wrap: word-wrap;
                                 }
                                 WorkbenchChart {
+                                    compact: root.height < 640px;
                                     commands: trend.commands;
                                     tick-top: root.measurement-text(trend.tick-top, root.language-index);
                                     tick-middle: root.measurement-text(trend.tick-middle, root.language-index);
                                     tick-bottom: root.measurement-text(trend.tick-bottom, root.language-index);
                                 }
                                 if !trend.sample-singular : HorizontalBox {
+                                    padding: 0px;
                                     Text { text: @tr("Oldest"); }
                                     Text {
                                         text: @tr("Newest");
@@ -2850,9 +2974,17 @@ export component PreviewWindow inherits Window {
                                     text: trend.sample-singular ? @tr("Single observed sample; no time axis.") : @tr("Samples in read order (not elapsed time).");
                                     wrap: word-wrap;
                                 }
+                                if root.live-gap-text(trend) != "" : Text {
+                                    text: root.live-gap-text(trend);
+                                    wrap: word-wrap;
+                                    accessible-role: text;
+                                    accessible-label: self.text;
+                                }
                                 Text {
                                     text: root.live-trend-summary(trend);
                                     wrap: word-wrap;
+                                    accessible-role: text;
+                                    accessible-label: self.text;
                                 }
                             }
                         }
@@ -3152,7 +3284,7 @@ export component PreviewWindow inherits Window {
                         }
                     }
                 }
-                ScrollView {
+                vehicle-scroll := ScrollView {
                     visible: root.workbench-page == 3;
                     x: 0px;
                     y: 0px;
@@ -3383,6 +3515,21 @@ export component PreviewWindow inherits Window {
                                 accessible-live-region: polite;
                             }
                         }
+                        catalogue := VehicleCatalogue {
+                            active: root.workbench-page == 3;
+                            has-input: root.offline-vin-input != "";
+                            identity: root.catalogue-identity;
+                            bytes: root.catalogue-bytes;
+                            status: root.catalogue-status;
+                            rows: root.catalogue-rows;
+                            section <=> root.catalogue-section;
+                            original <=> root.catalogue-original;
+                            synthetic: root.visual-evidence-catalogue;
+                            format-number(text) => { return root.measurement-text(text, root.language-index); }
+                            lookup => { root.lookup-catalogue(); }
+                            confirm => { root.install-catalogue(); }
+                            cancel => { root.cancel-catalogue(); }
+                        }
                     }
                 }
                 ScrollView {
@@ -3494,7 +3641,7 @@ export component PreviewWindow inherits Window {
                         }
                     }
                 }
-                ScrollView {
+                recordings-scroll := ScrollView {
                     visible: root.workbench-page == 5;
                     x: 0px;
                     y: 0px;
@@ -3520,6 +3667,11 @@ export component PreviewWindow inherits Window {
                             accessible-role: button;
                             accessible-label: self.text;
                             clicked => { root.import-recording(); }
+                        }
+                        if root.empty-import == ImportPicker.recording : WorkbenchAlert {
+                            text: root.import-notice;
+                            accessible-role: text;
+                            accessible-label: self.text;
                         }
                         if root.recording-summary-present : Button {
                             preferred-height: WorkbenchTheme.control-height;
@@ -3617,6 +3769,78 @@ export component PreviewWindow inherits Window {
                                 spacing: 3px;
                                 Text { text: @tr("Recorded response for") + ": " + root.recording-replay-response-pid; }
                                 for row in root.recording-replay-rows : Text { text: root.replay-row-text(row); wrap: word-wrap; accessible-role: text; accessible-label: self.text; }
+                            }
+                            if root.recorded-history.anonymous : WorkbenchAlert {
+                                text: @tr("Measurements without a CAN address appear only in the response text.");
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            if root.recorded-history.too-many-sources : WorkbenchAlert {
+                                text: @tr("Too many ECUs for this chart. Use the individual responses.");
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            if root.recorded-history.conversion-failed : WorkbenchAlert {
+                                text: @tr("Some measurements could not be converted to the selected unit.");
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                        }
+                        recorded-charts := VerticalLayout {
+                            visible: root.recording-replay-available && root.recorded-history.charts.length > 0;
+                            alignment: start;
+                            spacing: 6px;
+                            Text {
+                                text: @tr("Recorded trends by ECU");
+                                font-size: 18px;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            Text {
+                                text: root.recorded-history-range;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            if root.recorded-history.truncated : WorkbenchAlert {
+                                text: @tr("Only the most recent responses are shown.");
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            Text {
+                                text: @tr("Each step represents one response to this request. A break in the line means there is no measurement for that ECU. Spacing does not indicate time.");
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            for trend in root.recorded-history.charts : WorkbenchResultCard {
+                                Text {
+                                    text: root.recorded-trend-heading(trend);
+                                    font-weight: 600;
+                                    wrap: word-wrap;
+                                    accessible-role: text;
+                                    accessible-label: self.text;
+                                }
+                                Text {
+                                    text: @tr("Independent automatic vertical scale for each ECU ({}). Axis labels are rounded.", root.unit-text(trend.unit));
+                                    wrap: word-wrap;
+                                    accessible-role: text;
+                                    accessible-label: self.text;
+                                }
+                                WorkbenchChart {
+                                    compact: root.height < 640px;
+                                    commands: trend.commands;
+                                    tick-top: root.measurement-text(trend.tick-top, root.language-index);
+                                    tick-middle: root.measurement-text(trend.tick-middle, root.language-index);
+                                    tick-bottom: root.measurement-text(trend.tick-bottom, root.language-index);
+                                }
+                                Text {
+                                    text: root.recorded-trend-summary(trend);
+                                    wrap: word-wrap;
+                                    accessible-role: text;
+                                    accessible-label: self.text;
+                                }
                             }
                         }
                         if root.recording-replay-available && !root.recording-incomplete : VerticalBox {
@@ -3805,6 +4029,11 @@ export component PreviewWindow inherits Window {
                             accessible-label: self.text;
                             clicked => { root.apply-oem-profiles(); }
                         }
+                        if root.empty-import == ImportPicker.profiles : WorkbenchAlert {
+                            text: root.import-notice;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                        }
                         Text {
                             text: root.oem-status-text(root.oem-status-key);
                             wrap: word-wrap;
@@ -3954,6 +4183,11 @@ export component PreviewWindow inherits Window {
                             accessible-role: button;
                             accessible-label: self.text;
                             clicked => { root.import-preferences(); }
+                        }
+                        if root.empty-import == ImportPicker.preferences : WorkbenchAlert {
+                            text: root.import-notice;
+                            accessible-role: text;
+                            accessible-label: self.text;
                         }
                         WorkbenchAlert {
                             text: @tr("Restoring replaces the current preference snapshot.");

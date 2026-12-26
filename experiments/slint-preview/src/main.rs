@@ -1,9 +1,12 @@
+mod catalogue_space;
 mod console;
 mod diagnostic_view;
 mod display_preferences;
 mod dtc_lookup;
+mod import_dialog;
 mod imported_connection;
 mod monitor;
+mod native_ages;
 mod oem_profiles;
 mod pid_inventory;
 mod ports;
@@ -11,11 +14,13 @@ mod preferences;
 mod recorded_dtc;
 mod recorded_nrc;
 mod recorded_readiness;
+mod recorded_trends;
 mod recorded_vin;
 mod recording;
 mod replay_worker;
 mod report_export;
 mod staged_file;
+mod upgrade_profile;
 mod vin_view;
 mod visual_evidence;
 
@@ -744,7 +749,7 @@ fn smoke_intake_replay() -> io::Result<ReplayRow> {
             }),
         }]),
     };
-    recording::replay_rows(pid, read)
+    recording::replay_rows(pid, &read)
         .map_err(io::Error::other)?
         .pop()
         .ok_or_else(|| io::Error::other("Missing recorded intake temperature"))
@@ -1605,7 +1610,7 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     ui.set_recording_response_index(replay_response_index(LivePid::EngineSpeed));
     ui.set_recording_replay_index(4);
     ui.set_recording_replay_rows(ModelRc::new(VecModel::from(
-        recording::replay_rows(LivePid::EngineSpeed, smoke_replay_read())
+        recording::replay_rows(LivePid::EngineSpeed, &smoke_replay_read())
             .map_err(io::Error::other)?,
     )));
     render_recording_summary(
@@ -2265,9 +2270,7 @@ fn set_native_readiness_read(
     let Some(read) = read else {
         ui.set_native_readiness_status_key(ReadinessDisplayStatus::None);
         ui.set_native_readiness_rows(ModelRc::new(VecModel::from(Vec::new())));
-        ui.set_native_readiness_age_present(false);
-        ui.set_native_readiness_age_value("".into());
-        ui.set_native_readiness_age_singular(false);
+        native_ages::readiness(ui, None, now);
         return;
     };
 
@@ -2276,16 +2279,7 @@ fn set_native_readiness_read(
     ui.set_native_readiness_rows(ModelRc::new(VecModel::from(slint_readiness_rows(
         display.rows,
     ))));
-    if let Some(observed_at) = observed_at {
-        let age_seconds = now.saturating_duration_since(observed_at).as_secs();
-        ui.set_native_readiness_age_present(true);
-        ui.set_native_readiness_age_value(age_seconds.to_string().into());
-        ui.set_native_readiness_age_singular(age_seconds == 1);
-    } else {
-        ui.set_native_readiness_age_present(false);
-        ui.set_native_readiness_age_value("".into());
-        ui.set_native_readiness_age_singular(false);
-    }
+    native_ages::readiness(ui, observed_at, now);
 }
 
 fn verify_bundled_readiness_translations(ui: &PreviewWindow) -> Result<(), io::Error> {
@@ -2848,6 +2842,8 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         source: "CAN 7E8".into(),
         sample_count: "2".into(),
         sample_singular: false,
+        gap_count: "0".into(),
+        ends_in_gap: false,
         minimum: "0.0".into(),
         maximum: "62.2".into(),
         latest: "62.2".into(),
@@ -2873,6 +2869,8 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         source: "CAN 7E8".into(),
         sample_count: "1".into(),
         sample_singular: true,
+        gap_count: "1".into(),
+        ends_in_gap: true,
         minimum: "0.0".into(),
         maximum: "0.0".into(),
         latest: "0.0".into(),
@@ -2884,8 +2882,13 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         tick_middle: "0.0000".into(),
         tick_bottom: "-0.0543".into(),
     }])));
+    let Some(interrupted) = ui.get_live_trends().row_data(0) else {
+        return Err(io::Error::other("Missing live trend"));
+    };
     if ui.get_live_trend_zero().as_str()
         != "1 amostra; mín. 0,0; máx. 0,0; mais recente 0,0 RPM (há 1 segundo)"
+        || ui.invoke_live_gap_text(interrupted.clone()).as_str()
+            != "Interrupções: 1. Cada uma indica um ou mais pedidos sem medição desta ECU. O pedido mais recente não devolveu uma medição desta ECU."
     {
         return Err(io::Error::other(
             "PT-PT singular live trend translation smoke failed",
@@ -2904,6 +2907,8 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
             != "Trend from explicit one-shot reads. Each ECU has its own vertical scale; points run oldest to newest."
         || ui.get_live_trend_zero().as_str()
             != "1 sample; min 0.0; max 0.0; latest 0.0 RPM (1 second ago)"
+        || ui.invoke_live_gap_text(interrupted).as_str()
+            != "Gaps: 1. Each represents one or more requests without a measurement from this ECU. No measurement from this ECU on the latest request."
     {
         return Err(io::Error::other("English live result translation smoke failed"));
     }
@@ -4152,7 +4157,7 @@ fn scan_measurement_label(ui: &PreviewWindow, name: &str, source: &str) -> Strin
     }
 }
 
-fn render_vehicle_scan(
+fn render_vehicle_scan_rows(
     ui: &PreviewWindow,
     scan: &VehicleScan,
     package: Option<&OemPackage>,
@@ -4240,9 +4245,6 @@ fn render_vehicle_scan(
         ScanState::Interrupted => VehicleScanStatus::Interrupted,
         ScanState::TimedOut => VehicleScanStatus::TimedOut,
     });
-    let age = report.updated_at.map(|at| at.elapsed().as_secs());
-    ui.set_vehicle_scan_age_present(age.is_some());
-    ui.set_vehicle_scan_age_value(age.unwrap_or_default().to_string().into());
     ui.set_vehicle_scan_rows(ModelRc::new(VecModel::from(rows.into_rows())));
 }
 
@@ -4305,6 +4307,7 @@ fn render_recording_summary(
     summary: Option<RecordingSummary>,
     status: UiStatus,
 ) {
+    ui.set_recorded_history(RecordedHistory::default());
     recorded_dtc::clear(ui);
     recorded_readiness::clear(ui);
     recorded_vin::clear(ui);
@@ -4338,6 +4341,7 @@ fn render_recording_summary(
 }
 
 fn clear_replay_selection(ui: &PreviewWindow) {
+    ui.set_recorded_history(RecordedHistory::default());
     ui.set_recorded_dtc_code(Default::default());
     ui.set_recorded_dtc_selection(0);
     ui.set_recording_code(Default::default());
@@ -4652,6 +4656,8 @@ fn render_replay_event(
     ui: &PreviewWindow,
     event: ReplayEvent,
     imported_entries: &RefCell<Option<recording::Entries>>,
+    history: &mut recorded_trends::History,
+    preferences: UnitPreferences,
 ) {
     match event {
         ReplayEvent::Ready(Ok(replay_worker::LoadedReplay {
@@ -4683,7 +4689,9 @@ fn render_replay_event(
         ReplayEvent::Response { pid, result } => {
             ui.set_recording_replay_pending(false);
             ui.set_recording_response_index(replay_response_index(pid));
-            match result.and_then(|read| recording::replay_rows(pid, read)) {
+            let response = history.receive(pid, result);
+            ui.set_recorded_history(history.display(pid, preferences));
+            match response {
                 Ok(rows) => {
                     ui.set_recording_replay_rows(ModelRc::new(VecModel::from(rows)));
                     ui.set_recording_replay_status_key(UiStatus::RecordingReplayResponse);
@@ -4723,22 +4731,6 @@ struct NativeViewOptions {
     scanning_enabled: bool,
 }
 
-fn render_capability_age(ui: &PreviewWindow, session: &DiagnosticSession, now: Instant) {
-    if let Some(observed_at) = session
-        .capabilities_observed_at()
-        .or_else(|| session.pid_inventory().map(|(_, at)| at))
-    {
-        let age_seconds = now.saturating_duration_since(observed_at).as_secs();
-        ui.set_native_capability_age_present(true);
-        ui.set_native_capability_age_value(age_seconds.to_string().into());
-        ui.set_native_capability_age_singular(age_seconds == 1);
-    } else {
-        ui.set_native_capability_age_present(false);
-        ui.set_native_capability_age_value("".into());
-        ui.set_native_capability_age_singular(false);
-    }
-}
-
 fn render_native_session(
     ui: &PreviewWindow,
     session: &DiagnosticSession,
@@ -4747,12 +4739,31 @@ fn render_native_session(
     options: NativeViewOptions,
     unit_preferences: UnitPreferences,
 ) {
+    render_native_session_at(
+        ui,
+        session,
+        has_target,
+        demo_active,
+        options,
+        unit_preferences,
+        Instant::now(),
+    );
+}
+
+fn render_native_session_at(
+    ui: &PreviewWindow,
+    session: &DiagnosticSession,
+    has_target: bool,
+    demo_active: bool,
+    options: NativeViewOptions,
+    unit_preferences: UnitPreferences,
+    now: Instant,
+) {
     let NativeViewOptions {
         ports_available,
         scan_pending,
         scanning_enabled,
     } = options;
-    let now = Instant::now();
     let phase = session.phase();
     let active = phase != DiagnosticSessionPhase::Disconnected || session.is_closing();
     let supported = session
@@ -4778,7 +4789,7 @@ fn render_native_session(
         capability_rows,
     ))));
     pid_inventory::render(ui, session);
-    render_capability_age(ui, session, now);
+    native_ages::refresh(ui, session, now);
     console::refresh(ui, session, now);
     let live_read = session.live_read();
     ui.set_live_result_present(live_read.is_some());
@@ -4791,16 +4802,6 @@ fn render_native_session(
     } else {
         ui.set_live_result_pid_index(-1);
         ui.set_live_result_rows(ModelRc::new(VecModel::from(Vec::new())));
-    }
-    if let Some(observed_at) = session.live_observed_at() {
-        let age_seconds = now.saturating_duration_since(observed_at).as_secs();
-        ui.set_live_age_present(true);
-        ui.set_live_age_value(age_seconds.to_string().into());
-        ui.set_live_age_singular(age_seconds == 1);
-    } else {
-        ui.set_live_age_present(false);
-        ui.set_live_age_value("".into());
-        ui.set_live_age_singular(false);
     }
     let selected_pid = ui.get_live_index().checked_sub(1).and_then(|index| {
         session
@@ -4826,51 +4827,15 @@ fn render_native_session(
     });
     ui.set_live_chart_capacity_reached(chart.capacity_reached);
     ui.set_live_chart_conversion_failed(chart.conversion_failed);
-    ui.set_live_trends(ModelRc::new(VecModel::from(
-        chart
-            .series
-            .into_iter()
-            .map(|series| {
-                let [tick_top, tick_middle, tick_bottom] = series.ticks;
-                LiveTrend {
-                    source: series.source.into(),
-                    sample_count: series.sample_count.into(),
-                    sample_singular: series.sample_singular,
-                    minimum: series.minimum.into(),
-                    maximum: series.maximum.into(),
-                    latest: series.latest.into(),
-                    unit: series.unit.into(),
-                    age_seconds: series.age_seconds.into(),
-                    age_singular: series.age_singular,
-                    commands: series.commands.into(),
-                    tick_top: tick_top.into(),
-                    tick_middle: tick_middle.into(),
-                    tick_bottom: tick_bottom.into(),
-                }
-            })
-            .collect::<Vec<_>>(),
-    )));
+    ui.set_live_trends(native_ages::trends(chart.series));
     if let Some(read) = session.dtc_read() {
         ui.set_native_dtc_result_present(true);
         ui.set_native_dtc_service_index(diagnostic_view::dtc_service_index(read.service));
         ui.set_native_dtc_rows(ModelRc::new(VecModel::from(slint_dtc_rows(read))));
-        if let Some(observed_at) = session.dtc_observed_at() {
-            let age_seconds = now.saturating_duration_since(observed_at).as_secs();
-            ui.set_native_dtc_age_present(true);
-            ui.set_native_dtc_age_value(age_seconds.to_string().into());
-            ui.set_native_dtc_age_singular(age_seconds == 1);
-        } else {
-            ui.set_native_dtc_age_present(false);
-            ui.set_native_dtc_age_value("".into());
-            ui.set_native_dtc_age_singular(false);
-        }
     } else {
         ui.set_native_dtc_result_present(false);
         ui.set_native_dtc_service_index(-1);
         ui.set_native_dtc_rows(ModelRc::new(VecModel::from(Vec::new())));
-        ui.set_native_dtc_age_present(false);
-        ui.set_native_dtc_age_value("".into());
-        ui.set_native_dtc_age_singular(false);
     }
     set_native_readiness_read(
         ui,
@@ -4930,16 +4895,6 @@ fn render_native_session(
         ui.set_custom_pid_result_data_length("".into());
         ui.set_custom_pid_result_rows(ModelRc::new(VecModel::from(Vec::new())));
     }
-    if let Some(observed_at) = session.custom_pid_observed_at() {
-        let age_seconds = now.saturating_duration_since(observed_at).as_secs();
-        ui.set_custom_pid_age_present(true);
-        ui.set_custom_pid_age_value(age_seconds.to_string().into());
-        ui.set_custom_pid_age_singular(age_seconds == 1);
-    } else {
-        ui.set_custom_pid_age_present(false);
-        ui.set_custom_pid_age_value("".into());
-        ui.set_custom_pid_age_singular(false);
-    }
     let vin_read = session.vin_read();
     ui.set_vin_result_present(vin_read.is_some());
     ui.set_vin_no_data(vin_read.is_some_and(|read| read.status() == VinReadStatus::NoData));
@@ -4978,12 +4933,6 @@ fn render_native_session(
     ui.set_vin_unsupported_sources(vin_sources(
         vin_read.map_or(&[], |read| read.unsupported_sources()),
     ));
-    if let Some(observed_at) = session.vin_observed_at() {
-        let age_seconds = now.saturating_duration_since(observed_at).as_secs();
-        ui.set_vin_age_value(age_seconds.to_string().into());
-    } else {
-        ui.set_vin_age_value("".into());
-    }
     ui.set_connection_ready(has_target && session.can_connect() && !demo_active);
     ui.set_probe_available(session.can_probe());
     ui.set_live_selection_available(
@@ -5721,6 +5670,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return visual_evidence::run(args);
     }
     let smoke = mode.is_some_and(|arg| arg == "--smoke-test");
+    let verify_upgrade = smoke && args.next().is_some_and(|arg| arg == "--verify-upgrade");
     let runtime_paths = RuntimePaths::for_current_user(resolve_resource_data_dir()?)?;
     if !smoke {
         runtime_paths.ensure_app_data_dir()?;
@@ -5729,7 +5679,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     imported_connection::configure(&ui);
     ui.on_dtc_code_index(|code| dtc_code_index(&code));
     configure_measurements(&ui);
-    vin_view::configure(&ui);
+    let catalogue = vin_view::configure(&ui, (!smoke).then(|| runtime_paths.clone()));
+    if verify_upgrade {
+        upgrade_profile::verify(&ui, &runtime_paths)
+            .map_err(|_| io::Error::other("Synthetic upgrade profile verification failed"))?;
+    }
     let preferences_store = Rc::new(if smoke {
         None
     } else {
@@ -5779,6 +5733,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let worker = Rc::new(RefCell::new(Some(worker)));
     ui.set_demo_available(true);
     let vehicle_scan = Rc::new(RefCell::new(VehicleScan::default()));
+    let scan_refresh = Rc::new(native_ages::ScanRefresh::default());
     let native_session = Rc::new(RefCell::new(DiagnosticSession::new_with_runtime_paths(
         runtime_paths.clone(),
     )));
@@ -5800,6 +5755,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let callback_active_language = Rc::clone(&active_language);
     let callback_preferences_store = Rc::clone(&preferences_store);
     let callback_session = Rc::clone(&native_session);
+    let callback_scan_refresh = Rc::clone(&scan_refresh);
     ui.on_select_language(move |index| {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -5810,7 +5766,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         match apply_ui_language(&ui, language) {
             Ok(()) => {
-                callback_active_language.set(language);
+                if callback_active_language.replace(language) != language {
+                    callback_scan_refresh.invalidate();
+                }
                 refresh_demo_sensor_names(&ui, &language_choices);
                 let supported = callback_session
                     .borrow()
@@ -5857,6 +5815,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         verify_manual_selection(&ui)?;
         verify_protocol_translations(&ui)?;
         vin_view::verify_window(&ui)?;
+        vin_view::catalogue::synthetic::verify_window(&ui)?;
         verify_preference_translations(&ui)?;
         verify_demo_translations(&ui)?;
         verify_offline_coverage(&ui)?;
@@ -5917,10 +5876,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ui.set_preference_summary(PreferenceSummary::default());
             return;
         };
-        let selected_file = rfd::FileDialog::new()
-            .add_filter(ui.get_preferences_filter_label().as_str(), &["json"])
-            .pick_file();
-        let Some(path) = selected_file else {
+        let Some(path) = import_dialog::pick(&ui, ImportPicker::Preferences) else {
             return;
         };
         match store.import_file(&path) {
@@ -5948,6 +5904,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ui.set_preference_summary(PreferenceSummary::default());
             return;
         };
+        if ui.get_empty_import() == ImportPicker::Preferences {
+            ui.set_empty_import(ImportPicker::None);
+        }
         match store.restore_backup() {
             Ok(_) => render_preferences(&ui, Some(store), true, &callback_unit_preferences),
             Err(error) => {
@@ -5965,6 +5924,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         closing_replay.borrow_mut().take();
         clear_entries.borrow_mut().take();
         if let Some(ui) = weak.upgrade() {
+            import_dialog::clear_recording_notice(&ui);
             render_oem_report(&ui, OemStatus::None, None);
             ui.set_recording_replay_available(false);
             ui.set_recording_replay_pending(false);
@@ -5991,10 +5951,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         {
             return;
         }
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter(ui.get_recording_filter_label().as_str(), &["json", "jsonl"])
-            .pick_file()
-        else {
+        let Some(path) = import_dialog::pick(&ui, ImportPicker::Recording) else {
             return;
         };
 
@@ -6113,6 +6070,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
 
         ui.set_recording_replay_pending(true);
+        ui.set_recorded_history(RecordedHistory::default());
         ui.set_recording_replay_rows(ModelRc::default());
         ui.set_recording_response_index(replay_response_index(pid));
         ui.set_recording_replay_status_key(UiStatus::RecordingReplayReading);
@@ -6133,9 +6091,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if smoke {
         verify_restore_confirmation(&ui)?;
+        import_dialog::verify_window(&ui)?;
         let entries: Vec<recording::RecordingEntry> = serde_json::from_str(
             r#"[{"request":"020200","request_type":"Arbitrary","response":"7E8 05 42 02 00 03 00\r7E9 03 7F 02 78"},{"request":"0600","request_type":"Arbitrary","response":"NO DATA"}]"#,
         )?;
+        let mut history = recorded_trends::History::default();
         let summary = RecordingSummary {
             entry_count: 2,
             non_empty_response_count: 2,
@@ -6148,6 +6108,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Some(entries.into()),
             ))),
             &imported_entries,
+            &mut history,
+            UnitPreferences::default(),
         );
         if !ui.get_recording_replay_available()
             || ui.get_monitor_index_text() != "#2 0600"
@@ -6178,7 +6140,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         verify_recorded_pending(&ui)?;
         recorded_nrc::verify_window(&ui)?;
         ui.set_recording_replay_rows(ModelRc::new(VecModel::from(
-            recording::replay_rows(LivePid::EngineSpeed, smoke_replay_read())
+            recording::replay_rows(LivePid::EngineSpeed, &smoke_replay_read())
                 .map_err(io::Error::other)?,
         )));
         ui.set_recording_replay_pending(true);
@@ -6189,6 +6151,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 result: Err(ReplayError::AdapterFailure(AdapterFailureKind::BufferFull)),
             },
             &imported_entries,
+            &mut history,
+            UnitPreferences::default(),
         );
         for (language, message) in [
             (
@@ -6220,11 +6184,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 result: Ok(smoke_replay_read()),
             },
             &imported_entries,
+            &mut history,
+            UnitPreferences::default(),
         );
+        recorded_trends::verify_window(&ui)?;
         verify_dtc_code_selection(&ui)?;
         verify_recording_code_selection(&ui)?;
         ui.set_recording_replay_pending(true);
-        render_replay_event(&ui, ReplayEvent::Unavailable, &imported_entries);
+        render_replay_event(
+            &ui,
+            ReplayEvent::Unavailable,
+            &imported_entries,
+            &mut history,
+            UnitPreferences::default(),
+        );
         if ui.get_recorded_dtc_selection() != 0
             || !ui.get_recorded_dtc_code().is_empty()
             || ui.get_recording_replay_index() != 0
@@ -6235,6 +6208,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if ui.get_recording_replay_available()
             || ui.get_recording_replay_pending()
             || ui.get_recording_replay_rows().row_count() != 0
+            || ui.get_recorded_history().charts.row_count() != 0
             || ui.get_recorded_vin_rows().row_count() != 0
             || !ui.get_recorded_vin_message().is_empty()
             || ui.get_recorded_readiness_rows().row_count() != 0
@@ -6251,7 +6225,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .into());
         }
         ui.set_recording_replay_rows(ModelRc::new(VecModel::from(
-            recording::replay_rows(LivePid::EngineSpeed, smoke_replay_read())
+            recording::replay_rows(LivePid::EngineSpeed, &smoke_replay_read())
                 .map_err(io::Error::other)?,
         )));
         ui.set_monitor_entry("1".into());
@@ -6294,6 +6268,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let oem_package = Rc::new(RefCell::new(None::<OemPackage>));
     let callback_package = Rc::clone(&oem_package);
     let weak = ui.as_weak();
+    let callback_scan_refresh = Rc::clone(&scan_refresh);
     ui.on_apply_oem_profiles(move || {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -6301,7 +6276,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let Some(entries) = recording_entries.borrow().clone() else {
             return;
         };
-        let Some(folder) = rfd::FileDialog::new().pick_folder() else {
+        let Some(folder) = import_dialog::pick(&ui, ImportPicker::Profiles) else {
             return;
         };
         // The native folder picker can run a nested event loop.
@@ -6319,6 +6294,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let report = oem_profiles::evaluate(&package, &entries);
         // The same profiles identify the ECUs of a connected vehicle.
         *callback_package.borrow_mut() = Some(package);
+        callback_scan_refresh.invalidate();
         match report {
             Ok(report) => {
                 render_oem_report(&ui, OemStatus::Evaluated, Some(&report));
@@ -6849,6 +6825,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let weak = ui.as_weak();
     let callback_cache_path = cache_path.clone();
     let callback_cache_rows = Rc::clone(&cache_rows);
+    let callback_scan_refresh = Rc::clone(&scan_refresh);
     ui.on_forget_capabilities(move || {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -6856,6 +6833,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let status = match CapabilityCache::default().save(&callback_cache_path) {
             Ok(()) => {
                 callback_cache_rows.borrow_mut().clear();
+                callback_scan_refresh.invalidate();
                 ForgetStatus::Forgotten
             }
             Err(_) => ForgetStatus::Failed,
@@ -6895,12 +6873,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let timer_native = Rc::clone(&native_session);
     let timer_unit_preferences = Rc::clone(&unit_preferences);
     let timer_replay = Rc::clone(&replay_worker);
+    let polling_catalogue = catalogue.clone();
     let mut last_age_refresh = Instant::now();
-    let mut last_scan_refresh = last_age_refresh;
     timer.start(TimerMode::Repeated, Duration::from_millis(50), move || {
         let Some(ui) = weak.upgrade() else {
             return;
         };
+        polling_catalogue.refresh(&ui);
         dtc_lookup.borrow_mut().refresh(&ui, Instant::now());
         let mut scan_changed = false;
         {
@@ -6946,7 +6925,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut replay_slot = timer_replay.borrow_mut();
             if let Some(replay) = replay_slot.as_mut() {
                 if let Some(event) = replay.poll() {
-                    render_replay_event(&ui, event, &imported_entries);
+                    render_replay_event(
+                        &ui,
+                        event,
+                        &imported_entries,
+                        &mut replay.trends,
+                        timer_unit_preferences.get(),
+                    );
                 }
                 ui.set_recording_import_available(!smoke && replay.can_replace());
             } else {
@@ -7019,59 +7004,64 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             *cache_rows.borrow_mut() =
                 remember_capabilities(&vehicle_scan.borrow(), package, &cache_path);
         }
-        let age_refresh_due = {
-            let session = timer_native.borrow();
-            // Age-only updates leave the selected inventory page and keyboard focus intact.
-            if session.pid_inventory().is_some()
-                && now.saturating_duration_since(last_age_refresh) >= Duration::from_secs(1)
-            {
-                render_capability_age(&ui, &session, now);
-                last_age_refresh = now;
-            }
-            (session.capabilities().is_some()
-                || session.adapter_identity().is_some()
-                || session.live_read().is_some()
-                || session.dtc_read().is_some())
-                && now.saturating_duration_since(last_age_refresh) >= Duration::from_secs(1)
-        };
-        let scan_age_due = vehicle_scan.borrow().report().updated_at.is_some()
-            && now.saturating_duration_since(last_scan_refresh) >= Duration::from_secs(1);
         let units_changed = timer_unit_preferences.take_changed();
-        if scan_advanced
-            || scan_age_due
-            || (units_changed && vehicle_scan.borrow().report().updated_at.is_some())
+        if units_changed
+            && ui.get_recording_replay_available()
+            && ui.get_recording_replay_status_key() != UiStatus::RecordingReplayReading
         {
-            render_vehicle_scan(
-                &ui,
-                &vehicle_scan.borrow(),
-                oem_package.borrow().as_ref().or(built_in_package.as_ref()),
-                &cache_rows.borrow(),
-                timer_unit_preferences.get(),
-            );
-            last_scan_refresh = now;
+            if let (Some(replay), Some(pid)) = (
+                timer_replay.borrow().as_ref(),
+                replay_live_pid(ui.get_recording_response_index()),
+            ) {
+                ui.set_recorded_history(replay.trends.display(pid, timer_unit_preferences.get()));
+            }
         }
-        if native_changed || scan_advanced || scan_changed || age_refresh_due || units_changed {
-            let session = timer_native.borrow();
-            let inventory = timer_inventory.borrow();
-            render_native_session(
-                &ui,
-                &session,
-                timer_prepared.borrow().is_some(),
-                ui.get_demo_active(),
-                native_view_options(&inventory, timer_scan.borrow().is_some(), !smoke),
-                timer_unit_preferences.get(),
-            );
-            last_age_refresh = now;
+        if units_changed {
+            scan_refresh.invalidate();
         }
-        if timer_native.borrow().close_ready() && slint::quit_event_loop().is_err() {
+        {
+            let scan = vehicle_scan.borrow();
+            scan_refresh.tick(&ui, scan.report().updated_at, now, scan_advanced, || {
+                render_vehicle_scan_rows(
+                    &ui,
+                    &scan,
+                    oem_package.borrow().as_ref().or(built_in_package.as_ref()),
+                    &cache_rows.borrow(),
+                    timer_unit_preferences.get(),
+                );
+            });
+        }
+        let session = timer_native.borrow();
+        native_ages::tick(
+            &ui,
+            &session,
+            now,
+            &mut last_age_refresh,
+            native_changed || scan_advanced || scan_changed || units_changed,
+            |at| {
+                let inventory = timer_inventory.borrow();
+                render_native_session_at(
+                    &ui,
+                    &session,
+                    timer_prepared.borrow().is_some(),
+                    ui.get_demo_active(),
+                    native_view_options(&inventory, timer_scan.borrow().is_some(), !smoke),
+                    timer_unit_preferences.get(),
+                    at,
+                );
+            },
+        );
+        if session.close_ready() && slint::quit_event_loop().is_err() {
             show_native_notice(&ui, UiStatus::NativeShutdownRetrying);
         }
     });
 
     let close_session = Rc::clone(&native_session);
     let close_replay = Rc::clone(&replay_worker);
+    let closing_catalogue = catalogue.clone();
     let close_weak = ui.as_weak();
     ui.window().on_close_requested(move || {
+        closing_catalogue.cancel();
         close_replay.borrow_mut().take();
         let mut session = close_session.borrow_mut();
         if let Some(status) = begin_native_shutdown(&mut session) {
@@ -7097,6 +7087,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     smoke_timer.stop();
     timer.stop();
     port_scan.borrow_mut().take();
+    catalogue.shutdown();
     state.borrow_mut().stop();
     replay_worker.borrow_mut().take();
     drop(worker.borrow_mut().take());
@@ -7108,6 +7099,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if !smoke_passed.get() {
             return Err(std::io::Error::other("Native window smoke check failed").into());
         }
+        if verify_upgrade {
+            println!("Synthetic upgrade profile verified");
+        }
         println!(
             "Native window smoke passed: disconnected probe/live/DTC/VIN guards, startup, repeat, cancellation, restart, staleness and shutdown"
         );
@@ -7117,6 +7111,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(all(test, feature = "test-support"))]
 mod core_boundary_tests {
+    mod ages;
+    mod window;
+    pub(super) use window::headless_window;
+
     use super::*;
     use crate::session::Observation;
     use obdium::adapter_discovery::ConnectionTarget;

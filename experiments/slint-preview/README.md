@@ -22,6 +22,23 @@ Only the classic two-byte P0, P2, B0, C0 and U0 ranges are eligible. The lookup 
 
 The English text comes from the existing offline resource and is labelled in both UI languages. The revision is the first 12 hexadecimal characters of its verified SHA-256. A changed, unverifiable or unavailable resource produces a separate error. When changing the catalogue, review provenance and redistribution rights before updating the file and row fingerprints. No external catalogue is downloaded.
 
+In Portuguese (Portugal), a short OBDium note supplements 91 reviewed P0
+entries. The original, its language and its revision stay visible. A note
+only appears after the verified lookup succeeds. It describes the reported
+condition and cannot identify a faulty component, a cause or a repair.
+
+We checked code meanings against the [Delaware inspection reference](https://services.dmv.de.gov/VehicleServices/inspections/pdfs/dtc_list.pdf)
+and checked individual examples for
+[P0110](https://static.nhtsa.gov/odi/tsbs/2016/MC-10089685-0699.pdf#page=148),
+[P0128](https://static.nhtsa.gov/odi/tsbs/2020/MC-10180322-9999.pdf#page=1),
+[P0310](https://static.nhtsa.gov/odi/tsbs/2013/SB-10062087-2280.pdf#page=2)
+and [P0456](https://static.nhtsa.gov/odi/tsbs/2015/SB-10105447-2532.pdf#page=1).
+These examples establish neither applicability to another vehicle nor rights
+to redistribute a catalogue. Keep bank, cylinder and sensor identifiers
+within the scope of the installed entry. Review the notes again if that
+resource changes. The test visits every nonzero P0 key and checks both
+language switching and loss of a verified result.
+
 ## Manual DTC and readiness exports
 
 On **Diagnostics** (Ctrl+2), export the current connected-session response to
@@ -382,10 +399,10 @@ DEB, extracts it into a fresh path, verifies the binary, licence and four
 bundled data files against their SHA-256 digests, runs the native synthetic
 window smoke from another directory and verifies the files again.
 
-These private fixtures are deleted after use. This verifies extraction and
-launch on a prepared host. It does not establish clean-machine dependencies,
-installer registration, upgrade, recovery of user data, signing, distribution
-rights, Wayland support or physical acceptance. The development resource
+These private fixtures are deleted after use. Extraction and launch on a
+prepared host do not establish clean-machine dependencies, recovery of real
+user data, signing, distribution rights, Wayland support or physical acceptance.
+The development resource
 fallback remains available. Tauri stays the production desktop.
 
 The Windows CI runner uses its WiX 3 toolset for MSI installation, removal and an administrative image
@@ -396,5 +413,46 @@ These unsigned test packages are disposable. The MSI removal check must preserve
 failure package interrupts its replacement after removal of the prior product
 inside the MSI transaction. CI must detect that specific error, verify the
 restored payload and launch it, then upgrade to 0.1.0 and verify it again.
-Both versions use the same binary. This does not establish compatibility
-with a historical release, migration of real user data or distribution acceptance.
+Regular PR and push runs use the same binary for this control. The manual
+workflow also checks replacement of the executable.
+
+### Installed profile continuity
+
+The ZIP, NSIS, MSI and private DEB checks run the installed binary with
+`--smoke-test --verify-upgrade` from the package test directory. This is a
+fixture-only check. The ordinary window smoke stays independent of saved
+state. Only the child process receives the isolated config and application
+data locations. The test sets up one synthetic profile per installer run,
+outside the package. It does not seed it again between versions.
+
+The installed reader must recover PT-PT, the imported connection summary
+and a distinct earlier backup. Two v1 metric overrides must coexist with
+four inherited imperial units. The recording reader must preserve the order
+and distinguish a response from an unanswered request. No serial port is
+selected, even though auto-connect is true in the fixture. The checker
+verifies the file hashes before and after each launch and after removal.
+A separate inconsistent backup must fail in both the ZIP and DEB checks.
+The private DEB cycle verifies recovery by removal and reinstallation after
+an upgrade and rejects an invalid archive. MSI tests transactional rollback.
+
+### Upgrade and recovery across two Slint builds
+
+Run **Slint preview** manually on the candidate branch to repeat the MSI and
+DEB cycles with the earlier profile reader from [#396](https://github.com/croquete1/obdium/pull/396)
+(`57447fe3ad83543dc9c9b4b498ac9ce1ff7db7a3`). The job checks the pinned
+checkout and builds it from source with its own lockfile and target directory.
+This extra cold build only runs on manual dispatch. The ordinary checks still
+run first, including the ZIP, NSIS and invalid-profile controls.
+
+With the earlier build under `.baseline`, the additional checks run
+`python -B scripts/ci/slint_package.py --compare-baseline` on Linux and
+`python -B scripts/ci/slint_windows_install.py msi --compare-baseline` on a
+disposable Windows Actions runner. Identical executables fail before either
+installation. Each launch checks the installed files against the expected
+build and the same external profile. The licence marker is checked separately.
+MSI must restore the earlier build after the injected failure. DEB recovery
+removes the upgraded package and explicitly reinstalls the earlier build.
+
+These are two development revisions with synthetic installer versions.
+Real user databases, signed releases and production upgrades remain outside
+this test.

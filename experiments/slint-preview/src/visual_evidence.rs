@@ -30,6 +30,19 @@ fn capture(ui: &PreviewWindow, path: &Path) -> io::Result<()> {
             "Imported connection controls require horizontal scrolling",
         ));
     }
+    if ui.get_visual_evidence_catalogue() && !ui.get_catalogue_panel_fits() {
+        return Err(io::Error::other(
+            "Catalogue controls require horizontal scrolling",
+        ));
+    }
+    if ui.get_live_trend_count() > 0 && !ui.get_live_chart_fits() {
+        return Err(io::Error::other("Live chart outside the expected viewport"));
+    }
+    if !ui.get_recorded_history().positions.is_empty() && !ui.get_recorded_chart_fits() {
+        return Err(io::Error::other(
+            "Recorded chart outside the expected viewport",
+        ));
+    }
     if !ui.window().is_visible() {
         return Err(io::Error::other("visual evidence window is not visible"));
     }
@@ -63,20 +76,36 @@ fn capture(ui: &PreviewWindow, path: &Path) -> io::Result<()> {
 }
 
 // Run the actual chart model on a fixed, in-memory fixture, with no adapter or worker.
-fn populate_chart(ui: &PreviewWindow) {
-    let now = Instant::now();
+fn populate_chart(ui: &PreviewWindow) -> io::Result<()> {
+    let source = EcuSource::Can11(0x7E8);
+    let mut now = Instant::now();
     let mut history = LiveHistory::default();
-    for value in [0.0, 1000.0, 500.0, 750.0] {
-        let read = LiveRead {
-            pid: LivePid::EngineSpeed,
-            readings: vec![EcuLiveReading {
-                source: EcuSource::Can11(0x7E8),
-                value: Scalar::new(value, Unit::RPM, None),
-                payload: Vec::new(),
-            }],
-            missing_sources: Vec::new(),
+    for rpm in [Some(0_u16), Some(1000), None, Some(500), Some(750)] {
+        now = now
+            .checked_add(Duration::from_secs(1))
+            .ok_or_else(|| io::Error::other("Synthetic chart timestamp overflow"))?;
+        let (readings, missing_sources) = match rpm {
+            Some(value) => {
+                let [high, low] = (value * 4).to_be_bytes();
+                (
+                    vec![EcuLiveReading {
+                        source,
+                        value: Scalar::new(f32::from(value), Unit::RPM, None),
+                        payload: vec![0x41, 0x0C, high, low],
+                    }],
+                    Vec::new(),
+                )
+            }
+            None => (Vec::new(), vec![source]),
         };
-        history.record(&read, now);
+        history.record(
+            &LiveRead {
+                pid: LivePid::EngineSpeed,
+                readings,
+                missing_sources,
+            },
+            now,
+        );
     }
     let chart = super::diagnostic_view::observed_live_chart(
         &history,
@@ -84,30 +113,72 @@ fn populate_chart(ui: &PreviewWindow) {
         now,
         UnitPreferences::default(),
     );
-    let series = chart
-        .series
-        .into_iter()
-        .map(|series| {
-            let [tick_top, tick_middle, tick_bottom] = series.ticks;
-            super::LiveTrend {
-                source: series.source.into(),
-                sample_count: series.sample_count.into(),
-                sample_singular: series.sample_singular,
-                minimum: series.minimum.into(),
-                maximum: series.maximum.into(),
-                latest: series.latest.into(),
-                unit: series.unit.into(),
-                age_seconds: series.age_seconds.into(),
-                age_singular: series.age_singular,
-                commands: series.commands.into(),
-                tick_top: tick_top.into(),
-                tick_middle: tick_middle.into(),
-                tick_bottom: tick_bottom.into(),
-            }
-        })
-        .collect::<Vec<_>>();
+    let [trend] = chart.series.as_slice() else {
+        return Err(io::Error::other("Expected one synthetic live trend"));
+    };
+    if trend.sample_count != "4"
+        || trend.gap_count != 1
+        || trend.ends_in_gap
+        || trend.commands.matches("M ").count() != 2
+        || trend.commands.matches("L ").count() != 2
+    {
+        return Err(io::Error::other("Incomplete synthetic live trend"));
+    }
     ui.set_live_chart_instruction_key(super::LiveChartInstructionKind::TrendAvailable);
-    ui.set_live_trends(ModelRc::new(VecModel::from(series)));
+    ui.set_live_trends(super::native_ages::trends(chart.series));
+    Ok(())
+}
+
+fn populate_recorded_chart(ui: &PreviewWindow) -> io::Result<()> {
+    use obdium::isotp::CanId;
+    use obdium::replay::{
+        RecordedLiveOutcome, RecordedLiveRead, RecordedLiveReply, RecordedLiveValue,
+    };
+
+    let pid = LivePid::VehicleSpeed;
+    let mut history = super::recorded_trends::History::default();
+    let mut rows = Vec::new();
+    for (index, speed) in [
+        Some(0_u8),
+        Some(42),
+        None,
+        Some(31),
+        Some(50),
+        Some(24),
+        None,
+        Some(60),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let outcome = match speed {
+            None => RecordedLiveOutcome::NoData,
+            Some(speed) => RecordedLiveOutcome::Replies(vec![RecordedLiveReply {
+                source: Some(CanId::Standard(0x7E8)),
+                payload: vec![0x41, 0x0D, speed],
+                value: RecordedLiveValue::Measurement(Scalar {
+                    value: f32::from(speed),
+                    unit: Unit::KilometersPerHour,
+                }),
+            }]),
+        };
+        rows = history
+            .receive(
+                pid,
+                Ok(RecordedLiveRead {
+                    entry: index + 1,
+                    pid,
+                    outcome,
+                }),
+            )
+            .map_err(io::Error::other)?;
+    }
+    super::refresh_recording_replay_names(ui);
+    ui.set_recording_replay_available(true);
+    ui.set_recording_response_index(super::replay_response_index(pid));
+    ui.set_recording_replay_rows(ModelRc::new(VecModel::from(rows)));
+    ui.set_recorded_history(history.display(pid, UnitPreferences::default()));
+    Ok(())
 }
 
 pub(super) fn run(
@@ -132,9 +203,15 @@ pub(super) fn run(
         || !(0..=2).contains(&appearance)
         || !matches!((width, height), (960, 540) | (1440, 880))
         || !matches!(panels.as_str(), "open" | "closed")
-        || !matches!(fixture.as_str(), "default" | "chart" | "imported")
+        || !matches!(
+            fixture.as_str(),
+            "default" | "chart" | "recorded-chart" | "imported" | "catalogue" | "catalogue-install"
+        )
+        || (matches!(fixture.as_str(), "catalogue" | "catalogue-install")
+            && (page != 3 || panels != "open"))
         || (fixture == "imported" && (page != 6 || panels != "open"))
         || (fixture == "chart" && page != 1)
+        || (fixture == "recorded-chart" && (page != 5 || panels != "closed"))
         || args.next().is_some()
     {
         return Err(io::Error::other("invalid visual evidence case").into());
@@ -146,7 +223,7 @@ pub(super) fn run(
     ui.set_demo_available(true);
     ui.set_demo_status_key(super::UiStatus::DemoStopped);
     let open = panels == "open";
-    let chart_fixture = fixture == "chart";
+    let chart_fixture = matches!(fixture.as_str(), "chart" | "recorded-chart");
     ui.invoke_prepare_visual_evidence(page, appearance, open, open, chart_fixture);
     // Show an explicitly identified synthetic sample only on the demo page.
     if page == 4 {
@@ -158,8 +235,14 @@ pub(super) fn run(
             None,
         );
     }
-    if chart_fixture {
-        populate_chart(&ui);
+    if fixture == "chart" {
+        populate_chart(&ui)?;
+    } else if fixture == "recorded-chart" {
+        populate_recorded_chart(&ui)?;
+    }
+    if matches!(fixture.as_str(), "catalogue" | "catalogue-install") {
+        ui.set_visual_evidence_catalogue(true);
+        super::vin_view::catalogue::synthetic::populate(&ui, fixture == "catalogue-install");
     }
     if fixture == "imported" {
         let preferences = super::imported_connection::synthetic_preferences()?;
@@ -175,6 +258,14 @@ pub(super) fn run(
     ui.window()
         .set_size(LogicalSize::new(width as f32, height as f32));
     ui.show()?;
+    if fixture == "chart" {
+        ui.invoke_show_live_chart_evidence();
+    } else if fixture == "recorded-chart" {
+        ui.invoke_show_recorded_chart_evidence();
+    }
+    if ui.get_visual_evidence_catalogue() {
+        ui.invoke_show_catalogue_evidence();
+    }
     if ui.get_visual_evidence_import() {
         ui.invoke_show_imported_settings_evidence();
     }

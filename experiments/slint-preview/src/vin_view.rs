@@ -1,4 +1,5 @@
-//! Local VIN presentation, with no database or transport access.
+//! Manual VIN inspection, independent of optional catalogue operations.
+pub(super) mod catalogue;
 use super::{OfflineVinResult, OfflineVinStatus, PreviewWindow, UiLanguage};
 use obdium::vin::{Error, VIN};
 use slint::ComponentHandle;
@@ -15,18 +16,21 @@ fn status_only(status: OfflineVinStatus) -> OfflineVinResult {
     }
 }
 
-fn inspect(input: &str) -> OfflineVinResult {
+fn parse(input: &str) -> Result<VIN, OfflineVinStatus> {
     if input.len() > MAX_INPUT_BYTES {
-        return status_only(OfflineVinStatus::InvalidLength);
+        return Err(OfflineVinStatus::InvalidLength);
     }
     let input = input.trim_ascii();
     if input.len() != VIN_LENGTH {
-        return status_only(OfflineVinStatus::InvalidLength);
+        return Err(OfflineVinStatus::InvalidLength);
     }
+    VIN::new_offline(input.to_ascii_uppercase()).map_err(|_| OfflineVinStatus::InvalidCharacters)
+}
 
-    let vin = match VIN::new_offline(input.to_ascii_uppercase()) {
+fn inspect(input: &str) -> OfflineVinResult {
+    let vin = match parse(input) {
         Ok(vin) => vin,
-        Err(_) => return status_only(OfflineVinStatus::InvalidCharacters),
+        Err(status) => return status_only(status),
     };
 
     let (status, expected, found) = match vin.checksum() {
@@ -51,11 +55,17 @@ fn inspect(input: &str) -> OfflineVinResult {
     }
 }
 
-pub(super) fn configure(ui: &PreviewWindow) {
+pub(super) fn configure(
+    ui: &PreviewWindow,
+    paths: Option<super::RuntimePaths>,
+) -> catalogue::Catalogue {
+    let catalogue = catalogue::configure(ui, paths);
+    let on_edit = catalogue.clone();
     ui.on_inspect_offline_vin(|input| inspect(input.as_str()));
     let weak = ui.as_weak();
     ui.on_edit_offline_vin(move |input| {
         let Some(ui) = weak.upgrade() else { return };
+        on_edit.edited(&ui);
         let status = if input.len() > MAX_INPUT_BYTES {
             ui.set_offline_vin_input("".into());
             OfflineVinStatus::InvalidLength
@@ -66,6 +76,7 @@ pub(super) fn configure(ui: &PreviewWindow) {
         };
         ui.set_offline_vin_result(status_only(status));
     });
+    catalogue
 }
 
 pub(super) fn verify_window(ui: &PreviewWindow) -> io::Result<()> {

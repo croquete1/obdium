@@ -27,6 +27,7 @@ READINESS_BUTTON_NAME = "Read readiness once"
 VIN_BUTTON_NAME = "Read VIN once"
 MANUAL_VIN_NAME = "Manual VIN (17 characters)"
 CHECK_VIN_NAME = "Check VIN"
+CATALOGUE_NAME = "Look up VIN"
 SYNTHETIC_RPM_NAME = "1726 rpm (synthetic)"
 ACTIVE_DEMO_NAME = "SYNTHETIC DEMO — no vehicle connected"
 PRIVATE_ATSPI_BUS_ENV = "OBDIUM_PRIVATE_ATSPI_BUS"
@@ -1000,6 +1001,14 @@ def run(executable: Path) -> int:
         require_keyboard_focusable(entries[0], MANUAL_VIN_NAME)
         require_single_button(named, CHECK_VIN_NAME, enabled=False)
         require_single_button(named, "Clear input", enabled=False)
+        stage = "verify the manual catalogue lookup starts disabled for empty input"
+        wait_for_visible_name(
+            application, window_id, CATALOGUE_NAME, page_deadline, down=True, reader=reader,
+        )
+        named = read_names(application, page_deadline, reader)
+        require_single_button(named, CATALOGUE_NAME, enabled=False)
+        if any(name == "Confirm installation" for name, _ in named):
+            raise AssertionError("Catalogue installation offered without a lookup")
 
         stage = "navigate to Offline recordings with Ctrl+5"
         page_deadline = time.monotonic() + INTERACTION_TIMEOUT_SECONDS

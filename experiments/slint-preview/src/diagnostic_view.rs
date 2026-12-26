@@ -293,7 +293,7 @@ fn canonical_live_unit(pid: LivePid) -> Unit {
     }
 }
 
-fn preferred_live_unit(pid: LivePid, preferences: UnitPreferences) -> Unit {
+pub(crate) fn preferred_live_unit(pid: LivePid, preferences: UnitPreferences) -> Unit {
     match pid {
         LivePid::CoolantTemperature | LivePid::IntakeAirTemperature => *preferences.temp(),
         LivePid::VehicleSpeed => *preferences.speed(),
@@ -302,7 +302,12 @@ fn preferred_live_unit(pid: LivePid, preferences: UnitPreferences) -> Unit {
 }
 
 // A chart must not silently mix canonical and requested units if conversion fails.
-fn live_display_sample(pid: LivePid, value: f32, unit: Unit, target: Unit) -> Option<Scalar> {
+pub(crate) fn live_display_sample(
+    pid: LivePid,
+    value: f32,
+    unit: Unit,
+    target: Unit,
+) -> Option<Scalar> {
     if pid.requires_verified_ecu_scale() || unit != canonical_live_unit(pid) || !value.is_finite() {
         return None;
     }
@@ -498,9 +503,9 @@ fn chart_number(value: f32, unit: Unit) -> String {
     format!("{value:.1}")
 }
 
-struct ChartPlot {
-    commands: String,
-    ticks: [String; 3],
+pub(crate) struct ChartPlot {
+    pub commands: String,
+    pub ticks: [String; 3],
 }
 
 fn chart_tick_number(value: f64, step: f64) -> String {
@@ -512,17 +517,29 @@ fn chart_tick_number(value: f64, step: f64) -> String {
     }
 }
 
-fn chart_plot(samples: &[LiveHistorySample]) -> Option<ChartPlot> {
-    let first = samples.first()?;
-    let (minimum, maximum) = samples.iter().fold(
-        (f64::from(first.value), f64::from(first.value)),
-        |(minimum, maximum), sample| {
-            (
-                minimum.min(f64::from(sample.value)),
-                maximum.max(f64::from(sample.value)),
-            )
-        },
-    );
+fn chart_plot(samples: &[Option<LiveHistorySample>]) -> Option<ChartPlot> {
+    chart_slots(samples.iter().map(|sample| sample.map(|item| item.value)))
+}
+
+/// Each position is a measurement or an explicit gap. A gap must
+/// start a new subpath, and a point without neighbours still needs a mark.
+pub(crate) fn chart_slots(
+    values: impl ExactSizeIterator<Item = Option<f32>> + Clone,
+) -> Option<ChartPlot> {
+    use std::fmt::Write;
+
+    let count = values.len();
+    let mut measured = values.clone().flatten();
+    let first = f64::from(measured.next()?);
+    if !first.is_finite() {
+        return None;
+    }
+    let (minimum, maximum) = measured.try_fold((first, first), |(low, high), sample| {
+        let value = f64::from(sample);
+        value
+            .is_finite()
+            .then_some((low.min(value), high.max(value)))
+    })?;
     let span = maximum - minimum;
     let padding = if span == 0.0 {
         (minimum.abs() * 0.05).max(0.1)
@@ -542,47 +559,60 @@ fn chart_plot(samples: &[LiveHistorySample]) -> Option<ChartPlot> {
         chart_tick_number(value, step)
     });
     let point = |index: usize, value: f32| {
-        let x = if samples.len() == 1 {
+        let x = if count == 1 {
             50.0
         } else {
-            plot_left + (index as f64 / (samples.len() - 1) as f64) * plot_width
+            plot_left + (index as f64 / (count - 1) as f64) * plot_width
         };
         let y = plot_bottom - ((f64::from(value) - lower) / range) * plot_height;
         (x, y)
     };
 
-    if samples.len() == 1 {
-        let (x, y) = point(0, first.value);
-        let commands = format!(
-            "M {:.2} {:.2} L {:.2} {:.2} M {:.2} {:.2} L {:.2} {:.2}",
-            x - 1.5,
-            y,
-            x + 1.5,
-            y,
-            x,
-            y - 1.5,
-            x,
-            y + 1.5
-        );
-        return Some(ChartPlot { commands, ticks });
-    }
-
     let mut commands = String::new();
-    for (index, sample) in samples.iter().enumerate() {
-        let (x, y) = point(index, sample.value);
-        if index == 0 {
-            commands.push_str(&format!("M {x:.2} {y:.2}"));
-        } else {
-            commands.push_str(&format!(" L {x:.2} {y:.2}"));
+    let mut connected = false;
+    let mut positions = values.enumerate().peekable();
+    while let Some((index, value)) = positions.next() {
+        let Some(value) = value else {
+            connected = false;
+            continue;
+        };
+        let (x, y) = point(index, value);
+        if !commands.is_empty() {
+            commands.push(' ');
         }
+        if connected {
+            write!(commands, "L {x:.2} {y:.2}").ok()?;
+        } else if positions.peek().is_some_and(|(_, next)| next.is_some()) {
+            write!(commands, "M {x:.2} {y:.2}").ok()?;
+        } else {
+            // Neighbouring isolated marks must not touch in a dense series.
+            let half_width = (0.5 * plot_width / count as f64).min(1.5);
+            write!(
+                commands,
+                "M {:.2} {:.2} L {:.2} {:.2} M {:.2} {:.2} L {:.2} {:.2}",
+                x - half_width,
+                y,
+                x + half_width,
+                y,
+                x,
+                y - 1.5,
+                x,
+                y + 1.5,
+            )
+            .ok()?;
+        }
+        connected = true;
     }
     Some(ChartPlot { commands, ticks })
 }
 
 pub(crate) struct LiveChartSeries {
+    pub observed_at: std::time::Instant,
     pub source: String,
     pub sample_count: String,
     pub sample_singular: bool,
+    pub gap_count: usize,
+    pub ends_in_gap: bool,
     pub minimum: String,
     pub maximum: String,
     pub latest: String,
@@ -628,35 +658,47 @@ pub(crate) fn observed_live_chart(
     let target = preferred_live_unit(pid, preferences);
     for series in history.series_for(pid) {
         let mut samples = Vec::new();
-        for sample in series.samples() {
+        for position in series.positions() {
+            let Some(sample) = position else {
+                samples.push(None);
+                continue;
+            };
             let Some(value) = live_display_sample(pid, sample.value, sample.unit, target) else {
                 conversion_failed = true;
                 samples.clear();
                 break;
             };
-            samples.push(LiveHistorySample {
+            samples.push(Some(LiveHistorySample {
                 observed_at: sample.observed_at,
                 value: value.value,
                 unit: value.unit,
-            });
+            }));
         }
-        let Some(latest) = samples.last() else {
+        let Some(latest) = samples.iter().rev().flatten().next() else {
             continue;
         };
-        let (minimum, maximum) = samples.iter().fold(
-            (latest.value, latest.value),
-            |(minimum, maximum), sample| (minimum.min(sample.value), maximum.max(sample.value)),
+        let (minimum, maximum, count) = samples.iter().flatten().fold(
+            (latest.value, latest.value, 0usize),
+            |(minimum, maximum, count), sample| {
+                (
+                    minimum.min(sample.value),
+                    maximum.max(sample.value),
+                    count + 1,
+                )
+            },
         );
         let age = now.saturating_duration_since(latest.observed_at).as_secs();
         let unit = latest.unit.as_str();
-        let count = samples.len();
         let Some(plot) = chart_plot(&samples) else {
             continue;
         };
         chart_series.push(LiveChartSeries {
+            observed_at: latest.observed_at,
             source: source_text(series.source),
             sample_count: count.to_string(),
             sample_singular: count == 1,
+            gap_count: samples.len() - count,
+            ends_in_gap: matches!(samples.last(), Some(None)),
             minimum: chart_number(minimum, latest.unit),
             maximum: chart_number(maximum, latest.unit),
             latest: chart_number(latest.value, latest.unit),
@@ -1945,10 +1987,12 @@ mod tests {
     #[test]
     fn chart_ticks_use_the_padded_plot_transform() {
         let now = std::time::Instant::now();
-        let sample = |value| LiveHistorySample {
-            observed_at: now,
-            value,
-            unit: Unit::RPM,
+        let sample = |value| {
+            Some(LiveHistorySample {
+                observed_at: now,
+                value,
+                unit: Unit::RPM,
+            })
         };
         assert!(chart_plot(&[]).is_none());
         let ordinary = chart_plot(&[sample(0.0), sample(1000.0)]).expect("two samples");
@@ -1971,6 +2015,72 @@ mod tests {
                 .map(|label| label.parse::<f64>().expect("numeric tick"));
             assert!(ticks.iter().all(|value| value.is_finite()));
             assert!(ticks[0] > ticks[1] && ticks[1] > ticks[2]);
+        }
+    }
+
+    #[test]
+    fn live_chart_leaves_a_break_when_one_ecu_skips_requests() {
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let mut history = LiveHistory::default();
+        for (index, second) in [Some(0_u8), None, None, Some(100)].into_iter().enumerate() {
+            let mut read = synthetic_diagnostic_preview();
+            let speed = 10 * (index as u8 + 1);
+            read.readings[0].value.value = f32::from(speed);
+            read.readings[0].payload[2] = speed;
+            if let Some(value) = second {
+                let mut other = read.readings[0].clone();
+                other.source = read.missing_sources.remove(0);
+                other.value.value = f32::from(value);
+                other.payload[2] = value;
+                read.readings.push(other);
+            }
+            history.record(&read, start + Duration::from_secs(index as u64));
+        }
+        let chart = observed_live_chart(
+            &history,
+            Some(LivePid::VehicleSpeed),
+            start + Duration::from_secs(8),
+            UnitPreferences::default(),
+        );
+        assert_eq!(chart.series.len(), 2);
+        let primary = &chart.series[0];
+        assert_eq!(primary.source, "CAN 7E8");
+        assert_eq!(primary.sample_count, "4");
+        assert_eq!(primary.commands.matches("M ").count(), 1);
+        let secondary = &chart.series[1];
+        assert_eq!(secondary.source, "CAN 7E9");
+        assert_eq!(secondary.sample_count, "2");
+        assert_eq!(secondary.minimum, "0.0");
+        assert_eq!(secondary.latest, "100.0");
+        assert_eq!(secondary.age_seconds, "5");
+        assert_eq!(primary.gap_count, 0);
+        assert_eq!(secondary.gap_count, 1);
+        assert!(!secondary.ends_in_gap);
+        assert_eq!(secondary.commands, "M 0.50 91.82 L 3.50 91.82 M 2.00 90.32 L 2.00 93.32 M 96.50 8.18 L 99.50 8.18 M 98.00 6.68 L 98.00 9.68");
+        assert_eq!(
+            secondary.commands.matches("M ").count(),
+            4,
+            "must not connect the two isolated points"
+        );
+    }
+
+    #[test]
+    fn dense_gap_markers_leave_visible_breaks_at_the_history_limit() {
+        let n = 2 * obdium::live_history::MAX_LIVE_HISTORY_SAMPLES_PER_SERIES;
+        let plot = chart_slots((0..n).map(|pos| (pos % 2 == 0).then_some(0.0))).unwrap();
+        let coords: Vec<_> = plot.commands.split_whitespace().collect();
+        assert_eq!(coords.len(), n / 2 * 12);
+        let mut previous_end = 0.0;
+        let (markers, remainder) = coords.as_chunks::<12>();
+        assert!(remainder.is_empty());
+        for point in markers {
+            assert_eq!(point[0], "M");
+            assert_eq!(point[3], "L");
+            let left = point[1].parse::<f32>().unwrap();
+            let right = point[4].parse::<f32>().unwrap();
+            assert!(left > previous_end && right > left);
+            previous_end = right;
         }
     }
 

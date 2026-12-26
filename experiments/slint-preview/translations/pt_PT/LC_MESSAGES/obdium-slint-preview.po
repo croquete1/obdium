@@ -348,8 +348,8 @@ msgstr "A identificação do veículo começa automaticamente após a ligação.
 msgid "After connecting, start vehicle identification manually."
 msgstr "Após a ligação, inicie a identificação do veículo manualmente."
 
-msgid "Vehicle access requires Connect. No continuous polling, automatic retries, ECU writes or database writes."
-msgstr "O acesso ao veículo requer uma ligação. Sem consultas contínuas, novas tentativas automáticas ou escritas na ECU ou na base de dados."
+msgid "Vehicle access requires a connection. No continuous polling, automatic retries or ECU writes. Installing the local catalogue requires confirmation."
+msgstr "O acesso ao veículo requer uma ligação. Sem consultas contínuas, novas tentativas automáticas ou escritas na ECU. A instalação do catálogo local exige confirmação."
 
 msgid "Core: initialized, disconnected"
 msgstr "Núcleo: inicializado, desligado"
@@ -1888,3 +1888,1443 @@ msgstr "As definições de ligação importadas estão indisponíveis. Escolha m
 
 msgid "Apply to selection"
 msgstr "Aplicar à seleção"
+
+msgid "Make"
+msgstr "Marca"
+
+msgid "Model"
+msgstr "Modelo"
+
+msgid "Model year"
+msgstr "Ano do modelo"
+
+msgid "Manufacturer"
+msgstr "Fabricante"
+
+msgid "Body class"
+msgstr "Tipo de carroçaria"
+
+msgid "Trim"
+msgstr "Nível de acabamento"
+
+msgid "Gross vehicle weight rating"
+msgstr "Massa máxima autorizada"
+
+msgid "Seats"
+msgstr "Lugares"
+
+msgid "Seat rows"
+msgstr "Filas de bancos"
+
+msgid "Base price ($)"
+msgstr "Preço base ($)"
+
+msgid "Engine model"
+msgstr "Modelo do motor"
+
+msgid "Engine manufacturer"
+msgstr "Fabricante do motor"
+
+msgid "Cylinders"
+msgstr "Cilindros"
+
+msgid "Displacement (L)"
+msgstr "Cilindrada (L)"
+
+msgid "Fuel type"
+msgstr "Tipo de combustível"
+
+msgid "Fuel delivery"
+msgstr "Alimentação de combustível"
+
+msgid "Drive type"
+msgstr "Tração"
+
+msgid "Transmission"
+msgstr "Caixa de velocidades"
+
+msgid "Transmission speeds"
+msgstr "Número de velocidades"
+
+msgid "Steering position"
+msgstr "Posição do volante"
+
+msgid "Axles"
+msgstr "Eixos"
+
+msgid "Front wheel size (in)"
+msgstr "Diâmetro das jantes dianteiras (pol.)"
+
+msgid "Rear wheel size (in)"
+msgstr "Diâmetro das jantes traseiras (pol.)"
+
+msgid "Top speed (mph)"
+msgstr "Velocidade máxima (mph)"
+
+msgid "Brake system"
+msgstr "Sistema de travagem"
+
+msgid "Anti-lock brakes (ABS)"
+msgstr "Sistema antibloqueio de travões (ABS)"
+
+msgid "Traction control"
+msgstr "Controlo de tração"
+
+msgid "Dynamic brake support"
+msgstr "Assistência dinâmica à travagem"
+
+msgid "Front airbags"
+msgstr "Airbags frontais"
+
+msgid "Side airbags"
+msgstr "Airbags laterais"
+
+msgid "Curtain airbags"
+msgstr "Airbags de cortina"
+
+msgid "Knee airbags"
+msgstr "Airbags de joelhos"
+
+msgid "Automatic crash notification"
+msgstr "Aviso automático de acidente"
+
+msgid "Reversing camera"
+msgstr "Câmara de marcha-atrás"
+
+msgid "Daytime running lights"
+msgstr "Luzes diurnas"
+
+msgid "Semi-automatic headlamp switching"
+msgstr "Comutação semiautomática dos faróis"
+
+msgid "Automatic window reversal"
+msgstr "Proteção antientalamento dos vidros"
+
+msgid "Keyless ignition"
+msgstr "Ignição sem chave"
+
+msgid "Plant country"
+msgstr "País de fabrico"
+
+msgid "Plant state or region"
+msgstr "Estado ou região de fabrico"
+
+msgid "Plant city"
+msgstr "Cidade de fabrico"
+
+msgid "Check the VIN format before searching."
+msgstr "Verifique o formato do VIN antes de consultar o catálogo."
+
+msgid "Verifying the local catalogue and looking up the VIN…"
+msgstr "A verificar o catálogo local e a consultar o VIN…"
+
+msgid "The catalogue is not installed. Extract the bundled copy to your local profile? This requires at least {} bytes of free space. Existing files will be kept."
+msgstr "O catálogo não está instalado. Pretende extrair a cópia incluída para o seu perfil local? São necessários pelo menos {} bytes livres. Os ficheiros existentes serão preservados."
+
+msgid "Installing and verifying the local catalogue…"
+msgstr "A instalar e a verificar o catálogo local…"
+
+msgid "Cancellation requested. Waiting for the operation to finish…"
+msgstr "Cancelamento pedido. A aguardar o fim da operação…"
+
+msgid "Catalogue operation cancelled."
+msgstr "Operação do catálogo cancelada."
+
+msgid "Local catalogue installed. Choose Look up VIN to search."
+msgstr "Catálogo local instalado. Selecione Consultar VIN para pesquisar."
+
+msgid "Catalogue details for the entered VIN."
+msgstr "Dados do catálogo para o VIN introduzido."
+
+msgid "Partial catalogue results. Check the status of each field."
+msgstr "Resultados parciais do catálogo. Consulte o estado de cada campo."
+
+msgid "No matching data in this catalogue."
+msgstr "Este catálogo não contém dados correspondentes."
+
+msgid "The catalogue is in use. Try again after the other operation finishes."
+msgstr "O catálogo está a ser utilizado. Tente novamente quando a outra operação terminar."
+
+msgid "The catalogue files could not be opened safely. They have been left in place."
+msgstr "Não foi possível abrir os ficheiros do catálogo em segurança. Os ficheiros foram preservados."
+
+msgid "The local database does not match the bundled catalogue. The database has been preserved."
+msgstr "A base de dados local não corresponde ao catálogo incluído. A base de dados foi preservada."
+
+msgid "Unable to read the local catalogue. Check access to the data folder."
+msgstr "Não foi possível ler o catálogo local. Verifique o acesso à pasta de dados."
+
+msgid "Not enough space to install the local catalogue. Check your storage quota and free space."
+msgstr "Espaço insuficiente para instalar o catálogo local. Verifique a sua quota de armazenamento e o espaço livre."
+
+msgid "Unable to check available space. Installation did not start."
+msgstr "Não foi possível verificar o espaço disponível. A instalação não foi iniciada."
+
+msgid "Existing catalogue files were found. Nothing was replaced."
+msgstr "Foram encontrados ficheiros do catálogo. Nenhum foi substituído."
+
+msgid "The bundled catalogue failed verification. Check your application installation."
+msgstr "O catálogo incluído não passou na verificação. Verifique a instalação da aplicação."
+
+msgid "Unable to install the catalogue. Check the application files and access to the data folder."
+msgstr "Não foi possível instalar o catálogo. Verifique os ficheiros da aplicação e o acesso à pasta de dados."
+
+msgid "The operation stopped unexpectedly. Look up the VIN again to check the catalogue."
+msgstr "A operação foi interrompida de forma inesperada. Volte a consultar o VIN para verificar o catálogo."
+
+msgid "Multiple possible values"
+msgstr "Vários valores possíveis"
+
+msgid "Invalid catalogue value"
+msgstr "Valor inválido no catálogo"
+
+msgid "Unsupported field"
+msgstr "Campo não suportado"
+
+msgid "Could not read this field"
+msgstr "Não foi possível ler este campo"
+
+msgid "Vehicle and body"
+msgstr "Veículo e carroçaria"
+
+msgid "Engine and fuel"
+msgstr "Motor e combustível"
+
+msgid "Transmission and wheels"
+msgstr "Transmissão e rodas"
+
+msgid "Brakes and airbags"
+msgstr "Travões e airbags"
+
+msgid "Equipment"
+msgstr "Equipamento"
+
+msgid "Assembly plant"
+msgstr "Fábrica de montagem"
+
+msgid "Standard"
+msgstr "De série"
+
+msgid "Not Available"
+msgstr "Não disponível"
+
+msgid "Optional"
+msgstr "Opcional"
+
+msgid "Local vPIC catalogue"
+msgstr "Catálogo vPIC local"
+
+msgid "Only the manually entered VIN is used. It stays on this device."
+msgstr "Apenas é utilizado o VIN introduzido manualmente. O VIN permanece neste dispositivo."
+
+msgid "Bundled NHTSA vPIC data (SHA-256 {}…). Coverage varies by market, particularly outside the US. Catalogue data cannot confirm the equipment fitted to a vehicle."
+msgstr "Dados da NHTSA vPIC incluídos na aplicação (SHA-256 {}…). A cobertura varia consoante o mercado, sobretudo fora dos EUA. Os dados do catálogo não confirmam o equipamento instalado no veículo."
+
+msgid "Synthetic catalogue example"
+msgstr "Exemplo de catálogo com dados simulados"
+
+msgid "Look up VIN"
+msgstr "Consultar VIN"
+
+msgid "Cancel operation"
+msgstr "Cancelar operação"
+
+msgid "Do not install"
+msgstr "Não instalar"
+
+msgid "Confirm installation"
+msgstr "Confirmar instalação"
+
+msgid "Catalogue section"
+msgstr "Secção do catálogo"
+
+msgid "Show original catalogue values"
+msgstr "Mostrar valores originais do catálogo"
+
+msgid "Diesel"
+msgstr "Gasóleo"
+
+msgid "Electric"
+msgstr "Elétrico"
+
+msgid "Gasoline"
+msgstr "Gasolina"
+
+msgid "Compressed Natural Gas (CNG)"
+msgstr "Gás natural comprimido (GNC)"
+
+msgid "Liquefied Natural Gas (LNG)"
+msgstr "Gás natural liquefeito (GNL)"
+
+msgid "Compressed Hydrogen/Hydrogen"
+msgstr "Hidrogénio comprimido ou hidrogénio"
+
+msgid "Liquefied Petroleum Gas (propane or LPG)"
+msgstr "Gás de petróleo liquefeito (propano ou GPL)"
+
+msgid "Ethanol (E85)"
+msgstr "Etanol (E85)"
+
+msgid "Neat Ethanol (E100)"
+msgstr "Etanol puro (E100)"
+
+msgid "Methanol (M85)"
+msgstr "Metanol (M85)"
+
+msgid "Neat Methanol (M100)"
+msgstr "Metanol puro (M100)"
+
+msgid "Flexible Fuel Vehicle (FFV)"
+msgstr "Veículo multicombustível (FFV)"
+
+msgid "Natural Gas"
+msgstr "Gás natural"
+
+msgid "Fuel Cell"
+msgstr "Pilha de combustível"
+
+msgid "Stoichiometric Gasoline Direct Injection (SGDI)"
+msgstr "Injeção direta de gasolina com mistura estequiométrica (SGDI)"
+
+msgid "Lean-Burn Gasoline Direct Injection (LBGDI)"
+msgstr "Injeção direta de gasolina com mistura pobre (LBGDI)"
+
+msgid "Multipoint Fuel Injection (MPFI)"
+msgstr "Injeção multiponto (MPFI)"
+
+msgid "Sequential Fuel Injection (SFI)"
+msgstr "Injeção sequencial (SFI)"
+
+msgid "Throttle Body Fuel Injection (TBI)"
+msgstr "Injeção no corpo da borboleta (TBI)"
+
+msgid "Common Rail Direct Injection Diesel (CRDI)"
+msgstr "Injeção direta de gasóleo com rampa comum (CRDI)"
+
+msgid "Unit Injector Direct Injection Diesel (UDI)"
+msgstr "Injeção direta de gasóleo com injetor-bomba (UDI)"
+
+msgid "Compression Ignition"
+msgstr "Ignição por compressão"
+
+msgid "Transistor Controlled Ignition (TCI)"
+msgstr "Ignição transistorizada (TCI)"
+
+msgid "Manual/Standard"
+msgstr "Manual"
+
+msgid "Electronic Continuously Variable (e-CVT)"
+msgstr "Variação contínua eletrónica (e-CVT)"
+
+msgid "Continuously Variable Transmission (CVT)"
+msgstr "Variação contínua (CVT)"
+
+msgid "Automated Manual Transmission (AMT)"
+msgstr "Manual robotizada (AMT)"
+
+msgid "Motorcycle - Shaft Drive"
+msgstr "Motociclo com transmissão por veio"
+
+msgid "Motorcycle - Chain Drive"
+msgstr "Motociclo com transmissão por corrente"
+
+msgid "Motorcycle - Shaft Drive Off-Road"
+msgstr "Motociclo todo-o-terreno com transmissão por veio"
+
+msgid "Motorcycle - CVT Belt Drive"
+msgstr "Motociclo com transmissão por correia (CVT)"
+
+msgid "Motorcycle - Chain Drive Off-Road"
+msgstr "Motociclo todo-o-terreno com transmissão por corrente"
+
+msgid "Dual-Clutch Transmission (DCT)"
+msgstr "Dupla embraiagem (DCT)"
+
+msgid "Left-Hand Drive (LHD)"
+msgstr "Volante à esquerda (LHD)"
+
+msgid "Right-Hand Drive (RHD)"
+msgstr "Volante à direita (RHD)"
+
+msgid "Air"
+msgstr "Pneumático"
+
+msgid "Hydraulic"
+msgstr "Hidráulico"
+
+msgid "Air and Hydraulic"
+msgstr "Pneumático e hidráulico"
+
+msgid "Mechanical"
+msgstr "Mecânico"
+
+msgid "FWD/Front-Wheel Drive"
+msgstr "Tração dianteira (FWD)"
+
+msgid "4WD/4-Wheel Drive/4x4"
+msgstr "Tração às quatro rodas (4WD/4x4)"
+
+msgid "AWD/All-Wheel Drive"
+msgstr "Tração integral (AWD)"
+
+msgid "RWD/Rear-Wheel Drive"
+msgstr "Tração traseira (RWD)"
+
+msgid "Other"
+msgstr "Outro tipo"
+
+msgid "Driver Seat Only"
+msgstr "Apenas no lugar do condutor"
+
+msgid "Passenger Seat Only"
+msgstr "Apenas no lugar do passageiro"
+
+msgid "1st Row (Driver and Passenger)"
+msgstr "1.ª fila (condutor e passageiro)"
+
+msgid "1st and 2nd Rows"
+msgstr "1.ª e 2.ª filas"
+
+msgid "1st and 2nd and 3rd Rows"
+msgstr "1.ª, 2.ª e 3.ª filas"
+
+msgid "All Rows"
+msgstr "Todas as filas"
+
+msgid "Automatic transmission"
+msgstr "Caixa automática"
+
+msgid "Class 1: 6,000 lb or less (2,722 kg or less)"
+msgstr "Classe 1 · 6 000 lb ou menos (2 722 kg ou menos)"
+
+msgid "Class 2: 6,001 - 10,000 lb (2,722 - 4,536 kg)"
+msgstr "Classe 2 · 6 001 a 10 000 lb (2 722 a 4 536 kg)"
+
+msgid "Class 3: 10,001 - 14,000 lb (4,536 - 6,350 kg)"
+msgstr "Classe 3 · 10 001 a 14 000 lb (4 536 a 6 350 kg)"
+
+msgid "Class 4: 14,001 - 16,000 lb (6,350 - 7,258 kg)"
+msgstr "Classe 4 · 14 001 a 16 000 lb (6 350 a 7 258 kg)"
+
+msgid "Class 5: 16,001 - 19,500 lb (7,258 - 8,845 kg)"
+msgstr "Classe 5 · 16 001 a 19 500 lb (7 258 a 8 845 kg)"
+
+msgid "Class 6: 19,501 - 26,000 lb (8,845 - 11,794 kg)"
+msgstr "Classe 6 · 19 501 a 26 000 lb (8 845 a 11 794 kg)"
+
+msgid "Class 7: 26,001 - 33,000 lb (11,794 - 14,969 kg)"
+msgstr "Classe 7 · 26 001 a 33 000 lb (11 794 a 14 969 kg)"
+
+msgid "Class 8: 33,001 lb and above (14,969 kg and above)"
+msgstr "Classe 8 · 33 001 lb ou mais (14 969 kg ou mais)"
+
+msgid "Class 1A: 3,000 lb or less (1,360 kg or less)"
+msgstr "Classe 1A · 3 000 lb ou menos (1 360 kg ou menos)"
+
+msgid "Class 1B: 3,001 - 4,000 lb (1,360 - 1,814 kg)"
+msgstr "Classe 1B · 3 001 a 4 000 lb (1 360 a 1 814 kg)"
+
+msgid "Class 1C: 4,001 - 5,000 lb (1,814 - 2,268 kg)"
+msgstr "Classe 1C · 4 001 a 5 000 lb (1 814 a 2 268 kg)"
+
+msgid "Class 1D: 5,001 - 6,000 lb (2,268 - 2,722 kg)"
+msgstr "Classe 1D · 5 001 a 6 000 lb (2 268 a 2 722 kg)"
+
+msgid "Class 2E: 6,001 - 7,000 lb (2,722 - 3,175 kg)"
+msgstr "Classe 2E · 6 001 a 7 000 lb (2 722 a 3 175 kg)"
+
+msgid "Class 2F: 7,001 - 8,000 lb (3,175 - 3,629 kg)"
+msgstr "Classe 2F · 7 001 a 8 000 lb (3 175 a 3 629 kg)"
+
+msgid "Class 2G: 8,001 - 9,000 lb (3,629 - 4,082 kg)"
+msgstr "Classe 2G · 8 001 a 9 000 lb (3 629 a 4 082 kg)"
+
+msgid "Class 2H: 9,001 - 10,000 lb (4,082 - 4,536 kg)"
+msgstr "Classe 2H · 9 001 a 10 000 lb (4 082 a 4 536 kg)"
+
+msgid "Convertible/Cabriolet"
+msgstr "Descapotável ou cabriolé"
+
+msgid "Minivan"
+msgstr "Monovolume"
+
+msgid "Coupe"
+msgstr "Coupé"
+
+msgid "Low Speed Vehicle (LSV) / Neighborhood Electric Vehicle (NEV)"
+msgstr "Veículo de baixa velocidade (LSV) ou veículo elétrico de proximidade (NEV)"
+
+msgid "Hatchback/Liftback/Notchback"
+msgstr "Hatchback, liftback ou notchback"
+
+msgid "Motorcycle - Standard"
+msgstr "Motociclo convencional"
+
+msgid "Sport Utility Vehicle (SUV)/Multi-Purpose Vehicle (MPV)"
+msgstr "Veículo utilitário desportivo (SUV) ou polivalente (MPV)"
+
+msgid "Crossover Utility Vehicle (CUV)"
+msgstr "Veículo utilitário crossover (CUV)"
+
+msgid "Van"
+msgstr "Furgão"
+
+msgid "Roadster"
+msgstr "Roadster"
+
+msgid "Truck"
+msgstr "Camião"
+
+msgid "Motorcycle - Scooter"
+msgstr "Motociclo do tipo scooter"
+
+msgid "Sedan/Saloon"
+msgstr "Berlina"
+
+msgid "Wagon"
+msgstr "Carrinha familiar"
+
+msgid "Bus"
+msgstr "Autocarro"
+
+msgid "Pickup"
+msgstr "Pick-up"
+
+msgid "Trailer"
+msgstr "Reboque"
+
+msgid "Incomplete - Cutaway"
+msgstr "Veículo incompleto com cabina aberta atrás (cutaway)"
+
+msgid "Incomplete - Chassis Cab (Single Cab)"
+msgstr "Veículo incompleto com chassis e cabina simples"
+
+msgid "Incomplete - Glider"
+msgstr "Veículo incompleto do tipo glider"
+
+msgid "Incomplete"
+msgstr "Veículo incompleto"
+
+msgid "Truck-Tractor"
+msgstr "Trator de semirreboque"
+
+msgid "Incomplete - Stripped Chassis"
+msgstr "Veículo incompleto com chassis nu"
+
+msgid "Streetcar / Trolley"
+msgstr "Elétrico ou trólei"
+
+msgid "Off-road Vehicle - All Terrain Vehicle (ATV) (Motorcycle-style)"
+msgstr "Veículo todo-o-terreno (ATV) do tipo motociclo"
+
+msgid "Incomplete - Chassis Cab (Double Cab)"
+msgstr "Veículo incompleto com chassis e cabina dupla"
+
+msgid "Incomplete - School Bus Chassis"
+msgstr "Veículo incompleto com chassis de autocarro escolar"
+
+msgid "Incomplete - Commercial Bus Chassis"
+msgstr "Veículo incompleto com chassis de autocarro comercial"
+
+msgid "Bus - School Bus"
+msgstr "Autocarro escolar"
+
+msgid "Incomplete - Chassis Cab (Number of Cab Unknown)"
+msgstr "Veículo incompleto com chassis e cabina de configuração desconhecida"
+
+msgid "Incomplete - Transit Bus Chassis"
+msgstr "Veículo incompleto com chassis de autocarro urbano"
+
+msgid "Incomplete - Motor Coach Chassis"
+msgstr "Veículo incompleto com chassis de autocarro de turismo"
+
+msgid "Incomplete - Shuttle Bus Chassis"
+msgstr "Veículo incompleto com chassis de autocarro de ligação"
+
+msgid "Incomplete - Motor Home Chassis"
+msgstr "Veículo incompleto com chassis de autocaravana"
+
+msgid "Motorcycle - Sport"
+msgstr "Motociclo desportivo"
+
+msgid "Motorcycle - Touring / Sport Touring"
+msgstr "Motociclo de turismo ou turismo desportivo"
+
+msgid "Motorcycle - Cruiser"
+msgstr "Motociclo do tipo cruiser"
+
+msgid "Motorcycle - Three-Wheeled Motorcycle (2 Rear Wheels)"
+msgstr "Motociclo de três rodas com duas rodas traseiras"
+
+msgid "Off-road Vehicle - Dirt Bike / Off-Road"
+msgstr "Motociclo todo-o-terreno"
+
+msgid "Motorcycle - Dual Sport / Adventure / Supermoto / On/Off-road"
+msgstr "Motociclo de utilização mista, aventura ou supermoto"
+
+msgid "Off-road Vehicle - Enduro (Off-road long distance racing)"
+msgstr "Veículo todo-o-terreno de enduro (provas de longa distância)"
+
+msgid "Motorcycle - Small / Minibike"
+msgstr "Motociclo pequeno ou minimoto"
+
+msgid "Off-road Vehicle - Go Kart"
+msgstr "Kart todo-o-terreno"
+
+msgid "Motorcycle - Side Car"
+msgstr "Motociclo com carro lateral"
+
+msgid "Motorcycle - Custom"
+msgstr "Motociclo do tipo custom"
+
+msgid "Cargo Van"
+msgstr "Furgão de mercadorias"
+
+msgid "Off-road Vehicle - Snowmobile"
+msgstr "Mota de neve"
+
+msgid "Motorcycle - Street"
+msgstr "Motociclo de estrada"
+
+msgid "Motorcycle - Enclosed Three Wheeled or Enclosed Autocycle [1 Rear Wheel]"
+msgstr "Motociclo de três rodas ou autociclo fechado com uma roda traseira"
+
+msgid "Motorcycle - Unenclosed Three Wheeled or Open Autocycle [1 Rear Wheel]"
+msgstr "Motociclo de três rodas ou autociclo aberto com uma roda traseira"
+
+msgid "Motorcycle - Moped"
+msgstr "Ciclomotor"
+
+msgid "Off-road Vehicle - Multipurpose Off-Highway Utility Vehicle [MOHUV] or Recreational Off-Highway Vehicle [ROV]"
+msgstr "Veículo utilitário polivalente todo-o-terreno (MOHUV) ou veículo recreativo todo-o-terreno (ROV)"
+
+msgid "Incomplete - Bus Chassis"
+msgstr "Veículo incompleto com chassis de autocarro"
+
+msgid "Motorhome"
+msgstr "Autocaravana"
+
+msgid "Motorcycle - Cross Country"
+msgstr "Motociclo de corta-mato"
+
+msgid "Motorcycle - Underbone"
+msgstr "Motociclo com quadro rebaixado (underbone)"
+
+msgid "Step Van / Walk-in Van"
+msgstr "Furgão de distribuição com acesso a pé ao compartimento de carga"
+
+msgid "Incomplete - Commercial Chassis"
+msgstr "Veículo incompleto com chassis comercial"
+
+msgid "Off-road Vehicle - Motocross (Off-road short distance, closed track racing)"
+msgstr "Veículo de motocrosse (provas curtas em circuito fechado)"
+
+msgid "Motorcycle - Competition"
+msgstr "Motociclo de competição"
+
+msgid "Incomplete - Trailer Chassis"
+msgstr "Veículo incompleto com chassis de reboque"
+
+msgid "Limousine"
+msgstr "Limusina"
+
+msgid "Sport Utility Truck (SUT)"
+msgstr "Camião utilitário desportivo (SUT)"
+
+msgid "Off-road Vehicle - Golf Cart"
+msgstr "Carrinho de golfe todo-o-terreno"
+
+msgid "Motorcycle - Unknown Body Class"
+msgstr "Motociclo de tipo de carroçaria desconhecido"
+
+msgid "Off-road Vehicle - Farm Equipment"
+msgstr "Equipamento agrícola todo-o-terreno"
+
+msgid "Off-road Vehicle - Construction Equipment"
+msgstr "Equipamento de construção todo-o-terreno"
+
+msgid "Ambulance"
+msgstr "Ambulância"
+
+msgid "Street Sweeper"
+msgstr "Varredora de ruas"
+
+msgid "Fire Apparatus"
+msgstr "Veículo de combate a incêndios"
+
+msgid "Motorcycle - Three Wheeled, Unknown Enclosure or Autocycle, Unknown Enclosure"
+msgstr "Motociclo de três rodas ou autociclo sem indicação de carroçaria aberta ou fechada"
+
+msgid "AFGHANISTAN"
+msgstr "Afeganistão"
+
+msgid "ALBANIA"
+msgstr "Albânia"
+
+msgid "ALGERIA"
+msgstr "Argélia"
+
+msgid "ANDORRA"
+msgstr "Andorra"
+
+msgid "ANGOLA"
+msgstr "Angola"
+
+msgid "ANTIGUA AND  BARBUDA"
+msgstr "Antígua e Barbuda"
+
+msgid "ARGENTINA"
+msgstr "Argentina"
+
+msgid "ARMENIA"
+msgstr "Arménia"
+
+msgid "AUSTRALIA"
+msgstr "Austrália"
+
+msgid "AUSTRIA"
+msgstr "Áustria"
+
+msgid "AZERBAIJAN"
+msgstr "Azerbaijão"
+
+msgid "BAHAMAS"
+msgstr "Baamas"
+
+msgid "BAHRAIN"
+msgstr "Barém"
+
+msgid "BANGLADESH"
+msgstr "Bangladeche"
+
+msgid "BARBADOS"
+msgstr "Barbados"
+
+msgid "BELARUS"
+msgstr "Bielorrússia"
+
+msgid "BELGIUM"
+msgstr "Bélgica"
+
+msgid "BELIZE"
+msgstr "Belize"
+
+msgid "BENIN"
+msgstr "Benim"
+
+msgid "BHUTAN"
+msgstr "Butão"
+
+msgid "BOLIVIA"
+msgstr "Bolívia"
+
+msgid "BOSNIA AND HERZEGOVINA"
+msgstr "Bósnia e Herzegovina"
+
+msgid "BOTSWANA"
+msgstr "Botsuana"
+
+msgid "BRAZIL"
+msgstr "Brasil"
+
+msgid "BRUNEI"
+msgstr "Brunei"
+
+msgid "BULGARIA"
+msgstr "Bulgária"
+
+msgid "BURKINA FASO"
+msgstr "Burquina Faso"
+
+msgid "BURUNDI"
+msgstr "Burúndi"
+
+msgid "CABO VERDE"
+msgstr "Cabo Verde"
+
+msgid "CAMBODIA"
+msgstr "Camboja"
+
+msgid "CAMEROON"
+msgstr "Camarões"
+
+msgid "CANADA"
+msgstr "Canadá"
+
+msgid "CENTRAL  AFRICAN REPUBLIC"
+msgstr "República Centro-Africana"
+
+msgid "CHAD"
+msgstr "Chade"
+
+msgid "CHILE"
+msgstr "Chile"
+
+msgid "CHINA"
+msgstr "China"
+
+msgid "COLOMBIA"
+msgstr "Colômbia"
+
+msgid "COMOROS"
+msgstr "Comores"
+
+msgid "CONGO (BRAZZAVILLE)"
+msgstr "Congo (Brazzaville)"
+
+msgid "CONGO (KINSHASA)"
+msgstr "Congo (Quinxassa)"
+
+msgid "COSTA RICA"
+msgstr "Costa Rica"
+
+msgid "CROATIA"
+msgstr "Croácia"
+
+msgid "CUBA"
+msgstr "Cuba"
+
+msgid "CYPRUS"
+msgstr "Chipre"
+
+msgid "CZECH REPUBLIC"
+msgstr "República Checa"
+
+msgid "CÔTE D'IVOIRE"
+msgstr "Costa do Marfim"
+
+msgid "DENMARK"
+msgstr "Dinamarca"
+
+msgid "DJIBOUTI"
+msgstr "Jibuti"
+
+msgid "DOMINICA"
+msgstr "Domínica"
+
+msgid "DOMINICAN REPUBLIC"
+msgstr "República Dominicana"
+
+msgid "ECUADOR"
+msgstr "Equador"
+
+msgid "EGYPT"
+msgstr "Egito"
+
+msgid "EL SALVADOR"
+msgstr "Salvador"
+
+msgid "ENGLAND"
+msgstr "Inglaterra"
+
+msgid "EQUATORIAL GUINEA"
+msgstr "Guiné Equatorial"
+
+msgid "ERITREA"
+msgstr "Eritreia"
+
+msgid "ESTONIA"
+msgstr "Estónia"
+
+msgid "ESWATINI"
+msgstr "Essuatíni"
+
+msgid "ETHIOPIA"
+msgstr "Etiópia"
+
+msgid "FEDERATED STATES OF MICRONESIA"
+msgstr "Estados Federados da Micronésia"
+
+msgid "FIJI"
+msgstr "Fiji"
+
+msgid "FINLAND"
+msgstr "Finlândia"
+
+msgid "FRANCE"
+msgstr "França"
+
+msgid "GABON"
+msgstr "Gabão"
+
+msgid "GAMBIA"
+msgstr "Gâmbia"
+
+msgid "GEORGIA"
+msgstr "Geórgia"
+
+msgid "GERMANY"
+msgstr "Alemanha"
+
+msgid "GHANA"
+msgstr "Gana"
+
+msgid "GREECE"
+msgstr "Grécia"
+
+msgid "GRENADA"
+msgstr "Granada"
+
+msgid "GUATEMALA"
+msgstr "Guatemala"
+
+msgid "GUINEA-BISSAU"
+msgstr "Guiné-Bissau"
+
+msgid "GUYANA"
+msgstr "Guiana"
+
+msgid "HAITI"
+msgstr "Haiti"
+
+msgid "HONDURAS"
+msgstr "Honduras"
+
+msgid "HONG KONG"
+msgstr "Hong Kong"
+
+msgid "HUNGARY"
+msgstr "Hungria"
+
+msgid "ICELAND"
+msgstr "Islândia"
+
+msgid "INDIA"
+msgstr "Índia"
+
+msgid "INDONESIA"
+msgstr "Indonésia"
+
+msgid "IRAN"
+msgstr "Irão"
+
+msgid "IRAQ"
+msgstr "Iraque"
+
+msgid "IRELAND"
+msgstr "Irlanda"
+
+msgid "ISRAEL"
+msgstr "Israel"
+
+msgid "ITALY"
+msgstr "Itália"
+
+msgid "JAMAICA"
+msgstr "Jamaica"
+
+msgid "JAPAN"
+msgstr "Japão"
+
+msgid "JORDAN"
+msgstr "Jordânia"
+
+msgid "KAZAKHSTAN"
+msgstr "Cazaquistão"
+
+msgid "KENYA"
+msgstr "Quénia"
+
+msgid "KIRIBATI"
+msgstr "Quiribáti"
+
+msgid "KOSOVO"
+msgstr "Kosovo"
+
+msgid "KUWAIT"
+msgstr "Koweit"
+
+msgid "KYRGYZSTAN"
+msgstr "Quirguistão"
+
+msgid "LAOS"
+msgstr "Laos"
+
+msgid "LATVIA"
+msgstr "Letónia"
+
+msgid "LEBANON"
+msgstr "Líbano"
+
+msgid "LESOTHO"
+msgstr "Lesoto"
+
+msgid "LIBERIA"
+msgstr "Libéria"
+
+msgid "LIBYA"
+msgstr "Líbia"
+
+msgid "LIECHTENSTEIN"
+msgstr "Listenstaine"
+
+msgid "LITHUANIA"
+msgstr "Lituânia"
+
+msgid "LUXEMBOURG"
+msgstr "Luxemburgo"
+
+msgid "MADAGASCAR"
+msgstr "Madagáscar"
+
+msgid "MALAWI"
+msgstr "Maláui"
+
+msgid "MALAYSIA"
+msgstr "Malásia"
+
+msgid "MALDIVES"
+msgstr "Maldivas"
+
+msgid "MALI"
+msgstr "Mali"
+
+msgid "MALTA"
+msgstr "Malta"
+
+msgid "MARSHALL ISLANDS"
+msgstr "Ilhas Marshall"
+
+msgid "MAURITANIA"
+msgstr "Mauritânia"
+
+msgid "MAURITIUS"
+msgstr "Maurícia"
+
+msgid "MEXICO"
+msgstr "México"
+
+msgid "MOLDOVA"
+msgstr "Moldávia"
+
+msgid "MONACO"
+msgstr "Mónaco"
+
+msgid "MONGOLIA"
+msgstr "Mongólia"
+
+msgid "MONTENEGRO"
+msgstr "Montenegro"
+
+msgid "MOROCCO"
+msgstr "Marrocos"
+
+msgid "MOZAMBIQUE"
+msgstr "Moçambique"
+
+msgid "MYANMAR (BURMA)"
+msgstr "Mianmar (Birmânia)"
+
+msgid "NAMIBIA"
+msgstr "Namíbia"
+
+msgid "NAURU"
+msgstr "Nauru"
+
+msgid "NEPAL"
+msgstr "Nepal"
+
+msgid "NETHERLANDS"
+msgstr "Países Baixos"
+
+msgid "NEW ZEALAND"
+msgstr "Nova Zelândia"
+
+msgid "NICARAGUA"
+msgstr "Nicarágua"
+
+msgid "NIGER"
+msgstr "Níger"
+
+msgid "NIGERIA"
+msgstr "Nigéria"
+
+msgid "NORTH KOREA"
+msgstr "Coreia do Norte"
+
+msgid "NORTH MACEDONIA"
+msgstr "Macedónia do Norte"
+
+msgid "NORWAY"
+msgstr "Noruega"
+
+msgid "OMAN"
+msgstr "Omã"
+
+msgid "PAKISTAN"
+msgstr "Paquistão"
+
+msgid "PALAU"
+msgstr "Palau"
+
+msgid "PALESTINE"
+msgstr "Palestina"
+
+msgid "PANAMA"
+msgstr "Panamá"
+
+msgid "PAPUA NEW GUINEA"
+msgstr "Papua-Nova Guiné"
+
+msgid "PARAGUAY"
+msgstr "Paraguai"
+
+msgid "PERU"
+msgstr "Peru"
+
+msgid "PHILIPPINES"
+msgstr "Filipinas"
+
+msgid "POLAND"
+msgstr "Polónia"
+
+msgid "PORTUGAL"
+msgstr "Portugal"
+
+msgid "PUERTO RICO"
+msgstr "Porto Rico"
+
+msgid "QATAR"
+msgstr "Catar"
+
+msgid "ROMANIA"
+msgstr "Roménia"
+
+msgid "RUSSIA"
+msgstr "Rússia"
+
+msgid "RWANDA"
+msgstr "Ruanda"
+
+msgid "SAINT KITTS AND NEVIS"
+msgstr "São Cristóvão e Neves"
+
+msgid "SAINT LUCIA"
+msgstr "Santa Lúcia"
+
+msgid "SAINT VINCENT AND  THE GRENADINES"
+msgstr "São Vicente e Granadinas"
+
+msgid "SAMOA"
+msgstr "Samoa"
+
+msgid "SAN MARINO"
+msgstr "São Marinho"
+
+msgid "SAO TOME AND PRINCIPE"
+msgstr "São Tomé e Príncipe"
+
+msgid "SAUDI ARABIA"
+msgstr "Arábia Saudita"
+
+msgid "SENEGAL"
+msgstr "Senegal"
+
+msgid "SERBIA"
+msgstr "Sérvia"
+
+msgid "SEYCHELLES"
+msgstr "Seicheles"
+
+msgid "SIERRA LEONE"
+msgstr "Serra Leoa"
+
+msgid "SINGAPORE"
+msgstr "Singapura"
+
+msgid "SLOVAKIA"
+msgstr "Eslováquia"
+
+msgid "SLOVENIA"
+msgstr "Eslovénia"
+
+msgid "SOLOMON ISLANDS"
+msgstr "Ilhas Salomão"
+
+msgid "SOMALIA"
+msgstr "Somália"
+
+msgid "SOUTH AFRICA"
+msgstr "África do Sul"
+
+msgid "SOUTH KOREA"
+msgstr "Coreia do Sul"
+
+msgid "SOUTH SUDAN"
+msgstr "Sudão do Sul"
+
+msgid "SPAIN"
+msgstr "Espanha"
+
+msgid "SRI LANKA"
+msgstr "Sri Lanca"
+
+msgid "SUDAN"
+msgstr "Sudão"
+
+msgid "SURINAME"
+msgstr "Suriname"
+
+msgid "SWEDEN"
+msgstr "Suécia"
+
+msgid "SWITZERLAND"
+msgstr "Suíça"
+
+msgid "SYRIA"
+msgstr "Síria"
+
+msgid "TAIWAN"
+msgstr "Taiwan"
+
+msgid "TAJIKISTAN"
+msgstr "Tajiquistão"
+
+msgid "TANZANIA"
+msgstr "Tanzânia"
+
+msgid "THAILAND"
+msgstr "Tailândia"
+
+msgid "TIMOR-LESTE"
+msgstr "Timor-Leste"
+
+msgid "TOGO"
+msgstr "Togo"
+
+msgid "TONGA"
+msgstr "Tonga"
+
+msgid "TRINIDAD AND TOBAGO"
+msgstr "Trindade e Tobago"
+
+msgid "TUNISIA"
+msgstr "Tunísia"
+
+msgid "TURKEY"
+msgstr "Turquia"
+
+msgid "TURKMENISTAN"
+msgstr "Turquemenistão"
+
+msgid "TUVALU"
+msgstr "Tuvalu"
+
+msgid "UGANDA"
+msgstr "Uganda"
+
+msgid "UKRAINE"
+msgstr "Ucrânia"
+
+msgid "UNITED ARAB EMIRATES"
+msgstr "Emirados Árabes Unidos"
+
+msgid "UNITED KINGDOM (UK)"
+msgstr "Reino Unido (UK)"
+
+msgid "UNITED STATES (USA)"
+msgstr "Estados Unidos (EUA)"
+
+msgid "URUGUAY"
+msgstr "Uruguai"
+
+msgid "UZBEKISTAN"
+msgstr "Usbequistão"
+
+msgid "VANUATU"
+msgstr "Vanuatu"
+
+msgid "VATICAN CITY (HOLY SEE)"
+msgstr "Cidade do Vaticano (Santa Sé)"
+
+msgid "VENEZUELA"
+msgstr "Venezuela"
+
+msgid "VIETNAM"
+msgstr "Vietname"
+
+msgid "YEMEN"
+msgstr "Iémen"
+
+msgid "ZAMBIA"
+msgstr "Zâmbia"
+
+msgid "ZIMBABWE"
+msgstr "Zimbabué"
+
+msgid "Open legacy preferences"
+msgstr "Abrir preferências da versão anterior"
+
+msgid "Open a request recording"
+msgstr "Abrir uma gravação de pedidos"
+
+msgid "Choose an OEM profile folder"
+msgstr "Escolher uma pasta de perfis OEM"
+
+msgid "No folder selected."
+msgstr "Nenhuma pasta selecionada."
+
+msgid "If the dialog did not open, check your system’s file chooser."
+msgstr "Se a janela não abriu, verifique o seletor de ficheiros do sistema."
+
+msgid "Recorded trends by ECU"
+msgstr "Tendências por ECU na gravação"
+
+msgid "{} · Entry {}"
+msgstr "{} · Registo {}"
+
+msgid "{} · Responses shown: {} · Entries {}–{}"
+msgstr "{} · Respostas apresentadas: {} · Registos {}–{}"
+
+msgid "Each step represents one response to this request. A break in the line means there is no measurement for that ECU. Spacing does not indicate time."
+msgstr "Cada posição representa uma resposta a este pedido. A linha é interrompida quando falta uma medição dessa ECU. O espaçamento não indica tempo."
+
+msgid "Only the most recent responses are shown."
+msgstr "São apresentadas apenas as respostas mais recentes."
+
+msgid "Measurements without a CAN address appear only in the response text."
+msgstr "As medições sem endereço CAN aparecem apenas no texto da resposta."
+
+msgid "Too many ECUs for this chart. Use the individual responses."
+msgstr "Há demasiadas ECU para este gráfico. Consulte as respostas individuais."
+
+msgid "Some measurements could not be converted to the selected unit."
+msgstr "Não foi possível converter algumas medições para a unidade selecionada."
+
+msgid "{} · Measurements: {} · Gaps: {}"
+msgstr "{} · Medições: {} · Posições sem medição: {}"
+
+msgid "Minimum {} · Maximum {} · Last measurement {} {} at entry {}"
+msgstr "Mínimo {} · Máximo {} · Última medição de {} {} no registo {}"
+
+msgid "Gaps: {}. Each represents one or more requests without a measurement from this ECU."
+msgstr "Interrupções: {}. Cada uma indica um ou mais pedidos sem medição desta ECU."
+
+msgid "No measurement from this ECU on the latest request."
+msgstr "O pedido mais recente não devolveu uma medição desta ECU."
+
+msgid "Technical note · {}"
+msgstr "Nota técnica · {}"
+
+msgid "{} · Outside operating range or expected performance"
+msgstr "{} · Fora do intervalo previsto ou com desempenho anómalo"
+
+msgid "{} · Low signal"
+msgstr "{} · Sinal baixo"
+
+msgid "{} · High signal"
+msgstr "{} · Sinal alto"
+
+msgid "{} · Intermittent signal"
+msgstr "{} · Sinal intermitente"
+
+msgid "Cylinder {} injector circuit, possibly open"
+msgstr "Circuito do injetor do cilindro {} com possível interrupção elétrica"
+
+msgid "Misfire on cylinder {}"
+msgstr "Falha de combustão no cilindro {}"
+
+msgid "Air flow meter circuit"
+msgstr "Circuito do medidor de caudal de ar"
+
+msgid "Manifold absolute pressure or barometric pressure circuit"
+msgstr "Circuito da pressão absoluta no coletor de admissão ou da pressão barométrica"
+
+msgid "Intake air temperature sensor 1 circuit"
+msgstr "Circuito do sensor 1 de temperatura do ar de admissão"
+
+msgid "Engine coolant temperature circuit"
+msgstr "Circuito da temperatura do líquido de arrefecimento do motor"
+
+msgid "Throttle or pedal position sensor or switch A circuit"
+msgstr "Circuito do sensor ou interruptor A de posição da borboleta ou do pedal"
+
+msgid "Crankshaft position sensor A circuit"
+msgstr "Circuito do sensor A de posição da cambota"
+
+msgid "Camshaft position sensor A circuit"
+msgstr "Circuito do sensor A de posição da árvore de cames"
+
+msgid "Coolant temperature below the thermostat setting"
+msgstr "Temperatura do líquido de arrefecimento abaixo do valor de regulação do termóstato"
+
+msgid "Fuel delivery correction"
+msgstr "Correção da quantidade de combustível"
+
+msgid "Air and fuel mixture too lean"
+msgstr "Mistura de ar e combustível demasiado pobre"
+
+msgid "Air and fuel mixture too rich"
+msgstr "Mistura de ar e combustível demasiado rica"
+
+msgid "Injector circuit, possibly open"
+msgstr "Circuito de injeção com possível interrupção elétrica"
+
+msgid "Random misfires or misfires across several cylinders"
+msgstr "Falhas de combustão aleatórias ou em vários cilindros"
+
+msgid "Exhaust gas recirculation flow"
+msgstr "Caudal de recirculação dos gases de escape"
+
+msgid "Too little exhaust gas recirculation"
+msgstr "Caudal insuficiente de recirculação dos gases de escape"
+
+msgid "Too much exhaust gas recirculation"
+msgstr "Caudal excessivo de recirculação dos gases de escape"
+
+msgid "Exhaust gas recirculation control circuit"
+msgstr "Circuito de comando da recirculação dos gases de escape"
+
+msgid "Exhaust gas recirculation control circuit outside its operating range or expected performance"
+msgstr "Circuito de comando da recirculação dos gases de escape fora do intervalo previsto ou com desempenho anómalo"
+
+msgid "Low signal from exhaust gas recirculation sensor A circuit"
+msgstr "Sinal baixo no circuito do sensor A de recirculação dos gases de escape"
+
+msgid "High signal from exhaust gas recirculation sensor A circuit"
+msgstr "Sinal alto no circuito do sensor A de recirculação dos gases de escape"
+
+msgid "Catalytic converter system efficiency below the required threshold"
+msgstr "Eficiência do sistema catalisador abaixo do limiar previsto"
+
+msgid "Evaporative emissions control system"
+msgstr "Sistema de controlo das emissões por evaporação"
+
+msgid "Incorrect purge flow in the evaporative emissions system"
+msgstr "Caudal de purga incorreto no sistema de controlo das emissões por evaporação"
+
+msgid "Small leak detected in the evaporative emissions system"
+msgstr "Detetada uma pequena fuga no sistema de controlo das emissões por evaporação"
+
+msgid "Large leak detected in the evaporative emissions system"
+msgstr "Detetada uma fuga de grandes dimensões no sistema de controlo das emissões por evaporação"
+
+msgid "Very small leak detected in the evaporative emissions system"
+msgstr "Detetada uma fuga muito pequena no sistema de controlo das emissões por evaporação"
+
+msgid "Vehicle speed sensor A"
+msgstr "Sensor A de velocidade do veículo"
+
+msgid "Vehicle speed sensor A outside its operating range or expected performance"
+msgstr "Sensor A de velocidade do veículo fora do intervalo previsto ou com desempenho anómalo"
+
+msgid "Low input from the vehicle speed sensor A circuit"
+msgstr "Sinal de entrada baixo no circuito do sensor A de velocidade do veículo"
+
+msgid "Intermittent, erratic or high signal from vehicle speed sensor A"
+msgstr "Sinal intermitente, irregular ou alto do sensor A de velocidade do veículo"
+
+msgid "Electrical system voltage"
+msgstr "Tensão do sistema elétrico"
+
+msgid "Unstable electrical system voltage"
+msgstr "Tensão instável no sistema elétrico"
+
+msgid "Low electrical system voltage"
+msgstr "Tensão baixa no sistema elétrico"
+
+msgid "High electrical system voltage"
+msgstr "Tensão alta no sistema elétrico"
+
+msgid "Processor in the engine or powertrain control module (ECM/PCM)"
+msgstr "Processador do módulo de controlo do motor ou do grupo motopropulsor (ECM/PCM)"

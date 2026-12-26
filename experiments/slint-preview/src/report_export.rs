@@ -205,19 +205,26 @@ pub(super) fn verify_window(
 ) -> std::io::Result<()> {
     use crate::{apply_ui_language, UiLanguage};
     use std::io::Error;
-    for (language, saved, expired) in [
+    for (language, saved, expired, missing) in [
         (
             UiLanguage::English,
             "JSON file saved.",
             "The reading is unavailable or the five-minute limit expired. No file was saved.",
+            "No file selected. If the dialog did not open, check your system’s file chooser.",
         ),
         (
             UiLanguage::PortuguesePortugal,
             "Ficheiro JSON guardado.",
             "A leitura não está disponível ou passaram cinco minutos. Não foi guardado nenhum ficheiro.",
+            "Nenhum ficheiro selecionado. Se a janela não abriu, verifique o seletor de ficheiros do sistema.",
         ),
     ] {
         apply_ui_language(ui, language).map_err(Error::other)?;
+        ui.set_report_status(ReportStatus::Cancelled);
+        if ui.get_report_message().as_str() != missing {
+            return Err(Error::other("Missing file selection notice"));
+        }
+        ui.set_report_status(ReportStatus::Idle);
         if ui.get_dtc_export_available() || ui.get_readiness_export_available() {
             return Err(Error::other("Export available while disconnected"));
         }

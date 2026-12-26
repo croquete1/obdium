@@ -16,7 +16,7 @@ SPEC.loader.exec_module(CAPTURE)
 class SlintVisualEvidenceTests(unittest.TestCase):
     def test_matrix_has_every_page_language_theme_and_size(self):
         cases = list(CAPTURE.cases())
-        self.assertEqual(len(cases), 73)
+        self.assertEqual(len(cases), 101)
         self.assertEqual(len(set(cases)), len(cases))
         for page in range(1, 8):
             for appearance in (1, 2):
@@ -25,7 +25,13 @@ class SlintVisualEvidenceTests(unittest.TestCase):
                         self.assertIn((page, appearance, language, *size, "open", 1.0, "default"), cases)
         self.assertEqual({case[-2] for case in cases}, {1.0, 1.25, 1.5, 2.0})
         charts = [case for case in cases if case[-1] == "chart"]
-        self.assertEqual(len(charts), 4)
+        self.assertEqual(len(charts), 8)
+        self.assertEqual(set(charts), {
+            (1, appearance, language, *size, "closed", 1.0, "chart")
+            for appearance in (1, 2)
+            for language in ("en", "pt_PT")
+            for size in CAPTURE.SIZES
+        })
         self.assertEqual({(case[1], case[2]) for case in charts}, {(1, "en"), (1, "pt_PT"), (2, "en"), (2, "pt_PT")})
         self.assertTrue(all(case[0] == 1 for case in charts))
         imports = {case for case in cases if case[-1] == "imported"}
@@ -34,6 +40,25 @@ class SlintVisualEvidenceTests(unittest.TestCase):
             for appearance in (1, 2)
             for language in ("en", "pt_PT")
             for size in CAPTURE.SIZES
+        })
+
+    def test_recorded_chart_covers_both_languages_themes_and_sizes(self):
+        cases = {case for case in CAPTURE.cases() if case[-1] == "recorded-chart"}
+        self.assertEqual(cases, {
+            (5, appearance, language, *size, "closed", 1.0, "recorded-chart")
+            for appearance in (1, 2)
+            for language in ("en", "pt_PT")
+            for size in CAPTURE.SIZES
+        })
+
+    def test_catalogue_result_and_confirmation_cover_both_viewports(self):
+        cases = {case for case in CAPTURE.cases() if case[-1].startswith("catalogue")}
+        self.assertEqual(cases, {
+            (3, appearance, language, *size, "open", 1.0, fixture)
+            for appearance in (1, 2)
+            for language in ("en", "pt_PT")
+            for size in CAPTURE.SIZES
+            for fixture in ("catalogue", "catalogue-install")
         })
 
     def test_render_report_must_confirm_actual_size_and_scale(self):
