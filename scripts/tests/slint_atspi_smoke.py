@@ -924,12 +924,27 @@ def run(executable: Path) -> int:
         )
         application = reader.application
         require_combo_labels(application, {"DTC category"}, reader=reader, deadline=page_deadline)
+        stage = "verify DTC export is unavailable without an observation"
+        wait_for_visible_name(
+            application, window_id, "Export DTCs to JSON", page_deadline, down=True, reader=reader,
+        )
+        require_single_button(
+            read_names(application, page_deadline, reader), "Export DTCs to JSON", enabled=False,
+        )
         stage = "verify readiness control is accessible and gated while disconnected"
         wait_for_visible_name(
             application, window_id, READINESS_BUTTON_NAME, page_deadline, down=True, reader=reader,
         )
         require_single_button(
             read_names(application, page_deadline, reader), READINESS_BUTTON_NAME, enabled=False,
+        )
+
+        stage = "verify readiness export is unavailable without an observation"
+        wait_for_visible_name(
+            application, window_id, "Export readiness to JSON", page_deadline, down=True, reader=reader,
+        )
+        require_single_button(
+            read_names(application, page_deadline, reader), "Export readiness to JSON", enabled=False,
         )
 
         stage = "navigate to Vehicle and ECUs with Ctrl+3"

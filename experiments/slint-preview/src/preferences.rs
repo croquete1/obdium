@@ -3,18 +3,19 @@
 //! This module never connects an adapter or performs a diagnostic operation.
 
 pub(crate) mod display_units;
+use crate::staged_file::TemporaryFile;
 use obdium::scalar::{Unit, UnitPreferences};
 use serde::de::{
     value::MapAccessDeserializer, DeserializeOwned, IntoDeserializer, MapAccess, Visitor,
 };
 use serde::{Deserialize, Deserializer, Serialize};
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::fs::{self, File};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(unix)]
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::DirBuilderExt;
 
 const EXPORT_FORMAT: &str = "obdium-legacy-preferences";
 const EXPORT_VERSION: u32 = 1;
@@ -494,37 +495,8 @@ impl PreferencesStore {
     }
 }
 
-struct TemporaryFile(PathBuf);
-
-impl Drop for TemporaryFile {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-    }
-}
-
 fn write_temporary(directory: &Path, bytes: &[u8]) -> Result<TemporaryFile, PreferencesError> {
-    let (path, mut file) = (0..32)
-        .find_map(|_| {
-            let sequence = NEXT_TEMPORARY_FILE.fetch_add(1, Ordering::Relaxed);
-            let path = directory.join(format!(
-                ".preferences-{}-{sequence}.tmp",
-                std::process::id()
-            ));
-            let mut options = OpenOptions::new();
-            options.write(true).create_new(true);
-            #[cfg(unix)]
-            options.mode(0o600);
-            match options.open(&path) {
-                Ok(file) => Some(Ok((path, file))),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => None,
-                Err(_) => Some(Err(PreferencesError::Write)),
-            }
-        })
-        .ok_or(PreferencesError::Write)??;
-    let temporary = TemporaryFile(path);
-    file.write_all(bytes).map_err(|_| PreferencesError::Write)?;
-    file.sync_all().map_err(|_| PreferencesError::Write)?;
-    Ok(temporary)
+    TemporaryFile::write(directory, bytes).map_err(|_| PreferencesError::Write)
 }
 
 fn replace_file(source: &TemporaryFile, destination: &Path) -> Result<(), PreferencesError> {
@@ -534,7 +506,7 @@ fn replace_file(source: &TemporaryFile, destination: &Path) -> Result<(), Prefer
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(_) => return Err(PreferencesError::Write),
     }
-    fs::rename(&source.0, destination).map_err(|_| PreferencesError::Write)
+    fs::rename(source.path(), destination).map_err(|_| PreferencesError::Write)
 }
 
 fn ensure_config_directory(path: &Path) -> Result<(), PreferencesError> {

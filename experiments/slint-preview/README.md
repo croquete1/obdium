@@ -14,6 +14,30 @@ From this directory:
 
 The `--smoke-test` window path does not enumerate hardware, open file dialogs, or read/write preference and recording files. It checks localized recording labels with synthetic counts only. No measured startup, CPU or memory claim. Do not distribute this experiment.
 
+## Manual DTC and readiness exports
+
+On **Diagnostics** (Ctrl+2), export the current connected-session response to
+a new JSON file. The two buttons refer to the displayed reading. Changing
+the category selector does not relabel an earlier response. A new read, probe,
+disconnection or shutdown invalidates the previous result. File selection is
+limited to five minutes after the export request. Cancelling leaves the
+destination unchanged. No export is automatic, including after importing old
+settings. The export path does not send any command to the vehicle.
+
+The JSON format is **obdium-diagnostic-observation** version 1. It records
+the request time in Unix milliseconds, the age of the observation at that
+instant in milliseconds and the returned evidence by ECU. DTC categories
+correspond to services 03, 07 and 0A. An empty code list is a confirmed zero
+for that source. Readiness reports 0101, MIL state, count, monitor states and
+the six decoded response bytes. Missing and unsupported sources are separate.
+No VIN, adapter details, logs, database descriptions or file paths are included.
+Treat the file as private diagnostic evidence. It does not establish vehicle safety.
+
+Choose a writable local folder supporting hard links and a new filename ending
+in .json. The exporter stages and syncs the completed file before linking it
+without replacement. If confirmation fails, check the selected location before
+retrying. The preview has no importer for this observation format.
+
 ## Adapter identification
 
 In the read-only console (Ctrl+7), connect an adapter and submit **ATI** to request

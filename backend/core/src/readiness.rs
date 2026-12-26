@@ -6,14 +6,16 @@
 use crate::isotp::{parse_elm_classic_can_reply, CanId, IsoTpError};
 use crate::pid_support::EcuSource;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum MonitorAvailability {
     Supported,
     Unsupported,
     Unknown,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum MonitorCompleteness {
     Complete,
     Incomplete,
@@ -21,14 +23,14 @@ pub enum MonitorCompleteness {
     Unknown,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct ReadinessMonitor {
     pub name: &'static str,
     pub availability: MonitorAvailability,
     pub completeness: MonitorCompleteness,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct EcuReadiness {
     pub source: EcuSource,
     pub mil_on: bool,

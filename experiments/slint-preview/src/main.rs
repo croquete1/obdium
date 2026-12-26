@@ -10,6 +10,8 @@ mod recorded_dtc;
 mod recorded_readiness;
 mod recording;
 mod replay_worker;
+mod report_export;
+mod staged_file;
 mod vin_view;
 mod visual_evidence;
 
@@ -4204,6 +4206,7 @@ fn render_native_session(
     }
     ui.set_native_active(active);
     native_presentation(session).apply(ui);
+    report_export::update(ui, session);
     let capability_rows = session
         .capabilities()
         .map(diagnostic_view::observed_capability_rows)
@@ -5185,6 +5188,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let native_session = Rc::new(RefCell::new(DiagnosticSession::new_with_runtime_paths(
         runtime_paths.clone(),
     )));
+    let report_export = report_export::attach(&ui, Rc::clone(&native_session));
     let callback_session = Rc::clone(&native_session);
     let weak = ui.as_weak();
     ui.on_edit_console(move |code| {
@@ -5566,6 +5570,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         verify_recorded_fault_translations(&ui)?;
         monitor::verify_window(&ui)?;
         recorded_dtc::verify_window(&ui)?;
+        report_export::verify_window(&ui)?;
         recorded_readiness::verify_window(&ui)?;
         ui.set_recording_replay_rows(ModelRc::new(VecModel::from(
             recording::replay_rows(LivePid::EngineSpeed, smoke_replay_read())
@@ -6360,6 +6365,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         let now = Instant::now();
         let native_changed = timer_native.borrow_mut().poll();
+        if let Some(status) = report_export.borrow_mut().poll() {
+            ui.set_report_status(status);
+        }
         // F23.01: the connection itself can start the identification. The
         // notice is only set when a connection completes, so this runs once.
         let just_connected = native_changed
@@ -6569,6 +6577,86 @@ mod core_boundary_tests {
         let target = ConnectionTarget::test_fixture().expect("synthetic connection target");
 
         (session, state, target)
+    }
+
+    #[test]
+    fn report_export_checks_the_actual_session_after_the_picker_and_publishes_once() {
+        use obdium::diagnostic_session::report::ReportKind;
+        use obdium::dtc_transaction::decode_elm_dtc_transaction;
+        use std::{fs, sync::mpsc::sync_channel};
+        let root =
+            std::env::temp_dir().join(format!("obdium-export-picker-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let target_path = root.join("leitura.json");
+        let (mut session, state, target) = new_failure_session();
+        let mut export = report_export::Export::default();
+        let kind = ReportKind::Dtcs;
+        assert_eq!(
+            export.start(&session, kind, |_| panic!("unexpected picker")),
+            ReportStatus::Expired
+        );
+        session.connect(target).unwrap();
+        queue_session_result(&state, DiagnosticResult::Connect(Ok(())));
+        assert!(session.poll());
+        session.probe().unwrap();
+        let capabilities =
+            CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 80 00 00 00")
+                .unwrap();
+        queue_session_result(&state, DiagnosticResult::Probe(Ok(capabilities)));
+        assert!(session.poll());
+        let service = DtcService::Confirmed;
+        session.read_dtcs(service).unwrap();
+        let replies = decode_elm_dtc_transaction("7E8 04 43 01 03 00", service).unwrap();
+        queue_session_result(
+            &state,
+            DiagnosticResult::Dtcs(Ok(DtcRead {
+                service,
+                replies,
+                missing_sources: vec![],
+            })),
+        );
+        assert!(session.poll());
+        assert_eq!(
+            export.start(&session, kind, |_| None),
+            ReportStatus::Choosing
+        );
+        assert_eq!(export.finish_for_test(), ReportStatus::Cancelled);
+        assert!(!target_path.exists());
+        let target = target_path.clone();
+        assert_eq!(
+            export.start(&session, kind, move |_| Some(target)),
+            ReportStatus::Choosing
+        );
+        assert_eq!(export.finish_for_test(), ReportStatus::Saved);
+        let data: serde_json::Value =
+            serde_json::from_slice(&fs::read(&target_path).unwrap()).unwrap();
+        assert_eq!(data["observation"]["service"], "03");
+        assert_eq!(
+            data["observation"]["replies"][0]["codes"],
+            serde_json::json!(["P0300"])
+        );
+        fs::remove_file(&target_path).unwrap();
+        let target = target_path.clone();
+        let (send, recv) = sync_channel(1);
+        assert_eq!(
+            export.start(&session, kind, move |_| {
+                recv.recv_timeout(std::time::Duration::from_secs(10))
+                    .unwrap();
+                Some(target)
+            }),
+            ReportStatus::Choosing
+        );
+        assert_eq!(
+            export.start(&session, kind, |_| panic!("duplicate picker")),
+            ReportStatus::Choosing
+        );
+        assert!(export.poll().is_none());
+        assert_eq!(state.borrow().submitted_requests, 3);
+        session.disconnect().unwrap();
+        send.send(()).unwrap();
+        assert_eq!(export.finish_for_test(), ReportStatus::Expired);
+        assert!(!target_path.exists());
+        fs::remove_dir(root).unwrap();
     }
 
     #[test]

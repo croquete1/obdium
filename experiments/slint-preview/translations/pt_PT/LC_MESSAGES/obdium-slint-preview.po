@@ -1717,3 +1717,33 @@ msgstr "Identificação do adaptador · ATI"
 
 msgid "This reply does not verify firmware authenticity or communication with the vehicle."
 msgstr "Esta resposta não confirma a autenticidade do firmware nem a comunicação com o veículo."
+
+msgid "Export DTCs to JSON"
+msgstr "Exportar códigos de avaria para JSON"
+
+msgid "Export readiness to JSON"
+msgstr "Exportar prontidão para JSON"
+
+msgid "Choose a new JSON file within five minutes. Existing files are preserved."
+msgstr "Escolha um novo ficheiro JSON no prazo de cinco minutos. Os ficheiros existentes são preservados."
+
+msgid "JSON file saved."
+msgstr "Ficheiro JSON guardado."
+
+msgid "No file selected."
+msgstr "Nenhum ficheiro selecionado."
+
+msgid "The reading is no longer available. No file was saved."
+msgstr "A leitura deixou de estar disponível. Não foi guardado nenhum ficheiro."
+
+msgid "Choose a local file ending in .json."
+msgstr "Escolha um ficheiro local com a extensão .json."
+
+msgid "This file already exists. Choose another name."
+msgstr "Este ficheiro já existe. Escolha outro nome."
+
+msgid "Could not save the export. Choose a writable folder that supports hard links."
+msgstr "Não foi possível guardar a exportação. Escolha uma pasta com permissão de escrita e suporte para ligações físicas."
+
+msgid "The export could not be verified. Check the destination before trying again."
+msgstr "Não foi possível verificar a exportação. Confirme o destino antes de voltar a tentar."
