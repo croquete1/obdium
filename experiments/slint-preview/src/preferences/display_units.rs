@@ -2,9 +2,11 @@
 
 use super::{
     ensure_config_directory, named_fields, parse_document, read_optional_regular_file,
-    replace_file, string_choice, sync_directory, write_temporary, PreferencesError,
-    PreferencesStore, Unit, UnitPreferences,
+    replace_file, string_choice, sync_directory, write_temporary, LegacyDistanceUnit,
+    LegacyFlowRateUnit, LegacyPressureUnit, LegacySpeedUnit, LegacyTemperatureUnit,
+    LegacyTorqueUnit, PreferencesError, PreferencesStore, UnitPreferences,
 };
+use serde::de::IntoDeserializer;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
 use std::io;
@@ -14,43 +16,57 @@ use std::os::unix::fs::OpenOptionsExt;
 const FILE: &str = "display-units.json";
 const LOCK: &str = ".display-units.lock";
 const FORMAT: &str = "obdium-display-units";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Choice {
-    #[default]
+enum LegacyChoice {
     Inherit,
     Metric,
     Imperial,
 }
 
-impl Choice {
-    fn from_index(index: i32) -> Option<Self> {
-        match index {
-            0 => Some(Self::Inherit),
-            1 => Some(Self::Metric),
-            2 => Some(Self::Imperial),
-            _ => None,
-        }
-    }
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OriginalUnits {
+    #[serde(deserialize_with = "string_choice")]
+    speed: LegacyChoice,
+    #[serde(deserialize_with = "string_choice")]
+    temperature: LegacyChoice,
+}
 
-    fn index(self) -> i32 {
-        match self {
-            Self::Inherit => 0,
-            Self::Metric => 1,
-            Self::Imperial => 2,
-        }
-    }
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum StoredUnits {
+    All(DisplayUnits),
+    Original(OriginalUnits),
+}
+
+fn optional_choice<'de, D, T>(input: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<String>::deserialize(input)?
+        .map(|value| T::deserialize(value.into_deserializer()))
+        .transpose()
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct DisplayUnits {
-    #[serde(deserialize_with = "string_choice")]
-    speed: Choice,
-    #[serde(deserialize_with = "string_choice")]
-    temperature: Choice,
+    #[serde(deserialize_with = "optional_choice")]
+    speed: Option<LegacySpeedUnit>,
+    #[serde(deserialize_with = "optional_choice")]
+    temperature: Option<LegacyTemperatureUnit>,
+    #[serde(deserialize_with = "optional_choice")]
+    distance: Option<LegacyDistanceUnit>,
+    #[serde(deserialize_with = "optional_choice")]
+    torque: Option<LegacyTorqueUnit>,
+    #[serde(deserialize_with = "optional_choice")]
+    pressure: Option<LegacyPressureUnit>,
+    #[serde(deserialize_with = "optional_choice")]
+    flow_rate: Option<LegacyFlowRateUnit>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -59,33 +75,133 @@ struct Document {
     format: String,
     version: u32,
     #[serde(deserialize_with = "named_fields")]
-    units: DisplayUnits,
+    units: StoredUnits,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct UnitIndices {
+    pub speed: i32,
+    pub temperature: i32,
+    pub distance: i32,
+    pub torque: i32,
+    pub pressure: i32,
+    pub flow_rate: i32,
+}
+
+const SPEED: &[LegacySpeedUnit] = &[
+    LegacySpeedUnit::KilometersPerHour,
+    LegacySpeedUnit::MilesPerHour,
+];
+const TEMPERATURE: &[LegacyTemperatureUnit] = &[
+    LegacyTemperatureUnit::Celsius,
+    LegacyTemperatureUnit::Fahrenheit,
+];
+const DISTANCE: &[LegacyDistanceUnit] = &[
+    LegacyDistanceUnit::Kilometers,
+    LegacyDistanceUnit::Meters,
+    LegacyDistanceUnit::Miles,
+    LegacyDistanceUnit::Feet,
+];
+const TORQUE: &[LegacyTorqueUnit] = &[LegacyTorqueUnit::NewtonMeters, LegacyTorqueUnit::FootPounds];
+const PRESSURE: &[LegacyPressureUnit] = &[
+    LegacyPressureUnit::KiloPascal,
+    LegacyPressureUnit::Pascal,
+    LegacyPressureUnit::Psi,
+];
+const FLOW_RATE: &[LegacyFlowRateUnit] = &[
+    LegacyFlowRateUnit::LitresPerHour,
+    LegacyFlowRateUnit::GallonsPerHour,
+];
+
+// Index zero inherits the imported value or the core default. An invalid index
+// must never be treated as that explicit choice.
+fn at_index<T: Copy>(values: &[T], index: i32) -> Option<Option<T>> {
+    match usize::try_from(index).ok()? {
+        0 => Some(None),
+        index => values.get(index - 1).copied().map(Some),
+    }
+}
+
+fn index_of<T: PartialEq>(values: &[T], selected: Option<T>) -> i32 {
+    let Some(value) = selected else {
+        return 0;
+    };
+    values
+        .iter()
+        .position(|candidate| *candidate == value)
+        .and_then(|index| i32::try_from(index + 1).ok())
+        .unwrap_or(-1)
 }
 
 impl DisplayUnits {
     pub(crate) fn from_indices(speed: i32, temperature: i32) -> Option<Self> {
-        Some(Self {
-            speed: Choice::from_index(speed)?,
-            temperature: Choice::from_index(temperature)?,
+        Self::from_form(UnitIndices {
+            speed,
+            temperature,
+            ..Default::default()
         })
     }
 
-    pub(crate) fn indices(self) -> (i32, i32) {
-        (self.speed.index(), self.temperature.index())
+    pub(crate) fn from_form(form: UnitIndices) -> Option<Self> {
+        Some(Self {
+            speed: at_index(SPEED, form.speed)?,
+            temperature: at_index(TEMPERATURE, form.temperature)?,
+            distance: at_index(DISTANCE, form.distance)?,
+            torque: at_index(TORQUE, form.torque)?,
+            pressure: at_index(PRESSURE, form.pressure)?,
+            flow_rate: at_index(FLOW_RATE, form.flow_rate)?,
+        })
+    }
+
+    pub(crate) fn indices(self) -> UnitIndices {
+        UnitIndices {
+            speed: index_of(SPEED, self.speed),
+            temperature: index_of(TEMPERATURE, self.temperature),
+            distance: index_of(DISTANCE, self.distance),
+            torque: index_of(TORQUE, self.torque),
+            pressure: index_of(PRESSURE, self.pressure),
+            flow_rate: index_of(FLOW_RATE, self.flow_rate),
+        }
     }
 
     pub(crate) fn apply(self, mut base: UnitPreferences) -> UnitPreferences {
-        match self.speed {
-            Choice::Inherit => {}
-            Choice::Metric => base.set_speed(Unit::KilometersPerHour),
-            Choice::Imperial => base.set_speed(Unit::MilesPerHour),
+        if let Some(value) = self.speed {
+            base.set_speed(value.as_core_unit());
         }
-        match self.temperature {
-            Choice::Inherit => {}
-            Choice::Metric => base.set_temp(Unit::Celsius),
-            Choice::Imperial => base.set_temp(Unit::Fahrenheit),
+        if let Some(value) = self.temperature {
+            base.set_temp(value.as_core_unit());
+        }
+        if let Some(value) = self.distance {
+            base.set_distance(value.as_core_unit());
+        }
+        if let Some(value) = self.torque {
+            base.set_torque(value.as_core_unit());
+        }
+        if let Some(value) = self.pressure {
+            base.set_pressure(value.as_core_unit());
+        }
+        if let Some(value) = self.flow_rate {
+            base.set_flow_rate(value.as_core_unit());
         }
         base
+    }
+}
+
+impl From<OriginalUnits> for DisplayUnits {
+    fn from(old: OriginalUnits) -> Self {
+        Self {
+            speed: match old.speed {
+                LegacyChoice::Inherit => None,
+                LegacyChoice::Metric => Some(LegacySpeedUnit::KilometersPerHour),
+                LegacyChoice::Imperial => Some(LegacySpeedUnit::MilesPerHour),
+            },
+            temperature: match old.temperature {
+                LegacyChoice::Inherit => None,
+                LegacyChoice::Metric => Some(LegacyTemperatureUnit::Celsius),
+                LegacyChoice::Imperial => Some(LegacyTemperatureUnit::Fahrenheit),
+            },
+            ..Default::default()
+        }
     }
 }
 
@@ -114,10 +230,14 @@ impl PreferencesStore {
             return Ok(DisplayUnits::default());
         };
         let saved: Document = parse_document(&bytes)?;
-        if saved.format != FORMAT || saved.version != VERSION {
+        if saved.format != FORMAT {
             return Err(PreferencesError::UnsupportedVersion);
         }
-        Ok(saved.units)
+        match (saved.version, saved.units) {
+            (1, StoredUnits::Original(units)) => Ok(units.into()),
+            (VERSION, StoredUnits::All(units)) => Ok(units),
+            _ => Err(PreferencesError::UnsupportedVersion),
+        }
     }
 
     // Keep a separate lock across the read/compare/rename sequence: the data inode changes.
@@ -165,7 +285,7 @@ impl PreferencesStore {
         let bytes = serde_json::to_vec(&Document {
             format: FORMAT.to_owned(),
             version: VERSION,
-            units: selected,
+            units: StoredUnits::All(selected),
         })
         .map_err(|_| SaveError::Unavailable)?;
         let staged = write_temporary(&self.config_directory, &bytes)?;
@@ -182,13 +302,21 @@ impl PreferencesStore {
 mod tests {
     use super::super::tests::{store, TestDirectory};
     use super::*;
+    use obdium::scalar::Unit;
 
     #[test]
     fn native_display_unit_choices_are_bounded_and_independent() {
         for speed in 0..=2 {
             for temperature in 0..=2 {
                 let selected = DisplayUnits::from_indices(speed, temperature).unwrap();
-                assert_eq!(selected.indices(), (speed, temperature));
+                assert_eq!(
+                    selected.indices(),
+                    UnitIndices {
+                        speed,
+                        temperature,
+                        ..Default::default()
+                    }
+                );
                 let applied = selected.apply(UnitPreferences::default());
                 assert_eq!(
                     *applied.speed(),
@@ -212,6 +340,169 @@ mod tests {
         for bad in [i32::MIN, -1, 3, i32::MAX] {
             assert!(DisplayUnits::from_indices(bad, 0).is_none());
             assert!(DisplayUnits::from_indices(0, bad).is_none());
+        }
+    }
+
+    #[test]
+    fn original_units_are_read_without_rewriting_and_extended_only_on_explicit_save() {
+        let directory = TestDirectory::new();
+        let store = store(&directory);
+        let path = directory.0.join(FILE);
+        let original = br#"{"format":"obdium-display-units","version":1,"units":{"speed":"imperial","temperature":"metric"}}"#;
+        fs::write(&path, original).unwrap();
+        let saved = store.load_display_units().unwrap();
+        assert_eq!(saved, DisplayUnits::from_indices(2, 1).unwrap());
+        store.save_display_units(saved, saved).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), original);
+        let changed = DisplayUnits::from_form(UnitIndices {
+            distance: 4,
+            torque: 2,
+            pressure: 3,
+            flow_rate: 2,
+            ..saved.indices()
+        })
+        .unwrap();
+        store.save_display_units(saved, changed).unwrap();
+        let updated = fs::read_to_string(&path).unwrap();
+        assert!(updated.contains("\"version\":2"));
+        assert_eq!(store.load_display_units().unwrap(), changed);
+        let active = changed.apply(UnitPreferences::default());
+        assert_eq!(
+            (*active.speed(), *active.temp()),
+            (Unit::MilesPerHour, Unit::Celsius)
+        );
+        assert_eq!(
+            (*active.distance(), *active.torque()),
+            (Unit::Feet, Unit::FootPounds)
+        );
+        assert_eq!(
+            (*active.pressure(), *active.flow_rate()),
+            (Unit::PSI, Unit::GallonsPerHour)
+        );
+        assert_eq!(
+            store.save_display_units(saved, DisplayUnits::default()),
+            Err(SaveError::Changed)
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), updated);
+    }
+
+    #[test]
+    fn typed_choices_reject_missing_duplicate_or_dimensionally_wrong_fields() {
+        let directory = TestDirectory::new();
+        let store = store(&directory);
+        let path = directory.0.join(FILE);
+        let valid = r#"{"format":"obdium-display-units","version":2,"units":{"speed":null,"temperature":"Fahrenheit","distance":"Meters","torque":null,"pressure":"Pascal","flowRate":"LitresPerHour"}}"#;
+        fs::write(&path, valid).unwrap();
+        let saved = store.load_display_units().unwrap();
+        assert_eq!(
+            saved.indices(),
+            UnitIndices {
+                speed: 0,
+                temperature: 2,
+                distance: 2,
+                torque: 0,
+                pressure: 2,
+                flow_rate: 1
+            }
+        );
+        for invalid in [
+            valid.replace(":2,", ":1,"),
+            valid.replace("\"torque\":null,", ""),
+            valid.replace("\"speed\":null,", "\"speed\":null,\"speed\":null,"),
+            valid.replace("Meters", "MilesPerHour"),
+            valid.replace("Pascal", "LitresPerHour"),
+            valid.replace("\"Fahrenheit\"", "{\"Fahrenheit\":null}"),
+            valid.replace("\"LitresPerHour\"", "0"),
+        ] {
+            fs::write(&path, &invalid).unwrap();
+            assert!(store.load_display_units().is_err(), "{invalid}");
+            assert!(store
+                .save_display_units(saved, DisplayUnits::default())
+                .is_err());
+            assert_eq!(fs::read_to_string(&path).unwrap(), invalid);
+        }
+    }
+
+    #[test]
+    fn all_six_choices_round_trip_with_independent_inheritance() {
+        let mut inherited = UnitPreferences::default();
+        inherited.set_speed(Unit::MilesPerHour);
+        inherited.set_temp(Unit::Fahrenheit);
+        inherited.set_distance(Unit::Feet);
+        inherited.set_pressure(Unit::PSI);
+        inherited.set_torque(Unit::FootPounds);
+        inherited.set_flow_rate(Unit::GallonsPerHour);
+        assert_eq!(DisplayUnits::default().apply(inherited), inherited);
+        for distance in 0..=4 {
+            for pressure in 0..=3 {
+                for torque in 0..=2 {
+                    for flow_rate in 0..=2 {
+                        let form = UnitIndices {
+                            distance,
+                            pressure,
+                            torque,
+                            flow_rate,
+                            ..Default::default()
+                        };
+                        let selection = DisplayUnits::from_form(form).unwrap();
+                        assert_eq!(selection.indices(), form);
+                        let active = selection.apply(inherited);
+                        assert_eq!(
+                            *active.distance(),
+                            [
+                                Unit::Feet,
+                                Unit::Kilometers,
+                                Unit::Meters,
+                                Unit::Miles,
+                                Unit::Feet
+                            ][distance as usize]
+                        );
+                        assert_eq!(
+                            *active.pressure(),
+                            [Unit::PSI, Unit::KiloPascal, Unit::Pascal, Unit::PSI]
+                                [pressure as usize]
+                        );
+                        assert_eq!(
+                            *active.torque(),
+                            if torque == 1 {
+                                Unit::NewtonMeters
+                            } else {
+                                Unit::FootPounds
+                            }
+                        );
+                        assert_eq!(
+                            *active.flow_rate(),
+                            if flow_rate == 1 {
+                                Unit::LitresPerHour
+                            } else {
+                                Unit::GallonsPerHour
+                            }
+                        );
+                        assert_eq!(active.speed(), inherited.speed());
+                        assert_eq!(active.temp(), inherited.temp());
+                    }
+                }
+            }
+        }
+        for form in [
+            UnitIndices {
+                distance: 5,
+                ..Default::default()
+            },
+            UnitIndices {
+                pressure: 4,
+                ..Default::default()
+            },
+            UnitIndices {
+                torque: -1,
+                ..Default::default()
+            },
+            UnitIndices {
+                flow_rate: i32::MAX,
+                ..Default::default()
+            },
+        ] {
+            assert!(DisplayUnits::from_form(form).is_none());
         }
     }
 

@@ -1034,7 +1034,10 @@ def run(executable: Path) -> int:
         )
 
         stage = "verify display unit selectors and unchanged settings"
-        for label in ("Speed unit", "Temperature unit"):
+        for label in (
+            "Speed unit", "Temperature unit", "Distance unit", "Torque unit",
+            "Pressure unit", "Fuel flow unit",
+        ):
             unit_nodes = wait_for_visible_name(
                 application, window_id, label, page_deadline, down=True, reader=reader,
             )
