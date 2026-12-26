@@ -22,6 +22,14 @@ Only the classic two-byte P0, P2, B0, C0 and U0 ranges are eligible. The lookup 
 
 The English text comes from the existing offline resource and is labelled in both UI languages. The revision is the first 12 hexadecimal characters of its verified SHA-256. A changed, unverifiable or unavailable resource produces a separate error. When changing the catalogue, review provenance and redistribution rights before updating the file and row fingerprints. No external catalogue is downloaded.
 
+## Adapter identification
+
+In the read-only console (Ctrl+7), connect an adapter and submit **ATI** to request
+its reported model and version once. The result is a bounded, recognized banner,
+with the time since it was observed. It does not authenticate the firmware or
+establish vehicle communication. The previous probe expires. Run **0100** again
+before requesting vehicle data. The console never sends arbitrary input.
+
 ## Legacy preference migration — F22.06
 
 In the Tauri app, open **Preferences → Slint Migration → Export preferences for Slint**, then choose a JSON destination. The export contains only the known `userSettings` fields and is capped at 65,536 UTF-8 bytes. It can contain the previously selected serial-port name, so store the export privately. VINs, logs, recordings, telemetry and custom PID definitions are excluded.

@@ -2975,6 +2975,10 @@ mod localization_tests {
             ),
             (DiagnosticSessionNotice::Reading, UiStatus::NativeReading),
             (
+                DiagnosticSessionNotice::AdapterIdentified,
+                UiStatus::NativeAdapterIdentified,
+            ),
+            (
                 DiagnosticSessionNotice::ReadComplete,
                 UiStatus::NativeReadComplete,
             ),
@@ -3331,6 +3335,7 @@ fn native_session_status(notice: DiagnosticSessionNotice) -> UiStatus {
         DiagnosticSessionNotice::ProtocolUnsupported => UiStatus::NativeProbeUnsupportedProtocol,
         DiagnosticSessionNotice::Reading => UiStatus::NativeReading,
         DiagnosticSessionNotice::ReadComplete => UiStatus::NativeReadComplete,
+        DiagnosticSessionNotice::AdapterIdentified => UiStatus::NativeAdapterIdentified,
         DiagnosticSessionNotice::Disconnecting | DiagnosticSessionNotice::CleaningUp => {
             UiStatus::NativeDisconnecting
         }
@@ -4260,7 +4265,7 @@ fn render_native_session(
         ui.set_native_capability_age_value("".into());
         ui.set_native_capability_age_singular(false);
     }
-    console::refresh(ui, session);
+    console::refresh(ui, session, now);
     let live_read = session.live_read();
     ui.set_live_result_present(live_read.is_some());
     if let Some(read) = live_read {
@@ -6442,6 +6447,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let age_refresh_due = {
             let session = timer_native.borrow();
             (session.capabilities().is_some()
+                || session.adapter_identity().is_some()
                 || session.live_read().is_some()
                 || session.dtc_read().is_some())
                 && now.saturating_duration_since(last_age_refresh) >= Duration::from_secs(1)
@@ -6604,6 +6610,51 @@ mod core_boundary_tests {
         let target = ConnectionTarget::test_fixture().expect("synthetic connection target");
 
         (session, state, target)
+    }
+
+    #[test]
+    fn console_recognizes_only_the_exact_adapter_identification_code() {
+        let (mut session, state, target) = new_failure_session();
+        for code in ["ATI", "ati", "aTi"] {
+            assert_eq!(
+                console::route(&session, code),
+                Err(ConsoleGate::Disconnected)
+            );
+        }
+        session.connect(target).unwrap();
+        queue_session_result(&state, DiagnosticResult::Connect(Ok(())));
+        assert!(session.poll());
+        for code in [
+            "ATI ", " ATI", "AT I", "ATI\r", "ATZ", "ATD", "ATI\0", "ＡTI", "ATI\n04",
+        ] {
+            assert!(!console::submit(&mut session, code).unwrap());
+        }
+        assert_eq!(state.borrow().submitted_requests, 1);
+        assert!(console::submit(&mut session, "aTi").unwrap());
+        assert!(!console::submit(&mut session, "ATI").unwrap());
+        assert_eq!(state.borrow().submitted_requests, 2);
+        assert!(matches!(
+            state.borrow().last_request,
+            Some(DiagnosticRequest::ReadAdapterIdentity)
+        ));
+        queue_session_result(
+            &state,
+            DiagnosticResult::AdapterIdentity(Ok(obdium::AdapterIdentity::from_ati_reply(
+                "ATI\rELM327 v1.5",
+            )
+            .unwrap())),
+        );
+        assert!(session.poll());
+        assert_eq!(console::response_code(&session), "ATI");
+        assert_eq!(
+            console::route(&session, "03"),
+            Err(ConsoleGate::ProbeRequired)
+        );
+        assert!(!console::submit(&mut session, "03").unwrap());
+        assert!(console::submit(&mut session, "0100").unwrap());
+        assert_eq!(console::response_code(&session), "");
+        assert!(session.adapter_identity().is_none());
+        assert_eq!(state.borrow().submitted_requests, 3);
     }
 
     #[test]

@@ -8,6 +8,7 @@ use super::{
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Query {
+    AdapterIdentity,
     Probe,
     Live(LivePid),
     Dtcs(DtcService),
@@ -17,6 +18,7 @@ pub(super) enum Query {
 
 fn parse(code: &str) -> Option<Query> {
     match code {
+        _ if code.eq_ignore_ascii_case("ATI") => Some(Query::AdapterIdentity),
         "0100" => Some(Query::Probe),
         "0101" => Some(Query::Readiness),
         "0902" => Some(Query::Vin),
@@ -44,7 +46,7 @@ pub(super) fn route(session: &DiagnosticSession, code: &str) -> Result<Query, Co
         return Err(ConsoleGate::Busy);
     }
     let available = match query {
-        Query::Probe => true,
+        Query::AdapterIdentity | Query::Probe => true,
         Query::Live(pid) => session.can_read_live(pid),
         Query::Dtcs(_) => session.can_read_dtcs(),
         Query::Readiness => session.can_read_readiness(),
@@ -74,6 +76,7 @@ pub(super) fn submit(
         return Ok(false);
     };
     match query {
+        Query::AdapterIdentity => session.read_adapter_identity(),
         Query::Probe => session.probe(),
         Query::Live(pid) => session.read_live(pid),
         Query::Dtcs(service) => session.read_dtcs(service),
@@ -89,6 +92,7 @@ pub(super) fn response_code(session: &DiagnosticSession) -> &'static str {
         return "";
     }
     match session.notice() {
+        DiagnosticSessionNotice::AdapterIdentified if session.adapter_identity().is_some() => "ATI",
         DiagnosticSessionNotice::ProbeComplete | DiagnosticSessionNotice::ProtocolUnsupported
             if session.capabilities().is_some() =>
         {
@@ -129,12 +133,25 @@ pub(super) fn edit(ui: &PreviewWindow, session: &DiagnosticSession, code: slint:
     });
 }
 
-pub(super) fn refresh(ui: &PreviewWindow, session: &DiagnosticSession) {
+pub(super) fn refresh(ui: &PreviewWindow, session: &DiagnosticSession, now: std::time::Instant) {
     let code = ui.get_console_code();
     if !code.is_empty() {
         ui.set_console_gate(gate(session, &code));
     }
-    ui.set_console_reply_code(response_code(session).into());
+    let response = response_code(session);
+    ui.set_console_reply_code(response.into());
+    if let Some((identity, at)) = session.adapter_identity().filter(|_| response == "ATI") {
+        ui.set_console_adapter_name(identity.as_str().into());
+        ui.set_console_adapter_age(
+            now.saturating_duration_since(at)
+                .as_secs()
+                .to_string()
+                .into(),
+        );
+    } else {
+        ui.set_console_adapter_name(Default::default());
+        ui.set_console_adapter_age(Default::default());
+    }
 }
 
 pub(super) fn verify_window(ui: &PreviewWindow, language: UiLanguage) -> std::io::Result<()> {
@@ -156,6 +173,8 @@ pub(super) fn verify_window(ui: &PreviewWindow, language: UiLanguage) -> std::io
         ("04", invalid, "04"),
         ("0100 04", invalid, ""),
         ("0a", disconnected, "0a"),
+        ("ati", disconnected, "ati"),
+        ("ATZ", invalid, "ATZ"),
     ] {
         ui.invoke_edit_console(input.into());
         if ui.get_console_message() != message
@@ -168,7 +187,29 @@ pub(super) fn verify_window(ui: &PreviewWindow, language: UiLanguage) -> std::io
             ));
         }
     }
-    ui.set_console_reply_code(Default::default());
+    ui.set_console_reply_code("ATI".into());
+    ui.set_console_adapter_name("ELM327 v1.5".into());
+    ui.set_console_adapter_age("1".into());
+    let expected = match language {
+        UiLanguage::English => "Adapter reported ELM327 v1.5 · Observed 1 second ago",
+        UiLanguage::PortuguesePortugal => {
+            "O adaptador indicou ELM327 v1.5 · Observado há 1 segundo"
+        }
+    };
+    if ui.get_console_adapter_result() != expected {
+        return Err(std::io::Error::other(
+            "Adapter identity or observation age mismatch",
+        ));
+    }
+    refresh(ui, &DiagnosticSession::new(), std::time::Instant::now());
+    if !ui.get_console_adapter_result().is_empty()
+        || !ui.get_console_adapter_name().is_empty()
+        || !ui.get_console_adapter_age().is_empty()
+    {
+        return Err(std::io::Error::other(
+            "Disconnected console retained an adapter identity",
+        ));
+    }
     ui.invoke_prepare_visual_evidence(1, 0, true, true, false);
     if !ui.get_console_code().is_empty() || ui.get_console_available() {
         return Err(std::io::Error::other("Console input survived page change"));
