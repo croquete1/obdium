@@ -9,6 +9,8 @@ Seleção de alterações já integradas em `main`.
 ### Aplicação
 
 - Ao mudar de veículo, a vista Tauri limpa os dados anteriores. A opção de ocultar parte do VIN passa a ter efeito imediato. [#356](https://github.com/croquete1/obdium/pull/356)
+- Os gráficos e o suporte de PID acompanham a ligação ativa. [#377](https://github.com/croquete1/obdium/pull/377)
+- Pode acompanhar a tensão e a razão de equivalência dos sensores de oxigénio em gráficos separados. As respostas incompletas deixam uma lacuna. [#380](https://github.com/croquete1/obdium/pull/380)
 - **Gráficos** — ao mudar de sensor, o eixo passa a indicar a unidade do novo sensor. [#247](https://github.com/croquete1/obdium/pull/247)
 - **Preferências** — a aplicação recupera de definições inválidas e verifica a velocidade da porta série antes da ligação automática. [22fbaa26](https://github.com/croquete1/obdium/commit/22fbaa26)
 - **Segurança** — a interface Tauri passou a aplicar uma política de segurança de conteúdos (CSP). [#217](https://github.com/croquete1/obdium/pull/217)
@@ -26,6 +28,8 @@ Selected changes merged into `main`.
 ### Desktop
 
 - When you switch vehicles, the Tauri view clears the previous vehicle’s details. VIN masking changes now take effect immediately. [#356](https://github.com/croquete1/obdium/pull/356)
+- Charts and PID support now follow the active connection. [#377](https://github.com/croquete1/obdium/pull/377)
+- You can chart oxygen sensor voltage and equivalence ratio separately. Incomplete replies leave a gap. [#380](https://github.com/croquete1/obdium/pull/380)
 - **Graphs** now update the axis unit when you switch sensors. [#247](https://github.com/croquete1/obdium/pull/247)
 - **Preferences** recover from invalid settings. Automatic connections check the serial speed before use. [22fbaa26](https://github.com/croquete1/obdium/commit/22fbaa26)
 - **Security** — the Tauri interface now enforces a Content Security Policy (CSP). [#217](https://github.com/croquete1/obdium/pull/217)
