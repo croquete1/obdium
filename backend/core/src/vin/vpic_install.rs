@@ -1,6 +1,9 @@
 //! Offline VPIC preparation, independent of any desktop toolkit.
 //! Call on an owned I/O worker, with trusted resource and app-data paths.
 
+mod reader;
+pub use reader::{lookup_vehicle_profile, VpicLookupError};
+
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, Write};
@@ -70,6 +73,15 @@ pub fn prepare_vpic_database(archive: &Path, destination: &Path) -> io::Result<V
 // Return false only for proven content mismatches. An I/O error is not
 // evidence of corruption and must never cause a preserved file to move.
 fn matches_identity(file: &mut File, expected: FileIdentity) -> io::Result<bool> {
+    matches_identity_while(file, expected, &|| false)
+}
+
+fn matches_identity_while(
+    file: &mut File,
+    expected: FileIdentity,
+    cancelled: &dyn Fn() -> bool,
+) -> io::Result<bool> {
+    const CHUNK_BYTES: u64 = 1024 * 1024;
     if file.metadata()?.len() != expected.bytes {
         return Ok(false);
     }
@@ -79,7 +91,18 @@ fn matches_identity(file: &mut File, expected: FileIdentity) -> io::Result<bool>
         .checked_add(1)
         .ok_or_else(|| io::Error::other("Invalid VPIC size limit"))?;
     let mut hash = Sha256::new();
-    let count = io::copy(&mut file.take(limit), &mut hash)?;
+    let mut reader = file.take(limit);
+    let mut count = 0;
+    while count < limit {
+        if cancelled() {
+            return Err(io::Error::from(io::ErrorKind::Interrupted));
+        }
+        let bytes = io::copy(&mut reader.by_ref().take(CHUNK_BYTES), &mut hash)?;
+        if bytes == 0 {
+            break;
+        }
+        count += bytes;
+    }
     if count != expected.bytes {
         return Err(io::Error::other("VPIC file changed during validation"));
     }
@@ -307,6 +330,8 @@ fn prepare_database_with_memory_limit(
 
 #[cfg(test)]
 mod tests {
+    mod lookup;
+
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
     use xz2::write::XzEncoder;
