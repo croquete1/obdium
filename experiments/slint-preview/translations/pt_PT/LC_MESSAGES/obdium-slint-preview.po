@@ -216,10 +216,10 @@ msgid "The selected recording could not be read"
 msgstr "Não foi possível ler a gravação selecionada"
 
 msgid "Select a recorded Mode 01 PID"
-msgstr "Selecionar um PID Mode 01 gravado"
+msgstr "Selecionar um PID do modo 01 na gravação"
 
 msgid "Replay a recorded Mode 01 response"
-msgstr "Reproduzir uma resposta gravada de Mode 01"
+msgstr "Reproduzir uma resposta gravada do modo 01"
 
 msgid "Recorded live PID"
 msgstr "PID de leitura gravado"
@@ -902,7 +902,7 @@ msgid "Diagnostics"
 msgstr "Diagnóstico"
 
 msgid "Vehicle and ECUs"
-msgstr "Veículo e ECUs"
+msgstr "Veículo e ECU"
 
 msgid "Synthetic demo"
 msgstr "Demonstração sintética"
@@ -941,7 +941,7 @@ msgid "Dark"
 msgstr "Escuro"
 
 msgid "User-defined: {} (Mode 22 DID {})"
-msgstr "Definido pelo utilizador: {} (DID Mode 22 {})"
+msgstr "Definido pelo utilizador: {} (DID {} do modo 22)"
 
 msgid "Source: {}"
 msgstr "Fonte: {}"
@@ -983,7 +983,7 @@ msgid "{}: negative response NRC 0x{} — raw: {}"
 msgstr "{}: resposta negativa NRC 0x{} — bruto: {}"
 
 msgid "User-defined Mode 22 PID — unverified"
-msgstr "PID Mode 22 definido pelo utilizador — não verificado"
+msgstr "PID do modo 22 definido pelo utilizador — não verificado"
 
 msgid "A single read is sent only after you press the button. The app does not verify OEM support or the definition source."
 msgstr "Só é enviada uma leitura depois de premir o botão. A aplicação não verifica o suporte OEM nem a fonte da definição."
@@ -1004,7 +1004,7 @@ msgid "Custom PID name"
 msgstr "Nome do PID personalizado"
 
 msgid "Mode 22 data identifier"
-msgstr "Identificador de dados Mode 22"
+msgstr "Identificador de dados do modo 22"
 
 msgid "Expected response data byte count"
 msgstr "Quantidade de bytes de dados esperada na resposta"
@@ -1052,7 +1052,7 @@ msgid "No readiness results in this session."
 msgstr "Ainda não existem resultados de prontidão nesta sessão."
 
 msgid "ECU capabilities"
-msgstr "Capacidades das ECUs"
+msgstr "Capacidades das ECU"
 
 msgid "No capability results in this session."
 msgstr "Ainda não existem resultados de capacidades nesta sessão."
@@ -1157,7 +1157,7 @@ msgid "Identification took too long and was cancelled"
 msgstr "A identificação demorou demasiado e foi cancelada"
 
 msgid "ECUs reported different VINs. Generic OBD values only."
-msgstr "As ECUs comunicaram VIN diferentes. Apenas valores OBD genéricos."
+msgstr "As ECU comunicaram VIN diferentes. Apenas valores OBD genéricos."
 
 msgid "Warning lamp on; trouble codes reported"
 msgstr "Luz de avaria ligada; códigos de avaria comunicados"
@@ -1641,7 +1641,7 @@ msgid "DTCs · 03 confirmed, 07 pending, 0A permanent"
 msgstr "DTC · 03 confirmados, 07 pendentes, 0A permanentes"
 
 msgid "{} returned a VIN. View it under Vehicle and ECUs (Ctrl+3)."
-msgstr "{} devolveu um VIN. Consulte-o em Veículo e ECUs (Ctrl+3)."
+msgstr "{} devolveu um VIN. Consulte-o em Veículo e ECU (Ctrl+3)."
 
 msgid "Use imported setting or default"
 msgstr "Usar a definição importada ou predefinida"
