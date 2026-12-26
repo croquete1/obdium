@@ -62,6 +62,8 @@ fn render_read(ui: &PreviewWindow, read: RecordedVinRead) -> UiStatus {
             ecu,
             status: RecordedVinStatus::from_nrc(code),
         }],
+        // VIN evidence encodes each NRC as a private comparison row.
+        RecordedCanOutcome::Mixed { .. } => return UiStatus::RecordingReplayResponseInvalid,
         RecordedCanOutcome::Empty => return UiStatus::RecordedVinEmpty,
         RecordedCanOutcome::NoData => return UiStatus::RecordedVinNoData,
     };
