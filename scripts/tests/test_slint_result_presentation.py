@@ -56,6 +56,18 @@ class SlintResultPresentationTests(unittest.TestCase):
         self.assertIn("accessible-label: self.text;", alert)
         self.assertNotIn("text: root.recording-replay-status;", controls)
 
+    def test_inventory_selector_and_observations_are_accessible(self):
+        action, card = self.ui.split("if root.pid-inventory-rows.length > 0 : WorkbenchResultCard {")
+        self.assertIn('text: @tr("Check PID support by ECU");', action)
+        self.assertIn("enabled: root.workbench-page == 3 && root.probe-available && !root.demo-active;", action)
+        card = card.split("if root.native-capability-rows.length == 0", 1)[0]
+        self.assertIn("text: root.native-capability-age-description;", card)
+        self.assertIn('accessible-label: @tr("Data PIDs (hexadecimal)");', card)
+        self.assertIn("accessible-role: combobox;", card)
+        self.assertIn("root.select-inventory-range(self.current-index);", card)
+        self.assertIn("text: root.pid-inventory-row-text(row);", card)
+        self.assertIn("accessible-label: self.text;", card)
+
     def test_result_cards_follow_existing_observation_conditions(self):
         for predicate in (
             'if root.offline-coverage-text != "" :',
@@ -70,12 +82,13 @@ class SlintResultPresentationTests(unittest.TestCase):
             'if root.console-reply-code == "0902" :',
             'if root.console-reply-code != "" && root.live-result-present :',
             'if root.console-reply-code != "" && root.native-dtc-result-present :',
+            "if root.pid-inventory-rows.length > 0 :",
             "if root.native-capability-rows.length > 0 :", "if root.recording-summary-present :",
         ):
             self.assertIn(f"{predicate} WorkbenchResultCard {{", self.ui)
         self.assertIn("for trend in root.live-trends: WorkbenchResultCard {", self.ui)
         self.assertIn("if root.custom-pid-result-present : WorkbenchResultCard {", self.ui)
-        self.assertEqual(self.ui.count("WorkbenchResultCard {"), 23)
+        self.assertEqual(self.ui.count("WorkbenchResultCard {"), 24)
         self.assertIn("export component WorkbenchResultCard inherits Rectangle", self.theme)
         self.assertIn("@children", self.theme)
 

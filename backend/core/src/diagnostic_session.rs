@@ -21,7 +21,8 @@ use crate::live_data::{LivePid, LiveRead, LiveReadError};
 use crate::live_history::LiveHistory;
 pub use crate::obd::AdapterFailureKind;
 use crate::obd::{AdapterIdentity, Error as AdapterError};
-use crate::pid_support::{EcuSource, PidSupport};
+use crate::pid_collection::CollectionError;
+use crate::pid_support::{EcuSource, PidInventory, PidSupport};
 use crate::readiness::{ReadinessDecodeError, ReadinessRead};
 use crate::runtime_paths::RuntimePaths;
 use std::io;
@@ -50,6 +51,8 @@ pub enum DiagnosticSessionNotice {
     ConnectedNeedsProbe,
     Probing,
     ProbeComplete,
+    CollectingInventory,
+    InventoryComplete,
     ProtocolUnsupported,
     Reading,
     ReadComplete,
@@ -109,6 +112,8 @@ pub enum DiagnosticSessionFailure {
     ProbeRequired,
     UnsupportedProtocol,
     UnsupportedMeasurement,
+    InvalidInventoryRange(u8),
+    InventoryProtocolChanged,
     UnresolvedLiveScale,
     NoData,
     TransportFailure,
@@ -209,6 +214,7 @@ enum DisconnectKind {
 enum Operation {
     Connect,
     Probe,
+    CollectPidInventory,
     AdapterIdentity,
     Live(LivePid),
     Dtcs(DtcService),
@@ -238,6 +244,7 @@ pub struct DiagnosticSession {
     capability_checkpoint_available: bool,
     capabilities: Option<CapabilitySnapshot>,
     capabilities_observed_at: Option<Instant>,
+    pid_inventory: Option<(PidInventory, Instant)>,
     adapter_identity: Option<(AdapterIdentity, Instant)>,
     live_read: Option<LiveRead>,
     live_observed_at: Option<Instant>,
@@ -284,6 +291,7 @@ impl DiagnosticSession {
             capability_checkpoint_available: false,
             capabilities: None,
             capabilities_observed_at: None,
+            pid_inventory: None,
             adapter_identity: None,
             live_read: None,
             live_observed_at: None,
@@ -332,6 +340,13 @@ impl DiagnosticSession {
 
     pub fn capabilities_observed_at(&self) -> Option<Instant> {
         self.capabilities_observed_at
+    }
+
+    /// Last completed discovery on this session, never a read checkpoint.
+    pub fn pid_inventory(&self) -> Option<(&PidInventory, Instant)> {
+        self.pid_inventory
+            .as_ref()
+            .map(|(inventory, at)| (inventory, *at))
     }
 
     pub fn adapter_identity(&self) -> Option<(&AdapterIdentity, Instant)> {
@@ -506,6 +521,19 @@ impl DiagnosticSession {
             Operation::AdapterIdentity,
             DiagnosticSessionPhase::ReadingAdapterIdentity,
             DiagnosticSessionNotice::Reading,
+        )
+    }
+
+    pub fn collect_pid_inventory(&mut self) -> Result<(), DiagnosticSessionError> {
+        self.require_phase(DiagnosticSessionPhase::Connected)?;
+        self.failure = None;
+        self.clear_capabilities();
+        self.clear_read_results();
+        self.dispatch(
+            DiagnosticRequest::CollectPidInventory,
+            Operation::CollectPidInventory,
+            DiagnosticSessionPhase::Probing,
+            DiagnosticSessionNotice::CollectingInventory,
         )
     }
 
@@ -840,6 +868,19 @@ impl DiagnosticSession {
             (Operation::AdapterIdentity, DiagnosticResult::AdapterIdentity(Err(error))) => {
                 self.cleanup_read_failure(error);
             }
+            (Operation::CollectPidInventory, DiagnosticResult::PidInventory(Ok(inventory))) => {
+                if let Some(base) = inventory.next_base() {
+                    self.failure = Some(DiagnosticSessionFailure::InvalidInventoryRange(base));
+                    self.cleanup_failure(DiagnosticSessionNotice::OperationFailed);
+                } else {
+                    self.pid_inventory = Some((inventory, observed_at));
+                    self.phase = DiagnosticSessionPhase::Connected;
+                    self.notice = DiagnosticSessionNotice::InventoryComplete;
+                }
+            }
+            (Operation::CollectPidInventory, DiagnosticResult::PidInventory(Err(error))) => {
+                self.cleanup_inventory_failure(error);
+            }
             (Operation::Probe, DiagnosticResult::Probe(Ok(snapshot))) => {
                 self.failure = None;
                 if snapshot.protocol.can_parameters().is_none() {
@@ -928,6 +969,23 @@ impl DiagnosticSession {
         }
     }
 
+    fn cleanup_inventory_failure(&mut self, error: CollectionError) {
+        let failure = match error {
+            CollectionError::Initial(error)
+            | CollectionError::Transport { error, .. }
+            | CollectionError::Protocol(error) => {
+                self.cleanup_read_failure(NativeReadError::Transport(error));
+                return;
+            }
+            CollectionError::InvalidRange { base, .. } => {
+                DiagnosticSessionFailure::InvalidInventoryRange(base)
+            }
+            CollectionError::ProtocolChanged => DiagnosticSessionFailure::InventoryProtocolChanged,
+        };
+        self.failure = Some(failure);
+        self.cleanup_failure(DiagnosticSessionNotice::OperationFailed);
+    }
+
     fn cleanup_read_failure(&mut self, error: NativeReadError) {
         let notice = read_failure_notice(&error);
         self.failure = Some(read_failure(error));
@@ -959,6 +1017,7 @@ impl DiagnosticSession {
     }
 
     fn clear_read_results(&mut self) {
+        self.pid_inventory = None;
         self.adapter_identity = None;
         self.live_read = None;
         self.live_observed_at = None;
@@ -2308,6 +2367,177 @@ mod tests {
         DiagnosticResult::AdapterIdentity(Ok(
             AdapterIdentity::from_ati_reply("ELM327 v1.5").unwrap()
         ))
+    }
+
+    fn inventory_result(complete: bool) -> DiagnosticResult {
+        let initial = crate::pid_support::Pid00Inventory::from_offline_automatic_probe(
+            "A6",
+            "7E8 06 41 00 80 10 00 01\r7E9 06 41 00 80 00 00 00",
+        )
+        .unwrap();
+        let mut inventory = PidInventory::new(initial);
+        if complete {
+            inventory.append_reply("7E8 06 41 20 80 00 00 00").unwrap();
+        }
+        DiagnosticResult::PidInventory(Ok(inventory))
+    }
+
+    #[test]
+    fn native_inventory_is_scoped_to_the_session_and_never_arms_a_read() {
+        let (mut session, state) = session_with_fake();
+        assert_eq!(
+            session.collect_pid_inventory(),
+            Err(DiagnosticSessionError::InvalidState)
+        );
+        session.connect(target()).unwrap();
+        complete_connect(&mut session, &state);
+        session.probe().unwrap();
+        complete_probe(&mut session, &state);
+        assert!(session.can_read_dtcs());
+        session.collect_pid_inventory().unwrap();
+        assert!(session.capabilities().is_none());
+        assert_eq!(
+            session.notice(),
+            DiagnosticSessionNotice::CollectingInventory
+        );
+        assert!(matches!(
+            state.borrow().requests.last(),
+            Some((_, DiagnosticRequest::CollectPidInventory))
+        ));
+        assert_eq!(session.probe(), Err(DiagnosticSessionError::InvalidState));
+        assert_eq!(
+            session.collect_pid_inventory(),
+            Err(DiagnosticSessionError::InvalidState)
+        );
+        complete(&state, last_sequence(&state), inventory_result(true));
+        let at = state.borrow().completions.back().unwrap().finished;
+        assert!(session.poll());
+        let (inventory, observed) = session.pid_inventory().unwrap();
+        assert_eq!(observed, at);
+        assert_eq!(
+            inventory.support(EcuSource::Can11(0x7E8), 0x21),
+            PidSupport::ReportedSupported
+        );
+        assert_eq!(
+            inventory.support(EcuSource::Can11(0x7E9), 0x21),
+            PidSupport::Unknown
+        );
+        assert_eq!(session.notice(), DiagnosticSessionNotice::InventoryComplete);
+        assert!(!session.can_read_dtcs());
+        assert!(!session.can_read_live(LivePid::EngineSpeed));
+        assert_eq!(
+            session.read_vin(),
+            Err(DiagnosticSessionError::MissingCapabilitySnapshot)
+        );
+        session.probe().unwrap();
+        assert!(session.pid_inventory().is_none());
+        complete_probe(&mut session, &state);
+        session.collect_pid_inventory().unwrap();
+        complete(&state, last_sequence(&state), inventory_result(true));
+        assert!(session.poll());
+        assert!(session.pid_inventory().is_some());
+        session.disconnect().unwrap();
+        assert!(session.pid_inventory().is_none());
+        complete(
+            &state,
+            last_sequence(&state),
+            DiagnosticResult::Disconnected,
+        );
+        assert!(session.poll());
+        session.connect(target()).unwrap();
+        complete_connect(&mut session, &state);
+        assert!(session.pid_inventory().is_none());
+        assert!(!session.can_read_dtcs());
+    }
+
+    #[test]
+    fn native_inventory_rejects_unfinished_ranges_and_preserves_failure_during_cleanup() {
+        for (result, failure) in [
+            (
+                inventory_result(false),
+                DiagnosticSessionFailure::InvalidInventoryRange(0x20),
+            ),
+            (
+                DiagnosticResult::PidInventory(Err(CollectionError::InvalidRange {
+                    base: 0x40,
+                    error: crate::pid_support::PidRangeError::MissingSource,
+                })),
+                DiagnosticSessionFailure::InvalidInventoryRange(0x40),
+            ),
+            (
+                DiagnosticResult::PidInventory(Err(CollectionError::ProtocolChanged)),
+                DiagnosticSessionFailure::InventoryProtocolChanged,
+            ),
+            (
+                DiagnosticResult::PidInventory(Err(CollectionError::Transport {
+                    base: 0x20,
+                    error: AdapterError::NoData,
+                })),
+                DiagnosticSessionFailure::NoData,
+            ),
+            (
+                DiagnosticResult::PidInventory(Err(CollectionError::Protocol(
+                    AdapterError::ReplyDeadlineExceeded,
+                ))),
+                DiagnosticSessionFailure::TimedOut,
+            ),
+        ] {
+            let (mut session, state) = session_with_fake();
+            session.connect(target()).unwrap();
+            complete_connect(&mut session, &state);
+            session.collect_pid_inventory().unwrap();
+            complete(&state, last_sequence(&state), inventory_result(true));
+            assert!(session.poll());
+            assert!(session.pid_inventory().is_some());
+            session.collect_pid_inventory().unwrap();
+            assert!(session.pid_inventory().is_none());
+            complete(&state, last_sequence(&state), result);
+            assert!(session.poll());
+            assert_eq!(session.failure(), Some(failure));
+            assert!(matches!(
+                state.borrow().requests.last(),
+                Some((_, DiagnosticRequest::Disconnect))
+            ));
+            complete(
+                &state,
+                last_sequence(&state),
+                DiagnosticResult::Disconnected,
+            );
+            assert!(session.poll());
+            assert_eq!(session.failure(), Some(failure));
+            assert!(session.pid_inventory().is_none());
+            assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
+            assert_eq!(state.borrow().requests.len(), 4);
+        }
+    }
+
+    #[test]
+    fn native_inventory_cannot_publish_after_cancel_or_out_of_order_completion() {
+        for cancelled in [true, false] {
+            let (mut session, state) = session_with_fake();
+            session.connect(target()).unwrap();
+            complete_connect(&mut session, &state);
+            session.collect_pid_inventory().unwrap();
+            let sequence = last_sequence(&state);
+            if cancelled {
+                session.cancel().unwrap();
+                complete(&state, sequence, inventory_result(true));
+                assert!(!session.poll());
+            } else {
+                complete(&state, sequence + 1, inventory_result(true));
+                assert!(session.poll());
+                assert_eq!(
+                    session.failure(),
+                    Some(DiagnosticSessionFailure::StaleResponse)
+                );
+            }
+            assert!(session.pid_inventory().is_none());
+            assert!(!session.can_probe());
+            state.borrow_mut().shutdown_complete = true;
+            assert!(session.poll());
+            assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
+            assert!(session.pid_inventory().is_none());
+        }
     }
 
     #[test]

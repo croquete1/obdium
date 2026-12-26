@@ -956,6 +956,14 @@ def run(executable: Path) -> int:
             application, 3, page_deadline, desktop=desktop, process=process,
         )
         application = reader.application
+        stage = "verify disconnected PID inventory gate"
+        inventory_name = "Check PID support by ECU"
+        wait_for_visible_name(
+            application, window_id, inventory_name, page_deadline, down=True, reader=reader,
+        )
+        require_single_button(
+            read_names(application, page_deadline, reader), inventory_name, enabled=False,
+        )
         stage = "verify VIN control is accessible and gated while disconnected"
         wait_for_visible_name(
             application, window_id, VIN_BUTTON_NAME, page_deadline, down=True, reader=reader,

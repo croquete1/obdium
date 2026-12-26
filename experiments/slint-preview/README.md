@@ -77,6 +77,22 @@ not supply a final result. An invalid reply or ambiguous source makes the
 entire entry unverified. The view stops before splitting a transaction across
 the 32-row limit. No recorded value is published as a live measurement.
 
+## Inspecting reported PID support by ECU
+
+In **Vehicle and ECUs** (Ctrl+3), **Check PID support by ECU** starts a
+separate read-only inventory on an explicitly connected adapter. It checks
+PID 00 and follows only the continuation blocks advertised by each source,
+up to E0. A missing required source, a malformed response or a change of
+protocol invalidates the inventory. No automatic retry is made.
+
+Use **Data PIDs (hexadecimal)** to inspect each block locally. Discovery
+positions 00, 20, 40, 60, 80, A0, C0 and E0 are excluded. An unobserved
+block has unknown support even if a different ECU reported a value.
+The inventory shows the protocol and elapsed time since collection.
+It does not establish a working sensor, scale or permission to read.
+Use the separate single probe before taking a reading. The report is
+discarded when a new probe starts or the session ends.
+
 ## Explicit runtime paths — F22.06 candidate
 
 The Slint host now resolves its bundled `data` directory beside the executable, with a source-tree fallback for this non-shipping preview. Developers may set `OBDIUM_RESOURCE_DATA_DIR` to an existing absolute resource directory. The host resolves writable user data under `com.obdium.app` in the platform data root; Tauri passes its own resolved resource and app-data directories to the same core API. Roots must be absolute and representable as UTF-8. Overlap checks compare normalized components, ignoring case on Windows. These lexical checks do not resolve symbolic links or junctions. DTC descriptions, model PIDs and VPIC databases are opened read-only, and a missing VPIC database is not created as an empty SQLite file.
