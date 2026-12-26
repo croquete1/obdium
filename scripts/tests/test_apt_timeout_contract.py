@@ -18,13 +18,23 @@ class AptTimeoutContractTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.log = self.root / "calls"
+        self.script = SCRIPT
         self.env = {k: v for k, v in os.environ.items() if k not in SETTINGS}
         self.env.update(PATH=str(self.root) + os.pathsep + os.environ["PATH"],
-                        CALL_LOG=str(self.log), APT_RETRY_DELAY="0")
+                        CALL_LOG=str(self.log), APT_RETRY_DELAY="0",
+                        RUNNER_ENVIRONMENT="self-hosted")
         # Never execute the supplied sudo/apt/dpkg arguments.
         self.fake("timeout", """#!/bin/bash
 [[ "$DEBIAN_FRONTEND" == noninteractive ]] || exit 97
 printf '%s\\n' "$*" >> "$CALL_LOG"
+for option in "$@"; do
+  if [[ "$option" == Dir::Etc::sourceparts=* ]]; then
+    parts="${option#*=}"
+    target="$CALL_LOG.$(wc -l < "$CALL_LOG")"
+    mkdir "$target" || exit 95
+    cp -L "$parts"/* "$target" || exit 96
+  fi
+done
 case "$*" in
   *'dpkg --configure -a'*) exit "$FAKE_REPAIR_STATUS" ;;
   *'apt-get '*update)
@@ -90,17 +100,166 @@ exec "$@"
                 ),
                 "apt-test",
                 str(self.root),
-                str(SCRIPT),
+                str(self.script),
                 *packages,
             ]
         else:
-            command = ["bash", str(SCRIPT), *packages]
+            command = ["bash", str(self.script), *packages]
         return subprocess.run(
             command, env=environment, capture_output=True, text=True, timeout=5,
         )
 
     def calls(self):
         return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def hosted_sources(self):
+        # Only relocate the root in this test copy. Production has no override.
+        root = self.root / "apt"
+        parts = root / "sources.list.d"
+        parts.mkdir(parents=True)
+        self.script = self.root / "fixture.sh"
+        source = SCRIPT.read_text(encoding="utf-8")
+        self.assertEqual(source.count("local apt_root=/etc/apt"), 1)
+        self.script.write_text(source.replace(
+            "local apt_root=/etc/apt", f"local apt_root={shlex.quote(str(root))}"),
+            encoding="utf-8")
+        self.env.update(GITHUB_ACTIONS="true", RUNNER_ENVIRONMENT="github-hosted",
+                        RUNNER_OS="Linux")
+        self.mirrors = root / "apt-mirrors.txt"
+        self.mirrors.write_text(
+            "http://azure.archive.ubuntu.com/ubuntu/\tpriority:1\n"
+            "https://archive.ubuntu.com/ubuntu/\tpriority:2\n"
+            "https://security.ubuntu.com/ubuntu/\tpriority:3\n", encoding="utf-8")
+        self.ubuntu = parts / "ubuntu.sources"
+        self.original = "\n".join(
+            f"Types: deb\nURIs: mirror+file:/etc/apt/apt-mirrors.txt\nSuites: {suites}\n"
+            "Components: main universe restricted multiverse\n"
+            "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n"
+            for suites in ("noble noble-updates noble-backports", "noble-security"))
+        self.ubuntu.write_text(self.original, encoding="utf-8")
+        for name in ("extra.list", "other.sources"):
+            (parts / name).write_text(f"# {name}\n", encoding="utf-8")
+
+    def assert_archive(self, number, host):
+        call = self.calls()[number - 1]
+        self.assertIn("-o APT::Get::List-Cleanup=false", call)
+        source = next(arg for arg in shlex.split(call) if arg.startswith("Dir::Etc::sourceparts="))
+        self.assertFalse(Path(source.split("=", 1)[1]).exists())
+        parts = self.root / f"calls.{number}"
+        self.assertEqual((parts / "ubuntu.sources").read_text(), self.original.replace(
+            "mirror+file:/etc/apt/apt-mirrors.txt", f"https://{host}.ubuntu.com/ubuntu/"))
+        for name in ("extra.list", "other.sources"):
+            self.assertEqual((parts / name).read_text(), f"# {name}\n")
+        self.assertEqual(self.ubuntu.read_text(), self.original)
+
+    def test_real_timeout_switches_only_after_the_slow_process_stops(self):
+        self.hosted_sources()
+        (self.root / "timeout").unlink()
+        marker = self.root / "terminated"
+        self.fake("apt-get", """#!/bin/bash
+printf '%s\\n' "$*" >> "$CALL_LOG"
+for arg in "$@"; do
+  if [[ "$arg" == Dir::Etc::sourceparts=* ]]; then
+    [[ -f "$TERM_MARKER" ]] || exit 94
+    grep -Fxq 'URIs: https://archive.ubuntu.com/ubuntu/' \\
+      "${arg#*=}/ubuntu.sources" || exit 93
+    exit 0
+  fi
+done
+trap 'printf "term\\n" > "$TERM_MARKER"; exit 0' TERM
+while :; do sleep 0.1; done
+""")
+        result = self.invoke(APT_UPDATE_TIMEOUT="1", APT_ATTEMPTS="2",
+                             TERM_MARKER=str(marker))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("timed out after 1 s", result.stdout)
+        self.assertEqual(marker.read_text(), "term\n")
+        self.assertEqual(len(self.calls()), 3)
+        self.assertTrue(self.calls()[1].endswith("Error-Mode=any update"))
+        self.assertTrue(self.calls()[2].endswith("Pattern-Only=true install -y libudev-dev"))
+
+    def test_slow_hosted_mirror_switches_update_and_install_together(self):
+        self.hosted_sources()
+        before = self.mirrors.read_bytes()
+        result = self.invoke(FAKE_MODE="retry")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len(self.calls()), 3)
+        self.assertNotIn("sourceparts", self.calls()[0])
+        self.assert_archive(2, "archive")
+        self.assert_archive(3, "archive")
+        self.assertIn("APT::Update::Error-Mode=any update", self.calls()[1])
+        self.assertIn("APT::Cmd::Pattern-Only=true install -y libudev-dev", self.calls()[2])
+        self.assertEqual(self.mirrors.read_bytes(), before)
+
+    def test_real_apt_recognises_only_the_expected_ubuntu_retry_targets(self):
+        self.hosted_sources()
+        result = self.invoke(FAKE_MODE="fail")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(len(self.calls()), 3)
+        # Reopen the captured source snapshots with APT in URI-only mode.
+        # No privileged commands, cache writes to the host or network access.
+        config = self.root / "isolated.conf"
+        parts = self.root / "empty"
+        parts.mkdir()
+        lists = self.root / "lists"
+        lists.mkdir()
+        config.write_text(
+            f'Dir::Etc::parts "{parts}";\nDir::Etc::main "/dev/null";\n'
+            f'Dir::Etc::sourcelist "/dev/null";\nDir::State::lists "{lists}";\n'
+            'Dir::Cache::pkgcache "";\nDir::Cache::srcpkgcache "";\n', encoding="utf-8")
+        for number, host in ((2, "archive"), (3, "security")):
+            self.assert_archive(number, host)
+            command = shlex.split(self.calls()[number - 1])
+            args = [f"Dir::Etc::sourceparts={self.root}/calls.{number}"
+                    if arg.startswith("Dir::Etc::sourceparts=") else arg
+                    for arg in command[command.index("apt-get") + 1:]]
+            result = subprocess.run(
+                ["apt-get", "--print-uris", *args], timeout=10,
+                env={**os.environ, "APT_CONFIG": str(config), "LC_ALL": "C"},
+                text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            root = f"https://{host}.ubuntu.com/ubuntu/dists/"
+            urls = {shlex.split(line)[0] for line in result.stdout.splitlines()
+                    if line.startswith("'")}
+            self.assertTrue(all(url.startswith(root) for url in urls), urls)
+            for suite in ("noble", "noble-updates", "noble-backports", "noble-security"):
+                self.assertIn(f"{root}{suite}/InRelease", urls)
+
+    def test_hosted_mirror_exhaustion_preserves_repair_and_failure(self):
+        self.hosted_sources()
+        result = self.invoke(FAKE_MODE="install_fail", FAKE_INSTALL_STATUS="137")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("final attempt (3/3)", result.stderr)
+        self.assertEqual(len(self.calls()), 8)
+        for index in (2, 5):
+            self.assertTrue(self.calls()[index].endswith("dpkg --configure -a"))
+        for number in (4, 5):
+            self.assert_archive(number, "archive")
+        for number in (7, 8):
+            self.assert_archive(number, "security")
+
+    def test_unknown_sources_and_ordinary_failures_keep_original_configuration(self):
+        self.hosted_sources()
+        for overrides in ({"RUNNER_ENVIRONMENT": "self-hosted"}, {"GITHUB_ACTIONS": ""},
+                          {"RUNNER_OS": "Windows"}, {"FAKE_MODE": "partial_update_retry"},
+                          {"FAKE_MODE": "install_retry", "FAKE_INSTALL_STATUS": "100"}):
+            with self.subTest(overrides=overrides):
+                result = self.invoke(**{"FAKE_MODE": "retry", **overrides})
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertNotIn("sourceparts", " ".join(self.calls()))
+        for path, old, new in ((self.mirrors, "priority:2", "priority:2 suite:noble"),
+                               (self.mirrors, "https://archive.ubuntu.com/", "https://example.invalid/"),
+                               (self.ubuntu, "Signed-By:", "# Signed-By:"),
+                               (self.ubuntu, "noble-security", "another-security"),
+                               (self.ubuntu, "URIs: mirror+", "URIs: https://example.invalid/ mirror+")):
+            with self.subTest(replacement=new):
+                original = path.read_text()
+                self.assertIn(old, original)
+                path.write_text(original.replace(old, new, 1), encoding="utf-8")
+                result = self.invoke(FAKE_MODE="retry")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertNotIn("sourceparts", " ".join(self.calls()))
+                path.write_text(original, encoding="utf-8")
 
     def test_no_packages_fail_before_package_operations(self):
         result = self.invoke(packages=())
