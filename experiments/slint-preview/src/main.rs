@@ -16,6 +16,7 @@ mod recording;
 mod replay_worker;
 mod report_export;
 mod staged_file;
+mod upgrade_profile;
 mod vin_view;
 mod visual_evidence;
 
@@ -5721,6 +5722,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return visual_evidence::run(args);
     }
     let smoke = mode.is_some_and(|arg| arg == "--smoke-test");
+    let verify_upgrade = smoke && args.next().is_some_and(|arg| arg == "--verify-upgrade");
     let runtime_paths = RuntimePaths::for_current_user(resolve_resource_data_dir()?)?;
     if !smoke {
         runtime_paths.ensure_app_data_dir()?;
@@ -5730,6 +5732,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ui.on_dtc_code_index(|code| dtc_code_index(&code));
     configure_measurements(&ui);
     vin_view::configure(&ui);
+    if verify_upgrade {
+        upgrade_profile::verify(&ui, &runtime_paths)
+            .map_err(|_| io::Error::other("Synthetic upgrade profile verification failed"))?;
+    }
     let preferences_store = Rc::new(if smoke {
         None
     } else {
@@ -7107,6 +7113,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if smoke {
         if !smoke_passed.get() {
             return Err(std::io::Error::other("Native window smoke check failed").into());
+        }
+        if verify_upgrade {
+            println!("Synthetic upgrade profile verified");
         }
         println!(
             "Native window smoke passed: disconnected probe/live/DTC/VIN guards, startup, repeat, cancellation, restart, staleness and shutdown"

@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 
-from slint_package import NAME, ROOT, PackageFile, inventory, verify
+from slint_package import NAME, ROOT, PackageFile, UpgradeProfile, inventory, smoke
 
 BINARY = NAME + ".exe"
 
@@ -48,17 +48,7 @@ def run_msi(work: Path, package: Path, action: str) -> None:
                    cwd=work, env=env, check=True, timeout=90)
 
 
-def smoke(work: Path, installed: Path, files: dict[str, PackageFile]) -> None:
-    env = os.environ.copy()
-    env.pop("OBDIUM_RESOURCE_DATA_DIR", None)
-    verify(installed, files)
-    subprocess.run([installed / BINARY, "--smoke-test"], cwd=work,
-                   check=True, timeout=30, env=env)
-    verify(installed, files)
-    print(f"Verified native launch and payload in {installed.name}")
-
-
-def check_msi(work: Path, files: dict[str, PackageFile]) -> None:
+def check_msi(work: Path, files: dict[str, PackageFile], profile: UpgradeProfile) -> None:
     wix = Path(os.environ["WIX"]) / "bin"
     # Distinguish the old payload without touching any tracked resource.
     old_license = work / "previous-license"
@@ -77,13 +67,14 @@ def check_msi(work: Path, files: dict[str, PackageFile]) -> None:
     marker = installed / "preserve.txt"
     run_msi(work, package, "install")
     try:
-        smoke(work, installed, files)
+        smoke(work, installed, files, profile)
     finally:
         run_msi(work, package, "remove")
+    profile.verify()
     current = previous
     run_msi(work, previous, "install")
     try:
-        verify(installed, {**files, "LICENSE": old_entry})
+        smoke(work, installed, {**files, "LICENSE": old_entry}, profile)
         shutil.copyfile(expected_marker, marker)
         expected = {**files, "preserve.txt": PackageFile.capture(expected_marker)}
         (work / "install.log").unlink()
@@ -97,12 +88,13 @@ def check_msi(work: Path, files: dict[str, PackageFile]) -> None:
         else:
             current = interrupted
             raise ValueError("The simulated MSI failure did not fire")
-        smoke(work, installed, {**expected, "LICENSE": old_entry})
+        smoke(work, installed, {**expected, "LICENSE": old_entry}, profile)
         run_msi(work, package, "install")
         current = package
-        smoke(work, installed, expected)
+        smoke(work, installed, expected, profile)
     finally:
         run_msi(work, current, "remove")
+    profile.verify()
     if marker.read_bytes() != b"unmanaged" or any((installed / f).exists() for f in files):
         raise ValueError("MSI uninstall did not preserve the expected file ownership")
 
@@ -111,7 +103,7 @@ def check_msi(work: Path, files: dict[str, PackageFile]) -> None:
     binaries = list(image.rglob(BINARY))
     if len(binaries) != 1:
         raise ValueError("Expected one native executable in the MSI image")
-    smoke(work, binaries[0].parent, files)
+    smoke(work, binaries[0].parent, files, profile)
 
 
 def install_nsis(work: Path, compiler: Path) -> Path:
@@ -140,10 +132,11 @@ def main() -> None:
             target = work / "payload" / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(item.source, target)
+        profile = UpgradeProfile.create(work)
         if sys.argv[1:] == ["msi"]:
-            check_msi(work, files)
+            check_msi(work, files, profile)
         elif sys.argv[1:] == ["nsis"]:
-            smoke(work, install_nsis(work, Path(os.environ["NSIS_COMPILER"])), files)
+            smoke(work, install_nsis(work, Path(os.environ["NSIS_COMPILER"])), files, profile)
         else:
             raise SystemExit("Expected msi or nsis")
 

@@ -435,12 +435,15 @@ impl PreferencesStore {
         Ok(imported)
     }
 
-    pub(crate) fn restore_backup(&self) -> Result<ExportedPreferences, PreferencesError> {
+    pub(super) fn read_backup(&self) -> Result<ExportedPreferences, PreferencesError> {
         let path = self.config_directory.join(BACKUP_FILE);
         let backup =
             read_optional_regular_file(&path)?.ok_or(PreferencesError::BackupUnavailable)?;
-        let preferences =
-            ExportedPreferences::parse(&backup).map_err(|_| PreferencesError::BackupUnavailable)?;
+        ExportedPreferences::parse(&backup).map_err(|_| PreferencesError::BackupUnavailable)
+    }
+
+    pub(crate) fn restore_backup(&self) -> Result<ExportedPreferences, PreferencesError> {
+        let preferences = self.read_backup()?;
         self.preserve_corrupt_current()?;
         self.store(&preferences)?;
         Ok(preferences)
