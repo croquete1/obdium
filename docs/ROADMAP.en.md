@@ -401,7 +401,7 @@ On December 25, [reconciliation of 50 of 51 PRs](progress/2026-12-25-slint-integ
 
 **IN_PROGRESS** · F22.05–06 · Slint displays [DTCs and readiness by ECU](progress/2026-12-25-slint-integration.md#dtcs-and-readiness-by-ecu) in complete CAN recordings. Live readiness also identifies each monitor’s ECU and shows the original bytes in the summary.
 
-**IN_PROGRESS** · F22.05–08 · The [26 December report](progress/2026-12-26-slint-parity.md) covers individual reads across nine protocols using simulated responses, six display units, DTC and readiness export and PT-PT profile checks after installation and rollback. Physical validation comes last.
+**IN_PROGRESS** · F22.05–08 · The [26 December report](progress/2026-12-26-slint-parity.md) covers individual reads across nine protocols using simulated responses, six display units, DTC and readiness export and PT-PT profile checks after installation and rollback. Slint supports 41 local vPIC fields, on-demand database installation and switching between PT-PT translations and original values. Physical validation comes last.
 
 Prioritise F01 and F22 while keeping Tauri operational. F14–F21 were not adopted: [#13](https://github.com/croquete1/obdium/pull/13) was merged with passive DBC decoding. The F23 plan was merged in [#162](https://github.com/croquete1/obdium/pull/162).
 
