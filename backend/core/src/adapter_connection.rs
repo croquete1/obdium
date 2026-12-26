@@ -198,6 +198,25 @@ impl NativeAdapter {
         )
     }
 
+    /// Called only by the single-owner worker around one explicit operation.
+    pub(crate) fn capture_read<T>(
+        &mut self,
+        run: impl FnOnce(&mut Self) -> T,
+    ) -> (T, Option<crate::replay::RecordedRead>) {
+        let generation = self.obd.session_generation();
+        if self.is_adapter_configured() && !self.obd.replay_requests && !self.obd.is_recording() {
+            self.obd.native_capture = Some(Box::default());
+        }
+        let result = run(self);
+        let recording = self
+            .obd
+            .native_capture
+            .take()
+            .filter(|_| self.obd.session_generation() == generation)
+            .and_then(|capture| capture.finish());
+        (result, recording)
+    }
+
     /// Local adapter handle state only; not a liveness or vehicle check.
     pub fn is_adapter_configured(&self) -> bool {
         self.obd.is_connected()
@@ -748,6 +767,7 @@ mod tests {
     use std::num::NonZeroU32;
 
     mod can29;
+    mod capture;
     mod freeze_frame;
     mod legacy;
     mod legacy_dtcs;
