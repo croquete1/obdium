@@ -143,32 +143,7 @@ impl VIN {
         element_id: ElementId,
         key: &str,
     ) -> Result<(i64, i64, String, i64, String), Error> {
-        let con = self.vpic_connection()?;
-
-        let possible_vin_schema_ids = self.get_similiar_vin_schema_ids()?;
-
-        let placeholders = possible_vin_schema_ids
-            .iter()
-            .map(|_| "?")
-            .collect::<Vec<_>>()
-            .join(", ");
-        let query = format!(
-            "SELECT * FROM Pattern WHERE VinSchemaId IN ({}) AND ElementId = ?",
-            placeholders
-        );
-        let mut statement = con
-            .prepare(query)
-            .map_err(|_| Error::VPICQueryError("query pattern"))?;
-
-        for (i, id) in possible_vin_schema_ids.iter().enumerate() {
-            statement
-                .bind((i + 1, *id))
-                .map_err(|_| Error::VPICQueryError("query pattern"))?;
-        }
-
-        statement
-            .bind((possible_vin_schema_ids.len() + 1, element_id.as_i64()))
-            .map_err(|_| Error::VPICQueryError("query pattern"))?;
+        let mut statement = self.patterns_for_attribute(element_id)?;
 
         let mut matched: Option<(i64, i64, String, i64, String)> = None;
         while statement
@@ -400,6 +375,78 @@ mod vin_pattern_integrity_tests {
                 Err(Error::AmbiguousVehicleDefinition)
             ));
         }
+    }
+
+    fn scoped_fixture(reversed: bool) -> VIN {
+        let con = sqlite::Connection::open(":memory:").unwrap();
+        con.execute(
+            "CREATE TABLE Wmi (Id INTEGER, Wmi TEXT);
+             INSERT INTO Wmi VALUES (1,'ABC');
+             CREATE TABLE Wmi_VinSchema (WmiId INTEGER, VinSchemaId INTEGER, OrgId INTEGER, YearFrom INTEGER, YearTo INTEGER);
+             CREATE INDEX scope ON Wmi_VinSchema(WmiId, VinSchemaId, YearFrom);
+             INSERT INTO Wmi_VinSchema VALUES
+             (1,10,1,1990,2000), (1,10,1,1990,2000), (1,11,1,1998,1998),
+             (1,12,2,1990,2000), (1,13,1,1990,1997), (2,14,1,1990,NULL);
+             CREATE TABLE Pattern (Id INTEGER, VinSchemaId INTEGER, ElementId INTEGER, Keys TEXT, AttributeId TEXT);
+             CREATE INDEX by_schema ON Pattern(VinSchemaId, Keys, ElementId);
+             CREATE INDEX by_element ON Pattern(ElementId);
+             INSERT INTO Pattern VALUES
+             (1,10,28,'12345','100'), (2,13,28,'12345','101'), (3,14,28,'12345','102'),
+             (5,10,18,'12345','A'), (4,11,18,'12*45','A'), (6,12,18,'12345','B'),
+             (7,13,18,'12345','C'), (8,14,18,'12345','D'), (9,10,18,'54321','E');",
+        )
+        .unwrap();
+        if reversed {
+            con.execute("PRAGMA reverse_unordered_selects=ON").unwrap();
+        }
+        let mut vin = VIN::default();
+        vin.vin.set("ABC123456W1234567".into()).unwrap();
+        vin.vpic_db_con = Some(con);
+        vin
+    }
+
+    #[test]
+    fn scoped_patterns_keep_wmi_year_org_and_attribute_boundaries() {
+        for reversed in [false, true] {
+            let vin = scoped_fixture(reversed);
+            assert_eq!(vin.get_similiar_vin_schema_ids().unwrap(), vec![10, 11]);
+            assert_eq!(vin.get_model_id().unwrap(), 100);
+            assert_eq!(
+                vin.query_pattern(ElementId::EngineModel, vin.as_key())
+                    .unwrap(),
+                (4, 11, "12*45".into(), 18, "A".into())
+            );
+            assert!(matches!(
+                vin.query_pattern(ElementId::Trim, vin.as_key()),
+                Err(Error::NoResultsFound(_))
+            ));
+            vin.vpic_connection()
+                .unwrap()
+                .execute("INSERT INTO Pattern VALUES (10,11,18,'12345','B')")
+                .unwrap();
+            assert!(matches!(
+                vin.query_pattern(ElementId::EngineModel, vin.as_key()),
+                Err(Error::AmbiguousVehicleDefinition)
+            ));
+        }
+    }
+
+    #[test]
+    fn scoped_patterns_do_not_truncate_large_schema_sets_at_the_bind_limit() {
+        let vin = scoped_fixture(false);
+        let con = vin.vpic_connection().unwrap();
+        con.execute(
+            "WITH RECURSIVE n(i) AS (VALUES(100) UNION ALL SELECT i+1 FROM n WHERE i<33100)
+             INSERT INTO Wmi_VinSchema SELECT 1,i,1,1998,1998 FROM n;",
+        )
+        .unwrap();
+        assert_eq!(vin.get_engine_model().unwrap(), "A");
+        con.execute("INSERT INTO Pattern VALUES (10,33100,18,'12345','B')")
+            .unwrap();
+        assert!(matches!(
+            vin.get_engine_model(),
+            Err(Error::AmbiguousVehicleDefinition)
+        ));
     }
 
     #[test]
