@@ -54,7 +54,11 @@ fn destination(path: &Path) -> Option<PathBuf> {
     Some(directory.join(file))
 }
 
-fn publish(path: &Path, bytes: &[u8], current: impl FnOnce() -> bool) -> Result<(), ReportStatus> {
+fn publish(
+    path: &Path,
+    bytes: &[u8],
+    mut current: impl FnMut() -> bool,
+) -> Result<(), ReportStatus> {
     let target = destination(path).ok_or(ReportStatus::Invalid)?;
     let parent = target.parent().ok_or(ReportStatus::Invalid)?;
     let stage = TemporaryFile::write_for_link(parent, bytes).map_err(|_| ReportStatus::Failed)?;
@@ -63,6 +67,11 @@ fn publish(path: &Path, bytes: &[u8], current: impl FnOnce() -> bool) -> Result<
     }
     if !stage.verifies(stage.path(), bytes) {
         return Err(ReportStatus::Failed);
+    }
+    // Reading the staged bytes can block across a disconnect, a new
+    // observation or the selection deadline. Check again at publication.
+    if !current() {
+        return Err(ReportStatus::Expired);
     }
     // Commit the fully synced file without replacing anything, even a dangling
     // link or a file created while the user was choosing a destination.
@@ -277,10 +286,13 @@ mod tests {
     fn report_publication_is_exclusive_even_if_the_file_appears_during_staging() {
         let root = directory();
         let file = root.join("resultado com espaços.JSON");
+        let mut first_check = true;
         assert_eq!(
             publish(&file, b"new", || {
-                assert!(!file.exists());
-                fs::write(&file, b"original").unwrap();
+                if std::mem::take(&mut first_check) {
+                    assert!(!file.exists());
+                    fs::write(&file, b"original").unwrap();
+                }
                 true
             }),
             Err(ReportStatus::Occupied)
@@ -320,6 +332,21 @@ mod tests {
             assert_eq!(result, Ok(()));
             assert_eq!(saved.as_deref(), Some(b"typed".as_slice()));
         }
+    }
+
+    #[test]
+    fn report_expiring_during_readback_is_never_linked_to_the_destination() {
+        let root = directory();
+        let file = root.join("revoked.json");
+        let mut valid = true;
+        let result = publish(&file, b"revoked", || std::mem::take(&mut valid));
+        let linked = file.exists();
+        if linked {
+            fs::remove_file(&file).unwrap();
+        }
+        fs::remove_dir(&root).unwrap();
+        assert_eq!(result, Err(ReportStatus::Expired));
+        assert!(!linked);
     }
 
     #[test]
