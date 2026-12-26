@@ -1,6 +1,7 @@
 """Build and smoke-test private F22.08 installation fixtures, never publish."""
 from dataclasses import dataclass
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -68,29 +69,279 @@ def portable(work: Path, files: dict[str, PackageFile]) -> Path:
     return destination
 
 
-def debian(work: Path, files: dict[str, PackageFile]) -> Path:
-    stage = work / "stage"
-    prefix = Path("opt") / NAME
+CURRENT_VERSION = "0.1.0~ci1"
+PREVIOUS_VERSION = "0.0.9~ci1"
+PREFIX = Path("opt") / NAME
+
+
+def build_deb(work: Path, files: dict[str, PackageFile], version: str) -> Path:
+    if version not in (PREVIOUS_VERSION, CURRENT_VERSION):
+        raise ValueError("Unexpected package version")
+    if set(files) != {NAME, "LICENSE", *(f"data/{name}" for name in DATA)}:
+        raise ValueError("Invalid Debian manifest")
+    stage = work / f"stage-{version}"
+    stage.mkdir()
     for name, item in files.items():
-        target = stage / prefix / name
+        target = stage / PREFIX / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(item.source, target)
         target.chmod(0o755 if name == NAME else 0o644)
+    verify(stage / PREFIX, files)
     control = stage / "DEBIAN/control"
     control.parent.mkdir()
     control.write_text(
-        f"Package: {NAME}\nVersion: 0.1.0~ci1\nArchitecture: amd64\n"
+        f"Package: {NAME}\nVersion: {version}\nArchitecture: amd64\n"
         "Maintainer: OBDium <noreply@example.invalid>\n"
         "Description: OBDium Slint private installation fixture\n",
         encoding="utf-8",
     )
-    package = work / f"{NAME}.deb"
+    package = work / f"{NAME}-{version}.deb"
     subprocess.run(["dpkg-deb", "--root-owner-group", "--build", stage, package],
                    check=True, timeout=120)
+    return package
+
+
+def _legacy_preferences(auto_connect: bool) -> dict[str, object]:
+    return {
+        "format": "obdium-legacy-preferences",
+        "version": 1,
+        "settings": {
+            "saveDtcs": True, "autoCheckCodes": False, "autoConnect": auto_connect,
+            "hideNotifications": False, "showPartialVin": False, "deleteLogsOnExit": False,
+            "connectionConfig": {"protocol": 5, "baudRate": "115200",
+                                 "serialPort": "hidden-fixture-port"},
+            "unitPreferences": {
+                "speed": "MilesPerHour", "distance": "Miles", "temperature": "Fahrenheit",
+                "torque": "FootPounds", "pressure": "PSI", "flowRate": "GallonsPerHour",
+            },
+        },
+    }
+
+
+def _profile_data(home: Path) -> Path:
+    return home / (".config" if sys.platform == "win32" else ".local/share")
+
+
+@dataclass(frozen=True)
+class UpgradeProfile:
+    """One disposable user per installer run. Never re-seed on a retry or recovery."""
+    home: Path
+    files: tuple[PackageFile, ...]
+
+    @classmethod
+    def create(cls, work: Path) -> "UpgradeProfile":
+        home = work.resolve(strict=True) / "test home"
+        home.mkdir(mode=0o700)
+        config = home / ".config/obdium"
+        data = _profile_data(home)
+        payload = {
+            config / "ui-language.json": {"format": "obdium-ui-language", "version": 1,
+                                          "language": "portuguese_portugal"},
+            config / "preferences.json": _legacy_preferences(True),
+            config / "preferences.json.bak": _legacy_preferences(False),
+            config / "display-units.json": {"format": "obdium-display-units", "version": 1,
+                                            "units": {"speed": "metric", "temperature": "metric"}},
+            data / "com.obdium.app/requests.json": [
+                {"request": "010D", "request_type": "PIDCommand", "response": "41 0D 2A"},
+                {"request": "010C", "request_type": "PIDCommand", "response": ""},
+            ],
+        }
+        for path, content in payload.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("x", encoding="utf-8", newline="\n") as stream:
+                json.dump(content, stream, separators=(",", ":"))
+                stream.write("\n")
+        return cls(home, tuple(PackageFile.capture(path) for path in payload))
+
+    def launch_directory(self, work: Path) -> Path:
+        # Windows Installer may supply the 8.3 spelling of the same temp path.
+        directory = work.resolve(strict=True)
+        if directory / "test home" != self.home:
+            raise ValueError("The launch directory does not own this profile")
+        return directory
+
+    def environment(self) -> dict[str, str]:
+        env = os.environ.copy()
+        env.pop("OBDIUM_RESOURCE_DATA_DIR", None)
+        config = self.home / ".config"
+        data = _profile_data(self.home)
+        env.update(HOME=str(self.home), APPDATA=str(config), XDG_CONFIG_HOME=str(config),
+                   XDG_DATA_HOME=str(data), XDG_CACHE_HOME=str(self.home / ".cache"),
+                   XDG_STATE_HOME=str(self.home / ".local/state"))
+        return env
+
+    def verify(self) -> None:
+        for item in self.files:
+            path = item.source
+            if (not path.is_file() or path.is_symlink() or path.resolve(strict=True) != path
+                    or digest(path) != item.sha256):
+                raise ValueError(f"Upgrade changed user data: {path.name}")
+
+
+PROFILE_VERIFIED = b"Synthetic upgrade profile verified"
+PROFILE_REJECTED = b"Synthetic upgrade profile verification failed"
+
+
+def verify_profile_rejection(status: int, stdout: bytes, stderr: bytes) -> None:
+    # Ubuntu's xvfb-run merges the child's stderr into stdout. Keep the two
+    # captures separate when counting, so a split marker cannot pass.
+    markers = stdout.count(PROFILE_REJECTED) + stderr.count(PROFILE_REJECTED)
+    if status != 1 or markers != 1 or PROFILE_VERIFIED in stdout or PROFILE_VERIFIED in stderr:
+        raise ValueError(f"Unexpected negative profile result (status {status}, markers {markers})")
+
+
+def verify_profile_result(stdout: bytes) -> None:
+    if stdout.splitlines().count(PROFILE_VERIFIED) != 1 or PROFILE_REJECTED in stdout:
+        raise ValueError("Missing or ambiguous installed profile verification")
+
+
+def smoke(work: Path, installed: Path, files: dict[str, PackageFile],
+          profile: UpgradeProfile, *, negative_control: bool = False) -> None:
+    work = profile.launch_directory(work)
+    verify(installed, files)
+    profile.verify()
+    windows = sys.platform == "win32"
+    command = [str(installed / (NAME + ".exe" if windows else NAME)),
+               "--smoke-test", "--verify-upgrade"]
+    if not windows:
+        command = ["xvfb-run", "-a", "timeout", "--kill-after=5s", "30s",
+                   "env", "-u", "WAYLAND_DISPLAY", "-u", "WAYLAND_SOCKET", *command]
+    limit = 30 if windows else 45
+    if negative_control:
+        # Exercise the installed reader independently of the Python hashes.
+        # Only the backup in this separate synthetic profile is inconsistent.
+        with tempfile.TemporaryDirectory(dir=work, prefix="invalid-") as directory:
+            isolated = Path(directory)
+            invalid = UpgradeProfile.create(isolated)
+            config = invalid.home / ".config/obdium"
+            shutil.copyfile(config / "preferences.json", config / "preferences.json.bak")
+            failure = subprocess.run(command, cwd=invalid.launch_directory(isolated),
+                                     env=invalid.environment(),
+                                     capture_output=True, timeout=limit)
+            verify_profile_rejection(failure.returncode, failure.stdout, failure.stderr)
+        verify(installed, files)
+        profile.verify()
+    result = subprocess.run(command, cwd=work, env=profile.environment(), check=True,
+                            stdout=subprocess.PIPE, timeout=limit)
+    verify_profile_result(result.stdout)
+    verify(installed, files)
+    profile.verify()
+    print(f"Verified native launch, payload and user profile in {installed.name}")
+
+
+def verify_registration(records: str, version: str | None) -> None:
+    expected = "" if version is None else f"{NAME}\tinstall ok installed\t{version}\n"
+    if records != expected:
+        raise ValueError("Unexpected private dpkg registration")
+
+
+def verify_rejection(status: int, error: str) -> None:
+    if status != 1 or "invalid.deb' is not a Debian format archive" not in error:
+        raise ValueError(f"Unexpected invalid package rejection ({status}): {error[:512]}")
+
+
+def create_private_root(work: Path) -> Path:
+    root = work.resolve(strict=True) / "private root"
+    root.mkdir(mode=0o700)
+    admin = root / "var/lib/dpkg"
+    admin.mkdir(parents=True)
+    (admin / "status").touch(exist_ok=False)
+    return root
+
+
+class PrivateDpkg:
+    """Only for the locally built, script-free fixtures in a fresh temporary directory."""
+
+    def __init__(self, work: Path):
+        if sys.platform != "linux" or os.geteuid() == 0:
+            raise RuntimeError("The private dpkg fixture requires an unprivileged Linux user")
+        self.work = work.resolve(strict=True)
+        self.root = create_private_root(self.work)
+        self.admin = self.root / "var/lib/dpkg"
+        self.installed = self.root / PREFIX
+        self.env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C",
+                    "HOME": str(self.work), "TMPDIR": str(self.work)}
+
+    def _check_paths(self) -> None:
+        for directory in (self.root, self.admin):
+            if directory.resolve(strict=True) != directory:
+                raise ValueError("Unexpected dpkg root")
+
+    def _invoke(self, *args: str | Path, reject: bool = False) -> None:
+        # --force-not-root permits a non-root process, never sudo or the host database.
+        self._check_paths()
+        result = subprocess.run(
+            ["dpkg", f"--root={self.root}", f"--admindir={self.admin}",
+             f"--log={self.work / 'private.log'}", "--force-not-root", *args],
+            cwd=self.work, env=self.env, check=not reject, text=True, timeout=60,
+            stderr=subprocess.PIPE if reject else None,
+        )
+        if reject:
+            verify_rejection(result.returncode, result.stderr)
+
+    def verify_version(self, version: str | None) -> None:
+        self._check_paths()
+        result = subprocess.run(
+            ["dpkg-query", f"--admindir={self.admin}", "--show",
+             r"--showformat=${Package}\t${Status}\t${Version}\n"],
+            cwd=self.work, env=self.env, check=True, stdout=subprocess.PIPE,
+            text=True, timeout=15,
+        )
+        verify_registration(result.stdout, version)
+
+    def install(self, package: Path, version: str) -> None:
+        self._invoke("--install", package)
+        self.verify_version(version)
+
+    def reject_invalid_upgrade(self) -> None:
+        invalid = self.work / "invalid.deb"
+        invalid.write_bytes(b"OBDium invalid upgrade fixture\n")
+        self._invoke("--install", invalid, reject=True)
+        self.verify_version(PREVIOUS_VERSION)
+
+    def remove(self) -> None:
+        self._invoke("--purge", NAME)
+        self.verify_version(None)
+
+
+def check_debian(work: Path, files: dict[str, PackageFile]) -> None:
+    profile = UpgradeProfile.create(work)
+    current = build_deb(work, files, CURRENT_VERSION)
     destination = work / "Clean installation"
-    subprocess.run(["dpkg-deb", "--extract", package, destination],
+    subprocess.run(["dpkg-deb", "--extract", current, destination],
                    check=True, timeout=60)
-    return destination / prefix
+    smoke(work, destination / PREFIX, files, profile, negative_control=True)
+
+    # The binary is identical. A distinct file detects a version-only upgrade.
+    old_license = work / "previous-license"
+    old_license.write_bytes(files["LICENSE"].source.read_bytes() + b"\n")
+    previous_files = {**files, "LICENSE": PackageFile.capture(old_license)}
+    previous = build_deb(work, previous_files, PREVIOUS_VERSION)
+    manager = PrivateDpkg(work)
+    manager.verify_version(None)
+    manager.install(previous, PREVIOUS_VERSION)
+    smoke(work, manager.installed, previous_files, profile)
+
+    # dpkg should leave the non-empty directory behind and report it on removal.
+    marker = manager.installed / "preserve.txt"
+    marker.write_bytes(b"unmanaged")
+    extra = {marker.name: PackageFile.capture(marker)}
+
+    manager.reject_invalid_upgrade()
+    smoke(work, manager.installed, {**previous_files, **extra}, profile)
+    manager.install(current, CURRENT_VERSION)
+    smoke(work, manager.installed, {**files, **extra}, profile)
+
+    # Explicit recovery via removal and reinstall. No claim of automatic rollback.
+    manager.remove()
+    verify(manager.installed, extra)
+    profile.verify()
+    manager.install(previous, PREVIOUS_VERSION)
+    smoke(work, manager.installed, {**previous_files, **extra}, profile)
+    manager.remove()
+    verify(manager.installed, extra)
+    profile.verify()
+    print("Private DEB install, invalid update, upgrade, recovery and removal verified")
 
 
 def main() -> None:
@@ -100,17 +351,12 @@ def main() -> None:
     binary = NAME + (".exe" if windows else "")
     files = inventory(ROOT, binary)
     with tempfile.TemporaryDirectory(prefix="obdium-native-") as directory:
-        work = Path(directory)
-        installed = portable(work, files) if windows else debian(work, files)
-        verify(installed, files)
-        env = os.environ.copy()
-        env.pop("OBDIUM_RESOURCE_DATA_DIR", None)
-        command = [str(installed / binary), "--smoke-test"]
-        if not windows:
-            command = ["xvfb-run", "-a", "timeout", "--kill-after=5s", "30s",
-                       "env", "-u", "WAYLAND_DISPLAY", "-u", "WAYLAND_SOCKET", *command]
-        subprocess.run(command, cwd=work, env=env, check=True, timeout=45)
-        verify(installed, files)
+        work = Path(directory).resolve(strict=True)
+        if windows:
+            profile = UpgradeProfile.create(work)
+            smoke(work, portable(work, files), files, profile, negative_control=True)
+        else:
+            check_debian(work, files)
 
 
 if __name__ == "__main__":

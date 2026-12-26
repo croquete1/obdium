@@ -1,19 +1,21 @@
-//! Explicit import and bounded persistence of legacy desktop preferences.
+//! Bounded local preferences and explicit import of legacy desktop settings.
 //!
 //! This module never connects an adapter or performs a diagnostic operation.
 
+pub(crate) mod display_units;
+use crate::staged_file::TemporaryFile;
 use obdium::scalar::{Unit, UnitPreferences};
 use serde::de::{
     value::MapAccessDeserializer, DeserializeOwned, IntoDeserializer, MapAccess, Visitor,
 };
 use serde::{Deserialize, Deserializer, Serialize};
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::fs::{self, File};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(unix)]
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::DirBuilderExt;
 
 const EXPORT_FORMAT: &str = "obdium-legacy-preferences";
 const EXPORT_VERSION: u32 = 1;
@@ -108,13 +110,13 @@ struct LegacyUnitPreferences {
     flow_rate: LegacyFlowRateUnit,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 enum LegacySpeedUnit {
     KilometersPerHour,
     MilesPerHour,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 enum LegacyDistanceUnit {
     Meters,
     Kilometers,
@@ -122,19 +124,19 @@ enum LegacyDistanceUnit {
     Feet,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 enum LegacyTemperatureUnit {
     Celsius,
     Fahrenheit,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 enum LegacyTorqueUnit {
     NewtonMeters,
     FootPounds,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 enum LegacyPressureUnit {
     Pascal,
     #[serde(alias = "Kilopascal")]
@@ -143,7 +145,7 @@ enum LegacyPressureUnit {
     Psi,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 enum LegacyFlowRateUnit {
     LitresPerHour,
     GallonsPerHour,
@@ -254,13 +256,23 @@ impl ExportedPreferences {
         let mut preferences = UnitPreferences::default();
         preferences.set_speed(self.settings.unit_preferences.speed.as_core_unit());
         preferences.set_temp(self.settings.unit_preferences.temperature.as_core_unit());
+        preferences.set_distance(self.settings.unit_preferences.distance.as_core_unit());
+        preferences.set_torque(self.settings.unit_preferences.torque.as_core_unit());
+        preferences.set_pressure(self.settings.unit_preferences.pressure.as_core_unit());
+        preferences.set_flow_rate(self.settings.unit_preferences.flow_rate.as_core_unit());
         preferences
     }
 
     pub(crate) fn summary(&self) -> crate::PreferenceSummary {
         let settings = &self.settings;
         let units = &settings.unit_preferences;
+        let config = &settings.connection_config;
+        let (baud_index, protocol_index) =
+            crate::ports::imported_selection(&config.baud_rate, config.protocol)
+                .unwrap_or((-1, -1));
         crate::PreferenceSummary {
+            baud_index,
+            protocol_index,
             loaded: true,
             save_dtcs: settings.save_dtcs,
             auto_check_codes: settings.auto_check_codes,
@@ -287,21 +299,7 @@ impl LegacySpeedUnit {
     }
 
     fn label(self) -> &'static str {
-        match self {
-            Self::KilometersPerHour => "km/h",
-            Self::MilesPerHour => "mph",
-        }
-    }
-}
-
-impl LegacyDistanceUnit {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Meters => "m",
-            Self::Kilometers => "km",
-            Self::Miles => "mi",
-            Self::Feet => "ft",
-        }
+        self.as_core_unit().as_str()
     }
 }
 
@@ -314,38 +312,62 @@ impl LegacyTemperatureUnit {
     }
 
     fn label(self) -> &'static str {
+        self.as_core_unit().as_str()
+    }
+}
+
+impl LegacyDistanceUnit {
+    fn as_core_unit(self) -> Unit {
         match self {
-            Self::Celsius => "°C",
-            Self::Fahrenheit => "°F",
+            Self::Kilometers => Unit::Kilometers,
+            Self::Meters => Unit::Meters,
+            Self::Miles => Unit::Miles,
+            Self::Feet => Unit::Feet,
         }
+    }
+
+    fn label(self) -> &'static str {
+        self.as_core_unit().as_str()
     }
 }
 
 impl LegacyTorqueUnit {
-    fn label(self) -> &'static str {
+    fn as_core_unit(self) -> Unit {
         match self {
-            Self::NewtonMeters => "Nm",
-            Self::FootPounds => "ft-lb",
+            Self::NewtonMeters => Unit::NewtonMeters,
+            Self::FootPounds => Unit::FootPounds,
         }
+    }
+
+    fn label(self) -> &'static str {
+        self.as_core_unit().as_str()
     }
 }
 
 impl LegacyPressureUnit {
-    fn label(self) -> &'static str {
+    fn as_core_unit(self) -> Unit {
         match self {
-            Self::Pascal => "Pa",
-            Self::KiloPascal => "kPa",
-            Self::Psi => "PSI",
+            Self::KiloPascal => Unit::KiloPascal,
+            Self::Pascal => Unit::Pascal,
+            Self::Psi => Unit::PSI,
         }
+    }
+
+    fn label(self) -> &'static str {
+        self.as_core_unit().as_str()
     }
 }
 
 impl LegacyFlowRateUnit {
-    fn label(self) -> &'static str {
+    fn as_core_unit(self) -> Unit {
         match self {
-            Self::LitresPerHour => "L/h",
-            Self::GallonsPerHour => "gal/h",
+            Self::LitresPerHour => Unit::LitresPerHour,
+            Self::GallonsPerHour => Unit::GallonsPerHour,
         }
+    }
+
+    fn label(self) -> &'static str {
+        self.as_core_unit().as_str()
     }
 }
 
@@ -413,12 +435,15 @@ impl PreferencesStore {
         Ok(imported)
     }
 
-    pub(crate) fn restore_backup(&self) -> Result<ExportedPreferences, PreferencesError> {
+    pub(super) fn read_backup(&self) -> Result<ExportedPreferences, PreferencesError> {
         let path = self.config_directory.join(BACKUP_FILE);
         let backup =
             read_optional_regular_file(&path)?.ok_or(PreferencesError::BackupUnavailable)?;
-        let preferences =
-            ExportedPreferences::parse(&backup).map_err(|_| PreferencesError::BackupUnavailable)?;
+        ExportedPreferences::parse(&backup).map_err(|_| PreferencesError::BackupUnavailable)
+    }
+
+    pub(crate) fn restore_backup(&self) -> Result<ExportedPreferences, PreferencesError> {
+        let preferences = self.read_backup()?;
         self.preserve_corrupt_current()?;
         self.store(&preferences)?;
         Ok(preferences)
@@ -493,37 +518,8 @@ impl PreferencesStore {
     }
 }
 
-struct TemporaryFile(PathBuf);
-
-impl Drop for TemporaryFile {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-    }
-}
-
 fn write_temporary(directory: &Path, bytes: &[u8]) -> Result<TemporaryFile, PreferencesError> {
-    let (path, mut file) = (0..32)
-        .find_map(|_| {
-            let sequence = NEXT_TEMPORARY_FILE.fetch_add(1, Ordering::Relaxed);
-            let path = directory.join(format!(
-                ".preferences-{}-{sequence}.tmp",
-                std::process::id()
-            ));
-            let mut options = OpenOptions::new();
-            options.write(true).create_new(true);
-            #[cfg(unix)]
-            options.mode(0o600);
-            match options.open(&path) {
-                Ok(file) => Some(Ok((path, file))),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => None,
-                Err(_) => Some(Err(PreferencesError::Write)),
-            }
-        })
-        .ok_or(PreferencesError::Write)??;
-    let temporary = TemporaryFile(path);
-    file.write_all(bytes).map_err(|_| PreferencesError::Write)?;
-    file.sync_all().map_err(|_| PreferencesError::Write)?;
-    Ok(temporary)
+    TemporaryFile::write(directory, bytes).map_err(|_| PreferencesError::Write)
 }
 
 fn replace_file(source: &TemporaryFile, destination: &Path) -> Result<(), PreferencesError> {
@@ -533,7 +529,7 @@ fn replace_file(source: &TemporaryFile, destination: &Path) -> Result<(), Prefer
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(_) => return Err(PreferencesError::Write),
     }
-    fs::rename(&source.0, destination).map_err(|_| PreferencesError::Write)
+    fs::rename(source.path(), destination).map_err(|_| PreferencesError::Write)
 }
 
 fn ensure_config_directory(path: &Path) -> Result<(), PreferencesError> {
@@ -661,10 +657,10 @@ mod tests {
 
     static NEXT_TEST_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
-    struct TestDirectory(PathBuf);
+    pub(super) struct TestDirectory(pub(super) PathBuf);
 
     impl TestDirectory {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             let path = std::env::temp_dir().join(format!(
                 "obdium-preferences-{}-{}",
                 std::process::id(),
@@ -708,8 +704,64 @@ mod tests {
         .expect("valid legacy export")
     }
 
-    fn store(directory: &TestDirectory) -> PreferencesStore {
+    pub(super) fn store(directory: &TestDirectory) -> PreferencesStore {
         PreferencesStore::new(directory.0.clone())
+    }
+
+    #[test]
+    fn native_display_units_preserve_import_backup_and_language() {
+        use display_units::DisplayUnits;
+        let directory = TestDirectory::new();
+        let store = store(&directory);
+        let inherit = DisplayUnits::default();
+        let first = DisplayUnits::from_indices(2, 1).unwrap();
+        assert_eq!(store.load_display_units(), Ok(inherit));
+        store.save_display_units(inherit, first).unwrap();
+        assert!(!directory.0.join(PREFERENCES_FILE).exists());
+        assert!(!directory.0.join(BACKUP_FILE).exists());
+        assert_eq!(
+            first.indices(),
+            display_units::UnitIndices {
+                speed: 2,
+                temperature: 1,
+                ..Default::default()
+            }
+        );
+        assert_eq!(
+            *first.apply(UnitPreferences::default()).speed(),
+            Unit::MilesPerHour
+        );
+        assert_eq!(
+            *first.apply(UnitPreferences::default()).temp(),
+            Unit::Celsius
+        );
+        let mut imported = exported_settings();
+        store.store(&imported).unwrap();
+        imported.settings.auto_connect = false;
+        store.store(&imported).unwrap();
+        store
+            .save_ui_language(UiLanguage::PortuguesePortugal)
+            .unwrap();
+        let snapshots = || {
+            [PREFERENCES_FILE, BACKUP_FILE, UI_LANGUAGE_FILE]
+                .map(|file| fs::read(directory.0.join(file)).unwrap())
+        };
+        let before = snapshots();
+        let reopened = PreferencesStore::new(directory.0.clone());
+        let base = reopened.load().unwrap().unwrap().native_unit_preferences();
+        assert_eq!(reopened.load_display_units(), Ok(first));
+        let partial = DisplayUnits::from_indices(1, 0).unwrap();
+        reopened.save_display_units(first, partial).unwrap();
+        let applied = reopened.load_display_units().unwrap().apply(base);
+        assert_eq!(*applied.speed(), Unit::KilometersPerHour);
+        assert_eq!(*applied.temp(), Unit::Fahrenheit);
+        reopened.save_display_units(partial, inherit).unwrap();
+        let reset = reopened.load_display_units().unwrap().apply(base);
+        assert_eq!(*reset.speed(), Unit::MilesPerHour);
+        assert_eq!(*reset.temp(), Unit::Fahrenheit);
+        assert_eq!(snapshots(), before);
+        assert_eq!(reopened.restore_backup().unwrap(), exported_settings());
+        assert_eq!(reopened.load_display_units(), Ok(inherit));
     }
 
     #[test]
@@ -836,6 +888,7 @@ mod tests {
         let summary = preferences.summary();
         assert!(summary.loaded && summary.save_dtcs && summary.auto_connect);
         assert!(!summary.auto_check_codes);
+        assert_eq!((summary.baud_index, summary.protocol_index), (0, 6));
         assert_eq!(summary.speed.as_str(), "mph");
         assert_eq!(summary.pressure.as_str(), "PSI");
         for label in [
@@ -851,8 +904,24 @@ mod tests {
     }
 
     #[test]
+    fn unsupported_rate_retains_the_snapshot_but_neither_selector() {
+        let mut preferences = exported_settings();
+        preferences.settings.connection_config.baud_rate = "12345".into();
+        preferences.validate().unwrap();
+        let summary = preferences.summary();
+        assert!(summary.loaded);
+        assert_eq!((summary.baud_index, summary.protocol_index), (-1, -1));
+        assert_eq!(summary.speed.as_str(), "mph");
+        assert_eq!(preferences.settings.connection_config.baud_rate, "12345");
+    }
+
+    #[test]
     fn legacy_speed_and_temperature_units_map_to_native_preferences() {
         let native = exported_settings().native_unit_preferences();
+        assert_eq!(*native.distance(), Unit::Miles);
+        assert_eq!(*native.torque(), Unit::FootPounds);
+        assert_eq!(*native.pressure(), Unit::PSI);
+        assert_eq!(*native.flow_rate(), Unit::GallonsPerHour);
         let speed = obdium::scalar::Scalar::new(100.0, Unit::KilometersPerHour, Some(native));
         let temperature = obdium::scalar::Scalar::new(0.0, Unit::Celsius, Some(native));
 

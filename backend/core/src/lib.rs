@@ -15,6 +15,7 @@ pub mod dicts;
 // Pending independent format and bench validation, keep DoIP out of runtime builds.
 #[cfg(test)]
 pub mod doip;
+pub mod dtc_reference;
 pub mod dtc_transaction;
 pub mod exhaust_temperature;
 pub mod isotp;

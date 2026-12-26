@@ -158,43 +158,72 @@ fn j1850_crc(data: &[u8]) -> u8 {
 /// Non-standard addressing, four-byte KWP headers and headers-off replies are
 /// intentionally unverified. The selected adapter protocol determines the checksum.
 pub fn parse_legacy_probe(protocol: ObdProtocol, line: &str) -> Result<LegacyProbe, ProtocolError> {
-    parse_legacy_bitmap(protocol, 0, line)
+    legacy_bitmap(parse_legacy_frame(protocol, line)?, 0)
 }
 
-fn parse_legacy_bitmap(
-    protocol: ObdProtocol,
-    base: u8,
-    line: &str,
-) -> Result<LegacyProbe, ProtocolError> {
-    let mut bytes = [0u8; 10];
+/// One unsegmented response with a three-byte header, 1..=7 data bytes
+/// and a checksum. The protocol is chosen by the validated probe, never
+/// inferred by trying different checksums on an incoming frame.
+#[derive(Debug)]
+pub(crate) struct LegacyReply {
+    pub(crate) source: u8,
+    pub(crate) payload: Vec<u8>,
+}
+
+fn parse_legacy_frame(protocol: ObdProtocol, line: &str) -> Result<LegacyReply, ProtocolError> {
+    const HEADER: usize = 3;
+    // The supported ELM default profile uses F1 for the diagnostic tester.
+    const TESTER: u8 = 0xF1;
+    const MAX_DATA: usize = 7;
+    let mut bytes = [0u8; HEADER + MAX_DATA + 1];
     let mut count = 0;
     for token in line.split_ascii_whitespace() {
-        if count == bytes.len() {
-            return Err(ProtocolError::Malformed);
-        }
-        bytes[count] = parse_hex_byte(token)?;
+        let slot = bytes.get_mut(count).ok_or(ProtocolError::Malformed)?;
+        *slot = parse_hex_byte(token)?;
         count += 1;
     }
-    if count != bytes.len() || bytes[3..5] != [0x41, base] {
+    let Some((&reported, message)) = bytes[..count].split_last() else {
+        return Err(ProtocolError::Malformed);
+    };
+    if message.len() <= HEADER || message[2] == TESTER {
         return Err(ProtocolError::Malformed);
     }
+    let data = &message[HEADER..];
+    let sum = || {
+        message
+            .iter()
+            .fold(0u8, |sum, byte| sum.wrapping_add(*byte))
+    };
     let checksum = match protocol {
-        ObdProtocol::J1850Pwm if bytes[..2] == [0x41, 0x6B] => j1850_crc(&bytes[..9]),
-        ObdProtocol::J1850Vpw if bytes[..2] == [0x48, 0x6B] => j1850_crc(&bytes[..9]),
-        ObdProtocol::Iso9141 if bytes[..2] == [0x48, 0x6B] => bytes[..9]
-            .iter()
-            .fold(0u8, |sum, byte| sum.wrapping_add(*byte)),
-        ObdProtocol::KwpSlow | ObdProtocol::KwpFast if bytes[..2] == [0x86, 0xF1] => bytes[..9]
-            .iter()
-            .fold(0u8, |sum, byte| sum.wrapping_add(*byte)),
+        ObdProtocol::J1850Pwm if message[..2] == [0x41, 0x6B] => j1850_crc(message),
+        ObdProtocol::J1850Vpw if message[..2] == [0x48, 0x6B] => j1850_crc(message),
+        ObdProtocol::Iso9141 if message[..2] == [0x48, 0x6B] => sum(),
+        ObdProtocol::KwpSlow | ObdProtocol::KwpFast
+            if message[..2] == [0x80 | data.len() as u8, TESTER] =>
+        {
+            sum()
+        }
         _ => return Err(ProtocolError::Malformed),
     };
-    if bytes[9] != checksum {
+    if reported != checksum {
+        return Err(ProtocolError::Malformed);
+    }
+    Ok(LegacyReply {
+        source: message[2],
+        payload: data.to_vec(),
+    })
+}
+
+fn legacy_bitmap(frame: LegacyReply, base: u8) -> Result<LegacyProbe, ProtocolError> {
+    let [0x41, pid, a, b, c, d] = frame.payload.as_slice() else {
+        return Err(ProtocolError::Malformed);
+    };
+    if *pid != base {
         return Err(ProtocolError::Malformed);
     }
     Ok(LegacyProbe {
-        source: bytes[2],
-        bitmap: [bytes[5], bytes[6], bytes[7], bytes[8]],
+        source: frame.source,
+        bitmap: [*a, *b, *c, *d],
     })
 }
 
@@ -227,28 +256,70 @@ pub(crate) fn parse_legacy_bitmap_replies(
     base: u8,
     reply: &str,
 ) -> Result<Vec<LegacyProbe>, ProtocolError> {
-    if protocol.can_parameters().is_some() || !base.is_multiple_of(0x20) || reply.len() > 64 * 1024
-    {
+    if !base.is_multiple_of(0x20) {
         return Err(ProtocolError::Malformed);
     }
+    parse_legacy_replies(protocol, reply)?
+        .into_iter()
+        .map(|frame| legacy_bitmap(frame, base))
+        .collect()
+}
+
+pub(crate) fn parse_legacy_replies(
+    protocol: ObdProtocol,
+    reply: &str,
+) -> Result<Vec<LegacyReply>, ProtocolError> {
+    let frames = parse_legacy_messages(protocol, reply)?;
     let mut seen = [false; 256];
-    let mut probes = Vec::new();
-    for line in reply.split(['\r', '\n']).map(str::trim_ascii) {
-        if line.is_empty() || line == "SEARCHING..." {
-            continue;
-        }
-        let probe = parse_legacy_bitmap(protocol, base, line)?;
-        let source = usize::from(probe.source);
+    for frame in &frames {
+        let source = usize::from(frame.source);
         if seen[source] {
             return Err(ProtocolError::Malformed);
         }
         seen[source] = true;
-        probes.push(probe);
     }
-    if probes.is_empty() {
+    Ok(frames)
+}
+
+/// Some services span multiple messages per ECU. Their service-specific
+/// validators must check repetition, ordering and total lengths.
+pub(crate) fn parse_legacy_messages(
+    protocol: ObdProtocol,
+    reply: &str,
+) -> Result<Vec<LegacyReply>, ProtocolError> {
+    if protocol.can_parameters().is_some() || reply.len() > 64 * 1024 {
         return Err(ProtocolError::Malformed);
     }
-    Ok(probes)
+    let mut frames = Vec::new();
+    for line in reply.split(['\r', '\n']).map(str::trim_ascii) {
+        if line.is_empty() || (frames.is_empty() && line == "SEARCHING...") {
+            continue;
+        }
+        let frame = parse_legacy_frame(protocol, line)?;
+        frames.push(frame);
+    }
+    if frames.is_empty() {
+        return Err(ProtocolError::Malformed);
+    }
+    Ok(frames)
+}
+
+// Standard functional OBD response identifiers in the supported CAN layouts.
+pub(crate) const CAN_11_RESPONSE_IDS: std::ops::RangeInclusive<u32> = 0x7E8..=0x7EF;
+pub(crate) const CAN_29_RESPONSE_IDS: std::ops::RangeInclusive<u32> = 0x18DA_F100..=0x18DA_F1FF;
+
+/// Recordings have no session probe to establish an address width.
+/// ISO-TP has already checked the source count and duplicate replies.
+pub(crate) fn recorded_can_sources_valid(frames: &[crate::isotp::CanReply]) -> bool {
+    use crate::isotp::CanId;
+    let Some(first) = frames.first() else {
+        return false;
+    };
+    frames.iter().all(|frame| match (first.ecu, frame.ecu) {
+        (CanId::Standard(_), CanId::Standard(id)) => CAN_11_RESPONSE_IDS.contains(&u32::from(id)),
+        (CanId::Extended(_), CanId::Extended(id)) => CAN_29_RESPONSE_IDS.contains(&id),
+        _ => false,
+    })
 }
 
 /// Source identifier and supported-PID bitmap from one validated CAN frame.
@@ -275,22 +346,24 @@ pub fn parse_can_probes(reply: &str) -> Result<Vec<CanProbe>, ProtocolError> {
         if !identifier.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(ProtocolError::Malformed);
         }
-        let mut id = u32::from_str_radix(identifier, 16).map_err(|_| ProtocolError::Malformed)?;
-        let current_width = match identifier.len() {
-            3 if (0x7E8..=0x7EF).contains(&id) => 11,
-            8 if id & 0x1FFF_FF00 == 0x18DA_F100 && id <= 0x1FFF_FFFF => 29,
-            2 if id == 0x18 => {
-                for _ in 0..3 {
-                    let token = tokens.next().ok_or(ProtocolError::Malformed)?;
-                    id = (id << 8) | u32::from(parse_hex_byte(token)?);
-                }
-                if id & 0x1FFF_FF00 != 0x18DA_F100 {
-                    return Err(ProtocolError::Malformed);
-                }
-                29
+        let (id, current_width) = match identifier.len() {
+            2 => (
+                crate::isotp::split_extended_id(identifier, &mut tokens)
+                    .ok_or(ProtocolError::Malformed)?,
+                29,
+            ),
+            3 | 8 => {
+                let id =
+                    u32::from_str_radix(identifier, 16).map_err(|_| ProtocolError::Malformed)?;
+                (id, if identifier.len() == 3 { 11 } else { 29 })
             }
             _ => return Err(ProtocolError::Malformed),
         };
+        if (current_width == 11 && !CAN_11_RESPONSE_IDS.contains(&id))
+            || (current_width == 29 && !CAN_29_RESPONSE_IDS.contains(&id))
+        {
+            return Err(ProtocolError::Malformed);
+        }
         if width.is_some_and(|previous| previous != current_width) {
             return Err(ProtocolError::Malformed);
         }
@@ -659,6 +732,19 @@ mod tests {
                 assert_eq!(probe.source, 0x10);
                 assert_eq!(probe.bitmap, [0; 4]);
             }
+        }
+    }
+
+    #[test]
+    fn legacy_live_never_accepts_the_default_tester_as_an_ecu() {
+        for (protocol, line) in [
+            (ObdProtocol::J1850Pwm, "41 6B F1 41 00 00 18 00 00 C5"),
+            (ObdProtocol::J1850Vpw, "48 6B F1 41 00 00 18 00 00 AF"),
+            (ObdProtocol::Iso9141, "48 6B F1 41 00 00 18 00 00 FD"),
+            (ObdProtocol::KwpSlow, "86 F1 F1 41 00 00 18 00 00 C1"),
+            (ObdProtocol::KwpFast, "86 F1 F1 41 00 00 18 00 00 C1"),
+        ] {
+            assert!(parse_legacy_probe(protocol, line).is_err(), "{protocol:?}");
         }
     }
 

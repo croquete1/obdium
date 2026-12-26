@@ -7,12 +7,21 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::{
     cmd::{Command, CommandType},
     live_data::{LivePid, LIVE_PIDS},
-    obd::{adapter_reply_error, ReplayError, ReplayMode, MAX_ADAPTER_REPLY_BYTES, OBD},
+    obd::{
+        adapter_reply_error, is_elm_text_byte, ReplayError, ReplayMode, MAX_ADAPTER_REPLY_BYTES,
+        OBD,
+    },
     response::{is_explicit_no_data, Response},
 };
 use rand::seq::IndexedRandom;
 use serde_json::{json, Value};
 
+mod can;
+pub use can::{RecordedCanOutcome, RecordedNrc, RecordedReadinessRead};
+mod dtc;
+pub use dtc::{RecordedDtcOutcome, RecordedDtcRead};
+mod vin;
+pub use vin::{RecordedVinRead, RecordedVinReply, RecordedVinStatus};
 mod live;
 pub use live::{RecordedLiveOutcome, RecordedLiveRead, RecordedLiveReply, RecordedLiveValue};
 
@@ -39,7 +48,63 @@ pub struct ReplayEntry {
     pub response: String,
 }
 
+/// Adapter envelope only. The payload must still match the requested PID and frame.
+pub enum RecordedFrameBody<'a> {
+    Empty,
+    NoData,
+    Payload(std::borrow::Cow<'a, str>),
+}
+
 impl ReplayEntry {
+    /// Strip only a matching first-line echo and a single terminal prompt.
+    /// Callers enforce the adapter byte limit before scanning the envelope.
+    pub(crate) fn elm_body(&self) -> Option<&str> {
+        let text = crate::obd::elm_envelope(&self.response)?;
+        let (first, rest) = text.split_once(['\r', '\n']).unwrap_or((text, ""));
+        let body = if first.trim_ascii_end().eq_ignore_ascii_case(&self.request) {
+            rest.trim_ascii()
+        } else {
+            text
+        };
+        Some(body)
+    }
+
+    fn measurement_body(&self) -> Result<&str, ReplayError> {
+        let body = self.elm_body().ok_or(ReplayError::InvalidResponse)?;
+        // An empty recording is distinct from an echo or prompt without a reply.
+        if body.is_empty() && !self.response.is_empty() {
+            return Err(ReplayError::InvalidResponse);
+        }
+        Ok(body)
+    }
+
+    pub fn recorded_frame_body(&self) -> Result<RecordedFrameBody<'_>, ReplayError> {
+        if !self.is_arbitrary()
+            || self.request.len() != 6
+            || !self.request.starts_with("02")
+            || !self.request.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err(ReplayError::CommandTypeMismatch);
+        }
+        if self.response.len() > MAX_ADAPTER_REPLY_BYTES {
+            return Err(ReplayError::InvalidResponse);
+        }
+        if self.response.is_empty() {
+            return Ok(RecordedFrameBody::Empty);
+        }
+        check_recorded_adapter(&self.response)?;
+        let body = crate::response::strip_searching_status_lines(self.measurement_body()?);
+        if is_explicit_no_data(&body) {
+            Ok(RecordedFrameBody::NoData)
+        } else if body.trim_ascii().is_empty() || body.split(['\r', '\n']).any(is_explicit_no_data)
+        {
+            // An adapter status mixed with data or an unexpected echo is not a frame.
+            Err(ReplayError::InvalidResponse)
+        } else {
+            Ok(RecordedFrameBody::Payload(body))
+        }
+    }
+
     pub fn is_arbitrary(&self) -> bool {
         self.request_type == Some(CommandType::Arbitrary)
     }
@@ -543,6 +608,25 @@ fn build_replay_snapshot(parsed: RecordingReadResult) -> Result<ReplaySnapshot, 
     })
 }
 
+fn check_recorded_adapter(recorded_response: &str) -> Result<(), ReplayError> {
+    // Classify all fault lines together so a final reset still takes precedence.
+    // Keep malformed envelopes intact for the strict recording decoder.
+    let response = recorded_response
+        .trim_end_matches([' ', '\t', '\r', '\n'])
+        .strip_suffix('>')
+        .filter(|text| !text.contains('>') && text.bytes().all(is_elm_text_byte))
+        .unwrap_or(recorded_response);
+    if let Some(error) = adapter_reply_error(response) {
+        if matches!(error, crate::Error::VehicleProtocolUnavailable) {
+            return Err(ReplayError::ProtocolUnavailable);
+        }
+        return Err(error
+            .adapter_failure_kind()
+            .map_or(ReplayError::InvalidResponse, ReplayError::AdapterFailure));
+    }
+    Ok(())
+}
+
 fn matches_request(entry: &ReplayEntry, request_payload: &str, request_type: CommandType) -> bool {
     let command_type_matches = match entry.request_type {
         Some(recorded_type) => recorded_type == request_type,
@@ -634,7 +718,7 @@ impl OBD {
     ) -> Result<RecordedLiveRead, ReplayError> {
         self.require_ordered_replay()?;
         let (index, entries) = self.select_recorded_entry(&Command::new_pid(pid.command()))?;
-        live::decode(index, pid, &entries[index].response)
+        live::decode(index, pid, entries[index].measurement_body()?)
     }
 
     fn require_ordered_replay(&self) -> Result<(), ReplayError> {
@@ -819,7 +903,7 @@ impl OBD {
                 .into_iter()
                 .find(|pid| pid.command().eq_ignore_ascii_case(request.as_slice()))
             {
-                return live::decode(index, pid, recorded_response)?
+                return live::decode(index, pid, entry.measurement_body()?)?
                     .single_response(recorded_response);
             }
             if let Some((pid, lengths)) = live::recorded_pid_layout(request.as_slice()) {
@@ -897,14 +981,7 @@ impl OBD {
         if recorded_response.len() > MAX_ADAPTER_REPLY_BYTES {
             return Err(ReplayError::InvalidResponse);
         }
-        if let Some(error) = adapter_reply_error(recorded_response) {
-            if matches!(error, crate::Error::VehicleProtocolUnavailable) {
-                return Err(ReplayError::ProtocolUnavailable);
-            }
-            return Err(error
-                .adapter_failure_kind()
-                .map_or(ReplayError::InvalidResponse, ReplayError::AdapterFailure));
-        }
+        check_recorded_adapter(recorded_response)?;
         Ok((selected_index, entries))
     }
 
@@ -939,6 +1016,534 @@ mod tests {
         let mut obd = OBD::new();
         obd.requests_path = path.to_string_lossy().into_owned();
         (root, obd)
+    }
+
+    fn vin_frames(id: &str, value: u8) -> [String; 3] {
+        let byte = format!(" {value:02X}");
+        [
+            format!("{id} 10 14 49 02 01{}", byte.repeat(3)),
+            format!("{id} 21{}", byte.repeat(7)),
+            format!("{id} 22{}", byte.repeat(7)),
+        ]
+    }
+
+    fn vin_entry(response: &str) -> Value {
+        json!({"request":"0902","request_type":"PIDCommand","response":response})
+    }
+
+    #[test]
+    fn recorded_vin_compares_only_this_entry_and_keeps_each_source_private() {
+        use crate::isotp::CanId::{Extended, Standard};
+        use RecordedVinStatus::*;
+        let a = vin_frames("7E8", b'A');
+        let b = vin_frames("7EA", b'B');
+        let c = vin_frames("7EF", b'A');
+        let frames = (0..3)
+            .flat_map(|i| [&a[i], &b[i], &c[i]])
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join("\r");
+        let (root, mut core) = fixture(json!([
+            {"request":"0101","request_type":"PIDCommand","response":"NO DATA"},
+            vin_entry(&format!("0902\rSEARCHING...\r{frames}\r7EB 03 7F 09 22\r7EC 03 7F 09 78\r>")),
+            vin_entry(&format!("{}\r{}", vin_frames("18DAF100", b'B').join("\r"), vin_frames("18DAF1FF", b'B').join("\r"))),
+            vin_entry("NO DATA"), vin_entry(""), vin_entry("7E9 03 7F 09 78"),
+        ]));
+        assert!(matches!(
+            core.next_ordered_vin_read(),
+            Err(ReplayError::ReplayNotActive)
+        ));
+        core.start_ordered_replay_from(&root.join("requests.json"))
+            .unwrap();
+        let read = core.next_ordered_vin_read().unwrap();
+        assert_eq!(read.entry, 2);
+        let debug = format!("{read:?}");
+        for sensitive in [
+            "AAAAAAAAAAAAAAAAA",
+            "BBBBBBBBBBBBBBBBB",
+            "41 41 41",
+            "66, 66, 66",
+        ] {
+            assert!(!debug.contains(sensitive));
+        }
+        let RecordedCanOutcome::Replies(rows) = read.outcome else {
+            panic!()
+        };
+        assert_eq!(
+            rows.iter().map(|r| (r.ecu, r.status)).collect::<Vec<_>>(),
+            [
+                (Standard(0x7E8), Group(1)),
+                (Standard(0x7EA), Group(2)),
+                (Standard(0x7EB), Negative(0x22)),
+                (Standard(0x7EC), Pending),
+                (Standard(0x7EF), Group(1))
+            ]
+        );
+        let RecordedCanOutcome::Replies(rows) = core.next_ordered_vin_read().unwrap().outcome
+        else {
+            panic!()
+        };
+        assert_eq!(
+            rows.iter().map(|r| (r.ecu, r.status)).collect::<Vec<_>>(),
+            [
+                (Extended(0x18DAF100), Group(1)),
+                (Extended(0x18DAF1FF), Group(1))
+            ]
+        );
+        assert!(matches!(
+            core.next_ordered_vin_read().unwrap().outcome,
+            RecordedCanOutcome::NoData
+        ));
+        assert!(matches!(
+            core.next_ordered_vin_read().unwrap().outcome,
+            RecordedCanOutcome::Empty
+        ));
+        assert!(
+            matches!(core.next_ordered_vin_read().unwrap().outcome, RecordedCanOutcome::Replies(rows)
+            if rows.len()==1 && rows[0].status==Pending)
+        );
+        assert!(matches!(
+            core.next_ordered_vin_read(),
+            Err(ReplayError::EndOfRequestStream)
+        ));
+        assert_eq!(core.next_ordered_readiness_read().unwrap().entry, 1);
+        assert!(!core.is_connected());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recorded_vin_rejects_an_entire_ambiguous_transaction_and_consumes_it_once() {
+        let good = vin_frames("7E8", b'Z').join("\r");
+        let bad = [
+            good.replace("49 02 01", "41 02 01"),
+            good.replace("49 02 01", "49 04 01"),
+            good.replace("49 02 01", "49 02 02"),
+            good.replace("10 14", "10 15"),
+            good.replace(" 22 ", " 23 "),
+            good.replace("7E8", "7E7"),
+            good.replace("7E8", "18DAF200"),
+            good.replace("7E8", "18 DA F1 10"),
+            format!("{good}\r{}", vin_frames("7E9", b'I').join("\r")),
+            format!("{good}\r7E8 03 7F 09 22"),
+            format!("{good}\r18DAF110 03 7F 09 22"),
+            format!("{good}\r7EA 03 7F 01 22"),
+            format!("{good}\r7EA 10 14 49 02 01 41 41 41"),
+        ];
+        let mut entries = bad.iter().map(|s| vin_entry(s)).collect::<Vec<_>>();
+        entries.push(json!({"request":"0902","response":good}));
+        entries.push(vin_entry(&good));
+        let (root, mut core) = fixture(Value::Array(entries));
+        core.start_ordered_replay_from(&root.join("requests.json"))
+            .unwrap();
+        for index in 0..bad.len() {
+            assert!(
+                matches!(
+                    core.next_ordered_vin_read(),
+                    Err(ReplayError::InvalidResponse)
+                ),
+                "invalid transaction {index}"
+            );
+        }
+        assert!(matches!(
+            core.next_ordered_vin_read(),
+            Err(ReplayError::CommandTypeMismatch)
+        ));
+        assert_eq!(core.next_ordered_vin_read().unwrap().entry, bad.len() + 2);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recorded_vin_refuses_wrong_command_types_and_incomplete_recordings() {
+        let (root, mut core) = fixture(
+            json!([{"request":"0902","request_type":"ServiceQuery","response":"7E8 03 7F 09 78"}]),
+        );
+        let path = root.join("requests.json");
+        core.start_ordered_replay_from(&path).unwrap();
+        assert!(matches!(
+            core.next_ordered_vin_read(),
+            Err(ReplayError::CommandTypeMismatch)
+        ));
+        core.replay_requests(false);
+        fs::write(&path, format!("{}\n{{\"req", vin_entry("7E8 03 7F 09 78"))).unwrap();
+        assert!(
+            core.start_ordered_replay_from(&path)
+                .unwrap()
+                .incomplete_final_entry
+        );
+        assert!(matches!(
+            core.next_ordered_vin_read(),
+            Err(ReplayError::InvalidRecording)
+        ));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recorded_mode01_sources_reject_mixed_widths_and_wrong_addresses_before_projection() {
+        use crate::{isotp::CanId::Standard, live_data::LivePid::EngineSpeed};
+        let (root, mut core) = fixture(json!([
+            {"request":"010C","request_type":"PIDCommand","response":"7E8 04 41 0C 00 04\r18DAF110 03 7F 01 22"},
+            {"request":"010C","request_type":"PIDCommand","response":"7E7 04 41 0C 00 00"},
+            {"request":"010C","request_type":"PIDCommand","response":"18DA10F1 03 7F 01 78"},
+            {"request":"010C","request_type":"PIDCommand","response":"7E8 04 41 0C 00 00\r7EF 03 7F 01 22"},
+            {"request":"010C","request_type":"PIDCommand","response":"41 0C 00 04"}
+        ]));
+        core.start_ordered_replay_from(&root.join("requests.json"))
+            .unwrap();
+        for entry in 1..=3 {
+            let result = core.next_ordered_live_read(EngineSpeed);
+            assert!(
+                matches!(result, Err(ReplayError::InvalidResponse)),
+                "entry {entry}: {result:?}"
+            );
+        }
+        let RecordedLiveOutcome::Replies(rows) =
+            core.next_ordered_live_read(EngineSpeed).unwrap().outcome
+        else {
+            panic!("missing ECU evidence")
+        };
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].source, Some(Standard(0x7E8)));
+        assert_eq!(rows[1].source, Some(Standard(0x7EF)));
+        assert!(
+            matches!(&rows[0].value,RecordedLiveValue::Measurement(scalar) if scalar.value==0.0)
+        );
+        assert!(matches!(
+            rows[1].value,
+            RecordedLiveValue::Negative { code: 0x22 }
+        ));
+        let RecordedLiveOutcome::Replies(rows) =
+            core.next_ordered_live_read(EngineSpeed).unwrap().outcome
+        else {
+            panic!("missing headerless evidence")
+        };
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].source, None);
+        assert!(
+            matches!(&rows[0].value,RecordedLiveValue::Measurement(scalar) if scalar.value==1.0)
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recorded_mode01_sources_also_guard_fuel_and_torque_compatibility_reads() {
+        let (root, mut core) = replay_fixture(json!([
+            {"request":"0106","response":"7E0 03 41 06 80"},
+            {"request":"0163","response":"18DA11F1 04 41 63 00 04"},
+            {"request":"0106","response":"7E8 03 41 06 80"},
+            {"request":"0163","response":"18DAF111 04 41 63 00 04"}
+        ]));
+        for request in [b"0106", b"0163"] {
+            let rejected = core.query(Command::new_pid(request));
+            assert_eq!(rejected.replay_error(), Some(ReplayError::InvalidResponse));
+            assert_eq!(rejected.get_payload(), None);
+            assert!(rejected.responding_ecus.is_empty());
+        }
+        let fuel = core.query(Command::new_pid(b"0106"));
+        assert_eq!(fuel.responding_ecus, ["7E8"]);
+        assert_eq!(fuel.checked_pid_data::<1>(&[0x41, 0x06]), Ok([0x80]));
+        let torque = core.query(Command::new_pid(b"0163"));
+        assert_eq!(torque.responding_ecus, ["18DAF111"]);
+        assert_eq!(torque.checked_pid_data::<2>(&[0x41, 0x63]), Ok([0, 4]));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn mixed_recorded_dtcs_preserve_valid_codes_zero_and_each_nrc_per_service() {
+        use crate::{dtc_transaction::DtcService::*, isotp::CanId::Standard};
+        let (root, mut core) = fixture(json!([
+            {"request":"03","request_type":"ServiceQuery","response":"7E8 02 43 00\r7E9 03 7F 03 78\r7EA 04 43 01 03 00\r7EB 03 7F 03 22"},
+            {"request":"07","request_type":"ServiceQuery","response":"7EA 03 7F 07 22\r7EB 03 7F 07 78"},
+            {"request":"0A","request_type":"ServiceQuery","response":"7E9 03 7F 0A 31\r7E8 02 4A 00"},
+            {"request":"03","request_type":"ServiceQuery","response":"7E9 02 43 00"}
+        ]));
+        core.start_ordered_replay_from(&root.join("requests.json"))
+            .unwrap();
+        let nrc = |id, code| RecordedNrc {
+            ecu: Standard(id),
+            code,
+        };
+        let read = core.next_ordered_dtc_read(Confirmed).unwrap();
+        let RecordedCanOutcome::Mixed { replies, negatives } = read.outcome else {
+            panic!("missing replies")
+        };
+        assert_eq!(read.entry, 1);
+        assert_eq!(replies.len(), 2);
+        assert_eq!(replies[0].ecu, Standard(0x7E8));
+        assert!(replies[0].codes.is_empty());
+        assert_eq!(replies[1].ecu, Standard(0x7EA));
+        assert_eq!(replies[1].codes.len(), 1);
+        assert_eq!(replies[1].codes[0].code, "P0300");
+        assert_eq!(negatives, [nrc(0x7E9, 0x78), nrc(0x7EB, 0x22)]);
+        let read = core.next_ordered_dtc_read(Permanent).unwrap();
+        assert_eq!(read.entry, 3);
+        assert!(
+            matches!(read.outcome, RecordedCanOutcome::Mixed { replies,negatives } if
+            replies.len()==1 && replies[0].ecu==Standard(0x7E8) && replies[0].codes.is_empty() && negatives==[nrc(0x7E9,0x31)])
+        );
+        let read = core.next_ordered_dtc_read(Pending).unwrap();
+        assert_eq!(read.entry, 2);
+        assert!(
+            matches!(read.outcome, RecordedCanOutcome::Mixed { replies,negatives } if replies.is_empty() && negatives==[nrc(0x7EA,0x22),nrc(0x7EB,0x78)])
+        );
+        let next = core.next_ordered_dtc_read(Confirmed).unwrap();
+        assert_eq!(next.entry, 4);
+        assert!(
+            matches!(next.outcome,RecordedCanOutcome::Replies(rows) if rows.len()==1 && rows[0].ecu==Standard(0x7E9) && rows[0].codes.is_empty())
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn mixed_recorded_readiness_keeps_the_responding_ecu_and_both_nrcs() {
+        use crate::{isotp::CanId::Extended, pid_support::EcuSource};
+        let (root, mut core) = fixture(json!([
+            {"request":"0101","request_type":"PIDCommand","response":"18DAF110 03 7F 01 22\r18DAF111 06 41 01 82 01 01 00\r18DAF112 03 7F 01 78"},
+            {"request":"0101","request_type":"PIDCommand","response":"18DAF112 06 41 01 00 01 01 00"}
+        ]));
+        core.start_ordered_replay_from(&root.join("requests.json"))
+            .unwrap();
+        let read = core.next_ordered_readiness_read().unwrap();
+        let RecordedCanOutcome::Mixed { replies, negatives } = read.outcome else {
+            panic!("missing replies")
+        };
+        assert_eq!(replies.len(), 1);
+        assert_eq!(replies[0].source, EcuSource::Can29(0x18DA_F111));
+        assert!(replies[0].mil_on);
+        assert_eq!(replies[0].reported_dtc_count, 2);
+        assert_eq!(
+            negatives,
+            [
+                RecordedNrc {
+                    ecu: Extended(0x18DA_F110),
+                    code: 0x22
+                },
+                RecordedNrc {
+                    ecu: Extended(0x18DA_F112),
+                    code: 0x78
+                },
+            ]
+        );
+        let next = core.next_ordered_readiness_read().unwrap();
+        assert_eq!(next.entry, 2);
+        assert!(
+            matches!(next.outcome,RecordedCanOutcome::Replies(rows) if rows.len()==1 && rows[0].source==EcuSource::Can29(0x18DA_F112) && !rows[0].mil_on && rows[0].reported_dtc_count==0)
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recorded_dtc_refusal_cannot_hide_a_later_invalid_reply_or_change_the_stream() {
+        use crate::dtc_transaction::DtcService::Confirmed;
+        let (root, mut core) = fixture(json!([
+            {"request":"03","request_type":"ServiceQuery","response":"7E8 03 7F 03 22\r7E9 02 47 00"},
+            {"request":"03","request_type":"ServiceQuery","response":"7E8 03 7F 03 78\r7E9 02 43 01"},
+            {"request":"03","request_type":"ServiceQuery","response":"7E8 02 43 00\r18DAF110 02 43 00"},
+            {"request":"03","request_type":"ServiceQuery","response":"7E7 02 43 00"},
+            {"request":"03","request_type":"ServiceQuery","response":"7E8 02 43 00\r7E8 03 7F 03 78"},
+            {"request":"03","request_type":"ServiceQuery","response":"7E9 02 43 00"}
+        ]));
+        core.start_ordered_replay_from(&root.join("requests.json"))
+            .unwrap();
+        for entry in 1..=5 {
+            let result = core.next_ordered_dtc_read(Confirmed);
+            assert!(
+                matches!(result, Err(ReplayError::InvalidResponse)),
+                "entry {entry}: {result:?}"
+            );
+        }
+        let last = core.next_ordered_dtc_read(Confirmed).unwrap();
+        assert_eq!(last.entry, 6);
+        assert!(
+            matches!(last.outcome, RecordedCanOutcome::Replies(rows) if rows.len()==1 && rows[0].codes.is_empty())
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recorded_readiness_refusal_cannot_hide_a_wrong_pid_or_unknown_source() {
+        let (root, mut core) = fixture(json!([
+            {"request":"0101","request_type":"PIDCommand","response":"7E8 03 7F 01 78\r7E9 06 41 02 00 01 01 00"},
+            {"request":"0101","request_type":"PIDCommand","response":"7E8 03 7F 01 22\r7E9 03 7F 03 22"},
+            {"request":"0101","request_type":"PIDCommand","response":"18DAF110 03 7F 01 22\r18DA1011 06 41 01 00 01 01 00"},
+            {"request":"0101","request_type":"PIDCommand","response":"7E8 06 41 01 00 01 01 00\r18DAF110 03 7F 01 22"},
+            {"request":"0101","request_type":"PIDCommand","response":"NO DATA"}
+        ]));
+        core.start_ordered_replay_from(&root.join("requests.json"))
+            .unwrap();
+        for entry in 1..=4 {
+            let result = core.next_ordered_readiness_read();
+            assert!(
+                matches!(result, Err(ReplayError::InvalidResponse)),
+                "entry {entry}: {result:?}"
+            );
+        }
+        let last = core.next_ordered_readiness_read().unwrap();
+        assert_eq!(last.entry, 5);
+        assert!(matches!(last.outcome, RecordedCanOutcome::NoData));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recorded_readiness_consumes_only_validated_pid01_observations() {
+        use crate::isotp::CanId;
+        use RecordedCanOutcome::*;
+        let (root, mut core) = fixture(json!([
+            {"request":"0101","request_type":"PIDCommand","response":"0101\r7E8 06 41 01 82 01 01 00\r7E9 06 41 01 00 11 00 00\r>"},
+            {"request":"0101","request_type":"PIDCommand","response":"7E8 03 7F 01 22"},
+            {"request":"0101","request_type":"PIDCommand","response":"NO DATA"},
+            {"request":"0101","request_type":"PIDCommand","response":""},
+            {"request":"0101","request_type":"PIDCommand","response":"7E8 06 41 02 82 01 01 00"},
+            {"request":"0101","request_type":"PIDCommand","response":"7E8 06 41 01 82 01 01 00\r7E9 06 41 01"},
+            {"request":"0101","request_type":"ServiceQuery","response":"NO DATA"},
+            {"request":"0101","response":"NO DATA"},
+            {"request":"0101","request_type":"PIDCommand","response":"BUFFER FULL"}
+        ]));
+        core.start_ordered_replay_from(&root.join("requests.json"))
+            .unwrap();
+        let first = core.next_ordered_readiness_read().unwrap();
+        assert_eq!(first.entry, 1);
+        assert!(
+            matches!(first.outcome, Replies(rows) if rows.len()==2 && rows[0].source != rows[1].source)
+        );
+        assert!(matches!(
+            core.next_ordered_readiness_read().unwrap().outcome,
+            Negative {
+                ecu: CanId::Standard(0x7E8),
+                code: 0x22
+            }
+        ));
+        assert!(matches!(
+            core.next_ordered_readiness_read().unwrap().outcome,
+            NoData
+        ));
+        assert!(matches!(
+            core.next_ordered_readiness_read().unwrap().outcome,
+            Empty
+        ));
+        for _ in 0..2 {
+            assert!(matches!(
+                core.next_ordered_readiness_read(),
+                Err(ReplayError::InvalidResponse)
+            ));
+        }
+        assert!(matches!(
+            core.next_ordered_readiness_read(),
+            Err(ReplayError::CommandTypeMismatch)
+        ));
+        assert!(matches!(
+            core.next_ordered_readiness_read(),
+            Err(ReplayError::AdapterFailure(_))
+        ));
+        assert!(matches!(
+            core.next_ordered_readiness_read(),
+            Err(ReplayError::EndOfRequestStream)
+        ));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn ordered_dtc_reads_keep_service_source_and_failure_states_distinct() {
+        use crate::{dtc_transaction::DtcService::*, isotp::CanId};
+        use RecordedCanOutcome::*;
+        let (root, mut core) = fixture(json!([
+            {"request":"03","request_type":"ServiceQuery","response":"03\r7E8 04 43 01 01 33\r7E9 02 43 00\r>"},
+            {"request":"07","request_type":"ServiceQuery","response":"7E8 03 7F 07 22"},
+            {"request":"0A","request_type":"ServiceQuery","response":"7E8 04 4A 01 03 00"},
+            {"request":"03","request_type":"ServiceQuery","response":"NO DATA"},
+            {"request":"03","request_type":"ServiceQuery","response":""},
+            {"request":"03","request_type":"ServiceQuery","response":"7E8 02 47 00"},
+            {"request":"03","request_type":"ServiceQuery","response":"7E8 02 43 00\r7E9 04 43 01"},
+            {"request":"03","request_type":"ServiceQuery","response":"7E8 02 43 00>>"},
+            {"request":"03","response":"7E8 02 43 00"},
+            {"request":"03","request_type":"ServiceQuery","response":"BUFFER FULL"},
+            {"request":"03","request_type":"ServiceQuery","response":"7E8 02 43 00"}
+        ]));
+        assert!(matches!(
+            core.next_ordered_dtc_read(Confirmed),
+            Err(ReplayError::ReplayNotActive)
+        ));
+        core.start_ordered_replay_from(&root.join("requests.json"))
+            .unwrap();
+        let permanent = core.next_ordered_dtc_read(Permanent).unwrap();
+        assert_eq!(permanent.entry, 3);
+        assert!(matches!(permanent.outcome, Replies(rows) if rows[0].codes[0].code == "P0300"));
+        let first = core.next_ordered_dtc_read(Confirmed).unwrap();
+        assert_eq!(first.entry, 1);
+        let Replies(rows) = first.outcome else {
+            panic!("expected ECU responses")
+        };
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].ecu, CanId::Standard(0x7E8));
+        assert_eq!(rows[0].codes[0].code, "P0133");
+        assert_eq!(rows[1].ecu, CanId::Standard(0x7E9));
+        assert!(rows[1].codes.is_empty());
+        assert!(matches!(
+            core.next_ordered_dtc_read(Pending).unwrap().outcome,
+            Negative {
+                ecu: CanId::Standard(0x7E8),
+                code: 0x22
+            }
+        ));
+        assert!(matches!(
+            core.next_ordered_dtc_read(Confirmed).unwrap().outcome,
+            NoData
+        ));
+        assert!(matches!(
+            core.next_ordered_dtc_read(Confirmed).unwrap().outcome,
+            Empty
+        ));
+        for _ in 0..3 {
+            assert!(matches!(
+                core.next_ordered_dtc_read(Confirmed),
+                Err(ReplayError::InvalidResponse)
+            ));
+        }
+        assert!(matches!(
+            core.next_ordered_dtc_read(Confirmed),
+            Err(ReplayError::CommandTypeMismatch)
+        ));
+        assert!(matches!(
+            core.next_ordered_dtc_read(Confirmed),
+            Err(ReplayError::AdapterFailure(
+                crate::AdapterFailureKind::BufferFull
+            ))
+        ));
+        assert_eq!(core.next_ordered_dtc_read(Confirmed).unwrap().entry, 11);
+        assert!(matches!(
+            core.next_ordered_dtc_read(Confirmed),
+            Err(ReplayError::EndOfRequestStream)
+        ));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn can29_recordings_do_not_infer_split_headers_without_a_probe() {
+        use crate::{dtc_transaction::DtcService, live_data::LivePid};
+        let (root, mut core) = fixture(json!([
+            {"request":"0101","request_type":"PIDCommand","response":"18 DA F1 10 06 41 01 00 01 01 00"},
+            {"request":"03","request_type":"ServiceQuery","response":"18 DA F1 10 02 43 00"},
+            {"request":"010C","request_type":"PIDCommand","response":"18 DA F1 10 04 41 0C 0F A0"},
+            {"request":"03","request_type":"ServiceQuery","response":"18DAF110 02 43 00"}
+        ]));
+        core.start_ordered_replay_from(&root.join("requests.json"))
+            .unwrap();
+        assert!(matches!(
+            core.next_ordered_readiness_read(),
+            Err(ReplayError::InvalidResponse)
+        ));
+        assert!(matches!(
+            core.next_ordered_dtc_read(DtcService::Confirmed),
+            Err(ReplayError::InvalidResponse)
+        ));
+        assert!(matches!(
+            core.next_ordered_live_read(LivePid::EngineSpeed),
+            Err(ReplayError::InvalidResponse)
+        ));
+        let valid = core.next_ordered_dtc_read(DtcService::Confirmed).unwrap();
+        assert!(
+            matches!(valid.outcome, RecordedCanOutcome::Replies(rows) if rows.len() == 1 && rows[0].codes.is_empty())
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -2363,6 +2968,133 @@ mod tests {
         ));
 
         std::fs::remove_dir_all(root).expect("remove temporary replay directory");
+    }
+
+    #[test]
+    fn terminal_prompt_does_not_hide_recorded_faults_or_reset_priority() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request":"010C","response":"010C\rUNABLE TO CONNECT>"},
+            {"request":"010C","response":"BUFFER FULL\rLV RESET>\r\n"},
+            {"request":"010C","response":"UNABLE TO CONNECT>>"},
+            {"request":"010C","response":"7E8 04 41 0C 00 04>"},
+        ]));
+        let mut next = || obd.next_ordered_live_read(LivePid::EngineSpeed);
+        assert!(matches!(next(), Err(ReplayError::ProtocolUnavailable)));
+        assert!(matches!(
+            next(),
+            Err(ReplayError::AdapterFailure(
+                crate::AdapterFailureKind::Reset
+            ))
+        ));
+        assert!(matches!(next(), Err(ReplayError::InvalidResponse)));
+        assert_eq!(next().unwrap().entry, 4);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn frame_status_requires_a_bounded_correlated_recording() {
+        let entry = |response: &str| ReplayEntry {
+            request: "020C01".into(),
+            request_type: Some(CommandType::Arbitrary),
+            response: response.into(),
+        };
+        assert!(matches!(
+            entry("020C01\rSEARCHING...\rNO DATA\r>").recorded_frame_body(),
+            Ok(RecordedFrameBody::NoData)
+        ));
+        assert!(matches!(
+            entry("").recorded_frame_body(),
+            Ok(RecordedFrameBody::Empty)
+        ));
+        for raw in [
+            "020C00\rNO DATA>",
+            "7E8 05 42 0C 01 00 04\rNO DATA>",
+            "NO DATA>>",
+            "020C01\r>",
+            "SEARCHING...",
+            "\u{00a0}NO DATA",
+        ] {
+            assert!(matches!(
+                entry(raw).recorded_frame_body(),
+                Err(ReplayError::InvalidResponse)
+            ));
+        }
+        assert!(matches!(
+            entry("020C01\rBUFFER FULL>").recorded_frame_body(),
+            Err(ReplayError::AdapterFailure(
+                crate::AdapterFailureKind::BufferFull
+            ))
+        ));
+        let oversized = format!("{}NO DATA", " ".repeat(MAX_ADAPTER_REPLY_BYTES));
+        assert!(matches!(
+            entry(&oversized).recorded_frame_body(),
+            Err(ReplayError::InvalidResponse)
+        ));
+        let mut wrong = entry("NO DATA");
+        wrong.request_type = Some(CommandType::PIDCommand);
+        assert!(matches!(
+            wrong.recorded_frame_body(),
+            Err(ReplayError::CommandTypeMismatch)
+        ));
+    }
+
+    #[test]
+    fn mode01_replay_checks_echo_prompt_and_preserves_original_response() {
+        let raw = "010c\r\nSEARCHING...\r7E8 04 41 0C 00 04\r>";
+        let (root, mut obd) = replay_fixture(json!([
+            {"request":"010C","request_type":"PIDCommand","response":raw},
+            {"request":"010C","response":"010D\r7E8 04 41 0C 00 04\r>"},
+            {"request":"010C","response":"010C\r010C\r41 0C 00 04\r>"},
+            {"request":"010C","response":"010C\r41 0C 00 04>>"},
+            {"request":"010C","response":"41 0C 00 04>\r41 0C 00 00"},
+            {"request":"010C","response":"010C\r>"},
+            {"request":"010C","response":"010C\r\u{00a0}41 0C 00 04\r>"},
+            {"request":"010C","response":"010C\rBUFFER FULL>"},
+            {"request":"010C","response":"010C\rNO DATA\r>"},
+            {"request":"010C","response":"010C\r7E8 04 41 0C 00 00\r7E9 03 7F 01 22\r>"},
+            {"request":"010C","response":raw}
+        ]));
+        let pid = LivePid::EngineSpeed;
+        let first = obd.next_ordered_live_read(pid).unwrap();
+        let RecordedLiveOutcome::Replies(rows) = first.outcome else {
+            panic!("expected the echoed response");
+        };
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].payload, [0x41, 0x0C, 0, 4]);
+        for index in 2..=7 {
+            assert!(
+                matches!(
+                    obd.next_ordered_live_read(pid),
+                    Err(ReplayError::InvalidResponse)
+                ),
+                "entry {index}"
+            );
+        }
+        assert!(matches!(
+            obd.next_ordered_live_read(pid),
+            Err(ReplayError::AdapterFailure(
+                crate::AdapterFailureKind::BufferFull
+            ))
+        ));
+        assert!(matches!(
+            obd.next_ordered_live_read(pid).unwrap().outcome,
+            RecordedLiveOutcome::NoData
+        ));
+        let multi = obd.next_ordered_live_read(pid).unwrap();
+        assert_eq!(multi.entry, 10);
+        let RecordedLiveOutcome::Replies(rows) = multi.outcome else {
+            panic!("expected both ECU replies");
+        };
+        assert_eq!(rows.len(), 2);
+        assert!(matches!(&rows[0].value, RecordedLiveValue::Measurement(v) if v.value == 0.0));
+        assert!(matches!(
+            rows[1].value,
+            RecordedLiveValue::Negative { code: 0x22 }
+        ));
+        let last = obd.next_ordered_live_response(pid).unwrap();
+        assert_eq!(last.raw_response().as_deref(), Some(raw));
+        assert_eq!(last.checked_pid_data::<2>(&[0x41, 0x0C]), Ok([0, 4]));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

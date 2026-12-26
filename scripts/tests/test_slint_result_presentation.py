@@ -56,6 +56,18 @@ class SlintResultPresentationTests(unittest.TestCase):
         self.assertIn("accessible-label: self.text;", alert)
         self.assertNotIn("text: root.recording-replay-status;", controls)
 
+    def test_inventory_selector_and_observations_are_accessible(self):
+        action, card = self.ui.split("if root.pid-inventory-rows.length > 0 : WorkbenchResultCard {")
+        self.assertIn('text: @tr("Check PID support by ECU");', action)
+        self.assertIn("enabled: root.workbench-page == 3 && root.probe-available && !root.demo-active;", action)
+        card = card.split("if root.native-capability-rows.length == 0", 1)[0]
+        self.assertIn("text: root.native-capability-age-description;", card)
+        self.assertIn('accessible-label: @tr("Data PIDs (hexadecimal)");', card)
+        self.assertIn("accessible-role: combobox;", card)
+        self.assertIn("root.select-inventory-range(self.current-index);", card)
+        self.assertIn("text: root.pid-inventory-row-text(row);", card)
+        self.assertIn("accessible-label: self.text;", card)
+
     def test_result_cards_follow_existing_observation_conditions(self):
         for predicate in (
             'if root.offline-coverage-text != "" :',
@@ -64,14 +76,32 @@ class SlintResultPresentationTests(unittest.TestCase):
             "if root.live-result-present :", "if root.native-dtc-result-present :",
             "if root.native-readiness-status-key != ReadinessDisplayStatus.none :",
             "if root.recorded-frames.length > 0 :",
+            'if root.console-adapter-result != "" :',
+            'if root.console-reply-code == "0100" :',
+            'if root.console-reply-code == "0101" :',
+            'if root.console-reply-code == "0902" :',
+            'if root.console-reply-code != "" && root.live-result-present :',
+            'if root.console-reply-code != "" && root.native-dtc-result-present :',
+            "if root.pid-inventory-rows.length > 0 :",
             "if root.native-capability-rows.length > 0 :", "if root.recording-summary-present :",
         ):
             self.assertIn(f"{predicate} WorkbenchResultCard {{", self.ui)
         self.assertIn("for trend in root.live-trends: WorkbenchResultCard {", self.ui)
         self.assertIn("if root.custom-pid-result-present : WorkbenchResultCard {", self.ui)
-        self.assertEqual(self.ui.count("WorkbenchResultCard {"), 16)
+        self.assertEqual(self.ui.count("WorkbenchResultCard {"), 24)
         self.assertIn("export component WorkbenchResultCard inherits Rectangle", self.theme)
         self.assertIn("@children", self.theme)
+
+    def test_adapter_identity_card_exposes_the_reply_and_its_limitations(self):
+        self.assertIn('console-adapter-result: root.console-reply-code == "ATI" && root.console-adapter-name != ""', self.ui)
+        self.assertIn("root.observation-age(root.console-adapter-age)", self.ui)
+        card = self.ui.split('if root.console-adapter-result != "" : WorkbenchResultCard {', 1)[1]
+        card = card.split('if root.console-reply-code == "0100" :', 1)[0]
+        self.assertIn("text: root.console-adapter-result;", card)
+        self.assertIn("does not verify firmware authenticity or communication with the vehicle", card)
+        self.assertEqual(card.count("accessible-role: text;"), 2)
+        self.assertEqual(card.count("accessible-label: self.text;"), 2)
+        self.assertNotIn("root.submit-console()", card)
 
     def test_offline_vin_keeps_keyboard_and_pointer_away_from_vehicle_dispatch(self):
         manual = self.ui.split('text: @tr("Offline VIN inspection");', 1)[1]

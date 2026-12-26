@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 const MAX_FRAMES: usize = 4096;
 const MAX_ECUS: usize = 32;
-const MAX_ELM_REPLY_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_ELM_REPLY_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CanId {
@@ -259,7 +259,7 @@ pub fn parse_elm_classic_can_reply_with_padding(
     raw: &str,
     padding: ReceivePadding,
 ) -> Result<Vec<CanReply>, IsoTpError> {
-    parse_elm_replies(raw, padding, false)
+    parse_elm_replies(raw, padding, false, ElmHeader::Compact)
 }
 
 /// CVN-specific opt-in for a prompt-delimited, already collected transaction.
@@ -268,13 +268,57 @@ pub fn parse_elm_cvn_replies_after_pending(
     raw: &str,
     padding: ReceivePadding,
 ) -> Result<Vec<CanReply>, IsoTpError> {
-    parse_elm_replies(raw, padding, true)
+    parse_elm_replies(raw, padding, true, ElmHeader::Compact)
+}
+
+#[derive(Clone, Copy)]
+enum ElmHeader {
+    Compact,
+    SplitExtended,
+}
+
+/// Only an established 29-bit OBD session may opt in to four header bytes.
+/// Choose once for the whole transaction. Never retry a malformed layout.
+pub(crate) fn parse_elm_obd_can_reply(
+    raw: &str,
+    confirmed_can29: bool,
+) -> Result<Vec<CanReply>, IsoTpError> {
+    // Limit the first-token scan even on input containing only whitespace.
+    if raw.len() > MAX_ELM_REPLY_BYTES {
+        return Err(IsoTpError::ReplyTooLarge);
+    }
+    if confirmed_can29 && raw.split_ascii_whitespace().next() == Some("18") {
+        parse_elm_replies(raw, ReceivePadding::Ignore, false, ElmHeader::SplitExtended)
+    } else {
+        parse_elm_classic_can_reply(raw)
+    }
+}
+
+fn frame_byte(token: &str) -> Option<u8> {
+    if token.len() != 2 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    u8::from_str_radix(token, 16).ok()
+}
+
+pub(crate) fn split_extended_id(
+    first: &str,
+    tokens: &mut std::str::SplitAsciiWhitespace<'_>,
+) -> Option<u32> {
+    let id = u32::from_be_bytes([
+        frame_byte(first)?,
+        frame_byte(tokens.next()?)?,
+        frame_byte(tokens.next()?)?,
+        frame_byte(tokens.next()?)?,
+    ]);
+    CanId::Extended(id).is_valid().then_some(id)
 }
 
 fn parse_elm_replies(
     raw: &str,
     padding: ReceivePadding,
     allow_cvn_pending: bool,
+    layout: ElmHeader,
 ) -> Result<Vec<CanReply>, IsoTpError> {
     if raw.len() > MAX_ELM_REPLY_BYTES {
         return Err(IsoTpError::ReplyTooLarge);
@@ -282,7 +326,8 @@ fn parse_elm_replies(
 
     let mut frames = Vec::new();
     for (index, line) in raw.split(['\r', '\n']).enumerate() {
-        let line = line.trim();
+        // Keep non-ASCII separators visible to the strict hex parser.
+        let line = line.trim_ascii();
         if line.is_empty() {
             continue;
         }
@@ -296,21 +341,25 @@ fn parse_elm_replies(
         if !header.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(invalid());
         }
-        let ecu = match header.len() {
-            3 => CanId::Standard(u16::from_str_radix(header, 16).map_err(|_| invalid())?),
-            8 => CanId::Extended(u32::from_str_radix(header, 16).map_err(|_| invalid())?),
+        let ecu = match (layout, header.len()) {
+            (ElmHeader::Compact, 3) => {
+                CanId::Standard(u16::from_str_radix(header, 16).map_err(|_| invalid())?)
+            }
+            (ElmHeader::Compact, 8) => {
+                CanId::Extended(u32::from_str_radix(header, 16).map_err(|_| invalid())?)
+            }
+            (ElmHeader::SplitExtended, 2) => {
+                CanId::Extended(split_extended_id(header, &mut tokens).ok_or_else(invalid)?)
+            }
             _ => return Err(invalid()),
         };
 
         let mut data = Vec::new();
         for token in tokens {
-            if data.len() >= 8
-                || token.len() != 2
-                || !token.bytes().all(|byte| byte.is_ascii_hexdigit())
-            {
+            if data.len() >= 8 {
                 return Err(invalid());
             }
-            data.push(u8::from_str_radix(token, 16).map_err(|_| invalid())?);
+            data.push(frame_byte(token).ok_or_else(invalid)?);
         }
         frames.push((ecu, data));
     }

@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { createTrackerRegistry, runConnectionQueries } from "../scripts/connection-lifecycle.mjs";
+import { readPidCatalog } from "../scripts/pid-catalog.mjs";
 import { validateDtcScan, describeDtcScan } from "../scripts/dtc-scan.mjs";
 import { createDtcSessionGuard } from "../scripts/dtc-session.mjs";
 
@@ -67,10 +68,20 @@ test("one hundred reconnect cycles release every registered resource", () => {
   assert.equal(released, 200);
 });
 
+test("a missing or invalid session cannot dispatch initialization queries", async () => {
+  for (const sessionId of [undefined, 7, "0", "07", "18446744073709551616"]) {
+    await runConnectionQueries({
+      sessionId, isCurrent: () => true, readiness: activeReadiness(),
+      delay: async () => {}, emit: () => assert.fail("unscoped initialization"),
+    });
+  }
+});
+
 test("connection invalidation before first delay blocks both queries", async () => {
   const events = [];
   let current = true;
   await runConnectionQueries({
+    sessionId: "7",
     readiness: activeReadiness(),
     isCurrent: () => current,
     delay: async () => { current = false; },
@@ -84,6 +95,7 @@ test("connection invalidation between queries blocks the second query", async ()
   const events = [];
   let current = true;
   await runConnectionQueries({
+    sessionId: "7",
     readiness: activeReadiness(),
     isCurrent: () => current,
     delay: async (ms) => { if (ms === 2000) current = false; },
@@ -103,10 +115,12 @@ test("current connection dispatches both queries after original delays", async (
   const events = [];
   const delays = [];
   await runConnectionQueries({
+    sessionId: "7",
     readiness: activeReadiness(),
     isCurrent: () => true,
     delay: async (ms) => { delays.push(ms); },
     emit: (event, request) => {
+      if (event === "get-pids") assert.equal(request, "7");
       if (event === "get-readiness-tests") {
         assert.deepEqual(request, { sessionId: "7", requestId: "1".repeat(32) });
       }
@@ -121,6 +135,7 @@ test("current connection dispatches both queries after original delays", async (
 test("failed first dispatch propagates and does not send readiness request", async () => {
   const events = [];
   await assert.rejects(runConnectionQueries({
+    sessionId: "7",
     readiness: activeReadiness(),
     isCurrent: () => true,
     delay: async () => {},
@@ -138,6 +153,7 @@ test("invalidation during in-flight dispatch prevents follow-up delay and reques
   const delays = [];
   let current = true;
   await runConnectionQueries({
+    sessionId: "7",
     readiness: activeReadiness(),
     isCurrent: () => current,
     delay: async (ms) => { delays.push(ms); },
@@ -155,6 +171,7 @@ test("invalidation during in-flight dispatch prevents follow-up delay and reques
 test("failure of readiness dispatch is observed by caller", async () => {
   const events = [];
   await assert.rejects(runConnectionQueries({
+    sessionId: "7",
     readiness: activeReadiness(),
     isCurrent: () => true,
     delay: async () => {},
@@ -165,6 +182,178 @@ test("failure of readiness dispatch is observed by caller", async () => {
     firstDelay: 7000,
   }), /readiness IPC failed/);
   assert.deepEqual(events, ["get-pids", "get-readiness-tests"]);
+});
+
+function vehicleFixture() {
+  const source = readFileSync(new URL("../scripts/events.js", import.meta.url), "utf8");
+  const start = source.indexOf('listen("update-card"');
+  const end = source.indexOf("const dtcScanButton =", start);
+  const helpers = source.indexOf("let connectionGeneration = 0;");
+  const statusEnd = source.indexOf('listen("update-pids",', helpers);
+  assert.ok(start >= 0 && end > start && helpers > end && statusEnd > helpers);
+
+  const dtcSession = createDtcSessionGuard();
+  const handlers = new Map();
+  const vin = { textContent: "VIN: ?????????????????" };
+  const make = { textContent: "UNAVAILABLE" };
+  const graphs = [];
+  function node(tag) {
+    return {
+      tag, childNodes: [], classList: { contains: () => false },
+      appendChild(child) { this.childNodes.push(child); },
+      replaceChildren(...children) { this.childNodes = children; },
+      querySelector(selector) {
+        return this.childNodes.find(child => child.tag === selector || "." + child.className === selector);
+      },
+      querySelectorAll: function () { return this.childNodes; },
+    };
+  }
+  const dashboard = node("div");
+  const window = { connected: false, hideVin: false, addEventListener(name, fn) { handlers.set(name, fn); } };
+  const element = {
+    dataset: {}, style: {}, replaceChildren() {}, querySelectorAll: () => [],
+    querySelector: () => ({ textContent: "CAN" }),
+  };
+  runInNewContext(source.slice(start, end) + "\n" + source.slice(helpers, statusEnd), {
+    window, dtcSession, listen: (name, fn) => handlers.set(name, fn),
+    document: {
+      querySelector: selector => selector === ".grid" ? dashboard : selector === ".vin" ? vin : make,
+      querySelectorAll: () => dashboard.childNodes,
+      getElementById: id => id === "dashboard-cards" ? dashboard : element,
+      createElement: node,
+      createTextNode: textContent => ({ textContent, nodeType: 3 }),
+    },
+    connectButton: {}, disconnectButton: {}, recordResponses: {}, replayResponses: {},
+    demoStatus: { style: {} }, connectionLabel: {}, connectionIcon: {},
+    cancelDisconnectConfirmation() {}, replaceReadinessSnapshot() {},
+    resumeGraphTracking() {}, stopGraphTracking() {}, addNotification() {},
+    saveConnectionConfig() {}, runConnectionQueries() {}, Node: { TEXT_NODE: 3 },
+    emit(name, payload) { if (name === "update-graphs") graphs.push(payload); },
+  });
+  const status = (sessionId, connected) => handlers.get("connection-status")({
+    payload: { sessionId, connected, serialPort: "FAKE", baudRate: 38400, protocol: 6 },
+  });
+  const details = (sessionId, overrides = {}) => handlers.get("vehicle-details")({
+    payload: { sessionId, vin: "A".repeat(17), make: "Make", model: "Model", ...overrides },
+  });
+  const card = (sessionId, overrides = {}) => handlers.get("update-card")({
+    payload: { sessionId, name: "Engine Speed", unit: "RPM", value: 0, ...overrides },
+  });
+  return { status, details, vin, make, window, handlers, dashboard, graphs, card };
+}
+
+test("actual card listener rejects delayed events on both sides of reconnect, even while paused", async () => {
+  const { status, dashboard, graphs, card, window } = vehicleFixture();
+  const first = "9007199254740992";
+  const second = "9007199254740993";
+  card(first);
+  assert.equal(graphs.length, 0);
+  await status(first, true);
+  card(first);
+  assert.equal(dashboard.childNodes.length, 1);
+  const reading = () => dashboard.childNodes[0].querySelector(".value").childNodes[0].textContent;
+  assert.equal(reading(), "0 ");
+  assert.equal(graphs[0].sessionId, first);
+  card(first, { value: 712.25 });
+  assert.equal(reading(), "712.25 ");
+  window.obdViewPaused = true;
+  await status(first, true);
+  assert.equal(reading(), "712.25 ");
+  await status(second, true);
+  assert.equal(dashboard.childNodes.length, 0);
+  card(second);
+  assert.equal(dashboard.childNodes.length, 0);
+  window.obdViewPaused = false;
+  card(second, { unit: "NO DATA" });
+  for (const id of [first, undefined, null, 2, "0" + second]) card(id, { value: 42 });
+  for (const fields of [{ name: "" }, { name: 7 }, { value: "0" }, { value: Infinity },
+    { name: "x".repeat(129) }, { unit: null }, { unit: "X\n" }]) card(second, fields);
+  await status(first, false);
+  assert.equal(reading(), "N/A ");
+  assert.equal(graphs.length, 3);
+  assert.equal(graphs[2].sessionId, second);
+  card(second, { name: "Speed", value: 0.125, unit: "" });
+  assert.equal(dashboard.childNodes.length, 2);
+  assert.equal(graphs[3].value, 0.125);
+  await status(second, false);
+  card(second);
+  assert.equal(dashboard.childNodes.length, 0);
+  assert.equal(graphs.length, 4);
+});
+
+test("vehicle details cannot outlive their connection or replace a new vehicle", async () => {
+  const app = vehicleFixture();
+  app.details("1");
+  assert.equal(app.make.textContent, "UNAVAILABLE");
+  await app.status("1", true);
+  app.details("1");
+  assert.equal(app.make.textContent, "MAKE MODEL");
+  assert.equal(app.vin.textContent, "VIN: " + "A".repeat(17));
+  await app.status("1", true);
+  assert.equal(app.make.textContent, "MAKE MODEL");
+  await app.status("2", true);
+  assert.equal(app.make.textContent, "UNAVAILABLE");
+  assert.equal(app.vin.textContent, "VIN: ?????????????????");
+  app.details("2", { vin: "B".repeat(17), model: "Second" });
+  app.details("1");
+  app.details("2", { model: "Unexpected duplicate" });
+  await app.status("1", false);
+  assert.equal(app.make.textContent, "MAKE SECOND");
+  assert.equal(app.vin.textContent, "VIN: " + "B".repeat(17));
+  await app.status("2", false);
+  app.details("2");
+  assert.equal(app.make.textContent, "UNAVAILABLE");
+  assert.equal(app.vin.textContent, "VIN: ?????????????????");
+});
+
+test("vehicle details ignore old replies before the first result of each new connection", async () => {
+  const app = vehicleFixture();
+  for (let cycle = 1; cycle <= 100; cycle++) {
+    const sessionId = String(cycle);
+    await app.status(sessionId, true);
+    app.details(String(cycle - 1), { model: "Retired" });
+    assert.equal(app.make.textContent, "UNAVAILABLE");
+    const vin = (cycle % 2 === 0 ? "A" : "B").repeat(17);
+    app.details(sessionId, { vin, model: "Current" });
+    assert.equal(app.vin.textContent, "VIN: " + vin);
+    assert.equal(app.make.textContent, "MAKE CURRENT");
+    await app.status(sessionId, false);
+    app.details(sessionId, { vin });
+    assert.equal(app.vin.textContent, "VIN: ?????????????????");
+    assert.equal(app.make.textContent, "UNAVAILABLE");
+  }
+});
+
+test("vehicle details require the active canonical session and valid fields", async () => {
+  const app = vehicleFixture();
+  await app.status("3", true);
+  for (const id of [null, undefined, "03", 3, "4"]) app.details(id);
+  for (const invalid of [
+    { vin: "A".repeat(16) }, { vin: "I".repeat(17) }, { vin: null },
+    { make: null }, { model: 3 }, { make: " " }, { model: "A".repeat(257) },
+    { make: "Bad\nlabel" },
+  ]) app.details("3", invalid);
+  assert.equal(app.make.textContent, "UNAVAILABLE");
+  assert.equal(app.vin.textContent, "VIN: ?????????????????");
+});
+
+test("vehicle details respect privacy changes and never restore a retired VIN", async () => {
+  const app = vehicleFixture();
+  const refresh = app.handlers.get("vin-privacy-changed");
+  await app.status("9", true);
+  delete app.window.hideVin;
+  app.details("9");
+  assert.equal(app.vin.textContent, "VIN: AAAAAA***********");
+  app.window.hideVin = false;
+  refresh();
+  assert.equal(app.vin.textContent, "VIN: " + "A".repeat(17));
+  app.window.hideVin = true;
+  refresh();
+  assert.equal(app.vin.textContent, "VIN: AAAAAA***********");
+  await app.status("9", false);
+  app.window.hideVin = false;
+  refresh();
+  assert.equal(app.vin.textContent, "VIN: ?????????????????");
 });
 
 test("actual status handler re-enables connection controls after failed connection", async () => {
@@ -200,6 +389,7 @@ test("actual status handler re-enables connection controls after failed connecti
       window, dtcSession, connectButton, disconnectButton, recordResponses, replayResponses,
       demoStatus, connectionLabel, connectionIcon,
       document: {
+        querySelector: () => ({ textContent: "" }),
         getElementById: (id) => elements[id] ?? ({ ...status, replaceChildren() {}, querySelectorAll: () => [] }),
       },
       replaceReadinessSnapshot() {},
@@ -559,6 +749,19 @@ test("actual PID catalog listener deduplicates valid snapshots, rejects malforme
   const start = source.indexOf('listen("update-pids",');
   const end = source.indexOf("const dtcList", start);
   assert.ok(helperStart >= 0 && helperEnd > helperStart && start >= 0 && end > start);
+  function receive(pids, sessionId = "2", overrides = {}) {
+    const support = new Map([[true, "reported_supported"], [false, "reported_unsupported"]]);
+    const report = {
+      reportedProtocol: 6, continuationPending: false,
+      ecus: [{
+        source: { kind: "can11", identifier: 0x7E8 },
+        pids: pids.map(item => ({ pid: Number.parseInt(item.pid, 16), support: support.get(item.supported) })),
+      }],
+    };
+    handler({ payload: {
+      sessionId, pids: pids.map(({ supported, ...metadata }) => metadata), report, ...overrides,
+    } });
+  }
   const custom = { custom: true };
   const rows = [custom];
   const header = { textContent: "" };
@@ -570,8 +773,10 @@ test("actual PID catalog listener deduplicates valid snapshots, rejects malforme
   const graphOptions = [];
   const notifications = [];
   let handler;
+  const dtcSession = createDtcSessionGuard();
+  dtcSession.observe({ connected: true, sessionId: "2" });
   const context = {
-    window,
+    window, dtcSession, readPidCatalog,
     listen(name, callback) {
       assert.equal(name, "update-pids");
       handler = callback;
@@ -581,10 +786,11 @@ test("actual PID catalog listener deduplicates valid snapshots, rejects malforme
       createElement() {
         const name = { textContent: "" };
         const container = { style: {} };
+        const sources = { textContent: "" };
         const values = Array.from({ length: 5 }, () => ({ textContent: "" }));
         const row = {
           dataset: {}, innerHTML: "",
-          querySelector: selector => selector === ".name" ? name : container,
+          querySelector: selector => selector === ".name" ? name : selector === ".pid-sources" ? sources : container,
           querySelectorAll: () => values,
           remove() { rows.splice(rows.indexOf(row), 1); },
         };
@@ -600,47 +806,79 @@ test("actual PID catalog listener deduplicates valid snapshots, rejects malforme
     mode: "01", pid: "0C", supported: true,
     pidName: "<img src=x onerror=alert(1)>", unit: "rpm", formula: "<b>A</b>",
   };
-  handler({ payload: [entry] });
+  receive([entry]);
   assert.equal(rows.length, 2);
   assert.equal(rows[1].querySelector(".name").textContent, "[SUPPORTED]  " + entry.pidName.toUpperCase());
   assert.equal(rows[1].querySelectorAll(".pid-value")[3].textContent, entry.formula);
-  assert.doesNotMatch(rows[1].innerHTML, /onerror|<b>A/);
+  assert.doesNotMatch(rows[1].innerHTML, /onerror|<b>A|remove-pid/);
+  assert.equal(rows[1].querySelector(".arrow-icon").ariaLabel, "PID 0C " + entry.pidName + " SUPPORTED");
+  assert.match(rows[1].innerHTML, /aria-expanded="false"/);
   assert.equal(header.textContent, "VIEW PIDS (1)");
   assert.equal(graphOptions.length, 1);
   assert.equal(notifications.length, 1);
   const firstRow = rows[1];
-  handler({ payload: [{ ...entry }] });
+  for (const id of ["1", 2, "02", null]) {
+    receive([], id);
+    receive([{ ...entry, supported: false }], id);
+  }
+  handler({ payload: [] });
+  handler({ payload: { pids: [] } });
+  assert.equal(rows[1], firstRow);
+  receive([{ ...entry }]);
   assert.equal(rows[1], firstRow);
   assert.equal(graphOptions.length, 1);
   assert.equal(notifications.length, 1);
-  handler({ payload: [{ ...entry, supported: false }] });
+  receive([{ ...entry, supported: false }]);
   assert.notEqual(rows[1], firstRow);
-  assert.equal(rows[1].querySelector(".pid-container").style.opacity, "0.15");
+  assert.equal(rows[1].querySelector(".name").textContent, "[UNSUPPORTED]  " + entry.pidName.toUpperCase());
+  assert.equal(rows[1].querySelector(".pid-sources").textContent, "CAN11 7E8 UNSUPPORTED");
   assert.equal(notifications.length, 2);
   assert.equal(graphOptions.length, 2);
-  handler({ payload: [entry, { ...entry, supported: "true" }] });
+  receive([entry, { ...entry, supported: "true" }]);
   assert.deepEqual(rows, [custom]);
   assert.equal(header.textContent, "VIEW PIDS (UNAVAILABLE)");
   assert.equal(graphOptions.length, 2);
   assert.equal(notifications.length, 2);
-  handler({ payload: [{ ...entry, supported: false }] });
+  receive([{ ...entry, supported: false }]);
   assert.equal(notifications.length, 3);
-  handler({ payload: [] });
+  receive([]);
   assert.deepEqual(rows, [custom]);
   assert.equal(header.textContent, "VIEW PIDS (UNAVAILABLE)");
-  handler({ payload: [{ ...entry, supported: false }] });
+  receive([{ ...entry, supported: false }]);
   assert.equal(notifications.length, 4);
   context.clear();
   window.connected = false;
-  handler({ payload: [entry] });
+  receive([entry]);
   assert.deepEqual(rows, [custom]);
   assert.equal(header.textContent, "VIEW PIDS (UNAVAILABLE)");
   assert.equal(graphOptions.length, 4);
   assert.equal(notifications.length, 4);
   window.connected = true;
-  handler({ payload: [{ ...entry, supported: false }] });
+  receive([{ ...entry, supported: false }]);
   assert.equal(graphOptions.length, 5);
   assert.equal(notifications.length, 5);
+  receive([entry], "2", { report: undefined, failure: "timeout" });
+  assert.equal(rows[1].querySelector(".name").textContent, "[UNKNOWN]  " + entry.pidName.toUpperCase());
+  assert.equal(header.textContent, "VIEW PIDS (SUPPORT UNAVAILABLE)");
+  assert.equal(rows[1].querySelector(".pid-sources").textContent, "TIMEOUT");
+  const report = {
+    reportedProtocol: 6, continuationPending: false, ecus: [
+      { source: { kind: "can11", identifier: 0x7E8 }, pids: [{ pid: 12, support: "reported_supported" }] },
+      { source: { kind: "can11", identifier: 0x7E9 }, pids: [{ pid: 12, support: "reported_unsupported" }] },
+    ],
+  };
+  receive([entry], "2", { report });
+  assert.match(rows[1].querySelector(".name").textContent, /^\[MIXED\]/);
+  assert.equal(rows[1].querySelector(".pid-sources").textContent, "CAN11 7E8 SUPPORTED · CAN11 7E9 UNSUPPORTED");
+  const mixed = rows[1];
+  report.ecus[1].source.identifier = 0x7EA;
+  receive([entry], "2", { report });
+  assert.notEqual(rows[1], mixed);
+  assert.match(rows[1].querySelector(".pid-sources").textContent, /7EA/);
+  receive([entry], "1", { report: null });
+  assert.match(rows[1].querySelector(".pid-sources").textContent, /7EA/);
+  receive([entry], "2", { report: { ...report, continuationPending: true } });
+  assert.deepEqual(rows, [custom]);
 });
 
 test("actual connection status clears catalog on both transitions", () => {

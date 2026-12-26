@@ -3,23 +3,29 @@
 //! This synchronous service is intended for an owned background worker, not
 //! a GUI callback. A configured adapter is not evidence of ECU communication.
 
+mod legacy_dtcs;
+
 use crate::adapter_discovery::{ConnectionTarget, SerialPortInventory};
 use crate::custom_pid::{
     decode_custom_pid_response, CustomPidDefinition, CustomPidRead, CustomPidReadError,
 };
-use crate::dtc_transaction::{
-    decode_elm_dtc_transaction, DtcService, DtcTransactionError, EcuDtcReply,
+use crate::dtc_transaction::{decode_dtc_replies, DtcService, DtcTransactionError, EcuDtcReply};
+use crate::live_data::{
+    decode_can_read, decode_legacy_read, expected_sources, LivePid, LiveRead, LiveReadError,
 };
-use crate::isotp::CanId;
-use crate::live_data::{decode_can_read, expected_sources, LivePid, LiveRead, LiveReadError};
-use crate::pid_support::{EcuPid00, EcuSource, Pid00Inventory};
+use crate::pid_collection::CollectionError;
+use crate::pid_support::{
+    parse_probed_can_replies, parse_probed_legacy_replies, EcuPid00, EcuSource, Pid00Inventory,
+    PidInventory,
+};
 use crate::protocol::{ObdProtocol, ProtocolSelection};
 use crate::readiness::{
-    decode_can_readiness_transaction, ReadinessDecodeError, ReadinessRead, ReadinessReadStatus,
+    decode_legacy_readiness_replies, decode_readiness_replies, EcuReadiness, ReadinessDecodeError,
+    ReadinessRead, ReadinessReadStatus,
 };
 use crate::runtime_paths::RuntimePaths;
 use crate::vin_transaction::{decode_elm_vin_transaction, VinTransactionError};
-use crate::{Command, Error, OBD};
+use crate::{AdapterIdentity, Command, Error, OBD};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
@@ -54,10 +60,14 @@ pub enum NativeReadError {
     NoDtcData,
     #[error("DTC response failed validation: {0}")]
     Dtc(#[from] DtcTransactionError),
+    #[error("DTC response failed validation: {0}")]
+    LegacyDtc(#[from] DtcTransactionError<EcuSource>),
     #[error("Live measurement failed validation: {0}")]
     Live(#[from] LiveReadError),
     #[error("Readiness response failed validation: {0}")]
     Readiness(#[from] ReadinessDecodeError),
+    #[error("Readiness response failed validation: {0}")]
+    LegacyReadiness(#[from] ReadinessDecodeError<EcuSource>),
     #[error("VIN response failed validation: {0}")]
     Vin(#[from] VinTransactionError),
     #[error("custom PID response failed validation: {0}")]
@@ -70,9 +80,30 @@ pub enum NativeReadError {
 #[derive(Debug)]
 pub struct DtcRead {
     pub service: DtcService,
-    pub replies: Vec<EcuDtcReply>,
+    pub replies: Vec<EcuDtcReply<EcuSource>>,
     /// Previously probed ECUs that did not respond to this DTC request.
     pub missing_sources: Vec<EcuSource>,
+}
+
+impl DtcRead {
+    pub fn from_can(
+        service: DtcService,
+        replies: Vec<EcuDtcReply>,
+        missing_sources: Vec<EcuSource>,
+    ) -> Self {
+        Self {
+            service,
+            replies: replies
+                .into_iter()
+                .map(|reply| EcuDtcReply {
+                    ecu: EcuSource::from(reply.ecu),
+                    payload: reply.payload,
+                    codes: reply.codes,
+                })
+                .collect(),
+            missing_sources,
+        }
+    }
 }
 
 pub use crate::vin_transaction::VinRead;
@@ -86,13 +117,15 @@ pub struct NativeAdapter {
 
 #[derive(Clone)]
 struct ReadCapabilities {
+    generation: u64,
     protocol: ObdProtocol,
     ecus: Vec<EcuPid00>,
 }
 
 impl ReadCapabilities {
-    fn from_inventory(inventory: &Pid00Inventory) -> Self {
+    fn from_inventory(inventory: &Pid00Inventory, generation: u64) -> Self {
         Self {
+            generation,
             protocol: inventory.protocol(),
             ecus: inventory.ecus().to_vec(),
         }
@@ -167,6 +200,22 @@ impl NativeAdapter {
         self.obd.is_connected()
     }
 
+    /// One local identification read. Never use a banner as a vehicle capability.
+    pub fn read_adapter_identity(&mut self) -> Result<AdapterIdentity, NativeReadError> {
+        self.read_capabilities = None;
+        if !self.is_adapter_configured() {
+            return Err(NativeReadError::Disconnected);
+        }
+        self.obd
+            .send_command(&mut Command::new_at(b"ATI"))
+            .map_err(NativeReadError::Transport)?;
+        let raw = self
+            .obd
+            .read_until(b'>')
+            .map_err(NativeReadError::Transport)?;
+        AdapterIdentity::from_ati_reply(&raw).map_err(NativeReadError::Transport)
+    }
+
     /// Explicit read-only probe. Its source inventory is scoped to this adapter
     /// and cleared on disconnect or a new probe; it does not promise liveness.
     pub fn probe_capabilities(&mut self) -> Result<&Pid00Inventory, NativeReadError> {
@@ -175,12 +224,35 @@ impl NativeAdapter {
             return Err(NativeReadError::Disconnected);
         }
         self.read_capabilities = None;
+        let generation = self.obd.session_generation();
         let inventory = self
             .obd
             .refresh_current_pid00()
             .map_err(NativeReadError::Transport)?;
-        self.read_capabilities = Some(ReadCapabilities::from_inventory(inventory));
+        self.read_capabilities = Some(ReadCapabilities::from_inventory(inventory, generation));
         Ok(inventory)
+    }
+
+    /// Explicit, bounded discovery. Its detached report cannot authorize a read.
+    /// Retire the last one-shot probe even if the new collection fails.
+    pub fn collect_pid_inventory(&mut self) -> Result<PidInventory, CollectionError> {
+        self.read_capabilities = None;
+        if !self.is_adapter_configured() {
+            return Err(CollectionError::Initial(Error::NoConnection));
+        }
+        self.obd.collect_pid_inventory()
+    }
+
+    fn current_capabilities(&self) -> Result<&ReadCapabilities, NativeReadError> {
+        if !self.is_adapter_configured() {
+            return Err(NativeReadError::Disconnected);
+        }
+        // A transport failure can retire the connection without going through
+        // NativeAdapter::disconnect. Its probe must not survive a reconnect.
+        self.read_capabilities
+            .as_ref()
+            .filter(|probe| probe.generation == self.obd.session_generation())
+            .ok_or(NativeReadError::ProbeRequired)
     }
 
     /// Read one DTC status using this adapter session's last explicit probe.
@@ -188,14 +260,7 @@ impl NativeAdapter {
     /// Result covers observed responding ECUs only, not every ECU in the vehicle.
     /// The caller must enforce session identity, timing and publication rules.
     pub fn read_can_dtcs(&mut self, service: DtcService) -> Result<DtcRead, NativeReadError> {
-        if !self.is_adapter_configured() {
-            return Err(NativeReadError::Disconnected);
-        }
-        let expected = self
-            .read_capabilities
-            .as_ref()
-            .ok_or(NativeReadError::ProbeRequired)?
-            .expected_can_sources()?;
+        let expected = self.current_capabilities()?.expected_can_sources()?;
         read_dtcs(&expected, service, |command| {
             self.obd.send_command(&mut Command::new_svc(command))?;
             self.obd
@@ -205,16 +270,70 @@ impl NativeAdapter {
         })
     }
 
+    /// One approved Mode 01 request against the most recent explicit probe.
+    /// KWP slow and fast replies have the same addressing, so re-check the
+    /// adapter report before attributing a legacy response to that protocol.
+    pub(crate) fn read_live(
+        &mut self,
+        pid: LivePid,
+        before_deadline: impl Fn() -> bool,
+    ) -> Result<LiveRead, NativeReadError> {
+        let capabilities = self.current_capabilities()?;
+        let protocol = capabilities.protocol;
+        if protocol.can_parameters().is_some() {
+            check_budget(&before_deadline).map_err(NativeReadError::Transport)?;
+            return self.read_can_live(pid);
+        }
+        let expected = expected_sources(&capabilities.ecus, pid);
+        validate_live_request(&expected, pid)?;
+        let generation = capabilities.generation;
+        let automatic = self.obd.get_protocol_number() == 0;
+        self.read_capabilities = None;
+        check_budget(&before_deadline).map_err(NativeReadError::Transport)?;
+        self.obd
+            .send_command(&mut Command::new_pid(pid.command()))
+            .map_err(NativeReadError::Transport)?;
+        let raw = self
+            .obd
+            .read_until(b'>')
+            .map_err(NativeReadError::Transport)?;
+        let result = decode_legacy_read(protocol, &raw, pid, &expected);
+        if !matches!(
+            result,
+            Ok(_)
+                | Err(LiveReadError::NegativeResponse { .. }
+                    | LiveReadError::MultipleResponses { .. })
+        ) {
+            return result.map_err(NativeReadError::Live);
+        }
+        check_budget(&before_deadline).map_err(NativeReadError::Transport)?;
+        self.confirm_legacy_protocol(protocol, generation, automatic)?;
+        result.map_err(NativeReadError::Live)
+    }
+
+    fn confirm_legacy_protocol(
+        &mut self,
+        protocol: ObdProtocol,
+        generation: u64,
+        automatic: bool,
+    ) -> Result<(), NativeReadError> {
+        let reported = self
+            .obd
+            .get_reported_protocol()
+            .map_err(NativeReadError::Transport)?;
+        if reported.protocol != Some(protocol)
+            || reported.automatic != automatic
+            || self.obd.session_generation() != generation
+        {
+            return Err(NativeReadError::Transport(Error::InvalidResponse));
+        }
+        Ok(())
+    }
+
     /// Read one supported standard measurement, preserving ECU provenance.
     /// Uses the last explicit session probe; it does not auto-probe or retry.
     pub fn read_can_live(&mut self, pid: LivePid) -> Result<LiveRead, NativeReadError> {
-        if !self.is_adapter_configured() {
-            return Err(NativeReadError::Disconnected);
-        }
-        let capabilities = self
-            .read_capabilities
-            .as_ref()
-            .ok_or(NativeReadError::ProbeRequired)?;
+        let capabilities = self.current_capabilities()?;
         if capabilities.protocol.can_parameters().is_none() {
             return Err(NativeReadError::UnsupportedProtocol);
         }
@@ -231,16 +350,22 @@ impl NativeAdapter {
     /// Read Mode 01 PID 01 once, limited to ECUs that advertised PID 01.
     /// The result preserves unsupported and missing ECUs separately.
     pub fn read_can_readiness(&mut self) -> Result<ReadinessRead, NativeReadError> {
-        if !self.is_adapter_configured() {
-            return Err(NativeReadError::Disconnected);
-        }
-        let capabilities = self
-            .read_capabilities
-            .as_ref()
-            .ok_or(NativeReadError::ProbeRequired)?;
+        let capabilities = self.current_capabilities()?;
         if capabilities.protocol.can_parameters().is_none() {
             return Err(NativeReadError::UnsupportedProtocol);
         }
+        self.read_readiness()
+    }
+
+    pub(crate) fn read_readiness(&mut self) -> Result<ReadinessRead, NativeReadError> {
+        self.read_readiness_while(|| true)
+    }
+
+    pub(crate) fn read_readiness_while(
+        &mut self,
+        before_deadline: impl Fn() -> bool,
+    ) -> Result<ReadinessRead, NativeReadError> {
+        let capabilities = self.current_capabilities()?;
         if capabilities.ecus.is_empty() {
             return Err(NativeReadError::ProbeRequired);
         }
@@ -261,7 +386,48 @@ impl NativeAdapter {
             }
         }
 
+        let protocol = capabilities.protocol;
+        if protocol.can_parameters().is_none() {
+            let generation = capabilities.generation;
+            let automatic = self.obd.get_protocol_number() == 0;
+            let result = request_readiness(
+                &supported_sources,
+                &unsupported_sources,
+                |command| {
+                    self.read_capabilities = None;
+                    check_budget(&before_deadline)?;
+                    self.obd.send_command(&mut Command::new_pid(command))?;
+                    self.obd.read_until(b'>')
+                },
+                |raw, expected| {
+                    let replies = parse_probed_legacy_replies(
+                        protocol,
+                        raw,
+                        expected,
+                        |_| NativeReadError::Transport(Error::InvalidResponse),
+                        NativeReadError::UnexpectedSource,
+                    )?;
+                    Ok(decode_legacy_readiness_replies(replies)?)
+                },
+            );
+            if matches!(
+                result,
+                Ok(ReadinessRead {
+                    status: ReadinessReadStatus::Observed,
+                    ..
+                }) | Err(NativeReadError::LegacyReadiness(
+                    ReadinessDecodeError::NegativeResponse { .. }
+                        | ReadinessDecodeError::MultipleResponses { .. }
+                ))
+            ) {
+                check_budget(&before_deadline).map_err(NativeReadError::Transport)?;
+                self.confirm_legacy_protocol(protocol, generation, automatic)?;
+            }
+            return result;
+        }
+
         read_readiness(&supported_sources, &unsupported_sources, |command| {
+            check_budget(&before_deadline)?;
             self.obd.send_command(&mut Command::new_pid(command))?;
             self.obd
                 .get_at_response()?
@@ -270,18 +436,62 @@ impl NativeAdapter {
         })
     }
 
+    /// One explicit action. Each legacy step requires the complete result
+    /// of the previous one and a matching protocol report in this session.
+    pub(crate) fn read_vin(
+        &mut self,
+        before_deadline: impl Fn() -> bool,
+    ) -> Result<VinRead, NativeReadError> {
+        use crate::vin_transaction::{LegacyVinRequest, LegacyVinStep};
+
+        let capabilities = self.current_capabilities()?;
+        let protocol = capabilities.protocol;
+        if protocol.can_parameters().is_some() {
+            check_budget(&before_deadline).map_err(NativeReadError::Transport)?;
+            return self.read_can_vin();
+        }
+        let generation = capabilities.generation;
+        let automatic = self.obd.get_protocol_number() == 0;
+        let expected: Vec<_> = capabilities.ecus.iter().map(|ecu| ecu.source()).collect();
+        if expected.is_empty() {
+            return Err(NativeReadError::ProbeRequired);
+        }
+        self.read_capabilities = None;
+        let mut request = LegacyVinRequest::new(expected);
+        // Only Support -> Count -> Value. No continuation on a refusal.
+        loop {
+            check_budget(&before_deadline).map_err(NativeReadError::Transport)?;
+            self.obd
+                .send_command(&mut Command::new_pid(request.command()))
+                .map_err(NativeReadError::Transport)?;
+            let raw = self
+                .obd
+                .read_until(b'>')
+                .map_err(NativeReadError::Transport)?;
+            if crate::response::is_explicit_no_data(&crate::response::strip_searching_status_lines(
+                &raw,
+            )) {
+                return Ok(request.no_data());
+            }
+            let frames = crate::protocol::parse_legacy_messages(protocol, &raw)
+                .map_err(|_| NativeReadError::Transport(Error::InvalidResponse))?;
+            let result = request.advance(frames);
+            if matches!(result, Ok(_) | Err(VinTransactionError::Refusals { .. })) {
+                check_budget(&before_deadline).map_err(NativeReadError::Transport)?;
+                self.confirm_legacy_protocol(protocol, generation, automatic)?;
+            }
+            match result? {
+                LegacyVinStep::Next(next) => request = next,
+                LegacyVinStep::Complete(read) => return Ok(read),
+            }
+        }
+    }
+
     /// Read Mode 09 PID 02 once and preserve each validated ECU reply.
     /// Uses this adapter session's last explicit PID 00 probe; VIN values stay
     /// in memory only.
     pub fn read_can_vin(&mut self) -> Result<VinRead, NativeReadError> {
-        if !self.is_adapter_configured() {
-            return Err(NativeReadError::Disconnected);
-        }
-        let expected = self
-            .read_capabilities
-            .as_ref()
-            .ok_or(NativeReadError::ProbeRequired)?
-            .expected_can_sources()?;
+        let expected = self.current_capabilities()?.expected_can_sources()?;
         read_vin(&expected, |command| {
             self.obd.send_command(&mut Command::new_pid(command))?;
             let response = self.obd.get_at_response()?;
@@ -295,14 +505,7 @@ impl NativeAdapter {
         &mut self,
         definition: &CustomPidDefinition,
     ) -> Result<CustomPidRead, NativeReadError> {
-        if !self.is_adapter_configured() {
-            return Err(NativeReadError::Disconnected);
-        }
-        let expected = self
-            .read_capabilities
-            .as_ref()
-            .ok_or(NativeReadError::ProbeRequired)?
-            .expected_can_sources()?;
+        let expected = self.current_capabilities()?.expected_can_sources()?;
         read_custom_pid(&expected, definition, |did| {
             self.obd.send_command(&mut Command::new_mode22(did))?;
             self.obd
@@ -318,17 +521,30 @@ impl NativeAdapter {
     }
 }
 
-fn read_live(
-    expected: &[EcuSource],
-    pid: LivePid,
-    request: impl FnOnce(&[u8; 4]) -> Result<String, Error>,
-) -> Result<LiveRead, NativeReadError> {
+// Admission at the worker boundary cannot cover time spent waiting for
+// earlier replies in a multi-command read.
+fn check_budget(before_deadline: &impl Fn() -> bool) -> Result<(), Error> {
+    before_deadline()
+        .then_some(())
+        .ok_or(Error::ReplyDeadlineExceeded)
+}
+
+fn validate_live_request(expected: &[EcuSource], pid: LivePid) -> Result<(), NativeReadError> {
     if expected.is_empty() {
         return Err(LiveReadError::NotReportedSupported.into());
     }
     if pid.requires_verified_ecu_scale() {
         return Err(NativeReadError::UnresolvedLiveScale);
     }
+    Ok(())
+}
+
+fn read_live(
+    expected: &[EcuSource],
+    pid: LivePid,
+    request: impl FnOnce(&[u8; 4]) -> Result<String, Error>,
+) -> Result<LiveRead, NativeReadError> {
+    validate_live_request(expected, pid)?;
     let raw = request(pid.command()).map_err(NativeReadError::Transport)?;
     Ok(decode_can_read(&raw, pid, expected)?)
 }
@@ -350,6 +566,23 @@ fn read_readiness(
     unsupported_sources: &[EcuSource],
     request: impl FnOnce(&[u8; 4]) -> Result<String, Error>,
 ) -> Result<ReadinessRead, NativeReadError> {
+    request_readiness(expected, unsupported_sources, request, |raw, expected| {
+        let replies = parse_probed_can_replies(
+            raw,
+            expected,
+            |error| NativeReadError::Readiness(ReadinessDecodeError::Transport(error)),
+            NativeReadError::UnexpectedSource,
+        )?;
+        Ok(decode_readiness_replies(replies)?)
+    })
+}
+
+fn request_readiness(
+    expected: &[EcuSource],
+    unsupported_sources: &[EcuSource],
+    request: impl FnOnce(&[u8; 4]) -> Result<String, Error>,
+    decode: impl FnOnce(&str, &[EcuSource]) -> Result<Vec<EcuReadiness>, NativeReadError>,
+) -> Result<ReadinessRead, NativeReadError> {
     if expected.is_empty() {
         return Ok(ReadinessRead {
             status: ReadinessReadStatus::Unsupported,
@@ -369,17 +602,11 @@ fn read_readiness(
         });
     }
 
-    let replies = decode_can_readiness_transaction(&raw)?;
-    for reply in &replies {
-        if !expected.contains(&reply.source) {
-            return Err(NativeReadError::UnexpectedSource(reply.source));
-        }
-    }
-    let observed: Vec<_> = replies.iter().map(|reply| reply.source).collect();
+    let replies = decode(&raw, expected)?;
     let missing_sources = expected
         .iter()
         .copied()
-        .filter(|source| !observed.contains(source))
+        .filter(|source| !replies.iter().any(|reply| reply.source == *source))
         .collect();
     Ok(ReadinessRead {
         status: ReadinessReadStatus::Observed,
@@ -416,46 +643,27 @@ fn read_dtcs(
     if expected.is_empty() {
         return Err(NativeReadError::ProbeRequired);
     }
-    let command = match service {
-        DtcService::Confirmed => b"03",
-        DtcService::Pending => b"07",
-        DtcService::Permanent => b"0A",
-    };
-    let raw = request(command).map_err(NativeReadError::Transport)?;
+    let raw = request(service.request()).map_err(NativeReadError::Transport)?;
     if crate::response::is_explicit_no_data(&raw) {
         return Err(NativeReadError::NoDtcData);
     }
-    let checked_source = |ecu| {
-        let source = match ecu {
-            CanId::Standard(id) => EcuSource::Can11(id),
-            CanId::Extended(id) => EcuSource::Can29(id),
-        };
-        if !expected.contains(&source) {
-            return Err(NativeReadError::UnexpectedSource(source));
-        }
-        Ok(source)
-    };
-    let decoded = decode_elm_dtc_transaction(&raw, service);
-    // A negative reply exits the decoder before the successful reply loop.
-    if let Err(DtcTransactionError::NegativeResponse { ecu, .. }) = &decoded {
-        checked_source(*ecu)?;
-    }
-    let replies = decoded?;
-    let mut observed = Vec::with_capacity(replies.len());
-    for reply in &replies {
-        let source = checked_source(reply.ecu)?;
-        observed.push(source);
-    }
+    let can_replies = parse_probed_can_replies(
+        &raw,
+        expected,
+        |error| NativeReadError::Dtc(DtcTransactionError::Transport(error)),
+        NativeReadError::UnexpectedSource,
+    )?;
+    let replies = decode_dtc_replies(can_replies, service)?;
     let missing_sources = expected
         .iter()
         .copied()
-        .filter(|source| !observed.contains(source))
+        .filter(|source| {
+            !replies
+                .iter()
+                .any(|reply| EcuSource::from(reply.ecu) == *source)
+        })
         .collect();
-    Ok(DtcRead {
-        service,
-        replies,
-        missing_sources,
-    })
+    Ok(DtcRead::from_can(service, replies, missing_sources))
 }
 
 fn protocol_number(selection: ProtocolSelection) -> u8 {
@@ -494,8 +702,14 @@ fn connect_selected(
 mod tests {
     use super::*;
     use crate::adapter_discovery::discover_with;
+    use crate::isotp::CanId;
     use crate::vin_transaction::VinReadStatus;
     use std::num::NonZeroU32;
+
+    mod can29;
+    mod legacy;
+    mod legacy_dtcs;
+    mod legacy_vin;
 
     fn inventory(names: &[&str]) -> SerialPortInventory {
         discover_with(|| {
@@ -520,10 +734,8 @@ mod tests {
             .expect("target")
     }
 
-    #[test]
-    fn disconnected_adapter_cannot_probe_or_read_dtcs() {
-        let mut adapter = NativeAdapter::new();
-        let custom_pid = CustomPidDefinition::new(
+    fn oil_temperature_pid() -> CustomPidDefinition {
+        CustomPidDefinition::new(
             "Oil temperature",
             "F40D",
             1,
@@ -531,7 +743,13 @@ mod tests {
             "°C",
             "Workshop manual p. 12",
         )
-        .expect("valid custom PID");
+        .expect("valid custom PID")
+    }
+
+    #[test]
+    fn disconnected_adapter_cannot_probe_or_read_dtcs() {
+        let mut adapter = NativeAdapter::new();
+        let custom_pid = oil_temperature_pid();
         assert!(matches!(
             adapter.probe_capabilities(),
             Err(NativeReadError::Disconnected)
@@ -556,6 +774,297 @@ mod tests {
             adapter.read_can_custom_pid(&custom_pid),
             Err(NativeReadError::Disconnected)
         ));
+    }
+
+    #[test]
+    fn native_inventory_follows_each_source_without_arming_or_repeating_a_read() {
+        use crate::pid_support::PidSupport;
+        let mut adapter = NativeAdapter::new();
+        assert!(matches!(
+            adapter.collect_pid_inventory(),
+            Err(CollectionError::Initial(Error::NoConnection))
+        ));
+        let writes = adapter.obd.attach_scripted_port(&[
+            b"7E8 06 41 00 80 10 00 00\r>",
+            b"A6\r>",
+            b"7E8 06 41 00 80 10 00 01\r7E9 06 41 00 80 00 00 00\r>",
+            b"A6\r>",
+            b"7E8 06 41 20 80 00 00 01\r>",
+            b"7E8 06 41 40 40 00 00 00\r>",
+            b"A6\r>",
+        ]);
+        adapter.probe_capabilities().unwrap();
+        assert!(adapter.current_capabilities().is_ok());
+        let inventory = adapter.collect_pid_inventory().unwrap();
+        assert_eq!(inventory.protocol(), ObdProtocol::Can11At500);
+        assert!(inventory.next_base().is_none());
+        let a = EcuSource::Can11(0x7E8);
+        let b = EcuSource::Can11(0x7E9);
+        assert_eq!(inventory.support(a, 0x21), PidSupport::ReportedSupported);
+        assert_eq!(inventory.support(a, 0x41), PidSupport::ReportedUnsupported);
+        assert_eq!(inventory.support(a, 0x42), PidSupport::ReportedSupported);
+        assert_eq!(inventory.support(b, 0x21), PidSupport::Unknown);
+        assert_eq!(inventory.support(b, 0x42), PidSupport::Unknown);
+        assert_eq!(inventory.support(a, 0x61), PidSupport::Unknown);
+        assert!(matches!(
+            adapter.read_can_live(LivePid::EngineSpeed),
+            Err(NativeReadError::ProbeRequired)
+        ));
+        assert!(adapter.obd.current_pid00().is_none());
+        assert_eq!(
+            writes(),
+            b"ATZ\rATE0\rATL0\rATH1\rATSP0\r0100\rAT DPN\r0100\rAT DPN\r0120\r0140\rAT DPN\r"
+        );
+    }
+
+    #[test]
+    fn native_inventory_discards_missing_sources_and_protocol_changes() {
+        use crate::pid_support::PidRangeError;
+        let mut adapter = NativeAdapter::new();
+        let writes = adapter.obd.attach_scripted_port(&[
+            b"7E8 06 41 00 80 00 00 01\r7E9 06 41 00 80 00 00 01\r>",
+            b"A6\r>",
+            b"7E8 06 41 20 80 00 00 01\r>",
+        ]);
+        assert!(matches!(
+            adapter.collect_pid_inventory(),
+            Err(CollectionError::InvalidRange {
+                base: 0x20,
+                error: PidRangeError::MissingSource
+            })
+        ));
+        assert_eq!(
+            writes(),
+            b"ATZ\rATE0\rATL0\rATH1\rATSP0\r0100\rAT DPN\r0120\r"
+        );
+        let mut adapter = NativeAdapter::new();
+        let writes = adapter.obd.attach_scripted_port(&[
+            b"7E8 06 41 00 80 00 00 01\r>",
+            b"A6\r>",
+            b"7E8 06 41 20 80 00 00 00\r>",
+            b"A7\r>",
+        ]);
+        assert!(matches!(
+            adapter.collect_pid_inventory(),
+            Err(CollectionError::ProtocolChanged)
+        ));
+        assert_eq!(
+            writes(),
+            b"ATZ\rATE0\rATL0\rATH1\rATSP0\r0100\rAT DPN\r0120\rAT DPN\r"
+        );
+    }
+
+    #[test]
+    fn adapter_identity_sends_only_ati_and_retires_the_vehicle_probe() {
+        let mut adapter = NativeAdapter::new();
+        assert!(matches!(
+            adapter.read_adapter_identity(),
+            Err(NativeReadError::Disconnected)
+        ));
+        let written = adapter.obd.attach_scripted_port(&[
+            b"7E8 06 41 00 80 10 00 00\r>",
+            b"A6\r>",
+            b"ATI\rELM327 v1.5\r>",
+        ]);
+        adapter.probe_capabilities().unwrap();
+        assert_eq!(
+            adapter.read_adapter_identity().unwrap().as_str(),
+            "ELM327 v1.5"
+        );
+        assert!(matches!(
+            adapter.read_can_dtcs(DtcService::Confirmed),
+            Err(NativeReadError::ProbeRequired)
+        ));
+        assert_eq!(
+            written(),
+            b"ATZ\rATE0\rATL0\rATH1\rATSP0\r0100\rAT DPN\rATI\r"
+        );
+    }
+
+    #[test]
+    fn adapter_identity_faults_do_not_publish_a_banner_or_retry() {
+        for response in [
+            b"ATZ\rELM327 v1.5\r>".as_slice(),
+            b"\0ELM327 v1.5\r>",
+            b"ELM327 v1.5\rLV RESET\r>",
+            b"ELM327 v1.5\rBUFFER FULL\r>",
+            b"ATI\rNO DATA\r>",
+        ] {
+            let mut adapter = NativeAdapter::new();
+            let written = adapter.obd.attach_scripted_port(&[response]);
+            let result = adapter.read_adapter_identity();
+            match response {
+                b"ELM327 v1.5\rLV RESET\r>" => {
+                    assert!(matches!(
+                        result,
+                        Err(NativeReadError::Transport(Error::AdapterReset("LV RESET")))
+                    ));
+                    assert!(!adapter.is_adapter_configured());
+                }
+                b"ELM327 v1.5\rBUFFER FULL\r>" => assert!(matches!(
+                    result,
+                    Err(NativeReadError::Transport(Error::AdapterBufferFull))
+                )),
+                b"ATI\rNO DATA\r>" => assert!(matches!(
+                    result,
+                    Err(NativeReadError::Transport(Error::NoData))
+                )),
+                _ => assert!(matches!(
+                    result,
+                    Err(NativeReadError::Transport(Error::InvalidResponse))
+                )),
+            }
+            assert_eq!(written(), b"ATZ\rATE0\rATL0\rATH1\rATSP0\rATI\r");
+        }
+    }
+
+    #[test]
+    fn native_reads_require_a_fresh_probe_after_transport_reset() {
+        let mut adapter = NativeAdapter::new();
+        let original = adapter.obd.attach_scripted_port(&[
+            b"7E8 06 41 00 80 10 00 00\r>",
+            b"A6\r>",
+            b"7E8 04 41 0C 0F A0\r>",
+            b"LV RESET\r>",
+        ]);
+        adapter.probe_capabilities().unwrap();
+        let speed = adapter.read_can_live(LivePid::EngineSpeed).unwrap();
+        assert_eq!(speed.readings[0].source, EcuSource::Can11(0x7E8));
+        assert_eq!(speed.readings[0].value.value, 1000.0);
+        assert!(matches!(
+            adapter.read_can_dtcs(DtcService::Confirmed),
+            Err(NativeReadError::Transport(Error::AdapterReset("LV RESET")))
+        ));
+        assert_eq!(
+            original(),
+            b"ATZ\rATE0\rATL0\rATH1\rATSP0\r0100\rAT DPN\r010C\r03\r"
+        );
+        assert!(!adapter.is_adapter_configured());
+        assert!(matches!(
+            adapter.read_can_vin(),
+            Err(NativeReadError::Disconnected)
+        ));
+
+        // The transport retired itself, without NativeAdapter::disconnect.
+        let replacement = adapter.obd.attach_scripted_port(&[
+            b"7E9 06 41 00 80 10 00 00\r>",
+            b"A6\r>",
+            b"7E9 04 41 0C 00 00\r>",
+            b"7E9 02 43 00\r>",
+        ]);
+        let custom = oil_temperature_pid();
+        let blocked = [
+            matches!(
+                adapter.read_can_live(LivePid::EngineSpeed),
+                Err(NativeReadError::ProbeRequired)
+            ),
+            matches!(
+                adapter.read_can_dtcs(DtcService::Confirmed),
+                Err(NativeReadError::ProbeRequired)
+            ),
+            matches!(
+                adapter.read_can_readiness(),
+                Err(NativeReadError::ProbeRequired)
+            ),
+            matches!(adapter.read_can_vin(), Err(NativeReadError::ProbeRequired)),
+            matches!(
+                adapter.read_can_custom_pid(&custom),
+                Err(NativeReadError::ProbeRequired)
+            ),
+        ];
+        assert_eq!(
+            blocked,
+            [true; 5],
+            "unexpected requests: {:?}",
+            String::from_utf8_lossy(&replacement())
+        );
+        assert_eq!(replacement(), b"ATZ\rATE0\rATL0\rATH1\rATSP0\r");
+
+        adapter.probe_capabilities().unwrap();
+        let idle = adapter.read_can_live(LivePid::EngineSpeed).unwrap();
+        assert_eq!(idle.readings[0].source, EcuSource::Can11(0x7E9));
+        assert_eq!(idle.readings[0].value.value, 0.0);
+        let dtcs = adapter.read_can_dtcs(DtcService::Confirmed).unwrap();
+        assert_eq!(dtcs.replies[0].ecu, EcuSource::Can11(0x7E9));
+        assert!(dtcs.replies[0].codes.is_empty());
+        assert!(dtcs.missing_sources.is_empty());
+        assert_eq!(
+            replacement(),
+            b"ATZ\rATE0\rATL0\rATH1\rATSP0\r0100\rAT DPN\r010C\r03\r"
+        );
+    }
+
+    #[test]
+    fn failed_native_reprobe_drops_previous_sources_without_disconnecting() {
+        let mut adapter = NativeAdapter::new();
+        let writes = adapter.obd.attach_scripted_port(&[
+            b"7E8 06 41 00 80 10 00 00\r>",
+            b"A6\r>",
+            b"NO DATA\r>",
+            b"7E8 06 41 00 80 10 00 00\r>",
+            b"A6\r>",
+            b"7E9 06 41 00 80 10 00 00\r>",
+            b"NO DATA\r>",
+            b"7E9 06 41 00 80 10 00 00\r>",
+            b"A6\r>",
+            b"7E9 04 41 0C 0F A0\r>",
+        ]);
+        // Start each failure (missing bitmap, missing protocol) with a valid probe.
+        for _ in 0..2 {
+            adapter.probe_capabilities().unwrap();
+            assert!(matches!(
+                adapter.probe_capabilities(),
+                Err(NativeReadError::Transport(Error::NoData))
+            ));
+            assert!(adapter.is_adapter_configured());
+            assert!(matches!(
+                adapter.read_can_live(LivePid::EngineSpeed),
+                Err(NativeReadError::ProbeRequired)
+            ));
+        }
+        adapter.probe_capabilities().unwrap();
+        let live = adapter.read_can_live(LivePid::EngineSpeed).unwrap();
+        assert_eq!(live.readings.len(), 1);
+        assert_eq!(live.readings[0].source, EcuSource::Can11(0x7E9));
+        assert_eq!(live.readings[0].value.value, 1000.0);
+        assert!(live.missing_sources.is_empty());
+        assert_eq!(
+            writes(),
+            b"ATZ\rATE0\rATL0\rATH1\rATSP0\r0100\rAT DPN\r0100\r0100\rAT DPN\r0100\rAT DPN\r0100\rAT DPN\r010C\r"
+        );
+    }
+
+    #[test]
+    fn native_probe_expires_across_100_resets_with_the_same_ecu_address() {
+        let mut adapter = NativeAdapter::new();
+        for cycle in 0..100 {
+            let writes = adapter.obd.attach_scripted_port(&[
+                b"7E8 06 41 00 80 10 00 00\r>",
+                b"A6\r>",
+                b"7E8 04 41 0C 00 00\r>",
+                b"ERR94\r>",
+            ]);
+            assert!(
+                matches!(
+                    adapter.read_can_live(LivePid::EngineSpeed),
+                    Err(NativeReadError::ProbeRequired)
+                ),
+                "cycle {cycle}"
+            );
+            adapter.probe_capabilities().unwrap();
+            let live = adapter.read_can_live(LivePid::EngineSpeed).unwrap();
+            assert_eq!(live.readings[0].source, EcuSource::Can11(0x7E8));
+            assert_eq!(live.readings[0].value.value, 0.0);
+            assert!(matches!(
+                adapter.read_can_vin(),
+                Err(NativeReadError::Transport(Error::AdapterReset("ERR94")))
+            ));
+            assert!(!adapter.is_adapter_configured());
+            assert_eq!(
+                writes(),
+                b"ATZ\rATE0\rATL0\rATH1\rATSP0\r0100\rAT DPN\r010C\r0902\r"
+            );
+        }
     }
 
     #[test]
@@ -610,15 +1119,7 @@ mod tests {
 
     #[test]
     fn custom_pid_dispatches_only_one_typed_did_and_preserves_reply_status() {
-        let definition = CustomPidDefinition::new(
-            "Oil temperature",
-            "F40D",
-            1,
-            "A - 40",
-            "°C",
-            "Workshop manual p. 12",
-        )
-        .expect("valid custom PID");
+        let definition = oil_temperature_pid();
         let expected = [EcuSource::Can11(0x7E8), EcuSource::Can11(0x7E9)];
         let mut calls = 0;
         let read = read_custom_pid(&expected, &definition, |did| {
@@ -857,7 +1358,7 @@ mod tests {
         let raw = "7E8 06 41 00 80 00 00 00\r7E9 06 41 00 00 00 00 00";
         let inventory =
             Pid00Inventory::from_probe(confirm_automatic_probe(report, raw).expect("probe"));
-        let capabilities = ReadCapabilities::from_inventory(&inventory);
+        let capabilities = ReadCapabilities::from_inventory(&inventory, 1);
         assert_eq!(
             capabilities.expected_can_sources().expect("sources"),
             [EcuSource::Can11(0x7E8), EcuSource::Can11(0x7E9)]
@@ -874,7 +1375,7 @@ mod tests {
                 bitmap: [0; 4],
             }],
         ));
-        let capabilities = ReadCapabilities::from_inventory(&inventory);
+        let capabilities = ReadCapabilities::from_inventory(&inventory, 1);
         assert!(matches!(
             capabilities.expected_can_sources(),
             Err(NativeReadError::UnsupportedProtocol)
@@ -986,7 +1487,7 @@ mod tests {
         })
         .expect("observed subset");
         assert_eq!(replies.replies.len(), 1);
-        assert_eq!(replies.replies[0].ecu, CanId::Standard(0x7E8));
+        assert_eq!(replies.replies[0].ecu, EcuSource::Can11(0x7E8));
         assert_eq!(replies.replies[0].codes[0].code, "P143C");
         assert_eq!(replies.missing_sources, [EcuSource::Can11(0x7E9)]);
     }

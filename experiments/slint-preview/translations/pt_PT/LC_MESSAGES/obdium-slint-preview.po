@@ -11,15 +11,6 @@ msgstr "OBDium | pré-visualização Slint"
 msgid "Unavailable"
 msgstr "Indisponível"
 
-msgid "Core: not initialized"
-msgstr "Núcleo: não inicializado"
-
-msgid "Preference migration is unavailable"
-msgstr "Migração de preferências indisponível"
-
-msgid "Native session: disconnected"
-msgstr "Sessão nativa: desligada"
-
 msgid "Serial ports not scanned"
 msgstr "Portas série ainda não pesquisadas"
 
@@ -168,7 +159,7 @@ msgid "Serial port"
 msgstr "Porta série"
 
 msgid "Selection changed; validate again"
-msgstr "Seleção alterada; valide novamente"
+msgstr "Seleção alterada. Valide-a novamente"
 
 msgid "Host serial baud rate"
 msgstr "Velocidade da porta série do computador (baud)"
@@ -176,11 +167,11 @@ msgstr "Velocidade da porta série do computador (baud)"
 msgid "Automatic"
 msgstr "Automático"
 
-msgid "KWP slow"
-msgstr "KWP lento"
+msgid "KWP · 5-baud init"
+msgstr "KWP · início a 5 baud"
 
-msgid "KWP fast"
-msgstr "KWP rápido"
+msgid "KWP · fast init"
+msgstr "KWP · início rápido"
 
 msgid "Vehicle-side OBD protocol"
 msgstr "Protocolo OBD do veículo"
@@ -191,8 +182,8 @@ msgstr "Validar seleção de ligação"
 msgid "Preference migration"
 msgstr "Migração de preferências"
 
-msgid "Import a legacy settings export explicitly. Speed and temperature units apply to native readings and charts. Other legacy settings remain informational; Slint never auto-connects from imported preferences."
-msgstr "Selecione o ficheiro de preferências exportado da versão anterior. As unidades de velocidade e temperatura aplicam-se às leituras e aos gráficos. As restantes definições são apenas informativas. As preferências importadas nunca iniciam uma ligação automática."
+msgid "Select a settings file exported by the previous version. Importing or restoring it keeps your display choices and never connects an adapter."
+msgstr "Selecione o ficheiro de definições exportado pela versão anterior. A importação e o restauro mantêm as unidades escolhidas e nunca iniciam uma ligação ao adaptador."
 
 msgid "Import legacy preferences…"
 msgstr "Importar preferências da versão anterior…"
@@ -214,9 +205,6 @@ msgstr "A carregar a gravação selecionada em modo offline"
 
 msgid "Recording loaded for offline replay"
 msgstr "Gravação carregada para reprodução offline"
-
-msgid "Recording loaded for offline replay. The incomplete final entry was skipped."
-msgstr "Gravação carregada para reprodução offline. O último registo estava incompleto e foi ignorado."
 
 msgid "The recording exceeds the 16 MiB import limit"
 msgstr "A gravação excede o limite de importação de 16 MiB"
@@ -293,9 +281,6 @@ msgstr "O adaptador não conseguiu estabelecer um protocolo nesta gravação (UN
 msgid "Offline replay worker is unavailable"
 msgstr "Serviço de reprodução offline indisponível"
 
-msgid "JSON preferences"
-msgstr "Preferências em JSON"
-
 
 msgid "Entries"
 msgstr "Registos"
@@ -314,6 +299,39 @@ msgstr "Restaurar as preferências anteriores"
 
 msgid "Connect selected adapter"
 msgstr "Ligar ao adaptador selecionado"
+
+msgid "Mode 01 inventory · Protocol {} · {}"
+msgstr "Inventário do modo 01 · Protocolo {} · {}"
+
+msgid "{} · Block not observed. PID support unknown."
+msgstr "{} · Bloco não observado. Desconhece-se o suporte dos PID."
+
+msgid "{} · Reported as supported: {} · Reported as unsupported: {}"
+msgstr "{} · Indicados como suportados: {} · Indicados como não suportados: {}"
+
+msgid "None"
+msgstr "Nenhum"
+
+msgid "Checking the PID blocks advertised by each ECU…"
+msgstr "A verificar os blocos de PID anunciados por cada ECU…"
+
+msgid "PID inventory collected. Probe again before reading a value."
+msgstr "Inventário de PID recolhido. Repita a sondagem antes de ler um valor."
+
+msgid "PID block {} was incomplete or invalid. The inventory was discarded."
+msgstr "O bloco de PID {} estava incompleto ou era inválido. O inventário foi descartado."
+
+msgid "The protocol changed during discovery. The inventory was discarded."
+msgstr "O protocolo mudou durante a deteção. O inventário foi descartado."
+
+msgid "Checks PID 00 and only the continuation blocks advertised by each ECU. A support bit does not verify a sensor or its scale."
+msgstr "Consulta o PID 00 e apenas os blocos seguintes anunciados por cada ECU. A indicação de suporte não confirma o funcionamento do sensor nem a sua escala."
+
+msgid "Check PID support by ECU"
+msgstr "Verificar o suporte de PID por ECU"
+
+msgid "Data PIDs (hexadecimal)"
+msgstr "PID de dados (hexadecimal)"
 
 msgid "Probe capabilities once"
 msgstr "Consultar capacidades uma vez"
@@ -354,8 +372,8 @@ msgstr "A ler uma vez o protocolo e as capacidades de PID…"
 msgid "Capability responses observed; this does not guarantee current vehicle liveness"
 msgstr "Foram observadas respostas de capacidade; isto não garante que o veículo continue ativo"
 
-msgid "Capability responses observed; native live reads support classic CAN only"
-msgstr "Foram observadas respostas de capacidade; as leituras nativas suportam apenas CAN clássico"
+msgid "PID 00 received. No supported live measurements are available."
+msgstr "PID 00 recebido. Não há medições em tempo real suportadas."
 
 msgid "Waiting for the requested read-only response…"
 msgstr "À espera da resposta de leitura solicitada…"
@@ -389,9 +407,6 @@ msgstr "Limite de pedidos da sessão atingido; é necessário voltar a ligar"
 
 msgid "Probe capabilities before reading"
 msgstr "Sonde as capacidades antes de ler"
-
-msgid "Native live reads support classic CAN only"
-msgstr "As leituras nativas suportam apenas CAN clássico"
 
 msgid "Measurement was not reported as supported"
 msgstr "A medição não foi indicada como suportada"
@@ -470,13 +485,13 @@ msgid "Preference snapshot loaded"
 msgstr "Conjunto de preferências carregado"
 
 msgid "No imported preference snapshot is stored"
-msgstr "Não existe um conjunto importado de preferências guardado"
+msgstr "Ainda não foram guardadas preferências importadas"
 
 msgid "Preference storage is unavailable"
 msgstr "O armazenamento de preferências não está disponível"
 
 msgid "Saved preferences are corrupt; existing files were preserved. Restore a valid backup if available."
-msgstr "As preferências guardadas estão corrompidas; os ficheiros existentes foram preservados. Restaure uma cópia de segurança válida, se disponível."
+msgstr "As preferências guardadas estão corrompidas. Os ficheiros existentes foram preservados. Se tiver uma cópia de segurança válida, restaure-a."
 
 msgid "Could not read the saved preference snapshot"
 msgstr "Não foi possível ler o conjunto de preferências guardado"
@@ -497,7 +512,7 @@ msgid "No valid preference backup is available"
 msgstr "Não existe uma cópia de segurança válida das preferências"
 
 msgid "Preferences could not be saved; the previous file was preserved"
-msgstr "Não foi possível guardar as preferências; o ficheiro anterior foi preservado"
+msgstr "Não foi possível guardar as preferências. O ficheiro anterior foi preservado"
 
 msgid "Language saved: English"
 msgstr "Idioma guardado: inglês"
@@ -535,14 +550,11 @@ msgstr "Pedido de ligação ao adaptador rejeitado; valide novamente a seleção
 msgid "Selected adapter is no longer available."
 msgstr "O adaptador selecionado já não está disponível."
 
-msgid "Adapter is disconnected; probe capabilities before reading."
-msgstr "O adaptador está desligado; verifique as capacidades antes da leitura."
+msgid "Adapter connection unavailable."
+msgstr "Sem ligação ao adaptador."
 
 msgid "Capability probe required; no diagnostic result was accepted."
 msgstr "É necessário verificar as capacidades; nenhum resultado de diagnóstico foi aceite."
-
-msgid "Native reads support classic CAN only."
-msgstr "As leituras nativas suportam apenas CAN clássico."
 
 msgid "This ECU did not report the measurement as supported."
 msgstr "Esta ECU não indicou suporte para a medição."
@@ -695,7 +707,7 @@ msgid "{} samples; min {}; max {}; latest {} {} ({})"
 msgstr "{} amostras; mín. {}; máx. {}; mais recente {} {} ({})"
 
 msgid "OBSERVED MODE 01 PID 01 — per-ECU readiness; not a vehicle-wide guarantee"
-msgstr "OBSERVADO MODE 01 PID 01 — prontidão por ECU; não é uma garantia para todo o veículo"
+msgstr "Modo 01, PID 01 — prontidão observada por ECU. Não garante a prontidão de todo o veículo."
 
 msgid "NO DATA — the adapter returned no readiness response"
 msgstr "NO DATA — o adaptador não devolveu resposta de prontidão"
@@ -706,11 +718,11 @@ msgstr "NÃO SUPORTADO — nenhuma ECU sondada anunciou suporte para o PID 01; n
 msgid "No validated ECU readiness replies"
 msgstr "Não foi validada nenhuma resposta de prontidão da ECU"
 
-msgid "{}: MIL {}; reported DTC count {}"
-msgstr "{}: MIL {}; número de DTC comunicados: {}"
+msgid "{}: MIL {}; reported DTC count {} · Raw bytes {}"
+msgstr "{}: MIL {}; número de DTC comunicados: {} · Bytes originais {}"
 
-msgid "{}: {}, {}"
-msgstr "{}: {}, {}"
+msgid "{} · {}: {}, {}"
+msgstr "{} · {}: {}, {}"
 
 msgid "ON"
 msgstr "ATIVA"
@@ -835,11 +847,14 @@ msgstr "Respostas de suporte do PID 00 observadas"
 msgid "SYNTHETIC — recorded PID 00 capabilities; example only"
 msgstr "SINTÉTICO — capacidades do PID 00 registadas; apenas exemplo"
 
-msgid "Protocol {}: {}"
-msgstr "Protocolo {}: {}"
+msgid "Requested protocol · {}"
+msgstr "Protocolo pedido · {}"
 
-msgid "Native live reads are not implemented for this protocol"
-msgstr "A aplicação nativa ainda não permite leituras em tempo real com este protocolo"
+msgid "PID 00 · Protocol {} · {}"
+msgstr "PID 00 · Protocolo {} · {}"
+
+msgid "Permanent DTCs and custom PIDs require classic CAN."
+msgstr "A leitura de DTC permanentes e PID personalizados requer CAN clássico."
 
 msgid "{}: {} — {}"
 msgstr "{}: {} — {}"
@@ -1049,7 +1064,7 @@ msgid "Show navigation"
 msgstr "Mostrar menu"
 
 msgid "Restoring replaces the current preference snapshot."
-msgstr "O restauro substitui o instantâneo atual de preferências."
+msgstr "O restauro substitui o conjunto atual de preferências."
 
 msgid "Confirm restore"
 msgstr "Confirmar restauro"
@@ -1066,8 +1081,8 @@ msgstr "Uma única amostra observada; sem eixo temporal."
 msgid "Samples in read order (not elapsed time)."
 msgstr "Amostras por ordem de leitura (não por tempo decorrido)."
 
-msgid "Navigation shortcuts: Ctrl+1 to Ctrl+6"
-msgstr "Atalhos de navegação: Ctrl+1 a Ctrl+6"
+msgid "Navigation shortcuts: Ctrl+1 to Ctrl+7"
+msgstr "Atalhos de navegação: Ctrl+1 a Ctrl+7"
 
 msgid "Offline OEM profiles"
 msgstr "Perfis OEM offline"
@@ -1246,8 +1261,8 @@ msgstr "Ocultar notificações: {}. Mostrar parte do VIN: {}. Eliminar registos 
 msgid "Units: speed {}, distance {}, temperature {}, torque {}, pressure {}, flow rate {}."
 msgstr "Unidades: velocidade {}, distância {}, temperatura {}, binário {}, pressão {}, caudal {}."
 
-msgid "Speed and temperature units apply to native values and charts. Other imported settings remain informational."
-msgstr "As unidades de velocidade e temperatura aplicam-se aos valores e gráficos da aplicação nativa. As restantes definições importadas são apenas informativas."
+msgid "Local choices take priority over each of the six imported units. Apply the imported baud rate and protocol in Connection. Other settings are for reference only."
+msgstr "As escolhas locais têm prioridade sobre cada uma das seis unidades importadas. Em Ligação, pode aplicar a velocidade da porta série e o protocolo importados. As restantes definições são apenas informativas."
 
 msgid "Legacy auto-connect requested: {}. Native auto-connect remains disabled. Connection settings are stored locally. The serial port is hidden."
 msgstr "Ligação automática pedida na aplicação anterior: {}. A ligação automática na aplicação nativa continua desativada. As definições de ligação são guardadas localmente. A porta série está oculta."
@@ -1285,26 +1300,20 @@ msgstr "relação"
 msgid "mg/stroke"
 msgstr "mg/curso"
 
-msgid "mins"
-msgstr "min"
-
-msgid "Kg/s"
-msgstr "kg/s"
-
-msgid "CAN 11-bit 500k"
+msgid "CAN 11-bit 500 kbit/s"
 msgstr "CAN 11 bits 500 kbit/s"
 
-msgid "CAN 11-bit 250k"
+msgid "CAN 11-bit 250 kbit/s"
 msgstr "CAN 11 bits 250 kbit/s"
 
-msgid "CAN 29-bit 500k"
+msgid "CAN 29-bit 500 kbit/s"
 msgstr "CAN 29 bits 500 kbit/s"
 
-msgid "CAN 29-bit 250k"
+msgid "CAN 29-bit 250 kbit/s"
 msgstr "CAN 29 bits 250 kbit/s"
 
-msgid "Partial summary. The last line is incomplete. Freeze frames and OEM analysis are unavailable."
-msgstr "Resumo parcial. A última linha está incompleta. Os quadros congelados e a análise OEM estão indisponíveis."
+msgid "Partial summary. The last line is incomplete. Recorded readiness, DTCs, freeze frames, Mode 06 monitors and OEM analysis are unavailable."
+msgstr "Resumo parcial. A última linha está incompleta. A prontidão gravada, os códigos de avaria, os quadros congelados, os monitores do modo 06 e a análise OEM estão indisponíveis."
 
 msgid "Close recording"
 msgstr "Fechar gravação"
@@ -1370,6 +1379,9 @@ msgstr "{} respondeu negativamente ao serviço DTC {} (NRC {}). Não há resulta
 msgid "Entry {}: unverified freeze-frame request or reply"
 msgstr "Registo {}: pedido ou resposta de quadro congelado por validar"
 
+msgid "Entry {} · Requested PID 0x{}, frame 0x{} · {} · Raw bytes {} · {}"
+msgstr "Registo {} · Pedido do PID 0x{}, quadro 0x{} · {} · Bytes originais {} · {}"
+
 msgid "Entry {} · Frame 0x{} · {} · Raw bytes {} · {}"
 msgstr "Registo {} · Quadro 0x{} · {} · Bytes originais {} · {}"
 
@@ -1411,3 +1423,468 @@ msgstr "Selecionar pelo código do modo 01 (por exemplo, 010C)"
 
 msgid "Enter a supported four-character code. No request sent."
 msgstr "Introduza um código suportado de quatro carateres. Nenhum pedido enviado."
+
+msgid "Reading the recorded sequence…"
+msgstr "A ler a sequência gravada…"
+
+msgid "Enter a positive entry number and a two-digit hexadecimal test MID."
+msgstr "Introduza um número de registo positivo e um MID de teste com dois algarismos hexadecimais."
+
+msgid "Recorded evidence only. Raw hexadecimal words do not establish a pass or failure."
+msgstr "Apenas dados gravados. Os valores hexadecimais em bruto não permitem concluir se o teste passou ou falhou."
+
+msgid "No matching contiguous discovery and test sequence at this entry."
+msgstr "Este registo não inicia uma sequência contínua de descoberta e teste correspondente."
+
+msgid "No ECU advertised this MID."
+msgstr "Nenhuma ECU indicou suporte para este MID."
+
+msgid "Empty recorded monitor response."
+msgstr "Resposta gravada do monitor vazia."
+
+msgid "The adapter reported NO DATA for Mode 06."
+msgstr "O adaptador indicou NO DATA no modo 06."
+
+msgid "Negative Mode 06 response recorded."
+msgstr "Resposta negativa gravada no modo 06."
+
+msgid "The recorded Mode 06 sequence failed validation."
+msgstr "A sequência gravada do modo 06 não passou na validação."
+
+msgid "MID advertised"
+msgstr "Suporte para o MID indicado"
+
+msgid "MID not advertised"
+msgstr "Suporte para o MID não indicado"
+
+msgid "Support page not observed"
+msgstr "Página de suporte não observada"
+
+msgid "ECU outside the inventory"
+msgstr "ECU fora do inventário"
+
+msgid "Adapter reported NO DATA for the transaction"
+msgstr "O adaptador indicou NO DATA para a transação"
+
+msgid "No result from this ECU"
+msgstr "Sem resultado desta ECU"
+
+msgid "TID {} · UASID {} · Value / minimum / maximum (hex) {}"
+msgstr "TID {} · UASID {} · Valor / mínimo / máximo (hex) {}"
+
+msgid "Recorded Mode 06 monitors (CAN)"
+msgstr "Monitores gravados do modo 06 (CAN)"
+
+msgid "First entry of the 0600 discovery (from 1)"
+msgstr "Registo inicial da descoberta 0600 (a partir de 1)"
+
+msgid "Test MID in hexadecimal (e.g. 21)"
+msgstr "MID de teste em hexadecimal (por exemplo, 21)"
+
+msgid "Inspect recorded monitor"
+msgstr "Consultar monitor gravado"
+
+msgid "Partial view. Further ECU groups exceed the 32-row limit."
+msgstr "Vista parcial. Os restantes grupos de ECU excedem o limite de 32 linhas."
+
+msgid "No Mode 06 requests with the required record type were found."
+msgstr "Não foram encontrados pedidos do modo 06 com o tipo de registo necessário."
+
+msgid "Recorded requests (entry and code). Use the last two digits of the test code as the MID."
+msgstr "Pedidos gravados (registo e código). Use os dois últimos algarismos do código de teste como MID."
+
+msgid "Only the first 32 requests are listed. Later entries can still be inspected."
+msgstr "Só aparecem os primeiros 32 pedidos. Pode consultar os registos seguintes."
+
+msgid "Unsupported scale"
+msgstr "Escala não suportada"
+
+msgid "count"
+msgstr "contagem"
+
+msgid "Value / minimum / maximum ({}) {} / {} / {}"
+msgstr "Valor / mínimo / máximo ({}) {} / {} / {}"
+
+msgid "Minimum exceeds maximum"
+msgstr "O mínimo é superior ao máximo"
+
+msgid "Entry {} · "
+msgstr "Registo {} · "
+
+msgid "Empty recorded DTC response"
+msgstr "Resposta gravada sem conteúdo para os códigos de avaria"
+
+msgid "Negative response"
+msgstr "Resposta negativa"
+
+msgid "No recorded request for this DTC category"
+msgstr "Não há pedidos gravados para esta categoria de avaria"
+
+msgid "End of recorded responses for this DTC category"
+msgstr "Fim das respostas gravadas para esta categoria de avaria"
+
+msgid "Missing or incompatible recorded request type"
+msgstr "Tipo de pedido gravado em falta ou incompatível"
+
+msgid "Recorded trouble codes (CAN)"
+msgstr "Códigos de avaria gravados (CAN)"
+
+msgid "Historical responses only. Each category advances independently. Missing ECUs cannot be inferred."
+msgstr "Apenas respostas históricas. Cada categoria avança de forma independente. Não é possível determinar que ECU ficaram por responder."
+
+msgid "Read next recorded DTC response"
+msgstr "Ler a próxima resposta gravada de códigos de avaria"
+
+msgid "Recorded readiness (CAN 0101)"
+msgstr "Prontidão gravada (CAN 0101)"
+
+msgid "Historical responses only. Missing ECUs cannot be inferred."
+msgstr "Apenas respostas anteriores. Não é possível determinar quais as ECU em falta."
+
+msgid "Read next recorded readiness response"
+msgstr "Ler a próxima resposta de prontidão gravada"
+
+msgid "Select a recorded Mode 01 code (e.g. 010C)"
+msgstr "Selecionar um código do modo 01 na gravação (por exemplo, 010C)"
+
+msgid "Enter a supported four-character code. The recording position has not changed."
+msgstr "Introduza um código suportado de quatro carateres. A posição na gravação não mudou."
+
+msgid "Select DTC service (03, 07, 0A)"
+msgstr "Selecionar o serviço de códigos de avaria (03, 07, 0A)"
+
+msgid "Select recorded DTC service (03, 07, 0A)"
+msgstr "Selecionar o serviço de códigos de avaria na gravação (03, 07, 0A)"
+
+msgid "Enter 03, 07 or 0A to select a category. No read has started."
+msgstr "Introduza 03, 07 ou 0A para selecionar uma categoria. A leitura ainda não começou."
+
+msgid "Raw bytes only"
+msgstr "Só bytes originais"
+
+msgid "Entry {} · Frame 0x{} · Adapter reported NO DATA"
+msgstr "Registo {} · Quadro 0x{} · O adaptador indicou NO DATA"
+
+msgid "Entry {} · Frame 0x{} · {}"
+msgstr "Registo {} · Quadro 0x{} · {}"
+
+msgid "Adapter connection unavailable. Closing the session…"
+msgstr "Sem ligação ao adaptador. A encerrar a sessão…"
+
+msgid "Adapter connection unavailable. Session closed. Reconnect and check capabilities before reading."
+msgstr "Sem ligação ao adaptador. Sessão encerrada. Volte a ligar o adaptador e verifique as capacidades antes de iniciar uma leitura."
+
+msgid "Command transmission timed out. Delivery could not be confirmed."
+msgstr "O envio excedeu o tempo limite. Não foi possível confirmar a entrega do comando."
+
+msgid "Operation blocked because a previous command was awaiting a reply."
+msgstr "Operação bloqueada porque ainda se aguardava a resposta a um comando anterior."
+
+msgid "Read blocked because no command was awaiting a reply."
+msgstr "Leitura bloqueada porque nenhum comando aguardava resposta."
+
+msgid "Serial port configuration timed out."
+msgstr "A configuração da porta série excedeu o tempo limite."
+
+msgid "{} reported a pending Mode 22 response (NRC 0x78). No final reply was received."
+msgstr "{} indicou uma resposta pendente no modo 22 (NRC 0x78). Não foi recebida uma resposta final."
+
+msgid "Read-only console"
+msgstr "Consola de leitura"
+
+msgid "Stop the synthetic demo to use the console."
+msgstr "Pare a demonstração com dados simulados para usar a consola."
+
+msgid "Use one listed code without spaces. No command was sent."
+msgstr "Use um dos códigos indicados, sem espaços. Nenhum comando foi enviado."
+
+msgid "Connect an adapter before reading."
+msgstr "Ligue um adaptador antes da leitura."
+
+msgid "Wait for the current operation to finish."
+msgstr "Aguarde a conclusão da operação em curso."
+
+msgid "This read requires a verified classic CAN session."
+msgstr "Esta leitura requer uma sessão CAN clássica verificada."
+
+msgid "Run 0100 before the next read."
+msgstr "Execute 0100 antes da próxima leitura."
+
+msgid "No ECU reported support for this parameter."
+msgstr "Nenhuma ECU indicou que suporta este parâmetro."
+
+msgid "Ready for one read. Nothing has been sent yet."
+msgstr "Pode efetuar uma leitura. Ainda não foi enviado nenhum comando."
+
+msgid "Enter a read code."
+msgstr "Introduza um código de leitura."
+
+msgid "No console response to display."
+msgstr "Não há respostas a apresentar na consola."
+
+msgid "Last session response · {}"
+msgstr "Última resposta da sessão · {}"
+
+msgid "0100 checks the protocol and supported parameters. Repeat this check before each standard read."
+msgstr "O código 0100 verifica o protocolo e os parâmetros suportados. Repita a verificação antes de cada leitura normalizada."
+
+msgid "Read code"
+msgstr "Código de leitura"
+
+msgid "Run one read"
+msgstr "Efetuar uma leitura"
+
+msgid "Readiness · 0101    VIN · 0902"
+msgstr "Prontidão · 0101    VIN · 0902"
+
+msgid "DTCs · 03 confirmed, 07 pending, 0A permanent"
+msgstr "DTC · 03 confirmados, 07 pendentes, 0A permanentes"
+
+msgid "{} returned a VIN. View it under Vehicle and ECUs (Ctrl+3)."
+msgstr "{} devolveu um VIN. Consulte-o em Veículo e ECUs (Ctrl+3)."
+
+msgid "Use imported setting or default"
+msgstr "Usar a definição importada ou predefinida"
+
+msgid "Current units · {} and {}"
+msgstr "Unidades em uso · {} e {}"
+
+msgid "Unit settings are unavailable."
+msgstr "As definições de unidades estão indisponíveis."
+
+msgid "Could not read the saved units. The file was preserved. Using imported units or defaults."
+msgstr "Não foi possível ler as unidades guardadas. O ficheiro foi preservado. Estão em uso as unidades importadas ou predefinidas."
+
+msgid "Could not confirm the save. The active units are unchanged."
+msgstr "Não foi possível confirmar a gravação. As unidades em uso mantêm-se."
+
+msgid "Choose a unit from each list."
+msgstr "Selecione uma unidade em cada lista."
+
+msgid "Another window changed the units. The latest settings have been loaded."
+msgstr "Outra janela alterou as unidades. Foram carregadas as definições mais recentes."
+
+msgid "Save to apply these units."
+msgstr "Guarde as alterações para aplicar estas unidades."
+
+msgid "Units saved on this computer."
+msgstr "Unidades guardadas neste computador."
+
+msgid "Display units"
+msgstr "Unidades de apresentação"
+
+msgid "Choose display units. Custom PID results keep their original values and show equivalents where available."
+msgstr "Escolha as unidades de apresentação. Os resultados dos PID personalizados mantêm os valores originais e mostram os equivalentes disponíveis."
+
+msgid "Speed unit"
+msgstr "Unidade de velocidade"
+
+msgid "Temperature unit"
+msgstr "Unidade de temperatura"
+
+msgid "Save display units"
+msgstr "Guardar unidades de apresentação"
+
+msgid "Discard unit changes"
+msgstr "Anular alterações às unidades"
+
+msgid "Enter one five-character DTC, for example P0300."
+msgstr "Introduza um único DTC de cinco caracteres, por exemplo P0300."
+
+msgid "{} · Vehicle-specific information is required. No generic description was applied."
+msgstr "{} · São necessários dados específicos do veículo. Não foi aplicada nenhuma descrição genérica."
+
+msgid "Checking the local catalogue for {}…"
+msgstr "A procurar {} no catálogo local…"
+
+msgid "{} · Local reference in English · code-descriptions.sqlite · SHA-256 {}"
+msgstr "{} · Referência local em inglês · code-descriptions.sqlite · SHA-256 {}"
+
+msgid "{} has no entry in this local catalogue."
+msgstr "O código {} não consta deste catálogo local."
+
+msgid "The local DTC catalogue is unavailable."
+msgstr "O catálogo local de DTC está indisponível."
+
+msgid "The local DTC catalogue could not be verified. No description was displayed."
+msgstr "Não foi possível verificar o catálogo local de DTC. Nenhuma descrição foi apresentada."
+
+msgid "The catalogue took too long to load. No result was applied."
+msgstr "O carregamento do catálogo excedeu o tempo limite. Nenhum resultado foi aplicado."
+
+msgid "Offline DTC lookup"
+msgstr "Pesquisa local de DTC"
+
+msgid "This search does not query the vehicle. A description alone cannot identify a faulty part."
+msgstr "A pesquisa não consulta o veículo. A descrição, por si só, não identifica uma peça avariada."
+
+msgid "DTC to look up"
+msgstr "DTC a pesquisar"
+
+msgid "Look up DTC"
+msgstr "Pesquisar DTC"
+
+msgid "Distance {} · Torque {} · Pressure {} · Fuel flow {}"
+msgstr "Distância {} · Binário {} · Pressão {} · Caudal de combustível {}"
+
+msgid "Distance unit"
+msgstr "Unidade de distância"
+
+msgid "Torque unit"
+msgstr "Unidade de binário"
+
+msgid "Pressure unit"
+msgstr "Unidade de pressão"
+
+msgid "Fuel flow unit"
+msgstr "Unidade de caudal de combustível"
+
+msgid "US gal/h"
+msgstr "gal EUA/h"
+
+msgid "{} · Equivalent ≈ {} {}"
+msgstr "{} · Equivalente ≈ {} {}"
+
+msgid "{} · Conversion to {} unavailable"
+msgstr "{} · Conversão para {} indisponível"
+
+msgid "Compare next recorded VIN replies (0902)"
+msgstr "Comparar as próximas respostas VIN gravadas (0902)"
+
+msgid "Equal VINs share a group within this entry only. A match does not confirm vehicle identity."
+msgstr "Neste registo, os VIN iguais pertencem ao mesmo grupo. A coincidência não confirma a identidade do veículo."
+
+msgid "VIN values match"
+msgstr "Os VIN coincidem"
+
+msgid "VIN values differ"
+msgstr "Os VIN são diferentes"
+
+msgid "Only one ECU returned a VIN"
+msgstr "Só uma ECU devolveu um VIN"
+
+msgid "No ECU returned a VIN value"
+msgstr "Nenhuma ECU devolveu um VIN"
+
+msgid "VIN group {}"
+msgstr "Grupo de VIN {}"
+
+msgid "Response pending (NRC 0x78)"
+msgstr "Resposta pendente (NRC 0x78)"
+
+msgid "Adapter identification received. Run 0100 before reading vehicle data."
+msgstr "Identificação do adaptador recebida. Execute 0100 antes de ler dados do veículo."
+
+msgid "Adapter reported {}"
+msgstr "O adaptador indicou {}"
+
+msgid "Adapter identification · ATI"
+msgstr "Identificação do adaptador · ATI"
+
+msgid "This reply does not verify firmware authenticity or communication with the vehicle."
+msgstr "Esta resposta não confirma a autenticidade do firmware nem a comunicação com o veículo."
+
+msgid "Response pending. This entry has no final reply."
+msgstr "Resposta pendente. Este registo não contém a resposta final."
+
+msgid "{} reported a pending response (NRC {}). No final reply was received."
+msgstr "{} indicou uma resposta pendente (NRC {}). Não foi recebida uma resposta final."
+
+msgid "{} reported a pending response for DTC service {} (NRC {}). No final reply was received. No automatic retry."
+msgstr "{} indicou uma resposta pendente para o serviço DTC {} (NRC {}). Não foi recebida uma resposta final. Não há nova tentativa automática."
+
+msgid "Responses by ECU"
+msgstr "Respostas por ECU"
+
+msgid "Response pending. No final reply for this ECU."
+msgstr "Resposta pendente. Não há resposta final desta ECU."
+
+msgid "Export DTCs to JSON"
+msgstr "Exportar códigos de avaria para JSON"
+
+msgid "Export readiness to JSON"
+msgstr "Exportar prontidão para JSON"
+
+msgid "Choose a new JSON file within five minutes. Existing files are preserved."
+msgstr "Escolha um novo ficheiro JSON no prazo de cinco minutos. Os ficheiros existentes são preservados."
+
+msgid "JSON file saved."
+msgstr "Ficheiro JSON guardado."
+
+msgid "No file selected."
+msgstr "Nenhum ficheiro selecionado."
+
+msgid "The reading is unavailable or the five-minute limit expired. No file was saved."
+msgstr "A leitura não está disponível ou passaram cinco minutos. Não foi guardado nenhum ficheiro."
+
+msgid "Choose a local file ending in .json."
+msgstr "Escolha um ficheiro local com a extensão .json."
+
+msgid "This file already exists. Choose another name."
+msgstr "Este ficheiro já existe. Escolha outro nome."
+
+msgid "Could not save the export. Choose a writable folder that supports hard links."
+msgstr "Não foi possível guardar a exportação. Escolha uma pasta com permissão de escrita e suporte para ligações físicas."
+
+msgid "The export could not be verified. Check the destination before trying again."
+msgstr "Não foi possível verificar a exportação. Confirme o destino antes de voltar a tentar."
+
+msgid "No final reply for NRC 0x78."
+msgstr "Falta a resposta final para o NRC 0x78."
+
+msgid "Positive replies from {}."
+msgstr "Respostas positivas de {}."
+
+msgid "No values displayed. No automatic retry."
+msgstr "Os valores não são apresentados. Não há nova tentativa automática."
+
+msgid "{}: the 0101 count is missing or does not match 03. No codes displayed. Run a new probe."
+msgstr "{}: falta a contagem de 0101 ou esta não corresponde a 03. Os códigos não são apresentados. Faça uma nova sondagem."
+
+msgid "03 first checks the count with 0101, then reads confirmed codes. No automatic retry."
+msgstr "03 consulta primeiro a contagem com 0101 e depois lê os códigos confirmados. Não há nova tentativa automática."
+
+msgid "03 requires a probe reporting support for PID 01."
+msgstr "03 requer uma sondagem que confirme o suporte do PID 01."
+
+msgid "07 reads pending codes. 0A requires CAN."
+msgstr "07 lê os códigos pendentes. 0A requer CAN."
+
+msgid "Service {} · {}. NRC 0x78 means no final reply yet. No codes displayed. No automatic retry."
+msgstr "Serviço {} · {}. O NRC 0x78 indica que ainda não há resposta final. Os códigos não são apresentados. Não há nova tentativa automática."
+
+msgid "Service {} · {}. No codes displayed. No automatic retry."
+msgstr "Serviço {} · {}. Os códigos não são apresentados. Não há nova tentativa automática."
+
+msgid "0902 checks support with 0900, then the message count with 0901 before reading the VIN. No automatic retry."
+msgstr "Antes de ler o VIN, 0902 verifica o suporte com 0900 e a contagem de mensagens com 0901. Não há nova tentativa automática."
+
+msgid "{} · {}. No VIN displayed. No automatic retry."
+msgstr "{} · {}. O VIN não é apresentado. Não há nova tentativa automática."
+
+msgid "{} · {}. NRC 0x78 means no final reply yet. No VIN displayed. No automatic retry."
+msgstr "{} · {}. O NRC 0x78 indica que ainda não há resposta final. O VIN não é apresentado. Não há nova tentativa automática."
+
+msgid "{} · NO DATA. The VIN request stopped before 0902."
+msgstr "{} · NO DATA. A leitura do VIN parou antes de 0902."
+
+msgid "{} · Missing replies. The VIN request stopped before 0902."
+msgstr "{} · Faltam respostas. A leitura do VIN parou antes de 0902."
+
+msgid "0900 · No ECU reported support for both 0901 and 0902."
+msgstr "0900 · Nenhuma ECU indicou suporte para 0901 e 0902 em conjunto."
+
+msgid "{} did not report support for both 0901 and 0902."
+msgstr "{} não indicou suporte para 0901 e 0902 em conjunto."
+
+msgid "{} · No reply to {}."
+msgstr "{} · Sem resposta a {}."
+
+msgid "Imported settings · {} Bd · {}"
+msgstr "Definições importadas · {} Bd · {}"
+
+msgid "The imported connection settings are unavailable. Choose the baud rate and protocol manually."
+msgstr "As definições de ligação importadas estão indisponíveis. Escolha manualmente a velocidade da porta série e o protocolo."
+
+msgid "Apply to selection"
+msgstr "Aplicar à seleção"

@@ -3,17 +3,19 @@
 //! This module only decodes collected replies. It does not dispatch commands
 //! or infer a vehicle-wide readiness result from missing ECU responses.
 
-use crate::isotp::{parse_elm_classic_can_reply, CanId, IsoTpError};
+use crate::isotp::{parse_elm_classic_can_reply, CanId, CanReply, IsoTpError};
 use crate::pid_support::EcuSource;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum MonitorAvailability {
     Supported,
     Unsupported,
     Unknown,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum MonitorCompleteness {
     Complete,
     Incomplete,
@@ -21,14 +23,14 @@ pub enum MonitorCompleteness {
     Unknown,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct ReadinessMonitor {
     pub name: &'static str,
     pub availability: MonitorAvailability,
     pub completeness: MonitorCompleteness,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct EcuReadiness {
     pub source: EcuSource,
     pub mil_on: bool,
@@ -56,28 +58,26 @@ pub struct ReadinessRead {
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
-pub enum ReadinessDecodeError {
+pub enum ReadinessDecodeError<S = CanId> {
     #[error(transparent)]
     Transport(#[from] IsoTpError),
     #[error("ECU {ecu:?} returned a negative response to PID 01: {code:#04x}")]
-    NegativeResponse { ecu: CanId, code: u8 },
+    NegativeResponse { ecu: S, code: u8 },
+    #[error("Not all ECU replies for PID 01 were positive")]
+    MultipleResponses {
+        refusals: Vec<(S, u8)>,
+        positives: Vec<EcuSource>,
+    },
     #[error("ECU {ecu:?} returned an invalid negative response for PID 01")]
-    InvalidNegativeResponse { ecu: CanId },
+    InvalidNegativeResponse { ecu: S },
     #[error("ECU {ecu:?} returned unexpected service {actual:#04x} for readiness")]
-    UnexpectedService { ecu: CanId, actual: u8 },
+    UnexpectedService { ecu: S, actual: u8 },
     #[error("ECU {ecu:?} returned PID {actual:#04x}, expected 01")]
-    UnexpectedPid { ecu: CanId, actual: u8 },
+    UnexpectedPid { ecu: S, actual: u8 },
     #[error("ECU {ecu:?} returned {actual} readiness bytes, expected 6")]
-    InvalidLength { ecu: CanId, actual: usize },
+    InvalidLength { ecu: S, actual: usize },
     #[error("ECU {0:?} returned more than one readiness record")]
     DuplicateEcu(EcuSource),
-}
-
-fn source_for(ecu: CanId) -> EcuSource {
-    match ecu {
-        CanId::Standard(id) => EcuSource::Can11(id),
-        CanId::Extended(id) => EcuSource::Can29(id),
-    }
 }
 
 fn monitor(name: &'static str, availability_bit: bool, incomplete_bit: bool) -> ReadinessMonitor {
@@ -100,7 +100,10 @@ fn monitor(name: &'static str, availability_bit: bool, incomplete_bit: bool) -> 
     }
 }
 
-fn decode_pid01(ecu: CanId, payload: &[u8]) -> Result<EcuReadiness, ReadinessDecodeError> {
+pub(crate) fn decode_pid01<S: Copy + Into<EcuSource>>(
+    ecu: S,
+    payload: &[u8],
+) -> Result<EcuReadiness, ReadinessDecodeError<S>> {
     match payload.first().copied() {
         Some(0x7F) if payload.get(1) == Some(&0x01) => {
             return match payload {
@@ -132,6 +135,7 @@ fn decode_pid01(ecu: CanId, payload: &[u8]) -> Result<EcuReadiness, ReadinessDec
             actual: payload.len(),
         });
     }
+    let source = ecu.into();
     let mil_and_count = payload[2];
     let engine = payload[3];
     let supported = payload[4];
@@ -173,6 +177,16 @@ fn decode_pid01(ecu: CanId, payload: &[u8]) -> Result<EcuReadiness, ReadinessDec
     };
     for (index, name) in extended.into_iter().enumerate() {
         let bit = 1_u8 << (7 - index);
+        // The historical non-CAN profile does not identify a gasoline
+        // particulate filter at C4/D4. Do not infer a newer model year.
+        if matches!(source, EcuSource::Legacy(_)) && (bit == 0x10 || name == "Reserved") {
+            monitors[index + 3] = ReadinessMonitor {
+                name: "Reserved",
+                availability: MonitorAvailability::Unknown,
+                completeness: MonitorCompleteness::Unknown,
+            };
+            continue;
+        }
         let available = name != "Reserved" && supported & bit != 0;
         monitors[index + 3] = monitor(name, available, incomplete & bit != 0);
     }
@@ -186,7 +200,7 @@ fn decode_pid01(ecu: CanId, payload: &[u8]) -> Result<EcuReadiness, ReadinessDec
         incomplete,
     ];
     Ok(EcuReadiness {
-        source: source_for(ecu),
+        source,
         mil_on: mil_and_count & 0x80 != 0,
         reported_dtc_count: mil_and_count & 0x7F,
         monitors,
@@ -198,10 +212,40 @@ fn decode_pid01(ecu: CanId, payload: &[u8]) -> Result<EcuReadiness, ReadinessDec
 pub fn decode_can_readiness_transaction(
     raw: &str,
 ) -> Result<Vec<EcuReadiness>, ReadinessDecodeError> {
-    let replies = parse_elm_classic_can_reply(raw)?;
+    decode_readiness_replies(parse_elm_classic_can_reply(raw)?)
+}
+
+pub(crate) fn decode_readiness_replies(
+    replies: Vec<CanReply>,
+) -> Result<Vec<EcuReadiness>, ReadinessDecodeError> {
+    decode_replies(replies.into_iter().map(|reply| (reply.ecu, reply.payload)))
+}
+
+pub(crate) fn decode_legacy_readiness_replies(
+    replies: Vec<crate::protocol::LegacyReply>,
+) -> Result<Vec<EcuReadiness>, ReadinessDecodeError<EcuSource>> {
+    decode_replies(
+        replies
+            .into_iter()
+            .map(|reply| (EcuSource::Legacy(reply.source), reply.payload)),
+    )
+}
+
+fn decode_replies<S: Copy + Into<EcuSource>>(
+    replies: impl ExactSizeIterator<Item = (S, Vec<u8>)>,
+) -> Result<Vec<EcuReadiness>, ReadinessDecodeError<S>> {
     let mut readiness = Vec::with_capacity(replies.len());
-    for reply in replies {
-        let decoded = decode_pid01(reply.ecu, &reply.payload)?;
+    let mut refusals = Vec::new();
+    for (source, payload) in replies {
+        let decoded = match decode_pid01(source, &payload) {
+            Ok(read) => read,
+            Err(ReadinessDecodeError::NegativeResponse { ecu, code }) => {
+                // A valid refusal cannot hide a malformed reply from a peer.
+                refusals.push((ecu, code));
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
         if readiness
             .iter()
             .any(|existing: &EcuReadiness| existing.source == decoded.source)
@@ -209,6 +253,18 @@ pub fn decode_can_readiness_transaction(
             return Err(ReadinessDecodeError::DuplicateEcu(decoded.source));
         }
         readiness.push(decoded);
+    }
+    if !refusals.is_empty() {
+        if let ([(ecu, code)], []) = (refusals.as_slice(), readiness.as_slice()) {
+            return Err(ReadinessDecodeError::NegativeResponse {
+                ecu: *ecu,
+                code: *code,
+            });
+        }
+        return Err(ReadinessDecodeError::MultipleResponses {
+            refusals,
+            positives: readiness.into_iter().map(|reply| reply.source).collect(),
+        });
     }
     Ok(readiness)
 }

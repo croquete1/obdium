@@ -1,8 +1,10 @@
 //! ECU-specific interpretation of Mode 01 supported-PID bitmaps.
 //! These are reported capabilities, not proof that subsequent readings succeed.
 
-use crate::isotp::{parse_elm_classic_can_reply, CanId};
-use crate::protocol::{parse_legacy_bitmap_replies, ObdProtocol, ProtocolEvidence};
+use crate::isotp::{parse_elm_obd_can_reply, CanId, CanReply, IsoTpError};
+use crate::protocol::{
+    parse_legacy_bitmap_replies, ObdProtocol, ProtocolEvidence, CAN_29_RESPONSE_IDS,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
 #[serde(tag = "kind", content = "identifier", rename_all = "snake_case")]
@@ -19,6 +21,47 @@ impl From<CanId> for EcuSource {
             CanId::Extended(id) => Self::Can29(id),
         }
     }
+}
+
+/// The caller supplies only the sources eligible for this read in the current
+/// session. Check the entire batch before a negative reply can end decoding.
+pub(crate) fn parse_probed_can_replies<E>(
+    raw: &str,
+    expected: &[EcuSource],
+    framing_error: impl FnOnce(IsoTpError) -> E,
+    unexpected_source: impl FnOnce(EcuSource) -> E,
+) -> Result<Vec<CanReply>, E> {
+    let can29 = !expected.is_empty()
+        && expected.iter().all(
+            |source| matches!(source, EcuSource::Can29(id) if CAN_29_RESPONSE_IDS.contains(id)),
+        );
+    let replies = parse_elm_obd_can_reply(raw, can29).map_err(framing_error)?;
+    for reply in &replies {
+        let source = EcuSource::from(reply.ecu);
+        if !expected.contains(&source) {
+            return Err(unexpected_source(source));
+        }
+    }
+    Ok(replies)
+}
+
+/// Check every source against the current PID-specific probe before
+/// interpreting any payload, including negative responses.
+pub(crate) fn parse_probed_legacy_replies<E>(
+    protocol: ObdProtocol,
+    raw: &str,
+    expected: &[EcuSource],
+    framing_error: impl FnOnce(crate::protocol::ProtocolError) -> E,
+    unexpected_source: impl FnOnce(EcuSource) -> E,
+) -> Result<Vec<crate::protocol::LegacyReply>, E> {
+    let replies = crate::protocol::parse_legacy_replies(protocol, raw).map_err(framing_error)?;
+    for reply in &replies {
+        let source = EcuSource::Legacy(reply.source);
+        if !expected.contains(&source) {
+            return Err(unexpected_source(source));
+        }
+    }
+    Ok(replies)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -75,6 +118,19 @@ impl Pid00Inventory {
 
     pub fn ecus(&self) -> &[EcuPid00] {
         &self.ecus
+    }
+
+    /// Decode detached PID 00 evidence without a connection or a read checkpoint.
+    pub fn from_offline_automatic_probe(
+        protocol_reply: &str,
+        pid00_reply: &str,
+    ) -> Result<Self, crate::protocol::ProtocolError> {
+        use crate::protocol::{confirm_automatic_probe, parse_reported_protocol};
+        let report = parse_reported_protocol(protocol_reply)?;
+        Ok(Self::from_probe(confirm_automatic_probe(
+            report,
+            pid00_reply,
+        )?))
     }
 
     // Called only with the evidence returned by the existing validated probes.
@@ -218,13 +274,15 @@ fn decode_range(
     if expected.is_empty() {
         return Err(PidRangeError::NoContinuation);
     }
-    let replies = parse_elm_classic_can_reply(raw).map_err(|_| PidRangeError::InvalidReply)?;
+    let replies = parse_probed_can_replies(
+        raw,
+        expected,
+        |_| PidRangeError::InvalidReply,
+        |_| PidRangeError::UnexpectedSource,
+    )?;
     let mut result = Vec::new();
     for reply in replies {
         let source = EcuSource::from(reply.ecu);
-        if !expected.contains(&source) {
-            return Err(PidRangeError::UnexpectedSource);
-        }
         let [0x41, pid, a, b, c, d] = reply.payload.as_slice() else {
             return Err(PidRangeError::InvalidReply);
         };
@@ -332,6 +390,11 @@ impl PidInventory {
         self.expected = expected;
         self.ranges.push(replies);
         Ok(())
+    }
+
+    /// Protocol confirmed when this inventory was collected.
+    pub fn protocol(&self) -> ObdProtocol {
+        self.initial.protocol()
     }
 
     /// Sources observed in the initial validated response.

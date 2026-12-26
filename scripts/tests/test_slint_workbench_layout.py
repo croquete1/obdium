@@ -19,12 +19,12 @@ class SlintWorkbenchLayoutTests(unittest.TestCase):
         aligned = re.findall(r"\bVerticalBox\s*\{\s*alignment: start;", self.source)
         self.assertGreaterEqual(len(columns), 1)
         self.assertEqual(len(columns), len(aligned))
-        self.assertEqual(self.source.count("WorkbenchColumn {"), 8)
+        self.assertEqual(self.source.count("WorkbenchColumn {"), 9)
         self.assertIn("export component WorkbenchColumn inherits VerticalBox {\n    alignment: start;", self.theme)
-        self.assertEqual(len(re.findall(r"visible: root\.workbench-page == [1-6];", self.source)), 6)
+        self.assertEqual(len(re.findall(r"visible: root\.workbench-page == [1-7];", self.source)), 7)
 
     def test_navigation_rows_use_shared_preferred_height(self):
-        self.assertEqual(self.source.count("WorkbenchNavigation {"), 6)
+        self.assertEqual(self.source.count("WorkbenchNavigation {"), 7)
         self.assertIn("preferred-height: WorkbenchTheme.navigation-height;", self.theme)
         self.assertIn("navigation-height: 46px;", self.theme)
 
@@ -70,7 +70,7 @@ class SlintWorkbenchLayoutTests(unittest.TestCase):
             ("!root.live-result-present", "No live result in this session."),
             ("!root.native-dtc-result-present", "No DTC results in this session."),
             ("root.native-readiness-status-key == ReadinessDisplayStatus.none", "No readiness results in this session."),
-            ("root.native-capability-rows.length == 0", "No capability results in this session."),
+            ("root.native-capability-rows.length == 0 && root.pid-inventory-rows.length == 0", "No capability results in this session."),
         ):
             with self.subTest(label=label):
                 self.assertRegex(self.source, rf'if {re.escape(condition)} : WorkbenchEmptyState \{{\s*text: @tr\("{re.escape(label)}"\);')

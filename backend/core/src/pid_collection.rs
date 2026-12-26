@@ -1,7 +1,7 @@
 //! Explicit, bounded Mode 01 capability collection. No automatic callers.
 
 use crate::pid_support::{Pid00Inventory, PidInventory, PidRangeError};
-use crate::{Command, Error, OBD};
+use crate::{Error, OBD};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CollectionError {
@@ -67,10 +67,7 @@ impl OBD {
         let mut requested = false;
         let inventory = collect_ranges(initial, |command| {
             requested = true;
-            self.send_command(&mut Command::new_pid(command))?;
-            self.get_at_response()?
-                .raw_response
-                .ok_or(Error::InvalidResponse)
+            self.request_pid_bitmap(command)
         })?;
         if requested {
             let report = self
@@ -93,6 +90,62 @@ mod tests {
     fn initial(raw: &str) -> Pid00Inventory {
         let report = parse_reported_protocol("A6").unwrap();
         Pid00Inventory::from_probe(confirm_automatic_probe(report, raw).unwrap())
+    }
+
+    #[test]
+    fn can29_collection_follows_only_advertised_ranges_and_rechecks_protocol() {
+        let first = EcuSource::Can29(0x18DA_F110);
+        let other = EcuSource::Can29(0x18DA_F111);
+        for report in [b"A7\r>", b"A9\r>"] {
+            let mut obd = OBD::new();
+            let writes = obd.attach_scripted_port(&[
+                b"18 DA F1 10 06 41 00 00 00 00 01\r18 DA F1 11 06 41 00 80 00 00 00\r>",
+                report,
+                b"18 DA F1 10 06 41 20 80 00 00 01\r>",
+                b"18 DA F1 10 06 41 40 40 00 00 00\r>",
+                report,
+            ]);
+            let inventory = obd.collect_pid_inventory().unwrap();
+            assert_eq!(inventory.next_base(), None);
+            assert_eq!(
+                inventory.support(first, 0x21),
+                PidSupport::ReportedSupported
+            );
+            assert_eq!(
+                inventory.support(first, 0x41),
+                PidSupport::ReportedUnsupported
+            );
+            assert_eq!(
+                inventory.support(first, 0x42),
+                PidSupport::ReportedSupported
+            );
+            assert_eq!(inventory.support(other, 0x21), PidSupport::Unknown);
+            assert_eq!(
+                writes(),
+                b"ATZ\rATE0\rATL0\rATH1\rATSP0\r0100\rAT DPN\r0120\r0140\rAT DPN\r"
+            );
+        }
+    }
+
+    #[test]
+    fn can29_collection_stops_if_another_ecu_answers_the_continuation() {
+        let mut obd = OBD::new();
+        let writes = obd.attach_scripted_port(&[
+            b"18 DA F1 10 06 41 00 00 00 00 01\r>",
+            b"A7\r>",
+            b"18 DA F1 11 06 41 20 80 00 00 01\r>",
+        ]);
+        assert!(matches!(
+            obd.collect_pid_inventory(),
+            Err(CollectionError::InvalidRange {
+                base: 0x20,
+                error: PidRangeError::UnexpectedSource
+            })
+        ));
+        assert_eq!(
+            writes(),
+            b"ATZ\rATE0\rATL0\rATH1\rATSP0\r0100\rAT DPN\r0120\r"
+        );
     }
 
     #[test]

@@ -80,12 +80,15 @@ pub(crate) fn source_text(source: EcuSource) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CustomPidDisplayKind {
     Value,
+    InvalidMeasurement,
     NegativeResponse,
     NoReply,
 }
 
 pub(crate) struct CustomPidDisplayRow {
     pub source: String,
+    pub equivalent_value: String,
+    pub equivalent_unit: String,
     pub value: String,
     pub unit: String,
     pub payload: String,
@@ -101,7 +104,23 @@ pub(crate) fn payload_text(bytes: &[u8]) -> String {
         .join(" ")
 }
 
-pub(crate) fn custom_pid_display_rows(read: &CustomPidRead) -> Vec<CustomPidDisplayRow> {
+// Keep the defined value intact. Only the supplementary display is rounded,
+// with scientific notation outside the ordinary range to avoid false zeroes.
+fn equivalent_text(value: f64) -> String {
+    if value == 0.0 {
+        return "0".into();
+    }
+    if !(0.001..1e9).contains(&value.abs()) {
+        return format!("{value:.6e}");
+    }
+    let text = format!("{value:.6}");
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+pub(crate) fn custom_pid_display_rows(
+    read: &CustomPidRead,
+    preferences: UnitPreferences,
+) -> Vec<CustomPidDisplayRow> {
     let mut rows = Vec::with_capacity(read.replies.len() + read.missing_sources.len());
     for reply in &read.replies {
         let payload = payload_text(&reply.payload);
@@ -109,14 +128,28 @@ pub(crate) fn custom_pid_display_rows(read: &CustomPidRead) -> Vec<CustomPidDisp
             source: source_text(reply.source),
             value: String::new(),
             unit: String::new(),
+            equivalent_value: String::new(),
+            equivalent_unit: String::new(),
             payload,
             negative_response: String::new(),
             kind: CustomPidDisplayKind::Value,
         };
         match &reply.status {
+            CustomPidEcuStatus::Value(value)
+                if !value.value.is_finite() || value.unit != read.definition.unit() =>
+            {
+                row.kind = CustomPidDisplayKind::InvalidMeasurement;
+            }
             CustomPidEcuStatus::Value(value) => {
                 row.value = value.value.to_string();
                 row.unit = read.definition.unit_label().to_owned();
+                let target = preferences.preferred_unit(value.unit);
+                if target != value.unit {
+                    row.equivalent_unit = target.as_str().to_owned();
+                    if let Some(converted) = value.unit.convert_value(value.value, target) {
+                        row.equivalent_value = equivalent_text(converted);
+                    }
+                }
             }
             CustomPidEcuStatus::NegativeResponse { code } => {
                 row.kind = CustomPidDisplayKind::NegativeResponse;
@@ -133,6 +166,8 @@ pub(crate) fn custom_pid_display_rows(read: &CustomPidRead) -> Vec<CustomPidDisp
                 source: source_text(source),
                 value: String::new(),
                 unit: String::new(),
+                equivalent_value: String::new(),
+                equivalent_unit: String::new(),
                 payload: String::new(),
                 negative_response: String::new(),
                 kind: CustomPidDisplayKind::NoReply,
@@ -184,7 +219,7 @@ pub(crate) fn dtc_display_rows(read: &DtcRead) -> Vec<DtcDisplayRow> {
         });
     }
     for reply in &read.replies {
-        let source = can_source(reply.ecu);
+        let source = reply.ecu;
         if reply.codes.is_empty() {
             rows.push(DtcDisplayRow {
                 source: source_text(source),
@@ -194,19 +229,22 @@ pub(crate) fn dtc_display_rows(read: &DtcRead) -> Vec<DtcDisplayRow> {
             });
             continue;
         }
-        let displayed_codes: Vec<_> = reply
-            .codes
-            .iter()
-            .take(4)
-            .map(|code| code.code.as_str())
-            .collect();
-        let omitted = reply.codes.len() - displayed_codes.len();
-        rows.push(DtcDisplayRow {
-            source: source_text(source),
-            codes: displayed_codes.join(", "),
-            omitted,
-            kind: DtcDisplayKind::Codes,
-        });
+        const CODES_PER_ROW: usize = 4;
+        let mut remaining = reply.codes.len();
+        for group in reply.codes.chunks(CODES_PER_ROW) {
+            remaining -= group.len();
+            rows.push(DtcDisplayRow {
+                source: source_text(source),
+                codes: group
+                    .iter()
+                    .map(|code| code.code.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                // The localized suffix counts codes continued on subsequent rows of this ECU.
+                omitted: remaining,
+                kind: DtcDisplayKind::Codes,
+            });
+        }
     }
     rows.extend(read.missing_sources.iter().map(|&source| DtcDisplayRow {
         source: source_text(source),
@@ -263,6 +301,19 @@ fn preferred_live_unit(pid: LivePid, preferences: UnitPreferences) -> Unit {
     }
 }
 
+// A chart must not silently mix canonical and requested units if conversion fails.
+fn live_display_sample(pid: LivePid, value: f32, unit: Unit, target: Unit) -> Option<Scalar> {
+    if pid.requires_verified_ecu_scale() || unit != canonical_live_unit(pid) || !value.is_finite() {
+        return None;
+    }
+    let raw = Scalar { value, unit };
+    if unit == target {
+        Some(raw)
+    } else {
+        raw.convert(target)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LiveDisplayKind {
     NoValidatedReadings,
@@ -307,7 +358,6 @@ pub(crate) fn live_display_rows(
             kind: LiveDisplayKind::UnverifiedScale,
         }];
     }
-    let canonical_unit = canonical_live_unit(read.pid);
     let unit = preferred_live_unit(read.pid, preferences);
     let mut rows = Vec::new();
     if read.readings.is_empty() {
@@ -321,18 +371,9 @@ pub(crate) fn live_display_rows(
     }
     for reading in &read.readings {
         let source = source_text(reading.source);
-        if reading.value.unit != canonical_unit {
-            rows.push(LiveDisplayRow {
-                source,
-                value: String::new(),
-                unit: String::new(),
-                payload: &[],
-                kind: LiveDisplayKind::InvalidMeasurement,
-            });
-            continue;
-        }
-        let value = Scalar::new(reading.value.value, reading.value.unit, Some(preferences));
-        if value.unit == unit && value.value.is_finite() {
+        if let Some(value) =
+            live_display_sample(read.pid, reading.value.value, reading.value.unit, unit)
+        {
             rows.push(LiveDisplayRow {
                 source,
                 value: value.value.to_string(),
@@ -415,20 +456,10 @@ const SENSOR_OPTIONS: [(&str, LivePid); 8] = [
 ];
 
 pub(crate) fn supported_live_pids(snapshot: &CapabilitySnapshot) -> Vec<LivePid> {
-    if snapshot.protocol.can_parameters().is_none() {
-        return Vec::new();
-    }
     SENSOR_OPTIONS
         .into_iter()
-        .filter(|&(_, pid)| !pid.requires_verified_ecu_scale())
-        .filter_map(|(_, pid)| {
-            snapshot
-                .sources()
-                .any(|source| {
-                    snapshot.reported_support(source, pid) == PidSupport::ReportedSupported
-                })
-                .then_some(pid)
-        })
+        .map(|(_, pid)| pid)
+        .filter(|&pid| snapshot.supports_live(pid))
         .collect()
 }
 
@@ -437,12 +468,14 @@ pub(crate) fn live_code_index(snapshot: Option<&CapabilitySnapshot>, code: &str)
     if code.len() != 4 {
         return 0;
     }
-    snapshot
-        .and_then(|snapshot| {
-            supported_live_pids(snapshot)
-                .iter()
-                .position(|pid| pid.matches_read_code(code))
-        })
+    snapshot.map_or(0, |snapshot| {
+        pid_code_index(&supported_live_pids(snapshot), code)
+    })
+}
+
+pub(crate) fn pid_code_index(pids: &[LivePid], code: &str) -> i32 {
+    pids.iter()
+        .position(|pid| pid.matches_read_code(code))
         .and_then(|index| i32::try_from(index + 1).ok())
         .unwrap_or_default()
 }
@@ -592,20 +625,15 @@ pub(crate) fn observed_live_chart(
 
     let mut chart_series = Vec::new();
     let mut conversion_failed = false;
+    let target = preferred_live_unit(pid, preferences);
     for series in history.series_for(pid) {
         let mut samples = Vec::new();
         for sample in series.samples() {
-            if sample.unit != canonical_live_unit(pid) {
+            let Some(value) = live_display_sample(pid, sample.value, sample.unit, target) else {
                 conversion_failed = true;
                 samples.clear();
                 break;
-            }
-            let value = Scalar::new(sample.value, sample.unit, Some(preferences));
-            if !value.value.is_finite() {
-                conversion_failed = true;
-                samples.clear();
-                break;
-            }
+            };
             samples.push(LiveHistorySample {
                 observed_at: sample.observed_at,
                 value: value.value,
@@ -700,6 +728,7 @@ pub(crate) enum ReadinessMonitorName {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ReadinessDisplayRow {
+    pub payload: String,
     pub source: String,
     pub dtc_count: String,
     pub mil_on: bool,
@@ -753,6 +782,7 @@ pub(crate) fn readiness_display(read: &ReadinessRead) -> ReadinessDisplay {
             monitor: ReadinessMonitorName::Unknown,
             availability: MonitorAvailability::Unknown,
             completeness: MonitorCompleteness::Unknown,
+            payload: String::new(),
             kind: ReadinessDisplayKind::NoValidatedReplies,
         });
     }
@@ -764,6 +794,7 @@ pub(crate) fn readiness_display(read: &ReadinessRead) -> ReadinessDisplay {
             monitor: ReadinessMonitorName::Unknown,
             availability: MonitorAvailability::Unknown,
             completeness: MonitorCompleteness::Unknown,
+            payload: payload_text(&reply.raw_payload),
             kind: ReadinessDisplayKind::EcuSummary,
         });
         rows.extend(reply.monitors.iter().map(|monitor| ReadinessDisplayRow {
@@ -773,6 +804,7 @@ pub(crate) fn readiness_display(read: &ReadinessRead) -> ReadinessDisplay {
             monitor: readiness_monitor_name(monitor.name),
             availability: monitor.availability,
             completeness: monitor.completeness,
+            payload: String::new(),
             kind: ReadinessDisplayKind::Monitor,
         }));
     }
@@ -786,6 +818,7 @@ pub(crate) fn readiness_display(read: &ReadinessRead) -> ReadinessDisplay {
                 monitor: ReadinessMonitorName::Unknown,
                 availability: MonitorAvailability::Unknown,
                 completeness: MonitorCompleteness::Unknown,
+                payload: String::new(),
                 kind: ReadinessDisplayKind::NoReply,
             }),
     );
@@ -799,6 +832,7 @@ pub(crate) fn readiness_display(read: &ReadinessRead) -> ReadinessDisplay {
                 monitor: ReadinessMonitorName::Unknown,
                 availability: MonitorAvailability::Unknown,
                 completeness: MonitorCompleteness::Unknown,
+                payload: String::new(),
                 kind: ReadinessDisplayKind::PidUnsupported,
             }),
     );
@@ -812,18 +846,9 @@ pub(crate) struct SensorChoice {
 }
 
 fn sensor_choices(snapshot: &CapabilitySnapshot) -> Vec<SensorChoice> {
-    if snapshot.protocol.can_parameters().is_none() {
-        return Vec::new();
-    }
-    SENSOR_OPTIONS
+    supported_live_pids(snapshot)
         .into_iter()
-        .filter(|&(_, pid)| {
-            !pid.requires_verified_ecu_scale()
-                && snapshot.sources().any(|source| {
-                    snapshot.reported_support(source, pid) == PidSupport::ReportedSupported
-                })
-        })
-        .map(|(_, pid)| {
+        .map(|pid| {
             let support_rows = snapshot
                 .sources()
                 .map(|source| CapabilitySupportRow {
@@ -978,11 +1003,7 @@ pub(crate) fn synthetic_dtc_read(active: bool, index: i32) -> Option<DtcRead> {
         _ => return None,
     };
     let replies = decode_elm_dtc_transaction(raw, service).ok()?;
-    Some(DtcRead {
-        service,
-        replies,
-        missing_sources,
-    })
+    Some(DtcRead::from_can(service, replies, missing_sources))
 }
 
 #[cfg(test)]
@@ -1035,7 +1056,19 @@ mod tests {
             missing_sources: vec![EcuSource::Can11(0x7EA)],
         };
 
-        let rows = custom_pid_display_rows(&read);
+        let rows = custom_pid_display_rows(&read, UnitPreferences::default());
+        assert!(rows[0].equivalent_value.is_empty() && rows[0].equivalent_unit.is_empty());
+        let mut preferred = UnitPreferences::default();
+        preferred.set_temp(Unit::Fahrenheit);
+        let converted = custom_pid_display_rows(&read, preferred);
+        assert_eq!(converted[0].equivalent_value, "32");
+        assert_eq!(converted[0].equivalent_unit, "°F");
+        assert_eq!(converted[0].value, "0");
+        assert_eq!(converted[0].unit, "°C");
+        assert_eq!(converted[0].payload, "62 F4 0D 28");
+        assert!(converted[1..]
+            .iter()
+            .all(|row| row.equivalent_unit.is_empty() && row.equivalent_value.is_empty()));
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[0].source, "CAN 7E8");
         assert_eq!(rows[0].value, "0");
@@ -1049,6 +1082,70 @@ mod tests {
         assert_eq!(rows[2].source, "CAN 7EA");
         assert_eq!(rows[2].kind, CustomPidDisplayKind::NoReply);
         assert!(rows[2].value.is_empty());
+    }
+
+    #[test]
+    fn custom_display_keeps_extreme_values_and_reports_unavailable_equivalents() {
+        let definition =
+            CustomPidDefinition::new("Gauge", "F40D", 1, "A", "PSI", "Synthetic").unwrap();
+        let mut preferred = UnitPreferences::default();
+        preferred.set_pressure(Unit::Pascal);
+        for (original, equivalent) in [
+            (1.0, "6894.757293"),
+            (1e-50, "6.894757e-47"),
+            (1e90, "6.894757e93"),
+            (f64::MAX, ""),
+        ] {
+            let read = CustomPidRead {
+                definition: definition.clone(),
+                status: CustomPidReadStatus::Observed,
+                replies: vec![CustomPidEcuReply {
+                    source: EcuSource::Can11(0x7E8),
+                    status: CustomPidEcuStatus::Value(obdium::custom_pid::CustomPidMeasurement {
+                        value: original,
+                        unit: Unit::PSI,
+                    }),
+                    payload: vec![0x62, 0xF4, 0x0D, 1],
+                }],
+                missing_sources: vec![],
+            };
+            let rows = custom_pid_display_rows(&read, preferred);
+            assert_eq!(rows[0].value, original.to_string());
+            assert_eq!(rows[0].unit, "PSI");
+            assert_eq!(rows[0].equivalent_unit, "Pa");
+            assert_eq!(rows[0].equivalent_value, equivalent);
+        }
+    }
+
+    #[test]
+    fn inconsistent_custom_results_never_borrow_the_unit_of_a_different_definition() {
+        let read = CustomPidRead {
+            definition: CustomPidDefinition::new("Pressure", "F40D", 1, "A", "kPa", "Synthetic")
+                .unwrap(),
+            status: CustomPidReadStatus::Observed,
+            replies: [
+                (0x7E8, 1.0, Unit::Celsius),
+                (0x7E9, f64::INFINITY, Unit::KiloPascal),
+            ]
+            .into_iter()
+            .map(|(id, value, unit)| CustomPidEcuReply {
+                source: EcuSource::Can11(id),
+                status: CustomPidEcuStatus::Value(obdium::custom_pid::CustomPidMeasurement {
+                    value,
+                    unit,
+                }),
+                payload: vec![0x62, 0xF4, 0x0D, 1],
+            })
+            .collect(),
+            missing_sources: vec![],
+        };
+        let rows = custom_pid_display_rows(&read, UnitPreferences::default());
+        assert_eq!(rows.len(), 2);
+        for row in rows {
+            assert_eq!(row.kind, CustomPidDisplayKind::InvalidMeasurement);
+            assert!(row.value.is_empty() && row.unit.is_empty());
+            assert!(row.equivalent_value.is_empty() && row.equivalent_unit.is_empty());
+        }
     }
 
     #[test]
@@ -1275,11 +1372,11 @@ mod tests {
         assert_eq!(live_rows[1].source, "CAN 7E9");
 
         let service = DtcService::Permanent;
-        let dtcs = DtcRead {
+        let dtcs = DtcRead::from_can(
             service,
-            replies: decode_elm_dtc_transaction("7E9 02 4A 00", service).unwrap(),
-            missing_sources: vec![EcuSource::Can11(0x7E8)],
-        };
+            decode_elm_dtc_transaction("7E9 02 4A 00", service).unwrap(),
+            vec![EcuSource::Can11(0x7E8)],
+        );
         let dtc_detail = observed_dtc_detail(&dtcs);
         assert!(dtc_detail.starts_with("OBSERVED RESPONSE"));
         assert!(dtc_detail.contains("CAN 7E9: Zero codes reported"));
@@ -1312,6 +1409,35 @@ mod tests {
         assert_eq!(display.rows[12].source, "CAN 7E9");
         assert_eq!(display.rows[13].kind, ReadinessDisplayKind::PidUnsupported);
         assert_eq!(display.rows[13].source, "CAN 7EA");
+    }
+
+    #[test]
+    fn readiness_evidence_is_exclusive_to_the_responding_ecu_summary() {
+        let read = ReadinessRead {
+            status: ReadinessReadStatus::Observed,
+            replies: obdium::readiness::decode_can_readiness_transaction(
+                "7E8 06 41 01 82 01 01 00\r7E9 06 41 01 00 11 00 00",
+            )
+            .unwrap(),
+            missing_sources: vec![EcuSource::Can11(0x7EA)],
+            unsupported_sources: vec![EcuSource::Can11(0x7EB)],
+        };
+        let display = readiness_display(&read);
+        assert_eq!(display.rows.len(), 26);
+        for (start, source, payload) in [
+            (0, "CAN 7E8", "41 01 82 01 01 00"),
+            (12, "CAN 7E9", "41 01 00 11 00 00"),
+        ] {
+            assert_eq!(display.rows[start].payload, payload);
+            assert!(display.rows[start..start + 12]
+                .iter()
+                .all(|row| row.source == source));
+        }
+        assert!(display
+            .rows
+            .iter()
+            .filter(|row| row.kind != ReadinessDisplayKind::EcuSummary)
+            .all(|row| row.payload.is_empty()));
     }
 
     #[test]
@@ -1974,6 +2100,44 @@ mod tests {
     }
 
     #[test]
+    fn failed_conversion_isolated_to_the_affected_series_and_current_row() {
+        let now = std::time::Instant::now();
+        let mut history = LiveHistory::default();
+        let mut preferences = UnitPreferences::default();
+        preferences.set_temp(Unit::Fahrenheit);
+        let mut read = LiveRead {
+            pid: LivePid::CoolantTemperature,
+            readings: [(0x7E8, 0.0), (0x7E9, -40.0)]
+                .into_iter()
+                .map(|(id, number)| EcuLiveReading {
+                    source: EcuSource::Can11(id),
+                    value: Scalar::new(number, Unit::Celsius, None),
+                    payload: vec![],
+                })
+                .collect(),
+            missing_sources: vec![],
+        };
+        history.record(&read, now);
+        read.readings[0].value.value = f32::MAX;
+        let next = now + std::time::Duration::from_secs(1);
+        history.record(&read, next);
+        let rows = live_display_rows(&read, preferences);
+        assert_eq!(rows[0].kind, LiveDisplayKind::InvalidMeasurement);
+        assert!(rows[0].value.is_empty() && rows[0].unit.is_empty());
+        assert_eq!(rows[1].value, "-40");
+        assert_eq!(rows[1].unit, "°F");
+        let chart = observed_live_chart(&history, Some(read.pid), next, preferences);
+        assert!(chart.conversion_failed);
+        assert_eq!(chart.series.len(), 1);
+        assert_eq!(chart.series[0].source, "CAN 7E9");
+        assert_eq!(chart.series[0].unit, "°F");
+        let canonical =
+            observed_live_chart(&history, Some(read.pid), next, UnitPreferences::default());
+        assert!(!canonical.conversion_failed);
+        assert_eq!(canonical.series.len(), 2);
+    }
+
+    #[test]
     fn live_chart_reports_failed_display_unit_conversion_without_values() {
         let start = std::time::Instant::now();
         let mut history = LiveHistory::default();
@@ -2045,7 +2209,7 @@ mod tests {
         let read = DtcRead {
             service: DtcService::Confirmed,
             replies: vec![EcuDtcReply {
-                ecu: CanId::Standard(0x7E8),
+                ecu: EcuSource::Can11(0x7E8),
                 codes: decode_can_dtc_payload(&payload).unwrap(),
                 payload: payload.into(),
             }],
@@ -2054,23 +2218,41 @@ mod tests {
 
         let rows = dtc_display_rows(&read);
         assert_eq!(dtc_service_index(read.service), 0);
-        assert_eq!(rows.len(), 2);
+        assert_eq!(rows.len(), 3);
         assert_eq!(rows[0].kind, DtcDisplayKind::Codes);
         assert_eq!(rows[0].source, "CAN 7E8");
         assert_eq!(rows[0].codes, "P143C, P0001, P0002, P0003");
         assert_eq!(rows[0].omitted, 1);
-        assert_eq!(rows[1].kind, DtcDisplayKind::NoReply);
-        assert_eq!(rows[1].source, "CAN 7E9");
-        assert!(rows[1].codes.is_empty());
+        assert_eq!(rows[1].source, "CAN 7E8");
+        assert_eq!(rows[1].codes, "P0004");
+        assert_eq!(rows[1].omitted, 0);
+        assert_eq!(rows[2].kind, DtcDisplayKind::NoReply);
+        assert_eq!(rows[2].source, "CAN 7E9");
+        assert!(rows[2].codes.is_empty());
+    }
+
+    #[test]
+    fn dtc_detail_preserves_every_code_from_multiframe_reply() {
+        let service = DtcService::Confirmed;
+        let raw = "7E8 10 0C 43 05 14 3C 03 00\r7E8 21 43 4A 03 01 03 02";
+        let read = DtcRead::from_can(
+            service,
+            decode_elm_dtc_transaction(raw, service).unwrap(),
+            vec![EcuSource::Can11(0x7E9)],
+        );
+        assert_eq!(
+            format_dtc_read(&read),
+            "Confirmed DTCs — observed responses\nCAN 7E8: P143C, P0300, C034A, P0301 (+1 more)\nCAN 7E8: P0302\nCAN 7E9: no reply"
+        );
     }
 
     #[test]
     fn dtc_display_rows_distinguish_zero_codes_from_no_validated_replies() {
-        let zero_codes = DtcRead {
-            service: DtcService::Pending,
-            replies: decode_elm_dtc_transaction("7E8 02 47 00", DtcService::Pending).unwrap(),
-            missing_sources: Vec::new(),
-        };
+        let zero_codes = DtcRead::from_can(
+            DtcService::Pending,
+            decode_elm_dtc_transaction("7E8 02 47 00", DtcService::Pending).unwrap(),
+            Vec::new(),
+        );
         let zero_rows = dtc_display_rows(&zero_codes);
         assert_eq!(zero_rows.len(), 1);
         assert_eq!(zero_rows[0].kind, DtcDisplayKind::ZeroCodes);
@@ -2091,11 +2273,11 @@ mod tests {
     #[test]
     fn zero_codes_does_not_imply_silent_ecu_is_clear() {
         let service = DtcService::Pending;
-        let read = DtcRead {
+        let read = DtcRead::from_can(
             service,
-            replies: decode_elm_dtc_transaction("7E8 02 47 00", service).unwrap(),
-            missing_sources: vec![EcuSource::Can11(0x7E9)],
-        };
+            decode_elm_dtc_transaction("7E8 02 47 00", service).unwrap(),
+            vec![EcuSource::Can11(0x7E9)],
+        );
         let text = format_dtc_read(&read);
         assert!(text.contains("Pending DTCs"));
         assert!(text.contains("CAN 7E8: Zero codes reported"));

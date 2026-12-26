@@ -11,13 +11,13 @@ import sys
 import zlib
 
 
-PAGES = ("live", "diagnostics", "vehicle", "demo", "recordings", "settings")
+PAGES = ("live", "diagnostics", "vehicle", "demo", "recordings", "settings", "console")
 SIZES = ((960, 540), (1440, 880))
 
 
 def cases():
     for page, appearance, language, size in itertools.product(
-        range(1, 7), (1, 2), ("en", "pt_PT"), SIZES
+        range(1, len(PAGES) + 1), (1, 2), ("en", "pt_PT"), SIZES
     ):
         yield page, appearance, language, *size, "open", 1.0, "default"
     for scale in (1.25, 1.5, 2.0):
@@ -26,6 +26,8 @@ def cases():
     yield 6, 2, "pt_PT", 960, 540, "closed", 1.0, "default"
     for appearance, language in itertools.product((1, 2), ("en", "pt_PT")):
         yield 1, appearance, language, 1440, 880, "closed", 1.0, "chart"
+        for size in SIZES:
+            yield 6, appearance, language, *size, "open", 1.0, "imported"
 
 
 def png_chunk(kind, data):

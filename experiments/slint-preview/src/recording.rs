@@ -87,13 +87,20 @@ pub(crate) fn replay_rows(
                 row.sample.source = source_text(can_source(id)).into();
             }
             row.kind = match reply.value {
+                Value::Measurement(_) if pid.requires_verified_ecu_scale() => {
+                    return Err(ReplayError::InvalidResponse);
+                }
                 Value::Measurement(value) => {
                     row.sample = recorded_measurement(value, pid, &row.sample);
                     ReplayKind::Measurement
                 }
                 Value::Negative { code } => {
                     row.nrc = format!("{code:02X}").into();
-                    ReplayKind::Negative
+                    if code == crate::RESPONSE_PENDING_NRC {
+                        ReplayKind::ResponsePending
+                    } else {
+                        ReplayKind::Negative
+                    }
                 }
                 Value::ScaleRequired => ReplayKind::ScaleRequired,
             };
@@ -108,31 +115,37 @@ fn decode_frame_rows(
     pid: Option<obdium::live_data::LivePid>,
     row: &crate::RecordedFrame,
 ) -> Result<Vec<crate::RecordedFrame>, obdium::diagnostics::FreezeFrameError> {
-    use crate::diagnostic_view::{can_source, source_text};
-    use obdium::diagnostics::{decode_freeze_frame_identity, decode_recorded_measurements};
-    if let Some(pid) = pid {
-        return Ok(decode_recorded_measurements(response, pid, frame)?
-            .into_iter()
-            .map(|reply| {
-                recorded_measurement(
-                    reply.value,
-                    pid,
-                    &crate::RecordedFrame {
-                        source: source_text(can_source(reply.ecu)).into(),
-                        payload: crate::diagnostic_view::payload_text(&reply.payload).into(),
-                        ..row.clone()
-                    },
-                )
-            })
-            .collect());
-    }
-    Ok(decode_freeze_frame_identity(response, Some(frame))?
+    use crate::diagnostic_view::{can_source, payload_text, source_text};
+    use crate::FrameResponse;
+    use obdium::diagnostics::{decode_recorded_frame_replies, RecordedFrameReply};
+
+    let with_source = |ecu, bytes: &[u8]| crate::RecordedFrame {
+        source: source_text(can_source(ecu)).into(),
+        payload: payload_text(bytes).into(),
+        ..row.clone()
+    };
+    Ok(decode_recorded_frame_replies(response, pid, frame)?
         .into_iter()
-        .map(|reply| crate::RecordedFrame {
-            source: source_text(can_source(reply.ecu)).into(),
-            payload: crate::diagnostic_view::payload_text(&reply.payload).into(),
-            code: reply.code.unwrap_or_default().into(),
-            ..row.clone()
+        .map(|reply| match reply {
+            RecordedFrameReply::Identity(identity) => crate::RecordedFrame {
+                code: identity.code.unwrap_or_default().into(),
+                ..with_source(identity.ecu, &identity.payload)
+            },
+            RecordedFrameReply::Measurement { pid, sample } => {
+                recorded_measurement(sample.value, pid, &with_source(sample.ecu, &sample.payload))
+            }
+            RecordedFrameReply::Negative { ecu, payload } => {
+                let [_, _, code] = payload;
+                crate::RecordedFrame {
+                    response: if code == crate::RESPONSE_PENDING_NRC {
+                        FrameResponse::Pending
+                    } else {
+                        FrameResponse::Negative
+                    },
+                    nrc: format!("{code:02X}").into(),
+                    ..with_source(ecu, &payload)
+                }
+            }
         })
         .collect())
 }
@@ -140,6 +153,7 @@ fn decode_frame_rows(
 /// Only indexed Mode 02 requests in complete recordings. Never associate
 /// different transactions by frame number or infer an index from the reply.
 pub(crate) fn recorded_frames(entries: &[RecordingEntry]) -> (Vec<crate::RecordedFrame>, bool) {
+    use obdium::replay::RecordedFrameBody;
     let mut rows = Vec::new();
     for (index, entry) in entries.iter().enumerate() {
         let Some(("02", rest)) = entry.request.split_at_checked(2) else {
@@ -180,13 +194,34 @@ pub(crate) fn recorded_frames(entries: &[RecordingEntry]) -> (Vec<crate::Recorde
             rows.push(row);
             continue;
         };
+        row.requested_pid = number.to_ascii_uppercase().into();
         row.frame = format!("{frame:02X}").into();
-        if entry.response.is_empty() {
-            row.empty_response = true;
-            rows.push(row);
-            continue;
-        }
-        let Ok(replies) = decode_frame_rows(&entry.response, frame, pid, &row) else {
+        let replies = match entry.recorded_frame_body() {
+            Ok(RecordedFrameBody::Payload(body)) => decode_frame_rows(&body, frame, pid, &row),
+            Ok(RecordedFrameBody::Empty) => {
+                row.empty_response = true;
+                rows.push(row);
+                continue;
+            }
+            Ok(RecordedFrameBody::NoData) => {
+                row.no_data = true;
+                rows.push(row);
+                continue;
+            }
+            Err(
+                error @ (obdium::ReplayError::AdapterFailure(_)
+                | obdium::ReplayError::ProtocolUnavailable),
+            ) => {
+                row.fault = crate::replay_error_status(error);
+                rows.push(row);
+                continue;
+            }
+            Err(_) => {
+                rows.push(row);
+                continue;
+            }
+        };
+        let Ok(replies) = replies else {
             rows.push(row);
             continue;
         };
@@ -206,6 +241,41 @@ pub(crate) fn recorded_frames(entries: &[RecordingEntry]) -> (Vec<crate::Recorde
 pub(crate) mod tests {
     use super::RecordingSummary;
     use obdium::{ReplayError, OBD};
+    #[test]
+    fn replay_rejects_numeric_values_without_verified_ecu_scaling() {
+        use obdium::{
+            live_data::LivePid,
+            replay::{RecordedLiveOutcome, RecordedLiveRead, RecordedLiveReply, RecordedLiveValue},
+            scalar::{Scalar, Unit},
+        };
+        for (pid, payload, unit) in [
+            (
+                LivePid::ManifoldAbsolutePressure,
+                vec![0x41, 0x0B, 0x64],
+                Unit::KiloPascal,
+            ),
+            (
+                LivePid::MassAirFlow,
+                vec![0x41, 0x10, 0x00, 0x64],
+                Unit::GramsPerSecond,
+            ),
+        ] {
+            let read = RecordedLiveRead {
+                pid,
+                entry: 1,
+                outcome: RecordedLiveOutcome::Replies(vec![RecordedLiveReply {
+                    source: Some(obdium::isotp::CanId::Standard(0x7E8)),
+                    payload,
+                    value: RecordedLiveValue::Measurement(Scalar { value: 1.0, unit }),
+                }]),
+            };
+            assert!(matches!(
+                super::replay_rows(pid, read),
+                Err(ReplayError::InvalidResponse)
+            ));
+        }
+    }
+
     struct ImportedRecording {
         summary: RecordingSummary,
         entries: Option<super::Entries>,
@@ -268,6 +338,128 @@ pub(crate) mod tests {
             serde_json::json!({"request":request,"response":response,"request_type":"Arbitrary"}),
         )
         .expect("fixture")
+    }
+
+    #[test]
+    fn mixed_frame_replies_keep_zero_and_negative_sources_without_crossing_entries() {
+        let entries = [
+            frame_entry("020C0A", "7E8 05 42 0C 0A 00 00\r7E9 03 7F 02 78"),
+            frame_entry("02020B", "18DAF110 03 7F 02 22\r18DAF111 05 42 02 0B 03 00"),
+        ];
+        let (rows, limited) = super::recorded_frames(&entries);
+        assert!(!limited);
+        assert_eq!(rows.len(), 4);
+        for (row, (entry, frame, source, payload)) in rows.iter().zip([
+            ("1", "0A", "CAN 7E8", "42 0C 0A 00 00"),
+            ("1", "0A", "CAN 7E9", "7F 02 78"),
+            ("2", "0B", "CAN 18DAF110", "7F 02 22"),
+            ("2", "0B", "CAN 18DAF111", "42 02 0B 03 00"),
+        ]) {
+            assert_eq!(row.entry, entry);
+            assert_eq!(row.frame, frame);
+            assert_eq!(row.source, source);
+            assert_eq!(row.payload, payload);
+        }
+        assert_eq!(rows[0].response, crate::FrameResponse::Positive);
+        assert_eq!(rows[0].value, "0");
+        assert_eq!(rows[1].response, crate::FrameResponse::Pending);
+        assert_eq!(rows[1].nrc, "78");
+        assert_eq!(rows[1].requested_pid, "0C");
+        assert_eq!(rows[2].response, crate::FrameResponse::Negative);
+        assert_eq!(rows[2].nrc, "22");
+        assert_eq!(rows[2].requested_pid, "02");
+        assert_eq!(rows[3].code, "P0300");
+        for row in &rows[1..3] {
+            assert!(row.value.is_empty() && row.code.is_empty() && row.unit.is_empty());
+            assert!(!row.empty_response && !row.no_data);
+        }
+    }
+
+    #[test]
+    fn frame_faults_keep_context_and_discard_partial_measurements() {
+        use crate::UiStatus;
+        let cases = [
+            ("BUFFER FULL", UiStatus::RecordingReplayBufferFull),
+            ("BUS BUSY", UiStatus::RecordingReplayBusBusy),
+            ("BUS ERROR", UiStatus::RecordingReplayBusError),
+            ("CAN ERROR", UiStatus::RecordingReplayCanError),
+            ("DATA ERROR", UiStatus::RecordingReplayDataError),
+            ("<RX ERROR", UiStatus::RecordingReplayRxError),
+            ("FB ERROR", UiStatus::RecordingReplayFeedbackError),
+            ("STOPPED", UiStatus::RecordingReplayStopped),
+            (
+                "UNABLE TO CONNECT",
+                UiStatus::RecordingReplayProtocolUnavailable,
+            ),
+            (
+                "BUFFER FULL\rLV RESET",
+                UiStatus::RecordingReplayAdapterReset,
+            ),
+        ];
+        for (marker, status) in cases {
+            let entries = [
+                frame_entry(
+                    "020C0A",
+                    &format!("020C0A\r7E8 05 42 0C 0A 1A F9\r{marker}>"),
+                ),
+                frame_entry("020C0A", "7E8 05 42 0C 0A 00 00"),
+            ];
+            let (rows, limited) = super::recorded_frames(&entries);
+            assert!(!limited);
+            assert_eq!(rows.len(), 2);
+            let first = &rows[0];
+            assert_eq!(first.fault, status, "{marker}");
+            assert_eq!(first.frame, "0A");
+            assert_eq!(first.entry, "1");
+            assert!(!first.no_data && !first.empty_response);
+            assert!(first.payload.is_empty() && first.value.is_empty() && first.source.is_empty());
+            assert_eq!(rows[1].fault, UiStatus::None);
+            assert_eq!(rows[1].value, "0");
+        }
+    }
+
+    #[test]
+    fn frame_no_data_never_implies_an_empty_reply_or_absent_code() {
+        let entries = [
+            frame_entry("020200", "NO DATA"),
+            frame_entry("020C0A", "020C0A\rSEARCHING...\rNODATA\r>"),
+            frame_entry("020200", ""),
+            frame_entry("020200", "020201\rNO DATA>"),
+            frame_entry("020200", "7E8 05 42 02 00 00 00"),
+        ];
+        let (rows, limited) = super::recorded_frames(&entries);
+        assert!(!limited);
+        assert_eq!(rows.len(), 5);
+        assert_eq!(rows[1].frame, "0A");
+        assert_eq!(rows[1].entry, "2");
+        for (index, row) in rows.iter().enumerate() {
+            assert_eq!(row.no_data, index < 2);
+            assert_eq!(row.empty_response, index == 2);
+            assert_eq!(row.source.is_empty(), index != 4);
+        }
+        assert!(rows[4].code.is_empty());
+        assert_eq!(rows[4].payload, "42 02 00 00 00");
+    }
+
+    #[test]
+    fn recorded_frames_validate_echo_before_decoding_each_transaction() {
+        let entries = [
+            frame_entry("020200", "020200\r7E8 05 42 02 00 03 00\r>"),
+            frame_entry("020C0A", "020c0a\r7E9 05 42 0C 0A 1A F9\r>"),
+            frame_entry("020200", "020201\r7E8 05 42 02 00 03 00\r>"),
+            frame_entry("020C0A", "7E9 05 42 0C 0A 1A F9>>"),
+            frame_entry("020C0A", "020C0A\r>"),
+            frame_entry("020C0A", "NO DATA\r7E9 05 42 0C 0A 1A F9"),
+        ];
+        let (rows, limited) = super::recorded_frames(&entries);
+        assert!(!limited);
+        assert_eq!(rows.len(), entries.len());
+        assert_eq!(rows[0].code, "P0300");
+        assert_eq!(rows[1].source, "CAN 7E9");
+        assert_eq!(rows[1].value, "1726.25");
+        assert!(rows[2..]
+            .iter()
+            .all(|row| row.source.is_empty() && row.payload.is_empty() && !row.empty_response));
     }
 
     #[test]
@@ -417,6 +609,10 @@ pub(crate) mod tests {
             "020200",
             "7E8 05 42 02 00 43 4A\r7E9 05 42 02 00 00 00",
         ));
+        let (rows, limited) = super::recorded_frames(&entries);
+        assert!(limited);
+        assert_eq!(rows.len(), 31);
+        entries[31] = frame_entry("020200", "7E8 05 42 02 00 03 00\r7E9 03 7F 02 78");
         let (rows, limited) = super::recorded_frames(&entries);
         assert!(limited);
         assert_eq!(rows.len(), 31);

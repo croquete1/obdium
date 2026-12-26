@@ -7,28 +7,104 @@ import { runInNewContext } from "node:vm";
 const source = readFileSync(new URL("../scripts/settings.js", import.meta.url), "utf8")
   .replace(/^import .*$/m, "").replace(/^export /gm, "");
 
-function boot(raw) {
+function boot(raw, schedule = callback => callback()) {
   const elements = new Map();
   const events = [];
   const saved = [];
+  const visibility = [];
+  const notifications = [];
+  const storage = {
+    getItem: () => raw,
+    setItem(key, value) {
+      writes++;
+      raw = value;
+      saved.push([key, JSON.parse(value)]);
+    },
+  };
   let start, writes = 0, connections = 0;
   const window = {
     __TAURI__: { event: { emit(name, data) { events.push([name, structuredClone(data)]); } } },
     addEventListener(_type, callback) { start = callback; },
+    dispatchEvent(event) {
+      if (event.type === "vin-privacy-changed") visibility.push(this.hideVin);
+    },
   };
   const saveUnit = runInNewContext(source + '\nsaveUnitPreference;', {
-    window, setTimeout: (callback) => callback(),
+    window, Event, setTimeout: schedule,
     connectElm() { connections++; },
-    localStorage: { getItem: () => raw, setItem(key, value) { writes++; saved.push([key, JSON.parse(value)]); } },
+    localStorage: storage,
+    addNotification(title, message) { notifications.push([title, message]); },
     document: {
       querySelectorAll: () => [],
       getElementById(id) {
-        if (!elements.has(id)) elements.set(id, { addEventListener() {} });
+        if (!elements.has(id)) elements.set(id, { addEventListener(type, fn) { this[type] = fn; } });
         return elements.get(id);
       },
     },
   });
-  return { window, elements, start, events, saved, saveUnit, writes: () => writes, connections: () => connections };
+  return {
+    window, elements, start, events, saved, saveUnit, visibility, storage, notifications,
+    writes: () => writes, connections: () => connections,
+  };
+}
+
+test("VIN privacy is applied on load and on each explicit setting change", async () => {
+  const app = boot('{"showPartialVin":true}');
+  await app.start();
+  const toggle = app.elements.get("hide-vin");
+  for (const checked of [false, true]) {
+    await toggle.change({ target: { id: "hide-vin", checked } });
+    assert.equal(app.window.hideVin, checked);
+    assert.equal(app.saved.at(-1)[1].showPartialVin, checked);
+  }
+  assert.deepEqual(app.visibility, [true, false, true]);
+});
+
+for (const mode of ["record-responses", "replay-responses"]) {
+  test(mode + " cannot undo a newer VIN privacy preference", async () => {
+    let resume;
+    let ready = false;
+    const app = boot('{"showPartialVin":false}', callback => {
+      if (ready) resume = callback;
+      else callback();
+    });
+    await app.start();
+    ready = true;
+    const pending = app.elements.get(mode).change({ target: { id: mode, checked: true } });
+    assert.equal(typeof resume, "function");
+    await app.elements.get("hide-vin").change({ target: { id: "hide-vin", checked: true } });
+    resume();
+    await pending;
+
+    const other = mode === "record-responses" ? "replay-responses" : "record-responses";
+    assert.deepEqual(app.events.map(([name, data]) => [name, data.tId, data.checked]), [
+      ["settings-changed", other, false], ["settings-changed", mode, true],
+    ]);
+    const restarted = boot(app.storage.getItem("userSettings"));
+    await restarted.start();
+    assert.equal(restarted.window.hideVin, true);
+    assert.equal(app.writes(), 1);
+  });
+}
+
+for (const method of ["getItem", "setItem"]) {
+  test("VIN stays masked when preference storage fails during " + method, async () => {
+    for (const hidden of [false, true]) {
+      const app = boot(JSON.stringify({ showPartialVin: hidden }));
+      await app.start();
+      app.storage[method] = () => { throw new Error("private storage details"); };
+      const toggle = app.elements.get("hide-vin");
+      toggle.id = "hide-vin";
+      toggle.checked = !hidden;
+      await toggle.change({ target: toggle });
+      assert.equal(toggle.checked, true);
+      assert.equal(app.window.hideVin, true);
+      assert.deepEqual(app.visibility, [hidden, true]);
+      assert.equal(app.writes(), 0);
+      assert.equal(app.notifications.length, 1);
+      assert.doesNotMatch(app.notifications.flat().join(" "), /private storage details/);
+    }
+  });
 }
 
 test("Tauri settings start with safe defaults after malformed storage", async () => {
