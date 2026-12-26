@@ -14,10 +14,15 @@ use crate::{
     response::{is_explicit_no_data, Response},
 };
 use rand::seq::IndexedRandom;
-use serde_json::{json, Value};
+#[cfg(test)]
+use serde_json::json;
+use serde_json::Value;
 
 mod can;
+mod capture;
 pub use can::{RecordedCanOutcome, RecordedNrc, RecordedReadinessRead};
+pub(crate) use capture::ReadCapture;
+pub use capture::RecordedRead;
 mod dtc;
 pub use dtc::{RecordedDtcOutcome, RecordedDtcRead};
 mod vin;
@@ -635,6 +640,31 @@ fn matches_request(entry: &ReplayEntry, request_payload: &str, request_type: Com
     entry.request == request_payload && command_type_matches
 }
 
+fn write_recording_line(
+    bytes: &mut Vec<u8>,
+    request: &str,
+    request_type: CommandType,
+    response: &str,
+) -> serde_json::Result<()> {
+    #[derive(serde::Serialize)]
+    struct Line<'a> {
+        request: &'a str,
+        request_type: CommandType,
+        response: &'a str,
+    }
+
+    serde_json::to_writer(
+        &mut *bytes,
+        &Line {
+            request,
+            request_type,
+            response,
+        },
+    )?;
+    bytes.push(b'\n');
+    Ok(())
+}
+
 impl OBD {
     /// Load a user-selected recording for offline, per-request ordered reads.
     /// No adapter connection is opened and no recording file is modified.
@@ -831,13 +861,14 @@ impl OBD {
         if self.recording_lock.is_none() {
             return Err("recording lock is not held".into());
         }
-        let mut line = serde_json::to_vec(&json!({
-            "request": request.as_string(),
-            "request_type": request.command_type(),
-            "response": response.raw_response.as_deref().unwrap_or("")
-        }))
+        let mut line = Vec::new();
+        write_recording_line(
+            &mut line,
+            &request.as_string(),
+            *request.command_type(),
+            response.raw_response.as_deref().unwrap_or(""),
+        )
         .map_err(|e| e.to_string())?;
-        line.push(b'\n');
 
         let mut expected = match self.recording_state.take() {
             Some(state) => state,

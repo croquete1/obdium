@@ -705,6 +705,7 @@ pub struct OBD {
     connection: Option<Box<dyn SerialPort>>,
     shutdown: Option<Arc<AtomicBool>>,
     pending_transaction: Option<PendingTransaction>,
+    pub(crate) native_capture: Option<Box<crate::replay::ReadCapture>>,
     current_pid00: Option<Pid00Inventory>,
     elm_version: Option<String>,
     protocol: u8,
@@ -897,6 +898,7 @@ impl OBD {
         self.session_generation = self.session_generation.wrapping_add(1);
         self.current_pid00 = None;
         self.pending_transaction = None;
+        self.native_capture = None;
         self.stop_recording();
         self.replay_snapshot = ReplaySnapshotState::Unloaded;
         self.connection = None;
@@ -1199,6 +1201,9 @@ impl OBD {
         }
 
         self.ensure_active()?;
+        if let Some(capture) = self.native_capture.as_mut() {
+            capture.sent(req);
+        }
         self.pending_transaction = Some(PendingTransaction {
             started_at: start,
             expects_reset: req.as_slice() == b"ATZ",
@@ -1368,6 +1373,9 @@ impl OBD {
                 self.disconnect();
             }
             return Err(error);
+        }
+        if let Some(capture) = self.native_capture.as_mut() {
+            capture.received(&response);
         }
         Ok(response)
     }
