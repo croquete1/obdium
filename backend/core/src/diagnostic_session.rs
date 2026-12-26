@@ -6,15 +6,17 @@
 //! session until another probe, disconnect or failure clears it. Any failed
 //! request closes the session before another connection can be attempted.
 
+pub mod recording;
 pub mod report;
+use recording::{RecordingPhase, SessionRecording};
 pub mod vehicle_scan;
 
 use crate::adapter_connection::{AdapterConnectionError, DtcRead, NativeReadError, VinRead};
 use crate::adapter_discovery::ConnectionTarget;
 use crate::custom_pid::{CustomPidDefinition, CustomPidRead, CustomPidReadError};
 use crate::diagnostic_worker::{
-    CapabilitySnapshot, DiagnosticCompletion, DiagnosticRequest, DiagnosticResult,
-    DiagnosticWorker, SubmitError,
+    CapabilitySnapshot, DiagnosticCompletion, DiagnosticDelivery, DiagnosticRequest,
+    DiagnosticResult, DiagnosticWorker, SubmitError,
 };
 use crate::dtc_transaction::{DtcService, DtcTransactionError};
 use crate::freeze_frame::{FrameError, FrameRead};
@@ -167,8 +169,8 @@ pub enum DiagnosticSessionFailure {
 }
 
 trait DiagnosticWorkerClient {
-    fn submit(&mut self, request: DiagnosticRequest) -> Result<u64, SubmitError>;
-    fn poll(&mut self) -> Result<Option<DiagnosticCompletion>, SubmitError>;
+    fn submit(&mut self, request: DiagnosticRequest, record: bool) -> Result<u64, SubmitError>;
+    fn poll(&mut self) -> Result<Option<DiagnosticDelivery>, SubmitError>;
     fn begin_shutdown(&mut self);
     fn poll_shutdown(&mut self) -> io::Result<bool>;
 }
@@ -188,12 +190,15 @@ struct TestWorkerAdapter(Box<dyn DiagnosticSessionTestWorker>);
 
 #[cfg(feature = "test-support")]
 impl DiagnosticWorkerClient for TestWorkerAdapter {
-    fn submit(&mut self, request: DiagnosticRequest) -> Result<u64, SubmitError> {
+    fn submit(&mut self, request: DiagnosticRequest, _record: bool) -> Result<u64, SubmitError> {
         self.0.submit(request)
     }
 
-    fn poll(&mut self) -> Result<Option<DiagnosticCompletion>, SubmitError> {
-        self.0.poll()
+    fn poll(&mut self) -> Result<Option<DiagnosticDelivery>, SubmitError> {
+        Ok(self.0.poll()?.map(|completion| DiagnosticDelivery {
+            completion,
+            recording: None,
+        }))
     }
 
     fn begin_shutdown(&mut self) {
@@ -206,12 +211,12 @@ impl DiagnosticWorkerClient for TestWorkerAdapter {
 }
 
 impl DiagnosticWorkerClient for DiagnosticWorker {
-    fn submit(&mut self, request: DiagnosticRequest) -> Result<u64, SubmitError> {
-        DiagnosticWorker::submit(self, request)
+    fn submit(&mut self, request: DiagnosticRequest, record: bool) -> Result<u64, SubmitError> {
+        DiagnosticWorker::submit_with_recording(self, request, record)
     }
 
-    fn poll(&mut self) -> Result<Option<DiagnosticCompletion>, SubmitError> {
-        DiagnosticWorker::poll(self)
+    fn poll(&mut self) -> Result<Option<DiagnosticDelivery>, SubmitError> {
+        DiagnosticWorker::poll_with_recording(self)
     }
 
     fn begin_shutdown(&mut self) {
@@ -246,6 +251,7 @@ enum Operation {
 struct Pending {
     sequence: u64,
     generation: u64,
+    record: bool,
     operation: Operation,
 }
 
@@ -268,6 +274,7 @@ pub struct DiagnosticSession {
     live_read: Option<LiveRead>,
     live_observed_at: Option<Instant>,
     live_history: LiveHistory,
+    recording: SessionRecording,
     report_owner: Option<std::sync::Arc<()>>,
     dtc_read: Option<DtcRead>,
     dtc_observed_at: Option<Instant>,
@@ -317,6 +324,7 @@ impl DiagnosticSession {
             live_read: None,
             live_observed_at: None,
             live_history: LiveHistory::default(),
+            recording: SessionRecording::default(),
             report_owner: None,
             dtc_read: None,
             dtc_observed_at: None,
@@ -752,6 +760,7 @@ impl DiagnosticSession {
         }
         self.failure = None;
         self.advance_generation()?;
+        self.recording.finish(RecordingPhase::Stopped);
         self.clear_results();
         self.dispatch(
             DiagnosticRequest::Disconnect,
@@ -781,6 +790,7 @@ impl DiagnosticSession {
             return;
         }
         self.closing = true;
+        self.recording.revoke_export();
         self.generation = self.generation.saturating_add(1);
         let terminal_notice = self.terminal_shutdown_notice();
         self.start_shutdown(terminal_notice);
@@ -800,8 +810,8 @@ impl DiagnosticSession {
             None => Err(SubmitError::Unavailable),
         };
         match result {
-            Ok(Some(completion)) => {
-                self.accept_completion(completion);
+            Ok(Some(delivery)) => {
+                self.accept_completion(delivery.completion, delivery.recording);
                 true
             }
             Ok(None) => false,
@@ -853,11 +863,13 @@ impl DiagnosticSession {
             self.start_shutdown(DiagnosticSessionNotice::WorkerUnavailable);
             return Err(DiagnosticSessionError::WorkerUnavailable);
         };
-        match worker.submit(request) {
+        let record = self.recording.active(self.generation) && request.can_record();
+        match worker.submit(request, record) {
             Ok(sequence) => {
                 self.pending = Some(Pending {
                     sequence,
                     generation: self.generation,
+                    record,
                     operation,
                 });
                 self.phase = phase;
@@ -884,7 +896,11 @@ impl DiagnosticSession {
         }
     }
 
-    fn accept_completion(&mut self, completion: DiagnosticCompletion) {
+    fn accept_completion(
+        &mut self,
+        completion: DiagnosticCompletion,
+        recording: Option<crate::replay::RecordedRead>,
+    ) {
         let Some(pending) = self.pending.take() else {
             self.failure
                 .get_or_insert(DiagnosticSessionFailure::WorkerUnavailable);
@@ -1050,6 +1066,10 @@ impl DiagnosticSession {
                 self.start_shutdown(DiagnosticSessionNotice::WorkerUnavailable);
             }
         }
+        // Only a matching, accepted operation can return this owner to Connected.
+        if pending.record && self.phase == DiagnosticSessionPhase::Connected {
+            self.recording.accept(self.generation, recording);
+        }
     }
 
     fn cleanup_inventory_failure(&mut self, error: CollectionError) {
@@ -1088,6 +1108,7 @@ impl DiagnosticSession {
     }
 
     fn clear_results(&mut self) {
+        self.recording.finish(RecordingPhase::Interrupted);
         self.clear_capabilities();
         self.clear_read_results();
         self.live_history.clear();
@@ -1402,6 +1423,7 @@ impl Default for DiagnosticSession {
 #[cfg(test)]
 mod tests {
     mod freeze_frame;
+    mod recording;
 
     use super::*;
     use crate::isotp::CanId;
@@ -1420,6 +1442,8 @@ mod tests {
         pending: Option<u64>,
         requests: Vec<(u64, DiagnosticRequest)>,
         completions: VecDeque<DiagnosticCompletion>,
+        record_requested: bool,
+        recorded: Option<crate::replay::RecordedRead>,
         shutdown_requested: bool,
         shutdown_complete: bool,
         next_submit_error: Option<SubmitError>,
@@ -1429,7 +1453,7 @@ mod tests {
     struct FakeWorker(Rc<RefCell<FakeState>>);
 
     impl DiagnosticWorkerClient for FakeWorker {
-        fn submit(&mut self, request: DiagnosticRequest) -> Result<u64, SubmitError> {
+        fn submit(&mut self, request: DiagnosticRequest, record: bool) -> Result<u64, SubmitError> {
             let mut state = self.0.borrow_mut();
             if let Some(error) = state.next_submit_error.take() {
                 return Err(error);
@@ -1443,11 +1467,12 @@ mod tests {
                 .ok_or(SubmitError::Exhausted)?;
             state.next_sequence = sequence;
             state.pending = Some(sequence);
+            state.record_requested = record;
             state.requests.push((sequence, request));
             Ok(sequence)
         }
 
-        fn poll(&mut self) -> Result<Option<DiagnosticCompletion>, SubmitError> {
+        fn poll(&mut self) -> Result<Option<DiagnosticDelivery>, SubmitError> {
             let mut state = self.0.borrow_mut();
             if let Some(error) = state.next_poll_error.take() {
                 return Err(error);
@@ -1456,7 +1481,10 @@ mod tests {
             if completion.is_some() {
                 state.pending = None;
             }
-            Ok(completion)
+            Ok(completion.map(|completion| DiagnosticDelivery {
+                completion,
+                recording: state.recorded.take(),
+            }))
         }
 
         fn begin_shutdown(&mut self) {
@@ -1468,6 +1496,7 @@ mod tests {
             if state.shutdown_complete {
                 state.pending = None;
                 state.completions.clear();
+                state.recorded = None;
             }
             Ok(state.shutdown_complete)
         }
