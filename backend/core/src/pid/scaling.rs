@@ -236,12 +236,22 @@ fn measurement_data(ecu: CanId, pid: u8, payload: &[u8]) -> Result<&[u8], Scalin
     }
 }
 
+// Shared with the legacy scalar projection. The configured reader still
+// requires actual configuration evidence before it can select a base scale.
+pub(super) fn standard_ratio(raw: f64) -> f64 {
+    raw / 32768.0
+}
+
+pub(super) fn standard_oxygen_volts(raw: f64) -> f64 {
+    raw / 8192.0
+}
+
 fn scale(pid: u8, data: &[u8], config: [u8; 4]) -> Option<ConfiguredValue> {
     let [a, b, c, d] = config.map(f64::from);
     let word = |hi, lo| f64::from(u16::from_be_bytes([hi, lo]));
     let ratio = |raw| {
         if a == 0.0 {
-            raw / 32768.0
+            standard_ratio(raw)
         } else {
             raw * a / 65535.0
         }
@@ -266,7 +276,7 @@ fn scale(pid: u8, data: &[u8], config: [u8; 4]) -> Option<ConfiguredValue> {
             Some(ConfiguredValue::OxygenVoltage {
                 ratio: ratio(word(*hi, *lo)),
                 volts: if b == 0.0 {
-                    raw / 8192.0
+                    standard_oxygen_volts(raw)
                 } else {
                     raw * b / 65535.0
                 },

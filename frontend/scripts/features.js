@@ -136,18 +136,22 @@ export async function addGraphDropdownOption(pid, name, unit, equation) {
     return;
   }
 
+  const label = name.toUpperCase();
   const graphs = document.querySelectorAll("canvas");
   for (const graph of graphs) {
     const graphId = graph.id;
     const dropDownMenu = document.getElementById(graphId + "-menu");
 
-    const existingOption = dropDownMenu.querySelector(
-      `li[data-value="${pid}"]`,
+    // A single PID can supply multiple chart series, such as lambda and
+    // voltage. Deduplicate deliveries of the same signal, not the whole PID.
+    const exists = Array.prototype.some.call(
+      dropDownMenu.children,
+      (option) => option.dataset.value === pid && option.textContent === label,
     );
-    if (existingOption) continue;
+    if (exists) continue;
 
     const pidOption = document.createElement("li");
-    pidOption.textContent = name.toUpperCase();
+    pidOption.textContent = label;
     pidOption.dataset.value = pid;
 
     dropDownMenu.appendChild(pidOption);
@@ -199,10 +203,13 @@ export async function trackGraph(graphId, name, unit) {
   if (window.charts && !Object.hasOwn(window.charts, graphId)) return;
   graphSelections.set(graphId, { name, unit });
   const ticket = activeTrackers.begin(graphId);
+  const sessionId = dtcSession.activeSessionId();
+  const isCurrent = () => ticket.isCurrent() && window.connected && sessionId !== null &&
+    sessionId === dtcSession.activeSessionId();
   let graph;
   try {
     graph = Chart.getChart(graphId);
-    if (!graph || !window.connected) {
+    if (!graph || !isCurrent()) {
       ticket.stop();
       return;
     }
@@ -227,9 +234,8 @@ export async function trackGraph(graphId, name, unit) {
   const myName = name.trim().toUpperCase();
 
   const listener = (event) => {
-    if (!ticket.isCurrent()) return;
     const payload = event?.payload;
-    if (typeof payload?.name !== "string") return;
+    if (!isCurrent() || payload?.sessionId !== sessionId || typeof payload.name !== "string") return;
     if (payload.name.trim().toUpperCase() === myName) {
       sampler.push(payload);
     }
@@ -240,9 +246,10 @@ export async function trackGraph(graphId, name, unit) {
     unlisten = await listen("update-graphs", listener);
   } catch (error) {
     console.error("Graph listener registration failed", error);
-    if (ticket.isCurrent()) window.disableGraph(graphId);
+    if (isCurrent()) window.disableGraph(graphId);
     return;
   }
+  if (!isCurrent()) ticket.stop();
   if (!ticket.attach(unlisten)) return;
 
   function drawSample() {
@@ -260,13 +267,18 @@ export async function trackGraph(graphId, name, unit) {
     }
 
     const sample = sampler.take();
-    if (sample && graph.options.scales.y.title.text.toUpperCase() !== sample.unit) {
+    // Ratio cards have no suffix. Keep the explicit quantity on a ratio
+    // axis without inventing units for other dimensionless measurements.
+    const axisUnit = sample?.unit === "" && unit.trim().toUpperCase() === "RATIO"
+      ? "RATIO"
+      : sample?.unit;
+    if (sample && graph.options.scales.y.title.text.toUpperCase() !== axisUnit) {
       // Never mix measurements expressed in different units on one axis.
       graph.data.labels = [];
       graph.data.datasets.forEach((dataset) => {
         dataset.data = [];
       });
-      graph.options.scales.y.title.text = sample.unit;
+      graph.options.scales.y.title.text = axisUnit;
     }
 
     graph.data.datasets[0].data.push(sample ? sample.value : null);
@@ -276,7 +288,10 @@ export async function trackGraph(graphId, name, unit) {
   }
 
   const intervalId = setInterval(() => {
-    if (!ticket.isCurrent()) return;
+    if (!isCurrent()) {
+      ticket.stop();
+      return;
+    }
     try {
       if (!graph.config?.options) {
         window.disableGraph(graphId);
@@ -358,6 +373,8 @@ export function listenExpandPID(pidGroup) {
 
   row.addEventListener("click", () => {
     const expanded = row.classList.contains("expanded");
+    const toggle = row.querySelector("button[aria-expanded]");
+    if (toggle) toggle.setAttribute("aria-expanded", String(!expanded));
 
     if (expanded) {
       details.style.height = details.scrollHeight + "px";

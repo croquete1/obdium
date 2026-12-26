@@ -2,7 +2,7 @@
 use std::ops::RangeInclusive;
 
 use crate::{
-    isotp::{parse_elm_classic_can_reply, CanId},
+    isotp::CanId,
     live_data::{LivePayload, LivePid},
     response::{is_explicit_no_data, parse_hex_byte, strip_searching_status_lines, Response},
     scalar::Scalar,
@@ -104,9 +104,7 @@ fn decode_payloads<T>(
     if header.len() == 2 {
         Ok(vec![decode(None, unframed(response, max_bytes)?)?])
     } else {
-        let frames =
-            parse_elm_classic_can_reply(response).map_err(|_| ReplayError::InvalidResponse)?;
-        frames
+        super::can::recorded_can_frames(response)?
             .into_iter()
             .map(|frame| decode(Some(frame.ecu), frame.payload))
             .collect()

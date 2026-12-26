@@ -3,9 +3,8 @@ use crate::{
     cmd::Command,
     isotp::CanId,
     pid_support::EcuSource,
-    protocol::recorded_can_sources_valid,
     replay::RecordedCanOutcome,
-    vin_transaction::{decode_vin_payload, parse_vin_replies, VinTransactionError},
+    vin_transaction::{decode_vin_payload, VinTransactionError},
     ReplayError, OBD,
 };
 
@@ -47,11 +46,7 @@ impl OBD {
 }
 
 fn compare_vin_replies(body: &str) -> Result<RecordedCanOutcome<RecordedVinReply>, ReplayError> {
-    // No probe establishes a width here. Require compact, unambiguous response IDs.
-    let frames = parse_vin_replies(body, false).map_err(|_| ReplayError::InvalidResponse)?;
-    if !recorded_can_sources_valid(&frames) {
-        return Err(ReplayError::InvalidResponse);
-    }
+    let frames = super::can::recorded_can_frames(body)?;
     // Keep actual VINs local to the comparison. Never export reusable fingerprints.
     let mut groups = Vec::new();
     let mut rows = Vec::with_capacity(frames.len());

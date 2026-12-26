@@ -6,6 +6,7 @@
 ///
 use super::{
     dtc_scan::{read_current_dtc_scan, DtcScanEnvelope},
+    pid_catalog::{collect_catalog, send_cached_catalog, CatalogCache},
     session_request::{capture_session_request, SessionRequest, SessionRequestOrder},
     ConnectPaylod, ConnectionStatus, Setting, VehicleInfo, VehicleInfoExtended, ACTIVE_OBD,
 };
@@ -14,12 +15,11 @@ use crate::blocking::{
     spawn_polling_thread, Ticker,
 };
 use crate::bridge::{
-    activate_and_publish, custom_pid, install_snapshot_if_current, lock_if_current,
-    read_active_session, read_owned_session, retire_if_current, retire_owned_session,
-    FrontendNotification, SessionSnapshot, CUSTOM_PIDS_TRACKED,
+    activate_and_publish, custom_pid, lock_if_current, publish_if_current, read_active_session,
+    read_owned_session, retire_if_current, retire_owned_session, FrontendNotification,
+    CUSTOM_PIDS_TRACKED,
 };
-use crate::{connect_obd, track_data, OBD};
-use obdium::dicts::{PidInfo, PID_INFOS};
+use crate::{connect_obd, stats::start_live_polling, OBD};
 use obdium::scalar::UnitPreferences;
 use obdium::vin::VIN;
 use obdium::{Command, RuntimePaths, PAUSE_OBD_COUNT};
@@ -32,40 +32,12 @@ use tauri::{Emitter, Listener};
 
 // Access the counter while holding ACTIVE_OBD: the identity and owner are
 // published and captured together. Zero is reserved for no accepted session.
-static DTC_SESSION_ID: AtomicU64 = AtomicU64::new(0);
+static ACTIVE_SESSION_ID: AtomicU64 = AtomicU64::new(0);
 
 // "Listen" events
 //
 // Where the backend "listens" for events from the frontend
 // All listen events are prefixed with 'listen'
-
-fn collect_pid_catalog(obd: &Arc<Mutex<OBD>>) -> Vec<PidInfo> {
-    PAUSE_OBD_COUNT.fetch_add(1, Ordering::Relaxed);
-    std::thread::sleep(Duration::from_millis(50));
-    let pids = {
-        let mut obd = obd.lock().unwrap();
-        obd.get_service_supported_pids("01")
-    };
-
-    println!("Supported pids list: \n{:?}", pids);
-
-    let supported_pids: Vec<&String> = { pids.values().flatten().collect() };
-
-    let mut supported_pids_info = PID_INFOS.to_owned();
-    supported_pids_info
-        .iter_mut()
-        .for_each(|pid| pid.supported = supported_pids.contains(&&pid.pid.to_string()));
-    supported_pids_info.sort_by_key(|b| std::cmp::Reverse(b.supported));
-
-    if supported_pids_info.is_empty() {
-        supported_pids_info = PID_INFOS.to_vec();
-    }
-
-    PAUSE_OBD_COUNT.fetch_sub(1, Ordering::Relaxed);
-    println!("Supported pids: {supported_pids_info:?}");
-
-    supported_pids_info
-}
 
 fn set_request_recording(obd: &mut OBD, checked: bool, selected_path: Option<String>) {
     match selected_path.filter(|path| Path::new(path).is_absolute()) {
@@ -104,7 +76,7 @@ fn listen_send_readiness_test(window: &Arc<WebviewWindow>) {
     listen_coalesced_context(
         window,
         "get-readiness-tests",
-        move |payload| capture_session_request(payload, &order, &ACTIVE_OBD, &DTC_SESSION_ID),
+        move |payload| capture_session_request(payload, &order, &ACTIVE_OBD, &ACTIVE_SESSION_ID),
         move |(owner, request)| {
             let _pause = PollingPause::new(&PAUSE_OBD_COUNT);
             read_owned_session(&ACTIVE_OBD, &owner, OBD::get_readiness_status, |tests| {
@@ -246,28 +218,26 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>, runtime_paths: RuntimePat
     let window_arc = Arc::new(window.clone());
     let window_clone = Arc::clone(&window_arc);
 
-    // Install once for the window, rather than capturing a new catalog on
-    // every connect. Both publication and replacement use active -> catalog
-    // lock order, and neither path takes the OBD lock while holding active.
-    let catalog = Arc::new(Mutex::new(
-        None::<SessionSnapshot<Mutex<OBD>, Vec<PidInfo>>>,
-    ));
+    let catalog: Arc<CatalogCache<OBD>> = Arc::new(Mutex::new(None));
     let listener_catalog = Arc::clone(&catalog);
     let listener_window = Arc::clone(window);
-    window.listen("get-pids", move |_| {
-        let Ok(active) = ACTIVE_OBD.lock() else {
-            return;
-        };
-        let Ok(snapshot) = listener_catalog.lock() else {
-            return;
-        };
-        if let Some(pids) = snapshot
-            .as_ref()
-            .and_then(|value| value.for_active(&active))
-        {
-            let _ = listener_window.emit("update-pids", pids);
-        }
-    });
+    listen_coalesced_context(
+        window,
+        "get-pids",
+        capture_active_session,
+        move |(owner, session_id)| {
+            send_cached_catalog(
+                &ACTIVE_OBD,
+                &owner,
+                session_id,
+                &listener_catalog,
+                OBD::is_connected,
+                |pids| {
+                    let _ = listener_window.emit("update-pids", pids);
+                },
+            );
+        },
+    );
 
     // Session-scoped requests are installed once and resolve the active
     // session per request; never capture a connection in a listener.
@@ -302,17 +272,23 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>, runtime_paths: RuntimePat
 
             let session_id = {
                 // Match the watchdog's OBD -> active -> catalog lock order.
-                let transport = obd.lock().unwrap();
-                let mut active = ACTIVE_OBD.lock().unwrap();
+                let Ok(transport) = obd.lock() else { return };
+                let Ok(mut active) = ACTIVE_OBD.lock() else {
+                    return;
+                };
+                let Ok(mut stored) = catalog.lock() else {
+                    return;
+                };
                 let Ok(previous) =
-                    DTC_SESSION_ID
+                    ACTIVE_SESSION_ID
                         .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
                 else {
                     eprintln!("Session identity exhausted; connection not installed");
                     return;
                 };
                 let session_id = previous + 1;
-                *catalog.lock().unwrap() = None;
+                *stored = None;
+                drop(stored);
                 activate_and_publish(&mut active, &obd, || {
                     let band = transport.serial_port_baud_rate().unwrap_or_default();
                     let port = transport.serial_port_name().unwrap_or_default();
@@ -328,9 +304,6 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>, runtime_paths: RuntimePat
             };
 
             do_send_vehicle_details(&window_arc, &obd, session_id);
-
-            // Live tracking data
-            track_data(&window_arc, &obd);
 
             // Dedicated thread: waiting for the session lock can take as long
             // as an adapter request, which must not occupy an async worker.
@@ -364,7 +337,7 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>, runtime_paths: RuntimePat
                                 &obd,
                                 "Connection dropped".to_string(),
                                 false,
-                                Some(DTC_SESSION_ID.load(Ordering::Relaxed)),
+                                Some(ACTIVE_SESSION_ID.load(Ordering::Relaxed)),
                             );
                         }
                         break;
@@ -372,23 +345,27 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>, runtime_paths: RuntimePat
                 }
             });
 
-            let snapshot = SessionSnapshot::new(&obd, collect_pid_catalog(&obd));
-            {
-                let active = ACTIVE_OBD.lock().unwrap();
-                let mut stored = catalog.lock().unwrap();
-                if let Some(pids) = install_snapshot_if_current(&active, &mut stored, snapshot) {
-                    // A get-pids request can arrive before acquisition finishes.
-                    // Publish on completion as well as in response to requests.
+            collect_catalog(
+                &ACTIVE_OBD,
+                &obd,
+                session_id,
+                &catalog,
+                OBD::is_connected,
+                OBD::collect_pid_inventory,
+                |pids| {
                     let _ = window_arc.emit("update-pids", pids);
-                }
-            }
+                },
+            );
+            // Avoid racing capability discovery for the same transport.
+            // The first step rechecks ownership even if discovery failed.
+            start_live_polling(&window_arc, &obd, session_id);
         }
     });
 }
 
-// Disconnect requests carry the session seen by the UI. Reject an absent,
+// Disconnect and catalog requests carry the session seen by the UI. Reject an absent,
 // malformed or noncanonical identity before capturing any transport.
-fn parse_disconnect_session_id(payload: &str) -> Option<u64> {
+fn parse_session_id(payload: &str) -> Option<u64> {
     if payload.len() > 22 {
         return None;
     }
@@ -397,20 +374,22 @@ fn parse_disconnect_session_id(payload: &str) -> Option<u64> {
     (value != 0 && id == value.to_string()).then_some(value)
 }
 
+fn capture_active_session(payload: &str) -> Option<(Arc<Mutex<OBD>>, u64)> {
+    let session_id = parse_session_id(payload)?;
+    let active = ACTIVE_OBD.lock().ok()?;
+    if session_id != ACTIVE_SESSION_ID.load(Ordering::Relaxed) {
+        return None;
+    }
+    Some((Arc::clone(active.as_ref()?), session_id))
+}
+
 /// Capture the requested owner before queueing; never retire a replacement.
 fn listen_disconnect_elm(window: &Arc<WebviewWindow>) {
     let window_arc = Arc::clone(window);
     listen_coalesced_context(
         window,
         "disconnect-elm",
-        |payload| {
-            let session_id = parse_disconnect_session_id(payload)?;
-            let active = ACTIVE_OBD.lock().ok()?;
-            if session_id != DTC_SESSION_ID.load(Ordering::Relaxed) {
-                return None;
-            }
-            Some((Arc::clone(active.as_ref()?), session_id))
-        },
+        capture_active_session,
         move |(owner, session_id)| {
             let _pause = PollingPause::new(&PAUSE_OBD_COUNT);
             retire_owned_session(
@@ -463,7 +442,7 @@ fn listen_send_dtcs(window: &Arc<WebviewWindow>) {
     listen_coalesced_context(
         window,
         "get-dtcs",
-        move |payload| capture_session_request(payload, &order, &ACTIVE_OBD, &DTC_SESSION_ID),
+        move |payload| capture_session_request(payload, &order, &ACTIVE_OBD, &ACTIVE_SESSION_ID),
         move |(owner, request)| {
             read_current_dtc_scan(
                 &ACTIVE_OBD,
@@ -487,7 +466,7 @@ fn listen_send_connection_status(window: &Arc<WebviewWindow>) {
             |obd| connection_status(obd, String::new(), obd.is_connected(), None),
             |mut status| {
                 // read_active_session holds the active-slot lock here.
-                status.session_id = Some(DTC_SESSION_ID.load(Ordering::Relaxed).to_string());
+                status.session_id = Some(ACTIVE_SESSION_ID.load(Ordering::Relaxed).to_string());
                 let _ = window_arc.emit("connection-status", status);
             },
         );
@@ -706,16 +685,7 @@ fn read_current_vehicle_details<T>(
         model: vin.get_vehicle_model().unwrap_or_else(|_| "??".into()),
     };
 
-    // Serialize the final check and emission with retirement and activation.
-    let Ok(transport) = owner.lock() else { return };
-    let Ok(active) = slot.lock() else { return };
-    if connected(&transport)
-        && active
-            .as_ref()
-            .is_some_and(|current| Arc::ptr_eq(current, owner))
-    {
-        publish(details);
-    }
+    publish_if_current(slot, owner, connected, |_| publish(details));
 }
 
 pub fn do_send_connection_status(
@@ -989,7 +959,7 @@ mod terminal_request_tests {
     use super::*;
 
     #[test]
-    fn disconnect_requires_a_canonical_nonzero_session_identity() {
+    fn disconnect_and_catalog_require_a_canonical_nonzero_session_identity() {
         for payload in [
             "",
             "null",
@@ -1000,13 +970,10 @@ mod terminal_request_tests {
             "\"-1\"",
             "\"18446744073709551616\"",
         ] {
-            assert_eq!(parse_disconnect_session_id(payload), None, "{payload:?}");
+            assert_eq!(parse_session_id(payload), None, "{payload:?}");
         }
-        assert_eq!(parse_disconnect_session_id("\"1\""), Some(1));
-        assert_eq!(
-            parse_disconnect_session_id("\"18446744073709551615\""),
-            Some(u64::MAX)
-        );
+        assert_eq!(parse_session_id("\"1\""), Some(1));
+        assert_eq!(parse_session_id("\"18446744073709551615\""), Some(u64::MAX));
     }
 
     #[test]
