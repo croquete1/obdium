@@ -21,6 +21,8 @@ on:
       - 'scripts/check-native-deps.sh'
       - 'scripts/tests/test-native-deps.sh'
       - 'scripts/tests/slint_atspi_smoke.py'
+      - 'scripts/tests/slint_wayland_smoke.py'
+      - 'scripts/tests/test_slint_wayland_smoke.py'
       - 'backend/Cargo.*'
       - 'scripts/check-core-source.sh'
       - 'scripts/tests/test-core-source.sh'
@@ -52,6 +54,8 @@ on:
       - 'scripts/dependencies/inventory_f22_licenses.py'
       - 'scripts/tests/test_inventory_f22_licenses.py'
       - 'scripts/tests/slint_atspi_smoke.py'
+      - 'scripts/tests/slint_wayland_smoke.py'
+      - 'scripts/tests/test_slint_wayland_smoke.py'
       - 'scripts/capture_slint_visual_evidence.py'
   workflow_dispatch:
 
@@ -173,7 +177,7 @@ jobs:
             libx11-xcb-dev xinput libxcursor-dev libxkbcommon-dev \
             libxkbcommon-x11-dev libx11-dev libwayland-dev libfontconfig1-dev \
             libudev-dev pkg-config xvfb xauth x11-utils at-spi2-core dbus-daemon \
-            gir1.2-atspi-2.0 python3-gi xdotool
+            gir1.2-atspi-2.0 python3-gi xdotool weston
       - name: Verify native dependency boundary
         shell: bash
         run: |
@@ -255,6 +259,12 @@ jobs:
         shell: bash
         run: |
           xvfb-run -a timeout --kill-after=5s 30s env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET ./target/release/obdium-slint-preview --smoke-test
+      - name: Smoke test actual native window (Linux Wayland)
+        if: runner.os == 'Linux'
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          python3 -B ../../scripts/tests/slint_wayland_smoke.py
       - name: Capture isolated visual evidence (Linux X11)
         if: runner.os == 'Linux'
         shell: bash
