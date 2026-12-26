@@ -1,10 +1,15 @@
 //! Keep an empty native selection separate from the last successful import.
 use crate::{apply_ui_language, ImportPicker, PreviewWindow, UiLanguage};
+use slint::ComponentHandle;
 use std::io;
 use std::path::PathBuf;
 
 pub(super) fn pick(ui: &PreviewWindow, target: ImportPicker) -> Option<PathBuf> {
-    let dialog = rfd::FileDialog::new().set_title(ui.invoke_import_title(target).as_str());
+    // Keep the native handle alive for the entire synchronous picker call.
+    let owner = ui.window().window_handle();
+    let dialog = rfd::FileDialog::new()
+        .set_parent(&owner)
+        .set_title(ui.invoke_import_title(target).as_str());
     let path = match target {
         ImportPicker::Preferences => dialog
             .add_filter(ui.get_preferences_filter_label().as_str(), &["json"])
