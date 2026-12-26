@@ -1,4 +1,6 @@
-use super::scaling::{standard_oxygen_volts, standard_ratio};
+use super::scaling::{
+    explicit_maf_maximum, maf_configuration_byte, standard_oxygen_volts, standard_ratio,
+};
 use crate::{
     isotp::CanId,
     pid_support::{EcuSource, Pid00Inventory},
@@ -77,13 +79,18 @@ impl OBD {
     }
 
     pub fn max_air_flow_rate_from_maf(&mut self) -> Scalar {
-        self.query(Command::new_pid(b"0150")).map_no_data(|r| {
-            Scalar::new(
-                r.a_value() * 10.0,
-                Unit::GramsPerSecond,
-                Some(self.unit_preferences),
-            )
-        })
+        let Some(limit) = self
+            .read_addressed_air_data(0x50, b"0150")
+            .and_then(maf_configuration_byte)
+            .and_then(explicit_maf_maximum)
+        else {
+            return Scalar::no_data();
+        };
+        Scalar::new(
+            f32::from(limit),
+            Unit::GramsPerSecond,
+            Some(self.unit_preferences),
+        )
     }
 
     /// Conventional oxygen sensor voltage and short-term fuel trim.
@@ -246,6 +253,77 @@ fn ordered_air_replay() -> OBD {
 #[cfg(test)]
 mod maf_tests {
     use super::*;
+
+    fn read_maximum(frame: &str) -> Scalar {
+        let mut obd = OBD::new();
+        let reply = format!("{frame}\r>");
+        let written = obd.attach_scripted_port(&[reply.as_bytes()]);
+        let maximum = obd.max_air_flow_rate_from_maf();
+        assert_eq!(written(), b"ATZ\rATE0\rATL0\rATH1\rATSP0\r0150\r");
+        maximum
+    }
+
+    #[test]
+    fn maf_maximum_requires_the_complete_configuration() {
+        for frame in [
+            "7E8 03 41 50 64",
+            "7E8 06 41 50 64 00 00",
+            "7E8 07 41 50 64 00 00 00 00",
+            "7E8 06 41 50 64 00 GG 00",
+            "7E8 06 41 4F 64 00 00 00",
+            "7E8 06 42 50 64 00 00 00",
+            "7E8 03 7F 01 78",
+            "NO DATA",
+        ] {
+            assert_eq!(read_maximum(frame).unit, Unit::NoData, "{frame}");
+        }
+    }
+
+    #[test]
+    fn maf_maximum_requires_a_single_diagnostic_source() {
+        for frame in [
+            "123 06 41 50 64 00 00 00",
+            "7E8 06 41 50 64 00 00 00\r7E9 06 41 50 20 00 00 00",
+            "7E8 06 41 50 64 00 00 00\r7E9 03 7F 01 12",
+        ] {
+            assert_eq!(read_maximum(frame).unit, Unit::NoData, "{frame}");
+        }
+    }
+
+    #[test]
+    fn maf_maximum_rejects_reserved_bytes() {
+        for tail in ["01 00 00", "00 01 00", "00 00 01"] {
+            let frame = format!("7E8 06 41 50 64 {tail}");
+            assert_eq!(read_maximum(&frame).unit, Unit::NoData, "{frame}");
+        }
+    }
+
+    #[test]
+    fn maf_maximum_distinguishes_base_scale_from_a_measured_zero() {
+        let mut obd = OBD::new();
+        let written =
+            obd.attach_scripted_port(&[b"7E8 06 41 50 00 00 00 00\r>", b"7E8 04 41 10 00 00\r>"]);
+        assert_eq!(obd.max_air_flow_rate_from_maf().unit, Unit::NoData);
+        let measured = obd.maf_air_flow_rate();
+        assert_eq!((measured.unit, measured.value), (Unit::GramsPerSecond, 0.0));
+        assert_eq!(written(), b"ATZ\rATE0\rATL0\rATH1\rATSP0\r0150\r0110\r");
+    }
+
+    #[test]
+    fn maf_maximum_preserves_explicit_limits_and_padding() {
+        for (frame, expected) in [
+            ("7E8 06 41 50 01 00 00 00", 10.0),
+            ("7E8 06 41 50 64 00 00 00 AA", 1000.0),
+            ("18DAF110 06 41 50 FF 00 00 00", 2550.0),
+        ] {
+            let value = read_maximum(frame);
+            assert_eq!(
+                (value.unit, value.value),
+                (Unit::GramsPerSecond, expected),
+                "{frame}"
+            );
+        }
+    }
 
     #[test]
     fn maf_ordered_replay_keeps_fractional_samples() {
