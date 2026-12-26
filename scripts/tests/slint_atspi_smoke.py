@@ -11,7 +11,7 @@ import time
 import traceback
 from collections import deque
 from pathlib import Path
-from typing import Iterator
+from typing import Collection, Iterator
 
 import gi
 
@@ -100,7 +100,7 @@ def atspi_failure(operation: str, path: str, error: Exception) -> RuntimeError:
     # libatspi's RemoveAccessible disposes the proxy and clears its app
     # pointer. APPLICATION_GONE (0) can therefore refer to a removed child.
     if (
-        operation in {"get_child_count", "get_name"}
+        operation in {"get_child_count", "get_name", "get_role", "get_state_set"}
         and path.startswith("application/0/")
         and isinstance(error, GLib.Error)
         and error.domain == "atspi_error"
@@ -187,7 +187,32 @@ def accessible_registration_status(
     return f"original={original}; rediscovered={rediscovered}"
 
 
-def named_nodes(application: object) -> list[tuple[str, object]]:
+class ControlSnapshot:
+    """Read role and state before the traversal loses the descendant's exact path."""
+
+    def __init__(self, target: object, path: str) -> None:
+        self.target = target
+        try:
+            self._role = target.get_role()
+        except GLib.Error as error:
+            raise atspi_failure("get_role", path, error) from error
+        try:
+            self._states = target.get_state_set()
+        except GLib.Error as error:
+            raise atspi_failure("get_state_set", path, error) from error
+
+    def get_role(self) -> Atspi.Role:
+        return self._role
+
+    def get_state_set(self) -> Atspi.StateSet:
+        return self._states
+
+
+def named_nodes(
+    application: object,
+    *,
+    controls: Collection[str] | None = (),
+) -> list[tuple[str, object]]:
     try:
         application.clear_cache()
     except GLib.Error as error:
@@ -205,7 +230,10 @@ def named_nodes(application: object) -> list[tuple[str, object]]:
             name = node.get_name() or ""
         except GLib.Error as error:
             raise atspi_failure("get_name", path, error) from error
-        named.append((name, node))
+        # None captures every control (including unlabelled focus targets).
+        # An empty collection requests only names and leaves live nodes untouched.
+        value = ControlSnapshot(node, path) if controls is None or name in controls else node
+        named.append((name, value))
         if depth < MAX_TREE_DEPTH:
             for index, child in children_of(node, path):
                 if len(named) + len(pending) >= MAX_TREE_NODES:
@@ -230,13 +258,20 @@ class TransitionSnapshots:
         self.process = process
         self.remaining = recoveries
 
-    def read(self, deadline: float) -> list[tuple[str, object]]:
+    def read(
+        self, deadline: float, *, controls: Collection[str] | None = (),
+    ) -> list[tuple[str, object]]:
         # Bounded: at most `recoveries` fresh traversals of the same live
         # process within the same deadline (#184). No actions, scroll or
         # deadline reset; any other failure propagates unchanged.
         while True:
             try:
-                return named_nodes(self.application)
+                observed = named_nodes(self.application, controls=controls)
+                if self.process.poll() is not None:
+                    raise RuntimeError("Slint exited during the AT-SPI observation")
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("AT-SPI observation exceeded the transition deadline")
+                return observed
             except DefunctDescendantError as failure:
                 if (
                     self.remaining <= 0
@@ -263,8 +298,12 @@ def read_names(
     application: object,
     deadline: float,
     reader: TransitionSnapshots | None,
+    *,
+    controls: Collection[str] | None = None,
 ) -> list[tuple[str, object]]:
-    return reader.read(deadline) if reader is not None else named_nodes(application)
+    if reader is None:
+        return named_nodes(application)
+    return reader.read(deadline, controls=controls)
 
 
 def require_combo_labels(
@@ -274,7 +313,7 @@ def require_combo_labels(
     reader: TransitionSnapshots | None = None,
     deadline: float = 0.0,
 ) -> None:
-    named = read_names(application, deadline, reader)
+    named = read_names(application, deadline, reader, controls=required)
     visible_names = {name for name, _ in named if name}
     observed_labels = {
         name
@@ -374,7 +413,7 @@ def wait_for_visible_name(
     observed_names: set[str] = set()
     remaining_steps = SCROLL_STEP_COUNT
     while time.monotonic() < deadline:
-        named = read_names(application, deadline, reader)
+        named = read_names(application, deadline, reader, controls={name})
         matches = [node for current, node in named if current == name]
         if matches:
             return matches
@@ -404,7 +443,7 @@ def wait_for_accepted_sample(
     observed_names: set[str] = set()
     remaining_steps = SCROLL_STEP_COUNT
     while time.monotonic() < deadline:
-        observed_names = {name for name, _ in read_names(application, deadline, reader) if name}
+        observed_names = {name for name, _ in read_names(application, deadline, reader, controls=()) if name}
         if sequence == 1 and "Synthetic sample #2" in observed_names:
             raise AssertionError("Second sample appeared before keyboard activation")
         if required <= observed_names:
@@ -432,7 +471,7 @@ def wait_for_button(
     while time.monotonic() < deadline:
         matches = [
             node
-            for current, node in read_names(application, deadline, reader)
+            for current, node in read_names(application, deadline, reader, controls={name})
             if current == name and node.get_role() == Atspi.Role.PUSH_BUTTON
         ]
         if len(matches) > 1:
@@ -677,7 +716,7 @@ def wait_for_button_state(
     while time.monotonic() < deadline:
         matches = [
             node
-            for current, node in read_names(application, deadline, reader)
+            for current, node in read_names(application, deadline, reader, controls={name})
             if current == name and node.get_role() == Atspi.Role.PUSH_BUTTON
         ]
         if len(matches) != 1:
@@ -698,7 +737,7 @@ def wait_for_accessible_name(
     reader: TransitionSnapshots,
 ) -> object:
     while time.monotonic() < deadline:
-        names = {current for current, _ in read_names(application, deadline, reader) if current}
+        names = {current for current, _ in read_names(application, deadline, reader, controls=()) if current}
         if name in names:
             return reader.application
         time.sleep(0.05)
@@ -749,7 +788,7 @@ def navigate_to_page(
     while time.monotonic() < deadline:
         if process.poll() is not None:
             raise RuntimeError("Slint preview exited during page navigation")
-        named = read_names(reader.application, deadline, reader)
+        named = read_names(reader.application, deadline, reader, controls=WORKBENCH_PAGES.values())
         navigation = {
             name: [
                 node
@@ -1157,7 +1196,7 @@ def run(executable: Path) -> int:
             reader=demo_reader,
         )
         stage = "verify the synthetic value is labelled as synthetic"
-        named = read_names(application, sample_deadline, demo_reader)
+        named = read_names(application, sample_deadline, demo_reader, controls=())
         visible = {name for name, _ in named if name}
         for required in (SYNTHETIC_HEADING_NAME, ACTIVE_DEMO_NAME, "Engine speed"):
             if required not in visible:
