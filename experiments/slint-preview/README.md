@@ -226,6 +226,24 @@ If any payload, source or service is invalid, the whole entry is rejected.
 The next explicit read advances to the following entry for that request.
 Reading a recording neither queries the vehicle nor updates a live session.
 
+## Reading frame 00 on a verified session
+
+Diagnostics (Ctrl+2) has a separate **Freeze frame 00 (Mode 02)** section.
+After a current 0100 probe on classic CAN, choose **Stored DTC only** or
+one historical measurement. **Read frame 00 once** checks the Mode 02 map
+then requests the stored code and, when supported and associated with a
+code, the measurement. The six fixed-scale choices use the same decoder as
+offline frames. The selection alone never starts a read. Run 0100 again
+before the next read. Responses are grouped by ECU with the requested PID
+and the actual payload. Query age starts at the first request. The stored
+event could be much older and may change between replies.
+
+This does not extend the live chart or the current DTC service lists.
+Missing replies, unsupported PIDs, negative and pending responses, NO DATA,
+no indicated code and a measured zero are distinct. Read-only synthetic
+tests and the final human validation procedure are described in the
+[frame safety note](../../docs/lessons-learned/2026-11-26-freeze-frame-safety.md).
+
 ## Reading freeze frames in an offline recording
 
 Open **Offline recordings** with Ctrl+5 and import a complete recording. Each

@@ -39,3 +39,30 @@ o limite de tamanho do ISO-TP. Verificar os 64 KiB antes de reconhecer o estado.
 Executar `cargo test --locked --manifest-path backend/core/Cargo.toml --lib freeze_frame`
 para verificar limites, endereços, várias ECU e escalas. O modelo de transação
 não acede à porta série. Uma sondagem gravada não autoriza operações no veículo.
+
+## Sessão nativa e verificação humana final
+
+O Slint utiliza a sonda 0100 atual para uma única leitura explícita.
+A [transação](https://github.com/croquete1/obdium/pull/439) e a
+[sessão](https://github.com/croquete1/obdium/pull/444) interrompem a
+sequência quando faltam dados. A interface preserva cada resultado e a
+origem. Uma consulta pode terminar sem que exista uma medição. O tempo
+decorrido conta desde o início da consulta. A hora da ocorrência continua
+desconhecida.
+
+Na raiz do repositório, execute
+`cargo test --locked --manifest-path experiments/slint-preview/Cargo.toml --features test-support vehicle_frame`.
+Os testes com duas ECU abrangem diferentes ordens de resposta,
+cancelamento, substituição da sessão, seleção inválida, mudança de
+unidades e idioma e o estado apresentado após uma recusa. Nenhum teste
+utiliza uma porta física.
+
+A aceitação física mantém-se em aberto. No fim, uma pessoa autorizada
+deve utilizar uma bancada aprovada ou um veículo imobilizado em condições
+seguras, com uma referência conhecida de leitura. Registar o sistema
+operativo, o adaptador e o protocolo sem identificadores pessoais.
+Comparar o índice, a origem, o código e um valor suportado por ECU.
+Confirmar que selecionar o parâmetro não envia pedidos e que a consulta
+seguinte exige nova sonda. Registar os dados em falta. Nunca provocar
+avarias, apagar códigos ou alterar o veículo para preencher o quadro.
+Interromper em caso de dúvida.

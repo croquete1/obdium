@@ -402,6 +402,9 @@ export enum UiStatus {
     native-probe-unsupported-protocol,
     native-reading,
     native-read-complete,
+    native-frame-observed,
+    native-frame-incomplete,
+    native-frame-invalid-selection,
     native-adapter-identified,
     native-disconnecting,
     native-operation-failed,
@@ -569,6 +572,12 @@ export struct RecordedFrame {
     source: string,
     code: string,
 }
+export enum NativeFrameKind { not-requested, unsupported, missing, no-data, negative, support, identity, measurement }
+export struct NativeFrameRow {
+    kind: NativeFrameKind,
+    sample: RecordedFrame,
+}
+
 export enum ReplayKind { empty, no-data, measurement, negative, response-pending, scale-required }
 export struct ReplayRow {
     sample: RecordedFrame,
@@ -1124,6 +1133,39 @@ export component PreviewWindow inherits Window {
     out property <string> native-dtc-row-zero: root.native-dtc-rows.length > 0 ? dtc-row-text(root.native-dtc-rows[0]) : "";
     out property <string> native-dtc-row-one: root.native-dtc-rows.length > 1 ? dtc-row-text(root.native-dtc-rows[1]) : "";
     out property <string> native-dtc-row-two: root.native-dtc-rows.length > 2 ? dtc-row-text(root.native-dtc-rows[2]) : "";
+    out property <bool> native-frame-panel-active: root.workbench-page == 2 && !root.demo-active;
+    in property <bool> frame-read-available: false;
+    in property <[string]> native-frame-names;
+    in-out property <int> native-frame-index: 0;
+    in property <[NativeFrameRow]> native-frame-rows;
+    in property <string> native-frame-age-value;
+    out property <string> frame-code-only-label: @tr("Stored DTC only");
+    out property <string> native-frame-age-description: root.native-frame-age-value == "" ? ""
+        : root.native-frame-age-value == "1" ? @tr("Query started {} second ago", root.native-frame-age-value)
+        : @tr("Query started {} seconds ago", root.native-frame-age-value);
+    callback read-frame();
+
+    pure function native-frame-value(row: NativeFrameRow) -> string {
+        if row.kind == NativeFrameKind.not-requested { return @tr("Not requested"); }
+        if row.kind == NativeFrameKind.unsupported { return @tr("PID not supported in Mode 02"); }
+        if row.kind == NativeFrameKind.missing { return @tr("No reply"); }
+        if row.kind == NativeFrameKind.no-data { return @tr("Adapter reported NO DATA"); }
+        if row.kind == NativeFrameKind.negative {
+            return row.sample.response == FrameResponse.pending ? @tr("Response pending (NRC 0x78)")
+                : @tr("Negative response NRC 0x{}", row.sample.nrc);
+        }
+        if row.kind == NativeFrameKind.support { return @tr("Mode 02 support map"); }
+        if row.kind == NativeFrameKind.identity {
+            return row.sample.code == "" ? @tr("No associated code") : @tr("Stored DTC {}", row.sample.code);
+        }
+        return capability-pid-name-text(row.sample.pid) + ": " + root.recorded-measurement(row.sample);
+    }
+
+    public pure function native-frame-row-text(row: NativeFrameRow) -> string {
+        let detail = @tr("{} · PID 0x{} · {}", root.source-text(row.sample.source), row.sample.requested-pid, root.native-frame-value(row));
+        return row.sample.payload == "" ? detail : @tr("{} · Raw bytes {}", detail, row.sample.payload);
+    }
+
     in property <ReadinessDisplayStatus> native-readiness-status-key: ReadinessDisplayStatus.none;
     in property <[ReadinessResultRow]> native-readiness-rows;
     in property <bool> native-readiness-age-present: false;
@@ -2180,6 +2222,15 @@ export component PreviewWindow inherits Window {
         if (status == UiStatus.native-adapter-identified) {
             return @tr("Adapter identification received. Run 0100 before reading vehicle data.");
         }
+        if (status == UiStatus.native-frame-observed) {
+            return @tr("Frame 00 replies received. Run 0100 before another read.");
+        }
+        if (status == UiStatus.native-frame-incomplete) {
+            return @tr("Frame 00 incomplete or unavailable. Check the results for each ECU and run 0100 before another read.");
+        }
+        if (status == UiStatus.native-frame-invalid-selection) {
+            return @tr("Select a valid option for frame 00.");
+        }
         if (status == UiStatus.native-read-complete) {
             return @tr("Response observed; probe again before another read. This is not a complete vehicle health report");
         }
@@ -2440,6 +2491,16 @@ export component PreviewWindow inherits Window {
         }
     }
 
+    in property <bool> visual-evidence-frame;
+    out property <bool> frame-results-fit: diagnostics-scroll.content-width <= diagnostics-scroll.visible-width
+        && frame-results.y + diagnostics-scroll.content-y >= -1px
+        && frame-results.y + diagnostics-scroll.content-y + frame-results.height <= diagnostics-scroll.visible-height + 1px;
+    public function show-frame-evidence() {
+        if root.visual-evidence-frame && root.workbench-page == 2 {
+            diagnostics-scroll.content-y = min(0px, max(diagnostics-scroll.visible-height - diagnostics-scroll.content-height, -frame-results.y));
+        }
+    }
+
     in property <bool> visual-evidence-import: false;
     out property <bool> imported-panel-fits: connection-scroll.content-width <= connection-scroll.visible-width;
     public function show-imported-settings-evidence() {
@@ -2482,7 +2543,7 @@ export component PreviewWindow inherits Window {
     }
     private property <brush> workbench-status-color:
         (root.native-status-key == UiStatus.native-inventory-invalid-range || root.native-status-key == UiStatus.native-inventory-protocol-changed || root.native-status-key == UiStatus.native-operation-failed || root.native-status-key == UiStatus.native-worker-unavailable || root.native-status-key == UiStatus.native-adapter-reset || root.native-status-key == UiStatus.native-adapter-buffer-full || root.native-status-key == UiStatus.native-adapter-bus-error || root.native-status-key == UiStatus.native-adapter-can-error || root.native-status-key == UiStatus.native-adapter-data-error || root.native-status-key == UiStatus.native-adapter-rx-error || root.native-status-key == UiStatus.native-adapter-feedback-error || root.native-status-key == UiStatus.native-adapter-stopped) ? WorkbenchTheme.error
-        : (root.demo-active || (root.native-status-key == UiStatus.native-connecting || root.native-status-key == UiStatus.native-probing || root.native-status-key == UiStatus.native-inventory-reading || root.native-status-key == UiStatus.native-reading || root.native-status-key == UiStatus.native-disconnecting || root.native-status-key == UiStatus.native-cancelling || root.native-status-key == UiStatus.native-waiting-for-shutdown || root.native-status-key == UiStatus.native-shutdown-retrying || root.cleanup-phase == CleanupPhase.stopping || root.native-status-key == UiStatus.native-adapter-bus-busy)) ? WorkbenchTheme.warning
+        : (root.demo-active || (root.native-status-key == UiStatus.native-connecting || root.native-status-key == UiStatus.native-probing || root.native-status-key == UiStatus.native-inventory-reading || root.native-status-key == UiStatus.native-reading || root.native-status-key == UiStatus.native-frame-incomplete || root.native-status-key == UiStatus.native-frame-invalid-selection || root.native-status-key == UiStatus.native-disconnecting || root.native-status-key == UiStatus.native-cancelling || root.native-status-key == UiStatus.native-waiting-for-shutdown || root.native-status-key == UiStatus.native-shutdown-retrying || root.cleanup-phase == CleanupPhase.stopping || root.native-status-key == UiStatus.native-adapter-bus-busy)) ? WorkbenchTheme.warning
         : (root.native-status-key == UiStatus.native-probe-complete || root.native-status-key == UiStatus.native-inventory-complete || root.native-status-key == UiStatus.native-read-complete) ? WorkbenchTheme.observed
         : WorkbenchTheme.foreground;
     background: WorkbenchTheme.surface;
@@ -2499,7 +2560,7 @@ export component PreviewWindow inherits Window {
                 padding: 8px;
                 spacing: 10px;
                 Text { text: "OBDium"; color: WorkbenchTheme.header-text; font-size: 21px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
-                Text { text: root.demo-active || root.visual-evidence-chart || root.visual-evidence-import || root.visual-evidence-catalogue ? root.synthetic-preview-heading : @tr("Diagnostic workspace"); color: WorkbenchTheme.header-secondary; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 2; }
+                Text { text: root.demo-active || root.visual-evidence-chart || root.visual-evidence-import || root.visual-evidence-catalogue || root.visual-evidence-frame ? root.synthetic-preview-heading : @tr("Diagnostic workspace"); color: WorkbenchTheme.header-secondary; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 2; }
             }
         }
         Rectangle {
@@ -2992,7 +3053,7 @@ export component PreviewWindow inherits Window {
                         }
                     }
                 }
-                ScrollView {
+                diagnostics-scroll := ScrollView {
                     visible: root.workbench-page == 2;
                     x: 0px;
                     y: 0px;
@@ -3162,6 +3223,61 @@ export component PreviewWindow inherits Window {
                             if root.native-readiness-age-present : Text {
                                 text: root.native-readiness-age-description;
                                 wrap: word-wrap;
+                            }
+                        }
+                        Rectangle { height: 1px; background: WorkbenchTheme.border; }
+                        WorkbenchHeading { text: @tr("Freeze frame 00 (Mode 02)"); }
+                        Text {
+                            text: @tr("Run 0100 on classic CAN first. A single query checks Mode 02 support, then requests the stored DTC and, if available, one measurement.");
+                            color: WorkbenchTheme.foreground;
+                            wrap: word-wrap;
+                        }
+                        WorkbenchFormField {
+                            label: @tr("Historical data");
+                            ComboBox {
+                                preferred-height: WorkbenchTheme.control-height;
+                                model: root.native-frame-names;
+                                current-index <=> root.native-frame-index;
+                                enabled: root.native-frame-panel-active && root.frame-read-available;
+                                accessible-label: @tr("Historical data");
+                            }
+                        }
+                        Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("Read frame 00 once");
+                            enabled: root.native-frame-panel-active && root.frame-read-available
+                                && root.native-frame-index >= 0 && root.native-frame-index < root.native-frame-names.length;
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.read-frame(); }
+                        }
+                        frame-results := VerticalLayout {
+                            if root.native-frame-rows.length > 0 : WorkbenchResultCard {
+                                Text {
+                                    text: @tr("Frame 00 · Historical data by ECU");
+                                    color: WorkbenchTheme.foreground;
+                                    font-weight: 600;
+                                    wrap: word-wrap;
+                                }
+                                Text {
+                                    text: @tr("The capture time is unknown. Separate replies may refer to different events. The PID and frame identify the request.");
+                                    color: WorkbenchTheme.foreground;
+                                    wrap: word-wrap;
+                                }
+                                if root.native-frame-age-value != "" : Text {
+                                    text: root.native-frame-age-description;
+                                    color: WorkbenchTheme.foreground;
+                                    wrap: word-wrap;
+                                }
+                                for row in root.native-frame-rows : Text {
+                                    text: root.native-frame-row-text(row);
+                                    font-weight: row.kind == NativeFrameKind.support ? 600 : 400;
+                                    color: row.kind == NativeFrameKind.negative || row.kind == NativeFrameKind.missing
+                                        || row.kind == NativeFrameKind.no-data ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+                                    wrap: word-wrap;
+                                    accessible-role: text;
+                                    accessible-label: self.text;
+                                }
                             }
                         }
                         Rectangle { height: 1px; background: WorkbenchTheme.border; }

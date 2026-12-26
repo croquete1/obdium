@@ -21,7 +21,8 @@ pub(super) fn tick(
             || session.pid_inventory().is_some()
             || session.adapter_identity().is_some()
             || session.live_read().is_some()
-            || session.dtc_read().is_some())
+            || session.dtc_read().is_some()
+            || session.frame_read().is_some())
     {
         refresh(ui, session, now);
         readiness(ui, session.readiness_observed_at(), now);
@@ -89,6 +90,9 @@ pub(super) fn refresh(ui: &PreviewWindow, session: &DiagnosticSession, now: Inst
     ui.set_native_dtc_age_present(age.present);
     ui.set_native_dtc_age_value(age.value);
     ui.set_native_dtc_age_singular(age.singular);
+
+    let age = Age::from_observation(session.frame_read().map(|(_, started)| started), now);
+    ui.set_native_frame_age_value(age.value);
 
     let age = Age::from_observation(session.custom_pid_observed_at(), now);
     ui.set_custom_pid_age_present(age.present);

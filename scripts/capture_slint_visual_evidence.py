@@ -27,6 +27,7 @@ def cases():
     for appearance, language in itertools.product((1, 2), ("en", "pt_PT")):
         for size in SIZES:
             yield 1, appearance, language, *size, "closed", 1.0, "chart"
+            yield 2, appearance, language, *size, "closed", 1.0, "frame"
             yield 5, appearance, language, *size, "closed", 1.0, "recorded-chart"
             yield 6, appearance, language, *size, "open", 1.0, "imported"
             yield 3, appearance, language, *size, "open", 1.0, "catalogue"
