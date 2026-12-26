@@ -4,6 +4,13 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { createTrackerRegistry } from "../scripts/connection-lifecycle.mjs";
 import { createGraphSampler } from "../scripts/graph-samples.mjs";
+import { createDtcSessionGuard } from "../scripts/dtc-session.mjs";
+
+function activeSession() {
+  const session = createDtcSessionGuard();
+  session.observe({ connected: true, sessionId: "2" });
+  return session;
+}
 
 test("an actual zero is a valid sample", () => {
   const sampler = createGraphSampler();
@@ -77,7 +84,7 @@ test("actual graph listener ignores malformed identities and uses monotonic elap
   const context = {
     createGraphSampler: () => createGraphSampler(() => monotonic),
     createTrackerRegistry,
-    window: { connected: true },
+    dtcSession: activeSession(), window: { connected: true },
     Chart: { getChart: () => graph },
     performance: { now: () => monotonic },
     Date: { now: () => { throw new Error("wall clock must not be used"); } },
@@ -95,22 +102,25 @@ test("actual graph listener ignores malformed identities and uses monotonic elap
     context,
   );
   await context.trackGraph("rpm", "RPM", "RPM");
-  listener({ payload: { name: " rpm ", value: 0, unit: "rpm" } });
-  for (const event of [undefined, {}, { payload: null }, { payload: { name: 7 } },
-    { payload: { name: {} } }, { payload: { name: "speed", value: 42, unit: "mph" } }]) {
+  listener({ payload: { sessionId: "2", name: " rpm ", value: 0, unit: "rpm" } });
+  for (const event of [undefined, {}, { payload: null }, { payload: { sessionId: "2", name: 7 } },
+    { payload: { sessionId: "2", name: {} } }, { payload: { sessionId: "2", name: "speed", value: 42, unit: "mph" } }]) {
     listener(event);
+  }
+  for (const sessionId of ["1", undefined, null, 2, "02"]) {
+    listener({ payload: { sessionId, name: "RPM", value: 900, unit: "RPM" } });
   }
   monotonic = 1100;
   tick();
   assert.deepEqual(Array.from(graph.data.labels), ["0:01"]);
   assert.deepEqual(Array.from(graph.data.datasets[0].data), [0]);
-  listener({ payload: { name: "RPM", value: 0, unit: "NO DATA" } });
+  listener({ payload: { sessionId: "2", name: "RPM", value: 0, unit: "NO DATA" } });
   monotonic = 2100;
   tick();
   assert.deepEqual(Array.from(graph.data.labels), ["0:01", "0:02"]);
   assert.deepEqual(Array.from(graph.data.datasets[0].data), [0, null]);
   // A delayed timer must not present an old queued reading as current.
-  listener({ payload: { name: "RPM", value: 1200, unit: "RPM" } });
+  listener({ payload: { sessionId: "2", name: "RPM", value: 1200, unit: "RPM" } });
   monotonic = 4100;
   tick();
   assert.deepEqual(Array.from(graph.data.labels), ["0:01", "0:02", "0:04"]);
@@ -119,7 +129,7 @@ test("actual graph listener ignores malformed identities and uses monotonic elap
   assert.equal(released, 2);
   assert.deepEqual(Array.from(graph.data.labels), []);
   assert.deepEqual(Array.from(graph.data.datasets[0].data), []);
-  listener({ payload: { name: "RPM", value: 5000, unit: "RPM" } });
+  listener({ payload: { sessionId: "2", name: "RPM", value: 5000, unit: "RPM" } });
   monotonic = 5100;
   tick();
   assert.deepEqual(Array.from(graph.data.labels), []);
@@ -130,7 +140,7 @@ test("actual graph listener ignores malformed identities and uses monotonic elap
   monotonic = 6100;
   tick();
   assert.deepEqual(Array.from(graph.data.datasets[0].data), [null]);
-  listener({ payload: { name: "speed", value: 42, unit: "mph" } });
+  listener({ payload: { sessionId: "2", name: "speed", value: 42, unit: "mph" } });
   monotonic = 7100;
   tick();
   assert.equal(graph.options.scales.y.title.text, "MPH");
@@ -146,6 +156,11 @@ test("actual graph listener ignores malformed identities and uses monotonic elap
 
   await context.trackGraph("rpm", "ratio", "");
   assert.equal(graph.options.scales.y.title.text, "");
+  listener({ payload: { sessionId: "2", name: "ratio", value: 0.9, unit: "" } });
+  context.dtcSession.observe({ connected: true, sessionId: "3" });
+  monotonic = 8100;
+  tick();
+  assert.deepEqual(Array.from(graph.data.labels), []);
   assert.deepEqual(Array.from(graph.data.datasets[0].data), []);
 });
 
@@ -196,7 +211,7 @@ test("disconnect clears every selected chart and dataset after releasing tracker
   const context = {
     createTrackerRegistry,
     createGraphSampler,
-    window: { connected: true },
+    dtcSession: activeSession(), window: { connected: true },
     Chart: { getChart: (id) => charts.get(id) },
     performance: { now: () => 100 },
     listen: async () => () => released++,
@@ -305,7 +320,7 @@ for (const stage of ["selection", "tick", "resize", "disconnect", "pending", "di
       }
     }
     const context = {
-      Chart, window, createTrackerRegistry, createGraphSampler,
+      Chart, window, createTrackerRegistry, createGraphSampler, dtcSession: activeSession(),
       performance: { now: () => 1000 },
       document: {
         getElementById(id) {

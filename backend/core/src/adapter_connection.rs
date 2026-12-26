@@ -7,19 +7,19 @@ use crate::adapter_discovery::{ConnectionTarget, SerialPortInventory};
 use crate::custom_pid::{
     decode_custom_pid_response, CustomPidDefinition, CustomPidRead, CustomPidReadError,
 };
-use crate::dtc_transaction::{
-    decode_elm_dtc_transaction, DtcService, DtcTransactionError, EcuDtcReply,
-};
-use crate::isotp::CanId;
+use crate::dtc_transaction::{decode_dtc_replies, DtcService, DtcTransactionError, EcuDtcReply};
 use crate::live_data::{decode_can_read, expected_sources, LivePid, LiveRead, LiveReadError};
-use crate::pid_support::{EcuPid00, EcuSource, Pid00Inventory};
+use crate::pid_collection::CollectionError;
+use crate::pid_support::{
+    parse_probed_can_replies, EcuPid00, EcuSource, Pid00Inventory, PidInventory,
+};
 use crate::protocol::{ObdProtocol, ProtocolSelection};
 use crate::readiness::{
-    decode_can_readiness_transaction, ReadinessDecodeError, ReadinessRead, ReadinessReadStatus,
+    decode_readiness_replies, ReadinessDecodeError, ReadinessRead, ReadinessReadStatus,
 };
 use crate::runtime_paths::RuntimePaths;
 use crate::vin_transaction::{decode_elm_vin_transaction, VinTransactionError};
-use crate::{Command, Error, OBD};
+use crate::{AdapterIdentity, Command, Error, OBD};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
@@ -169,6 +169,22 @@ impl NativeAdapter {
         self.obd.is_connected()
     }
 
+    /// One local identification read. Never use a banner as a vehicle capability.
+    pub fn read_adapter_identity(&mut self) -> Result<AdapterIdentity, NativeReadError> {
+        self.read_capabilities = None;
+        if !self.is_adapter_configured() {
+            return Err(NativeReadError::Disconnected);
+        }
+        self.obd
+            .send_command(&mut Command::new_at(b"ATI"))
+            .map_err(NativeReadError::Transport)?;
+        let raw = self
+            .obd
+            .read_until(b'>')
+            .map_err(NativeReadError::Transport)?;
+        AdapterIdentity::from_ati_reply(&raw).map_err(NativeReadError::Transport)
+    }
+
     /// Explicit read-only probe. Its source inventory is scoped to this adapter
     /// and cleared on disconnect or a new probe; it does not promise liveness.
     pub fn probe_capabilities(&mut self) -> Result<&Pid00Inventory, NativeReadError> {
@@ -184,6 +200,16 @@ impl NativeAdapter {
             .map_err(NativeReadError::Transport)?;
         self.read_capabilities = Some(ReadCapabilities::from_inventory(inventory, generation));
         Ok(inventory)
+    }
+
+    /// Explicit, bounded discovery. Its detached report cannot authorize a read.
+    /// Retire the last one-shot probe even if the new collection fails.
+    pub fn collect_pid_inventory(&mut self) -> Result<PidInventory, CollectionError> {
+        self.read_capabilities = None;
+        if !self.is_adapter_configured() {
+            return Err(CollectionError::Initial(Error::NoConnection));
+        }
+        self.obd.collect_pid_inventory()
     }
 
     fn current_capabilities(&self) -> Result<&ReadCapabilities, NativeReadError> {
@@ -351,17 +377,17 @@ fn read_readiness(
         });
     }
 
-    let replies = decode_can_readiness_transaction(&raw)?;
-    for reply in &replies {
-        if !expected.contains(&reply.source) {
-            return Err(NativeReadError::UnexpectedSource(reply.source));
-        }
-    }
-    let observed: Vec<_> = replies.iter().map(|reply| reply.source).collect();
+    let can_replies = parse_probed_can_replies(
+        &raw,
+        expected,
+        |error| NativeReadError::Readiness(ReadinessDecodeError::Transport(error)),
+        NativeReadError::UnexpectedSource,
+    )?;
+    let replies = decode_readiness_replies(can_replies)?;
     let missing_sources = expected
         .iter()
         .copied()
-        .filter(|source| !observed.contains(source))
+        .filter(|source| !replies.iter().any(|reply| reply.source == *source))
         .collect();
     Ok(ReadinessRead {
         status: ReadinessReadStatus::Observed,
@@ -398,40 +424,25 @@ fn read_dtcs(
     if expected.is_empty() {
         return Err(NativeReadError::ProbeRequired);
     }
-    let command = match service {
-        DtcService::Confirmed => b"03",
-        DtcService::Pending => b"07",
-        DtcService::Permanent => b"0A",
-    };
-    let raw = request(command).map_err(NativeReadError::Transport)?;
+    let raw = request(service.request()).map_err(NativeReadError::Transport)?;
     if crate::response::is_explicit_no_data(&raw) {
         return Err(NativeReadError::NoDtcData);
     }
-    let checked_source = |ecu| {
-        let source = match ecu {
-            CanId::Standard(id) => EcuSource::Can11(id),
-            CanId::Extended(id) => EcuSource::Can29(id),
-        };
-        if !expected.contains(&source) {
-            return Err(NativeReadError::UnexpectedSource(source));
-        }
-        Ok(source)
-    };
-    let decoded = decode_elm_dtc_transaction(&raw, service);
-    // A negative reply exits the decoder before the successful reply loop.
-    if let Err(DtcTransactionError::NegativeResponse { ecu, .. }) = &decoded {
-        checked_source(*ecu)?;
-    }
-    let replies = decoded?;
-    let mut observed = Vec::with_capacity(replies.len());
-    for reply in &replies {
-        let source = checked_source(reply.ecu)?;
-        observed.push(source);
-    }
+    let can_replies = parse_probed_can_replies(
+        &raw,
+        expected,
+        |error| NativeReadError::Dtc(DtcTransactionError::Transport(error)),
+        NativeReadError::UnexpectedSource,
+    )?;
+    let replies = decode_dtc_replies(can_replies, service)?;
     let missing_sources = expected
         .iter()
         .copied()
-        .filter(|source| !observed.contains(source))
+        .filter(|source| {
+            !replies
+                .iter()
+                .any(|reply| EcuSource::from(reply.ecu) == *source)
+        })
         .collect();
     Ok(DtcRead {
         service,
@@ -476,8 +487,11 @@ fn connect_selected(
 mod tests {
     use super::*;
     use crate::adapter_discovery::discover_with;
+    use crate::isotp::CanId;
     use crate::vin_transaction::VinReadStatus;
     use std::num::NonZeroU32;
+
+    mod can29;
 
     fn inventory(names: &[&str]) -> SerialPortInventory {
         discover_with(|| {
@@ -542,6 +556,148 @@ mod tests {
             adapter.read_can_custom_pid(&custom_pid),
             Err(NativeReadError::Disconnected)
         ));
+    }
+
+    #[test]
+    fn native_inventory_follows_each_source_without_arming_or_repeating_a_read() {
+        use crate::pid_support::PidSupport;
+        let mut adapter = NativeAdapter::new();
+        assert!(matches!(
+            adapter.collect_pid_inventory(),
+            Err(CollectionError::Initial(Error::NoConnection))
+        ));
+        let writes = adapter.obd.attach_scripted_port(&[
+            b"7E8 06 41 00 80 10 00 00\r>",
+            b"A6\r>",
+            b"7E8 06 41 00 80 10 00 01\r7E9 06 41 00 80 00 00 00\r>",
+            b"A6\r>",
+            b"7E8 06 41 20 80 00 00 01\r>",
+            b"7E8 06 41 40 40 00 00 00\r>",
+            b"A6\r>",
+        ]);
+        adapter.probe_capabilities().unwrap();
+        assert!(adapter.current_capabilities().is_ok());
+        let inventory = adapter.collect_pid_inventory().unwrap();
+        assert_eq!(inventory.protocol(), ObdProtocol::Can11At500);
+        assert!(inventory.next_base().is_none());
+        let a = EcuSource::Can11(0x7E8);
+        let b = EcuSource::Can11(0x7E9);
+        assert_eq!(inventory.support(a, 0x21), PidSupport::ReportedSupported);
+        assert_eq!(inventory.support(a, 0x41), PidSupport::ReportedUnsupported);
+        assert_eq!(inventory.support(a, 0x42), PidSupport::ReportedSupported);
+        assert_eq!(inventory.support(b, 0x21), PidSupport::Unknown);
+        assert_eq!(inventory.support(b, 0x42), PidSupport::Unknown);
+        assert_eq!(inventory.support(a, 0x61), PidSupport::Unknown);
+        assert!(matches!(
+            adapter.read_can_live(LivePid::EngineSpeed),
+            Err(NativeReadError::ProbeRequired)
+        ));
+        assert!(adapter.obd.current_pid00().is_none());
+        assert_eq!(
+            writes(),
+            b"ATZ\rATE0\rATL0\rATH1\rATSP0\r0100\rAT DPN\r0100\rAT DPN\r0120\r0140\rAT DPN\r"
+        );
+    }
+
+    #[test]
+    fn native_inventory_discards_missing_sources_and_protocol_changes() {
+        use crate::pid_support::PidRangeError;
+        let mut adapter = NativeAdapter::new();
+        let writes = adapter.obd.attach_scripted_port(&[
+            b"7E8 06 41 00 80 00 00 01\r7E9 06 41 00 80 00 00 01\r>",
+            b"A6\r>",
+            b"7E8 06 41 20 80 00 00 01\r>",
+        ]);
+        assert!(matches!(
+            adapter.collect_pid_inventory(),
+            Err(CollectionError::InvalidRange {
+                base: 0x20,
+                error: PidRangeError::MissingSource
+            })
+        ));
+        assert_eq!(
+            writes(),
+            b"ATZ\rATE0\rATL0\rATH1\rATSP0\r0100\rAT DPN\r0120\r"
+        );
+        let mut adapter = NativeAdapter::new();
+        let writes = adapter.obd.attach_scripted_port(&[
+            b"7E8 06 41 00 80 00 00 01\r>",
+            b"A6\r>",
+            b"7E8 06 41 20 80 00 00 00\r>",
+            b"A7\r>",
+        ]);
+        assert!(matches!(
+            adapter.collect_pid_inventory(),
+            Err(CollectionError::ProtocolChanged)
+        ));
+        assert_eq!(
+            writes(),
+            b"ATZ\rATE0\rATL0\rATH1\rATSP0\r0100\rAT DPN\r0120\rAT DPN\r"
+        );
+    }
+
+    #[test]
+    fn adapter_identity_sends_only_ati_and_retires_the_vehicle_probe() {
+        let mut adapter = NativeAdapter::new();
+        assert!(matches!(
+            adapter.read_adapter_identity(),
+            Err(NativeReadError::Disconnected)
+        ));
+        let written = adapter.obd.attach_scripted_port(&[
+            b"7E8 06 41 00 80 10 00 00\r>",
+            b"A6\r>",
+            b"ATI\rELM327 v1.5\r>",
+        ]);
+        adapter.probe_capabilities().unwrap();
+        assert_eq!(
+            adapter.read_adapter_identity().unwrap().as_str(),
+            "ELM327 v1.5"
+        );
+        assert!(matches!(
+            adapter.read_can_dtcs(DtcService::Confirmed),
+            Err(NativeReadError::ProbeRequired)
+        ));
+        assert_eq!(
+            written(),
+            b"ATZ\rATE0\rATL0\rATH1\rATSP0\r0100\rAT DPN\rATI\r"
+        );
+    }
+
+    #[test]
+    fn adapter_identity_faults_do_not_publish_a_banner_or_retry() {
+        for response in [
+            b"ATZ\rELM327 v1.5\r>".as_slice(),
+            b"\0ELM327 v1.5\r>",
+            b"ELM327 v1.5\rLV RESET\r>",
+            b"ELM327 v1.5\rBUFFER FULL\r>",
+            b"ATI\rNO DATA\r>",
+        ] {
+            let mut adapter = NativeAdapter::new();
+            let written = adapter.obd.attach_scripted_port(&[response]);
+            let result = adapter.read_adapter_identity();
+            match response {
+                b"ELM327 v1.5\rLV RESET\r>" => {
+                    assert!(matches!(
+                        result,
+                        Err(NativeReadError::Transport(Error::AdapterReset("LV RESET")))
+                    ));
+                    assert!(!adapter.is_adapter_configured());
+                }
+                b"ELM327 v1.5\rBUFFER FULL\r>" => assert!(matches!(
+                    result,
+                    Err(NativeReadError::Transport(Error::AdapterBufferFull))
+                )),
+                b"ATI\rNO DATA\r>" => assert!(matches!(
+                    result,
+                    Err(NativeReadError::Transport(Error::NoData))
+                )),
+                _ => assert!(matches!(
+                    result,
+                    Err(NativeReadError::Transport(Error::InvalidResponse))
+                )),
+            }
+            assert_eq!(written(), b"ATZ\rATE0\rATL0\rATH1\rATSP0\rATI\r");
+        }
     }
 
     #[test]

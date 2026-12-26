@@ -434,6 +434,54 @@ pub fn recorded_measurement_pid(number: u8) -> Option<crate::live_data::LivePid>
     .find(|pid| pid.number() == number)
 }
 
+/// A negative response echoes the service only. Its PID and frame are
+/// request context, never inferred from another source or another entry.
+pub enum RecordedFrameReply {
+    Identity(FreezeFrameIdentity),
+    Measurement {
+        pid: crate::live_data::LivePid,
+        sample: RecordedMeasurement,
+    },
+    Negative {
+        ecu: crate::isotp::CanId,
+        payload: [u8; 3],
+    },
+}
+
+/// Decode one complete recorded Mode 02 transaction. None requests PID 02.
+/// Existing positive-only callers retain their all-or-nothing contract.
+pub fn decode_recorded_frame_replies(
+    raw: &str,
+    pid: Option<crate::live_data::LivePid>,
+    frame: u8,
+) -> Result<Vec<RecordedFrameReply>, FreezeFrameError> {
+    if pid.is_some_and(|p| recorded_measurement_pid(p.number()) != Some(p)) {
+        return Err(FreezeFrameError::UnexpectedPayload);
+    }
+    let frames = parse_elm_classic_can_reply(raw)?;
+    if !crate::protocol::recorded_can_sources_valid(&frames) {
+        return Err(FreezeFrameError::UnexpectedPayload);
+    }
+    frames
+        .into_iter()
+        .map(|reply| {
+            if let [0x7F, 0x02, code] = reply.payload.as_slice() {
+                return Ok(RecordedFrameReply::Negative {
+                    ecu: reply.ecu,
+                    payload: [0x7F, 0x02, *code],
+                });
+            }
+            match pid {
+                Some(pid) => Ok(RecordedFrameReply::Measurement {
+                    pid,
+                    sample: decode_measurement_reply(reply, pid, frame)?,
+                }),
+                None => decode_identity_reply(reply, Some(frame)).map(RecordedFrameReply::Identity),
+            }
+        })
+        .collect()
+}
+
 /// Only standard PIDs with fixed scaling shared by services 01 and 02.
 /// A transaction is rejected as a whole if any reply is malformed.
 pub fn decode_recorded_measurements(
@@ -446,23 +494,29 @@ pub fn decode_recorded_measurements(
     }
     parse_elm_classic_can_reply(raw)?
         .into_iter()
-        .map(|reply| {
-            let [0x42, actual_pid, actual_frame, data @ ..] = reply.payload.as_slice() else {
-                return Err(FreezeFrameError::UnexpectedPayload);
-            };
-            if *actual_pid != pid.number() || *actual_frame != frame {
-                return Err(FreezeFrameError::UnexpectedPayload);
-            }
-            let value = pid
-                .decode_data(data, None)
-                .ok_or(FreezeFrameError::UnexpectedPayload)?;
-            Ok(RecordedMeasurement {
-                payload: reply.payload,
-                ecu: reply.ecu,
-                value,
-            })
-        })
+        .map(|reply| decode_measurement_reply(reply, pid, frame))
         .collect()
+}
+
+fn decode_measurement_reply(
+    reply: crate::isotp::CanReply,
+    pid: crate::live_data::LivePid,
+    frame: u8,
+) -> Result<RecordedMeasurement, FreezeFrameError> {
+    let [0x42, actual_pid, actual_frame, data @ ..] = reply.payload.as_slice() else {
+        return Err(FreezeFrameError::UnexpectedPayload);
+    };
+    if *actual_pid != pid.number() || *actual_frame != frame {
+        return Err(FreezeFrameError::UnexpectedPayload);
+    }
+    let value = pid
+        .decode_data(data, None)
+        .ok_or(FreezeFrameError::UnexpectedPayload)?;
+    Ok(RecordedMeasurement {
+        payload: reply.payload,
+        ecu: reply.ecu,
+        value,
+    })
 }
 
 /// Decode collected classic CAN replies only; caller establishes profile,
@@ -473,35 +527,40 @@ pub fn decode_freeze_frame_identity(
 ) -> Result<Vec<FreezeFrameIdentity>, FreezeFrameError> {
     parse_elm_classic_can_reply(raw)?
         .into_iter()
-        .map(|reply| {
-            let (left, right) = match (frame, reply.payload.as_slice()) {
-                (None, [0x41, 0x02, a, b]) => (*a, *b),
-                (Some(expected), [0x42, 0x02, actual, a, b]) if expected == *actual => (*a, *b),
-                _ => return Err(FreezeFrameError::UnexpectedPayload),
-            };
-            let code = if left == 0 && right == 0 {
-                None
-            } else {
-                let category = match left >> 6 {
-                    0 => 'P',
-                    1 => 'C',
-                    2 => 'B',
-                    _ => 'U',
-                };
-                Some(format!(
-                    "{category}{:X}{:X}{right:02X}",
-                    (left >> 4) & 0x03,
-                    left & 0x0F
-                ))
-            };
-            Ok(FreezeFrameIdentity {
-                ecu: reply.ecu,
-                frame,
-                code,
-                payload: reply.payload,
-            })
-        })
+        .map(|reply| decode_identity_reply(reply, frame))
         .collect()
+}
+
+fn decode_identity_reply(
+    reply: crate::isotp::CanReply,
+    frame: Option<u8>,
+) -> Result<FreezeFrameIdentity, FreezeFrameError> {
+    let (left, right) = match (frame, reply.payload.as_slice()) {
+        (None, [0x41, 0x02, a, b]) => (*a, *b),
+        (Some(expected), [0x42, 0x02, actual, a, b]) if expected == *actual => (*a, *b),
+        _ => return Err(FreezeFrameError::UnexpectedPayload),
+    };
+    let code = if left == 0 && right == 0 {
+        None
+    } else {
+        let category = match left >> 6 {
+            0 => 'P',
+            1 => 'C',
+            2 => 'B',
+            _ => 'U',
+        };
+        Some(format!(
+            "{category}{:X}{:X}{right:02X}",
+            (left >> 4) & 0x03,
+            left & 0x0F
+        ))
+    };
+    Ok(FreezeFrameIdentity {
+        ecu: reply.ecu,
+        frame,
+        code,
+        payload: reply.payload,
+    })
 }
 
 impl OBD {
@@ -940,6 +999,81 @@ mod freeze_frame_identity_tests {
         assert_eq!(replies[0].frame, Some(0));
         assert_eq!(replies[1].ecu, CanId::Standard(0x7E9));
         assert_eq!(replies[1].code, None);
+    }
+
+    #[test]
+    fn mixed_frame_replies_retain_request_ecu_bytes_and_legacy_contract() {
+        use crate::live_data::LivePid;
+        let raw = "7E8 05 42 0C 0A 00 00\r7E9 03 7F 02 78";
+        let rows = decode_recorded_frame_replies(raw, Some(LivePid::EngineSpeed), 10).unwrap();
+        let [RecordedFrameReply::Measurement { pid, sample }, RecordedFrameReply::Negative { ecu, payload }] =
+            rows.as_slice()
+        else {
+            panic!("expected one measurement and one pending response")
+        };
+        assert_eq!(*pid, LivePid::EngineSpeed);
+        assert_eq!(sample.ecu, CanId::Standard(0x7E8));
+        assert_eq!(sample.payload, [0x42, 0x0C, 0x0A, 0, 0]);
+        assert_eq!(sample.value.value, 0.0);
+        assert_eq!(*ecu, CanId::Standard(0x7E9));
+        assert_eq!(*payload, [0x7F, 2, 0x78]);
+        assert!(decode_recorded_measurements(raw, *pid, 10).is_err());
+        let raw = "18DAF110 03 7F 02 22\r18DAF111 05 42 02 0B 03 00";
+        let rows = decode_recorded_frame_replies(raw, None, 11).unwrap();
+        let [RecordedFrameReply::Negative { ecu, payload }, RecordedFrameReply::Identity(identity)] =
+            rows.as_slice()
+        else {
+            panic!("expected one negative response and one identity")
+        };
+        assert_eq!(*ecu, CanId::Extended(0x18DA_F110));
+        assert_eq!(*payload, [0x7F, 2, 0x22]);
+        assert_eq!(identity.ecu, CanId::Extended(0x18DA_F111));
+        assert_eq!(identity.frame, Some(11));
+        assert_eq!(identity.code.as_deref(), Some("P0300"));
+        assert_eq!(identity.payload, [0x42, 2, 11, 3, 0]);
+        assert!(decode_freeze_frame_identity(raw, Some(11)).is_err());
+    }
+
+    #[test]
+    fn ambiguous_recorded_frame_transactions_discard_every_source() {
+        use crate::live_data::LivePid;
+        for invalid in [
+            "7E9 03 7F 01 22",
+            "7E9 02 7F 02",
+            "7E9 04 7F 02 78 22",
+            "7E9 03 7F 02",
+            "7E9 03 7F 02 GG",
+            "7E8 03 7F 02 78",
+            "7E0 03 7F 02 22",
+            "18DAF110 03 7F 02 22",
+            "7E9 05 42 02 0A 00 00",
+            "7E9 05 42 0C 0B 00 00",
+            "7E9 04 42 0C 0A 00",
+            "7E9 05 41 0C 0A 00 00",
+        ] {
+            let raw = format!("7E8 05 42 0C 0A 00 00\r{invalid}");
+            assert!(
+                decode_recorded_frame_replies(&raw, Some(LivePid::EngineSpeed), 10).is_err(),
+                "{invalid}"
+            );
+        }
+        for raw in [
+            "18DA10F1 03 7F 02 78",
+            "18 DA F1 10 03 7F 02 78",
+            "18DAF111 03 7F 02 78\r7E8 05 42 02 00 03 00",
+            "7E8 03 7F 02 78\r7E8 05 42 02 00 03 00",
+        ] {
+            assert!(
+                decode_recorded_frame_replies(raw, None, 0).is_err(),
+                "{raw}"
+            );
+        }
+        assert!(decode_recorded_frame_replies(
+            "7E9 03 7F 02 78",
+            Some(LivePid::ManifoldAbsolutePressure),
+            10
+        )
+        .is_err());
     }
 
     #[test]

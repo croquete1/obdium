@@ -155,6 +155,13 @@ export enum ReadinessMonitorCompleteness {
     unknown,
 }
 
+export enum RecordedVinKind { group, pending, negative }
+struct RecordedVinRow {
+    source: string,
+    kind: RecordedVinKind,
+    detail: string,
+}
+
 struct ReadinessResultRow {
     payload: string,
     source: string,
@@ -193,6 +200,13 @@ export enum CapabilitySupportStatus {
     unsupported,
     unknown,
     scale-unverified,
+}
+
+export struct InventoryRow {
+    source: string,
+    supported: string,
+    unsupported: string,
+    observed: bool,
 }
 
 struct CapabilityDetailRow {
@@ -311,7 +325,7 @@ export struct OemRow {
 
 export enum MonitorKind { missing, no-data, raw }
 export enum MonitorSupport { advertised, not-advertised, page-missing, unknown-ecu }
-export enum MonitorStatus { idle, pending, input, observed, sequence, unsupported, empty, no-data, negative, invalid }
+export enum MonitorStatus { idle, pending, input, observed, sequence, unsupported, empty, no-data, negative, response-pending, invalid }
 export enum MonitorDisplayUnit { unknown, count, millivolt, volt, millisecond, celsius }
 export struct MonitorRow {
     source: string, support: MonitorSupport, kind: MonitorKind,
@@ -337,11 +351,18 @@ export enum UiStatus {
     native-connected-needs-probe,
     native-probing,
     native-probe-complete,
+    native-inventory-reading,
+    native-inventory-complete,
+    native-inventory-invalid-range,
+    native-inventory-protocol-changed,
     native-probe-unsupported-protocol,
     native-reading,
     native-read-complete,
+    native-adapter-identified,
     native-disconnecting,
     native-operation-failed,
+    native-response-pending,
+    native-dtc-response-pending,
     native-dtc-negative-response,
     native-adapter-reset,
     native-adapter-buffer-full,
@@ -430,11 +451,19 @@ export enum UiStatus {
     recording-file-too-large,
     recording-invalid,
     recording-read-failed,
+    recorded-vin-empty,
+    recorded-vin-no-data,
+    recorded-vin-type,
+    recorded-vin-matched,
+    recorded-vin-different,
+    recorded-vin-single,
+    recorded-vin-no-value,
     recorded-readiness-empty,
     recorded-dtc-empty,
     recorded-readiness-no-data,
     recorded-dtc-no-data,
     recorded-readiness-negative,
+    recorded-response-pending,
     recorded-dtc-negative,
     recorded-dtc-missing,
     recorded-dtc-end,
@@ -468,7 +497,11 @@ export enum UiStatus {
     language-saved-locale-unavailable,
 }
 
+export enum FrameResponse { positive, negative, pending }
 export struct RecordedFrame {
+    response: FrameResponse,
+    requested-pid: string,
+    nrc: string,
     fault: UiStatus,
     payload: string,
     alternate-value: string,
@@ -483,7 +516,7 @@ export struct RecordedFrame {
     source: string,
     code: string,
 }
-export enum ReplayKind { empty, no-data, measurement, negative, scale-required }
+export enum ReplayKind { empty, no-data, measurement, negative, response-pending, scale-required }
 export struct ReplayRow {
     sample: RecordedFrame,
     kind: ReplayKind,
@@ -657,6 +690,7 @@ export component PreviewWindow inherits Window {
         if status == MonitorStatus.unsupported { return @tr("No ECU advertised this MID."); }
         if status == MonitorStatus.empty { return @tr("Empty recorded monitor response."); }
         if status == MonitorStatus.no-data { return @tr("The adapter reported NO DATA for Mode 06."); }
+        if status == MonitorStatus.response-pending { return root.recorded-pending-label; }
         if status == MonitorStatus.negative { return @tr("Negative Mode 06 response recorded."); }
         if status == MonitorStatus.invalid { return @tr("The recorded Mode 06 sequence failed validation."); }
         return "";
@@ -699,6 +733,11 @@ export component PreviewWindow inherits Window {
         if row.no-data { return @tr("Entry {} · Frame 0x{} · Adapter reported NO DATA", row.entry, row.frame); }
         if row.empty-response { return @tr("Entry {} · Frame 0x{} · Empty recorded response", row.entry, row.frame); }
         if row.source == "" { return @tr("Entry {}: unverified freeze-frame request or reply", row.entry); }
+        if row.response != FrameResponse.positive {
+            return @tr("Entry {} · Requested PID 0x{}, frame 0x{} · {} · Raw bytes {} · {}",
+                row.entry, row.requested-pid, row.frame, root.source-text(row.source), row.payload,
+                row.response == FrameResponse.pending ? @tr("Response pending (NRC 0x78)") : @tr("Negative response NRC 0x{}", row.nrc));
+        }
         if row.pid != CapabilityPidName.none {
             return @tr("Entry {} · Frame 0x{} · {} · Raw bytes {} · {}", row.entry, row.frame, root.source-text(row.source), row.payload,
                 capability-pid-name-text(row.pid) + ": " + root.recorded-measurement(row));
@@ -706,6 +745,31 @@ export component PreviewWindow inherits Window {
         return @tr("Entry {} · Frame 0x{} · {} · Raw bytes {} · {}", row.entry, row.frame, root.source-text(row.source), row.payload,
             row.code == "" ? @tr("No associated code") : row.code);
     }
+    callback read-recorded-vin();
+    in property <UiStatus> recorded-vin-status: UiStatus.none;
+    in property <string> recorded-vin-entry;
+    in property <[RecordedVinRow]> recorded-vin-rows;
+    out property <string> recorded-vin-message: root.recorded-vin-text(root.recorded-vin-status);
+    pure function recorded-vin-text(status: UiStatus) -> string {
+        if status == UiStatus.none { return ""; }
+        if status == UiStatus.recorded-vin-type { return @tr("Missing or incompatible recorded request type"); }
+        if status == UiStatus.recorded-vin-empty { return @tr("Entry {} · Empty recorded response", root.recorded-vin-entry); }
+        if status == UiStatus.recorded-vin-no-data { return @tr("Entry {} · Adapter reported NO DATA", root.recorded-vin-entry); }
+        let entry = @tr("Entry {} · ", root.recorded-vin-entry);
+        if status == UiStatus.recorded-vin-matched { return entry + @tr("VIN values match"); }
+        if status == UiStatus.recorded-vin-different { return entry + @tr("VIN values differ"); }
+        if status == UiStatus.recorded-vin-single { return entry + @tr("Only one ECU returned a VIN"); }
+        if status == UiStatus.recorded-vin-no-value { return entry + @tr("No ECU returned a VIN value"); }
+        return root.recording-replay-status-text(status);
+    }
+    public pure function recorded-vin-row-text(row: RecordedVinRow) -> string {
+        let prefix = row.source + " · ";
+        if row.kind == RecordedVinKind.group { return prefix + @tr("VIN group {}", row.detail); }
+        if row.kind == RecordedVinKind.pending { return prefix + @tr("Response pending (NRC 0x78)"); }
+        return prefix + @tr("Negative response NRC 0x{}", row.detail);
+    }
+
+    private property <string> recorded-pending-label: @tr("Response pending. This entry has no final reply.");
     callback read-recorded-readiness();
     in property <UiStatus> recorded-readiness-status: UiStatus.none;
     in property <string> recorded-readiness-entry;
@@ -719,6 +783,7 @@ export component PreviewWindow inherits Window {
         if status == UiStatus.recording-replay-response { return entry + root.readiness-heading-text(ReadinessDisplayStatus.observed); }
         if status == UiStatus.recorded-readiness-empty { return @tr("Entry {} · Empty recorded response", root.recorded-readiness-entry); }
         if status == UiStatus.recorded-readiness-no-data { return entry + root.readiness-heading-text(ReadinessDisplayStatus.no-data); }
+        if status == UiStatus.recorded-response-pending { return entry + root.recorded-pending-label + " · " + root.recorded-readiness-negative; }
         if status == UiStatus.recorded-readiness-negative { return entry + @tr("Negative response") + " · " + root.recorded-readiness-negative; }
         if status == UiStatus.recorded-readiness-type { return @tr("Missing or incompatible recorded request type"); }
         return root.recording-replay-status-text(status);
@@ -741,6 +806,7 @@ export component PreviewWindow inherits Window {
         let prefix = entry + root.dtc-categories[root.recorded-dtc-service + 1] + " · ";
         if status == UiStatus.recorded-dtc-empty { return prefix + @tr("Empty recorded DTC response"); }
         if status == UiStatus.recorded-dtc-no-data { return prefix + @tr("Adapter reported NO DATA for the transaction"); }
+        if status == UiStatus.recorded-response-pending { return prefix + root.recorded-pending-label + " · " + root.recorded-dtc-negative; }
         if status == UiStatus.recorded-dtc-negative { return prefix + @tr("Negative response") + " · " + root.recorded-dtc-negative; }
         if status == UiStatus.recorded-dtc-missing { return prefix + @tr("No recorded request for this DTC category"); }
         if status == UiStatus.recorded-dtc-end { return prefix + @tr("End of recorded responses for this DTC category"); }
@@ -771,6 +837,7 @@ export component PreviewWindow inherits Window {
         if row.kind == ReplayKind.no-data { return @tr("Entry {} · Adapter reported NO DATA", row.sample.entry); }
         return @tr("Entry {} · {} · {} · Raw bytes {}", row.sample.entry,
             row.sample.source == "" ? @tr("Source not recorded") : row.sample.source,
+            row.kind == ReplayKind.response-pending ? @tr("Response pending (NRC 0x78)") :
             row.kind == ReplayKind.negative ? @tr("Negative response NRC 0x{}", row.nrc) :
             row.kind == ReplayKind.scale-required ? @tr("Unverified ECU scale") : root.recorded-measurement(row.sample), row.payload);
     }
@@ -830,6 +897,18 @@ export component PreviewWindow inherits Window {
     in property <bool> readiness-read-available: false;
     in property <bool> disconnect-available: false;
     in property <bool> cancel-available: false;
+    in property <[InventoryRow]> pid-inventory-rows;
+    in property <int> pid-inventory-protocol;
+    in-out property <int> pid-inventory-page: 0;
+    out property <string> pid-inventory-title: @tr("Mode 01 inventory · Protocol {} · {}", root.pid-inventory-protocol, root.protocol-label(root.pid-inventory-protocol));
+    public pure function pid-inventory-row-text(row: InventoryRow) -> string {
+        if (!row.observed) {
+            return @tr("{} · Block not observed. PID support unknown.", root.source-text(row.source));
+        }
+        return @tr("{} · Reported as supported: {} · Reported as unsupported: {}", root.source-text(row.source),
+            row.supported == "" ? @tr("None") : row.supported, row.unsupported == "" ? @tr("None") : row.unsupported);
+    }
+
     in property <[CapabilityDetailRow]> native-capability-rows;
     out property <int> native-capability-row-count: root.native-capability-rows.length;
     out property <string> native-capability-row-zero: root.native-capability-rows.length > 0 ? capability-detail-row-text(root.native-capability-rows[0]) : "";
@@ -1814,6 +1893,12 @@ export component PreviewWindow inherits Window {
         if (status == UiStatus.native-failure-transport) {
             return @tr("Diagnostic transport failed; the result was discarded.");
         }
+        if (status == UiStatus.native-response-pending) {
+            return @tr("{} reported a pending response (NRC {}). No final reply was received.", source, code);
+        }
+        if (status == UiStatus.native-dtc-response-pending) {
+            return @tr("{} reported a pending response for DTC service {} (NRC {}). No final reply was received. No automatic retry.", source, expected, code);
+        }
         if (status == UiStatus.native-failure-negative-response) {
             return @tr("{} returned a negative response (code {}); result discarded.", source, code);
         }
@@ -1874,6 +1959,18 @@ export component PreviewWindow inherits Window {
         if (status == UiStatus.native-probing) {
             return @tr("Reading protocol and PID capabilities once…");
         }
+        if (status == UiStatus.native-inventory-reading) {
+            return @tr("Checking the PID blocks advertised by each ECU…");
+        }
+        if (status == UiStatus.native-inventory-complete) {
+            return @tr("PID inventory collected. Probe again before reading a value.");
+        }
+        if (status == UiStatus.native-inventory-invalid-range) {
+            return @tr("PID block {} was incomplete or invalid. The inventory was discarded.", code);
+        }
+        if (status == UiStatus.native-inventory-protocol-changed) {
+            return @tr("The protocol changed during discovery. The inventory was discarded.");
+        }
         if (status == UiStatus.native-probe-complete) {
             return @tr("Capability responses observed; this does not guarantee current vehicle liveness");
         }
@@ -1882,6 +1979,9 @@ export component PreviewWindow inherits Window {
         }
         if (status == UiStatus.native-reading) {
             return @tr("Waiting for the requested read-only response…");
+        }
+        if (status == UiStatus.native-adapter-identified) {
+            return @tr("Adapter identification received. Run 0100 before reading vehicle data.");
         }
         if (status == UiStatus.native-read-complete) {
             return @tr("Response observed; probe again before another read. This is not a complete vehicle health report");
@@ -2049,6 +2149,10 @@ export component PreviewWindow inherits Window {
     in-out property <string> console-code;
     in-out property <ConsoleGate> console-gate: ConsoleGate.idle;
     in property <string> console-reply-code;
+    in property <string> console-adapter-name;
+    in property <string> console-adapter-age;
+    out property <string> console-adapter-result: root.console-reply-code == "ATI" && root.console-adapter-name != ""
+        ? @tr("Adapter reported {}", root.console-adapter-name) + " · " + root.observation-age(root.console-adapter-age) : "";
     out property <bool> console-available: root.workbench-page == 7 && !root.demo-active && root.console-gate == ConsoleGate.ready;
     out property <string> console-message:
         root.demo-active ? @tr("Stop the synthetic demo to use the console.")
@@ -2066,6 +2170,8 @@ export component PreviewWindow inherits Window {
     callback edit-console(string);
     callback submit-console();
     callback probe-adapter();
+    callback collect-pid-inventory();
+    callback select-inventory-range(int);
     callback select-live-pid(int);
     callback read-live(int);
     callback read-dtcs(int);
@@ -2125,9 +2231,9 @@ export component PreviewWindow inherits Window {
         Palette.color-scheme = appearance == 1 ? ColorScheme.light : appearance == 2 ? ColorScheme.dark : ColorScheme.unknown;
     }
     private property <brush> workbench-status-color:
-        (root.native-status-key == UiStatus.native-operation-failed || root.native-status-key == UiStatus.native-worker-unavailable || root.native-status-key == UiStatus.native-adapter-reset || root.native-status-key == UiStatus.native-adapter-buffer-full || root.native-status-key == UiStatus.native-adapter-bus-error || root.native-status-key == UiStatus.native-adapter-can-error || root.native-status-key == UiStatus.native-adapter-data-error || root.native-status-key == UiStatus.native-adapter-rx-error || root.native-status-key == UiStatus.native-adapter-feedback-error || root.native-status-key == UiStatus.native-adapter-stopped) ? WorkbenchTheme.error
-        : (root.demo-active || (root.native-status-key == UiStatus.native-connecting || root.native-status-key == UiStatus.native-probing || root.native-status-key == UiStatus.native-reading || root.native-status-key == UiStatus.native-disconnecting || root.native-status-key == UiStatus.native-cancelling || root.native-status-key == UiStatus.native-waiting-for-shutdown || root.native-status-key == UiStatus.native-shutdown-retrying || root.cleanup-phase == CleanupPhase.stopping || root.native-status-key == UiStatus.native-adapter-bus-busy)) ? WorkbenchTheme.warning
-        : (root.native-status-key == UiStatus.native-probe-complete || root.native-status-key == UiStatus.native-read-complete) ? WorkbenchTheme.observed
+        (root.native-status-key == UiStatus.native-inventory-invalid-range || root.native-status-key == UiStatus.native-inventory-protocol-changed || root.native-status-key == UiStatus.native-operation-failed || root.native-status-key == UiStatus.native-worker-unavailable || root.native-status-key == UiStatus.native-adapter-reset || root.native-status-key == UiStatus.native-adapter-buffer-full || root.native-status-key == UiStatus.native-adapter-bus-error || root.native-status-key == UiStatus.native-adapter-can-error || root.native-status-key == UiStatus.native-adapter-data-error || root.native-status-key == UiStatus.native-adapter-rx-error || root.native-status-key == UiStatus.native-adapter-feedback-error || root.native-status-key == UiStatus.native-adapter-stopped) ? WorkbenchTheme.error
+        : (root.demo-active || (root.native-status-key == UiStatus.native-connecting || root.native-status-key == UiStatus.native-probing || root.native-status-key == UiStatus.native-inventory-reading || root.native-status-key == UiStatus.native-reading || root.native-status-key == UiStatus.native-disconnecting || root.native-status-key == UiStatus.native-cancelling || root.native-status-key == UiStatus.native-waiting-for-shutdown || root.native-status-key == UiStatus.native-shutdown-retrying || root.cleanup-phase == CleanupPhase.stopping || root.native-status-key == UiStatus.native-adapter-bus-busy)) ? WorkbenchTheme.warning
+        : (root.native-status-key == UiStatus.native-probe-complete || root.native-status-key == UiStatus.native-inventory-complete || root.native-status-key == UiStatus.native-read-complete) ? WorkbenchTheme.observed
         : WorkbenchTheme.foreground;
     background: WorkbenchTheme.surface;
 
@@ -2945,7 +3051,39 @@ export component PreviewWindow inherits Window {
                             wrap: word-wrap;
                         }
                         Text { text: @tr("ECU capabilities"); color: WorkbenchTheme.foreground; font-weight: 600; wrap: word-wrap; }
-                        if root.native-capability-rows.length == 0 : WorkbenchEmptyState {
+                        Text {
+                            text: @tr("Checks PID 00 and only the continuation blocks advertised by each ECU. A support bit does not verify a sensor or its scale.");
+                            wrap: word-wrap;
+                        }
+                        Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("Check PID support by ECU");
+                            enabled: root.workbench-page == 3 && root.probe-available && !root.demo-active;
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.collect-pid-inventory(); }
+                        }
+                        if root.pid-inventory-rows.length > 0 : WorkbenchResultCard {
+                            Text { text: root.pid-inventory-title; font-weight: 600; wrap: word-wrap; }
+                            Text { text: root.native-capability-age-description; wrap: word-wrap; }
+                            Text { text: @tr("Data PIDs (hexadecimal)"); wrap: word-wrap; }
+                            ComboBox {
+                                preferred-height: WorkbenchTheme.control-height;
+                                model: ["01–1F", "21–3F", "41–5F", "61–7F", "81–9F", "A1–BF", "C1–DF", "E1–FF"];
+                                current-index <=> root.pid-inventory-page;
+                                enabled: root.workbench-page == 3;
+                                accessible-role: combobox;
+                                accessible-label: @tr("Data PIDs (hexadecimal)");
+                                selected(value) => { root.select-inventory-range(self.current-index); }
+                            }
+                            for row in root.pid-inventory-rows : Text {
+                                text: root.pid-inventory-row-text(row);
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                        }
+                        if root.native-capability-rows.length == 0 && root.pid-inventory-rows.length == 0 : WorkbenchEmptyState {
                             text: @tr("No capability results in this session.");
                         }
                         if root.native-capability-rows.length > 0 : WorkbenchResultCard {
@@ -3210,6 +3348,33 @@ export component PreviewWindow inherits Window {
                         }
                         if root.recording-replay-status != "" : Text {
                             text: root.recording-replay-status;
+                            wrap: word-wrap;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                        }
+                        Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            enabled: root.workbench-page == 5 && root.recording-replay-available
+                                && !root.recording-incomplete && !root.recording-replay-pending;
+                            text: @tr("Compare next recorded VIN replies (0902)");
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.read-recorded-vin(); }
+                        }
+                        if root.recorded-vin-message != "" : Text {
+                            text: root.recorded-vin-message;
+                            wrap: word-wrap;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                        }
+                        if root.recorded-vin-rows.length > 0 : Text {
+                            text: @tr("Equal VINs share a group within this entry only. A match does not confirm vehicle identity.");
+                            wrap: word-wrap;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                        }
+                        for row in root.recorded-vin-rows : Text {
+                            text: root.recorded-vin-row-text(row);
                             wrap: word-wrap;
                             accessible-role: text;
                             accessible-label: self.text;
@@ -3649,10 +3814,30 @@ export component PreviewWindow inherits Window {
                             Text { text: "0104 · " + root.engine-load-label + "    0105 · " + root.coolant-temperature-label; wrap: word-wrap; }
                             Text { text: "010C · " + root.engine-speed-label + "    010D · " + root.vehicle-speed-label; wrap: word-wrap; }
                             Text { text: "010F · " + root.intake-air-temperature-label + "    0111 · " + root.throttle-position-label; wrap: word-wrap; }
+                            Text {
+                                text: @tr("Adapter identification · ATI");
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
                             Text { text: @tr("Readiness · 0101    VIN · 0902"); wrap: word-wrap; }
                             Text { text: @tr("DTCs · 03 confirmed, 07 pending, 0A permanent"); wrap: word-wrap; }
                         }
                         Text { text: root.console-reply-heading; font-weight: 600; wrap: word-wrap; }
+                        if root.console-adapter-result != "" : WorkbenchResultCard {
+                            Text {
+                                text: root.console-adapter-result;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            Text {
+                                text: @tr("This reply does not verify firmware authenticity or communication with the vehicle.");
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                        }
                         if root.console-reply-code == "0100" : WorkbenchResultCard {
                             Text { text: root.native-capability-age-description; wrap: word-wrap; }
                             for row in root.native-capability-rows : Text {

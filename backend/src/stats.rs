@@ -3,7 +3,7 @@ use obdium::{
     BankNumber,
 };
 use obdium::{Command, SensorNumber, Service, OBD, PAUSE_OBD_COUNT};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::sync::atomic::Ordering;
 use std::{
     sync::{Arc, Mutex},
@@ -12,32 +12,72 @@ use std::{
 use tauri::{Emitter, WebviewWindow};
 
 use crate::blocking::spawn_polling_thread;
-use crate::bridge::{lock_if_current, CustomPid, ACTIVE_OBD, CUSTOM_PIDS_TRACKED};
+use crate::bridge::{
+    lock_if_current, publish_if_current, CustomPid, ACTIVE_OBD, CUSTOM_PIDS_TRACKED,
+};
 use crate::poll_schedule::{run_poll_schedule, PollJob, PollSchedule, StepOutcome};
 
-/// Lock the session for one polling step only while it is still connected and
-/// is the active session. Any other state ends the polling task.
-fn live_session(obd: &Arc<Mutex<OBD>>) -> Option<std::sync::MutexGuard<'_, OBD>> {
-    lock_if_current(&ACTIVE_OBD, obd, OBD::is_connected)
+struct LiveSession {
+    owner: Arc<Mutex<OBD>>,
+    window: Arc<WebviewWindow>,
+    session_id: String,
+}
+
+impl LiveSession {
+    fn lock(&self) -> Option<std::sync::MutexGuard<'_, OBD>> {
+        lock_if_current(&ACTIVE_OBD, &self.owner, OBD::is_connected)
+    }
+
+    fn publish<const N: usize>(&self, cards: [(&str, Scalar); N]) -> bool {
+        publish_cards(
+            &ACTIVE_OBD,
+            &self.owner,
+            OBD::is_connected,
+            &self.session_id,
+            cards,
+            |card| {
+                let _ = self.window.emit("update-card", card);
+            },
+        )
+    }
+}
+
+// One ownership check per bounded group, after its last read. A retired
+// session cannot send any of the group or advance to another polling step.
+fn publish_cards<T, const N: usize>(
+    slot: &Mutex<Option<Arc<Mutex<T>>>>,
+    owner: &Arc<Mutex<T>>,
+    connected: impl FnOnce(&T) -> bool,
+    session_id: &str,
+    cards: [(&str, Scalar); N],
+    mut emit: impl FnMut(Card<'_>),
+) -> bool {
+    publish_if_current(slot, owner, connected, |_| {
+        for (name, value) in cards {
+            emit(Card::from_scalar(session_id, name, value));
+        }
+    })
 }
 
 macro_rules! update {
-    ($win:expr, $($name:expr => $val:expr),* $(,)?) => {
-        $(
-            update_card($win, $name, $val);
-        )*
+    ($session:expr, $($name:expr => $val:expr),* $(,)?) => {
+        if !$session.publish([$(($name, $val)),*]) {
+            return StepOutcome::Stop;
+        }
     };
 }
 
-#[derive(Serialize, Deserialize, Clone)]
-struct Card {
-    name: String,
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct Card<'a> {
+    session_id: &'a str,
+    name: &'a str,
     unit: String,
     value: f32,
 }
 
-impl Card {
-    fn from_scalar(name: impl Into<String>, scalar: Scalar) -> Self {
+impl<'a> Card<'a> {
+    fn from_scalar(session_id: &'a str, name: &'a str, scalar: Scalar) -> Self {
         // Preserve the measured precision for charts and other consumers.
         // Display formatting belongs at the presentation boundary.
         let scalar = if scalar.value.is_finite() && scalar.unit != Unit::NoData {
@@ -46,47 +86,47 @@ impl Card {
             Scalar::no_data()
         };
         Self {
-            name: name.into(),
+            session_id,
+            name,
             unit: scalar.unit.as_str().to_string().to_uppercase(),
             value: scalar.value,
         }
     }
 }
 
-fn update_card<T>(window: &WebviewWindow, name: T, scalar: Scalar)
-where
-    T: Into<String> + std::fmt::Debug,
-{
-    // A closed window is not a reason to abort the polling task with a panic.
-    let _ = window.emit("update-card", Card::from_scalar(name, scalar));
-}
-
 /// Start live polling for a session: one thread and one schedule for every
 /// polling group, so at most one live request is in flight per session.
 /// The schedule ends when a group finds the session retired or disconnected.
-pub fn start_live_polling(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
+pub(crate) fn start_live_polling(
+    window: &Arc<WebviewWindow>,
+    obd: &Arc<Mutex<OBD>>,
+    session_id: u64,
+) {
+    let session = LiveSession {
+        window: Arc::clone(window),
+        owner: Arc::clone(obd),
+        session_id: session_id.to_string(),
+    };
     let jobs = vec![
-        critical_frequency_calls(window),
-        high_frequency_calls(window),
-        frequent_calls(window),
-        less_frequent_calls(window),
-        oxygen_sensors(window),
-        once_calls(window),
-        custom_pid_calls(window),
+        critical_frequency_calls(),
+        high_frequency_calls(),
+        frequent_calls(),
+        less_frequent_calls(),
+        oxygen_sensors(),
+        once_calls(),
+        custom_pid_calls(),
     ];
-    let obd = Arc::clone(obd);
     spawn_polling_thread("obd-live-poll", move || {
         let schedule = PollSchedule::new(jobs, std::time::Instant::now());
-        run_poll_schedule(obd, schedule, || {
+        run_poll_schedule(session, schedule, || {
             PAUSE_OBD_COUNT.load(Ordering::Relaxed) > 0
         });
     });
 }
 
-fn critical_frequency_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> {
-    let window = Arc::clone(window);
-    PollJob::every(Duration::from_millis(500), move |obd| {
-        let Some(mut obd) = live_session(obd) else {
+fn critical_frequency_calls() -> PollJob<LiveSession> {
+    PollJob::every(Duration::from_millis(500), move |session: &LiveSession| {
+        let Some(mut obd) = session.lock() else {
             return StepOutcome::Stop;
         };
 
@@ -97,7 +137,7 @@ fn critical_frequency_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OB
         drop(obd);
 
         update!(
-            &window,
+            session,
             "Vehicle Speed" => vehicle_speed,
             "Engine Speed" => rpm,
             "Turbocharger RPM" => turbocharger_rpm,
@@ -106,11 +146,9 @@ fn critical_frequency_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OB
     })
 }
 
-fn high_frequency_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> {
-    let window = Arc::clone(window);
-
+fn high_frequency_calls() -> PollJob<LiveSession> {
     let mut cycle = 0;
-    PollJob::every(Duration::from_secs(1), move |obd| {
+    PollJob::every(Duration::from_secs(1), move |session: &LiveSession| {
         cycle = (cycle + 1) % 5;
 
         match cycle {
@@ -123,7 +161,7 @@ fn high_frequency_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>>
                     drivers_demand_engine_torque,
                     actual_engine_torque,
                 ) = {
-                    let Some(mut obd) = live_session(obd) else {
+                    let Some(mut obd) = session.lock() else {
                         return StepOutcome::Stop;
                     };
 
@@ -137,7 +175,7 @@ fn high_frequency_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>>
                 };
 
                 update!(
-                    &window,
+                    session,
                     "MAF Airflow Rate" => maf_air_flow_rate,
                     "Engine Fuel Rate" => engine_fuel_rate,
                     "Engine Oil Pressure" => engine_oil_pressure,
@@ -154,7 +192,7 @@ fn high_frequency_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>>
                     fuel_rail_pressure,
                     fuel_rail_gauge_pressure,
                 ) = {
-                    let Some(mut obd) = live_session(obd) else {
+                    let Some(mut obd) = session.lock() else {
                         return StepOutcome::Stop;
                     };
                     (
@@ -167,7 +205,7 @@ fn high_frequency_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>>
                 };
 
                 update!(
-                    &window,
+                    session,
                     "Engine Load" => engine_load,
                     "Reference Engine Torque" => ref_engine_torque,
                     "Fuel Pressure" => fuel_pressure,
@@ -183,7 +221,7 @@ fn high_frequency_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>>
                     timing_advance,
                     boost_guage_pressure,
                 ) = {
-                    let Some(mut obd) = live_session(obd) else {
+                    let Some(mut obd) = session.lock() else {
                         return StepOutcome::Stop;
                     };
                     (
@@ -195,7 +233,7 @@ fn high_frequency_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>>
                 };
 
                 update!(
-                    &window,
+                    session,
                     "Cylinder Fuel Rate" => cylinder_fuel_rate,
                     "MAF Maximum Airflow Rate" => max_air_flow_rate_maf,
                     "Timing Advance" => timing_advance,
@@ -205,7 +243,7 @@ fn high_frequency_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>>
             3 => {
                 // Cycle 4
                 let (throttle_pos, rel_throttle_pos, abs_throttle_b, abs_throttle_c, accel_pedal_d) = {
-                    let Some(mut obd) = live_session(obd) else {
+                    let Some(mut obd) = session.lock() else {
                         return StepOutcome::Stop;
                     };
                     (
@@ -218,7 +256,7 @@ fn high_frequency_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>>
                 };
 
                 update!(
-                    &window,
+                    session,
                     "Throttle Pos." => throttle_pos,
                     "Relative Throttle Pos." => rel_throttle_pos,
                     "Abs. Throttle Pos. (D)" => abs_throttle_b,
@@ -229,7 +267,7 @@ fn high_frequency_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>>
             4 => {
                 // Cycle 5
                 let (acc_pedal_pos_e, acc_pedal_pos_f, engine_torque_data) = {
-                    let Some(mut obd) = live_session(obd) else {
+                    let Some(mut obd) = session.lock() else {
                         return StepOutcome::Stop;
                     };
                     (
@@ -240,7 +278,7 @@ fn high_frequency_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>>
                 };
 
                 update!(
-                    &window,
+                    session,
                     "Idle Engine Torque" => engine_torque_data.0,
                     "Engine Point 1 Torque" => engine_torque_data.1,
                     "Engine Point 2 Torque" => engine_torque_data.2,
@@ -256,15 +294,14 @@ fn high_frequency_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>>
     })
 }
 
-fn frequent_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> {
-    let window = Arc::clone(window);
+fn frequent_calls() -> PollJob<LiveSession> {
     let mut cycles = 0;
-    PollJob::every(Duration::from_secs(4), move |obd| {
+    PollJob::every(Duration::from_secs(4), move |session: &LiveSession| {
         cycles = (cycles + 1) % 2;
         match cycles {
             0 => {
                 let (stft_bank_1, intake_air_temp, intake_manifold_abs_pressure) = {
-                    let Some(mut obd) = live_session(obd) else {
+                    let Some(mut obd) = session.lock() else {
                         return StepOutcome::Stop;
                     };
                     (
@@ -274,7 +311,7 @@ fn frequent_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> {
                     )
                 };
 
-                update!(&window,
+                update!(session,
                     "Short Term Fuel Trim (Bank 1)" => stft_bank_1,
                     "Intake Air Temp." => intake_air_temp,
                     "Intake Manifold Abs. Pressure" => intake_manifold_abs_pressure
@@ -282,14 +319,14 @@ fn frequent_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> {
             }
             1 => {
                 let stft_bank_2 = {
-                    let Some(mut obd) = live_session(obd) else {
+                    let Some(mut obd) = session.lock() else {
                         return StepOutcome::Stop;
                     };
                     obd.short_term_fuel_trim(&BankNumber::Bank2)
                 };
 
                 update!(
-                    &window,
+                    session,
                     "Short Term Fuel Trim (Bank 2)" => stft_bank_2,
                 );
             }
@@ -299,10 +336,9 @@ fn frequent_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> {
     })
 }
 
-fn less_frequent_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> {
-    let window = Arc::clone(window);
+fn less_frequent_calls() -> PollJob<LiveSession> {
     let mut cycles = 0;
-    PollJob::every(Duration::from_secs(3), move |obd| {
+    PollJob::every(Duration::from_secs(3), move |session: &LiveSession| {
         cycles = (cycles + 1) % 4;
 
         match cycles {
@@ -316,7 +352,7 @@ fn less_frequent_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> 
                     engine_oil_temp_ext,
                     engine_oil_temp_sensors,
                 ) = {
-                    let Some(mut obd) = live_session(obd) else {
+                    let Some(mut obd) = session.lock() else {
                         return StepOutcome::Stop;
                     };
                     (
@@ -331,7 +367,7 @@ fn less_frequent_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> 
                 };
 
                 update!(
-                    &window,
+                    session,
                     "Long Term Fuel Trim (Bank 1)" => ltft_bank_1,
                     "Long Term Fuel Trim (Bank 2)" => ltft_bank_2,
                     "Coolant Temp." => coolant_temp,
@@ -352,7 +388,7 @@ fn less_frequent_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> 
                     catalyst_temp_b2_s1,
                     catalyst_temp_b2_s2,
                 ) = {
-                    let Some(mut obd) = live_session(obd) else {
+                    let Some(mut obd) = session.lock() else {
                         return StepOutcome::Stop;
                     };
                     (
@@ -366,7 +402,7 @@ fn less_frequent_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> 
                 };
 
                 update!(
-                    &window,
+                    session,
                     "Catalyst Temp. (Bank 1: Sensor 1)" => catalyst_temp_b1_s1,
                     "Catalyst Temp. (Bank 1: Sensor 2)" => catalyst_temp_b1_s2,
                     "Catalyst Temp. (Bank 2: Sensor 1)" => catalyst_temp_b2_s1,
@@ -377,7 +413,7 @@ fn less_frequent_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> 
             }
             2 => {
                 let (barometric_pressure, ambient_air_temp, max_values_for, fuel_injection_timing) = {
-                    let Some(mut obd) = live_session(obd) else {
+                    let Some(mut obd) = session.lock() else {
                         return StepOutcome::Stop;
                     };
                     (
@@ -389,7 +425,7 @@ fn less_frequent_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> 
                 };
 
                 update!(
-                    &window,
+                    session,
                     "Absolute Barometric Pressure" => barometric_pressure,
                     "Ambient Air Temp." => ambient_air_temp,
                     "Fuel Injection Timing" => fuel_injection_timing,
@@ -406,7 +442,7 @@ fn less_frequent_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> 
                     control_mod_voltage,
                     engine_runtime,
                 ) = {
-                    let Some(mut obd) = live_session(obd) else {
+                    let Some(mut obd) = session.lock() else {
                         return StepOutcome::Stop;
                     };
                     (
@@ -418,7 +454,7 @@ fn less_frequent_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> 
                 };
 
                 update!(
-                    &window,
+                    session,
                     "Commanded EVAP Purge" => commanded_evap_purge,
                     "EVAP System Vapor Pressure" =>evap_sys_vapor_pressure,
                     "Control Module Voltage" => control_mod_voltage,
@@ -431,16 +467,15 @@ fn less_frequent_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> 
     })
 }
 
-fn oxygen_sensors(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> {
-    let window = Arc::clone(window);
+fn oxygen_sensors() -> PollJob<LiveSession> {
     let mut cycles = 0;
-    PollJob::every(Duration::from_secs(6), move |obd| {
+    PollJob::every(Duration::from_secs(6), move |session: &LiveSession| {
         cycles = (cycles + 1) % 4;
 
         match cycles {
             0 => {
                 let (o2_sensor_1, o2_sensor_2, o2_sensor_3, o2_sensor_4) = {
-                    let Some(mut obd) = live_session(obd) else {
+                    let Some(mut obd) = session.lock() else {
                         return StepOutcome::Stop;
                     };
                     (
@@ -452,7 +487,7 @@ fn oxygen_sensors(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> {
                 };
 
                 update!(
-                    &window,
+                    session,
                     "O2 Sensor (1) Voltage (1)" => o2_sensor_1.0,
                     "O2 Sensor (1) STFT" => o2_sensor_1.1,
                     "O2 Sensor (2) Voltage (1)" => o2_sensor_2.0,
@@ -470,7 +505,7 @@ fn oxygen_sensors(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> {
                     o2_sensor_af_ratio_3,
                     o2_sensor_af_ratio_4,
                 ) = {
-                    let Some(mut obd) = live_session(obd) else {
+                    let Some(mut obd) = session.lock() else {
                         return StepOutcome::Stop;
                     };
                     (
@@ -482,7 +517,7 @@ fn oxygen_sensors(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> {
                 };
 
                 update!(
-                    &window,
+                    session,
                     "O2 Sensor (1) AFR" => o2_sensor_af_ratio_1.0,
                     "O2 Sensor (1) Voltage (2)" => o2_sensor_af_ratio_1.1,
                     "O2 Sensor (2) AFR" => o2_sensor_af_ratio_2.0,
@@ -495,7 +530,7 @@ fn oxygen_sensors(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> {
             }
             2 => {
                 let (o2_sensor_5, o2_sensor_6, o2_sensor_7, o2_sensor_8) = {
-                    let Some(mut obd) = live_session(obd) else {
+                    let Some(mut obd) = session.lock() else {
                         return StepOutcome::Stop;
                     };
                     (
@@ -507,7 +542,7 @@ fn oxygen_sensors(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> {
                 };
 
                 update!(
-                    &window,
+                    session,
                     "O2 Sensor (5) Voltage (1)" => o2_sensor_5.0,
                     "O2 Sensor (5) STFT" => o2_sensor_5.1,
                     "O2 Sensor (6) Voltage (1)" => o2_sensor_6.0,
@@ -525,7 +560,7 @@ fn oxygen_sensors(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> {
                     o2_sensor_af_ratio_7,
                     o2_sensor_af_ratio_8,
                 ) = {
-                    let Some(mut obd) = live_session(obd) else {
+                    let Some(mut obd) = session.lock() else {
                         return StepOutcome::Stop;
                     };
                     (
@@ -537,7 +572,7 @@ fn oxygen_sensors(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> {
                 };
 
                 update!(
-                    &window,
+                    session,
                         "O2 Sensor (5) AFR" => o2_sensor_af_ratio_5.0,
                         "O2 Sensor (5) Voltage (2)" => o2_sensor_af_ratio_5.1,
                         "O2 Sensor (6) AFR" => o2_sensor_af_ratio_6.0,
@@ -554,9 +589,8 @@ fn oxygen_sensors(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> {
     })
 }
 
-fn custom_pid_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> {
-    let window = Arc::clone(window);
-    PollJob::every(Duration::from_secs(1), move |obd| {
+fn custom_pid_calls() -> PollJob<LiveSession> {
+    PollJob::every(Duration::from_secs(1), move |session: &LiveSession| {
         // Copy the tracked list so add/remove requests never wait behind
         // adapter I/O. A poisoned list only skips custom PIDs this round;
         // it must not end the session's other polling groups.
@@ -564,28 +598,26 @@ fn custom_pid_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> {
             Ok(pids) => pids.values().cloned().collect(),
             Err(_) => return StepOutcome::Continue,
         };
-        if pids.is_empty() {
-            return StepOutcome::Continue;
-        }
-        let Some(mut obd) = live_session(obd) else {
-            return StepOutcome::Stop;
-        };
         for pid in &pids {
-            let response = obd.query(Command::new_arb(&pid.command));
-            if let Ok(scalar) = obd.calculate_dynamic_equation(&pid.equation, &pid.unit, &response)
-            {
-                update!(&window, &pid.name => scalar);
+            let result = {
+                let Some(mut obd) = session.lock() else {
+                    return StepOutcome::Stop;
+                };
+                let response = obd.query(Command::new_arb(&pid.command));
+                obd.calculate_dynamic_equation(&pid.equation, &pid.unit, &response)
+            };
+            if let Ok(scalar) = result {
+                update!(session, &pid.name => scalar);
             }
         }
         StepOutcome::Continue
     })
 }
 
-fn once_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> {
+fn once_calls() -> PollJob<LiveSession> {
     // Once calls
-    let window = Arc::clone(window);
-    PollJob::once(move |obd| {
-        let Some(mut obd) = live_session(obd) else {
+    PollJob::once(move |session: &LiveSession| {
+        let Some(mut obd) = session.lock() else {
             return StepOutcome::Stop;
         };
         let warm_ups = obd.warm_ups_since_codes_cleared();
@@ -596,9 +628,10 @@ fn once_calls(window: &Arc<WebviewWindow>) -> PollJob<Arc<Mutex<OBD>>> {
         let odometer = obd.odometer();
         let ethanol_fuel_percent = obd.ethanol_fuel_percentage();
         let engine_oil_life = obd.engine_oil_life();
+        drop(obd);
 
         update!(
-            &window,
+            session,
                 "Warm-Ups Since Codes Cleared" => warm_ups,
                 "Dist. Since Codes Cleared" => dist_since,
                 "Dist. With Check Engine Light" => dist_with,
@@ -617,6 +650,48 @@ mod card_publication_tests {
     use super::*;
 
     #[test]
+    fn card_groups_require_the_original_connected_owner_at_publication() {
+        let owner = Arc::new(Mutex::new(true));
+        let active = Mutex::new(Some(Arc::clone(&owner)));
+        let session_id = u64::MAX.to_string();
+        let publish = || {
+            let mut events = Vec::new();
+            let sent = publish_cards(
+                &active,
+                &owner,
+                |alive| *alive,
+                &session_id,
+                [
+                    ("zero", Scalar::new(0.0, Unit::RPM, None)),
+                    ("ratio", Scalar::new(0.125, Unit::Ratio, None)),
+                ],
+                |card| {
+                    assert!(active.try_lock().is_err());
+                    assert!(owner.try_lock().is_err());
+                    events.push(serde_json::to_value(card).unwrap());
+                },
+            );
+            (sent, events)
+        };
+        let (sent, events) = publish();
+        assert!(sent);
+        assert_eq!(
+            events,
+            vec![
+                serde_json::json!({"sessionId":session_id,"name":"zero","unit":"RPM","value":0.0}),
+                serde_json::json!({"sessionId":session_id,"name":"ratio","unit":"","value":0.125}),
+            ]
+        );
+        *owner.lock().unwrap() = false;
+        assert_eq!(publish(), (false, vec![]));
+        *owner.lock().unwrap() = true;
+        *active.lock().unwrap() = Some(Arc::new(Mutex::new(true)));
+        assert_eq!(publish(), (false, vec![]));
+        *active.lock().unwrap() = None;
+        assert_eq!(publish(), (false, vec![]));
+    }
+
+    #[test]
     fn published_measurements_preserve_fractional_values_and_sign() {
         for (value, unit, expected_unit) in [
             (0.1, Unit::Volts, "V"),
@@ -627,7 +702,7 @@ mod card_publication_tests {
             (-0.125, Unit::Milliampere, "MA"),
             (1726.25, Unit::RPM, "RPM"),
         ] {
-            let card = Card::from_scalar("synthetic", Scalar::new(value, unit, None));
+            let card = Card::from_scalar("7", "synthetic", Scalar::new(value, unit, None));
             let event = serde_json::to_value(card).unwrap();
             assert_eq!(event["name"], "synthetic");
             assert_eq!(event["unit"], expected_unit);
@@ -637,7 +712,7 @@ mod card_publication_tests {
 
     #[test]
     fn genuine_zero_is_distinct_from_unavailable_or_nonfinite() {
-        let zero = Card::from_scalar("synthetic", Scalar::new(0.0, Unit::Volts, None));
+        let zero = Card::from_scalar("7", "synthetic", Scalar::new(0.0, Unit::Volts, None));
         let event = serde_json::to_value(zero).unwrap();
         assert_eq!(event["unit"], "V");
         assert_eq!(event["value"].as_f64(), Some(0.0));
@@ -648,7 +723,7 @@ mod card_publication_tests {
             Scalar::new(f32::INFINITY, Unit::Volts, None),
             Scalar::new(f32::NEG_INFINITY, Unit::Volts, None),
         ] {
-            let event = serde_json::to_value(Card::from_scalar("synthetic", invalid)).unwrap();
+            let event = serde_json::to_value(Card::from_scalar("7", "synthetic", invalid)).unwrap();
             assert_eq!(event["unit"], "NO DATA");
             assert_eq!(event["value"].as_f64(), Some(0.0));
         }

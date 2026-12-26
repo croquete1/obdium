@@ -30,7 +30,11 @@ pub(crate) fn render(ui: &PreviewWindow, result: Result<RecordedReadinessRead, R
                     ui.set_recorded_readiness_negative(
                         format!("{source} · NRC 0x{code:02X}").into(),
                     );
-                    UiStatus::RecordedReadinessNegative
+                    if code == crate::RESPONSE_PENDING_NRC {
+                        UiStatus::RecordedResponsePending
+                    } else {
+                        UiStatus::RecordedReadinessNegative
+                    }
                 }
                 RecordedCanOutcome::Replies(replies) if replies.is_empty() => {
                     UiStatus::RecordingReplayResponseInvalid
