@@ -99,8 +99,10 @@ impl OBD {
             SensorNumber::Sensor7 => (0x1A, b"011A"),
             SensorNumber::Sensor8 => (0x1B, b"011B"),
         };
-        let response = self.query(Command::new_pid(command));
-        decode_narrowband_oxygen(&response, pid)
+        let Some([voltage, trim]) = self.read_oxygen_bytes(pid, command) else {
+            return (Scalar::no_data(), Scalar::no_data());
+        };
+        decode_narrowband_oxygen(voltage, trim)
     }
 
     /// Legacy Mode 01 base scales for lambda and voltage, in that order.
@@ -127,6 +129,14 @@ impl OBD {
             SensorNumber::Sensor7 => (0x2A, b"012A"),
             SensorNumber::Sensor8 => (0x2B, b"012B"),
         };
+        let [a, b, c, d] = self.read_oxygen_bytes(pid, command)?;
+        Some((
+            standard_ratio(f64::from(u16::from_be_bytes([a, b]))) as f32,
+            standard_oxygen_volts(f64::from(u16::from_be_bytes([c, d]))) as f32,
+        ))
+    }
+
+    fn read_oxygen_bytes<const N: usize>(&mut self, pid: u8, command: &[u8; 4]) -> Option<[u8; N]> {
         // A send retires the probe. Retain only the evidence for this read.
         let inventory = self.current_pid00();
         let protocol = match ProtocolSelection::try_from(self.get_protocol_number()).ok()? {
@@ -163,16 +173,10 @@ impl OBD {
         {
             return None;
         }
-        let [0x41, actual, a, b, c, d] = reply.payload.as_slice() else {
-            return None;
-        };
-        if *actual != pid {
-            return None;
+        match reply.payload.as_slice() {
+            [0x41, actual, data @ ..] if *actual == pid => data.try_into().ok(),
+            _ => None,
         }
-        Some((
-            standard_ratio(f64::from(u16::from_be_bytes([*a, *b]))) as f32,
-            standard_oxygen_volts(f64::from(u16::from_be_bytes([*c, *d]))) as f32,
-        ))
     }
 
     /// Independent MAF A/B readings; unsupported is not a measured zero.
@@ -206,10 +210,7 @@ impl OBD {
     }
 }
 
-fn decode_narrowband_oxygen(response: &crate::Response, pid: u8) -> (Scalar, Scalar) {
-    let Ok([voltage, trim]) = response.checked_pid_data::<2>(&[0x41, pid]) else {
-        return (Scalar::no_data(), Scalar::no_data());
-    };
+fn decode_narrowband_oxygen(voltage: u8, trim: u8) -> (Scalar, Scalar) {
     let trim = if trim == 0xFF {
         // This sensor is not used in fuel-trim calculations.
         Scalar::no_data()
@@ -229,20 +230,10 @@ fn decode_narrowband_oxygen(response: &crate::Response, pid: u8) -> (Scalar, Sca
 #[cfg(test)]
 mod oxygen_reading_tests {
     use super::*;
-    use crate::Response;
-
-    fn fixture(payload: &str) -> Response {
-        Response {
-            payload: Some(payload.into()),
-            ..Default::default()
-        }
-    }
 
     #[test]
     fn unused_trim_does_not_discard_valid_voltage() {
-        let obd = OBD::new();
-        let reply = obd.parse_pid_response("7E8 04 41 14 64 FF\r").unwrap();
-        let (voltage, trim) = decode_narrowband_oxygen(&reply, 0x14);
+        let (voltage, trim) = read_narrowband(0, "7E8 04 41 14 64 FF");
         assert_eq!(voltage.unit, Unit::Volts);
         assert_eq!(voltage.value, 0.5);
         assert_eq!(trim.unit, Unit::NoData);
@@ -255,7 +246,7 @@ mod oxygen_reading_tests {
             ("41 14 00 80", 0.0),
             ("41 14 00 FE", 98.4375),
         ] {
-            let (voltage, trim) = decode_narrowband_oxygen(&fixture(payload), 0x14);
+            let (voltage, trim) = read_narrowband(0, &format!("7E8 04 {payload}"));
             assert_eq!(voltage.unit, Unit::Volts);
             assert_eq!(voltage.value, 0.0);
             assert_eq!(trim.unit, Unit::Percent);
@@ -265,15 +256,15 @@ mod oxygen_reading_tests {
 
     #[test]
     fn rejects_wrong_pid_service_and_malformed_or_partial_data() {
-        for payload in [
+        for frame in [
             "NO DATA",
-            "41 15 64 80",
-            "42 14 64 80",
-            "41 14 64",
-            "41 14 64 GG",
-            "41 14 64 80 00",
+            "7E8 04 41 15 64 80",
+            "7E8 04 42 14 64 80",
+            "7E8 03 41 14 64",
+            "7E8 04 41 14 64 GG",
+            "7E8 05 41 14 64 80 00",
         ] {
-            let (voltage, trim) = decode_narrowband_oxygen(&fixture(payload), 0x14);
+            let (voltage, trim) = read_narrowband(0, frame);
             assert_eq!(voltage.unit, Unit::NoData);
             assert_eq!(trim.unit, Unit::NoData);
         }
@@ -282,8 +273,8 @@ mod oxygen_reading_tests {
     #[test]
     fn every_narrowband_slot_requires_its_own_pid() {
         for pid in 0x14..=0x1B {
-            let reply = fixture(&format!("41 {pid:02X} 64 80"));
-            let (voltage, trim) = decode_narrowband_oxygen(&reply, pid);
+            let (voltage, trim) =
+                read_narrowband(pid - 0x14, &format!("7E8 04 41 {pid:02X} 64 80"));
             assert_eq!(voltage.value, 0.5);
             assert_eq!(voltage.unit, Unit::Volts);
             assert_eq!(trim.value, 0.0);
@@ -291,7 +282,7 @@ mod oxygen_reading_tests {
         }
     }
 
-    const WIDEBAND: [SensorNumber; 8] = [
+    const OXYGEN_SLOTS: [SensorNumber; 8] = [
         SensorNumber::Sensor1,
         SensorNumber::Sensor2,
         SensorNumber::Sensor3,
@@ -302,11 +293,53 @@ mod oxygen_reading_tests {
         SensorNumber::Sensor8,
     ];
 
+    fn read_narrowband(slot: usize, frame: &str) -> (Scalar, Scalar) {
+        let mut obd = OBD::new();
+        let reply = format!("{frame}\r>");
+        let written = obd.attach_scripted_port(&[reply.as_bytes()]);
+        let pair = obd.read_oxygen_sensor(&OXYGEN_SLOTS[slot]);
+        let command = format!("ATZ\rATE0\rATL0\rATH1\rATSP0\r01{:02X}\r", 0x14 + slot);
+        assert_eq!(written(), command.as_bytes());
+        pair
+    }
+
+    #[test]
+    fn narrowband_preserves_header_like_octets_for_all_slots() {
+        for slot in 0..8 {
+            let frame = format!("7E8 04 41 {:02X} 7E 80", 0x14 + slot);
+            let (voltage, trim) = read_narrowband(slot, &frame);
+            assert_eq!((voltage.unit, voltage.value), (Unit::Volts, 0.63));
+            assert_eq!((trim.unit, trim.value), (Unit::Percent, 0.0));
+            assert_unavailable(read_narrowband((slot + 1) % 8, &frame), &frame);
+        }
+    }
+
+    #[test]
+    fn narrowband_requires_one_diagnostic_responder_and_correct_frame_length() {
+        for frame in [
+            "123 04 41 14 64 80",
+            "7E8 03 41 14 64 80",
+            "7E8 05 41 14 64 80",
+            "7E8 04 41 14 64 80\r7E9 04 41 14 00 FF",
+            "7E8 04 41 14 64 80\r7E9 03 7F 01 12",
+            "18 DA F1 10 04 41 14 64 80",
+        ] {
+            assert_unavailable(read_narrowband(0, frame), frame);
+        }
+    }
+
+    #[test]
+    fn narrowband_accepts_padded_can_and_preserves_unused_trim() {
+        let (voltage, trim) = read_narrowband(0, "18DAF110 04 41 14 64 FF AA AA AA");
+        assert_eq!((voltage.unit, voltage.value), (Unit::Volts, 0.5));
+        assert_eq!(trim.unit, Unit::NoData);
+    }
+
     fn read_wideband(slot: usize, frame: &str) -> (Scalar, Scalar) {
         let mut obd = OBD::new();
         let reply = format!("{frame}\r>");
         let written = obd.attach_scripted_port(&[reply.as_bytes()]);
-        let readings = obd.read_oxygen_sensor_abcd(&WIDEBAND[slot]);
+        let readings = obd.read_oxygen_sensor_abcd(&OXYGEN_SLOTS[slot]);
         let command = format!("ATZ\rATE0\rATL0\rATH1\rATSP0\r01{:02X}\r", 0x24 + slot);
         assert_eq!(written(), command.as_bytes());
         readings
@@ -416,8 +449,7 @@ mod oxygen_reading_tests {
         }
     }
 
-    #[test]
-    fn wideband_ordered_replay_keeps_fractional_samples_and_absences_separate() {
+    fn ordered_oxygen_replay() -> OBD {
         let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file!());
         let path = source
             .ancestors()
@@ -426,6 +458,25 @@ mod oxygen_reading_tests {
             .join("data/requests.json");
         let mut obd = OBD::new();
         obd.start_ordered_replay_from(&path).unwrap();
+        obd
+    }
+
+    #[test]
+    fn narrowband_ordered_replay_preserves_voltage_without_trim() {
+        let mut obd = ordered_oxygen_replay();
+        for expected in [0.015, 0.74, 0.21] {
+            assert_unavailable(obd.read_oxygen_sensor(&SensorNumber::Sensor1), "no data");
+            let (voltage, trim) = obd.read_oxygen_sensor(&SensorNumber::Sensor2);
+            assert_eq!((voltage.unit, voltage.value), (Unit::Volts, expected));
+            assert_eq!(trim.unit, Unit::NoData);
+        }
+        assert_unavailable(obd.read_oxygen_sensor(&SensorNumber::Sensor2), "exhausted");
+        assert!(!obd.is_connected());
+    }
+
+    #[test]
+    fn wideband_ordered_replay_keeps_fractional_samples_and_absences_separate() {
+        let mut obd = ordered_oxygen_replay();
         for (ab, cd) in [(32842u16, 27633u16), (32881, 27633), (32391, 26993)] {
             let (lambda, volts) = obd.read_oxygen_sensor_abcd(&SensorNumber::Sensor1);
             assert_eq!(
@@ -441,7 +492,7 @@ mod oxygen_reading_tests {
             obd.read_oxygen_sensor_abcd(&SensorNumber::Sensor1),
             "exhausted",
         );
-        for slot in &WIDEBAND[1..] {
+        for slot in &OXYGEN_SLOTS[1..] {
             assert_unavailable(obd.read_oxygen_sensor_abcd(slot), "no data");
         }
         assert!(!obd.is_connected());
