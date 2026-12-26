@@ -31,6 +31,15 @@ pub struct RecordedNrc {
     pub code: u8,
 }
 
+/// Only compact response addresses are unambiguous without a session probe.
+pub(super) fn recorded_can_frames(body: &str) -> Result<Vec<CanReply>, ReplayError> {
+    let frames = parse_elm_classic_can_reply(body).map_err(|_| ReplayError::InvalidResponse)?;
+    if !recorded_can_sources_valid(&frames) {
+        return Err(ReplayError::InvalidResponse);
+    }
+    Ok(frames)
+}
+
 impl<T> RecordedCanOutcome<T> {
     /// A valid NRC is evidence from one ECU. It must not short-circuit validation
     /// of any other payload in the same recorded transaction.
@@ -39,10 +48,7 @@ impl<T> RecordedCanOutcome<T> {
         decode: impl Fn(CanReply) -> Result<T, E>,
         nrc: impl Fn(E) -> Option<u8>,
     ) -> Result<Self, ReplayError> {
-        let frames = parse_elm_classic_can_reply(body).map_err(|_| ReplayError::InvalidResponse)?;
-        if !recorded_can_sources_valid(&frames) {
-            return Err(ReplayError::InvalidResponse);
-        }
+        let frames = recorded_can_frames(body)?;
         let mut replies = Vec::with_capacity(frames.len());
         let mut negatives = Vec::new();
         for frame in frames {

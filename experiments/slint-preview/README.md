@@ -53,6 +53,8 @@ An entry with only negative or pending replies supplies no DTC count or
 readiness observation. No missing ECU is inferred.
 
 Only compact CAN response addresses of one width are accepted in each entry.
+The same address check applies to recorded VIN and Mode 01 sensor responses.
+A single unframed Mode 01 measurement remains unattributed.
 If any payload, source or service is invalid, the whole entry is rejected.
 The next explicit read advances to the following entry for that request.
 Reading a recording neither queries the vehicle nor updates a live session.

@@ -1178,6 +1178,76 @@ mod tests {
     }
 
     #[test]
+    fn recorded_mode01_sources_reject_mixed_widths_and_wrong_addresses_before_projection() {
+        use crate::{isotp::CanId::Standard, live_data::LivePid::EngineSpeed};
+        let (root, mut core) = fixture(json!([
+            {"request":"010C","request_type":"PIDCommand","response":"7E8 04 41 0C 00 04\r18DAF110 03 7F 01 22"},
+            {"request":"010C","request_type":"PIDCommand","response":"7E7 04 41 0C 00 00"},
+            {"request":"010C","request_type":"PIDCommand","response":"18DA10F1 03 7F 01 78"},
+            {"request":"010C","request_type":"PIDCommand","response":"7E8 04 41 0C 00 00\r7EF 03 7F 01 22"},
+            {"request":"010C","request_type":"PIDCommand","response":"41 0C 00 04"}
+        ]));
+        core.start_ordered_replay_from(&root.join("requests.json"))
+            .unwrap();
+        for entry in 1..=3 {
+            let result = core.next_ordered_live_read(EngineSpeed);
+            assert!(
+                matches!(result, Err(ReplayError::InvalidResponse)),
+                "entry {entry}: {result:?}"
+            );
+        }
+        let RecordedLiveOutcome::Replies(rows) =
+            core.next_ordered_live_read(EngineSpeed).unwrap().outcome
+        else {
+            panic!("missing ECU evidence")
+        };
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].source, Some(Standard(0x7E8)));
+        assert_eq!(rows[1].source, Some(Standard(0x7EF)));
+        assert!(
+            matches!(&rows[0].value,RecordedLiveValue::Measurement(scalar) if scalar.value==0.0)
+        );
+        assert!(matches!(
+            rows[1].value,
+            RecordedLiveValue::Negative { code: 0x22 }
+        ));
+        let RecordedLiveOutcome::Replies(rows) =
+            core.next_ordered_live_read(EngineSpeed).unwrap().outcome
+        else {
+            panic!("missing headerless evidence")
+        };
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].source, None);
+        assert!(
+            matches!(&rows[0].value,RecordedLiveValue::Measurement(scalar) if scalar.value==1.0)
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recorded_mode01_sources_also_guard_fuel_and_torque_compatibility_reads() {
+        let (root, mut core) = replay_fixture(json!([
+            {"request":"0106","response":"7E0 03 41 06 80"},
+            {"request":"0163","response":"18DA11F1 04 41 63 00 04"},
+            {"request":"0106","response":"7E8 03 41 06 80"},
+            {"request":"0163","response":"18DAF111 04 41 63 00 04"}
+        ]));
+        for request in [b"0106", b"0163"] {
+            let rejected = core.query(Command::new_pid(request));
+            assert_eq!(rejected.replay_error(), Some(ReplayError::InvalidResponse));
+            assert_eq!(rejected.get_payload(), None);
+            assert!(rejected.responding_ecus.is_empty());
+        }
+        let fuel = core.query(Command::new_pid(b"0106"));
+        assert_eq!(fuel.responding_ecus, ["7E8"]);
+        assert_eq!(fuel.checked_pid_data::<1>(&[0x41, 0x06]), Ok([0x80]));
+        let torque = core.query(Command::new_pid(b"0163"));
+        assert_eq!(torque.responding_ecus, ["18DAF111"]);
+        assert_eq!(torque.checked_pid_data::<2>(&[0x41, 0x63]), Ok([0, 4]));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn mixed_recorded_dtcs_preserve_valid_codes_zero_and_each_nrc_per_service() {
         use crate::{dtc_transaction::DtcService::*, isotp::CanId::Standard};
         let (root, mut core) = fixture(json!([
