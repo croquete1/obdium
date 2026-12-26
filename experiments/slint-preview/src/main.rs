@@ -4146,7 +4146,7 @@ fn scan_measurement_label(ui: &PreviewWindow, name: &str, source: &str) -> Strin
     }
 }
 
-fn render_vehicle_scan(
+fn render_vehicle_scan_rows(
     ui: &PreviewWindow,
     scan: &VehicleScan,
     package: Option<&OemPackage>,
@@ -4234,9 +4234,6 @@ fn render_vehicle_scan(
         ScanState::Interrupted => VehicleScanStatus::Interrupted,
         ScanState::TimedOut => VehicleScanStatus::TimedOut,
     });
-    let age = report.updated_at.map(|at| at.elapsed().as_secs());
-    ui.set_vehicle_scan_age_present(age.is_some());
-    ui.set_vehicle_scan_age_value(age.unwrap_or_default().to_string().into());
     ui.set_vehicle_scan_rows(ModelRc::new(VecModel::from(rows.into_rows())));
 }
 
@@ -5706,6 +5703,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let worker = Rc::new(RefCell::new(Some(worker)));
     ui.set_demo_available(true);
     let vehicle_scan = Rc::new(RefCell::new(VehicleScan::default()));
+    let scan_refresh = Rc::new(native_ages::ScanRefresh::default());
     let native_session = Rc::new(RefCell::new(DiagnosticSession::new_with_runtime_paths(
         runtime_paths.clone(),
     )));
@@ -5727,6 +5725,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let callback_active_language = Rc::clone(&active_language);
     let callback_preferences_store = Rc::clone(&preferences_store);
     let callback_session = Rc::clone(&native_session);
+    let callback_scan_refresh = Rc::clone(&scan_refresh);
     ui.on_select_language(move |index| {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -5737,7 +5736,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         match apply_ui_language(&ui, language) {
             Ok(()) => {
-                callback_active_language.set(language);
+                if callback_active_language.replace(language) != language {
+                    callback_scan_refresh.invalidate();
+                }
                 refresh_demo_sensor_names(&ui, &language_choices);
                 let supported = callback_session
                     .borrow()
@@ -6237,6 +6238,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let oem_package = Rc::new(RefCell::new(None::<OemPackage>));
     let callback_package = Rc::clone(&oem_package);
     let weak = ui.as_weak();
+    let callback_scan_refresh = Rc::clone(&scan_refresh);
     ui.on_apply_oem_profiles(move || {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -6262,6 +6264,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let report = oem_profiles::evaluate(&package, &entries);
         // The same profiles identify the ECUs of a connected vehicle.
         *callback_package.borrow_mut() = Some(package);
+        callback_scan_refresh.invalidate();
         match report {
             Ok(report) => {
                 render_oem_report(&ui, OemStatus::Evaluated, Some(&report));
@@ -6792,6 +6795,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let weak = ui.as_weak();
     let callback_cache_path = cache_path.clone();
     let callback_cache_rows = Rc::clone(&cache_rows);
+    let callback_scan_refresh = Rc::clone(&scan_refresh);
     ui.on_forget_capabilities(move || {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -6799,6 +6803,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let status = match CapabilityCache::default().save(&callback_cache_path) {
             Ok(()) => {
                 callback_cache_rows.borrow_mut().clear();
+                callback_scan_refresh.invalidate();
                 ForgetStatus::Forgotten
             }
             Err(_) => ForgetStatus::Failed,
@@ -6840,7 +6845,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let timer_replay = Rc::clone(&replay_worker);
     let polling_catalogue = catalogue.clone();
     let mut last_age_refresh = Instant::now();
-    let mut last_scan_refresh = last_age_refresh;
     timer.start(TimerMode::Repeated, Duration::from_millis(50), move || {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -6970,8 +6974,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             *cache_rows.borrow_mut() =
                 remember_capabilities(&vehicle_scan.borrow(), package, &cache_path);
         }
-        let scan_age_due = vehicle_scan.borrow().report().updated_at.is_some()
-            && now.saturating_duration_since(last_scan_refresh) >= Duration::from_secs(1);
         let units_changed = timer_unit_preferences.take_changed();
         if units_changed
             && ui.get_recording_replay_available()
@@ -6984,18 +6986,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ui.set_recorded_history(replay.trends.display(pid, timer_unit_preferences.get()));
             }
         }
-        if scan_advanced
-            || scan_age_due
-            || (units_changed && vehicle_scan.borrow().report().updated_at.is_some())
+        if units_changed {
+            scan_refresh.invalidate();
+        }
         {
-            render_vehicle_scan(
-                &ui,
-                &vehicle_scan.borrow(),
-                oem_package.borrow().as_ref().or(built_in_package.as_ref()),
-                &cache_rows.borrow(),
-                timer_unit_preferences.get(),
-            );
-            last_scan_refresh = now;
+            let scan = vehicle_scan.borrow();
+            scan_refresh.tick(&ui, scan.report().updated_at, now, scan_advanced, || {
+                render_vehicle_scan_rows(
+                    &ui,
+                    &scan,
+                    oem_package.borrow().as_ref().or(built_in_package.as_ref()),
+                    &cache_rows.borrow(),
+                    timer_unit_preferences.get(),
+                );
+            });
         }
         let session = timer_native.borrow();
         native_ages::tick(

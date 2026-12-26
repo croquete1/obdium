@@ -3,6 +3,7 @@ use super::{
     console, diagnostic_view::LiveChartSeries, DiagnosticSession, LiveTrend, PreviewWindow,
 };
 use slint::{Model, ModelRc, ModelTracker, SharedString, VecModel};
+use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 pub(super) fn tick(
@@ -44,10 +45,17 @@ struct Age {
 
 impl Age {
     fn from_observation(at: Option<Instant>, now: Instant) -> Self {
-        let Some(at) = at else {
+        Self::from_seconds(Self::seconds(at, now))
+    }
+
+    fn seconds(at: Option<Instant>, now: Instant) -> Option<u64> {
+        at.map(|stamp| now.saturating_duration_since(stamp).as_secs())
+    }
+
+    fn from_seconds(seconds: Option<u64>) -> Self {
+        let Some(seconds) = seconds else {
             return Self::default();
         };
-        let seconds = now.saturating_duration_since(at).as_secs();
         Self {
             present: true,
             value: seconds.to_string().into(),
@@ -160,4 +168,39 @@ pub(super) fn trends(series: Vec<LiveChartSeries>) -> ModelRc<LiveTrend> {
         rows: VecModel::from(rows),
         observed_at,
     })
+}
+
+/// The vehicle report has its own clock. Profile and display changes can
+/// invalidate it even when the diagnostic worker has no new result.
+#[derive(Default)]
+pub(super) struct ScanRefresh {
+    displayed_seconds: Cell<Option<u64>>,
+    invalidated: Cell<bool>,
+}
+
+impl ScanRefresh {
+    pub(super) fn invalidate(&self) {
+        self.invalidated.set(true);
+    }
+
+    pub(super) fn tick(
+        &self,
+        ui: &PreviewWindow,
+        observed_at: Option<Instant>,
+        now: Instant,
+        advanced: bool,
+        render: impl FnOnce(),
+    ) {
+        let invalidated = self.invalidated.replace(false);
+        let seconds = Age::seconds(observed_at, now);
+        if advanced || (invalidated && observed_at.is_some()) {
+            render();
+        } else if seconds == self.displayed_seconds.get() {
+            return;
+        }
+        let age = Age::from_seconds(seconds);
+        ui.set_vehicle_scan_age_present(age.present);
+        ui.set_vehicle_scan_age_value(age.value);
+        self.displayed_seconds.set(seconds);
+    }
 }

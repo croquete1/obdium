@@ -1,3 +1,5 @@
+mod scan;
+
 use super::*;
 use obdium::pid_support::EcuSource;
 use slint::platform::{software_renderer::MinimalSoftwareWindow, Platform, WindowAdapter};
@@ -90,10 +92,14 @@ fn observations(
     }
 }
 
+fn headless_window() -> PreviewWindow {
+    slint::platform::set_platform(Box::new(Headless)).unwrap();
+    PreviewWindow::new().unwrap()
+}
+
 #[test]
 fn age_ticks_keep_models_and_advance_independent_ecu_clocks() {
-    slint::platform::set_platform(Box::new(Headless)).unwrap();
-    let ui = PreviewWindow::new().unwrap();
+    let ui = headless_window();
     apply_ui_language(&ui, UiLanguage::PortuguesePortugal).unwrap();
     check_other_responses(&ui);
     let (mut session, state, target) = new_failure_session();
