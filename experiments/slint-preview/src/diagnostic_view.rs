@@ -1933,6 +1933,78 @@ mod tests {
     }
 
     #[test]
+    fn live_chart_matches_the_shared_legacy_parity_trace() {
+        use std::time::Duration;
+
+        const TRACE: &str =
+            include_str!("../../../scripts/benchmarks/fixtures/live-chart-parity.csv");
+        let start = std::time::Instant::now();
+        let mut history = LiveHistory::default();
+        for (index, line) in TRACE.lines().skip(1).enumerate() {
+            let fields: Vec<_> = line.split(',').collect();
+            assert_eq!(fields.len(), 6);
+            assert_eq!(
+                fields[0].parse::<usize>().expect("valid sequence"),
+                index + 1
+            );
+            let elapsed_ms = fields[1].parse::<u64>().expect("valid elapsed time");
+            let source = match fields[2] {
+                "7E8" => EcuSource::Can11(0x7E8),
+                other => panic!("unsupported synthetic ECU {other}"),
+            };
+            let now = start + Duration::from_millis(elapsed_ms);
+            let read = match fields[3] {
+                "observed" => {
+                    assert_eq!(fields[5], "RPM");
+                    LiveRead {
+                        pid: LivePid::EngineSpeed,
+                        readings: vec![EcuLiveReading {
+                            source,
+                            value: Scalar::new(
+                                fields[4].parse::<f32>().expect("valid RPM sample"),
+                                Unit::RPM,
+                                None,
+                            ),
+                            payload: Vec::new(),
+                        }],
+                        missing_sources: Vec::new(),
+                    }
+                }
+                "no-data" => {
+                    assert_eq!(fields[4], "");
+                    assert_eq!(fields[5], "NO DATA");
+                    LiveRead {
+                        pid: LivePid::EngineSpeed,
+                        readings: Vec::new(),
+                        missing_sources: vec![source],
+                    }
+                }
+                other => panic!("unsupported synthetic result {other}"),
+            };
+            history.record(&read, now);
+        }
+
+        let chart = observed_live_chart(
+            &history,
+            Some(LivePid::EngineSpeed),
+            start + Duration::from_secs(9),
+            UnitPreferences::default(),
+        );
+        let [series] = chart.series.as_slice() else {
+            panic!("expected one series from the shared trace");
+        };
+        assert_eq!(series.source, "CAN 7E8");
+        assert_eq!(series.sample_count, "7");
+        assert_eq!(series.gap_count, 2);
+        assert!(!series.ends_in_gap);
+        assert_eq!(series.minimum, "0.0");
+        assert_eq!(series.maximum, "1500.0");
+        assert_eq!(series.latest, "1000.0");
+        assert_eq!(series.unit, "RPM");
+        assert_eq!(series.commands.matches("M ").count(), 3);
+    }
+
+    #[test]
     fn live_chart_keeps_ecus_separate_and_labels_zero_and_age() {
         let start = std::time::Instant::now();
         let mut history = LiveHistory::default();

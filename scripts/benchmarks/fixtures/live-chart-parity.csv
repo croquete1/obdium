@@ -1,0 +1,10 @@
+sequence,elapsed_ms,source,status,value,unit
+1,1000,7E8,observed,0,RPM
+2,2000,7E8,observed,750,RPM
+3,3000,7E8,no-data,,NO DATA
+4,4000,7E8,observed,1000,RPM
+5,5000,7E8,observed,1250,RPM
+6,6000,7E8,observed,500,RPM
+7,7000,7E8,no-data,,NO DATA
+8,8000,7E8,observed,1500,RPM
+9,9000,7E8,observed,1000,RPM
