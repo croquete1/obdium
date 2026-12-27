@@ -119,6 +119,9 @@ class TrackedOutputTests(unittest.TestCase):
             "scripts/dependencies/inventory_f22_licenses.py",
             "scripts/tests/test_inventory_f22_licenses.py",
             "scripts/tests/slint_atspi_smoke.py",
+            "scripts/tests/slint_windows_choices.ps1",
+            "scripts/benchmarks/windows_process.ps1",
+            "scripts/benchmarks/windows_settings.ps1",
         }
         for event in ("pull_request", "push"):
             with self.subTest(event=event):
