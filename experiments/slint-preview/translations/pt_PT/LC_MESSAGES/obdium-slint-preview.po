@@ -3428,8 +3428,8 @@ msgstr "Circuito do sensor A de recirculação dos gases de escape"
 msgid "Exhaust gas recirculation sensor B circuit"
 msgstr "Circuito do sensor B de recirculação dos gases de escape"
 
-msgid "Catalytic converter system efficiency below the required threshold"
-msgstr "Eficiência do sistema catalisador abaixo do limiar previsto"
+msgid "The reference reports catalyst-system efficiency below threshold for the indicated bank; it does not identify the cause or confirm a failed catalyst."
+msgstr "A referência indica eficiência do sistema catalítico abaixo do limiar no banco indicado; não identifica a causa nem confirma uma avaria no catalisador."
 
 msgid "Warm-up catalyst efficiency below the required threshold"
 msgstr "Eficiência do catalisador de aquecimento abaixo do limiar previsto"
