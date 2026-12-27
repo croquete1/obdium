@@ -26,7 +26,7 @@ Only the classic two-byte P0, P2, B0, C0 and U0 ranges are eligible. The lookup 
 
 The English text comes from the existing offline resource and is labelled in both UI languages. The revision is the first 12 hexadecimal characters of its verified SHA-256. A changed, unverifiable or unavailable resource produces a separate error. When changing the catalogue, review provenance and redistribution rights before updating the file and row fingerprints. No external catalogue is downloaded.
 
-In Portuguese (Portugal), a short OBDium note supplements 95 reviewed P0
+In Portuguese (Portugal), a short OBDium note supplements 123 reviewed P0
 entries. The original, its language and its revision stay visible. A note
 only appears after the verified lookup succeeds. It describes the reported
 condition and cannot identify a faulty component, a cause or a repair.
