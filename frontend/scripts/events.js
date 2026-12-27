@@ -186,7 +186,6 @@ listen("connection-status", async (event) => {
     clearDtcDisplay();
     clearPidCatalog();
     const generation = ++connectionGeneration;
-    resumeGraphTracking();
 
     // Features only accessible in real mode
     if (serialPort !== "DEMO MODE") {
@@ -273,6 +272,7 @@ listen("update-pids", (event) => {
   if (!window.connected || sessionId === null || event?.payload?.sessionId !== sessionId) return;
   const pids = readPidCatalog(event.payload);
   if (!pids) {
+    stopGraphTracking();
     clearPidCatalog();
     return;
   }
@@ -280,6 +280,7 @@ listen("update-pids", (event) => {
   // Completion and refresh can deliver the same validated snapshot.
   const signature = JSON.stringify(pids);
   if (signature === lastPidCatalogSignature) return;
+  if (lastPidCatalogSignature !== null) stopGraphTracking();
   clearPidCatalog();
   const pidList = document.getElementById("pid-list");
   for (const pidInfo of pids) {
@@ -332,7 +333,17 @@ listen("update-pids", (event) => {
     pidList.appendChild(pidGroup);
 
     listenExpandPID(pidGroup);
+  }
 
+  // Graph samples identify signals by name only. An ambiguous name cannot be routed.
+  const signals = new Map();
+  for (const row of pids) {
+    const key = row.pidName.trim().toUpperCase();
+    signals.set(key, signals.has(key) ? null : row);
+  }
+  const graphable = [...signals.values()].filter(row =>
+    row?.hasSupport && (row.unit.trim() || row.formula.trim()));
+  for (const pidInfo of graphable) {
     addGraphDropdownOption(
       pidInfo.pid,
       pidInfo.pidName,
@@ -341,6 +352,7 @@ listen("update-pids", (event) => {
     );
   }
 
+  resumeGraphTracking(graphable);
   const available = event.payload.failure === undefined;
   document.getElementById("pid-list-header").textContent = available
     ? "VIEW PIDS (" + pids.length + ")" : "VIEW PIDS (SUPPORT UNAVAILABLE)";

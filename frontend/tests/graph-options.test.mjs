@@ -51,8 +51,8 @@ test("graph menus keep both signals of a PID across repeated catalog deliveries"
     }
   }
   assert.deepEqual(selections, [
-    ["chart1", ratio, "ratio"], ["chart1", voltage, "V"],
-    ["chart2", ratio, "ratio"], ["chart2", voltage, "V"],
+    ["chart1", ratio, "ratio", "24"], ["chart1", voltage, "V", "24"],
+    ["chart2", ratio, "ratio", "24"], ["chart2", voltage, "V", "24"],
   ]);
 
   const events = readFileSync(new URL("../scripts/events.js", import.meta.url), "utf8");
@@ -73,6 +73,6 @@ test("graph menus keep both signals of a PID across repeated catalog deliveries"
     const unit = cycle % 2 ? "V" : "mV";
     await context.addGraphDropdownOption("24", voltage, unit, "A");
     menus.get("chart2-menu").children[0].select();
-    assert.deepEqual(selections.at(-1), ["chart2", voltage, unit]);
+    assert.deepEqual(selections.at(-1), ["chart2", voltage, unit, "24"]);
   }
 });

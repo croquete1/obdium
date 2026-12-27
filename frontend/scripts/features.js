@@ -160,7 +160,7 @@ export async function addGraphDropdownOption(pid, name, unit, equation) {
     // track click of dropdown menu
     pidOption.addEventListener("click", () => {
       // switch graph metrics
-      trackGraph(graphId, name, unit);
+      trackGraph(graphId, name, unit, pid);
     });
   }
 }
@@ -194,16 +194,17 @@ export function stopGraphTracking() {
   }
 }
 
-export function resumeGraphTracking() {
-  for (const [graphId, { name, unit }] of graphSelections) {
-    void trackGraph(graphId, name, unit);
+export function resumeGraphTracking(catalog) {
+  for (const [graphId, { name, pid }] of graphSelections) {
+    const matches = catalog.filter(row => row.pid === pid && row.pidName === name);
+    if (matches.length === 1) void trackGraph(graphId, name, matches[0].unit, pid);
   }
 }
 
-export async function trackGraph(graphId, name, unit) {
+export async function trackGraph(graphId, name, unit, pid) {
   if (typeof Chart === "undefined" || window.graphsAvailable === false) return;
   if (window.charts && !Object.hasOwn(window.charts, graphId)) return;
-  graphSelections.set(graphId, { name, unit });
+  graphSelections.set(graphId, { name, pid });
   const ticket = activeTrackers.begin(graphId);
   const sessionId = dtcSession.activeSessionId();
   const isCurrent = () => ticket.isCurrent() && window.connected && sessionId !== null &&

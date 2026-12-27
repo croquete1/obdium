@@ -359,7 +359,7 @@ test("disconnect clears every selected chart and dataset after releasing tracker
       "\nthis.trackGraph = trackGraph; this.stopGraphTracking = stopGraphTracking; this.graphSelections = graphSelections;",
     context,
   );
-  await context.trackGraph("first", "RPM", "RPM");
+  await context.trackGraph("first", "RPM", "RPM", "0C");
   await context.trackGraph("missing", "RPM", "RPM");
   await context.trackGraph("second", "RPM", "RPM");
   for (const chart of charts.values()) {
@@ -378,12 +378,20 @@ test("disconnect clears every selected chart and dataset after releasing tracker
     }
   }
   assert.deepEqual(Array.from(context.graphSelections.keys()), ["first", "missing", "second"]);
+  const signal = { pid: "0C", pidName: "RPM", unit: "rpm" };
+  for (const catalog of [[], [{ ...signal, pid: "0D" }], [signal, signal]]) {
+    context.resumeGraphTracking(catalog);
+    assert.equal(redraws.length, 2);
+  }
+  context.resumeGraphTracking([{ ...signal, unit: "rev/min" }]);
+  assert.equal(redraws.length, 3);
+  assert.equal(charts.get("first").options.scales.y.title.text, "REV/MIN");
 });
 
 test("a chart redraw failure cannot interrupt disconnect cleanup", () => {
   const source = readFileSync(new URL("../scripts/features.js", import.meta.url), "utf8");
   const start = source.indexOf("export function stopGraphTracking()");
-  const end = source.indexOf("export function resumeGraphTracking()", start);
+  const end = source.indexOf("export function resumeGraphTracking(", start);
   assert.ok(start >= 0 && end > start);
   const order = [];
   const errors = [];

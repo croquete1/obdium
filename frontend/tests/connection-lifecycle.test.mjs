@@ -772,6 +772,7 @@ test("actual PID catalog listener deduplicates valid snapshots, rejects malforme
   };
   const window = { connected: true };
   const graphOptions = [];
+  const resumed = [];
   const notifications = [];
   let handler;
   const dtcSession = createDtcSessionGuard();
@@ -800,6 +801,7 @@ test("actual PID catalog listener deduplicates valid snapshots, rejects malforme
       },
     },
     listenExpandPID() {}, addNotification: (...args) => notifications.push(args),
+    stopGraphTracking() {}, resumeGraphTracking: rows => resumed.push(rows),
     addGraphDropdownOption: (...args) => graphOptions.push(args),
   };
   runInNewContext(source.slice(helperStart, helperEnd) + "\n" +
@@ -818,6 +820,7 @@ test("actual PID catalog listener deduplicates valid snapshots, rejects malforme
   assert.equal(header.textContent, "VIEW PIDS (1)");
   assert.equal(graphOptions.length, 1);
   assert.equal(notifications.length, 1);
+  assert.equal(resumed.at(-1)[0].pid, "0C");
   const firstRow = rows[1];
   for (const id of ["1", 2, "02", null]) {
     receive([], id);
@@ -835,11 +838,13 @@ test("actual PID catalog listener deduplicates valid snapshots, rejects malforme
   assert.equal(rows[1].querySelector(".name").textContent, "[UNSUPPORTED]  " + entry.pidName.toUpperCase());
   assert.equal(rows[1].querySelector(".pid-sources").textContent, "CAN11 7E8 UNSUPPORTED");
   assert.equal(notifications.length, 2);
-  assert.equal(graphOptions.length, 2);
+  assert.equal(graphOptions.length, 1);
+  assert.equal(resumed.at(-1).length, 0);
   receive([entry, { ...entry, supported: "true" }]);
   assert.deepEqual(rows, [custom]);
   assert.equal(header.textContent, "VIEW PIDS (UNAVAILABLE)");
-  assert.equal(graphOptions.length, 2);
+  assert.equal(graphOptions.length, 1);
+  assert.equal(resumed.at(-1).length, 0);
   assert.equal(notifications.length, 2);
   receive([{ ...entry, supported: false }]);
   assert.equal(notifications.length, 3);
@@ -853,16 +858,21 @@ test("actual PID catalog listener deduplicates valid snapshots, rejects malforme
   receive([entry]);
   assert.deepEqual(rows, [custom]);
   assert.equal(header.textContent, "VIEW PIDS (UNAVAILABLE)");
-  assert.equal(graphOptions.length, 4);
+  assert.equal(graphOptions.length, 1);
   assert.equal(notifications.length, 4);
   window.connected = true;
   receive([{ ...entry, supported: false }]);
-  assert.equal(graphOptions.length, 5);
+  assert.equal(graphOptions.length, 1);
   assert.equal(notifications.length, 5);
   receive([entry], "2", { report: undefined, failure: "timeout" });
   assert.equal(rows[1].querySelector(".name").textContent, "[UNKNOWN]  " + entry.pidName.toUpperCase());
   assert.equal(header.textContent, "VIEW PIDS (SUPPORT UNAVAILABLE)");
   assert.equal(rows[1].querySelector(".pid-sources").textContent, "TIMEOUT");
+  assert.equal(resumed.at(-1).length, 0);
+  receive([entry, { ...entry, pid: "0D", pidName: " " + entry.pidName.toUpperCase() }]);
+  assert.equal(rows.length, 3);
+  assert.equal(resumed.at(-1).length, 0);
+  assert.equal(graphOptions.length, 1);
   const report = {
     reportedProtocol: 6, continuationPending: false, ecus: [
       { source: { kind: "can11", identifier: 0x7E8 }, pids: [{ pid: 12, support: "reported_supported" }] },
@@ -872,6 +882,7 @@ test("actual PID catalog listener deduplicates valid snapshots, rejects malforme
   receive([entry], "2", { report });
   assert.match(rows[1].querySelector(".name").textContent, /^\[MIXED\]/);
   assert.equal(rows[1].querySelector(".pid-sources").textContent, "CAN11 7E8 SUPPORTED · CAN11 7E9 UNSUPPORTED");
+  assert.equal(resumed.at(-1).length, 1);
   const mixed = rows[1];
   report.ecus[1].source.identifier = 0x7EA;
   receive([entry], "2", { report });
