@@ -146,7 +146,10 @@ class SlintResultPresentationTests(unittest.TestCase):
 
     def test_chart_is_bounded_and_preserves_summary(self):
         self.assertIn("height: root.explicit-height > 0px", self.theme)
-        self.assertIn(": min(root.compact ? 176px : 220px, max(144px, self.width * 0.4));", self.theme)
+        self.assertIn(
+            ": min(root.compact ? 176px : 220px, max(144px, self.width * 0.4));",
+            self.theme,
+        )
         self.assertIn("in property <bool> compact: false;", self.theme)
         self.assertIn("text: root.live-trend-summary(trend);", self.ui)
         self.assertIn('text: @tr("Oldest");', self.ui)
