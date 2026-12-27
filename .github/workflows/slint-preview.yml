@@ -21,6 +21,9 @@ on:
       - 'scripts/check-native-deps.sh'
       - 'scripts/tests/test-native-deps.sh'
       - 'scripts/tests/slint_atspi_smoke.py'
+      - 'scripts/tests/slint_windows_choices.ps1'
+      - 'scripts/benchmarks/windows_process.ps1'
+      - 'scripts/benchmarks/windows_settings.ps1'
       - 'scripts/tests/slint_wayland_smoke.py'
       - 'scripts/tests/test_slint_wayland_smoke.py'
       - 'backend/Cargo.*'
@@ -54,6 +57,9 @@ on:
       - 'scripts/dependencies/inventory_f22_licenses.py'
       - 'scripts/tests/test_inventory_f22_licenses.py'
       - 'scripts/tests/slint_atspi_smoke.py'
+      - 'scripts/tests/slint_windows_choices.ps1'
+      - 'scripts/benchmarks/windows_process.ps1'
+      - 'scripts/benchmarks/windows_settings.ps1'
       - 'scripts/tests/slint_wayland_smoke.py'
       - 'scripts/tests/test_slint_wayland_smoke.py'
       - 'scripts/capture_slint_visual_evidence.py'
@@ -256,6 +262,11 @@ jobs:
           if ($smoke.ExitCode -ne 0) {
             throw "Windows native window smoke failed with exit code $($smoke.ExitCode)"
           }
+      - name: Verify native choices with Windows UI Automation
+        if: runner.os == 'Windows'
+        timeout-minutes: 2
+        shell: pwsh
+        run: ../../scripts/tests/slint_windows_choices.ps1 -Executable ./target/release/obdium-slint-preview.exe
       - name: Smoke test Linux AT-SPI tree
         if: runner.os == 'Linux'
         shell: bash
