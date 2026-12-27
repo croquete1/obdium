@@ -791,9 +791,11 @@ impl OBD {
         if !pid.requires_verified_ecu_scale() {
             return self.next_ordered_live_read(pid);
         }
+        self.ensure_replay_snapshot();
         let snapshot = match &mut self.replay_snapshot {
             ReplaySnapshotState::Loaded(snapshot) => snapshot,
-            _ => return Err(ReplayError::ReplayNotActive),
+            ReplaySnapshotState::Failed(error) => return Err(*error),
+            ReplaySnapshotState::Unloaded => return Err(ReplayError::InvalidRecording),
         };
         let next = snapshot
             .next_configured_live_by_pid
