@@ -26,7 +26,7 @@ Only the classic two-byte P0, P2, B0, C0 and U0 ranges are eligible. The lookup 
 
 The English text comes from the existing offline resource and is labelled in both UI languages. The revision is the first 12 hexadecimal characters of its verified SHA-256. A changed, unverifiable or unavailable resource produces a separate error. When changing the catalogue, review provenance and redistribution rights before updating the file and row fingerprints. No external catalogue is downloaded.
 
-In Portuguese (Portugal), a short OBDium note supplements 91 reviewed P0
+In Portuguese (Portugal), a short OBDium note supplements 123 reviewed P0
 entries. The original, its language and its revision stay visible. A note
 only appears after the verified lookup succeeds. It describes the reported
 condition and cannot identify a faulty component, a cause or a repair.
@@ -37,6 +37,11 @@ and checked individual examples for
 [P0128](https://static.nhtsa.gov/odi/tsbs/2020/MC-10180322-9999.pdf#page=1),
 [P0310](https://static.nhtsa.gov/odi/tsbs/2013/SB-10062087-2280.pdf#page=2)
 and [P0456](https://static.nhtsa.gov/odi/tsbs/2015/SB-10105447-2532.pdf#page=1).
+Catalyst notes for P0421, P0422, P0431 and P0432 follow the generic labels in
+the [TCEQ June 2024 report, Table B-2](https://www.tceq.texas.gov/downloads/air-quality/mobile-source/2024-im-program-eval.pdf#page=152).
+The table gives warm-up versus main-catalyst categories; it does not establish
+vehicle-specific bank, cause or repair information.
+See the [English evidence report](../../docs/progress/2026-12-27-slint-dtc-catalyst-notes.en.md) and its [PT-PT version](../../docs/progress/2026-12-27-slint-dtc-catalyst-notes.pt-PT.md).
 These examples establish neither applicability to another vehicle nor rights
 to redistribute a catalogue. Keep bank, cylinder and sensor identifiers
 within the scope of the installed entry. Review the notes again if that
