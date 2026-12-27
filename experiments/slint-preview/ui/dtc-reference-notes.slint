@@ -34,6 +34,34 @@ export global DtcReferenceNotes {
             if (code == "P0123") { return @tr("{} · High signal", pedal); }
             if (code == "P0124") { return @tr("{} · Intermittent signal", pedal); }
             if (code == "P0128") { return @tr("Coolant temperature below the thermostat setting"); }
+            let oxygen_b1s1 = @tr("Oxygen sensor circuit · bank {} · sensor {}", 1, 1);
+            if (code == "P0130") { return oxygen_b1s1; }
+            if (code == "P0131") { return @tr("{} · Low signal", oxygen_b1s1); }
+            if (code == "P0132") { return @tr("{} · High signal", oxygen_b1s1); }
+            if (code == "P0133") { return @tr("{} · Slow response", oxygen_b1s1); }
+            if (code == "P0134") { return @tr("{} · No activity detected", oxygen_b1s1); }
+            if (code == "P0135") { return @tr("{} · Heater circuit", oxygen_b1s1); }
+            let oxygen_b1s2 = @tr("Oxygen sensor circuit · bank {} · sensor {}", 1, 2);
+            if (code == "P0136") { return oxygen_b1s2; }
+            if (code == "P0137") { return @tr("{} · Low signal", oxygen_b1s2); }
+            if (code == "P0138") { return @tr("{} · High signal", oxygen_b1s2); }
+            if (code == "P0139") { return @tr("{} · Slow response", oxygen_b1s2); }
+            if (code == "P0140") { return @tr("{} · No activity detected", oxygen_b1s2); }
+            if (code == "P0141") { return @tr("{} · Heater circuit", oxygen_b1s2); }
+            let oxygen_b2s1 = @tr("Oxygen sensor circuit · bank {} · sensor {}", 2, 1);
+            if (code == "P0150") { return oxygen_b2s1; }
+            if (code == "P0151") { return @tr("{} · Low signal", oxygen_b2s1); }
+            if (code == "P0152") { return @tr("{} · High signal", oxygen_b2s1); }
+            if (code == "P0153") { return @tr("{} · Slow response", oxygen_b2s1); }
+            if (code == "P0154") { return @tr("{} · No activity detected", oxygen_b2s1); }
+            if (code == "P0155") { return @tr("{} · Heater circuit", oxygen_b2s1); }
+            let oxygen_b2s2 = @tr("Oxygen sensor circuit · bank {} · sensor {}", 2, 2);
+            if (code == "P0156") { return oxygen_b2s2; }
+            if (code == "P0157") { return @tr("{} · Low signal", oxygen_b2s2); }
+            if (code == "P0158") { return @tr("{} · High signal", oxygen_b2s2); }
+            if (code == "P0159") { return @tr("{} · Slow response", oxygen_b2s2); }
+            if (code == "P0160") { return @tr("{} · No activity detected", oxygen_b2s2); }
+            if (code == "P0161") { return @tr("{} · Heater circuit", oxygen_b2s2); }
             if (code == "P0170" || code == "P0173") { return @tr("Fuel delivery correction"); }
             if (code == "P0171" || code == "P0174") { return @tr("Air and fuel mixture too lean"); }
             if (code == "P0172" || code == "P0175") { return @tr("Air and fuel mixture too rich"); }

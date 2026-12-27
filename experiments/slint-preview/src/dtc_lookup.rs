@@ -212,6 +212,11 @@ pub(super) fn verify_window(
         ("P0312", DtcLookupStatus::Found, source),
         ("P0102", DtcLookupStatus::Found, source),
         ("P0103", DtcLookupStatus::Found, source),
+        ("P0130", DtcLookupStatus::Found, source),
+        ("P0133", DtcLookupStatus::Found, source),
+        ("P0135", DtcLookupStatus::Found, source),
+        ("P0150", DtcLookupStatus::Found, source),
+        ("P0161", DtcLookupStatus::Found, source),
         ("P0313", DtcLookupStatus::Found, source),
         ("P1000", DtcLookupStatus::Context, context),
         ("P0FFF", DtcLookupStatus::Missing, "P0FFF"),
@@ -234,6 +239,17 @@ pub(super) fn verify_window(
             "P0312" => "Falha de combustão no cilindro 12",
             "P0102" => "Circuito do medidor de caudal de ar · Sinal baixo",
             "P0103" => "Circuito do medidor de caudal de ar · Sinal alto",
+            "P0130" => "Circuito do sensor de oxigénio · banco 1 · sensor 1",
+            "P0133" => {
+                "Circuito do sensor de oxigénio · banco 1 · sensor 1 · Resposta lenta"
+            }
+            "P0135" => {
+                "Circuito do sensor de oxigénio · banco 1 · sensor 1 · Circuito do aquecedor"
+            }
+            "P0150" => "Circuito do sensor de oxigénio · banco 2 · sensor 1",
+            "P0161" => {
+                "Circuito do sensor de oxigénio · banco 2 · sensor 2 · Circuito do aquecedor"
+            }
             _ => "",
         };
         let translated = language == UiLanguage::PortuguesePortugal && !expected.is_empty();
@@ -404,6 +420,7 @@ mod tests {
                 Some(
                     100..=124
                     | 128
+                    | 130..=141
                     | 170..=175
                     | 200..=212
                     | 300..=312
@@ -416,6 +433,7 @@ mod tests {
                     | 456
                     | 500..=503
                     | 560..=563
+                    | 150..=161
                     | 606,
                 )
             );
@@ -442,11 +460,31 @@ mod tests {
                     ),
                     562 => assert_eq!(summary, "Tensão baixa no sistema elétrico"),
                     563 => assert_eq!(summary, "Tensão alta no sistema elétrico"),
+                    130 => assert_eq!(
+                        summary,
+                        "Circuito do sensor de oxigénio · banco 1 · sensor 1"
+                    ),
+                    133 => assert_eq!(
+                        summary,
+                        "Circuito do sensor de oxigénio · banco 1 · sensor 1 · Resposta lenta"
+                    ),
+                    141 => assert_eq!(
+                        summary,
+                        "Circuito do sensor de oxigénio · banco 1 · sensor 2 · Circuito do aquecedor"
+                    ),
+                    150 => assert_eq!(
+                        summary,
+                        "Circuito do sensor de oxigénio · banco 2 · sensor 1"
+                    ),
+                    161 => assert_eq!(
+                        summary,
+                        "Circuito do sensor de oxigénio · banco 2 · sensor 2 · Circuito do aquecedor"
+                    ),
                     _ => {}
                 }
             }
         }
-        assert_eq!(notes, 91);
+        assert_eq!(notes, 115);
     }
 
     #[cfg(feature = "test-support")]
