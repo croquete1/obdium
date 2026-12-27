@@ -36,7 +36,7 @@ enum Step {
     Vin,
     Readiness,
     Live(LivePid),
-    /// Confirmed codes, only after readiness reported at least one.
+    /// Confirmed codes are read independently from the readiness result.
     Dtcs,
 }
 
@@ -47,7 +47,7 @@ impl Step {
             Self::Vin => session.can_read_vin(),
             Self::Readiness => session.can_read_readiness(),
             Self::Live(pid) => session.can_read_live(pid),
-            Self::Dtcs => session.can_read_dtcs(),
+            Self::Dtcs => session.can_read_dtc_service(DtcService::Confirmed),
         }
     }
 }
@@ -253,6 +253,9 @@ impl VehicleScan {
                     .into_iter()
                     .filter(|pid| session.can_read_live(*pid));
                 self.queue.extend(supported.map(Step::Live));
+                if session.can_read_dtc_service(DtcService::Confirmed) {
+                    self.queue.push_back(Step::Dtcs);
+                }
             }
             Some(Step::Vin) => {
                 if let Some(read) = session.vin_read() {
@@ -272,11 +275,6 @@ impl VehicleScan {
                     .readiness
                     .as_ref()
                     .is_none_or(|read| read.replies.is_empty());
-                let replies = self.report.readiness.iter().flat_map(|read| &read.replies);
-                // Read codes last, so a refusal cannot cost the earlier reads.
-                if replies.into_iter().any(|ecu| ecu.reported_dtc_count > 0) {
-                    self.queue.push_back(Step::Dtcs);
-                }
             }
             Some(Step::Dtcs) => {
                 self.report.trouble_codes = session.dtc_read().map(|read| {
@@ -562,7 +560,9 @@ mod tests {
                 "probe",
                 "live",
                 "probe",
-                "live"
+                "live",
+                "probe",
+                "dtcs"
             ]
         );
         let report = scan.report();
@@ -614,7 +614,7 @@ mod tests {
     }
 
     #[test]
-    fn reported_trouble_codes_are_read_last_and_only_when_reported() {
+    fn confirmed_trouble_codes_are_read_last_regardless_of_readiness_count() {
         // Warning lamp on, one confirmed code reported by readiness.
         let (mut session, requests) = connected_with(false, "7E8 06 41 01 81 01 01 00");
         let mut scan = VehicleScan::default();
@@ -629,7 +629,7 @@ mod tests {
         let codes = scan.report().trouble_codes.as_ref().unwrap();
         assert_eq!(codes[0].0, ECU);
         assert_eq!(codes[0].1, ["P0133"]);
-        // Without reported codes, Mode 03 is never requested.
+        // A zero PID 01 count does not suppress the explicit Mode 03 read.
         let (mut session, requests) = connected(false);
         let mut scan = VehicleScan::default();
         scan.start(&mut session, now).unwrap();
@@ -637,8 +637,11 @@ mod tests {
             session.poll();
             scan.advance(&mut session, now);
         }
-        assert!(!requests.borrow().contains(&"dtcs"));
-        assert!(scan.report().trouble_codes.is_none());
+        assert_eq!(requests.borrow().last(), Some(&"dtcs"));
+        assert_eq!(
+            scan.report().trouble_codes.as_ref().unwrap()[0].1,
+            ["P0133"]
+        );
     }
 
     #[test]
@@ -691,7 +694,9 @@ mod tests {
                 "probe",
                 "live",
                 "probe",
-                "live"
+                "live",
+                "probe",
+                "dtcs"
             ]
         );
     }
@@ -865,7 +870,7 @@ mod tests {
         assert_eq!(scan.state(), ScanState::Complete);
         assert_eq!(
             *requests.borrow(),
-            ["probe", "vin", "probe", "probe", "live", "probe", "live"]
+            ["probe", "vin", "probe", "probe", "live", "probe", "live", "probe", "dtcs"]
         );
         assert!(scan.report().readiness.is_none());
         assert_eq!(scan.report().live.len(), 2);
@@ -896,7 +901,9 @@ mod tests {
                 "probe",
                 "live",
                 "probe",
-                "live"
+                "live",
+                "probe",
+                "dtcs"
             ]
         );
         // Lost evidence costs exactly one probe: never two in a row.

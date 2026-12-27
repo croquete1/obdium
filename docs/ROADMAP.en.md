@@ -291,6 +291,7 @@ No dependencies. Defects 008, 011–013, 017, 026 and 029.
 ### F04 — DTC and Freeze Frame (P0, F03)
 
 - [ ] F04.01 Decode 03/07/0A by service and ECU, retaining status, timestamps and raw evidence. Never skip queries based on the 0101 count.
+  - **IN_PROGRESS** · [#20](https://github.com/croquete1/obdium/issues/20) · base `aee5269b`. Explicit Mode 03/07 reads on legacy protocols no longer depend on readiness PID 01; the CAN scan also requests Mode 03 when the 0101 count is zero. A complete empty Mode 03 reply remains an observed zero; `NO DATA`, failure and a silent ECU stay distinct. Service 0A remains unsupported on non-CAN protocols. Local core tests and Clippy passed; CI and final diff review are pending. The physical matrix remains under #28.
 - [ ] F04.02 Resolve generic P/B/C/U descriptions locally. Separate OEM codes by context, source, version and language. Codes alone cannot establish diagnoses.
 - [ ] F04.03 Mode 02 with frame index, ECU, associated DTC and original data. Keep snapshots separate from live values.
 - [ ] F04.04 Mode 04 requires saving diagnostics, warning about Freeze Frame/readiness loss, explicit confirmation, per-ECU ACK, partial/error reporting and rereading. Never promise permanent code removal or retry automatically.

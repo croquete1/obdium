@@ -285,6 +285,7 @@ Dependências: nenhuma. Erros 008,011–013,017,026,029.
 
 ### F04 — DTC e Freeze Frame (P0; F03)
 - [ ] F04.01 Decodificar 03/07/0A por serviço e ECU, preservar estados, timestamp, raw evidence; não usar contagem 0101 para omitir consulta.
+  - **IN_PROGRESS** · [#20](https://github.com/croquete1/obdium/issues/20) · base `aee5269b`. As leituras explícitas 03/07 dos protocolos legados não dependem de readiness 0101; o scan CAN também pede 03 com contagem 0101 igual a zero. Uma resposta 03 vazia continua a ser zero observado; `NO DATA`, falha e ECU sem resposta permanecem distintos. O serviço 0A continua sem suporte em protocolos não CAN. Testes locais do núcleo e Clippy passaram; CI e revisão do diff final pendentes. A matriz física continua em #28.
 - [ ] F04.02 Resolver descrições genéricas P/B/C/U, pesquisa local, separação de códigos específicos OEM com contexto, fonte/versão/idioma; não confundir código com diagnóstico conclusivo.
 - [ ] F04.03 Mode 02 com frame index e ECU, DTC associado e dados originais; não substituir valores live por snapshots.
 - [ ] F04.04 Mode 04: guardar diagnóstico e avisar perda de Freeze Frame/readiness; confirmação explícita, ACK por ECU, resultado parcial/erro, reler e nunca prometer apagar permanentes. Não repetir automaticamente.
