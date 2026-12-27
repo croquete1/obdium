@@ -6,7 +6,8 @@ use obdium::{Command, SensorNumber, Service, OBD, PAUSE_OBD_COUNT};
 use serde::Serialize;
 use std::sync::atomic::Ordering;
 use std::{
-    sync::{Arc, Mutex},
+    ops::{Deref, DerefMut},
+    sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
 use tauri::{Emitter, WebviewWindow};
@@ -15,6 +16,7 @@ use crate::blocking::spawn_polling_thread;
 use crate::bridge::{
     lock_if_current, publish_if_current, CustomPid, ACTIVE_OBD, CUSTOM_PIDS_TRACKED,
 };
+use crate::live_poll_metrics::{LivePidMetricStore, LivePidMetricsSnapshot};
 use crate::poll_schedule::{
     run_poll_schedule, PollJob, PollPriority, PollSchedule, PollScheduleSnapshot, StepOutcome,
 };
@@ -23,6 +25,7 @@ struct LiveSession {
     owner: Arc<Mutex<OBD>>,
     window: Arc<WebviewWindow>,
     session_id: String,
+    pid_metrics: Arc<Mutex<LivePidMetricStore>>,
 }
 
 #[derive(Clone, Serialize)]
@@ -30,11 +33,19 @@ struct LiveSession {
 struct PollScheduleMetricsEvent {
     session_id: String,
     metrics: PollScheduleSnapshot,
+    pid_metrics: LivePidMetricsSnapshot,
 }
 
 impl LiveSession {
-    fn lock(&self) -> Option<std::sync::MutexGuard<'_, OBD>> {
-        lock_if_current(&ACTIVE_OBD, &self.owner, OBD::is_connected)
+    fn lock(&self) -> Option<LivePollObdGuard<'_>> {
+        let mut inner = lock_if_current(&ACTIVE_OBD, &self.owner, OBD::is_connected)?;
+        // The OBD mutex scopes collection to this live-poll group; queued interactive reads run
+        // only after the guard takes and clears the batch.
+        inner.begin_live_poll_metrics();
+        Some(LivePollObdGuard {
+            inner,
+            pid_metrics: Arc::clone(&self.pid_metrics),
+        })
     }
 
     fn publish<const N: usize>(&self, cards: [(&str, Scalar); N]) -> bool {
@@ -48,6 +59,36 @@ impl LiveSession {
                 let _ = self.window.emit("update-card", card);
             },
         )
+    }
+}
+
+struct LivePollObdGuard<'a> {
+    inner: MutexGuard<'a, OBD>,
+    pid_metrics: Arc<Mutex<LivePidMetricStore>>,
+}
+
+impl Deref for LivePollObdGuard<'_> {
+    type Target = OBD;
+
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
+}
+
+impl DerefMut for LivePollObdGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.inner
+    }
+}
+
+impl Drop for LivePollObdGuard<'_> {
+    fn drop(&mut self) {
+        let Some(batch) = self.inner.take_live_poll_metrics() else {
+            return;
+        };
+        if let Ok(mut metrics) = self.pid_metrics.lock() {
+            metrics.record(batch);
+        }
     }
 }
 
@@ -115,6 +156,7 @@ pub(crate) fn start_live_polling(
         window: Arc::clone(window),
         owner: Arc::clone(obd),
         session_id: session_id.to_string(),
+        pid_metrics: Arc::new(Mutex::new(LivePidMetricStore::default())),
     };
     let jobs = vec![
         critical_frequency_calls(),
@@ -129,15 +171,21 @@ pub(crate) fn start_live_polling(
         let schedule = PollSchedule::new(jobs, std::time::Instant::now());
         let metrics_window = Arc::clone(&session.window);
         let metrics_session_id = session.session_id.clone();
+        let metrics_pid = Arc::clone(&session.pid_metrics);
         run_poll_schedule(
             session,
             schedule,
             || PAUSE_OBD_COUNT.load(Ordering::Relaxed) > 0,
             move |metrics| {
-                // This bounded event carries static group labels and timings only.
+                // This bounded event carries validated command IDs and timings, never payloads.
+                let pid_metrics = metrics_pid
+                    .lock()
+                    .map(|metrics| metrics.snapshot())
+                    .unwrap_or_default();
                 let event = PollScheduleMetricsEvent {
                     session_id: metrics_session_id.clone(),
                     metrics,
+                    pid_metrics,
                 };
                 let _ = metrics_window.emit("poll-schedule-metrics", event);
             },
@@ -761,8 +809,10 @@ mod card_publication_tests {
 #[cfg(test)]
 mod poll_metrics_tests {
     use super::PollScheduleMetricsEvent;
+    use crate::live_poll_metrics::LivePidMetricStore;
     use crate::poll_schedule::{PollJob, PollPriority, PollSchedule, StepOutcome};
-    use std::time::Instant;
+    use obdium::{Command, PollCommandId, PollQueryBatch, PollQueryObservation, PollQueryOutcome};
+    use std::time::{Duration, Instant};
 
     #[test]
     fn polling_metrics_are_correlated_to_a_session_and_omit_vehicle_payloads() {
@@ -775,15 +825,33 @@ mod poll_metrics_tests {
             )],
             Instant::now(),
         );
+        let started_at = Instant::now();
+        let command =
+            PollCommandId::from_command(&Command::new_pid(b"010C")).expect("standard PID is valid");
+        let mut pid_metrics = LivePidMetricStore::default();
+        pid_metrics.record(PollQueryBatch {
+            observations: vec![PollQueryObservation {
+                command,
+                started_at,
+                elapsed: Duration::from_millis(12),
+                outcome: PollQueryOutcome::Response,
+            }],
+            dropped: 0,
+        });
         let event = PollScheduleMetricsEvent {
             session_id: "42".to_owned(),
             metrics: schedule.metrics_snapshot(),
+            pid_metrics: pid_metrics.snapshot(),
         };
         let value = serde_json::to_value(event).expect("metrics event serializes");
 
         assert_eq!(value["sessionId"], "42");
         assert_eq!(value["metrics"]["jobs"][0]["name"], "critical-frequency");
+        assert_eq!(value["pidMetrics"]["pids"][0]["command"], "010C");
+        assert_eq!(value["pidMetrics"]["pids"][0]["requested"], 1);
+        assert_eq!(value["pidMetrics"]["pids"][0]["observed"], 1);
         assert!(value.get("ecu").is_none());
         assert!(value.get("vin").is_none());
+        assert!(value["pidMetrics"]["pids"][0].get("rawResponse").is_none());
     }
 }
