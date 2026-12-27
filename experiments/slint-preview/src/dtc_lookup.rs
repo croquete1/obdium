@@ -240,9 +240,7 @@ pub(super) fn verify_window(
             "P0102" => "Circuito do medidor de caudal de ar · Sinal baixo",
             "P0103" => "Circuito do medidor de caudal de ar · Sinal alto",
             "P0130" => "Circuito do sensor de oxigénio · banco 1 · sensor 1",
-            "P0133" => {
-                "Circuito do sensor de oxigénio · banco 1 · sensor 1 · Resposta lenta"
-            }
+            "P0133" => "Circuito do sensor de oxigénio · banco 1 · sensor 1 · Resposta lenta",
             "P0135" => {
                 "Circuito do sensor de oxigénio · banco 1 · sensor 1 · Circuito do aquecedor"
             }
