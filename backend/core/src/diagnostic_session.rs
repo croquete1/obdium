@@ -11,7 +11,9 @@ pub mod report;
 use recording::{RecordingPhase, SessionRecording};
 pub mod vehicle_scan;
 
-use crate::adapter_connection::{AdapterConnectionError, DtcRead, NativeReadError, VinRead};
+use crate::adapter_connection::{
+    AdapterConnectionError, DtcFailureEvidence, DtcRead, NativeReadError, VinRead,
+};
 use crate::adapter_discovery::ConnectionTarget;
 use crate::custom_pid::{CustomPidDefinition, CustomPidRead, CustomPidReadError};
 use crate::diagnostic_worker::{
@@ -281,6 +283,7 @@ pub struct DiagnosticSession {
     report_owner: Option<std::sync::Arc<()>>,
     dtc_read: Option<DtcRead>,
     dtc_observed_at: Option<Instant>,
+    dtc_failure_evidence: Option<DtcFailureEvidence>,
     readiness_read: Option<ReadinessRead>,
     readiness_observed_at: Option<Instant>,
     frame_read: Option<(FrameRead, Instant)>,
@@ -331,6 +334,7 @@ impl DiagnosticSession {
             report_owner: None,
             dtc_read: None,
             dtc_observed_at: None,
+            dtc_failure_evidence: None,
             readiness_read: None,
             readiness_observed_at: None,
             frame_read: None,
@@ -407,6 +411,10 @@ impl DiagnosticSession {
 
     pub fn dtc_observed_at(&self) -> Option<Instant> {
         self.dtc_observed_at
+    }
+
+    pub fn dtc_failure_evidence(&self) -> Option<&DtcFailureEvidence> {
+        self.dtc_failure_evidence.as_ref()
     }
 
     pub fn readiness_read(&self) -> Option<&ReadinessRead> {
@@ -992,6 +1000,7 @@ impl DiagnosticSession {
                 if read.service == service =>
             {
                 self.failure = None;
+                self.dtc_failure_evidence = None;
                 self.capability_checkpoint_available = false;
                 self.report_owner = Some(std::sync::Arc::new(()));
                 self.dtc_read = Some(read);
@@ -1000,6 +1009,9 @@ impl DiagnosticSession {
                 self.notice = DiagnosticSessionNotice::ReadComplete;
             }
             (Operation::Dtcs(_), DiagnosticResult::Dtcs(Err(error))) => {
+                if let NativeReadError::DtcResponse { evidence, .. } = &error {
+                    self.dtc_failure_evidence = Some(evidence.clone());
+                }
                 self.cleanup_read_failure(error);
             }
             (Operation::Readiness, DiagnosticResult::Readiness(Ok(read))) => {
@@ -1053,10 +1065,15 @@ impl DiagnosticSession {
                 self.cleanup_read_failure(error);
             }
             (Operation::Disconnect(kind), DiagnosticResult::Disconnected) => {
+                let dtc_failure_evidence = match kind {
+                    DisconnectKind::User => None,
+                    DisconnectKind::Cleanup(_) => self.dtc_failure_evidence.take(),
+                };
                 self.clear_results();
                 if kind == DisconnectKind::User {
                     self.failure = None;
                 }
+                self.dtc_failure_evidence = dtc_failure_evidence;
                 self.phase = DiagnosticSessionPhase::Disconnected;
                 self.notice = match kind {
                     DisconnectKind::User => DiagnosticSessionNotice::Disconnected,
@@ -1094,8 +1111,10 @@ impl DiagnosticSession {
 
     fn cleanup_read_failure(&mut self, error: NativeReadError) {
         let notice = read_failure_notice(&error);
+        let dtc_failure_evidence = self.dtc_failure_evidence.take();
         self.failure = Some(read_failure(error));
         self.cleanup_failure(notice);
+        self.dtc_failure_evidence = dtc_failure_evidence;
     }
 
     fn cleanup_failure(&mut self, notice: DiagnosticSessionNotice) {
@@ -1131,6 +1150,7 @@ impl DiagnosticSession {
         self.report_owner = None;
         self.dtc_read = None;
         self.dtc_observed_at = None;
+        self.dtc_failure_evidence = None;
         self.readiness_read = None;
         self.readiness_observed_at = None;
         self.frame_read = None;
@@ -1221,6 +1241,7 @@ fn connection_failure(error: AdapterConnectionError) -> DiagnosticSessionFailure
 
 fn read_failure(error: NativeReadError) -> DiagnosticSessionFailure {
     match error {
+        NativeReadError::DtcResponse { source, .. } => read_failure(*source),
         NativeReadError::CustomPid(error) => match error {
             CustomPidReadError::NoExpectedSources => DiagnosticSessionFailure::ProbeRequired,
             CustomPidReadError::Framing(_)
