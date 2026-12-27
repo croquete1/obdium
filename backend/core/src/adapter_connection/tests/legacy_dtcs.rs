@@ -179,6 +179,26 @@ fn confirmed_dtc_reads_do_not_require_pid01_and_keep_a_real_zero_count() {
 }
 
 #[test]
+fn legacy_dtc_service_byte_inside_code_pairs_is_not_split_as_a_new_reply() {
+    let mut adapter = NativeAdapter::new();
+    let writes = adapter.obd.attach_scripted_port(&[
+        b"48 6B 10 41 00 00 00 00 00 04\r>",
+        A3,
+        b"48 6B 10 43 14 3C 01 43 00 00 9A\r>",
+        A3,
+    ]);
+    adapter.probe_capabilities().unwrap();
+    let read = adapter.read_dtcs(DtcService::Confirmed, || true).unwrap();
+    let codes: Vec<_> = read.replies[0]
+        .codes
+        .iter()
+        .map(|code| code.code.as_str())
+        .collect();
+    assert_eq!(codes, ["P143C", "P0143"]);
+    assert_eq!(writes(), [START, b"03\rAT DPN\r"].concat());
+}
+
+#[test]
 fn legacy_dtcs_reject_invalid_groups_and_preserve_partial_replies() {
     let mut adapter = NativeAdapter::new();
     let writes =
