@@ -1733,7 +1733,7 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
         }
         verify_pending_response(ui, phase, suffix, UiLanguage::PortuguesePortugal)?;
         ui.set_native_status_key(UiStatus::NativeCustomPidPending);
-        if ui.get_native_status().as_str() != format!("CAN 7E8 indicou uma resposta pendente no modo 22 (NRC 0x78). Não foi recebida uma resposta final. {suffix}") {
+        if ui.get_native_status().as_str() != format!("CAN 7E8 indicou uma resposta pendente a um PID personalizado (NRC 0x78). Não foi recebida uma resposta final. {suffix}") {
             return Err(io::Error::other("PT-PT pending Mode 22 response smoke failed"));
         }
         ui.set_native_status_code("0x22".into());
