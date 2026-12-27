@@ -147,7 +147,8 @@ function Measure-DesktopStartup {
     try {
         $leader.BeginOutputReadLine()
         $leader.BeginErrorReadLine()
-        $settings = Measure-Settings $leader $clock $legacy 12
+        # Keep the cold first-run latency as data while bounding this external UIA observation.
+        $settings = Measure-Settings $leader $clock $legacy 30
         $first = Get-StartupCounters $leader $clock $target
         Assert-StartupCatalogue $expected $PreparedTicks
         $last = Get-StartupCounters $leader $clock ($target + 5)

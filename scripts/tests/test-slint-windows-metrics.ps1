@@ -7,6 +7,14 @@ foreach ($scriptName in @('windows_settings', 'slint_startup_windows')) {
     $null = [Management.Automation.Language.Parser]::ParseFile($file, [ref]$null, [ref]$errors)
     if ($errors.Count) { throw 'Invalid Windows probe syntax' }
 }
+$startupSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../benchmarks/slint_startup_windows.ps1') -Raw
+if ($startupSource -notmatch 'Measure-Settings\s+\$leader\s+\$clock\s+\$legacy\s+30') {
+    throw 'The benchmark must retain cold-start settings latency with a bounded 30-second observation'
+}
+$choicesSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'slint_windows_choices.ps1') -Raw
+if ($choicesSource -notmatch 'Measure-Settings\s+\$child\s+\$clock\s+\$false\s+12') {
+    throw 'The Slint UI Automation smoke must keep its 12-second functional deadline'
+}
 
 . (Join-Path $PSScriptRoot '../benchmarks/windows_settings.ps1')
 $window = [IntPtr]::new(1)
