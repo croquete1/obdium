@@ -119,6 +119,10 @@ export global DtcReferenceNotes {
             if (code == "P0407") { return @tr("Low signal from exhaust gas recirculation sensor B circuit"); }
             if (code == "P0408") { return @tr("High signal from exhaust gas recirculation sensor B circuit"); }
             if (code == "P0409") { return @tr("Exhaust gas recirculation sensor A circuit"); }
+            if (code == "P0410") { return @tr("Secondary-air system category; it does not identify a cause or confirm a failed component"); }
+            if (code == "P0411") { return @tr("Reported secondary-air flow does not identify its source or confirm a failed component"); }
+            if (code == "P0412" || code == "P0413" || code == "P0414" || code == "P0415" || code == "P0416" || code == "P0417") { return @tr("The reference points to a secondary-air switching-valve circuit; it does not confirm a faulty valve"); }
+            if (code == "P0418" || code == "P0419") { return @tr("The control circuit belongs to the secondary-air system; the code alone does not identify the cause"); }
             if (code == "P0420" || code == "P0430") { return @tr("Catalytic converter system efficiency below the required threshold"); }
             let warm_up_catalyst = @tr("Warm-up catalyst efficiency below the required threshold");
             if (code == "P0421" || code == "P0431") { return warm_up_catalyst; }
@@ -133,6 +137,7 @@ export global DtcReferenceNotes {
             if (code == "P0455") { return @tr("Large leak detected in the evaporative emissions system"); }
             if (code == "P0456") { return @tr("Very small leak detected in the evaporative emissions system"); }
             if (code == "P0486") { return @tr("Exhaust gas recirculation sensor B circuit"); }
+            if (code == "P0491" || code == "P0492") { return @tr("An insufficient-flow indication does not identify its cause or a failed component"); }
         }
         if (code.starts-with("P05")) {
             if (code == "P0500") { return @tr("Vehicle speed sensor A"); }
@@ -146,6 +151,36 @@ export global DtcReferenceNotes {
         }
         if (code.starts-with("P06")) {
             if (code == "P0606") { return @tr("Processor in the engine or powertrain control module (ECM/PCM)"); }
+        }
+        if (code == "P2257" || code == "P2258" || code == "P2259" || code == "P2260") {
+            return @tr("The reported signal level belongs to a secondary-air control circuit; it does not establish a component fault");
+        }
+        if (code == "P2430" || code == "P2435") {
+            return @tr("The reference points to a secondary-air flow/pressure circuit; it does not identify the signal source");
+        }
+        if (code == "P2431" || code == "P2436") {
+            return @tr("A range or performance indication does not establish a failed sensor or identify the cause");
+        }
+        if (code == "P2432" || code == "P2437") {
+            return @tr("A reported low level does not identify the cause or confirm a component fault");
+        }
+        if (code == "P2433" || code == "P2438") {
+            return @tr("A reported high level does not identify the cause or confirm a component fault");
+        }
+        if (code == "P2434" || code == "P2439") {
+            return @tr("An intermittent indication does not establish a persistent fault or identify its cause");
+        }
+        if (code == "P2440" || code == "P2442") {
+            return @tr("A reported open valve state does not prove a mechanical obstruction or identify its cause");
+        }
+        if (code == "P2441" || code == "P2443") {
+            return @tr("A reported closed valve state does not prove a mechanical obstruction or identify its cause");
+        }
+        if (code == "P2444" || code == "P2446") {
+            return @tr("A reported pump-on state does not confirm a failed component or identify its cause");
+        }
+        if (code == "P2445" || code == "P2447") {
+            return @tr("A reported pump-off state does not confirm a failed component or identify its cause");
         }
         return "";
     }

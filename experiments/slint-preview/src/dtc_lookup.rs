@@ -220,6 +220,40 @@ pub(super) fn verify_window(
         ("P0443", DtcLookupStatus::Found, source),
         ("P0446", DtcLookupStatus::Found, source),
         ("P0447", DtcLookupStatus::Found, source),
+        ("P0410", DtcLookupStatus::Found, source),
+        ("P0411", DtcLookupStatus::Found, source),
+        ("P0412", DtcLookupStatus::Found, source),
+        ("P0413", DtcLookupStatus::Found, source),
+        ("P0414", DtcLookupStatus::Found, source),
+        ("P0415", DtcLookupStatus::Found, source),
+        ("P0416", DtcLookupStatus::Found, source),
+        ("P0417", DtcLookupStatus::Found, source),
+        ("P0418", DtcLookupStatus::Found, source),
+        ("P0419", DtcLookupStatus::Found, source),
+        ("P0491", DtcLookupStatus::Found, source),
+        ("P0492", DtcLookupStatus::Found, source),
+        ("P2257", DtcLookupStatus::Found, source),
+        ("P2258", DtcLookupStatus::Found, source),
+        ("P2259", DtcLookupStatus::Found, source),
+        ("P2260", DtcLookupStatus::Found, source),
+        ("P2430", DtcLookupStatus::Found, source),
+        ("P2431", DtcLookupStatus::Found, source),
+        ("P2432", DtcLookupStatus::Found, source),
+        ("P2433", DtcLookupStatus::Found, source),
+        ("P2434", DtcLookupStatus::Found, source),
+        ("P2435", DtcLookupStatus::Found, source),
+        ("P2436", DtcLookupStatus::Found, source),
+        ("P2437", DtcLookupStatus::Found, source),
+        ("P2438", DtcLookupStatus::Found, source),
+        ("P2439", DtcLookupStatus::Found, source),
+        ("P2440", DtcLookupStatus::Found, source),
+        ("P2441", DtcLookupStatus::Found, source),
+        ("P2442", DtcLookupStatus::Found, source),
+        ("P2443", DtcLookupStatus::Found, source),
+        ("P2444", DtcLookupStatus::Found, source),
+        ("P2445", DtcLookupStatus::Found, source),
+        ("P2446", DtcLookupStatus::Found, source),
+        ("P2447", DtcLookupStatus::Found, source),
         ("P0313", DtcLookupStatus::Found, source),
         ("P1000", DtcLookupStatus::Context, context),
         ("P0FFF", DtcLookupStatus::Missing, "P0FFF"),
@@ -257,6 +291,51 @@ pub(super) fn verify_window(
             "P0446" => "Circuito de controlo da ventilação do sistema de emissões por evaporação",
             "P0447" => {
                 "Indicação de circuito aberto no controlo da ventilação do sistema de emissões por evaporação"
+            }
+            "P0410" => {
+                "A referência identifica o sistema de ar secundário; não determina a causa nem confirma uma peça avariada"
+            }
+            "P0411" => {
+                "A indicação de fluxo no sistema de ar secundário não determina a origem nem confirma uma peça avariada"
+            }
+            "P0412" | "P0413" | "P0414" | "P0415" | "P0416" | "P0417" => {
+                "A referência aponta para o circuito da válvula de comutação do sistema de ar secundário; não confirma que a válvula esteja avariada"
+            }
+            "P0418" | "P0419" => {
+                "O circuito de controlo pertence ao sistema de ar secundário; o código, por si só, não identifica a causa"
+            }
+            "P0491" | "P0492" => {
+                "A indicação de fluxo insuficiente não determina a causa nem confirma uma peça avariada"
+            }
+            "P2257" | "P2258" | "P2259" | "P2260" => {
+                "O nível de sinal indicado refere-se ao circuito de controlo do sistema de ar secundário; não determina, por si só, uma avaria"
+            }
+            "P2430" | "P2435" => {
+                "A referência aponta para o circuito de fluxo/pressão do sistema de ar secundário; não identifica a origem do sinal"
+            }
+            "P2431" | "P2436" => {
+                "A indicação de gama/desempenho não confirma um sensor avariado nem identifica a causa"
+            }
+            "P2432" | "P2437" => {
+                "A indicação de nível baixo não determina, por si só, a causa nem confirma uma peça avariada"
+            }
+            "P2433" | "P2438" => {
+                "A indicação de nível alto não determina, por si só, a causa nem confirma uma peça avariada"
+            }
+            "P2434" | "P2439" => {
+                "A indicação intermitente não prova uma falha contínua nem identifica a origem do sinal"
+            }
+            "P2440" | "P2442" => {
+                "O código indica a válvula em estado aberto, mas não prova um bloqueio mecânico nem identifica a causa"
+            }
+            "P2441" | "P2443" => {
+                "O código indica a válvula em estado fechado, mas não prova um bloqueio mecânico nem identifica a causa"
+            }
+            "P2444" | "P2446" => {
+                "O código indica a bomba em funcionamento, mas não confirma uma peça avariada nem determina a causa"
+            }
+            "P2445" | "P2447" => {
+                "O código indica a bomba sem funcionamento, mas não confirma uma peça avariada nem determina a causa"
             }
             _ => "",
         };
@@ -434,6 +513,7 @@ mod tests {
                     | 300..=312
                     | 335..=344
                     | 400..=409
+                    | 410..=419
                     | 420
                     | 421..=422
                     | 430
@@ -444,6 +524,7 @@ mod tests {
                     | 455
                     | 456
                     | 486
+                    | 491..=492
                     | 500..=503
                     | 560..=563
                     | 150..=161
@@ -521,7 +602,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(notes, 126);
+        assert_eq!(notes, 138);
     }
 
     #[cfg(feature = "test-support")]
@@ -628,6 +709,168 @@ mod tests {
             crate::apply_ui_language(&ui, UiLanguage::PortuguesePortugal).unwrap();
             Reply::from_catalog(&catalog, key.clone()).render(&ui);
             assert!(ui.get_dtc_reference_text().starts_with(portuguese_prefix));
+            assert_eq!(ui.get_dtc_reference_description(), original);
+
+            crate::apply_ui_language(&ui, UiLanguage::English).unwrap();
+            let english = ui.get_dtc_reference_text();
+            assert!(english.starts_with(&format!("{code} · Local reference in English")));
+            assert_eq!(ui.get_dtc_reference_description(), original);
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn secondary_air_notes_switch_language_without_replacing_the_local_reference() {
+        let ui = crate::core_boundary_tests::headless_window();
+        let catalog = DtcCatalog::load(&paths()).unwrap();
+        for (code, portuguese_prefix) in [
+            (
+                "P0410",
+                "Nota técnica · A referência identifica o sistema de ar secundário; não determina a causa nem confirma uma peça avariada",
+            ),
+            (
+                "P0411",
+                "Nota técnica · A indicação de fluxo no sistema de ar secundário não determina a origem nem confirma uma peça avariada",
+            ),
+            (
+                "P0412",
+                "Nota técnica · A referência aponta para o circuito da válvula de comutação do sistema de ar secundário; não confirma que a válvula esteja avariada",
+            ),
+            (
+                "P0413",
+                "Nota técnica · A referência aponta para o circuito da válvula de comutação do sistema de ar secundário; não confirma que a válvula esteja avariada",
+            ),
+            (
+                "P0414",
+                "Nota técnica · A referência aponta para o circuito da válvula de comutação do sistema de ar secundário; não confirma que a válvula esteja avariada",
+            ),
+            (
+                "P0415",
+                "Nota técnica · A referência aponta para o circuito da válvula de comutação do sistema de ar secundário; não confirma que a válvula esteja avariada",
+            ),
+            (
+                "P0416",
+                "Nota técnica · A referência aponta para o circuito da válvula de comutação do sistema de ar secundário; não confirma que a válvula esteja avariada",
+            ),
+            (
+                "P0417",
+                "Nota técnica · A referência aponta para o circuito da válvula de comutação do sistema de ar secundário; não confirma que a válvula esteja avariada",
+            ),
+            (
+                "P0418",
+                "Nota técnica · O circuito de controlo pertence ao sistema de ar secundário; o código, por si só, não identifica a causa",
+            ),
+            (
+                "P0419",
+                "Nota técnica · O circuito de controlo pertence ao sistema de ar secundário; o código, por si só, não identifica a causa",
+            ),
+            (
+                "P0491",
+                "Nota técnica · A indicação de fluxo insuficiente não determina a causa nem confirma uma peça avariada",
+            ),
+            (
+                "P0492",
+                "Nota técnica · A indicação de fluxo insuficiente não determina a causa nem confirma uma peça avariada",
+            ),
+            (
+                "P2257",
+                "Nota técnica · O nível de sinal indicado refere-se ao circuito de controlo do sistema de ar secundário; não determina, por si só, uma avaria",
+            ),
+            (
+                "P2258",
+                "Nota técnica · O nível de sinal indicado refere-se ao circuito de controlo do sistema de ar secundário; não determina, por si só, uma avaria",
+            ),
+            (
+                "P2259",
+                "Nota técnica · O nível de sinal indicado refere-se ao circuito de controlo do sistema de ar secundário; não determina, por si só, uma avaria",
+            ),
+            (
+                "P2260",
+                "Nota técnica · O nível de sinal indicado refere-se ao circuito de controlo do sistema de ar secundário; não determina, por si só, uma avaria",
+            ),
+            (
+                "P2430",
+                "Nota técnica · A referência aponta para o circuito de fluxo/pressão do sistema de ar secundário; não identifica a origem do sinal",
+            ),
+            (
+                "P2431",
+                "Nota técnica · A indicação de gama/desempenho não confirma um sensor avariado nem identifica a causa",
+            ),
+            (
+                "P2432",
+                "Nota técnica · A indicação de nível baixo não determina, por si só, a causa nem confirma uma peça avariada",
+            ),
+            (
+                "P2433",
+                "Nota técnica · A indicação de nível alto não determina, por si só, a causa nem confirma uma peça avariada",
+            ),
+            (
+                "P2434",
+                "Nota técnica · A indicação intermitente não prova uma falha contínua nem identifica a origem do sinal",
+            ),
+            (
+                "P2435",
+                "Nota técnica · A referência aponta para o circuito de fluxo/pressão do sistema de ar secundário; não identifica a origem do sinal",
+            ),
+            (
+                "P2436",
+                "Nota técnica · A indicação de gama/desempenho não confirma um sensor avariado nem identifica a causa",
+            ),
+            (
+                "P2437",
+                "Nota técnica · A indicação de nível baixo não determina, por si só, a causa nem confirma uma peça avariada",
+            ),
+            (
+                "P2438",
+                "Nota técnica · A indicação de nível alto não determina, por si só, a causa nem confirma uma peça avariada",
+            ),
+            (
+                "P2439",
+                "Nota técnica · A indicação intermitente não prova uma falha contínua nem identifica a origem do sinal",
+            ),
+            (
+                "P2440",
+                "Nota técnica · O código indica a válvula em estado aberto, mas não prova um bloqueio mecânico nem identifica a causa",
+            ),
+            (
+                "P2441",
+                "Nota técnica · O código indica a válvula em estado fechado, mas não prova um bloqueio mecânico nem identifica a causa",
+            ),
+            (
+                "P2442",
+                "Nota técnica · O código indica a válvula em estado aberto, mas não prova um bloqueio mecânico nem identifica a causa",
+            ),
+            (
+                "P2443",
+                "Nota técnica · O código indica a válvula em estado fechado, mas não prova um bloqueio mecânico nem identifica a causa",
+            ),
+            (
+                "P2444",
+                "Nota técnica · O código indica a bomba em funcionamento, mas não confirma uma peça avariada nem determina a causa",
+            ),
+            (
+                "P2445",
+                "Nota técnica · O código indica a bomba sem funcionamento, mas não confirma uma peça avariada nem determina a causa",
+            ),
+            (
+                "P2446",
+                "Nota técnica · O código indica a bomba em funcionamento, mas não confirma uma peça avariada nem determina a causa",
+            ),
+            (
+                "P2447",
+                "Nota técnica · O código indica a bomba sem funcionamento, mas não confirma uma peça avariada nem determina a causa",
+            ),
+        ] {
+            let key = DtcKey::parse(code).unwrap();
+            let Reference::English(original) = catalog.lookup(&key) else {
+                panic!("expected a verified generic catalogue entry for {code}");
+            };
+            crate::apply_ui_language(&ui, UiLanguage::PortuguesePortugal).unwrap();
+            Reply::from_catalog(&catalog, key.clone()).render(&ui);
+            assert!(
+                ui.get_dtc_reference_text().starts_with(portuguese_prefix),
+                "unexpected PT-PT note for {code}"
+            );
             assert_eq!(ui.get_dtc_reference_description(), original);
 
             crate::apply_ui_language(&ui, UiLanguage::English).unwrap();

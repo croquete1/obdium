@@ -754,6 +754,51 @@ msgstr "Filtro de partículas a gasolina"
 msgid "Secondary Air System"
 msgstr "Sistema de ar secundário"
 
+msgid "Secondary-air system category; it does not identify a cause or confirm a failed component"
+msgstr "A referência identifica o sistema de ar secundário; não determina a causa nem confirma uma peça avariada."
+
+msgid "Reported secondary-air flow does not identify its source or confirm a failed component"
+msgstr "A indicação de fluxo no sistema de ar secundário não determina a origem nem confirma uma peça avariada."
+
+msgid "The reference points to a secondary-air switching-valve circuit; it does not confirm a faulty valve"
+msgstr "A referência aponta para o circuito da válvula de comutação do sistema de ar secundário; não confirma que a válvula esteja avariada."
+
+msgid "The control circuit belongs to the secondary-air system; the code alone does not identify the cause"
+msgstr "O circuito de controlo pertence ao sistema de ar secundário; o código, por si só, não identifica a causa."
+
+msgid "An insufficient-flow indication does not identify its cause or a failed component"
+msgstr "A indicação de fluxo insuficiente não determina a causa nem confirma uma peça avariada."
+
+msgid "The reported signal level belongs to a secondary-air control circuit; it does not establish a component fault"
+msgstr "O nível de sinal indicado refere-se ao circuito de controlo do sistema de ar secundário; não determina, por si só, uma avaria."
+
+msgid "The reference points to a secondary-air flow/pressure circuit; it does not identify the signal source"
+msgstr "A referência aponta para o circuito de fluxo/pressão do sistema de ar secundário; não identifica a origem do sinal."
+
+msgid "A range or performance indication does not establish a failed sensor or identify the cause"
+msgstr "A indicação de gama/desempenho não confirma um sensor avariado nem identifica a causa."
+
+msgid "A reported low level does not identify the cause or confirm a component fault"
+msgstr "A indicação de nível baixo não determina, por si só, a causa nem confirma uma peça avariada."
+
+msgid "A reported high level does not identify the cause or confirm a component fault"
+msgstr "A indicação de nível alto não determina, por si só, a causa nem confirma uma peça avariada."
+
+msgid "An intermittent indication does not establish a persistent fault or identify its cause"
+msgstr "A indicação intermitente não prova uma falha contínua nem identifica a origem do sinal."
+
+msgid "A reported open valve state does not prove a mechanical obstruction or identify its cause"
+msgstr "O código indica a válvula em estado aberto, mas não prova um bloqueio mecânico nem identifica a causa."
+
+msgid "A reported closed valve state does not prove a mechanical obstruction or identify its cause"
+msgstr "O código indica a válvula em estado fechado, mas não prova um bloqueio mecânico nem identifica a causa."
+
+msgid "A reported pump-on state does not confirm a failed component or identify its cause"
+msgstr "O código indica a bomba em funcionamento, mas não confirma uma peça avariada nem determina a causa."
+
+msgid "A reported pump-off state does not confirm a failed component or identify its cause"
+msgstr "O código indica a bomba sem funcionamento, mas não confirma uma peça avariada nem determina a causa."
+
 msgid "Evaporative System"
 msgstr "Sistema de controlo de emissões evaporativas"
 

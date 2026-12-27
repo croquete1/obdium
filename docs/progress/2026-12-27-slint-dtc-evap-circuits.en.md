@@ -1,6 +1,6 @@
 # F04.02 / F22.05–06 — EVAP circuit notes
 
-**Status:** IN_PROGRESS · issue [#358](https://github.com/croquete1/obdium/issues/358) · branch `batch/slint-dtc-evap-2712` · base `d29a93bb0860889f3f29b5ce1998a29efded9e59`
+**Slice status:** Integrated by [#475](https://github.com/croquete1/obdium/pull/475) at `8b74f15b1e9e0b27fce59f0dda945ebb54e63140` · issue [#358](https://github.com/croquete1/obdium/issues/358) remains IN_PROGRESS
 
 ## Change
 
@@ -20,4 +20,4 @@ The keys were checked in the already installed catalogue. The August 2026 final 
 
 ## Limits
 
-Hosted CI for the new HEAD has not run yet. The catalogue's provenance and redistribution rights, technical editorial review and vehicle-specific applicability remain open. No adapter or vehicle was used. F22.09 remains incomplete.
+Hosted CI passed on the exact PR head: CI `52098670133`, Slint Windows/Linux `52098670093`, Governance `52098670096` and Rust format preflight `52098670092`. On the exact post-merge `main` SHA, CI `52099845915`, Slint preview `52099845815`, House Rules `52099845812` and Rust format preflight `52099845821` passed. The core probe and Linux package install were not triggered by path filters because this slice changed only Slint preview and documentation. The catalogue's provenance and redistribution rights, independent technical editorial review and vehicle-specific applicability remain open. No adapter or vehicle was used. F22.09 remains incomplete.
