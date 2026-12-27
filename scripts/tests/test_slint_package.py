@@ -1,5 +1,6 @@
 """Regression tests for the native installation fixtures."""
 from pathlib import Path
+import struct
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
@@ -7,6 +8,17 @@ import unittest
 
 from scripts.ci import slint_package as package
 
+
+def write_pe(path: Path, subsystem: int) -> None:
+    image = bytearray(0x80 + 24 + 70)
+    image[:2] = b"MZ"
+    struct.pack_into("<I", image, 0x3C, 0x80)
+    image[0x80:0x84] = bytes((80, 69, 0, 0))
+    struct.pack_into("<H", image, 0x80 + 4 + 16, 70)
+    optional_offset = 0x80 + 24
+    struct.pack_into("<H", image, optional_offset, 0x20B)
+    struct.pack_into("<H", image, optional_offset + 68, subsystem)
+    path.write_bytes(image)
 
 class PackageTests(unittest.TestCase):
     def setUp(self):
@@ -23,6 +35,35 @@ class PackageTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"fixture")
         self.files = package.inventory(self.root, self.binary)
+
+    def test_windows_package_requires_the_gui_pe_subsystem(self):
+        image = self.root / "valid.exe"
+        write_pe(image, 2)
+        package.verify_windows_gui_subsystem(image)
+
+        write_pe(image, 3)
+        with self.assertRaisesRegex(ValueError, "GUI subsystem"):
+            package.verify_windows_gui_subsystem(image)
+
+    def test_windows_pe_validation_rejects_malformed_headers(self):
+        image = self.root / "malformed.exe"
+        image.write_bytes(b"MZ")
+        with self.assertRaisesRegex(ValueError, "header"):
+            package.verify_windows_gui_subsystem(image)
+
+        write_pe(image, 2)
+        data = bytearray(image.read_bytes())
+        struct.pack_into("<I", data, 0x3C, 0x7FFFFFFF)
+        image.write_bytes(data)
+        with self.assertRaisesRegex(ValueError, "header"):
+            package.verify_windows_gui_subsystem(image)
+
+        write_pe(image, 2)
+        data = bytearray(image.read_bytes())
+        struct.pack_into("<H", data, 0x80 + 24, 0xFFFF)
+        image.write_bytes(data)
+        with self.assertRaisesRegex(ValueError, "header"):
+            package.verify_windows_gui_subsystem(image)
 
     def test_upgrade_profile_preserves_import_backup_units_and_recording(self):
         profile = package.UpgradeProfile.create(self.root)
