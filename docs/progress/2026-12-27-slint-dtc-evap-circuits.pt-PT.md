@@ -1,6 +1,6 @@
 # F04.02 / F22.05–06 — Notas de circuitos EVAP
 
-**Estado:** IN_PROGRESS · issue [#358](https://github.com/croquete1/obdium/issues/358) · branch `batch/slint-dtc-evap-2712` · base `d29a93bb0860889f3f29b5ce1998a29efded9e59`
+**Estado da fatia:** Integrada por [#475](https://github.com/croquete1/obdium/pull/475) em `8b74f15b1e9e0b27fce59f0dda945ebb54e63140` · issue [#358](https://github.com/croquete1/obdium/issues/358) permanece IN_PROGRESS
 
 ## Alteração
 
@@ -20,4 +20,4 @@ As chaves foram verificadas no catálogo já instalado. O relatório final de ag
 
 ## Limites
 
-CI alojada do novo HEAD ainda não foi executada. Continuam abertos a proveniência e os direitos de redistribuição do catálogo, a revisão técnica editorial e a aplicabilidade por veículo. Não se usou adaptador nem veículo. F22.09 permanece incompleto.
+CI alojada passou no head exato da PR: CI `52098670133`, Slint Windows/Linux `52098670093`, Governance `52098670096` e Rust format preflight `52098670092`. No SHA exato da `main` após a integração, passaram CI `52099845915`, Slint preview `52099845815`, House Rules `52099845812` e Rust format preflight `52099845821`. O core probe e a instalação Linux não foram acionados pelos filtros de caminhos, pois a fatia alterou apenas a pré-visualização Slint e documentação. Continuam abertos a proveniência e os direitos de redistribuição do catálogo, a revisão técnica editorial independente e a aplicabilidade por veículo. Não se usou adaptador nem veículo. F22.09 permanece incompleto.
