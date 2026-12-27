@@ -166,7 +166,7 @@ fn confirmed_dtc_reads_do_not_require_pid01_and_keep_a_real_zero_count() {
     let writes = adapter.obd.attach_scripted_port(&[
         b"48 6B 10 41 00 00 00 00 00 04\r>",
         A3,
-        b"48 6B 10 43 00 00 00 00 00 06\r>",
+        b"48 6B 10 43 00 00 00 00 00 00 06\r>",
         A3,
     ]);
     adapter.probe_capabilities().unwrap();
@@ -179,22 +179,20 @@ fn confirmed_dtc_reads_do_not_require_pid01_and_keep_a_real_zero_count() {
 }
 
 #[test]
-fn legacy_dtcs_reject_internal_service_count_mismatches_and_partial_replies() {
-    for (raw, source) in [
-        (b"48 6B 10 43 00 00 00 00 00 00 06\r>".as_slice(), FIRST),
-        (b"48 6B 10 43 01 33 C1 23 00 00 1E\r>", FIRST),
-    ] {
-        let mut adapter = NativeAdapter::new();
-        let writes = adapter.obd.attach_scripted_port(&[PROBE, A3, raw, A3]);
-        adapter.probe_capabilities().unwrap();
-        assert!(matches!(adapter.read_dtcs(DtcService::Confirmed, || true),
-            Err(NativeReadError::LegacyDtc(DtcTransactionError::Payload { ecu, source: DtcPayloadError::CountMismatch })) if ecu == source));
-        assert!(matches!(
-            adapter.read_dtcs(DtcService::Confirmed, || true),
-            Err(NativeReadError::ProbeRequired)
-        ));
-        assert_eq!(writes(), [START, b"03\r"].concat());
-    }
+fn legacy_dtcs_reject_malformed_groups_and_preserve_partial_replies() {
+    let mut adapter = NativeAdapter::new();
+    let writes =
+        adapter
+            .obd
+            .attach_scripted_port(&[PROBE, A3, b"48 6B 10 43 01 33 C1 23 00\r>", A3]);
+    adapter.probe_capabilities().unwrap();
+    assert!(matches!(adapter.read_dtcs(DtcService::Confirmed, || true),
+        Err(NativeReadError::LegacyDtc(DtcTransactionError::Payload { ecu, source: DtcPayloadError::InvalidLegacyGroup })) if ecu == FIRST));
+    assert!(matches!(
+        adapter.read_dtcs(DtcService::Confirmed, || true),
+        Err(NativeReadError::ProbeRequired)
+    ));
+    assert_eq!(writes(), [START, b"03\r"].concat());
 
     let mut adapter = NativeAdapter::new();
     let writes = adapter.obd.attach_scripted_port(&[PROBE_TWO, A3, ONE, A3]);
