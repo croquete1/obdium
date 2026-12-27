@@ -1031,10 +1031,10 @@ export component PreviewWindow inherits Window {
         (root.dtc-selection == 1 && root.dtc-confirmed-available)
         || root.dtc-selection == 2
         || (root.dtc-selection == 3 && root.dtc-permanent-available));
-    out property <string> confirmed-dtc-sequence: @tr("03 reads confirmed codes directly. No automatic retry.");
-    out property <string> confirmed-dtc-probe-required: @tr("Run a new probe before reading confirmed codes.");
+    out property <string> confirmed-dtc-sequence: @tr("03 first checks the count with 0101, then reads confirmed codes. No automatic retry.");
+    out property <string> missing-dtc-count: @tr("03 requires a probe reporting support for PID 01.");
     out property <string> legacy-dtc-guidance: root.dtc-confirmed-available
-        ? root.confirmed-dtc-sequence : root.confirmed-dtc-probe-required;
+        ? root.confirmed-dtc-sequence : root.missing-dtc-count;
     in property <bool> readiness-read-available: false;
     in property <bool> disconnect-available: false;
     in property <bool> cancel-available: false;
@@ -2497,7 +2497,7 @@ export component PreviewWindow inherits Window {
         : root.console-gate == ConsoleGate.busy ? @tr("Wait for the current operation to finish.")
         : root.console-gate == ConsoleGate.protocol ? @tr("This read requires a verified classic CAN session.")
         : root.console-gate == ConsoleGate.probe-required ? @tr("Run 0100 before the next read.")
-        : root.legacy-protocol && root.console-code == "03" && root.console-gate == ConsoleGate.unsupported ? root.confirmed-dtc-probe-required
+        : root.legacy-protocol && root.console-code == "03" && root.console-gate == ConsoleGate.unsupported ? root.missing-dtc-count
         : root.legacy-protocol && root.console-code == "03" && root.console-gate == ConsoleGate.ready ? root.confirmed-dtc-sequence
         : root.legacy-protocol && root.console-code == "0902" && root.console-gate == ConsoleGate.ready ? root.vin-sequence
         : root.console-gate == ConsoleGate.unsupported ? @tr("No ECU reported support for this parameter.")

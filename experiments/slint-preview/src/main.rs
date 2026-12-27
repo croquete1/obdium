@@ -4537,16 +4537,12 @@ fn verify_dtc_code_selection(ui: &PreviewWindow) -> io::Result<()> {
     }
     ui.set_legacy_protocol(true);
     for (language, sequence, missing) in [
-        (
-            UiLanguage::English,
-            "03 reads confirmed codes directly. No automatic retry.",
-            "Run a new probe before reading confirmed codes.",
-        ),
-        (
-            UiLanguage::PortuguesePortugal,
-            "03 lê diretamente os códigos confirmados. Não há nova tentativa automática.",
-            "Faça uma nova sondagem antes de ler os códigos confirmados.",
-        ),
+        (UiLanguage::English,
+         "03 first checks the count with 0101, then reads confirmed codes. No automatic retry.",
+         "03 requires a probe reporting support for PID 01."),
+        (UiLanguage::PortuguesePortugal,
+         "03 consulta primeiro a contagem com 0101 e depois lê os códigos confirmados. Não há nova tentativa automática.",
+         "03 requer uma sondagem que confirme o suporte do PID 01."),
     ] {
         apply_ui_language(ui, language).map_err(io::Error::other)?;
         ui.set_dtc_confirmed_available(true);

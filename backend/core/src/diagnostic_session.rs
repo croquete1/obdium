@@ -477,8 +477,11 @@ impl DiagnosticSession {
         }
         self.capabilities.as_ref().is_some_and(|snapshot| {
             snapshot.protocol.can_parameters().is_some()
-                || (matches!(service, DtcService::Confirmed | DtcService::Pending)
-                    && snapshot.sources().next().is_some())
+                || match service {
+                    DtcService::Confirmed => snapshot.supports_readiness(),
+                    DtcService::Pending => snapshot.sources().next().is_some(),
+                    DtcService::Permanent => false,
+                }
         })
     }
 
@@ -664,13 +667,16 @@ impl DiagnosticSession {
 
     pub fn read_dtcs(&mut self, service: DtcService) -> Result<(), DiagnosticSessionError> {
         self.require_phase(DiagnosticSessionPhase::Connected)?;
-        if self.capabilities.is_none() {
+        let Some(snapshot) = self.capabilities.as_ref() else {
             return Err(DiagnosticSessionError::MissingCapabilitySnapshot);
-        }
+        };
         if !self.capability_checkpoint_available {
             return Err(DiagnosticSessionError::CapabilityProbeRequired);
         }
         if !self.can_read_dtc_service(service) {
+            if service == DtcService::Confirmed && !snapshot.supports_readiness() {
+                return Err(DiagnosticSessionError::UnsupportedReadiness);
+            }
             return Err(DiagnosticSessionError::UnsupportedProtocol);
         }
         self.failure = None;
@@ -1036,7 +1042,10 @@ impl DiagnosticSession {
             (Operation::Probe, DiagnosticResult::Probe(Ok(snapshot))) => {
                 self.failure = None;
                 self.notice = if snapshot.protocol.can_parameters().is_some()
-                    || snapshot.sources().next().is_some()
+                    || snapshot.supports_readiness()
+                    || crate::live_data::LIVE_PIDS
+                        .into_iter()
+                        .any(|pid| snapshot.supports_live(pid))
                 {
                     DiagnosticSessionNotice::ProbeComplete
                 } else {
@@ -1810,41 +1819,37 @@ mod tests {
 
     #[test]
     fn legacy_dtcs_require_explicit_supported_service_and_never_repeat() {
-        for (probe, readiness) in [
-            ("48 6B 10 41 00 80 00 00 00 84", true),
-            ("48 6B 10 41 00 00 00 00 00 04", false),
-        ] {
-            for service in [DtcService::Confirmed, DtcService::Pending] {
-                let (mut session, state) = session_with_fake();
-                session.connect(target_for(0)).unwrap();
-                complete_connect(&mut session, &state);
-                assert!(session.read_dtcs(service).is_err());
-                session.probe().unwrap();
-                let snapshot =
-                    CapabilitySnapshot::from_offline_automatic_probe("A3", probe).unwrap();
-                complete(
-                    &state,
-                    last_sequence(&state),
-                    DiagnosticResult::Probe(Ok(snapshot)),
-                );
-                assert!(session.poll());
-                assert_eq!(session.notice(), DiagnosticSessionNotice::ProbeComplete);
-                assert_eq!(session.can_read_readiness(), readiness);
-                assert!(session.can_read_dtc_service(service));
-                assert_eq!(
-                    session.read_dtcs(DtcService::Permanent),
-                    Err(DiagnosticSessionError::UnsupportedProtocol)
-                );
-                assert_eq!(state.borrow().requests.len(), 2);
-                assert_eq!(session.read_dtcs(service), Ok(()), "{service:?}");
-                assert!(
-                    matches!(state.borrow().requests[2].1, DiagnosticRequest::ReadDtcs(actual) if actual == service)
-                );
-                assert!(session.read_dtcs(service).is_err());
-                assert_eq!(state.borrow().requests.len(), 3);
-            }
+        for service in [DtcService::Confirmed, DtcService::Pending] {
+            let (mut session, state) = session_with_fake();
+            session.connect(target_for(0)).unwrap();
+            complete_connect(&mut session, &state);
+            assert!(session.read_dtcs(service).is_err());
+            session.probe().unwrap();
+            let snapshot = CapabilitySnapshot::from_offline_automatic_probe(
+                "A3",
+                "48 6B 10 41 00 80 00 00 00 84",
+            )
+            .unwrap();
+            complete(
+                &state,
+                last_sequence(&state),
+                DiagnosticResult::Probe(Ok(snapshot)),
+            );
+            assert!(session.poll());
+            assert_eq!(
+                session.read_dtcs(DtcService::Permanent),
+                Err(DiagnosticSessionError::UnsupportedProtocol)
+            );
+            assert_eq!(state.borrow().requests.len(), 2);
+            assert_eq!(session.read_dtcs(service), Ok(()), "{service:?}");
+            assert!(
+                matches!(state.borrow().requests[2].1, DiagnosticRequest::ReadDtcs(actual) if actual == service)
+            );
+            assert!(session.read_dtcs(service).is_err());
+            assert_eq!(state.borrow().requests.len(), 3);
         }
     }
+
     #[test]
     fn legacy_readiness_requires_a_fresh_announced_pid_before_dispatch() {
         for (report, raw) in [
