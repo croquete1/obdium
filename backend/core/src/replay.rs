@@ -131,7 +131,7 @@ pub(crate) struct ReplaySnapshot {
 pub(crate) enum ReplaySnapshotState {
     #[default]
     Unloaded,
-    Loaded(ReplaySnapshot),
+    Loaded(Box<ReplaySnapshot>),
     Failed(ReplayError),
 }
 
@@ -747,7 +747,7 @@ impl OBD {
         self.record_requests = false;
         self.replay_requests = true;
         self.replay_mode = ReplayMode::OrderedByRequest;
-        self.replay_snapshot = ReplaySnapshotState::Loaded(snapshot);
+        self.replay_snapshot = ReplaySnapshotState::Loaded(Box::new(snapshot));
         Ok(summary)
     }
 
@@ -1105,7 +1105,7 @@ impl OBD {
         }
 
         self.replay_snapshot = match load_replay_snapshot(Path::new(&self.requests_path)) {
-            Ok(snapshot) => ReplaySnapshotState::Loaded(snapshot),
+            Ok(snapshot) => ReplaySnapshotState::Loaded(Box::new(snapshot)),
             Err(error) => ReplaySnapshotState::Failed(error),
         };
     }

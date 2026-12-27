@@ -200,106 +200,6 @@ pub(super) fn decode_configured(
     })
 }
 
-#[cfg(test)]
-mod configured_tests {
-    use super::*;
-
-    fn entry(
-        request: &str,
-        request_type: CommandType,
-        response: &str,
-    ) -> super::super::ReplayEntry {
-        super::super::ReplayEntry {
-            request: request.into(),
-            request_type: Some(request_type),
-            response: response.into(),
-            transaction_id: Some(19),
-        }
-    }
-
-    fn map_group() -> Vec<(usize, super::super::ReplayEntry)> {
-        [
-            (
-                "0100",
-                CommandType::PIDCommand,
-                "7E8 06 41 00 00 21 00 01\r>",
-            ),
-            ("AT DPN", CommandType::ATCommand, "6\r>"),
-            (
-                "0120",
-                CommandType::PIDCommand,
-                "7E8 06 41 20 00 00 00 01\r>",
-            ),
-            (
-                "0140",
-                CommandType::PIDCommand,
-                "7E8 06 41 40 00 03 00 00\r>",
-            ),
-            ("AT DPN", CommandType::ATCommand, "6\r>"),
-            (
-                "014F",
-                CommandType::PIDCommand,
-                "7E8 06 41 4F 00 00 00 64\r>",
-            ),
-            ("010B", CommandType::PIDCommand, "7E8 03 41 0B FF\r>"),
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(index, (request, request_type, response))| {
-            (index, entry(request, request_type, response))
-        })
-        .collect()
-    }
-
-    #[test]
-    fn configured_replay_uses_only_complete_manual_protocol_operation_group() {
-        let group = map_group();
-        let read = decode_configured(6, LivePid::ManifoldAbsolutePressure, 19, &group)
-            .expect("complete recorded scale transaction");
-        assert_eq!(read.entry, 7);
-        let RecordedLiveOutcome::Replies(replies) = read.outcome else {
-            panic!("expected a validated measurement");
-        };
-        assert_eq!(replies.len(), 1);
-        assert_eq!(replies[0].source, Some(CanId::Standard(0x7E8)));
-        assert_eq!(replies[0].payload, [0x41, 0x0B, 0xFF]);
-        assert!(matches!(
-            replies[0].value,
-            RecordedLiveValue::ConfiguredMeasurement {
-                value: Scalar {
-                    value: 1000.0,
-                    unit: Unit::KiloPascal
-                },
-                configuration_pid: 0x4F,
-                evidence: LiveScaleEvidenceKind::ExplicitConfiguration([0, 0, 0, 100]),
-            }
-        ));
-    }
-
-    #[test]
-    fn mixed_or_interleaved_transaction_ids_never_supply_scale_evidence() {
-        let mut group = map_group();
-        group[5].1.transaction_id = Some(20);
-        assert_eq!(
-            decode_configured(6, LivePid::ManifoldAbsolutePressure, 19, &group).err(),
-            Some(ReplayError::InvalidResponse)
-        );
-
-        let mut group = map_group();
-        group.insert(
-            2,
-            (
-                50,
-                entry("010D", CommandType::PIDCommand, "7E8 03 41 0D 00>"),
-            ),
-        );
-        assert_eq!(
-            decode_configured(7, LivePid::ManifoldAbsolutePressure, 19, &group).err(),
-            Some(ReplayError::InvalidResponse)
-        );
-    }
-}
-
 fn reply(
     pid: LivePid,
     source: Option<CanId>,
@@ -457,4 +357,104 @@ fn response_from_payload(
         });
     }
     Ok(response)
+}
+
+#[cfg(test)]
+mod configured_tests {
+    use super::*;
+
+    fn entry(
+        request: &str,
+        request_type: CommandType,
+        response: &str,
+    ) -> super::super::ReplayEntry {
+        super::super::ReplayEntry {
+            request: request.into(),
+            request_type: Some(request_type),
+            response: response.into(),
+            transaction_id: Some(19),
+        }
+    }
+
+    fn map_group() -> Vec<(usize, super::super::ReplayEntry)> {
+        [
+            (
+                "0100",
+                CommandType::PIDCommand,
+                "7E8 06 41 00 00 21 00 01\r>",
+            ),
+            ("AT DPN", CommandType::ATCommand, "6\r>"),
+            (
+                "0120",
+                CommandType::PIDCommand,
+                "7E8 06 41 20 00 00 00 01\r>",
+            ),
+            (
+                "0140",
+                CommandType::PIDCommand,
+                "7E8 06 41 40 00 03 00 00\r>",
+            ),
+            ("AT DPN", CommandType::ATCommand, "6\r>"),
+            (
+                "014F",
+                CommandType::PIDCommand,
+                "7E8 06 41 4F 00 00 00 64\r>",
+            ),
+            ("010B", CommandType::PIDCommand, "7E8 03 41 0B FF\r>"),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, (request, request_type, response))| {
+            (index, entry(request, request_type, response))
+        })
+        .collect()
+    }
+
+    #[test]
+    fn configured_replay_uses_only_complete_manual_protocol_operation_group() {
+        let group = map_group();
+        let read = decode_configured(6, LivePid::ManifoldAbsolutePressure, 19, &group)
+            .expect("complete recorded scale transaction");
+        assert_eq!(read.entry, 7);
+        let RecordedLiveOutcome::Replies(replies) = read.outcome else {
+            panic!("expected a validated measurement");
+        };
+        assert_eq!(replies.len(), 1);
+        assert_eq!(replies[0].source, Some(CanId::Standard(0x7E8)));
+        assert_eq!(replies[0].payload, [0x41, 0x0B, 0xFF]);
+        assert!(matches!(
+            replies[0].value,
+            RecordedLiveValue::ConfiguredMeasurement {
+                value: Scalar {
+                    value: 1000.0,
+                    unit: Unit::KiloPascal
+                },
+                configuration_pid: 0x4F,
+                evidence: LiveScaleEvidenceKind::ExplicitConfiguration([0, 0, 0, 100]),
+            }
+        ));
+    }
+
+    #[test]
+    fn mixed_or_interleaved_transaction_ids_never_supply_scale_evidence() {
+        let mut group = map_group();
+        group[5].1.transaction_id = Some(20);
+        assert_eq!(
+            decode_configured(6, LivePid::ManifoldAbsolutePressure, 19, &group).err(),
+            Some(ReplayError::InvalidResponse)
+        );
+
+        let mut group = map_group();
+        group.insert(
+            2,
+            (
+                50,
+                entry("010D", CommandType::PIDCommand, "7E8 03 41 0D 00>"),
+            ),
+        );
+        assert_eq!(
+            decode_configured(7, LivePid::ManifoldAbsolutePressure, 19, &group).err(),
+            Some(ReplayError::InvalidResponse)
+        );
+    }
 }

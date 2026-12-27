@@ -385,19 +385,19 @@ pub(crate) fn configured_live_display_rows(
     )
 }
 
-fn configured_live_display_rows_with_evidence(
-    read: &LiveRead,
+fn configured_live_display_rows_with_evidence<'a>(
+    read: &'a LiveRead,
     evidence: &[obdium::live_data::LiveScaleEvidence],
     preferences: UnitPreferences,
-) -> Vec<LiveDisplayRow<'_>> {
+) -> Vec<LiveDisplayRow<'a>> {
     live_display_rows_with_evidence(read, preferences, Some(evidence))
 }
 
-fn live_display_rows_with_evidence(
-    read: &LiveRead,
+fn live_display_rows_with_evidence<'a>(
+    read: &'a LiveRead,
     preferences: UnitPreferences,
     evidence: Option<&[obdium::live_data::LiveScaleEvidence]>,
-) -> Vec<LiveDisplayRow<'_>> {
+) -> Vec<LiveDisplayRow<'a>> {
     let expected_configuration_pid = match read.pid {
         LivePid::ManifoldAbsolutePressure => Some(0x4F),
         LivePid::MassAirFlow => Some(0x50),
