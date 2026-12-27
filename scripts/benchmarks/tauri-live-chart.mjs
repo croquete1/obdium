@@ -1,0 +1,639 @@
+import { createHash } from "node:crypto";
+import { spawn, execFileSync } from "node:child_process";
+import { createReadStream } from "node:fs";
+import { createServer } from "node:net";
+import { readFile, lstat, realpath, writeFile } from "node:fs/promises";
+import { cpus, arch, release } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  parseLiveChartCapacityTrace,
+  parseLiveChartTrace,
+} from "./live-chart-trace.mjs";
+
+const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
+const REPOSITORY_ROOT = resolve(SCRIPT_DIR, "../..");
+const EXPECTED_PROFILE_HASH = "8e9914897c888543426033276fd560038e71fa64db4623509dad5725907b4bae";
+const TRACE_FILES = {
+  parity: "scripts/benchmarks/fixtures/live-chart-parity.csv",
+  capacity: "scripts/benchmarks/fixtures/live-chart-capacity.csv",
+};
+
+function requireHostedWindowsDispatch() {
+  const expected = {
+    GITHUB_ACTIONS: "true",
+    RUNNER_ENVIRONMENT: "github-hosted",
+    RUNNER_OS: "Windows",
+    GITHUB_EVENT_NAME: "workflow_dispatch",
+    GITHUB_REPOSITORY: "croquete1/obdium",
+  };
+  for (const [name, value] of Object.entries(expected)) {
+    if (process.env[name] !== value) throw new Error(`Requires hosted Windows workflow_dispatch: ${name}`);
+  }
+  const nodeMajor = Number(process.versions.node.split(".")[0]);
+  if (!Number.isInteger(nodeMajor) || nodeMajor < 22 || typeof WebSocket !== "function") {
+    throw new Error(`Requires Node.js 22+ WebSocket support; found ${process.versions.node}`);
+  }
+}
+
+function sha256(bytes) {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+async function readVerifiedFile(path) {
+  const details = await lstat(path);
+  if (!details.isFile() || details.isSymbolicLink()) throw new Error("Unexpected benchmark file type");
+  const bytes = await readFile(path);
+  if (bytes.length === 0) throw new Error("Benchmark file is empty");
+  return { bytes, sha256: sha256(bytes) };
+}
+
+async function hashVerifiedFile(path) {
+  const details = await lstat(path);
+  if (!details.isFile() || details.isSymbolicLink() || details.size === 0) {
+    throw new Error("Unexpected benchmark file type or size");
+  }
+  const digest = createHash("sha256");
+  for await (const chunk of createReadStream(path)) digest.update(chunk);
+  return { size: details.size, sha256: digest.digest("hex") };
+}
+
+async function reserveLoopbackPort() {
+  const server = createServer();
+  await new Promise((resolvePromise, rejectPromise) => {
+    server.once("error", rejectPromise);
+    server.listen(0, "127.0.0.1", resolvePromise);
+  });
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Could not reserve a loopback port");
+  await new Promise((resolvePromise, rejectPromise) => {
+    server.close((error) => error ? rejectPromise(error) : resolvePromise());
+  });
+  return address.port;
+}
+
+function safeApplicationEnvironment(port) {
+  const allowed = [
+    "PATH", "SystemRoot", "WINDIR", "TEMP", "TMP", "USERPROFILE",
+    "APPDATA", "LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)",
+    "ProgramW6432", "PUBLIC", "COMSPEC", "HOMEDRIVE", "HOMEPATH",
+    "USERNAME", "USERDOMAIN",
+  ];
+  const environment = {};
+  for (const name of allowed) {
+    if (process.env[name] !== undefined) environment[name] = process.env[name];
+  }
+  if (port > 0) {
+    environment.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS =
+      `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port}`;
+  }
+  return environment;
+}
+
+async function findWebViewTarget(port, child) {
+  const started = Date.now();
+  let lastError = "no WebView2 debugging target";
+  while (Date.now() - started < 45_000) {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error(`Tauri exited before WebView2 was ready (${child.exitCode ?? child.signalCode})`);
+    }
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/json/list`, {
+        signal: AbortSignal.timeout(2_000),
+      });
+      if (!response.ok) throw new Error(`WebView2 target list returned HTTP ${response.status}`);
+      const targets = await response.json();
+      const target = targets.find((entry) =>
+        entry.type === "page"
+        && /^https?:\/\/tauri\.localhost(?:\/|$)/.test(entry.url)
+        && typeof entry.webSocketDebuggerUrl === "string"
+      );
+      if (target) {
+        const debuggerUrl = new URL(target.webSocketDebuggerUrl);
+        if (
+          debuggerUrl.protocol !== "ws:"
+          || debuggerUrl.port !== String(port)
+          || !new Set(["127.0.0.1", "localhost", "::1"]).has(debuggerUrl.hostname)
+        ) {
+          throw new Error("WebView2 exposed an unexpected debugging endpoint");
+        }
+        return target;
+      }
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : "unknown WebView2 startup error";
+    }
+    await new Promise((resolvePromise) => setTimeout(resolvePromise, 250));
+  }
+  throw new Error(`Could not attach to the packaged Tauri WebView2: ${lastError}`);
+}
+
+class CdpConnection {
+  #socket;
+  #sequence = 0;
+  #pending = new Map();
+
+  constructor(socket) {
+    this.#socket = socket;
+    socket.addEventListener("message", (event) => {
+      let message;
+      try {
+        message = JSON.parse(String(event.data));
+      } catch {
+        this.#rejectAll(new Error("Invalid WebView2 CDP message"));
+        return;
+      }
+      if (!Number.isInteger(message.id)) return;
+      const pending = this.#pending.get(message.id);
+      if (!pending) return;
+      this.#pending.delete(message.id);
+      clearTimeout(pending.timer);
+      if (message.error) pending.reject(new Error(`WebView2 CDP ${message.error.message}`));
+      else pending.resolve(message.result ?? {});
+    });
+    socket.addEventListener("close", () => this.#rejectAll(new Error("WebView2 CDP closed")));
+    socket.addEventListener("error", () => this.#rejectAll(new Error("WebView2 CDP failed")));
+  }
+
+  #rejectAll(error) {
+    for (const pending of this.#pending.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(error);
+    }
+    this.#pending.clear();
+  }
+
+  call(method, params = {}, timeoutMs = 10_000) {
+    const id = ++this.#sequence;
+    return new Promise((resolvePromise, rejectPromise) => {
+      const timer = setTimeout(() => {
+        this.#pending.delete(id);
+        rejectPromise(new Error(`WebView2 CDP timed out: ${method}`));
+      }, timeoutMs);
+      this.#pending.set(id, { resolve: resolvePromise, reject: rejectPromise, timer });
+      this.#socket.send(JSON.stringify({ id, method, params }));
+    });
+  }
+
+  close() {
+    if (this.#socket.readyState === WebSocket.OPEN) this.#socket.close();
+  }
+}
+
+async function connectToTarget(target) {
+  const socket = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolvePromise, rejectPromise) => {
+    const timer = setTimeout(() => rejectPromise(new Error("WebView2 CDP connection timed out")), 10_000);
+    socket.addEventListener("open", () => {
+      clearTimeout(timer);
+      resolvePromise();
+    }, { once: true });
+    socket.addEventListener("error", () => {
+      clearTimeout(timer);
+      rejectPromise(new Error("WebView2 CDP connection failed"));
+    }, { once: true });
+  });
+  return new CdpConnection(socket);
+}
+
+async function evaluate(cdp, expression, timeoutMs = 10_000) {
+  const response = await cdp.call("Runtime.evaluate", {
+    expression,
+    awaitPromise: true,
+    returnByValue: true,
+  }, timeoutMs);
+  if (response.exceptionDetails) {
+    throw new Error(response.exceptionDetails.text || "WebView2 script failed");
+  }
+  if (!Object.hasOwn(response.result ?? {}, "value")) {
+    throw new Error("WebView2 returned no benchmark value");
+  }
+  return response.result.value;
+}
+
+function buildPageProgram(parityTrace, capacityTrace) {
+  return `(async () => {
+    const parityTrace = ${JSON.stringify(parityTrace)};
+    const capacityTrace = ${JSON.stringify(capacityTrace)};
+    const settingsText = localStorage.getItem("userSettings");
+    let settings = {};
+    try { settings = settingsText === null ? {} : JSON.parse(settingsText); }
+    catch { throw new Error("Stored Tauri benchmark settings are invalid"); }
+    if (settings?.autoConnect === true || window.connected !== false) {
+      throw new Error("Benchmark requires a disconnected, non-autoconnecting profile");
+    }
+    if (!window.__TAURI__?.event?.emit || typeof Chart !== "function") {
+      throw new Error("Packaged Tauri events or production Chart.js are unavailable");
+    }
+    const [{ trackGraph, stopGraphTracking }, { dtcSession }] = await Promise.all([
+      import("/scripts/features.js"),
+      import("/scripts/dtc-session.mjs"),
+    ]);
+    const pageButton = document.querySelector('[data-screen="graphs"]');
+    if (!(pageButton instanceof HTMLElement)) throw new Error("Production graphs page is missing");
+    pageButton.click();
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const chart = window.charts?.chart1;
+    if (!window.graphsAvailable || !chart) throw new Error("Production chart instance is unavailable");
+    chart.resize();
+    if (chart.canvas.width <= 0 || chart.canvas.height <= 0) {
+      throw new Error("Production chart has no drawable viewport");
+    }
+
+    const equal = (left, right) => left.length === right.length
+      && left.every((value, index) => Object.is(value, right[index]));
+    const digest = () => {
+      const context = chart.canvas.getContext("2d");
+      if (!context) throw new Error("Production chart has no Canvas2D context");
+      const image = context.getImageData(0, 0, chart.canvas.width, chart.canvas.height);
+      const data = new Uint32Array(image.data.buffer, image.data.byteOffset, image.data.byteLength / 4);
+      const stride = Math.max(1, Math.floor(data.length / 16_384));
+      let value = 2_166_136_261;
+      for (let index = 0; index < data.length; index += stride) {
+        value = Math.imul(value ^ data[index], 16_777_619) >>> 0;
+      }
+      return value;
+    };
+    const label = (elapsedMs) => {
+      const minutes = Math.floor(elapsedMs / 60_000);
+      const seconds = Math.floor((elapsedMs % 60_000) / 1_000);
+      return String(minutes) + ":" + String(seconds).padStart(2, "0");
+    };
+    let expectedValues = null;
+    let updateMs = null;
+    let updateAt = null;
+    const originalUpdate = Chart.prototype.update;
+    Chart.prototype.update = function (...args) {
+      const started = performance.now();
+      const result = originalUpdate.apply(this, args);
+      if (this === chart && expectedValues !== null && equal(this.data.datasets[0].data, expectedValues)) {
+        updateMs = performance.now() - started;
+        updateAt = performance.now();
+      }
+      return result;
+    };
+    const samples = [];
+    const digests = new Set();
+    const waitForRender = (expected, sentAt, expectedLabel, timeoutMs = 2_500) => new Promise((resolve, reject) => {
+      const deadline = performance.now() + timeoutMs;
+      let settled = false;
+      const failTimer = setTimeout(() => {
+        settled = true;
+        reject(new Error("Production chart did not render the synthetic event before its deadline"));
+      }, timeoutMs);
+      const inspect = () => {
+        if (settled) return;
+        if (equal(chart.data.datasets[0].data, expected)
+          && chart.data.labels.length === expected.length
+          && chart.data.labels.at(-1) === expectedLabel
+          && updateAt !== null) {
+          requestAnimationFrame(() => requestAnimationFrame(() => {
+            if (settled) return;
+            try {
+              const pixels = digest();
+              settled = true;
+              clearTimeout(failTimer);
+              resolve({
+                chartUpdateMs: updateMs,
+                eventToChartUpdateMs: updateAt - sentAt,
+                eventToCanvasReadMs: performance.now() - sentAt,
+                pixelDigest: pixels,
+              });
+            } catch (error) {
+              settled = true;
+              clearTimeout(failTimer);
+              reject(error);
+            }
+          }));
+          return;
+        }
+        if (performance.now() > deadline) {
+          settled = true;
+          clearTimeout(failTimer);
+          reject(new Error("Production chart data or elapsed-time labels differ from the trace"));
+          return;
+        }
+        requestAnimationFrame(inspect);
+      };
+      requestAnimationFrame(inspect);
+    });
+    const emitAndWait = async (sample, sessionId, expected, expectedLabel) => {
+      expectedValues = expected;
+      updateMs = null;
+      updateAt = null;
+      const sentAt = performance.now();
+      await window.__TAURI__.event.emit("update-graphs", {
+        sessionId,
+        name: "RPM",
+        value: sample.value,
+        unit: sample.unit,
+        sequence: sample.sequence,
+        elapsedMs: sample.elapsedMs,
+      });
+      const result = await waitForRender(expected, sentAt, expectedLabel);
+      samples.push(result);
+      digests.add(result.pixelDigest);
+    };
+    const measured = [];
+    const capacityDigests = new Set();
+    try {
+      for (let cycle = 0; cycle < 6; cycle += 1) {
+        if (cycle > 0) stopGraphTracking();
+        const sessionId = String(20 + cycle);
+        if (dtcSession.observe({ connected: true, sessionId }) !== "connected") {
+          throw new Error("Could not establish an isolated synthetic chart session");
+        }
+        window.connected = true;
+        await trackGraph("chart1", "RPM", "RPM");
+        if (chart.data.datasets[0].data.length !== 0) throw new Error("Chart did not reset between runs");
+        for (let index = 0; index < parityTrace.length; index += 1) {
+          const sample = parityTrace[index];
+          const expected = parityTrace.slice(0, index + 1).map((entry) => entry.value);
+          await emitAndWait(sample, sessionId, expected, label(sample.elapsedMs));
+          if (cycle > 0) measured.push(samples.at(-1));
+        }
+      }
+      if (measured.length !== 45) throw new Error("Incomplete repeated Tauri chart measurements");
+
+      stopGraphTracking();
+      const capacitySession = "30";
+      if (dtcSession.observe({ connected: true, sessionId: capacitySession }) !== "connected") {
+        throw new Error("Could not start the synthetic capacity session");
+      }
+      window.connected = true;
+      await trackGraph("chart1", "RPM", "RPM");
+      chart.startTime = performance.now() + 990;
+      for (let index = 0; index < capacityTrace.length; index += 1) {
+        const sample = capacityTrace[index];
+        const allValues = capacityTrace.slice(0, index + 1).map((entry) => entry.value);
+        const expected = allValues.slice(-60);
+        await emitAndWait(sample, capacitySession, expected, label(sample.elapsedMs));
+        capacityDigests.add(samples.at(-1).pixelDigest);
+      }
+      const expectedTail = capacityTrace.slice(-60).map((entry) => entry.value);
+      if (!equal(chart.data.datasets[0].data, expectedTail)
+        || chart.data.datasets[0].data.includes(0)
+        || chart.data.datasets[0].data.length !== 60) {
+        throw new Error("Tauri chart did not retain the exact latest 60 observations");
+      }
+      if (digests.size < 2 || capacityDigests.size < 2) {
+        throw new Error("Production canvas pixels did not change across the traces");
+      }
+      const summarize = (items, key) => {
+        const values = items.map((item) => item[key]).sort((a, b) => a - b);
+        const percentile = (ratio) => values[Math.ceil((values.length - 1) * ratio)];
+        return { median: percentile(0.5), p95: percentile(0.95), samples: values.length };
+      };
+      const rectangle = chart.canvas.getBoundingClientRect();
+      return {
+        renderer: "Production Chart.js Canvas2D in packaged Tauri 2 / WebView2; app surface, not desktop compositor",
+        browser: navigator.userAgent,
+        viewport: {
+          width: window.innerWidth,
+          height: window.innerHeight,
+          deviceScaleFactor: window.devicePixelRatio,
+          physicalWidth: Math.round(window.innerWidth * window.devicePixelRatio),
+          physicalHeight: Math.round(window.innerHeight * window.devicePixelRatio),
+        },
+        canvas: {
+          cssWidth: rectangle.width,
+          cssHeight: rectangle.height,
+          pixelWidth: chart.canvas.width,
+          pixelHeight: chart.canvas.height,
+        },
+        parityTraceRows: parityTrace.length,
+        warmupCycles: 1,
+        measuredCycles: 5,
+        measuredUpdates: measured.length,
+        capacityTraceRows: capacityTrace.length,
+        retainedCapacity: chart.data.datasets[0].data.length,
+        exactDisplayedTail: equal(chart.data.datasets[0].data, expectedTail),
+        distinctCanvasDigests: digests.size,
+        distinctCapacityCanvasDigests: capacityDigests.size,
+        chartUpdateMs: summarize(measured, "chartUpdateMs"),
+        eventToChartUpdateMs: summarize(measured, "eventToChartUpdateMs"),
+        eventToCanvasReadMs: summarize(measured, "eventToCanvasReadMs"),
+      };
+    } finally {
+      stopGraphTracking();
+      window.connected = false;
+      Chart.prototype.update = originalUpdate;
+    }
+  })()`;
+}
+
+async function startTauri(executable, port) {
+  const child = spawn(executable, [], {
+    cwd: process.env.RUNNER_TEMP,
+    env: safeApplicationEnvironment(port),
+    stdio: "ignore",
+    windowsHide: false,
+  });
+  await new Promise((resolvePromise, rejectPromise) => {
+    child.once("spawn", resolvePromise);
+    child.once("error", rejectPromise);
+  });
+  return child;
+}
+
+async function waitForChildExit(child, timeoutMs) {
+  if (child.exitCode !== null || child.signalCode !== null) return true;
+  return new Promise((resolvePromise) => {
+    const timer = setTimeout(() => {
+      child.removeListener("exit", onExit);
+      resolvePromise(false);
+    }, timeoutMs);
+    const onExit = () => {
+      clearTimeout(timer);
+      resolvePromise(true);
+    };
+    child.once("exit", onExit);
+  });
+}
+
+async function stopChild(child, requestGracefulClose) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  try {
+    await requestGracefulClose?.();
+  } catch {
+    // Fall back to bounded process termination if the Tauri window is unavailable.
+  }
+  if (await waitForChildExit(child, 5_000)) return;
+  child.kill();
+  if (await waitForChildExit(child, 5_000)) return;
+  child.kill("SIGKILL");
+  if (!(await waitForChildExit(child, 5_000))) {
+    throw new Error("Tauri process did not stop after the bounded close attempts");
+  }
+}
+
+async function runSlint(executable) {
+  const child = spawn(executable, ["--chart-benchmark"], {
+    cwd: process.env.RUNNER_TEMP,
+    env: safeApplicationEnvironment(0),
+    stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: false,
+  });
+  const stdout = [];
+  const stderr = [];
+  let bytes = 0;
+  for (const stream of [child.stdout, child.stderr]) {
+    stream.on("data", (chunk) => {
+      bytes += chunk.length;
+      if (bytes > 64 * 1024) child.kill("SIGKILL");
+      (stream === child.stdout ? stdout : stderr).push(chunk);
+    });
+  }
+  const exitCode = await new Promise((resolvePromise, rejectPromise) => {
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      rejectPromise(new Error("Slint chart benchmark exceeded 60 seconds"));
+    }, 60_000);
+    child.once("error", (error) => {
+      clearTimeout(timer);
+      rejectPromise(error);
+    });
+    child.once("exit", (code) => {
+      clearTimeout(timer);
+      resolvePromise(code);
+    });
+  });
+  if (exitCode !== 0) {
+    throw new Error(`Slint chart benchmark failed (${exitCode}): ${Buffer.concat(stderr).toString("utf8").slice(-4096)}`);
+  }
+  const lines = Buffer.concat(stdout).toString("utf8").split(/\r?\n/).map((line) => line.trim());
+  for (const line of lines.reverse()) {
+    if (!line.startsWith("{")) continue;
+    try {
+      const report = JSON.parse(line);
+      if (report.renderer?.startsWith("Slint software renderer")) return report;
+    } catch {
+      continue;
+    }
+  }
+  throw new Error("Slint chart benchmark returned no verified JSON report");
+}
+
+async function main() {
+  requireHostedWindowsDispatch();
+  const [workspace, repositoryRoot] = await Promise.all([
+    realpath(process.env.GITHUB_WORKSPACE ?? ""),
+    realpath(REPOSITORY_ROOT),
+  ]);
+  if (workspace.toLowerCase() !== repositoryRoot.toLowerCase() || !process.env.RUNNER_TEMP) {
+    throw new Error("Unexpected hosted checkout or runner temporary directory");
+  }
+  const head = execFileSync("git", ["-C", workspace, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  if (!/^[0-9a-f]{40}$/.test(head) || head !== process.env.GITHUB_SHA) {
+    throw new Error("Benchmark checkout does not match the hosted workflow SHA");
+  }
+
+  const tempBuild = join(process.env.RUNNER_TEMP, "f22-windows-release");
+  const tauriExecutable = join(tempBuild, "obdium.exe");
+  const slintExecutable = join(tempBuild, "obdium-slint-preview.exe");
+  const tauriSource = join(workspace, "backend/target/release/obdium.exe");
+  const slintSource = join(workspace, "experiments/slint-preview/target/release/obdium-slint-preview.exe");
+  const [tauriCopy, slintCopy, tauriBuild, slintBuild] = await Promise.all([
+    readVerifiedFile(tauriExecutable), readVerifiedFile(slintExecutable),
+    readVerifiedFile(tauriSource), readVerifiedFile(slintSource),
+  ]);
+  if (tauriCopy.sha256 !== tauriBuild.sha256 || slintCopy.sha256 !== slintBuild.sha256) {
+    throw new Error("Startup fixture binaries differ from the checked-out release builds");
+  }
+  const cataloguePath = join(process.env.APPDATA ?? "", "com.obdium.app", "vpic.sqlite");
+  const catalogue = await hashVerifiedFile(cataloguePath);
+  if (catalogue.size !== 1_453_146_112 || catalogue.sha256 !== EXPECTED_PROFILE_HASH) {
+    throw new Error("Tauri startup benchmark did not prepare the expected disposable profile");
+  }
+
+  const traceResults = await Promise.all(Object.entries(TRACE_FILES).map(async ([name, relativePath]) => {
+    const file = await readVerifiedFile(join(workspace, relativePath));
+    return [name, { text: file.bytes.toString("utf8"), sha256: file.sha256 }];
+  }));
+  const traceInputs = Object.fromEntries(traceResults);
+  const parityTrace = parseLiveChartTrace(traceInputs.parity.text);
+  const capacityTrace = parseLiveChartCapacityTrace(traceInputs.capacity.text);
+  const featureFile = await readVerifiedFile(join(workspace, "frontend/scripts/features.js"));
+
+  const port = await reserveLoopbackPort();
+  const app = await startTauri(tauriExecutable, port);
+  let cdp;
+  let tauriResult;
+  try {
+    const target = await findWebViewTarget(port, app);
+    cdp = await connectToTarget(target);
+    await cdp.call("Runtime.enable");
+    await cdp.call("Page.enable");
+    const ready = await evaluate(cdp, `({ ready: document.readyState, title: document.title, connected: window.connected, settings: localStorage.getItem("userSettings") })`);
+    if (ready.ready !== "complete" || ready.title !== "OBDium" || ready.connected !== false) {
+      throw new Error("Packaged Tauri window did not reach a disconnected production UI");
+    }
+    const pageResult = await evaluate(cdp, buildPageProgram(parityTrace, capacityTrace), 210_000);
+    if (pageResult.measuredUpdates !== 45 || pageResult.capacityTraceRows !== 61
+      || pageResult.retainedCapacity !== 60 || pageResult.exactDisplayedTail !== true) {
+      throw new Error("Tauri chart benchmark postconditions failed");
+    }
+    tauriResult = { targetUrl: target.url, ...pageResult };
+  } finally {
+    try {
+      await stopChild(app, cdp ? async () => {
+        const requested = await evaluate(cdp, `(() => {
+          const appWindow = window.__TAURI__?.window?.getCurrentWindow?.();
+          if (!appWindow || typeof appWindow.close !== "function") return false;
+          void appWindow.close().catch(() => undefined);
+          return true;
+        })()`, 5_000);
+        if (requested !== true) throw new Error("Tauri window close API is unavailable");
+      } : undefined);
+    } finally {
+      cdp?.close();
+    }
+  }
+
+  const slintResult = await runSlint(slintExecutable);
+  if (slintResult.measuredUpdates !== 45
+    || slintResult.capacityVerification?.inputRows !== 61
+    || slintResult.capacityVerification?.retainedRows !== 60
+    || slintResult.distinctRenderedPixelDigests < 2) {
+    throw new Error("Slint chart benchmark postconditions failed");
+  }
+  const sameSurfaceResolution = tauriResult.viewport.physicalWidth === slintResult.windowPixels[0]
+    && tauriResult.viewport.physicalHeight === slintResult.windowPixels[1];
+  const report = {
+    head,
+    host: {
+      os: `Windows ${release()}`,
+      architecture: arch(),
+      cpu: cpus()[0]?.model ?? "unknown",
+      node: process.versions.node,
+    },
+    binaries: {
+      tauriSha256: tauriCopy.sha256,
+      slintSha256: slintCopy.sha256,
+    },
+    inputs: {
+      parityTraceSha256: traceInputs.parity.sha256,
+      capacityTraceSha256: traceInputs.capacity.sha256,
+      productionFeaturesSha256: featureFile.sha256,
+    },
+    tauri: tauriResult,
+    slint: slintResult,
+    sameSurfaceResolution,
+    limitations: [
+      "No desktop-compositor or physical-display presentation timestamp is claimed.",
+      "Tauri event-to-canvas latency includes the production one-second graph sampling interval.",
+      "Chart.js canvas and Slint full-window snapshot are different rendered areas.",
+      "The production Tauri graph event has no ECU identity field; this fixture covers one CAN 7E8 source only.",
+    ],
+  };
+  const output = join(process.env.RUNNER_TEMP, "tauri-live-chart.json");
+  await writeFile(output, `${JSON.stringify(report, null, 2)}\n`, { flag: "wx" });
+  process.stdout.write(`OBDIUM_TAURI_CHART ${JSON.stringify(report)}\n`);
+  if (!sameSurfaceResolution) {
+    throw new Error("Tauri and Slint surface resolutions differ; comparison remains incomplete");
+  }
+}
+
+main().catch((error) => {
+  process.stderr.write(`${error instanceof Error ? error.message : "Tauri chart benchmark failed"}\n`);
+  process.exitCode = 1;
+});
