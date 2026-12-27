@@ -17,22 +17,34 @@ import { dtcSession, requestDtcScan } from "./dtc-session.mjs";
 import { nextVinRequestId } from "./request-sequence.mjs";
 import {
   saveConnectionConfig,
-  updateUnitConversionDropdowns,
+  sessionModes,
+  confirmUnitPreferences,
+  syncUnitPreferences,
 } from "./settings.js";
 
 const connectionLabel = document.getElementById("connection-label");
 const connectionIcon = document.getElementById("connection-icon");
-const replayResponses = document.getElementById("replay-responses");
-const recordResponses = document.getElementById("record-responses");
 const connectButton = document.getElementById("btn-connect");
 const disconnectButton = document.getElementById("btn-disconnect");
-const demoStatus = document.getElementById("demo-status");
+
+listen("unit-preferences-applied", event => confirmUnitPreferences(event?.payload));
+listen("settings-status", event => sessionModes.accept(event?.payload));
+listen("recording-interrupted", event => sessionModes.interrupted(event?.payload));
+
+window.addEventListener("measurement-source-changing", () => {
+  stopGraphTracking();
+  document.getElementById("dashboard-cards").replaceChildren();
+  replaceReadinessSnapshot([]);
+  document.getElementById("readiness-tests-list").replaceChildren();
+  clearDtcDisplay();
+});
+
+window.addEventListener("measurement-source-ready", () => resumeGraphTracking(lastGraphable));
 
 listen("update-card", (event) => {
   const payload = event?.payload;
   const sessionId = dtcSession.activeSessionId();
-  if (!window.connected || sessionId === null || payload?.sessionId !== sessionId ||
-      window.obdViewPaused) return;
+  if (!window.connected || !dtcSession.acceptsMeasurement(payload) || window.obdViewPaused) return;
 
   const { name, unit, value } = payload;
   if (typeof name !== "string" || name.length > 128 || !name.trim() ||
@@ -40,7 +52,7 @@ listen("update-card", (event) => {
       /[\u0000-\u001f\u007f]/.test(name + unit) || !Number.isFinite(value)) return;
 
   // Graph listeners can run after a reconnect, even for an accepted card.
-  emit("update-graphs", { sessionId, name, value, unit });
+  emit("update-graphs", { sessionId, sourceGeneration: payload.sourceGeneration, name, value, unit });
   const dashboard = document.getElementById("dashboard-cards");
   if (!dashboard) return;
   let card = Array.from(dashboard.querySelectorAll(".card")).find(
@@ -109,6 +121,7 @@ function waitForConnectionQuery(ms) {
 }
 
 let lastPidCatalogSignature = null;
+let lastGraphable = [];
 let currentVehicleVin = null;
 
 function renderVehicleVin() {
@@ -132,6 +145,7 @@ function clearVehicleDetails() {
 
 function clearPidCatalog() {
   lastPidCatalogSignature = null;
+  lastGraphable = [];
   for (const option of document.querySelectorAll(".graph-dropdown-menu [data-obd-catalog]")) {
     option.remove();
   }
@@ -179,6 +193,8 @@ listen("connection-status", async (event) => {
   const transition = dtcSession.observe(event?.payload);
   if (transition === "ignore" || transition === "duplicate") return;
   cancelDisconnectConfirmation();
+  sessionModes.observe(event.payload);
+  void syncUnitPreferences();
   cancelConnectionDelay?.();
   clearVehicleDetails();
   document.getElementById("dashboard-cards").replaceChildren();
@@ -205,17 +221,6 @@ listen("connection-status", async (event) => {
     clearPidCatalog();
     const generation = ++connectionGeneration;
 
-    // Features only accessible in real mode
-    if (serialPort !== "DEMO MODE") {
-      recordResponses.disabled = false;
-      replayResponses.disabled = false;
-      demoStatus.style.display = "none";
-    } else {
-      recordResponses.disabled = true;
-      replayResponses.disabled = true;
-      demoStatus.style.display = "flex";
-    }
-
     connectButton.disabled = true;
     disconnectButton.disabled = false;
 
@@ -237,11 +242,6 @@ listen("connection-status", async (event) => {
     saveConnectionConfig();
 
     if (window.autoCheckCodes) void scanCurrentTroubleCodes();
-
-    if (window.unitPreferences) {
-      emit("set-unit-preferences", window.unitPreferences);
-      updateUnitConversionDropdowns();
-    }
 
     const sessionId = event.payload.sessionId;
     const isCurrent = () => window.connected && connectionGeneration === generation &&
@@ -273,8 +273,6 @@ listen("connection-status", async (event) => {
     clearPidCatalog();
     connectionGeneration++;
     stopGraphTracking();
-    recordResponses.disabled = true;
-    replayResponses.disabled = true;
     connectButton.disabled = false;
     disconnectButton.disabled = true;
 
@@ -282,8 +280,6 @@ listen("connection-status", async (event) => {
       wasConnected ? "DISCONNECTED FROM ELM" : "CONNECTION NOT ESTABLISHED",
       event.payload.message,
     );
-
-    if (demoStatus.style.display !== "none") demoStatus.style.display = "none";
   }
 });
 
@@ -376,7 +372,8 @@ listen("update-pids", (event) => {
     );
   }
 
-  resumeGraphTracking(demo ? [] : graphable);
+  lastGraphable = demo ? [] : graphable;
+  resumeGraphTracking(lastGraphable);
   const available = event.payload.failure === undefined;
   const summary = demo ? "DEMO MODE" : available ? pids.length : "SUPPORT UNAVAILABLE";
   document.getElementById("pid-list-header").textContent = "VIEW PIDS (" + summary + ")";

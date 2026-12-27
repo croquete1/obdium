@@ -1,3 +1,4 @@
+import { createSessionModes } from "../scripts/session-modes.mjs";
 import { createDtcSessionGuard, requestDtcScan } from "../scripts/dtc-session.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -517,8 +518,9 @@ test("connection listeners revoke pending exports and share one manual and autom
       return nodes.get(id);
     } },
     listen: (name, handler) => handlers.set(name, handler),
-    connectionLabel: {}, connectionIcon: {}, recordResponses: {}, replayResponses: {},
-    demoStatus: { style: { display: "none" } }, connectButton: {}, disconnectButton: {},
+    connectionLabel: {}, connectionIcon: {}, connectButton: {}, disconnectButton: {},
+    syncUnitPreferences() {},
+    sessionModes: createSessionModes({ session: dtcSession, document: { getElementById: () => ({ style: {} }) } }),
     replaceReadinessSnapshot() {}, resumeGraphTracking() {}, stopGraphTracking() {},
     addNotification() {}, saveConnectionConfig() {}, emit: async () => {},
     runConnectionQueries: async () => {},

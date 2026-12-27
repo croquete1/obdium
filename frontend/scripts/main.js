@@ -13,7 +13,7 @@ import {
   addCustomPIDRow,
 } from "./features.js";
 
-import { saveUnitPreference } from "./settings.js";
+import { sessionModes } from "./settings.js";
 import { getReadinessSnapshot, getReadinessSnapshotGuard } from "./readiness-state.mjs";
 import { serializeLegacyPreferences } from "./legacy-preferences-export.mjs";
 import { requestReadiness } from "./dtc-session.mjs";
@@ -31,7 +31,6 @@ window.connectionConfig = {
 let deleteLogsOnExit = false;
 let autoCheckCodes = false;
 let autoSaveCodes = false;
-let logFilePath = "";
 
 // UI Components
 const dropdowns = document.querySelectorAll(".dropdown");
@@ -75,14 +74,6 @@ function handleDropdown(dropdown, toggleName, menuName) {
       if (toggle.disabled) return;
       toggle.textContent = e.target.textContent;
       toggle.dataset.value = e.target.dataset.value;
-
-      if (toggle.id == "unit-preference" && window.unitPreferences) {
-        // change unit
-        const unitType = toggle.getAttribute("data-target");
-        const unit = toggle.dataset.value;
-
-        saveUnitPreference(unitType, unit);
-      }
     }
   });
 }
@@ -133,21 +124,11 @@ const dtcLogButton = document.getElementById("dtc-log-file");
 dtcLogButton.addEventListener("click", () => exportDtcs(false));
 
 const logFileButton = document.getElementById("log-file-button");
-logFileButton.addEventListener("click", async () => {
-  window.logFilePath = await save({
-    title: "Save as JSON",
-    defaultPath: "requests.json",
-    filters: [{ name: "JSON", extensions: ["json"] }],
-  });
-
-  // set default path
-  if (!window.logFilePath) {
-    window.logFilePath = "./requests.json";
-    return;
-  }
-
-  document.getElementById("log-file-path").textContent = window.logFilePath;
-});
+logFileButton.addEventListener("click", () => sessionModes.selectFile(() => save({
+  title: "Choose a recording",
+  defaultPath: "requests.json",
+  filters: [{ name: "JSON", extensions: ["json"] }],
+})));
 
 const imTestRefreshButton = document.getElementById("readiness-test-refresh");
 const imTestExportButton = document.getElementById("readiness-test-export");

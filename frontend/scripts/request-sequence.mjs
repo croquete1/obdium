@@ -32,3 +32,11 @@ export function nextVinRequestId(storage = globalThis.sessionStorage, crypto = g
 export function nextReadinessRequestId() {
   return nextRequestId("obdium.readiness-request-sequence", globalThis.sessionStorage, globalThis.crypto);
 }
+
+export function nextModeRequestId() {
+  return nextRequestId("obdium.mode-request-sequence", globalThis.sessionStorage, globalThis.crypto);
+}
+
+export function nextUnitRequestId() {
+  return nextRequestId("obdium.unit-request-sequence", globalThis.sessionStorage, globalThis.crypto);
+}

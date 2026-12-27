@@ -1,5 +1,6 @@
-//! Correlate coalesced diagnostic reads with their original session.
+//! Correlate coalesced reads and preferences with their original session.
 
+use obdium::scalar::UnitPreferences;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -18,12 +19,37 @@ impl SessionRequest {
             return None;
         }
         let request: Self = serde_json::from_str(payload).ok()?;
-        let session_id = request.session_id.parse::<u64>().ok()?;
         super::parse_request_id(&request.request_id)?;
-        if session_id == 0 || request.session_id != session_id.to_string() {
+        Some((request.session_number()?, request))
+    }
+
+    fn session_number(&self) -> Option<u64> {
+        let session_id = self.session_id.parse::<u64>().ok()?;
+        (session_id != 0 && self.session_id == session_id.to_string()).then_some(session_id)
+    }
+
+    pub(super) fn capture_owner<T>(
+        &self,
+        order: &Mutex<SessionRequestOrder>,
+        slot: &Mutex<Option<Arc<Mutex<T>>>>,
+        current: &AtomicU64,
+    ) -> Option<Arc<Mutex<T>>> {
+        self.capture_for(self.session_number()?, order, slot, current)
+    }
+
+    fn capture_for<T>(
+        &self,
+        session_id: u64,
+        order: &Mutex<SessionRequestOrder>,
+        slot: &Mutex<Option<Arc<Mutex<T>>>>,
+        current: &AtomicU64,
+    ) -> Option<Arc<Mutex<T>>> {
+        let active = slot.lock().ok()?;
+        if session_id != current.load(Ordering::Relaxed) {
             return None;
         }
-        Some((session_id, request))
+        let owner = Arc::clone(active.as_ref()?);
+        order.lock().ok()?.accept(session_id, self).then_some(owner)
     }
 }
 
@@ -58,21 +84,96 @@ pub(super) fn capture_session_request<T>(
     current: &AtomicU64,
 ) -> Option<(Arc<Mutex<T>>, SessionRequest)> {
     let (session_id, request) = SessionRequest::parse(payload)?;
-    let active = slot.lock().ok()?;
-    if session_id != current.load(Ordering::Relaxed) {
-        return None;
-    }
-    let owner = Arc::clone(active.as_ref()?);
-    if !order.lock().ok()?.accept(session_id, &request) {
-        return None;
-    }
+    let owner = request.capture_for(session_id, order, slot, current)?;
     Some((owner, request))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct UnitRequest {
+    pub request: SessionRequest,
+    pub preferences: UnitPreferences,
+}
+
+impl UnitRequest {
+    pub(super) fn capture<T>(
+        payload: &str,
+        order: &Mutex<SessionRequestOrder>,
+        slot: &Mutex<Option<Arc<Mutex<T>>>>,
+        current: &AtomicU64,
+    ) -> Option<(Arc<Mutex<T>>, Self)> {
+        if payload.len() > 1024 {
+            return None;
+        }
+        let change: Self = serde_json::from_str(payload).ok()?;
+        if !change.preferences.has_matching_quantities() {
+            return None;
+        }
+        let owner = change.request.capture_owner(order, slot, current)?;
+        Some((owner, change))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::bridge::read_owned_session;
+
+    #[test]
+    fn unit_changes_require_the_right_owner_order_and_quantities() {
+        use obdium::scalar::Unit;
+        use serde_json::json;
+        let current = AtomicU64::new(1);
+        let old = Arc::new(Mutex::new(UnitPreferences::default()));
+        let active = Mutex::new(Some(Arc::clone(&old)));
+        let order = Mutex::new(SessionRequestOrder::default());
+        let capture = |payload: &str| UnitRequest::capture(payload, &order, &active, &current);
+        let mut units = UnitPreferences::default();
+        units.set_pressure(Unit::PSI);
+        let request = |session: &str, id: u64| {
+            json!({
+                "request": {"sessionId":session, "requestId":format!("{id:032x}")},
+                "preferences":units
+            })
+        };
+        assert!(capture(&serde_json::to_string(&units).unwrap()).is_none());
+        assert!(capture(&" ".repeat(1025)).is_none());
+        for field in [
+            "speed",
+            "distance",
+            "temperature",
+            "torque",
+            "pressure",
+            "flowRate",
+        ] {
+            let mut bad = request("1", 10);
+            bad["preferences"][field] = json!("RPM");
+            assert!(capture(&bad.to_string()).is_none());
+        }
+        let pending = capture(&request("1", 2).to_string()).unwrap();
+        assert!(capture(&request("1", 1).to_string()).is_none());
+        assert!(capture(&request("1", 2).to_string()).is_none());
+        let new = Arc::new(Mutex::new(UnitPreferences::default()));
+        {
+            let mut slot = active.lock().unwrap();
+            *slot = Some(Arc::clone(&new));
+            current.store(2, Ordering::Relaxed);
+        }
+        assert!(capture(&request("1", 3).to_string()).is_none());
+        let mut applied = Vec::new();
+        let latest = capture(&request("2", 1).to_string()).unwrap();
+        for (owner, change) in [pending, latest] {
+            read_owned_session(
+                &active,
+                &owner,
+                |value| *value = change.preferences,
+                |()| applied.push(change.request.session_id),
+            );
+        }
+        assert_eq!(applied, vec!["2"]);
+        assert_eq!(*old.lock().unwrap(), UnitPreferences::default());
+        assert_eq!(*new.lock().unwrap(), units);
+    }
 
     #[test]
     fn readiness_cannot_follow_a_replacement_or_suppress_a_parallel_dtc_scan() {

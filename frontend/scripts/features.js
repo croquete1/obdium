@@ -252,7 +252,7 @@ export async function trackGraph(graphId, name, unit, pid) {
 
   const listener = (event) => {
     const payload = event?.payload;
-    if (!isCurrent() || payload?.sessionId !== sessionId || typeof payload.name !== "string") return;
+    if (!isCurrent() || !dtcSession.acceptsMeasurement(payload) || typeof payload.name !== "string") return;
     if (payload.name.trim().toUpperCase() === myName) {
       sampler.push(payload);
     }

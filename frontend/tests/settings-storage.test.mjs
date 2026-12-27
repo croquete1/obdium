@@ -1,3 +1,5 @@
+import { createDtcSessionGuard } from "../scripts/dtc-session.mjs";
+import { createSessionModes } from "../scripts/session-modes.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { serializeLegacyPreferences } from "../scripts/legacy-preferences-export.mjs";
@@ -5,10 +7,18 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 
 const source = readFileSync(new URL("../scripts/settings.js", import.meta.url), "utf8")
-  .replace(/^import .*$/m, "").replace(/^export /gm, "");
+  .replace(/^import .*$/gm, "").replace(/^export /gm, "");
 
-function boot(raw, schedule = callback => callback()) {
+function boot(raw, deliver = () => {}) {
+  let sequence = 0;
+  const nextId = () => (++sequence).toString(16).padStart(32, "0");
+  const dtcSession = createDtcSessionGuard(undefined, undefined, nextId, nextId);
   const elements = new Map();
+  const timers = new Set();
+  const select = {
+    dataset: { unit: "pressure" },
+    addEventListener(type, fn) { this[type] = fn; },
+  };
   const events = [];
   const saved = [];
   const visibility = [];
@@ -23,27 +33,40 @@ function boot(raw, schedule = callback => callback()) {
   };
   let start, writes = 0, connections = 0;
   const window = {
-    __TAURI__: { event: { emit(name, data) { events.push([name, structuredClone(data)]); } } },
+    __TAURI__: { event: { emit(name, data) { events.push([name, structuredClone(data)]); return deliver(name, data); } } },
     addEventListener(_type, callback) { start = callback; },
     dispatchEvent(event) {
       if (event.type === "vin-privacy-changed") visibility.push(this.hideVin);
     },
   };
-  const saveUnit = runInNewContext(source + '\nsaveUnitPreference;', {
-    window, Event, setTimeout: schedule,
+  const { saveUnitPreference: saveUnit, sessionModes, syncUnitPreferences, confirmUnitPreferences } = runInNewContext(source + '\n({saveUnitPreference, sessionModes, syncUnitPreferences, confirmUnitPreferences});', {
+    window, Event, dtcSession, createSessionModes,
+    setTimeout(callback, ms) {
+      if (ms === 500) callback();
+      else timers.add(callback);
+      return callback;
+    },
+    clearTimeout: callback => timers.delete(callback),
     connectElm() { connections++; },
     localStorage: storage,
     addNotification(title, message) { notifications.push([title, message]); },
     document: {
-      querySelectorAll: () => [],
+      querySelectorAll: selector => selector === "select[data-unit]" ? [select] : [],
       getElementById(id) {
-        if (!elements.has(id)) elements.set(id, { addEventListener(type, fn) { this[type] = fn; } });
+        if (!elements.has(id)) elements.set(id, { style: {}, addEventListener(type, fn) { this[type] = fn; } });
         return elements.get(id);
       },
     },
   });
   return {
-    window, elements, start, events, saved, saveUnit, visibility, storage, notifications,
+    window, elements, start, events, saved, saveUnit, visibility, storage, notifications, sessionModes,
+    timers, select, syncUnitPreferences, confirmUnitPreferences,
+    observe(sessionId, connected = true) {
+      const status = { connected, sessionId, requestMode: "live", serialPort: "FAKE" };
+      dtcSession.observe(status);
+      sessionModes.observe(status);
+      window.connected = connected;
+    },
     writes: () => writes, connections: () => connections,
   };
 }
@@ -60,26 +83,55 @@ test("VIN privacy is applied on load and on each explicit setting change", async
   assert.deepEqual(app.visibility, [true, false, true]);
 });
 
+test("connection replacement cannot turn an old mode change into unscoped work", async () => {
+  const delivery = Promise.withResolvers();
+  const app = boot("{}", () => delivery.promise);
+  await app.start();
+  app.observe("1");
+  const record = app.elements.get("record-responses");
+  record.checked = true;
+  const change = record.change({ target: { id: "record-responses", checked: true } });
+  assert.equal(record.checked, false);
+  assert.equal(record.disabled, true);
+  app.observe("1", false);
+  assert.equal(record.disabled, true);
+  app.observe("2");
+  delivery.reject(new Error("delivery uncertain"));
+  await change;
+  assert.equal(app.events.length, 1);
+  const [event, data] = app.events[0];
+  assert.equal(event, "settings-changed");
+  assert.equal(data.request.sessionId, "1");
+  assert.equal(data.mode, "record");
+  assert.equal(app.sessionModes.accept({ ...data.request, mode: "record", ok: true }), false);
+  assert.equal(record.checked, false);
+  assert.equal(record.disabled, false);
+  assert.equal(app.writes(), 0);
+});
+
 for (const mode of ["record-responses", "replay-responses"]) {
   test(mode + " cannot undo a newer VIN privacy preference", async () => {
-    let resume;
-    let ready = false;
-    const app = boot('{"showPartialVin":false}', callback => {
-      if (ready) resume = callback;
-      else callback();
-    });
+    const delivery = Promise.withResolvers();
+    const app = boot('{"showPartialVin":false}', () => delivery.promise);
     await app.start();
-    ready = true;
+    app.observe("42");
     const pending = app.elements.get(mode).change({ target: { id: mode, checked: true } });
-    assert.equal(typeof resume, "function");
+    assert.equal(app.elements.get(mode).disabled, true);
     await app.elements.get("hide-vin").change({ target: { id: "hide-vin", checked: true } });
-    resume();
+    delivery.resolve();
     await pending;
 
     const other = mode === "record-responses" ? "replay-responses" : "record-responses";
-    assert.deepEqual(app.events.map(([name, data]) => [name, data.tId, data.checked]), [
-      ["settings-changed", other, false], ["settings-changed", mode, true],
-    ]);
+    const desired = mode === "record-responses" ? "record" : "replay";
+    assert.equal(app.events.length, 1);
+    const [event, data] = app.events[0];
+    assert.equal(event, "settings-changed");
+    assert.equal(data.mode, desired);
+    assert.equal(data.request.sessionId, "42");
+    assert.equal(app.elements.get(mode).checked, false);
+    assert.equal(app.sessionModes.accept({ ...data.request, mode: desired, sourceGeneration: desired === "replay" ? 1 : 0, ok: true }), true);
+    assert.equal(app.elements.get(mode).checked, true);
+    assert.equal(app.elements.get(other).checked, false);
     const restarted = boot(app.storage.getItem("userSettings"));
     await restarted.start();
     assert.equal(restarted.window.hideVin, true);
@@ -182,19 +234,31 @@ test("legacy pressure spelling migrates in memory and malformed units stay isola
 
 test("the pressure menu sends and saves the Rust unit only after explicit selection", async () => {
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
-  const [, kpa] = html.match(/<li data-value="([^"]+)">KPA<\/li>/);
+  const [, kpa] = html.match(/<option value="([^"]+)" selected>kPa<\/option>/);
   const app = boot('{"unitPreferences":{"pressure":"PSI"}}');
   await app.start();
+  app.observe("9");
   await app.saveUnit("pressure", "Fahrenheit");
   assert.equal(app.events.length, 0);
   assert.equal(app.writes(), 0);
-  await app.saveUnit("pressure", kpa);
+  assert.equal(app.select.value, "PSI");
+  app.select.value = kpa;
+  await app.select.change();
   assert.equal(app.events.length, 1);
   assert.equal(app.events[0][0], "set-unit-preferences");
-  assert.equal(app.events[0][1].pressure, "KiloPascal");
+  assert.equal(app.events[0][1].request?.sessionId, "9");
+  assert.equal(app.events[0][1].preferences.pressure, "KiloPascal");
   assert.equal(app.writes(), 1);
   assert.equal(app.saved[0][0], "userSettings");
   assert.equal(app.saved[0][1].unitPreferences.pressure, "KiloPascal");
+});
+
+test("unit changes without a connection are persisted without unscoped work", async () => {
+  const app = boot("{}");
+  await app.start();
+  await app.saveUnit("speed", "MilesPerHour");
+  assert.equal(app.events.length, 0);
+  assert.equal(app.saved.at(-1)[1].unitPreferences.speed, "MilesPerHour");
 });
 
 test("Slint export and legacy startup agree on missing and partial unit preferences", async () => {
@@ -206,4 +270,57 @@ test("Slint export and legacy startup agree on missing and partial unit preferen
     assert.equal(app.writes(), 0);
     assert.equal(app.connections(), 0);
   }
+});
+
+test("a superseded unit confirmation or timer cannot resolve or fail a newer request", async () => {
+  const app = boot("{}");
+  await app.start();
+  app.observe("22");
+  await app.syncUnitPreferences();
+  assert.equal(app.events.length, 1);
+  const old = app.events[0][1].request;
+  const expire = app.timers.values().next().value;
+  await app.saveUnit("temperature", "Fahrenheit");
+  const latest = app.events[1][1];
+  assert.equal(latest.preferences.temperature, "Fahrenheit");
+  assert.equal(latest.request.sessionId, "22");
+  assert.notEqual(latest.request.requestId, old.requestId);
+  app.confirmUnitPreferences(old);
+  expire();
+  assert.equal(app.timers.size, 1);
+  assert.equal(app.elements.get("unit-status").textContent, "");
+  app.confirmUnitPreferences(latest.request);
+  assert.equal(app.timers.size, 0);
+  assert.equal(app.elements.get("unit-status").textContent, "");
+});
+
+test("units are synchronized after early connection or reload and uncertainty is visible", async () => {
+  const app = boot('{"unitPreferences":{"pressure":"PSI"}}');
+  app.observe("7");
+  await app.start();
+  assert.equal(app.events.length, 1);
+  assert.equal(app.events[0][1].preferences.pressure, "PSI");
+  assert.equal(app.events[0][1].request.sessionId, "7");
+  app.timers.values().next().value();
+  assert.match(app.elements.get("unit-status").textContent, /could not be confirmed/);
+  assert.equal(app.events.length, 1);
+  app.observe("7", false);
+  await app.syncUnitPreferences();
+  assert.equal(app.timers.size, 0);
+  assert.equal(app.elements.get("unit-status").textContent, "");
+  assert.equal(app.events.length, 1);
+});
+
+test("a failed unit preference save restores the menu without sending unsaved changes", async () => {
+  const app = boot('{"unitPreferences":{"pressure":"PSI"}}');
+  await app.start();
+  app.observe("8");
+  app.storage.setItem = () => { throw new Error("private storage details"); };
+  app.select.value = "Pascal";
+  await app.select.change();
+  assert.equal(app.select.value, "PSI");
+  assert.equal(app.window.unitPreferences.pressure, "PSI");
+  assert.equal(app.events.length, 0);
+  assert.equal(app.notifications.length, 1);
+  assert.doesNotMatch(JSON.stringify(app.notifications), /private storage/);
 });

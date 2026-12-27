@@ -282,6 +282,20 @@ impl Default for UnitPreferences {
 }
 
 impl UnitPreferences {
+    /// Each selected unit must describe the quantity of its own preference.
+    pub fn has_matching_quantities(&self) -> bool {
+        matches!(self.temperature, Unit::Celsius | Unit::Fahrenheit)
+            && [
+                (self.distance, Quantity::Distance),
+                (self.speed, Quantity::Speed),
+                (self.flow_rate, Quantity::Flow),
+                (self.torque, Quantity::Torque),
+                (self.pressure, Quantity::Pressure),
+            ]
+            .into_iter()
+            .all(|(unit, quantity)| unit.scale().is_some_and(|(kind, _)| kind == quantity))
+    }
+
     pub fn preferred_unit(&self, source: Unit) -> Unit {
         if matches!(source, Unit::Fahrenheit | Unit::Celsius) {
             return self.temperature;

@@ -21,11 +21,16 @@ struct LiveSession {
     owner: Arc<Mutex<OBD>>,
     window: Arc<WebviewWindow>,
     session_id: String,
+    read_generation: std::cell::Cell<u32>,
 }
 
 impl LiveSession {
     fn lock(&self) -> Option<std::sync::MutexGuard<'_, OBD>> {
-        lock_if_current(&ACTIVE_OBD, &self.owner, OBD::is_connected)
+        let transport = lock_if_current(&ACTIVE_OBD, &self.owner, OBD::is_connected)?;
+        // This scheduler has one reader. A mode change between unlocking the
+        // group and emitting it must never relabel an old sample as current.
+        self.read_generation.set(transport.source_generation());
+        Some(transport)
     }
 
     fn publish<const N: usize>(&self, cards: [(&str, Scalar); N]) -> bool {
@@ -34,6 +39,7 @@ impl LiveSession {
             &self.owner,
             OBD::is_connected,
             &self.session_id,
+            self.read_generation.get(),
             cards,
             |card| {
                 let _ = self.window.emit("update-card", card);
@@ -49,12 +55,18 @@ fn publish_cards<T, const N: usize>(
     owner: &Arc<Mutex<T>>,
     connected: impl FnOnce(&T) -> bool,
     session_id: &str,
+    source_generation: u32,
     cards: [(&str, Scalar); N],
     mut emit: impl FnMut(Card<'_>),
 ) -> bool {
     publish_if_current(slot, owner, connected, |_| {
         for (name, value) in cards {
-            emit(Card::from_scalar(session_id, name, value));
+            emit(Card::from_scalar(
+                session_id,
+                source_generation,
+                name,
+                value,
+            ));
         }
     })
 }
@@ -71,13 +83,19 @@ macro_rules! update {
 #[serde(rename_all = "camelCase")]
 struct Card<'a> {
     session_id: &'a str,
+    source_generation: u32,
     name: &'a str,
     unit: String,
     value: f32,
 }
 
 impl<'a> Card<'a> {
-    fn from_scalar(session_id: &'a str, name: &'a str, scalar: Scalar) -> Self {
+    fn from_scalar(
+        session_id: &'a str,
+        source_generation: u32,
+        name: &'a str,
+        scalar: Scalar,
+    ) -> Self {
         // Preserve the measured precision for charts and other consumers.
         // Display formatting belongs at the presentation boundary.
         let scalar = if scalar.value.is_finite() && scalar.unit != Unit::NoData {
@@ -87,6 +105,7 @@ impl<'a> Card<'a> {
         };
         Self {
             session_id,
+            source_generation,
             name,
             unit: scalar.unit.as_str().to_string().to_uppercase(),
             value: scalar.value,
@@ -106,6 +125,7 @@ pub(crate) fn start_live_polling(
         window: Arc::clone(window),
         owner: Arc::clone(obd),
         session_id: session_id.to_string(),
+        read_generation: std::cell::Cell::new(0),
     };
     let jobs = vec![
         critical_frequency_calls(),
@@ -661,6 +681,7 @@ mod card_publication_tests {
                 &owner,
                 |alive| *alive,
                 &session_id,
+                9,
                 [
                     ("zero", Scalar::new(0.0, Unit::RPM, None)),
                     ("ratio", Scalar::new(0.125, Unit::Ratio, None)),
@@ -678,8 +699,8 @@ mod card_publication_tests {
         assert_eq!(
             events,
             vec![
-                serde_json::json!({"sessionId":session_id,"name":"zero","unit":"RPM","value":0.0}),
-                serde_json::json!({"sessionId":session_id,"name":"ratio","unit":"","value":0.125}),
+                serde_json::json!({"sessionId":session_id,"sourceGeneration":9,"name":"zero","unit":"RPM","value":0.0}),
+                serde_json::json!({"sessionId":session_id,"sourceGeneration":9,"name":"ratio","unit":"","value":0.125}),
             ]
         );
         *owner.lock().unwrap() = false;
@@ -702,7 +723,7 @@ mod card_publication_tests {
             (-0.125, Unit::Milliampere, "MA"),
             (1726.25, Unit::RPM, "RPM"),
         ] {
-            let card = Card::from_scalar("7", "synthetic", Scalar::new(value, unit, None));
+            let card = Card::from_scalar("7", 0, "synthetic", Scalar::new(value, unit, None));
             let event = serde_json::to_value(card).unwrap();
             assert_eq!(event["name"], "synthetic");
             assert_eq!(event["unit"], expected_unit);
@@ -712,7 +733,7 @@ mod card_publication_tests {
 
     #[test]
     fn genuine_zero_is_distinct_from_unavailable_or_nonfinite() {
-        let zero = Card::from_scalar("7", "synthetic", Scalar::new(0.0, Unit::Volts, None));
+        let zero = Card::from_scalar("7", 0, "synthetic", Scalar::new(0.0, Unit::Volts, None));
         let event = serde_json::to_value(zero).unwrap();
         assert_eq!(event["unit"], "V");
         assert_eq!(event["value"].as_f64(), Some(0.0));
@@ -723,7 +744,8 @@ mod card_publication_tests {
             Scalar::new(f32::INFINITY, Unit::Volts, None),
             Scalar::new(f32::NEG_INFINITY, Unit::Volts, None),
         ] {
-            let event = serde_json::to_value(Card::from_scalar("7", "synthetic", invalid)).unwrap();
+            let event =
+                serde_json::to_value(Card::from_scalar("7", 0, "synthetic", invalid)).unwrap();
             assert_eq!(event["unit"], "NO DATA");
             assert_eq!(event["value"].as_f64(), Some(0.0));
         }

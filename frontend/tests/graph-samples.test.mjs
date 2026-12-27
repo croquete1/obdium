@@ -111,7 +111,7 @@ test("legacy graph displays the shared parity trace without inventing readings",
     monotonic = row.elapsedMs;
     listener({
       payload: {
-        sessionId: "2",
+        sessionId: "2", sourceGeneration: 0,
         name: "RPM",
         value: row.status === "observed" ? Number(row.value) : null,
         unit: row.unit,
@@ -177,7 +177,7 @@ test("legacy graph retains the same bounded 60-sample window as native history",
     monotonic = row.elapsedMs;
     listener({
       payload: {
-        sessionId: "2",
+        sessionId: "2", sourceGeneration: 0,
         name: "RPM",
         value: Number(row.value),
         unit: row.unit,
@@ -239,25 +239,28 @@ test("actual graph listener ignores malformed identities and uses monotonic elap
     context,
   );
   await context.trackGraph("rpm", "RPM", "RPM");
-  listener({ payload: { sessionId: "2", name: " rpm ", value: 0, unit: "rpm" } });
-  for (const event of [undefined, {}, { payload: null }, { payload: { sessionId: "2", name: 7 } },
-    { payload: { sessionId: "2", name: {} } }, { payload: { sessionId: "2", name: "speed", value: 42, unit: "mph" } }]) {
+  listener({ payload: { sessionId: "2", sourceGeneration: 0, name: " rpm ", value: 0, unit: "rpm" } });
+  for (const event of [undefined, {}, { payload: null }, { payload: { sessionId: "2", sourceGeneration: 0, name: 7 } },
+    { payload: { sessionId: "2", sourceGeneration: 0, name: {} } }, { payload: { sessionId: "2", sourceGeneration: 0, name: "speed", value: 42, unit: "mph" } }]) {
     listener(event);
   }
+  for (const sourceGeneration of [null, 1, undefined, "0"]) {
+    listener({ payload: { sessionId: "2", sourceGeneration, name: "RPM", value: 900, unit: "RPM" } });
+  }
   for (const sessionId of ["1", undefined, null, 2, "02"]) {
-    listener({ payload: { sessionId, name: "RPM", value: 900, unit: "RPM" } });
+    listener({ payload: { sessionId, sourceGeneration: 0, name: "RPM", value: 900, unit: "RPM" } });
   }
   monotonic = 1100;
   tick();
   assert.deepEqual(Array.from(graph.data.labels), ["0:01"]);
   assert.deepEqual(Array.from(graph.data.datasets[0].data), [0]);
-  listener({ payload: { sessionId: "2", name: "RPM", value: 0, unit: "NO DATA" } });
+  listener({ payload: { sessionId: "2", sourceGeneration: 0, name: "RPM", value: 0, unit: "NO DATA" } });
   monotonic = 2100;
   tick();
   assert.deepEqual(Array.from(graph.data.labels), ["0:01", "0:02"]);
   assert.deepEqual(Array.from(graph.data.datasets[0].data), [0, null]);
   // A delayed timer must not present an old queued reading as current.
-  listener({ payload: { sessionId: "2", name: "RPM", value: 1200, unit: "RPM" } });
+  listener({ payload: { sessionId: "2", sourceGeneration: 0, name: "RPM", value: 1200, unit: "RPM" } });
   monotonic = 4100;
   tick();
   assert.deepEqual(Array.from(graph.data.labels), ["0:01", "0:02", "0:04"]);
@@ -266,7 +269,7 @@ test("actual graph listener ignores malformed identities and uses monotonic elap
   assert.equal(released, 2);
   assert.deepEqual(Array.from(graph.data.labels), []);
   assert.deepEqual(Array.from(graph.data.datasets[0].data), []);
-  listener({ payload: { sessionId: "2", name: "RPM", value: 5000, unit: "RPM" } });
+  listener({ payload: { sessionId: "2", sourceGeneration: 0, name: "RPM", value: 5000, unit: "RPM" } });
   monotonic = 5100;
   tick();
   assert.deepEqual(Array.from(graph.data.labels), []);
@@ -277,7 +280,7 @@ test("actual graph listener ignores malformed identities and uses monotonic elap
   monotonic = 6100;
   tick();
   assert.deepEqual(Array.from(graph.data.datasets[0].data), [null]);
-  listener({ payload: { sessionId: "2", name: "speed", value: 42, unit: "mph" } });
+  listener({ payload: { sessionId: "2", sourceGeneration: 0, name: "speed", value: 42, unit: "mph" } });
   monotonic = 7100;
   tick();
   assert.equal(graph.options.scales.y.title.text, "MPH");
@@ -285,7 +288,7 @@ test("actual graph listener ignores malformed identities and uses monotonic elap
   // The card bridge sends Unit::Ratio as an empty unit string.
   const name = "O2 Sensor (1) AFR";
   await context.trackGraph("rpm", name, "ratio");
-  listener({ payload: { sessionId: "2", name, value: 0.98828125, unit: "" } });
+  listener({ payload: { sessionId: "2", sourceGeneration: 0, name, value: 0.98828125, unit: "" } });
   monotonic += 1000;
   tick();
   assert.equal(graph.options.scales.y.title.text, "RATIO");
@@ -293,7 +296,7 @@ test("actual graph listener ignores malformed identities and uses monotonic elap
 
   await context.trackGraph("rpm", "ratio", "");
   assert.equal(graph.options.scales.y.title.text, "");
-  listener({ payload: { sessionId: "2", name: "ratio", value: 0.9, unit: "" } });
+  listener({ payload: { sessionId: "2", sourceGeneration: 0, name: "ratio", value: 0.9, unit: "" } });
   context.dtcSession.observe({ connected: true, sessionId: "3" });
   monotonic = 8100;
   tick();

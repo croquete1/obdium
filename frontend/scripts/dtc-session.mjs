@@ -1,5 +1,6 @@
 import {
-  nextDtcRequestId, nextReadinessRequestId, parsePositiveU64 as parseSessionId,
+  nextDtcRequestId, nextModeRequestId, nextReadinessRequestId, nextUnitRequestId,
+  parsePositiveU64 as parseSessionId,
 } from "./request-sequence.mjs";
 export { nextDtcRequestId };
 
@@ -7,17 +8,39 @@ function newRequestId() {
   return nextDtcRequestId(globalThis.sessionStorage, globalThis.crypto);
 }
 
-export function createDtcSessionGuard(makeRequestId = newRequestId, makeReadinessId = nextReadinessRequestId) {
+export function createDtcSessionGuard(
+  makeRequestId = newRequestId, makeReadinessId = nextReadinessRequestId,
+  makeModeId = nextModeRequestId, makeUnitId = nextUnitRequestId,
+) {
   let highest = 0n;
   let active = null;
   let demo = false;
+  let source = 0;
+  let changingSource = false;
   const activeSessionId = () => active === null ? null : active.toString();
 
+  const readingSession = () => changingSource ? null : activeSessionId();
+  const dtc = requestChannel(readingSession, makeRequestId);
+  const readiness = requestChannel(readingSession, makeReadinessId);
   return {
     activeSessionId,
+    acceptsMeasurement: payload => readingSession() !== null &&
+      payload?.sessionId === readingSession() && payload.sourceGeneration === source,
+    sourceGeneration: () => source,
+    suspendReadings() {
+      dtc.reset();
+      readiness.reset();
+      changingSource = true;
+    },
+    resumeReadings(generation) {
+      source = generation;
+      changingSource = false;
+    },
     isDemoSession: () => active !== null && demo,
-    ...requestChannel(activeSessionId, makeRequestId),
-    readiness: requestChannel(activeSessionId, makeReadinessId),
+    ...dtc,
+    readiness,
+    modes: requestChannel(activeSessionId, makeModeId),
+    units: requestChannel(activeSessionId, makeUnitId),
     observe(status) {
       if (typeof status?.connected !== "boolean") return "ignore";
       const id = parseSessionId(status.sessionId);
@@ -31,6 +54,8 @@ export function createDtcSessionGuard(makeRequestId = newRequestId, makeReadines
         if (id === highest) return active === id ? "duplicate" : "ignore";
         highest = id;
         active = id;
+        source = status.sourceGeneration ?? 0;
+        changingSource = false;
         demo = status.serialPort === "DEMO MODE";
         return "connected";
       }
@@ -52,6 +77,10 @@ function requestChannel(activeSessionId, makeRequestId) {
     payload?.sessionId === latest.sessionId && payload?.requestId === latest.requestId;
   return {
     isActive,
+    reset() {
+      pending = false;
+      latest = null;
+    },
     begin() {
       // Revoke the last result even when entropy or storage is unavailable.
       pending = false;

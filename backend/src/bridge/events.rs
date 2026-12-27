@@ -7,8 +7,9 @@
 use super::{
     dtc_scan::{read_current_dtc_scan, DtcScanEnvelope},
     pid_catalog::{collect_catalog, send_cached_catalog, CatalogCache},
-    session_request::{capture_session_request, SessionRequest, SessionRequestOrder},
-    ConnectPaylod, ConnectionStatus, Setting, VehicleInfo, VehicleInfoExtended, ACTIVE_OBD,
+    session_mode::ModeRequest,
+    session_request::{capture_session_request, SessionRequest, SessionRequestOrder, UnitRequest},
+    ConnectPaylod, ConnectionStatus, VehicleInfo, VehicleInfoExtended, ACTIVE_OBD,
 };
 use crate::blocking::{
     dispatch_blocking, listen_blocking, listen_coalesced, listen_coalesced_context,
@@ -20,7 +21,6 @@ use crate::bridge::{
     CUSTOM_PIDS_TRACKED,
 };
 use crate::{connect_obd, stats::start_live_polling, OBD};
-use obdium::scalar::UnitPreferences;
 use obdium::vin::VIN;
 use obdium::{Command, RuntimePaths, PAUSE_OBD_COUNT};
 use std::path::Path;
@@ -29,6 +29,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::WebviewWindow;
 use tauri::{Emitter, Listener};
+use tauri_plugin_fs::FsExt;
 
 // Access the counter while holding ACTIVE_OBD: the identity and owner are
 // published and captured together. Zero is reserved for no accepted session.
@@ -38,13 +39,6 @@ static ACTIVE_SESSION_ID: AtomicU64 = AtomicU64::new(0);
 //
 // Where the backend "listens" for events from the frontend
 // All listen events are prefixed with 'listen'
-
-fn set_request_recording(obd: &mut OBD, checked: bool, selected_path: Option<String>) {
-    match selected_path.filter(|path| Path::new(path).is_absolute()) {
-        Some(path) => obd.record_requests(checked, path),
-        None => obd.record_requests_to_default(checked),
-    }
-}
 
 pub fn listen_track_custom_pid(window: &Arc<WebviewWindow>) {
     let notifications = Arc::clone(window);
@@ -314,7 +308,7 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>, runtime_paths: RuntimePat
                 ticker.tick();
                 loop {
                     ticker.tick();
-                    let Ok(obd) = obd_clone.lock() else {
+                    let Ok(mut obd) = obd_clone.lock() else {
                         break;
                     };
                     // Existing lock order: session OBD, then active slot. A
@@ -341,6 +335,10 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>, runtime_paths: RuntimePat
                             );
                         }
                         break;
+                    }
+                    if obd.take_recording_interruption() {
+                        let _ =
+                            window_arc_clone.emit("recording-interrupted", session_id.to_string());
                     }
                 }
             });
@@ -412,28 +410,29 @@ fn listen_disconnect_elm(window: &Arc<WebviewWindow>) {
 
 /// Installed once per window; applies only to the active session.
 fn listen_change_obd_settings(window: &Arc<WebviewWindow>) {
-    listen_blocking(window, "settings-changed", move |payload| {
-        let setting: Setting = match serde_json::from_str(&payload) {
-            Ok(p) => p,
-            Err(e) => {
-                println!("Failed to parse setting payload: {e}");
-                return;
-            }
-        };
-
-        read_active_session(
-            &ACTIVE_OBD,
-            |obd| match setting.t_id.as_str() {
-                "record-responses" => {
-                    set_request_recording(obd, setting.checked, setting.data.clone());
-                }
-                "replay-responses" => obd.replay_requests(setting.checked),
-                // Freeze-frame selection is unavailable until snapshot identity is validated.
-                _ => (),
-            },
-            |()| {},
-        );
-    });
+    let window_arc = Arc::clone(window);
+    let order = Mutex::new(SessionRequestOrder::default());
+    listen_coalesced_context(
+        window,
+        "settings-changed",
+        move |payload| ModeRequest::capture(payload, &order, &ACTIVE_OBD, &ACTIVE_SESSION_ID),
+        move |(owner, request)| {
+            read_owned_session(
+                &ACTIVE_OBD,
+                &owner,
+                |obd| {
+                    request.apply(obd, |path| {
+                        window_arc
+                            .try_fs_scope()
+                            .is_some_and(|scope| scope.is_allowed(path))
+                    })
+                },
+                |status| {
+                    let _ = window_arc.emit("settings-status", status);
+                },
+            );
+        },
+    );
 }
 
 fn listen_send_dtcs(window: &Arc<WebviewWindow>) {
@@ -611,22 +610,31 @@ fn listen_run_user_command(window: &Arc<WebviewWindow>) {
 
 /// Installed once per window; applies only to the active session.
 fn listen_set_unit_preferences(window: &Arc<WebviewWindow>) {
-    listen_blocking(window, "set-unit-preferences", move |payload| {
-        let payload = payload.as_str();
-        println!("Setting unit preference to {}", payload);
-        let unit_preferences: UnitPreferences = match serde_json::from_str(payload) {
-            Ok(unit_preferences) => unit_preferences,
-            Err(err) => {
-                println!("error serializing UnitPreferences from frontned: {err}");
-                return;
-            }
-        };
-        read_active_session(
-            &ACTIVE_OBD,
-            |obd| obd.set_unit_preferences(unit_preferences),
-            |()| {},
-        );
-    });
+    let window_arc = Arc::clone(window);
+    let order = Mutex::new(SessionRequestOrder::default());
+    listen_coalesced_context(
+        window,
+        "set-unit-preferences",
+        move |payload| UnitRequest::capture(payload, &order, &ACTIVE_OBD, &ACTIVE_SESSION_ID),
+        move |(owner, change)| {
+            read_owned_session(
+                &ACTIVE_OBD,
+                &owner,
+                |obd| {
+                    if !obd.is_connected() {
+                        return false;
+                    }
+                    obd.set_unit_preferences(change.preferences);
+                    true
+                },
+                |applied| {
+                    if applied {
+                        let _ = window_arc.emit("unit-preferences-applied", change.request);
+                    }
+                },
+            );
+        },
+    );
 }
 
 // Calls to the frontend from the backend
@@ -708,6 +716,8 @@ fn connection_status(
 ) -> ConnectionStatus {
     ConnectionStatus {
         connected,
+        request_mode: obd.request_mode(),
+        source_generation: obd.source_generation(),
         session_id: session_id.map(|id| id.to_string()),
         message,
         serial_port: obd.serial_port_name().unwrap_or_default(),
@@ -890,6 +900,8 @@ mod vin_lookup_tests {
 #[cfg(test)]
 mod record_path_tests {
     use super::*;
+    use crate::bridge::session_mode::set_request_mode;
+    use obdium::RequestMode;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -917,11 +929,14 @@ mod record_path_tests {
         assert!(!relative_path.exists(), "relative test path already exists");
         let mut obd = OBD::new_with_runtime_paths(runtime_paths);
 
-        set_request_recording(
+        assert!(set_request_mode(
             &mut obd,
-            true,
-            Some(relative_path.to_string_lossy().into_owned()),
-        );
+            RequestMode::Record,
+            Some(&relative_path),
+            |_| true
+        ));
+        assert!(obd.is_recording());
+        drop(obd);
 
         let wrote_relative_path = relative_path.exists();
         if wrote_relative_path {
@@ -942,11 +957,22 @@ mod record_path_tests {
         let obd_default_path = runtime_paths.requests_log();
         let mut obd = OBD::new_with_runtime_paths(runtime_paths);
 
-        set_request_recording(
+        assert!(!set_request_mode(
             &mut obd,
-            true,
-            Some(selected_path.to_string_lossy().into_owned()),
-        );
+            RequestMode::Record,
+            Some(&selected_path),
+            |_| false
+        ));
+        assert!(!selected_path.exists());
+        assert!(!obd_default_path.exists());
+        assert!(set_request_mode(
+            &mut obd,
+            RequestMode::Record,
+            Some(&selected_path),
+            |_| true
+        ));
+        assert!(obd.is_recording());
+        drop(obd);
 
         assert!(selected_path.is_file());
         assert!(!obd_default_path.exists());
