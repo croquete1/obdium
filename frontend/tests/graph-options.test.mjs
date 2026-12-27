@@ -13,7 +13,11 @@ test("graph menus keep both signals of a PID across repeated catalog deliveries"
     children: [],
     appendChild(node) {
       this.children.push(node);
-      node.remove = () => this.children.splice(this.children.indexOf(node), 1);
+      node.parentElement = this;
+      node.remove = () => {
+        this.children.splice(this.children.indexOf(node), 1);
+        node.parentElement = null;
+      };
     },
     querySelector(selector) {
       return this.children.find(node => selector === 'li[data-value="' + node.dataset.value + '"]');
@@ -67,7 +71,11 @@ test("graph menus keep both signals of a PID across repeated catalog deliveries"
   const custom = { dataset: { value: "custom" } };
   menus.get("chart1-menu").appendChild(custom);
   for (let cycle = 0; cycle < 100; cycle++) {
+    const stale = menus.get("chart2-menu").children[0];
+    const count = selections.length;
     context.clearPidCatalog();
+    stale.select();
+    assert.equal(selections.length, count);
     assert.deepEqual(menus.get("chart1-menu").children, [custom]);
     assert.deepEqual(menus.get("chart2-menu").children, []);
     const unit = cycle % 2 ? "V" : "mV";
@@ -75,4 +83,32 @@ test("graph menus keep both signals of a PID across repeated catalog deliveries"
     menus.get("chart2-menu").children[0].select();
     assert.deepEqual(selections.at(-1), ["chart2", voltage, unit, "24"]);
   }
+  context.clearPidCatalog();
+  await context.addGraphDropdownOption("24", voltage, "V", "A", true);
+  const demo = menus.get("chart2-menu").children[0];
+  assert.equal(demo.textContent, "DEMO · " + voltage.toUpperCase());
+  demo.select();
+  assert.deepEqual(selections.at(-1), ["chart2", voltage, "V", "24"]);
+});
+
+test("a bubbled click cannot restore the selection of a just-disabled chart", () => {
+  const main = readFileSync(new URL("../scripts/main.js", import.meta.url), "utf8");
+  const start = main.indexOf("function handleDropdown(");
+  const end = main.indexOf("clearObdButton.addEventListener", start);
+  assert.ok(start >= 0 && end > start);
+  const toggle = { id: "chart1-selected", dataset: { value: "0" }, textContent: "UNAVAILABLE",
+    disabled: true, addEventListener() {} };
+  let click;
+  const menu = { style: { display: "block" }, addEventListener(name, fn) { click = fn; } };
+  const dropdown = { querySelector: selector => selector === ".toggle" ? toggle : menu };
+  runInNewContext(main.slice(start, end) + '\nhandleDropdown(dropdown, ".toggle", ".menu");', { dropdown });
+  const event = { target: { tagName: "LI", textContent: "RPM", dataset: { value: "0C" } } };
+  click(event);
+  assert.equal(toggle.textContent, "UNAVAILABLE");
+  assert.equal(toggle.dataset.value, "0");
+  assert.equal(menu.style.display, "none");
+  toggle.disabled = false;
+  click(event);
+  assert.equal(toggle.textContent, "RPM");
+  assert.equal(toggle.dataset.value, "0C");
 });

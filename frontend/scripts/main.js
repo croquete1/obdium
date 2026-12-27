@@ -70,9 +70,11 @@ function handleDropdown(dropdown, toggleName, menuName) {
 
   menu.addEventListener("click", (e) => {
     if (e.target.tagName === "LI") {
+      menu.style.display = "none";
+      // The option handler may have disabled a chart before this click bubbled.
+      if (toggle.disabled) return;
       toggle.textContent = e.target.textContent;
       toggle.dataset.value = e.target.dataset.value;
-      menu.style.display = "none";
 
       if (toggle.id == "unit-preference" && window.unitPreferences) {
         // change unit

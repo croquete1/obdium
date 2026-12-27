@@ -256,6 +256,43 @@ function vehicleFixture(overrides = {}) {
   return { status, details, vin, make, window, handlers, dashboard, graphs, card };
 }
 
+test("replaced connections release both initialization timers without waiting for a tick", async () => {
+  const timers = new Map();
+  const dispatched = [];
+  let nextTimer = 0;
+  let request = 0;
+  const dtcSession = createDtcSessionGuard(undefined, () => (++request).toString(16).padStart(32, "0"));
+  const app = vehicleFixture({
+    dtcSession,
+    runConnectionQueries: options => runConnectionQueries({ ...options, readiness: dtcSession.readiness }),
+    setTimeout(callback, ms) {
+      timers.set(++nextTimer, { callback, ms });
+      return nextTimer;
+    },
+    clearTimeout(id) { timers.delete(id); },
+    emit(name, payload) { dispatched.push([name, payload.sessionId ?? payload]); },
+  });
+  const pending = [];
+  for (let id = 1; id <= 100; id++) {
+    pending.push(app.status(String(id), true));
+    assert.equal(timers.size, 1);
+    const first = timers.get(nextTimer);
+    assert.equal(first.ms, 7000);
+    if (id % 2 === 0) {
+      timers.delete(nextTimer);
+      first.callback();
+      await new Promise(setImmediate);
+      assert.equal(timers.get(nextTimer).ms, 2000);
+    }
+    await app.status(String(id), true);
+    assert.equal(timers.size, 1);
+  }
+  await app.status("100", false);
+  assert.equal(timers.size, 0);
+  await Promise.all(pending);
+  assert.deepEqual(dispatched, Array.from({ length: 50 }, (_, index) => ["get-pids", String((index + 1) * 2)]));
+});
+
 test("100 connection cycles only dispatch initialization for the current generation", async () => {
   const sent = [];
   const delayed = [];
@@ -961,6 +998,24 @@ test("actual PID catalog listener deduplicates valid snapshots, rejects malforme
   assert.match(rows[1].querySelector(".pid-sources").textContent, /7EA/);
   receive([entry], "2", { report: { ...report, continuationPending: true } });
   assert.deepEqual(rows, [custom]);
+
+  // DEMO MODE has no ECU inventory. Its choices are manual and clearly simulated.
+  const unprobed = { report: undefined, failure: "unavailable" };
+  const options = graphOptions.length;
+  dtcSession.observe({ connected: true, sessionId: "3", serialPort: "DEMO MODE" });
+  receive([entry], "3", unprobed);
+  assert.equal(graphOptions.length, options + 1);
+  assert.equal(graphOptions.at(-1)[4], true);
+  assert.equal(resumed.at(-1).length, 0);
+  assert.match(rows[1].querySelector(".name").textContent, /^\[UNKNOWN\]/);
+  assert.equal(header.textContent, "VIEW PIDS (DEMO MODE)");
+  receive([entry, { ...entry, pid: "0D" }], "3", unprobed);
+  assert.equal(graphOptions.length, options + 1);
+  dtcSession.observe({ connected: true, sessionId: "4", serialPort: "FAKE" });
+  dtcSession.observe({ connected: true, sessionId: "3", serialPort: "DEMO MODE" });
+  receive([entry], "4", unprobed);
+  assert.equal(graphOptions.length, options + 1);
+  assert.equal(header.textContent, "VIEW PIDS (SUPPORT UNAVAILABLE)");
 });
 
 test("actual connection status clears catalog on both transitions", () => {

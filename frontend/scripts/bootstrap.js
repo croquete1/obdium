@@ -131,7 +131,13 @@ window.disableGraph = function (graphId) {
   const canvas = document.getElementById(graphId);
   const toggle = document.getElementById(graphId + "-selected");
   if (canvas) canvas.style.visibility = "hidden";
-  if (toggle) toggle.disabled = true;
+  if (toggle) {
+    toggle.disabled = true;
+    toggle.dataset.value = "0";
+    toggle.textContent = "UNAVAILABLE";
+  }
+  const menu = document.getElementById(graphId + "-menu");
+  if (menu) menu.style.display = "none";
   document.getElementById("graphs-status").textContent =
     "ONE OR MORE GRAPHS UNAVAILABLE — RESTART TO RETRY";
   try {

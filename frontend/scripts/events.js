@@ -91,6 +91,23 @@ const dtcScanButton = document.getElementById("dtc-scan-button");
 dtcScanButton.addEventListener("click", scanCurrentTroubleCodes);
 
 let connectionGeneration = 0;
+let cancelConnectionDelay = null;
+
+// Retiring a session must also settle the awaiting listener, even if the
+// WebView is backgrounded and never delivers the pending timer.
+function waitForConnectionQuery(ms) {
+  return new Promise(resolve => {
+    const finish = () => {
+      if (cancelConnectionDelay !== finish) return;
+      cancelConnectionDelay = null;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    cancelConnectionDelay = finish;
+  });
+}
+
 let lastPidCatalogSignature = null;
 let currentVehicleVin = null;
 
@@ -162,6 +179,7 @@ listen("connection-status", async (event) => {
   const transition = dtcSession.observe(event?.payload);
   if (transition === "ignore" || transition === "duplicate") return;
   cancelDisconnectConfirmation();
+  cancelConnectionDelay?.();
   clearVehicleDetails();
   document.getElementById("dashboard-cards").replaceChildren();
   const protocolDropdown = document.getElementById("protocol-menu");
@@ -225,12 +243,14 @@ listen("connection-status", async (event) => {
       updateUnitConversionDropdowns();
     }
 
-    const isCurrent = () => window.connected && connectionGeneration === generation;
+    const sessionId = event.payload.sessionId;
+    const isCurrent = () => window.connected && connectionGeneration === generation &&
+      dtcSession.activeSessionId() === sessionId;
     try {
       await runConnectionQueries({
-        sessionId: event.payload.sessionId,
+        sessionId,
         isCurrent,
-        delay: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+        delay: waitForConnectionQuery,
         emit,
         firstDelay: serialPort === "DEMO MODE" ? 15000 : 7000,
       });
@@ -341,21 +361,25 @@ listen("update-pids", (event) => {
     const key = row.pidName.trim().toUpperCase();
     signals.set(key, signals.has(key) ? null : row);
   }
+  // Demo replay has a dictionary but no ECU capability probe. Offer manual
+  // simulated series without turning unknown support into a live selection.
+  const demo = dtcSession.isDemoSession() && event.payload.failure === "unavailable";
   const graphable = [...signals.values()].filter(row =>
-    row?.hasSupport && (row.unit.trim() || row.formula.trim()));
+    row && (row.hasSupport || demo) && (row.unit.trim() || row.formula.trim()));
   for (const pidInfo of graphable) {
     addGraphDropdownOption(
       pidInfo.pid,
       pidInfo.pidName,
       pidInfo.unit,
       pidInfo.formula,
+      demo,
     );
   }
 
-  resumeGraphTracking(graphable);
+  resumeGraphTracking(demo ? [] : graphable);
   const available = event.payload.failure === undefined;
-  document.getElementById("pid-list-header").textContent = available
-    ? "VIEW PIDS (" + pids.length + ")" : "VIEW PIDS (SUPPORT UNAVAILABLE)";
+  const summary = demo ? "DEMO MODE" : available ? pids.length : "SUPPORT UNAVAILABLE";
+  document.getElementById("pid-list-header").textContent = "VIEW PIDS (" + summary + ")";
   lastPidCatalogSignature = signature;
   addNotification("PID INDEX", available ? "Updated PID support by ECU." : pids[0].evidence);
 });

@@ -394,6 +394,15 @@ test("disconnect clears every selected chart and dataset after releasing tracker
   assert.equal(toggle.textContent, "RPM");
   assert.equal(toggle.dataset.value, "0C");
   assert.equal(charts.get("first").options.scales.y.title.text, "REV/MIN");
+  context.stopGraphTracking();
+  context.dtcSession.observe({ connected: true, sessionId: "3", serialPort: "DEMO MODE" });
+  await context.trackGraph("first", "RPM", "RPM", "0C");
+  context.stopGraphTracking();
+  const before = redraws.length;
+  context.dtcSession.observe({ connected: true, sessionId: "4", serialPort: "FAKE" });
+  context.resumeGraphTracking([signal]);
+  assert.equal(redraws.length, before);
+  assert.equal(toggle.textContent, "NONE SELECTED");
 });
 
 test("a chart redraw failure cannot interrupt disconnect cleanup", () => {
@@ -589,6 +598,8 @@ for (const stage of ["selection", "tick", "resize", "disconnect", "pending", "di
     if (stage === "disconnect") context.stop();
     assert.equal(failed.destroyed, true);
     assert.equal(nodes.get("chart1-selected").disabled, true);
+    assert.equal(nodes.get("chart1-selected").dataset.value, "0");
+    assert.equal(nodes.get("chart1-selected").textContent, "UNAVAILABLE");
     assert.equal(nodes.get("chart1").style.visibility, "hidden");
     assert.match(nodes.get("graphs-status").textContent, /UNAVAILABLE/);
     assert.ok(window.charts.chart2);

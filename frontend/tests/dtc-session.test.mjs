@@ -9,6 +9,26 @@ function fixture() {
 
 const status = (sessionId, connected = true) => ({ sessionId, connected });
 
+test("only an accepted connection status can change graph simulation mode", () => {
+  const session = fixture();
+  const demo = id => ({ ...status(id), serialPort: "DEMO MODE" });
+  assert.equal(session.isDemoSession(), false);
+  assert.equal(session.observe(demo("01")), "ignore");
+  assert.equal(session.isDemoSession(), false);
+  session.observe(demo("1"));
+  assert.equal(session.isDemoSession(), true);
+  assert.equal(session.observe(status("1")), "duplicate");
+  assert.equal(session.isDemoSession(), true);
+  session.observe(status("2"));
+  assert.equal(session.isDemoSession(), false);
+  assert.equal(session.observe(demo("1")), "ignore");
+  assert.equal(session.isDemoSession(), false);
+  session.observe(demo("3"));
+  assert.equal(session.isDemoSession(), true);
+  session.observe(status("3", false));
+  assert.equal(session.isDemoSession(), false);
+});
+
 test("overlapping readiness and trouble code requests keep independent replies across a reconnect", async () => {
   let sequence = 0;
   const next = () => (++sequence).toString(16).padStart(32, "0");
