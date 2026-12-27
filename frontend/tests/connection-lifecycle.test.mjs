@@ -390,6 +390,7 @@ test("actual status handler re-enables connection controls after failed connecti
       demoStatus, connectionLabel, connectionIcon,
       document: {
         querySelector: () => ({ textContent: "" }),
+        querySelectorAll: () => [],
         getElementById: (id) => elements[id] ?? ({ ...status, replaceChildren() {}, querySelectorAll: () => [] }),
       },
       replaceReadinessSnapshot() {},
@@ -782,6 +783,7 @@ test("actual PID catalog listener deduplicates valid snapshots, rejects malforme
       handler = callback;
     },
     document: {
+      querySelectorAll: () => [],
       getElementById: id => id === "pid-list" ? list : header,
       createElement() {
         const name = { textContent: "" };

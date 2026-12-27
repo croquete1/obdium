@@ -153,6 +153,7 @@ export async function addGraphDropdownOption(pid, name, unit, equation) {
     const pidOption = document.createElement("li");
     pidOption.textContent = label;
     pidOption.dataset.value = pid;
+    pidOption.dataset.obdCatalog = "";
 
     dropDownMenu.appendChild(pidOption);
 

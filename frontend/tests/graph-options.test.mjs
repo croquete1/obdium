@@ -11,7 +11,10 @@ test("graph menus keep both signals of a PID across repeated catalog deliveries"
   const charts = [{ id: "chart1" }, { id: "chart2" }];
   const menus = new Map(charts.map(({ id }) => [id + "-menu", {
     children: [],
-    appendChild(node) { this.children.push(node); },
+    appendChild(node) {
+      this.children.push(node);
+      node.remove = () => this.children.splice(this.children.indexOf(node), 1);
+    },
     querySelector(selector) {
       return this.children.find(node => selector === 'li[data-value="' + node.dataset.value + '"]');
     },
@@ -51,4 +54,25 @@ test("graph menus keep both signals of a PID across repeated catalog deliveries"
     ["chart1", ratio, "ratio"], ["chart1", voltage, "V"],
     ["chart2", ratio, "ratio"], ["chart2", voltage, "V"],
   ]);
+
+  const events = readFileSync(new URL("../scripts/events.js", import.meta.url), "utf8");
+  const clear = events.slice(events.indexOf("function clearPidCatalog()"), events.indexOf("function clearDtcDisplay()"));
+  context.document.getElementById = id => menus.get(id) ?? { querySelectorAll: () => [] };
+  context.document.querySelectorAll = selector => {
+    if (selector === "canvas") return charts;
+    assert.equal(selector, ".graph-dropdown-menu [data-obd-catalog]");
+    return [...menus.values()].flatMap(menu => menu.children.filter(item => "obdCatalog" in item.dataset));
+  };
+  runInNewContext("let lastPidCatalogSignature; " + clear, context);
+  const custom = { dataset: { value: "custom" } };
+  menus.get("chart1-menu").appendChild(custom);
+  for (let cycle = 0; cycle < 100; cycle++) {
+    context.clearPidCatalog();
+    assert.deepEqual(menus.get("chart1-menu").children, [custom]);
+    assert.deepEqual(menus.get("chart2-menu").children, []);
+    const unit = cycle % 2 ? "V" : "mV";
+    await context.addGraphDropdownOption("24", voltage, unit, "A");
+    menus.get("chart2-menu").children[0].select();
+    assert.deepEqual(selections.at(-1), ["chart2", voltage, unit]);
+  }
 });

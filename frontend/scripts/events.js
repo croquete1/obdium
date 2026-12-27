@@ -115,6 +115,9 @@ function clearVehicleDetails() {
 
 function clearPidCatalog() {
   lastPidCatalogSignature = null;
+  for (const option of document.querySelectorAll(".graph-dropdown-menu [data-obd-catalog]")) {
+    option.remove();
+  }
   const list = document.getElementById("pid-list");
   // Preserve custom PID editor rows; only remove catalog-owned entries.
   for (const row of list.querySelectorAll("[data-obd-catalog]")) {
