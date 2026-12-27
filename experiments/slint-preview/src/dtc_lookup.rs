@@ -256,7 +256,7 @@ pub(super) fn verify_window(
             }
             "P0446" => "Circuito de controlo da ventilação do sistema de emissões por evaporação",
             "P0447" => {
-                "Condição de circuito aberto comunicada no controlo da ventilação do sistema de emissões por evaporação"
+                "Indicação de circuito aberto no controlo da ventilação do sistema de emissões por evaporação"
             }
             _ => "",
         };
@@ -618,7 +618,7 @@ mod tests {
             ),
             (
                 "P0447",
-                "Nota técnica · Condição de circuito aberto comunicada no controlo da ventilação do sistema de emissões por evaporação",
+                "Nota técnica · Indicação de circuito aberto no controlo da ventilação do sistema de emissões por evaporação",
             ),
         ] {
             let key = DtcKey::parse(code).unwrap();

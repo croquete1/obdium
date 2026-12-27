@@ -3408,7 +3408,7 @@ msgid "Evaporative emissions vent control circuit"
 msgstr "Circuito de controlo da ventilação do sistema de emissões por evaporação"
 
 msgid "Evaporative emissions vent control circuit reported open"
-msgstr "Condição de circuito aberto comunicada no controlo da ventilação do sistema de emissões por evaporação"
+msgstr "Indicação de circuito aberto no controlo da ventilação do sistema de emissões por evaporação"
 
 msgid "Large leak detected in the evaporative emissions system"
 msgstr "Detetada uma fuga de grandes dimensões no sistema de controlo das emissões por evaporação"
