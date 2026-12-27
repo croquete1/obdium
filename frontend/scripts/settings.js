@@ -1,5 +1,12 @@
 import { addNotification, connectElm } from "./features.js";
+import { dtcSession } from "./dtc-session.mjs";
+import { createSessionModes } from "./session-modes.mjs";
 const { emit } = window.__TAURI__.event;
+export const sessionModes = createSessionModes({
+  session: dtcSession, document, emit,
+  onSuspend: () => window.dispatchEvent(new Event("measurement-source-changing")),
+  onResume: () => window.dispatchEvent(new Event("measurement-source-ready")),
+});
 
 // First choice is the Rust UnitPreferences default for each quantity.
 const unitChoices = {
@@ -87,7 +94,12 @@ function importSettings() {
   document.getElementById("hide-vin").checked = settings.showPartialVin;
   document.getElementById("del-logs").checked = settings.deleteLogsOnExit;
 
-  updateUnitConversionDropdowns();
+  for (const select of document.querySelectorAll("select[data-unit]")) {
+    select.value = settings.unitPreferences[select.dataset.unit];
+    select.disabled = false;
+    select.addEventListener("change", () => saveUnitPreference(select.dataset.unit, select.value));
+  }
+  if (window.connected) void syncUnitPreferences();
 }
 
 export function saveConnectionConfig() {
@@ -99,42 +111,56 @@ export function saveConnectionConfig() {
   }
 }
 
-export async function saveUnitPreference(unitType, unit) {
-  if (!Object.hasOwn(unitChoices, unitType) || !unitChoices[unitType].includes(unit)) return;
-  window.unitPreferences[unitType] = unit;
-  emit("set-unit-preferences", window.unitPreferences);
+const UNIT_CONFIRMATION_MS = 10000;
+let unitTimer = null;
 
-  // save setting
-  const settings = readSettings();
-
-  settings.unitPreferences = window.unitPreferences;
-  localStorage.setItem("userSettings", JSON.stringify(settings));
-
-  updateUnitConversionDropdowns();
+function clearUnitWait(message = "") {
+  if (unitTimer !== null) clearTimeout(unitTimer);
+  unitTimer = null;
+  document.getElementById("unit-status").textContent = message;
 }
 
-export async function updateUnitConversionDropdowns() {
-  // update unit conversion dropdowns
-  for (const [unitTypeKey, unitValue] of Object.entries(
-    window.unitPreferences,
-  )) {
-    document.querySelectorAll("#unit-preference").forEach((dropdown) => {
-      if (dropdown.getAttribute("data-target") == unitTypeKey) {
-        const ul =
-          dropdown.nextElementSibling &&
-          dropdown.nextElementSibling.classList.contains("dropdown-menu")
-            ? dropdown.nextElementSibling
-            : null;
-        if (ul) {
-          ul.querySelectorAll("li").forEach((li) => {
-            if (li.getAttribute("data-value") === unitValue) {
-              dropdown.textContent = li.textContent;
-            }
-          });
-        }
-      }
-    });
+export function confirmUnitPreferences(payload) {
+  if (dtcSession.units.accept(payload)) clearUnitWait();
+}
+
+export async function syncUnitPreferences() {
+  clearUnitWait();
+  const channel = dtcSession.units;
+  channel.reset();
+  if (!window.unitPreferences || dtcSession.activeSessionId() === null) return;
+  let request;
+  const fail = () => {
+    if (!request || channel.cancel(request)) {
+      clearUnitWait("Saved units could not be confirmed for this connection. Check the units on each reading.");
+    }
+  };
+  try {
+    request = channel.begin();
+    if (!request) return fail();
+    unitTimer = setTimeout(fail, UNIT_CONFIRMATION_MS);
+    await emit("set-unit-preferences", { request, preferences: { ...window.unitPreferences } });
+  } catch {
+    fail();
   }
+}
+
+export async function saveUnitPreference(unitType, unit) {
+  if (!Object.hasOwn(unitChoices, unitType) || !unitChoices[unitType].includes(unit)) return;
+  if (window.unitPreferences[unitType] === unit) return;
+  try {
+    const settings = readSettings();
+    settings.unitPreferences[unitType] = unit;
+    localStorage.setItem("userSettings", JSON.stringify(settings));
+    window.unitPreferences = settings.unitPreferences;
+  } catch {
+    for (const select of document.querySelectorAll("select[data-unit]")) {
+      select.value = window.unitPreferences[select.dataset.unit];
+    }
+    addNotification("UNIT PREFERENCES", "Could not save this unit. The previous choice is unchanged.");
+    return;
+  }
+  await syncUnitPreferences();
 }
 
 function saveVinPrivacy(toggle) {
@@ -157,6 +183,10 @@ async function settingChange(event) {
   const tId = event.target.id;
   const checked = event.target.checked;
   if (tId === "hide-vin") return saveVinPrivacy(event.target);
+  if (tId === "record-responses" || tId === "replay-responses") {
+    const requested = tId === "record-responses" ? "record" : "replay";
+    return sessionModes.change(checked ? requested : "live");
+  }
 
   const settings = readSettings();
   switch (tId) {
@@ -176,21 +206,6 @@ async function settingChange(event) {
     case "del-logs":
       settings.deleteLogsOnExit = checked;
       break;
-    // These transient modes must never write an old settings snapshot after a delay.
-    case "record-responses":
-      // uncheck replay requests
-      document.getElementById("replay-responses").checked = false;
-      await new Promise((r) => setTimeout(r, 2000));
-      emit("settings-changed", { tId: "replay-responses", checked: false });
-      emit("settings-changed", { tId, checked, data: window.logFilePath });
-      return;
-    case "replay-responses":
-      // uncheck record requests
-      document.getElementById("record-responses").checked = false;
-      await new Promise((r) => setTimeout(r, 2000));
-      emit("settings-changed", { tId: "record-responses", checked: false });
-      emit("settings-changed", { tId, checked });
-      return;
     case "hide-notifications":
       settings.hideNotifications = checked;
       window.hideNotifications = settings.hideNotifications;
@@ -201,17 +216,16 @@ async function settingChange(event) {
 }
 
 window.addEventListener("DOMContentLoaded", async () => {
-  // sleep
-  await new Promise((r) => setTimeout(r, 500));
-
-  importSettings();
-
+  document.getElementById("refresh-mode").addEventListener("click", sessionModes.refresh);
   document
     .getElementById("record-responses")
     .addEventListener("change", settingChange);
   document
     .getElementById("replay-responses")
     .addEventListener("change", settingChange);
+  await new Promise((r) => setTimeout(r, 500));
+  importSettings();
+
   document
     .getElementById("hide-notifications")
     .addEventListener("change", settingChange);

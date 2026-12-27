@@ -1,3 +1,4 @@
+import { createSessionModes } from "../scripts/session-modes.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
@@ -199,7 +200,7 @@ test("failure of readiness dispatch is observed by caller", async () => {
 
 function vehicleFixture(overrides = {}) {
   const source = readFileSync(new URL("../scripts/events.js", import.meta.url), "utf8");
-  const start = source.indexOf('listen("update-card"');
+  const start = source.indexOf('window.addEventListener("measurement-source-changing"');
   const end = source.indexOf("const dtcScanButton =", start);
   const helpers = source.indexOf("let connectionGeneration = 0;");
   const statusEnd = source.indexOf('listen("update-pids",', helpers);
@@ -236,8 +237,9 @@ function vehicleFixture(overrides = {}) {
       createElement: node,
       createTextNode: textContent => ({ textContent, nodeType: 3 }),
     },
-    connectButton: {}, disconnectButton: {}, recordResponses: {}, replayResponses: {},
-    demoStatus: { style: {} }, connectionLabel: {}, connectionIcon: {},
+    connectButton: {}, disconnectButton: {}, connectionLabel: {}, connectionIcon: {},
+    syncUnitPreferences() {},
+    sessionModes: createSessionModes({ session: dtcSession, document: { getElementById: () => ({ style: {} }) } }),
     cancelDisconnectConfirmation() {}, replaceReadinessSnapshot() {},
     resumeGraphTracking() {}, stopGraphTracking() {}, addNotification() {},
     saveConnectionConfig() {}, runConnectionQueries() {}, Node: { TEXT_NODE: 3 },
@@ -251,10 +253,43 @@ function vehicleFixture(overrides = {}) {
     payload: { sessionId, vin: "A".repeat(17), make: "Make", model: "Model", ...overrides },
   });
   const card = (sessionId, overrides = {}) => handlers.get("update-card")({
-    payload: { sessionId, name: "Engine Speed", unit: "RPM", value: 0, ...overrides },
+    payload: { sessionId, sourceGeneration: 0, name: "Engine Speed", unit: "RPM", value: 0, ...overrides },
   });
-  return { status, details, vin, make, window, handlers, dashboard, graphs, card };
+  return { status, details, vin, make, window, handlers, dashboard, graphs, card, dtcSession };
 }
+
+test("a delayed card never repopulates the dashboard or a chart after a source change", async () => {
+  let cleared = 0;
+  let stopped = 0;
+  let resumed = 0;
+  const app = vehicleFixture({
+    replaceReadinessSnapshot(rows) { assert.equal(rows.length, 0); cleared++; },
+    stopGraphTracking() { stopped++; },
+    resumeGraphTracking() { resumed++; },
+  });
+  await app.status("3", true);
+  app.card("3", { value: 123 });
+  assert.equal(app.dashboard.childNodes.length, 1);
+  assert.equal(app.graphs[0].sourceGeneration, 0);
+  app.dtcSession.suspendReadings();
+  app.handlers.get("measurement-source-changing")();
+  app.card("3", { value: 555 });
+  assert.equal(app.dashboard.childNodes.length, 0);
+  assert.equal(stopped, 1);
+  assert.equal(cleared, 2);
+  app.dtcSession.resumeReadings(1);
+  app.handlers.get("measurement-source-ready")();
+  assert.equal(resumed, 1);
+  for (const sourceGeneration of [0, undefined, "1", null, 2]) {
+    app.card("3", { sourceGeneration, value: 222 });
+  }
+  assert.equal(app.dashboard.childNodes.length, 0);
+  assert.equal(app.graphs.length, 1);
+  app.card("3", { sourceGeneration: 1, value: 0 });
+  assert.equal(app.dashboard.childNodes.length, 1);
+  assert.equal(app.graphs[1].sourceGeneration, 1);
+  assert.equal(app.graphs[1].value, 0);
+});
 
 test("replaced connections release both initialization timers without waiting for a tick", async () => {
   const timers = new Map();
@@ -490,10 +525,16 @@ test("actual status handler re-enables connection controls after failed connecti
     let handler;
     const dtcList = { children: ["stale row"], replaceChildren() { this.children = []; } };
     const dtcHeader = { textContent: "DIAGNOSTIC TROUBLE CODES (1)" };
-    const elements = { "dtc-list": dtcList, "dtc-header": dtcHeader };
+    const elements = {
+      "dtc-list": dtcList, "dtc-header": dtcHeader, "demo-status": demoStatus,
+      "record-responses": recordResponses, "replay-responses": replayResponses,
+    };
+    const sessionModes = createSessionModes({
+      session: dtcSession, document: { getElementById: id => elements[id] ?? {} },
+    });
     runInNewContext(source.slice(start, end), {
-      window, dtcSession, connectButton, disconnectButton, recordResponses, replayResponses,
-      demoStatus, connectionLabel, connectionIcon,
+      window, dtcSession, sessionModes, connectButton, disconnectButton, connectionLabel, connectionIcon,
+      syncUnitPreferences() {},
       document: {
         querySelector: () => ({ textContent: "" }),
         querySelectorAll: () => [],

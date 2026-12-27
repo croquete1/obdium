@@ -529,6 +529,16 @@ fn acquire_recording_lock(path: &str) -> Result<RecordingLock, String> {
     }
 }
 
+fn open_recording_destination(path: &str) -> Result<RecordingLock, String> {
+    let lock = acquire_recording_lock(path)?;
+    fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|error| format!("cannot open recording: {error}"))?;
+    Ok(lock)
+}
+
 fn read_request_values(path: &Path) -> Result<RecordingReadResult, ReplayError> {
     let file = File::open(path).map_err(|error| ReplayError::RecordingIo(error.kind()))?;
     read_request_file(file)
@@ -665,7 +675,125 @@ fn write_recording_line(
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestMode {
+    Live,
+    Record,
+    Replay,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum RequestModeError {
+    #[error("request mode is unavailable in this session")]
+    Unavailable,
+    #[error("the recording destination is unavailable")]
+    Destination,
+    #[error(transparent)]
+    Replay(#[from] ReplayError),
+}
+
 impl OBD {
+    pub fn source_generation(&self) -> u32 {
+        self.source_generation
+    }
+
+    /// The watchdog reports an interrupted recording once, even if the
+    /// first write failed before the watcher saw the recording start.
+    pub fn take_recording_interruption(&mut self) -> bool {
+        std::mem::take(&mut self.recording_interrupted)
+    }
+
+    pub fn request_mode(&self) -> RequestMode {
+        if self.replay_requests {
+            RequestMode::Replay
+        } else if self.is_recording() {
+            RequestMode::Record
+        } else {
+            RequestMode::Live
+        }
+    }
+
+    /// An explicit desktop mode change is one operation under the session lock.
+    /// Acquire the next file or snapshot before releasing the previous mode.
+    /// The caller validates any selected path against the native dialog scope.
+    pub fn change_request_mode(
+        &mut self,
+        mode: RequestMode,
+        selected: Option<&Path>,
+    ) -> Result<(), RequestModeError> {
+        if self.serial_port_name().as_deref() == Some("DEMO MODE") {
+            return Err(RequestModeError::Unavailable);
+        }
+        let next_generation = if mode == RequestMode::Replay || self.replay_requests {
+            self.source_generation
+                .checked_add(1)
+                .ok_or(RequestModeError::Unavailable)?
+        } else {
+            self.source_generation
+        };
+        let path = selected.unwrap_or_else(|| self.default_requests_path());
+        if mode != RequestMode::Live {
+            match fs::symlink_metadata(path) {
+                Ok(metadata) if metadata.is_file() => {
+                    if mode == RequestMode::Record && metadata.len() >= MAX_RECORDING_BYTES {
+                        return Err(RequestModeError::Destination);
+                    }
+                }
+                Err(error)
+                    if error.kind() == ErrorKind::NotFound && mode == RequestMode::Record => {}
+                _ => return Err(RequestModeError::Destination),
+            }
+        }
+        match mode {
+            RequestMode::Live => {
+                self.stop_recording();
+                self.set_replay_requests(false, ReplayMode::RandomDemo);
+            }
+            RequestMode::Record => {
+                let path = path.to_str().ok_or(RequestModeError::Destination)?;
+                if self.is_recording() && self.requests_path == path {
+                    return Ok(());
+                }
+                let lock =
+                    open_recording_destination(path).map_err(|_| RequestModeError::Destination)?;
+                // Validate while holding the new writer lock. Do not repair or
+                // convert a file as a side effect of selecting it.
+                let existing = read_request_values(Path::new(path))?;
+                if existing.has_incomplete_final_entry()
+                    || existing.entries().len() >= MAX_REQUEST_RECORDING_ENTRIES
+                {
+                    return Err(RequestModeError::Destination);
+                }
+                for entry in existing.into_entries() {
+                    parse_replay_entry(entry)?;
+                }
+                let path = path.to_owned();
+                self.stop_recording();
+                self.set_replay_requests(false, ReplayMode::RandomDemo);
+                self.requests_path = path;
+                self.recording_lock = Some(lock);
+                self.record_requests = true;
+            }
+            RequestMode::Replay => {
+                let snapshot = load_replay_snapshot(path)?;
+                if snapshot.entries.is_empty() || snapshot.incomplete_final_entry {
+                    return Err(ReplayError::InvalidRecording.into());
+                }
+                let path = path
+                    .to_str()
+                    .ok_or(RequestModeError::Destination)?
+                    .to_owned();
+                self.set_replay_requests(true, ReplayMode::OrderedByRequest);
+                self.requests_path = path;
+                self.replay_snapshot = ReplaySnapshotState::Loaded(snapshot);
+            }
+        }
+        self.source_generation = next_generation;
+        self.recording_interrupted = false;
+        Ok(())
+    }
+
     /// Load a user-selected recording for offline, per-request ordered reads.
     /// No adapter connection is opened and no recording file is modified.
     pub fn start_ordered_replay_from(&mut self, path: &Path) -> Result<ReplaySummary, ReplayError> {
@@ -775,15 +903,7 @@ impl OBD {
         if state {
             self.requests_path = path;
 
-            let started = acquire_recording_lock(&self.requests_path).and_then(|lock| {
-                fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(&self.requests_path)
-                    .map_err(|error| format!("cannot open recording: {error}"))?;
-                Ok(lock)
-            });
-            match started {
+            match open_recording_destination(&self.requests_path) {
                 Ok(lock) => {
                     self.recording_lock = Some(lock);
                     self.record_requests = true;
@@ -840,6 +960,7 @@ impl OBD {
                 "Recording requests stopped after an error; verify the recording before using it: {error}"
             );
             self.stop_recording();
+            self.recording_interrupted = true;
         }
     }
 
@@ -1851,6 +1972,8 @@ mod tests {
         obd.save_request(&command, &response);
         assert_eq!(fs::read(&path).unwrap(), corrupted);
         assert!(!obd.record_requests);
+        assert!(obd.take_recording_interruption());
+        assert!(!obd.take_recording_interruption());
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -2364,6 +2487,132 @@ mod tests {
         obd.get_recorded_response(request)
             .ok()
             .and_then(|response| response.formatted_response)
+    }
+
+    #[test]
+    fn request_mode_switch_validates_the_next_file_before_releasing_the_previous_one() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request":"ATI","request_type":"ATCommand","response":"fixture"}
+        ]));
+        let replay = PathBuf::from(&obd.requests_path);
+        let recording = root.join("capture.json");
+        let bad = root.join("bad.json");
+        let mut other = OBD::new();
+        assert_eq!(obd.request_mode(), RequestMode::Replay);
+        other
+            .change_request_mode(RequestMode::Record, Some(&recording))
+            .unwrap();
+        assert!(obd
+            .change_request_mode(RequestMode::Record, Some(&recording))
+            .is_err());
+        assert_eq!(obd.request_mode(), RequestMode::Replay);
+        assert_eq!(
+            formatted_response(&mut obd, &Command::new_at(b"ATI")).as_deref(),
+            Some("fixture")
+        );
+        other.change_request_mode(RequestMode::Live, None).unwrap();
+
+        obd.change_request_mode(RequestMode::Record, Some(&recording))
+            .unwrap();
+        assert!(obd.is_recording());
+        assert_eq!(obd.request_mode(), RequestMode::Record);
+        for bytes in [
+            b"".as_slice(),
+            b"[]",
+            b"broken\n",
+            br#"{"request":"ATI","response":"ok"}
+{"request":"#,
+        ] {
+            std::fs::write(&bad, bytes).unwrap();
+            assert!(obd
+                .change_request_mode(RequestMode::Replay, Some(&bad))
+                .is_err());
+            if !bytes.is_empty() && bytes != b"[]" {
+                assert!(obd
+                    .change_request_mode(RequestMode::Record, Some(&bad))
+                    .is_err());
+            }
+            assert_eq!(std::fs::read(&bad).unwrap(), bytes);
+            assert_eq!(obd.request_mode(), RequestMode::Record);
+            assert!(other
+                .change_request_mode(RequestMode::Record, Some(&recording))
+                .is_err());
+        }
+        obd.change_request_mode(RequestMode::Replay, Some(&replay))
+            .unwrap();
+        assert_eq!(obd.request_mode(), RequestMode::Replay);
+        assert!(!obd.is_recording());
+        other
+            .change_request_mode(RequestMode::Record, Some(&recording))
+            .unwrap();
+        other.change_request_mode(RequestMode::Live, None).unwrap();
+        std::fs::remove_file(replay).unwrap();
+        assert_eq!(
+            formatted_response(&mut obd, &Command::new_at(b"ATI")).as_deref(),
+            Some("fixture")
+        );
+        obd.change_request_mode(RequestMode::Live, None).unwrap();
+        assert_eq!(obd.request_mode(), RequestMode::Live);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn request_mode_uses_distinct_sources_and_never_resamples_saved_data_at_end() {
+        let (root, source) = replay_fixture(json!([
+            {"request":"ATI","request_type":"ATCommand","response":"first"},
+            {"request":"ATI","request_type":"ATCommand","response":"second"}
+        ]));
+        let path = PathBuf::from(&source.requests_path);
+        let mut obd = OBD::new();
+        let recording = root.join("capture.json");
+        obd.change_request_mode(RequestMode::Record, Some(&recording))
+            .unwrap();
+        assert_eq!(obd.source_generation(), 0);
+        assert!(obd
+            .change_request_mode(RequestMode::Replay, Some(&recording))
+            .is_err());
+        assert_eq!(obd.source_generation(), 0);
+        obd.change_request_mode(RequestMode::Replay, Some(&path))
+            .unwrap();
+        assert_eq!(obd.source_generation(), 1);
+        let command = Command::new_at(b"ATI");
+        for expected in ["first", "second"] {
+            assert_eq!(
+                formatted_response(&mut obd, &command).as_deref(),
+                Some(expected)
+            );
+        }
+        assert!(matches!(
+            obd.get_recorded_response(&command),
+            Err(ReplayError::EndOfRequestStream)
+        ));
+        obd.change_request_mode(RequestMode::Live, None).unwrap();
+        assert_eq!(obd.source_generation(), 2);
+        obd.change_request_mode(RequestMode::Replay, Some(&path))
+            .unwrap();
+        assert_eq!(obd.source_generation(), 3);
+        assert_eq!(
+            formatted_response(&mut obd, &command).as_deref(),
+            Some("first")
+        );
+        obd.source_generation = u32::MAX;
+        assert!(obd.change_request_mode(RequestMode::Live, None).is_err());
+        assert_eq!(obd.request_mode(), RequestMode::Replay);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn request_mode_changes_cannot_turn_demo_into_live_or_recorded_input() {
+        let mut obd = OBD::new();
+        obd.connect("DEMO MODE", 0, 0).unwrap();
+        for mode in [RequestMode::Live, RequestMode::Record, RequestMode::Replay] {
+            assert!(matches!(
+                obd.change_request_mode(mode, None),
+                Err(RequestModeError::Unavailable)
+            ));
+            assert_eq!(obd.request_mode(), RequestMode::Replay);
+            assert!(!obd.is_recording());
+        }
     }
 
     #[test]

@@ -717,6 +717,9 @@ pub struct OBD {
     pub(crate) requests_path: String,
     default_requests_path: PathBuf,
     pub(crate) record_requests: bool,
+    pub(crate) recording_interrupted: bool,
+    /// The measurement source may change without replacing the serial connection.
+    pub(crate) source_generation: u32,
     /// Length and identity of the JSON Lines recording after the last append
     /// by this writer (BUG-018); `None` until the file has been validated.
     pub(crate) recording_state: Option<crate::replay::RecordingState>,

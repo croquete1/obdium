@@ -2,6 +2,7 @@ mod custom_pid;
 mod dtc_scan;
 pub mod events;
 mod pid_catalog;
+mod session_mode;
 mod session_request;
 
 use obdium::OBD;
@@ -298,6 +299,8 @@ struct VehicleInfoExtended {
 #[serde(rename_all = "camelCase")]
 struct ConnectionStatus {
     connected: bool,
+    request_mode: obdium::RequestMode,
+    source_generation: u32,
     session_id: Option<String>,
     message: String,
     serial_port: String,
@@ -311,17 +314,6 @@ struct ConnectPaylod {
     serial_port: String,
     baud_rate: u32,
     protocol: u8,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Setting {
-    t_id: String,
-    checked: bool,
-
-    // Optional data to send
-    // Used for record_requests file pat
-    data: Option<String>,
 }
 
 #[cfg(test)]

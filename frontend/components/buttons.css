@@ -239,3 +239,102 @@ input:disabled + .slider {
 input:disabled + .slider::before {
   background-color: #424242;
 }
+
+/* Keep preference labels and controls together at narrower window sizes. */
+#settings {
+  overflow-y: auto;
+  padding: 4px 8px 24px 4px;
+  color: #e6e3ec;
+}
+
+#settings > * {
+  flex-shrink: 0;
+}
+
+#settings .preference-groups,
+#settings .unit-preferences {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 295px), 1fr));
+  gap: 20px;
+  margin-block: 16px;
+}
+
+#settings .unit-preferences {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: 12px;
+  margin-top: 0;
+}
+
+#settings .settings-label,
+#settings .connection-details {
+  color: #d3cede;
+  font-size: 0.9rem;
+  line-height: 1.4;
+}
+
+#settings .unit-preferences label {
+  display: grid;
+  gap: 6px;
+}
+
+#settings select,
+#settings button.btn {
+  background-color: #29262f;
+  border: 1px solid #716c7a;
+  border-radius: 5px;
+  color: #f7f3ff;
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  min-height: 34px;
+  height: auto;
+  padding: 6px 12px;
+}
+
+#settings button.btn {
+  width: fit-content;
+  max-width: 100%;
+}
+
+#settings .btn[hidden] {
+  display: none;
+}
+
+#settings .switch {
+  align-items: center;
+  height: auto;
+  min-height: 24px;
+  width: auto;
+  margin: 0 0 10px;
+  padding-left: 54px;
+  white-space: normal;
+}
+
+#settings .slider {
+  top: 2px;
+  width: 42px;
+  height: 20px;
+  background-color: #655e70;
+}
+
+#settings input:checked + .slider {
+  background-color: #1972bc;
+}
+
+#settings input:focus-visible + .slider,
+#settings select:focus-visible,
+#settings button:focus-visible {
+  outline: 2px solid #f7f3ff;
+  outline-offset: 3px;
+}
+
+#settings #log-file-path,
+#settings [role="status"] {
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+  margin-top: 6px;
+}
+
+#settings #freeze-frame-unavailable {
+  margin-bottom: 12px;
+}
