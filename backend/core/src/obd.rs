@@ -4124,6 +4124,129 @@ mod serial_prompt_tests {
     }
 
     #[test]
+    fn checked_readiness_rejects_non_obd_sources_and_wrong_can_width() {
+        for (protocol, raw) in [
+            (0, "123 06 41 01 00 07 A1 00"),
+            (0, "18DA1011 06 41 01 00 07 A1 00"),
+            (6, "18DAF110 06 41 01 00 07 A1 00"),
+            (7, "7E8 06 41 01 00 07 A1 00"),
+        ] {
+            let (mut obd, state) = fixture_obd(FixtureState {
+                scripted_replies: VecDeque::from([format!("{raw}\r>").into_bytes()]),
+                ..Default::default()
+            });
+            obd.protocol = protocol;
+            assert!(
+                matches!(
+                    obd.get_readiness_status_checked(),
+                    Err(crate::diagnostics::ReadinessStatusError::Address(
+                        crate::PidAddressError::UnexpectedEcu(_)
+                    ))
+                ),
+                "{raw}"
+            );
+            assert_eq!(state.lock().unwrap().written, b"0101\r");
+        }
+    }
+
+    #[test]
+    fn checked_readiness_uses_the_probe_before_send_retires_it() {
+        let (mut obd, state) = pid00_checkpoint_fixture();
+        obd.refresh_current_pid00().unwrap();
+        state
+            .lock()
+            .unwrap()
+            .scripted_replies
+            .push_back(b"7E9 06 41 01 00 07 A1 00\r>".to_vec());
+        assert!(matches!(
+            obd.get_readiness_status_checked(),
+            Err(crate::diagnostics::ReadinessStatusError::Address(
+                crate::PidAddressError::UnexpectedEcu(crate::pid_support::EcuSource::Can11(0x7E9))
+            ))
+        ));
+        assert!(obd.current_pid00().is_none());
+        assert_eq!(state.lock().unwrap().written, b"0100\rAT DPN\r0101\r");
+    }
+
+    #[test]
+    fn checked_readiness_does_not_dispatch_if_the_probe_reports_no_support() {
+        let (mut obd, state) = fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([
+                b"7E8 06 41 00 00 00 00 00\r>".to_vec(),
+                b"A6\r>".to_vec(),
+                b"7E8 06 41 01 00 07 A1 00\r>".to_vec(),
+            ]),
+            ..Default::default()
+        });
+        obd.refresh_current_pid00().unwrap();
+        let result = obd.get_readiness_status_checked();
+        assert_eq!(state.lock().unwrap().written, b"0100\rAT DPN\r");
+        assert!(matches!(
+            result,
+            Err(crate::diagnostics::ReadinessStatusError::Address(
+                crate::PidAddressError::UnsupportedPid(1)
+            ))
+        ));
+    }
+
+    #[test]
+    fn checked_readiness_requires_all_and_only_the_probed_pid01_sources() {
+        use crate::diagnostics::ReadinessStatusError;
+        use crate::pid_support::EcuSource;
+        use crate::PidAddressError;
+
+        for (second_bitmap, responder) in [("00", "7E8"), ("00", "7E9"), ("80", "7E8")] {
+            let probe =
+                format!("7E8 06 41 00 80 00 00 00\r7E9 06 41 00 {second_bitmap} 00 00 00\r>");
+            let (mut obd, state) = fixture_obd(FixtureState {
+                scripted_replies: VecDeque::from([
+                    probe.into_bytes(),
+                    b"A6\r>".to_vec(),
+                    format!("{responder} 06 41 01 00 07 A1 00\r>").into_bytes(),
+                ]),
+                ..Default::default()
+            });
+            obd.refresh_current_pid00().unwrap();
+            let result = obd.get_readiness_status_checked();
+            if second_bitmap == "80" {
+                assert!(matches!(
+                    result,
+                    Err(ReadinessStatusError::IncompleteResponders)
+                ));
+            } else if responder == "7E9" {
+                assert!(matches!(
+                    result,
+                    Err(ReadinessStatusError::Address(
+                        PidAddressError::UnexpectedEcu(EcuSource::Can11(0x7E9))
+                    ))
+                ));
+            } else {
+                assert!(matches!(result, Ok(tests) if tests[0].available && tests[0].complete));
+            }
+            assert_eq!(state.lock().unwrap().written, b"0100\rAT DPN\r0101\r");
+        }
+    }
+
+    #[test]
+    fn checked_readiness_accepts_split_extended_headers_only_for_can29() {
+        for protocol in [0, 6, 7, 8, 9] {
+            let (mut obd, state) = fixture_obd(FixtureState {
+                scripted_replies: VecDeque::from([b"18 DA F1 10 06 41 01 00 07 A1 00\r>".to_vec()]),
+                ..Default::default()
+            });
+            obd.protocol = protocol;
+            let result = obd.get_readiness_status_checked();
+            if matches!(protocol, 7 | 9) {
+                let tests = result.unwrap();
+                assert!(tests[0].available && tests[0].complete);
+            } else {
+                assert!(result.is_err());
+            }
+            assert_eq!(state.lock().unwrap().written, b"0101\r");
+        }
+    }
+
+    #[test]
     fn checked_readiness_preserves_negative_and_multiple_ecu_replies() {
         use crate::diagnostics::ReadinessStatusError;
         use crate::readiness::ReadinessDecodeError;
@@ -4235,6 +4358,72 @@ mod serial_prompt_tests {
         let state = state.lock().unwrap();
         assert_eq!(state.written, b"010C\r010C\r010C\r");
         assert!(state.reads > 3);
+    }
+
+    #[test]
+    fn checked_addressed_pid_distinguishes_mode01_refusal_and_malformed_replies() {
+        use crate::pid::AddressedPidReadError;
+        use crate::pid_support::EcuSource;
+
+        let (mut obd, state) = fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([
+                b"7E8 03 7F 01 22\r>".to_vec(),
+                b"7E8 03 7F 09 22\r>".to_vec(),
+                b"7E8 04 7F 01 22 00\r>".to_vec(),
+                b"7E8 04 41 0C 00 00\r>".to_vec(),
+            ]),
+            ..Default::default()
+        });
+        let mut read = || obd.read_addressed_pid_data_checked::<2>(0x0C, b"010C");
+        assert!(matches!(
+            read(),
+            Err(AddressedPidReadError::NegativeResponse {
+                ecu: EcuSource::Can11(0x7E8),
+                code: 0x22
+            })
+        ));
+        for _ in 0..2 {
+            assert!(matches!(read(), Err(AddressedPidReadError::InvalidPayload)));
+        }
+        assert!(matches!(read(), Ok([0, 0])));
+        assert_eq!(state.lock().unwrap().written, b"010C\r010C\r010C\r010C\r");
+    }
+
+    #[test]
+    fn checked_readiness_rejects_non_can_configuration_before_dispatch() {
+        for protocol in 1..=5 {
+            let (mut obd, state) = fixture_obd(FixtureState::default());
+            obd.protocol = protocol;
+            assert!(matches!(obd.get_readiness_status_checked(),
+                Err(crate::diagnostics::ReadinessStatusError::Address(
+                    crate::PidAddressError::UnsupportedProtocol(actual)
+                )) if actual == protocol
+            ));
+            assert!(state.lock().unwrap().written.is_empty());
+        }
+    }
+
+    #[test]
+    fn checked_addressed_pid_keeps_higher_pages_unknown_after_a_pid00_probe() {
+        let (mut obd, state) = pid00_checkpoint_fixture();
+        obd.refresh_current_pid00().unwrap();
+        state
+            .lock()
+            .unwrap()
+            .scripted_replies
+            .push_back(b"7E8 04 41 42 30 39\r>".to_vec());
+        assert!(matches!(
+            obd.read_addressed_pid_data_checked::<2>(0x10, b"0110"),
+            Err(crate::pid::AddressedPidReadError::Address(
+                crate::PidAddressError::UnsupportedPid(0x10)
+            ))
+        ));
+        assert!(obd.current_pid00().is_some());
+        assert!(matches!(
+            obd.read_addressed_pid_data_checked::<2>(0x42, b"0142"),
+            Ok([0x30, 0x39])
+        ));
+        assert_eq!(state.lock().unwrap().written, b"0100\rAT DPN\r0142\r");
     }
 
     #[test]

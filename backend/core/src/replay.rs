@@ -919,6 +919,16 @@ impl OBD {
         RecordingState::of(&mut open_for_append(&self.requests_path)?)
     }
 
+    /// Preserve the addressed PID 01 frames for the same decoder as a live read.
+    /// The generic PID projection flattens headers and cannot accept a recorded prompt.
+    pub(crate) fn recorded_readiness_body(
+        &mut self,
+        request: &Command,
+    ) -> Result<String, ReplayError> {
+        let (index, entries) = self.select_recorded_entry(request)?;
+        Ok(entries[index].measurement_body()?.to_owned())
+    }
+
     pub(crate) fn get_recorded_response(
         &mut self,
         request: &Command,
@@ -2364,6 +2374,67 @@ mod tests {
         obd.get_recorded_response(request)
             .ok()
             .and_then(|response| response.formatted_response)
+    }
+
+    #[test]
+    fn checked_readiness_replay_preserves_the_envelope_and_one_entry_per_read() {
+        use crate::diagnostics::ReadinessStatusError;
+        use crate::readiness::ReadinessDecodeError;
+        use crate::{Error, PidAddressError};
+
+        let (root, mut obd) = replay_fixture(json!([
+            {"request":"0101","request_type":"PIDCommand","response":"0101\rSEARCHING...\r7E8 06 41 01 00 07 A1 00\r>"},
+            {"request":"0101","request_type":"PIDCommand","response":"0101\rNO DATA\r>"},
+            {"request":"0101","request_type":"PIDCommand","response":"0101\r7E8 03 7F 01 22\r>"},
+            {"request":"0101","request_type":"PIDCommand","response":"7E8 03 7F 01 22\r123 06 41 01 00 07 A1 00"},
+            {"request":"0101","request_type":"PIDCommand","response":"7E8 06 41 01 00 07 A1 00\r>\rNO DATA\r>"},
+            {"request":"0101","request_type":"PIDCommand","response":"NO DATA\r7E8 06 41 01 00 07 A1 00"},
+            {"request":"0101","request_type":"PIDCommand","response":"0101\rUNABLE TO CONNECT\r>"},
+            {"request":"0101","request_type":"PIDCommand","response":"7E8 06 41 01 00 07 A1 00"}
+        ]));
+        let reads: Vec<_> = (0..9).map(|_| obd.get_readiness_status_checked()).collect();
+        fs::remove_dir_all(root).unwrap();
+        assert!(
+            matches!(&reads[0], Ok(tests) if tests[0].available && tests[0].complete),
+            "{:?}",
+            reads[0]
+        );
+        assert!(matches!(
+            &reads[1],
+            Err(ReadinessStatusError::Transport(Error::NoData))
+        ));
+        assert!(matches!(
+            &reads[2],
+            Err(ReadinessStatusError::Decode(
+                ReadinessDecodeError::NegativeResponse { code: 0x22, .. }
+            ))
+        ));
+        assert!(matches!(
+            &reads[3],
+            Err(ReadinessStatusError::Address(
+                PidAddressError::UnexpectedEcu(_)
+            ))
+        ));
+        assert!(matches!(
+            &reads[4],
+            Err(ReadinessStatusError::Transport(Error::Replay(
+                ReplayError::InvalidResponse
+            )))
+        ));
+        assert!(matches!(&reads[5], Err(ReadinessStatusError::Decode(_))));
+        assert!(matches!(
+            &reads[6],
+            Err(ReadinessStatusError::Transport(Error::Replay(
+                ReplayError::ProtocolUnavailable
+            )))
+        ));
+        assert!(matches!(&reads[7], Ok(tests) if tests[0].available && tests[0].complete));
+        assert!(matches!(
+            &reads[8],
+            Err(ReadinessStatusError::Transport(Error::Replay(
+                ReplayError::EndOfRequestStream
+            )))
+        ));
     }
 
     #[test]

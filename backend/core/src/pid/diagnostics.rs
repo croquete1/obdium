@@ -1,3 +1,4 @@
+use super::{PidAddressError, PidAddressing};
 use serde::{Deserialize, Serialize};
 use sqlite::State;
 use std::fmt;
@@ -5,10 +6,9 @@ use std::path::Path;
 
 use crate::{
     dtc_transaction::{decode_elm_dtc_transaction, DtcReadError, DtcService, EcuDtcReply},
-    isotp::{parse_elm_classic_can_reply, CanId},
+    isotp::{parse_elm_classic_can_reply, parse_elm_obd_can_reply, CanId},
     readiness::{
-        decode_can_readiness_transaction, MonitorAvailability, MonitorCompleteness,
-        ReadinessDecodeError,
+        decode_readiness_replies, MonitorAvailability, MonitorCompleteness, ReadinessDecodeError,
     },
     response::PidPayloadError,
     scalar::{Scalar, Unit},
@@ -394,8 +394,26 @@ impl Test {
 }
 
 // Decode one complete classic CAN reply; never select an arbitrary ECU.
-fn decode_readiness_reply(raw: &str) -> Result<[Test; 11], ReadinessStatusError> {
-    let replies = decode_can_readiness_transaction(raw)?;
+fn decode_readiness_reply(
+    raw: &str,
+    addressing: &PidAddressing,
+) -> Result<[Test; 11], ReadinessStatusError> {
+    let raw = crate::response::strip_searching_status_lines(raw);
+    if crate::response::is_explicit_no_data(&raw) {
+        return Err(Error::NoData.into());
+    }
+    let frames = parse_elm_obd_can_reply(&raw, addressing.width == Some(29))
+        .map_err(ReadinessDecodeError::Transport)?;
+    // An NRC must not hide an unexpected responder elsewhere in the batch.
+    addressing.validate(&frames)?;
+    let replies = decode_readiness_replies(frames)?;
+    if addressing
+        .sources
+        .as_ref()
+        .is_some_and(|expected| replies.len() < expected.len())
+    {
+        return Err(ReadinessStatusError::IncompleteResponders);
+    }
     let reply = match replies.as_slice() {
         [reply] => reply,
         [] => return Err(Error::NoData.into()),
@@ -411,9 +429,13 @@ fn decode_readiness_reply(raw: &str) -> Result<[Test; 11], ReadinessStatusError>
 #[derive(Debug, thiserror::Error)]
 pub enum ReadinessStatusError {
     #[error(transparent)]
+    Address(#[from] PidAddressError),
+    #[error(transparent)]
     Transport(#[from] Error),
     #[error(transparent)]
     Decode(#[from] ReadinessDecodeError),
+    #[error("Not all ECUs reporting support for PID 01 replied")]
+    IncompleteResponders,
     #[error("More than one ECU replied; the legacy readiness view cannot combine them")]
     AmbiguousResponders,
 }
@@ -696,33 +718,37 @@ impl OBD {
     /// Preserve transport and malformed-reply failures for callers that can show
     /// them; the compatibility wrapper below still projects failures to unknown.
     pub fn get_readiness_status_checked(&mut self) -> Result<[Test; 11], ReadinessStatusError> {
+        let addressing = PidAddressing::capture(self, 0x01)?;
         let mut request = Command::new_pid(b"0101");
         self.send_command(&mut request)?;
 
-        let response = if self.replay_requests {
-            self.get_recorded_response(&request).map_err(Error::from)?
-        } else {
-            match self.get_at_response() {
-                Ok(response) => response,
-                Err(error @ Error::NoData) => {
-                    if self.record_requests {
-                        self.save_request(&request, &Response::no_data());
-                    }
-                    return Err(error.into());
+        if self.replay_requests {
+            let raw = self
+                .recorded_readiness_body(&request)
+                .map_err(Error::from)?;
+            return decode_readiness_reply(&raw, &addressing);
+        }
+
+        let response = match self.get_at_response() {
+            Ok(response) => response,
+            Err(error @ Error::NoData) => {
+                if self.record_requests {
+                    self.save_request(&request, &Response::no_data());
                 }
-                Err(error) => return Err(error.into()),
+                return Err(error.into());
             }
+            Err(error) => return Err(error.into()),
         };
 
         if self.record_requests {
             self.save_request(&request, &response);
         }
 
-        let raw = response.raw_response().ok_or(Error::InvalidResponse)?;
-        if crate::response::is_explicit_no_data(&raw) {
-            return Err(Error::NoData.into());
-        }
-        decode_readiness_reply(&raw)
+        let raw = response
+            .raw_response
+            .as_deref()
+            .ok_or(Error::InvalidResponse)?;
+        decode_readiness_reply(raw, &addressing)
     }
 
     /// Compatibility projection for callers that only support monitor values.
@@ -949,7 +975,7 @@ mod readiness_reply_tests {
     fn common_monitors_use_byte_b_not_mil_or_dtc_count() {
         for a in ["00", "FF"] {
             let raw = format!("7E8 06 41 01 {a} 25 00 00");
-            let tests = decode_readiness_reply(&raw).unwrap();
+            let tests = decode_readiness_reply(&raw, &PidAddressing::default()).unwrap();
             assert_eq!(tests[0].name, "Components");
             assert!(tests[0].available && tests[0].complete);
             assert_eq!(tests[1].name, "Fuel System");
@@ -957,7 +983,8 @@ mod readiness_reply_tests {
             assert_eq!(tests[2].name, "Misfire");
             assert!(tests[2].available && tests[2].complete);
         }
-        let tests = decode_readiness_reply("7E8 06 41 01 00 77 00 00").unwrap();
+        let tests =
+            decode_readiness_reply("7E8 06 41 01 00 77 00 00", &PidAddressing::default()).unwrap();
         assert!(tests[..3]
             .iter()
             .all(|test| test.available && !test.complete));
@@ -965,10 +992,15 @@ mod readiness_reply_tests {
 
     #[test]
     fn ignition_layout_and_reserved_bits_come_from_same_reply() {
-        let spark = decode_readiness_reply("7E8 06 41 01 00 00 01 01").unwrap();
+        let spark =
+            decode_readiness_reply("7E8 06 41 01 00 00 01 01", &PidAddressing::default()).unwrap();
         assert_eq!(spark[10].name, "Catalyst");
         assert!(spark[10].available && !spark[10].complete);
-        let diesel = decode_readiness_reply("18DAF110 06 41 01 00 08 15 00 00").unwrap();
+        let diesel = decode_readiness_reply(
+            "18DAF110 06 41 01 00 08 15 00 00",
+            &PidAddressing::default(),
+        )
+        .unwrap();
         assert_eq!(diesel[10].name, "NMHC Catalyst");
         assert!(diesel[10].available && diesel[10].complete);
         for index in [6, 8] {
@@ -979,7 +1011,8 @@ mod readiness_reply_tests {
 
     #[test]
     fn unavailable_monitors_cannot_be_reported_complete() {
-        let tests = decode_readiness_reply("7E8 06 41 01 FF 00 00 00").unwrap();
+        let tests =
+            decode_readiness_reply("7E8 06 41 01 FF 00 00 00", &PidAddressing::default()).unwrap();
         assert!(tests.iter().all(|test| !test.available && !test.complete));
     }
 
@@ -998,7 +1031,10 @@ mod readiness_reply_tests {
             "7E8 06 41 01 00 07 00 00\r7E8 06 41 01 00 07 00 00",
             "48 6B 10 41 01 00 07 00 00",
         ] {
-            assert!(decode_readiness_reply(raw).is_err(), "{raw:?}");
+            assert!(
+                decode_readiness_reply(raw, &PidAddressing::default()).is_err(),
+                "{raw:?}"
+            );
         }
     }
 }

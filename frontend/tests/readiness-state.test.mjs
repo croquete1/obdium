@@ -5,7 +5,7 @@ import { runInNewContext } from "node:vm";
 import { saveJsonExport } from "../scripts/json-export.mjs";
 import { createDtcSessionGuard } from "../scripts/dtc-session.mjs";
 import {
-  normalizeReadinessTest, readinessLabels, readinessOutcomeMessage,
+  normalizeReadinessTest, readinessLabels, readinessEventOutcome, readinessOutcomeMessage,
   replaceReadinessSnapshot, getReadinessSnapshot, getReadinessSnapshotGuard,
 } from "../scripts/readiness-state.mjs";
 
@@ -155,7 +155,7 @@ test("actual readiness listener rejects stale replies, clears failed observation
   let handler;
   runInNewContext(source.slice(start, end), {
     window: connection, dtcSession,
-    replaceReadinessSnapshot, readinessLabels, readinessOutcomeMessage,
+    replaceReadinessSnapshot, readinessLabels, readinessEventOutcome, readinessOutcomeMessage,
     addNotification: (...args) => notifications.push(args),
     listen(name, callback) {
       assert.equal(name, "update-readiness-tests");
@@ -218,6 +218,11 @@ test("actual readiness listener rejects stale replies, clears failed observation
   assert.equal(getReadinessSnapshot().length, 0);
   assert.match(notifications.at(-1)[1], /timed out/);
   for (const [outcome, message] of [
+    ["unexpected_ecu", /unexpected ECU/],
+    ["unsupported_pid", /No ECU reported support/],
+    ["unsupported_protocol", /does not support/],
+    ["recorded_protocol_unavailable", /recording/],
+    ["recording_unavailable", /recording/],
     ["negative_response", /ECU rejected/],
     ["vehicle_protocol_unavailable", /adapter is connected/],
     ["partial", /incomplete or inconsistent/],
@@ -232,6 +237,28 @@ test("actual readiness listener rejects stale replies, clears failed observation
     assert.equal(getReadinessSnapshot().length, 0);
     assert.match(notifications.at(-1)[1], message);
   }
+  const complete = Array.from({ length: 11 }, (_, i) => ({
+    name: "Monitor " + i, available: true, complete: i !== 0,
+  }));
+  handler({ payload: { ...dtcSession.readiness.begin(), outcome: "complete", tests: complete } });
+  assert.equal(getReadinessSnapshot().length, 11);
+  assert.equal(list.children.length, 11);
+  assert.match(notifications.at(-1)[1], /Updated/);
+  const guard = getReadinessSnapshotGuard();
+  for (const invalid of [
+    null, [], {}, "unexpected", [null], complete.slice(1), [...complete, complete[0]],
+    [...complete.slice(1), null], [...complete.slice(1), { ...complete[0], complete: "true" }],
+    Array(11).fill({ name: "Unknown", available: false, complete: false }),
+  ]) {
+    handler({ payload: { ...dtcSession.readiness.begin(), outcome: "complete", tests: invalid } });
+    assert.equal(getReadinessSnapshot().length, 0);
+    assert.equal(list.children.length, 0);
+    assert.equal(guard(), false);
+    assert.match(notifications.at(-1)[1], /invalid readiness response/);
+  }
+  handler({ payload: { ...dtcSession.readiness.begin(), tests: [tests[3]] } });
+  assert.equal(list.children.length, 0);
+  assert.match(notifications.at(-1)[1], /No readiness response/);
   connection.connected = false;
   handler({ payload: { ...dtcSession.readiness.begin(), tests } });
   assert.equal(list.children.length, 0);

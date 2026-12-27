@@ -13,7 +13,7 @@ import { runConnectionQueries } from "./connection-lifecycle.mjs";
 import {
   replaceReadinessSnapshot,
   readinessLabels,
-  readinessOutcomeMessage,
+  readinessEventOutcome, readinessOutcomeMessage,
 } from "./readiness-state.mjs";
 import { readPidCatalog } from "./pid-catalog.mjs";
 import { validateDtcScan, describeDtcScan } from "./dtc-scan.mjs";
@@ -457,8 +457,7 @@ const readinessTests = document.getElementById("readiness-tests-list");
 listen("update-readiness-tests", (event) => {
   if (!window.connected) return;
   if (!dtcSession.readiness.accept(event?.payload)) return;
-  const outcome = typeof event.payload.outcome === "string" ? event.payload.outcome
-    : Array.isArray(event.payload.tests) && event.payload.tests.length > 0 ? "complete" : "no_data";
+  const outcome = readinessEventOutcome(event.payload);
   const tests = replaceReadinessSnapshot(outcome === "complete" ? event.payload.tests : []);
   readinessTests.replaceChildren();
 

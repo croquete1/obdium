@@ -78,6 +78,11 @@ enum ReadinessOutcome {
     Timeout,
     Disconnected,
     VehicleProtocolUnavailable,
+    UnexpectedEcu,
+    UnsupportedProtocol,
+    UnsupportedPid,
+    RecordedProtocolUnavailable,
+    RecordingUnavailable,
     InvalidResponse,
     NegativeResponse,
     Partial,
@@ -112,6 +117,25 @@ impl ReadinessResult {
                     ReadinessStatusError::Transport(obdium::Error::VehicleProtocolUnavailable) => {
                         ReadinessOutcome::VehicleProtocolUnavailable
                     }
+                    ReadinessStatusError::Address(obdium::PidAddressError::UnsupportedPid(_)) => {
+                        ReadinessOutcome::UnsupportedPid
+                    }
+                    ReadinessStatusError::Address(obdium::PidAddressError::UnexpectedEcu(_)) => {
+                        ReadinessOutcome::UnexpectedEcu
+                    }
+                    ReadinessStatusError::Address(
+                        obdium::PidAddressError::UnsupportedProtocol(_)
+                        | obdium::PidAddressError::InvalidProtocol(_),
+                    ) => ReadinessOutcome::UnsupportedProtocol,
+                    ReadinessStatusError::Transport(obdium::Error::Replay(
+                        obdium::ReplayError::ProtocolUnavailable,
+                    )) => ReadinessOutcome::RecordedProtocolUnavailable,
+                    ReadinessStatusError::Transport(obdium::Error::Replay(
+                        obdium::ReplayError::InvalidResponse,
+                    )) => ReadinessOutcome::InvalidResponse,
+                    ReadinessStatusError::Transport(obdium::Error::Replay(_)) => {
+                        ReadinessOutcome::RecordingUnavailable
+                    }
                     ReadinessStatusError::Transport(obdium::Error::InvalidResponse)
                     | ReadinessStatusError::Decode(
                         ReadinessDecodeError::Transport(_)
@@ -124,7 +148,8 @@ impl ReadinessResult {
                     ReadinessStatusError::Decode(ReadinessDecodeError::NegativeResponse {
                         ..
                     }) => ReadinessOutcome::NegativeResponse,
-                    ReadinessStatusError::Decode(ReadinessDecodeError::MultipleResponses {
+                    ReadinessStatusError::IncompleteResponders
+                    | ReadinessStatusError::Decode(ReadinessDecodeError::MultipleResponses {
                         ..
                     }) => ReadinessOutcome::Partial,
                     ReadinessStatusError::AmbiguousResponders => ReadinessOutcome::Ambiguous,
@@ -963,6 +988,48 @@ mod readiness_result_tests {
                 "partial",
             ),
             (
+                obdium::diagnostics::ReadinessStatusError::Address(
+                    obdium::PidAddressError::UnexpectedEcu(obdium::pid_support::EcuSource::Can11(
+                        0x7E8,
+                    )),
+                ),
+                "unexpected_ecu",
+            ),
+            (
+                obdium::diagnostics::ReadinessStatusError::Address(
+                    obdium::PidAddressError::UnsupportedProtocol(3),
+                ),
+                "unsupported_protocol",
+            ),
+            (
+                obdium::diagnostics::ReadinessStatusError::Transport(obdium::Error::Replay(
+                    obdium::ReplayError::ProtocolUnavailable,
+                )),
+                "recorded_protocol_unavailable",
+            ),
+            (
+                obdium::diagnostics::ReadinessStatusError::Transport(obdium::Error::Replay(
+                    obdium::ReplayError::InvalidResponse,
+                )),
+                "invalid_response",
+            ),
+            (
+                obdium::diagnostics::ReadinessStatusError::Transport(obdium::Error::Replay(
+                    obdium::ReplayError::EndOfRequestStream,
+                )),
+                "recording_unavailable",
+            ),
+            (
+                obdium::diagnostics::ReadinessStatusError::Address(
+                    obdium::PidAddressError::UnsupportedPid(1),
+                ),
+                "unsupported_pid",
+            ),
+            (
+                obdium::diagnostics::ReadinessStatusError::IncompleteResponders,
+                "partial",
+            ),
+            (
                 obdium::diagnostics::ReadinessStatusError::AmbiguousResponders,
                 "ambiguous",
             ),
@@ -982,7 +1049,11 @@ mod readiness_result_tests {
             ))
             .unwrap();
             assert_eq!(result["outcome"], expected);
-            assert_eq!(result["tests"].as_array().map(Vec::len), Some(11));
+            let tests = result["tests"].as_array().unwrap();
+            assert_eq!(tests.len(), 11);
+            assert!(tests.iter().all(|test| test["name"] == "Unknown"
+                && test["available"] == false
+                && test["complete"] == false));
             assert!(!result.to_string().contains("private adapter bytes"));
             assert!(!result.to_string().contains("7E8"));
             assert_eq!(result["sessionId"], "7");
