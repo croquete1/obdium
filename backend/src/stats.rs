@@ -15,12 +15,21 @@ use crate::blocking::spawn_polling_thread;
 use crate::bridge::{
     lock_if_current, publish_if_current, CustomPid, ACTIVE_OBD, CUSTOM_PIDS_TRACKED,
 };
-use crate::poll_schedule::{run_poll_schedule, PollJob, PollSchedule, StepOutcome};
+use crate::poll_schedule::{
+    run_poll_schedule, PollJob, PollPriority, PollSchedule, PollScheduleSnapshot, StepOutcome,
+};
 
 struct LiveSession {
     owner: Arc<Mutex<OBD>>,
     window: Arc<WebviewWindow>,
     session_id: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PollScheduleMetricsEvent {
+    session_id: String,
+    metrics: PollScheduleSnapshot,
 }
 
 impl LiveSession {
@@ -118,9 +127,21 @@ pub(crate) fn start_live_polling(
     ];
     spawn_polling_thread("obd-live-poll", move || {
         let schedule = PollSchedule::new(jobs, std::time::Instant::now());
-        run_poll_schedule(session, schedule, || {
-            PAUSE_OBD_COUNT.load(Ordering::Relaxed) > 0
-        });
+        let metrics_window = Arc::clone(&session.window);
+        let metrics_session_id = session.session_id.clone();
+        run_poll_schedule(
+            session,
+            schedule,
+            || PAUSE_OBD_COUNT.load(Ordering::Relaxed) > 0,
+            move |metrics| {
+                // This bounded event carries static group labels and timings only.
+                let event = PollScheduleMetricsEvent {
+                    session_id: metrics_session_id.clone(),
+                    metrics,
+                };
+                let _ = metrics_window.emit("poll-schedule-metrics", event);
+            },
+        );
     });
 }
 
@@ -144,6 +165,7 @@ fn critical_frequency_calls() -> PollJob<LiveSession> {
         );
         StepOutcome::Continue
     })
+    .with_priority("critical-frequency", PollPriority::Critical)
 }
 
 fn high_frequency_calls() -> PollJob<LiveSession> {
@@ -292,6 +314,7 @@ fn high_frequency_calls() -> PollJob<LiveSession> {
         }
         StepOutcome::Continue
     })
+    .with_priority("high-frequency-cycle", PollPriority::High)
 }
 
 fn frequent_calls() -> PollJob<LiveSession> {
@@ -334,6 +357,7 @@ fn frequent_calls() -> PollJob<LiveSession> {
         }
         StepOutcome::Continue
     })
+    .with_priority("frequent-cycle", PollPriority::Normal)
 }
 
 fn less_frequent_calls() -> PollJob<LiveSession> {
@@ -465,6 +489,7 @@ fn less_frequent_calls() -> PollJob<LiveSession> {
         }
         StepOutcome::Continue
     })
+    .with_priority("less-frequent-cycle", PollPriority::Background)
 }
 
 fn oxygen_sensors() -> PollJob<LiveSession> {
@@ -587,6 +612,7 @@ fn oxygen_sensors() -> PollJob<LiveSession> {
         }
         StepOutcome::Continue
     })
+    .with_priority("oxygen-sensor-cycle", PollPriority::Background)
 }
 
 fn custom_pid_calls() -> PollJob<LiveSession> {
@@ -612,6 +638,7 @@ fn custom_pid_calls() -> PollJob<LiveSession> {
         }
         StepOutcome::Continue
     })
+    .with_priority("custom-pid-cycle", PollPriority::Normal)
 }
 
 fn once_calls() -> PollJob<LiveSession> {
@@ -643,6 +670,7 @@ fn once_calls() -> PollJob<LiveSession> {
         );
         StepOutcome::Continue
     })
+    .with_priority("one-time", PollPriority::Normal)
 }
 
 #[cfg(test)]
@@ -727,5 +755,35 @@ mod card_publication_tests {
             assert_eq!(event["unit"], "NO DATA");
             assert_eq!(event["value"].as_f64(), Some(0.0));
         }
+    }
+}
+
+#[cfg(test)]
+mod poll_metrics_tests {
+    use super::PollScheduleMetricsEvent;
+    use crate::poll_schedule::{PollJob, PollPriority, PollSchedule, StepOutcome};
+    use std::time::Instant;
+
+    #[test]
+    fn polling_metrics_are_correlated_to_a_session_and_omit_vehicle_payloads() {
+        let schedule = PollSchedule::new(
+            vec![PollJob::<()>::named_every(
+                "critical-frequency",
+                PollPriority::Critical,
+                std::time::Duration::from_millis(500),
+                |_| StepOutcome::Continue,
+            )],
+            Instant::now(),
+        );
+        let event = PollScheduleMetricsEvent {
+            session_id: "42".to_owned(),
+            metrics: schedule.metrics_snapshot(),
+        };
+        let value = serde_json::to_value(event).expect("metrics event serializes");
+
+        assert_eq!(value["sessionId"], "42");
+        assert_eq!(value["metrics"]["jobs"][0]["name"], "critical-frequency");
+        assert!(value.get("ecu").is_none());
+        assert!(value.get("vin").is_none());
     }
 }
