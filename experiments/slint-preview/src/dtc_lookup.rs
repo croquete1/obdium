@@ -425,7 +425,9 @@ mod tests {
                     | 335..=344
                     | 400..=409
                     | 420
+                    | 421..=422
                     | 430
+                    | 431..=432
                     | 440..=442
                     | 455
                     | 456
@@ -491,6 +493,14 @@ mod tests {
                         summary,
                         "Circuito do sensor A de recirculação dos gases de escape"
                     ),
+                    421 | 431 => assert_eq!(
+                        summary,
+                        "Eficiência do catalisador de aquecimento abaixo do limiar previsto"
+                    ),
+                    422 | 432 => assert_eq!(
+                        summary,
+                        "Eficiência do catalisador principal abaixo do limiar previsto"
+                    ),
                     486 => assert_eq!(
                         summary,
                         "Circuito do sensor B de recirculação dos gases de escape"
@@ -499,7 +509,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(notes, 119);
+        assert_eq!(notes, 123);
     }
 
     #[cfg(feature = "test-support")]
@@ -523,6 +533,45 @@ mod tests {
             (
                 "P0486",
                 "Nota técnica · Circuito do sensor B de recirculação dos gases de escape",
+            ),
+        ] {
+            let key = DtcKey::parse(code).unwrap();
+            let Reference::English(original) = catalog.lookup(&key) else {
+                panic!("expected a verified generic catalogue entry for {code}");
+            };
+            crate::apply_ui_language(&ui, UiLanguage::PortuguesePortugal).unwrap();
+            Reply::from_catalog(&catalog, key.clone()).render(&ui);
+            assert!(ui.get_dtc_reference_text().starts_with(portuguese_prefix));
+            assert_eq!(ui.get_dtc_reference_description(), original);
+
+            crate::apply_ui_language(&ui, UiLanguage::English).unwrap();
+            let english = ui.get_dtc_reference_text();
+            assert!(english.starts_with(&format!("{code} · Local reference in English")));
+            assert_eq!(ui.get_dtc_reference_description(), original);
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn catalyst_notes_switch_language_without_replacing_the_local_reference() {
+        let ui = crate::core_boundary_tests::headless_window();
+        let catalog = DtcCatalog::load(&paths()).unwrap();
+        for (code, portuguese_prefix) in [
+            (
+                "P0421",
+                "Nota técnica · Eficiência do catalisador de aquecimento abaixo do limiar previsto",
+            ),
+            (
+                "P0422",
+                "Nota técnica · Eficiência do catalisador principal abaixo do limiar previsto",
+            ),
+            (
+                "P0431",
+                "Nota técnica · Eficiência do catalisador de aquecimento abaixo do limiar previsto",
+            ),
+            (
+                "P0432",
+                "Nota técnica · Eficiência do catalisador principal abaixo do limiar previsto",
             ),
         ] {
             let key = DtcKey::parse(code).unwrap();

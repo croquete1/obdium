@@ -3311,6 +3311,12 @@ msgstr "Circuito do sensor B de recirculação dos gases de escape"
 msgid "Catalytic converter system efficiency below the required threshold"
 msgstr "Eficiência do sistema catalisador abaixo do limiar previsto"
 
+msgid "Warm-up catalyst efficiency below the required threshold"
+msgstr "Eficiência do catalisador de aquecimento abaixo do limiar previsto"
+
+msgid "Main catalyst efficiency below the required threshold"
+msgstr "Eficiência do catalisador principal abaixo do limiar previsto"
+
 msgid "Evaporative emissions control system"
 msgstr "Sistema de controlo das emissões por evaporação"
 
