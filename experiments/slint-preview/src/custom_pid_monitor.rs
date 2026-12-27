@@ -222,7 +222,7 @@ mod tests {
     use super::*;
 
     fn definition(name: &str, did: &str) -> CustomPidDefinition {
-        CustomPidDefinition::new(name, did, 1, "A", "rpm", "synthetic test definition")
+        CustomPidDefinition::new(name, did, 1, "A", "RPM", "synthetic test definition")
             .expect("valid synthetic custom PID definition")
     }
 
