@@ -35,3 +35,18 @@ The CAN evidence covers the classic CAN frame family; it does not provide physic
 - Complete untested service coverage per protocol without automatically enabling sensitive operations.
 - Repeat applicable cases on physical adapters and record outcomes by Windows/Linux, protocol, service and firmware.
 - F03.05.12 remains BLOCKED until an authorised human validates all nine protocols on an appropriate vehicle or bench. The matrix does not turn simulation or CI into physical compatibility.
+
+## Procedure for authorized physical validation
+
+This procedure prepares evidence collection. It does not authorize operations or replace the vehicle or bench safety procedure. An authorized person must perform the test with the vehicle stationary under safe conditions or on a suitable bench, using read operations only. Do not run Mode 04, Mode 08, UDS routines, coding, resets, or other state-changing commands.
+
+1. Record the exact application version, OS and build, adapter, advertised firmware, transport, and configured protocol. Do not record a VIN, registration, customer name, or identifiable capture.
+2. Verify ignition, power, connection, and bench conditions against the responsible person's procedure. Confirm no write task is queued. Cancel if uncertain.
+3. For each protocol 1–9 supported by the vehicle or bench, perform one isolated manual-selection run. Record requested selection, `AT DPN`, PID 00 result, ECUs and source identifiers, observed monotonic duration, and final state. Do not infer confirmation from `AT DPN` alone.
+4. Repeat one connection with automatic selection. Record each attempted protocol, result, and source. Confirm the application sends no write command and does not turn a missing response into success.
+5. For each applicable service in the table, perform explicit reads only. Record positive response, NRC/negative response, no data, timeout, or framing error as distinct states. Test unavailable services and modes with a simulator only; never force them on the vehicle.
+6. Disconnect and reconnect once, then perform a read. Confirm no response or ECU from the previous session appears in the new session.
+7. Repeat each protocol/adapter/OS combination three times. If results differ, mark `INCONCLUSIVE` and retain enough anonymized evidence to reproduce it. Do not extend deadlines or retry sensitive commands.
+8. Submit an updated matrix with one row per combination: protocol, service, adapter/model, firmware, OS/build, manual/automatic selection, result, repetition, duration, ECU source, error type, and link to a redacted record. Mark `HARDWARE_VALIDATED` only for the identified observed combination.
+
+Possible results: `PASS_READ_ONLY`, `UNSUPPORTED_CONFIRMED`, `NO_RESPONSE`, `TIMEOUT`, `NEGATIVE_RESPONSE`, `MALFORMED`, `DISCONNECTED`, or `INCONCLUSIVE`. No response does not confirm incompatibility; an acquisition failure is not zero or proof that an ECU is absent. The owner must review the redacted data and confirm the conditions before closing F03.05.12 or #28.

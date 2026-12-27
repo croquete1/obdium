@@ -35,3 +35,18 @@ A cobertura CAN indicada é da família de tramas CAN clássicas; não separa va
 - Completar a cobertura de serviços não testados por protocolo, sem ativar operações sensíveis automaticamente.
 - Repetir os casos aplicáveis em adaptadores físicos e registar resultados por Windows/Linux, protocolo, serviço e firmware.
 - F03.05.12 permanece BLOCKED até validação humana autorizada dos nove protocolos em veículo ou bancada apropriada. A matriz não converte simulação ou CI em compatibilidade física.
+
+## Procedimento para validação física autorizada
+
+Este procedimento prepara a recolha; não autoriza operações nem substitui um procedimento de segurança do veículo ou da bancada. O ensaio deve ser feito por uma pessoa autorizada, com o veículo imobilizado em condições seguras ou numa bancada apropriada, e apenas com leituras. Não executar Mode 04, Mode 08, rotinas UDS, codificação, resets ou outros comandos que alterem o estado.
+
+1. Registar versão exata da aplicação, SO e versão/build, adaptador, firmware anunciado, transporte e protocolo configurado. Não registar VIN, matrícula, nome de cliente nem captura identificável.
+2. Verificar que ignição, alimentação, ligação e condições da bancada são as previstas pelo procedimento do responsável. Confirmar que não há tarefas de escrita na fila. Se houver dúvida, cancelar.
+3. Para cada protocolo 1–9 suportado pelo veículo ou bancada, fazer uma execução manual isolada. Registar seleção pedida, `AT DPN`, resultado de PID 00, ECUs e identificadores de origem, tempo monotónico observado e estado final. Não inferir confirmação a partir apenas de `AT DPN`.
+4. Repetir uma ligação com seleção automática. Registar cada protocolo tentado, resultado e origem; confirmar que a aplicação não envia comandos de escrita nem transforma ausência de resposta em sucesso.
+5. Para cada serviço aplicável da tabela, executar apenas leitura explícita. Registar resposta positiva, NRC/negativa, sem dados, timeout ou erro de trama como estados distintos. Testar serviços e modos não disponíveis apenas com simulador, nunca os forçar no veículo.
+6. Desligar e voltar a ligar uma vez, e executar uma leitura após a reconexão. Confirmar que nenhuma resposta ou ECU da sessão anterior aparece na sessão nova.
+7. Repetir cada combinação protocolo/adaptador/SO três vezes. Se os resultados divergirem, marcar `INCONCLUSIVE` e preservar evidência anonimizada suficiente para reproduzir, sem aumentar prazos nem repetir comandos sensíveis.
+8. Submeter a matriz atualizada com uma linha por combinação: protocolo, serviço, adaptador/modelo, firmware, SO/build, seleção manual/automática, resultado, repetição, tempo, origem ECU, tipo de erro e link para registo redigido. Marcar `HARDWARE_VALIDATED` apenas para a combinação observada e identificada.
+
+Resultados possíveis: `PASS_READ_ONLY`, `UNSUPPORTED_CONFIRMED`, `NO_RESPONSE`, `TIMEOUT`, `NEGATIVE_RESPONSE`, `MALFORMED`, `DISCONNECTED` ou `INCONCLUSIVE`. A ausência de resposta não confirma incompatibilidade; uma falha de aquisição não equivale a zero nem a ausência de ECU. O proprietário deve rever os dados redigidos e confirmar as condições antes de fechar F03.05.12 ou #28.
