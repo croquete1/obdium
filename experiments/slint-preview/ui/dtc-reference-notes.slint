@@ -33,6 +33,8 @@ export global DtcReferenceNotes {
             if (code == "P0122") { return @tr("{} · Low signal", pedal); }
             if (code == "P0123") { return @tr("{} · High signal", pedal); }
             if (code == "P0124") { return @tr("{} · Intermittent signal", pedal); }
+            if (code == "P0125") { return @tr("Coolant temperature insufficient for closed-loop fuel control"); }
+            if (code == "P0126") { return @tr("Coolant temperature insufficient for stable operation"); }
             if (code == "P0128") { return @tr("Coolant temperature below the thermostat setting"); }
             let oxygen_b1s1 = @tr("Oxygen sensor circuit · bank {} · sensor {}", 1, 1);
             if (code == "P0130") { return oxygen_b1s1; }

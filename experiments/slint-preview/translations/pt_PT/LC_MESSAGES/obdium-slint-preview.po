@@ -3356,6 +3356,12 @@ msgstr "Circuito do sensor 1 de temperatura do ar de admissão"
 msgid "Engine coolant temperature circuit"
 msgstr "Circuito da temperatura do líquido de arrefecimento do motor"
 
+msgid "Coolant temperature insufficient for closed-loop fuel control"
+msgstr "Temperatura do líquido de arrefecimento insuficiente para o controlo em ciclo fechado"
+
+msgid "Coolant temperature insufficient for stable operation"
+msgstr "Temperatura do líquido de arrefecimento insuficiente para funcionamento estável"
+
 msgid "Throttle or pedal position sensor or switch A circuit"
 msgstr "Circuito do sensor ou interruptor A de posição da borboleta ou do pedal"
 

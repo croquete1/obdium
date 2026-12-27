@@ -511,6 +511,7 @@ mod tests {
                 number,
                 Some(
                     100..=124
+                    | 125..=126
                     | 128
                     | 130..=141
                     | 170..=175
@@ -579,6 +580,14 @@ mod tests {
                         summary,
                         "Circuito do sensor de oxigénio · banco 2 · sensor 2 · Circuito do aquecedor"
                     ),
+                    125 => assert_eq!(
+                        summary,
+                        "Temperatura do líquido de arrefecimento insuficiente para o controlo em ciclo fechado"
+                    ),
+                    126 => assert_eq!(
+                        summary,
+                        "Temperatura do líquido de arrefecimento insuficiente para funcionamento estável"
+                    ),
                     407 => assert_eq!(
                         summary,
                         "Sinal baixo no circuito do sensor B de recirculação dos gases de escape"
@@ -607,7 +616,40 @@ mod tests {
                 }
             }
         }
-        assert_eq!(notes, 138);
+        assert_eq!(notes, 140);
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn coolant_control_notes_switch_language_without_replacing_the_local_reference() {
+        let ui = crate::core_boundary_tests::headless_window();
+        let catalog = DtcCatalog::load(&paths()).unwrap();
+        for (code, portuguese_prefix) in [
+            (
+                "P0125",
+                "Nota técnica · Temperatura do líquido de arrefecimento insuficiente para o controlo em ciclo fechado",
+            ),
+            (
+                "P0126",
+                "Nota técnica · Temperatura do líquido de arrefecimento insuficiente para funcionamento estável",
+            ),
+        ] {
+            let key = DtcKey::parse(code).unwrap();
+            let Reference::English(original) = catalog.lookup(&key) else {
+                panic!("expected a verified generic catalogue entry for {code}");
+            };
+
+            crate::apply_ui_language(&ui, UiLanguage::PortuguesePortugal).unwrap();
+            Reply::from_catalog(&catalog, key.clone()).render(&ui);
+            assert!(ui.get_dtc_reference_text().starts_with(portuguese_prefix));
+            assert_eq!(ui.get_dtc_reference_description(), original);
+
+            crate::apply_ui_language(&ui, UiLanguage::English).unwrap();
+            assert!(ui
+                .get_dtc_reference_text()
+                .starts_with(&format!("{code} · Local reference in English")));
+            assert_eq!(ui.get_dtc_reference_description(), original);
+        }
     }
 
     #[cfg(feature = "test-support")]
