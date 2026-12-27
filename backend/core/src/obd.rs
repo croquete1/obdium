@@ -4207,6 +4207,56 @@ mod serial_prompt_tests {
     }
 
     #[test]
+    fn checked_addressed_pid_reads_preserve_zero_no_data_and_multiple_ecus() {
+        let (mut obd, state) = fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([
+                b"7E8 03 41 0C 00\r>".to_vec(),
+                b"NO DATA\r>".to_vec(),
+                b"7E8 03 41 0C 00\r7E9 03 41 0C 01\r>".to_vec(),
+            ]),
+            ..Default::default()
+        });
+
+        assert!(matches!(
+            obd.read_addressed_pid_data_checked::<1>(0x0C, b"010C"),
+            Ok([0])
+        ));
+        assert!(obd.is_connected());
+        assert!(matches!(
+            obd.read_addressed_pid_data_checked::<1>(0x0C, b"010C"),
+            Err(crate::pid::AddressedPidReadError::NoData)
+        ));
+        assert!(obd.is_connected());
+        assert!(matches!(
+            obd.read_addressed_pid_data_checked::<1>(0x0C, b"010C"),
+            Err(crate::pid::AddressedPidReadError::MultipleResponders)
+        ));
+
+        let state = state.lock().unwrap();
+        assert_eq!(state.written, b"010C\r010C\r010C\r");
+        assert!(state.reads > 3);
+    }
+
+    #[test]
+    fn checked_addressed_pid_read_preserves_timeout_without_retry() {
+        let (mut obd, state) = fixture_obd(FixtureState {
+            read_error: Some(io::ErrorKind::TimedOut),
+            ..Default::default()
+        });
+
+        assert!(matches!(
+            obd.read_addressed_pid_data_checked::<1>(0x0C, b"010C"),
+            Err(crate::pid::AddressedPidReadError::Transport(
+                Error::ReplyIdleTimeout
+            ))
+        ));
+        assert!(!obd.is_connected());
+        let state = state.lock().unwrap();
+        assert_eq!(state.written, b"010C\r");
+        assert_eq!(state.reads, 1);
+    }
+
+    #[test]
     fn readiness_compatibility_projection_remains_unknown_after_no_data() {
         let (mut obd, _) = fixture_obd(FixtureState {
             scripted_replies: VecDeque::from([b"NO DATA\r>".to_vec()]),
