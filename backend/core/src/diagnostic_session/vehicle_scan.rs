@@ -167,11 +167,19 @@ impl VehicleScan {
         if self.state != ScanState::Running {
             return false;
         }
-        if self.generation != session.generation
-            || !self
-                .owner
-                .ptr_eq(&std::sync::Arc::downgrade(&session.identity))
-        {
+        let same_session = self
+            .owner
+            .ptr_eq(&std::sync::Arc::downgrade(&session.identity));
+        if self.generation != session.generation || !same_session {
+            let outcome = if same_session {
+                session
+                    .failure()
+                    .map(DtcScanOutcome::Failed)
+                    .unwrap_or(DtcScanOutcome::Missing)
+            } else {
+                DtcScanOutcome::Missing
+            };
+            self.record_dtc_outcome(now, outcome);
             self.state = ScanState::Interrupted;
             return true;
         }
@@ -248,6 +256,11 @@ impl VehicleScan {
                 true
             }
             _ => {
+                let outcome = session
+                    .failure()
+                    .map(DtcScanOutcome::Failed)
+                    .unwrap_or(DtcScanOutcome::Missing);
+                self.record_dtc_outcome(now, outcome);
                 self.state = ScanState::Interrupted;
                 true
             }
@@ -357,7 +370,7 @@ impl VehicleScan {
                 };
                 self.report.trouble_codes = trouble_codes;
                 self.report.dtc_observation = Some(DtcScanObservation {
-                    observed_at: now,
+                    observed_at: session.dtc_observed_at().unwrap_or(now),
                     outcome,
                 });
                 self.report.incomplete_read |=
@@ -743,7 +756,7 @@ mod tests {
         assert_eq!(codes[0].0, ECU);
         assert_eq!(codes[0].1, ["P0133"]);
         let observation = scan.report().dtc_observation.as_ref().unwrap();
-        assert_eq!(observation.observed_at, now);
+        assert_eq!(observation.observed_at, session.dtc_observed_at().unwrap());
         let DtcScanOutcome::Read(read) = &observation.outcome else {
             panic!("the completed DTC request must retain its read");
         };
@@ -841,6 +854,43 @@ mod tests {
             Some(DtcScanOutcome::Failed(DiagnosticSessionFailure::TimedOut))
         ));
         assert!(scan.report().is_partial());
+        assert_eq!(requests.borrow().last(), Some(&"dtcs"));
+    }
+
+    #[test]
+    fn scan_records_missing_dtc_outcome_when_cancelled_during_the_read() {
+        let (mut session, requests) = simulated_session_options(
+            false,
+            "7E8 06 41 01 00 01 01 00",
+            false,
+            "7E8 04 43 01 01 33",
+            true,
+        );
+        let mut scan = VehicleScan::default();
+        let now = Instant::now();
+        scan.start(&mut session, now).unwrap();
+        for _ in 0..24 {
+            session.poll();
+            scan.advance(&mut session, now);
+            if session.phase() == DiagnosticSessionPhase::ReadingDtcs {
+                break;
+            }
+        }
+        assert_eq!(session.phase(), DiagnosticSessionPhase::ReadingDtcs);
+
+        session.cancel().unwrap();
+        assert!(scan.advance(&mut session, now));
+
+        assert_eq!(scan.state(), ScanState::Interrupted);
+        assert!(scan.report().is_partial());
+        assert!(matches!(
+            scan.report()
+                .dtc_observation
+                .as_ref()
+                .map(|observation| &observation.outcome),
+            Some(DtcScanOutcome::Missing)
+        ));
+        assert!(scan.report().trouble_codes.is_none());
         assert_eq!(requests.borrow().last(), Some(&"dtcs"));
     }
 
