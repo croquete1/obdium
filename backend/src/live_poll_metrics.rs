@@ -1,9 +1,6 @@
 use obdium::{PollCommandId, PollQueryBatch, PollQueryObservation, PollQueryOutcome};
 use serde::Serialize;
-use std::{
-    collections::{btree_map::Entry, BTreeMap},
-    time::Instant,
-};
+use std::{collections::BTreeMap, time::Instant};
 
 const MAX_PIDS_PER_SESSION: usize = 128;
 const METRIC_SAMPLE_WINDOW: usize = 64;
