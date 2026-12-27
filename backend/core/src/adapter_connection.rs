@@ -61,6 +61,12 @@ pub enum NativeReadError {
     NoDtcData,
     #[error("DTC response failed validation: {0}")]
     Dtc(#[from] DtcTransactionError),
+    #[error("DTC response failed validation: {source}")]
+    DtcResponse {
+        #[source]
+        source: Box<NativeReadError>,
+        evidence: DtcFailureEvidence,
+    },
     #[error("DTC response failed validation: {0}")]
     LegacyDtc(#[from] DtcTransactionError<EcuSource>),
     #[error(transparent)]
@@ -77,6 +83,26 @@ pub enum NativeReadError {
     CustomPid(#[from] CustomPidReadError),
     #[error("Unexpected responding ECU: {0:?}")]
     UnexpectedSource(EcuSource),
+}
+
+const MAX_DTC_FAILURE_EVIDENCE_BYTES: usize = 4096;
+
+/// Bounded raw adapter bytes for a rejected DTC response.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DtcFailureEvidence {
+    pub raw_response: Vec<u8>,
+    pub truncated: bool,
+}
+
+impl DtcFailureEvidence {
+    pub(crate) fn from_response(raw: &str) -> Self {
+        let bytes = raw.as_bytes();
+        let retained_len = bytes.len().min(MAX_DTC_FAILURE_EVIDENCE_BYTES);
+        Self {
+            raw_response: bytes[..retained_len].to_vec(),
+            truncated: retained_len < bytes.len(),
+        }
+    }
 }
 
 /// A snapshot of observed DTC responses, not a complete vehicle health report.
@@ -707,13 +733,22 @@ fn read_dtcs(
     if crate::response::is_explicit_no_data(&raw) {
         return Err(NativeReadError::NoDtcData);
     }
+    let evidence = DtcFailureEvidence::from_response(&raw);
     let can_replies = parse_probed_can_replies(
         &raw,
         expected,
         |error| NativeReadError::Dtc(DtcTransactionError::Transport(error)),
         NativeReadError::UnexpectedSource,
-    )?;
-    let replies = decode_dtc_replies(can_replies, service)?;
+    )
+    .map_err(|error| NativeReadError::DtcResponse {
+        source: Box::new(error),
+        evidence: evidence.clone(),
+    })?;
+    let replies =
+        decode_dtc_replies(can_replies, service).map_err(|error| NativeReadError::DtcResponse {
+            source: Box::new(NativeReadError::Dtc(error)),
+            evidence,
+        })?;
     let missing_sources = expected
         .iter()
         .copied()
@@ -1259,7 +1294,7 @@ mod tests {
             ));
             assert!(matches!(
                 read_dtcs(&expected, DtcService::Confirmed, |_| Ok(raw.into())),
-                Err(NativeReadError::Dtc(_))
+                Err(NativeReadError::DtcResponse { .. })
             ));
             assert!(matches!(
                 read_readiness(&expected, &[], |_| Ok(raw.into())),
@@ -1277,7 +1312,7 @@ mod tests {
             ));
             assert!(matches!(
                 read_dtcs(&expected, DtcService::Confirmed, |_| Ok(dtc)),
-                Err(NativeReadError::Dtc(_))
+                Err(NativeReadError::DtcResponse { .. })
             ));
             assert!(matches!(
                 read_readiness(&expected, &[], |_| Ok(readiness)),
@@ -1471,18 +1506,39 @@ mod tests {
         };
         assert!(matches!(
             read(EcuSource::Can11(0x7E8)),
-            Err(NativeReadError::UnexpectedSource(EcuSource::Can11(0x7E9)))
+            Err(NativeReadError::DtcResponse {
+                source,
+                evidence: DtcFailureEvidence {
+                    raw_response,
+                    truncated: false,
+                },
+            }) if matches!(*source, NativeReadError::UnexpectedSource(EcuSource::Can11(0x7E9)))
+                && raw_response == b"7E9 03 7F 03 78"
         ));
         assert!(matches!(
             read(EcuSource::Can11(0x7E9)),
-            Err(NativeReadError::Dtc(
-                super::DtcTransactionError::NegativeResponse {
-                    service: 0x03,
-                    code: 0x78,
-                    ..
-                }
-            ))
+            Err(NativeReadError::DtcResponse {
+                source,
+                evidence: DtcFailureEvidence {
+                    raw_response,
+                    truncated: false,
+                },
+            }) if matches!(*source, NativeReadError::Dtc(
+                    super::DtcTransactionError::NegativeResponse {
+                        service: 0x03,
+                        code: 0x78,
+                        ..
+                    }
+                )) && raw_response == b"7E9 03 7F 03 78"
         ));
+    }
+
+    #[test]
+    fn dtc_failure_evidence_is_bounded_and_reports_truncation() {
+        let response = "A".repeat(MAX_DTC_FAILURE_EVIDENCE_BYTES + 1);
+        let evidence = DtcFailureEvidence::from_response(&response);
+        assert_eq!(evidence.raw_response.len(), MAX_DTC_FAILURE_EVIDENCE_BYTES);
+        assert!(evidence.truncated);
     }
 
     #[test]
@@ -1510,13 +1566,14 @@ mod tests {
         let expected = [EcuSource::Can11(0x7E8)];
         assert!(matches!(
             read_dtcs(&expected, DtcService::Confirmed, |_| Ok(String::new())),
-            Err(NativeReadError::Dtc(_))
+            Err(NativeReadError::DtcResponse { .. })
         ));
         assert!(matches!(
             read_dtcs(&expected, DtcService::Confirmed, |_| {
                 Ok("7E9 02 43 00".into())
             }),
-            Err(NativeReadError::UnexpectedSource(EcuSource::Can11(0x7E9)))
+            Err(NativeReadError::DtcResponse { source, .. })
+                if matches!(*source, NativeReadError::UnexpectedSource(EcuSource::Can11(0x7E9)))
         ));
         assert!(matches!(
             read_dtcs(&expected, DtcService::Confirmed, |_| {

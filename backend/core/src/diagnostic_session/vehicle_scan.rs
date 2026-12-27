@@ -6,7 +6,7 @@ use super::{
     DiagnosticSession, DiagnosticSessionError, DiagnosticSessionFailure, DiagnosticSessionNotice,
     DiagnosticSessionPhase,
 };
-use crate::adapter_connection::DtcRead;
+use crate::adapter_connection::{DtcFailureEvidence, DtcRead};
 use crate::capability_cache::ObservedEcu;
 use crate::dtc_transaction::DtcService;
 use crate::live_data::{LivePid, LiveRead, LIVE_PIDS};
@@ -87,6 +87,10 @@ pub struct DtcScanObservation {
 pub enum DtcScanOutcome {
     Read(DtcRead),
     Failed(DiagnosticSessionFailure),
+    FailedWithEvidence {
+        failure: DiagnosticSessionFailure,
+        evidence: DtcFailureEvidence,
+    },
     Missing,
 }
 
@@ -172,10 +176,7 @@ impl VehicleScan {
             .ptr_eq(&std::sync::Arc::downgrade(&session.identity));
         if self.generation != session.generation || !same_session {
             let outcome = if same_session {
-                session
-                    .failure()
-                    .map(DtcScanOutcome::Failed)
-                    .unwrap_or(DtcScanOutcome::Missing)
+                Self::session_dtc_outcome(session)
             } else {
                 DtcScanOutcome::Missing
             };
@@ -234,10 +235,8 @@ impl VehicleScan {
                 if matches!(self.current, Some(Step::Dtcs)) {
                     let outcome = if cancelled {
                         DtcScanOutcome::Failed(DiagnosticSessionFailure::TimedOut)
-                    } else if let Some(failure) = session.failure() {
-                        DtcScanOutcome::Failed(failure)
                     } else {
-                        DtcScanOutcome::Missing
+                        Self::session_dtc_outcome(session)
                     };
                     self.record_dtc_outcome(now, outcome);
                 }
@@ -256,14 +255,24 @@ impl VehicleScan {
                 true
             }
             _ => {
-                let outcome = session
-                    .failure()
-                    .map(DtcScanOutcome::Failed)
-                    .unwrap_or(DtcScanOutcome::Missing);
+                let outcome = Self::session_dtc_outcome(session);
                 self.record_dtc_outcome(now, outcome);
                 self.state = ScanState::Interrupted;
                 true
             }
+        }
+    }
+
+    fn session_dtc_outcome(session: &DiagnosticSession) -> DtcScanOutcome {
+        let Some(failure) = session.failure() else {
+            return DtcScanOutcome::Missing;
+        };
+        match session.dtc_failure_evidence() {
+            Some(evidence) => DtcScanOutcome::FailedWithEvidence {
+                failure,
+                evidence: evidence.clone(),
+            },
+            None => DtcScanOutcome::Failed(failure),
         }
     }
 
@@ -363,10 +372,7 @@ impl VehicleScan {
                             .collect();
                         (DtcScanOutcome::Read(read), Some(trouble_codes))
                     }
-                    None => match session.failure() {
-                        Some(failure) => (DtcScanOutcome::Failed(failure), None),
-                        None => (DtcScanOutcome::Missing, None),
-                    },
+                    None => (Self::session_dtc_outcome(session), None),
                 };
                 self.report.trouble_codes = trouble_codes;
                 self.report.dtc_observation = Some(DtcScanObservation {
@@ -521,7 +527,10 @@ mod tests {
                             }
                             Err(error) => (
                                 "dtcs",
-                                DiagnosticResult::Dtcs(Err(NativeReadError::Dtc(error))),
+                                DiagnosticResult::Dtcs(Err(NativeReadError::DtcResponse {
+                                    source: Box::new(NativeReadError::Dtc(error)),
+                                    evidence: DtcFailureEvidence::from_response(self.dtcs),
+                                })),
                             ),
                         }
                     }
@@ -814,10 +823,21 @@ mod tests {
             }
             let observation = scan.report().dtc_observation.as_ref().unwrap();
             assert_eq!(observation.observed_at, now);
-            assert!(matches!(
-                &observation.outcome,
-                DtcScanOutcome::Failed(actual) if actual == &expected
-            ));
+            match (&observation.outcome, raw) {
+                (DtcScanOutcome::Failed(actual), "NO DATA") => assert_eq!(actual, &expected),
+                (
+                    DtcScanOutcome::FailedWithEvidence {
+                        failure: actual,
+                        evidence,
+                    },
+                    response,
+                ) => {
+                    assert_eq!(actual, &expected);
+                    assert_eq!(evidence.raw_response, response.as_bytes());
+                    assert!(!evidence.truncated);
+                }
+                _ => panic!("the DTC failure must preserve its typed evidence"),
+            }
             assert!(scan.report().trouble_codes.is_none());
             assert!(scan.report().is_partial());
             assert_eq!(scan.state(), ScanState::Interrupted);
