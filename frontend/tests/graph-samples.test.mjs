@@ -220,6 +220,7 @@ test("actual graph listener ignores malformed identities and uses monotonic elap
   const context = {
     createGraphSampler: () => createGraphSampler(() => monotonic),
     createTrackerRegistry,
+    document: { getElementById: () => null },
     dtcSession: activeSession(), window: { connected: true },
     Chart: { getChart: () => graph },
     performance: { now: () => monotonic },
@@ -337,6 +338,7 @@ test("disconnect clears every selected chart and dataset after releasing tracker
   assert.ok(start >= 0 && end > start);
   let released = 0;
   const redraws = [];
+  const toggle = { dataset: { value: "0C" }, textContent: "RPM" };
   const makeGraph = (id) => ({
     data: { labels: [], datasets: [{ data: [] }, { data: [] }] },
     options: { scales: { x: { title: {} }, y: { title: { text: "RPM" } } } },
@@ -347,6 +349,7 @@ test("disconnect clears every selected chart and dataset after releasing tracker
   const context = {
     createTrackerRegistry,
     createGraphSampler,
+    document: { getElementById: id => id === "first-selected" ? toggle : null },
     dtcSession: activeSession(), window: { connected: true },
     Chart: { getChart: (id) => charts.get(id) },
     performance: { now: () => 100 },
@@ -382,9 +385,14 @@ test("disconnect clears every selected chart and dataset after releasing tracker
   for (const catalog of [[], [{ ...signal, pid: "0D" }], [signal, signal]]) {
     context.resumeGraphTracking(catalog);
     assert.equal(redraws.length, 2);
+    assert.equal(toggle.textContent, "NONE SELECTED");
+    assert.equal(toggle.dataset.value, "0");
+    assert.equal(charts.get("first").options.scales.y.title.text, "");
   }
   context.resumeGraphTracking([{ ...signal, unit: "rev/min" }]);
   assert.equal(redraws.length, 3);
+  assert.equal(toggle.textContent, "RPM");
+  assert.equal(toggle.dataset.value, "0C");
   assert.equal(charts.get("first").options.scales.y.title.text, "REV/MIN");
 });
 
@@ -398,6 +406,7 @@ test("a chart redraw failure cannot interrupt disconnect cleanup", () => {
   const failure = new Error("synthetic redraw failure");
   const makeGraph = (id) => ({
     data: { labels: ["0:01"], datasets: [{ data: [1000] }] },
+    options: { scales: { y: { title: {} } } },
     update() {
       order.push(id);
       if (id === "first") throw failure;
@@ -406,6 +415,7 @@ test("a chart redraw failure cannot interrupt disconnect cleanup", () => {
   const charts = new Map([["first", makeGraph("first")], ["second", makeGraph("second")]]);
   const context = {
     activeTrackers: { stopAll() { order.push("stop"); } },
+    document: { getElementById: () => null },
     graphSelections: charts,
     Chart: { getChart: (id) => charts.get(id) },
     console: { error: (...args) => errors.push(args) },
@@ -419,6 +429,56 @@ test("a chart redraw failure cannot interrupt disconnect cleanup", () => {
   for (const chart of charts.values()) {
     assert.deepEqual(Array.from(chart.data.labels), []);
     assert.deepEqual(Array.from(chart.data.datasets[0].data), []);
+  }
+});
+
+test("all four real chart controls retire failed graphs without interrupting cleanup", async () => {
+  const read = path => readFileSync(new URL("../" + path, import.meta.url), "utf8");
+  const html = read("index.html");
+  const bootstrap = read("scripts/bootstrap.js");
+  const source = read("scripts/features.js");
+  const nodes = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) =>
+    [id, { style: {}, dataset: {}, getContext: () => id }]));
+  const destroyed = [];
+  const released = [];
+  const timers = new Set();
+  const window = { connected: true, __TAURI__: { event: {} }, addEventListener() {} };
+  class Chart {
+    static getChart(id) { return window.charts[id]; }
+    constructor(id, config) {
+      this.id = id;
+      this.config = config;
+      this.options = config.options;
+      this.data = config.data;
+    }
+    update() { if (this.fail) throw new Error("synthetic redraw failure"); }
+    destroy() { destroyed.push(this.id); }
+  }
+  const context = {
+    Chart, window, createTrackerRegistry, createGraphSampler, dtcSession: activeSession(),
+    performance: { now: () => 10 },
+    document: { getElementById: id => nodes.get(id) ?? null },
+    setInterval(callback) { timers.add(callback); return callback; },
+    clearInterval(callback) { timers.delete(callback); },
+  };
+  window.__TAURI__.event.listen = async (_, callback) => () => released.push(callback);
+  runInNewContext(bootstrap.split("/// Search bar functionality")[0], context);
+  const start = source.indexOf("const activeTrackers = createTrackerRegistry();");
+  const end = source.indexOf("export function appendTerminalOutput", start);
+  runInNewContext(source.slice(start, end).replaceAll("export ", ""), context);
+  const ids = ["chart3", "chart4", "chart1", "chart2"];
+  for (const id of ids) {
+    await context.trackGraph(id, "RPM", "rpm", "0C");
+    window.charts[id].fail = true;
+  }
+  assert.equal(timers.size, 4);
+  context.stopGraphTracking();
+  assert.equal(timers.size, 0);
+  assert.equal(new Set(released).size, 4);
+  assert.deepEqual(destroyed, ids);
+  for (const id of ids) {
+    assert.equal(nodes.get(id + "-selected").disabled, true);
+    assert.equal(nodes.get(id).style.visibility, "hidden");
   }
 });
 
@@ -468,7 +528,7 @@ for (const stage of ["selection", "tick", "resize", "disconnect", "pending", "di
       performance: { now: () => 1000 },
       document: {
         getElementById(id) {
-          if (!nodes.has(id)) nodes.set(id, { style: {}, getContext: () => id });
+          if (!nodes.has(id)) nodes.set(id, { style: {}, dataset: {}, getContext: () => id });
           return nodes.get(id);
         },
       },

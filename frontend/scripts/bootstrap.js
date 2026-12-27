@@ -128,8 +128,10 @@ window.disableGraph = function (graphId) {
   delete window.charts[graphId];
   window.onGraphDisabled?.(graphId);
   // Hide stale pixels even when Chart.js cannot release the canvas.
-  document.getElementById(graphId).style.visibility = "hidden";
-  document.getElementById(graphId + "-selected").disabled = true;
+  const canvas = document.getElementById(graphId);
+  const toggle = document.getElementById(graphId + "-selected");
+  if (canvas) canvas.style.visibility = "hidden";
+  if (toggle) toggle.disabled = true;
   document.getElementById("graphs-status").textContent =
     "ONE OR MORE GRAPHS UNAVAILABLE — RESTART TO RETRY";
   try {

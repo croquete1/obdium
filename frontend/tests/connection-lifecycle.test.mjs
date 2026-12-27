@@ -55,6 +55,19 @@ test("cleanup errors do not prevent other resources from being released", () => 
   assert.deepEqual(errors, ["cleanup failed"]);
 });
 
+test("async unlisten failures are observed even after a new selection takes over", async () => {
+  const errors = [];
+  const registry = createTrackerRegistry(error => errors.push(error.message));
+  const retired = registry.begin("rpm");
+  retired.attach(async () => { throw new Error("unlisten failed"); });
+  const current = registry.begin("rpm");
+  retired.attach(async () => { throw new Error("late cleanup failed"); });
+  await Promise.resolve();
+  assert.deepEqual(errors, ["unlisten failed", "late cleanup failed"]);
+  assert.equal(current.isCurrent(), true);
+  registry.stopAll();
+});
+
 test("one hundred reconnect cycles release every registered resource", () => {
   const registry = createTrackerRegistry();
   let released = 0;
@@ -184,7 +197,7 @@ test("failure of readiness dispatch is observed by caller", async () => {
   assert.deepEqual(events, ["get-pids", "get-readiness-tests"]);
 });
 
-function vehicleFixture() {
+function vehicleFixture(overrides = {}) {
   const source = readFileSync(new URL("../scripts/events.js", import.meta.url), "utf8");
   const start = source.indexOf('listen("update-card"');
   const end = source.indexOf("const dtcScanButton =", start);
@@ -229,6 +242,7 @@ function vehicleFixture() {
     resumeGraphTracking() {}, stopGraphTracking() {}, addNotification() {},
     saveConnectionConfig() {}, runConnectionQueries() {}, Node: { TEXT_NODE: 3 },
     emit(name, payload) { if (name === "update-graphs") graphs.push(payload); },
+    ...overrides,
   });
   const status = (sessionId, connected) => handlers.get("connection-status")({
     payload: { sessionId, connected, serialPort: "FAKE", baudRate: 38400, protocol: 6 },
@@ -241,6 +255,61 @@ function vehicleFixture() {
   });
   return { status, details, vin, make, window, handlers, dashboard, graphs, card };
 }
+
+test("100 connection cycles only dispatch initialization for the current generation", async () => {
+  const sent = [];
+  const delayed = [];
+  let sequence = 0;
+  const dtcSession = createDtcSessionGuard(undefined, () => (++sequence).toString(16).padStart(32, "0"));
+  const app = vehicleFixture({
+    dtcSession,
+    runConnectionQueries: options => runConnectionQueries({
+      ...options,
+      readiness: dtcSession.readiness,
+      delay: () => new Promise(resolve => delayed.push(resolve)),
+    }),
+    emit(event, request) {
+      sent.push([event, typeof request === "string" ? request : request.sessionId]);
+    },
+  });
+  const expected = [];
+  let retired;
+  for (let cycle = 1; cycle <= 100; cycle++) {
+    const id = String(cycle);
+    const connection = app.status(id, true);
+    await app.status(id, true);
+    if (retired) {
+      delayed.shift()();
+      await retired;
+      await app.status(String(cycle - 1), false);
+      app.card(String(cycle - 1));
+      assert.equal(app.dashboard.childNodes.length, 0);
+      assert.equal(dtcSession.activeSessionId(), id);
+    }
+    assert.equal(delayed.length, 1);
+    if (cycle % 3 !== 1) {
+      delayed.shift()();
+      // Drain the first dispatch before retiring the second delay.
+      await new Promise(setImmediate);
+      expected.push(["get-pids", id]);
+      assert.equal(delayed.length, 1);
+    }
+    if (cycle % 3 === 0) {
+      delayed.shift()();
+      await connection;
+      expected.push(["get-readiness-tests", id]);
+      retired = null;
+    } else {
+      retired = connection;
+    }
+    await app.status(id, false);
+    assert.equal(dtcSession.activeSessionId(), null);
+  }
+  delayed.shift()();
+  await retired;
+  assert.equal(delayed.length, 0);
+  assert.deepEqual(sent, expected);
+});
 
 test("actual card listener rejects delayed events on both sides of reconnect, even while paused", async () => {
   const { status, dashboard, graphs, card, window } = vehicleFixture();

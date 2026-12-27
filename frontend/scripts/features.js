@@ -179,8 +179,14 @@ export function stopGraphTracking() {
   if (typeof Chart === "undefined") return;
   for (const graphId of graphSelections.keys()) {
     try {
+      const toggle = document.getElementById(graphId + "-selected");
+      if (toggle) {
+        toggle.dataset.value = "0";
+        toggle.textContent = "NONE SELECTED";
+      }
       const graph = Chart.getChart(graphId);
       if (!graph) continue;
+      graph.options.scales.y.title.text = "";
       graph.data.labels = [];
       graph.data.datasets.forEach((dataset) => {
         dataset.data = [];
@@ -197,7 +203,12 @@ export function stopGraphTracking() {
 export function resumeGraphTracking(catalog) {
   for (const [graphId, { name, pid }] of graphSelections) {
     const matches = catalog.filter(row => row.pid === pid && row.pidName === name);
-    if (matches.length === 1) void trackGraph(graphId, name, matches[0].unit, pid);
+    if (matches.length !== 1) continue;
+    const toggle = document.getElementById(graphId + "-selected");
+    if (!toggle || toggle.disabled) continue;
+    toggle.dataset.value = pid;
+    toggle.textContent = name.toUpperCase();
+    void trackGraph(graphId, name, matches[0].unit, pid);
   }
 }
 
