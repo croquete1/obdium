@@ -30,6 +30,18 @@ export function parseWebViewDebugPort(value) {
   return port;
 }
 
+export function isDisconnectedBenchmarkProfile(connected, settingsText) {
+  if (connected) return false;
+  if (settingsText !== null && typeof settingsText !== "string") return false;
+  let settings;
+  try {
+    settings = settingsText === null ? {} : JSON.parse(settingsText);
+  } catch {
+    return false;
+  }
+  return !settings?.autoConnect;
+}
+
 function requireHostedWindowsDispatch() {
   const expected = {
     GITHUB_ACTIONS: "true",
@@ -248,7 +260,7 @@ function buildPageProgram(parityTrace, capacityTrace) {
     let settings = {};
     try { settings = settingsText === null ? {} : JSON.parse(settingsText); }
     catch { throw new Error("Stored Tauri benchmark settings are invalid"); }
-    if (settings?.autoConnect === true || window.connected !== false) {
+    if (settings?.autoConnect || window.connected) {
       throw new Error("Benchmark requires a disconnected, non-autoconnecting profile");
     }
     if (!window.__TAURI__?.event?.emit || typeof Chart !== "function") {
@@ -594,8 +606,9 @@ async function main() {
     await cdp.call("Runtime.enable");
     await cdp.call("Page.enable");
     const ready = await evaluate(cdp, `({ ready: document.readyState, title: document.title, connected: window.connected, settings: localStorage.getItem("userSettings") })`);
-    if (ready.ready !== "complete" || ready.title !== "OBDium" || ready.connected !== false) {
-      throw new Error("Packaged Tauri window did not reach a disconnected production UI");
+    if (ready.ready !== "complete" || ready.title !== "OBDium"
+      || !isDisconnectedBenchmarkProfile(ready.connected, ready.settings)) {
+      throw new Error(`Packaged Tauri window did not reach a disconnected production UI (ready=${ready.ready}, title=${ready.title}, connected=${JSON.stringify(ready.connected)})`);
     }
     const pageResult = await evaluate(cdp, buildPageProgram(parityTrace, capacityTrace), 210_000);
     if (pageResult.measuredUpdates !== 45 || pageResult.capacityTraceRows !== 61

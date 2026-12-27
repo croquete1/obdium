@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { parseWebViewDebugPort } from "../../scripts/benchmarks/tauri-live-chart.mjs";
+import {
+  isDisconnectedBenchmarkProfile,
+  parseWebViewDebugPort,
+} from "../../scripts/benchmarks/tauri-live-chart.mjs";
 import {
   MAX_LIVE_CHART_POINTS,
   parseLiveChartCapacityTrace,
@@ -14,6 +17,14 @@ test("hosted WebView2 debug port accepts only a bounded numeric loopback port", 
   assert.throws(() => parseWebViewDebugPort("80"));
   assert.throws(() => parseWebViewDebugPort("65536"));
   assert.throws(() => parseWebViewDebugPort("55554;whoami"));
+});
+
+test("chart benchmark accepts the disconnected default and rejects active or auto-connect profiles", () => {
+  assert.equal(isDisconnectedBenchmarkProfile(undefined, null), true);
+  assert.equal(isDisconnectedBenchmarkProfile(false, '{"autoConnect":false}'), true);
+  assert.equal(isDisconnectedBenchmarkProfile(true, null), false);
+  assert.equal(isDisconnectedBenchmarkProfile(false, '{"autoConnect":true}'), false);
+  assert.equal(isDisconnectedBenchmarkProfile(false, "not-json"), false);
 });
 
 const parityTrace = await readFile(
