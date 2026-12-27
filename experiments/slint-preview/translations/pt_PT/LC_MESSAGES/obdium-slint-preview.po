@@ -3296,6 +3296,18 @@ msgstr "Sinal baixo no circuito do sensor A de recirculação dos gases de escap
 msgid "High signal from exhaust gas recirculation sensor A circuit"
 msgstr "Sinal alto no circuito do sensor A de recirculação dos gases de escape"
 
+msgid "Low signal from exhaust gas recirculation sensor B circuit"
+msgstr "Sinal baixo no circuito do sensor B de recirculação dos gases de escape"
+
+msgid "High signal from exhaust gas recirculation sensor B circuit"
+msgstr "Sinal alto no circuito do sensor B de recirculação dos gases de escape"
+
+msgid "Exhaust gas recirculation sensor A circuit"
+msgstr "Circuito do sensor A de recirculação dos gases de escape"
+
+msgid "Exhaust gas recirculation sensor B circuit"
+msgstr "Circuito do sensor B de recirculação dos gases de escape"
+
 msgid "Catalytic converter system efficiency below the required threshold"
 msgstr "Eficiência do sistema catalisador abaixo do limiar previsto"
 
