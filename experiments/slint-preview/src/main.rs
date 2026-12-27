@@ -2165,12 +2165,14 @@ fn slint_configured_live_rows(
     read: &ConfiguredLiveRead,
     preferences: UnitPreferences,
 ) -> Vec<LiveResultRow> {
-    slint_live_display_rows(diagnostic_view::configured_live_display_rows(read, preferences))
+    slint_live_display_rows(diagnostic_view::configured_live_display_rows(
+        read,
+        preferences,
+    ))
 }
 
 fn slint_live_display_rows(rows: Vec<diagnostic_view::LiveDisplayRow<'_>>) -> Vec<LiveResultRow> {
-    rows
-        .into_iter()
+    rows.into_iter()
         .map(|row| LiveResultRow {
             payload: diagnostic_view::payload_text(row.payload).into(),
             source: row.source.into(),

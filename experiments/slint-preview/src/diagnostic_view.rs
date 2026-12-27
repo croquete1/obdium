@@ -417,7 +417,10 @@ fn live_display_rows_with_evidence(
             })
             && evidence.iter().all(|item| {
                 item.configuration_pid == configuration_pid
-                    && read.readings.iter().any(|reading| reading.source == item.source)
+                    && read
+                        .readings
+                        .iter()
+                        .any(|reading| reading.source == item.source)
             })
     });
     if read.pid.requires_verified_ecu_scale() && !scale_verified {
@@ -448,8 +451,7 @@ fn live_display_rows_with_evidence(
             reading.value.unit,
             unit,
             scale_verified,
-        )
-        {
+        ) {
             let kind = if read.pid.requires_verified_ecu_scale() {
                 match evidence
                     .and_then(|items| items.iter().find(|item| item.source == reading.source))
