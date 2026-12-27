@@ -16,7 +16,7 @@ The monitor session path clears only the previous custom result and preserves th
 - Reply timeout closes the session without automatic retry.
 - Monitored reads preserve adapter identity evidence.
 
-The tests are in the draft diff. They have not yet run locally or in CI. `cargo fmt --manifest-path backend/Cargo.toml --all -- --check`, `cargo fmt --manifest-path experiments/slint-preview/Cargo.toml --all -- --check` and `git diff --check` passed locally.
+Rust tests were not run locally. The first hosted House Rules run on HEAD `b81e8b9083f116f1cb4ad161c272da336d9bfdcc` ran 417 tests: 416 passed and one failed because `test_slint_result_presentation.py` still expected 26 cards. The new monitor card raises the total to 27; the test now also checks the specific `for entry in root.custom-pid-monitor-entries` pattern. Verification of the next HEAD is pending. `cargo fmt --manifest-path backend/Cargo.toml --all -- --check`, `cargo fmt --manifest-path experiments/slint-preview/Cargo.toml --all -- --check` and `git diff --check` passed locally before this test correction.
 
 ## Limits and next gates
 

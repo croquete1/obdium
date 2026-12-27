@@ -16,7 +16,7 @@ O caminho de sessão do monitor limpa apenas o resultado personalizado anterior 
 - Timeout de resposta encerra a sessão sem repetição automática.
 - Leitura monitorizada preserva evidência de identidade do adaptador.
 
-Os testes estão no diff do rascunho. Ainda não foram executados localmente nem em CI. `cargo fmt --manifest-path backend/Cargo.toml --all -- --check`, `cargo fmt --manifest-path experiments/slint-preview/Cargo.toml --all -- --check` e `git diff --check` passaram localmente.
+Os testes Rust não foram executados localmente. A primeira execução alojada da House Rules no HEAD `b81e8b9083f116f1cb4ad161c272da336d9bfdcc` executou 417 testes: 416 passaram e um falhou porque `test_slint_result_presentation.py` ainda esperava 26 cartões. O novo cartão de monitorização eleva o total para 27; o teste agora verifica também o padrão específico `for entry in root.custom-pid-monitor-entries`. A verificação do HEAD seguinte está pendente. `cargo fmt --manifest-path backend/Cargo.toml --all -- --check`, `cargo fmt --manifest-path experiments/slint-preview/Cargo.toml --all -- --check` e `git diff --check` passaram localmente antes desta correção ao teste.
 
 ## Limites e próximos gates
 
