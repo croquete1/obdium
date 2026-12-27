@@ -67,3 +67,25 @@ fn configured_read_budget_expires_before_collection_without_extra_dispatch() {
     ));
     assert_eq!(writes(), b"ATZ\rATE0\rATL0\rATH1\rATSP0\r0100\rAT DPN\r");
 }
+
+#[test]
+fn configured_read_preserves_explicit_no_data_as_a_live_read_error() {
+    let mut adapter = NativeAdapter::new();
+    adapter.obd.attach_scripted_port(&[
+        PROBE_WITH_MAF,
+        PROTOCOL,
+        PROBE_WITH_MAF,
+        PROTOCOL,
+        b"7E8 06 41 20 00 00 00 01\r>",
+        b"7E8 06 41 40 00 01 00 00\r>",
+        PROTOCOL,
+        b"7E8 06 41 50 64 00 00 00\r>",
+        b"NO DATA\r>",
+    ]);
+    adapter.probe_capabilities().expect("initial CAN probe");
+
+    assert!(matches!(
+        adapter.read_can_configured_live(LivePid::MassAirFlow, || true),
+        Err(NativeReadError::Live(LiveReadError::NoData))
+    ));
+}

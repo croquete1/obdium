@@ -587,11 +587,17 @@ impl NativeAdapter {
         self.obd
             .send_command(&mut Command::new_pid(command))
             .map_err(NativeReadError::Transport)?;
-        self.obd
+        let response = self
+            .obd
             .get_at_response()
-            .map_err(NativeReadError::Transport)?
+            .map_err(NativeReadError::Transport)?;
+        let raw = response
             .raw_response
-            .ok_or(NativeReadError::Transport(Error::InvalidResponse))
+            .ok_or(NativeReadError::Transport(Error::InvalidResponse))?;
+        if crate::response::is_explicit_no_data(&raw) {
+            return Err(NativeReadError::Live(LiveReadError::NoData));
+        }
+        Ok(raw)
     }
 
     /// Read Mode 01 PID 01 once, limited to ECUs that advertised PID 01.
