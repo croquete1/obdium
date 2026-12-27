@@ -4093,6 +4093,103 @@ mod serial_prompt_tests {
     }
 
     #[test]
+    fn checked_readiness_distinguishes_no_data_and_malformed_reply_then_recovers() {
+        let valid = b"7E8 06 41 01 00 07 A1 00\r>";
+        let (mut obd, state) = fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([
+                b"NO DATA\r>".to_vec(),
+                b"7E8 06 41 01 00 GG A1 00\r>".to_vec(),
+                valid.to_vec(),
+            ]),
+            ..Default::default()
+        });
+
+        assert!(matches!(
+            obd.get_readiness_status_checked(),
+            Err(crate::diagnostics::ReadinessStatusError::Transport(
+                Error::NoData
+            ))
+        ));
+        assert!(obd.is_connected());
+        assert!(matches!(
+            obd.get_readiness_status_checked(),
+            Err(crate::diagnostics::ReadinessStatusError::Decode(_))
+        ));
+        assert!(obd.is_connected());
+
+        let tests = obd.get_readiness_status_checked().unwrap();
+        assert_eq!(tests[0].name, "Components");
+        assert!(tests[0].available && tests[0].complete);
+        assert_eq!(state.lock().unwrap().written, b"0101\r0101\r0101\r");
+    }
+
+    #[test]
+    fn checked_readiness_preserves_negative_and_multiple_ecu_replies() {
+        use crate::diagnostics::ReadinessStatusError;
+        use crate::readiness::ReadinessDecodeError;
+
+        let (mut obd, _) = fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([
+                b"7E8 03 7F 01 12\r>".to_vec(),
+                b"7E8 06 41 01 00 07 A1 00\r7E9 03 7F 01 12\r>".to_vec(),
+                b"7E8 06 41 01 00 07 A1 00\r7E9 06 41 01 00 07 A1 00\r>".to_vec(),
+            ]),
+            ..Default::default()
+        });
+
+        assert!(matches!(
+            obd.get_readiness_status_checked(),
+            Err(ReadinessStatusError::Decode(
+                ReadinessDecodeError::NegativeResponse { code: 0x12, .. }
+            ))
+        ));
+        assert!(matches!(
+            obd.get_readiness_status_checked(),
+            Err(ReadinessStatusError::Decode(ReadinessDecodeError::MultipleResponses {
+                refusals,
+                positives,
+            })) if refusals.len() == 1 && positives.len() == 1
+        ));
+        assert!(matches!(
+            obd.get_readiness_status_checked(),
+            Err(ReadinessStatusError::AmbiguousResponders)
+        ));
+        assert!(obd.is_connected());
+    }
+
+    #[test]
+    fn checked_readiness_preserves_timeout_without_retry() {
+        let (mut obd, state) = fixture_obd(FixtureState {
+            read_error: Some(io::ErrorKind::TimedOut),
+            ..Default::default()
+        });
+
+        assert!(matches!(
+            obd.get_readiness_status_checked(),
+            Err(crate::diagnostics::ReadinessStatusError::Transport(
+                Error::ReplyIdleTimeout
+            ))
+        ));
+        assert!(!obd.is_connected());
+        let state = state.lock().unwrap();
+        assert_eq!(state.written, b"0101\r");
+        assert_eq!(state.reads, 1);
+    }
+
+    #[test]
+    fn readiness_compatibility_projection_remains_unknown_after_no_data() {
+        let (mut obd, _) = fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([b"NO DATA\r>".to_vec()]),
+            ..Default::default()
+        });
+
+        let tests = obd.get_readiness_status();
+        assert!(tests
+            .iter()
+            .all(|test| test.name == "Unknown" && !test.available && !test.complete));
+    }
+
+    #[test]
     fn failed_write_is_not_success_and_disconnects() {
         let (mut obd, state) = fixture_obd(FixtureState {
             fail_write: true,

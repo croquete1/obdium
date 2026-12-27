@@ -66,7 +66,78 @@ pub fn listen_track_custom_pid(window: &Arc<WebviewWindow>) {
 struct ReadinessResult {
     #[serde(flatten)]
     request: SessionRequest,
+    outcome: ReadinessOutcome,
     tests: [obdium::diagnostics::Test; 11],
+}
+
+#[derive(Clone, Copy, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum ReadinessOutcome {
+    Complete,
+    NoData,
+    Timeout,
+    Disconnected,
+    InvalidResponse,
+    NegativeResponse,
+    Partial,
+    Ambiguous,
+    Failed,
+}
+
+impl ReadinessResult {
+    fn from_result(
+        request: SessionRequest,
+        result: Result<[obdium::diagnostics::Test; 11], obdium::diagnostics::ReadinessStatusError>,
+    ) -> Self {
+        let (outcome, tests) = match result {
+            Ok(tests) => (ReadinessOutcome::Complete, tests),
+            Err(error) => {
+                use obdium::diagnostics::ReadinessStatusError;
+                use obdium::readiness::ReadinessDecodeError;
+
+                let outcome = match error {
+                    ReadinessStatusError::Transport(obdium::Error::NoData) => {
+                        ReadinessOutcome::NoData
+                    }
+                    ReadinessStatusError::Transport(
+                        obdium::Error::SerialSetupTimeout
+                        | obdium::Error::CommandWriteTimeout
+                        | obdium::Error::ReplyIdleTimeout
+                        | obdium::Error::ReplyDeadlineExceeded,
+                    ) => ReadinessOutcome::Timeout,
+                    ReadinessStatusError::Transport(
+                        obdium::Error::NoConnection | obdium::Error::AdapterReset(_),
+                    ) => ReadinessOutcome::Disconnected,
+                    ReadinessStatusError::Transport(obdium::Error::InvalidResponse)
+                    | ReadinessStatusError::Decode(
+                        ReadinessDecodeError::Transport(_)
+                        | ReadinessDecodeError::InvalidLength { .. }
+                        | ReadinessDecodeError::InvalidNegativeResponse { .. }
+                        | ReadinessDecodeError::UnexpectedService { .. }
+                        | ReadinessDecodeError::UnexpectedPid { .. }
+                        | ReadinessDecodeError::DuplicateEcu(_),
+                    ) => ReadinessOutcome::InvalidResponse,
+                    ReadinessStatusError::Decode(ReadinessDecodeError::NegativeResponse {
+                        ..
+                    }) => ReadinessOutcome::NegativeResponse,
+                    ReadinessStatusError::Decode(ReadinessDecodeError::MultipleResponses {
+                        ..
+                    }) => ReadinessOutcome::Partial,
+                    ReadinessStatusError::AmbiguousResponders => ReadinessOutcome::Ambiguous,
+                    _ => ReadinessOutcome::Failed,
+                };
+                (
+                    outcome,
+                    [obdium::diagnostics::Test::new("Unknown", false, false); 11],
+                )
+            }
+        };
+        Self {
+            request,
+            outcome,
+            tests,
+        }
+    }
 }
 
 /// Capture the original session before entering the blocking queue.
@@ -79,10 +150,17 @@ fn listen_send_readiness_test(window: &Arc<WebviewWindow>) {
         move |payload| capture_session_request(payload, &order, &ACTIVE_OBD, &ACTIVE_SESSION_ID),
         move |(owner, request)| {
             let _pause = PollingPause::new(&PAUSE_OBD_COUNT);
-            read_owned_session(&ACTIVE_OBD, &owner, OBD::get_readiness_status, |tests| {
-                let _ =
-                    window_arc.emit("update-readiness-tests", ReadinessResult { request, tests });
-            });
+            read_owned_session(
+                &ACTIVE_OBD,
+                &owner,
+                OBD::get_readiness_status_checked,
+                |result| {
+                    let _ = window_arc.emit(
+                        "update-readiness-tests",
+                        ReadinessResult::from_result(request, result),
+                    );
+                },
+            );
         },
     );
 }
@@ -825,10 +903,81 @@ mod readiness_result_tests {
         let mut tests = [obdium::diagnostics::Test::new("Unknown", false, false); 11];
         tests[0] = obdium::diagnostics::Test::new("Catalyst", true, false);
         tests[10] = obdium::diagnostics::Test::new("Misfire", true, true);
-        let result = serde_json::to_value(ReadinessResult { request, tests }).unwrap();
+        let result =
+            serde_json::to_value(ReadinessResult::from_result(request, Ok(tests))).unwrap();
         assert_eq!(result["sessionId"], "7");
         assert_eq!(result["requestId"], format!("{:032x}", 4));
+        assert_eq!(result["outcome"], "complete");
         assert_eq!(result["tests"], serde_json::to_value(tests).unwrap());
+    }
+
+    #[test]
+    fn readiness_failures_are_sanitized_and_keep_unknown_monitors() {
+        for (error, expected) in [
+            (
+                obdium::diagnostics::ReadinessStatusError::Transport(obdium::Error::NoData),
+                "no_data",
+            ),
+            (
+                obdium::diagnostics::ReadinessStatusError::Transport(
+                    obdium::Error::ReplyDeadlineExceeded,
+                ),
+                "timeout",
+            ),
+            (
+                obdium::diagnostics::ReadinessStatusError::Transport(obdium::Error::NoConnection),
+                "disconnected",
+            ),
+            (
+                obdium::diagnostics::ReadinessStatusError::Transport(
+                    obdium::Error::InvalidResponse,
+                ),
+                "invalid_response",
+            ),
+            (
+                obdium::diagnostics::ReadinessStatusError::Decode(
+                    obdium::readiness::ReadinessDecodeError::NegativeResponse {
+                        ecu: obdium::isotp::CanId::Standard(0x7E8),
+                        code: 0x12,
+                    },
+                ),
+                "negative_response",
+            ),
+            (
+                obdium::diagnostics::ReadinessStatusError::Decode(
+                    obdium::readiness::ReadinessDecodeError::MultipleResponses {
+                        refusals: vec![(obdium::isotp::CanId::Standard(0x7E8), 0x12)],
+                        positives: vec![],
+                    },
+                ),
+                "partial",
+            ),
+            (
+                obdium::diagnostics::ReadinessStatusError::AmbiguousResponders,
+                "ambiguous",
+            ),
+            (
+                obdium::diagnostics::ReadinessStatusError::Transport(
+                    obdium::Error::AdapterReadWriteError("private adapter bytes".into()),
+                ),
+                "failed",
+            ),
+        ] {
+            let result = serde_json::to_value(ReadinessResult::from_result(
+                SessionRequest {
+                    session_id: "7".into(),
+                    request_id: format!("{:032x}", 4),
+                },
+                Err(error),
+            ))
+            .unwrap();
+            assert_eq!(result["outcome"], expected);
+            assert_eq!(result["tests"].as_array().map(Vec::len), Some(11));
+            assert!(!result.to_string().contains("private adapter bytes"));
+            assert!(!result.to_string().contains("7E8"));
+            assert_eq!(result["sessionId"], "7");
+            assert_eq!(result["requestId"], format!("{:032x}", 4));
+        }
     }
 }
 

@@ -6,7 +6,10 @@ use std::path::Path;
 use crate::{
     dtc_transaction::{decode_elm_dtc_transaction, DtcReadError, DtcService, EcuDtcReply},
     isotp::{parse_elm_classic_can_reply, CanId},
-    readiness::{decode_can_readiness_transaction, MonitorAvailability, MonitorCompleteness},
+    readiness::{
+        decode_can_readiness_transaction, MonitorAvailability, MonitorCompleteness,
+        ReadinessDecodeError,
+    },
     response::PidPayloadError,
     scalar::{Scalar, Unit},
     Command, Error, Response, CODE_DESC_DB_PATH, OBD,
@@ -391,16 +394,28 @@ impl Test {
 }
 
 // Decode one complete classic CAN reply; never select an arbitrary ECU.
-fn decode_readiness_reply(raw: &str) -> Option<[Test; 11]> {
-    let replies = decode_can_readiness_transaction(raw).ok()?;
-    let [reply] = replies.as_slice() else {
-        return None;
+fn decode_readiness_reply(raw: &str) -> Result<[Test; 11], ReadinessStatusError> {
+    let replies = decode_can_readiness_transaction(raw)?;
+    let reply = match replies.as_slice() {
+        [reply] => reply,
+        [] => return Err(Error::NoData.into()),
+        _ => return Err(ReadinessStatusError::AmbiguousResponders),
     };
-    Some(reply.monitors.map(|monitor| {
+    Ok(reply.monitors.map(|monitor| {
         let available = monitor.availability == MonitorAvailability::Supported;
         let complete = monitor.completeness == MonitorCompleteness::Complete;
         Test::new(monitor.name, available, available && complete)
     }))
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ReadinessStatusError {
+    #[error(transparent)]
+    Transport(#[from] Error),
+    #[error(transparent)]
+    Decode(#[from] ReadinessDecodeError),
+    #[error("More than one ECU replied; the legacy readiness view cannot combine them")]
+    AmbiguousResponders,
 }
 
 /// A freeze-frame identity is not a confirmed/pending/permanent DTC list.
@@ -678,25 +693,24 @@ impl OBD {
     }
 
     /// Read all monitors from one live Mode 01 PID 01 reply (or one replay record).
-    /// Non-CAN layouts and ambiguous, absent or malformed replies remain unknown.
-    pub fn get_readiness_status(&mut self) -> [Test; 11] {
+    /// Preserve transport and malformed-reply failures for callers that can show
+    /// them; the compatibility wrapper below still projects failures to unknown.
+    pub fn get_readiness_status_checked(&mut self) -> Result<[Test; 11], ReadinessStatusError> {
         let mut request = Command::new_pid(b"0101");
-        if self.send_command(&mut request).is_err() {
-            return [Test::no_data(); 11];
-        }
+        self.send_command(&mut request)?;
 
         let response = if self.replay_requests {
-            match self.get_recorded_response(&request) {
-                Ok(response) => response,
-                Err(error) => {
-                    eprintln!("Replay lookup failed: {error}");
-                    return [Test::no_data(); 11];
-                }
-            }
+            self.get_recorded_response(&request).map_err(Error::from)?
         } else {
             match self.get_at_response() {
                 Ok(response) => response,
-                Err(_) => return [Test::no_data(); 11],
+                Err(error @ Error::NoData) => {
+                    if self.record_requests {
+                        self.save_request(&request, &Response::no_data());
+                    }
+                    return Err(error.into());
+                }
+                Err(error) => return Err(error.into()),
             }
         };
 
@@ -704,11 +718,20 @@ impl OBD {
             self.save_request(&request, &response);
         }
 
-        response
-            .raw_response()
-            .as_deref()
-            .and_then(decode_readiness_reply)
-            .unwrap_or([Test::no_data(); 11])
+        let raw = response.raw_response().ok_or(Error::InvalidResponse)?;
+        if crate::response::is_explicit_no_data(&raw) {
+            return Err(Error::NoData.into());
+        }
+        decode_readiness_reply(&raw)
+    }
+
+    /// Compatibility projection for callers that only support monitor values.
+    /// New UI paths should use `get_readiness_status_checked` to retain failures.
+    pub fn get_readiness_status(&mut self) -> [Test; 11] {
+        match self.get_readiness_status_checked() {
+            Ok(tests) => tests,
+            Err(_) => [Test::no_data(); 11],
+        }
     }
 
     pub fn get_common_tests_status(&mut self) -> [Test; 3] {
@@ -975,7 +998,7 @@ mod readiness_reply_tests {
             "7E8 06 41 01 00 07 00 00\r7E8 06 41 01 00 07 00 00",
             "48 6B 10 41 01 00 07 00 00",
         ] {
-            assert!(decode_readiness_reply(raw).is_none(), "{raw:?}");
+            assert!(decode_readiness_reply(raw).is_err(), "{raw:?}");
         }
     }
 }

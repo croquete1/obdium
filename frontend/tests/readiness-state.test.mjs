@@ -4,7 +4,10 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { saveJsonExport } from "../scripts/json-export.mjs";
 import { createDtcSessionGuard } from "../scripts/dtc-session.mjs";
-import { normalizeReadinessTest, readinessLabels, replaceReadinessSnapshot, getReadinessSnapshot, getReadinessSnapshotGuard } from "../scripts/readiness-state.mjs";
+import {
+  normalizeReadinessTest, readinessLabels, readinessOutcomeMessage,
+  replaceReadinessSnapshot, getReadinessSnapshot, getReadinessSnapshotGuard,
+} from "../scripts/readiness-state.mjs";
 
 test("supported completed and incomplete monitors have distinct states", () => {
   for (const complete of [true, false]) {
@@ -35,6 +38,18 @@ test("malformed or missing flags cannot become ready", () => {
   const data = normalizeReadinessTest({ name: "Catalyst", available: true, complete: "false" });
   assert.equal(data.complete, null);
   assert.equal(readinessLabels(data).completeness, "UNKNOWN");
+});
+
+test("readiness outcome messages preserve transport and ECU response distinctions", () => {
+  assert.equal(readinessOutcomeMessage("complete"), "Updated I/M readiness test information.");
+  assert.match(readinessOutcomeMessage("no_data"), /No readiness response/);
+  assert.match(readinessOutcomeMessage("timeout"), /timed out/);
+  assert.match(readinessOutcomeMessage("disconnected"), /disconnected/);
+  assert.match(readinessOutcomeMessage("invalid_response"), /invalid readiness response/);
+  assert.match(readinessOutcomeMessage("negative_response"), /ECU rejected/);
+  assert.match(readinessOutcomeMessage("partial"), /incomplete or inconsistent/);
+  assert.match(readinessOutcomeMessage("ambiguous"), /Multiple ECUs replied/);
+  assert.equal(readinessOutcomeMessage("untrusted-value"), readinessOutcomeMessage("failed"));
 });
 
 test("JSON snapshot contains data rather than localized presentation text", () => {
@@ -125,7 +140,7 @@ test("production readiness export revalidates after the file picker", async () =
   assert.equal(JSON.parse(writes[0][1])[0].status, "complete");
 });
 
-test("actual readiness listener rejects stale replies and renders distinct states as literal text", () => {
+test("actual readiness listener rejects stale replies, clears failed observations and renders literal text", () => {
   const source = readFileSync(new URL("../scripts/events.js", import.meta.url), "utf8");
   const start = source.indexOf('const readinessTests =');
   const end = source.indexOf('listen("update-command-output"', start);
@@ -133,13 +148,14 @@ test("actual readiness listener rejects stale replies and renders distinct state
   const list = { children: [], replaceChildren() { this.children = []; }, appendChild(row) { this.children.push(row); } };
   const connection = { connected: true };
   let sequence = 0;
+  const notifications = [];
   const dtcSession = createDtcSessionGuard(undefined, () => (++sequence).toString(16).padStart(32, "0"));
   dtcSession.observe({ connected: true, sessionId: "1" });
   let handler;
   runInNewContext(source.slice(start, end), {
     window: connection, dtcSession,
-    replaceReadinessSnapshot, readinessLabels,
-    addNotification() {},
+    replaceReadinessSnapshot, readinessLabels, readinessOutcomeMessage,
+    addNotification: (...args) => notifications.push(args),
     listen(name, callback) {
       assert.equal(name, "update-readiness-tests");
       handler = callback;
@@ -182,6 +198,7 @@ test("actual readiness listener rejects stale replies and renders distinct state
   assert.equal(list.children[0].querySelector("#test-name").textContent, "TEST: <img src=x onerror=alert(1)>");
   assert.deepEqual(list.children.map(row => row.querySelector("#test-completeness").textContent),
     ["READY", "NOT READY", "NOT APPLICABLE", "UNKNOWN"]);
+  assert.equal(notifications.at(-1)[1], "Updated I/M readiness test information.");
   const isCurrent = getReadinessSnapshotGuard();
   handler({ payload: { ...current, tests: [] } });
   handler({ payload: { ...previous, tests: [] } });
@@ -190,8 +207,31 @@ test("actual readiness listener rejects stale replies and renders distinct state
   handler({ payload: { ...dtcSession.readiness.begin(), tests: null } });
   assert.equal(list.children.length, 0);
   assert.equal(isCurrent(), false);
+  handler({
+    payload: {
+      ...dtcSession.readiness.begin(), outcome: "timeout",
+      tests: [{ name: "Unknown", available: false, complete: false }],
+    },
+  });
+  assert.equal(list.children.length, 0);
+  assert.equal(getReadinessSnapshot().length, 0);
+  assert.match(notifications.at(-1)[1], /timed out/);
+  for (const [outcome, message] of [
+    ["negative_response", /ECU rejected/],
+    ["partial", /incomplete or inconsistent/],
+    ["ambiguous", /Multiple ECUs replied/],
+  ]) {
+    handler({
+      payload: {
+        ...dtcSession.readiness.begin(), outcome,
+        tests: [{ name: "Unknown", available: false, complete: false }],
+      },
+    });
+    assert.equal(getReadinessSnapshot().length, 0);
+    assert.match(notifications.at(-1)[1], message);
+  }
   connection.connected = false;
   handler({ payload: { ...dtcSession.readiness.begin(), tests } });
   assert.equal(list.children.length, 0);
-  assert.deepEqual(getReadinessSnapshot(), []);
+  assert.equal(getReadinessSnapshot().length, 0);
 });
