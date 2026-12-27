@@ -18,7 +18,8 @@ pub(crate) struct LivePidMetric {
     pub(crate) command: String,
     pub(crate) requested: u64,
     pub(crate) observed: u64,
-    pub(crate) responses: u64,
+    /// Complete replies, including protocol-level negative responses.
+    pub(crate) completed_replies: u64,
     pub(crate) no_data: u64,
     pub(crate) transaction_errors: u64,
     pub(crate) min_interval_ms: Option<u64>,
@@ -48,7 +49,7 @@ impl PidState {
                 command: command.command(),
                 requested: 0,
                 observed: 0,
-                responses: 0,
+                completed_replies: 0,
                 no_data: 0,
                 transaction_errors: 0,
                 min_interval_ms: None,
@@ -72,9 +73,9 @@ impl PidState {
     fn record(&mut self, observation: PollQueryObservation) {
         self.snapshot.requested = self.snapshot.requested.saturating_add(1);
         match observation.outcome {
-            PollQueryOutcome::Response => {
+            PollQueryOutcome::Reply => {
                 self.snapshot.observed = self.snapshot.observed.saturating_add(1);
-                self.snapshot.responses = self.snapshot.responses.saturating_add(1)
+                self.snapshot.completed_replies = self.snapshot.completed_replies.saturating_add(1)
             }
             PollQueryOutcome::NoData => {
                 self.snapshot.observed = self.snapshot.observed.saturating_add(1);
@@ -205,7 +206,7 @@ mod tests {
         let mut store = LivePidMetricStore::default();
         store.record(PollQueryBatch {
             observations: vec![
-                observation("010C", start, 10, PollQueryOutcome::Response),
+                observation("010C", start, 10, PollQueryOutcome::Reply),
                 observation(
                     "010C",
                     start + Duration::from_millis(500),
@@ -227,7 +228,7 @@ mod tests {
         assert_eq!(pid.command, "010C");
         assert_eq!(pid.requested, 3);
         assert_eq!(pid.observed, 2);
-        assert_eq!(pid.responses, 1);
+        assert_eq!(pid.completed_replies, 1);
         assert_eq!(pid.no_data, 1);
         assert_eq!(pid.transaction_errors, 1);
         assert_eq!(pid.min_interval_ms, Some(500));
@@ -242,19 +243,19 @@ mod tests {
     #[test]
     fn cadence_percentiles_use_a_bounded_recent_window() {
         let start = Instant::now();
-        let mut observations = vec![observation("010C", start, 1, PollQueryOutcome::Response)];
+        let mut observations = vec![observation("010C", start, 1, PollQueryOutcome::Reply)];
         observations.push(observation(
             "010C",
             start + Duration::from_millis(1_000),
             1,
-            PollQueryOutcome::Response,
+            PollQueryOutcome::Reply,
         ));
         for index in 1..=64 {
             observations.push(observation(
                 "010C",
                 start + Duration::from_millis(1_000 + index * 20),
                 1,
-                PollQueryOutcome::Response,
+                PollQueryOutcome::Reply,
             ));
         }
 
@@ -291,7 +292,7 @@ mod tests {
                     command: PollCommandId::from_command(&command).expect("valid Mode 01 PID"),
                     started_at: start,
                     elapsed: Duration::from_millis(1),
-                    outcome: PollQueryOutcome::Response,
+                    outcome: PollQueryOutcome::Reply,
                 }
             })
             .collect();
@@ -310,7 +311,7 @@ mod tests {
                 command: existing,
                 started_at: start + Duration::from_millis(1),
                 elapsed: Duration::from_millis(1),
-                outcome: PollQueryOutcome::Response,
+                outcome: PollQueryOutcome::Reply,
             }],
             dropped: 0,
         });

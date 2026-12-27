@@ -834,7 +834,7 @@ mod poll_metrics_tests {
                 command,
                 started_at,
                 elapsed: Duration::from_millis(12),
-                outcome: PollQueryOutcome::Response,
+                outcome: PollQueryOutcome::Reply,
             }],
             dropped: 0,
         });
@@ -850,6 +850,7 @@ mod poll_metrics_tests {
         assert_eq!(value["pidMetrics"]["pids"][0]["command"], "010C");
         assert_eq!(value["pidMetrics"]["pids"][0]["requested"], 1);
         assert_eq!(value["pidMetrics"]["pids"][0]["observed"], 1);
+        assert_eq!(value["pidMetrics"]["pids"][0]["completedReplies"], 1);
         assert!(value.get("ecu").is_none());
         assert!(value.get("vin").is_none());
         assert!(value["pidMetrics"]["pids"][0].get("rawResponse").is_none());

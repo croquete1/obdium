@@ -812,7 +812,7 @@ impl OBD {
         {
             PollQueryOutcome::NoData
         } else {
-            PollQueryOutcome::Response
+            PollQueryOutcome::Reply
         };
         collector.record(PollQueryObservation {
             command,
@@ -3517,6 +3517,7 @@ mod serial_prompt_tests {
             scripted_replies: VecDeque::from([
                 b"7E8 04 41 0C 1A F8\r>".to_vec(),
                 b"NO DATA\r>".to_vec(),
+                b"7E8 03 7F 01 11\r>".to_vec(),
             ]),
             ..Default::default()
         });
@@ -3524,23 +3525,26 @@ mod serial_prompt_tests {
         assert!(obd.query(Command::new_pid(b"010C")).query_error().is_none());
         let no_data = obd.query(Command::new_mode22(0xF40D));
         assert!(no_data.raw_response().is_some_and(|raw| raw == "NO DATA"));
-        let _ = obd.query(Command::new_svc(b"03"));
+        let negative = obd.query(Command::new_pid(b"010D"));
+        assert!(negative.query_error().is_none());
 
         state.lock().unwrap().fail_write = true;
-        assert!(obd.query(Command::new_pid(b"010D")).query_error().is_some());
+        assert!(obd.query(Command::new_pid(b"010E")).query_error().is_some());
 
         let batch = obd
             .take_live_poll_metrics()
             .expect("measurement was started");
-        assert_eq!(batch.observations.len(), 3);
+        assert_eq!(batch.observations.len(), 4);
         assert_eq!(batch.dropped, 0);
         assert_eq!(batch.observations[0].command.command(), "010C");
-        assert_eq!(batch.observations[0].outcome, PollQueryOutcome::Response);
+        assert_eq!(batch.observations[0].outcome, PollQueryOutcome::Reply);
         assert_eq!(batch.observations[1].command.command(), "22F40D");
         assert_eq!(batch.observations[1].outcome, PollQueryOutcome::NoData);
         assert_eq!(batch.observations[2].command.command(), "010D");
+        assert_eq!(batch.observations[2].outcome, PollQueryOutcome::Reply);
+        assert_eq!(batch.observations[3].command.command(), "010E");
         assert_eq!(
-            batch.observations[2].outcome,
+            batch.observations[3].outcome,
             PollQueryOutcome::TransactionError
         );
     }

@@ -68,8 +68,10 @@ fn parse_hex(bytes: &[u8]) -> Option<u16> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PollQueryOutcome {
-    Response,
+    /// A complete reply was returned; this does not assert a positive ECU payload.
+    Reply,
     NoData,
+    /// `OBD::query` returned a typed query error rather than a completed reply.
     TransactionError,
 }
 
@@ -144,7 +146,7 @@ mod tests {
                 command,
                 started_at: start + Duration::from_millis(index),
                 elapsed: Duration::from_millis(index),
-                outcome: PollQueryOutcome::Response,
+                outcome: PollQueryOutcome::Reply,
             });
         }
         let batch = collector.finish();
