@@ -3,6 +3,7 @@
 
 mod blocking;
 mod bridge;
+mod live_poll_metrics;
 mod poll_schedule;
 mod stats;
 

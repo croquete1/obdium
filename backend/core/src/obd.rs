@@ -13,6 +13,9 @@ use thiserror::Error;
 use crate::cmd::Command;
 use crate::isotp::CanId;
 use crate::pid_support::{EcuSource, Pid00Inventory};
+use crate::poll_metrics::{
+    PollCommandId, PollQueryBatch, PollQueryCollector, PollQueryObservation, PollQueryOutcome,
+};
 use crate::protocol::{
     confirm_automatic_probe, confirm_legacy_probe, correlate_can_probes, has_supported_probe_reply,
     parse_can_probes, parse_reported_protocol, validate_selection_ack, CanProbe, LegacyProbe,
@@ -20,7 +23,7 @@ use crate::protocol::{
     CAN_29_RESPONSE_IDS,
 };
 use crate::replay::ReplaySnapshotState;
-use crate::response::Response;
+use crate::response::{is_explicit_no_data, Response};
 use crate::runtime_paths::RuntimePaths;
 use crate::scalar::{Scalar, Unit, UnitPreferences};
 use crate::vin::VIN;
@@ -728,6 +731,7 @@ pub struct OBD {
     pub(crate) replay_snapshot: ReplaySnapshotState,
 
     pub(crate) unit_preferences: UnitPreferences,
+    poll_query_metrics: Option<PollQueryCollector>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -772,6 +776,52 @@ mod runtime_path_tests {
 }
 
 impl OBD {
+    /// Begin collecting validated read-command timings for the current live-poll lock.
+    pub fn begin_live_poll_metrics(&mut self) {
+        self.poll_query_metrics = Some(PollQueryCollector::default());
+    }
+
+    /// Finish the current live-poll measurement window.
+    pub fn take_live_poll_metrics(&mut self) -> Option<PollQueryBatch> {
+        self.poll_query_metrics
+            .take()
+            .map(PollQueryCollector::finish)
+    }
+
+    fn record_live_poll_query(
+        &mut self,
+        command: Option<PollCommandId>,
+        started_at: Option<Instant>,
+        finished_at: Option<Instant>,
+        response: &Response,
+    ) {
+        let (Some(command), Some(started_at), Some(finished_at), Some(collector)) = (
+            command,
+            started_at,
+            finished_at,
+            self.poll_query_metrics.as_mut(),
+        ) else {
+            return;
+        };
+        let outcome = if response.query_error().is_some() {
+            PollQueryOutcome::TransactionError
+        } else if response
+            .raw_response
+            .as_deref()
+            .is_some_and(is_explicit_no_data)
+        {
+            PollQueryOutcome::NoData
+        } else {
+            PollQueryOutcome::Reply
+        };
+        collector.record(PollQueryObservation {
+            command,
+            started_at,
+            elapsed: finished_at.saturating_duration_since(started_at),
+            outcome,
+        });
+    }
+
     pub(crate) fn session_generation(&self) -> u64 {
         self.session_generation
     }
@@ -1463,25 +1513,33 @@ impl OBD {
     /// explicit frame number and ECU, so live Mode 01 requests are never redirected.
     /// Inspect [Response::query_error] before consuming or projecting a result.
     pub fn query(&mut self, mut request: Command) -> Response {
-        if let Err(error) = self.send_command(&mut request) {
-            return Response::with_query_error(error);
-        }
-
-        let result = if self.replay_requests {
-            self.get_recorded_response(&request).map_err(Error::from)
-        } else {
-            self.get_pid_response()
+        let command = self
+            .poll_query_metrics
+            .as_ref()
+            .and_then(|_| PollCommandId::from_command(&request));
+        let started_at = command.map(|_| Instant::now());
+        let response = match self.send_command(&mut request) {
+            Err(error) => Response::with_query_error(error),
+            Ok(()) => {
+                let result = if self.replay_requests {
+                    self.get_recorded_response(&request).map_err(Error::from)
+                } else {
+                    self.get_pid_response()
+                };
+                match result {
+                    Ok(response) => response,
+                    Err(Error::NoData) => Response::no_data(),
+                    Err(error) => Response::with_query_error(error),
+                }
+            }
         };
-        let response = match result {
-            Ok(response) => response,
-            Err(Error::NoData) => Response::no_data(),
-            Err(error) => return Response::with_query_error(error),
-        };
+        let finished_at = started_at.map(|_| Instant::now());
 
-        if self.record_requests {
+        if response.query_error().is_none() && self.record_requests {
             self.save_request(&request, &response);
         }
 
+        self.record_live_poll_query(command, started_at, finished_at, &response);
         response
     }
 
@@ -3451,6 +3509,66 @@ mod serial_prompt_tests {
             scripted_replies: VecDeque::from([reply.to_vec()]),
             ..Default::default()
         })
+    }
+
+    #[test]
+    fn live_poll_metrics_track_only_validated_pid_queries_and_keep_outcomes_distinct() {
+        let (mut obd, state) = fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([
+                b"7E8 04 41 0C 1A F8\r>".to_vec(),
+                b"NO DATA\r>".to_vec(),
+                b"7E8 03 7F 01 11\r>".to_vec(),
+            ]),
+            ..Default::default()
+        });
+        obd.begin_live_poll_metrics();
+        assert!(obd.query(Command::new_pid(b"010C")).query_error().is_none());
+        let no_data = obd.query(Command::new_mode22(0xF40D));
+        assert!(no_data.raw_response().is_some_and(|raw| raw == "NO DATA"));
+        let negative = obd.query(Command::new_pid(b"010D"));
+        assert!(negative.query_error().is_none());
+
+        state.lock().unwrap().fail_write = true;
+        assert!(obd.query(Command::new_pid(b"010E")).query_error().is_some());
+
+        let batch = obd
+            .take_live_poll_metrics()
+            .expect("measurement was started");
+        assert_eq!(batch.observations.len(), 4);
+        assert_eq!(batch.dropped, 0);
+        assert_eq!(batch.observations[0].command.command(), "010C");
+        assert_eq!(batch.observations[0].outcome, PollQueryOutcome::Reply);
+        assert_eq!(batch.observations[1].command.command(), "22F40D");
+        assert_eq!(batch.observations[1].outcome, PollQueryOutcome::NoData);
+        assert_eq!(batch.observations[2].command.command(), "010D");
+        assert_eq!(batch.observations[2].outcome, PollQueryOutcome::Reply);
+        assert_eq!(batch.observations[3].command.command(), "010E");
+        assert_eq!(
+            batch.observations[3].outcome,
+            PollQueryOutcome::TransactionError
+        );
+    }
+
+    #[test]
+    fn live_poll_metrics_are_opt_in_and_take_clears_the_measurement_window() {
+        let (mut obd, _) = fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([
+                b"7E8 04 41 0C 1A F8\r>".to_vec(),
+                b"7E8 04 41 0D 32 00\r>".to_vec(),
+            ]),
+            ..Default::default()
+        });
+
+        let _ = obd.query(Command::new_pid(b"010C"));
+        obd.begin_live_poll_metrics();
+        let _ = obd.query(Command::new_pid(b"010D"));
+
+        let batch = obd
+            .take_live_poll_metrics()
+            .expect("measurement was started");
+        assert_eq!(batch.observations.len(), 1);
+        assert_eq!(batch.observations[0].command.command(), "010D");
+        assert!(obd.take_live_poll_metrics().is_none());
     }
 
     #[test]
