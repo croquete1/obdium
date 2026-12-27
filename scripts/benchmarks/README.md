@@ -2,7 +2,7 @@
 
 [Português (Portugal)](README.pt-PT.md) · [#416](https://github.com/croquete1/obdium/issues/416) · [ADR-001](../../docs/decisions/ADR-001-slint-migration.md)
 
-On Linux on 26 December 2026, with vPIC already installed, median time to open Settings was 164 ms for Slint and 1,177 ms for Tauri. These results apply to this virtual environment with a private X11 display, no network and no adapters. The [Windows comparison](#windows) used a different runner. Chart refresh measurements with identical samples remain open.
+On Linux on 26 December 2026, with vPIC already installed, median time to open Settings was 164 ms for Slint and 1,177 ms for Tauri. These results apply to this virtual environment with a private X11 display, no network and no adapters. The [Windows comparison](#windows) used a different runner. A first live-chart probe now measures the same synthetic trace in both implementations; equivalent visible latency, native Tauri hosting and full history capacity remain open.
 
 ## Linux results
 
@@ -96,3 +96,24 @@ SHA-256 digests of the binaries measured at [babfde80](https://github.com/croque
 
 - Slint `f6dc26932a8e5e428698dbcb81906dbe36962fc3b3a459eaf48842808217dcd8`
 - Tauri `9e5478c2eeffe3ab289473f69c1d91672d7214dd254a32c60a0e714bc6c1a286`
+
+## Live chart probes (partial)
+
+Both probes use [the same nine-row synthetic trace](fixtures/live-chart-parity.csv): seven RPM observations, one valid zero and two no-data gaps from one ECU. Each performs one warmup cycle and five measured cycles (45 updates). Both exercise the production graph selection and data path; a run is rejected if the displayed values, time labels or gaps differ from the trace.
+
+| Probe | Measurement | Median (ms) | p95 (ms) |
+| --- | --- | ---: | ---: |
+| Chart.js Canvas2D | Synchronous `Chart.update()` | 2.4 (2.4–2.6) | 3.35 (3.1–3.6) |
+| Slint software renderer | Model-to-UI update | 0.0516 (0.0502–0.0681) | 0.0825 (0.0782–0.0891) |
+| Slint software renderer | Whole-window `take_snapshot()` | 14.2030 (14.1652–15.1699) | 15.9473 (15.9233–30.8574) |
+| Slint software renderer | Update plus whole-window snapshot | 14.2600 (14.2097–15.2298) | 16.0133 (15.9752–30.9033) |
+
+Each value is the median across repeated runs; the range in parentheses is the minimum and maximum of those run-level medians or p95s. Slint used three native launches and the browser used four page launches. Each run measured 45 updates after one warmup cycle. The browser run read canvas pixels twice, before and after the trace, only to verify that drawing changed; the readback was not timed. Chrome may emit a nonfatal Canvas2D advisory about these two diagnostic reads; the harness leaves production context options unchanged. The Windows 11 Pro x86-64 runs used Rust 1.100.0 on an Intel Core Ultra 9 185H. The browser was Chrome 159 at 960 × 540 CSS pixels, device scale factor 1, with a 326 × 163 pixel chart canvas. The Slint window snapshot covered 1,440 × 810 physical pixels at scale factor 1.5. The browser page uses the actual frontend and Chart.js; a local Tauri IPC stub supplies synthetic events. Slint uses `LiveHistory`, `observed_live_chart`, the production native trend model and the software renderer.
+
+These values are separate observations, not a head-to-head performance comparison. The measured areas and rendering boundaries differ. `take_snapshot()` does not measure compositor presentation. The browser probe does not run inside a packaged Tauri/WebView2 host, and neither probe exercises the full history-capacity limit. No performance claim follows from these numbers.
+
+### Reproduce the local probes
+
+Start the loopback-only browser harness with `node scripts/benchmarks/serve-live-chart-browser.mjs`, then open `http://127.0.0.1:4173/?benchmark=1` in Edge or Chrome. It injects a test-only Tauri stub and logs one `OBDIUM_CHART_BENCHMARK` JSON result after five measured cycles. It sends no adapter commands and does not connect to a vehicle.
+
+Run the Slint release probe with `cargo run --manifest-path experiments/slint-preview/Cargo.toml --release --locked -- --chart-benchmark`. It opens the native preview, renders the same trace, verifies the visible pixel output changes, prints one JSON result and exits. Snapshot time covers the full window and remains distinct from display presentation.

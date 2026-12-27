@@ -1,0 +1,229 @@
+import { trackGraph, stopGraphTracking } from "/scripts/features.js";
+import { dtcSession } from "/scripts/dtc-session.mjs";
+
+function parseTrace(text) {
+  const lines = text.trim().split(/\r?\n/);
+  if (lines.shift() !== "sequence,elapsed_ms,source,status,value,unit") {
+    throw new Error("Unexpected shared live chart trace header");
+  }
+
+  let previousElapsedMs = -1;
+  const trace = lines.map((line, index) => {
+    const fields = line.split(",");
+    if (
+      fields.length !== 6
+      || fields[0] !== String(index + 1)
+      || fields[2] !== "7E8"
+    ) {
+      throw new Error(`Invalid shared live chart trace row ${index + 1}`);
+    }
+    const [sequence, elapsed, source, status, value, unit] = fields;
+    const elapsedMs = Number(elapsed);
+    if (
+      !/^(0|[1-9]\d*)$/.test(elapsed)
+      || !Number.isSafeInteger(elapsedMs)
+      || elapsedMs <= previousElapsedMs
+    ) {
+      throw new Error(`Invalid shared live chart timestamp at row ${index + 1}`);
+    }
+    previousElapsedMs = elapsedMs;
+    if (
+      status === "observed"
+      && unit === "RPM"
+      && /^(0|[1-9]\d*)(\.\d+)?$/.test(value)
+      && Number.isFinite(Number(value))
+      && Number(value) >= 0
+    ) {
+      return { sequence: Number(sequence), elapsedMs, source, value: Number(value), unit };
+    }
+    if (status === "no-data" && value === "" && unit === "NO DATA") {
+      return { sequence: Number(sequence), elapsedMs, source, value: null, unit };
+    }
+    throw new Error(`Invalid shared live chart outcome at row ${index + 1}`);
+  });
+
+  if (
+    trace.length !== 9
+    || trace.filter((sample) => sample.value !== null).length !== 7
+    || trace.filter((sample) => sample.value === null).length !== 2
+  ) {
+    throw new Error("Unexpected shared live chart workload");
+  }
+  return trace;
+}
+
+function percentile(samples, ratio) {
+  const ordered = [...samples].sort((left, right) => left - right);
+  return ordered[Math.ceil(ordered.length * ratio) - 1];
+}
+
+function pixelDigest(context, canvas) {
+  const image = context.getImageData(0, 0, canvas.width, canvas.height);
+  const data = new Uint32Array(image.data.buffer, image.data.byteOffset, image.data.byteLength / 4);
+  const stride = Math.max(1, Math.floor(data.length / 16_384));
+  let digest = 2_166_136_261;
+  for (let index = 0; index < data.length; index += stride) {
+    digest = Math.imul(digest ^ data[index], 16_777_619) >>> 0;
+  }
+  return digest;
+}
+
+async function loadTrace() {
+  const response = await fetch("/__benchmark/live-chart-parity.csv", { cache: "no-store" });
+  if (!response.ok) {
+    throw new Error("Could not load the versioned chart trace");
+  }
+  return parseTrace(await response.text());
+}
+
+export async function runLiveChartBenchmark({ warmupCycles = 1, measuredCycles = 5 } = {}) {
+  if (
+    !Number.isInteger(warmupCycles)
+    || warmupCycles < 0
+    || warmupCycles > 5
+    || !Number.isInteger(measuredCycles)
+    || measuredCycles < 3
+    || measuredCycles > 10
+  ) {
+    throw new Error("Use 0–5 warmup cycles and 3–10 measured cycles");
+  }
+
+  const trace = await loadTrace();
+  const chart = window.charts?.chart1;
+  if (
+    !window.graphsAvailable
+    || !chart
+    || typeof Chart !== "function"
+  ) {
+    throw new Error("The production Chart.js instance is not available");
+  }
+  if (trace.length !== 9) throw new Error("Expected the nine-sample parity window");
+
+  const graphButton = document.querySelector('[data-screen="graphs"]');
+  if (!(graphButton instanceof HTMLElement)) {
+    throw new Error("The production graphs page is missing");
+  }
+  graphButton.click();
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  chart.resize();
+  if (chart.canvas.width <= 0 || chart.canvas.height <= 0) {
+    throw new Error("The production chart has no drawable viewport");
+  }
+
+  const updates = [];
+  const pixelDigests = new Set();
+  const handlersByName = window.__TAURI__?.event?.__benchmarkHandlers;
+  if (!(handlersByName instanceof Map)) throw new Error("The local Tauri event stub is missing");
+
+  const originalUpdate = Chart.prototype.update;
+  let pendingUpdate = null;
+  Chart.prototype.update = function (...args) {
+    const started = performance.now();
+    const result = originalUpdate.apply(this, args);
+    const elapsedMs = performance.now() - started;
+    if (
+      this === chart
+      && pendingUpdate !== null
+      && JSON.stringify(this.data.datasets[0].data) === JSON.stringify(pendingUpdate.expected)
+    ) {
+      const resolve = pendingUpdate.resolve;
+      pendingUpdate = null;
+      resolve(elapsedMs);
+    }
+    return result;
+  };
+
+  try {
+    const totalCycles = warmupCycles + measuredCycles;
+    for (let cycle = 0; cycle < totalCycles; cycle += 1) {
+      dtcSession.observe({ connected: true, sessionId: "2" });
+      window.connected = true;
+      await trackGraph("chart1", "RPM", "RPM");
+      const handlers = handlersByName.get("update-graphs");
+      if (!(handlers instanceof Set) || handlers.size !== 1) {
+        throw new Error("Expected one production update-graphs listener");
+      }
+      const context = chart.canvas.getContext("2d");
+      if (!context) throw new Error("The production chart has no Canvas2D context");
+      if (cycle === warmupCycles) pixelDigests.add(pixelDigest(context, chart.canvas));
+
+      const cycleUpdates = [];
+      for (let index = 0; index < trace.length; index += 1) {
+        const row = trace[index];
+        const expected = trace.slice(0, index + 1).map((sample) => sample.value);
+        const expectedLabels = trace.slice(0, index + 1).map((sample) => {
+          const minutes = Math.floor(sample.elapsedMs / 60_000);
+          const seconds = Math.floor((sample.elapsedMs % 60_000) / 1_000);
+          return `${minutes}:${String(seconds).padStart(2, "0")}`;
+        });
+        const update = new Promise((resolve, reject) => {
+          const timeout = setTimeout(() => {
+            if (pendingUpdate?.expected === expected) pendingUpdate = null;
+            reject(new Error(`Chart update ${row.sequence} did not run`));
+          }, 3000);
+          pendingUpdate = {
+            expected,
+            resolve: (elapsedMs) => {
+              clearTimeout(timeout);
+              resolve(elapsedMs);
+            },
+          };
+        });
+        for (const listener of handlers) {
+          listener({
+            payload: {
+              sessionId: "2",
+              name: "RPM",
+              value: row.value,
+              unit: row.unit,
+            },
+          });
+        }
+        cycleUpdates.push(await update);
+
+        const actual = chart.data.datasets[0].data;
+        if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+          throw new Error(
+            `Displayed readings differ at trace row ${row.sequence}: `
+            + `${JSON.stringify(actual)} != ${JSON.stringify(expected)}`,
+          );
+        }
+        if (JSON.stringify(chart.data.labels) !== JSON.stringify(expectedLabels)) {
+          throw new Error(
+            `Displayed time labels differ at trace row ${row.sequence}`,
+          );
+        }
+        if (cycle >= warmupCycles) {
+          updates.push(cycleUpdates.at(-1));
+        }
+      }
+      if (cycle === warmupCycles) pixelDigests.add(pixelDigest(context, chart.canvas));
+    }
+  } finally {
+    pendingUpdate = null;
+    Chart.prototype.update = originalUpdate;
+    stopGraphTracking();
+  }
+
+  const rectangle = chart.canvas.getBoundingClientRect();
+  return {
+    renderer: "Chart.js Canvas2D in a local browser; Tauri IPC was stubbed locally",
+    browser: navigator.userAgent,
+    viewport: {
+      width: window.innerWidth,
+      height: window.innerHeight,
+      deviceScaleFactor: window.devicePixelRatio,
+    },
+    canvas: {
+      cssWidth: rectangle.width,
+      cssHeight: rectangle.height,
+      pixelWidth: chart.canvas.width,
+      pixelHeight: chart.canvas.height,
+    },
+    traceRowsPerCycle: trace.length,
+    measuredCycles,
+    updates: updates.length,
+    chartUpdateMs: { median: percentile(updates, 0.5), p95: percentile(updates, 0.95) },
+    distinctCanvasDigests: pixelDigests.size,
+  };
+}

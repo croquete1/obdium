@@ -2,7 +2,7 @@
 
 [English](README.md) · [#416](https://github.com/croquete1/obdium/issues/416) · [ADR-001](../../docs/decisions/ADR-001-slint-migration.md)
 
-Em Linux, a 26 de dezembro de 2026, com a base vPIC já instalada, a mediana até abrir as Definições foi de 164 ms no Slint e 1 177 ms no Tauri. Os resultados dizem respeito a este ambiente virtual, com um ecrã X11 privado, sem rede nem adaptadores. O [ensaio em Windows](#windows) foi realizado num executor diferente. As medições da atualização dos gráficos com as mesmas amostras continuam em aberto.
+Em Linux, a 26 de dezembro de 2026, com a base vPIC já instalada, a mediana até abrir as Definições foi de 164 ms no Slint e 1 177 ms no Tauri. Os resultados dizem respeito a este ambiente virtual, com um ecrã X11 privado, sem rede nem adaptadores. O [ensaio em Windows](#windows) foi realizado num executor diferente. Já existe uma primeira medição parcial do gráfico com a mesma sequência sintética nas duas interfaces. A latência visível equivalente, o anfitrião Tauri nativo e a capacidade total do histórico continuam em aberto.
 
 ## Resultados em Linux
 
@@ -96,3 +96,24 @@ Resumos SHA-256 dos executáveis medidos em [babfde80](https://github.com/croque
 
 - Slint `f6dc26932a8e5e428698dbcb81906dbe36962fc3b3a459eaf48842808217dcd8`
 - Tauri `9e5478c2eeffe3ab289473f69c1d91672d7214dd254a32c60a0e714bc6c1a286`
+
+## Medições parciais dos gráficos em direto
+
+As duas provas usam [a mesma sequência sintética de nove linhas](fixtures/live-chart-parity.csv): sete observações RPM, um zero válido e duas lacunas sem dados, de um ECU. Cada uma faz um ciclo de aquecimento e cinco ciclos medidos (45 atualizações). Ambas percorrem a seleção e os dados de produção; a execução é rejeitada se os valores, as etiquetas de tempo ou as lacunas apresentados divergirem da sequência.
+
+| Prova | Medição | Mediana (ms) | p95 (ms) |
+| --- | --- | ---: | ---: |
+| Chart.js Canvas2D | Chamada síncrona a `Chart.update()` | 2,4 (2,4–2,6) | 3,35 (3,1–3,6) |
+| Renderer de software Slint | Atualização do modelo para a interface | 0,0516 (0,0502–0,0681) | 0,0825 (0,0782–0,0891) |
+| Renderer de software Slint | `take_snapshot()` da janela inteira | 14,2030 (14,1652–15,1699) | 15,9473 (15,9233–30,8574) |
+| Renderer de software Slint | Atualização mais snapshot da janela inteira | 14,2600 (14,2097–15,2298) | 16,0133 (15,9752–30,9033) |
+
+Cada valor é a mediana das execuções repetidas; o intervalo entre parênteses mostra os mínimos e máximos das medianas ou dos p95 por execução. O Slint teve três lançamentos nativos e o navegador quatro carregamentos de página. Cada execução mediu 45 atualizações após um ciclo de aquecimento. A prova do navegador leu os píxeis do canvas apenas duas vezes, antes e depois da sequência, para verificar a alteração do desenho; não cronometrava essas leituras. O Chrome pode emitir um aviso Canvas2D não fatal sobre essas leituras de diagnóstico; o ensaio mantém inalteradas as opções do contexto de produção. Os ensaios em Windows 11 Pro x86-64 usaram Rust 1.100.0 num Intel Core Ultra 9 185H. O navegador foi Chrome 159 a 960 × 540 píxeis CSS, escala 1, com um canvas de gráfico de 326 × 163 píxeis. O snapshot Slint cobriu 1 440 × 810 píxeis físicos, à escala 1,5. A página do navegador usa o frontend e o Chart.js reais; um stub local do IPC Tauri fornece eventos sintéticos. O Slint usa `LiveHistory`, `observed_live_chart`, o modelo nativo de tendências de produção e o renderer de software.
+
+Estes valores são medições separadas, não uma comparação direta de desempenho. As áreas desenhadas e as fronteiras de renderização diferem. `take_snapshot()` não mede a apresentação pelo compositor. A prova de browser não corre num anfitrião Tauri/WebView2 empacotado e nenhuma das provas exercita o limite total de capacidade do histórico. Estes números não sustentam uma alegação de desempenho.
+
+### Repetir as medições locais
+
+Iniciar o ensaio do navegador, limitado ao endereço local, com `node scripts/benchmarks/serve-live-chart-browser.mjs` e abrir `http://127.0.0.1:4173/?benchmark=1` no Edge ou Chrome. A página injeta um stub Tauri exclusivo do ensaio e regista uma linha JSON `OBDIUM_CHART_BENCHMARK` após cinco ciclos medidos. Não envia comandos ao adaptador nem liga a um veículo.
+
+Executar a prova Slint de distribuição com `cargo run --manifest-path experiments/slint-preview/Cargo.toml --release --locked -- --chart-benchmark`. A janela nativa abre, desenha a mesma sequência, confirma que os píxeis apresentados mudam, escreve um resultado JSON e termina. O tempo de snapshot cobre a janela inteira e não representa a apresentação pelo ecrã.

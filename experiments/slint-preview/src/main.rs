@@ -5710,6 +5710,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if mode.as_ref().is_some_and(|arg| arg == "--visual-evidence") {
         return visual_evidence::run(args);
     }
+    if mode.as_ref().is_some_and(|arg| arg == "--chart-benchmark") {
+        if args.next().is_some() {
+            return Err(io::Error::other("unexpected chart benchmark argument").into());
+        }
+        return visual_evidence::benchmark();
+    }
     let smoke = mode.is_some_and(|arg| arg == "--smoke-test");
     let verify_upgrade = smoke && args.next().is_some_and(|arg| arg == "--verify-upgrade");
     let runtime_paths = RuntimePaths::for_current_user(resolve_resource_data_dir()?)?;
