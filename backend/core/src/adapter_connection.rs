@@ -594,10 +594,11 @@ impl NativeAdapter {
         let raw = response
             .raw_response
             .ok_or(NativeReadError::Transport(Error::InvalidResponse))?;
+        let raw = crate::response::strip_searching_status_lines(&raw);
         if crate::response::is_explicit_no_data(&raw) {
             return Err(NativeReadError::Live(LiveReadError::NoData));
         }
-        Ok(raw)
+        Ok(raw.into_owned())
     }
 
     /// Read Mode 01 PID 01 once, limited to ECUs that advertised PID 01.
