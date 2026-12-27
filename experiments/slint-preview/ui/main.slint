@@ -98,13 +98,14 @@ struct EcuVinRow {
 export enum CustomPidInputStatus {
     none,
     name,
-    did,
+    identifier,
     data-length,
     formula,
     unit,
     source,
     duplicate-name,
     monitor-full,
+    unsupported,
 }
 
 export enum CustomPidDisplayStatus {
@@ -144,7 +145,8 @@ export enum CustomPidMonitorStatus {
 
 struct CustomPidMonitorEntry {
     name: string,
-    did: string,
+    mode: int,
+    identifier: string,
     status: CustomPidMonitorStatus,
     age-present: bool,
     age-value: string,
@@ -1289,7 +1291,8 @@ export component PreviewWindow inherits Window {
         return "";
     }
     in-out property <string> custom-pid-name: "";
-    in-out property <string> custom-pid-did: "";
+    in-out property <int> custom-pid-mode-index: 0;
+    in-out property <string> custom-pid-identifier: "";
     in-out property <string> custom-pid-data-length: "1";
     in-out property <string> custom-pid-formula: "";
     in-out property <int> custom-pid-unit-index: 0;
@@ -1306,14 +1309,17 @@ export component PreviewWindow inherits Window {
     in property <CustomPidDisplayStatus> custom-pid-display-status-key: CustomPidDisplayStatus.none;
     out property <string> custom-pid-display-status: custom-pid-display-status-text(root.custom-pid-display-status-key);
     in property <bool> custom-pid-result-present: false;
+    in property <int> custom-pid-result-mode: 22;
     in property <string> custom-pid-result-name: "";
-    in property <string> custom-pid-result-did: "";
+    in property <string> custom-pid-result-identifier: "";
     in property <string> custom-pid-result-source: "";
     in property <string> custom-pid-result-formula: "";
     in property <string> custom-pid-result-data-length: "";
     in property <[CustomPidResultRow]> custom-pid-result-rows;
     out property <int> custom-pid-result-row-count: root.custom-pid-result-rows.length;
-    out property <string> custom-pid-result-heading: @tr("User-defined: {} (Mode 22 DID {})", root.custom-pid-result-name, root.custom-pid-result-did);
+    out property <string> custom-pid-result-heading: root.custom-pid-result-mode == 1
+        ? @tr("User-defined: {} (Mode 01 PID {})", root.custom-pid-result-name, root.custom-pid-result-identifier)
+        : @tr("User-defined: {} (Mode 22 DID {})", root.custom-pid-result-name, root.custom-pid-result-identifier);
     out property <string> custom-pid-result-provenance: @tr("Source: {}", root.custom-pid-result-source);
     out property <string> custom-pid-result-definition: @tr("Formula: {}; data bytes: {}", root.custom-pid-result-formula, root.custom-pid-result-data-length);
     in property <bool> custom-pid-age-present: false;
@@ -1573,8 +1579,10 @@ export component PreviewWindow inherits Window {
         if (status == CustomPidInputStatus.name) {
             return @tr("Enter a name of at most 64 characters.");
         }
-        if (status == CustomPidInputStatus.did) {
-            return @tr("DID must be exactly four hexadecimal digits.");
+        if (status == CustomPidInputStatus.identifier) {
+            return root.custom-pid-mode-index == 1
+                ? @tr("Mode 01 PID must be exactly two hexadecimal digits.")
+                : @tr("Mode 22 DID must be exactly four hexadecimal digits.");
         }
         if (status == CustomPidInputStatus.data-length) {
             return @tr("Data byte count must be between 1 and 5.");
@@ -1593,6 +1601,9 @@ export component PreviewWindow inherits Window {
         }
         if (status == CustomPidInputStatus.monitor-full) {
             return @tr("The temporary monitor already contains 32 definitions.");
+        }
+        if (status == CustomPidInputStatus.unsupported) {
+            return @tr("This definition is not ready. Mode 01 requires this session's inventory to report PID support; Mode 22 requires a current classic CAN probe.");
         }
         return "";
     }
@@ -1615,7 +1626,7 @@ export component PreviewWindow inherits Window {
             return @tr("Waiting for monitoring to start");
         }
         if (status == CustomPidMonitorStatus.reading) {
-            return @tr("Mode 22 request in progress; the displayed result is from the last observation");
+            return @tr("Custom PID request in progress; the displayed result is from the last observation");
         }
         if (status == CustomPidMonitorStatus.observed) {
             return @tr("ECU responses observed");
@@ -2202,7 +2213,7 @@ export component PreviewWindow inherits Window {
             return @tr("{} returned service {}; expected {}. Response rejected.", source, code, expected);
         }
         if (status == UiStatus.native-custom-pid-pending) {
-            return @tr("{} reported a pending Mode 22 response (NRC 0x78). No final reply was received.", source);
+            return @tr("{} reported a pending custom PID response (NRC 0x78). No final reply was received.", source);
         }
         if (status == UiStatus.native-vin-unavailable) {
             return root.vin-outcome;
@@ -2274,7 +2285,7 @@ export component PreviewWindow inherits Window {
             return @tr("Checking the PID blocks advertised by each ECU…");
         }
         if (status == UiStatus.native-inventory-complete) {
-            return @tr("PID inventory collected. Probe again before reading a value.");
+            return @tr("PID inventory collected. It can authorize supported custom Mode 01 reads. Run another probe for other reads.");
         }
         if (status == UiStatus.native-inventory-invalid-range) {
             return @tr("PID block {} was incomplete or invalid. The inventory was discarded.", code);
@@ -2567,8 +2578,8 @@ export component PreviewWindow inherits Window {
     callback read-dtcs(int);
     callback read-readiness();
     callback read-vin();
-    callback read-custom-pid(string, string, string, string, int, string);
-    callback add-custom-pid-to-monitor(string, string, string, string, int, string);
+    callback read-custom-pid(string, int, string, string, string, int, string);
+    callback add-custom-pid-to-monitor(string, int, string, string, string, int, string);
     callback start-custom-pid-monitor();
     callback stop-custom-pid-monitor();
     callback remove-custom-pid-from-monitor(string);
@@ -3421,12 +3432,12 @@ export component PreviewWindow inherits Window {
                             }
                         }
                         Rectangle { height: 1px; background: WorkbenchTheme.border; }
-                        WorkbenchHeading { text: @tr("User-defined Mode 22 PID — unverified"); }
+                        WorkbenchHeading { text: @tr("User-defined PID — source and scaling are unverified"); }
                         WorkbenchAlert {
-                            text: @tr("A single read is sent only after you press the button. The app does not verify OEM support or the definition source.");
+                            text: @tr("A single read is sent only after you press the button. The app does not verify that the source and formula describe this vehicle's data.");
                         }
                         Text {
-                            text: @tr("Definitions are used only for this read and are not saved.");
+                            text: @tr("Definitions and results stay in memory for this session; nothing is saved.");
                             color: WorkbenchTheme.foreground;
                             wrap: word-wrap;
                         }
@@ -3444,12 +3455,26 @@ export component PreviewWindow inherits Window {
                                 }
                             }
                             WorkbenchFormField {
-                                label: @tr("DID (four hex digits)");
+                                label: @tr("Mode");
+                                ComboBox {
+                                    preferred-height: WorkbenchTheme.control-height;
+                                    model: [@tr("Mode 22"), @tr("Mode 01")];
+                                    current-index <=> root.custom-pid-mode-index;
+                                    accessible-role: combobox;
+                                    accessible-label: @tr("Custom PID service mode");
+                                }
+                            }
+                            WorkbenchFormField {
+                                label: root.custom-pid-mode-index == 1
+                                    ? @tr("PID (two hex digits)")
+                                    : @tr("DID (four hex digits)");
                                 LineEdit {
                                     preferred-height: WorkbenchTheme.control-height;
-                                    text <=> root.custom-pid-did;
+                                    text <=> root.custom-pid-identifier;
                                     accessible-role: text-input;
-                                    accessible-label: @tr("Mode 22 data identifier");
+                                    accessible-label: root.custom-pid-mode-index == 1
+                                        ? @tr("Mode 01 parameter identifier")
+                                        : @tr("Mode 22 data identifier");
                                 }
                             }
                             WorkbenchFormField {
@@ -3505,7 +3530,8 @@ export component PreviewWindow inherits Window {
                             clicked => {
                                 root.read-custom-pid(
                                     root.custom-pid-name,
-                                    root.custom-pid-did,
+                                    root.custom-pid-mode-index,
+                                    root.custom-pid-identifier,
                                     root.custom-pid-data-length,
                                     root.custom-pid-formula,
                                     root.custom-pid-unit-index,
@@ -3522,7 +3548,8 @@ export component PreviewWindow inherits Window {
                             clicked => {
                                 root.add-custom-pid-to-monitor(
                                     root.custom-pid-name,
-                                    root.custom-pid-did,
+                                    root.custom-pid-mode-index,
+                                    root.custom-pid-identifier,
                                     root.custom-pid-data-length,
                                     root.custom-pid-formula,
                                     root.custom-pid-unit-index,
@@ -3531,7 +3558,11 @@ export component PreviewWindow inherits Window {
                             }
                         }
                         Text {
-                            text: @tr("The temporary monitor holds up to 32 definitions. It rotates one Mode 22 request at a time, at least one second apart. Starting it sends requests automatically until you stop or disconnect. Stopping prevents new requests; one already in progress may still finish. Definitions are not saved, and OEM support is not verified.");
+                            text: @tr("Mode 01 reads require a completed inventory that reports the selected PID as supported. Mode 22 reads use the current classic CAN probe.");
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: @tr("The temporary monitor holds up to 32 definitions. It rotates one Mode 01 or Mode 22 request at a time, at least one second apart. Starting it sends requests automatically until you stop or disconnect. Stopping prevents new requests; one already in progress may still finish. Definitions are not saved, and their meaning and scaling are not verified.");
                             wrap: word-wrap;
                         }
                         Text {
@@ -3556,7 +3587,9 @@ export component PreviewWindow inherits Window {
                         }
                         for entry in root.custom-pid-monitor-entries : WorkbenchResultCard {
                             Text {
-                                text: @tr("User-defined: {} (Mode 22 DID {})", entry.name, entry.did);
+                                text: entry.mode == 1
+                                    ? @tr("User-defined: {} (Mode 01 PID {})", entry.name, entry.identifier)
+                                    : @tr("User-defined: {} (Mode 22 DID {})", entry.name, entry.identifier);
                                 font-size: 16px;
                                 wrap: word-wrap;
                             }

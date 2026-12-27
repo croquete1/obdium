@@ -33,7 +33,9 @@ mod visual_evidence;
 use obdium::adapter_connection::{DtcRead, NativeReadError};
 use obdium::adapter_discovery::{ConnectionTarget, SerialPortInventory};
 use obdium::capability_cache::{CacheComparison, CapabilityCache};
-use obdium::custom_pid::{CustomPidDefinition, CustomPidDefinitionError, CustomPidReadStatus};
+use obdium::custom_pid::{
+    CustomPidDefinition, CustomPidDefinitionError, CustomPidMode, CustomPidReadStatus,
+};
 use obdium::diagnostic_session::vehicle_scan::{ScanReport, ScanState, VehicleScan};
 use obdium::diagnostic_session::{
     AdapterFailureKind, DiagnosticSession, DiagnosticSessionError, DiagnosticSessionFailure,
@@ -1598,6 +1600,20 @@ fn verify_pending_response(
 
 fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Error> {
     apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
+    ui.set_custom_pid_input_status_key(CustomPidInputStatus::Unsupported);
+    if ui.get_custom_pid_input_status().as_str()
+        != "Esta definição ainda não está pronta. O modo 01 exige que o inventário desta sessão indique suporte para o PID; o modo 22 exige uma verificação atual em CAN clássico."
+    {
+        return Err(io::Error::other("PT-PT custom PID support guidance failed"));
+    }
+    apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
+    if ui.get_custom_pid_input_status().as_str()
+        != "This definition is not ready. Mode 01 requires this session's inventory to report PID support; Mode 22 requires a current classic CAN probe."
+    {
+        return Err(io::Error::other("English custom PID support guidance failed"));
+    }
+    apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
+    ui.set_custom_pid_input_status_key(CustomPidInputStatus::None);
     ui.set_native_status_key(UiStatus::NativeDisconnected);
     ui.set_demo_status_key(UiStatus::DemoStopped);
     ui.set_preferences_status_key(UiStatus::PreferencesSnapshotLoaded);
@@ -1849,7 +1865,7 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
         }
         verify_pending_response(ui, phase, suffix, UiLanguage::English)?;
         ui.set_native_status_key(UiStatus::NativeCustomPidPending);
-        if ui.get_native_status().as_str() != format!("CAN 7E8 reported a pending Mode 22 response (NRC 0x78). No final reply was received. {suffix}") {
+        if ui.get_native_status().as_str() != format!("CAN 7E8 reported a pending custom PID response (NRC 0x78). No final reply was received. {suffix}") {
             return Err(io::Error::other("English pending Mode 22 response smoke failed"));
         }
         ui.set_native_status_code("0x22".into());
@@ -3928,23 +3944,30 @@ fn custom_pid_unit_at(index: i32) -> Option<&'static str> {
 
 fn custom_pid_definition(
     name: &str,
-    did: &str,
+    mode_index: i32,
+    identifier: &str,
     data_length: &str,
     equation: &str,
     unit_index: i32,
     source: &str,
 ) -> Result<CustomPidDefinition, CustomPidDefinitionError> {
+    let mode = match mode_index {
+        0 => CustomPidMode::Mode22,
+        1 => CustomPidMode::Mode01,
+        _ => return Err(CustomPidDefinitionError::Identifier),
+    };
     let data_length = data_length
         .parse::<u8>()
         .map_err(|_| CustomPidDefinitionError::DataLength)?;
     let unit = custom_pid_unit_at(unit_index).ok_or(CustomPidDefinitionError::Unit)?;
-    CustomPidDefinition::new(name, did, data_length, equation, unit, source)
+    CustomPidDefinition::new_for_mode(mode, name, identifier, data_length, equation, unit, source)
 }
 
 fn custom_pid_input_status(error: CustomPidDefinitionError) -> CustomPidInputStatus {
     match error {
         CustomPidDefinitionError::Name => CustomPidInputStatus::Name,
-        CustomPidDefinitionError::Did => CustomPidInputStatus::Did,
+        CustomPidDefinitionError::Did => CustomPidInputStatus::Identifier,
+        CustomPidDefinitionError::Identifier => CustomPidInputStatus::Identifier,
         CustomPidDefinitionError::DataLength => CustomPidInputStatus::DataLength,
         CustomPidDefinitionError::Formula => CustomPidInputStatus::Formula,
         CustomPidDefinitionError::Unit => CustomPidInputStatus::Unit,
@@ -4964,7 +4987,17 @@ fn render_native_session_at(
     ui.set_custom_pid_result_present(custom_pid_read.is_some());
     if let Some(read) = custom_pid_read {
         ui.set_custom_pid_result_name(read.definition.name().into());
-        ui.set_custom_pid_result_did(format!("0x{:04X}", read.definition.did()).into());
+        ui.set_custom_pid_result_mode(match read.definition.mode() {
+            CustomPidMode::Mode01 => 1,
+            CustomPidMode::Mode22 => 22,
+        });
+        ui.set_custom_pid_result_identifier(
+            match read.definition.mode() {
+                CustomPidMode::Mode01 => format!("{:02X}", read.definition.identifier()),
+                CustomPidMode::Mode22 => format!("0x{:04X}", read.definition.identifier()),
+            }
+            .into(),
+        );
         ui.set_custom_pid_result_source(read.definition.source().into());
         ui.set_custom_pid_result_formula(read.definition.equation().into());
         ui.set_custom_pid_result_data_length(read.definition.data_length().to_string().into());
@@ -4985,8 +5018,9 @@ fn render_native_session_at(
         )));
     } else {
         ui.set_custom_pid_display_status_key(CustomPidDisplayStatus::None);
+        ui.set_custom_pid_result_mode(22);
         ui.set_custom_pid_result_name("".into());
-        ui.set_custom_pid_result_did("".into());
+        ui.set_custom_pid_result_identifier("".into());
         ui.set_custom_pid_result_source("".into());
         ui.set_custom_pid_result_formula("".into());
         ui.set_custom_pid_result_data_length("".into());
@@ -5052,7 +5086,12 @@ fn render_native_session_at(
     );
     ui.set_readiness_read_available(session.can_read_readiness());
     ui.set_frame_read_available(!demo_active && session.can_read_frame(None));
-    ui.set_custom_pid_read_available(session.can_read_custom_pid());
+    let custom_pid_mode = if ui.get_custom_pid_mode_index() == 1 {
+        CustomPidMode::Mode01
+    } else {
+        CustomPidMode::Mode22
+    };
+    ui.set_custom_pid_read_available(session.can_read_custom_pid_mode(custom_pid_mode));
     ui.set_vin_read_available(session.can_read_vin());
     ui.set_disconnect_available(session.can_disconnect());
     ui.set_cancel_available(session.can_cancel());
@@ -5093,7 +5132,17 @@ fn render_custom_pid_monitor(
                 .map(|at| now.saturating_duration_since(at).as_secs());
             CustomPidMonitorEntry {
                 name: entry.definition.name().into(),
-                did: format!("0x{:04X}", entry.definition.did()).into(),
+                mode: match entry.definition.mode() {
+                    CustomPidMode::Mode01 => 1,
+                    CustomPidMode::Mode22 => 22,
+                },
+                identifier: match entry.definition.mode() {
+                    CustomPidMode::Mode01 => format!("{:02X}", entry.definition.identifier()),
+                    CustomPidMode::Mode22 => {
+                        format!("0x{:04X}", entry.definition.identifier())
+                    }
+                }
+                .into(),
                 status: slint_custom_pid_monitor_status(entry.status),
                 age_present: age_seconds.is_some(),
                 age_value: age_seconds.unwrap_or_default().to_string().into(),
@@ -5110,6 +5159,19 @@ fn render_custom_pid_monitor(
         })
         .collect::<Vec<_>>();
     ui.set_custom_pid_monitor_entries(ModelRc::new(VecModel::from(rows)));
+}
+
+fn custom_pid_monitor_ready(
+    monitor: &custom_pid_monitor::CustomPidMonitor,
+    session: &DiagnosticSession,
+    export_busy: bool,
+) -> bool {
+    !export_busy
+        && !monitor.is_empty()
+        && monitor
+            .entries()
+            .iter()
+            .all(|entry| session.can_read_custom_pid_definition(&entry.definition))
 }
 
 fn observe_custom_pid_monitor(
@@ -5965,7 +6027,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     render_custom_pid_monitor(
         &ui,
         &custom_pid_monitor.borrow(),
-        native_session.borrow().can_read_custom_pid(),
+        custom_pid_monitor_ready(
+            &custom_pid_monitor.borrow(),
+            &native_session.borrow(),
+            false,
+        ),
         Instant::now(),
     );
     let report_export = report_export::attach(&ui, Rc::clone(&native_session));
@@ -6899,13 +6965,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let callback_scan = Rc::clone(&port_scan);
     let callback_unit_preferences = Rc::clone(&unit_preferences);
     ui.on_read_custom_pid(
-        move |name, did, data_length, equation, unit_index, source| {
+        move |name, mode_index, identifier, data_length, equation, unit_index, source| {
             let Some(ui) = weak.upgrade() else {
                 return;
             };
             let definition = custom_pid_definition(
                 name.as_str(),
-                did.as_str(),
+                mode_index,
+                identifier.as_str(),
                 data_length.as_str(),
                 equation.as_str(),
                 unit_index,
@@ -6914,13 +6981,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
             let mut session = callback_session.borrow_mut();
             let error = match definition {
-                Ok(definition) => {
-                    ui.set_custom_pid_input_status_key(CustomPidInputStatus::None);
-                    session
-                        .read_custom_pid(definition)
-                        .err()
-                        .map(session_error_status)
-                }
+                Ok(definition) => match session.read_custom_pid(definition) {
+                    Ok(()) => {
+                        ui.set_custom_pid_input_status_key(CustomPidInputStatus::None);
+                        None
+                    }
+                    Err(DiagnosticSessionError::UnsupportedCustomPid) => {
+                        ui.set_custom_pid_input_status_key(CustomPidInputStatus::Unsupported);
+                        None
+                    }
+                    Err(error) => Some(session_error_status(error)),
+                },
                 Err(error) => {
                     ui.set_custom_pid_input_status_key(custom_pid_input_status(error));
                     None
@@ -6949,13 +7020,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let callback_session = Rc::clone(&native_session);
     let callback_export = Rc::clone(&report_export);
     ui.on_add_custom_pid_to_monitor(
-        move |name, did, data_length, equation, unit_index, source| {
+        move |name, mode_index, identifier, data_length, equation, unit_index, source| {
             let Some(ui) = weak.upgrade() else {
                 return;
             };
             let definition = custom_pid_definition(
                 name.as_str(),
-                did.as_str(),
+                mode_index,
+                identifier.as_str(),
                 data_length.as_str(),
                 equation.as_str(),
                 unit_index,
@@ -6976,7 +7048,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             render_custom_pid_monitor(
                 &ui,
                 &callback_monitor.borrow(),
-                callback_session.borrow().can_read_custom_pid() && !callback_export.borrow().busy(),
+                custom_pid_monitor_ready(
+                    &callback_monitor.borrow(),
+                    &callback_session.borrow(),
+                    callback_export.borrow().busy(),
+                ),
                 Instant::now(),
             );
         },
@@ -6991,10 +7067,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return;
         };
         let now = Instant::now();
-        let session_ready =
-            callback_session.borrow().can_read_custom_pid() && !callback_export.borrow().busy();
+        let session_available = callback_session
+            .borrow()
+            .can_read_custom_pid_mode(CustomPidMode::Mode01)
+            || callback_session
+                .borrow()
+                .can_read_custom_pid_mode(CustomPidMode::Mode22);
+        let export_busy = callback_export.borrow().busy();
+        let session_ready = custom_pid_monitor_ready(
+            &callback_monitor.borrow(),
+            &callback_session.borrow(),
+            export_busy,
+        );
         if session_ready {
             callback_monitor.borrow_mut().start(now);
+        } else if session_available && !export_busy && !callback_monitor.borrow().is_empty() {
+            ui.set_custom_pid_input_status_key(CustomPidInputStatus::Unsupported);
         } else {
             ui.set_native_status_key(UiStatus::NativeBusy);
         }
@@ -7013,7 +7101,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         render_custom_pid_monitor(
             &ui,
             &callback_monitor.borrow(),
-            callback_session.borrow().can_read_custom_pid() && !callback_export.borrow().busy(),
+            custom_pid_monitor_ready(
+                &callback_monitor.borrow(),
+                &callback_session.borrow(),
+                callback_export.borrow().busy(),
+            ),
             Instant::now(),
         );
     });
@@ -7039,7 +7131,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         render_custom_pid_monitor(
             &ui,
             &callback_monitor.borrow(),
-            callback_session.borrow().can_read_custom_pid() && !callback_export.borrow().busy(),
+            custom_pid_monitor_ready(
+                &callback_monitor.borrow(),
+                &callback_session.borrow(),
+                callback_export.borrow().busy(),
+            ),
             Instant::now(),
         );
     });
@@ -7327,7 +7423,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut session = timer_native.borrow_mut();
             let mut monitor = timer_custom_pid_monitor.borrow_mut();
             let monitor_ready =
-                session.can_read_custom_pid() && !timer_report_export.borrow().busy();
+                custom_pid_monitor_ready(&monitor, &session, timer_report_export.borrow().busy());
             let dispatch_at = Instant::now();
             if let Some((id, definition)) = monitor.begin_due_request(dispatch_at, monitor_ready) {
                 custom_pid_monitor_changed = true;
@@ -7406,7 +7502,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             render_custom_pid_monitor(
                 &ui,
                 &timer_custom_pid_monitor.borrow(),
-                session.can_read_custom_pid() && !timer_report_export.borrow().busy(),
+                custom_pid_monitor_ready(
+                    &timer_custom_pid_monitor.borrow(),
+                    &session,
+                    timer_report_export.borrow().busy(),
+                ),
                 now,
             );
             last_custom_pid_monitor_refresh = now;
@@ -8141,6 +8241,40 @@ mod core_boundary_tests {
         for index in [-1, 0, 30, i32::MAX] {
             assert!(super::custom_pid_unit_at(index).is_none());
         }
+    }
+
+    #[test]
+    fn custom_pid_form_selects_mode_and_validates_identifier_width() {
+        let mode01 = super::custom_pid_definition(
+            "Engine speed",
+            1,
+            "0c",
+            "2",
+            "(A * 256 + B) / 4",
+            1,
+            "SAE J1979",
+        )
+        .expect("valid Mode 01 definition");
+        assert_eq!(mode01.mode(), super::CustomPidMode::Mode01);
+        assert_eq!(mode01.identifier(), 0x0C);
+
+        let mode22 = super::custom_pid_definition(
+            "Oil temperature",
+            0,
+            "F40D",
+            "1",
+            "A - 40",
+            2,
+            "workshop manual",
+        )
+        .expect("valid Mode 22 definition");
+        assert_eq!(mode22.mode(), super::CustomPidMode::Mode22);
+        assert_eq!(mode22.identifier(), 0xF40D);
+
+        assert!(matches!(
+            super::custom_pid_definition("Engine speed", 1, "010C", "2", "A + B", 1, "SAE J1979",),
+            Err(super::CustomPidDefinitionError::Identifier)
+        ));
     }
 
     #[test]

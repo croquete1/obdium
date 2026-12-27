@@ -315,8 +315,8 @@ msgstr "Nenhum"
 msgid "Checking the PID blocks advertised by each ECU…"
 msgstr "A verificar os blocos de PID anunciados por cada ECU…"
 
-msgid "PID inventory collected. Probe again before reading a value."
-msgstr "Inventário de PID recolhido. Repita a sondagem antes de ler um valor."
+msgid "PID inventory collected. It can authorize supported custom Mode 01 reads. Run another probe for other reads."
+msgstr "Inventário de PID concluído. Pode autorizar leituras personalizadas do modo 01 para PIDs indicados como suportados. Execute nova verificação para outras leituras."
 
 msgid "PID block {} was incomplete or invalid. The inventory was discarded."
 msgstr "O bloco de PID {} estava incompleto ou era inválido. O inventário foi descartado."
@@ -943,6 +943,9 @@ msgstr "Escuro"
 msgid "User-defined: {} (Mode 22 DID {})"
 msgstr "Definido pelo utilizador: {} (DID {} do modo 22)"
 
+msgid "User-defined: {} (Mode 01 PID {})"
+msgstr "Definido pelo utilizador: {} (PID {} do modo 01)"
+
 msgid "Source: {}"
 msgstr "Fonte: {}"
 
@@ -952,8 +955,11 @@ msgstr "Fórmula: {}; bytes de dados: {}"
 msgid "Enter a name of at most 64 characters."
 msgstr "Introduza um nome com, no máximo, 64 caracteres."
 
-msgid "DID must be exactly four hexadecimal digits."
-msgstr "O DID tem de conter exatamente quatro algarismos hexadecimais."
+msgid "Mode 01 PID must be exactly two hexadecimal digits."
+msgstr "O PID do modo 01 tem de conter exatamente dois algarismos hexadecimais."
+
+msgid "Mode 22 DID must be exactly four hexadecimal digits."
+msgstr "O DID do modo 22 tem de conter exatamente quatro algarismos hexadecimais."
 
 msgid "Data byte count must be between 1 and 5."
 msgstr "A quantidade de bytes de dados tem de estar entre 1 e 5."
@@ -982,20 +988,35 @@ msgstr "{}: {} {} — bruto: {}"
 msgid "{}: negative response NRC 0x{} — raw: {}"
 msgstr "{}: resposta negativa NRC 0x{} — bruto: {}"
 
-msgid "User-defined Mode 22 PID — unverified"
-msgstr "PID do modo 22 definido pelo utilizador — não verificado"
+msgid "User-defined PID — source and scaling are unverified"
+msgstr "PID definido pelo utilizador — fonte e escala não verificadas"
 
-msgid "A single read is sent only after you press the button. The app does not verify OEM support or the definition source."
-msgstr "Só é enviada uma leitura depois de premir o botão. A aplicação não verifica o suporte OEM nem a fonte da definição."
+msgid "A single read is sent only after you press the button. The app does not verify that the source and formula describe this vehicle's data."
+msgstr "Só é enviada uma leitura depois de premir o botão. A aplicação não confirma se a fonte e a fórmula descrevem os dados deste veículo."
 
-msgid "Definitions are used only for this read and are not saved."
-msgstr "As definições são usadas apenas nesta leitura e não são guardadas."
+msgid "Definitions and results stay in memory for this session; nothing is saved."
+msgstr "As definições e os resultados ficam apenas na memória durante a sessão; nada é guardado."
 
 msgid "Name"
 msgstr "Nome"
 
+msgid "Mode"
+msgstr "Modo"
+
+msgid "Mode 01"
+msgstr "Modo 01"
+
+msgid "Mode 22"
+msgstr "Modo 22"
+
+msgid "Custom PID service mode"
+msgstr "Modo de serviço do PID personalizado"
+
 msgid "DID (four hex digits)"
 msgstr "DID (quatro algarismos hexadecimais)"
+
+msgid "PID (two hex digits)"
+msgstr "PID (dois algarismos hexadecimais)"
 
 msgid "Data bytes (1–5)"
 msgstr "Bytes de dados (1–5)"
@@ -1005,6 +1026,9 @@ msgstr "Nome do PID personalizado"
 
 msgid "Mode 22 data identifier"
 msgstr "Identificador de dados do modo 22"
+
+msgid "Mode 01 parameter identifier"
+msgstr "Identificador de parâmetro do modo 01"
 
 msgid "Expected response data byte count"
 msgstr "Quantidade de bytes de dados esperada na resposta"
@@ -1036,8 +1060,11 @@ msgstr "Ler PID personalizado uma vez"
 msgid "Add to temporary monitor"
 msgstr "Adicionar à monitorização temporária"
 
-msgid "The temporary monitor holds up to 32 definitions. It rotates one Mode 22 request at a time, at least one second apart. Starting it sends requests automatically until you stop or disconnect. Stopping prevents new requests; one already in progress may still finish. Definitions are not saved, and OEM support is not verified."
-msgstr "A monitorização temporária aceita até 32 definições. Alterna pedidos do modo 22, um de cada vez, com pelo menos um segundo de intervalo. Ao iniciar, envia pedidos automaticamente até parar a monitorização ou desligar. Ao parar, não são enviados novos pedidos; o pedido em curso pode terminar. As definições não são guardadas e o suporte do fabricante não é verificado."
+msgid "Mode 01 reads require a completed inventory that reports the selected PID as supported. Mode 22 reads use the current classic CAN probe."
+msgstr "As leituras do modo 01 exigem um inventário concluído que indique suporte para o PID selecionado. As leituras do modo 22 usam a verificação atual em CAN clássico."
+
+msgid "The temporary monitor holds up to 32 definitions. It rotates one Mode 01 or Mode 22 request at a time, at least one second apart. Starting it sends requests automatically until you stop or disconnect. Stopping prevents new requests; one already in progress may still finish. Definitions are not saved, and their meaning and scaling are not verified."
+msgstr "A monitorização temporária aceita até 32 definições. Alterna pedidos dos modos 01 e 22, um de cada vez, com pelo menos um segundo de intervalo. Ao iniciar, envia pedidos automaticamente até parar a monitorização ou desligar. Ao parar, não são enviados novos pedidos; o pedido em curso pode terminar. As definições não são guardadas e o seu significado e escala não são verificados."
 
 msgid "Tracked definitions: {} of 32"
 msgstr "Definições monitorizadas: {} de 32"
@@ -1060,8 +1087,8 @@ msgstr "Remover {} da monitorização"
 msgid "Waiting for monitoring to start"
 msgstr "A aguardar o início da monitorização"
 
-msgid "Mode 22 request in progress; the displayed result is from the last observation"
-msgstr "Pedido do modo 22 em curso; o resultado apresentado corresponde à última observação"
+msgid "Custom PID request in progress; the displayed result is from the last observation"
+msgstr "Pedido de PID personalizado em curso; o resultado apresentado corresponde à última observação"
 
 msgid "Adapter returned no data"
 msgstr "O adaptador não devolveu dados"
@@ -1077,6 +1104,9 @@ msgstr "Já existe uma definição monitorizada com este nome."
 
 msgid "The temporary monitor already contains 32 definitions."
 msgstr "A monitorização temporária já contém 32 definições."
+
+msgid "This definition is not ready. Mode 01 requires this session's inventory to report PID support; Mode 22 requires a current classic CAN probe."
+msgstr "Esta definição ainda não está pronta. O modo 01 exige que o inventário desta sessão indique suporte para o PID; o modo 22 exige uma verificação atual em CAN clássico."
 
 msgid "Vehicle reads require a connected diagnostic session."
 msgstr "As leituras do veículo requerem uma sessão de diagnóstico ligada."
@@ -1631,8 +1661,8 @@ msgstr "Leitura bloqueada porque nenhum comando aguardava resposta."
 msgid "Serial port configuration timed out."
 msgstr "A configuração da porta série excedeu o tempo limite."
 
-msgid "{} reported a pending Mode 22 response (NRC 0x78). No final reply was received."
-msgstr "{} indicou uma resposta pendente no modo 22 (NRC 0x78). Não foi recebida uma resposta final."
+msgid "{} reported a pending custom PID response (NRC 0x78). No final reply was received."
+msgstr "{} indicou uma resposta pendente a um PID personalizado (NRC 0x78). Não foi recebida uma resposta final."
 
 msgid "Read-only console"
 msgstr "Consola de leitura"

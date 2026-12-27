@@ -7,7 +7,8 @@ mod legacy_dtcs;
 
 use crate::adapter_discovery::{ConnectionTarget, SerialPortInventory};
 use crate::custom_pid::{
-    decode_custom_pid_response, CustomPidDefinition, CustomPidRead, CustomPidReadError,
+    decode_custom_pid_response, CustomPidDefinition, CustomPidMode, CustomPidRead,
+    CustomPidReadError, CustomPidReadRequest,
 };
 use crate::dtc_transaction::{decode_dtc_replies, DtcService, DtcTransactionError, EcuDtcReply};
 use crate::freeze_frame::{FrameError, FrameRead, FrameRequest, FrameStep};
@@ -142,6 +143,7 @@ pub use crate::vin_transaction::VinRead;
 pub struct NativeAdapter {
     obd: OBD,
     read_capabilities: Option<ReadCapabilities>,
+    inventory_capabilities: Option<ReadCapabilities>,
 }
 
 #[derive(Clone)]
@@ -182,6 +184,7 @@ impl NativeAdapter {
         Self {
             obd: OBD::new(),
             read_capabilities: None,
+            inventory_capabilities: None,
         }
     }
 
@@ -189,6 +192,7 @@ impl NativeAdapter {
         Self {
             obd: OBD::new_with_runtime_paths(runtime_paths),
             read_capabilities: None,
+            inventory_capabilities: None,
         }
     }
 
@@ -196,6 +200,7 @@ impl NativeAdapter {
         Self {
             obd: OBD::with_shutdown(shutdown),
             read_capabilities: None,
+            inventory_capabilities: None,
         }
     }
 
@@ -206,6 +211,7 @@ impl NativeAdapter {
         Self {
             obd: OBD::with_shutdown_and_runtime_paths(shutdown, runtime_paths),
             read_capabilities: None,
+            inventory_capabilities: None,
         }
     }
 
@@ -216,6 +222,10 @@ impl NativeAdapter {
     /// Port names are not stable hardware identities, and a hotplug race remains
     /// possible between enumeration and opening. Do not auto-reconnect.
     pub fn connect(&mut self, target: &ConnectionTarget) -> Result<(), AdapterConnectionError> {
+        if !self.is_adapter_configured() {
+            self.read_capabilities = None;
+            self.inventory_capabilities = None;
+        }
         connect_selected(
             self.obd.is_connected(),
             target,
@@ -269,9 +279,11 @@ impl NativeAdapter {
     pub fn probe_capabilities(&mut self) -> Result<&Pid00Inventory, NativeReadError> {
         if !self.is_adapter_configured() {
             self.read_capabilities = None;
+            self.inventory_capabilities = None;
             return Err(NativeReadError::Disconnected);
         }
         self.read_capabilities = None;
+        self.inventory_capabilities = None;
         let generation = self.obd.session_generation();
         let inventory = self
             .obd
@@ -281,14 +293,21 @@ impl NativeAdapter {
         Ok(inventory)
     }
 
-    /// Explicit, bounded discovery. Its detached report cannot authorize a read.
+    /// Explicit, bounded discovery. A successful current-session result keeps
+    /// its initial probe for validating custom Mode 01 reads only.
     /// Retire the last one-shot probe even if the new collection fails.
     pub fn collect_pid_inventory(&mut self) -> Result<PidInventory, CollectionError> {
         self.read_capabilities = None;
+        self.inventory_capabilities = None;
         if !self.is_adapter_configured() {
             return Err(CollectionError::Initial(Error::NoConnection));
         }
-        self.obd.collect_pid_inventory()
+        let inventory = self.obd.collect_pid_inventory()?;
+        self.inventory_capabilities = Some(ReadCapabilities::from_inventory(
+            inventory.initial_probe(),
+            self.obd.session_generation(),
+        ));
+        Ok(inventory)
     }
 
     fn current_capabilities(&self) -> Result<&ReadCapabilities, NativeReadError> {
@@ -300,6 +319,16 @@ impl NativeAdapter {
         self.read_capabilities
             .as_ref()
             .filter(|probe| probe.generation == self.obd.session_generation())
+            .ok_or(NativeReadError::ProbeRequired)
+    }
+
+    fn current_inventory_capabilities(&self) -> Result<&ReadCapabilities, NativeReadError> {
+        if !self.is_adapter_configured() {
+            return Err(NativeReadError::Disconnected);
+        }
+        self.inventory_capabilities
+            .as_ref()
+            .filter(|inventory| inventory.generation == self.obd.session_generation())
             .ok_or(NativeReadError::ProbeRequired)
     }
 
@@ -586,14 +615,57 @@ impl NativeAdapter {
     }
 
     /// Read one explicitly selected user-defined Mode 22 DID over classic CAN.
-    /// It uses only ECUs observed by this session's last probe and never retries.
+    /// Mode 01 requires a typed request carrying support from the current
+    /// completed inventory. This method never retries.
     pub fn read_can_custom_pid(
         &mut self,
         definition: &CustomPidDefinition,
     ) -> Result<CustomPidRead, NativeReadError> {
+        if definition.mode() == CustomPidMode::Mode01 {
+            return Err(CustomPidReadError::SupportNotVerified.into());
+        }
         let expected = self.current_capabilities()?.expected_can_sources()?;
-        read_custom_pid(&expected, definition, |did| {
-            self.obd.send_command(&mut Command::new_mode22(did))?;
+        read_custom_pid(&expected, definition, || {
+            self.obd
+                .send_command(&mut Command::new_mode22(definition.identifier()))?;
+            self.obd
+                .get_at_response()?
+                .raw_response
+                .ok_or(Error::InvalidResponse)
+        })
+    }
+
+    pub(crate) fn read_can_custom_pid_request(
+        &mut self,
+        request: &CustomPidReadRequest,
+    ) -> Result<CustomPidRead, NativeReadError> {
+        let current_sources = match request.definition().mode() {
+            CustomPidMode::Mode01 => self
+                .current_inventory_capabilities()?
+                .expected_can_sources()?,
+            CustomPidMode::Mode22 => self.current_capabilities()?.expected_can_sources()?,
+        };
+        let expected = request.expected_sources();
+        if expected.is_empty() {
+            return Err(CustomPidReadError::NoExpectedSources.into());
+        }
+        if let Some(source) = expected
+            .iter()
+            .copied()
+            .find(|source| !current_sources.contains(source))
+        {
+            return Err(CustomPidReadError::UnexpectedSource(source).into());
+        }
+        let definition = request.definition();
+        read_custom_pid(expected, definition, || {
+            let mut command = match definition.mode() {
+                CustomPidMode::Mode01 => {
+                    let pid = definition.mode01_pid().ok_or(Error::InvalidResponse)?;
+                    Command::new_mode01(pid)
+                }
+                CustomPidMode::Mode22 => Command::new_mode22(definition.identifier()),
+            };
+            self.obd.send_command(&mut command)?;
             self.obd
                 .get_at_response()?
                 .raw_response
@@ -603,6 +675,7 @@ impl NativeAdapter {
 
     pub fn disconnect(&mut self) {
         self.read_capabilities = None;
+        self.inventory_capabilities = None;
         self.obd.disconnect();
     }
 }
@@ -638,12 +711,12 @@ fn read_live(
 fn read_custom_pid(
     expected: &[EcuSource],
     definition: &CustomPidDefinition,
-    request: impl FnOnce(u16) -> Result<String, Error>,
+    request: impl FnOnce() -> Result<String, Error>,
 ) -> Result<CustomPidRead, NativeReadError> {
     if expected.is_empty() {
         return Err(CustomPidReadError::NoExpectedSources.into());
     }
-    let raw = request(definition.did()).map_err(NativeReadError::Transport)?;
+    let raw = request().map_err(NativeReadError::Transport)?;
     Ok(decode_custom_pid_response(&raw, definition, expected)?)
 }
 
@@ -889,6 +962,7 @@ mod tests {
             b"7E8 06 41 20 80 00 00 01\r>",
             b"7E8 06 41 40 40 00 00 00\r>",
             b"A6\r>",
+            b"7E8 04 41 0C 1A F8\r>",
         ]);
         adapter.probe_capabilities().unwrap();
         assert!(adapter.current_capabilities().is_ok());
@@ -907,10 +981,32 @@ mod tests {
             adapter.read_can_live(LivePid::EngineSpeed),
             Err(NativeReadError::ProbeRequired)
         ));
+        let definition = CustomPidDefinition::new_for_mode(
+            CustomPidMode::Mode01,
+            "Engine speed",
+            "0C",
+            2,
+            "(A * 256 + B) / 4",
+            "RPM",
+            "synthetic inventory fixture",
+        )
+        .unwrap();
+        let request = CustomPidReadRequest::new(definition.clone(), vec![a]);
+        let read = adapter.read_can_custom_pid_request(&request).unwrap();
+        assert!(matches!(
+            &read.replies[0].status,
+            crate::custom_pid::CustomPidEcuStatus::Value(value) if value.value == 1726.0
+        ));
+        assert!(matches!(
+            adapter.read_can_custom_pid(&definition),
+            Err(NativeReadError::CustomPid(
+                CustomPidReadError::SupportNotVerified
+            ))
+        ));
         assert!(adapter.obd.current_pid00().is_none());
         assert_eq!(
             writes(),
-            b"ATZ\rATE0\rATL0\rATH1\rATSP0\r0100\rAT DPN\r0100\rAT DPN\r0120\r0140\rAT DPN\r"
+            b"ATZ\rATE0\rATL0\rATH1\rATSP0\r0100\rAT DPN\r0100\rAT DPN\r0120\r0140\rAT DPN\r010C\r"
         );
     }
 
@@ -1219,9 +1315,9 @@ mod tests {
         let definition = oil_temperature_pid();
         let expected = [EcuSource::Can11(0x7E8), EcuSource::Can11(0x7E9)];
         let mut calls = 0;
-        let read = read_custom_pid(&expected, &definition, |did| {
+        let read = read_custom_pid(&expected, &definition, || {
             calls += 1;
-            assert_eq!(did, 0xF40D);
+            assert_eq!(definition.identifier(), 0xF40D);
             Ok("7E8 04 62 F4 0D 28\r7E9 03 7F 22 31\r".into())
         })
         .expect("one explicit Mode 22 read");
@@ -1237,9 +1333,29 @@ mod tests {
             CustomPidDefinition::new("Oil temperature", "F40D", 1, "A", "°C", "manual")
                 .expect("valid custom PID");
         assert!(matches!(
-            read_custom_pid(&[], &definition, |_| panic!("must not dispatch")),
+            read_custom_pid(&[], &definition, || panic!("must not dispatch")),
             Err(NativeReadError::CustomPid(
                 CustomPidReadError::NoExpectedSources
+            ))
+        ));
+    }
+
+    #[test]
+    fn mode01_custom_pid_requires_the_session_inventory_request_path() {
+        let definition = CustomPidDefinition::new_for_mode(
+            CustomPidMode::Mode01,
+            "Engine speed",
+            "0C",
+            2,
+            "(A * 256 + B) / 4",
+            "RPM",
+            "SAE J1979",
+        )
+        .expect("valid custom Mode 01 PID");
+        assert!(matches!(
+            NativeAdapter::new().read_can_custom_pid(&definition),
+            Err(NativeReadError::CustomPid(
+                CustomPidReadError::SupportNotVerified
             ))
         ));
     }

@@ -1,7 +1,7 @@
-//! Bounded, explicit Mode 22 monitoring for the native Slint preview.
+//! Bounded, explicit Mode 01 and Mode 22 monitoring for the native Slint preview.
 
 use super::diagnostic_view::CustomPidDisplayRow;
-use obdium::custom_pid::CustomPidDefinition;
+use obdium::custom_pid::{CustomPidDefinition, CustomPidMode};
 use std::time::{Duration, Instant};
 
 pub(crate) const MAX_TRACKED: usize = 32;
@@ -245,6 +245,28 @@ mod tests {
             monitor.add(definition("PID 32", "F120")),
             Err(AddError::Full)
         );
+    }
+
+    #[test]
+    fn monitor_keeps_mode01_definition_identity() {
+        let definition = CustomPidDefinition::new_for_mode(
+            CustomPidMode::Mode01,
+            "Engine speed",
+            "0C",
+            2,
+            "(A * 256 + B) / 4",
+            "RPM",
+            "synthetic test definition",
+        )
+        .expect("valid synthetic Mode 01 definition");
+        let mut monitor = CustomPidMonitor::default();
+        monitor.add(definition.clone()).expect("definition tracked");
+
+        assert_eq!(
+            monitor.entries()[0].definition.mode(),
+            CustomPidMode::Mode01
+        );
+        assert_eq!(monitor.entries()[0].definition.identifier(), 0x0C);
     }
 
     #[test]

@@ -1,8 +1,9 @@
-//! Explicit user-defined Mode 22 reads with bounded formula evaluation.
+//! Explicit user-defined Mode 01 and Mode 22 reads with bounded formula evaluation.
 //!
-//! Definitions are user supplied and are not evidence that an OEM DID is
-//! supported or correctly described. The service and request shape are fixed;
-//! callers cannot supply an adapter command.
+//! Definitions are user supplied and their source, meaning and scaling are
+//! unverified. Mode 01 support comes only from the same-session PID inventory.
+//! The service and request shape are fixed; callers cannot supply an adapter
+//! command.
 
 use crate::isotp::IsoTpError;
 use crate::pid_support::{parse_probed_can_replies, EcuSource};
@@ -17,11 +18,18 @@ const MAX_EQUATION_BYTES: usize = 128;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CustomPidDefinition {
     name: String,
-    did: u16,
+    mode: CustomPidMode,
+    identifier: u16,
     data_length: u8,
     equation: String,
     unit: Unit,
     source: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CustomPidMode {
+    Mode01,
+    Mode22,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -30,6 +38,8 @@ pub enum CustomPidDefinitionError {
     Name,
     #[error("DID must contain exactly four hexadecimal digits")]
     Did,
+    #[error("identifier must match the selected mode's hexadecimal width")]
+    Identifier,
     #[error("data byte count must be between one and five")]
     DataLength,
     #[error("formula must use A through E and bounded arithmetic only")]
@@ -49,8 +59,35 @@ impl CustomPidDefinition {
         unit: &str,
         source: &str,
     ) -> Result<Self, CustomPidDefinitionError> {
+        Self::new_for_mode(
+            CustomPidMode::Mode22,
+            name,
+            did,
+            data_length,
+            equation,
+            unit,
+            source,
+        )
+        .map_err(|error| match error {
+            CustomPidDefinitionError::Identifier => CustomPidDefinitionError::Did,
+            other => other,
+        })
+    }
+
+    pub fn new_for_mode(
+        mode: CustomPidMode,
+        name: &str,
+        identifier: &str,
+        data_length: u8,
+        equation: &str,
+        unit: &str,
+        source: &str,
+    ) -> Result<Self, CustomPidDefinitionError> {
         let name = bounded_text(name, MAX_NAME_BYTES).ok_or(CustomPidDefinitionError::Name)?;
-        let did = parse_did(did)?;
+        let identifier = parse_identifier(mode, identifier)?;
+        if mode == CustomPidMode::Mode01 && identifier % 0x20 == 0 {
+            return Err(CustomPidDefinitionError::Identifier);
+        }
         if !(1..=5).contains(&data_length) {
             return Err(CustomPidDefinitionError::DataLength);
         }
@@ -64,7 +101,8 @@ impl CustomPidDefinition {
 
         Ok(Self {
             name,
-            did,
+            mode,
+            identifier,
             data_length,
             equation,
             unit,
@@ -76,8 +114,25 @@ impl CustomPidDefinition {
         &self.name
     }
 
+    /// Compatibility accessor. Use `identifier` for mode-independent code.
     pub fn did(&self) -> u16 {
-        self.did
+        self.identifier
+    }
+
+    pub fn mode(&self) -> CustomPidMode {
+        self.mode
+    }
+
+    pub fn identifier(&self) -> u16 {
+        self.identifier
+    }
+
+    pub fn mode01_pid(&self) -> Option<u8> {
+        if self.mode == CustomPidMode::Mode01 {
+            u8::try_from(self.identifier).ok()
+        } else {
+            None
+        }
     }
 
     pub fn data_length(&self) -> u8 {
@@ -105,17 +160,44 @@ impl CustomPidDefinition {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CustomPidReadRequest {
+    definition: CustomPidDefinition,
+    expected_sources: Vec<EcuSource>,
+}
+
+impl CustomPidReadRequest {
+    pub(crate) fn new(definition: CustomPidDefinition, expected_sources: Vec<EcuSource>) -> Self {
+        Self {
+            definition,
+            expected_sources,
+        }
+    }
+
+    pub(crate) fn definition(&self) -> &CustomPidDefinition {
+        &self.definition
+    }
+
+    pub(crate) fn expected_sources(&self) -> &[EcuSource] {
+        &self.expected_sources
+    }
+}
+
 fn bounded_text(value: &str, max_bytes: usize) -> Option<String> {
     let trimmed = value.trim();
     (!trimmed.is_empty() && trimmed.len() <= max_bytes && !trimmed.chars().any(char::is_control))
         .then(|| trimmed.to_owned())
 }
 
-fn parse_did(value: &str) -> Result<u16, CustomPidDefinitionError> {
-    if value.len() != 4 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(CustomPidDefinitionError::Did);
+fn parse_identifier(mode: CustomPidMode, value: &str) -> Result<u16, CustomPidDefinitionError> {
+    let expected_len = match mode {
+        CustomPidMode::Mode01 => 2,
+        CustomPidMode::Mode22 => 4,
+    };
+    if value.len() != expected_len || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(CustomPidDefinitionError::Identifier);
     }
-    u16::from_str_radix(value, 16).map_err(|_| CustomPidDefinitionError::Did)
+    u16::from_str_radix(value, 16).map_err(|_| CustomPidDefinitionError::Identifier)
 }
 
 fn validate_equation(value: &str, data_length: u8) -> Result<String, CustomPidDefinitionError> {
@@ -194,7 +276,7 @@ pub enum CustomPidEcuStatus {
 pub struct CustomPidEcuReply {
     pub source: EcuSource,
     pub status: CustomPidEcuStatus,
-    /// Validated response bytes, including service and DID/NRC.
+    /// Validated response bytes, including service and PID/DID or NRC.
     pub payload: Vec<u8>,
 }
 
@@ -210,21 +292,25 @@ pub struct CustomPidRead {
 pub enum CustomPidReadError {
     #[error("custom PID read requires at least one ECU from the current probe")]
     NoExpectedSources,
+    #[error("Mode 01 custom PID reads require current, explicit support evidence")]
+    SupportNotVerified,
     #[error("custom PID response failed CAN/ISO-TP validation: {0}")]
     Framing(#[from] IsoTpError),
     #[error("custom PID response came from an ECU outside the current probe: {0:?}")]
     UnexpectedSource(EcuSource),
     #[error("custom PID response contains a duplicate ECU: {0:?}")]
     DuplicateSource(EcuSource),
-    #[error("custom PID response is pending for ECU {0:?} without a final response")]
+    #[error("custom diagnostic response is pending for ECU {0:?} without a final response")]
     ResponsePending(EcuSource),
-    #[error("custom PID response does not match the requested DID")]
+    #[error("custom diagnostic response does not match the requested identifier")]
     InvalidResponse,
     #[error("custom PID formula does not match the returned data bytes")]
     InvalidPayload,
 }
 
-/// The expected sources must come from the same session's explicit PID 00 probe.
+/// Expected sources come from the same session's explicit Mode 01 evidence.
+/// Mode 22 callers use the current probe; Mode 01 callers use a completed
+/// inventory and include only ECUs reporting support for the selected PID.
 pub fn decode_custom_pid_response(
     raw: &str,
     definition: &CustomPidDefinition,
@@ -266,9 +352,10 @@ pub fn decode_custom_pid_response(
             return Err(CustomPidReadError::DuplicateSource(source));
         }
 
-        let status = match reply.payload.as_slice() {
-            [0x62, high, low, data @ ..]
-                if u16::from_be_bytes([*high, *low]) == definition.did() =>
+        let payload = reply.payload.as_slice();
+        let status = match (definition.mode(), payload) {
+            (CustomPidMode::Mode01, [0x41, pid, data @ ..])
+                if u16::from(*pid) == definition.identifier() =>
             {
                 if data.len() != usize::from(definition.data_length()) {
                     return Err(CustomPidReadError::InvalidPayload);
@@ -279,8 +366,26 @@ pub fn decode_custom_pid_response(
                     data,
                 )?)
             }
-            [0x7F, 0x22, 0x78] => return Err(CustomPidReadError::ResponsePending(source)),
-            [0x7F, 0x22, code] => CustomPidEcuStatus::NegativeResponse { code: *code },
+            (CustomPidMode::Mode22, [0x62, high, low, data @ ..])
+                if u16::from_be_bytes([*high, *low]) == definition.identifier() =>
+            {
+                if data.len() != usize::from(definition.data_length()) {
+                    return Err(CustomPidReadError::InvalidPayload);
+                }
+                CustomPidEcuStatus::Value(evaluate_equation(
+                    definition.equation(),
+                    definition.unit(),
+                    data,
+                )?)
+            }
+            (CustomPidMode::Mode01, [0x7F, 0x01, 0x78])
+            | (CustomPidMode::Mode22, [0x7F, 0x22, 0x78]) => {
+                return Err(CustomPidReadError::ResponsePending(source));
+            }
+            (CustomPidMode::Mode01, [0x7F, 0x01, code])
+            | (CustomPidMode::Mode22, [0x7F, 0x22, code]) => {
+                CustomPidEcuStatus::NegativeResponse { code: *code }
+            }
             _ => return Err(CustomPidReadError::InvalidResponse),
         };
         replies.push(CustomPidEcuReply {
@@ -389,6 +494,73 @@ mod tests {
         assert!(matches!(
             CustomPidDefinition::new("name", "F40D", 1, "A", "RPM", "  "),
             Err(CustomPidDefinitionError::Source)
+        ));
+    }
+
+    #[test]
+    fn mode01_custom_pid_uses_one_byte_identifier_and_exact_response_header() {
+        let definition = CustomPidDefinition::new_for_mode(
+            CustomPidMode::Mode01,
+            "Engine speed",
+            "0c",
+            2,
+            "(A * 256 + B) / 4",
+            "RPM",
+            "SAE J1979",
+        )
+        .expect("valid Mode 01 definition");
+        assert_eq!(definition.mode(), CustomPidMode::Mode01);
+        assert_eq!(definition.identifier(), 0x0C);
+
+        let read = decode_custom_pid_response(
+            "7E8 04 41 0C 1A F8",
+            &definition,
+            &[EcuSource::Can11(0x7E8)],
+        )
+        .expect("valid Mode 01 response");
+        assert!(matches!(
+            &read.replies[0].status,
+            CustomPidEcuStatus::Value(value) if value.value == 1726.0
+        ));
+        assert_eq!(read.replies[0].payload, [0x41, 0x0C, 0x1A, 0xF8]);
+
+        for invalid in ["00", "20", "40", "80", "A0", "E0", "C", "00C", "0G", "010C"] {
+            assert!(matches!(
+                CustomPidDefinition::new_for_mode(
+                    CustomPidMode::Mode01,
+                    "Engine speed",
+                    invalid,
+                    2,
+                    "A + B",
+                    "RPM",
+                    "SAE J1979",
+                ),
+                Err(CustomPidDefinitionError::Identifier)
+            ));
+        }
+        assert!(matches!(
+            decode_custom_pid_response(
+                "7E8 04 41 0D 1A F8",
+                &definition,
+                &[EcuSource::Can11(0x7E8)],
+            ),
+            Err(CustomPidReadError::InvalidResponse)
+        ));
+        assert!(matches!(
+            decode_custom_pid_response(
+                "7E8 03 7F 01 31",
+                &definition,
+                &[EcuSource::Can11(0x7E8)],
+            ),
+            Ok(CustomPidRead { replies, .. })
+                if matches!(
+                    &replies[0].status,
+                    CustomPidEcuStatus::NegativeResponse { code: 0x31 }
+                )
+        ));
+        assert!(matches!(
+            decode_custom_pid_response("7E8 03 7F 01 78", &definition, &[EcuSource::Can11(0x7E8)],),
+            Err(CustomPidReadError::ResponsePending(EcuSource::Can11(0x7E8)))
         ));
     }
 
