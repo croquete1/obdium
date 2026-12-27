@@ -1,11 +1,20 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { parseWebViewDebugPort } from "../../scripts/benchmarks/tauri-live-chart.mjs";
 import {
   MAX_LIVE_CHART_POINTS,
   parseLiveChartCapacityTrace,
   parseLiveChartTrace,
 } from "../../scripts/benchmarks/live-chart-trace.mjs";
+
+test("hosted WebView2 debug port accepts only a bounded numeric loopback port", () => {
+  assert.equal(parseWebViewDebugPort("55554"), 55_554);
+  assert.throws(() => parseWebViewDebugPort(undefined));
+  assert.throws(() => parseWebViewDebugPort("80"));
+  assert.throws(() => parseWebViewDebugPort("65536"));
+  assert.throws(() => parseWebViewDebugPort("55554;whoami"));
+});
 
 const parityTrace = await readFile(
   new URL("../../scripts/benchmarks/fixtures/live-chart-parity.csv", import.meta.url),

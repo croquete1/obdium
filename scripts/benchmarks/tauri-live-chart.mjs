@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { spawn, execFileSync } from "node:child_process";
 import { createReadStream } from "node:fs";
 import { get as httpGet } from "node:http";
-import { createServer } from "node:net";
 import { readFile, lstat, realpath, writeFile } from "node:fs/promises";
 import { cpus, arch, release } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -19,6 +18,17 @@ const TRACE_FILES = {
   parity: "scripts/benchmarks/fixtures/live-chart-parity.csv",
   capacity: "scripts/benchmarks/fixtures/live-chart-capacity.csv",
 };
+
+export function parseWebViewDebugPort(value) {
+  if (typeof value !== "string" || !/^[0-9]{1,5}$/.test(value)) {
+    throw new Error("Hosted WebView2 debug port is missing or invalid");
+  }
+  const port = Number(value);
+  if (!Number.isInteger(port) || port < 1024 || port > 65_535) {
+    throw new Error("Hosted WebView2 debug port is outside the permitted range");
+  }
+  return port;
+}
 
 function requireHostedWindowsDispatch() {
   const expected = {
@@ -59,21 +69,7 @@ async function hashVerifiedFile(path) {
   return { size: details.size, sha256: digest.digest("hex") };
 }
 
-async function reserveLoopbackPort() {
-  const server = createServer();
-  await new Promise((resolvePromise, rejectPromise) => {
-    server.once("error", rejectPromise);
-    server.listen(0, "127.0.0.1", resolvePromise);
-  });
-  const address = server.address();
-  if (!address || typeof address === "string") throw new Error("Could not reserve a loopback port");
-  await new Promise((resolvePromise, rejectPromise) => {
-    server.close((error) => error ? rejectPromise(error) : resolvePromise());
-  });
-  return address.port;
-}
-
-function safeApplicationEnvironment(port) {
+function safeApplicationEnvironment() {
   const allowed = [
     "PATH", "SystemRoot", "WINDIR", "TEMP", "TMP", "USERPROFILE",
     "APPDATA", "LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)",
@@ -83,10 +79,6 @@ function safeApplicationEnvironment(port) {
   const environment = {};
   for (const name of allowed) {
     if (process.env[name] !== undefined) environment[name] = process.env[name];
-  }
-  if (port > 0) {
-    environment.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS =
-      `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port}`;
   }
   return environment;
 }
@@ -459,10 +451,10 @@ function buildPageProgram(parityTrace, capacityTrace) {
   })()`;
 }
 
-async function startTauri(executable, port) {
+async function startTauri(executable) {
   const child = spawn(executable, [], {
     cwd: process.env.RUNNER_TEMP,
-    env: safeApplicationEnvironment(port),
+    env: safeApplicationEnvironment(),
     stdio: "ignore",
     windowsHide: false,
   });
@@ -507,7 +499,7 @@ async function stopChild(child, requestGracefulClose) {
 async function runSlint(executable) {
   const child = spawn(executable, ["--chart-benchmark"], {
     cwd: process.env.RUNNER_TEMP,
-    env: safeApplicationEnvironment(0),
+    env: safeApplicationEnvironment(),
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: false,
   });
@@ -592,8 +584,8 @@ async function main() {
   const capacityTrace = parseLiveChartCapacityTrace(traceInputs.capacity.text);
   const featureFile = await readVerifiedFile(join(workspace, "frontend/scripts/features.js"));
 
-  const port = await reserveLoopbackPort();
-  const app = await startTauri(tauriExecutable, port);
+  const port = parseWebViewDebugPort(process.env.OBDIUM_WEBVIEW2_DEBUG_PORT);
+  const app = await startTauri(tauriExecutable);
   let cdp;
   let tauriResult;
   try {
@@ -671,7 +663,28 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  process.stderr.write(`${error instanceof Error ? error.message : "Tauri chart benchmark failed"}\n`);
-  process.exitCode = 1;
-});
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch(async (error) => {
+    const message = error instanceof Error ? error.message : "Tauri chart benchmark failed";
+    process.stderr.write(`${message}\n`);
+    const runnerTemp = process.env.RUNNER_TEMP;
+    if (runnerTemp) {
+      try {
+        await writeFile(
+          join(runnerTemp, "tauri-live-chart-failure.json"),
+          `${JSON.stringify({
+            head: process.env.GITHUB_SHA ?? "unknown",
+            status: "failed",
+            error: message,
+          }, null, 2)}\n`,
+          { flag: "wx" },
+        );
+      } catch (writeError) {
+        if (!(writeError instanceof Error && "code" in writeError && writeError.code === "EEXIST")) {
+          process.stderr.write("Could not save the bounded chart failure report\n");
+        }
+      }
+    }
+    process.exitCode = 1;
+  });
+}
