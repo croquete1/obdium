@@ -495,7 +495,7 @@ pub(crate) fn observed_capability_rows(snapshot: &CapabilitySnapshot) -> Vec<Cap
     capability_detail_rows(snapshot, false)
 }
 
-fn chart_number(value: f32, unit: Unit) -> String {
+pub(super) fn chart_number(value: f32, unit: Unit) -> String {
     // Match the live row for fractional RPM without losing PID 0C quarter steps.
     if unit == Unit::RPM && value.fract() != 0.0 {
         return value.to_string();
@@ -610,6 +610,8 @@ pub(crate) struct LiveChartSeries {
     pub observed_at: std::time::Instant,
     pub source: String,
     pub sample_count: String,
+    pub elapsed_span_value: String,
+    pub elapsed_span_unit: String,
     pub sample_singular: bool,
     pub gap_count: usize,
     pub ends_in_gap: bool,
@@ -677,6 +679,18 @@ pub(crate) fn observed_live_chart(
         let Some(latest) = samples.iter().rev().flatten().next() else {
             continue;
         };
+        let Some(first) = samples.iter().flatten().next() else {
+            continue;
+        };
+        let elapsed_span = latest
+            .observed_at
+            .saturating_duration_since(first.observed_at);
+        let (elapsed_span_value, elapsed_span_unit) =
+            if elapsed_span >= std::time::Duration::from_secs(1) {
+                (format!("{:.3}", elapsed_span.as_secs_f64()), "s")
+            } else {
+                (format!("{:.3}", elapsed_span.as_secs_f64() * 1_000.0), "ms")
+            };
         let (minimum, maximum, count) = samples.iter().flatten().fold(
             (latest.value, latest.value, 0usize),
             |(minimum, maximum, count), sample| {
@@ -696,6 +710,8 @@ pub(crate) fn observed_live_chart(
             observed_at: latest.observed_at,
             source: source_text(series.source),
             sample_count: count.to_string(),
+            elapsed_span_value,
+            elapsed_span_unit: elapsed_span_unit.to_owned(),
             sample_singular: count == 1,
             gap_count: samples.len() - count,
             ends_in_gap: matches!(samples.last(), Some(None)),
@@ -1933,6 +1949,80 @@ mod tests {
     }
 
     #[test]
+    fn live_chart_matches_the_shared_legacy_parity_trace() {
+        use std::time::Duration;
+
+        const TRACE: &str =
+            include_str!("../../../scripts/benchmarks/fixtures/live-chart-parity.csv");
+        let start = std::time::Instant::now();
+        let mut history = LiveHistory::default();
+        for (index, line) in TRACE.lines().skip(1).enumerate() {
+            let fields: Vec<_> = line.split(',').collect();
+            assert_eq!(fields.len(), 6);
+            assert_eq!(
+                fields[0].parse::<usize>().expect("valid sequence"),
+                index + 1
+            );
+            let elapsed_ms = fields[1].parse::<u64>().expect("valid elapsed time");
+            let source = match fields[2] {
+                "7E8" => EcuSource::Can11(0x7E8),
+                other => panic!("unsupported synthetic ECU {other}"),
+            };
+            let now = start + Duration::from_millis(elapsed_ms);
+            let read = match fields[3] {
+                "observed" => {
+                    assert_eq!(fields[5], "RPM");
+                    LiveRead {
+                        pid: LivePid::EngineSpeed,
+                        readings: vec![EcuLiveReading {
+                            source,
+                            value: Scalar::new(
+                                fields[4].parse::<f32>().expect("valid RPM sample"),
+                                Unit::RPM,
+                                None,
+                            ),
+                            payload: Vec::new(),
+                        }],
+                        missing_sources: Vec::new(),
+                    }
+                }
+                "no-data" => {
+                    assert_eq!(fields[4], "");
+                    assert_eq!(fields[5], "NO DATA");
+                    LiveRead {
+                        pid: LivePid::EngineSpeed,
+                        readings: Vec::new(),
+                        missing_sources: vec![source],
+                    }
+                }
+                other => panic!("unsupported synthetic result {other}"),
+            };
+            history.record(&read, now);
+        }
+
+        let chart = observed_live_chart(
+            &history,
+            Some(LivePid::EngineSpeed),
+            start + Duration::from_secs(9),
+            UnitPreferences::default(),
+        );
+        let [series] = chart.series.as_slice() else {
+            panic!("expected one series from the shared trace");
+        };
+        assert_eq!(series.source, "CAN 7E8");
+        assert_eq!(series.sample_count, "7");
+        assert_eq!(series.gap_count, 2);
+        assert!(!series.ends_in_gap);
+        assert_eq!(series.minimum, "0.0");
+        assert_eq!(series.maximum, "1500.0");
+        assert_eq!(series.latest, "1000.0");
+        assert_eq!(series.unit, "RPM");
+        assert_eq!(series.elapsed_span_value, "8.000");
+        assert_eq!(series.elapsed_span_unit, "s");
+        assert_eq!(series.commands.matches("M ").count(), 3);
+    }
+
+    #[test]
     fn live_chart_keeps_ecus_separate_and_labels_zero_and_age() {
         let start = std::time::Instant::now();
         let mut history = LiveHistory::default();
@@ -1970,6 +2060,8 @@ mod tests {
         assert_eq!(chart.series[0].maximum, "1000.0");
         assert_eq!(chart.series[0].latest, "1000.0");
         assert_eq!(chart.series[0].unit, "RPM");
+        assert_eq!(chart.series[0].elapsed_span_value, "2.000");
+        assert_eq!(chart.series[0].elapsed_span_unit, "s");
         assert_eq!(chart.series[0].ticks, ["798.9", "500.0", "201.1"]);
         assert_eq!(chart.series[0].age_seconds, "8");
         assert!(!chart.series[0].age_singular);
@@ -1978,10 +2070,45 @@ mod tests {
         assert_eq!(chart.series[1].source, "CAN 7E9");
         assert_eq!(chart.series[1].sample_count, "1");
         assert!(chart.series[1].sample_singular);
+        assert_eq!(chart.series[1].elapsed_span_value, "0.000");
+        assert_eq!(chart.series[1].elapsed_span_unit, "ms");
         assert_eq!(chart.series[1].ticks, ["616.3", "600.0", "583.7"]);
         assert_eq!(chart.series[1].age_seconds, "7");
         assert!(chart.series[1].commands.contains("M "));
         assert_eq!(chart.series[1].commands.matches("M ").count(), 2);
+    }
+
+    #[test]
+    fn live_chart_elapsed_span_keeps_subsecond_observations_nonzero() {
+        let start = std::time::Instant::now();
+        let source = EcuSource::Can11(0x7E8);
+        let make_read = |value| LiveRead {
+            pid: LivePid::EngineSpeed,
+            readings: vec![EcuLiveReading {
+                source,
+                value: Scalar::new(value, Unit::RPM, None),
+                payload: Vec::new(),
+            }],
+            missing_sources: Vec::new(),
+        };
+        let mut history = LiveHistory::default();
+        history.record(&make_read(800.0), start);
+        history.record(
+            &make_read(900.0),
+            start + std::time::Duration::from_millis(250),
+        );
+
+        let chart = observed_live_chart(
+            &history,
+            Some(LivePid::EngineSpeed),
+            start + std::time::Duration::from_millis(250),
+            UnitPreferences::default(),
+        );
+        let [series] = chart.series.as_slice() else {
+            panic!("expected one series from the subsecond trace");
+        };
+        assert_eq!(series.elapsed_span_value, "250.000");
+        assert_eq!(series.elapsed_span_unit, "ms");
     }
 
     #[test]

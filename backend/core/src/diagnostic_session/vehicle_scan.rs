@@ -36,7 +36,7 @@ enum Step {
     Vin,
     Readiness,
     Live(LivePid),
-    /// Confirmed codes, only after readiness reported at least one.
+    /// Confirmed codes are read independently from the readiness result.
     Dtcs,
 }
 
@@ -47,7 +47,7 @@ impl Step {
             Self::Vin => session.can_read_vin(),
             Self::Readiness => session.can_read_readiness(),
             Self::Live(pid) => session.can_read_live(pid),
-            Self::Dtcs => session.can_read_dtcs(),
+            Self::Dtcs => session.can_read_dtc_service(DtcService::Confirmed),
         }
     }
 }
@@ -253,6 +253,9 @@ impl VehicleScan {
                     .into_iter()
                     .filter(|pid| session.can_read_live(*pid));
                 self.queue.extend(supported.map(Step::Live));
+                if session.can_read_dtc_service(DtcService::Confirmed) {
+                    self.queue.push_back(Step::Dtcs);
+                }
             }
             Some(Step::Vin) => {
                 if let Some(read) = session.vin_read() {
@@ -272,11 +275,6 @@ impl VehicleScan {
                     .readiness
                     .as_ref()
                     .is_none_or(|read| read.replies.is_empty());
-                let replies = self.report.readiness.iter().flat_map(|read| &read.replies);
-                // Read codes last, so a refusal cannot cost the earlier reads.
-                if replies.into_iter().any(|ecu| ecu.reported_dtc_count > 0) {
-                    self.queue.push_back(Step::Dtcs);
-                }
             }
             Some(Step::Dtcs) => {
                 self.report.trouble_codes = session.dtc_read().map(|read| {
@@ -365,6 +363,7 @@ mod tests {
         silent_vin: bool,
         multi: bool,
         readiness: &'static str,
+        dtcs: &'static str,
         sequence: u64,
     }
 
@@ -423,8 +422,7 @@ mod tests {
                     ("live", DiagnosticResult::Live(Ok(read)))
                 }
                 DiagnosticRequest::ReadDtcs(DtcService::Confirmed) => {
-                    let replies =
-                        decode_elm_dtc_transaction("7E8 04 43 01 01 33", DtcService::Confirmed);
+                    let replies = decode_elm_dtc_transaction(self.dtcs, DtcService::Confirmed);
                     let read = DtcRead::from_can(DtcService::Confirmed, replies.unwrap(), missing);
                     ("dtcs", DiagnosticResult::Dtcs(Ok(read)))
                 }
@@ -464,13 +462,22 @@ mod tests {
         silent_vin: bool,
         readiness: &'static str,
     ) -> (DiagnosticSession, Rc<RefCell<Vec<&'static str>>>) {
-        simulated_session(silent_vin, readiness, false)
+        connected_with_dtc_reply(silent_vin, readiness, "7E8 04 43 01 01 33")
+    }
+
+    fn connected_with_dtc_reply(
+        silent_vin: bool,
+        readiness: &'static str,
+        dtcs: &'static str,
+    ) -> (DiagnosticSession, Rc<RefCell<Vec<&'static str>>>) {
+        simulated_session(silent_vin, readiness, false, dtcs)
     }
 
     fn simulated_session(
         silent_vin: bool,
         readiness: &'static str,
         multi: bool,
+        dtcs: &'static str,
     ) -> (DiagnosticSession, Rc<RefCell<Vec<&'static str>>>) {
         let requests = Rc::new(RefCell::new(Vec::new()));
         let mut session = DiagnosticSession::new();
@@ -480,6 +487,7 @@ mod tests {
             silent_vin,
             multi,
             readiness,
+            dtcs,
             sequence: 0,
         }));
         session.phase = DiagnosticSessionPhase::Connected;
@@ -562,7 +570,9 @@ mod tests {
                 "probe",
                 "live",
                 "probe",
-                "live"
+                "live",
+                "probe",
+                "dtcs"
             ]
         );
         let report = scan.report();
@@ -614,7 +624,7 @@ mod tests {
     }
 
     #[test]
-    fn reported_trouble_codes_are_read_last_and_only_when_reported() {
+    fn confirmed_trouble_codes_are_read_last_regardless_of_readiness_count() {
         // Warning lamp on, one confirmed code reported by readiness.
         let (mut session, requests) = connected_with(false, "7E8 06 41 01 81 01 01 00");
         let mut scan = VehicleScan::default();
@@ -629,16 +639,19 @@ mod tests {
         let codes = scan.report().trouble_codes.as_ref().unwrap();
         assert_eq!(codes[0].0, ECU);
         assert_eq!(codes[0].1, ["P0133"]);
-        // Without reported codes, Mode 03 is never requested.
-        let (mut session, requests) = connected(false);
+        // A zero PID 01 count does not suppress the explicit Mode 03 read.
+        let (mut session, requests) =
+            connected_with_dtc_reply(false, "7E8 06 41 01 00 01 01 00", "7E8 02 43 00");
         let mut scan = VehicleScan::default();
         scan.start(&mut session, now).unwrap();
         for _ in 0..20 {
             session.poll();
             scan.advance(&mut session, now);
         }
-        assert!(!requests.borrow().contains(&"dtcs"));
-        assert!(scan.report().trouble_codes.is_none());
+        assert_eq!(requests.borrow().last(), Some(&"dtcs"));
+        assert!(scan.report().trouble_codes.as_ref().unwrap()[0]
+            .1
+            .is_empty());
     }
 
     #[test]
@@ -656,7 +669,12 @@ mod tests {
             profile("engine", "7E8", "*"), profile("gearbox", "7E9", "0100")
         ]});
         let package = OemPackage::new(&serde_json::to_vec(&registry).unwrap(), Vec::new()).unwrap();
-        let (mut session, requests) = simulated_session(false, "7E8 06 41 01 00 01 01 00", true);
+        let (mut session, requests) = simulated_session(
+            false,
+            "7E8 06 41 01 00 01 01 00",
+            true,
+            "7E8 04 43 01 01 33",
+        );
         let mut scan = VehicleScan::default();
         let now = Instant::now();
         scan.start(&mut session, now).unwrap();
@@ -691,14 +709,21 @@ mod tests {
                 "probe",
                 "live",
                 "probe",
-                "live"
+                "live",
+                "probe",
+                "dtcs"
             ]
         );
     }
 
     #[test]
     fn scan_preserves_missing_ecus_alongside_valid_replies() {
-        let (mut session, _) = simulated_session(false, "7E8 06 41 01 81 01 01 00", true);
+        let (mut session, _) = simulated_session(
+            false,
+            "7E8 06 41 01 81 01 01 00",
+            true,
+            "7E8 04 43 01 01 33",
+        );
         let mut scan = VehicleScan::default();
         let now = Instant::now();
         scan.start(&mut session, now).unwrap();
@@ -865,7 +890,7 @@ mod tests {
         assert_eq!(scan.state(), ScanState::Complete);
         assert_eq!(
             *requests.borrow(),
-            ["probe", "vin", "probe", "probe", "live", "probe", "live"]
+            ["probe", "vin", "probe", "probe", "live", "probe", "live", "probe", "dtcs"]
         );
         assert!(scan.report().readiness.is_none());
         assert_eq!(scan.report().live.len(), 2);
@@ -896,7 +921,9 @@ mod tests {
                 "probe",
                 "live",
                 "probe",
-                "live"
+                "live",
+                "probe",
+                "dtcs"
             ]
         );
         // Lost evidence costs exactly one probe: never two in a row.

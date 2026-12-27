@@ -172,6 +172,22 @@ function Assert-ChoiceEffects {
     } while ($clock.Elapsed.TotalSeconds -lt $deadline)
     if ($notes.Count -ne 1) { throw 'Missing or duplicate Portuguese technical note' }
 
+    $entry.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('P0407')
+    $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $null = Get-TestControl 'Exhaust Gas Recirculation Sensor ''B'' Circuit Low' $text
+    $deadline = $clock.Elapsed.TotalSeconds + 5
+    do {
+        $nodes = (Get-TestWindow).FindAll([Windows.Automation.TreeScope]::Descendants,
+            [Windows.Automation.Condition]::TrueCondition)
+        $notes = @($nodes | Where-Object {
+            $_.Current.ProcessId -eq $child.Id -and
+                $_.Current.Name.StartsWith('Nota técnica · Sinal baixo no circuito do sensor B de recirculação dos gases de escape')
+        })
+        if ($notes.Count -eq 1) { break }
+        Start-Sleep -Milliseconds 25
+    } while ($clock.Elapsed.TotalSeconds -lt $deadline)
+    if ($notes.Count -ne 1) { throw 'Missing or duplicate Portuguese EGR technical note' }
+
     Select-Section 'Definições'
     (Get-ChoiceValue 'Idioma').SetValue('English')
     Assert-Selection 'Language' 'English'

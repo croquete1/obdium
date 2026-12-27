@@ -1,4 +1,5 @@
 use super::*;
+use obdium::dtc_transaction::decode_elm_dtc_transaction;
 
 fn identified_vehicle(
     now: Instant,
@@ -32,12 +33,28 @@ fn identified_vehicle(
         DiagnosticResult::Vin(Ok(vin)),
         probe(),
         DiagnosticResult::Live(Ok(read)),
+        probe(),
     ] {
         complete_at(&mut session, &state, now, result);
         assert!(scan.advance(&mut session, now));
     }
+    let dtcs = decode_elm_dtc_transaction("7E8 02 43 00", DtcService::Confirmed).unwrap();
+    complete_at(
+        &mut session,
+        &state,
+        now,
+        DiagnosticResult::Dtcs(Ok(DtcRead::from_can(
+            DtcService::Confirmed,
+            dtcs,
+            vec![EcuSource::Can11(0x7E9)],
+        ))),
+    );
+    assert!(scan.advance(&mut session, now));
     assert_eq!(scan.state(), ScanState::Complete);
     assert!(scan.report().is_partial());
+    assert!(scan.report().trouble_codes.as_ref().unwrap()[0]
+        .1
+        .is_empty());
     (scan, session, state)
 }
 
@@ -117,7 +134,7 @@ fn scan_age_ticks_preserve_the_report_until_its_inputs_change() {
     assert!(current.iter().any(|row| row.kind == OemRowKind::NoReply));
     show(now, false, units, Some(&package), &[]);
     assert!(ui.get_vehicle_scan_rows() == current);
-    assert_eq!(state.borrow().submitted_requests, 5);
+    assert_eq!(state.borrow().submitted_requests, 7);
 
     show(
         start + Duration::from_secs(3),
@@ -150,5 +167,5 @@ fn scan_age_ticks_preserve_the_report_until_its_inputs_change() {
     assert!(!ui.get_vehicle_scan_age_present());
     assert!(ui.get_scan_age_description().is_empty());
     assert_eq!(ui.get_vehicle_scan_rows().row_count(), 0);
-    assert_eq!(state.borrow().submitted_requests, 6);
+    assert_eq!(state.borrow().submitted_requests, 8);
 }

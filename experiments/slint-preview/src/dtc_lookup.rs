@@ -212,6 +212,11 @@ pub(super) fn verify_window(
         ("P0312", DtcLookupStatus::Found, source),
         ("P0102", DtcLookupStatus::Found, source),
         ("P0103", DtcLookupStatus::Found, source),
+        ("P0130", DtcLookupStatus::Found, source),
+        ("P0133", DtcLookupStatus::Found, source),
+        ("P0135", DtcLookupStatus::Found, source),
+        ("P0150", DtcLookupStatus::Found, source),
+        ("P0161", DtcLookupStatus::Found, source),
         ("P0313", DtcLookupStatus::Found, source),
         ("P1000", DtcLookupStatus::Context, context),
         ("P0FFF", DtcLookupStatus::Missing, "P0FFF"),
@@ -234,6 +239,15 @@ pub(super) fn verify_window(
             "P0312" => "Falha de combustão no cilindro 12",
             "P0102" => "Circuito do medidor de caudal de ar · Sinal baixo",
             "P0103" => "Circuito do medidor de caudal de ar · Sinal alto",
+            "P0130" => "Circuito do sensor de oxigénio · banco 1 · sensor 1",
+            "P0133" => "Circuito do sensor de oxigénio · banco 1 · sensor 1 · Resposta lenta",
+            "P0135" => {
+                "Circuito do sensor de oxigénio · banco 1 · sensor 1 · Circuito do aquecedor"
+            }
+            "P0150" => "Circuito do sensor de oxigénio · banco 2 · sensor 1",
+            "P0161" => {
+                "Circuito do sensor de oxigénio · banco 2 · sensor 2 · Circuito do aquecedor"
+            }
             _ => "",
         };
         let translated = language == UiLanguage::PortuguesePortugal && !expected.is_empty();
@@ -404,18 +418,21 @@ mod tests {
                 Some(
                     100..=124
                     | 128
+                    | 130..=141
                     | 170..=175
                     | 200..=212
                     | 300..=312
                     | 335..=344
-                    | 400..=406
+                    | 400..=409
                     | 420
                     | 430
                     | 440..=442
                     | 455
                     | 456
+                    | 486
                     | 500..=503
                     | 560..=563
+                    | 150..=161
                     | 606,
                 )
             );
@@ -442,11 +459,86 @@ mod tests {
                     ),
                     562 => assert_eq!(summary, "Tensão baixa no sistema elétrico"),
                     563 => assert_eq!(summary, "Tensão alta no sistema elétrico"),
+                    130 => assert_eq!(
+                        summary,
+                        "Circuito do sensor de oxigénio · banco 1 · sensor 1"
+                    ),
+                    133 => assert_eq!(
+                        summary,
+                        "Circuito do sensor de oxigénio · banco 1 · sensor 1 · Resposta lenta"
+                    ),
+                    141 => assert_eq!(
+                        summary,
+                        "Circuito do sensor de oxigénio · banco 1 · sensor 2 · Circuito do aquecedor"
+                    ),
+                    150 => assert_eq!(
+                        summary,
+                        "Circuito do sensor de oxigénio · banco 2 · sensor 1"
+                    ),
+                    161 => assert_eq!(
+                        summary,
+                        "Circuito do sensor de oxigénio · banco 2 · sensor 2 · Circuito do aquecedor"
+                    ),
+                    407 => assert_eq!(
+                        summary,
+                        "Sinal baixo no circuito do sensor B de recirculação dos gases de escape"
+                    ),
+                    408 => assert_eq!(
+                        summary,
+                        "Sinal alto no circuito do sensor B de recirculação dos gases de escape"
+                    ),
+                    409 => assert_eq!(
+                        summary,
+                        "Circuito do sensor A de recirculação dos gases de escape"
+                    ),
+                    486 => assert_eq!(
+                        summary,
+                        "Circuito do sensor B de recirculação dos gases de escape"
+                    ),
                     _ => {}
                 }
             }
         }
-        assert_eq!(notes, 91);
+        assert_eq!(notes, 119);
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn egr_notes_switch_language_without_replacing_the_local_reference() {
+        let ui = crate::core_boundary_tests::headless_window();
+        let catalog = DtcCatalog::load(&paths()).unwrap();
+        for (code, portuguese_prefix) in [
+            (
+                "P0407",
+                "Nota técnica · Sinal baixo no circuito do sensor B de recirculação dos gases de escape",
+            ),
+            (
+                "P0408",
+                "Nota técnica · Sinal alto no circuito do sensor B de recirculação dos gases de escape",
+            ),
+            (
+                "P0409",
+                "Nota técnica · Circuito do sensor A de recirculação dos gases de escape",
+            ),
+            (
+                "P0486",
+                "Nota técnica · Circuito do sensor B de recirculação dos gases de escape",
+            ),
+        ] {
+            let key = DtcKey::parse(code).unwrap();
+            let Reference::English(original) = catalog.lookup(&key) else {
+                panic!("expected a verified generic catalogue entry for {code}");
+            };
+            crate::apply_ui_language(&ui, UiLanguage::PortuguesePortugal).unwrap();
+            Reply::from_catalog(&catalog, key.clone()).render(&ui);
+            assert!(ui.get_dtc_reference_text().starts_with(portuguese_prefix));
+            assert_eq!(ui.get_dtc_reference_description(), original);
+
+            crate::apply_ui_language(&ui, UiLanguage::English).unwrap();
+            let english = ui.get_dtc_reference_text();
+            assert!(english.starts_with(&format!("{code} · Local reference in English")));
+            assert_eq!(ui.get_dtc_reference_description(), original);
+        }
     }
 
     #[cfg(feature = "test-support")]
