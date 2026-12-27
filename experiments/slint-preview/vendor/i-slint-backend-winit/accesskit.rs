@@ -170,7 +170,13 @@ impl AccessKitAdapter {
                 }
                 _ => return None,
             },
-            Action::Expand => AccessibilityAction::Expand,
+            Action::Expand | Action::Collapse => {
+                let item = self.nodes.item_rc_for_node_id(request.target_node)?;
+                return Some(DeferredAccessKitAction::SetExpanded(
+                    item,
+                    request.action == Action::Expand,
+                ));
+            }
             Action::SetTextSelection => {
                 let Some(accesskit::ActionData::SetTextSelection(sel)) = request.data.as_ref()
                 else {
@@ -943,7 +949,13 @@ impl NodeCollection {
             node.add_action(accesskit::Action::ReplaceSelectedText);
         }
         if supported.contains(SupportedAccessibilityAction::Expand) {
-            node.add_action(accesskit::Action::Expand);
+            if matches!(role, Role::Button | Role::ComboBox) {
+                if let Some(expanded) = expansion_state(item) {
+                    node.add_action(if expanded { Action::Collapse } else { Action::Expand });
+                }
+            } else {
+                node.add_action(Action::Expand);
+            }
         }
 
         node
@@ -1000,8 +1012,28 @@ impl From<accesskit_winit::Event> for SlintEvent {
     }
 }
 
+// OBDium uses Slint's single expand callback as a toggle on explicit disclosure controls.
+// Re-read the live item at dispatch time: a previous request may already have changed it.
+fn expansion_state(item: &ItemRc) -> Option<bool> {
+    if !item.is_visible()
+        || !item.supported_accessibility_actions().contains(SupportedAccessibilityAction::Expand)
+        || item.accessible_string_property(AccessibleStringProperty::Enabled).as_deref()
+            != Some("true")
+        || item.accessible_string_property(AccessibleStringProperty::Expandable).as_deref()
+            != Some("true")
+    {
+        return None;
+    }
+    match item.accessible_string_property(AccessibleStringProperty::Expanded).as_deref() {
+        Some("true") => Some(true),
+        Some("false") => Some(false),
+        _ => None,
+    }
+}
+
 pub enum DeferredAccessKitAction {
     SetFocus(ItemRc),
+    SetExpanded(ItemRc, bool),
     InvokeAccessibleAction(ItemRc, AccessibilityAction),
 }
 
@@ -1011,6 +1043,18 @@ impl DeferredAccessKitAction {
             DeferredAccessKitAction::SetFocus(item) => {
                 // pretend this event was caused by a mouse for compatibility purposes
                 WindowInner::from_pub(window).set_focus_item(item, true, FocusReason::PointerClick);
+            }
+            DeferredAccessKitAction::SetExpanded(item, requested) => {
+                use i_slint_core::items::AccessibleRole;
+                let should_invoke = match item.accessible_role() {
+                    AccessibleRole::Button | AccessibleRole::Combobox => {
+                        expansion_state(item) == Some(!requested)
+                    }
+                    _ => *requested,
+                };
+                if should_invoke {
+                    item.accessible_action(&AccessibilityAction::Expand);
+                }
             }
             DeferredAccessKitAction::InvokeAccessibleAction(item, accessibility_action) => {
                 item.accessible_action(accessibility_action);

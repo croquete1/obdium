@@ -1,10 +1,48 @@
-import { Palette, Button, CheckBox, ComboBox, HorizontalBox, LineEdit, ScrollView, VerticalBox } from "std-widgets.slint";
+import { Palette, Button, CheckBox, HorizontalBox, LineEdit, ScrollView, VerticalBox } from "std-widgets.slint";
+import { ChoiceLookup, ComboBox } from "choice.slint";
+export { ChoiceLookup }
 import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard, WorkbenchAlert, WorkbenchEmptyState, WorkbenchFormField, WorkbenchNavigation, WorkbenchToolbar, WorkbenchChart, WorkbenchShortcutScope } from "workbench-theme.slint";
+
+import { CaptureAction, CapturePhase, SessionRecording } from "session-recording.slint";
+export { CaptureAction, CapturePhase }
+import { DtcReferenceNotes } from "dtc-reference-notes.slint";
+import { VehicleCatalogue, CatalogueAttribute, CatalogueProblem, CatalogueRow, CatalogueStatus } from "vehicle-catalogue.slint";
+export { CatalogueAttribute, CatalogueProblem, CatalogueRow, CatalogueStatus }
+
+struct RecordedTrend {
+    source: string,
+    sample-count: string,
+    gaps: string,
+    minimum: string,
+    maximum: string,
+    latest: string,
+    latest-entry: string,
+    unit: string,
+    commands: string,
+    tick-top: string,
+    tick-middle: string,
+    tick-bottom: string,
+}
+
+struct RecordedHistory {
+    first-entry: string,
+    last-entry: string,
+    positions: string,
+    truncated: bool,
+    anonymous: bool,
+    too-many-sources: bool,
+    conversion-failed: bool,
+    charts: [RecordedTrend],
+}
 
 struct LiveTrend {
     source: string,
     sample-count: string,
+    elapsed-span-value: string,
+    elapsed-span-unit: string,
     sample-singular: bool,
+    gap-count: string,
+    ends-in-gap: bool,
     minimum: string,
     maximum: string,
     latest: string,
@@ -60,11 +98,14 @@ struct EcuVinRow {
 export enum CustomPidInputStatus {
     none,
     name,
-    did,
+    identifier,
     data-length,
     formula,
     unit,
     source,
+    duplicate-name,
+    monitor-full,
+    unsupported,
 }
 
 export enum CustomPidDisplayStatus {
@@ -92,6 +133,29 @@ struct CustomPidResultRow {
     kind: CustomPidResultKind,
 }
 
+export enum CustomPidMonitorStatus {
+    waiting,
+    reading,
+    observed,
+    adapter-no-data,
+    no-ecu-reply,
+    failed,
+    disconnected,
+}
+
+struct CustomPidMonitorEntry {
+    name: string,
+    mode: int,
+    identifier: string,
+    status: CustomPidMonitorStatus,
+    age-present: bool,
+    age-value: string,
+    age-singular: bool,
+    can-remove: bool,
+    result-rows: [CustomPidResultRow],
+}
+
+export enum ImportPicker { none, preferences, recording, profiles }
 export enum ReportStatus { idle, choosing, saved, cancelled, expired, invalid, occupied, failed, unverified }
 
 export enum DtcResultKind {
@@ -367,6 +431,9 @@ export enum UiStatus {
     native-probe-unsupported-protocol,
     native-reading,
     native-read-complete,
+    native-frame-observed,
+    native-frame-incomplete,
+    native-frame-invalid-selection,
     native-adapter-identified,
     native-disconnecting,
     native-operation-failed,
@@ -534,6 +601,12 @@ export struct RecordedFrame {
     source: string,
     code: string,
 }
+export enum NativeFrameKind { not-requested, unsupported, missing, no-data, negative, support, identity, measurement }
+export struct NativeFrameRow {
+    kind: NativeFrameKind,
+    sample: RecordedFrame,
+}
+
 export enum ReplayKind { empty, no-data, measurement, negative, response-pending, scale-required }
 export struct ReplayRow {
     sample: RecordedFrame,
@@ -672,6 +745,19 @@ export component PreviewWindow inherits Window {
         : root.unit-status == UnitStatus.saved ? @tr("Units saved on this computer.")
         : "";
     callback save-units();
+    in property <ImportPicker> empty-import: ImportPicker.none;
+    out property <string> import-notice: root.empty-import == ImportPicker.none ? ""
+        : root.missing-selection(root.empty-import == ImportPicker.profiles);
+    public pure function import-title(picker: ImportPicker) -> string {
+        if picker == ImportPicker.preferences { return @tr("Open legacy preferences"); }
+        if picker == ImportPicker.recording { return @tr("Open a request recording"); }
+        if picker == ImportPicker.profiles { return @tr("Choose an OEM profile folder"); }
+        return "";
+    }
+    pure function missing-selection(folder: bool) -> string {
+        return (folder ? @tr("No folder selected.") : @tr("No file selected.")) + " "
+            + @tr("If the dialog did not open, check your system’s file chooser.");
+    }
     in property <bool> preferences-import-available: false;
     in property <bool> preferences-backup-available: false;
     in property <UiStatus> preferences-status-key: UiStatus.preferences-storage-unavailable;
@@ -859,6 +945,22 @@ export component PreviewWindow inherits Window {
     out property <string> recording-replay-pid-select-label: @tr("Select a recorded Mode 01 PID");
     in property <UiStatus> recording-replay-status-key: UiStatus.none;
     out property <string> recording-replay-status: recording-replay-status-text(root.recording-replay-status-key);
+    in property <RecordedHistory> recorded-history;
+    out property <string> recorded-history-range: root.recorded-history.first-entry == "" ? "" :
+        root.recorded-history.first-entry == root.recorded-history.last-entry
+            ? @tr("{} · Entry {}", root.recording-replay-response-pid, root.recorded-history.first-entry)
+            : @tr("{} · Responses shown: {} · Entries {}–{}", root.recording-replay-response-pid,
+                root.recorded-history.positions, root.recorded-history.first-entry, root.recorded-history.last-entry);
+    public pure function recorded-trend-heading(trend: RecordedTrend) -> string {
+        return @tr("{} · Measurements: {} · Gaps: {}", trend.source, trend.sample-count, trend.gaps);
+    }
+    public pure function recorded-trend-summary(trend: RecordedTrend) -> string {
+        return @tr("Minimum {} · Maximum {} · Last measurement {} {} at entry {}",
+            root.measurement-text(trend.minimum, root.language-index),
+            root.measurement-text(trend.maximum, root.language-index),
+            root.measurement-text(trend.latest, root.language-index),
+            root.unit-text(trend.unit), trend.latest-entry);
+    }
     in property <[ReplayRow]> recording-replay-rows: [];
     public pure function replay-row-text(row: ReplayRow) -> string {
         if row.kind == ReplayKind.empty { return @tr("Entry {} · Empty recorded response", row.sample.entry); }
@@ -891,7 +993,7 @@ export component PreviewWindow inherits Window {
     in-out property <bool> identify-after-connect: false;
     out property <string> vehicle-access-note: (root.identify-after-connect
         ? @tr("Vehicle identification starts automatically after connecting.")
-        : @tr("After connecting, start vehicle identification manually.")) + " " + @tr("Vehicle access requires Connect. No continuous polling, automatic retries, ECU writes or database writes.");
+        : @tr("After connecting, start vehicle identification manually.")) + " " + @tr("Vehicle access requires a connection. No continuous polling, automatic retries or ECU writes. Installing the local catalogue requires confirmation.");
     in property <ForgetStatus> forget-status: ForgetStatus.none;
     out property <string> capability-cache-status: root.forget-status == ForgetStatus.forgotten
         ? @tr("Remembered capabilities were forgotten")
@@ -1011,11 +1113,16 @@ export component PreviewWindow inherits Window {
     in property <string> dtc-reference-code;
     in property <string> dtc-reference-description;
     in property <string> dtc-reference-revision;
+    // The local catalogue is already in English. A PT-PT note supplements it.
+    private property <string> dtc-reference-note: root.dtc-lookup-status == DtcLookupStatus.found
+        && root.language-index == 1 ? DtcReferenceNotes.summary(root.dtc-reference-code) : "";
     out property <string> dtc-reference-text:
         root.dtc-lookup-status == DtcLookupStatus.invalid ? @tr("Enter one five-character DTC, for example P0300.")
         : root.dtc-lookup-status == DtcLookupStatus.context ? @tr("{} · Vehicle-specific information is required. No generic description was applied.", root.dtc-reference-code)
         : root.dtc-lookup-status == DtcLookupStatus.loading ? @tr("Checking the local catalogue for {}…", root.dtc-reference-code)
-        : root.dtc-lookup-status == DtcLookupStatus.found ? @tr("{} · Local reference in English · code-descriptions.sqlite · SHA-256 {}", root.dtc-reference-code, root.dtc-reference-revision)
+        : root.dtc-lookup-status == DtcLookupStatus.found
+            ? (root.dtc-reference-note == "" ? "" : @tr("Technical note · {}", root.dtc-reference-note) + "\n")
+                + @tr("{} · Local reference in English · code-descriptions.sqlite · SHA-256 {}", root.dtc-reference-code, root.dtc-reference-revision)
         : root.dtc-lookup-status == DtcLookupStatus.missing ? @tr("{} has no entry in this local catalogue.", root.dtc-reference-code)
         : root.dtc-lookup-status == DtcLookupStatus.unavailable ? @tr("The local DTC catalogue is unavailable.")
         : root.dtc-lookup-status == DtcLookupStatus.unverified ? @tr("The local DTC catalogue could not be verified. No description was displayed.")
@@ -1055,6 +1162,39 @@ export component PreviewWindow inherits Window {
     out property <string> native-dtc-row-zero: root.native-dtc-rows.length > 0 ? dtc-row-text(root.native-dtc-rows[0]) : "";
     out property <string> native-dtc-row-one: root.native-dtc-rows.length > 1 ? dtc-row-text(root.native-dtc-rows[1]) : "";
     out property <string> native-dtc-row-two: root.native-dtc-rows.length > 2 ? dtc-row-text(root.native-dtc-rows[2]) : "";
+    out property <bool> native-frame-panel-active: root.workbench-page == 2 && !root.demo-active;
+    in property <bool> frame-read-available: false;
+    in property <[string]> native-frame-names;
+    in-out property <int> native-frame-index: 0;
+    in property <[NativeFrameRow]> native-frame-rows;
+    in property <string> native-frame-age-value;
+    out property <string> frame-code-only-label: @tr("Stored DTC only");
+    out property <string> native-frame-age-description: root.native-frame-age-value == "" ? ""
+        : root.native-frame-age-value == "1" ? @tr("Query started {} second ago", root.native-frame-age-value)
+        : @tr("Query started {} seconds ago", root.native-frame-age-value);
+    callback read-frame();
+
+    pure function native-frame-value(row: NativeFrameRow) -> string {
+        if row.kind == NativeFrameKind.not-requested { return @tr("Not requested"); }
+        if row.kind == NativeFrameKind.unsupported { return @tr("PID not supported in Mode 02"); }
+        if row.kind == NativeFrameKind.missing { return @tr("No reply"); }
+        if row.kind == NativeFrameKind.no-data { return @tr("Adapter reported NO DATA"); }
+        if row.kind == NativeFrameKind.negative {
+            return row.sample.response == FrameResponse.pending ? @tr("Response pending (NRC 0x78)")
+                : @tr("Negative response NRC 0x{}", row.sample.nrc);
+        }
+        if row.kind == NativeFrameKind.support { return @tr("Mode 02 support map"); }
+        if row.kind == NativeFrameKind.identity {
+            return row.sample.code == "" ? @tr("No associated code") : @tr("Stored DTC {}", row.sample.code);
+        }
+        return capability-pid-name-text(row.sample.pid) + ": " + root.recorded-measurement(row.sample);
+    }
+
+    public pure function native-frame-row-text(row: NativeFrameRow) -> string {
+        let detail = @tr("{} · PID 0x{} · {}", root.source-text(row.sample.source), row.sample.requested-pid, root.native-frame-value(row));
+        return row.sample.payload == "" ? detail : @tr("{} · Raw bytes {}", detail, row.sample.payload);
+    }
+
     in property <ReadinessDisplayStatus> native-readiness-status-key: ReadinessDisplayStatus.none;
     in property <[ReadinessResultRow]> native-readiness-rows;
     in property <bool> native-readiness-age-present: false;
@@ -1101,6 +1241,29 @@ export component PreviewWindow inherits Window {
     public pure function vin-unsupported-text(source: string) -> string {
         return @tr("{} did not report support for both 0901 and 0902.", root.source-text(source));
     }
+    in-out property <CatalogueStatus> catalogue-status;
+    in-out property <[CatalogueRow]> catalogue-rows;
+    in-out property <int> catalogue-section;
+    in-out property <bool> catalogue-original;
+    in-out property <string> catalogue-identity;
+    in-out property <string> catalogue-bytes;
+    in property <bool> visual-evidence-catalogue;
+    out property <bool> catalogue-panel-fits: vehicle-scroll.content-width <= vehicle-scroll.visible-width;
+    public function show-catalogue-evidence() {
+        if (root.visual-evidence-catalogue) {
+            vehicle-scroll.content-y = min(0px, vehicle-scroll.visible-height - vehicle-scroll.content-height);
+        }
+    }
+    out property <string> catalogue-message: catalogue.message;
+    callback lookup-catalogue();
+    callback install-catalogue();
+    callback cancel-catalogue();
+    public pure function catalogue-value(row: CatalogueRow) -> string {
+        return catalogue.value-text(row);
+    }
+    public pure function catalogue-field(field: CatalogueAttribute) -> string {
+        return catalogue.field-name(field);
+    }
     in-out property <string> offline-vin-input;
     in-out property <OfflineVinResult> offline-vin-result;
     pure callback inspect-offline-vin(string) -> OfflineVinResult;
@@ -1128,7 +1291,8 @@ export component PreviewWindow inherits Window {
         return "";
     }
     in-out property <string> custom-pid-name: "";
-    in-out property <string> custom-pid-did: "";
+    in-out property <int> custom-pid-mode-index: 0;
+    in-out property <string> custom-pid-identifier: "";
     in-out property <string> custom-pid-data-length: "1";
     in-out property <string> custom-pid-formula: "";
     in-out property <int> custom-pid-unit-index: 0;
@@ -1136,17 +1300,26 @@ export component PreviewWindow inherits Window {
     in property <CustomPidInputStatus> custom-pid-input-status-key: CustomPidInputStatus.none;
     out property <string> custom-pid-input-status: custom-pid-input-status-text(root.custom-pid-input-status-key);
     in property <bool> custom-pid-read-available: false;
+    in property <bool> custom-pid-monitor-add-available: true;
+    in property <bool> custom-pid-monitor-start-available: false;
+    in property <bool> custom-pid-monitor-running: false;
+    in property <bool> custom-pid-monitor-pending: false;
+    in property <[CustomPidMonitorEntry]> custom-pid-monitor-entries;
+    out property <int> custom-pid-monitor-count: root.custom-pid-monitor-entries.length;
     in property <CustomPidDisplayStatus> custom-pid-display-status-key: CustomPidDisplayStatus.none;
     out property <string> custom-pid-display-status: custom-pid-display-status-text(root.custom-pid-display-status-key);
     in property <bool> custom-pid-result-present: false;
+    in property <int> custom-pid-result-mode: 22;
     in property <string> custom-pid-result-name: "";
-    in property <string> custom-pid-result-did: "";
+    in property <string> custom-pid-result-identifier: "";
     in property <string> custom-pid-result-source: "";
     in property <string> custom-pid-result-formula: "";
     in property <string> custom-pid-result-data-length: "";
     in property <[CustomPidResultRow]> custom-pid-result-rows;
     out property <int> custom-pid-result-row-count: root.custom-pid-result-rows.length;
-    out property <string> custom-pid-result-heading: @tr("User-defined: {} (Mode 22 DID {})", root.custom-pid-result-name, root.custom-pid-result-did);
+    out property <string> custom-pid-result-heading: root.custom-pid-result-mode == 1
+        ? @tr("User-defined: {} (Mode 01 PID {})", root.custom-pid-result-name, root.custom-pid-result-identifier)
+        : @tr("User-defined: {} (Mode 22 DID {})", root.custom-pid-result-name, root.custom-pid-result-identifier);
     out property <string> custom-pid-result-provenance: @tr("Source: {}", root.custom-pid-result-source);
     out property <string> custom-pid-result-definition: @tr("Formula: {}; data bytes: {}", root.custom-pid-result-formula, root.custom-pid-result-data-length);
     in property <bool> custom-pid-age-present: false;
@@ -1406,8 +1579,10 @@ export component PreviewWindow inherits Window {
         if (status == CustomPidInputStatus.name) {
             return @tr("Enter a name of at most 64 characters.");
         }
-        if (status == CustomPidInputStatus.did) {
-            return @tr("DID must be exactly four hexadecimal digits.");
+        if (status == CustomPidInputStatus.identifier) {
+            return root.custom-pid-mode-index == 1
+                ? @tr("Mode 01 PID must be exactly two hexadecimal digits.")
+                : @tr("Mode 22 DID must be exactly four hexadecimal digits.");
         }
         if (status == CustomPidInputStatus.data-length) {
             return @tr("Data byte count must be between 1 and 5.");
@@ -1421,6 +1596,15 @@ export component PreviewWindow inherits Window {
         if (status == CustomPidInputStatus.source) {
             return @tr("Enter the source or reference for this definition.");
         }
+        if (status == CustomPidInputStatus.duplicate-name) {
+            return @tr("A definition with this name is already monitored.");
+        }
+        if (status == CustomPidInputStatus.monitor-full) {
+            return @tr("The temporary monitor already contains 32 definitions.");
+        }
+        if (status == CustomPidInputStatus.unsupported) {
+            return @tr("This definition is not ready. Mode 01 requires this session's inventory to report PID support; Mode 22 requires a current classic CAN probe.");
+        }
         return "";
     }
 
@@ -1433,6 +1617,31 @@ export component PreviewWindow inherits Window {
         }
         if (status == CustomPidDisplayStatus.no-ecu-reply) {
             return @tr("No ECU replied");
+        }
+        return "";
+    }
+
+    pure function custom-pid-monitor-status-text(status: CustomPidMonitorStatus) -> string {
+        if (status == CustomPidMonitorStatus.waiting) {
+            return @tr("Waiting for monitoring to start");
+        }
+        if (status == CustomPidMonitorStatus.reading) {
+            return @tr("Custom PID request in progress; the displayed result is from the last observation");
+        }
+        if (status == CustomPidMonitorStatus.observed) {
+            return @tr("ECU responses observed");
+        }
+        if (status == CustomPidMonitorStatus.adapter-no-data) {
+            return @tr("Adapter returned no data");
+        }
+        if (status == CustomPidMonitorStatus.no-ecu-reply) {
+            return @tr("No ECU replied");
+        }
+        if (status == CustomPidMonitorStatus.failed) {
+            return @tr("The latest read failed; any earlier result is stale");
+        }
+        if (status == CustomPidMonitorStatus.disconnected) {
+            return @tr("Session ended; start monitoring again after reconnecting");
         }
         return "";
     }
@@ -1609,8 +1818,24 @@ export component PreviewWindow inherits Window {
         return @tr("{} seconds ago", trend.age-seconds);
     }
 
+    public pure function live-trend-time-text(trend: LiveTrend) -> string {
+        if (trend.sample-singular) {
+            return @tr("Single observed sample; no time axis.");
+        }
+        return @tr("Samples are in read order; elapsed span from oldest to newest: {} {}.", root.measurement-text(trend.elapsed-span-value, root.language-index), trend.elapsed-span-unit);
+    }
+
     pure function chart-range(trend: LiveTrend) -> string {
         return @tr("Observed range: {} to {} {}", root.measurement-text(trend.minimum, root.language-index), root.measurement-text(trend.maximum, root.language-index), root.unit-text(trend.unit));
+    }
+
+    public pure function live-gap-text(trend: LiveTrend) -> string {
+        if (trend.gap-count == "" || trend.gap-count == "0") { return ""; }
+        let gaps = @tr("Gaps: {}. Each represents one or more requests without a measurement from this ECU.", trend.gap-count);
+        if (trend.ends-in-gap) {
+            return gaps + " " + @tr("No measurement from this ECU on the latest request.");
+        }
+        return gaps;
     }
 
     pure function live-trend-summary(trend: LiveTrend) -> string {
@@ -1621,7 +1846,8 @@ export component PreviewWindow inherits Window {
     }
 
     pure function core-status-text(status: UiStatus) -> string {
-        if (status == UiStatus.core-disconnected) {
+        // The startup probe belongs to a different OBD instance from the adapter session.
+        if (status == UiStatus.core-disconnected && !root.native-active) {
             return @tr("Core: initialized, disconnected");
         }
         if (status == UiStatus.core-unexpected-connected) {
@@ -1987,7 +2213,7 @@ export component PreviewWindow inherits Window {
             return @tr("{} returned service {}; expected {}. Response rejected.", source, code, expected);
         }
         if (status == UiStatus.native-custom-pid-pending) {
-            return @tr("{} reported a pending Mode 22 response (NRC 0x78). No final reply was received.", source);
+            return @tr("{} reported a pending custom PID response (NRC 0x78). No final reply was received.", source);
         }
         if (status == UiStatus.native-vin-unavailable) {
             return root.vin-outcome;
@@ -2059,7 +2285,7 @@ export component PreviewWindow inherits Window {
             return @tr("Checking the PID blocks advertised by each ECU…");
         }
         if (status == UiStatus.native-inventory-complete) {
-            return @tr("PID inventory collected. Probe again before reading a value.");
+            return @tr("PID inventory collected. It can authorize supported custom Mode 01 reads. Run another probe for other reads.");
         }
         if (status == UiStatus.native-inventory-invalid-range) {
             return @tr("PID block {} was incomplete or invalid. The inventory was discarded.", code);
@@ -2078,6 +2304,15 @@ export component PreviewWindow inherits Window {
         }
         if (status == UiStatus.native-adapter-identified) {
             return @tr("Adapter identification received. Run 0100 before reading vehicle data.");
+        }
+        if (status == UiStatus.native-frame-observed) {
+            return @tr("Frame 00 replies received. Run 0100 before another read.");
+        }
+        if (status == UiStatus.native-frame-incomplete) {
+            return @tr("Frame 00 incomplete or unavailable. Check the results for each ECU and run 0100 before another read.");
+        }
+        if (status == UiStatus.native-frame-invalid-selection) {
+            return @tr("Select a valid option for frame 00.");
         }
         if (status == UiStatus.native-read-complete) {
             return @tr("Response observed; probe again before another read. This is not a complete vehicle health report");
@@ -2278,6 +2513,49 @@ export component PreviewWindow inherits Window {
     callback select-inventory-range(int);
     callback select-live-pid(int);
     callback read-live(int);
+    callback control-capture(CaptureAction);
+    in property <CapturePhase> capture-phase: CapturePhase.idle;
+    in property <int> capture-count;
+    in property <int> capture-bytes;
+    in property <bool> capture-start-available;
+    in property <ReportStatus> capture-save-status: ReportStatus.idle;
+    in property <bool> capture-exit-notice;
+    in property <bool> capture-denied;
+    in-out property <bool> capture-consent;
+    in-out property <bool> capture-confirm-discard;
+    private property <bool> capture-visible: root.native-active
+        || root.capture-phase != CapturePhase.idle
+        || root.capture-save-status != ReportStatus.idle
+        || root.capture-denied;
+    private property <bool> exporting: root.report-status == ReportStatus.choosing
+        || root.capture-save-status == ReportStatus.choosing;
+    out property <string> capture-picker-title: @tr("Save a request recording");
+    out property <string> capture-heading: root.capture-phase == CapturePhase.recording
+        ? @tr("Recording · {} · Ctrl+6", root.capture-count)
+        : root.capture-phase == CapturePhase.interrupted ? @tr("Recording interrupted · Ctrl+6")
+        : root.capture-phase == CapturePhase.limit-reached ? @tr("Recording limit reached · Ctrl+6")
+        : root.capture-count > 0 ? @tr("Unsaved recording · Ctrl+6") : @tr("Record requests…");
+    out property <string> capture-warning: root.capture-exit-notice
+        ? @tr("Save or discard this recording before closing the application.")
+        : root.capture-denied ? @tr("Recording action unavailable. Check the connection and the confirmation.") : "";
+    out property <string> capture-summary: {
+        if root.capture-phase == CapturePhase.idle { return ""; }
+        let state = root.capture-phase == CapturePhase.recording ? @tr("Recording in memory")
+            : root.capture-phase == CapturePhase.interrupted ? @tr("Recording interrupted")
+            : root.capture-phase == CapturePhase.limit-reached ? @tr("Recording limit reached")
+            : @tr("Recording stopped");
+        return @tr("{} · Complete exchanges {} · {} bytes", state, root.capture-count, root.capture-bytes);
+    }
+    out property <string> capture-feedback: {
+        if root.capture-save-status == ReportStatus.choosing { return @tr("Choose a new .jsonl file within five minutes. Existing files are preserved."); }
+        if root.capture-save-status == ReportStatus.saved { return @tr("Recording saved as JSON Lines. The copy in memory was cleared."); }
+        if root.capture-save-status == ReportStatus.expired { return @tr("This recording is unavailable or the five-minute limit expired. No file was saved."); }
+        if root.capture-save-status == ReportStatus.invalid { return @tr("Choose a local file ending in .jsonl."); }
+        return root.report-status-text(root.capture-save-status);
+    }
+    public function show-session-recording() {
+        root.select-workbench-page(6);
+    }
     callback export-report(bool);
     in property <bool> dtc-export-available;
     in property <bool> readiness-export-available;
@@ -2289,7 +2567,7 @@ export component PreviewWindow inherits Window {
     pure function report-status-text(status: ReportStatus) -> string {
         if status == ReportStatus.choosing { return @tr("Choose a new JSON file within five minutes. Existing files are preserved."); }
         if status == ReportStatus.saved { return @tr("JSON file saved."); }
-        if status == ReportStatus.cancelled { return @tr("No file selected."); }
+        if status == ReportStatus.cancelled { return root.missing-selection(false); }
         if status == ReportStatus.expired { return @tr("The reading is unavailable or the five-minute limit expired. No file was saved."); }
         if status == ReportStatus.invalid { return @tr("Choose a local file ending in .json."); }
         if status == ReportStatus.occupied { return @tr("This file already exists. Choose another name."); }
@@ -2300,7 +2578,11 @@ export component PreviewWindow inherits Window {
     callback read-dtcs(int);
     callback read-readiness();
     callback read-vin();
-    callback read-custom-pid(string, string, string, string, int, string);
+    callback read-custom-pid(string, int, string, string, string, int, string);
+    callback add-custom-pid-to-monitor(string, int, string, string, string, int, string);
+    callback start-custom-pid-monitor();
+    callback stop-custom-pid-monitor();
+    callback remove-custom-pid-from-monitor(string);
     callback disconnect-adapter();
     callback cancel-operation();
     callback scan-ports();
@@ -2321,6 +2603,36 @@ export component PreviewWindow inherits Window {
     private property <bool> workbench-connection-open: true;
     private property <bool> workbench-navigation-open: true;
     private property <bool> visual-evidence-chart: false;
+    out property <bool> live-chart-fits: live-scroll.content-width <= live-scroll.visible-width
+        && live-charts.y + live-scroll.content-y >= -1px
+        && live-charts.y + live-scroll.content-y + live-charts.height <= live-scroll.visible-height + 1px;
+    public function show-live-chart-evidence() {
+        if root.visual-evidence-chart && root.workbench-page == 1 && !root.live-chart-fits {
+            live-scroll.content-y = min(0px, max(live-scroll.visible-height - live-scroll.content-height, -live-charts.y));
+        }
+    }
+
+    out property <bool> recorded-chart-fits: recordings-scroll.content-width <= recordings-scroll.visible-width
+        && recorded-charts.y + recordings-scroll.content-y >= -1px
+        && recorded-charts.y + recordings-scroll.content-y + recorded-charts.height <= recordings-scroll.visible-height + 1px;
+    public function show-recorded-chart-evidence() {
+        if root.visual-evidence-chart && root.workbench-page == 5 {
+            recordings-scroll.content-y = min(0px, max(recordings-scroll.visible-height - recordings-scroll.content-height, -recorded-charts.y));
+        }
+    }
+
+    in property <bool> visual-evidence-capture;
+    out property <bool> capture-panel-fits: settings-scroll.content-width <= settings-scroll.visible-width;
+    in property <bool> visual-evidence-frame;
+    out property <bool> frame-results-fit: diagnostics-scroll.content-width <= diagnostics-scroll.visible-width
+        && frame-results.y + diagnostics-scroll.content-y >= -1px
+        && frame-results.y + diagnostics-scroll.content-y + frame-results.height <= diagnostics-scroll.visible-height + 1px;
+    public function show-frame-evidence() {
+        if root.visual-evidence-frame && root.workbench-page == 2 {
+            diagnostics-scroll.content-y = min(0px, max(diagnostics-scroll.visible-height - diagnostics-scroll.content-height, -frame-results.y));
+        }
+    }
+
     in property <bool> visual-evidence-import: false;
     out property <bool> imported-panel-fits: connection-scroll.content-width <= connection-scroll.visible-width;
     public function show-imported-settings-evidence() {
@@ -2336,10 +2648,13 @@ export component PreviewWindow inherits Window {
             root.workbench-navigation-open = true;
             if page != root.workbench-page {
                 root.restore-preferences-confirmed = false;
+                root.capture-consent = false;
+                root.capture-confirm-discard = false;
                 root.console-code = "";
                 root.console-gate = ConsoleGate.idle;
             }
             root.workbench-page = page;
+            if page == 6 && root.capture-visible { settings-scroll.content-y = 0px; }
             if (page == 1) { nav-live.focus(); }
             else if (page == 2) { nav-diagnostics.focus(); }
             else if (page == 3) { nav-vehicle.focus(); }
@@ -2363,7 +2678,7 @@ export component PreviewWindow inherits Window {
     }
     private property <brush> workbench-status-color:
         (root.native-status-key == UiStatus.native-inventory-invalid-range || root.native-status-key == UiStatus.native-inventory-protocol-changed || root.native-status-key == UiStatus.native-operation-failed || root.native-status-key == UiStatus.native-worker-unavailable || root.native-status-key == UiStatus.native-adapter-reset || root.native-status-key == UiStatus.native-adapter-buffer-full || root.native-status-key == UiStatus.native-adapter-bus-error || root.native-status-key == UiStatus.native-adapter-can-error || root.native-status-key == UiStatus.native-adapter-data-error || root.native-status-key == UiStatus.native-adapter-rx-error || root.native-status-key == UiStatus.native-adapter-feedback-error || root.native-status-key == UiStatus.native-adapter-stopped) ? WorkbenchTheme.error
-        : (root.demo-active || (root.native-status-key == UiStatus.native-connecting || root.native-status-key == UiStatus.native-probing || root.native-status-key == UiStatus.native-inventory-reading || root.native-status-key == UiStatus.native-reading || root.native-status-key == UiStatus.native-disconnecting || root.native-status-key == UiStatus.native-cancelling || root.native-status-key == UiStatus.native-waiting-for-shutdown || root.native-status-key == UiStatus.native-shutdown-retrying || root.cleanup-phase == CleanupPhase.stopping || root.native-status-key == UiStatus.native-adapter-bus-busy)) ? WorkbenchTheme.warning
+        : (root.demo-active || (root.native-status-key == UiStatus.native-connecting || root.native-status-key == UiStatus.native-probing || root.native-status-key == UiStatus.native-inventory-reading || root.native-status-key == UiStatus.native-reading || root.native-status-key == UiStatus.native-frame-incomplete || root.native-status-key == UiStatus.native-frame-invalid-selection || root.native-status-key == UiStatus.native-disconnecting || root.native-status-key == UiStatus.native-cancelling || root.native-status-key == UiStatus.native-waiting-for-shutdown || root.native-status-key == UiStatus.native-shutdown-retrying || root.cleanup-phase == CleanupPhase.stopping || root.native-status-key == UiStatus.native-adapter-bus-busy)) ? WorkbenchTheme.warning
         : (root.native-status-key == UiStatus.native-probe-complete || root.native-status-key == UiStatus.native-inventory-complete || root.native-status-key == UiStatus.native-read-complete) ? WorkbenchTheme.observed
         : WorkbenchTheme.foreground;
     background: WorkbenchTheme.surface;
@@ -2380,7 +2695,14 @@ export component PreviewWindow inherits Window {
                 padding: 8px;
                 spacing: 10px;
                 Text { text: "OBDium"; color: WorkbenchTheme.header-text; font-size: 21px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
-                Text { text: root.demo-active || root.visual-evidence-chart || root.visual-evidence-import ? root.synthetic-preview-heading : @tr("Diagnostic workspace"); color: WorkbenchTheme.header-secondary; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 2; }
+                Text { text: root.demo-active || root.visual-evidence-chart || root.visual-evidence-import || root.visual-evidence-catalogue || root.visual-evidence-frame || root.visual-evidence-capture ? root.synthetic-preview-heading : @tr("Diagnostic workspace"); color: WorkbenchTheme.header-secondary; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 2; }
+                if root.capture-visible : Button {
+                    preferred-height: WorkbenchTheme.toolbar-height;
+                    text: root.capture-heading;
+                    accessible-role: button;
+                    accessible-label: self.text;
+                    clicked => { root.show-session-recording(); }
+                }
             }
         }
         Rectangle {
@@ -2408,9 +2730,12 @@ export component PreviewWindow inherits Window {
                         text: root.workbench-navigation-open ? @tr("Hide navigation") : @tr("Show navigation");
                         accessible-role: button;
                         accessible-label: self.text;
+                        accessible-enabled: self.enabled;
                         accessible-expandable: true;
                         accessible-expanded: root.workbench-navigation-open;
-                        clicked => {
+                        accessible-action-expand => { self.toggle-panel(); }
+                        clicked => { self.toggle-panel(); }
+                        function toggle-panel() {
                             root.workbench-navigation-open = !root.workbench-navigation-open;
                             navigation-toggle.focus();
                         }
@@ -2420,9 +2745,12 @@ export component PreviewWindow inherits Window {
                         text: root.workbench-connection-open ? @tr("Hide connection panel") : @tr("Show connection panel");
                         accessible-role: button;
                         accessible-label: self.text;
+                        accessible-enabled: self.enabled;
                         accessible-expandable: true;
                         accessible-expanded: root.workbench-connection-open;
-                        clicked => {
+                        accessible-action-expand => { self.toggle-panel(); }
+                        clicked => { self.toggle-panel(); }
+                        function toggle-panel() {
                             root.workbench-connection-open = !root.workbench-connection-open;
                             connection-toggle.focus();
                         }
@@ -2583,13 +2911,14 @@ export component PreviewWindow inherits Window {
                             font-size: 14px;
                             wrap: word-wrap;
                         }
-                        Text {
-                            visible: root.demo-active || !root.native-active;
+                        if root.demo-active || !root.native-active : Text {
                             text: root.demo-active ? @tr("SYNTHETIC DEMO — no vehicle connected") : @tr("DISCONNECTED — no vehicle connected");
                             wrap: word-wrap;
                         }
-                        Text {
+                        if root.core-status != "" : Text {
                             text: root.core-status;
+                            accessible-role: text;
+                            accessible-label: self.text;
                             wrap: word-wrap;
                         }
                         Button {
@@ -2713,7 +3042,7 @@ export component PreviewWindow inherits Window {
                 accessible-role: main;
                 accessible-label: @tr("Main content");
                 accessible-id: "workbench-main";
-                ScrollView {
+                live-scroll := ScrollView {
                     visible: root.workbench-page == 1;
                     x: 0px;
                     y: 0px;
@@ -2816,6 +3145,11 @@ export component PreviewWindow inherits Window {
                                 text: root.live-chart-conversion-warning;
                                 error: true;
                             }
+                        }
+                        live-charts := VerticalLayout {
+                            visible: (root.native-active || root.visual-evidence-chart) && root.live-trends.length > 0;
+                            alignment: start;
+                            spacing: 8px;
                             for trend in root.live-trends: WorkbenchResultCard {
                                 Text {
                                     text: root.source-text(trend.source);
@@ -2834,12 +3168,14 @@ export component PreviewWindow inherits Window {
                                     wrap: word-wrap;
                                 }
                                 WorkbenchChart {
+                                    compact: root.height < 640px;
                                     commands: trend.commands;
                                     tick-top: root.measurement-text(trend.tick-top, root.language-index);
                                     tick-middle: root.measurement-text(trend.tick-middle, root.language-index);
                                     tick-bottom: root.measurement-text(trend.tick-bottom, root.language-index);
                                 }
                                 if !trend.sample-singular : HorizontalBox {
+                                    padding: 0px;
                                     Text { text: @tr("Oldest"); }
                                     Text {
                                         text: @tr("Newest");
@@ -2847,18 +3183,28 @@ export component PreviewWindow inherits Window {
                                     }
                                 }
                                 Text {
-                                    text: trend.sample-singular ? @tr("Single observed sample; no time axis.") : @tr("Samples in read order (not elapsed time).");
+                                    text: root.live-trend-time-text(trend);
                                     wrap: word-wrap;
+                                    accessible-role: text;
+                                    accessible-label: self.text;
+                                }
+                                if root.live-gap-text(trend) != "" : Text {
+                                    text: root.live-gap-text(trend);
+                                    wrap: word-wrap;
+                                    accessible-role: text;
+                                    accessible-label: self.text;
                                 }
                                 Text {
                                     text: root.live-trend-summary(trend);
                                     wrap: word-wrap;
+                                    accessible-role: text;
+                                    accessible-label: self.text;
                                 }
                             }
                         }
                     }
                 }
-                ScrollView {
+                diagnostics-scroll := ScrollView {
                     visible: root.workbench-page == 2;
                     x: 0px;
                     y: 0px;
@@ -2914,7 +3260,7 @@ export component PreviewWindow inherits Window {
                         Button {
                             preferred-height: WorkbenchTheme.control-height;
                             text: @tr("Export DTCs to JSON");
-                            enabled: root.workbench-page == 2 && root.dtc-export-available && root.report-status != ReportStatus.choosing;
+                            enabled: root.workbench-page == 2 && root.dtc-export-available && !root.exporting;
                             accessible-role: button;
                             accessible-label: self.text;
                             clicked => { root.export-report(false); }
@@ -2998,7 +3344,7 @@ export component PreviewWindow inherits Window {
                         Button {
                             preferred-height: WorkbenchTheme.control-height;
                             text: @tr("Export readiness to JSON");
-                            enabled: root.workbench-page == 2 && root.readiness-export-available && root.report-status != ReportStatus.choosing;
+                            enabled: root.workbench-page == 2 && root.readiness-export-available && !root.exporting;
                             accessible-role: button;
                             accessible-label: self.text;
                             clicked => { root.export-report(true); }
@@ -3031,12 +3377,67 @@ export component PreviewWindow inherits Window {
                             }
                         }
                         Rectangle { height: 1px; background: WorkbenchTheme.border; }
-                        WorkbenchHeading { text: @tr("User-defined Mode 22 PID — unverified"); }
+                        WorkbenchHeading { text: @tr("Freeze frame 00 (Mode 02)"); }
+                        Text {
+                            text: @tr("Run 0100 on classic CAN first. A single query checks Mode 02 support, then requests the stored DTC and, if available, one measurement.");
+                            color: WorkbenchTheme.foreground;
+                            wrap: word-wrap;
+                        }
+                        WorkbenchFormField {
+                            label: @tr("Historical data");
+                            ComboBox {
+                                preferred-height: WorkbenchTheme.control-height;
+                                model: root.native-frame-names;
+                                current-index <=> root.native-frame-index;
+                                enabled: root.native-frame-panel-active && root.frame-read-available;
+                                accessible-label: @tr("Historical data");
+                            }
+                        }
+                        Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("Read frame 00 once");
+                            enabled: root.native-frame-panel-active && root.frame-read-available
+                                && root.native-frame-index >= 0 && root.native-frame-index < root.native-frame-names.length;
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.read-frame(); }
+                        }
+                        frame-results := VerticalLayout {
+                            if root.native-frame-rows.length > 0 : WorkbenchResultCard {
+                                Text {
+                                    text: @tr("Frame 00 · Historical data by ECU");
+                                    color: WorkbenchTheme.foreground;
+                                    font-weight: 600;
+                                    wrap: word-wrap;
+                                }
+                                Text {
+                                    text: @tr("The capture time is unknown. Separate replies may refer to different events. The PID and frame identify the request.");
+                                    color: WorkbenchTheme.foreground;
+                                    wrap: word-wrap;
+                                }
+                                if root.native-frame-age-value != "" : Text {
+                                    text: root.native-frame-age-description;
+                                    color: WorkbenchTheme.foreground;
+                                    wrap: word-wrap;
+                                }
+                                for row in root.native-frame-rows : Text {
+                                    text: root.native-frame-row-text(row);
+                                    font-weight: row.kind == NativeFrameKind.support ? 600 : 400;
+                                    color: row.kind == NativeFrameKind.negative || row.kind == NativeFrameKind.missing
+                                        || row.kind == NativeFrameKind.no-data ? WorkbenchTheme.warning : WorkbenchTheme.foreground;
+                                    wrap: word-wrap;
+                                    accessible-role: text;
+                                    accessible-label: self.text;
+                                }
+                            }
+                        }
+                        Rectangle { height: 1px; background: WorkbenchTheme.border; }
+                        WorkbenchHeading { text: @tr("User-defined PID — source and scaling are unverified"); }
                         WorkbenchAlert {
-                            text: @tr("A single read is sent only after you press the button. The app does not verify OEM support or the definition source.");
+                            text: @tr("A single read is sent only after you press the button. The app does not verify that the source and formula describe this vehicle's data.");
                         }
                         Text {
-                            text: @tr("Definitions are used only for this read and are not saved.");
+                            text: @tr("Definitions and results stay in memory for this session; nothing is saved.");
                             color: WorkbenchTheme.foreground;
                             wrap: word-wrap;
                         }
@@ -3054,12 +3455,26 @@ export component PreviewWindow inherits Window {
                                 }
                             }
                             WorkbenchFormField {
-                                label: @tr("DID (four hex digits)");
+                                label: @tr("Mode");
+                                ComboBox {
+                                    preferred-height: WorkbenchTheme.control-height;
+                                    model: [@tr("Mode 22"), @tr("Mode 01")];
+                                    current-index <=> root.custom-pid-mode-index;
+                                    accessible-role: combobox;
+                                    accessible-label: @tr("Custom PID service mode");
+                                }
+                            }
+                            WorkbenchFormField {
+                                label: root.custom-pid-mode-index == 1
+                                    ? @tr("PID (two hex digits)")
+                                    : @tr("DID (four hex digits)");
                                 LineEdit {
                                     preferred-height: WorkbenchTheme.control-height;
-                                    text <=> root.custom-pid-did;
+                                    text <=> root.custom-pid-identifier;
                                     accessible-role: text-input;
-                                    accessible-label: @tr("Mode 22 data identifier");
+                                    accessible-label: root.custom-pid-mode-index == 1
+                                        ? @tr("Mode 01 parameter identifier")
+                                        : @tr("Mode 22 data identifier");
                                 }
                             }
                             WorkbenchFormField {
@@ -3115,12 +3530,90 @@ export component PreviewWindow inherits Window {
                             clicked => {
                                 root.read-custom-pid(
                                     root.custom-pid-name,
-                                    root.custom-pid-did,
+                                    root.custom-pid-mode-index,
+                                    root.custom-pid-identifier,
                                     root.custom-pid-data-length,
                                     root.custom-pid-formula,
                                     root.custom-pid-unit-index,
                                     root.custom-pid-source
                                 );
+                            }
+                        }
+                        Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("Add to temporary monitor");
+                            enabled: (root.workbench-page == 2) && root.custom-pid-monitor-add-available;
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => {
+                                root.add-custom-pid-to-monitor(
+                                    root.custom-pid-name,
+                                    root.custom-pid-mode-index,
+                                    root.custom-pid-identifier,
+                                    root.custom-pid-data-length,
+                                    root.custom-pid-formula,
+                                    root.custom-pid-unit-index,
+                                    root.custom-pid-source
+                                );
+                            }
+                        }
+                        Text {
+                            text: @tr("Mode 01 reads require a completed inventory that reports the selected PID as supported. Mode 22 reads use the current classic CAN probe.");
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: @tr("The temporary monitor holds up to 32 definitions. It rotates one Mode 01 or Mode 22 request at a time, at least one second apart. Starting it sends requests automatically until you stop or disconnect. Stopping prevents new requests; one already in progress may still finish. Definitions are not saved, and their meaning and scaling are not verified.");
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: @tr("Tracked definitions: {} of 32", root.custom-pid-monitor-count);
+                            wrap: word-wrap;
+                        }
+                        if !root.custom-pid-monitor-running : Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("Start temporary monitoring");
+                            primary: true;
+                            enabled: (root.workbench-page == 2) && root.custom-pid-monitor-start-available;
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.start-custom-pid-monitor(); }
+                        }
+                        if root.custom-pid-monitor-running : Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: root.custom-pid-monitor-pending ? @tr("Stop after current request") : @tr("Stop temporary monitoring");
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.stop-custom-pid-monitor(); }
+                        }
+                        for entry in root.custom-pid-monitor-entries : WorkbenchResultCard {
+                            Text {
+                                text: entry.mode == 1
+                                    ? @tr("User-defined: {} (Mode 01 PID {})", entry.name, entry.identifier)
+                                    : @tr("User-defined: {} (Mode 22 DID {})", entry.name, entry.identifier);
+                                font-size: 16px;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: root.custom-pid-monitor-status-text(entry.status);
+                                color: entry.status == CustomPidMonitorStatus.observed ? WorkbenchTheme.foreground : WorkbenchTheme.warning;
+                                wrap: word-wrap;
+                            }
+                            for row in entry.result-rows : Text {
+                                text: root.custom-pid-result-row-text(row);
+                                color: row.kind == CustomPidResultKind.value ? WorkbenchTheme.foreground : WorkbenchTheme.warning;
+                                wrap: word-wrap;
+                            }
+                            if entry.age-present : Text {
+                                text: root.response-age-text(entry.age-present, entry.age-value, entry.age-singular);
+                                wrap: word-wrap;
+                            }
+                            Button {
+                                preferred-height: WorkbenchTheme.control-height;
+                                text: @tr("Remove from monitor");
+                                enabled: entry.can-remove;
+                                accessible-role: button;
+                                accessible-label: @tr("Remove {} from monitor", entry.name);
+                                clicked => { root.remove-custom-pid-from-monitor(entry.name); }
                             }
                         }
                         if root.custom-pid-input-status-key != CustomPidInputStatus.none : WorkbenchAlert {
@@ -3152,7 +3645,7 @@ export component PreviewWindow inherits Window {
                         }
                     }
                 }
-                ScrollView {
+                vehicle-scroll := ScrollView {
                     visible: root.workbench-page == 3;
                     x: 0px;
                     y: 0px;
@@ -3383,6 +3876,21 @@ export component PreviewWindow inherits Window {
                                 accessible-live-region: polite;
                             }
                         }
+                        catalogue := VehicleCatalogue {
+                            active: root.workbench-page == 3;
+                            has-input: root.offline-vin-input != "";
+                            identity: root.catalogue-identity;
+                            bytes: root.catalogue-bytes;
+                            status: root.catalogue-status;
+                            rows: root.catalogue-rows;
+                            section <=> root.catalogue-section;
+                            original <=> root.catalogue-original;
+                            synthetic: root.visual-evidence-catalogue;
+                            format-number(text) => { return root.measurement-text(text, root.language-index); }
+                            lookup => { root.lookup-catalogue(); }
+                            confirm => { root.install-catalogue(); }
+                            cancel => { root.cancel-catalogue(); }
+                        }
                     }
                 }
                 ScrollView {
@@ -3494,7 +4002,7 @@ export component PreviewWindow inherits Window {
                         }
                     }
                 }
-                ScrollView {
+                recordings-scroll := ScrollView {
                     visible: root.workbench-page == 5;
                     x: 0px;
                     y: 0px;
@@ -3520,6 +4028,11 @@ export component PreviewWindow inherits Window {
                             accessible-role: button;
                             accessible-label: self.text;
                             clicked => { root.import-recording(); }
+                        }
+                        if root.empty-import == ImportPicker.recording : WorkbenchAlert {
+                            text: root.import-notice;
+                            accessible-role: text;
+                            accessible-label: self.text;
                         }
                         if root.recording-summary-present : Button {
                             preferred-height: WorkbenchTheme.control-height;
@@ -3617,6 +4130,78 @@ export component PreviewWindow inherits Window {
                                 spacing: 3px;
                                 Text { text: @tr("Recorded response for") + ": " + root.recording-replay-response-pid; }
                                 for row in root.recording-replay-rows : Text { text: root.replay-row-text(row); wrap: word-wrap; accessible-role: text; accessible-label: self.text; }
+                            }
+                            if root.recorded-history.anonymous : WorkbenchAlert {
+                                text: @tr("Measurements without a CAN address appear only in the response text.");
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            if root.recorded-history.too-many-sources : WorkbenchAlert {
+                                text: @tr("Too many ECUs for this chart. Use the individual responses.");
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            if root.recorded-history.conversion-failed : WorkbenchAlert {
+                                text: @tr("Some measurements could not be converted to the selected unit.");
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                        }
+                        recorded-charts := VerticalLayout {
+                            visible: root.recording-replay-available && root.recorded-history.charts.length > 0;
+                            alignment: start;
+                            spacing: 6px;
+                            Text {
+                                text: @tr("Recorded trends by ECU");
+                                font-size: 18px;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            Text {
+                                text: root.recorded-history-range;
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            if root.recorded-history.truncated : WorkbenchAlert {
+                                text: @tr("Only the most recent responses are shown.");
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            Text {
+                                text: @tr("Each step represents one response to this request. A break in the line means there is no measurement for that ECU. Spacing does not indicate time.");
+                                wrap: word-wrap;
+                                accessible-role: text;
+                                accessible-label: self.text;
+                            }
+                            for trend in root.recorded-history.charts : WorkbenchResultCard {
+                                Text {
+                                    text: root.recorded-trend-heading(trend);
+                                    font-weight: 600;
+                                    wrap: word-wrap;
+                                    accessible-role: text;
+                                    accessible-label: self.text;
+                                }
+                                Text {
+                                    text: @tr("Independent automatic vertical scale for each ECU ({}). Axis labels are rounded.", root.unit-text(trend.unit));
+                                    wrap: word-wrap;
+                                    accessible-role: text;
+                                    accessible-label: self.text;
+                                }
+                                WorkbenchChart {
+                                    compact: root.height < 640px;
+                                    commands: trend.commands;
+                                    tick-top: root.measurement-text(trend.tick-top, root.language-index);
+                                    tick-middle: root.measurement-text(trend.tick-middle, root.language-index);
+                                    tick-bottom: root.measurement-text(trend.tick-bottom, root.language-index);
+                                }
+                                Text {
+                                    text: root.recorded-trend-summary(trend);
+                                    wrap: word-wrap;
+                                    accessible-role: text;
+                                    accessible-label: self.text;
+                                }
                             }
                         }
                         if root.recording-replay-available && !root.recording-incomplete : VerticalBox {
@@ -3805,6 +4390,11 @@ export component PreviewWindow inherits Window {
                             accessible-label: self.text;
                             clicked => { root.apply-oem-profiles(); }
                         }
+                        if root.empty-import == ImportPicker.profiles : WorkbenchAlert {
+                            text: root.import-notice;
+                            accessible-role: text;
+                            accessible-label: self.text;
+                        }
                         Text {
                             text: root.oem-status-text(root.oem-status-key);
                             wrap: word-wrap;
@@ -3835,6 +4425,19 @@ export component PreviewWindow inherits Window {
                         padding: 16px;
                         spacing: 8px;
                         WorkbenchHeading { text: @tr("Settings"); }
+                        if root.capture-visible : SessionRecording {
+                            phase: root.capture-phase;
+                            start-available: root.capture-start-available;
+                            has-data: root.capture-count > 0;
+                            busy: root.exporting;
+                            page-active: root.workbench-page == 6;
+                            summary: root.capture-summary;
+                            feedback: root.capture-feedback;
+                            warning: root.capture-warning;
+                            consent <=> root.capture-consent;
+                            confirm-discard <=> root.capture-confirm-discard;
+                            action(command) => { root.control-capture(command); }
+                        }
                         Rectangle { height: 1px; background: WorkbenchTheme.border; }
                         WorkbenchFormField {
                             label: @tr("Appearance");
@@ -3954,6 +4557,11 @@ export component PreviewWindow inherits Window {
                             accessible-role: button;
                             accessible-label: self.text;
                             clicked => { root.import-preferences(); }
+                        }
+                        if root.empty-import == ImportPicker.preferences : WorkbenchAlert {
+                            text: root.import-notice;
+                            accessible-role: text;
+                            accessible-label: self.text;
                         }
                         WorkbenchAlert {
                             text: @tr("Restoring replaces the current preference snapshot.");

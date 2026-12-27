@@ -94,6 +94,24 @@ class SlintTranslationTests(unittest.TestCase):
                     f"{label} — respostas observadas",
                 )
 
+    def test_diagnostic_modes_and_ecu_references_use_consistent_pt_pt_terms(self):
+        catalog = read_catalog(CATALOG_PATH)
+        for key, message in catalog.items():
+            for mode in re.findall(r"\bMode ([0-9A-F]{2})\b", key):
+                with self.subTest(key=key):
+                    self.assertIn(f"modo {mode}", message.lower())
+            if re.search(r"\bECUs?\b", key):
+                with self.subTest(key=key):
+                    self.assertNotRegex(message, r"\bECUs\b")
+        page = catalog["Vehicle and ECUs"]
+        self.assertEqual(page, "Veículo e ECU")
+        self.assertIn(
+            f"{page} (Ctrl+3)",
+            catalog["{} returned a VIN. View it under Vehicle and ECUs (Ctrl+3)."],
+        )
+        self.assertEqual(catalog["ECU capabilities"], "Capacidades das ECU")
+        self.assertEqual(catalog["Mode 22 data identifier"], "Identificador de dados do modo 22")
+
     def test_pt_pt_preserves_adapter_no_data_token(self):
         catalog = read_catalog(CATALOG_PATH)
         messages = [key for key in catalog if "NO DATA" in key]
@@ -103,6 +121,30 @@ class SlintTranslationTests(unittest.TestCase):
         for key in messages:
             with self.subTest(message=key):
                 self.assertIn("NO DATA", catalog[key])
+
+    def test_catalogue_weight_classes_preserve_units_limits_and_direction(self):
+        catalog = read_catalog(CATALOG_PATH)
+        classes = {
+            key: value for key, value in catalog.items()
+            if re.match(r"^Class [1-8][A-H]?: ", key)
+        }
+        expected = "1 2 3 4 5 6 7 8 1A 1B 1C 1D 2E 2F 2G 2H".split()
+        self.assertEqual(len(classes), len(expected))
+        self.assertEqual({key.split(":")[0][6:] for key in classes}, set(expected))
+        for source, target in classes.items():
+            with self.subTest(source=source):
+                code, limits = source.split(": ", 1)
+                self.assertTrue(target.startswith(f"Classe {code[6:]} \u00b7 "))
+                original = limits.replace(",", "")
+                translated = target.split(" \u00b7 ", 1)[1].replace("\u00a0", "")
+                self.assertEqual(
+                    re.findall(r"\d+|lb|kg", translated),
+                    re.findall(r"\d+|lb|kg", original),
+                )
+                for english, portuguese in (
+                    ("or less", "ou menos"), ("and above", "ou mais"), (" - ", " a ")
+                ):
+                    self.assertEqual(translated.count(portuguese), original.count(english))
 
     def test_dynamic_messages_are_included_in_the_catalog_check(self):
         sample = '@tr("Unexpected ECU {}; response rejected.", source)'

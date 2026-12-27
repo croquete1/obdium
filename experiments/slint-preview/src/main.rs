@@ -1,9 +1,16 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod catalogue_space;
+mod choice;
 mod console;
+mod custom_pid_monitor;
 mod diagnostic_view;
 mod display_preferences;
 mod dtc_lookup;
+mod import_dialog;
 mod imported_connection;
 mod monitor;
+mod native_ages;
 mod oem_profiles;
 mod pid_inventory;
 mod ports;
@@ -11,19 +18,24 @@ mod preferences;
 mod recorded_dtc;
 mod recorded_nrc;
 mod recorded_readiness;
+mod recorded_trends;
 mod recorded_vin;
 mod recording;
 mod replay_worker;
 mod report_export;
+mod session_recording;
 mod staged_file;
 mod upgrade_profile;
+mod vehicle_frame;
 mod vin_view;
 mod visual_evidence;
 
 use obdium::adapter_connection::{DtcRead, NativeReadError};
 use obdium::adapter_discovery::{ConnectionTarget, SerialPortInventory};
 use obdium::capability_cache::{CacheComparison, CapabilityCache};
-use obdium::custom_pid::{CustomPidDefinition, CustomPidDefinitionError};
+use obdium::custom_pid::{
+    CustomPidDefinition, CustomPidDefinitionError, CustomPidMode, CustomPidReadStatus,
+};
 use obdium::diagnostic_session::vehicle_scan::{ScanReport, ScanState, VehicleScan};
 use obdium::diagnostic_session::{
     AdapterFailureKind, DiagnosticSession, DiagnosticSessionError, DiagnosticSessionFailure,
@@ -745,7 +757,7 @@ fn smoke_intake_replay() -> io::Result<ReplayRow> {
             }),
         }]),
     };
-    recording::replay_rows(pid, read)
+    recording::replay_rows(pid, &read)
         .map_err(io::Error::other)?
         .pop()
         .ok_or_else(|| io::Error::other("Missing recorded intake temperature"))
@@ -1588,6 +1600,20 @@ fn verify_pending_response(
 
 fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Error> {
     apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
+    ui.set_custom_pid_input_status_key(CustomPidInputStatus::Unsupported);
+    if ui.get_custom_pid_input_status().as_str()
+        != "Esta definição ainda não está pronta. O modo 01 exige que o inventário desta sessão indique suporte para o PID; o modo 22 exige uma verificação atual em CAN clássico."
+    {
+        return Err(io::Error::other("PT-PT custom PID support guidance failed"));
+    }
+    apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
+    if ui.get_custom_pid_input_status().as_str()
+        != "This definition is not ready. Mode 01 requires this session's inventory to report PID support; Mode 22 requires a current classic CAN probe."
+    {
+        return Err(io::Error::other("English custom PID support guidance failed"));
+    }
+    apply_ui_language(ui, UiLanguage::PortuguesePortugal).map_err(io::Error::other)?;
+    ui.set_custom_pid_input_status_key(CustomPidInputStatus::None);
     ui.set_native_status_key(UiStatus::NativeDisconnected);
     ui.set_demo_status_key(UiStatus::DemoStopped);
     ui.set_preferences_status_key(UiStatus::PreferencesSnapshotLoaded);
@@ -1606,7 +1632,7 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
     ui.set_recording_response_index(replay_response_index(LivePid::EngineSpeed));
     ui.set_recording_replay_index(4);
     ui.set_recording_replay_rows(ModelRc::new(VecModel::from(
-        recording::replay_rows(LivePid::EngineSpeed, smoke_replay_read())
+        recording::replay_rows(LivePid::EngineSpeed, &smoke_replay_read())
             .map_err(io::Error::other)?,
     )));
     render_recording_summary(
@@ -1707,7 +1733,7 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
         }
         verify_pending_response(ui, phase, suffix, UiLanguage::PortuguesePortugal)?;
         ui.set_native_status_key(UiStatus::NativeCustomPidPending);
-        if ui.get_native_status().as_str() != format!("CAN 7E8 indicou uma resposta pendente no modo 22 (NRC 0x78). Não foi recebida uma resposta final. {suffix}") {
+        if ui.get_native_status().as_str() != format!("CAN 7E8 indicou uma resposta pendente a um PID personalizado (NRC 0x78). Não foi recebida uma resposta final. {suffix}") {
             return Err(io::Error::other("PT-PT pending Mode 22 response smoke failed"));
         }
         ui.set_native_status_code("0x22".into());
@@ -1839,7 +1865,7 @@ fn verify_bundled_status_translations(ui: &PreviewWindow) -> Result<(), io::Erro
         }
         verify_pending_response(ui, phase, suffix, UiLanguage::English)?;
         ui.set_native_status_key(UiStatus::NativeCustomPidPending);
-        if ui.get_native_status().as_str() != format!("CAN 7E8 reported a pending Mode 22 response (NRC 0x78). No final reply was received. {suffix}") {
+        if ui.get_native_status().as_str() != format!("CAN 7E8 reported a pending custom PID response (NRC 0x78). No final reply was received. {suffix}") {
             return Err(io::Error::other("English pending Mode 22 response smoke failed"));
         }
         ui.set_native_status_code("0x22".into());
@@ -2266,9 +2292,7 @@ fn set_native_readiness_read(
     let Some(read) = read else {
         ui.set_native_readiness_status_key(ReadinessDisplayStatus::None);
         ui.set_native_readiness_rows(ModelRc::new(VecModel::from(Vec::new())));
-        ui.set_native_readiness_age_present(false);
-        ui.set_native_readiness_age_value("".into());
-        ui.set_native_readiness_age_singular(false);
+        native_ages::readiness(ui, None, now);
         return;
     };
 
@@ -2277,16 +2301,7 @@ fn set_native_readiness_read(
     ui.set_native_readiness_rows(ModelRc::new(VecModel::from(slint_readiness_rows(
         display.rows,
     ))));
-    if let Some(observed_at) = observed_at {
-        let age_seconds = now.saturating_duration_since(observed_at).as_secs();
-        ui.set_native_readiness_age_present(true);
-        ui.set_native_readiness_age_value(age_seconds.to_string().into());
-        ui.set_native_readiness_age_singular(age_seconds == 1);
-    } else {
-        ui.set_native_readiness_age_present(false);
-        ui.set_native_readiness_age_value("".into());
-        ui.set_native_readiness_age_singular(false);
-    }
+    native_ages::readiness(ui, observed_at, now);
 }
 
 fn verify_bundled_readiness_translations(ui: &PreviewWindow) -> Result<(), io::Error> {
@@ -2848,7 +2863,11 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
     ui.set_live_trends(ModelRc::new(VecModel::from(vec![LiveTrend {
         source: "CAN 7E8".into(),
         sample_count: "2".into(),
+        elapsed_span_value: "2.000".into(),
+        elapsed_span_unit: "s".into(),
         sample_singular: false,
+        gap_count: "0".into(),
+        ends_in_gap: false,
         minimum: "0.0".into(),
         maximum: "62.2".into(),
         latest: "62.2".into(),
@@ -2860,20 +2879,59 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         tick_middle: "31.1".into(),
         tick_bottom: "12.5".into(),
     }])));
+    let Some(plural_trend) = ui.get_live_trends().row_data(0) else {
+        return Err(io::Error::other("Missing translated live trend"));
+    };
     if ui.get_live_chart_instruction().as_str()
         != "Tendência baseada em leituras explícitas, executadas uma vez. Cada ECU tem escala vertical própria; os pontos vão do mais antigo ao mais recente."
         || ui.get_live_trend_count() != 1
         || ui.get_live_range_zero().as_str() != "Amplitude observada: 0,0 a 62,2 km/h"
         || ui.get_live_trend_zero().as_str()
             != "2 amostras; mín. 0,0; máx. 62,2; mais recente 62,2 km/h (há 8 segundos)"
+        || ui.invoke_live_trend_time_text(plural_trend).as_str()
+            != "Amostras por ordem de leitura; duração entre a mais antiga e a mais recente: 2,000 s."
     {
         return Err(io::Error::other("PT-PT live trend translation smoke failed"));
     }
 
     ui.set_live_trends(ModelRc::new(VecModel::from(vec![LiveTrend {
         source: "CAN 7E8".into(),
+        sample_count: "2".into(),
+        elapsed_span_value: "250.000".into(),
+        elapsed_span_unit: "ms".into(),
+        sample_singular: false,
+        gap_count: "0".into(),
+        ends_in_gap: false,
+        minimum: "0.0".into(),
+        maximum: "62.2".into(),
+        latest: "62.2".into(),
+        unit: "km/h".into(),
+        age_seconds: "8".into(),
+        age_singular: false,
+        commands: "M 1 1 L 2 2".into(),
+        tick_top: "62.2".into(),
+        tick_middle: "31.1".into(),
+        tick_bottom: "0.0".into(),
+    }])));
+    let Some(subsecond_trend) = ui.get_live_trends().row_data(0) else {
+        return Err(io::Error::other("Missing translated subsecond live trend"));
+    };
+    if ui.invoke_live_trend_time_text(subsecond_trend).as_str()
+        != "Amostras por ordem de leitura; duração entre a mais antiga e a mais recente: 250,000 ms."
+    {
+        return Err(io::Error::other(
+            "PT-PT subsecond live trend translation smoke failed",
+        ));
+    }
+
+    ui.set_live_trends(ModelRc::new(VecModel::from(vec![LiveTrend {
+        source: "CAN 7E8".into(),
         sample_count: "1".into(),
+        elapsed_span_value: "0.000".into(),
+        elapsed_span_unit: "ms".into(),
         sample_singular: true,
+        gap_count: "1".into(),
+        ends_in_gap: true,
         minimum: "0.0".into(),
         maximum: "0.0".into(),
         latest: "0.0".into(),
@@ -2885,8 +2943,15 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         tick_middle: "0.0000".into(),
         tick_bottom: "-0.0543".into(),
     }])));
+    let Some(interrupted) = ui.get_live_trends().row_data(0) else {
+        return Err(io::Error::other("Missing live trend"));
+    };
     if ui.get_live_trend_zero().as_str()
         != "1 amostra; mín. 0,0; máx. 0,0; mais recente 0,0 RPM (há 1 segundo)"
+        || ui.invoke_live_trend_time_text(interrupted.clone()).as_str()
+            != "Uma única amostra observada; sem eixo temporal."
+        || ui.invoke_live_gap_text(interrupted.clone()).as_str()
+            != "Interrupções: 1. Cada uma indica um ou mais pedidos sem medição desta ECU. O pedido mais recente não devolveu uma medição desta ECU."
     {
         return Err(io::Error::other(
             "PT-PT singular live trend translation smoke failed",
@@ -2905,6 +2970,8 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
             != "Trend from explicit one-shot reads. Each ECU has its own vertical scale; points run oldest to newest."
         || ui.get_live_trend_zero().as_str()
             != "1 sample; min 0.0; max 0.0; latest 0.0 RPM (1 second ago)"
+        || ui.invoke_live_gap_text(interrupted).as_str()
+            != "Gaps: 1. Each represents one or more requests without a measurement from this ECU. No measurement from this ECU on the latest request."
     {
         return Err(io::Error::other("English live result translation smoke failed"));
     }
@@ -3715,7 +3782,12 @@ fn native_presentation(session: &DiagnosticSession) -> NativePresentation {
         && matches!(session.notice(), DiagnosticSessionNotice::AdapterFailure(_));
     let Some(failure) = session.failure().filter(|_| !confirmed_adapter_fault) else {
         return NativePresentation {
-            status: if session.notice() == DiagnosticSessionNotice::ReadComplete
+            status: if let Some((frame, _)) = session
+                .frame_read()
+                .filter(|_| session.notice() == DiagnosticSessionNotice::ReadComplete)
+            {
+                vehicle_frame::status(frame)
+            } else if session.notice() == DiagnosticSessionNotice::ReadComplete
                 && session
                     .vin_read()
                     .is_some_and(|read| read.status() != VinReadStatus::Observed)
@@ -3870,14 +3942,58 @@ fn custom_pid_unit_at(index: i32) -> Option<&'static str> {
     CUSTOM_PID_UNITS.get(unit_index).copied()
 }
 
+fn custom_pid_definition(
+    name: &str,
+    mode_index: i32,
+    identifier: &str,
+    data_length: &str,
+    equation: &str,
+    unit_index: i32,
+    source: &str,
+) -> Result<CustomPidDefinition, CustomPidDefinitionError> {
+    let mode = match mode_index {
+        0 => CustomPidMode::Mode22,
+        1 => CustomPidMode::Mode01,
+        _ => return Err(CustomPidDefinitionError::Identifier),
+    };
+    let data_length = data_length
+        .parse::<u8>()
+        .map_err(|_| CustomPidDefinitionError::DataLength)?;
+    let unit = custom_pid_unit_at(unit_index).ok_or(CustomPidDefinitionError::Unit)?;
+    CustomPidDefinition::new_for_mode(mode, name, identifier, data_length, equation, unit, source)
+}
+
 fn custom_pid_input_status(error: CustomPidDefinitionError) -> CustomPidInputStatus {
     match error {
         CustomPidDefinitionError::Name => CustomPidInputStatus::Name,
-        CustomPidDefinitionError::Did => CustomPidInputStatus::Did,
+        CustomPidDefinitionError::Did => CustomPidInputStatus::Identifier,
+        CustomPidDefinitionError::Identifier => CustomPidInputStatus::Identifier,
         CustomPidDefinitionError::DataLength => CustomPidInputStatus::DataLength,
         CustomPidDefinitionError::Formula => CustomPidInputStatus::Formula,
         CustomPidDefinitionError::Unit => CustomPidInputStatus::Unit,
         CustomPidDefinitionError::Source => CustomPidInputStatus::Source,
+    }
+}
+
+fn slint_custom_pid_result_row(row: &diagnostic_view::CustomPidDisplayRow) -> CustomPidResultRow {
+    CustomPidResultRow {
+        source: row.source.as_str().into(),
+        equivalent_value: row.equivalent_value.as_str().into(),
+        equivalent_unit: row.equivalent_unit.as_str().into(),
+        value: row.value.as_str().into(),
+        unit: row.unit.as_str().into(),
+        payload: row.payload.as_str().into(),
+        negative_response: row.negative_response.as_str().into(),
+        kind: match row.kind {
+            diagnostic_view::CustomPidDisplayKind::Value => CustomPidResultKind::Value,
+            diagnostic_view::CustomPidDisplayKind::InvalidMeasurement => {
+                CustomPidResultKind::InvalidMeasurement
+            }
+            diagnostic_view::CustomPidDisplayKind::NegativeResponse => {
+                CustomPidResultKind::NegativeResponse
+            }
+            diagnostic_view::CustomPidDisplayKind::NoReply => CustomPidResultKind::NoReply,
+        },
     }
 }
 
@@ -4153,7 +4269,7 @@ fn scan_measurement_label(ui: &PreviewWindow, name: &str, source: &str) -> Strin
     }
 }
 
-fn render_vehicle_scan(
+fn render_vehicle_scan_rows(
     ui: &PreviewWindow,
     scan: &VehicleScan,
     package: Option<&OemPackage>,
@@ -4241,9 +4357,6 @@ fn render_vehicle_scan(
         ScanState::Interrupted => VehicleScanStatus::Interrupted,
         ScanState::TimedOut => VehicleScanStatus::TimedOut,
     });
-    let age = report.updated_at.map(|at| at.elapsed().as_secs());
-    ui.set_vehicle_scan_age_present(age.is_some());
-    ui.set_vehicle_scan_age_value(age.unwrap_or_default().to_string().into());
     ui.set_vehicle_scan_rows(ModelRc::new(VecModel::from(rows.into_rows())));
 }
 
@@ -4306,6 +4419,7 @@ fn render_recording_summary(
     summary: Option<RecordingSummary>,
     status: UiStatus,
 ) {
+    ui.set_recorded_history(RecordedHistory::default());
     recorded_dtc::clear(ui);
     recorded_readiness::clear(ui);
     recorded_vin::clear(ui);
@@ -4339,6 +4453,7 @@ fn render_recording_summary(
 }
 
 fn clear_replay_selection(ui: &PreviewWindow) {
+    ui.set_recorded_history(RecordedHistory::default());
     ui.set_recorded_dtc_code(Default::default());
     ui.set_recorded_dtc_selection(0);
     ui.set_recording_code(Default::default());
@@ -4653,6 +4768,8 @@ fn render_replay_event(
     ui: &PreviewWindow,
     event: ReplayEvent,
     imported_entries: &RefCell<Option<recording::Entries>>,
+    history: &mut recorded_trends::History,
+    preferences: UnitPreferences,
 ) {
     match event {
         ReplayEvent::Ready(Ok(replay_worker::LoadedReplay {
@@ -4684,7 +4801,9 @@ fn render_replay_event(
         ReplayEvent::Response { pid, result } => {
             ui.set_recording_replay_pending(false);
             ui.set_recording_response_index(replay_response_index(pid));
-            match result.and_then(|read| recording::replay_rows(pid, read)) {
+            let response = history.receive(pid, result);
+            ui.set_recorded_history(history.display(pid, preferences));
+            match response {
                 Ok(rows) => {
                     ui.set_recording_replay_rows(ModelRc::new(VecModel::from(rows)));
                     ui.set_recording_replay_status_key(UiStatus::RecordingReplayResponse);
@@ -4724,20 +4843,27 @@ struct NativeViewOptions {
     scanning_enabled: bool,
 }
 
-fn render_capability_age(ui: &PreviewWindow, session: &DiagnosticSession, now: Instant) {
-    if let Some(observed_at) = session
-        .capabilities_observed_at()
-        .or_else(|| session.pid_inventory().map(|(_, at)| at))
-    {
-        let age_seconds = now.saturating_duration_since(observed_at).as_secs();
-        ui.set_native_capability_age_present(true);
-        ui.set_native_capability_age_value(age_seconds.to_string().into());
-        ui.set_native_capability_age_singular(age_seconds == 1);
-    } else {
-        ui.set_native_capability_age_present(false);
-        ui.set_native_capability_age_value("".into());
-        ui.set_native_capability_age_singular(false);
-    }
+fn bind_diagnostic_reads(
+    ui: &PreviewWindow,
+    session: Rc<RefCell<DiagnosticSession>>,
+    render: impl Fn(&PreviewWindow, &DiagnosticSession) + 'static,
+) {
+    type Read = fn(&PreviewWindow, &mut DiagnosticSession) -> Result<(), UiStatus>;
+    let weak = ui.as_weak();
+    let dispatch = Rc::new(move |read: Read| {
+        let Some(ui) = weak.upgrade() else { return };
+        let mut session = session.borrow_mut();
+        let result = read(&ui, &mut session);
+        render(&ui, &session);
+        if let Err(error) = result {
+            show_native_notice(&ui, error);
+        }
+    });
+    let readiness = Rc::clone(&dispatch);
+    ui.on_read_readiness(move || {
+        readiness(|_, session| session.read_readiness().map_err(session_error_status));
+    });
+    ui.on_read_frame(move || dispatch(vehicle_frame::request));
 }
 
 fn render_native_session(
@@ -4748,12 +4874,31 @@ fn render_native_session(
     options: NativeViewOptions,
     unit_preferences: UnitPreferences,
 ) {
+    render_native_session_at(
+        ui,
+        session,
+        has_target,
+        demo_active,
+        options,
+        unit_preferences,
+        Instant::now(),
+    );
+}
+
+fn render_native_session_at(
+    ui: &PreviewWindow,
+    session: &DiagnosticSession,
+    has_target: bool,
+    demo_active: bool,
+    options: NativeViewOptions,
+    unit_preferences: UnitPreferences,
+    now: Instant,
+) {
     let NativeViewOptions {
         ports_available,
         scan_pending,
         scanning_enabled,
     } = options;
-    let now = Instant::now();
     let phase = session.phase();
     let active = phase != DiagnosticSessionPhase::Disconnected || session.is_closing();
     let supported = session
@@ -4771,6 +4916,7 @@ fn render_native_session(
     ui.set_native_active(active);
     native_presentation(session).apply(ui);
     report_export::update(ui, session);
+    session_recording::update(ui, session);
     let capability_rows = session
         .capabilities()
         .map(diagnostic_view::observed_capability_rows)
@@ -4779,7 +4925,7 @@ fn render_native_session(
         capability_rows,
     ))));
     pid_inventory::render(ui, session);
-    render_capability_age(ui, session, now);
+    native_ages::refresh(ui, session, now);
     console::refresh(ui, session, now);
     let live_read = session.live_read();
     ui.set_live_result_present(live_read.is_some());
@@ -4792,16 +4938,6 @@ fn render_native_session(
     } else {
         ui.set_live_result_pid_index(-1);
         ui.set_live_result_rows(ModelRc::new(VecModel::from(Vec::new())));
-    }
-    if let Some(observed_at) = session.live_observed_at() {
-        let age_seconds = now.saturating_duration_since(observed_at).as_secs();
-        ui.set_live_age_present(true);
-        ui.set_live_age_value(age_seconds.to_string().into());
-        ui.set_live_age_singular(age_seconds == 1);
-    } else {
-        ui.set_live_age_present(false);
-        ui.set_live_age_value("".into());
-        ui.set_live_age_singular(false);
     }
     let selected_pid = ui.get_live_index().checked_sub(1).and_then(|index| {
         session
@@ -4827,51 +4963,15 @@ fn render_native_session(
     });
     ui.set_live_chart_capacity_reached(chart.capacity_reached);
     ui.set_live_chart_conversion_failed(chart.conversion_failed);
-    ui.set_live_trends(ModelRc::new(VecModel::from(
-        chart
-            .series
-            .into_iter()
-            .map(|series| {
-                let [tick_top, tick_middle, tick_bottom] = series.ticks;
-                LiveTrend {
-                    source: series.source.into(),
-                    sample_count: series.sample_count.into(),
-                    sample_singular: series.sample_singular,
-                    minimum: series.minimum.into(),
-                    maximum: series.maximum.into(),
-                    latest: series.latest.into(),
-                    unit: series.unit.into(),
-                    age_seconds: series.age_seconds.into(),
-                    age_singular: series.age_singular,
-                    commands: series.commands.into(),
-                    tick_top: tick_top.into(),
-                    tick_middle: tick_middle.into(),
-                    tick_bottom: tick_bottom.into(),
-                }
-            })
-            .collect::<Vec<_>>(),
-    )));
+    ui.set_live_trends(native_ages::trends(chart.series));
     if let Some(read) = session.dtc_read() {
         ui.set_native_dtc_result_present(true);
         ui.set_native_dtc_service_index(diagnostic_view::dtc_service_index(read.service));
         ui.set_native_dtc_rows(ModelRc::new(VecModel::from(slint_dtc_rows(read))));
-        if let Some(observed_at) = session.dtc_observed_at() {
-            let age_seconds = now.saturating_duration_since(observed_at).as_secs();
-            ui.set_native_dtc_age_present(true);
-            ui.set_native_dtc_age_value(age_seconds.to_string().into());
-            ui.set_native_dtc_age_singular(age_seconds == 1);
-        } else {
-            ui.set_native_dtc_age_present(false);
-            ui.set_native_dtc_age_value("".into());
-            ui.set_native_dtc_age_singular(false);
-        }
     } else {
         ui.set_native_dtc_result_present(false);
         ui.set_native_dtc_service_index(-1);
         ui.set_native_dtc_rows(ModelRc::new(VecModel::from(Vec::new())));
-        ui.set_native_dtc_age_present(false);
-        ui.set_native_dtc_age_value("".into());
-        ui.set_native_dtc_age_singular(false);
     }
     set_native_readiness_read(
         ui,
@@ -4879,11 +4979,25 @@ fn render_native_session(
         session.readiness_observed_at(),
         now,
     );
+    vehicle_frame::show(ui, session.frame_read().map(|(frame, _)| frame));
+    if !active {
+        ui.set_native_frame_index(0);
+    }
     let custom_pid_read = session.custom_pid_read();
     ui.set_custom_pid_result_present(custom_pid_read.is_some());
     if let Some(read) = custom_pid_read {
         ui.set_custom_pid_result_name(read.definition.name().into());
-        ui.set_custom_pid_result_did(format!("0x{:04X}", read.definition.did()).into());
+        ui.set_custom_pid_result_mode(match read.definition.mode() {
+            CustomPidMode::Mode01 => 1,
+            CustomPidMode::Mode22 => 22,
+        });
+        ui.set_custom_pid_result_identifier(
+            match read.definition.mode() {
+                CustomPidMode::Mode01 => format!("{:02X}", read.definition.identifier()),
+                CustomPidMode::Mode22 => format!("0x{:04X}", read.definition.identifier()),
+            }
+            .into(),
+        );
         ui.set_custom_pid_result_source(read.definition.source().into());
         ui.set_custom_pid_result_formula(read.definition.equation().into());
         ui.set_custom_pid_result_data_length(read.definition.data_length().to_string().into());
@@ -4899,47 +5013,18 @@ fn render_native_session(
         ui.set_custom_pid_result_rows(ModelRc::new(VecModel::from(
             diagnostic_view::custom_pid_display_rows(read, unit_preferences)
                 .into_iter()
-                .map(|row| CustomPidResultRow {
-                    source: row.source.into(),
-                    equivalent_value: row.equivalent_value.into(),
-                    equivalent_unit: row.equivalent_unit.into(),
-                    value: row.value.into(),
-                    unit: row.unit.into(),
-                    payload: row.payload.into(),
-                    negative_response: row.negative_response.into(),
-                    kind: match row.kind {
-                        diagnostic_view::CustomPidDisplayKind::Value => CustomPidResultKind::Value,
-                        diagnostic_view::CustomPidDisplayKind::InvalidMeasurement => {
-                            CustomPidResultKind::InvalidMeasurement
-                        }
-                        diagnostic_view::CustomPidDisplayKind::NegativeResponse => {
-                            CustomPidResultKind::NegativeResponse
-                        }
-                        diagnostic_view::CustomPidDisplayKind::NoReply => {
-                            CustomPidResultKind::NoReply
-                        }
-                    },
-                })
+                .map(|row| slint_custom_pid_result_row(&row))
                 .collect::<Vec<_>>(),
         )));
     } else {
         ui.set_custom_pid_display_status_key(CustomPidDisplayStatus::None);
+        ui.set_custom_pid_result_mode(22);
         ui.set_custom_pid_result_name("".into());
-        ui.set_custom_pid_result_did("".into());
+        ui.set_custom_pid_result_identifier("".into());
         ui.set_custom_pid_result_source("".into());
         ui.set_custom_pid_result_formula("".into());
         ui.set_custom_pid_result_data_length("".into());
         ui.set_custom_pid_result_rows(ModelRc::new(VecModel::from(Vec::new())));
-    }
-    if let Some(observed_at) = session.custom_pid_observed_at() {
-        let age_seconds = now.saturating_duration_since(observed_at).as_secs();
-        ui.set_custom_pid_age_present(true);
-        ui.set_custom_pid_age_value(age_seconds.to_string().into());
-        ui.set_custom_pid_age_singular(age_seconds == 1);
-    } else {
-        ui.set_custom_pid_age_present(false);
-        ui.set_custom_pid_age_value("".into());
-        ui.set_custom_pid_age_singular(false);
     }
     let vin_read = session.vin_read();
     ui.set_vin_result_present(vin_read.is_some());
@@ -4979,12 +5064,6 @@ fn render_native_session(
     ui.set_vin_unsupported_sources(vin_sources(
         vin_read.map_or(&[], |read| read.unsupported_sources()),
     ));
-    if let Some(observed_at) = session.vin_observed_at() {
-        let age_seconds = now.saturating_duration_since(observed_at).as_secs();
-        ui.set_vin_age_value(age_seconds.to_string().into());
-    } else {
-        ui.set_vin_age_value("".into());
-    }
     ui.set_connection_ready(has_target && session.can_connect() && !demo_active);
     ui.set_probe_available(session.can_probe());
     ui.set_live_selection_available(
@@ -5006,12 +5085,157 @@ fn render_native_session(
             .is_some_and(|snapshot| snapshot.protocol.can_parameters().is_none()),
     );
     ui.set_readiness_read_available(session.can_read_readiness());
-    ui.set_custom_pid_read_available(session.can_read_custom_pid());
+    ui.set_frame_read_available(!demo_active && session.can_read_frame(None));
+    let custom_pid_mode = if ui.get_custom_pid_mode_index() == 1 {
+        CustomPidMode::Mode01
+    } else {
+        CustomPidMode::Mode22
+    };
+    ui.set_custom_pid_read_available(session.can_read_custom_pid_mode(custom_pid_mode));
     ui.set_vin_read_available(session.can_read_vin());
     ui.set_disconnect_available(session.can_disconnect());
     ui.set_cancel_available(session.can_cancel());
     ui.set_selection_available(ports_available && session.can_connect());
     ui.set_port_scan_available(scanning_enabled && !scan_pending && session.can_connect());
+}
+
+fn slint_custom_pid_monitor_status(
+    status: custom_pid_monitor::EntryStatus,
+) -> CustomPidMonitorStatus {
+    match status {
+        custom_pid_monitor::EntryStatus::Waiting => CustomPidMonitorStatus::Waiting,
+        custom_pid_monitor::EntryStatus::Reading => CustomPidMonitorStatus::Reading,
+        custom_pid_monitor::EntryStatus::Observed => CustomPidMonitorStatus::Observed,
+        custom_pid_monitor::EntryStatus::AdapterNoData => CustomPidMonitorStatus::AdapterNoData,
+        custom_pid_monitor::EntryStatus::NoEcuReply => CustomPidMonitorStatus::NoEcuReply,
+        custom_pid_monitor::EntryStatus::Failed => CustomPidMonitorStatus::Failed,
+        custom_pid_monitor::EntryStatus::Disconnected => CustomPidMonitorStatus::Disconnected,
+    }
+}
+
+fn render_custom_pid_monitor(
+    ui: &PreviewWindow,
+    monitor: &custom_pid_monitor::CustomPidMonitor,
+    session_ready: bool,
+    now: Instant,
+) {
+    ui.set_custom_pid_monitor_running(monitor.is_running());
+    ui.set_custom_pid_monitor_pending(monitor.pending_id().is_some());
+    ui.set_custom_pid_monitor_add_available(!monitor.is_full());
+    ui.set_custom_pid_monitor_start_available(session_ready && !monitor.is_empty());
+    let rows = monitor
+        .entries()
+        .iter()
+        .map(|entry| {
+            let age_seconds = entry
+                .observed_at
+                .map(|at| now.saturating_duration_since(at).as_secs());
+            CustomPidMonitorEntry {
+                name: entry.definition.name().into(),
+                mode: match entry.definition.mode() {
+                    CustomPidMode::Mode01 => 1,
+                    CustomPidMode::Mode22 => 22,
+                },
+                identifier: match entry.definition.mode() {
+                    CustomPidMode::Mode01 => format!("{:02X}", entry.definition.identifier()),
+                    CustomPidMode::Mode22 => {
+                        format!("0x{:04X}", entry.definition.identifier())
+                    }
+                }
+                .into(),
+                status: slint_custom_pid_monitor_status(entry.status),
+                age_present: age_seconds.is_some(),
+                age_value: age_seconds.unwrap_or_default().to_string().into(),
+                age_singular: age_seconds == Some(1),
+                can_remove: monitor.pending_id() != Some(entry.id),
+                result_rows: ModelRc::new(VecModel::from(
+                    entry
+                        .rows
+                        .iter()
+                        .map(slint_custom_pid_result_row)
+                        .collect::<Vec<_>>(),
+                )),
+            }
+        })
+        .collect::<Vec<_>>();
+    ui.set_custom_pid_monitor_entries(ModelRc::new(VecModel::from(rows)));
+}
+
+fn custom_pid_monitor_ready(
+    monitor: &custom_pid_monitor::CustomPidMonitor,
+    session: &DiagnosticSession,
+    export_busy: bool,
+) -> bool {
+    !export_busy
+        && !monitor.is_empty()
+        && monitor
+            .entries()
+            .iter()
+            .all(|entry| session.can_read_custom_pid_definition(&entry.definition))
+}
+
+fn observe_custom_pid_monitor(
+    monitor: &mut custom_pid_monitor::CustomPidMonitor,
+    session: &DiagnosticSession,
+    unit_preferences: UnitPreferences,
+    now: Instant,
+) -> bool {
+    let Some(id) = monitor.pending_id() else {
+        if session.phase() == DiagnosticSessionPhase::Disconnected
+            && (monitor.is_running()
+                || monitor.entries().iter().any(|entry| {
+                    (entry.status != custom_pid_monitor::EntryStatus::Disconnected
+                        && entry.status != custom_pid_monitor::EntryStatus::Waiting)
+                        || entry.observed_at.is_some()
+                        || !entry.rows.is_empty()
+                }))
+        {
+            monitor.disconnect();
+            return true;
+        }
+        return false;
+    };
+
+    match (session.phase(), session.notice()) {
+        (DiagnosticSessionPhase::Connected, DiagnosticSessionNotice::ReadComplete) => {
+            let Some(read) = session.custom_pid_read() else {
+                return monitor.fail(id);
+            };
+            let definition_matches = monitor
+                .entries()
+                .iter()
+                .find(|entry| entry.id == id)
+                .is_some_and(|entry| entry.definition == read.definition);
+            if !definition_matches {
+                return monitor.fail(id);
+            }
+            let status = match read.status {
+                CustomPidReadStatus::Observed => custom_pid_monitor::EntryStatus::Observed,
+                CustomPidReadStatus::AdapterNoData => {
+                    custom_pid_monitor::EntryStatus::AdapterNoData
+                }
+                CustomPidReadStatus::NoEcuReply => custom_pid_monitor::EntryStatus::NoEcuReply,
+            };
+            let rows = diagnostic_view::custom_pid_display_rows(read, unit_preferences);
+            monitor.complete(
+                id,
+                status,
+                rows,
+                session.custom_pid_observed_at().unwrap_or(now),
+            )
+        }
+        (DiagnosticSessionPhase::Connected, DiagnosticSessionNotice::OperationFailed) => {
+            monitor.fail(id)
+        }
+        (DiagnosticSessionPhase::Disconnecting | DiagnosticSessionPhase::Stopping, _) => {
+            monitor.fail(id)
+        }
+        (DiagnosticSessionPhase::Disconnected, _) => {
+            monitor.disconnect();
+            true
+        }
+        _ => false,
+    }
 }
 
 // Refresh even if a rejected reply changed the visible request state.
@@ -5153,6 +5377,8 @@ fn smoke_idle(ui: &PreviewWindow) -> bool {
         && ui.get_rpm_text().as_str() == "Unavailable"
         && ui.get_sample_identity().is_empty()
         && ui.get_demo_live_rows().row_count() == 0
+        && !ui.get_frame_read_available()
+        && ui.get_native_frame_rows().row_count() == 0
         && model_string_at(&ui.get_live_names(), 0).as_deref()
             == Some("Select a reported-supported measurement")
         && ui.get_sensor_index() == -1
@@ -5721,6 +5947,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if mode.as_ref().is_some_and(|arg| arg == "--visual-evidence") {
         return visual_evidence::run(args);
     }
+    if mode.as_ref().is_some_and(|arg| arg == "--chart-benchmark") {
+        if args.next().is_some() {
+            return Err(io::Error::other("unexpected chart benchmark argument").into());
+        }
+        return visual_evidence::benchmark();
+    }
     let smoke = mode.is_some_and(|arg| arg == "--smoke-test");
     let verify_upgrade = smoke && args.next().is_some_and(|arg| arg == "--verify-upgrade");
     let runtime_paths = RuntimePaths::for_current_user(resolve_resource_data_dir()?)?;
@@ -5728,10 +5960,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         runtime_paths.ensure_app_data_dir()?;
     }
     let ui = PreviewWindow::new()?;
+    ui.global::<ChoiceLookup>()
+        .on_unique_position(choice::unique_position);
     imported_connection::configure(&ui);
     ui.on_dtc_code_index(|code| dtc_code_index(&code));
     configure_measurements(&ui);
-    vin_view::configure(&ui);
+    let catalogue = vin_view::configure(&ui, (!smoke).then(|| runtime_paths.clone()));
     if verify_upgrade {
         upgrade_profile::verify(&ui, &runtime_paths)
             .map_err(|_| io::Error::other("Synthetic upgrade profile verification failed"))?;
@@ -5785,10 +6019,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let worker = Rc::new(RefCell::new(Some(worker)));
     ui.set_demo_available(true);
     let vehicle_scan = Rc::new(RefCell::new(VehicleScan::default()));
+    let scan_refresh = Rc::new(native_ages::ScanRefresh::default());
     let native_session = Rc::new(RefCell::new(DiagnosticSession::new_with_runtime_paths(
         runtime_paths.clone(),
     )));
+    let custom_pid_monitor = Rc::new(RefCell::new(custom_pid_monitor::CustomPidMonitor::default()));
+    render_custom_pid_monitor(
+        &ui,
+        &custom_pid_monitor.borrow(),
+        custom_pid_monitor_ready(
+            &custom_pid_monitor.borrow(),
+            &native_session.borrow(),
+            false,
+        ),
+        Instant::now(),
+    );
     let report_export = report_export::attach(&ui, Rc::clone(&native_session));
+    session_recording::attach(&ui, Rc::clone(&native_session), Rc::clone(&report_export));
+    let close_export = Rc::clone(&report_export);
     let callback_session = Rc::clone(&native_session);
     let weak = ui.as_weak();
     ui.on_edit_console(move |code| {
@@ -5801,11 +6049,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     refresh_demo_sensor_names(&ui, &choices);
     refresh_live_pid_names(&ui, &[]);
     refresh_recording_replay_names(&ui);
+    vehicle_frame::refresh_choices(&ui);
     let language_choices = choices.clone();
     let weak = ui.as_weak();
     let callback_active_language = Rc::clone(&active_language);
     let callback_preferences_store = Rc::clone(&preferences_store);
     let callback_session = Rc::clone(&native_session);
+    let callback_scan_refresh = Rc::clone(&scan_refresh);
     ui.on_select_language(move |index| {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -5816,7 +6066,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         match apply_ui_language(&ui, language) {
             Ok(()) => {
-                callback_active_language.set(language);
+                if callback_active_language.replace(language) != language {
+                    callback_scan_refresh.invalidate();
+                }
                 refresh_demo_sensor_names(&ui, &language_choices);
                 let supported = callback_session
                     .borrow()
@@ -5825,6 +6077,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .unwrap_or_default();
                 refresh_live_pid_names(&ui, &supported);
                 refresh_recording_replay_names(&ui);
+                vehicle_frame::refresh_choices(&ui);
                 let saved = callback_preferences_store
                     .as_ref()
                     .as_ref()
@@ -5863,6 +6116,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         verify_manual_selection(&ui)?;
         verify_protocol_translations(&ui)?;
         vin_view::verify_window(&ui)?;
+        vin_view::catalogue::synthetic::verify_window(&ui)?;
         verify_preference_translations(&ui)?;
         verify_demo_translations(&ui)?;
         verify_offline_coverage(&ui)?;
@@ -5923,10 +6177,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ui.set_preference_summary(PreferenceSummary::default());
             return;
         };
-        let selected_file = rfd::FileDialog::new()
-            .add_filter(ui.get_preferences_filter_label().as_str(), &["json"])
-            .pick_file();
-        let Some(path) = selected_file else {
+        let Some(path) = import_dialog::pick(&ui, ImportPicker::Preferences) else {
             return;
         };
         match store.import_file(&path) {
@@ -5954,6 +6205,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ui.set_preference_summary(PreferenceSummary::default());
             return;
         };
+        if ui.get_empty_import() == ImportPicker::Preferences {
+            ui.set_empty_import(ImportPicker::None);
+        }
         match store.restore_backup() {
             Ok(_) => render_preferences(&ui, Some(store), true, &callback_unit_preferences),
             Err(error) => {
@@ -5971,6 +6225,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         closing_replay.borrow_mut().take();
         clear_entries.borrow_mut().take();
         if let Some(ui) = weak.upgrade() {
+            import_dialog::clear_recording_notice(&ui);
             render_oem_report(&ui, OemStatus::None, None);
             ui.set_recording_replay_available(false);
             ui.set_recording_replay_pending(false);
@@ -5997,10 +6252,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         {
             return;
         }
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter(ui.get_recording_filter_label().as_str(), &["json", "jsonl"])
-            .pick_file()
-        else {
+        let Some(path) = import_dialog::pick(&ui, ImportPicker::Recording) else {
             return;
         };
 
@@ -6119,6 +6371,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
 
         ui.set_recording_replay_pending(true);
+        ui.set_recorded_history(RecordedHistory::default());
         ui.set_recording_replay_rows(ModelRc::default());
         ui.set_recording_response_index(replay_response_index(pid));
         ui.set_recording_replay_status_key(UiStatus::RecordingReplayReading);
@@ -6139,9 +6392,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if smoke {
         verify_restore_confirmation(&ui)?;
+        import_dialog::verify_window(&ui)?;
         let entries: Vec<recording::RecordingEntry> = serde_json::from_str(
             r#"[{"request":"020200","request_type":"Arbitrary","response":"7E8 05 42 02 00 03 00\r7E9 03 7F 02 78"},{"request":"0600","request_type":"Arbitrary","response":"NO DATA"}]"#,
         )?;
+        let mut history = recorded_trends::History::default();
         let summary = RecordingSummary {
             entry_count: 2,
             non_empty_response_count: 2,
@@ -6154,6 +6409,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Some(entries.into()),
             ))),
             &imported_entries,
+            &mut history,
+            UnitPreferences::default(),
         );
         if !ui.get_recording_replay_available()
             || ui.get_monitor_index_text() != "#2 0600"
@@ -6184,7 +6441,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         verify_recorded_pending(&ui)?;
         recorded_nrc::verify_window(&ui)?;
         ui.set_recording_replay_rows(ModelRc::new(VecModel::from(
-            recording::replay_rows(LivePid::EngineSpeed, smoke_replay_read())
+            recording::replay_rows(LivePid::EngineSpeed, &smoke_replay_read())
                 .map_err(io::Error::other)?,
         )));
         ui.set_recording_replay_pending(true);
@@ -6195,6 +6452,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 result: Err(ReplayError::AdapterFailure(AdapterFailureKind::BufferFull)),
             },
             &imported_entries,
+            &mut history,
+            UnitPreferences::default(),
         );
         for (language, message) in [
             (
@@ -6226,11 +6485,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 result: Ok(smoke_replay_read()),
             },
             &imported_entries,
+            &mut history,
+            UnitPreferences::default(),
         );
+        recorded_trends::verify_window(&ui)?;
         verify_dtc_code_selection(&ui)?;
         verify_recording_code_selection(&ui)?;
         ui.set_recording_replay_pending(true);
-        render_replay_event(&ui, ReplayEvent::Unavailable, &imported_entries);
+        render_replay_event(
+            &ui,
+            ReplayEvent::Unavailable,
+            &imported_entries,
+            &mut history,
+            UnitPreferences::default(),
+        );
         if ui.get_recorded_dtc_selection() != 0
             || !ui.get_recorded_dtc_code().is_empty()
             || ui.get_recording_replay_index() != 0
@@ -6241,6 +6509,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if ui.get_recording_replay_available()
             || ui.get_recording_replay_pending()
             || ui.get_recording_replay_rows().row_count() != 0
+            || ui.get_recorded_history().charts.row_count() != 0
             || ui.get_recorded_vin_rows().row_count() != 0
             || !ui.get_recorded_vin_message().is_empty()
             || ui.get_recorded_readiness_rows().row_count() != 0
@@ -6257,7 +6526,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .into());
         }
         ui.set_recording_replay_rows(ModelRc::new(VecModel::from(
-            recording::replay_rows(LivePid::EngineSpeed, smoke_replay_read())
+            recording::replay_rows(LivePid::EngineSpeed, &smoke_replay_read())
                 .map_err(io::Error::other)?,
         )));
         ui.set_monitor_entry("1".into());
@@ -6300,6 +6569,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let oem_package = Rc::new(RefCell::new(None::<OemPackage>));
     let callback_package = Rc::clone(&oem_package);
     let weak = ui.as_weak();
+    let callback_scan_refresh = Rc::clone(&scan_refresh);
     ui.on_apply_oem_profiles(move || {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -6307,7 +6577,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let Some(entries) = recording_entries.borrow().clone() else {
             return;
         };
-        let Some(folder) = rfd::FileDialog::new().pick_folder() else {
+        let Some(folder) = import_dialog::pick(&ui, ImportPicker::Profiles) else {
             return;
         };
         // The native folder picker can run a nested event loop.
@@ -6325,6 +6595,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let report = oem_profiles::evaluate(&package, &entries);
         // The same profiles identify the ECUs of a connected vehicle.
         *callback_package.borrow_mut() = Some(package);
+        callback_scan_refresh.invalidate();
         match report {
             Ok(report) => {
                 render_oem_report(&ui, OemStatus::Evaluated, Some(&report));
@@ -6639,21 +6910,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    let weak = ui.as_weak();
-    let callback_session = Rc::clone(&native_session);
     let callback_prepared = Rc::clone(&prepared_target);
     let callback_inventory = Rc::clone(&port_inventory);
     let callback_scan = Rc::clone(&port_scan);
     let callback_unit_preferences = Rc::clone(&unit_preferences);
-    ui.on_read_readiness(move || {
-        let Some(ui) = weak.upgrade() else {
-            return;
-        };
-        let mut session = callback_session.borrow_mut();
-        let error = session.read_readiness().err().map(session_error_status);
+    bind_diagnostic_reads(&ui, Rc::clone(&native_session), move |ui, session| {
         render_native_session(
-            &ui,
-            &session,
+            ui,
+            session,
             callback_prepared.borrow().is_some(),
             ui.get_demo_active(),
             native_view_options(
@@ -6663,9 +6927,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ),
             callback_unit_preferences.get(),
         );
-        if let Some(error) = error {
-            show_native_notice(&ui, error);
-        }
     });
 
     let weak = ui.as_weak();
@@ -6704,36 +6965,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let callback_scan = Rc::clone(&port_scan);
     let callback_unit_preferences = Rc::clone(&unit_preferences);
     ui.on_read_custom_pid(
-        move |name, did, data_length, equation, unit_index, source| {
+        move |name, mode_index, identifier, data_length, equation, unit_index, source| {
             let Some(ui) = weak.upgrade() else {
                 return;
             };
-            let definition = data_length
-                .as_str()
-                .parse::<u8>()
-                .map_err(|_| CustomPidDefinitionError::DataLength)
-                .and_then(|data_length| {
-                    let unit =
-                        custom_pid_unit_at(unit_index).ok_or(CustomPidDefinitionError::Unit)?;
-                    CustomPidDefinition::new(
-                        name.as_str(),
-                        did.as_str(),
-                        data_length,
-                        equation.as_str(),
-                        unit,
-                        source.as_str(),
-                    )
-                });
+            let definition = custom_pid_definition(
+                name.as_str(),
+                mode_index,
+                identifier.as_str(),
+                data_length.as_str(),
+                equation.as_str(),
+                unit_index,
+                source.as_str(),
+            );
 
             let mut session = callback_session.borrow_mut();
             let error = match definition {
-                Ok(definition) => {
-                    ui.set_custom_pid_input_status_key(CustomPidInputStatus::None);
-                    session
-                        .read_custom_pid(definition)
-                        .err()
-                        .map(session_error_status)
-                }
+                Ok(definition) => match session.read_custom_pid(definition) {
+                    Ok(()) => {
+                        ui.set_custom_pid_input_status_key(CustomPidInputStatus::None);
+                        None
+                    }
+                    Err(DiagnosticSessionError::UnsupportedCustomPid) => {
+                        ui.set_custom_pid_input_status_key(CustomPidInputStatus::Unsupported);
+                        None
+                    }
+                    Err(error) => Some(session_error_status(error)),
+                },
                 Err(error) => {
                     ui.set_custom_pid_input_status_key(custom_pid_input_status(error));
                     None
@@ -6756,6 +7014,131 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         },
     );
+
+    let weak = ui.as_weak();
+    let callback_monitor = Rc::clone(&custom_pid_monitor);
+    let callback_session = Rc::clone(&native_session);
+    let callback_export = Rc::clone(&report_export);
+    ui.on_add_custom_pid_to_monitor(
+        move |name, mode_index, identifier, data_length, equation, unit_index, source| {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            let definition = custom_pid_definition(
+                name.as_str(),
+                mode_index,
+                identifier.as_str(),
+                data_length.as_str(),
+                equation.as_str(),
+                unit_index,
+                source.as_str(),
+            );
+            match definition {
+                Ok(definition) => match callback_monitor.borrow_mut().add(definition) {
+                    Ok(_) => ui.set_custom_pid_input_status_key(CustomPidInputStatus::None),
+                    Err(custom_pid_monitor::AddError::DuplicateName) => {
+                        ui.set_custom_pid_input_status_key(CustomPidInputStatus::DuplicateName)
+                    }
+                    Err(custom_pid_monitor::AddError::Full) => {
+                        ui.set_custom_pid_input_status_key(CustomPidInputStatus::MonitorFull)
+                    }
+                },
+                Err(error) => ui.set_custom_pid_input_status_key(custom_pid_input_status(error)),
+            }
+            render_custom_pid_monitor(
+                &ui,
+                &callback_monitor.borrow(),
+                custom_pid_monitor_ready(
+                    &callback_monitor.borrow(),
+                    &callback_session.borrow(),
+                    callback_export.borrow().busy(),
+                ),
+                Instant::now(),
+            );
+        },
+    );
+
+    let weak = ui.as_weak();
+    let callback_monitor = Rc::clone(&custom_pid_monitor);
+    let callback_session = Rc::clone(&native_session);
+    let callback_export = Rc::clone(&report_export);
+    ui.on_start_custom_pid_monitor(move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        let now = Instant::now();
+        let session_available = callback_session
+            .borrow()
+            .can_read_custom_pid_mode(CustomPidMode::Mode01)
+            || callback_session
+                .borrow()
+                .can_read_custom_pid_mode(CustomPidMode::Mode22);
+        let export_busy = callback_export.borrow().busy();
+        let session_ready = custom_pid_monitor_ready(
+            &callback_monitor.borrow(),
+            &callback_session.borrow(),
+            export_busy,
+        );
+        if session_ready {
+            callback_monitor.borrow_mut().start(now);
+        } else if session_available && !export_busy && !callback_monitor.borrow().is_empty() {
+            ui.set_custom_pid_input_status_key(CustomPidInputStatus::Unsupported);
+        } else {
+            ui.set_native_status_key(UiStatus::NativeBusy);
+        }
+        render_custom_pid_monitor(&ui, &callback_monitor.borrow(), session_ready, now);
+    });
+
+    let weak = ui.as_weak();
+    let callback_monitor = Rc::clone(&custom_pid_monitor);
+    let callback_session = Rc::clone(&native_session);
+    let callback_export = Rc::clone(&report_export);
+    ui.on_stop_custom_pid_monitor(move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        callback_monitor.borrow_mut().stop();
+        render_custom_pid_monitor(
+            &ui,
+            &callback_monitor.borrow(),
+            custom_pid_monitor_ready(
+                &callback_monitor.borrow(),
+                &callback_session.borrow(),
+                callback_export.borrow().busy(),
+            ),
+            Instant::now(),
+        );
+    });
+
+    let weak = ui.as_weak();
+    let callback_monitor = Rc::clone(&custom_pid_monitor);
+    let callback_session = Rc::clone(&native_session);
+    let callback_export = Rc::clone(&report_export);
+    ui.on_remove_custom_pid_from_monitor(move |name| {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        let mut monitor = callback_monitor.borrow_mut();
+        if let Some(id) = monitor
+            .entries()
+            .iter()
+            .find(|entry| entry.definition.name() == name.as_str())
+            .map(|entry| entry.id)
+        {
+            let _ = monitor.remove(id);
+        }
+        drop(monitor);
+        render_custom_pid_monitor(
+            &ui,
+            &callback_monitor.borrow(),
+            custom_pid_monitor_ready(
+                &callback_monitor.borrow(),
+                &callback_session.borrow(),
+                callback_export.borrow().busy(),
+            ),
+            Instant::now(),
+        );
+    });
 
     let weak = ui.as_weak();
     let callback_session = Rc::clone(&native_session);
@@ -6855,6 +7238,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let weak = ui.as_weak();
     let callback_cache_path = cache_path.clone();
     let callback_cache_rows = Rc::clone(&cache_rows);
+    let callback_scan_refresh = Rc::clone(&scan_refresh);
     ui.on_forget_capabilities(move || {
         let Some(ui) = weak.upgrade() else {
             return;
@@ -6862,6 +7246,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let status = match CapabilityCache::default().save(&callback_cache_path) {
             Ok(()) => {
                 callback_cache_rows.borrow_mut().clear();
+                callback_scan_refresh.invalidate();
                 ForgetStatus::Forgotten
             }
             Err(_) => ForgetStatus::Failed,
@@ -6899,14 +7284,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let timer_inventory = Rc::clone(&port_inventory);
     let timer_prepared = Rc::clone(&prepared_target);
     let timer_native = Rc::clone(&native_session);
+    let timer_custom_pid_monitor = Rc::clone(&custom_pid_monitor);
+    let timer_report_export = Rc::clone(&report_export);
     let timer_unit_preferences = Rc::clone(&unit_preferences);
     let timer_replay = Rc::clone(&replay_worker);
+    let polling_catalogue = catalogue.clone();
     let mut last_age_refresh = Instant::now();
-    let mut last_scan_refresh = last_age_refresh;
+    let mut last_custom_pid_monitor_refresh = Instant::now();
     timer.start(TimerMode::Repeated, Duration::from_millis(50), move || {
         let Some(ui) = weak.upgrade() else {
             return;
         };
+        polling_catalogue.refresh(&ui);
         dtc_lookup.borrow_mut().refresh(&ui, Instant::now());
         let mut scan_changed = false;
         {
@@ -6952,7 +7341,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut replay_slot = timer_replay.borrow_mut();
             if let Some(replay) = replay_slot.as_mut() {
                 if let Some(event) = replay.poll() {
-                    render_replay_event(&ui, event, &imported_entries);
+                    render_replay_event(
+                        &ui,
+                        event,
+                        &imported_entries,
+                        &mut replay.trends,
+                        timer_unit_preferences.get(),
+                    );
                 }
                 ui.set_recording_import_available(!smoke && replay.can_replace());
             } else {
@@ -6986,8 +7381,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         let now = Instant::now();
         let native_changed = timer_native.borrow_mut().poll();
-        if let Some(status) = report_export.borrow_mut().poll() {
-            ui.set_report_status(status);
+        let mut custom_pid_monitor_changed = {
+            let session = timer_native.borrow();
+            observe_custom_pid_monitor(
+                &mut timer_custom_pid_monitor.borrow_mut(),
+                &session,
+                timer_unit_preferences.get(),
+                now,
+            )
+        };
+        if let Some(outcome) = report_export.borrow_mut().poll() {
+            session_recording::finish(&ui, &mut timer_native.borrow_mut(), outcome);
         }
         // F23.01: the connection itself can start the identification. The
         // notice is only set when a connection completes, so this runs once.
@@ -7015,6 +7419,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let scan_advanced = vehicle_scan
             .borrow_mut()
             .advance(&mut timer_native.borrow_mut(), now);
+        {
+            let mut session = timer_native.borrow_mut();
+            let mut monitor = timer_custom_pid_monitor.borrow_mut();
+            let monitor_ready =
+                custom_pid_monitor_ready(&monitor, &session, timer_report_export.borrow().busy());
+            let dispatch_at = Instant::now();
+            if let Some((id, definition)) = monitor.begin_due_request(dispatch_at, monitor_ready) {
+                custom_pid_monitor_changed = true;
+                if session.read_custom_pid_monitor(definition).is_err() {
+                    monitor.fail(id);
+                }
+            }
+        }
         if scan_advanced
             && vehicle_scan.borrow().state() == ScanState::Complete
             && ui.get_remember_capabilities()
@@ -7025,59 +7442,95 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             *cache_rows.borrow_mut() =
                 remember_capabilities(&vehicle_scan.borrow(), package, &cache_path);
         }
-        let age_refresh_due = {
-            let session = timer_native.borrow();
-            // Age-only updates leave the selected inventory page and keyboard focus intact.
-            if session.pid_inventory().is_some()
-                && now.saturating_duration_since(last_age_refresh) >= Duration::from_secs(1)
-            {
-                render_capability_age(&ui, &session, now);
-                last_age_refresh = now;
-            }
-            (session.capabilities().is_some()
-                || session.adapter_identity().is_some()
-                || session.live_read().is_some()
-                || session.dtc_read().is_some())
-                && now.saturating_duration_since(last_age_refresh) >= Duration::from_secs(1)
-        };
-        let scan_age_due = vehicle_scan.borrow().report().updated_at.is_some()
-            && now.saturating_duration_since(last_scan_refresh) >= Duration::from_secs(1);
         let units_changed = timer_unit_preferences.take_changed();
-        if scan_advanced
-            || scan_age_due
-            || (units_changed && vehicle_scan.borrow().report().updated_at.is_some())
+        if units_changed
+            && ui.get_recording_replay_available()
+            && ui.get_recording_replay_status_key() != UiStatus::RecordingReplayReading
         {
-            render_vehicle_scan(
-                &ui,
-                &vehicle_scan.borrow(),
-                oem_package.borrow().as_ref().or(built_in_package.as_ref()),
-                &cache_rows.borrow(),
-                timer_unit_preferences.get(),
-            );
-            last_scan_refresh = now;
+            if let (Some(replay), Some(pid)) = (
+                timer_replay.borrow().as_ref(),
+                replay_live_pid(ui.get_recording_response_index()),
+            ) {
+                ui.set_recorded_history(replay.trends.display(pid, timer_unit_preferences.get()));
+            }
         }
-        if native_changed || scan_advanced || scan_changed || age_refresh_due || units_changed {
-            let session = timer_native.borrow();
-            let inventory = timer_inventory.borrow();
-            render_native_session(
-                &ui,
-                &session,
-                timer_prepared.borrow().is_some(),
-                ui.get_demo_active(),
-                native_view_options(&inventory, timer_scan.borrow().is_some(), !smoke),
-                timer_unit_preferences.get(),
-            );
-            last_age_refresh = now;
+        if units_changed {
+            scan_refresh.invalidate();
         }
-        if timer_native.borrow().close_ready() && slint::quit_event_loop().is_err() {
+        {
+            let scan = vehicle_scan.borrow();
+            scan_refresh.tick(&ui, scan.report().updated_at, now, scan_advanced, || {
+                render_vehicle_scan_rows(
+                    &ui,
+                    &scan,
+                    oem_package.borrow().as_ref().or(built_in_package.as_ref()),
+                    &cache_rows.borrow(),
+                    timer_unit_preferences.get(),
+                );
+            });
+        }
+        let session = timer_native.borrow();
+        native_ages::tick(
+            &ui,
+            &session,
+            now,
+            &mut last_age_refresh,
+            native_changed
+                || scan_advanced
+                || scan_changed
+                || units_changed
+                || custom_pid_monitor_changed,
+            |at| {
+                let inventory = timer_inventory.borrow();
+                render_native_session_at(
+                    &ui,
+                    &session,
+                    timer_prepared.borrow().is_some(),
+                    ui.get_demo_active(),
+                    native_view_options(&inventory, timer_scan.borrow().is_some(), !smoke),
+                    timer_unit_preferences.get(),
+                    at,
+                );
+            },
+        );
+        if custom_pid_monitor_changed
+            || native_changed
+            || scan_advanced
+            || now.saturating_duration_since(last_custom_pid_monitor_refresh)
+                >= Duration::from_secs(1)
+        {
+            render_custom_pid_monitor(
+                &ui,
+                &timer_custom_pid_monitor.borrow(),
+                custom_pid_monitor_ready(
+                    &timer_custom_pid_monitor.borrow(),
+                    &session,
+                    timer_report_export.borrow().busy(),
+                ),
+                now,
+            );
+            last_custom_pid_monitor_refresh = now;
+        }
+        if session.close_ready() && slint::quit_event_loop().is_err() {
             show_native_notice(&ui, UiStatus::NativeShutdownRetrying);
         }
     });
 
     let close_session = Rc::clone(&native_session);
     let close_replay = Rc::clone(&replay_worker);
+    let closing_catalogue = catalogue.clone();
     let close_weak = ui.as_weak();
     ui.window().on_close_requested(move || {
+        if let Some(ui) = close_weak.upgrade() {
+            if session_recording::hold_close(
+                &ui,
+                &mut close_session.borrow_mut(),
+                &close_export.borrow(),
+            ) {
+                return slint::CloseRequestResponse::KeepWindowShown;
+            }
+        }
+        closing_catalogue.cancel();
         close_replay.borrow_mut().take();
         let mut session = close_session.borrow_mut();
         if let Some(status) = begin_native_shutdown(&mut session) {
@@ -7097,12 +7550,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if ui.get_live_index() != 0 || ui.get_live_read_available() {
             return Err(io::Error::other("Disconnected manual selection accepted").into());
         }
+        ui.invoke_prepare_visual_evidence(2, 0, true, true, false);
+        ui.invoke_read_frame();
+        if ui.get_native_status_key() != UiStatus::NativeInvalidState
+            || ui.get_frame_read_available()
+            || ui.get_native_frame_rows().row_count() != 0
+            || native_session.borrow().phase() != DiagnosticSessionPhase::Disconnected
+        {
+            return Err(io::Error::other("Disconnected historical read accepted").into());
+        }
+        native_presentation(&native_session.borrow()).apply(&ui);
+        ui.invoke_prepare_visual_evidence(1, 0, true, true, false);
         start_window_smoke(&ui, &smoke_timer, Rc::clone(&smoke_passed), runtime_paths)?;
     }
     let result = ui.run();
     smoke_timer.stop();
     timer.stop();
     port_scan.borrow_mut().take();
+    catalogue.shutdown();
     state.borrow_mut().stop();
     replay_worker.borrow_mut().take();
     drop(worker.borrow_mut().take());
@@ -7126,6 +7591,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(all(test, feature = "test-support"))]
 mod core_boundary_tests {
+    mod ages;
+    mod session_recording;
+    mod vehicle_frame;
+    mod window;
+    pub(super) use window::headless_window;
+
     use super::*;
     use crate::session::Observation;
     use obdium::adapter_discovery::ConnectionTarget;
@@ -7141,6 +7612,7 @@ mod core_boundary_tests {
         sequence: u64,
         submitted_requests: usize,
         last_request: Option<DiagnosticRequest>,
+        recorded: Option<(u64, obdium::replay::RecordedRead)>,
         completions: VecDeque<DiagnosticCompletion>,
         shutdown_requested: bool,
         shutdown_complete: bool,
@@ -7162,6 +7634,12 @@ mod core_boundary_tests {
 
         fn poll(&mut self) -> Result<Option<DiagnosticCompletion>, SubmitError> {
             Ok(self.0.borrow_mut().completions.pop_front())
+        }
+
+        fn take_recording(&mut self, sequence: u64) -> Option<obdium::replay::RecordedRead> {
+            let (owner, group) = self.0.borrow_mut().recorded.take()?;
+            assert_eq!(owner, sequence);
+            Some(group)
         }
 
         fn begin_shutdown(&mut self) {
@@ -7763,6 +8241,40 @@ mod core_boundary_tests {
         for index in [-1, 0, 30, i32::MAX] {
             assert!(super::custom_pid_unit_at(index).is_none());
         }
+    }
+
+    #[test]
+    fn custom_pid_form_selects_mode_and_validates_identifier_width() {
+        let mode01 = super::custom_pid_definition(
+            "Engine speed",
+            1,
+            "0c",
+            "2",
+            "(A * 256 + B) / 4",
+            1,
+            "SAE J1979",
+        )
+        .expect("valid Mode 01 definition");
+        assert_eq!(mode01.mode(), super::CustomPidMode::Mode01);
+        assert_eq!(mode01.identifier(), 0x0C);
+
+        let mode22 = super::custom_pid_definition(
+            "Oil temperature",
+            0,
+            "F40D",
+            "1",
+            "A - 40",
+            2,
+            "workshop manual",
+        )
+        .expect("valid Mode 22 definition");
+        assert_eq!(mode22.mode(), super::CustomPidMode::Mode22);
+        assert_eq!(mode22.identifier(), 0xF40D);
+
+        assert!(matches!(
+            super::custom_pid_definition("Engine speed", 1, "010C", "2", "A + B", 1, "SAE J1979",),
+            Err(super::CustomPidDefinitionError::Identifier)
+        ));
     }
 
     #[test]

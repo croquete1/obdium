@@ -130,6 +130,18 @@ pub fn decode_configured_measurements(
     Ok(measurements)
 }
 
+pub(super) fn maf_configuration_byte(data: [u8; 4]) -> Option<u8> {
+    match data {
+        [a, 0, 0, 0] => Some(a),
+        _ => None,
+    }
+}
+
+// Zero selects the base scale for PID 10. It does not declare a zero limit.
+pub(super) fn explicit_maf_maximum(a: u8) -> Option<u16> {
+    (a != 0).then_some(u16::from(a) * 10)
+}
+
 fn parse_configurations(
     configuration_pid: u8,
     configuration_raw: &str,
@@ -144,8 +156,9 @@ fn parse_configurations(
             .map_err(ScalingError::ConfigurationTransport)?
             .iter()
             .map(|reply| match reply.payload.as_slice() {
-                [0x41, 0x50, a, 0, 0, 0] => Ok((reply.ecu, [*a, 0, 0, 0])),
-                [0x41, 0x50, _, _, _, _] => Err(ScalingError::ReservedMafConfiguration(reply.ecu)),
+                [0x41, 0x50, a, b, c, d] => maf_configuration_byte([*a, *b, *c, *d])
+                    .map(|value| (reply.ecu, [value, 0, 0, 0]))
+                    .ok_or(ScalingError::ReservedMafConfiguration(reply.ecu)),
                 [0x7F, 0x01, code] => Err(ScalingError::NegativeMafConfiguration {
                     ecu: reply.ecu,
                     code: *code,
@@ -264,11 +277,12 @@ fn scale(pid: u8, data: &[u8], config: [u8; 4]) -> Option<ConfiguredValue> {
         })),
         (0x10, [hi, lo]) => {
             let raw = word(*hi, *lo);
-            Some(ConfiguredValue::MafGramsPerSecond(if a == 0.0 {
-                raw / 100.0
-            } else {
-                raw * a * 10.0 / 65535.0
-            }))
+            Some(ConfiguredValue::MafGramsPerSecond(
+                match explicit_maf_maximum(config[0]) {
+                    Some(limit) => raw * f64::from(limit) / 65535.0,
+                    None => raw / 100.0,
+                },
+            ))
         }
         (0x44, [hi, lo]) => Some(ConfiguredValue::EquivalenceRatio(ratio(word(*hi, *lo)))),
         (0x24..=0x2B, [hi, lo, v_hi, v_lo]) => {

@@ -2,6 +2,9 @@ use sqlite::State;
 
 use crate::vin::{ElementId, Error, VIN};
 
+const ORGANIZATION_SCHEMAS: &str = "SELECT VinSchemaId FROM Wmi_VinSchema
+    WHERE WmiId = ? AND OrgId = ? AND ? BETWEEN YearFrom AND IFNULL(YearTo, 2999)";
+
 impl VIN {
     pub fn get_vin_schema_id(&self) -> Result<i64, Error> {
         if let Some(id) = self.vin_schema_id.get() {
@@ -11,15 +14,23 @@ impl VIN {
         let wmi_id = self.get_wmi_id()?;
         let key = self.as_key();
         let con = self.vpic_connection()?;
-        let query = "SELECT p.VinSchemaId, p.Keys FROM Pattern p WHERE p.ElementId = 28 AND EXISTS (SELECT 1 FROM Wmi_VinSchema w WHERE w.VinSchemaId = p.VinSchemaId AND w.WmiId = ? AND ? BETWEEN w.YearFrom AND IFNULL(w.YearTo, 2999))";
+        // ElementId alone matches over 120,000 model rows in the bundled catalogue.
+        // Prefer seeking by applicable schema before testing the element in both queries.
+        let query = "SELECT p.VinSchemaId, p.Keys FROM Pattern p
+            WHERE p.VinSchemaId IN (SELECT VinSchemaId FROM Wmi_VinSchema
+                WHERE WmiId = ? AND ? BETWEEN YearFrom AND IFNULL(YearTo, 2999))
+            AND likely(p.ElementId = ?)";
         let mut statement = con
             .prepare(query)
             .map_err(|_| Error::VPICQueryError(query))?;
         statement
-            .bind((1, wmi_id))
-            .map_err(|_| Error::VPICQueryError(query))?;
-        statement
-            .bind((2, i64::from(model_year)))
+            .bind(
+                &[
+                    wmi_id,
+                    i64::from(model_year),
+                    ElementId::VehicleModel.as_i64(),
+                ][..],
+            )
             .map_err(|_| Error::VPICQueryError(query))?;
         let mut resolved = None;
         while statement.next().map_err(|_| Error::VPICQueryError(query))? == State::Row {
@@ -49,29 +60,40 @@ impl VIN {
         data.4.parse().map_err(|_| Error::ParseError)
     }
 
-    /// Similiar means they have the same OrgId as each other
-    pub fn get_similiar_vin_schema_ids(&self) -> Result<Vec<i64>, Error> {
+    fn organization_statement(&self, sql: &str) -> Result<sqlite::Statement<'_>, Error> {
         let org_id = self.get_organization_id()?;
         let wmi_id = self.get_wmi_id()?;
-
-        let con = self.vpic_connection()?;
         let model_year = self.get_model_year()?;
-        let query = "SELECT * FROM Wmi_VinSchema WHERE WmiId = ? and OrgId = ? AND ? BETWEEN YearFrom AND IFNULL(YearTo, 2999)";
-        let mut statement = con
-            .prepare(query)
-            .map_err(|_| Error::VPICQueryError(query))?;
-
+        let mut statement = self
+            .vpic_connection()?
+            .prepare(sql)
+            .map_err(|_| Error::VPICQueryError("organization schemas"))?;
         statement
-            .bind((1, wmi_id))
-            .map_err(|_| Error::VPICQueryError(query))?;
+            .bind(&[wmi_id, org_id, i64::from(model_year)][..])
+            .map_err(|_| Error::VPICQueryError("organization schemas"))?;
+        Ok(statement)
+    }
 
+    pub(super) fn patterns_for_attribute(
+        &self,
+        element_id: ElementId,
+    ) -> Result<sqlite::Statement<'_>, Error> {
+        // Only the fixed subquery is shared. No identifiers or values enter the SQL text.
+        let sql = format!(
+            "SELECT p.Id, p.VinSchemaId, p.Keys, p.AttributeId FROM Pattern p
+             WHERE p.VinSchemaId IN ({ORGANIZATION_SCHEMAS}) AND likely(p.ElementId = ?)"
+        );
+        let mut statement = self.organization_statement(&sql)?;
         statement
-            .bind((2, org_id))
-            .map_err(|_| Error::VPICQueryError(query))?;
+            .bind((4, element_id.as_i64()))
+            .map_err(|_| Error::VPICQueryError("query pattern"))?;
+        Ok(statement)
+    }
 
-        statement
-            .bind((3, i64::from(model_year)))
-            .map_err(|_| Error::VPICQueryError(query))?;
+    /// Schemas that share the WMI, organization and model year of this vehicle.
+    pub fn get_similiar_vin_schema_ids(&self) -> Result<Vec<i64>, Error> {
+        let query = ORGANIZATION_SCHEMAS;
+        let mut statement = self.organization_statement(query)?;
         let mut schema_ids = Vec::new();
         while statement.next().map_err(|_| Error::VPICQueryError(query))? == State::Row {
             let vin_schema_id = statement

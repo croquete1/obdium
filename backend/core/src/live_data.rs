@@ -46,7 +46,8 @@ impl LivePid {
         }
     }
 
-    pub(crate) fn number(self) -> u8 {
+    /// Service-independent identifier for matching and display. This does not authorize a read.
+    pub fn number(self) -> u8 {
         match self {
             Self::EngineLoad => 0x04,
             Self::CoolantTemperature => 0x05,

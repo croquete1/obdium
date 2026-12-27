@@ -1,0 +1,187 @@
+// OBDium explanations for reviewed keys of the verified English reference.
+// Keep the original visible. Never infer a cylinder, bank or cause from a prefix.
+export global DtcReferenceNotes {
+    public pure function summary(code: string) -> string {
+        if (code.starts-with("P01")) {
+            let flow = @tr("Air flow meter circuit");
+            if (code == "P0100") { return flow; }
+            if (code == "P0101") { return @tr("{} · Outside operating range or expected performance", flow); }
+            if (code == "P0102") { return @tr("{} · Low signal", flow); }
+            if (code == "P0103") { return @tr("{} · High signal", flow); }
+            if (code == "P0104") { return @tr("{} · Intermittent signal", flow); }
+            let pressure = @tr("Manifold absolute pressure or barometric pressure circuit");
+            if (code == "P0105") { return pressure; }
+            if (code == "P0106") { return @tr("{} · Outside operating range or expected performance", pressure); }
+            if (code == "P0107") { return @tr("{} · Low signal", pressure); }
+            if (code == "P0108") { return @tr("{} · High signal", pressure); }
+            if (code == "P0109") { return @tr("{} · Intermittent signal", pressure); }
+            let intake = @tr("Intake air temperature sensor 1 circuit");
+            if (code == "P0110") { return intake; }
+            if (code == "P0111") { return @tr("{} · Outside operating range or expected performance", intake); }
+            if (code == "P0112") { return @tr("{} · Low signal", intake); }
+            if (code == "P0113") { return @tr("{} · High signal", intake); }
+            if (code == "P0114") { return @tr("{} · Intermittent signal", intake); }
+            let coolant = @tr("Engine coolant temperature circuit");
+            if (code == "P0115") { return coolant; }
+            if (code == "P0116") { return @tr("{} · Outside operating range or expected performance", coolant); }
+            if (code == "P0117") { return @tr("{} · Low signal", coolant); }
+            if (code == "P0118") { return @tr("{} · High signal", coolant); }
+            if (code == "P0119") { return @tr("{} · Intermittent signal", coolant); }
+            let pedal = @tr("Throttle or pedal position sensor or switch A circuit");
+            if (code == "P0120") { return pedal; }
+            if (code == "P0121") { return @tr("{} · Outside operating range or expected performance", pedal); }
+            if (code == "P0122") { return @tr("{} · Low signal", pedal); }
+            if (code == "P0123") { return @tr("{} · High signal", pedal); }
+            if (code == "P0124") { return @tr("{} · Intermittent signal", pedal); }
+            if (code == "P0128") { return @tr("Coolant temperature below the thermostat setting"); }
+            let oxygen_b1s1 = @tr("Oxygen sensor circuit · bank {} · sensor {}", 1, 1);
+            if (code == "P0130") { return oxygen_b1s1; }
+            if (code == "P0131") { return @tr("{} · Low signal", oxygen_b1s1); }
+            if (code == "P0132") { return @tr("{} · High signal", oxygen_b1s1); }
+            if (code == "P0133") { return @tr("{} · Slow response", oxygen_b1s1); }
+            if (code == "P0134") { return @tr("{} · No activity detected", oxygen_b1s1); }
+            if (code == "P0135") { return @tr("{} · Heater circuit", oxygen_b1s1); }
+            let oxygen_b1s2 = @tr("Oxygen sensor circuit · bank {} · sensor {}", 1, 2);
+            if (code == "P0136") { return oxygen_b1s2; }
+            if (code == "P0137") { return @tr("{} · Low signal", oxygen_b1s2); }
+            if (code == "P0138") { return @tr("{} · High signal", oxygen_b1s2); }
+            if (code == "P0139") { return @tr("{} · Slow response", oxygen_b1s2); }
+            if (code == "P0140") { return @tr("{} · No activity detected", oxygen_b1s2); }
+            if (code == "P0141") { return @tr("{} · Heater circuit", oxygen_b1s2); }
+            let oxygen_b2s1 = @tr("Oxygen sensor circuit · bank {} · sensor {}", 2, 1);
+            if (code == "P0150") { return oxygen_b2s1; }
+            if (code == "P0151") { return @tr("{} · Low signal", oxygen_b2s1); }
+            if (code == "P0152") { return @tr("{} · High signal", oxygen_b2s1); }
+            if (code == "P0153") { return @tr("{} · Slow response", oxygen_b2s1); }
+            if (code == "P0154") { return @tr("{} · No activity detected", oxygen_b2s1); }
+            if (code == "P0155") { return @tr("{} · Heater circuit", oxygen_b2s1); }
+            let oxygen_b2s2 = @tr("Oxygen sensor circuit · bank {} · sensor {}", 2, 2);
+            if (code == "P0156") { return oxygen_b2s2; }
+            if (code == "P0157") { return @tr("{} · Low signal", oxygen_b2s2); }
+            if (code == "P0158") { return @tr("{} · High signal", oxygen_b2s2); }
+            if (code == "P0159") { return @tr("{} · Slow response", oxygen_b2s2); }
+            if (code == "P0160") { return @tr("{} · No activity detected", oxygen_b2s2); }
+            if (code == "P0161") { return @tr("{} · Heater circuit", oxygen_b2s2); }
+            if (code == "P0170" || code == "P0173") { return @tr("Fuel delivery correction"); }
+            if (code == "P0171" || code == "P0174") { return @tr("Air and fuel mixture too lean"); }
+            if (code == "P0172" || code == "P0175") { return @tr("Air and fuel mixture too rich"); }
+        }
+        if (code.starts-with("P02")) {
+            if (code == "P0200") { return @tr("Injector circuit, possibly open"); }
+            if (code == "P0201") { return @tr("Cylinder {} injector circuit, possibly open", 1); }
+            if (code == "P0202") { return @tr("Cylinder {} injector circuit, possibly open", 2); }
+            if (code == "P0203") { return @tr("Cylinder {} injector circuit, possibly open", 3); }
+            if (code == "P0204") { return @tr("Cylinder {} injector circuit, possibly open", 4); }
+            if (code == "P0205") { return @tr("Cylinder {} injector circuit, possibly open", 5); }
+            if (code == "P0206") { return @tr("Cylinder {} injector circuit, possibly open", 6); }
+            if (code == "P0207") { return @tr("Cylinder {} injector circuit, possibly open", 7); }
+            if (code == "P0208") { return @tr("Cylinder {} injector circuit, possibly open", 8); }
+            if (code == "P0209") { return @tr("Cylinder {} injector circuit, possibly open", 9); }
+            if (code == "P0210") { return @tr("Cylinder {} injector circuit, possibly open", 10); }
+            if (code == "P0211") { return @tr("Cylinder {} injector circuit, possibly open", 11); }
+            if (code == "P0212") { return @tr("Cylinder {} injector circuit, possibly open", 12); }
+        }
+        if (code.starts-with("P03")) {
+            let crank = @tr("Crankshaft position sensor A circuit");
+            if (code == "P0335") { return crank; }
+            if (code == "P0336") { return @tr("{} · Outside operating range or expected performance", crank); }
+            if (code == "P0337") { return @tr("{} · Low signal", crank); }
+            if (code == "P0338") { return @tr("{} · High signal", crank); }
+            if (code == "P0339") { return @tr("{} · Intermittent signal", crank); }
+            let cam = @tr("Camshaft position sensor A circuit");
+            if (code == "P0340") { return cam; }
+            if (code == "P0341") { return @tr("{} · Outside operating range or expected performance", cam); }
+            if (code == "P0342") { return @tr("{} · Low signal", cam); }
+            if (code == "P0343") { return @tr("{} · High signal", cam); }
+            if (code == "P0344") { return @tr("{} · Intermittent signal", cam); }
+            if (code == "P0300") { return @tr("Random misfires or misfires across several cylinders"); }
+            if (code == "P0301") { return @tr("Misfire on cylinder {}", 1); }
+            if (code == "P0302") { return @tr("Misfire on cylinder {}", 2); }
+            if (code == "P0303") { return @tr("Misfire on cylinder {}", 3); }
+            if (code == "P0304") { return @tr("Misfire on cylinder {}", 4); }
+            if (code == "P0305") { return @tr("Misfire on cylinder {}", 5); }
+            if (code == "P0306") { return @tr("Misfire on cylinder {}", 6); }
+            if (code == "P0307") { return @tr("Misfire on cylinder {}", 7); }
+            if (code == "P0308") { return @tr("Misfire on cylinder {}", 8); }
+            if (code == "P0309") { return @tr("Misfire on cylinder {}", 9); }
+            if (code == "P0310") { return @tr("Misfire on cylinder {}", 10); }
+            if (code == "P0311") { return @tr("Misfire on cylinder {}", 11); }
+            if (code == "P0312") { return @tr("Misfire on cylinder {}", 12); }
+        }
+        if (code.starts-with("P04")) {
+            if (code == "P0400") { return @tr("Exhaust gas recirculation flow"); }
+            if (code == "P0401") { return @tr("Too little exhaust gas recirculation"); }
+            if (code == "P0402") { return @tr("Too much exhaust gas recirculation"); }
+            if (code == "P0403") { return @tr("Exhaust gas recirculation control circuit"); }
+            if (code == "P0404") { return @tr("Exhaust gas recirculation control circuit outside its operating range or expected performance"); }
+            if (code == "P0405") { return @tr("Low signal from exhaust gas recirculation sensor A circuit"); }
+            if (code == "P0406") { return @tr("High signal from exhaust gas recirculation sensor A circuit"); }
+            if (code == "P0407") { return @tr("Low signal from exhaust gas recirculation sensor B circuit"); }
+            if (code == "P0408") { return @tr("High signal from exhaust gas recirculation sensor B circuit"); }
+            if (code == "P0409") { return @tr("Exhaust gas recirculation sensor A circuit"); }
+            if (code == "P0410") { return @tr("Secondary-air system category; it does not identify a cause or confirm a failed component"); }
+            if (code == "P0411") { return @tr("Reported secondary-air flow does not identify its source or confirm a failed component"); }
+            if (code == "P0412" || code == "P0413" || code == "P0414" || code == "P0415" || code == "P0416" || code == "P0417") { return @tr("The reference points to a secondary-air switching-valve circuit; it does not confirm a faulty valve"); }
+            if (code == "P0418" || code == "P0419") { return @tr("The control circuit belongs to the secondary-air system; the code alone does not identify the cause"); }
+            if (code == "P0420" || code == "P0430") { return @tr("The reference reports catalyst-system efficiency below threshold for the indicated bank; it does not identify the cause or confirm a failed catalyst."); }
+            let warm_up_catalyst = @tr("Warm-up catalyst efficiency below the required threshold");
+            if (code == "P0421" || code == "P0431") { return warm_up_catalyst; }
+            let main_catalyst = @tr("Main catalyst efficiency below the required threshold");
+            if (code == "P0422" || code == "P0432") { return main_catalyst; }
+            if (code == "P0440") { return @tr("Evaporative emissions control system"); }
+            if (code == "P0441") { return @tr("Incorrect purge flow in the evaporative emissions system"); }
+            if (code == "P0442") { return @tr("Small leak detected in the evaporative emissions system"); }
+            if (code == "P0443") { return @tr("Evaporative emissions purge control valve circuit"); }
+            if (code == "P0446") { return @tr("Evaporative emissions vent control circuit"); }
+            if (code == "P0447") { return @tr("Evaporative emissions vent control circuit reported open"); }
+            if (code == "P0455") { return @tr("Large leak detected in the evaporative emissions system"); }
+            if (code == "P0456") { return @tr("Very small leak detected in the evaporative emissions system"); }
+            if (code == "P0486") { return @tr("Exhaust gas recirculation sensor B circuit"); }
+            if (code == "P0491" || code == "P0492") { return @tr("An insufficient-flow indication does not identify its cause or a failed component"); }
+        }
+        if (code.starts-with("P05")) {
+            if (code == "P0500") { return @tr("Vehicle speed sensor A"); }
+            if (code == "P0501") { return @tr("Vehicle speed sensor A outside its operating range or expected performance"); }
+            if (code == "P0502") { return @tr("Low input from the vehicle speed sensor A circuit"); }
+            if (code == "P0503") { return @tr("Intermittent, erratic or high signal from vehicle speed sensor A"); }
+            if (code == "P0560") { return @tr("Electrical system voltage"); }
+            if (code == "P0561") { return @tr("Unstable electrical system voltage"); }
+            if (code == "P0562") { return @tr("Low electrical system voltage"); }
+            if (code == "P0563") { return @tr("High electrical system voltage"); }
+        }
+        if (code.starts-with("P06")) {
+            if (code == "P0606") { return @tr("Processor in the engine or powertrain control module (ECM/PCM)"); }
+        }
+        if (code == "P2257" || code == "P2258" || code == "P2259" || code == "P2260") {
+            return @tr("The reported signal level belongs to a secondary-air control circuit; it does not establish a component fault");
+        }
+        if (code == "P2430" || code == "P2435") {
+            return @tr("The reference points to a secondary-air flow/pressure circuit; it does not identify the signal source");
+        }
+        if (code == "P2431" || code == "P2436") {
+            return @tr("A range or performance indication does not establish a failed sensor or identify the cause");
+        }
+        if (code == "P2432" || code == "P2437") {
+            return @tr("A reported low level does not identify the cause or confirm a component fault");
+        }
+        if (code == "P2433" || code == "P2438") {
+            return @tr("A reported high level does not identify the cause or confirm a component fault");
+        }
+        if (code == "P2434" || code == "P2439") {
+            return @tr("An intermittent indication does not establish a persistent fault or identify its cause");
+        }
+        if (code == "P2440" || code == "P2442") {
+            return @tr("A reported open valve state does not prove a mechanical obstruction or identify its cause");
+        }
+        if (code == "P2441" || code == "P2443") {
+            return @tr("A reported closed valve state does not prove a mechanical obstruction or identify its cause");
+        }
+        if (code == "P2444" || code == "P2446") {
+            return @tr("A reported pump-on state does not confirm a failed component or identify its cause");
+        }
+        if (code == "P2445" || code == "P2447") {
+            return @tr("A reported pump-off state does not confirm a failed component or identify its cause");
+        }
+        return "";
+    }
+}

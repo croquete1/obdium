@@ -1,0 +1,382 @@
+// Exact display keys from the bundled vPIC lookup tables. Preserve unknown
+// spellings and the catalogue limits, including repeated spaces and rounding.
+export global CatalogueClassifications {
+    public pure function weight-rating(name: string) -> string {
+        if (name == "Class 1: 6,000 lb or less (2,722 kg or less)") { return @tr("Class 1: 6,000 lb or less (2,722 kg or less)"); }
+        if (name == "Class 2: 6,001 - 10,000 lb (2,722 - 4,536 kg)") { return @tr("Class 2: 6,001 - 10,000 lb (2,722 - 4,536 kg)"); }
+        if (name == "Class 3: 10,001 - 14,000 lb (4,536 - 6,350 kg)") { return @tr("Class 3: 10,001 - 14,000 lb (4,536 - 6,350 kg)"); }
+        if (name == "Class 4: 14,001 - 16,000 lb (6,350 - 7,258 kg)") { return @tr("Class 4: 14,001 - 16,000 lb (6,350 - 7,258 kg)"); }
+        if (name == "Class 5: 16,001 - 19,500 lb (7,258 - 8,845 kg)") { return @tr("Class 5: 16,001 - 19,500 lb (7,258 - 8,845 kg)"); }
+        if (name == "Class 6: 19,501 - 26,000 lb (8,845 - 11,794 kg)") { return @tr("Class 6: 19,501 - 26,000 lb (8,845 - 11,794 kg)"); }
+        if (name == "Class 7: 26,001 - 33,000 lb (11,794 - 14,969 kg)") { return @tr("Class 7: 26,001 - 33,000 lb (11,794 - 14,969 kg)"); }
+        if (name == "Class 8: 33,001 lb and above (14,969 kg and above)") { return @tr("Class 8: 33,001 lb and above (14,969 kg and above)"); }
+        if (name == "Class 1A: 3,000 lb or less (1,360 kg or less)") { return @tr("Class 1A: 3,000 lb or less (1,360 kg or less)"); }
+        if (name == "Class 1B: 3,001 - 4,000 lb (1,360 - 1,814 kg)") { return @tr("Class 1B: 3,001 - 4,000 lb (1,360 - 1,814 kg)"); }
+        if (name == "Class 1C: 4,001 - 5,000 lb (1,814 - 2,268 kg)") { return @tr("Class 1C: 4,001 - 5,000 lb (1,814 - 2,268 kg)"); }
+        if (name == "Class 1D: 5,001 - 6,000 lb (2,268 - 2,722 kg)") { return @tr("Class 1D: 5,001 - 6,000 lb (2,268 - 2,722 kg)"); }
+        if (name == "Class 2E: 6,001 - 7,000 lb (2,722 - 3,175 kg)") { return @tr("Class 2E: 6,001 - 7,000 lb (2,722 - 3,175 kg)"); }
+        if (name == "Class 2F: 7,001 - 8,000 lb (3,175 - 3,629 kg)") { return @tr("Class 2F: 7,001 - 8,000 lb (3,175 - 3,629 kg)"); }
+        if (name == "Class 2G: 8,001 - 9,000 lb (3,629 - 4,082 kg)") { return @tr("Class 2G: 8,001 - 9,000 lb (3,629 - 4,082 kg)"); }
+        if (name == "Class 2H: 9,001 - 10,000 lb (4,082 - 4,536 kg)") { return @tr("Class 2H: 9,001 - 10,000 lb (4,082 - 4,536 kg)"); }
+        return name;
+    }
+
+    public pure function body-style(name: string) -> string {
+        if (name.starts-with("Incomplete - ")) {
+            if (name == "Incomplete - Bus Chassis") { return @tr("Incomplete - Bus Chassis"); }
+            if (name == "Incomplete - Chassis Cab (Double Cab)") { return @tr("Incomplete - Chassis Cab (Double Cab)"); }
+            if (name == "Incomplete - Chassis Cab (Number of Cab Unknown)") { return @tr("Incomplete - Chassis Cab (Number of Cab Unknown)"); }
+            if (name == "Incomplete - Chassis Cab (Single Cab)") { return @tr("Incomplete - Chassis Cab (Single Cab)"); }
+            if (name == "Incomplete - Commercial Bus Chassis") { return @tr("Incomplete - Commercial Bus Chassis"); }
+            if (name == "Incomplete - Commercial Chassis") { return @tr("Incomplete - Commercial Chassis"); }
+            if (name == "Incomplete - Cutaway") { return @tr("Incomplete - Cutaway"); }
+            if (name == "Incomplete - Glider") { return @tr("Incomplete - Glider"); }
+            if (name == "Incomplete - Motor Coach Chassis") { return @tr("Incomplete - Motor Coach Chassis"); }
+            if (name == "Incomplete - Motor Home Chassis") { return @tr("Incomplete - Motor Home Chassis"); }
+            if (name == "Incomplete - School Bus Chassis") { return @tr("Incomplete - School Bus Chassis"); }
+            if (name == "Incomplete - Shuttle Bus Chassis") { return @tr("Incomplete - Shuttle Bus Chassis"); }
+            if (name == "Incomplete - Stripped Chassis") { return @tr("Incomplete - Stripped Chassis"); }
+            if (name == "Incomplete - Trailer Chassis") { return @tr("Incomplete - Trailer Chassis"); }
+            if (name == "Incomplete - Transit Bus Chassis") { return @tr("Incomplete - Transit Bus Chassis"); }
+            return name;
+        }
+        if (name.starts-with("Motorcycle - ")) {
+            if (name == "Motorcycle - Competition") { return @tr("Motorcycle - Competition"); }
+            if (name == "Motorcycle - Cross Country") { return @tr("Motorcycle - Cross Country"); }
+            if (name == "Motorcycle - Cruiser") { return @tr("Motorcycle - Cruiser"); }
+            if (name == "Motorcycle - Custom") { return @tr("Motorcycle - Custom"); }
+            if (name == "Motorcycle - Dual Sport / Adventure / Supermoto / On/Off-road") { return @tr("Motorcycle - Dual Sport / Adventure / Supermoto / On/Off-road"); }
+            if (name == "Motorcycle - Enclosed Three Wheeled or Enclosed Autocycle [1 Rear Wheel]") { return @tr("Motorcycle - Enclosed Three Wheeled or Enclosed Autocycle [1 Rear Wheel]"); }
+            if (name == "Motorcycle - Moped") { return @tr("Motorcycle - Moped"); }
+            if (name == "Motorcycle - Scooter") { return @tr("Motorcycle - Scooter"); }
+            if (name == "Motorcycle - Side Car") { return @tr("Motorcycle - Side Car"); }
+            if (name == "Motorcycle - Small / Minibike") { return @tr("Motorcycle - Small / Minibike"); }
+            if (name == "Motorcycle - Sport") { return @tr("Motorcycle - Sport"); }
+            if (name == "Motorcycle - Standard") { return @tr("Motorcycle - Standard"); }
+            if (name == "Motorcycle - Street") { return @tr("Motorcycle - Street"); }
+            if (name == "Motorcycle - Three Wheeled, Unknown Enclosure or Autocycle, Unknown Enclosure") { return @tr("Motorcycle - Three Wheeled, Unknown Enclosure or Autocycle, Unknown Enclosure"); }
+            if (name == "Motorcycle - Three-Wheeled Motorcycle (2 Rear Wheels)") { return @tr("Motorcycle - Three-Wheeled Motorcycle (2 Rear Wheels)"); }
+            if (name == "Motorcycle - Touring / Sport Touring") { return @tr("Motorcycle - Touring / Sport Touring"); }
+            if (name == "Motorcycle - Underbone") { return @tr("Motorcycle - Underbone"); }
+            if (name == "Motorcycle - Unenclosed Three Wheeled or Open Autocycle [1 Rear Wheel]") { return @tr("Motorcycle - Unenclosed Three Wheeled or Open Autocycle [1 Rear Wheel]"); }
+            if (name == "Motorcycle - Unknown Body Class") { return @tr("Motorcycle - Unknown Body Class"); }
+            return name;
+        }
+        if (name.starts-with("Off-road Vehicle - ")) {
+            if (name == "Off-road Vehicle - All Terrain Vehicle (ATV) (Motorcycle-style)") { return @tr("Off-road Vehicle - All Terrain Vehicle (ATV) (Motorcycle-style)"); }
+            if (name == "Off-road Vehicle - Construction Equipment") { return @tr("Off-road Vehicle - Construction Equipment"); }
+            if (name == "Off-road Vehicle - Dirt Bike / Off-Road") { return @tr("Off-road Vehicle - Dirt Bike / Off-Road"); }
+            if (name == "Off-road Vehicle - Enduro (Off-road long distance racing)") { return @tr("Off-road Vehicle - Enduro (Off-road long distance racing)"); }
+            if (name == "Off-road Vehicle - Farm Equipment") { return @tr("Off-road Vehicle - Farm Equipment"); }
+            if (name == "Off-road Vehicle - Go Kart") { return @tr("Off-road Vehicle - Go Kart"); }
+            if (name == "Off-road Vehicle - Golf Cart") { return @tr("Off-road Vehicle - Golf Cart"); }
+            if (name == "Off-road Vehicle - Motocross (Off-road short distance, closed track racing)") { return @tr("Off-road Vehicle - Motocross (Off-road short distance, closed track racing)"); }
+            if (name == "Off-road Vehicle - Multipurpose Off-Highway Utility Vehicle [MOHUV] or Recreational Off-Highway Vehicle [ROV]") { return @tr("Off-road Vehicle - Multipurpose Off-Highway Utility Vehicle [MOHUV] or Recreational Off-Highway Vehicle [ROV]"); }
+            if (name == "Off-road Vehicle - Snowmobile") { return @tr("Off-road Vehicle - Snowmobile"); }
+            return name;
+        }
+        if (name == "Ambulance") { return @tr("Ambulance"); }
+        if (name == "Bus") { return @tr("Bus"); }
+        if (name == "Bus - School Bus") { return @tr("Bus - School Bus"); }
+        if (name == "Cargo Van") { return @tr("Cargo Van"); }
+        if (name == "Convertible/Cabriolet") { return @tr("Convertible/Cabriolet"); }
+        if (name == "Coupe") { return @tr("Coupe"); }
+        if (name == "Crossover Utility Vehicle (CUV)") { return @tr("Crossover Utility Vehicle (CUV)"); }
+        if (name == "Fire Apparatus") { return @tr("Fire Apparatus"); }
+        if (name == "Hatchback/Liftback/Notchback") { return @tr("Hatchback/Liftback/Notchback"); }
+        if (name == "Incomplete") { return @tr("Incomplete"); }
+        if (name == "Limousine") { return @tr("Limousine"); }
+        if (name == "Low Speed Vehicle (LSV) / Neighborhood Electric Vehicle (NEV)") { return @tr("Low Speed Vehicle (LSV) / Neighborhood Electric Vehicle (NEV)"); }
+        if (name == "Minivan") { return @tr("Minivan"); }
+        if (name == "Motorhome") { return @tr("Motorhome"); }
+        if (name == "Pickup") { return @tr("Pickup"); }
+        if (name == "Roadster") { return @tr("Roadster"); }
+        if (name == "Sedan/Saloon") { return @tr("Sedan/Saloon"); }
+        if (name == "Sport Utility Truck (SUT)") { return @tr("Sport Utility Truck (SUT)"); }
+        if (name == "Sport Utility Vehicle (SUV)/Multi-Purpose Vehicle (MPV)") { return @tr("Sport Utility Vehicle (SUV)/Multi-Purpose Vehicle (MPV)"); }
+        if (name == "Step Van / Walk-in Van") { return @tr("Step Van / Walk-in Van"); }
+        if (name == "Street Sweeper") { return @tr("Street Sweeper"); }
+        if (name == "Streetcar / Trolley") { return @tr("Streetcar / Trolley"); }
+        if (name == "Trailer") { return @tr("Trailer"); }
+        if (name == "Truck") { return @tr("Truck"); }
+        if (name == "Truck-Tractor") { return @tr("Truck-Tractor"); }
+        if (name == "Van") { return @tr("Van"); }
+        if (name == "Wagon") { return @tr("Wagon"); }
+        return name;
+    }
+
+    public pure function plant-country(name: string) -> string {
+        if (name.starts-with("A")) {
+            if (name == "AFGHANISTAN") { return @tr("AFGHANISTAN"); }
+            if (name == "ALBANIA") { return @tr("ALBANIA"); }
+            if (name == "ALGERIA") { return @tr("ALGERIA"); }
+            if (name == "ANDORRA") { return @tr("ANDORRA"); }
+            if (name == "ANGOLA") { return @tr("ANGOLA"); }
+            if (name == "ANTIGUA AND  BARBUDA") { return @tr("ANTIGUA AND  BARBUDA"); }
+            if (name == "ARGENTINA") { return @tr("ARGENTINA"); }
+            if (name == "ARMENIA") { return @tr("ARMENIA"); }
+            if (name == "AUSTRALIA") { return @tr("AUSTRALIA"); }
+            if (name == "AUSTRIA") { return @tr("AUSTRIA"); }
+            if (name == "AZERBAIJAN") { return @tr("AZERBAIJAN"); }
+            return name;
+        }
+        if (name.starts-with("B")) {
+            if (name == "BAHAMAS") { return @tr("BAHAMAS"); }
+            if (name == "BAHRAIN") { return @tr("BAHRAIN"); }
+            if (name == "BANGLADESH") { return @tr("BANGLADESH"); }
+            if (name == "BARBADOS") { return @tr("BARBADOS"); }
+            if (name == "BELARUS") { return @tr("BELARUS"); }
+            if (name == "BELGIUM") { return @tr("BELGIUM"); }
+            if (name == "BELIZE") { return @tr("BELIZE"); }
+            if (name == "BENIN") { return @tr("BENIN"); }
+            if (name == "BHUTAN") { return @tr("BHUTAN"); }
+            if (name == "BOLIVIA") { return @tr("BOLIVIA"); }
+            if (name == "BOSNIA AND HERZEGOVINA") { return @tr("BOSNIA AND HERZEGOVINA"); }
+            if (name == "BOTSWANA") { return @tr("BOTSWANA"); }
+            if (name == "BRAZIL") { return @tr("BRAZIL"); }
+            if (name == "BRUNEI") { return @tr("BRUNEI"); }
+            if (name == "BULGARIA") { return @tr("BULGARIA"); }
+            if (name == "BURKINA FASO") { return @tr("BURKINA FASO"); }
+            if (name == "BURUNDI") { return @tr("BURUNDI"); }
+            return name;
+        }
+        if (name.starts-with("C")) {
+            if (name == "CABO VERDE") { return @tr("CABO VERDE"); }
+            if (name == "CAMBODIA") { return @tr("CAMBODIA"); }
+            if (name == "CAMEROON") { return @tr("CAMEROON"); }
+            if (name == "CANADA") { return @tr("CANADA"); }
+            if (name == "CENTRAL  AFRICAN REPUBLIC") { return @tr("CENTRAL  AFRICAN REPUBLIC"); }
+            if (name == "CHAD") { return @tr("CHAD"); }
+            if (name == "CHILE") { return @tr("CHILE"); }
+            if (name == "CHINA") { return @tr("CHINA"); }
+            if (name == "COLOMBIA") { return @tr("COLOMBIA"); }
+            if (name == "COMOROS") { return @tr("COMOROS"); }
+            if (name == "CONGO (BRAZZAVILLE)") { return @tr("CONGO (BRAZZAVILLE)"); }
+            if (name == "CONGO (KINSHASA)") { return @tr("CONGO (KINSHASA)"); }
+            if (name == "COSTA RICA") { return @tr("COSTA RICA"); }
+            if (name == "CROATIA") { return @tr("CROATIA"); }
+            if (name == "CUBA") { return @tr("CUBA"); }
+            if (name == "CYPRUS") { return @tr("CYPRUS"); }
+            if (name == "CZECH REPUBLIC") { return @tr("CZECH REPUBLIC"); }
+            if (name == "CÔTE D'IVOIRE") { return @tr("CÔTE D'IVOIRE"); }
+            return name;
+        }
+        if (name.starts-with("D")) {
+            if (name == "DENMARK") { return @tr("DENMARK"); }
+            if (name == "DJIBOUTI") { return @tr("DJIBOUTI"); }
+            if (name == "DOMINICA") { return @tr("DOMINICA"); }
+            if (name == "DOMINICAN REPUBLIC") { return @tr("DOMINICAN REPUBLIC"); }
+            return name;
+        }
+        if (name.starts-with("E")) {
+            if (name == "ECUADOR") { return @tr("ECUADOR"); }
+            if (name == "EGYPT") { return @tr("EGYPT"); }
+            if (name == "EL SALVADOR") { return @tr("EL SALVADOR"); }
+            if (name == "ENGLAND") { return @tr("ENGLAND"); }
+            if (name == "EQUATORIAL GUINEA") { return @tr("EQUATORIAL GUINEA"); }
+            if (name == "ERITREA") { return @tr("ERITREA"); }
+            if (name == "ESTONIA") { return @tr("ESTONIA"); }
+            if (name == "ESWATINI") { return @tr("ESWATINI"); }
+            if (name == "ETHIOPIA") { return @tr("ETHIOPIA"); }
+            return name;
+        }
+        if (name.starts-with("F")) {
+            if (name == "FEDERATED STATES OF MICRONESIA") { return @tr("FEDERATED STATES OF MICRONESIA"); }
+            if (name == "FIJI") { return @tr("FIJI"); }
+            if (name == "FINLAND") { return @tr("FINLAND"); }
+            if (name == "FRANCE") { return @tr("FRANCE"); }
+            return name;
+        }
+        if (name.starts-with("G")) {
+            if (name == "GABON") { return @tr("GABON"); }
+            if (name == "GAMBIA") { return @tr("GAMBIA"); }
+            if (name == "GEORGIA") { return @tr("GEORGIA"); }
+            if (name == "GERMANY") { return @tr("GERMANY"); }
+            if (name == "GHANA") { return @tr("GHANA"); }
+            if (name == "GREECE") { return @tr("GREECE"); }
+            if (name == "GRENADA") { return @tr("GRENADA"); }
+            if (name == "GUATEMALA") { return @tr("GUATEMALA"); }
+            if (name == "GUINEA-BISSAU") { return @tr("GUINEA-BISSAU"); }
+            if (name == "GUYANA") { return @tr("GUYANA"); }
+            return name;
+        }
+        if (name.starts-with("H")) {
+            if (name == "HAITI") { return @tr("HAITI"); }
+            if (name == "HONDURAS") { return @tr("HONDURAS"); }
+            if (name == "HONG KONG") { return @tr("HONG KONG"); }
+            if (name == "HUNGARY") { return @tr("HUNGARY"); }
+            return name;
+        }
+        if (name.starts-with("I")) {
+            if (name == "ICELAND") { return @tr("ICELAND"); }
+            if (name == "INDIA") { return @tr("INDIA"); }
+            if (name == "INDONESIA") { return @tr("INDONESIA"); }
+            if (name == "IRAN") { return @tr("IRAN"); }
+            if (name == "IRAQ") { return @tr("IRAQ"); }
+            if (name == "IRELAND") { return @tr("IRELAND"); }
+            if (name == "ISRAEL") { return @tr("ISRAEL"); }
+            if (name == "ITALY") { return @tr("ITALY"); }
+            return name;
+        }
+        if (name.starts-with("J")) {
+            if (name == "JAMAICA") { return @tr("JAMAICA"); }
+            if (name == "JAPAN") { return @tr("JAPAN"); }
+            if (name == "JORDAN") { return @tr("JORDAN"); }
+            return name;
+        }
+        if (name.starts-with("K")) {
+            if (name == "KAZAKHSTAN") { return @tr("KAZAKHSTAN"); }
+            if (name == "KENYA") { return @tr("KENYA"); }
+            if (name == "KIRIBATI") { return @tr("KIRIBATI"); }
+            if (name == "KOSOVO") { return @tr("KOSOVO"); }
+            if (name == "KUWAIT") { return @tr("KUWAIT"); }
+            if (name == "KYRGYZSTAN") { return @tr("KYRGYZSTAN"); }
+            return name;
+        }
+        if (name.starts-with("L")) {
+            if (name == "LAOS") { return @tr("LAOS"); }
+            if (name == "LATVIA") { return @tr("LATVIA"); }
+            if (name == "LEBANON") { return @tr("LEBANON"); }
+            if (name == "LESOTHO") { return @tr("LESOTHO"); }
+            if (name == "LIBERIA") { return @tr("LIBERIA"); }
+            if (name == "LIBYA") { return @tr("LIBYA"); }
+            if (name == "LIECHTENSTEIN") { return @tr("LIECHTENSTEIN"); }
+            if (name == "LITHUANIA") { return @tr("LITHUANIA"); }
+            if (name == "LUXEMBOURG") { return @tr("LUXEMBOURG"); }
+            return name;
+        }
+        if (name.starts-with("M")) {
+            if (name == "MADAGASCAR") { return @tr("MADAGASCAR"); }
+            if (name == "MALAWI") { return @tr("MALAWI"); }
+            if (name == "MALAYSIA") { return @tr("MALAYSIA"); }
+            if (name == "MALDIVES") { return @tr("MALDIVES"); }
+            if (name == "MALI") { return @tr("MALI"); }
+            if (name == "MALTA") { return @tr("MALTA"); }
+            if (name == "MARSHALL ISLANDS") { return @tr("MARSHALL ISLANDS"); }
+            if (name == "MAURITANIA") { return @tr("MAURITANIA"); }
+            if (name == "MAURITIUS") { return @tr("MAURITIUS"); }
+            if (name == "MEXICO") { return @tr("MEXICO"); }
+            if (name == "MOLDOVA") { return @tr("MOLDOVA"); }
+            if (name == "MONACO") { return @tr("MONACO"); }
+            if (name == "MONGOLIA") { return @tr("MONGOLIA"); }
+            if (name == "MONTENEGRO") { return @tr("MONTENEGRO"); }
+            if (name == "MOROCCO") { return @tr("MOROCCO"); }
+            if (name == "MOZAMBIQUE") { return @tr("MOZAMBIQUE"); }
+            if (name == "MYANMAR (BURMA)") { return @tr("MYANMAR (BURMA)"); }
+            return name;
+        }
+        if (name.starts-with("N")) {
+            if (name == "NAMIBIA") { return @tr("NAMIBIA"); }
+            if (name == "NAURU") { return @tr("NAURU"); }
+            if (name == "NEPAL") { return @tr("NEPAL"); }
+            if (name == "NETHERLANDS") { return @tr("NETHERLANDS"); }
+            if (name == "NEW ZEALAND") { return @tr("NEW ZEALAND"); }
+            if (name == "NICARAGUA") { return @tr("NICARAGUA"); }
+            if (name == "NIGER") { return @tr("NIGER"); }
+            if (name == "NIGERIA") { return @tr("NIGERIA"); }
+            if (name == "NORTH KOREA") { return @tr("NORTH KOREA"); }
+            if (name == "NORTH MACEDONIA") { return @tr("NORTH MACEDONIA"); }
+            if (name == "NORWAY") { return @tr("NORWAY"); }
+            return name;
+        }
+        if (name.starts-with("O")) {
+            if (name == "OMAN") { return @tr("OMAN"); }
+            return name;
+        }
+        if (name.starts-with("P")) {
+            if (name == "PAKISTAN") { return @tr("PAKISTAN"); }
+            if (name == "PALAU") { return @tr("PALAU"); }
+            if (name == "PALESTINE") { return @tr("PALESTINE"); }
+            if (name == "PANAMA") { return @tr("PANAMA"); }
+            if (name == "PAPUA NEW GUINEA") { return @tr("PAPUA NEW GUINEA"); }
+            if (name == "PARAGUAY") { return @tr("PARAGUAY"); }
+            if (name == "PERU") { return @tr("PERU"); }
+            if (name == "PHILIPPINES") { return @tr("PHILIPPINES"); }
+            if (name == "POLAND") { return @tr("POLAND"); }
+            if (name == "PORTUGAL") { return @tr("PORTUGAL"); }
+            if (name == "PUERTO RICO") { return @tr("PUERTO RICO"); }
+            return name;
+        }
+        if (name.starts-with("Q")) {
+            if (name == "QATAR") { return @tr("QATAR"); }
+            return name;
+        }
+        if (name.starts-with("R")) {
+            if (name == "ROMANIA") { return @tr("ROMANIA"); }
+            if (name == "RUSSIA") { return @tr("RUSSIA"); }
+            if (name == "RWANDA") { return @tr("RWANDA"); }
+            return name;
+        }
+        if (name.starts-with("S")) {
+            if (name == "SAINT KITTS AND NEVIS") { return @tr("SAINT KITTS AND NEVIS"); }
+            if (name == "SAINT LUCIA") { return @tr("SAINT LUCIA"); }
+            if (name == "SAINT VINCENT AND  THE GRENADINES") { return @tr("SAINT VINCENT AND  THE GRENADINES"); }
+            if (name == "SAMOA") { return @tr("SAMOA"); }
+            if (name == "SAN MARINO") { return @tr("SAN MARINO"); }
+            if (name == "SAO TOME AND PRINCIPE") { return @tr("SAO TOME AND PRINCIPE"); }
+            if (name == "SAUDI ARABIA") { return @tr("SAUDI ARABIA"); }
+            if (name == "SENEGAL") { return @tr("SENEGAL"); }
+            if (name == "SERBIA") { return @tr("SERBIA"); }
+            if (name == "SEYCHELLES") { return @tr("SEYCHELLES"); }
+            if (name == "SIERRA LEONE") { return @tr("SIERRA LEONE"); }
+            if (name == "SINGAPORE") { return @tr("SINGAPORE"); }
+            if (name == "SLOVAKIA") { return @tr("SLOVAKIA"); }
+            if (name == "SLOVENIA") { return @tr("SLOVENIA"); }
+            if (name == "SOLOMON ISLANDS") { return @tr("SOLOMON ISLANDS"); }
+            if (name == "SOMALIA") { return @tr("SOMALIA"); }
+            if (name == "SOUTH AFRICA") { return @tr("SOUTH AFRICA"); }
+            if (name == "SOUTH KOREA") { return @tr("SOUTH KOREA"); }
+            if (name == "SOUTH SUDAN") { return @tr("SOUTH SUDAN"); }
+            if (name == "SPAIN") { return @tr("SPAIN"); }
+            if (name == "SRI LANKA") { return @tr("SRI LANKA"); }
+            if (name == "SUDAN") { return @tr("SUDAN"); }
+            if (name == "SURINAME") { return @tr("SURINAME"); }
+            if (name == "SWEDEN") { return @tr("SWEDEN"); }
+            if (name == "SWITZERLAND") { return @tr("SWITZERLAND"); }
+            if (name == "SYRIA") { return @tr("SYRIA"); }
+            return name;
+        }
+        if (name.starts-with("T")) {
+            if (name == "TAIWAN") { return @tr("TAIWAN"); }
+            if (name == "TAJIKISTAN") { return @tr("TAJIKISTAN"); }
+            if (name == "TANZANIA") { return @tr("TANZANIA"); }
+            if (name == "THAILAND") { return @tr("THAILAND"); }
+            if (name == "TIMOR-LESTE") { return @tr("TIMOR-LESTE"); }
+            if (name == "TOGO") { return @tr("TOGO"); }
+            if (name == "TONGA") { return @tr("TONGA"); }
+            if (name == "TRINIDAD AND TOBAGO") { return @tr("TRINIDAD AND TOBAGO"); }
+            if (name == "TUNISIA") { return @tr("TUNISIA"); }
+            if (name == "TURKEY") { return @tr("TURKEY"); }
+            if (name == "TURKMENISTAN") { return @tr("TURKMENISTAN"); }
+            if (name == "TUVALU") { return @tr("TUVALU"); }
+            return name;
+        }
+        if (name.starts-with("U")) {
+            if (name == "UGANDA") { return @tr("UGANDA"); }
+            if (name == "UKRAINE") { return @tr("UKRAINE"); }
+            if (name == "UNITED ARAB EMIRATES") { return @tr("UNITED ARAB EMIRATES"); }
+            if (name == "UNITED KINGDOM (UK)") { return @tr("UNITED KINGDOM (UK)"); }
+            if (name == "UNITED STATES (USA)") { return @tr("UNITED STATES (USA)"); }
+            if (name == "URUGUAY") { return @tr("URUGUAY"); }
+            if (name == "UZBEKISTAN") { return @tr("UZBEKISTAN"); }
+            return name;
+        }
+        if (name.starts-with("V")) {
+            if (name == "VANUATU") { return @tr("VANUATU"); }
+            if (name == "VATICAN CITY (HOLY SEE)") { return @tr("VATICAN CITY (HOLY SEE)"); }
+            if (name == "VENEZUELA") { return @tr("VENEZUELA"); }
+            if (name == "VIETNAM") { return @tr("VIETNAM"); }
+            return name;
+        }
+        if (name.starts-with("Y")) {
+            if (name == "YEMEN") { return @tr("YEMEN"); }
+            return name;
+        }
+        if (name.starts-with("Z")) {
+            if (name == "ZAMBIA") { return @tr("ZAMBIA"); }
+            if (name == "ZIMBABWE") { return @tr("ZIMBABWE"); }
+            return name;
+        }
+        return name;
+    }
+}

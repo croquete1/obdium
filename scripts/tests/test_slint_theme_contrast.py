@@ -1,0 +1,117 @@
+"""Guard explicit Slint theme color pairs against contrast regressions."""
+import re
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+THEME_PATH = ROOT / "experiments/slint-preview/ui/workbench-theme.slint"
+PROPERTY = re.compile(r"^\s*out property <brush> ([\w-]+):")
+HEX_COLOR = re.compile(r"#[0-9A-Fa-f]{6}(?![0-9A-Fa-f])")
+
+# Conditional theme tokens use dark first and light second. A single explicit
+# color is constant in both schemes. Native-palette fallback colors are outside
+# this static check because their value belongs to the operating system.
+
+TEXT_PAIRS = (
+    ("header-text", "header"),
+    ("header-secondary", "header"),
+    ("foreground", "surface"),
+    ("foreground", "panel"),
+    ("foreground", "plot"),
+    ("accent", "surface"),
+    ("accent", "panel"),
+    ("accent", "plot"),
+    ("observed", "surface"),
+    ("observed", "panel"),
+    ("warning", "surface"),
+    ("warning", "panel"),
+    ("error", "surface"),
+    ("error", "panel"),
+)
+GRAPHIC_PAIRS = (("chart-grid", "plot"),)
+
+
+def theme_colors(source: str) -> dict[str, tuple[str, str]]:
+    colors: dict[str, tuple[str, str]] = {}
+    for line_number, line in enumerate(source.splitlines(), start=1):
+        match = PROPERTY.match(line)
+        if match is None:
+            continue
+        name = match.group(1)
+        values = HEX_COLOR.findall(line)
+        if len(values) not in (1, 2):
+            raise ValueError(f"line {line_number}: ambiguous color for {name}")
+        if name in colors:
+            raise ValueError(f"line {line_number}: duplicate color token {name}")
+        colors[name] = (values[0], values[-1])
+    return colors
+
+
+def relative_luminance(color: str) -> float:
+    channels = [int(color[index : index + 2], 16) / 255 for index in (1, 3, 5)]
+    linear = [
+        channel / 12.92 if channel <= 0.04045 else ((channel + 0.055) / 1.055) ** 2.4
+        for channel in channels
+    ]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def contrast_ratio(foreground: str, background: str) -> float:
+    lighter, darker = sorted(
+        (relative_luminance(foreground), relative_luminance(background)),
+        reverse=True,
+    )
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+class SlintThemeContrastTests(unittest.TestCase):
+    def test_explicit_text_pairs_meet_wcag_normal_text_threshold(self):
+        colors = theme_colors(THEME_PATH.read_text(encoding="utf-8"))
+        for scheme_index, scheme in enumerate(("dark", "light")):
+            for foreground, background in TEXT_PAIRS:
+                with self.subTest(scheme=scheme, foreground=foreground, background=background):
+                    self.assertIn(foreground, colors)
+                    self.assertIn(background, colors)
+                    self.assertGreaterEqual(
+                        contrast_ratio(
+                            colors[foreground][scheme_index],
+                            colors[background][scheme_index],
+                        ),
+                        4.5,
+                        f"{scheme} {foreground} on {background} must reach 4.5:1",
+                    )
+
+    def test_chart_grid_meets_wcag_non_text_threshold(self):
+        colors = theme_colors(THEME_PATH.read_text(encoding="utf-8"))
+        for scheme_index, scheme in enumerate(("dark", "light")):
+            for foreground, background in GRAPHIC_PAIRS:
+                with self.subTest(scheme=scheme, foreground=foreground, background=background):
+                    self.assertIn(foreground, colors)
+                    self.assertIn(background, colors)
+                    self.assertGreaterEqual(
+                        contrast_ratio(
+                            colors[foreground][scheme_index],
+                            colors[background][scheme_index],
+                        ),
+                        3.0,
+                        f"{scheme} {foreground} on {background} must reach 3:1",
+                    )
+
+    def test_contrast_calculation_uses_wcag_relative_luminance(self):
+        self.assertAlmostEqual(contrast_ratio("#000000", "#FFFFFF"), 21.0)
+        self.assertAlmostEqual(contrast_ratio("#777777", "#777777"), 1.0)
+
+    def test_theme_reader_rejects_ambiguous_explicit_colors(self):
+        source = "out property <brush> surface: #FFFFFF + #000000 + #777777;"
+        with self.assertRaisesRegex(ValueError, "ambiguous color for surface"):
+            theme_colors(source)
+
+    def test_theme_reader_rejects_malformed_hex_colors(self):
+        source = "out property <brush> surface: #FFFFFFF;"
+        with self.assertRaisesRegex(ValueError, "ambiguous color for surface"):
+            theme_colors(source)
+
+
+if __name__ == "__main__":
+    unittest.main()

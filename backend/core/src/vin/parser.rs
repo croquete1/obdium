@@ -249,7 +249,10 @@ impl VIN {
         self.vpic_db_con.as_ref().ok_or(Error::VPICConnectFailed)
     }
 
-    fn connect_to_vpic_db_at(&mut self, database_path: &Path) -> Result<&Connection, Error> {
+    pub(super) fn connect_to_vpic_db_at(
+        &mut self,
+        database_path: &Path,
+    ) -> Result<&Connection, Error> {
         if self.vpic_db_con.is_none() {
             // The first-run installer owns publication of the database.
             // A VIN lookup must never create or modify its destination.
@@ -264,10 +267,7 @@ impl VIN {
                 sqlite::OpenFlags::new().with_read_only(),
             ) {
                 Ok(connection) => self.vpic_db_con = Some(connection),
-                Err(error) => {
-                    println!("error: {error}");
-                    return Err(Error::VPICConnectFailed);
-                }
+                Err(_) => return Err(Error::VPICConnectFailed),
             }
         }
 

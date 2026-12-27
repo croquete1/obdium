@@ -82,6 +82,9 @@ fn check_recording(paths: &RuntimePaths) -> Check {
 
 pub(super) fn verify(ui: &PreviewWindow, paths: &RuntimePaths) -> Check {
     check_roots(paths)?;
+    // Check that the installed build can query this volume, even when it
+    // has too little space to install. Never extract data during a smoke test.
+    super::catalogue_space::available_bytes(paths.app_data_dir())?;
     check_preferences(ui)?;
     check_recording(paths)
 }

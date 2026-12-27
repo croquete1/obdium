@@ -35,10 +35,10 @@ def _load_smoke_module() -> types.ModuleType:
     repository.Atspi = types.SimpleNamespace(
         Role=types.SimpleNamespace(
             PUSH_BUTTON="push-button", TOGGLE_BUTTON="toggle-button",
-            LABEL="label", COMBO_BOX="combo-box", LANDMARK="landmark",
+            LABEL="label", COMBO_BOX="combo-box", LANDMARK="landmark", LIST_ITEM="list-item",
         ),
         StateType=types.SimpleNamespace(
-            FOCUSED="focused", PRESSED="pressed", ENABLED="enabled", FOCUSABLE="focusable",
+            FOCUSED="focused", PRESSED="pressed", ENABLED="enabled", FOCUSABLE="focusable", SELECTED="selected",
         ),
     )
     gi.repository = repository
@@ -142,8 +142,7 @@ class TransitionRecoveryBoundTests(unittest.TestCase):
     def test_active_combos_share_snapshot_recovery_without_scrolling(self):
         first, second = smoke.REQUIRED_ACTIVE_COMBO_NAMES
         combo_role = object()
-        combo = _Node(first)
-        combo.get_role = lambda: combo_role
+        combo = _UiNode(first, combo_role)
         fresh = _Node("app", [_Node("window", [combo])])
         initial = _defunct_tree()
         reader = self._reader(initial, [fresh, _healthy_tree()], recoveries=1)
@@ -166,8 +165,7 @@ class TransitionRecoveryBoundTests(unittest.TestCase):
 
     def test_active_combo_rejects_matching_text_with_wrong_role(self):
         name = smoke.REQUIRED_ACTIVE_COMBO_NAMES[0]
-        label = _Node(name)
-        label.get_role = lambda: "label"
+        label = _UiNode(name, "label")
         app = _Node("app", [_Node("window", [label])])
         reader = self._reader(app, [], recoveries=1)
         with (
@@ -297,6 +295,61 @@ class _UiNode(_Node):
         return _State(self.states)
 
 
+class LanguagePopupTests(unittest.TestCase):
+    def setUp(self):
+        self.selector = _UiNode("Language", smoke.Atspi.Role.COMBO_BOX, {"enabled", "focusable"})
+        self.selector.get_process_id = lambda: _Process.pid
+        self.selector.get_n_actions = lambda: 1
+        self.selector.get_localized_name = lambda _: "click"
+        self.actions = []
+        self.selector.do_action = self.activate
+        self.window = _Node("window", [self.selector])
+        self.reader = smoke.TransitionSnapshots(
+            _Node("app", [self.window]), _Desktop([]), _Process(), recoveries=1,
+        )
+
+    def activate(self, index):
+        self.actions.append(index)
+        if len(self.actions) == 1:
+            self.window.children += [
+                _UiNode("English", smoke.Atspi.Role.LIST_ITEM, {"selected"}),
+                _UiNode("Português (Portugal)", smoke.Atspi.Role.LIST_ITEM),
+            ]
+        else:
+            self.window.children = [self.selector]
+            self.selector.states.add("focused")
+        return True
+
+    def exercise(self, deadline=float("inf")):
+        snapshot = smoke.ControlSnapshot(self.selector, "application/0/0")
+        smoke.verify_language_popup(snapshot, self.reader, deadline)
+
+    def test_one_click_per_transition_and_focus_returns_to_same_language(self):
+        self.exercise(time.monotonic() + 1)
+        self.assertEqual(self.actions, [0, 0])
+
+    def test_cannot_invoke_another_process_or_continue_after_timeout(self):
+        self.selector.get_process_id = lambda: _Process.pid + 1
+        with self.assertRaises(AssertionError):
+            self.exercise()
+        self.selector.get_process_id = lambda: _Process.pid
+        with self.assertRaises(RuntimeError):
+            self.exercise(0.0)
+        self.assertEqual(self.actions, [])
+
+    def test_an_unexpected_action_does_not_run(self):
+        self.selector.get_localized_name = lambda _: "select"
+        with self.assertRaises(AssertionError):
+            self.exercise()
+        self.assertEqual(self.actions, [])
+
+    def test_a_rejected_action_is_never_replayed(self):
+        self.selector.do_action = lambda index: self.actions.append(index) or False
+        with self.assertRaises(AssertionError):
+            self.exercise()
+        self.assertEqual(self.actions, [0])
+
+
 class _FakeWorkbench:
     """Six navigation toggles, one page heading, and Tab focus order."""
 
@@ -370,6 +423,176 @@ class WorkbenchKeyboardPathTests(unittest.TestCase):
         self._navigate(workbench, 4, time.monotonic() + 1)
         self.assertEqual(workbench.keys, ["ctrl+4"])
         self.assertEqual(workbench.heading.name, "Synthetic demo")
+
+    def test_removed_role_or_state_restarts_observation_without_repeating_the_shortcut(self):
+        def gone():
+            raise _GLibError("atspi_error", 0, "The application no longer exists")
+
+        for method in ("get_role", "get_state_set"):
+            with self.subTest(method=method):
+                stale = self._use(_FakeWorkbench([]))
+                setattr(stale.navigation[6], method, gone)
+                fresh = _FakeWorkbench([])
+                fresh.page = 6
+                fresh._render()
+                reader = smoke.navigate_to_page(
+                    stale.application, 6, time.monotonic() + 1,
+                    desktop=_Desktop([fresh.application]), process=_Process(),
+                )
+                self.assertIs(reader.application, fresh.application)
+                self.assertEqual(reader.remaining, smoke.TRANSITION_RECOVERIES - 1)
+                self.assertEqual(stale.keys, ["ctrl+6"])
+                self.assertEqual(fresh.keys, [])
+
+    def test_navigation_does_not_combine_a_discarded_snapshot_with_a_partial_one(self):
+        def gone():
+            raise _GLibError("atspi_error", 0, "The application no longer exists")
+
+        stale = self._use(_FakeWorkbench([]))
+        stale.heading.get_role = gone
+        fresh = _FakeWorkbench([])
+        fresh.page = 6
+        fresh._render()
+        fresh.window.children.remove(fresh.navigation[1])
+        with self.assertRaisesRegex(AssertionError, "navigation buttons are missing"):
+            smoke.navigate_to_page(
+                stale.application, 6, time.monotonic() + 1,
+                desktop=_Desktop([fresh.application]), process=_Process(),
+            )
+        self.assertEqual(stale.keys, ["ctrl+6"])
+
+    def test_role_and_state_share_the_original_traversal_budget(self):
+        def gone():
+            raise _GLibError("atspi_error", 0, "The application no longer exists")
+
+        stale = self._use(_FakeWorkbench([]))
+        stale.navigation[1].get_role = gone
+        last = _FakeWorkbench([])
+        last.navigation[1].get_state_set = gone
+        desktop = _Desktop([_defunct_tree(), _defunct_tree(), last.application, _healthy_tree()])
+        with self.assertRaisesRegex(smoke.DefunctDescendantError, "get_state_set"):
+            smoke.navigate_to_page(
+                stale.application, 6, time.monotonic() + 1, desktop=desktop, process=_Process(),
+            )
+        self.assertEqual(len(desktop.fresh_apps), 1)
+        self.assertEqual(stale.keys, ["ctrl+6"])
+
+    def test_unrelated_role_errors_and_window_invalidation_are_fatal(self):
+        for in_window, domain, code, message in (
+            (True, "atspi_error", 0, "The application no longer exists"),
+            (False, "atspi_error", 1, "The application no longer exists"),
+            (False, "atspi_error", 0, "Unrelated failure"),
+            (False, "other_error", 0, "The application no longer exists"),
+        ):
+            with self.subTest(window=in_window, domain=domain, code=code, message=message):
+                def fail():
+                    raise _GLibError(domain, code, message)
+
+                stale = self._use(_FakeWorkbench([]))
+                node = stale.navigation[1]
+                if in_window:
+                    node = stale.window
+                    node.name = "Settings"
+                node.get_role = fail
+                desktop = _Desktop([_healthy_tree()])
+                with self.assertRaisesRegex(RuntimeError, "get_role") as result:
+                    smoke.navigate_to_page(
+                        stale.application, 6, time.monotonic() + 1, desktop=desktop, process=_Process(),
+                    )
+                self.assertNotIsInstance(result.exception, smoke.DefunctDescendantError)
+                self.assertEqual(len(desktop.fresh_apps), 1)
+                self.assertEqual(stale.keys, ["ctrl+6"])
+
+    def test_removed_state_after_tab_does_not_send_a_second_key(self):
+        target = "Start synthetic demo"
+        original = self._use(_FakeWorkbench([target]))
+        replacement = _FakeWorkbench([target])
+        replacement.focus_index = 0
+        replacement._render()
+        button = original.buttons[target]
+        first_state = button.get_state_set
+
+        def state_before_tab_only():
+            if original.keys:
+                raise _GLibError("atspi_error", 0, "The application no longer exists")
+            return first_state()
+
+        button.get_state_set = state_before_tab_only
+        reader = smoke.TransitionSnapshots(
+            original.application, _Desktop([replacement.application]), _Process(), recoveries=1,
+        )
+        result = smoke.tab_until_focused(
+            original.application, target, time.monotonic() + 1, reader=reader,
+        )
+        self.assertTrue(result.get_state_set().contains(smoke.Atspi.StateType.FOCUSED))
+        self.assertEqual(original.keys, ["Tab"])
+        self.assertEqual(replacement.keys, [])
+        self.assertEqual(reader.remaining, 0)
+
+    def test_stale_button_role_cannot_cross_the_process_or_deadline_boundary(self):
+        def gone():
+            raise _GLibError("atspi_error", 0, "The application no longer exists")
+
+        name = "Import request recording"
+        for alive, deadline in ((False, float("inf")), (True, 0.0)):
+            with self.subTest(alive=alive, deadline=deadline):
+                stale = _FakeWorkbench([name])
+                stale.buttons[name].get_role = gone
+                desktop = _Desktop([_FakeWorkbench([name]).application])
+                reader = smoke.TransitionSnapshots(
+                    stale.application, desktop, _Process(alive), recoveries=1,
+                )
+                with self.assertRaisesRegex(smoke.DefunctDescendantError, "get_role"):
+                    smoke.read_names(stale.application, deadline, reader, controls={name})
+                self.assertEqual(reader.remaining, 1)
+                self.assertEqual(len(desktop.fresh_apps), 1)
+
+    def test_completed_observation_cannot_outlive_the_process_or_deadline(self):
+        name = "Start synthetic demo"
+        for lost_process in (False, True):
+            with self.subTest(lost_process=lost_process):
+                process = _Process()
+                stale = _defunct_tree()
+                replacement = _FakeWorkbench([name])
+                unexpected = _FakeWorkbench([name])
+                desktop = _Desktop([replacement.application, unexpected.application])
+                reader = smoke.TransitionSnapshots(stale, desktop, process, recoveries=2)
+                current = 1.0
+                state = replacement.buttons[name].get_state_set
+
+                def finish_observation():
+                    nonlocal current
+                    if lost_process:
+                        process.alive = False
+                    else:
+                        current = 2.0
+                    return state()
+
+                replacement.buttons[name].get_state_set = finish_observation
+                error = RuntimeError if lost_process else TimeoutError
+                with patch.object(smoke.time, "monotonic", side_effect=lambda: current):
+                    with self.assertRaises(error):
+                        smoke.read_names(stale, 2.0, reader, controls={name})
+                self.assertEqual(reader.remaining, 1)
+                self.assertEqual(desktop.fresh_apps, [unexpected.application])
+                self.assertEqual(replacement.keys + unexpected.keys, [])
+
+    def test_only_the_fresh_button_can_be_used_for_an_action(self):
+        def gone():
+            raise _GLibError("atspi_error", 0, "The application no longer exists")
+
+        name = "Import request recording"
+        stale, fresh = _FakeWorkbench([name]), _FakeWorkbench([name])
+        stale.buttons[name].get_state_set = gone
+        reader = smoke.TransitionSnapshots(
+            stale.application, _Desktop([fresh.application]), _Process(), recoveries=1,
+        )
+        observed = smoke.wait_for_button(
+            stale.application, name, time.monotonic() + 1, enabled=True, reader=reader,
+        )
+        self.assertIs(observed.target, fresh.buttons[name])
+        self.assertEqual(reader.remaining, 0)
+        self.assertEqual(stale.keys + fresh.keys, [])
 
     def test_shortcut_that_does_not_switch_page_times_out(self):
         workbench = self._use(_FakeWorkbench(["Start synthetic demo"], ignore_shortcuts=True))

@@ -146,6 +146,7 @@ export component WorkbenchShortcutScope inherits FocusScope {
 
 // Geometry and paths are unchanged; values still come from the Rust model.
 export component WorkbenchChart inherits Rectangle {
+    in property <bool> compact: false;
     in property <string> commands;
     in property <string> tick-top;
     in property <string> tick-middle;
@@ -154,7 +155,7 @@ export component WorkbenchChart inherits Rectangle {
     private property <length> tick-gutter: max(64px, max(top-label.preferred-width, max(middle-label.preferred-width, bottom-label.preferred-width)) + 12px);
     min-width: root.tick-gutter + 80px;
     width: 100%;
-    height: min(220px, max(144px, self.width * 0.4));
+    height: min(root.compact ? 176px : 220px, max(144px, self.width * 0.4));
     background: WorkbenchTheme.plot;
     border-color: WorkbenchTheme.chart-grid;
     border-width: 1px;

@@ -422,6 +422,7 @@ pub enum FreezeFrameError {
 }
 
 /// Historical values in canonical units, never published as current readings.
+#[derive(Debug)]
 pub struct RecordedMeasurement {
     pub payload: Vec<u8>,
     pub ecu: crate::isotp::CanId,
@@ -507,7 +508,7 @@ pub fn decode_recorded_measurements(
         .collect()
 }
 
-fn decode_measurement_reply(
+pub(crate) fn decode_measurement_reply(
     reply: crate::isotp::CanReply,
     pid: crate::live_data::LivePid,
     frame: u8,
@@ -540,7 +541,7 @@ pub fn decode_freeze_frame_identity(
         .collect()
 }
 
-fn decode_identity_reply(
+pub(crate) fn decode_identity_reply(
     reply: crate::isotp::CanReply,
     frame: Option<u8>,
 ) -> Result<FreezeFrameIdentity, FreezeFrameError> {
@@ -751,14 +752,19 @@ impl OBD {
             })
     }
 
+    fn diagnostic_counter(&mut self, pid: u8, command: &[u8; 4], unit: Unit) -> Scalar {
+        let Some(bytes) = self.read_addressed_pid_data(pid, command) else {
+            return Scalar::no_data();
+        };
+        Scalar::new(
+            f32::from(u16::from_be_bytes(bytes)),
+            unit,
+            Some(self.unit_preferences),
+        )
+    }
+
     pub fn distance_traveled_since_codes_cleared(&mut self) -> Scalar {
-        self.query(Command::new_pid(b"0131")).map_no_data(|r| {
-            Scalar::new(
-                (256.0 * r.a_value()) + r.b_value(),
-                Unit::Kilometers,
-                Some(self.unit_preferences),
-            )
-        })
+        self.diagnostic_counter(0x31, b"0131", Unit::Kilometers)
     }
 
     /// Emission-related DTC count from PID 01 01 byte A bits 0-6 (SAE J1979).
@@ -797,43 +803,27 @@ impl OBD {
     }
 
     pub fn distance_traveled_with_mil(&mut self) -> Scalar {
-        self.query(Command::new_pid(b"0121")).map_no_data(|r| {
-            Scalar::new(
-                (256.0 * r.a_value()) + r.b_value(),
-                Unit::Kilometers,
-                Some(self.unit_preferences),
-            )
-        })
+        self.diagnostic_counter(0x21, b"0121", Unit::Kilometers)
     }
 
     pub fn time_run_with_mil(&mut self) -> Scalar {
-        self.query(Command::new_pid(b"014D")).map_no_data(|r| {
-            Scalar::new(
-                (256.0 * r.a_value()) + r.b_value(),
-                Unit::Minutes,
-                Some(self.unit_preferences),
-            )
-        })
+        self.diagnostic_counter(0x4D, b"014D", Unit::Minutes)
     }
 
     pub fn control_module_voltage(&mut self) -> Scalar {
-        self.query(Command::new_pid(b"0142")).map_no_data(|r| {
-            Scalar::new(
-                ((256.0 * r.a_value()) + r.b_value()) / 1000.0,
-                Unit::Volts,
-                Some(self.unit_preferences),
-            )
-        })
+        let Some(bytes) = self.read_addressed_pid_data(0x42, b"0142") else {
+            return Scalar::no_data();
+        };
+        let millivolts = u16::from_be_bytes(bytes);
+        Scalar::new(
+            f32::from(millivolts) / 1000.0,
+            Unit::Volts,
+            Some(self.unit_preferences),
+        )
     }
 
     pub fn time_since_codes_cleared(&mut self) -> Scalar {
-        self.query(Command::new_pid(b"014E")).map_no_data(|r| {
-            Scalar::new(
-                (256.0 * r.a_value()) + r.b_value(),
-                Unit::Minutes,
-                Some(self.unit_preferences),
-            )
-        })
+        self.diagnostic_counter(0x4E, b"014E", Unit::Minutes)
     }
 }
 
@@ -1205,5 +1195,125 @@ mod monitor_status_tests {
             mil_from_monitor_status(&Response::no_data()),
             Err(PidPayloadError::Missing)
         );
+    }
+}
+
+#[cfg(test)]
+mod diagnostic_measurement_tests {
+    use super::{Scalar, Unit, OBD};
+
+    type Reader = fn(&mut OBD) -> Scalar;
+    const COUNTERS: [(&str, Unit, Reader); 4] = [
+        ("21", Unit::Kilometers, OBD::distance_traveled_with_mil),
+        (
+            "31",
+            Unit::Kilometers,
+            OBD::distance_traveled_since_codes_cleared,
+        ),
+        ("4D", Unit::Minutes, OBD::time_run_with_mil),
+        ("4E", Unit::Minutes, OBD::time_since_codes_cleared),
+    ];
+
+    fn read(pid: &str, reader: Reader, frame: &str) -> Scalar {
+        let mut obd = OBD::new();
+        let reply = format!("{frame}\r>");
+        let written = obd.attach_scripted_port(&[reply.as_bytes()]);
+        let result = reader(&mut obd);
+        assert_eq!(
+            written(),
+            format!("ATZ\rATE0\rATL0\rATH1\rATSP0\r01{pid}\r").as_bytes()
+        );
+        result
+    }
+
+    #[test]
+    fn module_voltage_preserves_zero_millivolts_and_full_scale() {
+        for (frame, volts) in [
+            ("7E8 04 41 42 00 00", 0.0),
+            ("7E8 04 41 42 00 01", 0.001),
+            ("7E8 04 41 42 30 39 AA AA AA", 12.345),
+            ("18DAF110 04 41 42 FF FF", 65.535),
+        ] {
+            let result = read("42", OBD::control_module_voltage, frame);
+            assert_eq!((result.unit, result.value), (Unit::Volts, volts), "{frame}");
+        }
+    }
+
+    #[test]
+    fn module_voltage_requires_two_matching_bytes() {
+        for frame in [
+            "7E8 03 41 42 30",
+            "7E8 05 41 42 30 39 00",
+            "7E8 04 41 42 30 GG",
+            "7E8 04 41 43 30 39",
+            "7E8 04 42 42 30 39",
+            "7E8 03 7F 01 12",
+            "NO DATA",
+        ] {
+            assert_eq!(
+                read("42", OBD::control_module_voltage, frame).unit,
+                Unit::NoData,
+                "{frame}"
+            );
+        }
+    }
+
+    #[test]
+    fn module_voltage_requires_one_diagnostic_responder() {
+        for frame in [
+            "123 04 41 42 30 39",
+            "7E8 04 41 42 30 39\r7E9 04 41 42 30 40",
+            "7E8 04 41 42 30 39\r7E9 03 7F 01 78",
+        ] {
+            assert_eq!(
+                read("42", OBD::control_module_voltage, frame).unit,
+                Unit::NoData,
+                "{frame}"
+            );
+        }
+    }
+
+    #[test]
+    fn diagnostic_counters_preserve_zero_byte_order_and_limits() {
+        for (pid, unit, reader) in COUNTERS {
+            for (source, data, expected) in [
+                ("7E8", "00 00", 0.0),
+                ("7E8", "01 02", 258.0),
+                ("18DAF110", "FF FF", 65535.0),
+            ] {
+                let frame = format!("{source} 04 41 {pid} {data}");
+                let result = read(pid, reader, &frame);
+                assert_eq!((result.unit, result.value), (unit, expected), "{frame}");
+            }
+        }
+    }
+
+    #[test]
+    fn diagnostic_counters_require_two_matching_bytes() {
+        for (pid, _, reader) in COUNTERS {
+            for frame in [
+                format!("7E8 03 41 {pid} 01"),
+                format!("7E8 05 41 {pid} 01 02 03"),
+                format!("7E8 04 41 {pid} 01 GG"),
+                format!("7E8 04 42 {pid} 00 01"),
+                "7E8 04 41 0C 00 01".into(),
+                "7E8 03 7F 01 12".into(),
+                "NO DATA".into(),
+            ] {
+                assert_eq!(read(pid, reader, &frame).unit, Unit::NoData, "{frame}");
+            }
+        }
+    }
+
+    #[test]
+    fn diagnostic_counters_require_one_diagnostic_responder() {
+        for (pid, _, reader) in COUNTERS {
+            for frame in [
+                format!("123 04 41 {pid} 00 00"),
+                format!("7E8 04 41 {pid} 00 01\r7E9 04 41 {pid} 00 02"),
+            ] {
+                assert_eq!(read(pid, reader, &frame).unit, Unit::NoData, "{frame}");
+            }
+        }
     }
 }

@@ -125,9 +125,8 @@ fn a_negative_response_cannot_hide_a_later_unprobed_dtc_source() {
     check_read(b"07\r", reply, |adapter| {
         assert!(matches!(
             adapter.read_can_dtcs(DtcService::Pending),
-            Err(NativeReadError::UnexpectedSource(EcuSource::Can29(
-                0x18DA_F113
-            )))
+            Err(NativeReadError::DtcResponse { source, .. })
+                if matches!(*source, NativeReadError::UnexpectedSource(EcuSource::Can29(0x18DA_F113)))
         ));
     });
 }
@@ -165,7 +164,8 @@ fn split_frames_reject_mixed_layouts_truncation_and_invalid_sequences() {
         check_read(b"0A\r", reply, |adapter| {
             assert!(matches!(
                 adapter.read_can_dtcs(DtcService::Permanent),
-                Err(NativeReadError::Dtc(DtcTransactionError::Transport(error))) if error == expected
+                Err(NativeReadError::DtcResponse { source, .. })
+                    if matches!(*source, NativeReadError::Dtc(DtcTransactionError::Transport(error)) if error == expected)
             ));
         });
     }

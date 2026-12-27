@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import struct
 import sys
 import tempfile
 import zipfile
@@ -27,6 +28,42 @@ class PackageFile:
         return cls(source, digest(source))
 
 
+def verify_windows_gui_subsystem(binary: Path) -> None:
+    """Require packaged Windows executables to use the GUI PE subsystem."""
+    try:
+        size = binary.stat().st_size
+        if size < 64:
+            raise ValueError("Invalid Windows executable header")
+        with binary.open("rb") as stream:
+            if stream.read(2) != b"MZ":
+                raise ValueError("Invalid Windows executable header")
+            stream.seek(0x3C)
+            offset_bytes = stream.read(4)
+            if len(offset_bytes) != 4:
+                raise ValueError("Invalid Windows executable header")
+            pe_offset = struct.unpack("<I", offset_bytes)[0]
+            if pe_offset < 64 or pe_offset > size - 24:
+                raise ValueError("Invalid Windows executable header")
+            stream.seek(pe_offset)
+            if stream.read(4) != bytes((80, 69, 0, 0)):
+                raise ValueError("Invalid Windows executable header")
+            coff = stream.read(20)
+            if len(coff) != 20:
+                raise ValueError("Invalid Windows executable header")
+            optional_size = struct.unpack_from("<H", coff, 16)[0]
+            optional_offset = pe_offset + 24
+            if optional_size < 70 or optional_offset + optional_size > size:
+                raise ValueError("Invalid Windows executable header")
+            stream.seek(optional_offset)
+            optional = stream.read(70)
+            if len(optional) != 70 or struct.unpack_from("<H", optional)[0] not in (0x10B, 0x20B):
+                raise ValueError("Invalid Windows executable header")
+            subsystem = struct.unpack_from("<H", optional, 68)[0]
+            if subsystem != 2:
+                raise ValueError("Windows executable must use the GUI subsystem")
+    except OSError as error:
+        raise ValueError("Cannot inspect Windows executable header") from error
+
 def inventory(root: Path, binary: str) -> dict[str, PackageFile]:
     files = {
         binary: root / "experiments/slint-preview/target/release" / binary,
@@ -37,6 +74,28 @@ def inventory(root: Path, binary: str) -> dict[str, PackageFile]:
         if not source.resolve().is_relative_to(root.resolve()):
             raise ValueError(f"Missing or invalid package input: {source.name}")
     return {name: PackageFile.capture(source) for name, source in files.items()}
+
+
+def previous_inventory(work: Path, current: dict[str, PackageFile], binary: str,
+                       baseline: Path | None) -> dict[str, PackageFile]:
+    previous = current
+    if baseline is not None:
+        if baseline.is_symlink() or baseline.resolve() != baseline.parent.resolve() / baseline.name:
+            raise ValueError("Invalid baseline directory")
+        previous = inventory(baseline, binary)
+        if previous[binary].sha256 == current[binary].sha256:
+            raise ValueError("Cannot verify an upgrade with the same executable")
+        print(f"Previous executable SHA-256 {previous[binary].sha256.hex()}")
+        print(f"Current executable SHA-256 {current[binary].sha256.hex()}")
+
+    # Retain the independent non-executable marker in both test modes.
+    licence = work / "previous-license"
+    with licence.open("xb") as stream:
+        stream.write(previous["LICENSE"].source.read_bytes() + b"\n")
+    marker = PackageFile.capture(licence)
+    if marker.sha256 == current["LICENSE"].sha256:
+        raise ValueError("Missing version marker in the previous package")
+    return {**previous, "LICENSE": marker}
 
 
 def digest(path: Path) -> bytes:
@@ -74,19 +133,27 @@ PREVIOUS_VERSION = "0.0.9~ci1"
 PREFIX = Path("opt") / NAME
 
 
+def stage_payload(destination: Path, files: dict[str, PackageFile], binary: str) -> None:
+    if binary not in (NAME, NAME + ".exe") or set(files) != {
+        binary, "LICENSE", *(f"data/{name}" for name in DATA)
+    }:
+        raise ValueError("Invalid package manifest")
+    destination.mkdir(parents=True)
+    for name, item in files.items():
+        target = destination / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(item.source, target)
+        if binary == NAME:
+            target.chmod(0o755 if name == NAME else 0o644)
+    verify(destination, files)
+
+
 def build_deb(work: Path, files: dict[str, PackageFile], version: str) -> Path:
     if version not in (PREVIOUS_VERSION, CURRENT_VERSION):
         raise ValueError("Unexpected package version")
-    if set(files) != {NAME, "LICENSE", *(f"data/{name}" for name in DATA)}:
-        raise ValueError("Invalid Debian manifest")
     stage = work / f"stage-{version}"
     stage.mkdir()
-    for name, item in files.items():
-        target = stage / PREFIX / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(item.source, target)
-        target.chmod(0o755 if name == NAME else 0o644)
-    verify(stage / PREFIX, files)
+    stage_payload(stage / PREFIX, files, NAME)
     control = stage / "DEBIAN/control"
     control.parent.mkdir()
     control.write_text(
@@ -221,8 +288,14 @@ def smoke(work: Path, installed: Path, files: dict[str, PackageFile],
             verify_profile_rejection(failure.returncode, failure.stdout, failure.stderr)
         verify(installed, files)
         profile.verify()
-    result = subprocess.run(command, cwd=work, env=profile.environment(), check=True,
-                            stdout=subprocess.PIPE, timeout=limit)
+    result = subprocess.run(command, cwd=work, env=profile.environment(),
+                            capture_output=True, timeout=limit)
+    if result.returncode != 0:
+        output = (result.stdout or b"") + (result.stderr or b"")
+        detail = output[-4096:].decode("utf-8", errors="replace")
+        raise ValueError(
+            f"Native window smoke exited {result.returncode}; captured output:\n{detail}"
+        )
     verify_profile_result(result.stdout)
     verify(installed, files)
     profile.verify()
@@ -304,7 +377,8 @@ class PrivateDpkg:
         self.verify_version(None)
 
 
-def check_debian(work: Path, files: dict[str, PackageFile]) -> None:
+def check_debian(work: Path, files: dict[str, PackageFile], *, baseline: Path | None) -> None:
+    previous_files = previous_inventory(work, files, NAME, baseline)
     profile = UpgradeProfile.create(work)
     current = build_deb(work, files, CURRENT_VERSION)
     destination = work / "Clean installation"
@@ -312,10 +386,6 @@ def check_debian(work: Path, files: dict[str, PackageFile]) -> None:
                    check=True, timeout=60)
     smoke(work, destination / PREFIX, files, profile, negative_control=True)
 
-    # The binary is identical. A distinct file detects a version-only upgrade.
-    old_license = work / "previous-license"
-    old_license.write_bytes(files["LICENSE"].source.read_bytes() + b"\n")
-    previous_files = {**files, "LICENSE": PackageFile.capture(old_license)}
     previous = build_deb(work, previous_files, PREVIOUS_VERSION)
     manager = PrivateDpkg(work)
     manager.verify_version(None)
@@ -348,15 +418,22 @@ def main() -> None:
     if sys.platform not in ("win32", "linux"):
         raise SystemExit("Only Windows and Linux are active")
     windows = sys.platform == "win32"
+    baseline = None
+    if sys.argv[1:]:
+        if windows or sys.argv[1:] != ["--compare-baseline"]:
+            raise SystemExit("Expected no arguments or --compare-baseline on Linux")
+        baseline = ROOT / ".baseline"
     binary = NAME + (".exe" if windows else "")
     files = inventory(ROOT, binary)
+    if windows:
+        verify_windows_gui_subsystem(files[binary].source)
     with tempfile.TemporaryDirectory(prefix="obdium-native-") as directory:
         work = Path(directory).resolve(strict=True)
         if windows:
             profile = UpgradeProfile.create(work)
             smoke(work, portable(work, files), files, profile, negative_control=True)
         else:
-            check_debian(work, files)
+            check_debian(work, files, baseline=baseline)
 
 
 if __name__ == "__main__":

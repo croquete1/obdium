@@ -58,6 +58,7 @@ pub(crate) enum ReplaySubmitError {
 }
 
 pub(crate) struct ReplayWorker {
+    pub(super) trends: crate::recorded_trends::History,
     commands: Option<SyncSender<ReplayRequest>>,
     completions: Option<Receiver<ReplayEvent>>,
     thread: Option<JoinHandle<()>>,
@@ -105,6 +106,7 @@ impl ReplayWorker {
             })?;
 
         Ok(Self {
+            trends: Default::default(),
             commands: Some(command_sender),
             completions: Some(completion_receiver),
             thread: Some(thread),
@@ -254,7 +256,7 @@ mod tests {
         else {
             panic!("expected the second recorded reply")
         };
-        let rows = replay_rows(pid, read).unwrap();
+        let rows = replay_rows(pid, &read).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].sample.entry, "2");
         assert_eq!(rows[0].kind, ReplayKind::ScaleRequired);
@@ -279,7 +281,7 @@ mod tests {
             else {
                 panic!("expected recorded response")
             };
-            let rows = replay_rows(pid, read).unwrap();
+            let rows = replay_rows(pid, &read).unwrap();
             assert_eq!(rows.len(), if index == 7 { 2 } else { 1 });
             assert_eq!(rows[0].kind, ReplayKind::ScaleRequired);
             assert_eq!(rows[0].sample.entry, entry);
@@ -510,7 +512,7 @@ mod tests {
                 panic!("missing reply")
             };
             assert!(worker.can_replace());
-            result.and_then(|read| replay_rows(pid, read))
+            result.and_then(|read| replay_rows(pid, &read))
         };
         let row = next().unwrap().remove(0);
         assert_eq!(row.payload, "41 0C 1A F8");

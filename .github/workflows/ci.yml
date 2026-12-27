@@ -7,6 +7,11 @@ on:
     # Drafts already validate the merge commit; readiness refreshes main evidence separately.
     types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
+    inputs:
+      windows_startup:
+        description: Measure Windows startup of Slint and Tauri with a disposable profile
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -123,6 +128,25 @@ jobs:
       - name: Release build (no publishing)
         if: ${{ !cancelled() && steps.metadata.outcome == 'success' }}
         run: cargo build --release --locked
+      - name: Test Windows startup counters
+        if: runner.os == 'Windows'
+        working-directory: .
+        shell: pwsh
+        run: ./scripts/tests/test-slint-windows-metrics.ps1
+      - name: Build Windows startup comparison
+        if: github.event_name == 'workflow_dispatch' && inputs.windows_startup && runner.os == 'Windows'
+        working-directory: .
+        shell: pwsh
+        run: |
+          cargo build --manifest-path backend/Cargo.toml --release --locked --features custom-protocol
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --manifest-path experiments/slint-preview/Cargo.toml --release --locked
+      - name: Observe Windows startup metrics
+        if: github.event_name == 'workflow_dispatch' && inputs.windows_startup && runner.os == 'Windows'
+        timeout-minutes: 15
+        working-directory: .
+        shell: pwsh
+        run: ./scripts/benchmarks/slint_startup_windows.ps1
       - name: Check tracked changes
         id: tracked_output
         if: ${{ !cancelled() && steps.metadata.outcome == 'success' }}
