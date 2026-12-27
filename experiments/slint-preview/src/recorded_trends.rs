@@ -79,8 +79,12 @@ impl Step {
         let mut anonymous = false;
         if let RecordedLiveOutcome::Replies(replies) = read.outcome {
             for reply in replies {
-                let RecordedLiveValue::Measurement(value) = reply.value else {
-                    continue;
+                let value = match reply.value {
+                    RecordedLiveValue::Measurement(value)
+                    | RecordedLiveValue::ConfiguredMeasurement { value, .. } => value,
+                    RecordedLiveValue::Negative { .. } | RecordedLiveValue::ScaleRequired => {
+                        continue;
+                    }
                 };
                 if let Some(id) = reply.source {
                     if measurements.insert(id, value).is_some() {

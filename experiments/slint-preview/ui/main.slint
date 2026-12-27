@@ -58,6 +58,8 @@ struct LiveTrend {
 export enum LiveResultKind {
     no-validated-readings,
     value,
+    configured-value,
+    reported-standard-value,
     invalid-measurement,
     no-reply,
     unverified-scale,
@@ -607,7 +609,7 @@ export struct NativeFrameRow {
     sample: RecordedFrame,
 }
 
-export enum ReplayKind { empty, no-data, measurement, negative, response-pending, scale-required }
+export enum ReplayKind { empty, no-data, measurement, configured-measurement, reported-standard-measurement, negative, response-pending, scale-required }
 export struct ReplayRow {
     sample: RecordedFrame,
     kind: ReplayKind,
@@ -969,7 +971,9 @@ export component PreviewWindow inherits Window {
             row.sample.source == "" ? @tr("Source not recorded") : row.sample.source,
             row.kind == ReplayKind.response-pending ? @tr("Response pending (NRC 0x78)") :
             row.kind == ReplayKind.negative ? @tr("Negative response NRC 0x{}", row.nrc) :
-            row.kind == ReplayKind.scale-required ? @tr("Unverified ECU scale") : root.recorded-measurement(row.sample), row.payload);
+            row.kind == ReplayKind.scale-required ? @tr("Unverified ECU scale") :
+            row.kind == ReplayKind.reported-standard-measurement ? @tr("{} (configuration PID reported unsupported; standard scale used)", root.recorded-measurement(row.sample)) :
+            row.kind == ReplayKind.configured-measurement ? @tr("{} (ECU-specific scale verified)", root.recorded-measurement(row.sample)) : root.recorded-measurement(row.sample), row.payload);
     }
     in property <int> recording-response-index: 0;
     out property <string> recording-replay-response-pid:
@@ -1784,6 +1788,12 @@ export component PreviewWindow inherits Window {
         }
         if (row.kind == LiveResultKind.value) {
             return @tr("{}: {} {}", root.source-text(row.source), root.measurement-text(row.value, root.language-index), root.unit-text(row.unit));
+        }
+        if (row.kind == LiveResultKind.configured-value) {
+            return @tr("{}: {} {} (verified ECU-specific scale)", root.source-text(row.source), root.measurement-text(row.value, root.language-index), root.unit-text(row.unit));
+        }
+        if (row.kind == LiveResultKind.reported-standard-value) {
+            return @tr("{}: {} {} (configuration PID reported unsupported; standard scale used)", root.source-text(row.source), root.measurement-text(row.value, root.language-index), root.unit-text(row.unit));
         }
         if (row.kind == LiveResultKind.invalid-measurement) {
             return @tr("{}: invalid measurement", root.source-text(row.source));

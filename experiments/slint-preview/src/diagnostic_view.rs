@@ -6,7 +6,9 @@ use obdium::custom_pid::{CustomPidEcuStatus, CustomPidRead};
 use obdium::diagnostic_worker::CapabilitySnapshot;
 use obdium::dtc_transaction::{decode_elm_dtc_transaction, DtcService};
 use obdium::isotp::CanId;
-use obdium::live_data::{EcuLiveReading, LivePid, LiveRead};
+use obdium::live_data::{
+    ConfiguredLiveRead, EcuLiveReading, LivePid, LiveRead, LiveScaleEvidenceKind,
+};
 use obdium::live_history::{LiveHistory, LiveHistorySample};
 use obdium::pid_support::{EcuSource, PidSupport};
 use obdium::readiness::{
@@ -308,7 +310,20 @@ pub(crate) fn live_display_sample(
     unit: Unit,
     target: Unit,
 ) -> Option<Scalar> {
-    if pid.requires_verified_ecu_scale() || unit != canonical_live_unit(pid) || !value.is_finite() {
+    live_display_sample_with_scale(pid, value, unit, target, false)
+}
+
+fn live_display_sample_with_scale(
+    pid: LivePid,
+    value: f32,
+    unit: Unit,
+    target: Unit,
+    scale_verified: bool,
+) -> Option<Scalar> {
+    if (pid.requires_verified_ecu_scale() && !scale_verified)
+        || unit != canonical_live_unit(pid)
+        || !value.is_finite()
+    {
         return None;
     }
     let raw = Scalar { value, unit };
@@ -323,6 +338,8 @@ pub(crate) fn live_display_sample(
 pub(crate) enum LiveDisplayKind {
     NoValidatedReadings,
     Value,
+    ConfiguredValue,
+    ReportedStandardValue,
     InvalidMeasurement,
     NoReply,
     UnverifiedScale,
@@ -354,7 +371,56 @@ pub(crate) fn live_display_rows(
     read: &LiveRead,
     preferences: UnitPreferences,
 ) -> Vec<LiveDisplayRow<'_>> {
-    if read.pid.requires_verified_ecu_scale() {
+    live_display_rows_with_evidence(read, preferences, None)
+}
+
+pub(crate) fn configured_live_display_rows(
+    configured: &ConfiguredLiveRead,
+    preferences: UnitPreferences,
+) -> Vec<LiveDisplayRow<'_>> {
+    configured_live_display_rows_with_evidence(
+        configured.read(),
+        configured.evidence(),
+        preferences,
+    )
+}
+
+fn configured_live_display_rows_with_evidence(
+    read: &LiveRead,
+    evidence: &[obdium::live_data::LiveScaleEvidence],
+    preferences: UnitPreferences,
+) -> Vec<LiveDisplayRow<'_>> {
+    live_display_rows_with_evidence(read, preferences, Some(evidence))
+}
+
+fn live_display_rows_with_evidence(
+    read: &LiveRead,
+    preferences: UnitPreferences,
+    evidence: Option<&[obdium::live_data::LiveScaleEvidence]>,
+) -> Vec<LiveDisplayRow<'_>> {
+    let expected_configuration_pid = match read.pid {
+        LivePid::ManifoldAbsolutePressure => Some(0x4F),
+        LivePid::MassAirFlow => Some(0x50),
+        _ => None,
+    };
+    let scale_verified = expected_configuration_pid.is_some_and(|configuration_pid| {
+        let Some(evidence) = evidence else {
+            return false;
+        };
+        evidence.len() == read.readings.len()
+            && read.readings.iter().all(|reading| {
+                evidence
+                    .iter()
+                    .filter(|item| item.source == reading.source)
+                    .count()
+                    == 1
+            })
+            && evidence.iter().all(|item| {
+                item.configuration_pid == configuration_pid
+                    && read.readings.iter().any(|reading| reading.source == item.source)
+            })
+    });
+    if read.pid.requires_verified_ecu_scale() && !scale_verified {
         return vec![LiveDisplayRow {
             source: String::new(),
             value: String::new(),
@@ -376,15 +442,36 @@ pub(crate) fn live_display_rows(
     }
     for reading in &read.readings {
         let source = source_text(reading.source);
-        if let Some(value) =
-            live_display_sample(read.pid, reading.value.value, reading.value.unit, unit)
+        if let Some(value) = live_display_sample_with_scale(
+            read.pid,
+            reading.value.value,
+            reading.value.unit,
+            unit,
+            scale_verified,
+        )
         {
+            let kind = if read.pid.requires_verified_ecu_scale() {
+                match evidence
+                    .and_then(|items| items.iter().find(|item| item.source == reading.source))
+                    .map(|item| item.evidence)
+                {
+                    Some(LiveScaleEvidenceKind::ExplicitConfiguration(_)) => {
+                        LiveDisplayKind::ConfiguredValue
+                    }
+                    Some(LiveScaleEvidenceKind::ReportedUnsupported) => {
+                        LiveDisplayKind::ReportedStandardValue
+                    }
+                    None => LiveDisplayKind::UnverifiedScale,
+                }
+            } else {
+                LiveDisplayKind::Value
+            };
             rows.push(LiveDisplayRow {
                 source,
                 value: value.value.to_string(),
                 unit: unit.as_str().to_string(),
                 payload: &reading.payload,
-                kind: LiveDisplayKind::Value,
+                kind,
             });
         } else {
             rows.push(LiveDisplayRow {
@@ -432,6 +519,18 @@ fn format_live_read(read: &LiveRead, preferences: UnitPreferences) -> String {
             LiveDisplayKind::Value => {
                 lines.push(format!("{}: {} {}", row.source, row.value, row.unit));
             }
+            LiveDisplayKind::ConfiguredValue => {
+                lines.push(format!(
+                    "{}: {} {} (verified ECU-specific scale)",
+                    row.source, row.value, row.unit
+                ));
+            }
+            LiveDisplayKind::ReportedStandardValue => {
+                lines.push(format!(
+                    "{}: {} {} (configuration PID reported unsupported; standard scale used)",
+                    row.source, row.value, row.unit
+                ));
+            }
             LiveDisplayKind::InvalidMeasurement => {
                 lines.push(format!("{}: invalid measurement", row.source));
             }
@@ -464,7 +563,7 @@ pub(crate) fn supported_live_pids(snapshot: &CapabilitySnapshot) -> Vec<LivePid>
     SENSOR_OPTIONS
         .into_iter()
         .map(|(_, pid)| pid)
-        .filter(|&pid| snapshot.supports_live(pid))
+        .filter(|&pid| snapshot.supports_live(pid) || snapshot.supports_configured_live(pid))
         .collect()
 }
 
@@ -1896,6 +1995,56 @@ mod tests {
             assert!(!detail.contains("100 kPa"));
             assert!(!detail.contains("50 g/s"));
         }
+    }
+
+    #[test]
+    fn configured_scale_rows_distinguish_ecu_configuration_from_reported_standard_scale() {
+        let source = EcuSource::Can11(0x7E8);
+        let read = LiveRead {
+            pid: LivePid::MassAirFlow,
+            readings: vec![EcuLiveReading {
+                source,
+                value: Scalar::new(10.0, Unit::GramsPerSecond, None),
+                payload: vec![0x41, 0x10, 0x19, 0x9A],
+            }],
+            missing_sources: Vec::new(),
+        };
+        for (evidence, expected_kind) in [
+            (
+                LiveScaleEvidenceKind::ExplicitConfiguration([10, 0, 0, 0]),
+                LiveDisplayKind::ConfiguredValue,
+            ),
+            (
+                LiveScaleEvidenceKind::ReportedUnsupported,
+                LiveDisplayKind::ReportedStandardValue,
+            ),
+        ] {
+            let rows = configured_live_display_rows_with_evidence(
+                &read,
+                &[obdium::live_data::LiveScaleEvidence {
+                    source,
+                    configuration_pid: 0x50,
+                    evidence,
+                }],
+                UnitPreferences::default(),
+            );
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].kind, expected_kind);
+            assert_eq!(rows[0].value, "10");
+            assert_eq!(rows[0].unit, "g/s");
+        }
+
+        let mismatched_source = configured_live_display_rows_with_evidence(
+            &read,
+            &[obdium::live_data::LiveScaleEvidence {
+                source: EcuSource::Can11(0x7E9),
+                configuration_pid: 0x50,
+                evidence: LiveScaleEvidenceKind::ExplicitConfiguration([10, 0, 0, 0]),
+            }],
+            UnitPreferences::default(),
+        );
+        assert_eq!(mismatched_source[0].kind, LiveDisplayKind::UnverifiedScale);
+        assert!(mismatched_source[0].value.is_empty());
     }
 
     #[test]

@@ -103,6 +103,29 @@ pub(crate) fn replay_rows(
                     row.sample = recorded_measurement(value, pid, &row.sample);
                     ReplayKind::Measurement
                 }
+                Value::ConfiguredMeasurement {
+                    value,
+                    configuration_pid,
+                    evidence,
+                } => {
+                    let expected_configuration_pid = match pid {
+                        obdium::live_data::LivePid::ManifoldAbsolutePressure => 0x4F,
+                        obdium::live_data::LivePid::MassAirFlow => 0x50,
+                        _ => return Err(ReplayError::InvalidResponse),
+                    };
+                    if *configuration_pid != expected_configuration_pid {
+                        return Err(ReplayError::InvalidResponse);
+                    }
+                    row.sample = recorded_measurement(value, pid, &row.sample);
+                    match evidence {
+                        obdium::live_data::LiveScaleEvidenceKind::ExplicitConfiguration(_) => {
+                            ReplayKind::ConfiguredMeasurement
+                        }
+                        obdium::live_data::LiveScaleEvidenceKind::ReportedUnsupported => {
+                            ReplayKind::ReportedStandardMeasurement
+                        }
+                    }
+                }
                 Value::Negative { code } => {
                     row.nrc = format!("{code:02X}").into();
                     if *code == crate::RESPONSE_PENDING_NRC {
@@ -292,6 +315,48 @@ pub(crate) mod tests {
                 super::replay_rows(pid, &read),
                 Err(ReplayError::InvalidResponse)
             ));
+        }
+    }
+
+    #[test]
+    fn replay_scale_label_follows_recorded_configuration_evidence() {
+        use obdium::{
+            isotp::CanId,
+            live_data::{LivePid, LiveScaleEvidenceKind},
+            replay::{RecordedLiveOutcome, RecordedLiveRead, RecordedLiveReply, RecordedLiveValue},
+            scalar::{Scalar, Unit},
+        };
+
+        for (evidence, expected_kind) in [
+            (
+                LiveScaleEvidenceKind::ExplicitConfiguration([10, 0, 0, 0]),
+                crate::ReplayKind::ConfiguredMeasurement,
+            ),
+            (
+                LiveScaleEvidenceKind::ReportedUnsupported,
+                crate::ReplayKind::ReportedStandardMeasurement,
+            ),
+        ] {
+            let read = RecordedLiveRead {
+                pid: LivePid::MassAirFlow,
+                entry: 7,
+                outcome: RecordedLiveOutcome::Replies(vec![RecordedLiveReply {
+                    source: Some(CanId::Standard(0x7E8)),
+                    payload: vec![0x41, 0x10, 0x19, 0x9A],
+                    value: RecordedLiveValue::ConfiguredMeasurement {
+                        value: Scalar {
+                            value: 10.0,
+                            unit: Unit::GramsPerSecond,
+                        },
+                        configuration_pid: 0x50,
+                        evidence,
+                    },
+                }]),
+            };
+            let rows = super::replay_rows(LivePid::MassAirFlow, &read).unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].kind, expected_kind);
+            assert_eq!(rows[0].sample.value.as_str(), "10");
         }
     }
 

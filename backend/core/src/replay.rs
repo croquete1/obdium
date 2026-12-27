@@ -51,6 +51,8 @@ pub struct ReplayEntry {
     pub request: String,
     request_type: Option<CommandType>,
     pub response: String,
+    #[serde(default)]
+    pub(crate) transaction_id: Option<u64>,
 }
 
 /// Adapter envelope only. The payload must still match the requested PID and frame.
@@ -121,6 +123,8 @@ pub(crate) struct ReplaySnapshot {
     entries: std::sync::Arc<[ReplayEntry]>,
     indices_by_request: HashMap<String, Vec<usize>>,
     next_by_request: HashMap<(String, CommandType), usize>,
+    configured_live_indices: HashMap<u8, Vec<usize>>,
+    next_configured_live_by_pid: HashMap<u8, usize>,
 }
 
 #[derive(Debug, Default)]
@@ -579,11 +583,16 @@ fn parse_replay_entry(value: Value) -> Result<ReplayEntry, ReplayError> {
             Some(serde_json::from_value(value.clone()).map_err(|_| ReplayError::InvalidSchema)?)
         }
     };
+    let transaction_id = match object.get("transaction_id") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(value.as_u64().ok_or(ReplayError::InvalidSchema)?),
+    };
 
     Ok(ReplayEntry {
         request,
         request_type,
         response,
+        transaction_id,
     })
 }
 
@@ -599,17 +608,30 @@ fn build_replay_snapshot(parsed: RecordingReadResult) -> Result<ReplaySnapshot, 
         .map(parse_replay_entry)
         .collect::<Result<Vec<_>, _>>()?;
     let mut indices_by_request: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut configured_live_indices: HashMap<u8, Vec<usize>> = HashMap::new();
     for (index, entry) in entries.iter().enumerate() {
         indices_by_request
             .entry(entry.request.clone())
             .or_default()
             .push(index);
+        if matches!(entry.request_type, Some(CommandType::PIDCommand) | None) {
+            let pid = match entry.request.as_str() {
+                "010B" => Some(0x0B),
+                "0110" => Some(0x10),
+                _ => None,
+            };
+            if let Some(pid) = pid {
+                configured_live_indices.entry(pid).or_default().push(index);
+            }
+        }
     }
     Ok(ReplaySnapshot {
         incomplete_final_entry,
         entries: entries.into(),
         indices_by_request,
         next_by_request: HashMap::new(),
+        configured_live_indices,
+        next_configured_live_by_pid: HashMap::new(),
     })
 }
 
@@ -645,12 +667,15 @@ fn write_recording_line(
     request: &str,
     request_type: CommandType,
     response: &str,
+    transaction_id: Option<u64>,
 ) -> serde_json::Result<()> {
     #[derive(serde::Serialize)]
     struct Line<'a> {
         request: &'a str,
         request_type: CommandType,
         response: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        transaction_id: Option<u64>,
     }
 
     serde_json::to_writer(
@@ -659,6 +684,7 @@ fn write_recording_line(
             request,
             request_type,
             response,
+            transaction_id,
         },
     )?;
     bytes.push(b'\n');
@@ -692,8 +718,12 @@ impl OBD {
     ) -> Result<ReplaySummary, ReplayError> {
         if parsed.entries().iter().any(|entry| {
             entry.as_object().is_some_and(|obj| {
-                obj.keys()
-                    .any(|key| !matches!(key.as_str(), "request" | "request_type" | "response"))
+                obj.keys().any(|key| {
+                    !matches!(
+                        key.as_str(),
+                        "request" | "request_type" | "response" | "transaction_id"
+                    )
+                })
             })
         }) {
             return Err(ReplayError::InvalidSchema);
@@ -749,6 +779,58 @@ impl OBD {
         self.require_ordered_replay()?;
         let (index, entries) = self.select_recorded_entry(&Command::new_pid(pid.command()))?;
         live::decode(index, pid, entries[index].measurement_body()?)
+    }
+
+    /// Scale-sensitive replay consumes a complete captured operation group.
+    /// Legacy ungrouped entries retain the explicit `ScaleRequired` result.
+    pub fn next_ordered_configured_live_read(
+        &mut self,
+        pid: LivePid,
+    ) -> Result<RecordedLiveRead, ReplayError> {
+        self.require_ordered_replay()?;
+        if !pid.requires_verified_ecu_scale() {
+            return self.next_ordered_live_read(pid);
+        }
+        let snapshot = match &mut self.replay_snapshot {
+            ReplaySnapshotState::Loaded(snapshot) => snapshot,
+            _ => return Err(ReplayError::ReplayNotActive),
+        };
+        let next = snapshot
+            .next_configured_live_by_pid
+            .get(&pid.number())
+            .copied()
+            .unwrap_or_default();
+        let indices = snapshot
+            .configured_live_indices
+            .get(&pid.number())
+            .ok_or(ReplayError::RequestNotRecorded)?;
+        let index = *indices.get(next).ok_or(ReplayError::EndOfRequestStream)?;
+        snapshot
+            .next_configured_live_by_pid
+            .insert(pid.number(), next.saturating_add(1));
+        let measurement = &snapshot.entries[index];
+        let Some(transaction_id) = measurement.transaction_id else {
+            return live::decode(index, pid, measurement.measurement_body()?);
+        };
+
+        let mut group = Vec::with_capacity(12);
+        for (group_index, entry) in snapshot.entries.iter().enumerate() {
+            if entry.transaction_id != Some(transaction_id) {
+                continue;
+            }
+            if group.len() == 12 {
+                return Err(ReplayError::InvalidRecording);
+            }
+            group.push((group_index, entry.clone()));
+        }
+        if group.is_empty()
+            || group
+                .windows(2)
+                .any(|pair| pair[0].0.checked_add(1) != Some(pair[1].0))
+        {
+            return Err(ReplayError::InvalidRecording);
+        }
+        live::decode_configured(index, pid, transaction_id, &group)
     }
 
     fn require_ordered_replay(&self) -> Result<(), ReplayError> {
@@ -867,6 +949,7 @@ impl OBD {
             &request.as_string(),
             *request.command_type(),
             response.raw_response.as_deref().unwrap_or(""),
+            None,
         )
         .map_err(|e| e.to_string())?;
 
@@ -3028,6 +3111,7 @@ mod tests {
             request: "020C01".into(),
             request_type: Some(CommandType::Arbitrary),
             response: response.into(),
+            transaction_id: None,
         };
         assert!(matches!(
             entry("020C01\rSEARCHING...\rNO DATA\r>").recorded_frame_body(),
@@ -3191,6 +3275,59 @@ mod tests {
         ));
         assert!(!obd.is_connected());
         assert_eq!(fs::read(path).unwrap(), before);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn configured_ordered_replay_consumes_the_same_tagged_operation_group() {
+        use crate::scalar::Unit;
+
+        let transaction_id = 77;
+        let group = |request: &str, request_type: &str, response: &str| {
+            json!({
+                "request": request,
+                "request_type": request_type,
+                "response": response,
+                "transaction_id": transaction_id,
+            })
+        };
+        let (root, mut obd) = replay_fixture(json!([
+            group("0100", "PIDCommand", "7E8 06 41 00 00 01 00 01\r"),
+            group("AT DPN", "ATCommand", "A6\r"),
+            group("0120", "PIDCommand", "7E8 06 41 20 00 00 00 01\r"),
+            group("0140", "PIDCommand", "7E8 06 41 40 00 01 00 00\r"),
+            group("AT DPN", "ATCommand", "A6\r"),
+            group("0150", "PIDCommand", "7E8 06 41 50 64 00 00 00\r"),
+            group("0110", "PIDCommand", "7E8 04 41 10 FF FF\r"),
+        ]));
+
+        let read = obd
+            .next_ordered_configured_live_read(LivePid::MassAirFlow)
+            .expect("tagged inventory, configuration and measurement group");
+        assert_eq!(read.entry, 7);
+        let RecordedLiveOutcome::Replies(rows) = read.outcome else {
+            panic!("expected a configured measurement");
+        };
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].payload, [0x41, 0x10, 0xFF, 0xFF]);
+        assert!(matches!(
+            &rows[0].value,
+            RecordedLiveValue::ConfiguredMeasurement {
+                value: crate::scalar::Scalar {
+                    value: 1000.0,
+                    unit: Unit::GramsPerSecond
+                },
+                configuration_pid: 0x50,
+                evidence: crate::live_data::LiveScaleEvidenceKind::ExplicitConfiguration([
+                    100, 0, 0, 0
+                ]),
+            }
+        ));
+        assert_eq!(
+            obd.next_ordered_configured_live_read(LivePid::MassAirFlow)
+                .unwrap_err(),
+            ReplayError::EndOfRequestStream
+        );
         fs::remove_dir_all(root).unwrap();
     }
 

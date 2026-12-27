@@ -13,12 +13,17 @@ use crate::custom_pid::{
 use crate::dtc_transaction::{decode_dtc_replies, DtcService, DtcTransactionError, EcuDtcReply};
 use crate::freeze_frame::{FrameError, FrameRead, FrameRequest, FrameStep};
 use crate::live_data::{
-    decode_can_read, decode_legacy_read, expected_sources, LivePid, LiveRead, LiveReadError,
+    decode_can_read, decode_legacy_read, expected_sources, ConfiguredLiveRead, EcuLiveReading,
+    LivePid, LiveRead, LiveReadError, LiveScaleEvidence, LiveScaleEvidenceKind,
+};
+use crate::pid::scaling::{
+    decode_map_maf_with_inventory, CapabilityScaledMeasurement, ConfiguredValue, ScaleEvidence,
+    ScalingError,
 };
 use crate::pid_collection::CollectionError;
 use crate::pid_support::{
-    parse_probed_can_replies, parse_probed_legacy_replies, EcuPid00, EcuSource, Pid00Inventory,
-    PidInventory,
+    parse_probed_can_replies, parse_probed_legacy_replies, CanPidInventory, EcuPid00, EcuSource,
+    Pid00Inventory, PidInventory, PidSupport,
 };
 use crate::protocol::{ObdProtocol, ProtocolSelection};
 use crate::readiness::{
@@ -26,6 +31,7 @@ use crate::readiness::{
     ReadinessRead, ReadinessReadStatus,
 };
 use crate::runtime_paths::RuntimePaths;
+use crate::scalar::{Scalar, Unit};
 use crate::vin_transaction::{decode_elm_vin_transaction, VinTransactionError};
 use crate::{AdapterIdentity, Command, Error, OBD};
 use std::sync::atomic::AtomicBool;
@@ -56,6 +62,10 @@ pub enum NativeReadError {
     UnsupportedProtocol,
     #[error("Measurement requires verified per-ECU scaling configuration")]
     UnresolvedLiveScale,
+    #[error("Capability inventory failed: {0}")]
+    Inventory(#[source] CollectionError),
+    #[error("Configured measurement failed validation: {0}")]
+    Scaling(#[from] ScalingError),
     #[error("Diagnostic transport failed: {0}")]
     Transport(#[source] Error),
     #[error("Adapter explicitly reported no DTC data")]
@@ -239,9 +249,28 @@ impl NativeAdapter {
         &mut self,
         run: impl FnOnce(&mut Self) -> T,
     ) -> (T, Option<crate::replay::RecordedRead>) {
+        self.capture_read_with_transaction(None, run)
+    }
+
+    pub(crate) fn capture_read_for_transaction<T>(
+        &mut self,
+        transaction_id: u64,
+        run: impl FnOnce(&mut Self) -> T,
+    ) -> (T, Option<crate::replay::RecordedRead>) {
+        self.capture_read_with_transaction(Some(transaction_id), run)
+    }
+
+    fn capture_read_with_transaction<T>(
+        &mut self,
+        transaction_id: Option<u64>,
+        run: impl FnOnce(&mut Self) -> T,
+    ) -> (T, Option<crate::replay::RecordedRead>) {
         let generation = self.obd.session_generation();
         if self.is_adapter_configured() && !self.obd.replay_requests && !self.obd.is_recording() {
-            self.obd.native_capture = Some(Box::default());
+            self.obd.native_capture = Some(Box::new(match transaction_id {
+                Some(id) => crate::replay::ReadCapture::for_transaction(id),
+                None => crate::replay::ReadCapture::default(),
+            }));
         }
         let result = run(self);
         let recording = self
@@ -462,6 +491,109 @@ impl NativeAdapter {
         })
     }
 
+    /// Explicit one-shot MAP/MAF read. Capability, configuration and
+    /// measurement replies are collected in this operation and never cached.
+    pub fn read_can_configured_live(
+        &mut self,
+        pid: LivePid,
+        before_deadline: impl Fn() -> bool,
+    ) -> Result<ConfiguredLiveRead, NativeReadError> {
+        let protocol = self.current_capabilities()?.protocol;
+        if protocol.can_parameters().is_none() {
+            return Err(NativeReadError::UnsupportedProtocol);
+        }
+        if !pid.requires_verified_ecu_scale() {
+            return Err(NativeReadError::Scaling(ScalingError::UnsupportedPid(
+                pid.number(),
+            )));
+        }
+
+        let generation = self.obd.session_generation();
+        self.read_capabilities = None;
+        self.inventory_capabilities = None;
+        check_budget(&before_deadline).map_err(NativeReadError::Transport)?;
+        let inventory = self
+            .obd
+            .collect_pid_inventory()
+            .map_err(NativeReadError::Inventory)?;
+        check_budget(&before_deadline).map_err(NativeReadError::Transport)?;
+        if self.obd.session_generation() != generation || inventory.protocol() != protocol {
+            return Err(NativeReadError::ProbeRequired);
+        }
+        let inventory = CanPidInventory::from_complete_inventory(inventory).map_err(|error| {
+            if error == crate::pid_support::PidRangeError::UnsupportedProtocol {
+                NativeReadError::UnsupportedProtocol
+            } else {
+                NativeReadError::ProbeRequired
+            }
+        })?;
+        let configuration_pid = match pid.number() {
+            0x0B => 0x4F,
+            0x10 => 0x50,
+            number => {
+                return Err(NativeReadError::Scaling(ScalingError::UnsupportedPid(
+                    number,
+                )))
+            }
+        };
+        let expected = inventory.reported_can_sources(pid.number());
+        if expected.is_empty() {
+            return Err(NativeReadError::Scaling(
+                ScalingError::NoSupportedMeasurement(pid.number()),
+            ));
+        }
+        let mut configuration_required = false;
+        for source in expected {
+            match inventory.support(source.into(), configuration_pid) {
+                PidSupport::ReportedSupported => configuration_required = true,
+                PidSupport::ReportedUnsupported => {}
+                PidSupport::Unknown => {
+                    return Err(NativeReadError::Scaling(
+                        ScalingError::UnknownConfigurationSupport(source),
+                    ));
+                }
+            }
+        }
+
+        let configuration_raw = if configuration_required {
+            let command: &[u8; 4] = if configuration_pid == 0x4F {
+                b"014F"
+            } else {
+                b"0150"
+            };
+            Some(self.read_can_pid_raw(command, &before_deadline)?)
+        } else {
+            None
+        };
+        let measurement_raw = self.read_can_pid_raw(pid.command(), &before_deadline)?;
+        if self.obd.session_generation() != generation {
+            return Err(NativeReadError::ProbeRequired);
+        }
+        let measurements = decode_map_maf_with_inventory(
+            &inventory,
+            pid.number(),
+            &measurement_raw,
+            configuration_raw.as_deref(),
+        )?;
+        configured_live_read(pid, measurements).map_err(NativeReadError::Scaling)
+    }
+
+    fn read_can_pid_raw(
+        &mut self,
+        command: &[u8; 4],
+        before_deadline: &impl Fn() -> bool,
+    ) -> Result<String, NativeReadError> {
+        check_budget(before_deadline).map_err(NativeReadError::Transport)?;
+        self.obd
+            .send_command(&mut Command::new_pid(command))
+            .map_err(NativeReadError::Transport)?;
+        self.obd
+            .get_at_response()
+            .map_err(NativeReadError::Transport)?
+            .raw_response
+            .ok_or(NativeReadError::Transport(Error::InvalidResponse))
+    }
+
     /// Read Mode 01 PID 01 once, limited to ECUs that advertised PID 01.
     /// The result preserves unsupported and missing ECUs separately.
     pub fn read_can_readiness(&mut self) -> Result<ReadinessRead, NativeReadError> {
@@ -680,6 +812,54 @@ impl NativeAdapter {
     }
 }
 
+fn configured_live_read(
+    pid: LivePid,
+    measurements: Vec<CapabilityScaledMeasurement>,
+) -> Result<ConfiguredLiveRead, ScalingError> {
+    let mut readings = Vec::with_capacity(measurements.len());
+    let mut evidence = Vec::with_capacity(measurements.len());
+    for measurement in measurements {
+        let ecu = measurement.ecu;
+        let (value, unit) = match (pid.number(), measurement.value) {
+            (0x0B, ConfiguredValue::MapKpa(value)) => (value, Unit::KiloPascal),
+            (0x10, ConfiguredValue::MafGramsPerSecond(value)) => (value, Unit::GramsPerSecond),
+            _ => return Err(ScalingError::InvalidMeasurement(ecu)),
+        };
+        let narrowed = value as f32;
+        if !value.is_finite() || !narrowed.is_finite() || (value != 0.0 && narrowed == 0.0) {
+            return Err(ScalingError::InvalidMeasurement(ecu));
+        }
+        let source = ecu.into();
+        let mut payload = Vec::with_capacity(measurement.raw.len() + 2);
+        payload.extend_from_slice(&[0x41, pid.number()]);
+        payload.extend_from_slice(&measurement.raw);
+        readings.push(EcuLiveReading {
+            source,
+            value: Scalar::new(narrowed, unit, None),
+            payload,
+        });
+        let evidence_kind = match measurement.evidence {
+            ScaleEvidence::ReportedUnsupported => LiveScaleEvidenceKind::ReportedUnsupported,
+            ScaleEvidence::ExplicitConfiguration(raw) => {
+                LiveScaleEvidenceKind::ExplicitConfiguration(raw)
+            }
+        };
+        evidence.push(LiveScaleEvidence {
+            source,
+            configuration_pid: measurement.configuration_pid,
+            evidence: evidence_kind,
+        });
+    }
+    Ok(ConfiguredLiveRead::new(
+        LiveRead {
+            pid,
+            readings,
+            missing_sources: Vec::new(),
+        },
+        evidence,
+    ))
+}
+
 // Admission at the worker boundary cannot cover time spent waiting for
 // earlier replies in a multi-command read.
 fn check_budget(before_deadline: &impl Fn() -> bool) -> Result<(), Error> {
@@ -876,6 +1056,7 @@ mod tests {
 
     mod can29;
     mod capture;
+    mod configured_live;
     mod freeze_frame;
     mod legacy;
     mod legacy_dtcs;
