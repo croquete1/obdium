@@ -4158,6 +4158,36 @@ mod serial_prompt_tests {
     }
 
     #[test]
+    fn checked_readiness_distinguishes_vehicle_protocol_failure_without_disconnect() {
+        use crate::diagnostics::ReadinessStatusError;
+
+        let (mut obd, state) = fixture_obd(FixtureState {
+            scripted_replies: VecDeque::from([
+                b"SEARCHING...\rUNABLE TO CONNECT\r>".to_vec(),
+                b"ELM327 v1.5\r>".to_vec(),
+            ]),
+            ..Default::default()
+        });
+
+        assert!(matches!(
+            obd.get_readiness_status_checked(),
+            Err(ReadinessStatusError::Transport(
+                Error::VehicleProtocolUnavailable
+            ))
+        ));
+        assert!(obd.is_connected());
+        assert_eq!(state.lock().unwrap().written, b"0101\r");
+
+        obd.send_command(&mut Command::new_at(b"ATI")).unwrap();
+        assert_eq!(
+            obd.get_at_response().unwrap().formatted_response.as_deref(),
+            Some("ELM327 v1.5")
+        );
+        assert!(obd.is_connected());
+        assert_eq!(state.lock().unwrap().written, b"0101\rATI\r");
+    }
+
+    #[test]
     fn checked_readiness_preserves_timeout_without_retry() {
         let (mut obd, state) = fixture_obd(FixtureState {
             read_error: Some(io::ErrorKind::TimedOut),

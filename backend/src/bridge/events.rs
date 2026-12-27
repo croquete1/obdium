@@ -77,6 +77,7 @@ enum ReadinessOutcome {
     NoData,
     Timeout,
     Disconnected,
+    VehicleProtocolUnavailable,
     InvalidResponse,
     NegativeResponse,
     Partial,
@@ -108,6 +109,9 @@ impl ReadinessResult {
                     ReadinessStatusError::Transport(
                         obdium::Error::NoConnection | obdium::Error::AdapterReset(_),
                     ) => ReadinessOutcome::Disconnected,
+                    ReadinessStatusError::Transport(obdium::Error::VehicleProtocolUnavailable) => {
+                        ReadinessOutcome::VehicleProtocolUnavailable
+                    }
                     ReadinessStatusError::Transport(obdium::Error::InvalidResponse)
                     | ReadinessStatusError::Decode(
                         ReadinessDecodeError::Transport(_)
@@ -927,6 +931,12 @@ mod readiness_result_tests {
             (
                 obdium::diagnostics::ReadinessStatusError::Transport(obdium::Error::NoConnection),
                 "disconnected",
+            ),
+            (
+                obdium::diagnostics::ReadinessStatusError::Transport(
+                    obdium::Error::VehicleProtocolUnavailable,
+                ),
+                "vehicle_protocol_unavailable",
             ),
             (
                 obdium::diagnostics::ReadinessStatusError::Transport(

@@ -36,6 +36,7 @@ const readinessOutcomeMessages = Object.freeze({
   no_data: "No readiness response was returned. Monitor status is unknown.",
   timeout: "The readiness request timed out. Check the connection and try again.",
   disconnected: "The adapter disconnected before readiness data was received.",
+  vehicle_protocol_unavailable: "The adapter is connected, but it could not establish a vehicle protocol.",
   invalid_response: "The adapter returned an invalid readiness response. Monitor status is unknown.",
   negative_response: "An ECU rejected the readiness request. Monitor status is unknown.",
   partial: "ECU readiness replies were incomplete or inconsistent.",

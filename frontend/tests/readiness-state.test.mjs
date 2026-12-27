@@ -45,6 +45,7 @@ test("readiness outcome messages preserve transport and ECU response distinction
   assert.match(readinessOutcomeMessage("no_data"), /No readiness response/);
   assert.match(readinessOutcomeMessage("timeout"), /timed out/);
   assert.match(readinessOutcomeMessage("disconnected"), /disconnected/);
+  assert.match(readinessOutcomeMessage("vehicle_protocol_unavailable"), /adapter is connected/);
   assert.match(readinessOutcomeMessage("invalid_response"), /invalid readiness response/);
   assert.match(readinessOutcomeMessage("negative_response"), /ECU rejected/);
   assert.match(readinessOutcomeMessage("partial"), /incomplete or inconsistent/);
@@ -218,6 +219,7 @@ test("actual readiness listener rejects stale replies, clears failed observation
   assert.match(notifications.at(-1)[1], /timed out/);
   for (const [outcome, message] of [
     ["negative_response", /ECU rejected/],
+    ["vehicle_protocol_unavailable", /adapter is connected/],
     ["partial", /incomplete or inconsistent/],
     ["ambiguous", /Multiple ECUs replied/],
   ]) {
