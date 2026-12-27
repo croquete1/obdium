@@ -132,13 +132,12 @@ depuração WebView2 limitada ao endereço local, confirma que a ligação autom
 está desligada e que a interface está desconectada, e emite apenas eventos
 sintéticos `update-graphs`. Usa `features.js`, a API de eventos Tauri, o
 intervalo de amostragem de um segundo e o motor Canvas2D do Chart.js. O
-invólucro instala um valor temporário de política WebView2 por utilizador,
-restrito ao identificador desta aplicação, porque os [agentes Windows do
-GitHub correm como administradores com o UAC desativado](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
-e o [WebView2 ignora opções de browser definidas no ambiente para processos
-elevados](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/webview-features-flags).
-A depuração fica
-limitada ao endereço local e o valor é removido no fim. Se a prova falhar, é
+invólucro instala um valor temporário de política WebView2 na máquina,
+restrito ao nome do executável desta aplicação. Os agentes Windows alojados
+correm com privilégios elevados e o WebView2 ignora as opções de depuração
+definidas no ambiente e na política `HKCU` para processos elevados
+([documentação oficial](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/security)).
+A política `HKLM` fica limitada ao endereço local e é removida no fim. Se a prova falhar, é
 carregado um relatório JSON limitado. Não solicita ligação de adaptador nem
 comandos de diagnóstico.
 

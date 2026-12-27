@@ -10,7 +10,8 @@ if (!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or
 }
 
 Import-Module (Join-Path $PSScriptRoot 'webview2-debug-policy.psm1') -Force
-$policyPath = 'HKCU:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+$policyPath = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+# Hosted Windows runs elevated. WebView2 ignores HKCU overrides for elevated hosts.
 # This unpackaged Win32 host has no registered AUMID; WebView2 falls back to its process executable name.
 $appId = 'obdium.exe'
 $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)

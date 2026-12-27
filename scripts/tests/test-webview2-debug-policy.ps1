@@ -7,7 +7,13 @@ function Assert-True([bool]$Condition, [string]$Message) {
     if (!$Condition) { throw $Message }
 }
 
+$wrapper = Get-Content (Join-Path $PSScriptRoot '../benchmarks/with-webview2-debug-policy.ps1') -Raw
+$expectedPolicyAssignment = "`$policyPath = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'"
+Assert-True ($wrapper.Contains($expectedPolicyAssignment)) `
+    'The elevated hosted benchmark must use the machine-scoped WebView2 policy'
+
 $testRoot = "HKCU:\Software\OBDium\SlintPolicyTests\$([Guid]::NewGuid().ToString('N'))"
+$machineTestRoot = "HKLM:\Software\OBDium\SlintPolicyTests\$([Guid]::NewGuid().ToString('N'))"
 $obdiumRoot = 'HKCU:\Software\OBDium'
 $testNamespace = 'HKCU:\Software\OBDium\SlintPolicyTests'
 $testAppId = 'obdium-policy-test'
@@ -82,6 +88,27 @@ try {
         $key.Dispose()
     }
 
+    $isAdministrator = [Security.Principal.WindowsPrincipal]::new(
+        [Security.Principal.WindowsIdentity]::GetCurrent()
+    ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    if ($isAdministrator) {
+        $machineAppId = 'obdium-machine-policy-test'
+        $lease = New-WebView2DebugPolicyLease -RegistryPath $machineTestRoot -AppId $machineAppId -Port 55558
+        $key = Get-Item -LiteralPath $machineTestRoot -ErrorAction Stop
+        try {
+            Assert-True (
+                $key.GetValue($machineAppId) -ceq '--remote-debugging-address=127.0.0.1 --remote-debugging-port=55558'
+            ) 'The machine-scoped loopback policy was not written exactly'
+        } finally {
+            $key.Dispose()
+        }
+        Remove-WebView2DebugPolicyLease -Lease $lease
+        $lease = $null
+        Assert-True (!(Test-Path -LiteralPath $machineTestRoot)) 'New machine registry ancestors were not removed'
+    } else {
+        Write-Output 'Machine-hive lease test skipped because this process is not elevated'
+    }
+
     Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction Stop
     Write-Output 'Temporary WebView2 debug policy ownership and cleanup passed'
 } finally {
@@ -90,6 +117,9 @@ try {
     }
     if (Test-Path -LiteralPath $testRoot) {
         Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction Stop
+    }
+    if (Test-Path -LiteralPath $machineTestRoot) {
+        Remove-Item -LiteralPath $machineTestRoot -Recurse -Force -ErrorAction Stop
     }
     foreach ($path in @($testNamespace, $obdiumRoot)) {
         $wasPresent = if ($path -eq $testNamespace) { $testNamespaceExisted } else { $obdiumRootExisted }
