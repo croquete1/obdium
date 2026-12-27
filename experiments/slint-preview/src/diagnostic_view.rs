@@ -495,7 +495,7 @@ pub(crate) fn observed_capability_rows(snapshot: &CapabilitySnapshot) -> Vec<Cap
     capability_detail_rows(snapshot, false)
 }
 
-fn chart_number(value: f32, unit: Unit) -> String {
+pub(super) fn chart_number(value: f32, unit: Unit) -> String {
     // Match the live row for fractional RPM without losing PID 0C quarter steps.
     if unit == Unit::RPM && value.fract() != 0.0 {
         return value.to_string();

@@ -132,6 +132,76 @@ test("legacy graph displays the shared parity trace without inventing readings",
   assert.equal(trace.length, 9);
 });
 
+test("legacy graph retains the same bounded 60-sample window as native history", async () => {
+  const trace = readFileSync(
+    new URL("../../scripts/benchmarks/fixtures/live-chart-capacity.csv", import.meta.url),
+    "utf8",
+  ).trim().split(/\r?\n/).slice(1).map((line) => {
+    const [sequence, elapsedMs, source, status, value, unit] = line.split(",");
+    return { sequence: Number(sequence), elapsedMs: Number(elapsedMs), source, status, value, unit };
+  });
+  const source = readFileSync(new URL("../scripts/features.js", import.meta.url), "utf8");
+  const start = source.indexOf("const activeTrackers = createTrackerRegistry();");
+  const end = source.indexOf("export function appendTerminalOutput", start);
+  assert.ok(start >= 0 && end > start);
+
+  let monotonic = 0;
+  let listener;
+  let tick;
+  const graph = {
+    data: { labels: [], datasets: [{ data: [] }] },
+    options: { scales: { x: { title: {} }, y: { title: { text: "RPM" } } } },
+    config: { options: {} },
+    update() {},
+  };
+  const context = {
+    createGraphSampler: () => createGraphSampler(() => monotonic),
+    createTrackerRegistry,
+    dtcSession: activeSession(), window: { connected: true },
+    Chart: { getChart: () => graph },
+    performance: { now: () => monotonic },
+    listen: async (_name, callback) => { listener = callback; return () => {}; },
+    setInterval(callback) { tick = callback; return 1; },
+    clearInterval() {},
+  };
+  runInNewContext(
+    source.slice(start, end).replaceAll("export ", "") + "\nthis.trackGraph = trackGraph;",
+    context,
+  );
+
+  assert.equal(trace.length, 61);
+  assert.ok(trace.every((row, index) => row.sequence === index + 1));
+  assert.ok(trace.every((row) => row.source === "7E8" && row.status === "observed" && row.unit === "RPM"));
+  await context.trackGraph("rpm", "RPM", "RPM");
+  for (const [index, row] of trace.entries()) {
+    monotonic = row.elapsedMs;
+    listener({
+      payload: {
+        sessionId: "2",
+        name: "RPM",
+        value: Number(row.value),
+        unit: row.unit,
+      },
+    });
+    tick();
+    const expected = trace.slice(Math.max(0, index + 1 - 60), index + 1);
+    assert.deepEqual(
+      Array.from(graph.data.datasets[0].data),
+      expected.map((sample) => Number(sample.value)),
+    );
+    assert.deepEqual(
+      Array.from(graph.data.labels),
+      expected.map((sample) => {
+        const totalSeconds = sample.elapsedMs / 1000;
+        return `${Math.floor(totalSeconds / 60)}:${String(totalSeconds % 60).padStart(2, "0")}`;
+      }),
+    );
+  }
+  assert.equal(graph.data.labels.length, 60);
+  assert.equal(graph.data.datasets[0].data[0], 810);
+  assert.equal(graph.data.datasets[0].data.at(-1), 1400);
+});
+
 test("actual graph listener ignores malformed identities and uses monotonic elapsed time", async () => {
   const source = readFileSync(new URL("../scripts/features.js", import.meta.url), "utf8");
   const start = source.indexOf("const activeTrackers = createTrackerRegistry();");
