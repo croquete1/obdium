@@ -42,7 +42,7 @@ impl DtcService {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EcuDtcReply<S = CanId> {
     pub ecu: S,
     /// Reassembled CAN payload or consecutive, intact seven-byte legacy

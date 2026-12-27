@@ -3,8 +3,10 @@
 //! retry and no repeated polling.
 
 use super::{
-    DiagnosticSession, DiagnosticSessionError, DiagnosticSessionNotice, DiagnosticSessionPhase,
+    DiagnosticSession, DiagnosticSessionError, DiagnosticSessionFailure, DiagnosticSessionNotice,
+    DiagnosticSessionPhase,
 };
+use crate::adapter_connection::DtcRead;
 use crate::capability_cache::ObservedEcu;
 use crate::dtc_transaction::DtcService;
 use crate::live_data::{LivePid, LiveRead, LIVE_PIDS};
@@ -68,15 +70,34 @@ pub struct ScanReport {
     pub live: Vec<LiveRead>,
     /// Confirmed codes per ECU; `None` when they were not read.
     pub trouble_codes: Option<Vec<(EcuSource, Vec<String>)>>,
+    /// Typed Mode 03 result, with per-ECU payloads for successful reads.
+    pub dtc_observation: Option<DtcScanObservation>,
     /// A planned read was skipped or returned no usable result.
     pub incomplete_read: bool,
     pub updated_at: Option<Instant>,
+}
+
+#[derive(Debug)]
+pub struct DtcScanObservation {
+    pub observed_at: Instant,
+    pub outcome: DtcScanOutcome,
+}
+
+#[derive(Debug)]
+pub enum DtcScanOutcome {
+    Read(DtcRead),
+    Failed(DiagnosticSessionFailure),
+    Missing,
 }
 
 impl ScanReport {
     /// Completeness of planned reads, independent of the scan lifecycle.
     pub fn is_partial(&self) -> bool {
         self.incomplete_read
+            || self
+                .dtc_observation
+                .as_ref()
+                .is_some_and(|observation| !matches!(&observation.outcome, DtcScanOutcome::Read(_)))
             || self.has_conflicting_vins()
             || self.vin_status == Some(VinReadStatus::NoData)
             || !self.missing_vin_sources.is_empty()
@@ -159,6 +180,10 @@ impl VehicleScan {
             DiagnosticSessionPhase::Connected if expired => {
                 // poll() may already have published a late completion. Discard it
                 // without collecting it or issuing the next request.
+                self.record_dtc_outcome(
+                    now,
+                    DtcScanOutcome::Failed(DiagnosticSessionFailure::TimedOut),
+                );
                 session.start_shutdown(DiagnosticSessionNotice::Disconnected);
                 self.state = ScanState::TimedOut;
                 true
@@ -197,10 +222,29 @@ impl VehicleScan {
                     return false;
                 }
                 // Cancelling also suppresses the late result.
-                self.state = match session.cancel() {
-                    Ok(()) => ScanState::TimedOut,
-                    Err(_) => ScanState::Interrupted,
+                let cancelled = session.cancel().is_ok();
+                if matches!(self.current, Some(Step::Dtcs)) {
+                    let outcome = if cancelled {
+                        DtcScanOutcome::Failed(DiagnosticSessionFailure::TimedOut)
+                    } else if let Some(failure) = session.failure() {
+                        DtcScanOutcome::Failed(failure)
+                    } else {
+                        DtcScanOutcome::Missing
+                    };
+                    self.record_dtc_outcome(now, outcome);
+                }
+                self.state = if cancelled {
+                    ScanState::TimedOut
+                } else {
+                    ScanState::Interrupted
                 };
+                true
+            }
+            DiagnosticSessionPhase::Disconnecting | DiagnosticSessionPhase::Disconnected
+                if matches!(self.current, Some(Step::Dtcs)) =>
+            {
+                self.collect(session, now);
+                self.state = ScanState::Interrupted;
                 true
             }
             _ => {
@@ -208,6 +252,19 @@ impl VehicleScan {
                 true
             }
         }
+    }
+
+    fn record_dtc_outcome(&mut self, now: Instant, outcome: DtcScanOutcome) {
+        if !matches!(self.current, Some(Step::Dtcs)) {
+            return;
+        }
+        self.report.trouble_codes = None;
+        self.report.dtc_observation = Some(DtcScanObservation {
+            observed_at: now,
+            outcome,
+        });
+        self.report.incomplete_read = true;
+        self.report.updated_at = Some(now);
     }
 
     fn collect(&mut self, session: &DiagnosticSession, now: Instant) {
@@ -277,18 +334,31 @@ impl VehicleScan {
                     .is_none_or(|read| read.replies.is_empty());
             }
             Some(Step::Dtcs) => {
-                self.report.trouble_codes = session.dtc_read().map(|read| {
-                    self.report
-                        .missing_dtc_sources
-                        .clone_from(&read.missing_sources);
-                    read.replies
-                        .iter()
-                        .map(|reply| {
-                            let source = reply.ecu;
-                            let codes = reply.codes.iter().map(|code| code.code.clone());
-                            (source, codes.collect())
-                        })
-                        .collect()
+                let (outcome, trouble_codes) = match session.dtc_read().cloned() {
+                    Some(read) => {
+                        self.report
+                            .missing_dtc_sources
+                            .clone_from(&read.missing_sources);
+                        let trouble_codes = read
+                            .replies
+                            .iter()
+                            .map(|reply| {
+                                let source = reply.ecu;
+                                let codes = reply.codes.iter().map(|code| code.code.clone());
+                                (source, codes.collect())
+                            })
+                            .collect();
+                        (DtcScanOutcome::Read(read), Some(trouble_codes))
+                    }
+                    None => match session.failure() {
+                        Some(failure) => (DtcScanOutcome::Failed(failure), None),
+                        None => (DtcScanOutcome::Missing, None),
+                    },
+                };
+                self.report.trouble_codes = trouble_codes;
+                self.report.dtc_observation = Some(DtcScanObservation {
+                    observed_at: now,
+                    outcome,
                 });
                 self.report.incomplete_read |=
                     self.report.trouble_codes.as_ref().is_none_or(Vec::is_empty);
@@ -342,7 +412,8 @@ mod tests {
         DiagnosticResult, DiagnosticWorkerClient, SubmitError,
     };
     use super::*;
-    use crate::adapter_connection::DtcRead;
+    use crate::adapter_connection::{DtcRead, NativeReadError};
+    use crate::diagnostics::DtcStatus;
     use crate::dtc_transaction::decode_elm_dtc_transaction;
     use crate::live_data::EcuLiveReading;
     use crate::readiness::{decode_can_readiness_transaction, ReadinessReadStatus};
@@ -361,6 +432,7 @@ mod tests {
         requests: Rc<RefCell<Vec<&'static str>>>,
         pending: Option<DiagnosticResult>,
         silent_vin: bool,
+        silent_dtcs: bool,
         multi: bool,
         readiness: &'static str,
         dtcs: &'static str,
@@ -422,14 +494,34 @@ mod tests {
                     ("live", DiagnosticResult::Live(Ok(read)))
                 }
                 DiagnosticRequest::ReadDtcs(DtcService::Confirmed) => {
-                    let replies = decode_elm_dtc_transaction(self.dtcs, DtcService::Confirmed);
-                    let read = DtcRead::from_can(DtcService::Confirmed, replies.unwrap(), missing);
-                    ("dtcs", DiagnosticResult::Dtcs(Ok(read)))
+                    if crate::response::is_explicit_no_data(self.dtcs) {
+                        (
+                            "dtcs",
+                            DiagnosticResult::Dtcs(Err(NativeReadError::NoDtcData)),
+                        )
+                    } else {
+                        match decode_elm_dtc_transaction(self.dtcs, DtcService::Confirmed) {
+                            Ok(replies) => {
+                                let read =
+                                    DtcRead::from_can(DtcService::Confirmed, replies, missing);
+                                ("dtcs", DiagnosticResult::Dtcs(Ok(read)))
+                            }
+                            Err(error) => (
+                                "dtcs",
+                                DiagnosticResult::Dtcs(Err(NativeReadError::Dtc(error))),
+                            ),
+                        }
+                    }
                 }
+                DiagnosticRequest::Disconnect => ("disconnect", DiagnosticResult::Disconnected),
                 other => panic!("unplanned request: {other:?}"),
             };
             self.requests.borrow_mut().push(name);
-            self.pending = (name != "vin" || !self.silent_vin).then_some(result);
+            self.pending = match name {
+                "vin" if self.silent_vin => None,
+                "dtcs" if self.silent_dtcs => None,
+                _ => Some(result),
+            };
             self.sequence += 1;
             Ok(self.sequence)
         }
@@ -470,7 +562,7 @@ mod tests {
         readiness: &'static str,
         dtcs: &'static str,
     ) -> (DiagnosticSession, Rc<RefCell<Vec<&'static str>>>) {
-        simulated_session(silent_vin, readiness, false, dtcs)
+        simulated_session_options(silent_vin, readiness, false, dtcs, false)
     }
 
     fn simulated_session(
@@ -479,12 +571,23 @@ mod tests {
         multi: bool,
         dtcs: &'static str,
     ) -> (DiagnosticSession, Rc<RefCell<Vec<&'static str>>>) {
+        simulated_session_options(silent_vin, readiness, multi, dtcs, false)
+    }
+
+    fn simulated_session_options(
+        silent_vin: bool,
+        readiness: &'static str,
+        multi: bool,
+        dtcs: &'static str,
+        silent_dtcs: bool,
+    ) -> (DiagnosticSession, Rc<RefCell<Vec<&'static str>>>) {
         let requests = Rc::new(RefCell::new(Vec::new()));
         let mut session = DiagnosticSession::new();
         session.worker = Some(Box::new(Vehicle {
             requests: Rc::clone(&requests),
             pending: None,
             silent_vin,
+            silent_dtcs,
             multi,
             readiness,
             dtcs,
@@ -639,6 +742,15 @@ mod tests {
         let codes = scan.report().trouble_codes.as_ref().unwrap();
         assert_eq!(codes[0].0, ECU);
         assert_eq!(codes[0].1, ["P0133"]);
+        let observation = scan.report().dtc_observation.as_ref().unwrap();
+        assert_eq!(observation.observed_at, now);
+        let DtcScanOutcome::Read(read) = &observation.outcome else {
+            panic!("the completed DTC request must retain its read");
+        };
+        assert_eq!(read.service, DtcService::Confirmed);
+        assert_eq!(read.replies[0].ecu, ECU);
+        assert_eq!(read.replies[0].payload, [0x43, 0x01, 0x01, 0x33]);
+        assert_eq!(read.replies[0].codes[0].status, DtcStatus::Confirmed);
         // A zero PID 01 count does not suppress the explicit Mode 03 read.
         let (mut session, requests) =
             connected_with_dtc_reply(false, "7E8 06 41 01 00 01 01 00", "7E8 02 43 00");
@@ -652,6 +764,84 @@ mod tests {
         assert!(scan.report().trouble_codes.as_ref().unwrap()[0]
             .1
             .is_empty());
+        let Some(DtcScanObservation {
+            outcome: DtcScanOutcome::Read(read),
+            ..
+        }) = scan.report().dtc_observation.as_ref()
+        else {
+            panic!("the complete empty DTC reply must remain available");
+        };
+        assert_eq!(read.replies[0].payload, [0x43, 0x00]);
+        assert!(read.replies[0].codes.is_empty());
+    }
+
+    #[test]
+    fn scan_preserves_no_data_and_negative_dtc_outcomes() {
+        for (raw, expected) in [
+            ("NO DATA", DiagnosticSessionFailure::NoData),
+            (
+                "7E8 03 7F 03 11",
+                DiagnosticSessionFailure::DtcNegativeResponse {
+                    source: ECU,
+                    service: 0x03,
+                    code: 0x11,
+                },
+            ),
+        ] {
+            let (mut session, _) = connected_with_dtc_reply(false, "7E8 06 41 01 00 01 01 00", raw);
+            let mut scan = VehicleScan::default();
+            let now = Instant::now();
+            scan.start(&mut session, now).unwrap();
+            for _ in 0..20 {
+                session.poll();
+                scan.advance(&mut session, now);
+                if scan.state() != ScanState::Running {
+                    break;
+                }
+            }
+            let observation = scan.report().dtc_observation.as_ref().unwrap();
+            assert_eq!(observation.observed_at, now);
+            assert!(matches!(
+                &observation.outcome,
+                DtcScanOutcome::Failed(actual) if actual == &expected
+            ));
+            assert!(scan.report().trouble_codes.is_none());
+            assert!(scan.report().is_partial());
+            assert_eq!(scan.state(), ScanState::Interrupted);
+        }
+    }
+
+    #[test]
+    fn scan_records_typed_dtc_timeout_without_accepting_late_data() {
+        let (mut session, requests) = simulated_session_options(
+            false,
+            "7E8 06 41 01 00 01 01 00",
+            false,
+            "7E8 04 43 01 01 33",
+            true,
+        );
+        let mut scan = VehicleScan::default();
+        let now = Instant::now();
+        scan.start(&mut session, now).unwrap();
+        for _ in 0..24 {
+            session.poll();
+            scan.advance(&mut session, now);
+            if session.phase() == DiagnosticSessionPhase::ReadingDtcs {
+                break;
+            }
+        }
+        assert_eq!(session.phase(), DiagnosticSessionPhase::ReadingDtcs);
+        assert!(scan.advance(&mut session, now + SCAN_TIMEOUT));
+        assert_eq!(scan.state(), ScanState::TimedOut);
+        assert!(matches!(
+            scan.report()
+                .dtc_observation
+                .as_ref()
+                .map(|observation| &observation.outcome),
+            Some(DtcScanOutcome::Failed(DiagnosticSessionFailure::TimedOut))
+        ));
+        assert!(scan.report().is_partial());
+        assert_eq!(requests.borrow().last(), Some(&"dtcs"));
     }
 
     #[test]
@@ -745,6 +935,14 @@ mod tests {
         );
         assert_eq!(report.missing_dtc_sources, [missing]);
         assert_eq!(report.trouble_codes.as_ref().unwrap()[0].1, ["P0133"]);
+        let Some(DtcScanObservation {
+            outcome: DtcScanOutcome::Read(read),
+            ..
+        }) = report.dtc_observation.as_ref()
+        else {
+            panic!("the DTC read must remain available");
+        };
+        assert_eq!(read.missing_sources, [missing]);
     }
 
     #[test]

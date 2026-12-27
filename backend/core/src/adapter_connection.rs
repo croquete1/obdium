@@ -80,7 +80,7 @@ pub enum NativeReadError {
 }
 
 /// A snapshot of observed DTC responses, not a complete vehicle health report.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct DtcRead {
     pub service: DtcService,
     pub replies: Vec<EcuDtcReply<EcuSource>>,
