@@ -196,6 +196,8 @@ fn verify_live_chart_capacity(ui: &PreviewWindow) -> io::Result<(serde_json::Val
         || series.minimum != super::diagnostic_view::chart_number(minimum, Unit::RPM)
         || series.maximum != super::diagnostic_view::chart_number(maximum, Unit::RPM)
         || series.latest != super::diagnostic_view::chart_number(latest, Unit::RPM)
+        || series.elapsed_span_value != "59.000"
+        || series.elapsed_span_unit != "s"
         || series.commands != expected_plot.commands
         || series.ticks != expected_plot.ticks
     {
@@ -209,6 +211,8 @@ fn verify_live_chart_capacity(ui: &PreviewWindow) -> io::Result<(serde_json::Val
     };
     if ui.get_live_trends().row_count() != 1
         || displayed.sample_count.as_str() != capacity.to_string()
+        || displayed.elapsed_span_value.as_str() != "59.000"
+        || displayed.elapsed_span_unit.as_str() != "s"
         || displayed.commands.as_str() != expected_plot.commands
     {
         return Err(io::Error::other(

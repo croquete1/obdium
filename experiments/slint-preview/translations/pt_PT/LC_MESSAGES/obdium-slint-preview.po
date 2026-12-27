@@ -1078,8 +1078,8 @@ msgstr "Escala vertical automática independente para cada ECU ({}). Os valores 
 msgid "Single observed sample; no time axis."
 msgstr "Uma única amostra observada; sem eixo temporal."
 
-msgid "Samples in read order (not elapsed time)."
-msgstr "Amostras por ordem de leitura (não por tempo decorrido)."
+msgid "Samples are in read order; elapsed span from oldest to newest: {} {}."
+msgstr "Amostras por ordem de leitura; duração entre a mais antiga e a mais recente: {} {}."
 
 msgid "Navigation shortcuts: Ctrl+1 to Ctrl+7"
 msgstr "Atalhos de navegação: Ctrl+1 a Ctrl+7"

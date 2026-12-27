@@ -38,6 +38,8 @@ struct RecordedHistory {
 struct LiveTrend {
     source: string,
     sample-count: string,
+    elapsed-span-value: string,
+    elapsed-span-unit: string,
     sample-singular: bool,
     gap-count: string,
     ends-in-gap: bool,
@@ -1745,6 +1747,13 @@ export component PreviewWindow inherits Window {
         return @tr("{} seconds ago", trend.age-seconds);
     }
 
+    public pure function live-trend-time-text(trend: LiveTrend) -> string {
+        if (trend.sample-singular) {
+            return @tr("Single observed sample; no time axis.");
+        }
+        return @tr("Samples are in read order; elapsed span from oldest to newest: {} {}.", root.measurement-text(trend.elapsed-span-value, root.language-index), trend.elapsed-span-unit);
+    }
+
     pure function chart-range(trend: LiveTrend) -> string {
         return @tr("Observed range: {} to {} {}", root.measurement-text(trend.minimum, root.language-index), root.measurement-text(trend.maximum, root.language-index), root.unit-text(trend.unit));
     }
@@ -3099,8 +3108,10 @@ export component PreviewWindow inherits Window {
                                     }
                                 }
                                 Text {
-                                    text: trend.sample-singular ? @tr("Single observed sample; no time axis.") : @tr("Samples in read order (not elapsed time).");
+                                    text: root.live-trend-time-text(trend);
                                     wrap: word-wrap;
+                                    accessible-role: text;
+                                    accessible-label: self.text;
                                 }
                                 if root.live-gap-text(trend) != "" : Text {
                                     text: root.live-gap-text(trend);
