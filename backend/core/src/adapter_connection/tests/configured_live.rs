@@ -71,7 +71,7 @@ fn configured_read_budget_expires_before_collection_without_extra_dispatch() {
 #[test]
 fn configured_read_preserves_explicit_no_data_as_a_live_read_error() {
     let mut adapter = NativeAdapter::new();
-    adapter.obd.attach_scripted_port(&[
+    let writes = adapter.obd.attach_scripted_port(&[
         PROBE_WITH_MAF,
         PROTOCOL,
         PROBE_WITH_MAF,
@@ -88,4 +88,8 @@ fn configured_read_preserves_explicit_no_data_as_a_live_read_error() {
         adapter.read_can_configured_live(LivePid::MassAirFlow, || true),
         Err(NativeReadError::Live(LiveReadError::NoData))
     ));
+    assert_eq!(
+        writes(),
+        b"ATZ\rATE0\rATL0\rATH1\rATSP0\r0100\rAT DPN\r0100\rAT DPN\r0120\r0140\rAT DPN\r0150\r0110\r"
+    );
 }
