@@ -217,6 +217,8 @@ pub(super) fn verify_window(
         ("P0135", DtcLookupStatus::Found, source),
         ("P0150", DtcLookupStatus::Found, source),
         ("P0161", DtcLookupStatus::Found, source),
+        ("P0420", DtcLookupStatus::Found, source),
+        ("P0430", DtcLookupStatus::Found, source),
         ("P0443", DtcLookupStatus::Found, source),
         ("P0446", DtcLookupStatus::Found, source),
         ("P0447", DtcLookupStatus::Found, source),
@@ -284,6 +286,9 @@ pub(super) fn verify_window(
             "P0150" => "Circuito do sensor de oxigénio · banco 2 · sensor 1",
             "P0161" => {
                 "Circuito do sensor de oxigénio · banco 2 · sensor 2 · Circuito do aquecedor"
+            }
+            "P0420" | "P0430" => {
+                "A referência indica eficiência do sistema catalítico abaixo do limiar no banco indicado; não identifica a causa nem confirma uma avaria no catalisador"
             }
             "P0443" => {
                 "Circuito de controlo da válvula de purga do sistema de emissões por evaporação"
@@ -650,6 +655,14 @@ mod tests {
         let ui = crate::core_boundary_tests::headless_window();
         let catalog = DtcCatalog::load(&paths()).unwrap();
         for (code, portuguese_prefix) in [
+            (
+                "P0420",
+                "Nota técnica · A referência indica eficiência do sistema catalítico abaixo do limiar no banco indicado; não identifica a causa nem confirma uma avaria no catalisador",
+            ),
+            (
+                "P0430",
+                "Nota técnica · A referência indica eficiência do sistema catalítico abaixo do limiar no banco indicado; não identifica a causa nem confirma uma avaria no catalisador",
+            ),
             (
                 "P0421",
                 "Nota técnica · Eficiência do catalisador de aquecimento abaixo do limiar previsto",

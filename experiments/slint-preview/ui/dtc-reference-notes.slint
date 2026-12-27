@@ -123,7 +123,7 @@ export global DtcReferenceNotes {
             if (code == "P0411") { return @tr("Reported secondary-air flow does not identify its source or confirm a failed component"); }
             if (code == "P0412" || code == "P0413" || code == "P0414" || code == "P0415" || code == "P0416" || code == "P0417") { return @tr("The reference points to a secondary-air switching-valve circuit; it does not confirm a faulty valve"); }
             if (code == "P0418" || code == "P0419") { return @tr("The control circuit belongs to the secondary-air system; the code alone does not identify the cause"); }
-            if (code == "P0420" || code == "P0430") { return @tr("Catalytic converter system efficiency below the required threshold"); }
+            if (code == "P0420" || code == "P0430") { return @tr("The reference reports catalyst-system efficiency below threshold for the indicated bank; it does not identify the cause or confirm a failed catalyst."); }
             let warm_up_catalyst = @tr("Warm-up catalyst efficiency below the required threshold");
             if (code == "P0421" || code == "P0431") { return warm_up_catalyst; }
             let main_catalyst = @tr("Main catalyst efficiency below the required threshold");
