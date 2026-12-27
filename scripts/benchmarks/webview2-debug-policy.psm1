@@ -3,20 +3,27 @@ Set-StrictMode -Version Latest
 function Add-EmptyRegistryAncestors {
     param([Parameter(Mandatory)][string]$Path)
 
-    if (!$Path.StartsWith('HKCU:\', [StringComparison]::OrdinalIgnoreCase)) {
-        throw 'Temporary WebView2 policy must stay in the current user registry hive'
+    $isUserHive = $Path.StartsWith('HKCU:\', [StringComparison]::OrdinalIgnoreCase)
+    $isMachineHive = $Path.StartsWith('HKLM:\', [StringComparison]::OrdinalIgnoreCase)
+    if (!$isUserHive -and !$isMachineHive) {
+        throw 'Temporary WebView2 policy must stay in a Windows registry hive'
     }
 
     $created = [Collections.Generic.List[string]]::new()
-    $current = 'HKCU:\'
+    $current = if ($isMachineHive) { 'HKLM:\' } else { 'HKCU:\' }
     $segments = $Path.Substring(6).Split('\', [StringSplitOptions]::RemoveEmptyEntries)
-    foreach ($segment in $segments) {
-        $next = Join-Path $current $segment
-        if (!(Test-Path -LiteralPath $next)) {
-            New-Item -Path $next -ErrorAction Stop | Out-Null
-            $created.Add($next)
+    try {
+        foreach ($segment in $segments) {
+            $next = Join-Path $current $segment
+            if (!(Test-Path -LiteralPath $next)) {
+                New-Item -Path $next -ErrorAction Stop | Out-Null
+                $created.Add($next)
+            }
+            $current = $next
         }
-        $current = $next
+    } catch {
+        Remove-EmptyRegistryAncestors -Paths ($created.ToArray())
+        throw
     }
     return ,$created.ToArray()
 }
