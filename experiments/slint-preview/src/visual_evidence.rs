@@ -4,7 +4,7 @@ use obdium::live_data::{EcuLiveReading, LivePid, LiveRead};
 use obdium::live_history::LiveHistory;
 use obdium::pid_support::EcuSource;
 use obdium::scalar::{Scalar, Unit, UnitPreferences};
-use slint::{ComponentHandle, LogicalSize, ModelRc, Timer, VecModel};
+use slint::{ComponentHandle, LogicalSize, Model, ModelRc, Timer, VecModel};
 use std::cell::RefCell;
 use std::ffi::OsString;
 use std::io::{self, BufWriter, Write};
@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 
 const LIVE_CHART_PARITY_TRACE: &str =
     include_str!("../../../scripts/benchmarks/fixtures/live-chart-parity.csv");
+const LIVE_CHART_CAPACITY_TRACE: &str =
+    include_str!("../../../scripts/benchmarks/fixtures/live-chart-capacity.csv");
 
 #[derive(Clone, Copy)]
 struct ParitySample {
@@ -21,8 +23,13 @@ struct ParitySample {
     rpm: Option<f32>,
 }
 
-fn shared_live_chart_trace() -> io::Result<Vec<ParitySample>> {
-    let mut lines = LIVE_CHART_PARITY_TRACE.lines();
+fn parse_live_chart_trace(
+    text: &str,
+    expected_rows: usize,
+    expected_samples: usize,
+    expected_gaps: usize,
+) -> io::Result<Vec<ParitySample>> {
+    let mut lines = text.lines();
     if lines.next() != Some("sequence,elapsed_ms,source,status,value,unit") {
         return Err(io::Error::other(
             "Unexpected shared live chart trace header",
@@ -64,13 +71,182 @@ fn shared_live_chart_trace() -> io::Result<Vec<ParitySample>> {
         };
         samples.push(ParitySample { elapsed_ms, rpm });
     }
-    if samples.len() != 9
-        || samples.iter().filter(|sample| sample.rpm.is_some()).count() != 7
-        || samples.iter().filter(|sample| sample.rpm.is_none()).count() != 2
+    if samples.len() != expected_rows
+        || samples.iter().filter(|sample| sample.rpm.is_some()).count() != expected_samples
+        || samples.iter().filter(|sample| sample.rpm.is_none()).count() != expected_gaps
     {
         return Err(io::Error::other("Unexpected shared live chart workload"));
     }
     Ok(samples)
+}
+
+fn shared_live_chart_trace() -> io::Result<Vec<ParitySample>> {
+    parse_live_chart_trace(LIVE_CHART_PARITY_TRACE, 9, 7, 2)
+}
+
+fn shared_live_chart_capacity_trace() -> io::Result<Vec<ParitySample>> {
+    let trace = parse_live_chart_trace(
+        LIVE_CHART_CAPACITY_TRACE,
+        obdium::live_history::MAX_LIVE_HISTORY_SAMPLES_PER_SERIES + 1,
+        obdium::live_history::MAX_LIVE_HISTORY_SAMPLES_PER_SERIES + 1,
+        0,
+    )?;
+    if trace.first().and_then(|sample| sample.rpm) != Some(0.0) {
+        return Err(io::Error::other(
+            "Chart capacity trace does not preserve a valid zero",
+        ));
+    }
+    Ok(trace)
+}
+
+fn verify_live_chart_capacity(ui: &PreviewWindow) -> io::Result<(serde_json::Value, u64)> {
+    let trace = shared_live_chart_capacity_trace()?;
+    let capacity = obdium::live_history::MAX_LIVE_HISTORY_SAMPLES_PER_SERIES;
+    let start = Instant::now();
+    let mut history = LiveHistory::default();
+    for sample in &trace {
+        let now = start
+            .checked_add(Duration::from_millis(sample.elapsed_ms))
+            .ok_or_else(|| io::Error::other("Synthetic capacity timestamp overflow"))?;
+        let Some(value) = sample.rpm else {
+            return Err(io::Error::other(
+                "Unexpected gap in the chart capacity trace",
+            ));
+        };
+        history.record(
+            &LiveRead {
+                pid: LivePid::EngineSpeed,
+                readings: vec![EcuLiveReading {
+                    source: EcuSource::Can11(0x7E8),
+                    value: Scalar::new(value, Unit::RPM, None),
+                    payload: Vec::new(),
+                }],
+                missing_sources: Vec::new(),
+            },
+            now,
+        );
+    }
+    let Some(history_series) = history.series_for(LivePid::EngineSpeed).next() else {
+        return Err(io::Error::other("Missing Slint chart capacity series"));
+    };
+    if history.series_for(LivePid::EngineSpeed).count() != 1 {
+        return Err(io::Error::other(
+            "Unexpected Slint chart capacity series count",
+        ));
+    }
+    let positions: Vec<_> = history_series.positions().collect();
+    let retained = &trace[trace.len() - capacity..];
+    if positions.len() != capacity {
+        return Err(io::Error::other(
+            "Slint chart history did not enforce its sample capacity",
+        ));
+    }
+    for (position, expected) in positions.iter().zip(retained) {
+        let Some(actual) = position else {
+            return Err(io::Error::other(
+                "Unexpected gap in the retained Slint chart window",
+            ));
+        };
+        if actual.observed_at
+            != start
+                .checked_add(Duration::from_millis(expected.elapsed_ms))
+                .ok_or_else(|| io::Error::other("Synthetic capacity timestamp overflow"))?
+            || Some(actual.value.to_bits()) != expected.rpm.map(f32::to_bits)
+            || actual.unit != Unit::RPM
+        {
+            return Err(io::Error::other(
+                "Slint chart capacity window differs from the shared trace",
+            ));
+        }
+    }
+
+    let now = start
+        .checked_add(Duration::from_millis(
+            trace
+                .last()
+                .ok_or_else(|| io::Error::other("Empty chart capacity trace"))?
+                .elapsed_ms,
+        ))
+        .ok_or_else(|| io::Error::other("Synthetic capacity timestamp overflow"))?;
+    let chart = super::diagnostic_view::observed_live_chart(
+        &history,
+        Some(LivePid::EngineSpeed),
+        now,
+        UnitPreferences::default(),
+    );
+    let [series] = chart.series.as_slice() else {
+        return Err(io::Error::other("Expected one retained Slint chart series"));
+    };
+    let values: Vec<_> = retained.iter().filter_map(|sample| sample.rpm).collect();
+    let Some(first) = values.first().copied() else {
+        return Err(io::Error::other("Empty retained chart capacity window"));
+    };
+    let minimum = values.iter().copied().fold(first, f32::min);
+    let maximum = values.iter().copied().fold(first, f32::max);
+    let latest = *values
+        .last()
+        .ok_or_else(|| io::Error::other("Empty retained chart capacity window"))?;
+    let expected_plot =
+        super::diagnostic_view::chart_slots(retained.iter().map(|sample| sample.rpm))
+            .ok_or_else(|| io::Error::other("Expected a retained capacity chart plot"))?;
+    if series.source != "CAN 7E8"
+        || series.sample_count != capacity.to_string()
+        || series.gap_count != 0
+        || series.unit != Unit::RPM.as_str()
+        || series.minimum != super::diagnostic_view::chart_number(minimum, Unit::RPM)
+        || series.maximum != super::diagnostic_view::chart_number(maximum, Unit::RPM)
+        || series.latest != super::diagnostic_view::chart_number(latest, Unit::RPM)
+        || series.commands != expected_plot.commands
+        || series.ticks != expected_plot.ticks
+    {
+        return Err(io::Error::other(
+            "Slint UI capacity model differs from the retained trace",
+        ));
+    }
+    ui.set_live_trends(super::native_ages::trends(chart.series));
+    let Some(displayed) = ui.get_live_trends().row_data(0) else {
+        return Err(io::Error::other("Missing retained Slint UI capacity row"));
+    };
+    if ui.get_live_trends().row_count() != 1
+        || displayed.sample_count.as_str() != capacity.to_string()
+        || displayed.commands.as_str() != expected_plot.commands
+    {
+        return Err(io::Error::other(
+            "Slint UI capacity row differs from the retained trace",
+        ));
+    }
+    ui.invoke_show_live_chart_evidence();
+    if !ui.window().is_visible() {
+        return Err(io::Error::other(
+            "Slint capacity chart is not visible in the benchmark window",
+        ));
+    }
+    let pixels = ui
+        .window()
+        .take_snapshot()
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    let size = ui.window().size();
+    if pixels.width() != size.width || pixels.height() != size.height {
+        return Err(io::Error::other(
+            "Slint capacity snapshot differs from the benchmark window",
+        ));
+    }
+    if !ui.get_live_chart_fits() {
+        return Err(io::Error::other(
+            "Slint capacity chart is outside the visible benchmark viewport",
+        ));
+    }
+    let digest = pixel_digest(pixels.as_slice());
+    Ok((
+        serde_json::json!({
+            "inputRows": trace.len(),
+            "retainedRows": positions.len(),
+            "oldestRetainedValue": first,
+            "latestRetainedValue": latest,
+            "visibleSnapshotVerified": true
+        }),
+        digest,
+    ))
 }
 
 fn percentile_ms(samples: &[f64], percentile: f64) -> io::Result<f64> {
@@ -144,9 +320,9 @@ fn benchmark_live_chart(ui: &PreviewWindow) -> io::Result<()> {
                 now,
                 UnitPreferences::default(),
             );
-            let [trend] = chart.series.as_slice() else {
-                return Err(io::Error::other("Expected one synthetic ECU chart"));
-            };
+            ui.set_live_trends(super::native_ages::trends(chart.series));
+            let update_elapsed_ms = update_started.elapsed().as_secs_f64() * 1000.0;
+
             let expected_samples = trace[..=index]
                 .iter()
                 .filter(|entry| entry.rpm.is_some())
@@ -160,26 +336,76 @@ fn benchmark_live_chart(ui: &PreviewWindow) -> io::Result<()> {
                 .fold((first, first, first), |(minimum, maximum, _), value| {
                     (minimum.min(value), maximum.max(value), value)
                 });
-            if trend.source != "CAN 7E8"
-                || trend.sample_count != expected_samples.to_string()
-                || trend.gap_count != expected_gaps
+            let expected_sample_count = expected_samples.to_string();
+            let expected_gap_count = expected_gaps.to_string();
+            let expected_minimum =
+                super::diagnostic_view::chart_number(expected_minimum, Unit::RPM);
+            let expected_maximum =
+                super::diagnostic_view::chart_number(expected_maximum, Unit::RPM);
+            let expected_latest = super::diagnostic_view::chart_number(expected_latest, Unit::RPM);
+            let Some(trend) = ui.get_live_trends().row_data(0) else {
+                return Err(io::Error::other("Missing Slint chart model row"));
+            };
+            if ui.get_live_trends().row_count() != 1
+                || trend.source.as_str() != "CAN 7E8"
+                || trend.sample_count.as_str() != expected_sample_count
+                || trend.gap_count.as_str() != expected_gap_count
                 || trend.ends_in_gap != sample.rpm.is_none()
-                || trend.unit != Unit::RPM.as_str()
-                || trend.minimum
-                    != super::diagnostic_view::chart_number(expected_minimum, Unit::RPM)
-                || trend.maximum
-                    != super::diagnostic_view::chart_number(expected_maximum, Unit::RPM)
-                || trend.latest != super::diagnostic_view::chart_number(expected_latest, Unit::RPM)
+                || trend.unit.as_str() != Unit::RPM.as_str()
+                || trend.minimum.as_str() != expected_minimum
+                || trend.maximum.as_str() != expected_maximum
+                || trend.latest.as_str() != expected_latest
             {
                 return Err(io::Error::other(
-                    "Slint chart no longer matches the shared trace",
+                    "Slint UI model no longer matches the shared trace",
                 ));
             }
-            ui.set_live_trends(super::native_ages::trends(chart.series));
-            if !ui.get_live_chart_fits() {
-                ui.invoke_show_live_chart_evidence();
+            let expected_plot =
+                super::diagnostic_view::chart_slots(trace[..=index].iter().map(|entry| entry.rpm))
+                    .ok_or_else(|| io::Error::other("Expected a chart for the synthetic trace"))?;
+            if trend.commands.as_str() != expected_plot.commands
+                || trend.tick_top.as_str() != expected_plot.ticks[0]
+                || trend.tick_middle.as_str() != expected_plot.ticks[1]
+                || trend.tick_bottom.as_str() != expected_plot.ticks[2]
+            {
+                return Err(io::Error::other(
+                    "Slint rendered plot differs from the shared trace",
+                ));
             }
-            let update_elapsed_ms = update_started.elapsed().as_secs_f64() * 1000.0;
+
+            let Some(history_series) = history.series_for(LivePid::EngineSpeed).next() else {
+                return Err(io::Error::other("Missing synthetic ECU history"));
+            };
+            if history.series_for(LivePid::EngineSpeed).count() != 1 {
+                return Err(io::Error::other("Unexpected synthetic ECU history count"));
+            }
+            let history_positions: Vec<_> = history_series.positions().collect();
+            if history_positions.len() != index + 1 {
+                return Err(io::Error::other(
+                    "Slint history position count differs from trace",
+                ));
+            }
+            for (position, expected) in history_positions.iter().zip(&trace[..=index]) {
+                let matches = match (position, expected.rpm) {
+                    (Some(actual), Some(value)) => {
+                        actual.observed_at
+                            == start
+                                .checked_add(Duration::from_millis(expected.elapsed_ms))
+                                .ok_or_else(|| {
+                                    io::Error::other("Synthetic chart timestamp overflow")
+                                })?
+                            && actual.value.to_bits() == value.to_bits()
+                            && actual.unit == Unit::RPM
+                    }
+                    (None, None) => true,
+                    _ => false,
+                };
+                if !matches {
+                    return Err(io::Error::other(
+                        "Slint history values, timestamps or gaps differ from trace",
+                    ));
+                }
+            }
 
             let render_started = Instant::now();
             let pixels = ui
@@ -205,6 +431,8 @@ fn benchmark_live_chart(ui: &PreviewWindow) -> io::Result<()> {
             }
         }
     }
+    let (capacity_verification, capacity_digest) = verify_live_chart_capacity(ui)?;
+    visible_digests.insert(capacity_digest);
     if visible_digests.len() < 2 {
         return Err(io::Error::other(
             "The live chart did not change rendered pixels",
@@ -222,6 +450,7 @@ fn benchmark_live_chart(ui: &PreviewWindow) -> io::Result<()> {
         "warmupCycles": WARMUP_CYCLES,
         "measuredCycles": MEASURED_CYCLES,
         "measuredUpdates": updates_ms.len(),
+        "capacityVerification": capacity_verification,
         "distinctRenderedPixelDigests": visible_digests.len(),
         "modelUpdateMs": {
             "median": percentile_ms(&updates_ms, 0.5)?,

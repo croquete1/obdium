@@ -1,6 +1,8 @@
 import { trackGraph, stopGraphTracking } from "/scripts/features.js";
 import { dtcSession } from "/scripts/dtc-session.mjs";
 
+const MAX_CHART_POINTS = 60;
+
 function parseTrace(text) {
   const lines = text.trim().split(/\r?\n/);
   if (lines.shift() !== "sequence,elapsed_ms,source,status,value,unit") {
@@ -52,6 +54,41 @@ function parseTrace(text) {
   return trace;
 }
 
+function parseCapacityTrace(text) {
+  const lines = text.trim().split(/\r?\n/);
+  if (lines.shift() !== "sequence,elapsed_ms,source,status,value,unit") {
+    throw new Error("Unexpected shared chart capacity trace header");
+  }
+  const trace = lines.map((line, index) => {
+    const fields = line.split(",");
+    if (
+      fields.length !== 6
+      || fields[0] !== String(index + 1)
+      || fields[2] !== "7E8"
+      || fields[3] !== "observed"
+      || fields[5] !== "RPM"
+    ) {
+      throw new Error(`Invalid shared chart capacity trace row ${index + 1}`);
+    }
+    const elapsedMs = Number(fields[1]);
+    const value = Number(fields[4]);
+    if (
+      !/^(0|[1-9]\d*)$/.test(fields[1])
+      || !Number.isSafeInteger(elapsedMs)
+      || elapsedMs !== index * 1000
+      || !/^(0|[1-9]\d*)$/.test(fields[4])
+      || !Number.isFinite(value)
+    ) {
+      throw new Error(`Invalid shared chart capacity value at row ${index + 1}`);
+    }
+    return { sequence: index + 1, elapsedMs, source: fields[2], value, unit: fields[5] };
+  });
+  if (trace.length !== MAX_CHART_POINTS + 1 || trace[0].value !== 0) {
+    throw new Error("Unexpected shared chart capacity workload");
+  }
+  return trace;
+}
+
 function percentile(samples, ratio) {
   const ordered = [...samples].sort((left, right) => left - right);
   return ordered[Math.ceil(ordered.length * ratio) - 1];
@@ -74,6 +111,72 @@ async function loadTrace() {
     throw new Error("Could not load the versioned chart trace");
   }
   return parseTrace(await response.text());
+}
+
+async function loadCapacityTrace() {
+  const response = await fetch("/__benchmark/live-chart-capacity.csv", { cache: "no-store" });
+  if (!response.ok) {
+    throw new Error("Could not load the versioned chart capacity trace");
+  }
+  return parseCapacityTrace(await response.text());
+}
+
+async function verifyCapacityWindow(chart, handlersByName) {
+  const trace = await loadCapacityTrace();
+  const context = chart.canvas.getContext("2d");
+  if (!context) throw new Error("The production chart has no Canvas2D context");
+  const beforeCapacityDigest = pixelDigest(context, chart.canvas);
+  const originalSetInterval = window.setInterval;
+  let tick;
+  window.setInterval = (callback) => {
+    tick = callback;
+    return 2_147_483_647;
+  };
+  try {
+    dtcSession.observe({ connected: true, sessionId: "2" });
+    window.connected = true;
+    await trackGraph("chart1", "RPM", "RPM");
+    const handlers = handlersByName.get("update-graphs");
+    if (!(handlers instanceof Set) || handlers.size !== 1 || typeof tick !== "function") {
+      throw new Error("Expected one production chart listener and timer callback");
+    }
+    for (const [index, row] of trace.entries()) {
+      chart.startTime = performance.now() - row.elapsedMs;
+      for (const listener of handlers) {
+        listener({
+          payload: { sessionId: "2", name: "RPM", value: row.value, unit: row.unit },
+        });
+      }
+      tick();
+      const expected = trace.slice(Math.max(0, index + 1 - MAX_CHART_POINTS), index + 1);
+      if (
+        JSON.stringify(chart.data.datasets[0].data) !== JSON.stringify(expected.map((sample) => sample.value))
+      ) {
+        throw new Error(`Production chart capacity differs at row ${row.sequence}`);
+      }
+      const expectedLabels = expected.map((sample) => {
+        const totalSeconds = sample.elapsedMs / 1000;
+        return `${Math.floor(totalSeconds / 60)}:${String(totalSeconds % 60).padStart(2, "0")}`;
+      });
+      if (JSON.stringify(chart.data.labels) !== JSON.stringify(expectedLabels)) {
+        throw new Error(`Production chart capacity labels differ at row ${row.sequence}`);
+      }
+    }
+    const visibleCanvasChanged = beforeCapacityDigest !== pixelDigest(context, chart.canvas);
+    if (!visibleCanvasChanged) {
+      throw new Error("Production chart did not visibly render the retained capacity window");
+    }
+    return {
+      inputRows: trace.length,
+      retainedRows: chart.data.datasets[0].data.length,
+      oldestRetainedValue: chart.data.datasets[0].data[0],
+      latestRetainedValue: chart.data.datasets[0].data.at(-1),
+      visibleCanvasChanged,
+    };
+  } finally {
+    window.setInterval = originalSetInterval;
+    stopGraphTracking();
+  }
 }
 
 export async function runLiveChartBenchmark({ warmupCycles = 1, measuredCycles = 5 } = {}) {
@@ -112,11 +215,21 @@ export async function runLiveChartBenchmark({ warmupCycles = 1, measuredCycles =
 
   const updates = [];
   const pixelDigests = new Set();
+  const originalSetInterval = window.setInterval;
+  let tick;
+  window.setInterval = (callback) => {
+    tick = callback;
+    return 2_147_483_647;
+  };
   const handlersByName = window.__TAURI__?.event?.__benchmarkHandlers;
-  if (!(handlersByName instanceof Map)) throw new Error("The local Tauri event stub is missing");
+  if (!(handlersByName instanceof Map)) {
+    window.setInterval = originalSetInterval;
+    throw new Error("The local Tauri event stub is missing");
+  }
 
   const originalUpdate = Chart.prototype.update;
   let pendingUpdate = null;
+  let completedUpdateMs = null;
   Chart.prototype.update = function (...args) {
     const started = performance.now();
     const result = originalUpdate.apply(this, args);
@@ -126,9 +239,8 @@ export async function runLiveChartBenchmark({ warmupCycles = 1, measuredCycles =
       && pendingUpdate !== null
       && JSON.stringify(this.data.datasets[0].data) === JSON.stringify(pendingUpdate.expected)
     ) {
-      const resolve = pendingUpdate.resolve;
+      completedUpdateMs = elapsedMs;
       pendingUpdate = null;
-      resolve(elapsedMs);
     }
     return result;
   };
@@ -140,7 +252,7 @@ export async function runLiveChartBenchmark({ warmupCycles = 1, measuredCycles =
       window.connected = true;
       await trackGraph("chart1", "RPM", "RPM");
       const handlers = handlersByName.get("update-graphs");
-      if (!(handlers instanceof Set) || handlers.size !== 1) {
+      if (!(handlers instanceof Set) || handlers.size !== 1 || typeof tick !== "function") {
         throw new Error("Expected one production update-graphs listener");
       }
       const context = chart.canvas.getContext("2d");
@@ -156,19 +268,9 @@ export async function runLiveChartBenchmark({ warmupCycles = 1, measuredCycles =
           const seconds = Math.floor((sample.elapsedMs % 60_000) / 1_000);
           return `${minutes}:${String(seconds).padStart(2, "0")}`;
         });
-        const update = new Promise((resolve, reject) => {
-          const timeout = setTimeout(() => {
-            if (pendingUpdate?.expected === expected) pendingUpdate = null;
-            reject(new Error(`Chart update ${row.sequence} did not run`));
-          }, 3000);
-          pendingUpdate = {
-            expected,
-            resolve: (elapsedMs) => {
-              clearTimeout(timeout);
-              resolve(elapsedMs);
-            },
-          };
-        });
+        pendingUpdate = { expected };
+        completedUpdateMs = null;
+        chart.startTime = performance.now() - row.elapsedMs;
         for (const listener of handlers) {
           listener({
             payload: {
@@ -179,7 +281,11 @@ export async function runLiveChartBenchmark({ warmupCycles = 1, measuredCycles =
             },
           });
         }
-        cycleUpdates.push(await update);
+        tick();
+        if (pendingUpdate !== null || completedUpdateMs === null) {
+          throw new Error(`Production chart update ${row.sequence} did not run`);
+        }
+        cycleUpdates.push(completedUpdateMs);
 
         const actual = chart.data.datasets[0].data;
         if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -202,8 +308,10 @@ export async function runLiveChartBenchmark({ warmupCycles = 1, measuredCycles =
   } finally {
     pendingUpdate = null;
     Chart.prototype.update = originalUpdate;
+    window.setInterval = originalSetInterval;
     stopGraphTracking();
   }
+  const capacityVerification = await verifyCapacityWindow(chart, handlersByName);
 
   const rectangle = chart.canvas.getBoundingClientRect();
   return {
@@ -223,6 +331,7 @@ export async function runLiveChartBenchmark({ warmupCycles = 1, measuredCycles =
     traceRowsPerCycle: trace.length,
     measuredCycles,
     updates: updates.length,
+    capacityVerification,
     chartUpdateMs: { median: percentile(updates, 0.5), p95: percentile(updates, 0.95) },
     distinctCanvasDigests: pixelDigests.size,
   };

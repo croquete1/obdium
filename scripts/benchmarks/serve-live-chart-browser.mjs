@@ -16,6 +16,10 @@ const benchmarkFiles = new Map([
     resolve(benchmarkRoot, "fixtures/live-chart-parity.csv"),
   ],
   [
+    "/__benchmark/live-chart-capacity.csv",
+    resolve(benchmarkRoot, "fixtures/live-chart-capacity.csv"),
+  ],
+  [
     "/__benchmark/live-chart-runner.mjs",
     resolve(benchmarkRoot, "live-chart-runner.mjs"),
   ],

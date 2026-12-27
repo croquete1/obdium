@@ -165,6 +165,7 @@ export async function addGraphDropdownOption(pid, name, unit, equation) {
 }
 
 const activeTrackers = createTrackerRegistry();
+const MAX_GRAPH_POINTS = 60;
 const graphSelections = new Map();
 
 window.onGraphDisabled = (graphId) => {
@@ -261,7 +262,7 @@ export async function trackGraph(graphId, name, unit) {
     if (lastElapsed === elapsed) return;
     lastElapsed = elapsed;
 
-    if (graph.data.labels.length > 8) {
+    if (graph.data.labels.length >= MAX_GRAPH_POINTS) {
       graph.data.labels.shift();
       graph.data.datasets[0].data.shift();
     }
