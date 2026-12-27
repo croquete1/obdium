@@ -1,7 +1,7 @@
 //! Bounded, explicit Mode 01 and Mode 22 monitoring for the native Slint preview.
 
 use super::diagnostic_view::CustomPidDisplayRow;
-use obdium::custom_pid::{CustomPidDefinition, CustomPidMode};
+use obdium::custom_pid::CustomPidDefinition;
 use std::time::{Duration, Instant};
 
 pub(crate) const MAX_TRACKED: usize = 32;
@@ -220,6 +220,7 @@ impl CustomPidMonitor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use obdium::custom_pid::CustomPidMode;
 
     fn definition(name: &str, did: &str) -> CustomPidDefinition {
         CustomPidDefinition::new(name, did, 1, "A", "RPM", "synthetic test definition")
