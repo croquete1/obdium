@@ -3245,6 +3245,18 @@ msgstr "Circuito do sensor A de posição da cambota"
 msgid "Camshaft position sensor A circuit"
 msgstr "Circuito do sensor A de posição da árvore de cames"
 
+msgid "Oxygen sensor circuit · bank {} · sensor {}"
+msgstr "Circuito do sensor de oxigénio · banco {} · sensor {}"
+
+msgid "{} · Slow response"
+msgstr "{} · Resposta lenta"
+
+msgid "{} · No activity detected"
+msgstr "{} · Sem atividade detetada"
+
+msgid "{} · Heater circuit"
+msgstr "{} · Circuito do aquecedor"
+
 msgid "Coolant temperature below the thermostat setting"
 msgstr "Temperatura do líquido de arrefecimento abaixo do valor de regulação do termóstato"
 
