@@ -120,6 +120,10 @@ export global DtcReferenceNotes {
             if (code == "P0408") { return @tr("High signal from exhaust gas recirculation sensor B circuit"); }
             if (code == "P0409") { return @tr("Exhaust gas recirculation sensor A circuit"); }
             if (code == "P0420" || code == "P0430") { return @tr("Catalytic converter system efficiency below the required threshold"); }
+            let warm_up_catalyst = @tr("Warm-up catalyst efficiency below the required threshold");
+            if (code == "P0421" || code == "P0431") { return warm_up_catalyst; }
+            let main_catalyst = @tr("Main catalyst efficiency below the required threshold");
+            if (code == "P0422" || code == "P0432") { return main_catalyst; }
             if (code == "P0440") { return @tr("Evaporative emissions control system"); }
             if (code == "P0441") { return @tr("Incorrect purge flow in the evaporative emissions system"); }
             if (code == "P0442") { return @tr("Small leak detected in the evaporative emissions system"); }
