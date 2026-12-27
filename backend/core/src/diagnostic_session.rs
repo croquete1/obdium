@@ -3256,14 +3256,17 @@ mod tests {
         );
 
         session.read_custom_pid(definition.clone()).unwrap();
-        let request = &state.borrow().requests.last().unwrap().1;
-        assert!(matches!(
-            request,
-            DiagnosticRequest::ReadCustomPidWithSources(actual)
-                if actual.definition() == &definition
-                    && actual.expected_sources().len() == 1
-                    && actual.expected_sources()[0] == EcuSource::Can11(0x7E8)
-        ));
+        {
+            let state = state.borrow();
+            let request = &state.requests.last().unwrap().1;
+            assert!(matches!(
+                request,
+                DiagnosticRequest::ReadCustomPidWithSources(actual)
+                    if actual.definition() == &definition
+                        && actual.expected_sources().len() == 1
+                        && actual.expected_sources()[0] == EcuSource::Can11(0x7E8)
+            ));
+        }
         let read = crate::custom_pid::decode_custom_pid_response(
             "7E8 04 41 0C 1A F8",
             &definition,

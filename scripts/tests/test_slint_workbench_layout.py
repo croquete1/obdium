@@ -39,7 +39,7 @@ class SlintWorkbenchLayoutTests(unittest.TestCase):
 
     def test_custom_pid_form_controls_have_shared_height_and_read_gate(self):
         self.assertIn('out property <[string]> unit-choices: [@tr("Select unit"),', self.source)
-        for field in ("name", "did", "data-length", "formula", "source"):
+        for field in ("name", "identifier", "data-length", "formula", "source"):
             with self.subTest(field=field):
                 self.assertRegex(
                     self.source,
@@ -49,6 +49,8 @@ class SlintWorkbenchLayoutTests(unittest.TestCase):
             self.source,
             r'ComboBox \{\s*preferred-height: WorkbenchTheme.control-height;\s*model: root\.unit-choices;',
         )
+        self.assertIn("custom-pid-mode-index", self.source)
+        self.assertIn('label: root.custom-pid-mode-index == 1', self.source)
         self.assertRegex(
             self.source,
             r'Button \{\s*preferred-height: WorkbenchTheme.control-height;\s*text: @tr\("Read custom PID once"\);\s*primary: true;\s*enabled: \(root.workbench-page == 2\) && root.custom-pid-read-available;',

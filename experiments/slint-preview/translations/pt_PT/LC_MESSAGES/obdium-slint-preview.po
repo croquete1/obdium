@@ -1064,7 +1064,7 @@ msgid "Mode 01 reads require a completed inventory that reports the selected PID
 msgstr "As leituras do modo 01 exigem um inventário concluído que indique suporte para o PID selecionado. As leituras do modo 22 usam a verificação atual em CAN clássico."
 
 msgid "The temporary monitor holds up to 32 definitions. It rotates one Mode 01 or Mode 22 request at a time, at least one second apart. Starting it sends requests automatically until you stop or disconnect. Stopping prevents new requests; one already in progress may still finish. Definitions are not saved, and their meaning and scaling are not verified."
-msgstr "A monitorização temporária aceita até 32 definições. Alterna pedidos dos modos 01 e 22, um de cada vez, com pelo menos um segundo de intervalo. Ao iniciar, envia pedidos automaticamente até parar a monitorização ou desligar. Ao parar, não são enviados novos pedidos; o pedido em curso pode terminar. As definições não são guardadas e o seu significado e escala não são verificados."
+msgstr "A monitorização temporária aceita até 32 definições. Alterna pedidos: modo 01 ou modo 22, um de cada vez e com pelo menos um segundo de intervalo. Ao iniciar, envia pedidos automaticamente até parar a monitorização ou desligar. Ao parar, não são enviados novos pedidos; o pedido em curso pode terminar. As definições não são guardadas e o seu significado e escala não são verificados."
 
 msgid "Tracked definitions: {} of 32"
 msgstr "Definições monitorizadas: {} de 32"
