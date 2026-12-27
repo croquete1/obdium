@@ -1,6 +1,6 @@
 # F22.05 — Temporary custom PID monitoring
 
-**Status:** IN_PROGRESS · [issue #26](https://github.com/croquete1/obdium/issues/26) · [PR #473](https://github.com/croquete1/obdium/pull/473) (draft) · no physical validation
+**Status:** MERGED · [issue #26](https://github.com/croquete1/obdium/issues/26) · [PR #473](https://github.com/croquete1/obdium/pull/473) · no physical validation
 
 ## Scope
 
@@ -20,4 +20,4 @@ Rust tests were not run locally. House Rules on HEAD `b81e8b9083f116f1cb4ad161c2
 
 ## Limits and next gates
 
-PR #473 remains draft pending final audit and integration. The implementation commit is `9fbabb8c`; the fixture correction is `80626c2b`. This slice does not implement Mode 01 custom PID monitoring and does not close F22.05. Independent acceptance and production cutover F22.09 remain open. No adapter or vehicle was used; physical validation comes last.
+PR #473 merged normally at `cfee9c9d3469ccfc94482992a7e34db47c6adf82`. Post-merge CI on that exact `main` SHA passed: [House Rules](https://github.com/croquete1/obdium/actions/runs/52084157805), [Rust format preflight](https://github.com/croquete1/obdium/actions/runs/52084157866), [headless core probe](https://github.com/croquete1/obdium/actions/runs/52084157823), [Linux package installation](https://github.com/croquete1/obdium/actions/runs/52084157787), [CI](https://github.com/croquete1/obdium/actions/runs/52084157842) and [Slint preview](https://github.com/croquete1/obdium/actions/runs/52084157797). This slice covered Mode 22. The Mode 01 parity follow-up is [documented here](2026-12-27-slint-custom-pid-mode01.en.md) in draft [PR #474](https://github.com/croquete1/obdium/pull/474). F22.05 remains incomplete. Independent acceptance and production cutover F22.09 remain open. No adapter or vehicle was used; physical validation comes last.
