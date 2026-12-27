@@ -179,12 +179,12 @@ fn confirmed_dtc_reads_do_not_require_pid01_and_keep_a_real_zero_count() {
 }
 
 #[test]
-fn legacy_dtcs_reject_malformed_groups_and_preserve_partial_replies() {
+fn legacy_dtcs_reject_invalid_groups_and_preserve_partial_replies() {
     let mut adapter = NativeAdapter::new();
     let writes =
         adapter
             .obd
-            .attach_scripted_port(&[PROBE, A3, b"48 6B 10 43 01 33 C1 23 00\r>", A3]);
+            .attach_scripted_port(&[PROBE, A3, b"48 6B 10 43 01 33 01 33 00 00 6E\r>", A3]);
     adapter.probe_capabilities().unwrap();
     assert!(matches!(adapter.read_dtcs(DtcService::Confirmed, || true),
         Err(NativeReadError::LegacyDtc(DtcTransactionError::Payload { ecu, source: DtcPayloadError::InvalidLegacyGroup })) if ecu == FIRST));
