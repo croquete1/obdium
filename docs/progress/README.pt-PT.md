@@ -4,6 +4,7 @@
 
 ## Registos Slint
 
+- [F04.02 / F22.05–06 — Notas de circuitos EVAP (2026-12-27)](2026-12-27-slint-dtc-evap-circuits.pt-PT.md)
 - [F22.05 — PIDs personalizados Mode 01 sujeitos ao inventário (2026-12-27)](2026-12-27-slint-custom-pid-mode01.pt-PT.md)
 - [F22.05–08 — Intervalo temporal do gráfico nativo (2026-12-27)](2026-12-27-slint-chart-elapsed-span.pt-PT.md)
 - [F22.08 — Medições parciais dos gráficos em direto (2026-12-27)](2026-12-27-slint-chart-benchmark.pt-PT.md)

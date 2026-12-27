@@ -217,6 +217,9 @@ pub(super) fn verify_window(
         ("P0135", DtcLookupStatus::Found, source),
         ("P0150", DtcLookupStatus::Found, source),
         ("P0161", DtcLookupStatus::Found, source),
+        ("P0443", DtcLookupStatus::Found, source),
+        ("P0446", DtcLookupStatus::Found, source),
+        ("P0447", DtcLookupStatus::Found, source),
         ("P0313", DtcLookupStatus::Found, source),
         ("P1000", DtcLookupStatus::Context, context),
         ("P0FFF", DtcLookupStatus::Missing, "P0FFF"),
@@ -247,6 +250,13 @@ pub(super) fn verify_window(
             "P0150" => "Circuito do sensor de oxigénio · banco 2 · sensor 1",
             "P0161" => {
                 "Circuito do sensor de oxigénio · banco 2 · sensor 2 · Circuito do aquecedor"
+            }
+            "P0443" => {
+                "Circuito de controlo da válvula de purga do sistema de emissões por evaporação"
+            }
+            "P0446" => "Circuito de controlo da ventilação do sistema de emissões por evaporação",
+            "P0447" => {
+                "Condição de circuito aberto comunicada no controlo da ventilação do sistema de emissões por evaporação"
             }
             _ => "",
         };
@@ -429,6 +439,8 @@ mod tests {
                     | 430
                     | 431..=432
                     | 440..=442
+                    | 443
+                    | 446..=447
                     | 455
                     | 456
                     | 486
@@ -509,7 +521,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(notes, 123);
+        assert_eq!(notes, 126);
     }
 
     #[cfg(feature = "test-support")]
@@ -572,6 +584,41 @@ mod tests {
             (
                 "P0432",
                 "Nota técnica · Eficiência do catalisador principal abaixo do limiar previsto",
+            ),
+        ] {
+            let key = DtcKey::parse(code).unwrap();
+            let Reference::English(original) = catalog.lookup(&key) else {
+                panic!("expected a verified generic catalogue entry for {code}");
+            };
+            crate::apply_ui_language(&ui, UiLanguage::PortuguesePortugal).unwrap();
+            Reply::from_catalog(&catalog, key.clone()).render(&ui);
+            assert!(ui.get_dtc_reference_text().starts_with(portuguese_prefix));
+            assert_eq!(ui.get_dtc_reference_description(), original);
+
+            crate::apply_ui_language(&ui, UiLanguage::English).unwrap();
+            let english = ui.get_dtc_reference_text();
+            assert!(english.starts_with(&format!("{code} · Local reference in English")));
+            assert_eq!(ui.get_dtc_reference_description(), original);
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn evaporative_circuit_notes_switch_language_without_replacing_the_local_reference() {
+        let ui = crate::core_boundary_tests::headless_window();
+        let catalog = DtcCatalog::load(&paths()).unwrap();
+        for (code, portuguese_prefix) in [
+            (
+                "P0443",
+                "Nota técnica · Circuito de controlo da válvula de purga do sistema de emissões por evaporação",
+            ),
+            (
+                "P0446",
+                "Nota técnica · Circuito de controlo da ventilação do sistema de emissões por evaporação",
+            ),
+            (
+                "P0447",
+                "Nota técnica · Condição de circuito aberto comunicada no controlo da ventilação do sistema de emissões por evaporação",
             ),
         ] {
             let key = DtcKey::parse(code).unwrap();

@@ -3401,6 +3401,15 @@ msgstr "Caudal de purga incorreto no sistema de controlo das emissões por evapo
 msgid "Small leak detected in the evaporative emissions system"
 msgstr "Detetada uma pequena fuga no sistema de controlo das emissões por evaporação"
 
+msgid "Evaporative emissions purge control valve circuit"
+msgstr "Circuito de controlo da válvula de purga do sistema de emissões por evaporação"
+
+msgid "Evaporative emissions vent control circuit"
+msgstr "Circuito de controlo da ventilação do sistema de emissões por evaporação"
+
+msgid "Evaporative emissions vent control circuit reported open"
+msgstr "Condição de circuito aberto comunicada no controlo da ventilação do sistema de emissões por evaporação"
+
 msgid "Large leak detected in the evaporative emissions system"
 msgstr "Detetada uma fuga de grandes dimensões no sistema de controlo das emissões por evaporação"
 

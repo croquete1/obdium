@@ -4,6 +4,7 @@
 
 ## Slint records
 
+- [F04.02 / F22.05–06 — EVAP circuit notes (2026-12-27)](2026-12-27-slint-dtc-evap-circuits.en.md)
 - [F22.05 — Inventory-gated custom Mode 01 PIDs (2026-12-27)](2026-12-27-slint-custom-pid-mode01.en.md)
 - [F22.05–08 — Native live chart elapsed span (2026-12-27)](2026-12-27-slint-chart-elapsed-span.en.md)
 - [F22.08 — Partial live chart measurements (2026-12-27)](2026-12-27-slint-chart-benchmark.en.md)
