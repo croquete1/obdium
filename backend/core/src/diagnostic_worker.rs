@@ -9,7 +9,7 @@ use crate::adapter_connection::{
     AdapterConnectionError, DtcRead, NativeAdapter, NativeReadError, VinRead,
 };
 use crate::adapter_discovery::ConnectionTarget;
-use crate::custom_pid::{CustomPidDefinition, CustomPidRead};
+use crate::custom_pid::{CustomPidDefinition, CustomPidRead, CustomPidReadRequest};
 use crate::dtc_transaction::DtcService;
 use crate::freeze_frame::FrameRead;
 use crate::live_data::{LivePid, LiveRead};
@@ -39,11 +39,12 @@ pub enum DiagnosticRequest {
     ReadFrame(Option<LivePid>),
     ReadVin,
     ReadCustomPid(CustomPidDefinition),
+    ReadCustomPidWithSources(CustomPidReadRequest),
     Disconnect,
 }
 
 impl DiagnosticRequest {
-    /// Adapter identification, VIN and custom DIDs can carry identifiers.
+    /// Adapter identification, VIN and custom PID identifiers are excluded.
     /// Never capture them, connection setup or teardown as ordinary reads.
     pub fn can_record(&self) -> bool {
         matches!(
@@ -68,6 +69,7 @@ impl DiagnosticRequest {
             | Self::ReadReadiness
             | Self::ReadVin
             | Self::ReadCustomPid(_) => 6,
+            Self::ReadCustomPidWithSources(_) => 6,
             Self::Disconnect => 5,
         })
     }
@@ -290,6 +292,9 @@ impl DiagnosticWorker {
             }
             DiagnosticRequest::ReadCustomPid(definition) => {
                 DiagnosticResult::CustomPid(adapter.read_can_custom_pid(&definition))
+            }
+            DiagnosticRequest::ReadCustomPidWithSources(definition) => {
+                DiagnosticResult::CustomPid(adapter.read_can_custom_pid_request(&definition))
             }
             DiagnosticRequest::Disconnect => {
                 adapter.disconnect();

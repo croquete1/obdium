@@ -140,6 +140,16 @@ pub(super) fn verify_window(ui: &PreviewWindow, language: UiLanguage) -> io::Res
             return Err(io::Error::other("Inventory failure translation mismatch"));
         }
     }
+    ui.set_native_status_key(crate::UiStatus::NativeInventoryComplete);
+    let inventory_complete = match language {
+        UiLanguage::English => "PID inventory collected. It can authorize supported custom Mode 01 reads. Run another probe for other reads.",
+        UiLanguage::PortuguesePortugal => "Inventário de PID concluído. Pode autorizar leituras personalizadas do modo 01 para PIDs indicados como suportados. Execute nova verificação para outras leituras.",
+    };
+    if ui.get_native_status().as_str() != inventory_complete {
+        return Err(io::Error::other(
+            "Inventory completion translation mismatch",
+        ));
+    }
     ui.set_native_status_code(previous_code);
     ui.set_native_status_key(previous_status);
     render(ui, &DiagnosticSession::default());

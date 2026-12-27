@@ -1,6 +1,6 @@
 # F22.05 — Monitorização temporária de PIDs personalizados
 
-**Estado:** IN_PROGRESS · [issue #26](https://github.com/croquete1/obdium/issues/26) · [PR #473](https://github.com/croquete1/obdium/pull/473) (rascunho) · sem validação física
+**Estado:** MERGED · [issue #26](https://github.com/croquete1/obdium/issues/26) · [PR #473](https://github.com/croquete1/obdium/pull/473) · sem validação física
 
 ## Âmbito
 
@@ -20,4 +20,4 @@ Os testes Rust não foram executados localmente. A House Rules no HEAD `b81e8b90
 
 ## Limites e próximos gates
 
-A PR #473 continua em rascunho até à auditoria final e integração. O commit de implementação é `9fbabb8c`; a correção da fixture é `80626c2b`. A fatia não implementa monitorização de PIDs personalizados Mode 01 e não fecha F22.05. Aceitação independente e migração de produção F22.09 continuam abertas. Nenhum adaptador ou veículo foi usado; a validação física fica para o fim.
+A PR #473 foi integrada por merge normal em `cfee9c9d3469ccfc94482992a7e34db47c6adf82`. A CI pós-integração nessa SHA exata da `main` passou: [House Rules](https://github.com/croquete1/obdium/actions/runs/52084157805), [formatação Rust](https://github.com/croquete1/obdium/actions/runs/52084157866), [probe headless do núcleo](https://github.com/croquete1/obdium/actions/runs/52084157823), [instalação Linux](https://github.com/croquete1/obdium/actions/runs/52084157787), [CI](https://github.com/croquete1/obdium/actions/runs/52084157842) e [pré-visualização Slint](https://github.com/croquete1/obdium/actions/runs/52084157797). Esta fatia abrangia Mode 22. A continuação da paridade Mode 01 está [documentada aqui](2026-12-27-slint-custom-pid-mode01.pt-PT.md) no [PR #474](https://github.com/croquete1/obdium/pull/474), ainda em rascunho. F22.05 continua incompleta. A aceitação independente e a migração de produção F22.09 permanecem em aberto. Não foi usado adaptador nem veículo; a validação física fica para o fim.

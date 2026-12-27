@@ -21,18 +21,21 @@ fn switching_languages_preserves_diagnostic_codes_and_translates_the_mode() {
 
     let ui = headless_window();
     ui.set_custom_pid_result_name("Probe 010D".into());
-    ui.set_custom_pid_result_did("0xF123".into());
-    for (language, prompt, heading, conflict) in [
+    ui.set_custom_pid_result_mode(22);
+    ui.set_custom_pid_result_identifier("0xF123".into());
+    for (language, prompt, heading, mode01_heading, conflict) in [
         (
             UiLanguage::PortuguesePortugal,
             "Selecionar um PID do modo 01 na gravação",
             "Definido pelo utilizador: Probe 010D (DID 0xF123 do modo 22)",
+            "Definido pelo utilizador: Probe 010D (PID 0C do modo 01)",
             "As ECU comunicaram VIN diferentes. Apenas valores OBD genéricos.",
         ),
         (
             UiLanguage::English,
             "Select a recorded Mode 01 PID",
             "User-defined: Probe 010D (Mode 22 DID 0xF123)",
+            "User-defined: Probe 010D (Mode 01 PID 0C)",
             "ECUs reported different VINs. Generic OBD values only.",
         ),
     ] {
@@ -43,6 +46,11 @@ fn switching_languages_preserves_diagnostic_codes_and_translates_the_mode() {
             Some(prompt)
         );
         assert_eq!(ui.get_custom_pid_result_heading().as_str(), heading);
+        ui.set_custom_pid_result_mode(1);
+        ui.set_custom_pid_result_identifier("0C".into());
+        assert_eq!(ui.get_custom_pid_result_heading().as_str(), mode01_heading);
+        ui.set_custom_pid_result_mode(22);
+        ui.set_custom_pid_result_identifier("0xF123".into());
         let row = oem_profiles::row(OemRowKind::ConflictingVin, "", "");
         assert_eq!(ui.invoke_oem_row_text(row).as_str(), conflict);
     }

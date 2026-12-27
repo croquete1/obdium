@@ -97,6 +97,11 @@ impl Command {
         Self::new_arb(&format!("22{did:04X}"))
     }
 
+    /// Create a fixed-shape standard Mode 01 request for one user-selected PID.
+    pub fn new_mode01(pid: u8) -> Self {
+        Self::new_pid(&[b'0', b'1', hex_digit(pid >> 4), hex_digit(pid & 0x0F)])
+    }
+
     /// If this command is of command_type PIDCommand or Default,
     /// set the underlying pid_command field to `command`
     pub fn set_pid(&mut self, command: &[u8; 4]) {
@@ -252,6 +257,15 @@ impl Command {
     }
 }
 
+fn hex_digit(value: u8) -> u8 {
+    let value = value & 0x0F;
+    if value <= 9 {
+        b'0' + value
+    } else {
+        b'A' + (value - 10)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Command, CommandType};
@@ -304,6 +318,12 @@ mod tests {
 
         assert_eq!(command.command_type(), &CommandType::Arbitrary);
         assert_eq!(command.as_string(), "22F40D");
+    }
+
+    #[test]
+    fn mode01_command_contains_only_service_and_fixed_width_pid() {
+        assert_eq!(Command::new_mode01(0x0C).as_string(), "010C");
+        assert_eq!(Command::new_mode01(0xFF).as_string(), "01FF");
     }
 
     #[test]

@@ -15,7 +15,9 @@ use crate::adapter_connection::{
     AdapterConnectionError, DtcFailureEvidence, DtcRead, NativeReadError, VinRead,
 };
 use crate::adapter_discovery::ConnectionTarget;
-use crate::custom_pid::{CustomPidDefinition, CustomPidRead, CustomPidReadError};
+use crate::custom_pid::{
+    CustomPidDefinition, CustomPidMode, CustomPidRead, CustomPidReadError, CustomPidReadRequest,
+};
 use crate::diagnostic_worker::{
     CapabilitySnapshot, DiagnosticCompletion, DiagnosticDelivery, DiagnosticRequest,
     DiagnosticResult, DiagnosticWorker, SubmitError,
@@ -27,7 +29,7 @@ use crate::live_history::LiveHistory;
 pub use crate::obd::AdapterFailureKind;
 use crate::obd::{AdapterIdentity, Error as AdapterError};
 use crate::pid_collection::CollectionError;
-use crate::pid_support::{EcuSource, PidInventory};
+use crate::pid_support::{EcuSource, PidInventory, PidSupport};
 use crate::readiness::{ReadinessDecodeError, ReadinessRead};
 use crate::runtime_paths::RuntimePaths;
 use std::io;
@@ -509,14 +511,54 @@ impl DiagnosticSession {
                 .is_some_and(|snapshot| snapshot.sources().next().is_some())
     }
 
-    /// Mode 22 has no Mode 01 support bitmap. This only gates on the current
-    /// classic-CAN session and its nonempty, same-session ECU inventory.
+    /// Mode 22 has no Mode 01 support bitmap. Use the mode-aware method for
+    /// Mode 01 definitions, which require the completed same-session inventory.
     pub fn can_read_custom_pid(&self) -> bool {
-        self.phase == DiagnosticSessionPhase::Connected
-            && self.pending.is_none()
-            && self.capabilities.as_ref().is_some_and(|snapshot| {
+        self.can_read_custom_pid_mode(CustomPidMode::Mode22)
+    }
+
+    pub fn can_read_custom_pid_mode(&self, mode: CustomPidMode) -> bool {
+        if self.phase != DiagnosticSessionPhase::Connected || self.pending.is_some() {
+            return false;
+        }
+        match mode {
+            CustomPidMode::Mode01 => self.pid_inventory.as_ref().is_some_and(|(inventory, _)| {
+                inventory.protocol().can_parameters().is_some()
+                    && inventory.sources().next().is_some()
+            }),
+            CustomPidMode::Mode22 => self.capabilities.as_ref().is_some_and(|snapshot| {
                 snapshot.protocol.can_parameters().is_some() && snapshot.sources().next().is_some()
-            })
+            }),
+        }
+    }
+
+    pub fn can_read_custom_pid_definition(&self, definition: &CustomPidDefinition) -> bool {
+        self.custom_pid_expected_sources(definition)
+            .is_some_and(|sources| !sources.is_empty())
+    }
+
+    fn custom_pid_expected_sources(
+        &self,
+        definition: &CustomPidDefinition,
+    ) -> Option<Vec<EcuSource>> {
+        if !self.can_read_custom_pid_mode(definition.mode()) {
+            return None;
+        }
+        match definition.mode() {
+            CustomPidMode::Mode01 => {
+                let pid = definition.mode01_pid()?;
+                let (inventory, _) = self.pid_inventory.as_ref()?;
+                Some(
+                    inventory
+                        .sources()
+                        .filter(|source| {
+                            inventory.support(*source, pid) == PidSupport::ReportedSupported
+                        })
+                        .collect(),
+                )
+            }
+            CustomPidMode::Mode22 => Some(self.capabilities.as_ref()?.sources().collect()),
+        }
     }
 
     pub fn can_disconnect(&self) -> bool {
@@ -762,24 +804,37 @@ impl DiagnosticSession {
         clear_other_results: bool,
     ) -> Result<(), DiagnosticSessionError> {
         self.require_phase(DiagnosticSessionPhase::Connected)?;
-        let Some(snapshot) = self.capabilities.as_ref() else {
-            return Err(DiagnosticSessionError::MissingCapabilitySnapshot);
-        };
-        if snapshot.protocol.can_parameters().is_none() {
-            return Err(DiagnosticSessionError::UnsupportedProtocol);
+        if definition.mode() == CustomPidMode::Mode22 {
+            let Some(snapshot) = self.capabilities.as_ref() else {
+                return Err(DiagnosticSessionError::MissingCapabilitySnapshot);
+            };
+            if snapshot.protocol.can_parameters().is_none() {
+                return Err(DiagnosticSessionError::UnsupportedProtocol);
+            }
+            if snapshot.sources().next().is_none() {
+                return Err(DiagnosticSessionError::UnsupportedCustomPid);
+            }
+        } else if !self.can_read_custom_pid_mode(definition.mode()) {
+            return Err(DiagnosticSessionError::UnsupportedCustomPid);
         }
-        if snapshot.sources().next().is_none() {
+        let Some(expected_sources) = self.custom_pid_expected_sources(&definition) else {
+            return Err(DiagnosticSessionError::UnsupportedCustomPid);
+        };
+        if expected_sources.is_empty() {
             return Err(DiagnosticSessionError::UnsupportedCustomPid);
         }
         self.failure = None;
         if clear_other_results {
+            let pid_inventory = self.pid_inventory.take();
             self.clear_read_results();
+            self.pid_inventory = pid_inventory;
         } else {
             self.clear_custom_pid_result();
         }
-        // The same DID can have different formulas, units and provenance.
+        // The same identifier can have different formulas, units and provenance.
+        let request = CustomPidReadRequest::new(definition.clone(), expected_sources);
         self.dispatch(
-            DiagnosticRequest::ReadCustomPid(definition.clone()),
+            DiagnosticRequest::ReadCustomPidWithSources(request),
             Operation::CustomPid(definition),
             DiagnosticSessionPhase::ReadingCustomPid,
             DiagnosticSessionNotice::Reading,
@@ -1268,7 +1323,9 @@ fn read_failure(error: NativeReadError) -> DiagnosticSessionFailure {
     match error {
         NativeReadError::DtcResponse { source, .. } => read_failure(*source),
         NativeReadError::CustomPid(error) => match error {
-            CustomPidReadError::NoExpectedSources => DiagnosticSessionFailure::ProbeRequired,
+            CustomPidReadError::NoExpectedSources | CustomPidReadError::SupportNotVerified => {
+                DiagnosticSessionFailure::ProbeRequired
+            }
             CustomPidReadError::Framing(_)
             | CustomPidReadError::InvalidResponse
             | CustomPidReadError::InvalidPayload => DiagnosticSessionFailure::InvalidResponse,
@@ -3129,7 +3186,8 @@ mod tests {
         assert!(!session.can_read_custom_pid());
         assert!(matches!(
             &state.borrow().requests[2].1,
-            DiagnosticRequest::ReadCustomPid(actual) if actual == &definition
+            DiagnosticRequest::ReadCustomPidWithSources(actual)
+                if actual.definition() == &definition
         ));
         assert_eq!(state.borrow().requests.len(), 3);
 
@@ -3153,6 +3211,76 @@ mod tests {
         session.disconnect().expect("explicit disconnect");
         assert!(session.custom_pid_read().is_none());
         assert!(session.custom_pid_observed_at().is_none());
+    }
+
+    #[test]
+    fn custom_mode01_requires_reported_support_and_keeps_inventory_for_later_reads() {
+        let definition = CustomPidDefinition::new_for_mode(
+            CustomPidMode::Mode01,
+            "Engine speed",
+            "0C",
+            2,
+            "(A * 256 + B) / 4",
+            "RPM",
+            "SAE J1979",
+        )
+        .expect("valid Mode 01 definition");
+        let unsupported = CustomPidDefinition::new_for_mode(
+            CustomPidMode::Mode01,
+            "Unsupported value",
+            "0D",
+            1,
+            "A",
+            "km/h",
+            "SAE J1979",
+        )
+        .expect("valid Mode 01 definition");
+        let (mut session, state) = session_with_fake();
+        session.connect(target()).unwrap();
+        complete_connect(&mut session, &state);
+        assert!(!session.can_read_custom_pid_mode(CustomPidMode::Mode01));
+        assert_eq!(
+            session.read_custom_pid(definition.clone()),
+            Err(DiagnosticSessionError::UnsupportedCustomPid)
+        );
+
+        session.collect_pid_inventory().unwrap();
+        complete(&state, last_sequence(&state), inventory_result(true));
+        assert!(session.poll());
+        assert!(session.can_read_custom_pid_mode(CustomPidMode::Mode01));
+        assert!(session.can_read_custom_pid_definition(&definition));
+        assert!(!session.can_read_custom_pid_definition(&unsupported));
+        assert_eq!(
+            session.read_custom_pid(unsupported),
+            Err(DiagnosticSessionError::UnsupportedCustomPid)
+        );
+
+        session.read_custom_pid(definition.clone()).unwrap();
+        {
+            let state = state.borrow();
+            let request = &state.requests.last().unwrap().1;
+            assert!(matches!(
+                request,
+                DiagnosticRequest::ReadCustomPidWithSources(actual)
+                    if actual.definition() == &definition
+                        && actual.expected_sources().len() == 1
+                        && actual.expected_sources()[0] == EcuSource::Can11(0x7E8)
+            ));
+        }
+        let read = crate::custom_pid::decode_custom_pid_response(
+            "7E8 04 41 0C 1A F8",
+            &definition,
+            &[EcuSource::Can11(0x7E8)],
+        )
+        .expect("validated synthetic Mode 01 response");
+        complete(
+            &state,
+            last_sequence(&state),
+            DiagnosticResult::CustomPid(Ok(read)),
+        );
+        assert!(session.poll());
+        assert!(session.pid_inventory().is_some());
+        assert!(session.can_read_custom_pid_definition(&definition));
     }
 
     #[test]

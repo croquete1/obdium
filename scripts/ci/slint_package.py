@@ -288,8 +288,14 @@ def smoke(work: Path, installed: Path, files: dict[str, PackageFile],
             verify_profile_rejection(failure.returncode, failure.stdout, failure.stderr)
         verify(installed, files)
         profile.verify()
-    result = subprocess.run(command, cwd=work, env=profile.environment(), check=True,
-                            stdout=subprocess.PIPE, timeout=limit)
+    result = subprocess.run(command, cwd=work, env=profile.environment(),
+                            capture_output=True, timeout=limit)
+    if result.returncode != 0:
+        output = (result.stdout or b"") + (result.stderr or b"")
+        detail = output[-4096:].decode("utf-8", errors="replace")
+        raise ValueError(
+            f"Native window smoke exited {result.returncode}; captured output:\n{detail}"
+        )
     verify_profile_result(result.stdout)
     verify(installed, files)
     profile.verify()

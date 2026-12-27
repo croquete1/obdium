@@ -397,6 +397,10 @@ impl PidInventory {
         self.initial.protocol()
     }
 
+    pub(crate) fn initial_probe(&self) -> &Pid00Inventory {
+        &self.initial
+    }
+
     /// Sources observed in the initial validated response.
     pub fn sources(&self) -> impl Iterator<Item = EcuSource> + '_ {
         self.initial.ecus().iter().map(EcuPid00::source)
