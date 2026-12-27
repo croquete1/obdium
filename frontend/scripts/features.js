@@ -33,10 +33,10 @@ export async function exportDtcs(autoSave) {
 
   try {
     const totalJSON = rows.map((row) => ({
-      category: row.querySelector("#dtc-category").textContent.trim(),
-      name: row.querySelector("#dtc-name").textContent.trim(),
-      location: row.querySelector("#dtc-location").textContent.trim(),
-      description: row.querySelector("#dtc-description").textContent.trim(),
+      category: row.querySelector(".dtc-category").textContent.trim(),
+      name: row.querySelector(".dtc-name").textContent.trim(),
+      location: row.querySelector(".dtc-location").textContent.trim(),
+      description: row.querySelector(".dtc-description").textContent.trim(),
     }));
     if (totalJSON.some((code) => !code.name)) throw new Error("Missing trouble code");
     await saveJsonExport({
@@ -384,41 +384,16 @@ export function addNotification(title, desc) {
 }
 
 export function listenExpandPID(pidGroup) {
-  // Add expand/collapse event listener
   const row = pidGroup.querySelector(".info-row");
   const details = pidGroup.querySelector(".pid-details");
-
-  row.addEventListener("click", () => {
-    const expanded = row.classList.contains("expanded");
-    const toggle = row.querySelector("button[aria-expanded]");
-    if (toggle) toggle.setAttribute("aria-expanded", String(!expanded));
-
-    if (expanded) {
-      details.style.height = details.scrollHeight + "px";
-      requestAnimationFrame(() => {
-        details.style.height = "0px";
-      });
-      row.classList.remove("expanded");
-    } else {
-      details.style.display = "block";
-      const height = details.scrollHeight + "px";
-      details.style.height = "0px";
-      requestAnimationFrame(() => {
-        details.style.height = height;
-      });
-      row.classList.add("expanded");
-    }
-
-    details.addEventListener("transitionend", function handler(e) {
-      if (e.propertyName === "height") {
-        if (!row.classList.contains("expanded")) {
-          details.style.display = "none";
-        } else {
-          details.style.height = "auto";
-        }
-        details.removeEventListener("transitionend", handler);
-      }
-    });
+  const toggle = row.querySelector("button[aria-expanded]");
+  row.addEventListener("click", event => {
+    if (event.target.closest("input")) return;
+    // A list can be filtered or replaced before any CSS transition completes.
+    // Always settle visibility and accessibility state in the same event.
+    const expanded = row.classList.toggle("expanded");
+    toggle.setAttribute("aria-expanded", String(expanded));
+    details.hidden = !expanded;
   });
 }
 
@@ -473,18 +448,18 @@ export function addCustomPIDRow() {
   pidGroup.innerHTML = `
       <div class="pid-container">
         <div class="info-row">
-          <button class="arrow-icon"><img src="/assets/icons/arrow-icon.png"></button>
-          <input class="name" type="text" placeholder="ENTER PID NAME" maxlength="55"></input>
+          <button type="button" class="arrow-icon" aria-label="Custom PID details" aria-expanded="false"><img src="/assets/icons/arrow-icon.png" alt=""></button>
+          <input class="name" type="text" aria-label="Custom PID name" placeholder="ENTER PID NAME" maxlength="55">
         </div>
-        <div class="pid-details" style="display: none; height: 0;">
+        <div class="pid-details" hidden>
           <div class="pid-data-columns">
             <div class="pid-column">
               <div class="pid-label">MODE</div>
-              <input class="pid-value" type="text" placeholder="??" maxlength="2"></input>
+              <input class="pid-value" type="text" aria-label="Mode" placeholder="??" maxlength="2">
             </div>
             <div class="pid-column">
               <div class="pid-label">PID</div>
-              <input class="pid-value" type="text" placeholder="??" maxlength="4"></input>
+              <input class="pid-value" type="text" aria-label="PID" placeholder="??" maxlength="4">
             </div>
             <div class="pid-column">
               <div class="pid-label">COMMAND</div>
@@ -492,11 +467,11 @@ export function addCustomPIDRow() {
             </div>
             <div class="pid-column">
               <div class="pid-label">EQUATION</div>
-              <input class="pid-value" type="text" placeholder="??" maxlength="128"></input>
+              <input class="pid-value" type="text" aria-label="Equation" placeholder="??" maxlength="128">
             </div>
             <div class="pid-column">
               <div class="pid-label">UNIT</div>
-              <input class="pid-value" type="text" placeholder="??" maxlength="32"></input>
+              <input class="pid-value" type="text" aria-label="Unit" placeholder="??" maxlength="32">
             </div>
           </div>
           <div class="button-row">
@@ -631,4 +606,5 @@ export function addCustomPIDRow() {
   pidList.appendChild(pidGroup);
   pidList.scrollTop = pidList.scrollHeight;
   listenExpandPID(pidGroup);
+  nameInput.focus();
 }

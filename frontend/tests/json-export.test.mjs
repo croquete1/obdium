@@ -103,7 +103,7 @@ test("production DTC export refuses disconnected and empty snapshots", async () 
   assert.equal(notices.length, 1);
   list.childNodes.push({
     nodeType: 1,
-    querySelector: (selector) => ({ textContent: selector === "#dtc-name" ? "P0123" : "fixture" }),
+    querySelector: (selector) => ({ textContent: selector === ".dtc-name" ? "P0123" : "fixture" }),
   });
   context.window.connected = false;
   await context.exportDtcs(false);
@@ -306,8 +306,8 @@ test("typed DTC listener rejects malformed batches and never autosaves partial s
   assert.equal(list.children.length, 1);
   assert.equal(exports, 1);
   assert.doesNotMatch(list.children[0].innerHTML, /onerror/);
-  assert.match(list.children[0].querySelector("#dtc-description").textContent, /onerror/);
-  assert.match(list.children[0].querySelector("#dtc-location").textContent, /7E8/);
+  assert.match(list.children[0].querySelector(".dtc-description").textContent, /onerror/);
+  assert.match(list.children[0].querySelector(".dtc-location").textContent, /7E8/);
   deliver({ codes: [valid], services: partial });
   assert.equal(list.children.length, 1);
   assert.match(header.textContent, /PARTIAL: PENDING NO DATA/);
@@ -478,7 +478,7 @@ test("connection listeners revoke pending exports and share one manual and autom
 
   const row = () => ({
     nodeType: 1,
-    querySelector: (selector) => ({ textContent: selector === "#dtc-name" ? "P0123" : "fixture" }),
+    querySelector: (selector) => ({ textContent: selector === ".dtc-name" ? "P0123" : "fixture" }),
   });
   const dtcList = { childNodes: [], replaceChildren() { this.childNodes = []; } };
   const catalogRows = [];

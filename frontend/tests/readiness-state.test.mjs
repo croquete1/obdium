@@ -179,8 +179,8 @@ test("actual readiness listener rejects stale replies and renders distinct state
   handler({ payload: { ...current, tests } });
   assert.equal(list.children.length, 4);
   assert.doesNotMatch(list.children[0].innerHTML, /onerror/);
-  assert.equal(list.children[0].querySelector("#test-name").textContent, "TEST: <img src=x onerror=alert(1)>");
-  assert.deepEqual(list.children.map(row => row.querySelector("#test-completeness").textContent),
+  assert.equal(list.children[0].querySelector(".test-name").textContent, "TEST: <img src=x onerror=alert(1)>");
+  assert.deepEqual(list.children.map(row => row.querySelector(".test-completeness").textContent),
     ["READY", "NOT READY", "NOT APPLICABLE", "UNKNOWN"]);
   const isCurrent = getReadinessSnapshotGuard();
   handler({ payload: { ...current, tests: [] } });

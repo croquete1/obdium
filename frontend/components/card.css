@@ -41,6 +41,22 @@
   color: #d4dadf;
 }
 
-.card.dimmed * {
-  opacity: 0.15 !important;
+#dashboard-cards .card {
+  cursor: pointer;
+}
+
+#dashboard-cards .card:focus-visible,
+#dashboard button:focus-visible,
+#pid-add:focus-visible {
+  outline: 2px solid #f7f3ff;
+  outline-offset: -3px;
+}
+
+#dashboard-cards .dimmed {
+  background: #101010;
+  box-shadow: inset 0 0 0 1px #716c7a;
+}
+
+#dashboard-cards .dimmed * {
+  color: #a29da9;
 }

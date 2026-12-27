@@ -28,6 +28,7 @@ test("custom PID controls dispatch only canonical reads and remove the selected 
   function field(key) {
     if (!fields.has(key)) fields.set(key, {
       value: "", handlers: {},
+      focus() { this.focused = true; },
       addEventListener(event, callback) { this.handlers[event] = callback; },
     });
     return fields.get(key);
@@ -46,6 +47,7 @@ test("custom PID controls dispatch only canonical reads and remove the selected 
   };
   runInNewContext(features.slice(start + "export ".length) + "\naddCustomPIDRow();", context);
   const input = n => field(`.pid-column:nth-child(${n}) .pid-value`);
+  assert.equal(field(".info-row .name").focused, true);
   field(".info-row .name").value = "Engine";
   input(4).value = "A * 1.0";
   input(5).value = "RPM";

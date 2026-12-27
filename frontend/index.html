@@ -267,13 +267,13 @@
           <div class="car-model">UNAVAILABLE</div>
           <div class="vin">VIN: ?????????????????</div>
         </div>
-        <div class="search-container">
-          <input class="search" type="text" placeholder="Search" />
-          <img
-            src="/assets/icons/search.png"
-            alt="Search"
-            class="search-icon"
-          />
+        <div class="search-container" id="search-container" role="search">
+          <img src="/assets/icons/search.png" alt="" class="search-icon" />
+          <input class="search" id="search" type="search" maxlength="128"
+                 placeholder="Search readings" aria-label="Search readings"
+                 autocomplete="off" spellcheck="false" />
+          <span id="search-count" role="status"></span>
+          <button type="button" id="search-clear" aria-label="Clear search" hidden>×</button>
         </div>
       </div>
 
@@ -381,22 +381,22 @@
 
       <div id="dashboard" class="screen" style="display: flex">
         <div id="dashboard-header" class="screen-label">OBD OVERVIEW</div>
-        <div class="connection-details">MONITOR REAL-TIME VEHICLE OBD VALUES</div>
+        <div id="dashboard-status" class="connection-details" role="status">MONITOR VEHICLE OBD VALUES</div>
         <div class="button-row" style="margin-bottom: 20px">
-          <div
+          <button type="button"
             class="btn"
             id="obd-pause"
             style="background-color: #1f1f1f; width: 105px; margin-top: -5px"
           >
             PAUSE
-          </div>
-          <div
+          </button>
+          <button type="button"
             class="btn"
             id="obd-clear"
             style="background-color: #1f1f1f; width: 105px; margin-top: -5px"
           >
             CLEAR
-          </div>
+          </button>
         </div>
 
         <div class="grid" id="dashboard-cards" style="display: grid"></div>
@@ -452,13 +452,13 @@
         <div id="pid-list-header" class="screen-label">VIEW PIDS (0)</div>
         <div class="connection-details">ADD & VIEW SUPPORTED PIDS TO 'OBD OVERVIEW'</div>
         <div class="button-row" style="margin-bottom: 20px">
-          <div
+          <button type="button"
             class="btn"
             id="pid-add"
             style="background-color: #1f1f1f; width: 105px; margin-top: -5px"
           >
             ADD PID
-          </div>
+          </button>
         </div>
         <div
           id="pid-list"

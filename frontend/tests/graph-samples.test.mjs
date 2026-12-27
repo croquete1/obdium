@@ -474,7 +474,7 @@ test("all four real chart controls retire failed graphs without interrupting cle
     clearInterval(callback) { timers.delete(callback); },
   };
   window.__TAURI__.event.listen = async (_, callback) => () => released.push(callback);
-  runInNewContext(bootstrap.split("/// Search bar functionality")[0], context);
+  runInNewContext(bootstrap.split("/// Toggle different screens")[0], context);
   const start = source.indexOf("const activeTrackers = createTrackerRegistry();");
   const end = source.indexOf("export function appendTerminalOutput", start);
   runInNewContext(source.slice(start, end).replaceAll("export ", ""), context);
@@ -562,7 +562,7 @@ for (const stage of ["selection", "tick", "resize", "disconnect", "pending", "di
       clearInterval(callback) { timers.delete(callback); },
     };
     window.__TAURI__.event.listen = context.listen;
-    runInNewContext(bootstrap.split("/// Search bar functionality")[0], context);
+    runInNewContext(bootstrap.split("/// Toggle different screens")[0], context);
     const start = source.indexOf("const activeTrackers = createTrackerRegistry();");
     const end = source.indexOf("export function appendTerminalOutput", start);
     runInNewContext(source.slice(start, end).replaceAll("export ", "") +
