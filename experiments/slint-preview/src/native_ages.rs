@@ -153,6 +153,8 @@ pub(super) fn trends(series: Vec<LiveChartSeries>) -> ModelRc<LiveTrend> {
             let row = LiveTrend {
                 source: series.source.into(),
                 sample_count: series.sample_count.into(),
+                elapsed_span_value: series.elapsed_span_value.into(),
+                elapsed_span_unit: series.elapsed_span_unit.into(),
                 sample_singular: series.sample_singular,
                 gap_count: series.gap_count.to_string().into(),
                 ends_in_gap: series.ends_in_gap,

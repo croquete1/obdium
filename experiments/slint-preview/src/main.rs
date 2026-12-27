@@ -2846,6 +2846,8 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
     ui.set_live_trends(ModelRc::new(VecModel::from(vec![LiveTrend {
         source: "CAN 7E8".into(),
         sample_count: "2".into(),
+        elapsed_span_value: "2.000".into(),
+        elapsed_span_unit: "s".into(),
         sample_singular: false,
         gap_count: "0".into(),
         ends_in_gap: false,
@@ -2860,19 +2862,56 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         tick_middle: "31.1".into(),
         tick_bottom: "12.5".into(),
     }])));
+    let Some(plural_trend) = ui.get_live_trends().row_data(0) else {
+        return Err(io::Error::other("Missing translated live trend"));
+    };
     if ui.get_live_chart_instruction().as_str()
         != "Tendência baseada em leituras explícitas, executadas uma vez. Cada ECU tem escala vertical própria; os pontos vão do mais antigo ao mais recente."
         || ui.get_live_trend_count() != 1
         || ui.get_live_range_zero().as_str() != "Amplitude observada: 0,0 a 62,2 km/h"
         || ui.get_live_trend_zero().as_str()
             != "2 amostras; mín. 0,0; máx. 62,2; mais recente 62,2 km/h (há 8 segundos)"
+        || ui.invoke_live_trend_time_text(plural_trend).as_str()
+            != "Amostras por ordem de leitura; duração entre a mais antiga e a mais recente: 2,000 s."
     {
         return Err(io::Error::other("PT-PT live trend translation smoke failed"));
     }
 
     ui.set_live_trends(ModelRc::new(VecModel::from(vec![LiveTrend {
         source: "CAN 7E8".into(),
+        sample_count: "2".into(),
+        elapsed_span_value: "250.000".into(),
+        elapsed_span_unit: "ms".into(),
+        sample_singular: false,
+        gap_count: "0".into(),
+        ends_in_gap: false,
+        minimum: "0.0".into(),
+        maximum: "62.2".into(),
+        latest: "62.2".into(),
+        unit: "km/h".into(),
+        age_seconds: "8".into(),
+        age_singular: false,
+        commands: "M 1 1 L 2 2".into(),
+        tick_top: "62.2".into(),
+        tick_middle: "31.1".into(),
+        tick_bottom: "0.0".into(),
+    }])));
+    let Some(subsecond_trend) = ui.get_live_trends().row_data(0) else {
+        return Err(io::Error::other("Missing translated subsecond live trend"));
+    };
+    if ui.invoke_live_trend_time_text(subsecond_trend).as_str()
+        != "Amostras por ordem de leitura; duração entre a mais antiga e a mais recente: 250,000 ms."
+    {
+        return Err(io::Error::other(
+            "PT-PT subsecond live trend translation smoke failed",
+        ));
+    }
+
+    ui.set_live_trends(ModelRc::new(VecModel::from(vec![LiveTrend {
+        source: "CAN 7E8".into(),
         sample_count: "1".into(),
+        elapsed_span_value: "0.000".into(),
+        elapsed_span_unit: "ms".into(),
         sample_singular: true,
         gap_count: "1".into(),
         ends_in_gap: true,
@@ -2892,6 +2931,8 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
     };
     if ui.get_live_trend_zero().as_str()
         != "1 amostra; mín. 0,0; máx. 0,0; mais recente 0,0 RPM (há 1 segundo)"
+        || ui.invoke_live_trend_time_text(interrupted.clone()).as_str()
+            != "Uma única amostra observada; sem eixo temporal."
         || ui.invoke_live_gap_text(interrupted.clone()).as_str()
             != "Interrupções: 1. Cada uma indica um ou mais pedidos sem medição desta ECU. O pedido mais recente não devolveu uma medição desta ECU."
     {

@@ -18,11 +18,24 @@ class SlintDiagnosticPresentationTests(unittest.TestCase):
         self.assertIn("text: root.chart-range(trend);", self.ui)
         self.assertIn('@tr("Observed range: {} to {} {}", root.measurement-text(trend.minimum, root.language-index), root.measurement-text(trend.maximum, root.language-index), root.unit-text(trend.unit))', self.ui)
         self.assertIn('@tr("Independent automatic vertical scale for each ECU ({}). Axis labels are rounded.", root.unit-text(trend.unit))', self.ui)
-        self.assertIn('@tr("Samples in read order (not elapsed time).")', self.ui)
+        self.assertIn("text: root.live-trend-time-text(trend);", self.ui)
         self.assertIn('@tr("Single observed sample; no time axis.")', self.ui)
         self.assertIn("if !trend.sample-singular : HorizontalBox {", self.ui)
         self.assertIn("commands: trend.commands;", self.ui)
         self.assertIn("text: root.live-trend-summary(trend);", self.ui)
+
+    def test_live_chart_elapsed_span_uses_localized_observed_duration(self):
+        self.assertIn("elapsed-span-value: string,", self.ui)
+        self.assertIn("elapsed-span-unit: string,", self.ui)
+        self.assertIn(
+            '@tr("Samples are in read order; elapsed span from oldest to newest: {} {}.", root.measurement-text(trend.elapsed-span-value, root.language-index), trend.elapsed-span-unit)',
+            self.ui,
+        )
+        card = self.ui.split("for trend in root.live-trends: WorkbenchResultCard {", 1)[1]
+        card = card.split("visible: root.workbench-page == 2;", 1)[0]
+        text = card.split("text: root.live-trend-time-text(trend);", 1)[1].split("}", 1)[0]
+        self.assertIn("accessible-role: text;", text)
+        self.assertIn("accessible-label: self.text;", text)
 
     def test_live_chart_gap_and_summary_expose_their_visible_labels(self):
         card = self.ui.split("for trend in root.live-trends: WorkbenchResultCard {", 1)[1]
