@@ -23,3 +23,17 @@ Os rótulos foram conferidos no relatório da Texas Commission on Environmental 
 ## Limites
 
 Faltam os checks alojados Windows/Linux da revisão final da PR. A proveniência completa e os direitos de redistribuição do catálogo, a revisão técnica da tradução e a aplicabilidade por veículo continuam em aberto no #358. Não se usou adaptador nem veículo. Esta alteração não faz o corte para produção: o Tauri continua operacional e o F22.09 permanece incompleto.
+
+## Atualização — P0420/P0430 (27-12-2026)
+
+Depois da integração do #472, a `main` recebeu também as 34 notas de ar secundário do #476 em `64de87f9f9fcb2d46d563da157b19a28df9f03e0`. Esta revisão mantém a cobertura existente e melhora apenas a nota de P0420/P0430: indica que a eficiência do sistema catalítico está abaixo do limiar no banco assinalado, sem atribuir causa ou confirmar que o catalisador esteja avariado. A descrição genérica inglesa do catálogo continua preservada e visível. A tabela IV-5 do [relatório TCEQ de junho de 2024](https://www.tceq.texas.gov/downloads/air-quality/mobile-source/2024-im-program-eval.pdf#page=50) identifica P0420/P0430 por banco e distribui as intervenções por várias categorias; não sustenta uma conclusão sobre um veículo específico.
+
+- `cargo test --manifest-path experiments/slint-preview/Cargo.toml --locked --features test-support` — 216 testes passaram.
+- `cargo clippy --manifest-path experiments/slint-preview/Cargo.toml --all-targets --locked --features test-support -- -D warnings` — passou.
+- `cargo fmt --manifest-path experiments/slint-preview/Cargo.toml --all -- --check` — passou.
+- `cargo build --manifest-path experiments/slint-preview/Cargo.toml --release --locked` — passou.
+- `python -B -m unittest discover -s scripts/tests -p test_slint_package.py` — 24 testes passaram.
+- `obdium-slint-preview.exe --smoke-test` — passou com transporte sintético e sem ligação física.
+- `python -B scripts/check_house_rules.py` e `git diff --check` — passaram.
+
+A revisão editorial técnica independente, a proveniência/licença completa do catálogo e a aplicabilidade por veículo continuam em aberto no #358. Sem adaptador, veículo ou comandos OBD; F22.09 permanece incompleto.
