@@ -111,6 +111,18 @@ function activeReadiness() {
   return session.readiness;
 }
 
+test("startup defaults the shared connection state to disconnected", () => {
+  const source = readFileSync(new URL("../scripts/main.js", import.meta.url), "utf8");
+  const initialization = source.indexOf("window.connected = false;");
+  const domReady = source.indexOf('window.addEventListener("DOMContentLoaded"');
+  assert.ok(initialization >= 0 && domReady > initialization);
+
+  const context = { window: {} };
+  const statementEnd = source.indexOf(";", initialization) + 1;
+  runInNewContext(source.slice(initialization, statementEnd), context);
+  assert.equal(context.window.connected, false);
+});
+
 test("current connection dispatches both queries after original delays", async () => {
   const events = [];
   const delays = [];

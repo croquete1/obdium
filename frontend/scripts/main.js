@@ -18,9 +18,8 @@ import { getReadinessSnapshot, getReadinessSnapshotGuard } from "./readiness-sta
 import { serializeLegacyPreferences } from "./legacy-preferences-export.mjs";
 import { requestReadiness } from "./dtc-session.mjs";
 
-// ELM connection
-// Changes when connection-status is fired
-let connected = false;
+// ELM connection state shared with the event handlers.
+window.connected = false;
 window.connectionConfig = {
   serialPort: "0",
   baudRate: "0",

@@ -284,7 +284,7 @@ async function waitForDisconnectedTauriUi(cdp) {
     const delay = Math.min(DISCONNECTED_UI_POLL_INTERVAL_MS, deadline - performance.now());
     if (delay > 0) await new Promise((resolvePromise) => setTimeout(resolvePromise, delay));
   }
-  throw new Error(`Packaged Tauri window did not reach a confirmed disconnected production UI (${JSON.stringify(state)})`);
+  throw new Error(`Packaged Tauri window did not reach an explicit disconnected production UI (${JSON.stringify(state)})`);
 }
 
 function buildPageProgram(parityTrace, capacityTrace) {

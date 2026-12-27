@@ -29,7 +29,7 @@ test("chart benchmark requires an observed disconnected non-autoconnecting profi
   assert.equal(isDisconnectedBenchmarkProfile(false, "not-json"), false);
 });
 
-test("chart benchmark waits for the packaged production UI's confirmed disconnected state", () => {
+test("chart benchmark requires the packaged production UI's explicit disconnected state", () => {
   const state = {
     ready: "complete",
     title: "OBDII Dashboard",
