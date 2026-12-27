@@ -3634,3 +3634,42 @@ msgstr "Gravação interrompida · Ctrl+6"
 
 msgid "Recording limit reached · Ctrl+6"
 msgstr "Limite de gravação atingido · Ctrl+6"
+
+msgid "Protocol evidence"
+msgstr "Evidência do protocolo"
+
+msgid "Requested selection: no active session"
+msgstr "Seleção pedida: sem sessão ativa"
+
+msgid "Requested selection: {}"
+msgstr "Seleção pedida: {}"
+
+msgid "Adapter report (AT DPN): {} — matched to ECU response"
+msgstr "Protocolo reportado pelo adaptador (AT DPN): {} — confirmado pela resposta da ECU"
+
+msgid "Adapter report (AT DPN): probe in progress"
+msgstr "Protocolo reportado pelo adaptador (AT DPN): sondagem em curso"
+
+msgid "Adapter report (AT DPN): no validated result in this session"
+msgstr "Protocolo reportado pelo adaptador (AT DPN): sem resultado validado nesta sessão"
+
+msgid "ECU sources confirmed: {}"
+msgstr "Origens ECU confirmadas: {}"
+
+msgid "ECU sources: probe in progress"
+msgstr "Origens ECU: sondagem em curso"
+
+msgid "ECU sources: none confirmed in this session"
+msgstr "Origens ECU: nenhuma confirmada nesta sessão"
+
+msgid "Capability probe duration: {} ms"
+msgstr "Duração da sondagem de capacidades: {} ms"
+
+msgid "Capability probe duration: measuring"
+msgstr "Duração da sondagem de capacidades: a medir"
+
+msgid "Capability probe duration: unavailable"
+msgstr "Duração da sondagem de capacidades: indisponível"
+
+msgid "The reported protocol was correlated with ECU PID 00. Probe duration is not a measured CAN bus rate."
+msgstr "O protocolo reportado foi correlacionado com o PID 00 da ECU. A duração da sondagem não mede a velocidade do barramento CAN."

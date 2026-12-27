@@ -3069,8 +3069,8 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
 mod localization_tests {
     use super::{
         language_load_status, native_session_status, preferences_error_status,
-        recording_error_status, replay_error_status, replay_live_pid, session_error_status,
-        UiLanguage, UiStatus,
+        protocol_probe_duration_value, recording_error_status, replay_error_status,
+        replay_live_pid, session_error_status, UiLanguage, UiStatus,
     };
     use crate::preferences::PreferencesError;
     use obdium::diagnostic_session::{
@@ -3078,6 +3078,14 @@ mod localization_tests {
     };
     use obdium::live_data::LivePid;
     use obdium::ReplayError;
+
+    #[test]
+    fn protocol_probe_duration_preserves_millisecond_fraction_for_locale_formatting() {
+        assert_eq!(
+            protocol_probe_duration_value(std::time::Duration::from_micros(812_345)),
+            "812.345"
+        );
+    }
 
     #[test]
     fn response_pending_keeps_origin_and_is_distinct_from_a_final_negative_reply() {
@@ -4915,6 +4923,7 @@ fn render_native_session_at(
     }
     ui.set_native_active(active);
     native_presentation(session).apply(ui);
+    render_protocol_evidence(ui, session);
     report_export::update(ui, session);
     session_recording::update(ui, session);
     let capability_rows = session
@@ -5097,6 +5106,31 @@ fn render_native_session_at(
     ui.set_cancel_available(session.can_cancel());
     ui.set_selection_available(ports_available && session.can_connect());
     ui.set_port_scan_available(scanning_enabled && !scan_pending && session.can_connect());
+}
+
+fn render_protocol_evidence(ui: &PreviewWindow, session: &DiagnosticSession) {
+    let evidence = diagnostic_view::protocol_evidence_view(
+        session.requested_selection(),
+        session.capabilities(),
+        session.capability_probe_duration(),
+    );
+    ui.set_native_requested_protocol_number(evidence.requested_protocol_number.unwrap_or(-1));
+    ui.set_native_reported_protocol_number(evidence.reported_protocol_number.unwrap_or(-1));
+    ui.set_native_confirmed_ecu_sources(evidence.confirmed_sources.join(", ").into());
+    ui.set_native_protocol_probe_pending(session.notice() == DiagnosticSessionNotice::Probing);
+    ui.set_native_probe_duration_present(evidence.probe_duration.is_some());
+    ui.set_native_probe_duration_value(
+        evidence
+            .probe_duration
+            .map(protocol_probe_duration_value)
+            .unwrap_or_default()
+            .into(),
+    );
+}
+
+fn protocol_probe_duration_value(duration: Duration) -> String {
+    let microseconds = duration.as_micros();
+    format!("{}.{:03}", microseconds / 1_000, microseconds % 1_000)
 }
 
 fn slint_custom_pid_monitor_status(

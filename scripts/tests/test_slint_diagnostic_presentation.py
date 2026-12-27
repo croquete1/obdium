@@ -87,6 +87,29 @@ class SlintDiagnosticPresentationTests(unittest.TestCase):
         self.assertIn("root.preferences-backup-available && root.restore-preferences-confirmed", self.ui)
         self.assertIn('accessible-label: self.text + ". " + @tr("I understand that restoring replaces the current preference snapshot");', self.ui)
 
+    def test_protocol_evidence_panel_keeps_unknowns_explicit_and_accessible(self):
+        self.assertIn("connection-scroll := ScrollView {", self.ui)
+        self.assertIn('out property <string> native-protocol-requested-text:', self.ui)
+        self.assertIn('out property <string> native-protocol-reported-text:', self.ui)
+        self.assertIn('out property <string> native-protocol-ecu-text:', self.ui)
+        self.assertIn('out property <string> native-protocol-duration-text:', self.ui)
+        self.assertIn('@tr("Adapter report (AT DPN): no validated result in this session")', self.ui)
+        self.assertIn('@tr("ECU sources: none confirmed in this session")', self.ui)
+
+        panel = self.ui.split("text: root.native-protocol-evidence-heading;", 1)[1]
+        panel = panel.split("\n                        }\n                    }", 1)[0]
+        for field in (
+            "native-protocol-requested-text",
+            "native-protocol-reported-text",
+            "native-protocol-ecu-text",
+            "native-protocol-duration-text",
+            "native-protocol-evidence-note",
+        ):
+            with self.subTest(field=field):
+                text = panel.split(f"text: root.{field};", 1)[1].split("}", 1)[0]
+                self.assertIn("accessible-role: text;", text)
+                self.assertIn("accessible-label: self.text;", text)
+
 
 if __name__ == "__main__":
     unittest.main()
