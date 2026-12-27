@@ -2,6 +2,10 @@
 
 [Português (Portugal)](README.pt-PT.md) · [Documentation](../README.md) · [Roadmap](../ROADMAP.en.md)
 
+## F03 communication records
+
+- [F03.05.11 — Protocol compatibility matrix (2026-12-27)](2026-12-27-f03-05-compatibility-matrix.en.md)
+
 ## Slint records
 
 - [F04.02 / F22.05–06 — Secondary-air injection notes (2026-12-27)](2026-12-27-slint-dtc-secondary-air.en.md)

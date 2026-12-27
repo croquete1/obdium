@@ -2,6 +2,10 @@
 
 [English](README.md) · [Documentação](../README.pt-PT.md) · [Plano](../ROADMAP.md)
 
+## Registos de comunicação F03
+
+- [F03.05.11 — Matriz de compatibilidade por protocolo (2026-12-27)](2026-12-27-f03-05-compatibility-matrix.pt-PT.md)
+
 ## Registos Slint
 
 - [F04.02 / F22.05–06 — Notas de injeção de ar secundário (2026-12-27)](2026-12-27-slint-dtc-secondary-air.pt-PT.md)

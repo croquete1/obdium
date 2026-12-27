@@ -274,6 +274,7 @@ No dependencies. Defects 008, 011–013, 017, 026 and 029.
   - [ ] F03.05.09 (P1) Establish ELM/STN capabilities through evidence beyond version claims. Separate adapter, transport and bus.
   - [ ] F03.05.10 (P1) Connection panel with selection, reported protocol, ECU confirmation, measured latency, errors and explicit unknowns.
   - [ ] F03.05.11 (P1) Matrix by protocol, adapter, OS and service (01/02/03/04/06/07/09/0A where applicable). Distinguish unsupported, simulated, CI and physical evidence.
+    - **IN_PROGRESS** · [#23](https://github.com/croquete1/obdium/issues/23). The matrix groups simulated/CI evidence for protocols 1–5 and CAN 6–9, records untested services and makes no physical compatibility claim. Exact ELM/STN models/firmware and protocol-specific physical validation remain open. [Matrix](progress/2026-12-27-f03-05-compatibility-matrix.en.md).
   - [ ] F03.05.12 (P0) Physically validate all nine protocols on appropriate vehicles or benches. Read only by default, no new writes. Mode 04 follows F04/F11.
   - Reference: [ELM327DSL](https://elmelectronics.com/wp-content/uploads/2020/05/ELM327DSL.pdf), AT SP, AT DP/DPN. Reported configuration cannot prove ECU communication. J1939, UDS/OBDonUDS, DoIP, CAN FD, J2534 and KWP1281 remain separate future extensions outside equivalent ELM selections.
 - [ ] F03.06 Binary ISO-TP parser with sequence, length, timeout and source ECU. Keep frames separate. Distinguish transport errors, negative responses, unsupported, unavailable and malformed replies.
