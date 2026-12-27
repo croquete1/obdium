@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import struct
 import sys
 import tempfile
 import zipfile
@@ -26,6 +27,42 @@ class PackageFile:
             raise ValueError(f"Missing or invalid package input: {source.name}")
         return cls(source, digest(source))
 
+
+def verify_windows_gui_subsystem(binary: Path) -> None:
+    """Require packaged Windows executables to use the GUI PE subsystem."""
+    try:
+        size = binary.stat().st_size
+        if size < 64:
+            raise ValueError("Invalid Windows executable header")
+        with binary.open("rb") as stream:
+            if stream.read(2) != b"MZ":
+                raise ValueError("Invalid Windows executable header")
+            stream.seek(0x3C)
+            offset_bytes = stream.read(4)
+            if len(offset_bytes) != 4:
+                raise ValueError("Invalid Windows executable header")
+            pe_offset = struct.unpack("<I", offset_bytes)[0]
+            if pe_offset < 64 or pe_offset > size - 24:
+                raise ValueError("Invalid Windows executable header")
+            stream.seek(pe_offset)
+            if stream.read(4) != bytes((80, 69, 0, 0)):
+                raise ValueError("Invalid Windows executable header")
+            coff = stream.read(20)
+            if len(coff) != 20:
+                raise ValueError("Invalid Windows executable header")
+            optional_size = struct.unpack_from("<H", coff, 16)[0]
+            optional_offset = pe_offset + 24
+            if optional_size < 70 or optional_offset + optional_size > size:
+                raise ValueError("Invalid Windows executable header")
+            stream.seek(optional_offset)
+            optional = stream.read(70)
+            if len(optional) != 70 or struct.unpack_from("<H", optional)[0] not in (0x10B, 0x20B):
+                raise ValueError("Invalid Windows executable header")
+            subsystem = struct.unpack_from("<H", optional, 68)[0]
+            if subsystem != 2:
+                raise ValueError("Windows executable must use the GUI subsystem")
+    except OSError as error:
+        raise ValueError("Cannot inspect Windows executable header") from error
 
 def inventory(root: Path, binary: str) -> dict[str, PackageFile]:
     files = {
@@ -382,6 +419,8 @@ def main() -> None:
         baseline = ROOT / ".baseline"
     binary = NAME + (".exe" if windows else "")
     files = inventory(ROOT, binary)
+    if windows:
+        verify_windows_gui_subsystem(files[binary].source)
     with tempfile.TemporaryDirectory(prefix="obdium-native-") as directory:
         work = Path(directory).resolve(strict=True)
         if windows:
