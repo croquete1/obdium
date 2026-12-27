@@ -137,16 +137,16 @@ impl LivePidMetricStore {
     pub(crate) fn record(&mut self, batch: PollQueryBatch) {
         self.dropped_observations = self.dropped_observations.saturating_add(batch.dropped);
         for observation in batch.observations {
-            let at_capacity = self.pids.len() >= MAX_PIDS_PER_SESSION;
-            let metrics = match self.pids.entry(observation.command) {
-                Entry::Occupied(entry) => entry.into_mut(),
-                Entry::Vacant(entry) if at_capacity => {
-                    drop(entry);
-                    self.dropped_observations = self.dropped_observations.saturating_add(1);
-                    continue;
-                }
-                Entry::Vacant(entry) => entry.insert(PidState::new(observation.command)),
-            };
+            if self.pids.len() >= MAX_PIDS_PER_SESSION
+                && !self.pids.contains_key(&observation.command)
+            {
+                self.dropped_observations = self.dropped_observations.saturating_add(1);
+                continue;
+            }
+            let metrics = self
+                .pids
+                .entry(observation.command)
+                .or_insert_with(|| PidState::new(observation.command));
             metrics.record(observation);
         }
     }
@@ -304,6 +304,26 @@ mod tests {
         });
         let snapshot = store.snapshot();
         assert_eq!(snapshot.pids.len(), MAX_PIDS_PER_SESSION);
+        assert_eq!(snapshot.dropped_observations, 1);
+
+        let existing =
+            PollCommandId::from_command(&Command::new_pid(b"0100")).expect("standard PID is valid");
+        store.record(PollQueryBatch {
+            observations: vec![PollQueryObservation {
+                command: existing,
+                started_at: start + Duration::from_millis(1),
+                elapsed: Duration::from_millis(1),
+                outcome: PollQueryOutcome::Response,
+            }],
+            dropped: 0,
+        });
+        let snapshot = store.snapshot();
+        let first = snapshot
+            .pids
+            .iter()
+            .find(|pid| pid.command == "0100")
+            .expect("the first PID remains tracked");
+        assert_eq!(first.requested, 2);
         assert_eq!(snapshot.dropped_observations, 1);
     }
 }
