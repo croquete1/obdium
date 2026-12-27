@@ -744,6 +744,23 @@ impl DiagnosticSession {
         &mut self,
         definition: CustomPidDefinition,
     ) -> Result<(), DiagnosticSessionError> {
+        self.read_custom_pid_inner(definition, true)
+    }
+
+    /// Read one explicitly tracked custom PID while retaining unrelated session evidence.
+    /// The caller still owns the opt-in monitor cadence and keeps its own bounded results.
+    pub fn read_custom_pid_monitor(
+        &mut self,
+        definition: CustomPidDefinition,
+    ) -> Result<(), DiagnosticSessionError> {
+        self.read_custom_pid_inner(definition, false)
+    }
+
+    fn read_custom_pid_inner(
+        &mut self,
+        definition: CustomPidDefinition,
+        clear_other_results: bool,
+    ) -> Result<(), DiagnosticSessionError> {
         self.require_phase(DiagnosticSessionPhase::Connected)?;
         let Some(snapshot) = self.capabilities.as_ref() else {
             return Err(DiagnosticSessionError::MissingCapabilitySnapshot);
@@ -755,7 +772,11 @@ impl DiagnosticSession {
             return Err(DiagnosticSessionError::UnsupportedCustomPid);
         }
         self.failure = None;
-        self.clear_read_results();
+        if clear_other_results {
+            self.clear_read_results();
+        } else {
+            self.clear_custom_pid_result();
+        }
         // The same DID can have different formulas, units and provenance.
         self.dispatch(
             DiagnosticRequest::ReadCustomPid(definition.clone()),
@@ -1156,6 +1177,10 @@ impl DiagnosticSession {
         self.frame_read = None;
         self.vin_read = None;
         self.vin_observed_at = None;
+        self.clear_custom_pid_result();
+    }
+
+    fn clear_custom_pid_result(&mut self) {
         self.custom_pid_read = None;
         self.custom_pid_observed_at = None;
     }
@@ -2933,6 +2958,21 @@ mod tests {
         (session, state, definition)
     }
 
+    fn pending_custom_monitor_read() -> (
+        DiagnosticSession,
+        Rc<RefCell<FakeState>>,
+        CustomPidDefinition,
+    ) {
+        let (mut session, state) = session_with_fake();
+        session.connect(target()).unwrap();
+        complete_connect(&mut session, &state);
+        session.probe().unwrap();
+        complete_probe(&mut session, &state);
+        let definition = CustomPidDefinition::new("Test", "F40D", 1, "A", "V", "fixture").unwrap();
+        session.read_custom_pid_monitor(definition.clone()).unwrap();
+        (session, state, definition)
+    }
+
     #[test]
     fn custom_pid_same_did_with_different_definition_cannot_publish() {
         for (name, formula, unit, source) in [
@@ -3011,6 +3051,50 @@ mod tests {
     }
 
     #[test]
+    fn custom_pid_monitor_timeout_fails_closed_without_retry() {
+        let (mut session, state, _) = pending_custom_monitor_read();
+        complete(
+            &state,
+            last_sequence(&state),
+            DiagnosticResult::CustomPid(Err(NativeReadError::Transport(
+                AdapterError::ReplyDeadlineExceeded,
+            ))),
+        );
+
+        assert!(session.poll());
+        assert_eq!(session.failure(), Some(DiagnosticSessionFailure::TimedOut));
+        assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnecting);
+        assert!(matches!(
+            state.borrow().requests.last(),
+            Some((_, DiagnosticRequest::Disconnect))
+        ));
+        assert_eq!(state.borrow().requests.len(), 4);
+    }
+
+    #[test]
+    fn cancelled_custom_pid_monitor_read_cannot_publish_late_result() {
+        let (mut session, state, definition) = pending_custom_monitor_read();
+        let sequence = last_sequence(&state);
+        session.cancel().expect("cancel in-flight monitor read");
+        assert_eq!(session.phase(), DiagnosticSessionPhase::Stopping);
+
+        let read = crate::custom_pid::decode_custom_pid_response(
+            "7E8 04 62 F4 0D 28",
+            &definition,
+            &[EcuSource::Can11(0x7E8)],
+        )
+        .expect("validated synthetic ECU response");
+        complete(&state, sequence, DiagnosticResult::CustomPid(Ok(read)));
+        assert!(!session.poll());
+        assert!(session.custom_pid_read().is_none());
+
+        state.borrow_mut().shutdown_complete = true;
+        assert!(session.poll());
+        assert_eq!(session.phase(), DiagnosticSessionPhase::Disconnected);
+        assert!(session.custom_pid_read().is_none());
+    }
+
+    #[test]
     fn custom_pid_read_requires_current_probe_and_publishes_one_explicit_definition() {
         let definition = CustomPidDefinition::new(
             "Oil temperature",
@@ -3069,6 +3153,51 @@ mod tests {
         session.disconnect().expect("explicit disconnect");
         assert!(session.custom_pid_read().is_none());
         assert!(session.custom_pid_observed_at().is_none());
+    }
+
+    #[test]
+    fn custom_pid_monitor_preserves_unrelated_session_evidence() {
+        let definition = CustomPidDefinition::new(
+            "Oil temperature",
+            "F40D",
+            1,
+            "A - 40",
+            "°C",
+            "Synthetic test definition",
+        )
+        .expect("valid user-defined definition");
+        let (mut session, state) = session_with_fake();
+        session.connect(target()).expect("connect request");
+        complete_connect(&mut session, &state);
+        session.probe().expect("explicit capability probe");
+        complete_probe(&mut session, &state);
+        session.adapter_identity = Some((
+            AdapterIdentity::from_ati_reply("ELM327 v1.5").expect("valid adapter response"),
+            Instant::now(),
+        ));
+
+        session
+            .read_custom_pid_monitor(definition.clone())
+            .expect("explicit monitored custom PID request");
+        assert!(session.adapter_identity().is_some());
+
+        let read = crate::custom_pid::decode_custom_pid_response(
+            "7E8 04 62 F4 0D 28",
+            &definition,
+            &[EcuSource::Can11(0x7E8)],
+        )
+        .expect("validated synthetic ECU response");
+        complete(
+            &state,
+            last_sequence(&state),
+            DiagnosticResult::CustomPid(Ok(read)),
+        );
+        assert!(session.poll());
+        assert_eq!(
+            session.custom_pid_read().map(|read| &read.definition),
+            Some(&definition)
+        );
+        assert!(session.adapter_identity().is_some());
     }
 
     fn adapter_result() -> DiagnosticResult {

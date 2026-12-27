@@ -1033,6 +1033,51 @@ msgstr "Fonte ou referência da definição"
 msgid "Read custom PID once"
 msgstr "Ler PID personalizado uma vez"
 
+msgid "Add to temporary monitor"
+msgstr "Adicionar à monitorização temporária"
+
+msgid "The temporary monitor holds up to 32 definitions. It rotates one Mode 22 request at a time, at least one second apart. Starting it sends requests automatically until you stop or disconnect. Stopping prevents new requests; one already in progress may still finish. Definitions are not saved, and OEM support is not verified."
+msgstr "A monitorização temporária aceita até 32 definições. Alterna pedidos do modo 22, um de cada vez, com pelo menos um segundo de intervalo. Ao iniciar, envia pedidos automaticamente até parar a monitorização ou desligar. Ao parar, não são enviados novos pedidos; o pedido em curso pode terminar. As definições não são guardadas e o suporte do fabricante não é verificado."
+
+msgid "Tracked definitions: {} of 32"
+msgstr "Definições monitorizadas: {} de 32"
+
+msgid "Start temporary monitoring"
+msgstr "Iniciar monitorização temporária"
+
+msgid "Stop temporary monitoring"
+msgstr "Parar monitorização temporária"
+
+msgid "Stop after current request"
+msgstr "Parar após o pedido em curso"
+
+msgid "Remove from monitor"
+msgstr "Remover da monitorização"
+
+msgid "Remove {} from monitor"
+msgstr "Remover {} da monitorização"
+
+msgid "Waiting for monitoring to start"
+msgstr "A aguardar o início da monitorização"
+
+msgid "Mode 22 request in progress; the displayed result is from the last observation"
+msgstr "Pedido do modo 22 em curso; o resultado apresentado corresponde à última observação"
+
+msgid "Adapter returned no data"
+msgstr "O adaptador não devolveu dados"
+
+msgid "The latest read failed; any earlier result is stale"
+msgstr "Falhou a leitura mais recente; qualquer resultado anterior está desatualizado"
+
+msgid "Session ended; start monitoring again after reconnecting"
+msgstr "A sessão terminou; reinicie a monitorização após voltar a ligar"
+
+msgid "A definition with this name is already monitored."
+msgstr "Já existe uma definição monitorizada com este nome."
+
+msgid "The temporary monitor already contains 32 definitions."
+msgstr "A monitorização temporária já contém 32 definições."
+
 msgid "Vehicle reads require a connected diagnostic session."
 msgstr "As leituras do veículo requerem uma sessão de diagnóstico ligada."
 
