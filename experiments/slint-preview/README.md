@@ -41,6 +41,7 @@ Catalyst notes for P0421, P0422, P0431 and P0432 follow the generic labels in
 the [TCEQ June 2024 report, Table B-2](https://www.tceq.texas.gov/downloads/air-quality/mobile-source/2024-im-program-eval.pdf#page=152).
 The table gives warm-up versus main-catalyst categories; it does not establish
 vehicle-specific bank, cause or repair information.
+See the [English evidence report](../../docs/progress/2026-12-27-slint-dtc-catalyst-notes.en.md) and its [PT-PT version](../../docs/progress/2026-12-27-slint-dtc-catalyst-notes.pt-PT.md).
 These examples establish neither applicability to another vehicle nor rights
 to redistribute a catalogue. Keep bank, cylinder and sensor identifiers
 within the scope of the installed entry. Review the notes again if that
