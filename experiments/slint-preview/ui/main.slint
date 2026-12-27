@@ -103,6 +103,8 @@ export enum CustomPidInputStatus {
     formula,
     unit,
     source,
+    duplicate-name,
+    monitor-full,
 }
 
 export enum CustomPidDisplayStatus {
@@ -128,6 +130,27 @@ struct CustomPidResultRow {
     payload: string,
     negative-response: string,
     kind: CustomPidResultKind,
+}
+
+export enum CustomPidMonitorStatus {
+    waiting,
+    reading,
+    observed,
+    adapter-no-data,
+    no-ecu-reply,
+    failed,
+    disconnected,
+}
+
+struct CustomPidMonitorEntry {
+    name: string,
+    did: string,
+    status: CustomPidMonitorStatus,
+    age-present: bool,
+    age-value: string,
+    age-singular: bool,
+    can-remove: bool,
+    result-rows: [CustomPidResultRow],
 }
 
 export enum ImportPicker { none, preferences, recording, profiles }
@@ -1274,6 +1297,12 @@ export component PreviewWindow inherits Window {
     in property <CustomPidInputStatus> custom-pid-input-status-key: CustomPidInputStatus.none;
     out property <string> custom-pid-input-status: custom-pid-input-status-text(root.custom-pid-input-status-key);
     in property <bool> custom-pid-read-available: false;
+    in property <bool> custom-pid-monitor-add-available: true;
+    in property <bool> custom-pid-monitor-start-available: false;
+    in property <bool> custom-pid-monitor-running: false;
+    in property <bool> custom-pid-monitor-pending: false;
+    in property <[CustomPidMonitorEntry]> custom-pid-monitor-entries;
+    out property <int> custom-pid-monitor-count: root.custom-pid-monitor-entries.length;
     in property <CustomPidDisplayStatus> custom-pid-display-status-key: CustomPidDisplayStatus.none;
     out property <string> custom-pid-display-status: custom-pid-display-status-text(root.custom-pid-display-status-key);
     in property <bool> custom-pid-result-present: false;
@@ -1559,6 +1588,12 @@ export component PreviewWindow inherits Window {
         if (status == CustomPidInputStatus.source) {
             return @tr("Enter the source or reference for this definition.");
         }
+        if (status == CustomPidInputStatus.duplicate-name) {
+            return @tr("A definition with this name is already monitored.");
+        }
+        if (status == CustomPidInputStatus.monitor-full) {
+            return @tr("The temporary monitor already contains 32 definitions.");
+        }
         return "";
     }
 
@@ -1571,6 +1606,31 @@ export component PreviewWindow inherits Window {
         }
         if (status == CustomPidDisplayStatus.no-ecu-reply) {
             return @tr("No ECU replied");
+        }
+        return "";
+    }
+
+    pure function custom-pid-monitor-status-text(status: CustomPidMonitorStatus) -> string {
+        if (status == CustomPidMonitorStatus.waiting) {
+            return @tr("Waiting for monitoring to start");
+        }
+        if (status == CustomPidMonitorStatus.reading) {
+            return @tr("Mode 22 request in progress; the displayed result is from the last observation");
+        }
+        if (status == CustomPidMonitorStatus.observed) {
+            return @tr("ECU responses observed");
+        }
+        if (status == CustomPidMonitorStatus.adapter-no-data) {
+            return @tr("Adapter returned no data");
+        }
+        if (status == CustomPidMonitorStatus.no-ecu-reply) {
+            return @tr("No ECU replied");
+        }
+        if (status == CustomPidMonitorStatus.failed) {
+            return @tr("The latest read failed; any earlier result is stale");
+        }
+        if (status == CustomPidMonitorStatus.disconnected) {
+            return @tr("Session ended; start monitoring again after reconnecting");
         }
         return "";
     }
@@ -2508,6 +2568,10 @@ export component PreviewWindow inherits Window {
     callback read-readiness();
     callback read-vin();
     callback read-custom-pid(string, string, string, string, int, string);
+    callback add-custom-pid-to-monitor(string, string, string, string, int, string);
+    callback start-custom-pid-monitor();
+    callback stop-custom-pid-monitor();
+    callback remove-custom-pid-from-monitor(string);
     callback disconnect-adapter();
     callback cancel-operation();
     callback scan-ports();
@@ -3447,6 +3511,76 @@ export component PreviewWindow inherits Window {
                                     root.custom-pid-unit-index,
                                     root.custom-pid-source
                                 );
+                            }
+                        }
+                        Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("Add to temporary monitor");
+                            enabled: (root.workbench-page == 2) && root.custom-pid-monitor-add-available;
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => {
+                                root.add-custom-pid-to-monitor(
+                                    root.custom-pid-name,
+                                    root.custom-pid-did,
+                                    root.custom-pid-data-length,
+                                    root.custom-pid-formula,
+                                    root.custom-pid-unit-index,
+                                    root.custom-pid-source
+                                );
+                            }
+                        }
+                        Text {
+                            text: @tr("The temporary monitor holds up to 32 definitions. It rotates one Mode 22 request at a time, at least one second apart. Starting it sends requests automatically until you stop or disconnect. Stopping prevents new requests; one already in progress may still finish. Definitions are not saved, and OEM support is not verified.");
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: @tr("Tracked definitions: {} of 32", root.custom-pid-monitor-count);
+                            wrap: word-wrap;
+                        }
+                        if !root.custom-pid-monitor-running : Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("Start temporary monitoring");
+                            primary: true;
+                            enabled: (root.workbench-page == 2) && root.custom-pid-monitor-start-available;
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.start-custom-pid-monitor(); }
+                        }
+                        if root.custom-pid-monitor-running : Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: root.custom-pid-monitor-pending ? @tr("Stop after current request") : @tr("Stop temporary monitoring");
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            clicked => { root.stop-custom-pid-monitor(); }
+                        }
+                        for entry in root.custom-pid-monitor-entries : WorkbenchResultCard {
+                            Text {
+                                text: @tr("User-defined: {} (Mode 22 DID {})", entry.name, entry.did);
+                                font-size: 16px;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: root.custom-pid-monitor-status-text(entry.status);
+                                color: entry.status == CustomPidMonitorStatus.observed ? WorkbenchTheme.foreground : WorkbenchTheme.warning;
+                                wrap: word-wrap;
+                            }
+                            for row in entry.result-rows : Text {
+                                text: root.custom-pid-result-row-text(row);
+                                color: row.kind == CustomPidResultKind.value ? WorkbenchTheme.foreground : WorkbenchTheme.warning;
+                                wrap: word-wrap;
+                            }
+                            if entry.age-present : Text {
+                                text: root.response-age-text(entry.age-present, entry.age-value, entry.age-singular);
+                                wrap: word-wrap;
+                            }
+                            Button {
+                                preferred-height: WorkbenchTheme.control-height;
+                                text: @tr("Remove from monitor");
+                                enabled: entry.can-remove;
+                                accessible-role: button;
+                                accessible-label: @tr("Remove {} from monitor", entry.name);
+                                clicked => { root.remove-custom-pid-from-monitor(entry.name); }
                             }
                         }
                         if root.custom-pid-input-status-key != CustomPidInputStatus.none : WorkbenchAlert {
