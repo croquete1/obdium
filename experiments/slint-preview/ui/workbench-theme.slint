@@ -144,7 +144,7 @@ export component WorkbenchShortcutScope inherits FocusScope {
     }
 }
 
-// Geometry and paths are unchanged; values still come from the Rust model.
+// Default geometry and paths stay stable; benchmark dimensions can be explicit.
 export component WorkbenchChart inherits Rectangle {
     in property <bool> compact: false;
     in property <length> explicit-height: 0px;

@@ -565,11 +565,17 @@ pub(super) fn benchmark(
     let result = Rc::new(RefCell::new(None));
     let completed = Rc::clone(&result);
     let weak = ui.as_weak();
+    let chart_surface_weak = chart_surface.as_weak();
     Timer::single_shot(Duration::from_millis(300), move || {
         let benchmark_result = weak
             .upgrade()
             .ok_or_else(|| io::Error::other("chart benchmark window was dropped"))
-            .and_then(|ui| benchmark_live_chart(&ui, &chart_surface, canvas_pixels));
+            .and_then(|ui| {
+                let chart_surface = chart_surface_weak
+                    .upgrade()
+                    .ok_or_else(|| io::Error::other("chart benchmark surface was dropped"))?;
+                benchmark_live_chart(&ui, &chart_surface, canvas_pixels)
+            });
         *completed.borrow_mut() = Some(benchmark_result);
         if let Err(error) = slint::quit_event_loop() {
             *completed.borrow_mut() = Some(Err(io::Error::other(error.to_string())));
