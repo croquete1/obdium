@@ -1388,6 +1388,8 @@ mod tests {
                 LivePid::EngineSpeed,
                 LivePid::VehicleSpeed,
                 LivePid::IntakeAirTemperature,
+                LivePid::ManifoldAbsolutePressure,
+                LivePid::MassAirFlow,
                 LivePid::ThrottlePosition,
             ]
         );
@@ -1423,9 +1425,11 @@ mod tests {
         assert_eq!(live_code_index(Some(&first), "010c"), 1);
         assert_eq!(live_code_index(Some(&first), "010F"), 3);
         assert_eq!(live_code_index(Some(&other), "010F"), 1);
+        assert_eq!(live_code_index(Some(&other), "010B"), 2);
+        assert_eq!(live_code_index(Some(&other), "0110"), 3);
         for code in [
-            "", "010C", "010B", "0110", "010F ", " 010F", "01 0F", "010F\r", "010F\n04", "０10F",
-            "ATI", "04", "0800", "020F", "220F",
+            "", "010C", "010D", "010F ", " 010F", "01 0F", "010F\r", "010F\n04", "０10F", "ATI",
+            "04", "0800", "020F", "220F",
         ] {
             assert_eq!(live_code_index(Some(&other), code), 0, "{code:?}");
         }
@@ -1440,6 +1444,8 @@ mod tests {
                 LivePid::EngineSpeed,
                 LivePid::VehicleSpeed,
                 LivePid::IntakeAirTemperature,
+                LivePid::ManifoldAbsolutePressure,
+                LivePid::MassAirFlow,
                 LivePid::ThrottlePosition,
             ]
         );
@@ -1449,7 +1455,13 @@ mod tests {
             live_pid_at(&snapshot, 2),
             Some(LivePid::IntakeAirTemperature)
         );
-        for index in [-1, 4, i32::MAX] {
+        assert_eq!(
+            live_pid_at(&snapshot, 3),
+            Some(LivePid::ManifoldAbsolutePressure)
+        );
+        assert_eq!(live_pid_at(&snapshot, 4), Some(LivePid::MassAirFlow));
+        assert_eq!(live_pid_at(&snapshot, 5), Some(LivePid::ThrottlePosition));
+        for index in [-1, 6, i32::MAX] {
             assert_eq!(live_pid_at(&snapshot, index), None);
         }
         assert_eq!(
@@ -1459,34 +1471,48 @@ mod tests {
     }
 
     #[test]
-    fn native_selector_requires_reported_support_for_each_added_pid() {
-        let snapshot =
-            CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 23 80 00")
+    fn native_selector_requires_reported_support_for_each_scale_sensitive_pid() {
+        let map_only =
+            CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 20 00 00")
                 .unwrap();
         assert_eq!(
-            supported_live_pids(&snapshot),
-            [LivePid::IntakeAirTemperature, LivePid::ThrottlePosition,]
+            supported_live_pids(&map_only),
+            [LivePid::ManifoldAbsolutePressure]
         );
+        assert!(!supported_live_pids(&map_only).contains(&LivePid::MassAirFlow));
+
+        let maf_only =
+            CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 01 00 00")
+                .unwrap();
+        assert_eq!(supported_live_pids(&maf_only), [LivePid::MassAirFlow]);
+        assert!(!supported_live_pids(&maf_only).contains(&LivePid::ManifoldAbsolutePressure));
+
+        let unreported =
+            CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 00 00 00")
+                .unwrap();
+        assert!(supported_live_pids(&unreported).is_empty());
     }
 
     #[test]
-    fn native_selector_hides_measurements_with_unresolved_ecu_scale() {
+    fn native_selector_offers_reported_scale_sensitive_pids_without_showing_unverified_values() {
         let snapshot =
             CapabilitySnapshot::from_offline_automatic_probe("A6", "7E8 06 41 00 00 23 80 00")
                 .unwrap();
-
         let choices = supported_live_pids(&snapshot);
-        assert!(!choices.contains(&LivePid::ManifoldAbsolutePressure));
-        assert!(!choices.contains(&LivePid::MassAirFlow));
-        assert!(choices.contains(&LivePid::IntakeAirTemperature));
-        assert!(choices.contains(&LivePid::ThrottlePosition));
+        assert!(choices.contains(&LivePid::ManifoldAbsolutePressure));
+        assert!(choices.contains(&LivePid::MassAirFlow));
         let synthetic = sensor_choices(&snapshot);
         assert_eq!(
             synthetic
                 .iter()
                 .map(|choice| choice.pid)
                 .collect::<Vec<_>>(),
-            [LivePid::IntakeAirTemperature, LivePid::ThrottlePosition]
+            [
+                LivePid::IntakeAirTemperature,
+                LivePid::ManifoldAbsolutePressure,
+                LivePid::MassAirFlow,
+                LivePid::ThrottlePosition,
+            ]
         );
         let detail_rows = observed_capability_rows(&snapshot);
         for pid in [LivePid::ManifoldAbsolutePressure, LivePid::MassAirFlow] {
@@ -1496,6 +1522,21 @@ mod tests {
                     && row.pid == capability_pid_name(pid)
                     && row.status == CapabilitySupportStatus::ScaleUnverified
             }));
+
+            let unit = canonical_live_unit(pid);
+            let read = LiveRead {
+                pid,
+                readings: vec![EcuLiveReading {
+                    source: EcuSource::Can11(0x7E8),
+                    value: Scalar::new(42.0, unit, None),
+                    payload: vec![0x41, pid.number(), 42],
+                }],
+                missing_sources: Vec::new(),
+            };
+            let display_rows = live_display_rows(&read, UnitPreferences::default());
+            assert_eq!(display_rows.len(), 1);
+            assert_eq!(display_rows[0].kind, LiveDisplayKind::UnverifiedScale);
+            assert!(display_rows[0].value.is_empty() && display_rows[0].unit.is_empty());
         }
     }
 
