@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { spawn, execFileSync } from "node:child_process";
 import { createReadStream } from "node:fs";
+import { get as httpGet } from "node:http";
 import { createServer } from "node:net";
 import { readFile, lstat, realpath, writeFile } from "node:fs/promises";
 import { cpus, arch, release } from "node:os";
@@ -90,6 +91,46 @@ function safeApplicationEnvironment(port) {
   return environment;
 }
 
+async function fetchWebViewTargets(port) {
+  const response = await new Promise((resolvePromise, rejectPromise) => {
+    const request = httpGet({
+      hostname: "127.0.0.1",
+      port,
+      path: "/json/list",
+      headers: { accept: "application/json" },
+    }, resolvePromise);
+    request.setTimeout(2_000, () => request.destroy(new Error("WebView2 debug request timed out")));
+    request.once("error", rejectPromise);
+  });
+  if (response.statusCode !== 200) {
+    response.resume();
+    throw new Error(`WebView2 target list returned HTTP ${response.statusCode ?? "unknown"}`);
+  }
+  response.setEncoding("utf8");
+  const chunks = [];
+  let bytes = 0;
+  for await (const chunk of response) {
+    bytes += Buffer.byteLength(chunk);
+    if (bytes > 1_048_576) throw new Error("WebView2 target list exceeded its size limit");
+    chunks.push(chunk);
+  }
+  try {
+    return JSON.parse(chunks.join(""));
+  } catch {
+    throw new Error("WebView2 returned an invalid target list");
+  }
+}
+
+function describeError(error) {
+  const messages = [];
+  let current = error;
+  while (current instanceof Error && messages.length < 3) {
+    messages.push(`${current.name}: ${current.message}`);
+    current = current.cause;
+  }
+  return messages.join(" <- ") || "unknown WebView2 startup error";
+}
+
 async function findWebViewTarget(port, child) {
   const started = Date.now();
   let lastError = "no WebView2 debugging target";
@@ -98,11 +139,8 @@ async function findWebViewTarget(port, child) {
       throw new Error(`Tauri exited before WebView2 was ready (${child.exitCode ?? child.signalCode})`);
     }
     try {
-      const response = await fetch(`http://127.0.0.1:${port}/json/list`, {
-        signal: AbortSignal.timeout(2_000),
-      });
-      if (!response.ok) throw new Error(`WebView2 target list returned HTTP ${response.status}`);
-      const targets = await response.json();
+      const targets = await fetchWebViewTargets(port);
+      if (!Array.isArray(targets)) throw new Error("WebView2 returned an unexpected target list");
       const target = targets.find((entry) =>
         entry.type === "page"
         && /^https?:\/\/tauri\.localhost(?:\/|$)/.test(entry.url)
@@ -120,7 +158,7 @@ async function findWebViewTarget(port, child) {
         return target;
       }
     } catch (error) {
-      lastError = error instanceof Error ? error.message : "unknown WebView2 startup error";
+      lastError = describeError(error);
     }
     await new Promise((resolvePromise) => setTimeout(resolvePromise, 250));
   }
