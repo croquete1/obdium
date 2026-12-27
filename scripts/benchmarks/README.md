@@ -121,3 +121,29 @@ Reproducibility identifiers: release Slint executable SHA-256 `42e49df81c0dbb890
 Start the loopback-only browser harness with `node scripts/benchmarks/serve-live-chart-browser.mjs`, then open `http://127.0.0.1:4173/?benchmark=1` in Edge or Chrome. It injects a test-only Tauri stub and logs one `OBDIUM_CHART_BENCHMARK` JSON result after five measured cycles, followed by the separate capacity check. It sends no adapter commands and does not connect to a vehicle.
 
 Run the Slint release probe with `cargo run --manifest-path experiments/slint-preview/Cargo.toml --release --locked -- --chart-benchmark`. It opens the native preview, renders the same trace, verifies the visible pixel output changes, prints one JSON result and exits. Snapshot time covers the full window and remains distinct from display presentation.
+
+### Hosted Tauri/WebView2 chart probe
+
+The manual `CI` workflow dispatch with `windows_startup=true` also runs
+`scripts/benchmarks/tauri-live-chart.mjs`. It requires the preceding startup
+probe's fresh GitHub-hosted Windows profile and verifies the packaged release
+executables and trace hashes. It starts Tauri with a loopback-only WebView2
+debugging port, confirms that autoconnect is off and the UI is disconnected,
+then emits only synthetic `update-graphs` events. It uses the production
+`features.js`, Tauri event API, one-second sampling interval and Chart.js
+Canvas2D renderer. It never requests adapter connection or diagnostic commands.
+
+The probe checks each displayed value and elapsed-time label, the 60-point
+retained window, and changed canvas pixels. It reports Chart.js update cost,
+event-to-update latency and event-to-canvas-read latency separately. It also
+runs the Slint chart probe on the same hosted runner and records executable
+hashes, viewport sizes and fixture hashes. A resolution mismatch fails the
+comparison. Canvas reads and Slint snapshots measure app surfaces; neither is
+a desktop-compositor presentation timestamp. The report therefore keeps that
+limit explicit and does not generalize one hosted machine's results. The
+production Tauri graph event has no ECU identity field, so this single-source
+fixture does not establish multi-ECU parity. F22.08 remains partial until the
+other presentation and data-parity gaps are addressed.
+
+Do not run this probe on a personal host. It intentionally runs only from the
+manual workflow on a disposable GitHub-hosted Windows runner.

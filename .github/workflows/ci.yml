@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       windows_startup:
-        description: Measure Windows startup of Slint and Tauri with a disposable profile
+        description: Measure Slint and Tauri startup and chart surfaces with a disposable profile
         type: boolean
         default: false
 
@@ -147,6 +147,24 @@ jobs:
         working-directory: .
         shell: pwsh
         run: ./scripts/benchmarks/slint_startup_windows.ps1
+      - name: Set up Node.js for the hosted chart probe
+        if: github.event_name == 'workflow_dispatch' && inputs.windows_startup && runner.os == 'Windows'
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+      - name: Compare packaged Tauri and Slint chart surfaces
+        if: github.event_name == 'workflow_dispatch' && inputs.windows_startup && runner.os == 'Windows'
+        timeout-minutes: 10
+        working-directory: .
+        run: node scripts/benchmarks/tauri-live-chart.mjs
+      - name: Upload hosted chart comparison
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.windows_startup && runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tauri-webview2-slint-chart-${{ github.sha }}
+          path: ${{ runner.temp }}/tauri-live-chart.json
+          if-no-files-found: warn
+          retention-days: 30
       - name: Check tracked changes
         id: tracked_output
         if: ${{ !cancelled() && steps.metadata.outcome == 'success' }}

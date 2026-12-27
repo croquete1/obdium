@@ -479,7 +479,7 @@ pub(super) fn benchmark() -> Result<(), Box<dyn std::error::Error>> {
     super::imported_connection::configure(&ui);
     apply_ui_language(&ui, UiLanguage::English)?;
     ui.invoke_prepare_visual_evidence(1, 2, false, false, true);
-    ui.window().set_size(LogicalSize::new(960.0, 540.0));
+    ui.window().set_size(LogicalSize::new(1200.0, 700.0));
     ui.show()?;
     ui.invoke_show_live_chart_evidence();
 
