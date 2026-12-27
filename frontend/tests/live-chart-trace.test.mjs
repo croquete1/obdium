@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
+  isDisconnectedBenchmarkUi,
   isDisconnectedBenchmarkProfile,
   parseWebViewDebugPort,
 } from "../../scripts/benchmarks/tauri-live-chart.mjs";
@@ -19,12 +20,29 @@ test("hosted WebView2 debug port accepts only a bounded numeric loopback port", 
   assert.throws(() => parseWebViewDebugPort("55554;whoami"));
 });
 
-test("chart benchmark accepts the disconnected default and rejects active or auto-connect profiles", () => {
-  assert.equal(isDisconnectedBenchmarkProfile(undefined, null), true);
+test("chart benchmark requires an observed disconnected non-autoconnecting profile", () => {
+  assert.equal(isDisconnectedBenchmarkProfile(undefined, null), false);
+  assert.equal(isDisconnectedBenchmarkProfile(null, null), false);
   assert.equal(isDisconnectedBenchmarkProfile(false, '{"autoConnect":false}'), true);
   assert.equal(isDisconnectedBenchmarkProfile(true, null), false);
   assert.equal(isDisconnectedBenchmarkProfile(false, '{"autoConnect":true}'), false);
   assert.equal(isDisconnectedBenchmarkProfile(false, "not-json"), false);
+});
+
+test("chart benchmark waits for the packaged production UI's confirmed disconnected state", () => {
+  const state = {
+    ready: "complete",
+    title: "OBDII Dashboard",
+    connected: false,
+    settings: null,
+    connectionLabel: "ELM327 NOT CONNECTED",
+    connectionDetails: "NO CONNECTION ESTABLISHED",
+  };
+  assert.equal(isDisconnectedBenchmarkUi(state), true);
+  assert.equal(isDisconnectedBenchmarkUi({ ...state, connected: undefined }), false);
+  assert.equal(isDisconnectedBenchmarkUi({ ...state, connected: true }), false);
+  assert.equal(isDisconnectedBenchmarkUi({ ...state, title: "OBDium" }), false);
+  assert.equal(isDisconnectedBenchmarkUi({ ...state, connectionDetails: "" }), false);
 });
 
 const parityTrace = await readFile(

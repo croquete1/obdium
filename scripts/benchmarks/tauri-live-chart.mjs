@@ -3,6 +3,7 @@ import { spawn, execFileSync } from "node:child_process";
 import { createReadStream } from "node:fs";
 import { get as httpGet } from "node:http";
 import { readFile, lstat, realpath, writeFile } from "node:fs/promises";
+import { performance } from "node:perf_hooks";
 import { cpus, arch, release } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,6 +15,11 @@ import {
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const REPOSITORY_ROOT = resolve(SCRIPT_DIR, "../..");
 const EXPECTED_PROFILE_HASH = "8e9914897c888543426033276fd560038e71fa64db4623509dad5725907b4bae";
+const EXPECTED_TAURI_DOCUMENT_TITLE = "OBDII Dashboard";
+const EXPECTED_DISCONNECTED_LABEL = "ELM327 NOT CONNECTED";
+const EXPECTED_DISCONNECTED_DETAILS = "NO CONNECTION ESTABLISHED";
+const DISCONNECTED_UI_TIMEOUT_MS = 15_000;
+const DISCONNECTED_UI_POLL_INTERVAL_MS = 100;
 const TRACE_FILES = {
   parity: "scripts/benchmarks/fixtures/live-chart-parity.csv",
   capacity: "scripts/benchmarks/fixtures/live-chart-capacity.csv",
@@ -31,7 +37,7 @@ export function parseWebViewDebugPort(value) {
 }
 
 export function isDisconnectedBenchmarkProfile(connected, settingsText) {
-  if (connected) return false;
+  if (connected !== false) return false;
   if (settingsText !== null && typeof settingsText !== "string") return false;
   let settings;
   try {
@@ -40,6 +46,15 @@ export function isDisconnectedBenchmarkProfile(connected, settingsText) {
     return false;
   }
   return !settings?.autoConnect;
+}
+
+export function isDisconnectedBenchmarkUi(state) {
+  return state !== null && typeof state === "object"
+    && state.ready === "complete"
+    && state.title === EXPECTED_TAURI_DOCUMENT_TITLE
+    && state.connectionLabel === EXPECTED_DISCONNECTED_LABEL
+    && state.connectionDetails === EXPECTED_DISCONNECTED_DETAILS
+    && isDisconnectedBenchmarkProfile(state.connected, state.settings);
 }
 
 function requireHostedWindowsDispatch() {
@@ -252,6 +267,26 @@ async function evaluate(cdp, expression, timeoutMs = 10_000) {
   return response.result.value;
 }
 
+async function waitForDisconnectedTauriUi(cdp) {
+  const deadline = performance.now() + DISCONNECTED_UI_TIMEOUT_MS;
+  let state;
+  while (performance.now() < deadline) {
+    const remaining = deadline - performance.now();
+    state = await evaluate(cdp, `({
+      ready: document.readyState,
+      title: document.title,
+      connected: window.connected,
+      settings: localStorage.getItem("userSettings"),
+      connectionLabel: document.getElementById("connection-label")?.textContent?.trim() ?? null,
+      connectionDetails: document.getElementById("connection-details")?.textContent?.trim() ?? null,
+    })`, Math.min(2_000, remaining));
+    if (isDisconnectedBenchmarkUi(state)) return state;
+    const delay = Math.min(DISCONNECTED_UI_POLL_INTERVAL_MS, deadline - performance.now());
+    if (delay > 0) await new Promise((resolvePromise) => setTimeout(resolvePromise, delay));
+  }
+  throw new Error(`Packaged Tauri window did not reach a confirmed disconnected production UI (${JSON.stringify(state)})`);
+}
+
 function buildPageProgram(parityTrace, capacityTrace) {
   return `(async () => {
     const parityTrace = ${JSON.stringify(parityTrace)};
@@ -260,7 +295,7 @@ function buildPageProgram(parityTrace, capacityTrace) {
     let settings = {};
     try { settings = settingsText === null ? {} : JSON.parse(settingsText); }
     catch { throw new Error("Stored Tauri benchmark settings are invalid"); }
-    if (settings?.autoConnect || window.connected) {
+    if (settings?.autoConnect || window.connected !== false) {
       throw new Error("Benchmark requires a disconnected, non-autoconnecting profile");
     }
     if (!window.__TAURI__?.event?.emit || typeof Chart !== "function") {
@@ -605,11 +640,7 @@ async function main() {
     cdp = await connectToTarget(target);
     await cdp.call("Runtime.enable");
     await cdp.call("Page.enable");
-    const ready = await evaluate(cdp, `({ ready: document.readyState, title: document.title, connected: window.connected, settings: localStorage.getItem("userSettings") })`);
-    if (ready.ready !== "complete" || ready.title !== "OBDium"
-      || !isDisconnectedBenchmarkProfile(ready.connected, ready.settings)) {
-      throw new Error(`Packaged Tauri window did not reach a disconnected production UI (ready=${ready.ready}, title=${ready.title}, connected=${JSON.stringify(ready.connected)})`);
-    }
+    await waitForDisconnectedTauriUi(cdp);
     const pageResult = await evaluate(cdp, buildPageProgram(parityTrace, capacityTrace), 210_000);
     if (pageResult.measuredUpdates !== 45 || pageResult.capacityTraceRows !== 61
       || pageResult.retainedCapacity !== 60 || pageResult.exactDisplayedTail !== true) {
