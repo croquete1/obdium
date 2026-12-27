@@ -131,8 +131,16 @@ de distribuição e os hashes das sequências. Inicia o Tauri com uma porta de
 depuração WebView2 limitada ao endereço local, confirma que a ligação automática
 está desligada e que a interface está desconectada, e emite apenas eventos
 sintéticos `update-graphs`. Usa `features.js`, a API de eventos Tauri, o
-intervalo de amostragem de um segundo e o motor Canvas2D do Chart.js. Não
-solicita ligação de adaptador nem comandos de diagnóstico.
+intervalo de amostragem de um segundo e o motor Canvas2D do Chart.js. O
+invólucro instala um valor temporário de política WebView2 por utilizador,
+restrito ao identificador desta aplicação, porque os [agentes Windows do
+GitHub correm como administradores com o UAC desativado](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
+e o [WebView2 ignora opções de browser definidas no ambiente para processos
+elevados](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/webview-features-flags).
+A depuração fica
+limitada ao endereço local e o valor é removido no fim. Se a prova falhar, é
+carregado um relatório JSON limitado. Não solicita ligação de adaptador nem
+comandos de diagnóstico.
 
 A prova verifica cada valor e etiqueta de tempo apresentados, a janela retida
 de 60 pontos e a alteração dos píxeis do canvas. Regista separadamente o custo

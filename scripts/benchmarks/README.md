@@ -131,7 +131,14 @@ executables and trace hashes. It starts Tauri with a loopback-only WebView2
 debugging port, confirms that autoconnect is off and the UI is disconnected,
 then emits only synthetic `update-graphs` events. It uses the production
 `features.js`, Tauri event API, one-second sampling interval and Chart.js
-Canvas2D renderer. It never requests adapter connection or diagnostic commands.
+Canvas2D renderer. The wrapper installs a temporary per-user WebView2 policy
+value for this app ID because [GitHub-hosted Windows jobs run as administrators
+with UAC disabled](https://docs.github.com/en/actions/reference/runners/github-hosted-runners),
+and [elevated WebView2 hosts ignore browser flags set through the local
+environment](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/webview-features-flags).
+The value binds debugging to loopback and is removed on exit. A bounded failure
+JSON is uploaded when the probe cannot finish. It never requests adapter
+connection or diagnostic commands.
 
 The probe checks each displayed value and elapsed-time label, the 60-point
 retained window, and changed canvas pixels. It reports Chart.js update cost,
