@@ -104,8 +104,7 @@ impl PidState {
             );
             self.interval_samples[self.next_interval_sample] = interval_ms;
             self.next_interval_sample = (self.next_interval_sample + 1) % METRIC_SAMPLE_WINDOW;
-            self.interval_sample_count =
-                (self.interval_sample_count + 1).min(METRIC_SAMPLE_WINDOW);
+            self.interval_sample_count = (self.interval_sample_count + 1).min(METRIC_SAMPLE_WINDOW);
         }
         self.last_started_at = Some(observation.started_at);
 
