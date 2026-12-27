@@ -4,6 +4,7 @@
 
 ## Slint records
 
+- [F22.08 — Partial live chart measurements (2026-12-27)](2026-12-27-slint-chart-benchmark.en.md)
 - [F22 — Slint integration and open acceptance criteria](2026-12-25-slint-integration.md)
 
 - [Accessible Slint landmarks — started 2026-12-02, updated 2026-12-03](2026-12-02-slint-accessibility-landmarks.en.md)

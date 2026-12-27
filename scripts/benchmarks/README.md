@@ -2,7 +2,7 @@
 
 [Português (Portugal)](README.pt-PT.md) · [#416](https://github.com/croquete1/obdium/issues/416) · [ADR-001](../../docs/decisions/ADR-001-slint-migration.md)
 
-On Linux on 26 December 2026, with vPIC already installed, median time to open Settings was 164 ms for Slint and 1,177 ms for Tauri. These results apply to this virtual environment with a private X11 display, no network and no adapters. The [Windows comparison](#windows) used a different runner. Chart refresh measurements with identical samples remain open.
+On Linux on 26 December 2026, with vPIC already installed, median time to open Settings was 164 ms for Slint and 1,177 ms for Tauri. These results apply to this virtual environment with a private X11 display, no network and no adapters. The [Windows comparison](#windows) used a different runner. The [live-chart probe](#live-chart-probes-partial) now checks the same trace and 60-position retention in both implementations. Equivalent visible latency and native Tauri hosting remain open.
 
 ## Linux results
 
@@ -96,3 +96,28 @@ SHA-256 digests of the binaries measured at [babfde80](https://github.com/croque
 
 - Slint `f6dc26932a8e5e428698dbcb81906dbe36962fc3b3a459eaf48842808217dcd8`
 - Tauri `9e5478c2eeffe3ab289473f69c1d91672d7214dd254a32c60a0e714bc6c1a286`
+
+## Live chart probes (partial)
+
+Issue [#462](https://github.com/croquete1/obdium/issues/462) remains open while equivalent visible latency and native Tauri hosting are unproven.
+
+Both probes use [the same nine-row synthetic trace](fixtures/live-chart-parity.csv): seven RPM observations, one valid zero and two no-data gaps from one ECU. Each performs one warmup cycle and five measured cycles (45 updates). The browser verifies exact displayed values, time labels and gaps. Slint verifies exact history values, timestamps and gaps, then checks the native UI model, plot commands and axis ticks against the same trace; the Slint chart does not display per-sample time labels. A separate [61-row capacity trace](fixtures/live-chart-capacity.csv) includes a valid zero and verifies that each path retains exactly the latest 60 values and labels after the oldest row is dropped.
+
+| Probe | Measurement | Median (ms) | p95 (ms) |
+| --- | --- | ---: | ---: |
+| Chart.js Canvas2D | Synchronous `Chart.update()` | 1.7 (1.5–1.9) | 2.5 (2.2–2.7) |
+| Slint software renderer | History and UI-model update | 0.0429 (0.0389–0.0446) | 0.0732 (0.0656–0.0775) |
+| Slint software renderer | Whole-window `take_snapshot()` | 12.2963 (11.9289–13.3301) | 13.7796 (13.3235–14.6515) |
+| Slint software renderer | Update plus whole-window snapshot | 12.3552 (11.9661–13.3606) | 13.8309 (13.3632–14.7130) |
+
+Each value is the median across repeated runs; the range in parentheses is the minimum and maximum of those run-level medians or p95s. Slint used six native launches and the browser used four page launches. Each timed run measured 45 updates after one warmup cycle. The browser harness captures and deterministically calls the production `trackGraph` interval callback for each synthetic event; it measures synchronous `Chart.update()` and excludes timer scheduling. This removed an intermittent browser automation timeout while keeping the production listener, sampler and chart update path. Browser results by launch were 1.9/2.7 ms, 1.6/2.2 ms, 1.8/2.4 ms and 1.5/2.6 ms (median/p95). In addition, both paths checked 61 inputs and the exact 60-row retained window outside the timed series. The capacity trace includes a valid zero, and both paths preserve it as observed input before the window drops the oldest row. Slint update timing covers `LiveHistory`, chart derivation, native trend conversion and the Slint model setter; exact trace assertions run outside the timed interval. Canvas pixels were read before and after both traces (four reads per page), outside the timed intervals, to verify that each path visibly changed the chart. Chrome may emit a nonfatal Canvas2D advisory about diagnostic reads; the harness leaves production context options unchanged. The Windows 11 Pro x86-64 runs used Rust 1.100.0 on an Intel Core Ultra 9 185H. Chrome 159 used a 1,440 × 810 CSS-pixel viewport at device scale factor 1 and a 518 × 260 backing canvas. The Slint window snapshot covered 1,440 × 810 physical pixels at scale factor 1.5. The browser page uses the actual frontend and Chart.js; a local Tauri IPC stub supplies synthetic events. Slint uses `LiveHistory`, `observed_live_chart`, the production native trend model and the software renderer.
+
+These values are separate observations, not a head-to-head performance comparison. The measured areas and rendering boundaries differ. `take_snapshot()` does not measure compositor presentation. The browser probe does not run inside a packaged Tauri/WebView2 host. The capacity checks establish exact data retention and visible Slint output, not presentation latency. No general performance claim follows from these numbers.
+
+Reproducibility identifiers: release Slint executable SHA-256 `42e49df81c0dbb89068ae1437ec809dc230e176597fa7c6935e67ea851699bba`; nine-row trace `4666769e089dbab59fe5cb5c88b46c485d658c756f224566b3d0a74b69ca45c8`; 61-row capacity trace `d5b2ffd8a84a0a7d82f31dcdd19578f4dbd2d2c1a2e2f0845b7ca6f8010cbc39`; production frontend `features.js` `2bef3334b2e315cb832a11764010dfdcdfad3775ac7130a7c3798ed0a796e413`; browser harness `live-chart-browser.mjs` `ebff36cdf75443e528c9816de9cdb2fdda08cbcfa5dc777285df2591772396ca`.
+
+### Reproduce the local probes
+
+Start the loopback-only browser harness with `node scripts/benchmarks/serve-live-chart-browser.mjs`, then open `http://127.0.0.1:4173/?benchmark=1` in Edge or Chrome. It injects a test-only Tauri stub and logs one `OBDIUM_CHART_BENCHMARK` JSON result after five measured cycles, followed by the separate capacity check. It sends no adapter commands and does not connect to a vehicle.
+
+Run the Slint release probe with `cargo run --manifest-path experiments/slint-preview/Cargo.toml --release --locked -- --chart-benchmark`. It opens the native preview, renders the same trace, verifies the visible pixel output changes, prints one JSON result and exits. Snapshot time covers the full window and remains distinct from display presentation.
