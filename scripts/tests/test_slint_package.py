@@ -1,4 +1,5 @@
 """Regression tests for the native installation fixtures."""
+import json
 from pathlib import Path
 import struct
 import sys
@@ -36,6 +37,20 @@ class PackageTests(unittest.TestCase):
             path.write_bytes(b"fixture")
         self.files = package.inventory(self.root, self.binary)
 
+    def test_slint_keeps_the_tauri_user_data_identifier(self):
+        legacy_config = json.loads(
+            (package.ROOT / "backend/tauri.conf.json").read_text(encoding="utf-8")
+        )
+        rust_paths = (package.ROOT / "backend/core/src/runtime_paths.rs").read_text(
+            encoding="utf-8"
+        )
+        self.assertEqual(package.APP_IDENTIFIER, legacy_config["identifier"])
+        self.assertIn(
+            f'const APPLICATION_ID: &str = "{legacy_config["identifier"]}";',
+            rust_paths,
+        )
+        self.assertIn('const REQUESTS_LOG: &str = "requests.json";', rust_paths)
+
     def test_windows_package_requires_the_gui_pe_subsystem(self):
         image = self.root / "valid.exe"
         write_pe(image, 2)
@@ -72,7 +87,7 @@ class PackageTests(unittest.TestCase):
         for key in ("APPDATA", "HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME"):
             self.assertTrue(Path(env[key]).is_relative_to(self.root.resolve()))
         config = Path(env["XDG_CONFIG_HOME"]) / "obdium"
-        data = Path(env["XDG_DATA_HOME"]) / "com.obdium.app"
+        data = Path(env["XDG_DATA_HOME"]) / package.APP_IDENTIFIER
         self.assertNotEqual((config / "preferences.json").read_bytes(),
                             (config / "preferences.json.bak").read_bytes())
         for path in (config / "preferences.json", config / "preferences.json.bak",

@@ -13,6 +13,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 NAME = "obdium-slint-preview"
+APP_IDENTIFIER = "com.obdium.app"
 DATA = ("code-descriptions.sqlite", "model-pids.sqlite", "requests.json", "vpic.sqlite.xz")
 
 
@@ -208,7 +209,7 @@ class UpgradeProfile:
             config / "preferences.json.bak": _legacy_preferences(False),
             config / "display-units.json": {"format": "obdium-display-units", "version": 1,
                                             "units": {"speed": "metric", "temperature": "metric"}},
-            data / "com.obdium.app/requests.json": [
+            data / APP_IDENTIFIER / "requests.json": [
                 {"request": "010D", "request_type": "PIDCommand", "response": "41 0D 2A"},
                 {"request": "010C", "request_type": "PIDCommand", "response": ""},
             ],
