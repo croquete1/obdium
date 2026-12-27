@@ -1961,11 +1961,11 @@ msgstr "Os valores não são apresentados. Não há nova tentativa automática."
 msgid "{}: the 0101 count is missing or does not match 03. No codes displayed. Run a new probe."
 msgstr "{}: falta a contagem de 0101 ou esta não corresponde a 03. Os códigos não são apresentados. Faça uma nova sondagem."
 
-msgid "03 first checks the count with 0101, then reads confirmed codes. No automatic retry."
-msgstr "03 consulta primeiro a contagem com 0101 e depois lê os códigos confirmados. Não há nova tentativa automática."
+msgid "03 reads confirmed codes directly. No automatic retry."
+msgstr "03 lê diretamente os códigos confirmados. Não há nova tentativa automática."
 
-msgid "03 requires a probe reporting support for PID 01."
-msgstr "03 requer uma sondagem que confirme o suporte do PID 01."
+msgid "Run a new probe before reading confirmed codes."
+msgstr "Faça uma nova sondagem antes de ler os códigos confirmados."
 
 msgid "07 reads pending codes. 0A requires CAN."
 msgstr "07 lê os códigos pendentes. 0A requer CAN."

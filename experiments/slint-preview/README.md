@@ -149,22 +149,18 @@ Slow adapters may time out. See the historical
 and [tables G1–G2](https://www.autonerdz.com/yabbfiles/Attachments/1979v3.pdf#page=212).
 
 For these five protocols, the DTC button and the console route only
-explicit 03 and 07 requests. Confirmed codes require PID 01 support.
-The window describes the sequence before submission. Each explicit 03
-requests a fresh 0101 count per ECU, checks AT DPN, then requests 03 and
-checks AT DPN again. A missing count, a source change, a count mismatch,
-cancellation or an expired worker deadline stops the sequence. A mismatch
-requires a new manual probe and read. There is no automatic retry.
-Pending codes use 07 without borrowing the confirmed count. Service 0A
+explicit 03 and 07 requests. Both require a fresh capability
+probe with an ECU source. Neither requires readiness support. The adapter
+checks AT DPN after the response. There is no automatic retry.
+Service 0A
 remains unavailable on non-CAN selections.
 
 Each seven-byte application message carries the service and three code
 slots. Messages from the same ECU can be interleaved with peer messages.
 Only trailing empty slots are accepted. Duplicate codes from the same
 source, extra messages after padding, invalid checksums and more than
-127 codes per ECU fail closed. For pending codes, 127 is an application
-resource limit. Without a pending count the result describes observed
-messages only. A silent ECU never supplies an invented zero. Negative
+127 codes per ECU fail closed. The 127-code limit applies to both
+services. Results describe observed messages only. A silent ECU never supplies an invented zero. Negative
 responses withhold the live batch. On CAN and non-CAN selections all
 peers are validated before reporting negative responses. The display
 identifies the positive sources and each source that returned an NRC.
