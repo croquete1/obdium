@@ -23,3 +23,17 @@ The labels were checked against the Texas Commission on Environmental Quality (T
 ## Limits
 
 Hosted Windows/Linux checks for the final PR revision are pending. The catalogue's full provenance and redistribution rights, technical translation review and vehicle-specific applicability remain open under #358. No adapter or vehicle was used. This is not a production cutover; Tauri remains operational and F22.09 remains incomplete.
+
+## Update — P0420/P0430 (2026-12-27)
+
+After #472 merged, `main` also received the 34 secondary-air notes from #476 at `64de87f9f9fcb2d46d563da157b19a28df9f03e0`. This revision keeps the existing coverage and clarifies only the P0420/P0430 note: catalyst-system efficiency is below threshold for the indicated bank, without assigning a cause or confirming a failed catalyst. The generic English catalogue description remains visible. Table IV-5 in the [June 2024 TCEQ report](https://www.tceq.texas.gov/downloads/air-quality/mobile-source/2024-im-program-eval.pdf#page=50) identifies P0420/P0430 by bank and distributes repairs across several categories; it does not support a vehicle-specific conclusion.
+
+- `cargo test --manifest-path experiments/slint-preview/Cargo.toml --locked --features test-support` — 216 tests passed.
+- `cargo clippy --manifest-path experiments/slint-preview/Cargo.toml --all-targets --locked --features test-support -- -D warnings` — passed.
+- `cargo fmt --manifest-path experiments/slint-preview/Cargo.toml --all -- --check` — passed.
+- `cargo build --manifest-path experiments/slint-preview/Cargo.toml --release --locked` — passed.
+- `python -B -m unittest discover -s scripts/tests -p test_slint_package.py` — 24 passed.
+- `obdium-slint-preview.exe --smoke-test` — passed with synthetic transport and no physical connection.
+- `python -B scripts/check_house_rules.py` and `git diff --check` — passed.
+
+Independent technical editorial review, full catalogue provenance/licensing, and vehicle applicability remain open under #358. No adapter, vehicle, or OBD commands were used; F22.09 remains incomplete.
