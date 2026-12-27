@@ -4728,3 +4728,23 @@ export component PreviewWindow inherits Window {
         }
     }
 }
+
+// Dedicated benchmark surface: the production chart component at the exact
+// physical dimensions of the Tauri Chart.js canvas.
+export component ChartBenchmarkSurface inherits Window {
+    background: WorkbenchTheme.plot;
+    in property <length> chart-height: 144px;
+    in property <string> commands;
+    in property <string> tick-top;
+    in property <string> tick-middle;
+    in property <string> tick-bottom;
+
+    WorkbenchChart {
+        width: 100%;
+        explicit-height: root.chart-height;
+        commands: root.commands;
+        tick-top: root.tick-top;
+        tick-middle: root.tick-middle;
+        tick-bottom: root.tick-bottom;
+    }
+}

@@ -225,6 +225,7 @@ jobs:
           fi
           printf 'Running %s frontend regression files\n' "${#tests[@]}"
           node --test "${tests[@]}"
+          node --test scripts/benchmarks/tauri-live-chart.test.mjs
 
   frontend-windows-integrity:
     name: Frontend asset integrity / Windows

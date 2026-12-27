@@ -20,6 +20,8 @@ const EXPECTED_DISCONNECTED_LABEL = "ELM327 NOT CONNECTED";
 const EXPECTED_DISCONNECTED_DETAILS = "NO CONNECTION ESTABLISHED";
 const DISCONNECTED_UI_TIMEOUT_MS = 15_000;
 const DISCONNECTED_UI_POLL_INTERVAL_MS = 100;
+const MIN_CHART_SURFACE_PIXELS = 144;
+const MAX_CHART_SURFACE_PIXELS = 2048;
 const TRACE_FILES = {
   parity: "scripts/benchmarks/fixtures/live-chart-parity.csv",
   capacity: "scripts/benchmarks/fixtures/live-chart-capacity.csv",
@@ -55,6 +57,27 @@ export function isDisconnectedBenchmarkUi(state) {
     && state.connectionLabel === EXPECTED_DISCONNECTED_LABEL
     && state.connectionDetails === EXPECTED_DISCONNECTED_DETAILS
     && isDisconnectedBenchmarkProfile(state.connected, state.settings);
+}
+
+export function parseCanvasSurfacePixels(canvas) {
+  if (canvas === null || typeof canvas !== "object") {
+    throw new Error("Tauri chart benchmark returned no canvas dimensions");
+  }
+  const { pixelWidth, pixelHeight } = canvas;
+  if (![pixelWidth, pixelHeight].every((dimension) => Number.isSafeInteger(dimension)
+    && dimension >= MIN_CHART_SURFACE_PIXELS
+    && dimension <= MAX_CHART_SURFACE_PIXELS)) {
+    throw new Error("Tauri chart canvas dimensions are outside the permitted range");
+  }
+  return { width: pixelWidth, height: pixelHeight };
+}
+
+export function sameChartSurfacePixels(canvas, slintPixels) {
+  const target = parseCanvasSurfacePixels(canvas);
+  return Array.isArray(slintPixels)
+    && slintPixels.length === 2
+    && slintPixels[0] === target.width
+    && slintPixels[1] === target.height;
 }
 
 function requireHostedWindowsDispatch() {
@@ -543,13 +566,17 @@ async function stopChild(child, requestGracefulClose) {
   }
 }
 
-async function runSlint(executable) {
-  const child = spawn(executable, ["--chart-benchmark"], {
-    cwd: process.env.RUNNER_TEMP,
-    env: safeApplicationEnvironment(),
-    stdio: ["ignore", "pipe", "pipe"],
-    windowsHide: false,
-  });
+async function runSlint(executable, canvasPixels) {
+  const child = spawn(
+    executable,
+    ["--chart-benchmark", String(canvasPixels.width), String(canvasPixels.height)],
+    {
+      cwd: process.env.RUNNER_TEMP,
+      env: safeApplicationEnvironment(),
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: false,
+    },
+  );
   const stdout = [];
   const stderr = [];
   let bytes = 0;
@@ -663,15 +690,18 @@ async function main() {
     }
   }
 
-  const slintResult = await runSlint(slintExecutable);
+  const canvasPixels = parseCanvasSurfacePixels(tauriResult.canvas);
+  const slintResult = await runSlint(slintExecutable, canvasPixels);
   if (slintResult.measuredUpdates !== 45
     || slintResult.capacityVerification?.inputRows !== 61
     || slintResult.capacityVerification?.retainedRows !== 60
     || slintResult.distinctRenderedPixelDigests < 2) {
     throw new Error("Slint chart benchmark postconditions failed");
   }
-  const sameSurfaceResolution = tauriResult.viewport.physicalWidth === slintResult.windowPixels[0]
-    && tauriResult.viewport.physicalHeight === slintResult.windowPixels[1];
+  const sameSurfaceResolution = sameChartSurfacePixels(
+    tauriResult.canvas,
+    slintResult.canvasSurfacePixels,
+  );
   const report = {
     head,
     host: {
@@ -695,7 +725,8 @@ async function main() {
     limitations: [
       "No desktop-compositor or physical-display presentation timestamp is claimed.",
       "Tauri event-to-canvas latency includes the production one-second graph sampling interval.",
-      "Chart.js canvas and Slint full-window snapshot are different rendered areas.",
+      "The chart-only Slint component matches the Chart.js canvas dimensions, but the software renderers are different.",
+      "The full-window Slint snapshot is reported separately from the chart-only surface.",
       "The production Tauri graph event has no ECU identity field; this fixture covers one CAN 7E8 source only.",
     ],
   };
@@ -703,7 +734,7 @@ async function main() {
   await writeFile(output, `${JSON.stringify(report, null, 2)}\n`, { flag: "wx" });
   process.stdout.write(`OBDIUM_TAURI_CHART ${JSON.stringify(report)}\n`);
   if (!sameSurfaceResolution) {
-    throw new Error("Tauri and Slint surface resolutions differ; comparison remains incomplete");
+    throw new Error("Tauri and Slint chart surfaces differ in physical dimensions; comparison remains incomplete");
   }
 }
 

@@ -120,7 +120,7 @@ Reproducibility identifiers: release Slint executable SHA-256 `42e49df81c0dbb890
 
 Start the loopback-only browser harness with `node scripts/benchmarks/serve-live-chart-browser.mjs`, then open `http://127.0.0.1:4173/?benchmark=1` in Edge or Chrome. It injects a test-only Tauri stub and logs one `OBDIUM_CHART_BENCHMARK` JSON result after five measured cycles, followed by the separate capacity check. It sends no adapter commands and does not connect to a vehicle.
 
-Run the Slint release probe with `cargo run --manifest-path experiments/slint-preview/Cargo.toml --release --locked -- --chart-benchmark`. It opens the native preview, renders the same trace, verifies the visible pixel output changes, prints one JSON result and exits. Snapshot time covers the full window and remains distinct from display presentation.
+Run the Slint release probe with `cargo run --manifest-path experiments/slint-preview/Cargo.toml --release --locked -- --chart-benchmark <canvas-width-px> <canvas-height-px>`. Supply the physical backing dimensions reported by the Tauri canvas, such as `359 206` for the recorded hosted run. The probe opens the native preview, renders the same trace through the production chart component, verifies both the whole-window and chart-only pixel output, prints one JSON result and exits. Snapshot time remains distinct from display presentation.
 
 ### Hosted Tauri/WebView2 chart probe
 
@@ -143,13 +143,18 @@ The probe checks each displayed value and elapsed-time label, the 60-point
 retained window, and changed canvas pixels. It reports Chart.js update cost,
 event-to-update latency and event-to-canvas-read latency separately. It also
 runs the Slint chart probe on the same hosted runner and records executable
-hashes, viewport sizes and fixture hashes. A resolution mismatch fails the
-comparison. Canvas reads and Slint snapshots measure app surfaces; neither is
-a desktop-compositor presentation timestamp. The report therefore keeps that
-limit explicit and does not generalize one hosted machine's results. The
-production Tauri graph event has no ECU identity field, so this single-source
-fixture does not establish multi-ECU parity. F22.08 remains partial until the
-other presentation and data-parity gaps are addressed.
+hashes, viewport sizes and fixture hashes. Slint renders the production
+`WorkbenchChart` component into a second window sized to the exact physical
+pixel dimensions of the Chart.js backing canvas, and reports that snapshot
+separately from the whole-window snapshot. The probe fails if the requested
+and captured chart-surface dimensions differ. Equal dimensions make the
+captured areas comparable by size, but do not make the software renderers
+equivalent. Canvas reads and Slint snapshots measure app surfaces; neither is
+a desktop-compositor presentation timestamp. The report keeps that limit
+explicit and does not generalize one hosted machine's results. The production
+Tauri graph event has no ECU identity field, so this single-source fixture
+does not establish multi-ECU parity. F22.08 remains partial until the other
+presentation and data-parity gaps are addressed.
 
 Do not run this probe on a personal host. It intentionally runs only from the
 manual workflow on a disposable GitHub-hosted Windows runner.

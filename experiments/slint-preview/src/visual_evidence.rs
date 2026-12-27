@@ -1,10 +1,10 @@
 //! Isolated, opt-in window capture: no runtime paths, services or vehicle access.
-use super::{apply_ui_language, PreviewWindow, UiLanguage};
+use super::{apply_ui_language, ChartBenchmarkSurface, PreviewWindow, UiLanguage};
 use obdium::live_data::{EcuLiveReading, LivePid, LiveRead};
 use obdium::live_history::LiveHistory;
 use obdium::pid_support::EcuSource;
 use obdium::scalar::{Scalar, Unit, UnitPreferences};
-use slint::{ComponentHandle, LogicalSize, Model, ModelRc, Timer, VecModel};
+use slint::{ComponentHandle, LogicalSize, Model, ModelRc, PhysicalSize, Timer, VecModel};
 use std::cell::RefCell;
 use std::ffi::OsString;
 use std::io::{self, BufWriter, Write};
@@ -269,7 +269,6 @@ fn percentile_ms(samples: &[f64], percentile: f64) -> io::Result<f64> {
 fn pixel_digest(pixels: &[slint::Rgba8Pixel]) -> u64 {
     pixels
         .iter()
-        .step_by(1024)
         .fold(14_695_981_039_346_656_037, |hash, pixel| {
             [pixel.r, pixel.g, pixel.b, pixel.a]
                 .into_iter()
@@ -279,7 +278,11 @@ fn pixel_digest(pixels: &[slint::Rgba8Pixel]) -> u64 {
         })
 }
 
-fn benchmark_live_chart(ui: &PreviewWindow) -> io::Result<()> {
+fn benchmark_live_chart(
+    ui: &PreviewWindow,
+    chart_surface: &ChartBenchmarkSurface,
+    requested_canvas_pixels: PhysicalSize,
+) -> io::Result<()> {
     const WARMUP_CYCLES: usize = 1;
     const MEASURED_CYCLES: usize = 5;
 
@@ -287,8 +290,10 @@ fn benchmark_live_chart(ui: &PreviewWindow) -> io::Result<()> {
     let source = EcuSource::Can11(0x7E8);
     let mut updates_ms = Vec::with_capacity(MEASURED_CYCLES * trace.len());
     let mut snapshots_ms = Vec::with_capacity(MEASURED_CYCLES * trace.len());
+    let mut chart_surface_snapshots_ms = Vec::with_capacity(MEASURED_CYCLES * trace.len());
     let mut total_ms = Vec::with_capacity(MEASURED_CYCLES * trace.len());
     let mut visible_digests = std::collections::BTreeSet::new();
+    let mut chart_surface_digests = std::collections::BTreeSet::new();
 
     ui.set_live_chart_instruction_key(super::LiveChartInstructionKind::TrendAvailable);
     for cycle in 0..(WARMUP_CYCLES + MEASURED_CYCLES) {
@@ -376,6 +381,10 @@ fn benchmark_live_chart(ui: &PreviewWindow) -> io::Result<()> {
                     "Slint rendered plot differs from the shared trace",
                 ));
             }
+            chart_surface.set_commands(trend.commands.clone());
+            chart_surface.set_tick_top(trend.tick_top.clone());
+            chart_surface.set_tick_middle(trend.tick_middle.clone());
+            chart_surface.set_tick_bottom(trend.tick_bottom.clone());
 
             let Some(history_series) = history.series_for(LivePid::EngineSpeed).next() else {
                 return Err(io::Error::other("Missing synthetic ECU history"));
@@ -426,12 +435,30 @@ fn benchmark_live_chart(ui: &PreviewWindow) -> io::Result<()> {
                     "Slint snapshot does not match the visible window",
                 ));
             }
+            let chart_render_started = Instant::now();
+            let chart_pixels = chart_surface
+                .window()
+                .take_snapshot()
+                .map_err(|error| io::Error::other(error.to_string()))?;
+            let chart_render_elapsed_ms = chart_render_started.elapsed().as_secs_f64() * 1000.0;
+            let chart_size = chart_surface.window().size();
+            if chart_size != requested_canvas_pixels
+                || chart_pixels.width() != requested_canvas_pixels.width
+                || chart_pixels.height() != requested_canvas_pixels.height
+                || chart_pixels.as_slice().is_empty()
+            {
+                return Err(io::Error::other(
+                    "Slint chart surface does not match the Tauri canvas dimensions",
+                ));
+            }
 
             if cycle >= WARMUP_CYCLES {
                 updates_ms.push(update_elapsed_ms);
                 snapshots_ms.push(render_elapsed_ms);
+                chart_surface_snapshots_ms.push(chart_render_elapsed_ms);
                 total_ms.push(update_elapsed_ms + render_elapsed_ms);
                 visible_digests.insert(pixel_digest(pixels.as_slice()));
+                chart_surface_digests.insert(pixel_digest(chart_pixels.as_slice()));
             }
         }
     }
@@ -442,14 +469,23 @@ fn benchmark_live_chart(ui: &PreviewWindow) -> io::Result<()> {
             "The live chart did not change rendered pixels",
         ));
     }
+    if chart_surface_digests.len() < 2 {
+        return Err(io::Error::other(
+            "The Slint chart surface did not change rendered pixels",
+        ));
+    }
 
     let size = ui.window().size();
+    let chart_size = chart_surface.window().size();
     let report = serde_json::json!({
         "renderer": "Slint software renderer via Window::take_snapshot; not compositor presentation",
         "platform": std::env::consts::OS,
         "architecture": std::env::consts::ARCH,
         "windowPixels": [size.width, size.height],
         "scaleFactor": ui.window().scale_factor(),
+        "canvasSurfacePixels": [chart_size.width, chart_size.height],
+        "chartSurfaceScaleFactor": chart_surface.window().scale_factor(),
+        "distinctChartSurfacePixelDigests": chart_surface_digests.len(),
         "traceRowsPerCycle": trace.len(),
         "warmupCycles": WARMUP_CYCLES,
         "measuredCycles": MEASURED_CYCLES,
@@ -464,6 +500,10 @@ fn benchmark_live_chart(ui: &PreviewWindow) -> io::Result<()> {
             "median": percentile_ms(&snapshots_ms, 0.5)?,
             "p95": percentile_ms(&snapshots_ms, 0.95)?
         },
+        "chartSurfaceSnapshotMs": {
+            "median": percentile_ms(&chart_surface_snapshots_ms, 0.5)?,
+            "p95": percentile_ms(&chart_surface_snapshots_ms, 0.95)?
+        },
         "updatePlusSnapshotMs": {
             "median": percentile_ms(&total_ms, 0.5)?,
             "p95": percentile_ms(&total_ms, 0.95)?
@@ -473,14 +513,53 @@ fn benchmark_live_chart(ui: &PreviewWindow) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn benchmark() -> Result<(), Box<dyn std::error::Error>> {
+fn parse_chart_surface_pixels(args: impl Iterator<Item = OsString>) -> io::Result<PhysicalSize> {
+    const MIN_DIMENSION: u32 = 144;
+    const MAX_DIMENSION: u32 = 2048;
+    let mut args = args;
+    let parse_dimension = |value: Option<OsString>| -> io::Result<u32> {
+        let value = value
+            .ok_or_else(|| io::Error::other("chart benchmark requires canvas width and height"))?;
+        let value = value
+            .to_str()
+            .ok_or_else(|| io::Error::other("chart benchmark dimensions must be UTF-8 integers"))?;
+        let dimension = value
+            .parse::<u32>()
+            .map_err(|_| io::Error::other("invalid chart benchmark canvas dimension"))?;
+        if !(MIN_DIMENSION..=MAX_DIMENSION).contains(&dimension) {
+            return Err(io::Error::other(
+                "chart benchmark canvas dimensions are outside the permitted range",
+            ));
+        }
+        Ok(dimension)
+    };
+    let width = parse_dimension(args.next())?;
+    let height = parse_dimension(args.next())?;
+    if args.next().is_some() {
+        return Err(io::Error::other("unexpected chart benchmark argument"));
+    }
+    Ok(PhysicalSize::new(width, height))
+}
+
+pub(super) fn benchmark(
+    args: impl Iterator<Item = OsString>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let canvas_pixels = parse_chart_surface_pixels(args)?;
     let ui = PreviewWindow::new()?;
+    let chart_surface = ChartBenchmarkSurface::new()?;
     super::configure_measurements(&ui);
     super::imported_connection::configure(&ui);
     apply_ui_language(&ui, UiLanguage::English)?;
     ui.invoke_prepare_visual_evidence(1, 2, false, false, true);
     ui.window().set_size(LogicalSize::new(1200.0, 700.0));
+    chart_surface.window().set_size(canvas_pixels);
     ui.show()?;
+    chart_surface.show()?;
+    let chart_scale_factor = chart_surface.window().scale_factor();
+    if !chart_scale_factor.is_finite() || chart_scale_factor <= 0.0 {
+        return Err(io::Error::other("Invalid Slint chart surface scale factor").into());
+    }
+    chart_surface.set_chart_height(canvas_pixels.height as f32 / chart_scale_factor);
     ui.invoke_show_live_chart_evidence();
 
     let result = Rc::new(RefCell::new(None));
@@ -490,7 +569,7 @@ pub(super) fn benchmark() -> Result<(), Box<dyn std::error::Error>> {
         let benchmark_result = weak
             .upgrade()
             .ok_or_else(|| io::Error::other("chart benchmark window was dropped"))
-            .and_then(|ui| benchmark_live_chart(&ui));
+            .and_then(|ui| benchmark_live_chart(&ui, &chart_surface, canvas_pixels));
         *completed.borrow_mut() = Some(benchmark_result);
         if let Err(error) = slint::quit_event_loop() {
             *completed.borrow_mut() = Some(Err(io::Error::other(error.to_string())));
@@ -498,6 +577,7 @@ pub(super) fn benchmark() -> Result<(), Box<dyn std::error::Error>> {
     });
     slint::run_event_loop()?;
     ui.hide()?;
+    chart_surface.hide()?;
     result
         .borrow_mut()
         .take()
@@ -873,4 +953,29 @@ pub(super) fn run(
         .ok_or_else(|| io::Error::other("visual evidence capture did not complete"))?;
     captured?;
     Ok(())
+}
+
+#[cfg(test)]
+mod chart_benchmark_size_tests {
+    use super::{parse_chart_surface_pixels, PhysicalSize};
+    use std::ffi::OsString;
+
+    fn parse(values: &[&str]) -> std::io::Result<PhysicalSize> {
+        parse_chart_surface_pixels(values.iter().map(OsString::from))
+    }
+
+    #[test]
+    fn accepts_bounded_physical_chart_dimensions() {
+        assert_eq!(parse(&["359", "206"]).unwrap(), PhysicalSize::new(359, 206));
+        assert!(parse(&["143", "206"]).is_err());
+        assert!(parse(&["4097", "206"]).is_err());
+    }
+
+    #[test]
+    fn rejects_missing_extra_and_malformed_chart_dimensions() {
+        assert!(parse(&[]).is_err());
+        assert!(parse(&["359"]).is_err());
+        assert!(parse(&["359", "206", "1"]).is_err());
+        assert!(parse(&["359px", "206"]).is_err());
+    }
 }

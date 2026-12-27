@@ -5948,10 +5948,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return visual_evidence::run(args);
     }
     if mode.as_ref().is_some_and(|arg| arg == "--chart-benchmark") {
-        if args.next().is_some() {
-            return Err(io::Error::other("unexpected chart benchmark argument").into());
-        }
-        return visual_evidence::benchmark();
+        return visual_evidence::benchmark(args);
     }
     let smoke = mode.is_some_and(|arg| arg == "--smoke-test");
     let verify_upgrade = smoke && args.next().is_some_and(|arg| arg == "--verify-upgrade");

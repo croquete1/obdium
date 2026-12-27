@@ -120,7 +120,7 @@ Identificadores de reprodução: SHA-256 do executável Slint de distribuição 
 
 Iniciar o ensaio do navegador, limitado ao endereço local, com `node scripts/benchmarks/serve-live-chart-browser.mjs` e abrir `http://127.0.0.1:4173/?benchmark=1` no Edge ou Chrome. A página injeta um stub Tauri exclusivo do ensaio e regista uma linha JSON `OBDIUM_CHART_BENCHMARK` após cinco ciclos medidos, seguida da verificação de capacidade separada. Não envia comandos ao adaptador nem liga a um veículo.
 
-Executar a prova Slint de distribuição com `cargo run --manifest-path experiments/slint-preview/Cargo.toml --release --locked -- --chart-benchmark`. A janela nativa abre, desenha a mesma sequência, confirma que os píxeis apresentados mudam, escreve um resultado JSON e termina. O tempo de `take_snapshot()` cobre a janela inteira e não representa a apresentação pelo ecrã.
+Executar a prova Slint de distribuição com `cargo run --manifest-path experiments/slint-preview/Cargo.toml --release --locked -- --chart-benchmark <largura-canvas-px> <altura-canvas-px>`. Indicar as dimensões físicas do canvas Tauri, por exemplo `359 206` para a execução alojada registada. A prova abre a interface nativa, desenha a mesma sequência no componente de gráfico de produção, confirma alterações de píxeis na janela inteira e no gráfico isolado, escreve um resultado JSON e termina. O tempo de `take_snapshot()` continua distinto da apresentação pelo ecrã.
 
 ### Prova gráfica Tauri/WebView2 alojada
 
@@ -145,15 +145,19 @@ A prova verifica cada valor e etiqueta de tempo apresentados, a janela retida
 de 60 pontos e a alteração dos píxeis do canvas. Regista separadamente o custo
 de atualização do Chart.js, a latência do evento à atualização e a latência do
 evento à leitura dos píxeis. Executa também a prova gráfica Slint no mesmo
-agente alojado e regista os hashes dos executáveis e das sequências, bem como as
-dimensões da área apresentada. Uma diferença de resolução invalida a
-comparação. A leitura do canvas e a captura Slint medem superfícies da
-aplicação; nenhuma mede o instante de apresentação pelo compositor do ambiente
-de trabalho. O relatório mantém explícito este limite e não generaliza os
-resultados de um único computador alojado. O evento gráfico do Tauri não tem
-campo de identidade da ECU; esta sequência de uma ECU não demonstra paridade
-multimódulo. F22.08 continua parcial até serem resolvidas as restantes lacunas
-de apresentação e dados.
+agente alojado e regista os hashes dos executáveis e das sequências. A prova
+Slint desenha o componente de produção `WorkbenchChart` numa segunda janela,
+com as mesmas dimensões físicas, em píxeis, do canvas Chart.js, e regista essa
+captura separadamente da janela inteira. A prova falha se as dimensões pedidas
+e capturadas do gráfico forem diferentes. A igualdade dimensional torna as
+áreas comparáveis quanto ao tamanho, mas não torna equivalentes os mecanismos
+de desenho por software. A leitura do canvas e a captura Slint medem
+superfícies da aplicação; nenhuma mede o instante de apresentação pelo
+compositor do ambiente de trabalho. O relatório mantém explícito este limite e
+não generaliza os resultados de um único computador alojado. O evento gráfico
+do Tauri não tem campo de identidade da ECU; esta sequência de uma ECU não
+demonstra paridade multimódulo. F22.08 continua parcial até serem resolvidas as
+restantes lacunas de apresentação e dados.
 
 Não executar esta prova num computador pessoal. Só corre a partir do workflow
 manual num agente Windows alojado e descartável do GitHub.
