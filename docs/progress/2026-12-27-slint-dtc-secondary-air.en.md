@@ -1,6 +1,6 @@
 # F04.02 / F22.05–06 — Secondary-air injection notes
 
-**Status:** IN_PROGRESS · issue [#358](https://github.com/croquete1/obdium/issues/358) · branch `batch/slint-dtc-secondary-air-2712` · base `8b74f15b1e9e0b27fce59f0dda945ebb54e63140`
+**Status:** IN_PROGRESS · [PR #476](https://github.com/croquete1/obdium/pull/476) draft · issue [#358](https://github.com/croquete1/obdium/issues/358) · branch `batch/slint-dtc-secondary-air-2712` · base `8b74f15b1e9e0b27fce59f0dda945ebb54e63140`
 
 ## Change
 
