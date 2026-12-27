@@ -5122,7 +5122,8 @@ fn observe_custom_pid_monitor(
         if session.phase() == DiagnosticSessionPhase::Disconnected
             && (monitor.is_running()
                 || monitor.entries().iter().any(|entry| {
-                    entry.status != custom_pid_monitor::EntryStatus::Disconnected
+                    (entry.status != custom_pid_monitor::EntryStatus::Disconnected
+                        && entry.status != custom_pid_monitor::EntryStatus::Waiting)
                         || entry.observed_at.is_some()
                         || !entry.rows.is_empty()
                 }))
