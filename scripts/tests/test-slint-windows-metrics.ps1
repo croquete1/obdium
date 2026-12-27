@@ -52,7 +52,10 @@ if ($tree.Count -ne 4 -or !$tree.ContainsKey(4) -or $tree.ContainsKey(8)) { thro
 Assert-Rejection { Select-StartupTree $rows 9 $origin } 'Missing or replaced leader'
 Assert-Rejection { Select-StartupTree $rows 1 ($origin.AddMilliseconds(5)) } 'Missing or replaced leader'
 Assert-Rejection { Select-StartupTree ($rows + $rows[1]) 1 $origin } 'Duplicate process identity'
-Assert-Rejection { Select-StartupTree ($rows + (New-FixtureProcess 7 4 3)) 1 $origin } 'Child predates its parent'
+$reusedParentPid = Select-StartupTree ($rows + (New-FixtureProcess 7 4 3)) 1 $origin
+if ($reusedParentPid.Count -ne 5 -or !$reusedParentPid.ContainsKey(7) -or $reusedParentPid.ContainsKey(8)) {
+    throw 'A stale parent PID link was counted as an application descendant'
+}
 Assert-Rejection { Select-StartupTree @((New-FixtureProcess 1 1 0)) 1 $origin } 'Invalid process tree'
 
 function New-Snapshot([double]$At, [long]$Ticks) {

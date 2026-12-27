@@ -24,7 +24,9 @@ function Select-StartupTree {
         $tree[$key] = $index[$key]
         foreach ($child in $children[$key]) {
             if ($index[$child].CreationDate -lt $index[$key].CreationDate) {
-                throw 'Child predates its parent'
+                # Windows can reuse a parent's PID after the original process
+                # exits. A child born before the current PID owner is unrelated.
+                continue
             }
             $queue.Enqueue($child)
         }
