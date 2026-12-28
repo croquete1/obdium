@@ -2604,11 +2604,11 @@ export component PreviewWindow inherits Window {
     private property <bool> workbench-connection-open: true;
     private property <bool> workbench-navigation-open: true;
     private property <bool> visual-evidence-chart: false;
-    out property <bool> live-chart-fits: live-scroll.content-width <= live-scroll.visible-width
+    out property <bool> live-chart-visible: live-scroll.content-width <= live-scroll.visible-width
         && live-charts.y + live-scroll.content-y >= -1px
-        && live-charts.y + live-scroll.content-y + live-charts.height <= live-scroll.visible-height + 1px;
+        && live-charts.y + live-scroll.content-y < live-scroll.visible-height;
     public function show-live-chart-evidence() {
-        if root.visual-evidence-chart && root.workbench-page == 1 && !root.live-chart-fits {
+        if root.visual-evidence-chart && root.workbench-page == 1 {
             live-scroll.content-y = min(0px, max(live-scroll.visible-height - live-scroll.content-height, -live-charts.y));
         }
     }
