@@ -315,12 +315,23 @@ export async function trackGraph(graphId, name, unit) {
   ticket.attach(() => clearInterval(intervalId));
 }
 
+// Reuse only the displayed second. Preserve local time changes and milliseconds.
+let terminalSecond;
+let terminalOffset;
+let terminalClock;
+function terminalTimestamp(now) {
+  const second = Math.floor(now.getTime() / 1000);
+  const offset = now.getTimezoneOffset();
+  if (second !== terminalSecond || offset !== terminalOffset) {
+    terminalClock = now.toLocaleTimeString("en-US", { hour12: false });
+    terminalSecond = second;
+    terminalOffset = offset;
+  }
+  return terminalClock + ":" + now.getMilliseconds().toString().padStart(3, "0");
+}
+
 export function appendTerminalOutput(msg) {
-  const now = new Date();
-  const timeStr =
-    now.toLocaleTimeString("en-US", { hour12: false }) +
-    ":" +
-    now.getMilliseconds().toString().padStart(3, "0");
+  const timeStr = terminalTimestamp(new Date());
   terminalOutput.innerText += `${timeStr} ${msg}\n`;
   terminalOutput.scrollTop = terminalOutput.scrollHeight;
 }
