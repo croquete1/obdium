@@ -244,7 +244,7 @@ export async function trackGraph(graphId, name, unit) {
   const listener = (event) => {
     const payload = event?.payload;
     if (!isCurrent() || payload?.sessionId !== sessionId || typeof payload.name !== "string") return;
-    if (payload.name.trim().toUpperCase() === myName) {
+    if (payload.name === myName || payload.name.trim().toUpperCase() === myName) {
       sampler.push(payload);
     }
   };
