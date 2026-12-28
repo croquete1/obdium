@@ -29,15 +29,23 @@ pub(super) fn encode(input: &Snapshot, options: ChartOptions) -> Option<Vec<u8>>
     slint::platform::set_platform(Box::new(ChartSurface)).ok()?;
     let sheet = MonitorSheet::new().ok()?;
     slint::select_bundled_translation(options.language.locale()).ok()?;
+    // Snapshot already restricted the lanes. Keep the visual key while
+    // projecting the same time range using only the selected evidence.
+    sheet.set_first_line(input.view.isolated.max(1) as i32);
+    let mut view = input.view;
+    view.isolated = 0;
     let (mut rows, span) = plot::project(
         &input.lanes,
         &input.history,
         options.units,
-        &input.view,
+        &view,
         input.now,
         false,
     );
-    if rows.iter().any(|r| r.status == ReadingState::Invalid) || !rows.iter().any(|r| r.count > 0) {
+    if (view.mode == 1 && view.cursor != 0 && span.cursor_time.is_empty())
+        || rows.iter().any(|r| r.status == ReadingState::Invalid)
+        || !rows.iter().any(|r| r.count > 0)
+    {
         return None;
     }
     for (row, (title, source)) in rows.iter_mut().zip(options.labels) {
@@ -52,6 +60,8 @@ pub(super) fn encode(input: &Snapshot, options: ChartOptions) -> Option<Vec<u8>>
     panel.set_mode(input.view.mode);
     panel.set_span(span.span.into());
     panel.set_time_ticks(span.ticks);
+    panel.set_cursor_time(span.cursor_time);
+    panel.set_cursor_x(span.cursor_x);
     panel.set_window_index(input.view.window as i32);
     panel.set_cursor(input.view.cursor as i32);
     sheet.set_requested(

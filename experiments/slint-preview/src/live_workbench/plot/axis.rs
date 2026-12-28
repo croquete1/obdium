@@ -1,0 +1,107 @@
+//! Index an overlay by observation time. Each trace retains its own units,
+//! gaps and polling rate.
+use super::{seconds, Bounds, Sample, TimeAxis, View};
+use slint::{ModelRc, SharedString, VecModel};
+use std::time::{Duration, Instant};
+
+fn label(elapsed: Duration) -> SharedString {
+    let text = format!("{}.{:09}", elapsed.as_secs(), elapsed.subsec_nanos());
+    text.trim_end_matches('0').trim_end_matches('.').into()
+}
+
+fn ticks(offset: Duration, span: Duration) -> ModelRc<SharedString> {
+    let parts = match span.as_nanos() {
+        0 => 0,
+        1..=3 => 1,
+        _ => 4,
+    };
+    let mut labels = (0..=parts)
+        .map(|i| label(offset + span.mul_f64(f64::from(i) / f64::from(parts.max(1)))))
+        .collect::<Vec<_>>();
+    // Leave room for precise labels on narrow screens.
+    if labels.len() > 2 && labels.iter().any(|label| label.len() > 10) {
+        labels.remove(3);
+        labels.remove(1);
+    }
+    ModelRc::new(VecModel::from(labels))
+}
+
+pub(super) fn horizontal(at: Instant, start: Instant, span: Duration) -> f64 {
+    let fraction = if span.is_zero() {
+        0.5
+    } else {
+        at.saturating_duration_since(start).as_secs_f64() / span.as_secs_f64()
+    };
+    2.0 + 96.0 * fraction
+}
+
+impl TimeAxis {
+    pub(super) fn new(
+        windows: &[Option<Vec<Sample>>],
+        view: &View,
+        epoch: Option<Instant>,
+    ) -> Self {
+        let mut times = windows
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| view.displays(*index))
+            .flat_map(|(_, window)| window.iter().flatten().flatten())
+            .map(|point| point.observed_at);
+        let Some(first) = times.next() else {
+            return Self {
+                span: "0".into(),
+                ..Self::default()
+            };
+        };
+
+        // At most six visible traces of 60 measurements each. Only compare
+        // needs sorted unique times. A discontinuity has no timestamp.
+        let mut positions = ModelRc::default();
+        let (start, end, steps, selected) = if view.mode == 1 {
+            let mut instants = std::iter::once(first).chain(times).collect::<Vec<_>>();
+            instants.sort_unstable();
+            instants.dedup();
+            let start = instants.first().copied().unwrap_or(first);
+            let end = instants.last().copied().unwrap_or(first);
+            let selected = view
+                .cursor
+                .checked_sub(1)
+                .and_then(|i| instants.iter().rev().nth(i))
+                .copied();
+            if selected.is_some() {
+                let span = end.saturating_duration_since(start);
+                positions = ModelRc::new(VecModel::from(
+                    instants
+                        .iter()
+                        .map(|&at| horizontal(at, start, span) as f32)
+                        .collect::<Vec<_>>(),
+                ));
+            }
+            (start, end, instants.len(), selected)
+        } else {
+            let (start, end) =
+                times.fold((first, first), |(min, max), at| (min.min(at), max.max(at)));
+            (start, end, 0, None)
+        };
+        let duration = end.saturating_duration_since(start);
+        // File time survives filtering and zoom. A live plot is relative
+        // to the first visible reading, including in an isolated PNG.
+        let origin = epoch.unwrap_or(start);
+        let offset = start.saturating_duration_since(origin);
+        Self {
+            span: seconds(duration),
+            ticks: ticks(offset, duration),
+            steps,
+            positions,
+            cursor_time: selected
+                .map(|at| label(at.saturating_duration_since(origin)))
+                .unwrap_or_default(),
+            cursor_x: selected.map_or(0.0, |at| horizontal(at, start, duration) as f32),
+            bounds: Some(Bounds {
+                start,
+                duration,
+                selected,
+            }),
+        }
+    }
+}

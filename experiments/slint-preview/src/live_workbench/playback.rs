@@ -243,12 +243,13 @@ impl Controller {
             return;
         }
         if let Some(player) = &mut data.player {
-            if action == WatchAction::Cursor {
-                player.clock.pause((self.now)());
-            }
+            let previous = player.view.cursor;
             player
                 .view
                 .navigate(action, value, player.file.sources.len());
+            if action == WatchAction::Cursor && player.view.cursor != previous {
+                player.clock.pause((self.now)());
+            }
             player.present(ui, self.units.get(), true);
         }
     }
@@ -304,6 +305,28 @@ pub(crate) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
     panel.invoke_request(PlaybackAction::Seek, 7500);
     match fixture {
         "playback-compare" => panel.invoke_navigate(WatchAction::Mode, 1),
+        "playback-cursor" | "playback-isolated" => {
+            panel.invoke_navigate(WatchAction::Mode, 1);
+            let isolate = fixture == "playback-isolated";
+            if isolate {
+                panel.invoke_navigate(WatchAction::Isolate, 3);
+            }
+            panel.invoke_navigate(WatchAction::Cursor, 1);
+            panel.invoke_navigate(WatchAction::CursorAt, 16);
+            let data = panel.get_plot();
+            if data.cursor_time != if isolate { "10" } else { "12" }
+                || data
+                    .traces
+                    .row_data(2)
+                    .is_none_or(|r| r.cursor != if isolate { "39" } else { "" })
+                || data
+                    .traces
+                    .row_data(1)
+                    .is_none_or(|r| r.cursor != if isolate { "" } else { "54" })
+            {
+                return Err(Error::other("Incorrect comparison reading"));
+            }
+        }
         "playback-shared" => {
             panel.invoke_navigate(WatchAction::Mode, 2);
             panel.invoke_navigate(WatchAction::Filter, 2);
@@ -327,7 +350,7 @@ pub(crate) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
     let shared = fixture == "playback-shared";
     let count = if shared {
         1
-    } else if fixture == "playback-compare" {
+    } else if panel.get_mode() == 1 {
         6
     } else {
         4
@@ -347,11 +370,18 @@ pub(crate) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
                     || row.gaps != 1
                     || (shared && (row.source != "ECU 2" || row.cursor_bin == 0))
             })
-        || plot.traces.iter().any(|row| match panel.get_mode() {
-            1 => row.overlay.is_empty(),
-            2 => row.bins.iter().sum::<i32>() != row.count,
-            _ => row.commands.is_empty(),
-        })
+        || plot
+            .traces
+            .iter()
+            .enumerate()
+            .any(|(i, row)| match panel.get_mode() {
+                1 => {
+                    row.overlay.is_empty()
+                        == (panel.get_isolated() == 0 || panel.get_isolated() as usize == i + 1)
+                }
+                2 => row.bins.iter().sum::<i32>() != row.count,
+                _ => row.commands.is_empty(),
+            })
     {
         return Err(Error::other("Unexpected offline playback evidence"));
     }

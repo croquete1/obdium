@@ -110,3 +110,50 @@ fn no_export_when_a_clock_precedes_a_measurement() {
     input.now -= Duration::from_secs(2);
     assert!(Document::from_snapshot(&input).is_none());
 }
+
+#[test]
+fn visible_exports_refuse_a_selection_that_no_longer_exists() {
+    use super::super::demo;
+    let mut board = Board {
+        choices: demo::choices(),
+        ..Board::default()
+    };
+    let (mut readings, now) = demo::Demo::example(&board.choices, Instant::now()).unwrap();
+    readings.state = MonitorState::Paused;
+    board.install(Run::Demo(readings));
+    board.view.mode = 1;
+    let (mut lanes, _, _) = board.run.as_ref().unwrap().data();
+    assert_eq!(board.view.page_of(&mut lanes, &board.sources).len(), 5);
+    board.view.isolated = 3;
+    let expected = Snapshot::capture(&board, now, true).unwrap();
+    assert_eq!(expected.lanes.len(), 1);
+    assert_eq!(expected.lanes[0].source, EcuSource::Can11(0x7E9));
+
+    let selected = board.view;
+    for stale in [
+        View {
+            filter: board.sources.len() + 1,
+            ..selected
+        },
+        View {
+            page: 1,
+            ..selected
+        },
+        View {
+            isolated: 6,
+            ..selected
+        },
+        View {
+            page_len: 6,
+            ..selected
+        },
+    ] {
+        board.view = stale;
+        assert!(Snapshot::capture(&board, now, true).is_none());
+    }
+    // A separate full export still explicitly selects every retained lane.
+    assert_eq!(
+        Snapshot::capture(&board, now, false).unwrap().lanes.len(),
+        5
+    );
+}

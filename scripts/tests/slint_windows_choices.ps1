@@ -249,6 +249,12 @@ function Assert-OfflineMonitor {
     Assert-Selection 'Filter displayed ECUs' 'All ECUs'
     (Get-ChoiceValue 'Chart layout').SetValue('Compare')
     Assert-Selection 'Chart layout' 'Compare'
+    Invoke-MonitorButton 'Pause and inspect'
+    $null = Get-TestControl 'Resume monitoring' $buttonRole
+    Invoke-MonitorButton 'Close cursor'
+    $null = Get-TestControl 'Inspect readings' $buttonRole
+    Invoke-MonitorButton 'Resume monitoring'
+    $null = Get-TestControl 'Pause and inspect' $buttonRole
     (Get-ChoiceValue 'Show a single trace').SetValue('3 · Vehicle speed · CAN 7E9')
     Assert-Selection 'Show a single trace' '3 · Vehicle speed · CAN 7E9'
     (Get-ChoiceValue 'Filter displayed ECUs').SetValue('CAN 7E8')
@@ -320,6 +326,21 @@ function Assert-OfflineTimeline {
     Invoke-MonitorButton 'Pause'
     Select-ListItem 'Chart layout' 'Compare'
     Assert-Selection 'Show a single trace' 'All traces'
+    # Seek the recording to a known time after the playback exercise.
+    # Moving the comparison cursor must not seek the recording itself.
+    (Get-TestControl 'Playback position' ([Windows.Automation.ControlType]::Slider)).GetCurrentPattern(
+        [Windows.Automation.RangeValuePattern]::Pattern).SetValue(2500)
+    $null = Get-TestControl 'Instant 8 of 29' $textRole
+    Invoke-MonitorButton 'Inspect readings'
+    $null = Get-TestControl 'Cursor · 14 s' $textRole
+    Assert-DisabledTimelineButton 'Later comparison time'
+    Invoke-MonitorButton 'Earlier comparison time'
+    $null = Get-TestControl 'Cursor · 12 s' $textRole
+    $null = Get-TestControl 'Instant 8 of 29' $textRole
+    Invoke-MonitorButton 'Later comparison time'
+    $null = Get-TestControl 'Cursor · 14 s' $textRole
+    Invoke-MonitorButton 'Close cursor'
+    $null = Get-TestControl 'Inspect readings' $buttonRole
     Select-ListItem 'Filter displayed ECUs' 'CAN 7E9'
     Assert-Selection 'Filter displayed ECUs' 'CAN 7E9'
     Invoke-MonitorButton 'End'
@@ -395,4 +416,4 @@ try {
     }
     Write-Verbose ('Isolated test data: ' + $homeDir)
 }
-'Windows UI Automation verified expansion, selection, disabled state, saved language, draft units, translated DTC, offline monitor and export controls, timed playback and copy confirmation.'
+'Windows UI Automation verified expansion, selection, disabled state, saved language, draft units, translated DTC, offline monitor and export controls, timed playback, comparison at distinct observation times and copy confirmation.'

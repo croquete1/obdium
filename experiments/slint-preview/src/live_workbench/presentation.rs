@@ -60,7 +60,22 @@ fn selection(ui: &PreviewWindow, choices: &[Choice]) {
     }
 }
 
+// Snap a pointer to one visible observation time. Keyboard steps can
+// distinguish instants even when their centres occupy the same pixel.
+fn nearest_position(positions: ModelRc<f32>, x: f32) -> i32 {
+    if !x.is_finite() {
+        return 0;
+    }
+    positions
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| (a - x).abs().total_cmp(&(b - x).abs()))
+        .map_or(0, |(i, _)| (positions.row_count() - i) as i32)
+}
+
 pub(super) fn configure_numbers(ui: &PreviewWindow) {
+    ui.global::<WatchPanel>()
+        .on_nearest_position(nearest_position);
     let weak = ui.as_weak();
     ui.global::<WatchPanel>().on_number(move |value| {
         if let Some(ui) = weak.upgrade() {
@@ -105,6 +120,9 @@ impl Board {
             panel.set_legend(ModelRc::default());
             panel.set_isolated(0);
             panel.set_cursor(0);
+            panel.set_cursor_time(SharedString::default());
+            panel.set_cursor_x(0.0);
+            panel.set_cursor_positions(ModelRc::default());
             panel.set_max_cursor(0);
             panel.set_completed("0".into());
             panel.set_span("0".into());
@@ -129,7 +147,7 @@ impl Board {
         if !panel.get_sources().iter().eq(names.iter().cloned()) {
             panel.set_sources(ModelRc::new(VecModel::from(names)));
         }
-        let (page, pages) = self.view.page_of(&mut lanes, &self.sources);
+        let page = self.view.page_of(&mut lanes, &self.sources);
         let (mut rows, span) = plot::project(
             page,
             history,
@@ -147,16 +165,16 @@ impl Board {
             .map(|r| r.count + r.gaps)
             .max()
             .unwrap_or_default();
-        self.view.max_cursor = (positions - 1).max(0) as usize;
-        self.view.cursor = self.view.cursor.min(self.view.max_cursor);
+        self.view.update_limit(if self.view.mode == 1 {
+            span.steps
+        } else {
+            (positions - 1).max(0) as usize
+        });
         panel.set_max_cursor(self.view.max_cursor as i32);
         if self.view.mode == 1 {
             let names = line_names(ui, &rows);
             if !panel.get_legend().iter().eq(names.iter().cloned()) {
                 panel.set_legend(ModelRc::new(VecModel::from(names)));
-            }
-            if self.view.isolated > rows.len() {
-                self.view.isolated = 0;
             }
         }
         panel.set_isolated(self.view.isolated as i32);
@@ -166,14 +184,19 @@ impl Board {
                 && !panel.get_pending()
                 && (self.access.demo.is_some() || self.access.connected_idle),
         );
-        panel.set_chart_available(rows.iter().enumerate().any(|(i, row)| {
-            row.count > 0 && (self.view.isolated == 0 || self.view.isolated == i + 1)
-        }));
+        panel.set_chart_available(
+            rows.iter()
+                .enumerate()
+                .any(|(i, row)| row.count > 0 && self.view.displays(i)),
+        );
         panel.set_completed(completed.to_string().into());
         panel.set_span(span.span.into());
         panel.set_time_ticks(span.ticks);
+        panel.set_cursor_time(span.cursor_time);
+        panel.set_cursor_x(span.cursor_x);
+        panel.set_cursor_positions(span.positions);
         panel.set_page(self.view.page as i32);
-        panel.set_pages(pages as i32);
+        panel.set_pages(self.view.pages as i32);
         panel.set_mode(self.view.mode);
         panel.set_filter(self.view.filter as i32);
         panel.set_window_index(self.view.window as i32);

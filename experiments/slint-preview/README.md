@@ -125,7 +125,14 @@ enabled session recording, its normal consent and storage limits apply.
   spans its own minimum to maximum. Numbered keys mark real observations.
   Match a key with its ECU and range in the legend. When observations
   coincide a key can be hidden. Select a named trace to isolate it.
-  The ECU filter changes only the display.
+  **Inspect readings** or **Pause and inspect** freezes the view. Click
+  a point or step with − and + to compare readings at the same instant.
+  **No sample** means that the trace has no reading at that instant.
+  **Ranges** shows limits and gaps beside the chart on compact screens.
+  Closing the cursor leaves monitoring or playback paused. The filter
+  affects the display and exports limited to the current chart.
+  See the [comparison guide](../../docs/progress/2026-12-28-slint-comparison.en.md)
+  or the [guia em PT-PT](../../docs/progress/2026-12-28-slint-comparison.pt-PT.md).
 - **Histograms** groups valid observations into six equal intervals.
   Each includes its lower bound. Only the last includes the maximum.
   A constant series uses one bin. Move the cursor back to highlight the
@@ -157,7 +164,9 @@ Saving stays disabled until the monitor has data and the session is idle.
 Choose **CSV**,
 **JSON** or **TXT** for the retained readings in canonical units. To narrow
 the file to the displayed ECU, page, time window and isolated trace, check
-**Current chart only**. **PNG** always saves that scope in display units.
+**Current chart only**. **PNG** always saves that scope in display units,
+including the time cursor when present. Inspecting one instant preserves
+the selected sample window in data exports.
 Use **Save readings** or **Save chart** and choose a new local file within
 five minutes. Saving does not overwrite existing files or start recording.
 

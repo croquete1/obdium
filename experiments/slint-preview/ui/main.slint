@@ -3262,6 +3262,7 @@ export component PreviewWindow inherits Window {
                         export-feedback: root.monitor-export-message;
                         in-demo-header: root.offline-monitor;
                         session-header: root.session-monitor;
+                        has-summary: root.workbench-connection-open && root.show-monitor-summary;
                         demo-exit-in-header: root.offline-selection;
                         x: 0px;
                         y: 0px;

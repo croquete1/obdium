@@ -1,5 +1,7 @@
 //! Projection of accepted, bounded histories. Only the displayed window
 //! changes with the view controls. Raw observations stay in canonical units.
+mod axis;
+
 use super::{Lane, View};
 use crate::{diagnostic_view, ReadingState, WatchTrace};
 use obdium::live_history::{LiveHistory, LiveHistorySample};
@@ -76,12 +78,7 @@ fn seconds(value: Duration) -> String {
 }
 
 fn coordinates(p: &LiveHistorySample, stats: &Stats, start: Instant, span: Duration) -> (f64, f64) {
-    let fraction = if span.is_zero() {
-        0.5
-    } else {
-        p.observed_at.saturating_duration_since(start).as_secs_f64() / span.as_secs_f64()
-    };
-    let x = 2.0 + 96.0 * fraction;
+    let x = axis::horizontal(p.observed_at, start, span);
     let y = if stats.high == stats.low {
         50.0
     } else {
@@ -147,7 +144,7 @@ fn row<S>(
     values: Option<&[Sample]>,
     view: &View,
     now: Instant,
-    bounds: Option<(Instant, Duration)>,
+    bounds: Option<Bounds>,
     running: bool,
     marker_slot: f64,
 ) -> WatchTrace {
@@ -215,7 +212,20 @@ fn row<S>(
     result.minimum = number(stats.low).into();
     result.maximum = number(stats.high).into();
     result.mean = number(stats.mean).into();
-    if let Some(point) = points.iter().rev().nth(view.cursor).copied().flatten() {
+    let cursor = if view.mode == 1 {
+        bounds.and_then(|scale| {
+            let at = scale.selected?;
+            // No nearest sample, carry-forward or interpolation across a gap.
+            points
+                .iter()
+                .flatten()
+                .find(|p| p.observed_at == at)
+                .copied()
+        })
+    } else {
+        points.iter().rev().nth(view.cursor).copied().flatten()
+    };
+    if let Some(point) = cursor {
         result.cursor = number(f64::from(point.value)).into();
         if view.mode == 2 && view.cursor > 0 {
             result.cursor_bin = 1 + bin_index(f64::from(point.value), stats.low, stats.high) as i32;
@@ -225,16 +235,27 @@ fn row<S>(
             .as_secs()
             .to_string()
             .into();
+        if let Some(scale) = bounds.filter(|scale| scale.selected.is_some()) {
+            result.cursor_y = coordinates(&point, &stats, scale.start, scale.duration).1 as f32;
+        }
     }
     if view.mode == 1 {
-        if let Some((start, span)) = bounds {
+        if let Some(Bounds {
+            start,
+            duration: span,
+            selected,
+        }) = bounds
+        {
             result.overlay = overlay(points, &stats, start, span).into();
             // The numbered key sits on an actual observation. Spread labels
             // along the time axis without inventing a point inside a gap.
+            let cursor_x = selected.map(|at| axis::horizontal(at, start, span));
             let mark = points
                 .iter()
                 .flatten()
                 .map(|p| coordinates(p, &stats, start, span))
+                // Reserve the cursor and the dot at the narrowest plot.
+                .filter(|(x, _)| cursor_x.is_none_or(|at| (at - x).abs() >= 4.5))
                 .min_by(|a, b| {
                     (a.0 - marker_slot)
                         .abs()
@@ -269,46 +290,22 @@ fn row<S>(
     result
 }
 
+#[derive(Clone, Copy)]
+struct Bounds {
+    start: Instant,
+    duration: Duration,
+    selected: Option<Instant>,
+}
+
+#[derive(Default)]
 pub(super) struct TimeAxis {
     pub span: String,
     pub ticks: ModelRc<slint::SharedString>,
-}
-
-impl TimeAxis {
-    fn new(duration: Duration, offset: Option<Duration>) -> Self {
-        let span = seconds(duration);
-        let labels = if let Some(origin) = offset {
-            // Keep the file clock as the origin when a filter or a shorter
-            // window hides the first readings. Never print five equal ticks.
-            let parts = match duration.as_nanos() {
-                0 => 0,
-                1..=3 => 1,
-                _ => 4,
-            };
-            let mut labels = (0..=parts)
-                .map(|i| {
-                    let elapsed = origin + duration.mul_f64(f64::from(i) / f64::from(parts.max(1)));
-                    let label = format!("{}.{:09}", elapsed.as_secs(), elapsed.subsec_nanos());
-                    slint::SharedString::from(label.trim_end_matches('0').trim_end_matches('.'))
-                })
-                .collect::<Vec<_>>();
-            if labels.iter().any(|label| label.len() > 10) && labels.len() > 2 {
-                labels.remove(3);
-                labels.remove(1);
-            }
-            labels
-        } else {
-            (0..=4)
-                .map(|i| {
-                    slint::SharedString::from(number(duration.as_secs_f64() * f64::from(i) / 4.0))
-                })
-                .collect::<Vec<_>>()
-        };
-        Self {
-            span,
-            ticks: ModelRc::new(VecModel::from(labels)),
-        }
-    }
+    pub steps: usize,
+    pub cursor_time: slint::SharedString,
+    pub cursor_x: f32,
+    pub positions: ModelRc<f32>,
+    bounds: Option<Bounds>,
 }
 
 pub(super) fn project(
@@ -330,31 +327,40 @@ pub(super) fn project(
 // It cannot construct a live history, even for an imported MAP/MAF value.
 pub(super) fn project_windows<S>(
     lanes: &[Lane<S>],
-    windows: Vec<Option<Vec<Sample>>>,
+    mut windows: Vec<Option<Vec<Sample>>>,
     view: &View,
     now: Instant,
     running: bool,
     epoch: Option<Instant>,
 ) -> (Vec<WatchTrace>, TimeAxis) {
-    let mut times = windows
-        .iter()
-        .flatten()
-        .flatten()
-        .flatten()
-        .map(|p| p.observed_at);
-    let bounds = times.next().map(|first| {
-        let (start, end) = times.fold((first, first), |(min, max), at| (min.min(at), max.max(at)));
-        (start, end.saturating_duration_since(start))
-    });
+    // A discarded series cannot extend the axis or offer a selectable
+    // instant. Only accepted measurements contribute to the comparison.
+    for (lane, window) in lanes.iter().zip(&mut windows) {
+        if let Some(points) = window {
+            if points.iter().flatten().any(|point| {
+                !point.value.is_finite()
+                    || lane.at.is_none_or(|at| point.observed_at > at || at > now)
+                    || epoch.is_some_and(|origin| point.observed_at < origin)
+            }) {
+                *window = None;
+            }
+        }
+    }
+    let axis = TimeAxis::new(&windows, view, epoch);
     let mut placed = Vec::<(f32, f32)>::new();
     let rows = lanes
         .iter()
         .zip(windows)
         .enumerate()
         .map(|(i, (lane, values))| {
-            let target = 100.0 * (i + 1) as f64 / (lanes.len() + 1) as f64;
+            let target = if view.isolated == 0 {
+                100.0 * (i + 1) as f64 / (lanes.len() + 1) as f64
+            } else {
+                50.0
+            };
+            let bounds = axis.bounds.filter(|_| view.displays(i));
             let mut trace = row(lane, values.as_deref(), view, now, bounds, running, target);
-            if trace.has_marker && (view.isolated == 0 || view.isolated == i + 1) {
+            if trace.has_marker {
                 // Coincident single observations cannot carry two legible keys.
                 // Each remains individually selectable from the named legend.
                 if placed.iter().any(|&(x, y)| {
@@ -368,15 +374,7 @@ pub(super) fn project_windows<S>(
             trace
         })
         .collect();
-    (
-        rows,
-        TimeAxis::new(
-            bounds.map_or(Duration::ZERO, |(_, span)| span),
-            epoch.and_then(|origin| {
-                bounds.map(|(start, _)| start.saturating_duration_since(origin))
-            }),
-        ),
-    )
+    (rows, axis)
 }
 
 #[cfg(test)]

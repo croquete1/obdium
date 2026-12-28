@@ -1270,6 +1270,54 @@ msgstr "Aguarde a resposta antes de guardar."
 msgid "Select parameters and intervals"
 msgstr "Selecione os parâmetros e os intervalos"
 
+msgid "Close cursor"
+msgstr "Fechar cursor"
+
+msgid "Cursor · {} s"
+msgstr "Cursor · {} s"
+
+msgid "Earlier comparison time"
+msgstr "Instante anterior da comparação"
+
+msgid "From first reading · Independent scales"
+msgstr "Desde a primeira leitura · Escalas próprias"
+
+msgid "Inspect readings"
+msgstr "Inspecionar leituras"
+
+msgid "Later comparison time"
+msgstr "Instante seguinte da comparação"
+
+msgid "Pause and inspect"
+msgstr "Pausar e inspecionar"
+
+msgid "Time from first visible reading · Independent scales · Select a point to see readings at that instant."
+msgstr "Tempo desde a primeira leitura visível · Escala própria por série · Selecione um ponto para ver as leituras desse instante."
+
+msgid "Time from start of file · Independent scales · Select a point to see readings at that instant."
+msgstr "Tempo desde o início do ficheiro · Escala própria por série · Selecione um ponto para ver as leituras desse instante."
+
+msgid "Time from the first visible reading · Each trace has its own scale."
+msgstr "Tempo desde a primeira leitura visível · Cada série tem a sua escala."
+
+msgid "Time in file · Independent scales"
+msgstr "Tempo no ficheiro · Escalas próprias"
+
+msgid "Ranges"
+msgstr "Intervalos"
+
+msgid "Ranges and gaps"
+msgstr "Intervalos e lacunas"
+
+msgid "Readings at {} s"
+msgstr "Leituras aos {} s"
+
+msgid "Show cursor readings"
+msgstr "Mostrar leituras no cursor"
+
+msgid "Show ranges and gaps"
+msgstr "Mostrar intervalos e lacunas"
+
 msgid "Live monitor"
 msgstr "Monitor em tempo real"
 

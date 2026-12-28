@@ -81,6 +81,55 @@ class SlintVisualEvidenceTests(unittest.TestCase):
                             "playback-shared", "playback-copy", "playback-connected")
         })
 
+    def test_comparison_cursor_covers_exact_times_a_gap_and_an_isolated_recording(self):
+        actual = list(CAPTURE.comparison_cases())
+        self.assertEqual(len(actual), 16 * len(CAPTURE.SIZES))
+        self.assertTrue(set(actual).isdisjoint(CAPTURE.monitor_cases()))
+        self.assertTrue(set(actual).isdisjoint(CAPTURE.session_monitor_cases()))
+        self.assertTrue(set(actual).isdisjoint(CAPTURE.playback_cases()))
+        self.assertEqual(set(actual), {
+            (page, theme, language, width, height,
+             "open" if width <= 1024 or fixture == "monitor-session-cursor" else "closed", 1.0, fixture)
+            for theme in (1, 2)
+            for language in ("en", "pt_PT")
+            for width, height in CAPTURE.SIZES
+            for page, fixture in ((1, "monitor-cursor"), (1, "monitor-session-cursor"),
+                                  (5, "playback-cursor"), (5, "playback-isolated"))
+        })
+
+    def test_comparison_requires_the_final_value_and_both_ends_of_the_time_scale(self):
+        width, height = 960, 540
+        pixels = bytearray(bytes.fromhex("1b2227") * width * height)
+
+        def stroke(x, y, length, color):
+            start = (width * y + x) * 3
+            pixels[start:start + length * 3] = bytes.fromhex(color) * length
+
+        def check():
+            CAPTURE.validate_comparison_viewport(pixels, width, height, 2, "playback-cursor")
+
+        for y in range(310, 501):
+            stroke(515, y, 405, "161d21")
+        # A previous value or six rows of the last one do not suffice.
+        for y in range(448, 458):
+            stroke(419, y, 23, "79cad2")
+        stroke(227, 473, 5, "f1a2e8")
+        for y in range(481, 487):
+            stroke(419, y, 23, "79cad2")
+        with self.assertRaisesRegex(ValueError, "final comparison reading"):
+            check()
+        for y in range(487, 491):
+            stroke(419, y, 23, "79cad2")
+        for x in (560, 902):
+            with self.assertRaisesRegex(ValueError, "comparison time scale"):
+                check()
+            for y in range(514, 524):
+                stroke(x, y, 18, "ccd4da")
+        check()
+        stroke(515, 529, 405, "161d21")
+        with self.assertRaisesRegex(ValueError, "plot or scale"):
+            check()
+
     def test_session_recording_consent_indicator_and_unsaved_warning(self):
         cases = {case for case in CAPTURE.cases() if case[-1].startswith("capture-")}
         self.assertEqual(cases, {

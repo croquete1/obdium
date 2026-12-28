@@ -7,7 +7,7 @@ use std::sync::mpsc::sync_channel;
 use std::time::Duration;
 
 impl Fixture {
-    fn simulated(steps: u64) -> Self {
+    pub(super) fn simulated(steps: u64) -> Self {
         let (session, worker, _) = new_failure_session();
         let fixture = Self::new(setup(session), worker);
         fixture.ui.set_demo_active(true);
@@ -55,7 +55,7 @@ impl Fixture {
         assert!(!self.ui.global::<WatchPanel>().get_busy());
     }
 
-    fn save(&self, path: PathBuf, format: WatchFormat, visible: bool) -> Vec<u8> {
+    pub(super) fn save(&self, path: PathBuf, format: WatchFormat, visible: bool) -> Vec<u8> {
         self.target(Some(path.clone()));
         let panel = self.ui.global::<WatchPanel>();
         assert!(panel.get_export_available());
@@ -71,7 +71,7 @@ impl Fixture {
     }
 }
 
-fn directory(name: &str) -> PathBuf {
+pub(super) fn directory(name: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!("obdium-monitor-{name}-{}", std::process::id()));
     fs::create_dir(&path).unwrap();
     path

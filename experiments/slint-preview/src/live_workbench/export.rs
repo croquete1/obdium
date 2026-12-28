@@ -68,10 +68,19 @@ impl Snapshot {
         }
         let mut view = board.view;
         if visible_only {
-            let (page, _) = view.page_of(&mut lanes, &board.sources);
+            let page = view.page_of(&mut lanes, &board.sources);
+            // Never widen a frozen selection if its source or page disappeared.
+            if view.filter > board.sources.len()
+                || view.page != board.view.page
+                || view.isolated != board.view.isolated
+                || view.page_len != board.view.page_len
+            {
+                return None;
+            }
             lanes = if view.mode == 1 && view.isolated != 0 {
                 let selected = page.get(view.isolated - 1)?.clone();
-                view.isolated = 0;
+                // Keep the displayed ordinal for PNG. The frozen selection
+                // still contains exactly one lane for every export format.
                 vec![selected]
             } else {
                 page.to_vec()

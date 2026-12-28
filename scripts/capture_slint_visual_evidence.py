@@ -63,6 +63,22 @@ def playback_cases():
         yield 5, appearance, language, *size, panels, 1.0, f"playback-{view}"
 
 
+COMPARISON_FIXTURES = ("monitor-cursor", "monitor-session-cursor", "playback-cursor", "playback-isolated")
+
+
+def comparison_cases():
+    # Keep both the ordinary comparison and the inspected state. At 12 s
+    # one ECU has no speed sample. At 42 s both respond. The isolated
+    # recording has a different number of distinct times.
+    for appearance, language, size, fixture in itertools.product(
+        (1, 2), ("en", "pt_PT"), SIZES,
+        COMPARISON_FIXTURES,
+    ):
+        page = 5 if fixture.startswith("playback-") else 1
+        panels = "open" if size[0] <= 1024 or fixture == "monitor-session-cursor" else "closed"
+        yield page, appearance, language, *size, panels, 1.0, fixture
+
+
 def png_chunk(kind, data):
     return struct.pack(">I", len(data)) + kind + data + struct.pack(
         ">I", zlib.crc32(kind + data) & 0xFFFFFFFF
@@ -132,7 +148,52 @@ def validate_monitor_viewport(pixels, width, height, appearance, *, connected=Fa
                 raise ValueError(f"clipped cursor caption: {width}x{height}, row {bottom}")
 
 
-def convert_ppm(source, target, expected_width, expected_height, *, monitor_theme=None, connected=False):
+def validate_comparison_viewport(pixels, width, height, appearance, fixture):
+    """Check the final sidebar value and time scale in the compact open layout."""
+    if (width, height) != (960, 540) or len(pixels) != width * height * 3:
+        raise ValueError("invalid compact comparison size")
+    # Keep both the 196 and 220 px navigation variants outside the plot.
+    # The last numbered outline identifies the reading independently of
+    # row height or wrapping. The isolated third series keeps its own key.
+    plot, accent, fifth, sixth, third = {
+        1: ("ffffff", "166675", "5145ac", "92237f", "24613d"),
+        2: ("161d21", "79cad2", "b7adff", "f1a2e8", "8dd4ab"),
+    }[appearance]
+    key = bytes.fromhex({
+        "monitor-cursor": fifth,
+        "monitor-session-cursor": sixth,
+        "playback-cursor": sixth,
+        "playback-isolated": third,
+    }[fixture])
+    plot, accent = bytes.fromhex(plot), bytes.fromhex(accent)
+
+    def strip(y, left, right):
+        return pixels[(width * y + left) * 3:(width * y + right) * 3]
+
+    badge = next((y for y in reversed(range(height)) if key in strip(y, 196, 275)), None)
+    if badge is None or sum(
+        accent in strip(y, 342, 485) for y in range(badge + 1, min(height, badge + 25))
+    ) < 7:
+        raise ValueError(f"clipped final comparison reading: {fixture}, key bottom {badge}")
+
+    bottom = next((y for y in reversed(range(height // 2, height))
+                   if strip(y, 510, 930).count(plot) > width // 4), None)
+    if bottom is None or height - 1 - bottom < 25:
+        raise ValueError(f"missing comparison plot or scale: {fixture}, plot bottom {bottom}")
+    # Anti-aliased tick text can lack a single solid foreground pixel.
+    # Require ink underneath both halves of the chart, beyond its border.
+    for left, right in ((510, 696), (756, 930)):
+        ink = 0
+        for y in range(bottom + 6, min(height, bottom + 30)):
+            red = strip(y, left, right)[::3]
+            if (min(red) < 105 if appearance == 1 else max(red) > 150):
+                ink += 1
+        if ink < 6:
+            raise ValueError(f"clipped comparison time scale: {fixture}, column {left}")
+
+
+def convert_ppm(source, target, expected_width, expected_height, *, monitor_theme=None, connected=False,
+                comparison=None):
     with source.open("rb") as stream:
         if stream.readline() != b"P6\n":
             raise ValueError("unexpected snapshot format")
@@ -149,6 +210,8 @@ def convert_ppm(source, target, expected_width, expected_height, *, monitor_them
         raise ValueError("invalid snapshot byte count")
     if monitor_theme is not None:
         validate_monitor_viewport(pixels, width, height, monitor_theme, connected=connected)
+    if comparison is not None:
+        validate_comparison_viewport(pixels, width, height, *comparison)
     first = pixels[:3]
     if pixels == first * (width * height):
         raise ValueError("uniform snapshot: no visible rendered content")
@@ -184,7 +247,7 @@ def capture_matrix(binary, directory):
     directory.mkdir()
     manifest = []
     for page, appearance, language, width, height, panels, scale, fixture in itertools.chain(
-        cases(), monitor_cases(), session_monitor_cases(), playback_cases()
+        cases(), monitor_cases(), session_monitor_cases(), playback_cases(), comparison_cases()
     ):
         theme = ("system", "light", "dark")[appearance]
         name = f"{PAGES[page - 1]}-{theme}-{language}-{width}x{height}-{panels}-{scale:g}-{fixture}"
@@ -207,6 +270,9 @@ def capture_matrix(binary, directory):
                 "monitor-session-running", "monitor-session-pending", "monitor-session-export",
             ) else None,
             connected=fixture == "playback-connected" or fixture.startswith("monitor-session-"),
+            comparison=(appearance, fixture) if (width, height, scale) == (960, 540, 1.0)
+            and fixture in COMPARISON_FIXTURES
+            else None,
         )
         ppm.unlink()
         manifest.append({

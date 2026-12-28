@@ -72,6 +72,8 @@ struct Lane<S = EcuSource> {
 struct View {
     filter: usize,
     page: usize,
+    pages: usize,
+    page_len: usize,
     mode: i32,
     window: usize,
     cursor: usize,
@@ -84,6 +86,8 @@ impl Default for View {
         Self {
             filter: 0,
             page: 0,
+            pages: 1,
+            page_len: 0,
             mode: 0,
             window: 2,
             cursor: 0,
@@ -98,6 +102,10 @@ impl View {
         WINDOWS[self.window]
     }
 
+    fn displays(&self, index: usize) -> bool {
+        self.mode != 1 || self.isolated == 0 || self.isolated == index + 1
+    }
+
     fn per_page(&self) -> usize {
         if self.mode == 1 {
             6
@@ -110,43 +118,77 @@ impl View {
         &mut self,
         lanes: &'a mut Vec<Lane<S>>,
         sources: &[S],
-    ) -> (&'a [Lane<S>], usize) {
+    ) -> &'a [Lane<S>] {
         if let Some(id) = self.filter.checked_sub(1).and_then(|i| sources.get(i)) {
             lanes.retain(|l| l.source == *id);
         }
         let count = self.per_page();
-        let pages = lanes.len().div_ceil(count).max(1);
-        self.page = self.page.min(pages - 1);
+        self.pages = lanes.len().div_ceil(count).max(1);
+        self.page = self.page.min(self.pages - 1);
         let start = self.page * count;
-        (&lanes[start..(start + count).min(lanes.len())], pages)
+        let visible = &lanes[start..(start + count).min(lanes.len())];
+        self.page_len = visible.len();
+        if self.isolated > self.page_len {
+            self.select_page(self.page);
+        }
+        visible
+    }
+
+    fn select_page(&mut self, page: usize) {
+        self.page = page;
+        self.isolated = 0;
+        self.cursor = 0;
+    }
+
+    fn update_limit(&mut self, limit: usize) {
+        self.max_cursor = limit;
+        if self.cursor > limit {
+            // A missing instant must never silently become another timestamp.
+            self.cursor = if self.mode == 1 { 0 } else { limit };
+        }
     }
 
     fn navigate(&mut self, action: WatchAction, value: i32, sources: usize) {
         use WatchAction::*;
-        if matches!(action, Filter | Mode | Previous | Next) {
-            self.isolated = 0;
-            self.cursor = 0;
-        }
+        // Reset dependent selections only after validating the requested
+        // change against the last projected page, including a partial page.
         match action {
-            Isolate if self.mode == 1 && (0..=self.per_page() as i32).contains(&value) => {
-                self.isolated = value as usize
+            Isolate
+                if self.mode == 1
+                    && (0..=self.page_len as i32).contains(&value)
+                    && self.isolated != value as usize =>
+            {
+                self.isolated = value as usize;
+                self.cursor = 0;
             }
-            Filter if (0..=sources as i32).contains(&value) => {
+            Filter if (0..=sources as i32).contains(&value) && self.filter != value as usize => {
                 self.filter = value as usize;
-                self.page = 0;
+                self.select_page(0);
             }
-            Mode if (0..=2).contains(&value) => {
+            Mode if (0..=2).contains(&value) && self.mode != value => {
                 self.mode = value;
-                self.page = 0;
+                self.select_page(0);
             }
-            Window if (0..WINDOWS.len() as i32).contains(&value) => {
+            Window
+                if (0..WINDOWS.len() as i32).contains(&value) && self.window != value as usize =>
+            {
                 self.window = value as usize;
                 self.cursor = 0;
             }
+            // Compare uses one-based positions in the union of timestamps.
+            // Zero closes the inspector without resuming the session.
+            CursorAt
+                if self.mode == 1
+                    && self.cursor != 0
+                    && (1..=self.max_cursor as i32).contains(&value) =>
+            {
+                self.cursor = value as usize;
+            }
+            Cursor if self.mode == 1 && value == 0 => self.cursor = 0,
             Cursor if value == 1 => self.cursor = (self.cursor + 1).min(self.max_cursor),
-            Cursor if value == -1 => self.cursor = self.cursor.saturating_sub(1),
-            Previous => self.page = self.page.saturating_sub(1),
-            Next => self.page = self.page.saturating_add(1),
+            Cursor if value == -1 && self.cursor > usize::from(self.mode == 1) => self.cursor -= 1,
+            Previous if self.page > 0 => self.select_page(self.page - 1),
+            Next if self.page + 1 < self.pages => self.select_page(self.page + 1),
             _ => {}
         }
     }
@@ -369,7 +411,18 @@ impl Board {
                 if let Some(run) = &mut self.run {
                     match action {
                         Pause => run.pause(),
-                        Resume if !self.access.busy => run.resume(),
+                        Resume if !self.access.busy => {
+                            if self.view.mode == 1 {
+                                self.view.cursor = 0;
+                            }
+                            run.resume();
+                        }
+                        Cursor if self.view.mode == 1 && key == 1 && self.view.max_cursor > 0 => {
+                            if run.state() == MonitorState::Running {
+                                run.pause();
+                            }
+                            self.view.navigate(action, key, self.sources.len());
+                        }
                         Stop => run.stop(),
                         _ => self.view.navigate(action, key, self.sources.len()),
                     }
@@ -549,7 +602,8 @@ pub(super) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
     let session = fixture.starts_with("monitor-session-");
     let selection = matches!(fixture, "monitor-selection" | "monitor-session-selection");
     let pending = fixture == "monitor-session-pending";
-    let export = matches!(fixture, "monitor-export" | "monitor-session-export");
+    let compare = matches!(fixture, "monitor-cursor" | "monitor-session-cursor");
+    let export = compare || matches!(fixture, "monitor-export" | "monitor-session-export");
     ui.set_demo_active(!session);
     ui.set_monitor_open(true);
     if session {
@@ -587,6 +641,14 @@ pub(super) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
         }
         return Ok(());
     }
+    if compare && session {
+        let throttle = board
+            .choices
+            .iter_mut()
+            .find(|choice| choice.pid == LivePid::ThrottlePosition)
+            .ok_or_else(|| std::io::Error::other("Missing throttle in the comparison fixture"))?;
+        throttle.selected = true;
+    }
     let (mut demo, now) = demo::Demo::example(&board.choices, start)
         .ok_or_else(|| std::io::Error::other("Missing offline monitor observation"))?;
     if export || pending {
@@ -594,13 +656,36 @@ pub(super) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
     }
     board.install(Run::Demo(demo));
     board.view.mode = match fixture {
-        "monitor-compare" => 1,
+        "monitor-compare" | "monitor-cursor" | "monitor-session-cursor" => 1,
         "monitor-histogram" => 2,
         _ => 0,
     };
-    board.view.cursor = 3;
+    board.view.cursor = if board.view.mode == 1 { 0 } else { 3 };
     board.present(ui, Default::default(), now);
     let panel = ui.global::<WatchPanel>();
+    if compare {
+        board
+            .view
+            .navigate(WatchAction::Cursor, 1, board.sources.len());
+        // At 12 s there is no 7E9 reply. At 42 s both speeds are known.
+        board.view.navigate(
+            WatchAction::CursorAt,
+            if session { 8 } else { 23 },
+            board.sources.len(),
+        );
+        board.present(ui, Default::default(), now);
+        let traces = panel.get_traces();
+        if panel.get_cursor_time() != if session { "42" } else { "12" }
+            || traces
+                .row_data(1)
+                .is_none_or(|r| r.cursor != if session { "41" } else { "54" })
+            || traces
+                .row_data(2)
+                .is_none_or(|r| r.cursor != if session { "39" } else { "" })
+        {
+            return Err(std::io::Error::other("Incorrect cursor in comparison"));
+        }
+    }
     // The demo has no worker. Represent the last outstanding request
     // separately so that the paused layout also exercises cancellation.
     panel.set_pending(pending);
@@ -620,9 +705,16 @@ pub(super) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
         || ui.get_demo_active() == session
         || panel.get_synthetic() == session
         || ui.get_native_active() != session
-        || panel.get_completed() != "116"
+        || panel.get_completed() != if compare && session { "145" } else { "116" }
         || export != panel.get_export_available()
-        || rows.row_count() != if board.view.mode == 1 { 5 } else { 4 }
+        || rows.row_count()
+            != if compare && session {
+                6
+            } else if board.view.mode == 1 {
+                5
+            } else {
+                4
+            }
         || rows
             .row_data(2)
             .is_none_or(|r| r.count != 27 || r.gaps != 2)

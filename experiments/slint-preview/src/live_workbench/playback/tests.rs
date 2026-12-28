@@ -638,3 +638,107 @@ fn a_single_instant_never_runs_or_mislabels_simulated_input_as_a_session() {
     f.ui.set_native_status_key(crate::UiStatus::NativeOperationFailed);
     assert!(f.ui.get_workbench_connection_open());
 }
+
+#[test]
+fn comparing_two_speeds_stops_playback_and_inspects_only_the_chosen_time() {
+    let f = Fixture::new();
+    let panel = f.ui.global::<PlaybackPanel>();
+    let watch = f.ui.global::<WatchPanel>();
+    let row = |index| panel.get_plot().traces.row_data(index).unwrap();
+    panel.invoke_request(PlaybackAction::Example, 0);
+    panel.invoke_navigate(WatchAction::Mode, 1);
+    panel.invoke_request(PlaybackAction::Toggle, 0);
+    f.step(14);
+    assert!(panel.get_playing());
+    assert_eq!(panel.get_plot().max_cursor, 8);
+    for invalid in [0, -1, 2, i32::MAX] {
+        panel.invoke_navigate(WatchAction::Cursor, invalid);
+        assert!(panel.get_playing());
+    }
+    assert!(panel.get_plot().cursor_time.is_empty());
+    assert_eq!(panel.get_plot().cursor_positions.row_count(), 0);
+    panel.invoke_navigate(WatchAction::Cursor, 1);
+    assert!(!panel.get_playing());
+    assert_eq!(panel.get_plot().cursor_time, "14");
+    assert_eq!(row(1).cursor, "60");
+    assert_eq!(row(2).cursor, "58");
+    panel.invoke_navigate(WatchAction::Cursor, 1);
+    f.step(28);
+    let at_gap = panel.get_plot();
+    assert_eq!(panel.get_elapsed(), "00:14.000");
+    assert_eq!(panel.get_instant(), 8);
+    assert_eq!(at_gap.cursor_time, "12");
+    assert_eq!(at_gap.cursor_positions.row_count(), 8);
+    assert_eq!(at_gap.cursor_positions.row_data(6), Some(at_gap.cursor_x));
+    assert_eq!(row(1).cursor, "54");
+    assert_eq!(row(2).cursor, "");
+    assert_eq!(row(2).value, "58");
+    assert_eq!(watch.invoke_inspected(row(2)), "No sample");
+    assert_eq!(watch.invoke_inspected(row(1)), "54 km/h");
+
+    // Clicking near a known instant snaps the common time once. It
+    // must not choose a different neighbour for each individual lane.
+    let snap = |x| watch.invoke_nearest_position(at_gap.cursor_positions.clone(), x);
+    assert_eq!(snap(2.), 8);
+    assert_eq!(snap(98.), 1);
+    assert_eq!(snap(f32::NAN), 0);
+    assert_eq!(snap(at_gap.cursor_x - 0.1), 2);
+    assert_eq!(snap(at_gap.cursor_x + 0.1), 2);
+    for position in [-1, 0, 9, i32::MAX] {
+        panel.invoke_navigate(WatchAction::CursorAt, position);
+        assert_eq!(panel.get_plot().cursor, 2);
+    }
+    panel.invoke_navigate(WatchAction::CursorAt, snap(2.));
+    assert_eq!(panel.get_plot().cursor_time, "0");
+    assert_eq!(watch.invoke_inspected(row(2)), "0 km/h");
+    panel.invoke_navigate(WatchAction::Cursor, 1);
+    assert_eq!(panel.get_plot().cursor, 8);
+    panel.invoke_navigate(WatchAction::Cursor, -1);
+    assert_eq!(panel.get_plot().cursor_time, "2");
+    panel.invoke_navigate(WatchAction::Isolate, 3);
+    assert_eq!(panel.get_plot().cursor, 0);
+    assert!(panel.get_plot().cursor_time.is_empty());
+    assert_eq!(panel.get_plot().max_cursor, 7);
+    panel.invoke_navigate(WatchAction::CursorAt, 2);
+    assert_eq!(panel.get_plot().cursor, 0);
+    panel.invoke_navigate(WatchAction::Cursor, 1);
+    panel.invoke_navigate(WatchAction::Cursor, 1);
+    assert_eq!(panel.get_plot().cursor_time, "10");
+    assert_eq!(row(2).cursor, "39");
+    assert!(row(1).overlay.is_empty() && row(1).cursor.is_empty());
+    panel.invoke_navigate(WatchAction::Cursor, 0);
+    assert!(!panel.get_playing());
+    assert_eq!(panel.get_elapsed(), "00:14.000");
+    panel.invoke_navigate(WatchAction::Cursor, 1);
+    panel.invoke_request(PlaybackAction::Toggle, 0);
+    assert!(panel.get_playing() && panel.get_plot().cursor_time.is_empty());
+    assert_eq!(watch.get_traces().row_count(), 0);
+}
+
+#[test]
+fn cursor_keeps_file_time_when_zoomed_and_never_uses_an_observation_beyond_seek() {
+    let f = Fixture::new();
+    let panel = f.ui.global::<PlaybackPanel>();
+    panel.invoke_request(PlaybackAction::Example, 0);
+    panel.invoke_request(PlaybackAction::Seek, 10000);
+    panel.invoke_navigate(WatchAction::Mode, 1);
+    panel.invoke_navigate(WatchAction::Window, 0);
+    panel.invoke_navigate(WatchAction::Isolate, 3);
+    panel.invoke_navigate(WatchAction::Cursor, 1);
+    panel.invoke_navigate(WatchAction::CursorAt, 15);
+    let plot = panel.get_plot();
+    assert_eq!(plot.cursor_time, "26");
+    assert_eq!(plot.cursor_x, 2.);
+    assert_eq!(plot.traces.row_data(2).unwrap().cursor, "23");
+    panel.invoke_request(PlaybackAction::Seek, 2000);
+    assert_eq!(panel.get_plot().cursor, 0);
+    panel.invoke_navigate(WatchAction::Cursor, 1);
+    assert_eq!(panel.get_plot().cursor_time, "10");
+    assert_eq!(panel.get_plot().traces.row_data(2).unwrap().gaps, 0);
+    panel.invoke_navigate(WatchAction::Window, 2);
+    assert_eq!(panel.get_plot().cursor, 0);
+    panel.invoke_navigate(WatchAction::Cursor, 1);
+    panel.invoke_navigate(WatchAction::Mode, 2);
+    assert!(panel.get_plot().cursor_time.is_empty());
+    assert_eq!(panel.get_plot().cursor, 0);
+}

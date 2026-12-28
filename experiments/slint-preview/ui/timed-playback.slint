@@ -168,6 +168,9 @@ export component TimedPlayback inherits VerticalLayout {
     private property <bool> busy: PlaybackPanel.loading || root.exporting;
     private property <bool> compact: root.width < 630px;
     private property <bool> two-column-layout: root.width >= 900px;
+    private property <bool> show-summary: PlaybackPanel.loaded && !PlaybackPanel.preparing
+        && (PlaybackPanel.mode != 1 || PlaybackPanel.plot.cursor-time != "")
+        && PlaybackPanel.plot.traces.length > 1 && root.width >= 738px && !root.two-column-layout;
     callback back();
     forward-focus: back-button;
     init => { back-button.focus(); }
@@ -216,14 +219,15 @@ export component TimedPlayback inherits VerticalLayout {
         spacing: 8px;
         // A single column hides the other sources below the fold. Use
         // the space beside the chart without narrowing the transport.
-        if PlaybackPanel.loaded && !PlaybackPanel.preparing && PlaybackPanel.mode != 1
-            && PlaybackPanel.plot.traces.length > 1 && root.width >= 738px && !root.two-column-layout : MonitorSummary {
+        if root.show-summary : MonitorSummary {
             width: WorkbenchTheme.compact-connection-width;
             compact: true;
             traces: PlaybackPanel.plot.traces;
             mode: PlaybackPanel.mode;
+            cursor-time: PlaybackPanel.plot.cursor-time;
+            isolated: PlaybackPanel.isolated;
         }
-        ScrollView {
+        charts-scroll := ScrollView {
             vertical-stretch: 1;
             WorkbenchColumn {
                 spacing: 8px;
@@ -282,6 +286,10 @@ export component TimedPlayback inherits VerticalLayout {
                 if PlaybackPanel.loaded && !PlaybackPanel.preparing : TracePage {
                     data: PlaybackPanel.plot;
                     timed: true;
+                    moving: PlaybackPanel.playing;
+                    has-summary: root.show-summary;
+                    viewport-height: charts-scroll.visible-height;
+                    short-window: root.height < 630px;
                     filter <=> PlaybackPanel.filter;
                     mode <=> PlaybackPanel.mode;
                     isolated <=> PlaybackPanel.isolated;

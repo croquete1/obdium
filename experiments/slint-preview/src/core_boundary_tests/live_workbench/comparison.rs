@@ -1,0 +1,230 @@
+//! Check the comparison controls and the PNGs produced by the real export path.
+use super::exports::directory;
+use super::*;
+use crate::WatchFormat;
+use std::fs;
+use std::io::Cursor;
+
+fn decoded_plot(bytes: &[u8]) -> (usize, Vec<u8>) {
+    let mut reader = png::Decoder::new(Cursor::new(bytes)).read_info().unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let frame = reader.next_frame(&mut pixels).unwrap();
+    assert_eq!(frame.color_type, png::ColorType::Rgba);
+    (frame.width as usize, pixels)
+}
+
+#[test]
+fn png_keeps_the_comparison_cursor_and_the_isolated_signal_key() {
+    let f = Fixture::simulated(29);
+    let root = directory("comparison");
+    let panel = f.ui.global::<WatchPanel>();
+    panel.invoke_control(WatchAction::Mode, 1, 0);
+    panel.invoke_control(WatchAction::Cursor, 1, 0);
+    panel.invoke_control(WatchAction::CursorAt, 23, 0);
+    assert_eq!(panel.get_cursor_time(), "12");
+    assert_eq!(panel.get_traces().row_data(1).unwrap().cursor, "54");
+    assert_eq!(panel.get_traces().row_data(2).unwrap().cursor, "");
+    let all = f.save(root.join("comparison.png"), WatchFormat::Png, true);
+    let (width, pixels) = decoded_plot(&all);
+    // 24 px sheet margin, 8 px plot inset, 2% padding each side.
+    // The exported cursor must reach the same 12 s on the 56 s axis.
+    let x = 32 + ((width - 64) * (2 * 56 + 96 * 12)) / (100 * 56);
+    let foreground = [0x25, 0x32, 0x3a, 0xff];
+    let extent = |pixels: &[u8]| {
+        pixels
+            .chunks_exact(4 * width)
+            .filter(|row| {
+                row[4 * (x - 1)..4 * (x + 2)]
+                    .as_chunks::<4>()
+                    .0
+                    .contains(&foreground)
+            })
+            .count()
+    };
+    assert!(extent(&pixels) > 200, "missing 12 s cursor");
+    panel.invoke_control(WatchAction::Cursor, 0, 0);
+    let closed = f.save(root.join("closed.png"), WatchFormat::Png, true);
+    assert!(
+        extent(&decoded_plot(&closed).1) < 80,
+        "cursor still visible"
+    );
+
+    panel.invoke_control(WatchAction::Isolate, 3, 0);
+    panel.invoke_control(WatchAction::Cursor, 1, 0);
+    panel.invoke_control(WatchAction::CursorAt, 22, 0);
+    assert_eq!(panel.get_cursor_time(), "10");
+    assert_eq!(panel.get_traces().row_data(2).unwrap().cursor, "39");
+    let isolated = f.save(root.join("isolated.png"), WatchFormat::Png, true);
+    let (width, single) = decoded_plot(&isolated);
+    assert_eq!(single.len(), width * 598 * 4);
+    let ink = |color: [u8; 4]| {
+        single
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| **p == color)
+            .count()
+    };
+    // Third series stays green. The hidden violet and magenta traces
+    // must not be redrawn in the isolated chart.
+    assert!(ink([0x24, 0x61, 0x3d, 0xff]) > 300);
+    assert_eq!(ink([0x51, 0x45, 0xac, 0xff]), 0);
+    assert_eq!(ink([0x92, 0x23, 0x7f, 0xff]), 0);
+    let json = f.save(root.join("isolated.json"), WatchFormat::Json, true);
+    let file: serde_json::Value = serde_json::from_slice(&json).unwrap();
+    assert_eq!(file["series"].as_array().unwrap().len(), 1);
+    assert_eq!(file["series"][0]["ecu"], "CAN 7E9");
+    assert_eq!(file["series"][0]["samples"].as_array().unwrap().len(), 27);
+    assert_eq!(f.worker.borrow().submitted_requests, 0);
+    fs::remove_dir(root).unwrap();
+}
+
+fn click_at(ui: &PreviewWindow, x: f32, y: f32) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let position = slint::LogicalPosition::new(x, y);
+    let button = PointerEventButton::Left;
+    ui.window()
+        .dispatch_event(WindowEvent::PointerPressed { position, button });
+    ui.window()
+        .dispatch_event(WindowEvent::PointerReleased { position, button });
+    slint::platform::update_timers_and_animations();
+}
+
+#[test]
+fn compact_ranges_replace_the_readings_in_place_and_keep_the_same_selection() {
+    use slint::platform::WindowEvent;
+    let f = Fixture::simulated(29);
+    let ui = &f.ui;
+    ui.invoke_prepare_visual_evidence(1, 1, true, true, false);
+    ui.set_monitor_open(true);
+    ui.window().set_size(slint::LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let panel = ui.global::<WatchPanel>();
+    panel.invoke_control(WatchAction::Mode, 1, 0);
+    panel.invoke_control(WatchAction::Cursor, 1, 0);
+    panel.invoke_control(WatchAction::CursorAt, 23, 0);
+    slint::platform::update_timers_and_animations();
+    assert!(ui.get_show_monitor_summary() && ui.get_workbench_connection_open());
+    assert_eq!(panel.get_pages(), 2);
+    // Only the values on the right of the legend use accent and warning
+    // ink. Exclude the heading and numbered keys on the left.
+    let values = || {
+        let snapshot = ui.window().take_snapshot().unwrap();
+        let stride = snapshot.width() as usize * 4;
+        let has = |color: [u8; 4]| {
+            snapshot
+                .as_bytes()
+                .chunks_exact(stride)
+                .skip(110)
+                .any(|row| row[4 * 330..4 * 460].as_chunks::<4>().0.contains(&color))
+        };
+        (has([0x16, 0x66, 0x75, 255]), has([0x87, 0x55, 0x1d, 255]))
+    };
+    assert_eq!(values(), (true, true));
+    // The compact legend toggle stays in the heading in both states.
+    click_at(ui, 420., 76.);
+    assert_eq!(values(), (false, false));
+    assert_eq!(panel.get_cursor_time(), "12");
+    assert_eq!(panel.get_traces().row_data(2).unwrap().gaps, 2);
+    click_at(ui, 420., 76.);
+    assert_eq!(values(), (true, true));
+    assert_eq!(panel.get_cursor_time(), "12");
+    assert_eq!(panel.get_page(), 0);
+    assert_eq!(f.worker.borrow().submitted_requests, 0);
+    ui.hide().unwrap();
+}
+
+// Use the actual light plot background to target the chart, independent of
+// the OS font metrics or the vertical position of other controls.
+#[test]
+fn clicking_the_chart_selects_one_instant_for_all_traces() {
+    use slint::platform::WindowEvent;
+    let f = Fixture::simulated(29);
+    let ui = &f.ui;
+    ui.invoke_prepare_visual_evidence(1, 1, false, false, false);
+    ui.set_monitor_open(true);
+    ui.window().set_size(slint::LogicalSize::new(1440., 880.));
+    ui.show().unwrap();
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let panel = ui.global::<WatchPanel>();
+    panel.invoke_control(WatchAction::Mode, 1, 0);
+    panel.invoke_control(WatchAction::Cursor, 1, 0);
+    assert_eq!(panel.get_cursor_time(), "56");
+    slint::platform::update_timers_and_animations();
+    let snapshot = ui.window().take_snapshot().unwrap();
+    let width = snapshot.width() as usize;
+    let (y, row) = snapshot
+        .as_bytes()
+        .chunks_exact(width * 4)
+        .enumerate()
+        .skip(snapshot.height() as usize / 2)
+        .map(|(y, row)| (y, row.as_chunks::<4>().0))
+        .max_by_key(|(_, row)| row.iter().filter(|p| **p == [255; 4]).count())
+        .unwrap();
+    let left = row.iter().position(|p| *p == [255; 4]).unwrap();
+    let right = row.iter().rposition(|p| *p == [255; 4]).unwrap();
+    assert!(right - left > width * 3 / 4);
+    let click = |fraction: f32| {
+        let x = left as f32 + 7. + (right - left - 14) as f32 * (0.02 + 0.96 * fraction);
+        click_at(ui, x, y as f32);
+    };
+    click(12. / 56.);
+    assert_eq!(panel.get_cursor_time(), "12");
+    let reading = |i| panel.invoke_inspected(panel.get_traces().row_data(i).unwrap());
+    assert_eq!(reading(1), "54 km/h");
+    assert_eq!(reading(2), "Sem amostra");
+    click(0.);
+    assert_eq!(panel.get_cursor_time(), "0");
+    assert_eq!(reading(2), "0 km/h");
+    panel.invoke_control(WatchAction::Cursor, 0, 0);
+    click(0.5);
+    assert!(panel.get_cursor_time().is_empty());
+    assert_eq!(panel.get_state(), WatchState::Paused);
+    assert_eq!(f.worker.borrow().submitted_requests, 0);
+    ui.hide().unwrap();
+}
+
+#[test]
+fn invalid_selection_cannot_expand_a_filtered_export_or_drop_the_cursor() {
+    let f = Fixture::simulated(7);
+    let panel = f.ui.global::<WatchPanel>();
+    panel.invoke_control(WatchAction::Mode, 1, 0);
+    panel.invoke_control(WatchAction::Filter, 1, 0);
+    let shown = panel.get_traces().row_count() as i32;
+    assert_eq!(shown, 6);
+    panel.invoke_control(WatchAction::Isolate, 2, 0);
+    panel.invoke_control(WatchAction::Cursor, 1, 0);
+    for (action, value) in [
+        (WatchAction::Isolate, shown + 1),
+        (WatchAction::Filter, -1),
+        (WatchAction::Filter, i32::MAX),
+        (WatchAction::Mode, 3),
+        (WatchAction::Next, 0),
+        (WatchAction::Previous, 0),
+    ] {
+        panel.invoke_control(action, value, 0);
+        assert_eq!(panel.get_isolated(), 2, "{action:?} {value}");
+        assert_eq!(panel.get_cursor_time(), "12");
+    }
+    let root = directory("filtered-comparison");
+    let json = f.save(root.join("shown.json"), WatchFormat::Json, true);
+    let file: serde_json::Value = serde_json::from_slice(&json).unwrap();
+    let rows = file["series"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["ecu"], "CAN 7E8");
+    assert_eq!(rows[0]["pid"], "010D");
+
+    // On the partial last page a valid global slot can still be absent.
+    panel.invoke_control(WatchAction::Filter, 0, 0);
+    panel.invoke_control(WatchAction::Next, 0, 0);
+    assert_eq!(panel.get_traces().row_count(), 1);
+    panel.invoke_control(WatchAction::Isolate, 1, 0);
+    panel.invoke_control(WatchAction::Cursor, 1, 0);
+    panel.invoke_control(WatchAction::Isolate, 2, 0);
+    assert_eq!(panel.get_isolated(), 1);
+    assert_eq!(panel.get_cursor_time(), "12");
+    fs::remove_dir(root).unwrap();
+}

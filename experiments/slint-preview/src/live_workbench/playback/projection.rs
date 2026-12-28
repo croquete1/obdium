@@ -148,7 +148,7 @@ impl Player {
     fn chart(&mut self, ui: &PreviewWindow, units: UnitPreferences) -> ChartData {
         let cutoff = self.file.oldest - self.clock.position();
         let mut lanes = self.lanes(cutoff);
-        let (page, pages) = self.view.page_of(&mut lanes, &self.file.sources);
+        let page = self.view.page_of(&mut lanes, &self.file.sources);
         let windows = page
             .iter()
             .map(|lane| {
@@ -160,30 +160,32 @@ impl Player {
                 self.window(track, lane.at, cutoff, units)
             })
             .collect::<Vec<_>>();
-        let count = windows
-            .iter()
-            .flatten()
-            .map(Vec::len)
-            .max()
-            .unwrap_or_default();
-        self.view.max_cursor = count.saturating_sub(1);
-        self.view.cursor = self.view.cursor.min(self.view.max_cursor);
-        if self.view.isolated > page.len() {
-            self.view.isolated = 0;
+        if self.view.mode != 1 {
+            let count = windows
+                .iter()
+                .flatten()
+                .map(Vec::len)
+                .max()
+                .unwrap_or_default();
+            self.view.update_limit(count.saturating_sub(1));
         }
         let Some(now) = self.instant(cutoff) else {
             return ChartData::default();
         };
         // A sample recorded at 2.5 s changes age at 3.5 s, even when the
         // timer has already moved the playhead label to the third second.
-        let cursor = windows.iter().flatten().filter_map(|points| {
-            points
-                .iter()
-                .rev()
-                .nth(self.view.cursor)?
-                .as_ref()
-                .map(|p| p.observed_at)
-        });
+        let cursor = windows
+            .iter()
+            .flatten()
+            .filter(|_| self.view.mode != 1)
+            .filter_map(|points| {
+                points
+                    .iter()
+                    .rev()
+                    .nth(self.view.cursor)?
+                    .as_ref()
+                    .map(|p| p.observed_at)
+            });
         self.next_age = page
             .iter()
             .filter_map(|lane| lane.at)
@@ -197,11 +199,9 @@ impl Player {
             row.title = localized_live_pid_name(ui, lane.pid);
             row.source = label(ui, lane.source);
         }
-        let ticks = if rows.iter().all(|row| row.count == 0) {
-            ModelRc::default()
-        } else {
-            axis.ticks
-        };
+        if self.view.mode == 1 {
+            self.view.update_limit(axis.steps);
+        }
         let previous = ui.global::<PlaybackPanel>().get_plot();
         let sources = std::iter::once(ui.global::<WatchPanel>().get_all_sources())
             .chain(self.file.sources.iter().map(|&id| label(ui, id)))
@@ -215,11 +215,14 @@ impl Player {
             traces: ModelRc::new(VecModel::from(rows)),
             legend,
             sources: model(previous.sources, sources),
-            time_ticks: ticks,
+            time_ticks: axis.ticks,
+            cursor_time: axis.cursor_time,
+            cursor_x: axis.cursor_x,
+            cursor_positions: axis.positions,
             cursor: self.view.cursor as i32,
             max_cursor: self.view.max_cursor as i32,
             page: self.view.page as i32,
-            pages: pages as i32,
+            pages: self.view.pages as i32,
         }
     }
 

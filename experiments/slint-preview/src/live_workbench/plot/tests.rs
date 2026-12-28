@@ -249,3 +249,241 @@ fn numbered_overlay_uses_a_real_point_and_coincident_markers_can_be_isolated() {
     assert!(rows[1].has_marker);
     assert_eq!((rows[1].marker_x, rows[1].marker_y), (50., 50.));
 }
+
+#[test]
+fn one_observation_has_one_time_tick_and_a_blank_chart_has_none() {
+    let now = Instant::now();
+    let view = View {
+        mode: 1,
+        ..View::default()
+    };
+    let (rows, axis) = project(
+        &[lane(now)],
+        &history(now, &[Some(0.)]),
+        Default::default(),
+        &view,
+        now,
+        false,
+    );
+    assert_eq!(rows[0].value, "0");
+    assert_eq!(
+        axis.ticks.iter().map(|t| t.to_string()).collect::<Vec<_>>(),
+        ["0"]
+    );
+    let (_, empty) = project(
+        &[lane(now)],
+        &LiveHistory::default(),
+        Default::default(),
+        &view,
+        now,
+        false,
+    );
+    assert_eq!(empty.ticks.row_count(), 0);
+}
+
+#[test]
+fn comparison_follows_distinct_times_instead_of_joining_unrelated_positions() {
+    let start = Instant::now();
+    let now = start + Duration::from_secs(3);
+    let sample = |s, value| {
+        Some(LiveHistorySample {
+            observed_at: start + Duration::from_secs(s),
+            value,
+            unit: Unit::KilometersPerHour,
+        })
+    };
+    let lanes = [
+        lane(now),
+        Lane {
+            source: EcuSource::Can11(0x7E9),
+            ..lane(now)
+        },
+    ];
+    let windows = vec![
+        Some(vec![
+            sample(0, 0.),
+            sample(1, 21.),
+            sample(2, 42.),
+            sample(3, 50.),
+        ]),
+        Some(vec![sample(0, 0.), sample(1, 19.), None, sample(3, 48.)]),
+    ];
+    // One step back from the newest distinct time. Never use the
+    // earlier 19 or the later 48 to fill the missing observation.
+    let mut view = View {
+        mode: 1,
+        cursor: 2,
+        ..View::default()
+    };
+    let (rows, _) = project_windows(&lanes, windows.clone(), &view, now, false, None);
+    assert_eq!(rows[0].cursor, "42");
+    assert_eq!(rows[1].cursor, "");
+    assert_eq!(rows[1].value, "48");
+    assert_eq!(rows[1].gaps, 1);
+    view.cursor = 3;
+    let (earlier, _) = project_windows(&lanes, windows.clone(), &view, now, false, None);
+    assert_eq!(earlier[0].cursor, "21");
+    assert_eq!(earlier[1].cursor, "19");
+    view.cursor = 4;
+    let (first, _) = project_windows(&lanes, windows, &view, now, false, None);
+    assert!(first.iter().all(|r| r.cursor == "0"));
+}
+
+#[test]
+fn different_cadences_and_subsecond_observations_keep_their_own_times_and_units() {
+    let epoch = Instant::now();
+    let at = |ns| epoch + Duration::from_nanos(ns);
+    let sample = |ns, value, unit| {
+        Some(LiveHistorySample {
+            observed_at: at(ns),
+            value,
+            unit,
+        })
+    };
+    let lanes = [
+        lane(at(250_000_100)),
+        Lane {
+            pid: LivePid::EngineSpeed,
+            ..lane(at(250_000_200))
+        },
+    ];
+    let windows = vec![
+        Some(vec![
+            sample(200_000_000, 30., Unit::KilometersPerHour),
+            sample(250_000_100, 0., Unit::KilometersPerHour),
+        ]),
+        Some(vec![
+            sample(200_000_000, 980., Unit::RPM),
+            sample(250_000_000, 960., Unit::RPM),
+            sample(250_000_200, 930., Unit::RPM),
+        ]),
+    ];
+    // These are four instants, even when two of them would be drawn
+    // inside one pixel and a millisecond clock prints the same time.
+    for (cursor, elapsed, speed, rpm) in [
+        (1, "0.2500002", "", "930"),
+        (2, "0.2500001", "0", ""),
+        (3, "0.25", "", "960"),
+        (4, "0.2", "30", "980"),
+    ] {
+        let view = View {
+            mode: 1,
+            cursor,
+            ..View::default()
+        };
+        let (rows, axis) = project_windows(
+            &lanes,
+            windows.clone(),
+            &view,
+            at(260_000_000),
+            false,
+            Some(epoch),
+        );
+        assert_eq!(axis.steps, 4);
+        assert_eq!(axis.cursor_time, elapsed);
+        assert_eq!(rows[0].cursor, speed);
+        assert_eq!(rows[1].cursor, rpm);
+        assert_eq!(rows[0].unit, "km/h");
+        assert_eq!(rows[1].unit, "RPM");
+    }
+    let isolated = View {
+        mode: 1,
+        cursor: 1,
+        isolated: 1,
+        ..View::default()
+    };
+    let (rows, axis) = project_windows(&lanes, windows, &isolated, at(260_000_000), false, None);
+    assert_eq!(axis.steps, 2);
+    assert_eq!(axis.cursor_time, "0.0500001");
+    assert_eq!(axis.cursor_x, 98.);
+    assert_eq!(rows[0].cursor, "0");
+    assert!(rows[1].overlay.is_empty() && rows[1].cursor.is_empty());
+}
+
+#[test]
+fn an_invalid_lane_cannot_create_a_ghost_instant_or_change_the_axis() {
+    let at = Instant::now();
+    let later = at + Duration::from_secs(5);
+    let lanes = [
+        lane(at),
+        Lane {
+            source: EcuSource::Can11(0x7E9),
+            ..lane(later)
+        },
+    ];
+    let sample = |observed_at, value| {
+        Some(vec![Some(LiveHistorySample {
+            observed_at,
+            value,
+            unit: Unit::KilometersPerHour,
+        })])
+    };
+    let view = View {
+        mode: 1,
+        cursor: 1,
+        ..View::default()
+    };
+    for (now, value) in [(at, 15.), (later, f32::NAN)] {
+        let windows = vec![sample(at, 0.), sample(later, value)];
+        let (rows, axis) = project_windows(&lanes, windows, &view, now, false, None);
+        assert_eq!(axis.steps, 1);
+        assert_eq!(axis.cursor_time, "0");
+        assert_eq!(axis.cursor_x, 50.);
+        assert_eq!(axis.ticks.row_count(), 1);
+        assert_eq!(rows[0].cursor, "0");
+        assert_eq!(rows[1].status, ReadingState::Invalid);
+        assert!(rows[1].cursor.is_empty() && rows[1].overlay.is_empty());
+    }
+}
+
+#[test]
+fn six_interleaved_sources_expose_all_360_observations_without_counting_breaks() {
+    let start = Instant::now();
+    let at = |i| start + Duration::from_secs(i);
+    let lanes = (0..6)
+        .map(|i| Lane {
+            source: EcuSource::Can11(0x7E8 + i as u16),
+            ..lane(at(i + 354))
+        })
+        .collect::<Vec<_>>();
+    let windows = (0..6)
+        .map(|i| {
+            Some(
+                (0..60)
+                    .flat_map(|j| {
+                        [
+                            Some(LiveHistorySample {
+                                observed_at: at(i + 6 * j),
+                                value: (i + j) as f32,
+                                unit: Unit::KilometersPerHour,
+                            }),
+                            None,
+                        ]
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect::<Vec<_>>();
+    for (cursor, second) in [(1, 359), (2, 358), (180, 180), (360, 0)] {
+        let view = View {
+            mode: 1,
+            cursor,
+            ..View::default()
+        };
+        let (rows, axis) = project_windows(&lanes, windows.clone(), &view, at(360), false, None);
+        assert_eq!(axis.steps, 360);
+        assert_eq!(axis.positions.row_count(), 360);
+        assert_eq!(axis.cursor_time.as_str(), second.to_string());
+        assert_eq!(axis.positions.row_data(second), Some(axis.cursor_x));
+        assert_eq!(rows.len(), 6);
+        for (index, row) in rows.iter().enumerate() {
+            assert_eq!(row.count, 60);
+            assert_eq!(row.gaps, 60);
+            if index == second % 6 {
+                assert_eq!(row.cursor.as_str(), (index + second / 6).to_string());
+            } else {
+                assert!(row.cursor.is_empty());
+            }
+        }
+    }
+}

@@ -228,3 +228,78 @@ fn cancelling_a_pending_monitor_restores_session_status_and_removes_readings() {
     assert!(!panel.get_export_available());
     assert_eq!(f.worker.borrow().submitted_requests, 3);
 }
+
+#[test]
+fn inspecting_a_live_reading_pauses_and_keeps_pending_ownership_until_completion() {
+    let f = Fixture::connected();
+    let ui = &f.ui;
+    let panel = ui.global::<WatchPanel>();
+    f.start_speed();
+    panel.invoke_control(WatchAction::Mode, 1, 0);
+    // No accepted observations yet. Invalid cursor input cannot halt polling.
+    panel.invoke_control(WatchAction::Cursor, 1, 0);
+    assert_eq!(panel.get_state(), WatchState::Running);
+    assert!(panel.get_cursor_time().is_empty());
+    f.complete(DiagnosticResult::Live(Ok(
+        diagnostic_view::synthetic_diagnostic_preview(),
+    )));
+    f.clock.set(f.clock.get() + Duration::from_secs(5));
+    f.render();
+    assert!(panel.get_pending());
+    assert_eq!(f.worker.borrow().submitted_requests, 4);
+    panel.invoke_control(WatchAction::Cursor, 1, 0);
+    assert_eq!(panel.get_state(), WatchState::Paused);
+    assert_eq!(panel.get_cursor_time(), "0");
+    assert_eq!(panel.get_cursor_positions().row_count(), 1);
+    let reading = |i| panel.invoke_inspected(panel.get_traces().row_data(i).unwrap());
+    assert_eq!(reading(0), "0 km/h");
+    assert_eq!(reading(1), "Sem amostra");
+    assert!(panel.get_pending() && !panel.get_export_available());
+    assert!(ui.get_cancel_available() && !ui.get_disconnect_available());
+    f.complete(DiagnosticResult::Probe(Ok(capabilities())));
+    assert!(!panel.get_pending() && panel.get_export_available());
+    assert_eq!(panel.get_completed(), "1");
+    assert_eq!(panel.get_cursor_time(), "0");
+    assert_eq!(f.worker.borrow().submitted_requests, 4);
+    panel.invoke_control(WatchAction::Resume, 0, 0);
+    assert_eq!(panel.get_state(), WatchState::Running);
+    assert!(panel.get_cursor_time().is_empty());
+    assert_eq!(panel.get_cursor_positions().row_count(), 0);
+    assert!(!panel.get_export_available());
+}
+
+#[test]
+fn cancellation_clears_the_comparison_before_a_late_reply_can_be_inspected() {
+    let f = Fixture::connected();
+    f.start_speed();
+    f.complete(DiagnosticResult::Live(Ok(
+        diagnostic_view::synthetic_diagnostic_preview(),
+    )));
+    let panel = f.ui.global::<WatchPanel>();
+    panel.invoke_control(WatchAction::Mode, 1, 0);
+    f.clock.set(f.clock.get() + Duration::from_secs(5));
+    f.render();
+    assert!(panel.get_pending() && f.ui.get_cancel_available());
+    panel.invoke_control(WatchAction::Cursor, 1, 0);
+    assert_eq!(panel.get_cursor_time(), "0");
+    f.session.borrow_mut().cancel().unwrap();
+    f.render();
+    let empty = || {
+        assert!(panel.get_cursor_time().is_empty());
+        assert_eq!(panel.get_cursor(), 0);
+        assert_eq!(panel.get_max_cursor(), 0);
+        assert_eq!(panel.get_cursor_positions().row_count(), 0);
+        assert_eq!(panel.get_traces().row_count(), 0);
+        assert!(!panel.get_export_available());
+        assert!(!f.ui.get_show_monitor_summary());
+    };
+    empty();
+    assert!(f.worker.borrow().shutdown_requested);
+    queue_session_result(&f.worker, DiagnosticResult::Probe(Ok(capabilities())));
+    f.worker.borrow_mut().shutdown_complete = true;
+    assert!(f.session.borrow_mut().poll());
+    f.render();
+    assert_eq!(f.worker.borrow().completions.len(), 1);
+    panel.invoke_control(WatchAction::CursorAt, 1, 0);
+    empty();
+}
