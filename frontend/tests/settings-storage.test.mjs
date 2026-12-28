@@ -23,6 +23,7 @@ function boot(raw, deliver = () => {}) {
   const saved = [];
   const visibility = [];
   const notifications = [];
+  let cleared = 0;
   const storage = {
     getItem: () => raw,
     setItem(key, value) {
@@ -50,6 +51,7 @@ function boot(raw, deliver = () => {}) {
     connectElm() { connections++; },
     localStorage: storage,
     addNotification(title, message) { notifications.push([title, message]); },
+    clearNotifications() { cleared++; },
     document: {
       querySelectorAll: selector => selector === "select[data-unit]" ? [select] : [],
       getElementById(id) {
@@ -60,6 +62,7 @@ function boot(raw, deliver = () => {}) {
   });
   return {
     window, elements, start, events, saved, saveUnit, visibility, storage, notifications, sessionModes,
+    cleared: () => cleared,
     timers, select, syncUnitPreferences, confirmUnitPreferences,
     observe(sessionId, connected = true) {
       const status = { connected, sessionId, requestMode: "live", serialPort: "FAKE" };
@@ -69,6 +72,53 @@ function boot(raw, deliver = () => {}) {
     },
     writes: () => writes, connections: () => connections,
   };
+}
+
+test("hide notifications applies before startup yields, clears existing messages and persists", async () => {
+  const app = boot('{"hideNotifications":true,"showPartialVin":true}');
+  const loading = app.start();
+  assert.equal(app.window.hideNotifications, true);
+  assert.equal(app.cleared(), 1);
+  await loading;
+  const toggle = app.elements.get("hide-notifications");
+  assert.equal(toggle.checked, true);
+  assert.equal(app.writes(), 0);
+  toggle.id = "hide-notifications";
+  for (const hidden of [false, true]) {
+    toggle.checked = hidden;
+    await toggle.change({ target: toggle });
+    assert.equal(app.window.hideNotifications, hidden);
+    assert.equal(app.saved.at(-1)[1].hideNotifications, hidden);
+    assert.equal(app.saved.at(-1)[1].showPartialVin, true);
+    assert.equal(app.cleared(), hidden ? 2 : 1);
+  }
+});
+
+for (const method of ["getItem", "setItem"]) {
+  test("notification switch restores the saved value after storage failure in " + method, async () => {
+    for (const hidden of [false, true]) {
+      const app = boot(JSON.stringify({ hideNotifications: hidden }));
+      await app.start();
+      const toggle = app.elements.get("hide-notifications");
+      toggle.id = "hide-notifications";
+      toggle.checked = !hidden;
+      const original = app.storage[method];
+      app.storage[method] = () => { throw new Error("private storage details"); };
+      await toggle.change({ target: toggle });
+      assert.equal(toggle.checked, hidden);
+      assert.equal(app.window.hideNotifications, hidden);
+      assert.equal(app.cleared(), Number(hidden));
+      assert.equal(app.writes(), 0);
+      const status = app.elements.get("notification-settings-status");
+      assert.match(status.textContent, /could not save/i);
+      assert.doesNotMatch(status.textContent, /private storage details/);
+      app.storage[method] = original;
+      toggle.checked = !hidden;
+      await toggle.change({ target: toggle });
+      assert.equal(status.textContent, "");
+      assert.equal(app.window.hideNotifications, !hidden);
+    }
+  });
 }
 
 test("VIN privacy is applied on load and on each explicit setting change", async () => {
@@ -158,6 +208,19 @@ for (const method of ["getItem", "setItem"]) {
     }
   });
 }
+
+test("unreadable preferences on startup do not leave the notification switch unusable", async () => {
+  const app = boot('{"autoConnect":true}');
+  app.storage.getItem = () => { throw new Error("private storage details"); };
+  await app.start();
+  assert.equal(app.connections(), 0);
+  assert.equal(app.window.hideVin, true);
+  const toggle = app.elements.get("hide-notifications");
+  assert.equal(toggle.checked, false);
+  assert.equal(typeof toggle.change, "function");
+  assert.match(app.elements.get("notification-settings-status").textContent, /could not read/i);
+  assert.equal(app.writes(), 0);
+});
 
 test("Tauri settings start with safe defaults after malformed storage", async () => {
   const app = boot('{"autoConnect":true,');

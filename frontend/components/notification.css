@@ -1,103 +1,106 @@
+/* Adaptive message height and wrapping build on provrb/obdium c6e23232
+   (GPL-3.0). Keep the entire bounded message readable by keyboard. */
+#notification-container {
+  position: fixed;
+  inset: auto 16px 16px auto;
+  display: flex;
+  flex-direction: column-reverse;
+  width: min(350px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  gap: var(--space-3, 12px);
+  overflow-y: auto;
+  z-index: 1000;
+}
+
 .notification {
   position: relative;
-  background-color: #151515;
-  color: #d4dadf;
-  border-radius: 5px;
-  height: 120px;
-  width: 350px;
-  border: 1px solid #242424;
-  opacity: 1;
-  transform: translateY(0);
-  transition:
-    opacity 0.2s ease,
-    transform 0.2s ease,
-    margin 0.2s ease;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  min-height: min(120px, 24vh);
+  max-height: max(90px, calc((100vh - 56px) / 3));
+  background-color: var(--color-surface, #151515);
+  color: var(--color-text-secondary, #d4dadf);
+  border: var(--border-width, 1px) solid var(--color-border, #494949);
+  border-radius: var(--radius-md, 5px);
+  padding-bottom: 8px;
 }
 
 .notification-hint {
-  padding-left: 12px;
-  padding-top: 4px;
-  padding-bottom: 4px;
+  padding: 8px 40px 8px 12px;
   font-size: 0.75rem;
-  color: #9a9fa3;
+  color: var(--color-text-muted, #aeb2b6);
   font-weight: 400;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  border-bottom: 1px solid #242424;
+  border-bottom: var(--border-width, 1px) solid var(--color-border, #343434);
+}
+
+.notification-body {
+  padding: var(--space-2, 8px) var(--space-3, 12px);
+  min-height: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  color: var(--color-text-primary, #f7f3ff);
 }
 
 .notification-title {
   font-size: 1rem;
-  padding-top: 7px;
-  padding-left: 12px;
-  color: #f7f3ff;
   font-weight: 500;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
 }
 
 .notification-desc {
+  margin-top: var(--space-1, 4px);
   font-size: 0.9rem;
-  padding-top: 3px;
-  padding-left: 12px;
-  color: #f7f3ff;
   font-weight: 400;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
 }
 
 .notification-close {
+  position: absolute;
+  top: 1px;
+  right: 4px;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
   background: none;
   border: none;
   cursor: pointer;
-  display: flex;
-  align-items: center;
-  position: absolute;
-  top: 5px;
-  right: 10px;
+}
+
+.notification-body:focus-visible,
+.notification-close:focus-visible {
+  outline: 2px solid var(--color-focus, #f7f3ff);
+  outline-offset: -3px;
 }
 
 .notification-close svg {
-  width: 12px;
-  height: 12px;
-  color: #d4dadf;
-  transition: fill 0.2s;
+  width: 14px;
+  height: 14px;
+  color: var(--color-text-secondary, #d4dadf);
 }
 
 .notification-close:hover svg {
-  color: #ff5c5c;
+  color: #ff8080;
 }
 
-.notification-progress {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  height: 3px;
-  background-color: #c2c2c2;
-  width: 0%;
-  animation: fillBar 6s linear forwards;
-  border-bottom-left-radius: 5px;
-  border-bottom-right-radius: 5px;
-}
-
-@keyframes fillBar {
-  from {
-    width: 0%;
-  }
-  to {
+@media (prefers-reduced-motion: no-preference) {
+  .notification-progress {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    height: 3px;
+    background-color: #c2c2c2;
     width: 100%;
+    transform-origin: left center;
+    animation: notification-elapsed 6s linear forwards;
   }
-}
 
-#notification-container {
-  position: fixed;
-  bottom: 20px;
-  right: 20px;
-  display: flex;
-  flex-direction: column-reverse;
-  gap: 12px;
-  z-index: 1000;
+  .notification[data-paused] .notification-progress {
+    animation-play-state: paused;
+  }
+
+  @keyframes notification-elapsed {
+    from { transform: scaleX(0); }
+    to { transform: scaleX(1); }
+  }
 }

@@ -1,3 +1,4 @@
+import { createNotificationCenter } from "../scripts/notifications.mjs";
 import { createCustomPids } from "../scripts/custom-pid.mjs";
 import { createSessionModes } from "../scripts/session-modes.mjs";
 import assert from "node:assert/strict";
@@ -746,7 +747,7 @@ test("actual status handler re-enables connection controls after failed connecti
     assert.equal(stopped, 1);
     assert.deepEqual(dtcList.children, []);
     assert.equal(dtcHeader.textContent, "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)");
-    assert.deepEqual(notices, [[connected ? "DISCONNECTED FROM ELM" : "CONNECTION NOT ESTABLISHED", "Connection ended"]]);
+    assert.deepEqual(notices, [[connected ? "DISCONNECTED FROM ELM" : "CONNECTION NOT ESTABLISHED", "Connection ended", "connection"]]);
   }
 });
 
@@ -961,6 +962,7 @@ test("missing disconnect confirmation unlocks only a manual retry", async () => 
   assert.equal(fixture.connectButton.disabled, true);
   assert.equal(fixture.disconnectButton.disabled, false);
   assert.equal(fixture.notices[0][0], "DISCONNECTION NOT CONFIRMED");
+  assert.equal(fixture.notices[0][2], "connection");
   assert.deepEqual(events, [["disconnect-elm", "1"]]);
   await fixture.disconnect();
   assert.deepEqual(events, [["disconnect-elm", "1"], ["disconnect-elm", "1"]]);
@@ -1017,16 +1019,16 @@ test("stale deadline cannot modify a replacement session", async () => {
 
 test("notification messages are rendered as literal text, not HTML", () => {
   const source = readFileSync(new URL("../scripts/features.js", import.meta.url), "utf8");
-  const start = source.indexOf("export function removeNotification");
+  const start = source.indexOf("const notifications = createNotificationCenter");
   const end = source.indexOf("export function listenExpandPID", start);
   assert.ok(start >= 0 && end > start);
   const fields = new Map([
     [".notification-title", { textContent: "" }],
     [".notification-desc", { textContent: "" }],
-    [".notification-close", { addEventListener() {} }],
+    [".notification-close", { addEventListener() {}, setAttribute() {} }],
   ]);
   const notification = {
-    innerHTML: "",
+    innerHTML: "", toggleAttribute() {}, contains: () => false, addEventListener() {},
     style: {},
     querySelector: (selector) => fields.get(selector),
     remove() {},
@@ -1037,7 +1039,10 @@ test("notification messages are rendered as literal text, not HTML", () => {
   };
   const timers = [];
   const context = {
-    window: { hideNotifications: false },
+    window: { hideNotifications: false, matchMedia: () => ({ matches: false }) },
+    createNotificationCenter: options => createNotificationCenter({
+      ...options, schedule: context.setTimeout, cancel() {}, now: () => 0,
+    }),
     console: { log() {} },
     document: {
       getElementById: () => container,

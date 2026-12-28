@@ -1,4 +1,4 @@
-import { addNotification, connectElm } from "./features.js";
+import { addNotification, clearNotifications, connectElm } from "./features.js";
 import { dtcSession } from "./dtc-session.mjs";
 import { createSessionModes } from "./session-modes.mjs";
 const { emit } = window.__TAURI__.event;
@@ -44,12 +44,17 @@ function canAutoConnect(config) {
   return supportedBaudRates.has(rate);
 }
 
-function readSettings() {
+function readSettings({ startup = false } = {}) {
   let saved;
   try {
     saved = JSON.parse(localStorage.getItem("userSettings"));
   } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
+    if (!(error instanceof SyntaxError)) {
+      if (!startup) throw error;
+      saved = { showPartialVin: true };
+      document.getElementById("notification-settings-status").textContent =
+        "Could not read saved preferences. Automatic connection is disabled.";
+    }
     // Do not write during startup; defaults keep auto-connect disabled.
   }
   const settings = saved && typeof saved === "object" && !Array.isArray(saved)
@@ -71,9 +76,7 @@ function applyVinPrivacy(hidden) {
   window.dispatchEvent(new Event("vin-privacy-changed"));
 }
 
-function importSettings() {
-  const settings = readSettings();
-
+function importSettings(settings) {
   if (settings.autoConnect && !window.connected && canAutoConnect(settings.connectionConfig)) {
     const { baudRate, serialPort } = settings.connectionConfig;
     connectElm(baudRate, serialPort, 0);
@@ -84,12 +87,10 @@ function importSettings() {
   window.autoCheckCodes = settings.autoCheckCodes;
   window.autoSaveCodes = settings.saveDtcs;
   window.unitPreferences = settings.unitPreferences;
-  window.hideNotifications = settings.hideNotifications;
 
   // show buttons depending on which are toggled
   document.getElementById("save-dtcs").checked = settings.saveDtcs;
   document.getElementById("auto-check-codes").checked = settings.autoCheckCodes;
-  document.getElementById("hide-notifications").checked = settings.hideNotifications;
   document.getElementById("auto-connect").checked = settings.autoConnect;
   document.getElementById("hide-vin").checked = settings.showPartialVin;
   document.getElementById("del-logs").checked = settings.deleteLogsOnExit;
@@ -100,6 +101,26 @@ function importSettings() {
     select.addEventListener("change", () => saveUnitPreference(select.dataset.unit, select.value));
   }
   if (window.connected) void syncUnitPreferences();
+}
+
+function applyNotificationPreference(hidden) {
+  window.hideNotifications = hidden;
+  if (hidden) clearNotifications();
+}
+
+function saveNotificationPreference(toggle) {
+  const status = document.getElementById("notification-settings-status");
+  try {
+    const settings = readSettings();
+    settings.hideNotifications = toggle.checked;
+    localStorage.setItem("userSettings", JSON.stringify(settings));
+  } catch {
+    toggle.checked = window.hideNotifications;
+    status.textContent = "Could not save this preference. The previous choice is unchanged.";
+    return;
+  }
+  status.textContent = "";
+  applyNotificationPreference(toggle.checked);
 }
 
 export function saveConnectionConfig() {
@@ -183,6 +204,7 @@ async function settingChange(event) {
   const tId = event.target.id;
   const checked = event.target.checked;
   if (tId === "hide-vin") return saveVinPrivacy(event.target);
+  if (tId === "hide-notifications") return saveNotificationPreference(event.target);
   if (tId === "record-responses" || tId === "replay-responses") {
     const requested = tId === "record-responses" ? "record" : "replay";
     return sessionModes.change(checked ? requested : "live");
@@ -206,10 +228,6 @@ async function settingChange(event) {
     case "del-logs":
       settings.deleteLogsOnExit = checked;
       break;
-    case "hide-notifications":
-      settings.hideNotifications = checked;
-      window.hideNotifications = settings.hideNotifications;
-      break;
   }
 
   localStorage.setItem("userSettings", JSON.stringify(settings));
@@ -223,12 +241,16 @@ window.addEventListener("DOMContentLoaded", async () => {
   document
     .getElementById("replay-responses")
     .addEventListener("change", settingChange);
-  await new Promise((r) => setTimeout(r, 500));
-  importSettings();
+  // Apply this before the first status response, without starting an
+  // automatic connection before the backend reports an existing session.
+  const settings = readSettings({ startup: true });
+  const toggle = document.getElementById("hide-notifications");
+  toggle.checked = settings.hideNotifications;
+  applyNotificationPreference(toggle.checked);
+  toggle.addEventListener("change", settingChange);
 
-  document
-    .getElementById("hide-notifications")
-    .addEventListener("change", settingChange);
+  await new Promise((r) => setTimeout(r, 500));
+  importSettings(settings.autoConnect ? readSettings({ startup: true }) : settings);
   document
     .getElementById("save-dtcs")
     .addEventListener("change", settingChange);
