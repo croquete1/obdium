@@ -12,7 +12,7 @@ use thiserror::Error;
 
 use crate::cmd::Command;
 use crate::isotp::CanId;
-use crate::pid::parameter::Parameter;
+use crate::pid::parameter::{Parameter, ReadTarget};
 use crate::pid_support::{EcuSource, Pid00Inventory};
 use crate::protocol::{
     confirm_automatic_probe, confirm_legacy_probe, correlate_can_probes, has_supported_probe_reply,
@@ -146,6 +146,8 @@ pub enum Error {
     IncompletePidResponders,
     #[error("The scalar PID view cannot combine multiple ECU replies")]
     MultiplePidResponders,
+    #[error(transparent)]
+    DtcResponse(Box<crate::dtc_transaction::DtcTransactionError>),
     #[error("Received invalid or mangled response to command via serial connection")]
     InvalidResponse,
     #[error(
@@ -707,7 +709,7 @@ impl Write for DummySerialPort {
 
 struct PendingTransaction {
     started_at: Instant,
-    parameter: Option<Parameter>,
+    target: Option<ReadTarget>,
     inventory: Option<Pid00Inventory>,
     expects_reset: bool,
 }
@@ -1158,8 +1160,10 @@ impl OBD {
         if self.pending_transaction.is_some() {
             return Err(Error::ReplyPending);
         }
-        let parameter = Parameter::parse(req.as_slice());
-        if let (Some(Parameter::Mode01(pid)), Some(probe)) = (parameter, self.current_pid00()) {
+        let target = ReadTarget::parse(req.as_slice());
+        if let (Some(ReadTarget::Parameter(Parameter::Mode01(pid))), Some(probe)) =
+            (target, self.current_pid00())
+        {
             if probe
                 .ecus()
                 .iter()
@@ -1228,7 +1232,7 @@ impl OBD {
         }
         self.pending_transaction = Some(PendingTransaction {
             started_at: start,
-            parameter,
+            target,
             inventory,
             expects_reset: req.as_slice() == b"ATZ",
         });
@@ -1248,17 +1252,17 @@ impl OBD {
         Ok(meta_data)
     }
 
-    /// Legacy single-reply view. Correlate with the pending command before
-    /// consuming the prompt. Non-parameter transactions cannot yield a PID.
+    /// The legacy terminal also uses this entry point for 03, 07 and 0A.
+    /// Those reads preserve validated raw frames without exposing a PID value.
     pub fn get_pid_response(&mut self) -> Result<Response, Error> {
         let context = self.pending_transaction.as_ref().and_then(|pending| {
-            let parameter = pending.parameter?;
-            let addressing = parameter.addressing(self.protocol, pending.inventory.as_ref());
-            Some((parameter, addressing))
+            let target = pending.target?;
+            let addressing = target.addressing(self.protocol, pending.inventory.as_ref());
+            Some((target, addressing))
         });
         let raw = self.read_until(b'>')?;
-        let (parameter, addressing) = context.ok_or(Error::InvalidResponse)?;
-        parameter.decode(&raw, &addressing?)
+        let (target, addressing) = context.ok_or(Error::InvalidResponse)?;
+        target.decode(&raw, &addressing?)
     }
 
     /// The addressed decoder needs the original frames to distinguish
@@ -1266,7 +1270,7 @@ impl OBD {
     pub(crate) fn query_raw_pid(&mut self, request: Command) -> Response {
         self.query_with(request, |obd, request| {
             let raw = if obd.replay_requests {
-                obd.recorded_parameter_body(request)?
+                obd.recorded_diagnostic_body(request)?
             } else {
                 obd.read_until(b'>')?
             };
@@ -1463,11 +1467,16 @@ impl OBD {
     /// Inspect [Response::query_error] before consuming or projecting a result.
     pub fn query(&mut self, request: Command) -> Response {
         self.query_with(request, |obd, request| {
-            if obd.replay_requests {
-                obd.get_recorded_response(request).map_err(Error::from)
-            } else {
-                obd.get_pid_response()
+            if !obd.replay_requests {
+                return obd.get_pid_response();
             }
+            if let Some(target) = ReadTarget::trouble_codes(request.as_slice()) {
+                // A recording supplies its own frames, independent of any live
+                // PID inventory. Keep negative and mixed responses typed.
+                let body = obd.recorded_diagnostic_body(request)?;
+                return target.decode(&body, &Default::default());
+            }
+            obd.get_recorded_response(request).map_err(Error::from)
         })
     }
 

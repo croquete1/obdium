@@ -51,7 +51,7 @@ pub struct EcuDtcReply<S = CanId> {
     pub codes: Vec<DecodedDtc>,
 }
 
-#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum DtcTransactionError<S = CanId> {
     #[error(transparent)]
     Transport(#[from] IsoTpError),

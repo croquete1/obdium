@@ -45,10 +45,9 @@ impl PidAddressing {
         Self::resolve(obd.get_protocol_number(), obd.current_pid00(), Some(pid))
     }
 
-    fn resolve(
+    fn for_protocol(
         protocol_number: u8,
         inventory: Option<&Pid00Inventory>,
-        pid: Option<u8>,
     ) -> Result<Self, PidAddressError> {
         let selection = ProtocolSelection::try_from(protocol_number)
             .map_err(|_| PidAddressError::InvalidProtocol(protocol_number))?;
@@ -65,6 +64,25 @@ impl PidAddressing {
             ),
             None => None,
         };
+        Ok(Self {
+            width,
+            sources: None,
+        })
+    }
+
+    fn parse_frames(&self, data: &str) -> Result<Vec<CanReply>, Error> {
+        let frames = parse_elm_obd_can_reply(data, self.width == Some(29))
+            .map_err(|_| Error::InvalidResponse)?;
+        self.validate(&frames)?;
+        Ok(frames)
+    }
+
+    fn resolve(
+        protocol_number: u8,
+        inventory: Option<&Pid00Inventory>,
+        pid: Option<u8>,
+    ) -> Result<Self, PidAddressError> {
+        let width = Self::for_protocol(protocol_number, inventory)?.width;
         let sources = inventory.map(|probe| {
             probe
                 .ecus()

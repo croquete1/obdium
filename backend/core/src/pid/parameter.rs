@@ -1,10 +1,12 @@
-//! Correlate a single legacy PID result with the command that owns the prompt.
+//! Correlate a diagnostic reply with the command that owns the prompt.
 //! Multi-ECU consumers must use the per-source decoders instead.
 
 use super::{PidAddressError, PidAddressing};
 use crate::{
-    isotp::parse_elm_obd_can_reply, pid_support::Pid00Inventory, response::parse_hex_byte, Error,
-    Response,
+    dtc_transaction::{decode_dtc_replies, DtcService},
+    pid_support::Pid00Inventory,
+    response::parse_hex_byte,
+    Error, Response,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,9 +82,7 @@ impl Parameter {
 
     pub(crate) fn decode(self, raw: &str, addressing: &PidAddressing) -> Result<Response, Error> {
         let data = crate::obd::diagnostic_reply_data(raw)?;
-        let frames = parse_elm_obd_can_reply(&data, addressing.width == Some(29))
-            .map_err(|_| Error::InvalidResponse)?;
-        addressing.validate(&frames)?;
+        let frames = addressing.parse_frames(&data)?;
         let frame = match frames.as_slice() {
             [frame] => frame,
             [] => return Err(Error::InvalidResponse),
@@ -99,5 +99,60 @@ impl Parameter {
         // Keep the historical line endings of live recordings.
         Response::from_pid_payload(Some(frame.ecu), &frame.payload, data.replace('\r', "\n"))
             .ok_or(Error::InvalidResponse)
+    }
+}
+
+/// The read-only terminal historically consumes DTC services through the same
+/// entry point as PIDs. Keep the two contracts disjoint, including on failure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReadTarget {
+    Parameter(Parameter),
+    TroubleCodes(DtcService),
+}
+
+impl ReadTarget {
+    pub(crate) fn parse(bytes: &[u8]) -> Option<Self> {
+        Parameter::parse(bytes)
+            .map(Self::Parameter)
+            .or_else(|| Self::trouble_codes(bytes))
+    }
+
+    pub(crate) fn trouble_codes(bytes: &[u8]) -> Option<Self> {
+        [
+            DtcService::Confirmed,
+            DtcService::Pending,
+            DtcService::Permanent,
+        ]
+        .into_iter()
+        .find(|service| bytes == service.request())
+        .map(Self::TroubleCodes)
+    }
+
+    pub(crate) fn addressing(
+        self,
+        protocol: u8,
+        inventory: Option<&Pid00Inventory>,
+    ) -> Result<PidAddressing, PidAddressError> {
+        match self {
+            Self::Parameter(parameter) => parameter.addressing(protocol, inventory),
+            // PID 00 establishes the bus layout, not which modules store DTCs.
+            Self::TroubleCodes(_) => PidAddressing::for_protocol(protocol, inventory),
+        }
+    }
+
+    pub(crate) fn decode(self, raw: &str, addressing: &PidAddressing) -> Result<Response, Error> {
+        let service = match self {
+            Self::Parameter(parameter) => return parameter.decode(raw, addressing),
+            Self::TroubleCodes(service) => service,
+        };
+        let data = crate::obd::diagnostic_reply_data(raw)?;
+        let frames = addressing.parse_frames(&data)?;
+        let replies = decode_dtc_replies(frames, service)
+            .map_err(|error| Error::DtcResponse(Box::new(error)))?;
+        Ok(Response {
+            raw_response: Some(data.replace('\r', "\n")),
+            responding_ecus: replies.into_iter().map(|reply| reply.ecu).collect(),
+            ..Response::default()
+        })
     }
 }

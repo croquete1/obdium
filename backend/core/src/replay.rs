@@ -921,7 +921,7 @@ impl OBD {
 
     /// Addressed consumers need the whole batch. Strip the matching echo and
     /// terminal prompt exactly once, without reducing the reply to one ECU.
-    pub(crate) fn recorded_parameter_body(
+    pub(crate) fn recorded_diagnostic_body(
         &mut self,
         request: &Command,
     ) -> Result<String, ReplayError> {
@@ -1489,6 +1489,50 @@ mod tests {
             Err(ReplayError::EndOfRequestStream)
         ));
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn generic_dtc_replay_matches_each_service_without_an_adapter_or_pid_projection() {
+        use crate::{dtc_transaction::DtcTransactionError, isotp::CanId, Error};
+        let (root, mut core) = fixture(json!([
+            {"request":"03","request_type":"Arbitrary","response":"03\r7E8 02 43 00\r7E9 04 43 01 14 3C\r>"},
+            {"request":"03","request_type":"Arbitrary","response":"7E8 02 47 00"},
+            {"request":"03","request_type":"Arbitrary","response":"7E8 03 7F 03 22"},
+            {"request":"03","request_type":"Arbitrary","response":"03\rNO DATA\r>"},
+            {"request":"07","request_type":"ServiceQuery","response":"7E8 02 47 00"},
+            {"request":"0A","request_type":"ServiceQuery","response":"03\r7E8 02 4A 00\r>"}
+        ]));
+        let path = root.join("requests.json");
+        core.start_ordered_replay_from(&path).unwrap();
+        let [first, wrong, refused, no_data, end] =
+            std::array::from_fn(|_| core.query(Command::new_arb("03")));
+        let pending = core.query(Command::new_svc(b"07"));
+        let wrong_echo = core.query(Command::new_svc(b"0A"));
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(root).unwrap();
+
+        assert!(!core.is_connected());
+        assert_eq!(first.responding_ecus().len(), 2);
+        assert!(first.responding_ecus().contains(&CanId::Standard(0x7E9)));
+        assert_eq!(first.get_payload(), None);
+        assert_eq!(
+            first.raw_response().as_deref(),
+            Some("7E8 02 43 00\n7E9 04 43 01 14 3C")
+        );
+        assert!(
+            matches!(wrong.query_error(), Some(Error::DtcResponse(detail)) if
+            matches!(detail.as_ref(), DtcTransactionError::UnexpectedService{expected:0x43, actual:0x47,..}))
+        );
+        assert!(
+            matches!(refused.query_error(), Some(Error::DtcResponse(detail)) if
+            matches!(detail.as_ref(), DtcTransactionError::NegativeResponse{service:3, code:0x22,..}))
+        );
+        assert!(no_data.query_error().is_none());
+        assert_eq!(no_data.raw_response().as_deref(), Some("NO DATA"));
+        assert_eq!(end.replay_error(), Some(ReplayError::EndOfRequestStream));
+        assert_eq!(pending.responding_ecus(), [CanId::Standard(0x7E8)]);
+        assert!(wrong_echo.query_error().is_some());
+        assert!(wrong_echo.raw_response().is_none());
     }
 
     #[test]

@@ -347,3 +347,125 @@ fn addressed_reads_reject_command_mismatch_before_io_and_an_incomplete_set_after
     );
     assert_eq!(&writes()[init..], b"0100\rAT DPN\r0110\r0110\r");
 }
+
+#[test]
+fn terminal_trouble_code_queries_keep_raw_replies_separate_from_pid_values() {
+    use crate::isotp::CanId;
+    for (command, frame, source) in [
+        ("03", "7E8 04 43 01 14 3C", CanId::Standard(0x7E8)),
+        ("07", "7E9 02 47 00", CanId::Standard(0x7E9)),
+        ("0A", "7EA 04 4A 01 01 33", CanId::Standard(0x7EA)),
+    ] {
+        let mut obd = OBD::new();
+        let reply = format!("{frame}\r>");
+        let writes = obd.attach_scripted_protocol(6, &[reply.as_bytes()]);
+        let init = writes().len();
+        obd.send_command(&mut Command::new_arb(command)).unwrap();
+        let response = obd.get_pid_response().unwrap();
+        assert_eq!(response.raw_response().unwrap().trim_ascii(), frame);
+        assert_eq!(response.responding_ecus(), [source]);
+        assert_eq!(response.get_payload(), None);
+        assert!(response.checked_component(0).is_err());
+        assert_eq!(&writes()[init..], format!("{command}\r").as_bytes());
+    }
+}
+
+#[test]
+fn terminal_trouble_code_queries_preserve_multiple_ecus_and_ignore_pid_support() {
+    use crate::isotp::CanId;
+    let mut obd = OBD::new();
+    let writes = obd.attach_scripted_port(&[
+        b"7E8 06 41 00 00 00 00 00\r>",
+        b"A6\r>",
+        b"7E8 10 0A 43 04 14 3C 03 00\r7E9 04 43 01 C1 00\r7E8 21 43 4A 01 01\r>",
+    ]);
+    let init = writes().len();
+    obd.refresh_current_pid00().unwrap();
+    obd.send_command(&mut Command::new_arb("03")).unwrap();
+    let response = obd.get_pid_response().unwrap();
+    assert_eq!(response.responding_ecus().len(), 2);
+    for id in [0x7E8, 0x7E9] {
+        assert!(response.responding_ecus().contains(&CanId::Standard(id)));
+    }
+    assert_eq!(
+        response.raw_response().unwrap().trim_ascii(),
+        "7E8 10 0A 43 04 14 3C 03 00\n7E9 04 43 01 C1 00\n7E8 21 43 4A 01 01"
+    );
+    assert_eq!(response.get_payload(), None);
+    assert_eq!(&writes()[init..], b"0100\rAT DPN\r03\r");
+}
+
+#[test]
+fn terminal_trouble_code_queries_require_the_matching_service_and_addressing() {
+    use crate::{dtc_transaction::DtcTransactionError, isotp::CanId};
+    for (reply, expected) in [
+        ("7E8 02 47 00", "wrong service"),
+        ("7E8 04 43 02 14 3C", "bad count"),
+        ("7E8 03 7F 03 22", "negative"),
+        ("7E8 02 43 00\r7E9 03 7F 03 22", "mixed"),
+        ("7E8 02 43 00\r7E9 10 08 43 03 12 34", "truncated"),
+        ("7E7 02 43 00", "wrong address"),
+        ("18DAF110 02 43 00", "wrong address"),
+        ("NO DATA", "no data"),
+    ] {
+        let mut obd = OBD::new();
+        let reply = format!("{reply}\r>");
+        let writes = obd.attach_scripted_protocol(6, &[reply.as_bytes(), b"7E8 04 41 0C 00 04\r>"]);
+        let init = writes().len();
+        obd.send_command(&mut Command::new_arb("03")).unwrap();
+        let error = obd.get_pid_response().unwrap_err();
+        match (expected, &error) {
+            ("negative", Error::DtcResponse(detail)) => assert!(matches!(
+                **detail,
+                DtcTransactionError::NegativeResponse {
+                    ecu: CanId::Standard(0x7E8),
+                    service: 3,
+                    code: 0x22
+                }
+            )),
+            ("mixed", Error::DtcResponse(detail)) => assert!(matches!(detail.as_ref(),
+                DtcTransactionError::MultipleResponses { service:3, refusals, positives }
+                if refusals == &[(CanId::Standard(0x7E9),0x22)] && positives == &[CanId::Standard(0x7E8)])),
+            ("wrong service", Error::DtcResponse(detail)) => assert!(matches!(
+                **detail,
+                DtcTransactionError::UnexpectedService {
+                    expected: 0x43,
+                    actual: 0x47,
+                    ..
+                }
+            )),
+            ("bad count", Error::DtcResponse(detail)) => {
+                assert!(matches!(**detail, DtcTransactionError::Payload { .. }))
+            }
+            ("wrong address", Error::PidAddress(_))
+            | ("truncated", Error::InvalidResponse)
+            | ("no data", Error::NoData) => {}
+            _ => panic!("unexpected result for {expected}: {error:?}"),
+        }
+        let next = obd.rpm();
+        assert_eq!(next.unit, Unit::RPM);
+        assert_eq!(next.value, 1.0);
+        assert_eq!(&writes()[init..], b"03\r010C\r");
+    }
+}
+
+#[test]
+fn terminal_trouble_code_queries_accept_verified_extended_headers_only_for_dtc_services() {
+    let mut obd = OBD::new();
+    let reply: &[u8] = b"18 DA F1 10 02 4A 00\r>";
+    let writes = obd.attach_scripted_protocol(7, &[reply, reply]);
+    let init = writes().len();
+    obd.send_command(&mut Command::new_arb("0A")).unwrap();
+    let response = obd.get_pid_response().unwrap();
+    assert_eq!(
+        response.responding_ecus(),
+        [crate::isotp::CanId::Extended(0x18DAF110)]
+    );
+    assert_eq!(response.get_payload(), None);
+    obd.send_command(&mut Command::new_arb("ATI")).unwrap();
+    assert!(matches!(
+        obd.get_pid_response(),
+        Err(Error::InvalidResponse)
+    ));
+    assert_eq!(&writes()[init..], b"0A\rATI\r");
+}

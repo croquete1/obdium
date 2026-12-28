@@ -720,7 +720,7 @@ impl OBD {
 
         if self.replay_requests {
             let raw = self
-                .recorded_parameter_body(&request)
+                .recorded_diagnostic_body(&request)
                 .map_err(Error::from)?;
             return decode_readiness_reply(&raw, &addressing);
         }
