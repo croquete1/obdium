@@ -1,11 +1,19 @@
 //! Presentation contract for one explicit DTC scan (services 03, 07 and 0A).
 //! Keeps each service outcome so the UI never shows a failed read as "no codes".
 
+use super::diagnostic_read::{Pending, Reads, Ticket};
 use super::session_request::SessionRequest;
 use obdium::diagnostics::{DtcStatus, TroubleCode};
-use obdium::dtc_transaction::{DtcReadError, DtcService, EcuDtcReply};
+use obdium::dtc_transaction::{DtcReadError, DtcService, DtcTransactionError, EcuDtcReply};
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+// At most three five-second transactions, plus queue and presentation work.
+// A deadline can stop subsequent reads but cannot recall a sent request.
+const QUEUE_LIMIT: Duration = Duration::from_secs(4);
+const DISPATCH_LIMIT: Duration = Duration::from_secs(15);
+const SCAN_LIMIT: Duration = Duration::from_secs(20);
 
 /// Services in the order they are requested.
 pub(super) const SCAN_SERVICES: [DtcService; 3] = [
@@ -25,12 +33,57 @@ pub(super) struct DtcRow {
     pub ecu: String,
 }
 
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+enum Outcome {
+    Read,
+    NoData,
+    Unavailable,
+    Timeout,
+    WriteUnconfirmed,
+    Disconnected,
+    Invalid,
+    Rejected,
+    Mixed,
+    Failed,
+}
+
+fn failure(error: DtcReadError) -> (Outcome, String) {
+    use obdium::Error;
+    // Keep diagnostic evidence for decoded, bounded protocol errors only.
+    // OS and driver errors can contain arbitrary local or adapter details.
+    let outcome = match error {
+        DtcReadError::NoData | DtcReadError::Transport(Error::NoData) => Outcome::NoData,
+        DtcReadError::ReplayUnavailable => Outcome::Unavailable,
+        DtcReadError::Transport(
+            Error::SerialSetupTimeout | Error::ReplyIdleTimeout | Error::ReplyDeadlineExceeded,
+        ) => Outcome::Timeout,
+        DtcReadError::Transport(Error::CommandWriteTimeout) => Outcome::WriteUnconfirmed,
+        DtcReadError::Transport(Error::NoConnection) => Outcome::Disconnected,
+        DtcReadError::Transport(Error::InvalidResponse) => Outcome::Invalid,
+        DtcReadError::Transport(_) => Outcome::Failed,
+        DtcReadError::Decode(error) => {
+            let outcome = match &error {
+                DtcTransactionError::NegativeResponse { .. } => Outcome::Rejected,
+                DtcTransactionError::MultipleResponses { positives, .. }
+                    if positives.is_empty() =>
+                {
+                    Outcome::Rejected
+                }
+                DtcTransactionError::MultipleResponses { .. } => Outcome::Mixed,
+                _ => Outcome::Failed,
+            };
+            return (outcome, error.to_string());
+        }
+    };
+    (outcome, String::new())
+}
+
 #[derive(Serialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ServiceOutcome {
     pub service: &'static str,
-    /// `read`, `no-data`, `unavailable` or `failed`.
-    pub outcome: &'static str,
+    outcome: Outcome,
     /// ECUs that answered a successful read.
     pub ecus: usize,
     pub detail: String,
@@ -44,11 +97,35 @@ pub(super) struct DtcScan {
 }
 
 #[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct DtcScanEnvelope {
     #[serde(flatten)]
-    pub request: SessionRequest,
+    request: SessionRequest,
+    page_id: String,
+    source_generation: u32,
     #[serde(flatten)]
-    pub scan: DtcScan,
+    result: ScanResult,
+}
+
+#[derive(Serialize, Debug, Clone)]
+#[serde(tag = "status", rename_all = "camelCase")]
+enum ScanResult {
+    Scan {
+        #[serde(flatten)]
+        scan: DtcScan,
+    },
+    Expired,
+}
+
+impl DtcScanEnvelope {
+    fn new(ticket: &Ticket, result: ScanResult) -> Self {
+        Self {
+            request: ticket.request.clone(),
+            page_id: ticket.page_id.clone(),
+            source_generation: ticket.source_generation,
+            result,
+        }
+    }
 }
 
 fn service_name(service: DtcService) -> &'static str {
@@ -81,45 +158,70 @@ fn row(code: TroubleCode) -> DtcRow {
 
 pub(super) fn read_current_dtc_scan<T>(
     slot: &Mutex<Option<Arc<Mutex<T>>>>,
-    owner: &Arc<Mutex<T>>,
-    connected: impl Fn(&T) -> bool,
+    pending: Pending<T>,
+    reads: &Reads<'_>,
+    source: impl Fn(&T) -> Option<u32>,
+    now: impl Fn() -> Instant,
     mut read: impl FnMut(&mut T, DtcService) -> Result<Vec<EcuDtcReply>, DtcReadError>,
-    publish: impl FnOnce(DtcScan),
+    publish: impl FnOnce(DtcScanEnvelope),
 ) {
+    let owner = &pending.owner;
+    let ticket = &pending.ticket;
     let active_owner = || {
         let active = slot.lock().ok()?;
-        if !Arc::ptr_eq(active.as_ref()?, owner) {
-            return None;
-        }
-        Some(active)
+        Arc::ptr_eq(active.as_ref()?, owner).then_some(active)
     };
+    let current = |transport: &T| {
+        source(transport) == Some(ticket.source_generation)
+            && active_owner().is_some()
+            && reads.current(ticket)
+    };
+    if !reads.current(ticket) || active_owner().is_none() {
+        return;
+    }
     let mut results = Vec::with_capacity(SCAN_SERVICES.len());
     {
         let Ok(mut transport) = owner.lock() else {
             return;
         };
         for service in SCAN_SERVICES {
-            // Keep the three reads together, but never block a session transition
-            // on adapter I/O. Revalidate before sending each subsequent request.
-            if !connected(&transport) || active_owner().is_none() {
+            // Hold only the transport during serial I/O. Revalidate each
+            // service, including when a page reloads without disconnecting.
+            if !current(&transport) {
                 return;
+            }
+            let limit = if results.is_empty() {
+                QUEUE_LIMIT
+            } else {
+                DISPATCH_LIMIT
+            };
+            if !pending.within(now(), limit) {
+                break;
             }
             results.push((service, read(&mut transport, service)));
         }
-        if !connected(&transport) || active_owner().is_none() {
+        if !current(&transport) {
             return;
         }
     }
 
     // Descriptions may require SQLite. Neither lock belongs around that work.
-    let scan = build_dtc_scan(results);
+    let complete = results.len() == SCAN_SERVICES.len() && pending.within(now(), SCAN_LIMIT);
+    let scan = complete.then(|| build_dtc_scan(results));
     let Ok(transport) = owner.lock() else { return };
     let Some(_active) = active_owner() else {
         return;
     };
-    if connected(&transport) {
-        publish(scan);
+    if source(&transport) != Some(ticket.source_generation) {
+        return;
     }
+    reads.finish(ticket, || {
+        let result = match scan {
+            Some(scan) if pending.within(now(), SCAN_LIMIT) => ScanResult::Scan { scan },
+            _ => ScanResult::Expired,
+        };
+        publish(DtcScanEnvelope::new(ticket, result));
+    });
 }
 
 /// Build the scan from one result per requested service, in request order.
@@ -140,11 +242,12 @@ pub(super) fn build_dtc_scan(
                             .map(|code| row(TroubleCode::from_decoded(reply.ecu, code))),
                     );
                 }
-                ("read", ecus, String::new())
+                (Outcome::Read, ecus, String::new())
             }
-            Err(DtcReadError::NoData) => ("no-data", 0, String::new()),
-            Err(DtcReadError::ReplayUnavailable) => ("unavailable", 0, String::new()),
-            Err(error) => ("failed", 0, error.to_string()),
+            Err(error) => {
+                let (outcome, detail) = failure(error);
+                (outcome, 0, detail)
+            }
         };
         services.push(ServiceOutcome {
             service: service_name(service),
@@ -161,8 +264,267 @@ mod tests {
     use super::*;
     use crate::bridge::session_request::SessionRequestOrder;
     use obdium::diagnostics::DecodedDtc;
-    use obdium::dtc_transaction::DtcTransactionError;
     use obdium::isotp::CanId;
+
+    use crate::bridge::custom_pid::Registry;
+    use serde_json::json;
+    use std::sync::atomic::AtomicU64;
+
+    const PAGE: &str = "00000000000000010000000000000001";
+
+    fn registry() -> Mutex<Registry> {
+        let mut registry = Registry::default();
+        registry
+            .page_loaded(&json!(PAGE).to_string(), Instant::now())
+            .unwrap();
+        registry.bind(Some((1, 0)));
+        Mutex::new(registry)
+    }
+
+    fn payload(id: u32) -> String {
+        json!({"pageId":PAGE,"sourceGeneration":0,
+            "request":{"sessionId":"1","requestId":format!("{id:032x}")}})
+        .to_string()
+    }
+
+    fn capture<T>(
+        queue: &Reads<'_>,
+        slot: &Mutex<Option<Arc<Mutex<T>>>>,
+        now: Instant,
+    ) -> Pending<T> {
+        queue
+            .capture(&payload(1), slot, &AtomicU64::new(1), now)
+            .unwrap()
+    }
+
+    #[test]
+    fn unscoped_dtc_requests_must_not_consume_the_live_or_replay_source() {
+        let registry = registry();
+        let queue = Reads::new(&registry);
+        let old = r#"{"sessionId":"1","requestId":"00000000000000000000000000000001"}"#;
+        let slot = Mutex::new(Some(Arc::new(Mutex::new(true))));
+        let current = AtomicU64::new(1);
+        assert!(queue
+            .capture(old, &slot, &current, Instant::now())
+            .is_none());
+        let scoped = capture(&queue, &slot, Instant::now());
+        assert!(queue.current(&scoped.ticket));
+    }
+
+    #[test]
+    fn a_source_change_stops_the_rest_of_a_scan_on_the_same_transport() {
+        let owner = Arc::new(Mutex::new(0_u32));
+        let slot = Mutex::new(Some(Arc::clone(&owner)));
+        let mut reads = Vec::new();
+        let mut sent = false;
+        let registry = registry();
+        let queue = Reads::new(&registry);
+        read_current_dtc_scan(
+            &slot,
+            capture(&queue, &slot, Instant::now()),
+            &queue,
+            |source| Some(*source),
+            Instant::now,
+            |source, service| {
+                reads.push(service);
+                *source += 1;
+                Err(DtcReadError::NoData)
+            },
+            |_| sent = true,
+        );
+        assert_eq!(reads, [DtcService::Confirmed]);
+        assert!(!sent);
+    }
+
+    #[test]
+    fn rejected_or_replayed_tickets_cannot_supersede_the_pending_read() {
+        let start = Instant::now();
+        let registry = registry();
+        let queue = Reads::new(&registry);
+        let slot = Mutex::new(Some(Arc::new(Mutex::new(0))));
+        let session = AtomicU64::new(1);
+        let current = capture(&queue, &slot, start);
+        let invalid = |raw: &str| {
+            assert!(queue.capture(raw, &slot, &session, start).is_none());
+            queue.cancel(raw);
+            assert!(queue.current(&current.ticket));
+        };
+        for raw in [
+            "",
+            "{}",
+            "null",
+            &" ".repeat(257),
+            &format!("{}{}", payload(2), " ".repeat(256)),
+        ] {
+            invalid(raw);
+        }
+        let valid: serde_json::Value = serde_json::from_str(&payload(2)).unwrap();
+        for (path, value) in [
+            ("/pageId", json!("7".repeat(32))),
+            ("/pageId", json!(null)),
+            ("/sourceGeneration", json!(1)),
+            ("/sourceGeneration", json!(-1)),
+            ("/sourceGeneration", json!("0")),
+            ("/sourceGeneration", json!(4294967296u64)),
+            ("/request/sessionId", json!("01")),
+            ("/request/sessionId", json!("2")),
+            ("/request/requestId", json!("0".repeat(32))),
+            ("/request/requestId", json!("1".repeat(33))),
+        ] {
+            let mut item = valid.clone();
+            *item.pointer_mut(path).unwrap() = value;
+            invalid(&item.to_string());
+        }
+        for path in ["", "/request"] {
+            let mut item = valid.clone();
+            item.pointer_mut(path).unwrap()["unknown"] = json!(0);
+            invalid(&item.to_string());
+        }
+        assert!(queue.capture(&payload(1), &slot, &session, start).is_none());
+        assert!(queue
+            .capture(&payload(2), &slot, &AtomicU64::new(2), start)
+            .is_none());
+        let next = queue.capture(&payload(2), &slot, &session, start).unwrap();
+        queue.cancel(&payload(1));
+        assert!(queue.current(&next.ticket));
+        assert!(!queue.current(&current.ticket));
+        queue.finish(&current.ticket, || panic!("retired read emitted"));
+        queue.cancel(&payload(3));
+        assert!(
+            queue.current(&next.ticket),
+            "a different ticket cannot cancel this read"
+        );
+        queue.cancel(&payload(2));
+        assert!(!queue.current(&next.ticket));
+        assert!(queue.capture(&payload(3), &slot, &session, start).is_none());
+        let last = queue.capture(&payload(4), &slot, &session, start).unwrap();
+        let mut count = 0;
+        for _ in 0..2 {
+            queue.finish(&last.ticket, || count += 1);
+        }
+        assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn cancellation_reload_or_a_newer_request_before_each_service_retires_the_scan() {
+        for reason in ["cancel", "reload", "new", "source"] {
+            for at in 0..=3 {
+                let start = Instant::now();
+                let registry = registry();
+                let queue = Reads::new(&registry);
+                let slot = Mutex::new(Some(Arc::new(Mutex::new(true))));
+                let pending = capture(&queue, &slot, start);
+                let stop = || match reason {
+                    "cancel" => queue.cancel(&payload(1)),
+                    "reload" => {
+                        registry
+                            .lock()
+                            .unwrap()
+                            .page_loaded(
+                                &json!("00000000000000020000000000000001").to_string(),
+                                start,
+                            )
+                            .unwrap();
+                    }
+                    "new" => {
+                        queue
+                            .capture(&payload(2), &slot, &AtomicU64::new(1), start)
+                            .unwrap();
+                    }
+                    "source" => registry.lock().unwrap().bind(Some((1, 1))),
+                    _ => unreachable!(),
+                };
+                if at == 0 {
+                    stop();
+                }
+                let mut reads = Vec::new();
+                read_current_dtc_scan(
+                    &slot,
+                    pending,
+                    &queue,
+                    |_| Some(0),
+                    || start,
+                    |_, service| {
+                        assert!(registry.try_lock().is_ok());
+                        assert!(slot.try_lock().is_ok());
+                        reads.push(service);
+                        if reads.len() == at {
+                            stop();
+                        }
+                        Err(DtcReadError::NoData)
+                    },
+                    |_| panic!("retired batch must not publish"),
+                );
+                assert_eq!(reads, SCAN_SERVICES[..at], "{reason} at {at}");
+            }
+        }
+    }
+
+    #[test]
+    fn deadlines_cover_queue_later_services_and_publication_without_reporting_absence() {
+        use std::cell::Cell;
+        // Use a microsecond boundary representable by Windows Instant.
+        // The last two clock reads cover description lookup and final publication.
+        for (late_at, limit, count) in [
+            (0, QUEUE_LIMIT, 0),
+            (1, DISPATCH_LIMIT, 1),
+            (2, DISPATCH_LIMIT, 2),
+            (3, SCAN_LIMIT, 3),
+            (4, SCAN_LIMIT, 3),
+        ] {
+            for delay in [limit - Duration::from_micros(1), limit] {
+                let start = Instant::now();
+                let registry = registry();
+                let queue = Reads::new(&registry);
+                let slot = Mutex::new(Some(Arc::new(Mutex::new(true))));
+                let pending = capture(&queue, &slot, start);
+                assert!(!pending.within(start - Duration::from_micros(1), SCAN_LIMIT));
+                let step = Cell::new(0);
+                let mut reads = Vec::new();
+                let mut events = Vec::new();
+                read_current_dtc_scan(
+                    &slot,
+                    pending,
+                    &queue,
+                    |_| Some(0),
+                    || {
+                        let n = step.get();
+                        step.set(n + 1);
+                        if n >= late_at {
+                            start + delay
+                        } else {
+                            start
+                        }
+                    },
+                    |_, service| {
+                        reads.push(service);
+                        let raw = match service {
+                            DtcService::Confirmed => "7E8 02 43 00",
+                            DtcService::Pending => "7E8 02 47 00",
+                            DtcService::Permanent => "7E8 02 4A 00",
+                        };
+                        obdium::dtc_transaction::decode_elm_dtc_transaction(raw, service)
+                            .map_err(DtcReadError::Decode)
+                    },
+                    |event| events.push(serde_json::to_value(event).unwrap()),
+                );
+                assert_eq!(events.len(), 1);
+                let event = &events[0];
+                assert_eq!(event["pageId"], PAGE);
+                assert_eq!(event["sourceGeneration"], 0);
+                if delay == limit {
+                    assert_eq!(reads, SCAN_SERVICES[..count]);
+                    assert_eq!(event["status"], "expired");
+                    assert!(event.get("codes").is_none());
+                    assert!(event.get("services").is_none());
+                } else {
+                    assert_eq!(reads, SCAN_SERVICES);
+                    assert_eq!(event["status"], "scan");
+                    assert_eq!(event["services"].as_array().unwrap().len(), 3);
+                }
+            }
+        }
+    }
 
     #[test]
     fn loss_or_replacement_at_any_service_stops_reads_and_discards_the_batch() {
@@ -170,6 +532,9 @@ mod tests {
             for stop_after in 0..=SCAN_SERVICES.len() {
                 let owner = Arc::new(Mutex::new(replace || stop_after > 0));
                 let slot = Mutex::new(Some(Arc::clone(&owner)));
+                let registry = registry();
+                let queue = Reads::new(&registry);
+                let pending = capture(&queue, &slot, Instant::now());
                 if replace && stop_after == 0 {
                     *slot.lock().unwrap() = Some(Arc::new(Mutex::new(true)));
                 }
@@ -177,8 +542,10 @@ mod tests {
                 let mut published = Vec::new();
                 read_current_dtc_scan(
                     &slot,
-                    &owner,
-                    |connected| *connected,
+                    pending,
+                    &queue,
+                    |connected| connected.then_some(0),
+                    Instant::now,
                     |connected, service| {
                         reads.push(service);
                         if reads.len() == stop_after {
@@ -203,10 +570,14 @@ mod tests {
         let owner = Arc::new(Mutex::new(true));
         let slot = Mutex::new(Some(Arc::clone(&owner)));
         let mut published = Vec::new();
+        let registry = registry();
+        let queue = Reads::new(&registry);
         read_current_dtc_scan(
             &slot,
-            &owner,
-            |connected| *connected,
+            capture(&queue, &slot, Instant::now()),
+            &queue,
+            |connected| connected.then_some(0),
+            Instant::now,
             |_, service| {
                 assert!(slot.try_lock().is_ok(), "no slot lock during transport I/O");
                 match service {
@@ -220,6 +591,9 @@ mod tests {
                     slot.try_lock().is_err(),
                     "session transition during publication"
                 );
+                let ScanResult::Scan { scan } = scan.result else {
+                    panic!("unexpected expiry")
+                };
                 published.push(scan);
             },
         );
@@ -231,9 +605,9 @@ mod tests {
                 .map(|s| (s.service, s.outcome))
                 .collect::<Vec<_>>(),
             [
-                ("confirmed", "read"),
-                ("pending", "no-data"),
-                ("permanent", "unavailable")
+                ("confirmed", Outcome::Read),
+                ("pending", Outcome::NoData),
+                ("permanent", Outcome::Unavailable)
             ]
         );
     }
@@ -269,14 +643,21 @@ mod tests {
         }
         assert!(SessionRequest::parse("{}").is_none());
         assert!(SessionRequest::parse(&" ".repeat(257)).is_none());
-        let envelope = DtcScanEnvelope {
-            request,
-            scan: build_dtc_scan(Vec::new()),
-        };
+        let envelope = DtcScanEnvelope::new(
+            &Ticket {
+                request,
+                page_id: PAGE.into(),
+                source_generation: 42,
+            },
+            ScanResult::Scan {
+                scan: build_dtc_scan(Vec::new()),
+            },
+        );
         assert_eq!(
             serde_json::to_value(envelope).unwrap(),
             serde_json::json!({
                 "sessionId": "7", "requestId": request_id,
+                "pageId": PAGE, "sourceGeneration":42, "status":"scan",
                 "codes": [], "services": []
             })
         );
@@ -343,7 +724,7 @@ mod tests {
         assert!(scan
             .services
             .iter()
-            .all(|s| s.outcome == "read" && s.ecus == 1));
+            .all(|s| s.outcome == Outcome::Read && s.ecus == 1));
         assert_eq!(scan.codes[0].category, "P");
     }
 
@@ -375,12 +756,56 @@ mod tests {
         assert_eq!(
             outcomes,
             [
-                ("confirmed", "read", 1),
-                ("pending", "no-data", 0),
-                ("permanent", "failed", 0),
+                ("confirmed", Outcome::Read, 1),
+                ("pending", Outcome::NoData, 0),
+                ("permanent", Outcome::Failed, 0),
             ]
         );
         assert!(scan.services[2].detail.contains("0x7f"));
+    }
+
+    #[test]
+    fn negative_and_mixed_replies_cannot_become_success_or_absence() {
+        use obdium::dtc_transaction::decode_elm_dtc_transaction;
+        for (raw, outcome) in [
+            ("7E8 03 7F 03 11", "rejected"),
+            ("7E8 03 7F 03 11\r7E9 03 7F 03 11", "rejected"),
+            ("7E8 02 43 00\r7E9 03 7F 03 11", "mixed"),
+        ] {
+            let service = DtcService::Confirmed;
+            let response = decode_elm_dtc_transaction(raw, service).map_err(DtcReadError::Decode);
+            let event = serde_json::to_value(build_dtc_scan(vec![(service, response)])).unwrap();
+            assert_eq!(event["services"][0]["outcome"], outcome);
+            assert_eq!(event["services"][0]["ecus"], 0);
+            assert_eq!(event["codes"], json!([]));
+        }
+    }
+
+    #[test]
+    fn operational_failures_keep_a_safe_typed_cause_without_driver_messages() {
+        use obdium::Error;
+        for (error, expected) in [
+            (
+                Error::AdapterReadWriteError("synthetic driver detail".into()),
+                "failed",
+            ),
+            (Error::ReplyDeadlineExceeded, "timeout"),
+            (Error::ReplyIdleTimeout, "timeout"),
+            (Error::CommandWriteTimeout, "write-unconfirmed"),
+            (Error::InvalidResponse, "invalid"),
+            (Error::NoConnection, "disconnected"),
+            (Error::NoData, "no-data"),
+        ] {
+            let scan = build_dtc_scan(vec![(
+                DtcService::Confirmed,
+                Err(DtcReadError::Transport(error)),
+            )]);
+            let event = serde_json::to_value(scan).unwrap();
+            assert_eq!(event["services"][0]["detail"], "");
+            assert_eq!(event["services"][0]["outcome"], expected);
+            assert_eq!(event["services"][0]["ecus"], 0);
+            assert_eq!(event["codes"], json!([]));
+        }
     }
 
     #[test]

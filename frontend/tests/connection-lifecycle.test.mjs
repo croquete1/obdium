@@ -1,3 +1,4 @@
+import { scanDriver } from "./diagnostic-fixture.mjs";
 import { attemptFixture } from "./attempt-fixture.mjs";
 import { createNotificationCenter } from "../scripts/notifications.mjs";
 import { createCustomPids } from "../scripts/custom-pid.mjs";
@@ -242,7 +243,7 @@ function vehicleFixture(overrides = {}) {
     querySelector: () => ({ textContent: "CAN" }),
   };
   runInNewContext(source.slice(start, end) + "\n" + source.slice(helpers, statusEnd), {
-    window, dtcSession, connectionAttempts: attemptFixture({ window }).controller, customPids, terminal: { reset() {} }, serialControls: { observe() {} }, listen: (name, fn) => handlers.set(name, fn),
+    window, dtcSession, connectionAttempts: attemptFixture({ window }).controller, customPids, dtcReader: scanDriver(dtcSession).dtcReader, dismissNotification() {}, terminal: { reset() {} }, serialControls: { observe() {} }, listen: (name, fn) => handlers.set(name, fn),
     document: {
       querySelector: selector => selector === ".grid" ? dashboard : selector === ".vin" ? vin : make,
       querySelectorAll: () => dashboard.childNodes,
@@ -754,7 +755,7 @@ test("actual status handler rejects unscoped failure and re-enables controls on 
         getElementById: (id) => elements[id] ?? ({ ...status, replaceChildren() {}, querySelectorAll: () => [] }),
       },
       replaceReadinessSnapshot() {},
-      customPids: { sync() {} }, terminal: { reset() {} }, serialControls: { observe() {} },
+      customPids: { sync() {} }, dtcReader: scanDriver(dtcSession).dtcReader, dismissNotification() {}, terminal: { reset() {} }, serialControls: { observe() {} },
       cancelDisconnectConfirmation() {
         cancelled++;
         fixture?.cancelConfirmation();
@@ -1330,6 +1331,7 @@ test("typed DTC rendering failure invalidates the previous batch and permits rec
   const list = {
     replaceChildren(...next) { rows.splice(0, rows.length, ...next); },
   };
+  const summary = {};
   const exports = [];
   const errors = [];
   const notices = [];
@@ -1340,14 +1342,15 @@ test("typed DTC rendering failure invalidates the previous batch and permits rec
   const dtcSession = createDtcSessionGuard(() => (++sequence).toString(16).padStart(32, "0"));
   dtcSession.observe({ connected: true, sessionId: "1" });
   let handler;
+  const { dtcReader, reply } = scanDriver(dtcSession);
   function deliver(scan) {
-    handler({ payload: { ...scan, ...dtcSession.begin() } });
+    handler({ payload: reply(scan) });
   }
   runInNewContext(source.slice(helper, helperEnd) + "\n" + source.slice(start, end), {
     window: { connected: true, autoSaveCodes: true },
-    dtcSession, validateDtcScan, describeDtcScan,
+    dtcSession, dtcReader, validateDtcScan, describeDtcScan, dismissNotification() {},
     document: {
-      getElementById: id => id === "dtc-list" ? list : header,
+      getElementById: id => id === "dtc-list" ? list : id === "dtc-service-summary" ? summary : header,
       createElement() {
         if (++created === failAt) throw failure;
         const fields = Object.fromEntries(["category", "name", "location", "description"]
@@ -1381,7 +1384,7 @@ test("typed DTC rendering failure invalidates the previous batch and permits rec
   assert.deepEqual(exports, [true]);
   assert.equal(errors.length, 1);
   assert.deepEqual(errors[0], ["DTC display failed"]);
-  assert.deepEqual(notices.at(-1), ["TROUBLE CODES", "Could not display the trouble code result."]);
+  assert.deepEqual(notices.at(-1), ["TROUBLE CODES", "Could not display the trouble code result.", "dtc-scan"]);
 
   failAt = -1;
   deliver(payload);
@@ -1393,7 +1396,8 @@ test("typed DTC rendering failure invalidates the previous batch and permits rec
   // Verified absence is displayable but must not overwrite an existing log.
   deliver({ codes: [], services });
   assert.equal(rows.length, 0);
-  assert.equal(header.textContent, "DIAGNOSTIC TROUBLE CODES (0 — NONE REPORTED; ECUS: 03=1, 07=1, 0A=1)");
+  assert.equal(header.textContent, "DIAGNOSTIC TROUBLE CODES (0 — NONE REPORTED)");
+  assert.equal(summary.textContent, "03 CONFIRMED — 1 ECU · 07 PENDING — 1 ECU · 0A PERMANENT — 1 ECU");
   assert.deepEqual(exports, [true, true]);
   assert.equal(errors.length, 1);
 });

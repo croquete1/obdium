@@ -2,7 +2,7 @@
 // A failed or unanswered service is never presented as "no codes".
 
 const SERVICES = ["confirmed", "pending", "permanent"];
-const OUTCOMES = ["read", "no-data", "unavailable", "failed"];
+const SERVICE_IDS = ["03", "07", "0A"];
 const STATUS_LABELS = {
   confirmed: "CONFIRMED",
   pending: "PENDING",
@@ -11,10 +11,17 @@ const STATUS_LABELS = {
 const OUTCOME_LABELS = {
   "no-data": "NO DATA",
   unavailable: "UNAVAILABLE",
+  timeout: "TIMEOUT",
+  "write-unconfirmed": "DELIVERY UNCONFIRMED",
+  invalid: "INVALID REPLY",
+  disconnected: "DISCONNECTED",
+  rejected: "REJECTED BY ECU",
+  mixed: "MIXED REPLIES",
   failed: "FAILED",
 };
 
 const isText = (value) => typeof value === "string";
+const validOutcome = value => value === "read" || (isText(value) && Object.hasOwn(OUTCOME_LABELS, value));
 
 /** Return the scan only if the whole payload matches the backend contract. */
 export function validateDtcScan(payload) {
@@ -27,7 +34,7 @@ export function validateDtcScan(payload) {
     services.some((entry, index) =>
       !entry ||
       entry.service !== SERVICES[index] ||
-      !OUTCOMES.includes(entry.outcome) ||
+      !validOutcome(entry.outcome) ||
       !Number.isSafeInteger(entry.ecus) || entry.ecus < 0 ||
       (entry.outcome === "read" ? entry.ecus === 0 : entry.ecus !== 0) ||
       !isText(entry.detail))
@@ -61,25 +68,19 @@ export function describeDtcScan(scan) {
   }));
   const incomplete = scan.services.filter((entry) => entry.outcome !== "read");
   const complete = incomplete.length === 0;
-  // Counts alone cannot identify the union of ECUs across services.
-  const responding = scan.services.map((entry, index) =>
-    ["03", "07", "0A"][index] + "=" + entry.ecus).join(", ");
+  // Keep the counts per service. The same ECU can answer multiple services.
+  const summary = scan.services.map((entry, index) =>
+    SERVICE_IDS[index] + " " + STATUS_LABELS[entry.service] + " — " + (entry.outcome === "read"
+      ? entry.ecus + " " + (entry.ecus === 1 ? "ECU" : "ECUs")
+      : OUTCOME_LABELS[entry.outcome])).join(" · ");
 
-  let header;
-  if (incomplete.length === scan.services.length) {
-    header = "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE — NO SERVICE READ)";
-  } else {
-    const count = rows.length === 0 && complete
-      ? "0 — NONE REPORTED; ECUS: " + responding
-      : String(rows.length);
-    const partial = complete
-      ? ""
-      : " — PARTIAL: " + incomplete
-        .map((entry) => STATUS_LABELS[entry.service] + " " + OUTCOME_LABELS[entry.outcome])
-        .join(", ");
-    header = "DIAGNOSTIC TROUBLE CODES (" + count + partial + ")";
-  }
+  let result;
+  if (complete) result = rows.length ? String(rows.length) : "0 — NONE REPORTED";
+  else if (incomplete.length === scan.services.length) result = "UNAVAILABLE — NO SERVICE READ";
+  else result = rows.length ? rows.length + " — PARTIAL" : "PARTIAL — NO CODES REPORTED";
+  const header = "DIAGNOSTIC TROUBLE CODES (" + result + ")";
 
-  const failed = scan.services.some((entry) => entry.outcome === "failed");
-  return { rows, header, complete, failed };
+  const failed = incomplete.some(entry => entry.outcome !== "no-data" && entry.outcome !== "unavailable");
+  const unavailable = incomplete.some(entry => entry.outcome === "unavailable");
+  return { rows, header, summary, complete, failed, unavailable };
 }

@@ -28,7 +28,9 @@ test("verified absence reports per-service counts without inventing a unique ECU
     codes: [],
     services: [service("confirmed", "read", 2), service("pending", "read", 2), service("permanent", "read", 1)],
   });
-  assert.equal(describeDtcScan(scan).header, "DIAGNOSTIC TROUBLE CODES (0 — NONE REPORTED; ECUS: 03=2, 07=2, 0A=1)");
+  const result = describeDtcScan(scan);
+  assert.equal(result.header, "DIAGNOSTIC TROUBLE CODES (0 — NONE REPORTED)");
+  assert.equal(result.summary, "03 CONFIRMED — 2 ECUs · 07 PENDING — 2 ECUs · 0A PERMANENT — 1 ECU");
 });
 
 test("a failed or unanswered service is partial, never none reported", () => {
@@ -39,7 +41,8 @@ test("a failed or unanswered service is partial, never none reported", () => {
   const result = describeDtcScan(scan);
   assert.equal(result.complete, false);
   assert.equal(result.failed, true);
-  assert.equal(result.header, "DIAGNOSTIC TROUBLE CODES (0 — PARTIAL: PENDING NO DATA, PERMANENT FAILED)");
+  assert.equal(result.header, "DIAGNOSTIC TROUBLE CODES (PARTIAL — NO CODES REPORTED)");
+  assert.equal(result.summary, "03 CONFIRMED — 1 ECU · 07 PENDING — NO DATA · 0A PERMANENT — FAILED");
 });
 
 test("no service read at all is unavailable", () => {
@@ -104,4 +107,24 @@ test("every reported code needs ECU provenance consistent with the service count
   const valid = { codes: [code("P0300", "confirmed"), code("P0301", "confirmed"),
     code("P0302", "pending", "7E9")], services: allRead };
   assert.equal(validateDtcScan(valid), valid);
+});
+
+test("a timeout, a negative response and a failed service remain distinct from an absent DTC", () => {
+  for (const [outcome, label] of [["timeout", "TIMEOUT"], ["rejected", "REJECTED BY ECU"], ["mixed", "MIXED REPLIES"],
+    ["write-unconfirmed", "DELIVERY UNCONFIRMED"], ["invalid", "INVALID REPLY"],
+    ["disconnected", "DISCONNECTED"]]) {
+    const scan = validateDtcScan({ codes: [],
+      services: [allRead[0], service("pending", outcome, 0), allRead[2]] });
+    assert.ok(scan);
+    const result = describeDtcScan(scan);
+    assert.equal(result.complete, false);
+    assert.equal(result.failed, true);
+    assert.equal(result.header, "DIAGNOSTIC TROUBLE CODES (PARTIAL — NO CODES REPORTED)");
+    assert.ok(result.summary.includes("07 PENDING — " + label));
+    assert.equal(validateDtcScan({ codes: [], services: [allRead[0], service("pending", outcome, 1), allRead[2]] }), null);
+  }
+  const unavailable = describeDtcScan(validateDtcScan({ codes: [],
+    services: allRead.map(row => service(row.service, "unavailable", 0)) }));
+  assert.equal(unavailable.complete, false);
+  assert.match(unavailable.summary, /03 CONFIRMED — UNAVAILABLE.*07 PENDING — UNAVAILABLE.*0A PERMANENT — UNAVAILABLE/);
 });

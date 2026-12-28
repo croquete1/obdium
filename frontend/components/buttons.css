@@ -338,3 +338,14 @@ input:disabled + .slider::before {
 #settings #freeze-frame-unavailable {
   margin-bottom: 12px;
 }
+
+#view-dtcs button.btn[hidden] {
+  display: none;
+}
+
+#dtc-cancel-scan {
+  margin-top: -5px;
+  width: 105px;
+  background: var(--color-surface, #1f1f1f);
+  color: inherit;
+}

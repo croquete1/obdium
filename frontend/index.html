@@ -395,7 +395,7 @@
 
       <div id="view-dtcs" class="screen" style="display: none">
         <div id="dtc-header" class="screen-label" role="status">DIAGNOSTIC TROUBLE CODES</div>
-        <div class="connection-details">VIEW DETAILED DTC CODES OR EXPORT TO FILE</div>
+        <div class="connection-details" id="dtc-service-summary" role="status">VIEW DETAILED DTC CODES OR EXPORT TO FILE</div>
         <div class="button-row">
           <button
             type="button"
@@ -414,6 +414,15 @@
             style="background-color: #1f1f1f; color: inherit; width: 105px; margin-top: -5px; cursor: not-allowed"
           >
             CLEAR
+          </button>
+          <button
+            type="button"
+            class="btn"
+            id="dtc-cancel-scan"
+            aria-label="Cancel trouble code scan"
+            hidden
+          >
+            CANCEL
           </button>
           <button
             type="button"

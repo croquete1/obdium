@@ -34,22 +34,26 @@ impl SessionRequest {
         slot: &Mutex<Option<Arc<Mutex<T>>>>,
         current: &AtomicU64,
     ) -> Option<Arc<Mutex<T>>> {
-        self.capture_for(self.session_number()?, order, slot, current)
+        self.capture_when(slot, current, |id| {
+            order.lock().is_ok_and(|mut order| order.accept(id, self))
+        })
     }
 
-    fn capture_for<T>(
+    /// Keep owner capture and a bounded admission decision atomic. The
+    /// callback must follow slot -> page -> request order and perform no I/O.
+    pub(super) fn capture_when<T>(
         &self,
-        session_id: u64,
-        order: &Mutex<SessionRequestOrder>,
         slot: &Mutex<Option<Arc<Mutex<T>>>>,
         current: &AtomicU64,
+        admit: impl FnOnce(u64) -> bool,
     ) -> Option<Arc<Mutex<T>>> {
+        let session_id = self.session_number()?;
         let active = slot.lock().ok()?;
         if session_id != current.load(Ordering::Relaxed) {
             return None;
         }
-        let owner = Arc::clone(active.as_ref()?);
-        order.lock().ok()?.accept(session_id, self).then_some(owner)
+        let owner = active.as_ref()?;
+        admit(session_id).then(|| Arc::clone(owner))
     }
 }
 
@@ -83,8 +87,8 @@ pub(super) fn capture_session_request<T>(
     slot: &Mutex<Option<Arc<Mutex<T>>>>,
     current: &AtomicU64,
 ) -> Option<(Arc<Mutex<T>>, SessionRequest)> {
-    let (session_id, request) = SessionRequest::parse(payload)?;
-    let owner = request.capture_for(session_id, order, slot, current)?;
+    let (_, request) = SessionRequest::parse(payload)?;
+    let owner = request.capture_owner(order, slot, current)?;
     Some((owner, request))
 }
 

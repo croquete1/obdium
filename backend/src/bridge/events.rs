@@ -6,7 +6,8 @@
 ///
 use super::{
     connection::{self, Admission, Failure, Ticket},
-    dtc_scan::{read_current_dtc_scan, DtcScanEnvelope},
+    diagnostic_read::Reads,
+    dtc_scan::read_current_dtc_scan,
     pid_catalog::{collect_catalog, send_cached_catalog, CatalogCache},
     ports,
     session_mode::ModeRequest,
@@ -485,19 +486,27 @@ fn listen_change_obd_settings(window: &Arc<WebviewWindow>) {
 
 fn listen_send_dtcs(window: &Arc<WebviewWindow>) {
     let window_arc = Arc::clone(window);
-    let order = Mutex::new(SessionRequestOrder::default());
+    let reads = Arc::new(Reads::new(&CUSTOM_PIDS_TRACKED));
+    let cancellation = Arc::clone(&reads);
+    window.listen("cancel-dtc-scan", move |event| {
+        cancellation.cancel(event.payload())
+    });
+    let admission = Arc::clone(&reads);
     listen_coalesced_context(
         window,
         "get-dtcs",
-        move |payload| capture_session_request(payload, &order, &ACTIVE_OBD, &ACTIVE_SESSION_ID),
-        move |(owner, request)| {
+        move |payload| admission.capture(payload, &ACTIVE_OBD, &ACTIVE_SESSION_ID, Instant::now()),
+        move |pending| {
+            let _pause = PollingPause::new(&PAUSE_OBD_COUNT);
             read_current_dtc_scan(
                 &ACTIVE_OBD,
-                &owner,
-                OBD::is_connected,
+                pending,
+                &reads,
+                |obd| obd.is_connected().then(|| obd.source_generation()),
+                Instant::now,
                 OBD::read_trouble_codes,
-                |scan| {
-                    let _ = window_arc.emit("update-dtcs", DtcScanEnvelope { request, scan });
+                |response| {
+                    let _ = window_arc.emit("update-dtcs", response);
                 },
             );
         },

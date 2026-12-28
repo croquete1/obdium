@@ -155,3 +155,16 @@ test("idempotent read requests are coalesced, not queued per click", () => {
     assert.match(bridge, new RegExp(`listen_coalesced(?:_context)?\\([^,]+,\\s*"${name}"`), name);
   }
 });
+
+test("DTC capture, cancellation and result delivery use one ordered operation per window", () => {
+  assert.equal(registrations("cancel-dtc-scan"), 1);
+  const start = bridge.indexOf("fn listen_send_dtcs(");
+  const end = bridge.indexOf("fn listen_send_connection_status(", start);
+  assert.ok(start >= 0 && end > start);
+  const section = bridge.slice(start, end);
+  assert.match(section, /Reads::new\(&CUSTOM_PIDS_TRACKED\)/);
+  assert.match(section, /cancellation\.cancel\(event\.payload\(\)\)/);
+  assert.match(section, /admission\.capture\(payload, &ACTIVE_OBD, &ACTIVE_SESSION_ID, Instant::now\(\)\)/);
+  assert.match(section, /read_current_dtc_scan\([\s\S]*obd\.source_generation\(\)[\s\S]*OBD::read_trouble_codes/);
+  assert.doesNotMatch(section, /execute_terminal_query|clear_trouble_codes|Command::/);
+});

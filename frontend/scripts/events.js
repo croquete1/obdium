@@ -1,4 +1,5 @@
 const { listen: subscribe, emit } = window.__TAURI__.event;
+import { createDiagnosticRead } from "./diagnostic-read.mjs";
 import { createStartup } from "./startup.mjs";
 import { createPortControls } from "./serial-ports.mjs";
 import {
@@ -6,6 +7,7 @@ import {
   connectElm, connectionAttempts,
   addGraphDropdownOption,
   addNotification,
+  dismissNotification,
   listenExpandPID,
   stopGraphTracking,
   resumeGraphTracking,
@@ -57,6 +59,7 @@ const { listen } = startup;
 window.addEventListener("DOMContentLoaded", startup.start, { once: true });
 window.addEventListener("pagehide", event => {
   if (!event.persisted) {
+    dtcReader.reset();
     connectionAttempts.dispose();
     startup.dispose();
     serialControls.dispose();
@@ -77,6 +80,7 @@ listen("settings-status", event => {
 listen("recording-interrupted", event => sessionModes.interrupted(event?.payload));
 
 window.addEventListener("measurement-source-changing", () => {
+  dtcReader.reset();
   terminal.reset();
   stopGraphTracking();
   document.getElementById("dashboard-cards").replaceChildren();
@@ -176,7 +180,18 @@ window.addEventListener("vin-privacy-changed", () => {
 });
 
 const dtcScanButton = document.getElementById("dtc-scan-button");
+const dtcCancelButton = document.getElementById("dtc-cancel-scan");
+const dtcExportButton = document.getElementById("dtc-log-file");
+const dtcReader = createDiagnosticRead({
+  session: dtcSession, channel: dtcSession, pageId: customPids.pageId,
+  dispatch: requestDtcScan, emit: (name, payload) => emit(name, payload),
+  // Three five-second service reads, admission and presentation. Allow
+  // delivery time after the backend's 20 s limit without repeating a read.
+  cancelEvent: "cancel-dtc-scan", timeoutMs: 22_000,
+  onState: showDtcRequestState,
+});
 dtcScanButton.addEventListener("click", scanCurrentTroubleCodes);
+dtcCancelButton.addEventListener("click", dtcReader.cancel);
 
 let connectionGeneration = 0;
 let cancelConnectionDelay = null;
@@ -235,34 +250,44 @@ function clearPidCatalog() {
 
 // Rows belong to one connection; never show them after a connection boundary.
 function clearDtcDisplay() {
+  dismissNotification("dtc-scan");
+  document.getElementById("dtc-service-summary").textContent = "VIEW DETAILED DTC CODES OR EXPORT TO FILE";
   document.getElementById("dtc-list").replaceChildren();
   document.getElementById("dtc-header").textContent = "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE)";
 }
 
-// Reserve only the IPC dispatch. Its completion is never a scan result.
-let dispatchingDtcSession = null;
-async function scanCurrentTroubleCodes() {
-  const sessionId = dtcSession.activeSessionId();
-  if (!window.connected || sessionId === null) {
-    addNotification("TROUBLE CODES", "Connect before requesting trouble codes.");
+function showDtcRequestState(state) {
+  const waiting = state === "waiting";
+  const focused = document.activeElement;
+  dtcScanButton.disabled = dtcExportButton.hidden = waiting;
+  dtcCancelButton.hidden = !waiting;
+  if (waiting && (focused === dtcScanButton || focused === dtcExportButton)) {
+    dtcCancelButton.focus({ preventScroll: true });
+  } else if (!waiting && focused === dtcCancelButton) {
+    dtcScanButton.focus({ preventScroll: true });
+  }
+  if (state === "accepted" || state === "reset") return;
+  clearDtcDisplay();
+  const header = document.getElementById("dtc-header");
+  if (waiting) {
+    header.textContent = "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE — SCAN IN PROGRESS)";
+  } else if (state === "cancelled") {
+    header.textContent = "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE — SCAN CANCELLED)";
+    addNotification("TROUBLE CODES", "Stopped waiting. A read already in progress may still finish.", "dtc-scan");
+  } else if (state === "expired") {
+    header.textContent = "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE — SCAN TIMED OUT)";
+    addNotification("TROUBLE CODES", "No current result was confirmed. Check the connection before scanning again.", "dtc-scan");
+  } else {
+    addNotification("DIAGNOSTIC REQUEST FAILED", "Could not request trouble codes.", "dtc-scan");
+  }
+}
+
+function scanCurrentTroubleCodes() {
+  if (!window.connected || dtcSession.activeSessionId() === null) {
+    addNotification("TROUBLE CODES", "Connect before requesting trouble codes.", "dtc-scan");
     return;
   }
-  if (dispatchingDtcSession === sessionId) return;
-  dispatchingDtcSession = sessionId;
-  try {
-    clearDtcDisplay();
-    document.getElementById("dtc-header").textContent =
-      "DIAGNOSTIC TROUBLE CODES (UNAVAILABLE — NEW SCAN REQUESTED)";
-    if (await requestDtcScan(emit)) return;
-  } catch {
-    // Transport details may contain adapter or vehicle data.
-  } finally {
-    if (dispatchingDtcSession === sessionId) dispatchingDtcSession = null;
-  }
-  if (window.connected && dtcSession.activeSessionId() === sessionId) {
-    clearDtcDisplay();
-    addNotification("DIAGNOSTIC REQUEST FAILED", "Could not request trouble codes.");
-  }
+  return dtcReader.start();
 }
 
 listen("connection-status", async (event) => {
@@ -273,6 +298,7 @@ listen("connection-status", async (event) => {
   cancelDisconnectConfirmation();
   if (transition === "disconnected" && connectionAttempts.isPending()) return;
   connectionAttempts.finish();
+  dtcReader.reset();
   customPids.sync();
   sessionModes.observe(event.payload);
   terminal.reset();
@@ -481,30 +507,33 @@ function createDtcRow(row) {
 }
 
 listen("update-dtcs", (event) => {
-  if (!window.connected || !dtcSession.accept(event?.payload)) return;
-  const scan = validateDtcScan(event?.payload);
+  if (!window.connected || !dtcReader.accept(event?.payload)) return;
+  const scan = event.payload.status === "scan" ? validateDtcScan(event.payload) : null;
   if (!scan) {
     clearDtcDisplay();
-    addNotification("TROUBLE CODES", "Received an invalid trouble code result.");
+    addNotification("TROUBLE CODES", "Received an invalid trouble code result.", "dtc-scan");
     return;
   }
-  const { rows, header, complete, failed } = describeDtcScan(scan);
+  const { rows, header, summary, complete, failed, unavailable } = describeDtcScan(scan);
   // Build the whole batch before exposing any row or count to export.
   try {
     dtcList.replaceChildren(...rows.map(createDtcRow));
+    document.getElementById("dtc-service-summary").textContent = summary;
     dtcHeader.textContent = header;
   } catch {
     // A previous snapshot must not survive a failed replacement.
     clearDtcDisplay();
     console.error("DTC display failed");
-    addNotification("TROUBLE CODES", "Could not display the trouble code result.");
+    addNotification("TROUBLE CODES", "Could not display the trouble code result.", "dtc-scan");
     return;
   }
   addNotification(
     "TROUBLE CODES",
-    failed ? "Trouble code read failed for at least one service."
-      : complete ? "Trouble code scan completed."
-        : "Trouble code scan completed with services that returned no data.",
+    failed ? "Trouble code read failed for at least one service. Check the service results."
+      : unavailable ? "At least one trouble code service is unavailable for this data source."
+        : complete ? "Trouble code scan completed."
+          : "At least one service returned no data. Its trouble codes are unknown.",
+    "dtc-scan",
   );
 
   if (window.autoSaveCodes && complete && rows.length > 0) {
