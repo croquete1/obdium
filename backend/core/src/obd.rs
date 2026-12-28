@@ -813,7 +813,9 @@ impl OBD {
         }
     }
 
-    pub(crate) fn with_shutdown_and_runtime_paths(
+    /// Bind serial operations to a cooperative stop flag and explicit app paths.
+    /// Once signalled, this instance cannot be reused for a new connection.
+    pub fn with_shutdown_and_runtime_paths(
         shutdown: Arc<AtomicBool>,
         runtime_paths: RuntimePaths,
     ) -> Self {

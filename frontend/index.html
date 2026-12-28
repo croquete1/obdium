@@ -281,11 +281,11 @@
       <div id="connect-settings" class="screen" style="display: none">
         <div id="connect-header" class="screen-label">CONNECTION SETTINGS</div>
 
-        <div class="connection-details" id="connection-details" role="status">
+        <div class="connection-details" id="connection-details" role="status" tabindex="-1">
           Checking connection controls…
         </div>
 
-        <div class="serial-options">
+        <fieldset id="connection-target" class="serial-options" aria-label="Adapter settings">
           <div class="serial-choice">
             <label for="protocol-selected">Protocol</label>
             <select id="protocol-selected">
@@ -339,11 +339,12 @@
               <option value="">Not used in demo</option>
             </select>
           </div>
-        </div>
+        </fieldset>
         <p id="port-status" role="status" tabindex="-1">Waiting for the local port list.</p>
 
         <div class="button-row">
           <button class="btn connect" id="btn-connect" disabled>CONNECT</button>
+          <button type="button" class="btn" id="btn-cancel-connection" hidden>CANCEL</button>
           <button class="btn disconnect" id="btn-disconnect" disabled>
             DISCONNECT
           </button>

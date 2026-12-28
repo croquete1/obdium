@@ -27,17 +27,24 @@ where
     drop(tauri::async_runtime::spawn_blocking(work));
 }
 
-/// Register a frontend event listener whose handler may block. The payload is
-/// copied so the handler can run after the event object is gone.
-pub(crate) fn listen_blocking<F>(window: &Arc<WebviewWindow>, event: &'static str, handler: F)
-where
-    F: Fn(String) + Send + Sync + 'static,
+/// Require a bounded, owned context before scheduling blocking work. A rejected
+/// event never copies an arbitrary payload or allocates a worker.
+pub(crate) fn listen_blocking<C, P, F>(
+    window: &Arc<WebviewWindow>,
+    event: &'static str,
+    prepare: P,
+    handler: F,
+) where
+    C: Send + 'static,
+    P: Fn(&str) -> Option<C> + Send + Sync + 'static,
+    F: Fn(C) + Send + Sync + 'static,
 {
     let handler = Arc::new(handler);
     window.listen(event, move |event| {
-        let payload = event.payload().to_owned();
-        let handler = Arc::clone(&handler);
-        dispatch_blocking(move || handler(payload));
+        if let Some(context) = prepare(event.payload()) {
+            let handler = Arc::clone(&handler);
+            dispatch_blocking(move || handler(context));
+        }
     });
 }
 

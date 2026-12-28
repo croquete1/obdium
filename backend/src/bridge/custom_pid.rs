@@ -1,5 +1,6 @@
 //! Bound a custom subscription to one accepted source and one editor row.
 //! A copied polling list is only a set of candidates, never permission to publish.
+use super::ports::Target;
 use super::session_request::{SessionRequest, SessionRequestOrder};
 use super::startup::{PageState, Ready};
 use super::CustomPid;
@@ -24,6 +25,7 @@ pub(crate) struct Registration {
 pub(crate) struct Registry {
     pub(super) page: PageState,
     source: Option<(u64, u32)>,
+    target: Option<Target>,
     order: SessionRequestOrder,
     rows: BTreeMap<String, Arc<Registration>>,
     sequence: u32,
@@ -58,11 +60,9 @@ pub(super) enum Action {
 impl Registry {
     /// A WebView reload drops every editor. Retire its subscriptions even
     /// when the adapter stays connected, including work already in flight.
-    pub(crate) fn page_loaded(&mut self, payload: &str, busy: bool, now: Instant) -> Option<Ready> {
+    pub(crate) fn page_loaded(&mut self, payload: &str, now: Instant) -> Option<Ready> {
         let previous = self.page.current();
-        let reply = self
-            .page
-            .announce(payload, busy || self.source.is_some(), now)?;
+        let reply = self.page.announce(payload, self.source.is_some(), now)?;
         if previous != self.page.current() {
             self.rows.clear();
         }
@@ -72,12 +72,28 @@ impl Registry {
     /// Called only by the backend while publishing an accepted session or mode.
     /// No user definition follows an adapter replacement or replay transition.
     pub(super) fn bind(&mut self, source: Option<(u64, u32)>) {
+        if self.source.map(|s| s.0) != source.map(|s| s.0) {
+            self.target = None;
+        }
         if self.source != source {
             self.page.retire_automatic();
             self.rows.clear();
             self.sequence = 0;
             self.source = source;
         }
+    }
+
+    /// Keep the validated selection for this connection across reloads. A
+    /// driver may return an alias or no name when asked about an open port.
+    pub(super) fn connected(&mut self, session: u64, generation: u32, target: Target) {
+        self.bind(Some((session, generation)));
+        self.target = Some(target);
+    }
+
+    pub(super) fn target(&self, session: u64) -> Option<&Target> {
+        self.target
+            .as_ref()
+            .filter(|_| self.source.is_some_and(|s| s.0 == session))
     }
 
     /// One authoritative page and source for both editor and terminal events.
@@ -222,11 +238,7 @@ pub(crate) mod tests {
     pub(crate) fn registry() -> Mutex<Registry> {
         let mut registry = Registry::default();
         assert!(registry
-            .page_loaded(
-                &json!(format!("{:032x}", 1)).to_string(),
-                false,
-                Instant::now()
-            )
+            .page_loaded(&json!(format!("{:032x}", 1)).to_string(), Instant::now())
             .is_some());
         registry.bind(Some((1, 0)));
         Mutex::new(registry)
@@ -258,7 +270,7 @@ pub(crate) mod tests {
         let original = state.snapshot("1").pop().unwrap();
         let page = format!("{:032x}", 4);
         assert!(state
-            .page_loaded(&json!(page).to_string(), false, Instant::now())
+            .page_loaded(&json!(page).to_string(), Instant::now())
             .is_some());
         assert!(state.next_sample(&original).is_none());
         assert!(state.snapshot("1").is_empty());
@@ -277,7 +289,6 @@ pub(crate) mod tests {
                 state
                     .page_loaded(
                         &json!(format!("{duplicate:032x}")).to_string(),
-                        false,
                         Instant::now()
                     )
                     .is_some(),
@@ -285,7 +296,12 @@ pub(crate) mod tests {
             );
             assert_eq!(state.rows.len(), 1);
         }
-        assert!(state.page_loaded("null", false, Instant::now()).is_some());
+        assert!(state
+            .page_loaded(
+                r#""manual-00000000000000010000000000000001""#,
+                Instant::now()
+            )
+            .is_some());
         assert!(state.rows.is_empty());
         drop(state);
         current["request"]["requestId"] = json!(format!("{:032x}", 6));
@@ -301,20 +317,24 @@ pub(crate) mod tests {
         for bad in [
             "",
             "false",
+            "null",
+            r#""manual-""#,
+            r#""manual-00000000000000000000000000000000""#,
             "{}",
             "\"1\"",
             "\"00000000000000000000000000000000\"",
         ] {
-            assert!(state.page_loaded(bad, false, Instant::now()).is_none());
+            assert!(state.page_loaded(bad, Instant::now()).is_none());
             assert_eq!(state.rows.len(), 1, "bad page message {bad:?}");
         }
-        assert!(state.page_loaded("null", false, Instant::now()).is_some());
         assert!(state
             .page_loaded(
-                &json!(format!("{:032x}", 1)).to_string(),
-                false,
+                r#""manual-00000000000000010000000000000001""#,
                 Instant::now()
             )
+            .is_some());
+        assert!(state
+            .page_loaded(&json!(format!("{:032x}", 1)).to_string(), Instant::now())
             .is_none());
         drop(state);
         assert!(!track(&tracked, 1, 3, original));

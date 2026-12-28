@@ -5,13 +5,13 @@
 /// to perform actions
 ///
 use super::{
+    connection::{self, Admission, Failure, Ticket},
     dtc_scan::{read_current_dtc_scan, DtcScanEnvelope},
     pid_catalog::{collect_catalog, send_cached_catalog, CatalogCache},
     ports,
     session_mode::ModeRequest,
     session_request::{capture_session_request, SessionRequest, SessionRequestOrder, UnitRequest},
-    startup, terminal, ConnectPayload, ConnectionStatus, VehicleInfo, VehicleInfoExtended,
-    ACTIVE_OBD,
+    terminal, ConnectPayload, ConnectionStatus, VehicleInfo, VehicleInfoExtended, ACTIVE_OBD,
 };
 use crate::blocking::{
     dispatch_blocking, listen_blocking, listen_coalesced, listen_coalesced_context,
@@ -21,14 +21,14 @@ use crate::bridge::{
     activate_and_publish, custom_pid, lock_if_current, publish_if_current, read_active_session,
     read_owned_session, retire_if_current, retire_owned_session, CUSTOM_PIDS_TRACKED,
 };
-use crate::{connect_obd, stats::start_live_polling, OBD};
+use crate::{stats::start_live_polling, OBD};
 use obdium::adapter_discovery::SerialPortInventory;
 use obdium::vin::VIN;
 use obdium::{Command, RuntimePaths, PAUSE_OBD_COUNT};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::WebviewWindow;
 use tauri::{Emitter, Listener};
 use tauri_plugin_fs::FsExt;
@@ -225,14 +225,7 @@ fn vehicle_info(typed: String, database: &Path) -> VehicleInfoExtended {
     }
 }
 
-pub fn listen_connect_elm(
-    window: &Arc<WebviewWindow>,
-    runtime_paths: RuntimePaths,
-    connecting: Arc<Mutex<()>>,
-) {
-    let window_arc = Arc::new(window.clone());
-    let window_clone = Arc::clone(&window_arc);
-
+pub fn listen_connect_elm(window: &Arc<WebviewWindow>, runtime_paths: RuntimePaths) {
     let catalog: Arc<CatalogCache<OBD>> = Arc::new(Mutex::new(None));
     let listener_catalog = Arc::clone(&catalog);
     let listener_window = Arc::clone(window);
@@ -264,150 +257,157 @@ pub fn listen_connect_elm(
     listen_send_connection_status(window);
     listen_run_user_command(window);
 
-    listen_blocking(&window_clone, "connect-elm", move |payload| {
-        let Some(connect_payload) = (payload.len() <= 2048)
-            .then(|| serde_json::from_str::<ConnectPayload>(&payload).ok())
-            .flatten()
-        else {
-            return;
-        };
-        let decline = |reason| {
-            let _ = window_arc.emit(
-                "connection-unavailable",
-                ports::Declined {
-                    page_id: connect_payload.automatic_page.clone(),
-                    reason,
-                },
-            );
-        };
-        let target = match connect_payload.target(SerialPortInventory::discover) {
-            Ok(target) => target,
-            Err(error) => return decline(error),
-        };
-        // Recheck the page, session and age after the OS enumeration.
-        let attempt = match startup::reserve(
-            &connecting,
-            &ACTIVE_OBD,
-            &CUSTOM_PIDS_TRACKED,
-            connect_payload.automatic_page.as_deref(),
-            std::time::Instant::now,
-        ) {
-            Ok(permit) => permit,
-            Err(startup::Skip::Active) => return send_current_connection(&window_arc),
-            Err(startup::Skip::Busy) => return, // the in-flight attempt publishes the outcome
-            Err(startup::Skip::Expired) => return decline(ports::SelectionError::Expired),
-            Err(startup::Skip::Unavailable) => return decline(ports::SelectionError::Unavailable),
-        };
-
-        let obd = connect_obd(
-            &window_arc,
-            target.port(),
-            target.baud(),
-            connect_payload.protocol,
-            runtime_paths.clone(),
-        );
-
-        if let Some(obd) = obd {
-            let obd = Arc::new(Mutex::new(obd));
-
-            let session_id = {
-                // Match the watchdog's OBD -> active -> catalog lock order.
-                let Ok(transport) = obd.lock() else { return };
-                let Ok(mut active) = ACTIVE_OBD.lock() else {
-                    return;
-                };
-                let Ok(mut stored) = catalog.lock() else {
-                    return;
-                };
-                let Ok(previous) =
-                    ACTIVE_SESSION_ID
-                        .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
-                else {
-                    eprintln!("Session identity exhausted; connection not installed");
-                    return;
-                };
-                let session_id = previous + 1;
-                *stored = None;
-                drop(stored);
-                activate_and_publish(&mut active, &obd, || {
-                    bind_custom_pids(Some((session_id, transport.source_generation())));
-                    let band = transport.serial_port_baud_rate().unwrap_or_default();
-                    let port = transport.serial_port_name().unwrap_or_default();
-                    do_send_connection_status(
-                        &window_arc,
-                        &transport,
-                        format!("Connected to port {port} on {band} baud"),
-                        true,
-                        Some(session_id),
-                    );
-                });
-                session_id
-            };
-
-            drop(attempt);
-            do_send_vehicle_details(&window_arc, &obd, session_id);
-
-            // Dedicated thread: waiting for the session lock can take as long
-            // as an adapter request, which must not occupy an async worker.
-            let window_arc_clone = Arc::clone(&window_arc);
-            let obd_clone = Arc::clone(&obd);
-            spawn_polling_thread("obd-disconnect-watch", move || {
-                let mut ticker = Ticker::new(Duration::from_secs(1));
-                ticker.tick();
-                loop {
-                    ticker.tick();
-                    let Ok(mut obd) = obd_clone.lock() else {
-                        break;
-                    };
-                    // Existing lock order: session OBD, then active slot. A
-                    // superseded watcher must never retire a replacement.
-                    let Ok(mut active) = ACTIVE_OBD.lock() else {
-                        break;
-                    };
-                    if !active
-                        .as_ref()
-                        .is_some_and(|current| Arc::ptr_eq(current, &obd_clone))
-                    {
-                        break;
-                    }
-                    if !obd.is_connected() {
-                        // Keep the active slot locked through notification so
-                        // replacement cannot install between check and emit.
-                        if retire_if_current(&mut active, &obd_clone) {
-                            bind_custom_pids(None);
-                            do_send_connection_status(
-                                &window_arc_clone,
-                                &obd,
-                                "Connection dropped".to_string(),
-                                false,
-                                Some(ACTIVE_SESSION_ID.load(Ordering::Relaxed)),
-                            );
-                        }
-                        break;
-                    }
-                    if obd.take_recording_interruption() {
-                        let _ =
-                            window_arc_clone.emit("recording-interrupted", session_id.to_string());
-                    }
-                }
-            });
-
-            collect_catalog(
-                &ACTIVE_OBD,
-                &obd,
-                session_id,
-                &catalog,
-                OBD::is_connected,
-                OBD::collect_pid_inventory,
-                |pids| {
-                    let _ = window_arc.emit("update-pids", pids);
-                },
-            );
-            // Avoid racing capability discovery for the same transport.
-            // The first step rechecks ownership even if discovery failed.
-            start_live_polling(&window_arc, &obd, session_id);
+    window.listen("cancel-connection", move |event| {
+        if let Some(ticket) = Ticket::parse(event.payload()) {
+            if let Ok(mut state) = CUSTOM_PIDS_TRACKED.lock() {
+                state.page.attempts.cancel(ticket);
+            }
         }
     });
+    let listener = Arc::clone(window);
+    let worker = Arc::clone(window);
+    listen_blocking(
+        window,
+        "connect-elm",
+        move |payload| {
+            let request = ConnectPayload::parse(payload)?;
+            let ticket = request.ticket;
+            match connection::reserve(&ACTIVE_OBD, &CUSTOM_PIDS_TRACKED, request, Instant::now()) {
+                Admission::Start(attempt) => Some(attempt.arm()),
+                Admission::Ignore => None,
+                Admission::Refuse(reason) => {
+                    decline_connection(&listener, ticket, reason);
+                    None
+                }
+            }
+        },
+        move |attempt| {
+            let ticket = attempt.ticket();
+            match open_connection(&worker, &catalog, runtime_paths.clone(), attempt) {
+                Err(reason) => decline_connection(&worker, ticket, reason),
+                Ok((obd, session_id)) => {
+                    start_session(Arc::clone(&worker), Arc::clone(&catalog), obd, session_id)
+                }
+            }
+        },
+    );
+}
+
+fn decline_connection(window: &WebviewWindow, ticket: Ticket, reason: Failure) {
+    let _ = window.emit(
+        "connection-unavailable",
+        connection::Declined { ticket, reason },
+    );
+}
+
+fn open_connection(
+    window: &WebviewWindow,
+    catalog: &CatalogCache<OBD>,
+    paths: RuntimePaths,
+    attempt: connection::Attempt<'_>,
+) -> Result<(Arc<Mutex<OBD>>, u64), Failure> {
+    let (obd, target) = attempt.open(
+        Instant::now,
+        SerialPortInventory::discover,
+        |target, protocol, stop| {
+            let mut obd = OBD::with_shutdown_and_runtime_paths(stop, paths);
+            obd.connect(target.port(), target.baud(), protocol)?;
+            Ok((obd, target))
+        },
+    )?;
+    let owner = Arc::new(Mutex::new(obd));
+    let session_id = {
+        // Match the watchdog's transport -> active -> catalog lock order.
+        let transport = owner.lock().map_err(|_| Failure::Unavailable)?;
+        let mut active = ACTIVE_OBD.lock().map_err(|_| Failure::Unavailable)?;
+        if active.is_some() {
+            return Err(Failure::Active);
+        }
+        let mut stored = catalog.lock().map_err(|_| Failure::Unavailable)?;
+        let session_id = attempt.install(Instant::now, |registry| {
+            let previous = ACTIVE_SESSION_ID
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+                .map_err(|_| Failure::Unavailable)?;
+            let session_id = previous + 1;
+            *stored = None;
+            activate_and_publish(&mut active, &owner, || {
+                registry.connected(session_id, transport.source_generation(), target);
+            });
+            Ok(session_id)
+        })?;
+        drop(stored);
+        let mut status = connection_status(&transport, true);
+        status.ticket = Some(attempt.ticket());
+        publish_status(window, status, session_id);
+        session_id
+    };
+    Ok((owner, session_id))
+}
+
+fn start_session(
+    window_arc: Arc<WebviewWindow>,
+    catalog: Arc<CatalogCache<OBD>>,
+    obd: Arc<Mutex<OBD>>,
+    session_id: u64,
+) {
+    do_send_vehicle_details(&window_arc, &obd, session_id);
+
+    // Dedicated thread: waiting for the session lock can take as long
+    // as an adapter request, which must not occupy an async worker.
+    let window_arc_clone = Arc::clone(&window_arc);
+    let obd_clone = Arc::clone(&obd);
+    spawn_polling_thread("obd-disconnect-watch", move || {
+        let mut ticker = Ticker::new(Duration::from_secs(1));
+        ticker.tick();
+        loop {
+            ticker.tick();
+            let Ok(mut obd) = obd_clone.lock() else {
+                break;
+            };
+            // Existing lock order: session OBD, then active slot. A
+            // superseded watcher must never retire a replacement.
+            let Ok(mut active) = ACTIVE_OBD.lock() else {
+                break;
+            };
+            if !active
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, &obd_clone))
+            {
+                break;
+            }
+            if !obd.is_connected() {
+                // Keep the active slot locked through notification so
+                // replacement cannot install between check and emit.
+                if retire_if_current(&mut active, &obd_clone) {
+                    bind_custom_pids(None);
+                    publish_status(
+                        &window_arc_clone,
+                        connection_status(&obd, false),
+                        ACTIVE_SESSION_ID.load(Ordering::Relaxed),
+                    );
+                }
+                break;
+            }
+            if obd.take_recording_interruption() {
+                let _ = window_arc_clone.emit("recording-interrupted", session_id.to_string());
+            }
+        }
+    });
+
+    collect_catalog(
+        &ACTIVE_OBD,
+        &obd,
+        session_id,
+        &catalog,
+        OBD::is_connected,
+        OBD::collect_pid_inventory,
+        |pids| {
+            let _ = window_arc.emit("update-pids", pids);
+        },
+    );
+    // Avoid racing capability discovery for the same transport.
+    // The first step rechecks ownership even if discovery failed.
+    start_live_polling(&window_arc, &obd, session_id);
 }
 
 // Disconnect and catalog requests carry the session seen by the UI. Reject an absent,
@@ -444,13 +444,7 @@ fn listen_disconnect_elm(window: &Arc<WebviewWindow>) {
                 &owner,
                 |obd| {
                     bind_custom_pids(None);
-                    do_send_connection_status(
-                        &window_arc,
-                        obd,
-                        "Connection dropped".to_string(),
-                        false,
-                        Some(session_id),
-                    );
+                    publish_status(&window_arc, connection_status(obd, false), session_id);
                 },
                 OBD::disconnect,
             );
@@ -521,11 +515,10 @@ fn listen_send_connection_status(window: &Arc<WebviewWindow>) {
 fn send_current_connection(window: &WebviewWindow) {
     read_active_session(
         &ACTIVE_OBD,
-        |obd| connection_status(obd, String::new(), obd.is_connected(), None),
-        |mut status| {
+        |obd| connection_status(obd, obd.is_connected()),
+        |status| {
             // read_active_session holds the active-slot lock here.
-            status.session_id = Some(ACTIVE_SESSION_ID.load(Ordering::Relaxed).to_string());
-            let _ = window.emit("connection-status", status);
+            publish_status(window, status, ACTIVE_SESSION_ID.load(Ordering::Relaxed));
         },
     );
 }
@@ -744,32 +737,90 @@ fn read_current_vehicle_details<T>(
     publish_if_current(slot, owner, connected, |_| publish(details));
 }
 
-pub fn do_send_connection_status(
-    window: &WebviewWindow,
-    obd: &OBD,
-    message: String,
-    connected: bool,
-    session_id: Option<u64>,
-) {
-    let conn_status = connection_status(obd, message, connected, session_id);
-    let _ = window.emit("connection-status", conn_status);
+/// The caller holds the active slot. Use the validated settings on both
+/// initial success and page reload, without querying the driver again.
+fn publish_status(window: &WebviewWindow, status: ConnectionStatus, session_id: u64) {
+    if let Some(reply) = scoped_status(&CUSTOM_PIDS_TRACKED, status, session_id) {
+        let _ = window.emit("connection-status", reply);
+    }
 }
 
-fn connection_status(
-    obd: &OBD,
-    message: String,
-    connected: bool,
-    session_id: Option<u64>,
-) -> ConnectionStatus {
+fn scoped_status(
+    registry: &Mutex<custom_pid::Registry>,
+    mut status: ConnectionStatus,
+    session_id: u64,
+) -> Option<ConnectionStatus> {
+    if status.connected {
+        let registry = registry.lock().ok()?;
+        let target = registry.target(session_id)?;
+        status.serial_port = target.port().to_owned();
+        status.baud_rate = target.baud();
+    }
+    status.session_id = Some(session_id.to_string());
+    Some(status)
+}
+
+fn connection_status(obd: &OBD, connected: bool) -> ConnectionStatus {
     ConnectionStatus {
+        ticket: None,
         connected,
         request_mode: obd.request_mode(),
         source_generation: obd.source_generation(),
-        session_id: session_id.map(|id| id.to_string()),
-        message,
-        serial_port: obd.serial_port_name().unwrap_or_default(),
-        baud_rate: obd.serial_port_baud_rate().unwrap_or_default(),
+        session_id: None,
+        message: if connected {
+            "Adapter connected."
+        } else {
+            "Connection dropped"
+        }
+        .into(),
+        serial_port: String::new(),
+        baud_rate: 0,
         protocol: obd.get_protocol_number(),
+    }
+}
+
+#[cfg(test)]
+mod connection_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn demo_status_echoes_the_attempt_once_and_reloads_without_a_physical_target() {
+        let registry = Mutex::new(custom_pid::Registry::default());
+        let mut obd = OBD::new();
+        obd.connect("DEMO MODE", 0, 0).unwrap();
+        let ticket = json!({"pageGeneration":1,"requestId":1});
+        let mut first = connection_status(&obd, true);
+        first.ticket = Ticket::parse(&ticket.to_string());
+        assert!(scoped_status(&registry, first.clone(), 42).is_none());
+        registry
+            .lock()
+            .unwrap()
+            .connected(42, 0, ports::Target::Demo);
+        let mut expected = json!({
+            "connected":true, "ticket":ticket, "sessionId":"42", "sourceGeneration":0,
+            "requestMode":"replay", "serialPort":"DEMO MODE", "baudRate":0, "protocol":0,
+            "message":"Adapter connected."
+        });
+        let reply = scoped_status(&registry, first, 42).unwrap();
+        assert_eq!(serde_json::to_value(reply).unwrap(), expected);
+        registry
+            .lock()
+            .unwrap()
+            .page_loaded(
+                r#""manual-00000000000000010000000000000001""#,
+                Instant::now(),
+            )
+            .unwrap();
+        expected.as_object_mut().unwrap().remove("ticket");
+        let current = scoped_status(&registry, connection_status(&obd, true), 42).unwrap();
+        assert_eq!(serde_json::to_value(current).unwrap(), expected);
+        assert!(scoped_status(&registry, connection_status(&obd, true), 43).is_none());
+        registry.lock().unwrap().bind(None);
+        assert!(scoped_status(&registry, connection_status(&obd, true), 42).is_none());
+        let retired = scoped_status(&registry, connection_status(&obd, false), 42).unwrap();
+        assert_eq!(retired.session_id.as_deref(), Some("42"));
+        assert!(!retired.connected && retired.serial_port.is_empty());
     }
 }
 

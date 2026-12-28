@@ -6,9 +6,7 @@ mod bridge;
 mod poll_schedule;
 mod stats;
 
-use bridge::events::{
-    do_send_connection_status, listen_connect_elm, listen_decode_vin, listen_send_ports,
-};
+use bridge::events::{listen_connect_elm, listen_decode_vin, listen_send_ports};
 use obdium::{
     vin::{prepare_vpic_database, VpicPreparation, APP_DATA_DIR},
     RuntimePaths, OBD,
@@ -19,7 +17,7 @@ use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
+        Arc,
     },
     time::Duration,
 };
@@ -68,32 +66,6 @@ fn try_load_vpic_database(
     result.map(|_| ())
 }
 
-fn connect_obd(
-    window: &WebviewWindow,
-    port: &str,
-    baud_rate: u32,
-    protocol: u8,
-    runtime_paths: RuntimePaths,
-) -> Option<OBD> {
-    // Try to connect obd
-    let mut obd = OBD::new_with_runtime_paths(runtime_paths);
-
-    match obd.connect(port, baud_rate, protocol) {
-        Ok(()) => Some(obd),
-        Err(error) => {
-            do_send_connection_status(
-                window,
-                &obd,
-                format!("Failed to connect. Error: {error}"),
-                false,
-                None,
-            );
-
-            None
-        }
-    }
-}
-
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -121,31 +93,24 @@ fn main() {
 
             // Make every request handler available before acknowledging a page.
             // A reload only changes the page identity, never the number of listeners.
-            let connecting = Arc::new(Mutex::new(()));
             listen_send_ports(&window);
             listen_track_custom_pid(&window);
             listen_decode_vin(&window, runtime_paths.clone());
-            listen_connect_elm(&window, runtime_paths, Arc::clone(&connecting));
+            listen_connect_elm(&window, runtime_paths);
 
             let target = Arc::clone(&window);
             let preparation_started = AtomicBool::new(false);
             window.listen("frontend-loaded", move |event| {
-                let attempt = connecting.try_lock();
                 let Some(ready) =
                     bridge::CUSTOM_PIDS_TRACKED
                         .try_lock()
                         .ok()
                         .and_then(|mut registry| {
-                            registry.page_loaded(
-                                event.payload(),
-                                attempt.is_err(),
-                                std::time::Instant::now(),
-                            )
+                            registry.page_loaded(event.payload(), std::time::Instant::now())
                         })
                 else {
                     return;
                 };
-                drop(attempt);
                 let _ = target.emit("frontend-ready", ready);
                 if preparation_started.swap(true, Ordering::AcqRel) {
                     return;

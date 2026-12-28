@@ -63,7 +63,8 @@ export function createStartup({
   async function accept(event) {
     const value = event?.payload;
     if (!current("waiting") || value?.pageId !== pageId ||
-        typeof value.occupied !== "boolean") return;
+        !Number.isInteger(value.pageGeneration) || value.pageGeneration < 1 ||
+        value.pageGeneration > 0xffffffff || typeof value.occupied !== "boolean") return;
     phase = "initializing";
     if (retry !== null) cancel(retry);
     retry = null;
@@ -76,7 +77,7 @@ export function createStartup({
     }
     if (!current("initializing")) return;
     finish();
-    onReady({ occupied: value.occupied, pageId, ports });
+    onReady({ occupied: value.occupied, pageId, pageGeneration: value.pageGeneration, ports });
   }
 
   async function announce(index) {
@@ -99,7 +100,8 @@ export function createStartup({
     timeout = schedule(fail, STARTUP_TIMEOUT_MS);
     const results = await Promise.all(registrations);
     if (!current("registering")) return;
-    if (!results.every(Boolean)) return fail();
+    if (!results.every(Boolean) || typeof pageId !== "string" ||
+        !/^(?:manual-)?(?!0{32}$)[a-f0-9]{32}$/.test(pageId)) return fail();
     phase = "waiting";
     void announce(0);
   }

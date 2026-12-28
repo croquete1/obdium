@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { manualPageId } from "../scripts/request-sequence.mjs";
 import { createStartup } from "../scripts/startup.mjs";
 
 const pageId = "1".repeat(32);
-const ok = { pageId, occupied: false };
+const ok = { pageId, pageGeneration: 1, occupied: false };
 
 function fixture(options = {}) {
   const handlers = new Map();
@@ -76,13 +77,14 @@ test("all subscriptions precede the page announcement, then two initial requests
   await started;
   await f.start();
   assert.deepEqual(f.sent, [["frontend-loaded", pageId]]);
-  for (const bad of [null, {}, { pageId: "2".repeat(32), occupied: false }, { pageId, occupied: 0 }]) {
+  for (const bad of [null, {}, { ...ok, pageId: "2".repeat(32) }, { ...ok, occupied: 0 },
+    { pageId, occupied: false }, ...[0, 0x100000000, 1.5, "1"].map(pageGeneration => ({ ...ok, pageGeneration }))]) {
     await f.ack(bad);
     assert.deepEqual(f.ready, []);
     assert.equal(f.sent.length, 1);
   }
-  await Promise.all([f.ack({ pageId, occupied: true }), f.ack(ok)]);
-  assert.deepEqual(f.ready, [{ pageId, occupied: true, ports: ["SIMULATED"] }]);
+  await Promise.all([f.ack({ ...ok, occupied: true }), f.ack(ok)]);
+  assert.deepEqual(f.ready, [{ ...ok, occupied: true, ports: ["SIMULATED"] }]);
   assert.deepEqual(f.sent, [
     ["frontend-loaded", pageId], ["get-serial-ports", undefined], ["get-connection-status", undefined],
   ]);
@@ -195,21 +197,65 @@ test("reloading during registration retires late callbacks without announcing th
 
 test("one hundred pages handle delayed bridge registration without duplicating requests", async () => {
   for (let i = 0; i < 100; ++i) {
-    const id = i === 0 ? null : i.toString(16).padStart(32, "0");
+    const id = i === 0 ? "manual-" + pageId : i.toString(16).padStart(32, "0");
     const f = fixture({ pageId: id });
     f.listen("connection-status", () => {});
     await f.start();
     f.advance(400);
-    await f.ack({ pageId: id, occupied: i % 2 === 0 });
+    await f.ack({ pageId: id, pageGeneration: i + 1, occupied: i % 2 === 0 });
     f.advance(10000);
     assert.equal(f.sent.filter(([name]) => name === "frontend-loaded").length, 3);
     for (const event of ["get-connection-status", "get-serial-ports"]) {
       assert.equal(f.sent.filter(([name]) => name === event).length, 1);
     }
-    assert.deepEqual(f.ready, [{ pageId: id, occupied: i % 2 === 0, ports: ["SIMULATED"] }]);
+    assert.deepEqual(f.ready, [{ pageId: id, pageGeneration: i + 1, occupied: i % 2 === 0, ports: ["SIMULATED"] }]);
     assert.equal(f.failed(), 0);
     assert.equal(f.timers.size, 0);
     f.dispose();
     assert.equal(f.handlers.size, 0);
   }
+});
+
+test("a manual page can retry an announcement without reactivating a retired page or automatic connection", async () => {
+  const crypto = { getRandomValues: bytes => bytes.fill(1) };
+  assert.match(manualPageId(undefined, crypto), /^manual-[0-9a-f]{32}$/);
+  const id = manualPageId(1700000000000, crypto);
+  const old = manualPageId(1699999999999, crypto);
+  assert.match(id, /^manual-[0-9a-f]{32}$/);
+  assert.ok(old < id);
+  const f = fixture({ pageId: id });
+  await f.start();
+  f.advance(400);
+  assert.deepEqual(f.sent, Array(3).fill(["frontend-loaded", id]));
+  for (const other of [null, old, id.slice(7)]) {
+    await f.ack({ ...ok, pageId: other });
+    assert.equal(f.ready.length, 0);
+  }
+  await f.ack({ ...ok, pageId: id });
+  assert.equal(f.ready.length, 1);
+  assert.equal(f.ready[0].pageId, id);
+  f.dispose();
+});
+
+test("an absent manual scope cannot accept an unscoped acknowledgement", async () => {
+  for (const origin of [0, -1, NaN, Infinity, Number.MAX_SAFE_INTEGER]) {
+    assert.equal(manualPageId(origin), null);
+  }
+  assert.equal(manualPageId(1700000000000, { getRandomValues() { throw new Error("unavailable"); } }), null);
+  const f = fixture({ pageId: null });
+  await f.start();
+  await f.ack({ ...ok, pageId: null });
+  assert.equal(f.failed(), 1);
+  assert.deepEqual(f.sent, []);
+  assert.equal(f.timers.size, 0);
+  f.dispose();
+});
+
+test("less privileged manual pages stay ordered when a browser reuses its time origin", t => {
+  const ticks = [1, 21];
+  t.mock.method(globalThis.performance, "now", () => ticks.shift());
+  const first = manualPageId(undefined, { getRandomValues: bytes => bytes.fill(255) });
+  const second = manualPageId(undefined, { getRandomValues: bytes => bytes.fill(0) });
+  assert.match(first, /^manual-[0-9a-f]{32}$/);
+  assert.ok(first < second);
 });

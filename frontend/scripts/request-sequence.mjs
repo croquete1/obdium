@@ -15,10 +15,37 @@ function nextRequestId(key, storage, crypto) {
     throw new Error("Request sequence is invalid or exhausted");
   }
   const next = previous + 1n;
+  const id = requestId(next, crypto);
+  storage.setItem(key, next.toString());
+  return id;
+}
+
+function requestId(sequence, crypto) {
   const entropy = Array.from(crypto.getRandomValues(new Uint8Array(8)),
     byte => byte.toString(16).padStart(2, "0")).join("");
-  storage.setItem(key, next.toString());
-  return next.toString(16).padStart(16, "0") + entropy;
+  return sequence.toString(16).padStart(16, "0") + entropy;
+}
+
+// This prefix only orders documents. A browser may reuse a time origin
+// across reloads or expose it late. Never use wall time for deadlines.
+function documentTime() {
+  const origin = globalThis.performance?.timeOrigin;
+  const elapsed = globalThis.performance?.now?.();
+  return Number.isFinite(origin) && origin > 0 && Number.isFinite(elapsed) && elapsed >= 0
+    ? origin + elapsed : Date.now();
+}
+
+// No session storage. Correlate retries within this document and order
+// reloads without granting automatic connection.
+export function manualPageId(origin = documentTime(), crypto = globalThis.crypto) {
+  if (!Number.isFinite(origin)) return null;
+  const micros = Math.trunc(origin * 1000);
+  if (!Number.isSafeInteger(micros) || micros <= 0) return null;
+  try {
+    return "manual-" + requestId(micros, crypto);
+  } catch {
+    return null;
+  }
 }
 
 export function nextDtcRequestId(storage, crypto) {

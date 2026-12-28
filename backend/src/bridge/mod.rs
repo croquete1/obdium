@@ -1,3 +1,4 @@
+mod connection;
 pub(crate) mod custom_pid;
 mod dtc_scan;
 pub mod events;
@@ -298,6 +299,8 @@ struct VehicleInfoExtended {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 struct ConnectionStatus {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ticket: Option<connection::Ticket>,
     connected: bool,
     request_mode: obdium::RequestMode,
     source_generation: u32,
@@ -311,6 +314,7 @@ struct ConnectionStatus {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ConnectPayload {
+    ticket: connection::Ticket,
     serial_port: String,
     baud_rate: u32,
     protocol: u8,

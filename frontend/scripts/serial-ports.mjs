@@ -153,8 +153,7 @@ export function createPortControls({
       return;
     }
     status.textContent = demo ? "Demo mode selected." : "Selected baud rate is " + rate.value + ".";
-    if (document.activeElement === connectButton) status.focus({ preventScroll: true });
-    void connect(demo ? 0 : Number(rate.value), name, Number(protocol.value));
+    void connect(demo ? 0 : Number(rate.value), name, demo ? 0 : Number(protocol.value));
   }
 
   function dispose() {

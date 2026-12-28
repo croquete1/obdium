@@ -1,6 +1,6 @@
 //! An OS port listing carries no adapter or baud-rate evidence. Revalidate
 //! the literal target at connect time, including a stored automatic choice.
-use super::{custom_pid::Registry, parse_request_id, ConnectPayload};
+use super::{connection::Failure, custom_pid::Registry, ConnectPayload};
 use obdium::{
     adapter_discovery::{ConnectionTarget, SerialPortInventory, SERIAL_BAUD_RATES},
     protocol::ProtocolSelection,
@@ -16,7 +16,7 @@ const MAX_NAME_BYTES: usize = 512;
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct Query {
-    page_id: Option<String>,
+    page_id: String,
     request_id: u32,
 }
 
@@ -67,16 +67,9 @@ impl Query {
     }
 
     fn current(&self, registry: &Mutex<Registry>) -> bool {
-        let page = match &self.page_id {
-            Some(id) => match parse_request_id(id) {
-                Some(id) => Some(id),
-                None => return false,
-            },
-            None => None,
-        };
         registry
             .try_lock()
-            .is_ok_and(|state| page == state.page.current())
+            .is_ok_and(|state| state.page.matches_announcement(&self.page_id))
     }
 
     pub(super) fn list(
@@ -131,44 +124,27 @@ impl Target {
     }
 }
 
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct Declined {
-    pub page_id: Option<String>,
-    pub reason: SelectionError,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) enum SelectionError {
-    Expired,
-    Invalid,
-    Unavailable,
-    Missing,
-}
-
 impl ConnectPayload {
     pub(super) fn target(
         &self,
         discover: impl FnOnce() -> serialport::Result<SerialPortInventory>,
-    ) -> Result<Target, SelectionError> {
-        let protocol =
-            ProtocolSelection::try_from(self.protocol).map_err(|_| SelectionError::Invalid)?;
-        if self.serial_port == DEMO && self.baud_rate == 0 {
+    ) -> Result<Target, Failure> {
+        let protocol = ProtocolSelection::try_from(self.protocol).map_err(|_| Failure::Invalid)?;
+        if self.serial_port == DEMO && self.baud_rate == 0 && self.protocol == 0 {
             return Ok(Target::Demo);
         }
         if !valid_name(&self.serial_port) || !SERIAL_BAUD_RATES.contains(&self.baud_rate) {
-            return Err(SelectionError::Invalid);
+            return Err(Failure::Invalid);
         }
-        let rate = NonZeroU32::new(self.baud_rate).ok_or(SelectionError::Invalid)?;
-        let inventory = discover().map_err(|_| SelectionError::Unavailable)?;
+        let rate = NonZeroU32::new(self.baud_rate).ok_or(Failure::Invalid)?;
+        let inventory = discover().map_err(|_| Failure::Unavailable)?;
         if !within_limits(&inventory) {
-            return Err(SelectionError::Unavailable);
+            return Err(Failure::Unavailable);
         }
         inventory
             .select(&self.serial_port, rate, protocol)
             .map(Target::Serial)
-            .ok_or(SelectionError::Missing)
+            .ok_or(Failure::Missing)
     }
 }
 
@@ -248,6 +224,39 @@ mod tests {
     }
 
     #[test]
+    fn only_the_current_manual_page_can_list_ports_without_storage() {
+        let registry = Mutex::new(Registry::default());
+        let hello = |page: &str| {
+            registry
+                .lock()
+                .unwrap()
+                .page_loaded(&json!(page).to_string(), Instant::now())
+        };
+        let first = "manual-00000000000000010000000000000001";
+        let next = "manual-00000000000000020000000000000001";
+        let query = |page: &str| {
+            Query::capture(
+                &json!({"pageId":page, "requestId":1}).to_string(),
+                &registry,
+            )
+        };
+        assert!(query(first).is_none());
+        assert!(Query::capture(r#"{"requestId":1}"#, &registry).is_none());
+        assert!(hello(first).is_some());
+        let pending = query(first).unwrap();
+        assert!(query(next).is_none());
+        assert!(query(&first[7..]).is_none());
+        assert!(hello(next).is_some());
+        assert!(hello(first).is_none());
+        assert!(!pending.current(&registry));
+        assert!(query(next).is_some());
+        assert!(hello(&first[7..]).is_some());
+        assert!(query(&first[7..]).is_some());
+        assert!(hello(next).is_none());
+        assert!(query(next).is_none());
+    }
+
+    #[test]
     fn a_replaced_page_cannot_start_or_receive_the_pending_inventory() {
         for during in [false, true] {
             let registry = registry();
@@ -266,11 +275,7 @@ mod tests {
                 registry
                     .lock()
                     .unwrap()
-                    .page_loaded(
-                        &json!(format!("{:032x}", 2)).to_string(),
-                        false,
-                        Instant::now(),
-                    )
+                    .page_loaded(&json!(format!("{:032x}", 2)).to_string(), Instant::now())
                     .unwrap();
             };
             if !during {
@@ -294,6 +299,7 @@ mod tests {
 
     fn request(port: &str, baud_rate: u32, protocol: u8) -> ConnectPayload {
         ConnectPayload {
+            ticket: serde_json::from_value(json!({"pageGeneration":1,"requestId":1})).unwrap(),
             serial_port: port.into(),
             baud_rate,
             protocol,
@@ -310,12 +316,12 @@ mod tests {
         };
         assert_eq!(select(&names).unwrap().port(), "COM3");
         names.push("extra".into());
-        assert_eq!(select(&names).unwrap_err(), SelectionError::Unavailable);
+        assert_eq!(select(&names).unwrap_err(), Failure::Unavailable);
         names.truncate(3);
         names.push("a".repeat(MAX_NAME_BYTES));
         assert_eq!(select(&names).unwrap().port(), "COM3");
         names.push("a".repeat(MAX_NAME_BYTES + 1));
-        assert_eq!(select(&names).unwrap_err(), SelectionError::Unavailable);
+        assert_eq!(select(&names).unwrap_err(), Failure::Unavailable);
     }
 
     #[test]
@@ -333,12 +339,9 @@ mod tests {
                     connect
                         .target(|| inventory(&["/dev/ports/device name"]))
                         .unwrap_err(),
-                    SelectionError::Missing
+                    Failure::Missing
                 );
-                assert_eq!(
-                    connect.target(failure).unwrap_err(),
-                    SelectionError::Unavailable
-                );
+                assert_eq!(connect.target(failure).unwrap_err(), Failure::Unavailable);
             }
         }
         for connect in [
@@ -346,13 +349,14 @@ mod tests {
             request("COM3", 1, 6),
             request("COM3", 38_400, 10),
             request("DEMO MODE", 38_400, 0),
+            request("DEMO MODE", 0, 6),
             request("COM3\n", 38_400, 0),
         ] {
             assert_eq!(
                 connect
                     .target(|| panic!("invalid selection must not enumerate"))
                     .unwrap_err(),
-                SelectionError::Invalid
+                Failure::Invalid
             );
         }
         let demo = request("DEMO MODE", 0, 0)

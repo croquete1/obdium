@@ -53,6 +53,22 @@ test("session handlers run off the async executor", () => {
   }
 });
 
+test("a connection captures one cancellable ticket before entering the blocking pool", () => {
+  for (const name of ["connect-elm", "cancel-connection"]) assert.equal(registrations(name), 1, name);
+  const body = connectHandlerBody();
+  const worker = body.indexOf("move |attempt|");
+  assert.ok(worker > 0);
+  const capture = body.slice(0, worker);
+  assert.match(capture, /ConnectPayload::parse\(payload\)/);
+  assert.match(capture, /connection::reserve\(&ACTIVE_OBD, &CUSTOM_PIDS_TRACKED,/);
+  assert.doesNotMatch(capture, /SerialPortInventory::discover|\.connect\(|open_connection\(|payload\.to_owned/);
+  assert.match(body.slice(worker), /open_connection\(/);
+  const pool = readFileSync(new URL("../../backend/src/blocking.rs", import.meta.url), "utf8");
+  const helper = pool.slice(pool.indexOf("fn listen_blocking"), pool.indexOf("fn listen_coalesced"));
+  assert.match(helper, /if let Some\(context\) = prepare\(event.payload\(\)\)[\s\S]*dispatch_blocking\(move \|\| handler\(context\)\)/);
+  assert.doesNotMatch(helper, /payload\(\)\.to_owned/);
+});
+
 test("terminal captures its owner and reserves one flight before blocking dispatch", () => {
   const start = bridge.indexOf("fn listen_run_user_command(");
   const end = bridge.indexOf("\nfn listen_set_unit_preferences(", start);
