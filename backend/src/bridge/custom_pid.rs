@@ -1,11 +1,13 @@
 //! Bound a custom subscription to one accepted source and one editor row.
 //! A copied polling list is only a set of candidates, never permission to publish.
 use super::session_request::{SessionRequest, SessionRequestOrder};
+use super::startup::{PageState, Ready};
 use super::CustomPid;
 use obdium::Command;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 const MAX_TRACKED: usize = 32;
 const MAX_PAYLOAD_BYTES: usize = 2048;
@@ -20,7 +22,7 @@ pub(crate) struct Registration {
 
 #[derive(Default)]
 pub(crate) struct Registry {
-    page: Option<u128>,
+    pub(super) page: PageState,
     source: Option<(u64, u32)>,
     order: SessionRequestOrder,
     rows: BTreeMap<String, Arc<Registration>>,
@@ -56,25 +58,22 @@ pub(super) enum Action {
 impl Registry {
     /// A WebView reload drops every editor. Retire its subscriptions even
     /// when the adapter stays connected, including work already in flight.
-    pub(crate) fn page_loaded(&mut self, payload: &str) {
-        let next = if payload.len() <= 64 {
-            serde_json::from_str::<String>(payload)
-                .ok()
-                .and_then(|id| super::parse_request_id(&id))
-        } else {
-            None
-        };
-        if matches!((self.page, next), (Some(current), Some(new)) if new <= current) {
-            return;
+    pub(crate) fn page_loaded(&mut self, payload: &str, busy: bool, now: Instant) -> Option<Ready> {
+        let previous = self.page.current();
+        let reply = self
+            .page
+            .announce(payload, busy || self.source.is_some(), now)?;
+        if previous != self.page.current() {
+            self.rows.clear();
         }
-        self.rows.clear();
-        self.page = next;
+        Some(reply)
     }
 
     /// Called only by the backend while publishing an accepted session or mode.
     /// No user definition follows an adapter replacement or replay transition.
     pub(super) fn bind(&mut self, source: Option<(u64, u32)>) {
         if self.source != source {
+            self.page.retire_automatic();
             self.rows.clear();
             self.sequence = 0;
             self.source = source;
@@ -89,7 +88,7 @@ impl Registry {
         source_generation: u32,
     ) -> Option<u64> {
         let (session, generation) = self.source?;
-        (super::parse_request_id(page_id)? == self.page?
+        (super::parse_request_id(page_id)? == self.page.current()?
             && request.session_id == session.to_string()
             && source_generation == generation)
             .then_some(session)
@@ -222,7 +221,13 @@ pub(crate) mod tests {
 
     pub(crate) fn registry() -> Mutex<Registry> {
         let mut registry = Registry::default();
-        registry.page_loaded(&json!(format!("{:032x}", 1)).to_string());
+        assert!(registry
+            .page_loaded(
+                &json!(format!("{:032x}", 1)).to_string(),
+                false,
+                Instant::now()
+            )
+            .is_some());
         registry.bind(Some((1, 0)));
         Mutex::new(registry)
     }
@@ -252,7 +257,9 @@ pub(crate) mod tests {
         let mut state = tracked.lock().unwrap();
         let original = state.snapshot("1").pop().unwrap();
         let page = format!("{:032x}", 4);
-        state.page_loaded(&json!(page).to_string());
+        assert!(state
+            .page_loaded(&json!(page).to_string(), false, Instant::now())
+            .is_some());
         assert!(state.next_sample(&original).is_none());
         assert!(state.snapshot("1").is_empty());
         drop(state);
@@ -266,14 +273,51 @@ pub(crate) mod tests {
         );
         let mut state = tracked.lock().unwrap();
         for duplicate in [1, 4] {
-            state.page_loaded(&json!(format!("{duplicate:032x}")).to_string());
+            assert_eq!(
+                state
+                    .page_loaded(
+                        &json!(format!("{duplicate:032x}")).to_string(),
+                        false,
+                        Instant::now()
+                    )
+                    .is_some(),
+                duplicate == 4
+            );
             assert_eq!(state.rows.len(), 1);
         }
-        state.page_loaded("null");
+        assert!(state.page_loaded("null", false, Instant::now()).is_some());
         assert!(state.rows.is_empty());
         drop(state);
         current["request"]["requestId"] = json!(format!("{:032x}", 6));
         assert!(change(&tracked, Action::Track, &current.to_string()).is_none());
+    }
+
+    #[test]
+    fn malformed_or_delayed_page_signals_cannot_retire_or_reactivate_an_editor() {
+        let tracked = registry();
+        let original = definition("01", "0C", "010C");
+        assert!(track(&tracked, 1, 2, original.clone()));
+        let mut state = tracked.lock().unwrap();
+        for bad in [
+            "",
+            "false",
+            "{}",
+            "\"1\"",
+            "\"00000000000000000000000000000000\"",
+        ] {
+            assert!(state.page_loaded(bad, false, Instant::now()).is_none());
+            assert_eq!(state.rows.len(), 1, "bad page message {bad:?}");
+        }
+        assert!(state.page_loaded("null", false, Instant::now()).is_some());
+        assert!(state
+            .page_loaded(
+                &json!(format!("{:032x}", 1)).to_string(),
+                false,
+                Instant::now()
+            )
+            .is_none());
+        drop(state);
+        assert!(!track(&tracked, 1, 3, original));
     }
 
     #[test]

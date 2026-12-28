@@ -540,6 +540,9 @@ test("all four real chart controls retire failed graphs without interrupting cle
     clearInterval(callback) { timers.delete(callback); },
   };
   window.__TAURI__.event.listen = async (_, callback) => () => released.push(callback);
+  // The graph module imports its own listener. The classic startup script
+  // no longer creates a global alias for the serial refresh button.
+  context.listen = window.__TAURI__.event.listen;
   runInNewContext(bootstrap.split("/// Toggle different screens")[0], context);
   const start = source.indexOf("const activeTrackers = createTrackerRegistry();");
   const end = source.indexOf("const notifications = createNotificationCenter", start);

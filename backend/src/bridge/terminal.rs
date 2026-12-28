@@ -294,10 +294,17 @@ mod tests {
                 let registry = registry();
                 let replace = || match change {
                     "owner" => *active.lock().unwrap() = Some(Arc::new(Mutex::new(0))),
-                    "page" => registry
-                        .lock()
-                        .unwrap()
-                        .page_loaded(&json!(format!("{:032x}", 2)).to_string()),
+                    "page" => {
+                        registry
+                            .lock()
+                            .unwrap()
+                            .page_loaded(
+                                &json!(format!("{:032x}", 2)).to_string(),
+                                false,
+                                std::time::Instant::now(),
+                            )
+                            .unwrap();
+                    }
                     _ => registry.lock().unwrap().bind(Some((1, 1))),
                 };
                 if !during_read {

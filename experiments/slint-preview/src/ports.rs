@@ -83,7 +83,7 @@ pub(crate) fn selection_number(selection: ProtocolSelection) -> i32 {
 }
 
 // Selection is deliberately based on exact inventory entries, not display text.
-pub(crate) const BAUD_RATES: [u32; 6] = [38_400, 9_600, 115_200, 57_600, 230_400, 4_800];
+pub(crate) use obdium::adapter_discovery::SERIAL_BAUD_RATES as BAUD_RATES;
 
 pub(crate) fn selection_parameters(
     baud_index: i32,

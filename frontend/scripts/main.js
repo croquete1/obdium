@@ -1,4 +1,4 @@
-const { listen, emit } = window.__TAURI__.event;
+const { emit } = window.__TAURI__.event;
 const { save } = window.__TAURI__.dialog;
 const { writeTextFile } = window.__TAURI__.fs;
 import { saveJsonExport } from "./json-export.mjs";
@@ -6,12 +6,10 @@ import { installHeaderSearch } from "./search.mjs";
 
 import {
   exportDtcs,
-  connectElm,
   disconnectElm,
   clearObdView,
   addNotification,
   addCustomPIDRow,
-  customPids,
 } from "./features.js";
 
 import { sessionModes } from "./settings.js";
@@ -19,40 +17,19 @@ import { getReadinessSnapshot, getReadinessSnapshotGuard } from "./readiness-sta
 import { serializeLegacyPreferences } from "./legacy-preferences-export.mjs";
 import { requestReadiness } from "./dtc-session.mjs";
 
-// ELM connection
-// Changes when connection-status is fired
-let connected = false;
 window.connectionConfig = {
   serialPort: "0",
   baudRate: "0",
   protocol: 0,
 };
 
-// Personal settings
-let deleteLogsOnExit = false;
-let autoCheckCodes = false;
-let autoSaveCodes = false;
-
 // UI Components
 const headerSearch = installHeaderSearch(document);
-const dropdowns = document.querySelectorAll(".dropdown");
 const graphDropdowns = document.querySelectorAll(".graph-dropdown");
-const connectButton = document.getElementById("btn-connect");
 const disconnectButton = document.getElementById("btn-disconnect");
 const clearObdButton = document.getElementById("obd-clear");
 const pauseObdButton = document.getElementById("obd-pause");
 const dashboardStatus = document.getElementById("dashboard-status");
-
-// When frontend gets loaded
-// alert the backend with an event.
-window.addEventListener("DOMContentLoaded", () => {
-  emit("frontend-loaded", customPids.pageId);
-
-  // load serial ports
-  emit("get-serial-ports");
-
-  emit("get-connection-status");
-});
 
 function handleDropdown(dropdown, toggleName, menuName) {
   const toggle = dropdown.querySelector(toggleName);
@@ -101,34 +78,14 @@ pauseObdButton.addEventListener("click", () => {
   }
 });
 
-dropdowns.forEach((dropdown) => {
-  if (dropdown.id == "baud-rate-dropdown") {
-    return;
-  }
-
-  handleDropdown(dropdown, ".dropdown-toggle", ".dropdown-menu");
-});
-
 graphDropdowns.forEach((dropdown) => {
   handleDropdown(dropdown, ".graph-dropdown-toggle", ".graph-dropdown-menu");
 });
 
 document.addEventListener("click", () => {
-  document.querySelectorAll(".dropdown-menu").forEach((menu) => {
+  document.querySelectorAll(".graph-dropdown-menu").forEach((menu) => {
     menu.style.display = "none";
   });
-});
-
-connectButton.addEventListener("click", async () => {
-  const baudRate = document.getElementById("baud-rate-selected");
-  const serialPort = document.getElementById("serial-port-selected");
-  const protocol = document.getElementById("protocol-selected");
-
-  connectElm(
-    baudRate.textContent.trim(),
-    serialPort.textContent.trim(),
-    parseInt(protocol.dataset.value),
-  );
 });
 
 disconnectButton.addEventListener("click", disconnectElm);

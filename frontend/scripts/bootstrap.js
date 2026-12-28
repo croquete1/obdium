@@ -1,5 +1,3 @@
-const { listen, emit } = window.__TAURI__.event;
-
 window.charts = {};
 
 function createChart(graphId) {
@@ -214,12 +212,8 @@ dashboard.addEventListener("keydown", event => {
 const refreshButton = document.getElementById("refresh-serial-ports");
 const refreshIcon = refreshButton.querySelector("svg");
 
-const demoModePortOption = document.createElement("li");
-
 refreshButton.addEventListener("click", () => {
   refreshIcon.classList.add("spinning");
-
-  emit("get-serial-ports");
 });
 
 refreshIcon.addEventListener("animationend", () => {

@@ -28,6 +28,8 @@
 
 ## Material de apoio
 
+- [F03.03 / F06.01 — Arranque do Tauri e descoberta passiva de portas série (2026-12-28)](2026-12-28-tauri-startup.pt-PT.md)
+
 - [F23.08 — Identificação parcial do veículo](f23-08-partial-identification.pt-PT.md)
 
 - [f22-accesskit-license-files](f22-accesskit-license-files/README.pt-PT.md)

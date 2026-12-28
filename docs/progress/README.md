@@ -28,6 +28,8 @@
 
 ## Supporting material
 
+- [F03.03 / F06.01 — Tauri startup and passive serial discovery (2026-12-28)](2026-12-28-tauri-startup.en.md)
+
 - [F23.08 — Partial vehicle identification](f23-08-partial-identification.md)
 
 - [f22-accesskit-license-files](f22-accesskit-license-files/)

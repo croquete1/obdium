@@ -1,6 +1,7 @@
 import { addNotification, clearNotifications, connectElm } from "./features.js";
 import { dtcSession } from "./dtc-session.mjs";
 import { createSessionModes } from "./session-modes.mjs";
+import { canAutoConnect } from "./serial-ports.mjs";
 const { emit } = window.__TAURI__.event;
 export const sessionModes = createSessionModes({
   session: dtcSession, document, emit,
@@ -28,46 +29,29 @@ function readUnits(saved) {
   return units;
 }
 
-const supportedBaudRates = new Set([38400, 9600, 115200, 57600, 230400, 4800]);
-
-function canAutoConnect(config) {
-  const { serialPort, baudRate } = config ?? {};
-  if (typeof serialPort !== "string" || !serialPort.trim() || serialPort.trim() === "0") {
-    return false;
-  }
-  if (/[\x00-\x1f\x7f]/.test(serialPort)) return false;
-  // Accept both legacy decimal strings and the numeric connection event.
-  const decimal = typeof baudRate === "string" && /^[0-9]{1,10}$/.test(baudRate);
-  if (typeof baudRate !== "number" && !decimal) return false;
-  const rate = Number(baudRate);
-  if (serialPort === "DEMO MODE") return rate === 0;
-  return supportedBaudRates.has(rate);
-}
-
 function readSettings({ startup = false } = {}) {
   let saved;
   try {
-    saved = JSON.parse(localStorage.getItem("userSettings"));
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) {
-      if (!startup) throw error;
-      saved = { showPartialVin: true };
-      document.getElementById("notification-settings-status").textContent =
-        "Could not read saved preferences. Automatic connection is disabled.";
+    const raw = localStorage.getItem("userSettings");
+    saved = raw === null ? {} : JSON.parse(raw);
+    if (!saved || typeof saved !== "object" || Array.isArray(saved)) {
+      throw new TypeError("Invalid preferences");
     }
-    // Do not write during startup; defaults keep auto-connect disabled.
+  } catch (error) {
+    if (!startup) throw error;
+    saved = { showPartialVin: true };
+    document.getElementById("notification-settings-status").textContent =
+      "Could not read saved preferences. Automatic connection is disabled.";
   }
-  const settings = saved && typeof saved === "object" && !Array.isArray(saved)
-    ? saved : {};
   return {
-    ...settings,
-    autoConnect: settings.autoConnect === true,
-    saveDtcs: settings.saveDtcs === true,
-    autoCheckCodes: settings.autoCheckCodes === true,
-    showPartialVin: settings.showPartialVin === true,
-    deleteLogsOnExit: settings.deleteLogsOnExit === true,
-    hideNotifications: settings.hideNotifications === true,
-    unitPreferences: readUnits(settings.unitPreferences),
+    ...saved,
+    autoConnect: saved.autoConnect === true,
+    saveDtcs: saved.saveDtcs === true,
+    autoCheckCodes: saved.autoCheckCodes === true,
+    showPartialVin: saved.showPartialVin === true,
+    deleteLogsOnExit: saved.deleteLogsOnExit === true,
+    hideNotifications: saved.hideNotifications === true,
+    unitPreferences: readUnits(saved.unitPreferences),
   };
 }
 
@@ -76,12 +60,28 @@ function applyVinPrivacy(hidden) {
   window.dispatchEvent(new Event("vin-privacy-changed"));
 }
 
-function importSettings(settings) {
-  if (settings.autoConnect && !window.connected && canAutoConnect(settings.connectionConfig)) {
-    const { baudRate, serialPort } = settings.connectionConfig;
-    connectElm(baudRate, serialPort, 0);
-  }
+let initialConnection = null;
 
+export function restoreConnection({ pageId, occupied, ports }) {
+  const saved = initialConnection;
+  initialConnection = null;
+  if (!saved || occupied !== false || window.connected !== undefined ||
+      typeof pageId !== "string" || !/^(?!0{32}$)[a-f0-9]{32}$/.test(pageId)) return;
+  const settings = readSettings({ startup: true });
+  const current = settings.connectionConfig;
+  if (!settings.autoConnect || !canAutoConnect(current) ||
+      current.serialPort !== saved.serialPort || current.baudRate !== saved.baudRate ||
+      current.protocol !== saved.protocol) return;
+  if (current.serialPort !== "DEMO MODE" && (!Array.isArray(ports) || !ports.includes(current.serialPort))) return;
+  // Older records without a protocol used automatic selection.
+  void connectElm(current.baudRate, current.serialPort, current.protocol ?? 0, pageId);
+}
+
+function importSettings(settings) {
+  if (settings.autoConnect && canAutoConnect(settings.connectionConfig)) {
+    initialConnection = settings.connectionConfig;
+  }
+  window.autoConnect = settings.autoConnect;
   applyVinPrivacy(settings.showPartialVin);
   window.deleteLogsOnExit = settings.deleteLogsOnExit;
   window.autoCheckCodes = settings.autoCheckCodes;
@@ -124,11 +124,18 @@ function saveNotificationPreference(toggle) {
 }
 
 export function saveConnectionConfig() {
-  const settings = readSettings();
-
-  if (window.connectionConfig) {
+  if (!window.connectionConfig) return;
+  try {
+    const settings = readSettings();
+    const previous = settings.connectionConfig;
+    const { serialPort, baudRate, protocol } = window.connectionConfig;
+    if (previous?.serialPort === serialPort && previous?.baudRate === baudRate &&
+        previous?.protocol === protocol) return;
     settings.connectionConfig = window.connectionConfig;
     localStorage.setItem("userSettings", JSON.stringify(settings));
+  } catch {
+    document.getElementById("notification-settings-status").textContent =
+      "Could not save this connection. The current session can continue.";
   }
 }
 
@@ -210,30 +217,35 @@ async function settingChange(event) {
     return sessionModes.change(checked ? requested : "live");
   }
 
-  const settings = readSettings();
-  switch (tId) {
-    case "save-dtcs":
-      settings.saveDtcs = checked;
-      break;
-    case "auto-check-codes":
-      settings.autoCheckCodes = checked;
-      break;
-    case "auto-connect":
-      // save connection config
-      settings.autoConnect = checked;
-      if (window.connectionConfig) {
-        settings.connectionConfig = window.connectionConfig;
-      }
-      break;
-    case "del-logs":
-      settings.deleteLogsOnExit = checked;
-      break;
+  const option = switches.get(tId);
+  if (!option) return;
+  const [stored, current] = option;
+  const status = document.getElementById("notification-settings-status");
+  if (stored === "autoConnect") initialConnection = null;
+  try {
+    const settings = readSettings();
+    settings[stored] = checked;
+    if (stored === "autoConnect" && window.connected && canAutoConnect(window.connectionConfig)) {
+      settings.connectionConfig = window.connectionConfig;
+    }
+    localStorage.setItem("userSettings", JSON.stringify(settings));
+  } catch {
+    event.target.checked = window[current];
+    status.textContent = "Could not save this preference. The previous choice is unchanged.";
+    return;
   }
-
-  localStorage.setItem("userSettings", JSON.stringify(settings));
+  window[current] = checked;
+  status.textContent = "";
 }
 
-window.addEventListener("DOMContentLoaded", async () => {
+const switches = new Map([
+  ["save-dtcs", ["saveDtcs", "autoSaveCodes"]],
+  ["auto-check-codes", ["autoCheckCodes", "autoCheckCodes"]],
+  ["auto-connect", ["autoConnect", "autoConnect"]],
+  ["del-logs", ["deleteLogsOnExit", "deleteLogsOnExit"]],
+]);
+
+window.addEventListener("DOMContentLoaded", () => {
   document.getElementById("refresh-mode").addEventListener("click", sessionModes.refresh);
   document
     .getElementById("record-responses")
@@ -249,17 +261,9 @@ window.addEventListener("DOMContentLoaded", async () => {
   applyNotificationPreference(toggle.checked);
   toggle.addEventListener("change", settingChange);
 
-  await new Promise((r) => setTimeout(r, 500));
-  importSettings(settings.autoConnect ? readSettings({ startup: true }) : settings);
-  document
-    .getElementById("save-dtcs")
-    .addEventListener("change", settingChange);
-  document
-    .getElementById("auto-check-codes")
-    .addEventListener("change", settingChange);
-  document
-    .getElementById("auto-connect")
-    .addEventListener("change", settingChange);
+  importSettings(settings);
+  for (const id of switches.keys()) {
+    document.getElementById(id).addEventListener("change", settingChange);
+  }
   document.getElementById("hide-vin").addEventListener("change", settingChange);
-  document.getElementById("del-logs").addEventListener("change", settingChange);
 });

@@ -20,6 +20,7 @@
     <link rel="stylesheet" href="components/sidebar.css" />
     <link rel="stylesheet" href="components/vin.css" />
     <link rel="stylesheet" href="components/buttons.css" />
+    <link rel="stylesheet" href="components/serial.css" />
 
   </head>
 
@@ -280,39 +281,32 @@
       <div id="connect-settings" class="screen" style="display: none">
         <div id="connect-header" class="screen-label">CONNECTION SETTINGS</div>
 
-        <div class="connection-details" id="connection-details">
-          NO CONNECTION ESTABLISHED
+        <div class="connection-details" id="connection-details" role="status">
+          Checking connection controls…
         </div>
 
-        <div class="form-row">
-          <div class="dropdown" id="protocol-dropdown">
-            <label>OBD-II PROTOCOL</label>
-            <button
-              class="dropdown-toggle"
-              id="protocol-selected"
-              data-value="0"
-            >
-              AUTOMATIC
-            </button>
-            <ul class="dropdown-menu" id="protocol-menu">
-              <li data-value="0">AUTOMATIC</li>
-              <li data-value="1">SAE J1850 PWM @41.6k</li>
-              <li data-value="2">SAE J1850 VPW @10.4k</li>
-              <li data-value="3">ISO 9141-2 (5 baud init)</li>
-              <li data-value="4">ISO 14230-4 KWP (5 baud init)</li>
-              <li data-value="5">ISO 14230-4 KWP (fast init)</li>
-              <li data-value="6">ISO 15765-4 CAN (11 bit ID @500k)</li>
-              <li data-value="7">ISO 15765-4 CAN (29 bit ID @500k)</li>
-              <li data-value="8">ISO 15765-4 CAN (11 bit ID @250k)</li>
-              <li data-value="9">ISO 15765-4 CAN (29 bit ID @250k)</li>
-            </ul>
+        <div class="serial-options">
+          <div class="serial-choice">
+            <label for="protocol-selected">Protocol</label>
+            <select id="protocol-selected">
+              <option value="0">AUTOMATIC</option>
+              <option value="1">SAE J1850 PWM @41.6k</option>
+              <option value="2">SAE J1850 VPW @10.4k</option>
+              <option value="3">ISO 9141-2 (5 baud init)</option>
+              <option value="4">ISO 14230-4 KWP (5 baud init)</option>
+              <option value="5">ISO 14230-4 KWP (fast init)</option>
+              <option value="6">ISO 15765-4 CAN (11 bit ID @500k)</option>
+              <option value="7">ISO 15765-4 CAN (29 bit ID @500k)</option>
+              <option value="8">ISO 15765-4 CAN (11 bit ID @250k)</option>
+              <option value="9">ISO 15765-4 CAN (29 bit ID @250k)</option>
+            </select>
           </div>
-
-          <div class="dropdown" id="serial-port-dropdown">
-            <div class="label-row">
-              <label>SERIAL PORT COM</label>
-              <button class="refresh" id="refresh-serial-ports">
-                <svg
+          <div class="serial-choice">
+            <div class="serial-label">
+              <label for="serial-port-selected">Serial port</label>
+              <button type="button" class="refresh" id="refresh-serial-ports"
+                aria-label="Refresh serial ports" title="Refresh serial ports" disabled>
+                <svg aria-hidden="true"
                   xmlns="http://www.w3.org/2000/svg"
                   width="17"
                   height="17"
@@ -335,25 +329,21 @@
                 </svg>
               </button>
             </div>
-
-            <button class="dropdown-toggle" id="serial-port-selected">
-              DEMO MODE
-            </button>
-            <ul class="dropdown-menu" id="serial-port-dropdown-menu">
-              <li data-value="DEMO MODE">DEMO MODE</li>
-            </ul>
+            <select id="serial-port-selected" aria-describedby="port-status">
+              <option value="DEMO MODE">DEMO MODE</option>
+            </select>
           </div>
-
-          <div class="dropdown" id="baud-rate-dropdown">
-            <label>BAUD RATE</label>
-            <button class="dropdown-locked-content" id="baud-rate-selected">
-              0
-            </button>
+          <div class="serial-choice">
+            <label for="baud-rate-selected">Baud rate</label>
+            <select id="baud-rate-selected" aria-describedby="port-status" disabled>
+              <option value="">Not used in demo</option>
+            </select>
           </div>
         </div>
+        <p id="port-status" role="status" tabindex="-1">Waiting for the local port list.</p>
 
         <div class="button-row">
-          <button class="btn connect" id="btn-connect">CONNECT</button>
+          <button class="btn connect" id="btn-connect" disabled>CONNECT</button>
           <button class="btn disconnect" id="btn-disconnect" disabled>
             DISCONNECT
           </button>
@@ -375,7 +365,7 @@
             <path d="M12 16v-4" />
             <path d="M12 8h.01" />
           </svg>
-          DISCOVER AND CHOOSE SERIAL PORT AND THEN CLICK 'CONNECT'
+          Choose Demo mode to explore simulated readings without an adapter.
         </div>
       </div>
 

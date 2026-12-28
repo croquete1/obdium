@@ -2,8 +2,10 @@ pub(crate) mod custom_pid;
 mod dtc_scan;
 pub mod events;
 mod pid_catalog;
+mod ports;
 mod session_mode;
 mod session_request;
+mod startup;
 mod terminal;
 
 use obdium::OBD;
@@ -307,11 +309,12 @@ struct ConnectionStatus {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ConnectPaylod {
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ConnectPayload {
     serial_port: String,
     baud_rate: u32,
     protocol: u8,
+    automatic_page: Option<String>,
 }
 
 #[cfg(test)]

@@ -152,7 +152,7 @@ function scanFixture() {
   const controls = fragment(events, "const dtcScanButton", "let connectionGeneration");
   runInNewContext(controls +
     fragment(events, "function clearDtcDisplay()", 'listen("connection-status"') +
-    fragment(events, "const dtcList =", "const serialPortMenu") +
+    fragment(events, "const dtcList =", 'listen("update-serial-ports"') +
     fragment(features, "export async function exportDtcs(", "let connectionAttempt").replace("export async", "async") +
     "\nthis.exportDtcs = exportDtcs;", context);
   assert.equal(typeof click, "function");

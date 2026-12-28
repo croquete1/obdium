@@ -19,7 +19,7 @@ use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Arc, Mutex,
     },
     time::Duration,
 };
@@ -70,7 +70,7 @@ fn try_load_vpic_database(
 
 fn connect_obd(
     window: &WebviewWindow,
-    port: String,
+    port: &str,
     baud_rate: u32,
     protocol: u8,
     runtime_paths: RuntimePaths,
@@ -78,7 +78,7 @@ fn connect_obd(
     // Try to connect obd
     let mut obd = OBD::new_with_runtime_paths(runtime_paths);
 
-    match obd.connect(&port, baud_rate, protocol) {
+    match obd.connect(port, baud_rate, protocol) {
         Ok(()) => Some(obd),
         Err(error) => {
             do_send_connection_status(
@@ -100,8 +100,10 @@ fn main() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_shell::init())
         .setup(|app| {
-            let window = app.get_webview_window("main").unwrap();
-            let frontend_ready = Arc::new(AtomicBool::new(false));
+            let window = Arc::new(
+                app.get_webview_window("main")
+                    .ok_or_else(|| Error::other("main application window unavailable"))?,
+            );
 
             let app_data_dir = app.path().app_data_dir()?;
             let resource_archive = app
@@ -117,41 +119,56 @@ fn main() {
             let db_path = runtime_paths.vpic_database();
             let xz_path = resource_archive;
 
-            spawn(async move {
-                // Detect when the frontend is loaded
-                let frontend_ready_listener = Arc::clone(&frontend_ready);
-                window.listen("frontend-loaded", move |event| {
-                    if let Ok(mut registry) = bridge::CUSTOM_PIDS_TRACKED.lock() {
-                        registry.page_loaded(event.payload());
+            // Make every request handler available before acknowledging a page.
+            // A reload only changes the page identity, never the number of listeners.
+            let connecting = Arc::new(Mutex::new(()));
+            listen_send_ports(&window);
+            listen_track_custom_pid(&window);
+            listen_decode_vin(&window, runtime_paths.clone());
+            listen_connect_elm(&window, runtime_paths, Arc::clone(&connecting));
+
+            let target = Arc::clone(&window);
+            let preparation_started = AtomicBool::new(false);
+            window.listen("frontend-loaded", move |event| {
+                let attempt = connecting.try_lock();
+                let Some(ready) =
+                    bridge::CUSTOM_PIDS_TRACKED
+                        .try_lock()
+                        .ok()
+                        .and_then(|mut registry| {
+                            registry.page_loaded(
+                                event.payload(),
+                                attempt.is_err(),
+                                std::time::Instant::now(),
+                            )
+                        })
+                else {
+                    return;
+                };
+                drop(attempt);
+                let _ = target.emit("frontend-ready", ready);
+                if preparation_started.swap(true, Ordering::AcqRel) {
+                    return;
+                }
+                let window_arc = Arc::clone(&target);
+                let db_path = db_path.clone();
+                let xz_path = xz_path.clone();
+                spawn(async move {
+                    sleep(Duration::from_secs(1)).await;
+
+                    // load vpic database
+                    match run_on_blocking_executor(tauri::async_runtime::handle(), move || {
+                        try_load_vpic_database(&window_arc, db_path, xz_path)
+                    })
+                    .await
+                    {
+                        Ok(Ok(())) => {}
+                        Ok(Err(error)) => eprintln!("[LOAD_VPIC_DATABASE] {error}"),
+                        Err(error) => {
+                            eprintln!("[LOAD_VPIC_DATABASE] blocking worker failed: {error}")
+                        }
                     }
-                    frontend_ready_listener.store(true, Ordering::SeqCst);
                 });
-
-                let window_arc = Arc::new(window);
-
-                while !frontend_ready.load(Ordering::SeqCst) {
-                    sleep(Duration::from_millis(100)).await;
-                }
-
-                listen_send_ports(&window_arc);
-                listen_track_custom_pid(&window_arc);
-                listen_decode_vin(&window_arc, runtime_paths.clone());
-                listen_connect_elm(&window_arc, runtime_paths);
-
-                sleep(Duration::from_secs(1)).await;
-
-                // load vpic database
-                match run_on_blocking_executor(tauri::async_runtime::handle(), move || {
-                    try_load_vpic_database(&window_arc, db_path, xz_path)
-                })
-                .await
-                {
-                    Ok(Ok(())) => {}
-                    Ok(Err(error)) => eprintln!("[LOAD_VPIC_DATABASE] {error}"),
-                    Err(error) => {
-                        eprintln!("[LOAD_VPIC_DATABASE] blocking worker failed: {error}")
-                    }
-                }
             });
 
             Ok(())

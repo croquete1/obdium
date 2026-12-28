@@ -6,6 +6,10 @@
 use crate::protocol::ProtocolSelection;
 use std::num::NonZeroU32;
 
+/// User-selectable serial rates shared by both desktop clients. OS
+/// enumeration provides no evidence of an adapter's configured rate.
+pub const SERIAL_BAUD_RATES: [u32; 6] = [38_400, 9_600, 115_200, 57_600, 230_400, 4_800];
+
 /// Snapshot of OS-reported serial ports, not a list of confirmed OBD adapters.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SerialPortInventory {
@@ -82,7 +86,9 @@ impl ConnectionTarget {
     }
 }
 
-pub(crate) fn discover_with(
+/// Normalize an injected OS enumeration. A snapshot is only suitable for
+/// selection. Revalidate it with the OS at the connection boundary.
+pub fn discover_with(
     enumerate: impl FnOnce() -> serialport::Result<Vec<serialport::SerialPortInfo>>,
 ) -> serialport::Result<SerialPortInventory> {
     let mut names: Vec<_> = enumerate()?

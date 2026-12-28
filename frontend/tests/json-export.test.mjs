@@ -247,7 +247,7 @@ test("typed DTC listener rejects malformed batches and never autosaves partial s
   const helperStart = source.indexOf("function clearDtcDisplay() {");
   const helperEnd = source.indexOf('listen("connection-status"', helperStart);
   const start = source.indexOf('const dtcList = document.getElementById("dtc-list")');
-  const end = source.indexOf("const serialPortMenu", start);
+  const end = source.indexOf('listen("update-serial-ports"', start);
   assert.ok(helperStart >= 0 && helperEnd > helperStart && start >= 0 && end > start);
   const list = {
     children: ["old"],
@@ -506,7 +506,7 @@ test("connection listeners revoke pending exports and share one manual and autom
   let sequence = 0;
   const dtcSession = createDtcSessionGuard(() => (++sequence).toString(16).padStart(32, "0"));
   const context = {
-    dtcSession, customPids: { sync() {} }, terminal: { reset() {} }, cancelDisconnectConfirmation() {},
+    dtcSession, customPids: { sync() {} }, terminal: { reset() {} }, serialControls: { observe() {} }, cancelDisconnectConfirmation() {},
     requestDtcScan: (emit) => requestDtcScan(emit, dtcSession),
     dtcList,
     window: { connected: false, __TAURI__: { path: { BaseDirectory: { AppData: 14 } } } },

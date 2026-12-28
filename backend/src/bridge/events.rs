@@ -7,9 +7,11 @@
 use super::{
     dtc_scan::{read_current_dtc_scan, DtcScanEnvelope},
     pid_catalog::{collect_catalog, send_cached_catalog, CatalogCache},
+    ports,
     session_mode::ModeRequest,
     session_request::{capture_session_request, SessionRequest, SessionRequestOrder, UnitRequest},
-    terminal, ConnectPaylod, ConnectionStatus, VehicleInfo, VehicleInfoExtended, ACTIVE_OBD,
+    startup, terminal, ConnectPayload, ConnectionStatus, VehicleInfo, VehicleInfoExtended,
+    ACTIVE_OBD,
 };
 use crate::blocking::{
     dispatch_blocking, listen_blocking, listen_coalesced, listen_coalesced_context,
@@ -20,6 +22,7 @@ use crate::bridge::{
     read_owned_session, retire_if_current, retire_owned_session, CUSTOM_PIDS_TRACKED,
 };
 use crate::{connect_obd, stats::start_live_polling, OBD};
+use obdium::adapter_discovery::SerialPortInventory;
 use obdium::vin::VIN;
 use obdium::{Command, RuntimePaths, PAUSE_OBD_COUNT};
 use std::path::Path;
@@ -87,12 +90,21 @@ fn listen_send_readiness_test(window: &Arc<WebviewWindow>) {
 }
 
 pub fn listen_send_ports(window: &Arc<WebviewWindow>) {
-    let window_arc = Arc::new(window.clone());
-    let window_clone = Arc::clone(&window_arc);
-    listen_coalesced(&window_clone, "get-serial-ports", move || {
-        println!("sending serial ports!");
-        let _ = window_arc.emit("update-serial-ports", OBD::get_open_serial_ports());
-    });
+    let target = Arc::clone(window);
+    listen_coalesced_context(
+        window,
+        "get-serial-ports",
+        |payload| ports::Query::capture(payload, &CUSTOM_PIDS_TRACKED),
+        move |query| {
+            query.list(
+                &CUSTOM_PIDS_TRACKED,
+                SerialPortInventory::discover,
+                |reply| {
+                    let _ = target.emit("update-serial-ports", reply);
+                },
+            );
+        },
+    );
 }
 
 #[derive(serde::Deserialize)]
@@ -213,7 +225,11 @@ fn vehicle_info(typed: String, database: &Path) -> VehicleInfoExtended {
     }
 }
 
-pub fn listen_connect_elm(window: &Arc<WebviewWindow>, runtime_paths: RuntimePaths) {
+pub fn listen_connect_elm(
+    window: &Arc<WebviewWindow>,
+    runtime_paths: RuntimePaths,
+    connecting: Arc<Mutex<()>>,
+) {
     let window_arc = Arc::new(window.clone());
     let window_clone = Arc::clone(&window_arc);
 
@@ -249,19 +265,44 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>, runtime_paths: RuntimePat
     listen_run_user_command(window);
 
     listen_blocking(&window_clone, "connect-elm", move |payload| {
-        let payload = payload.as_str();
-        let connect_payload: ConnectPaylod = match serde_json::from_str(payload) {
-            Ok(p) => p,
-            Err(e) => {
-                println!("Failed to parse connect payload: {e}");
-                return;
-            }
+        let Some(connect_payload) = (payload.len() <= 2048)
+            .then(|| serde_json::from_str::<ConnectPayload>(&payload).ok())
+            .flatten()
+        else {
+            return;
+        };
+        let decline = |reason| {
+            let _ = window_arc.emit(
+                "connection-unavailable",
+                ports::Declined {
+                    page_id: connect_payload.automatic_page.clone(),
+                    reason,
+                },
+            );
+        };
+        let target = match connect_payload.target(SerialPortInventory::discover) {
+            Ok(target) => target,
+            Err(error) => return decline(error),
+        };
+        // Recheck the page, session and age after the OS enumeration.
+        let attempt = match startup::reserve(
+            &connecting,
+            &ACTIVE_OBD,
+            &CUSTOM_PIDS_TRACKED,
+            connect_payload.automatic_page.as_deref(),
+            std::time::Instant::now,
+        ) {
+            Ok(permit) => permit,
+            Err(startup::Skip::Active) => return send_current_connection(&window_arc),
+            Err(startup::Skip::Busy) => return, // the in-flight attempt publishes the outcome
+            Err(startup::Skip::Expired) => return decline(ports::SelectionError::Expired),
+            Err(startup::Skip::Unavailable) => return decline(ports::SelectionError::Unavailable),
         };
 
         let obd = connect_obd(
             &window_arc,
-            connect_payload.serial_port,
-            connect_payload.baud_rate,
+            target.port(),
+            target.baud(),
             connect_payload.protocol,
             runtime_paths.clone(),
         );
@@ -303,6 +344,7 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>, runtime_paths: RuntimePat
                 session_id
             };
 
+            drop(attempt);
             do_send_vehicle_details(&window_arc, &obd, session_id);
 
             // Dedicated thread: waiting for the session lock can take as long
@@ -472,16 +514,20 @@ fn listen_send_dtcs(window: &Arc<WebviewWindow>) {
 fn listen_send_connection_status(window: &Arc<WebviewWindow>) {
     let window_arc = Arc::clone(window);
     listen_coalesced(window, "get-connection-status", move || {
-        read_active_session(
-            &ACTIVE_OBD,
-            |obd| connection_status(obd, String::new(), obd.is_connected(), None),
-            |mut status| {
-                // read_active_session holds the active-slot lock here.
-                status.session_id = Some(ACTIVE_SESSION_ID.load(Ordering::Relaxed).to_string());
-                let _ = window_arc.emit("connection-status", status);
-            },
-        );
+        send_current_connection(&window_arc)
     });
+}
+
+fn send_current_connection(window: &WebviewWindow) {
+    read_active_session(
+        &ACTIVE_OBD,
+        |obd| connection_status(obd, String::new(), obd.is_connected(), None),
+        |mut status| {
+            // read_active_session holds the active-slot lock here.
+            status.session_id = Some(ACTIVE_SESSION_ID.load(Ordering::Relaxed).to_string());
+            let _ = window.emit("connection-status", status);
+        },
+    );
 }
 
 // Only explicitly read-only standard OBD queries and adapter identification
@@ -706,7 +752,6 @@ pub fn do_send_connection_status(
     session_id: Option<u64>,
 ) {
     let conn_status = connection_status(obd, message, connected, session_id);
-    println!("connection status: {conn_status:?}");
     let _ = window.emit("connection-status", conn_status);
 }
 

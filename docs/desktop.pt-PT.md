@@ -38,8 +38,11 @@ Se faltar uma leitura, confirma se a gravação inclui essa medição. Um valor 
 Mantém o veículo imobilizado e segue as instruções do fabricante sobre diagnóstico e ignição. Nunca ligues o motor num espaço fechado nem uses os controlos de diagnóstico durante a condução. Começa por operações de leitura. Não apagues avarias nem alteres o estado do veículo para testar a ligação.
 
 1. Liga o adaptador ELM327 compatível ao veículo e ao computador.
-2. Em **Connection**, atualiza a lista de portas série e seleciona o adaptador. Confirma o protocolo e a velocidade na documentação do equipamento.
-3. Escolhe **Connect**. Aguarda a confirmação e verifica se as ECUs responderam antes de interpretares os resultados.
+2. Em **Connection**, usa **Refresh serial ports**. A lista inclui as portas indicadas pelo sistema. Atualizá-la não abre as portas nem identifica quais pertencem a adaptadores.
+3. Escolhe a porta exata em **Serial port** e a velocidade configurada no adaptador em **Baud rate**. Confirma a velocidade e o **Protocol** na documentação do equipamento.
+4. Escolhe **Connect**. A aplicação volta a verificar a disponibilidade da porta. Aguarda a confirmação e verifica se as ECUs responderam antes de interpretares os resultados.
+
+Se ativares **Auto. connect on startup**, confirma que a porta continua associada ao mesmo equipamento. A aplicação verifica o nome, a velocidade e o protocolo guardados. Uma porta pode mudar de dispositivo sem mudar de nome. As configurações antigas sem protocolo mantêm a seleção automática. Se a porta desaparecer, atualiza a lista e escolhe de novo.
 
 ## Consultar os painéis
 
