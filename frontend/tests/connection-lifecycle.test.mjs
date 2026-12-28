@@ -1,4 +1,4 @@
-import { scanDriver } from "./diagnostic-fixture.mjs";
+import { scanDriver, reportCode, reportServices } from "./diagnostic-fixture.mjs";
 import { attemptFixture } from "./attempt-fixture.mjs";
 import { createNotificationCenter } from "../scripts/notifications.mjs";
 import { createCustomPids } from "../scripts/custom-pid.mjs";
@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { createTrackerRegistry, runConnectionQueries } from "../scripts/connection-lifecycle.mjs";
 import { readPidCatalog } from "../scripts/pid-catalog.mjs";
-import { validateDtcScan, describeDtcScan } from "../scripts/dtc-scan.mjs";
+import { validateDtcScan, describeDtcScan, createDtcReports } from "../scripts/dtc-scan.mjs";
 import { createDtcSessionGuard } from "../scripts/dtc-session.mjs";
 
 test("a late listener registration is disposed and cannot replace its successor", () => {
@@ -243,7 +243,7 @@ function vehicleFixture(overrides = {}) {
     querySelector: () => ({ textContent: "CAN" }),
   };
   runInNewContext(source.slice(start, end) + "\n" + source.slice(helpers, statusEnd), {
-    window, dtcSession, connectionAttempts: attemptFixture({ window }).controller, customPids, dtcReader: scanDriver(dtcSession).dtcReader, dismissNotification() {}, terminal: { reset() {} }, serialControls: { observe() {} }, listen: (name, fn) => handlers.set(name, fn),
+    window, dtcSession, connectionAttempts: attemptFixture({ window }).controller, customPids, dtcReader: scanDriver(dtcSession).dtcReader, dtcReports: createDtcReports(), dismissNotification() {}, terminal: { reset() {} }, serialControls: { observe() {} }, listen: (name, fn) => handlers.set(name, fn),
     document: {
       querySelector: selector => selector === ".grid" ? dashboard : selector === ".vin" ? vin : make,
       querySelectorAll: () => dashboard.childNodes,
@@ -755,7 +755,7 @@ test("actual status handler rejects unscoped failure and re-enables controls on 
         getElementById: (id) => elements[id] ?? ({ ...status, replaceChildren() {}, querySelectorAll: () => [] }),
       },
       replaceReadinessSnapshot() {},
-      customPids: { sync() {} }, dtcReader: scanDriver(dtcSession).dtcReader, dismissNotification() {}, terminal: { reset() {} }, serialControls: { observe() {} },
+      customPids: { sync() {} }, dtcReader: scanDriver(dtcSession).dtcReader, dtcReports: createDtcReports(), dismissNotification() {}, terminal: { reset() {} }, serialControls: { observe() {} },
       cancelDisconnectConfirmation() {
         cancelled++;
         fixture?.cancelConfirmation();
@@ -1348,12 +1348,12 @@ test("typed DTC rendering failure invalidates the previous batch and permits rec
   }
   runInNewContext(source.slice(helper, helperEnd) + "\n" + source.slice(start, end), {
     window: { connected: true, autoSaveCodes: true },
-    dtcSession, dtcReader, validateDtcScan, describeDtcScan, dismissNotification() {},
+    dtcSession, dtcReader, validateDtcScan, describeDtcScan, dtcReports: createDtcReports(), dismissNotification() {},
     document: {
       getElementById: id => id === "dtc-list" ? list : id === "dtc-service-summary" ? summary : header,
       createElement() {
         if (++created === failAt) throw failure;
-        const fields = Object.fromEntries(["category", "name", "location", "description"]
+        const fields = Object.fromEntries(["category", "name", "location", "description", "caption"]
           .map(key => [".dtc-" + key, { textContent: "" }]));
         return { innerHTML: "", querySelector: key => fields[key] };
       },
@@ -1366,11 +1366,9 @@ test("typed DTC rendering failure invalidates the previous batch and permits rec
     addNotification: (...args) => notices.push(args),
     console: { error: (...args) => errors.push(args) },
   });
-  const code = { name: "P0123", category: "P", location: "Powertrain",
-    description: "fixture", status: "confirmed", ecu: "7E8" };
-  const services = ["confirmed", "pending", "permanent"].map(service =>
-    ({ service, outcome: "read", ecus: 1, detail: "" }));
-  const payload = { codes: [code, { ...code, name: "P0124" }], services };
+  const code = reportCode();
+  const services = reportServices();
+  const payload = { codes: [code, { ...code, name: "P0124", codeBytes: [1, 36] }], services };
 
   deliver({ codes: [code], services });
   assert.equal(rows.length, 1);

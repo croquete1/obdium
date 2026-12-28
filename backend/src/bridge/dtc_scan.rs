@@ -2,12 +2,13 @@
 //! Keeps each service outcome so the UI never shows a failed read as "no codes".
 
 use super::diagnostic_read::{Pending, Reads, Ticket};
+use super::dtc_descriptions::{Descriptions, Provenance};
 use super::session_request::SessionRequest;
 use obdium::diagnostics::{DtcStatus, TroubleCode};
 use obdium::dtc_transaction::{DtcReadError, DtcService, DtcTransactionError, EcuDtcReply};
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 // At most three five-second transactions, plus queue and presentation work.
 // A deadline can stop subsequent reads but cannot recall a sent request.
@@ -27,6 +28,8 @@ pub(super) const SCAN_SERVICES: [DtcService; 3] = [
 pub(super) struct DtcRow {
     pub category: String,
     pub description: String,
+    reference: Provenance,
+    code_bytes: [u8; 2],
     pub name: String,
     pub location: String,
     pub status: &'static str,
@@ -87,6 +90,8 @@ pub(super) struct ServiceOutcome {
     /// ECUs that answered a successful read.
     pub ecus: usize,
     pub detail: String,
+    /// Host completion of this read, independent of the monotonic deadline.
+    completed_at_unix_ms: Option<u64>,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -145,26 +150,62 @@ fn status_name(status: Option<DtcStatus>) -> &'static str {
     }
 }
 
-fn row(code: TroubleCode) -> DtcRow {
+fn row(code: TroubleCode, code_bytes: [u8; 2], descriptions: &Descriptions) -> DtcRow {
+    let (reference, description) = descriptions.resolve(&code.dtc);
     DtcRow {
         category: code.category.system_letter().to_string(),
         location: code.category.as_str().to_string(),
         status: status_name(code.status),
         ecu: code.ecu.unwrap_or_default(),
         name: code.dtc,
-        description: code.description,
+        reference,
+        description: description.to_owned(),
+        code_bytes,
+    }
+}
+
+pub(super) struct ScanContext<'a> {
+    pub reads: &'a Reads<'a>,
+    pub descriptions: &'a Descriptions,
+}
+
+struct Observation {
+    service: DtcService,
+    result: Result<Vec<EcuDtcReply>, DtcReadError>,
+    completed_at_unix_ms: Option<u64>,
+}
+
+impl Observation {
+    fn new(
+        service: DtcService,
+        result: Result<Vec<EcuDtcReply>, DtcReadError>,
+        completed: SystemTime,
+    ) -> Self {
+        Self {
+            service,
+            result,
+            completed_at_unix_ms: completed
+                .duration_since(UNIX_EPOCH)
+                .ok()
+                .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok())
+                .filter(|ms| *ms <= 8_640_000_000_000_000), // JavaScript Date range.
+        }
     }
 }
 
 pub(super) fn read_current_dtc_scan<T>(
     slot: &Mutex<Option<Arc<Mutex<T>>>>,
     pending: Pending<T>,
-    reads: &Reads<'_>,
+    context: ScanContext<'_>,
     source: impl Fn(&T) -> Option<u32>,
     now: impl Fn() -> Instant,
     mut read: impl FnMut(&mut T, DtcService) -> Result<Vec<EcuDtcReply>, DtcReadError>,
     publish: impl FnOnce(DtcScanEnvelope),
 ) {
+    let ScanContext {
+        reads,
+        descriptions,
+    } = context;
     let owner = &pending.owner;
     let ticket = &pending.ticket;
     let active_owner = || {
@@ -198,7 +239,8 @@ pub(super) fn read_current_dtc_scan<T>(
             if !pending.within(now(), limit) {
                 break;
             }
-            results.push((service, read(&mut transport, service)));
+            let result = read(&mut transport, service);
+            results.push(Observation::new(service, result, SystemTime::now()));
         }
         if !current(&transport) {
             return;
@@ -207,7 +249,7 @@ pub(super) fn read_current_dtc_scan<T>(
 
     // Descriptions may require SQLite. Neither lock belongs around that work.
     let complete = results.len() == SCAN_SERVICES.len() && pending.within(now(), SCAN_LIMIT);
-    let scan = complete.then(|| build_dtc_scan(results));
+    let scan = complete.then(|| present_dtc_scan(results, descriptions));
     let Ok(transport) = owner.lock() else { return };
     let Some(_active) = active_owner() else {
         return;
@@ -224,25 +266,48 @@ pub(super) fn read_current_dtc_scan<T>(
     });
 }
 
+/// The Tauri read path supplies already validated classic CAN application
+/// payloads. Retain the original two bytes, never re-encode the display text.
+fn append_observations(
+    rows: &mut Vec<DtcRow>,
+    replies: &[EcuDtcReply],
+    descriptions: &Descriptions,
+) -> Option<()> {
+    if replies.is_empty() {
+        return None;
+    }
+    for reply in replies {
+        let (pairs, remainder) = reply.payload.get(2..)?.as_chunks::<2>();
+        if !remainder.is_empty() || pairs.len() != reply.codes.len() {
+            return None;
+        }
+        for (decoded, &bytes) in reply.codes.iter().zip(pairs) {
+            let code = TroubleCode::from_decoded_without_description(reply.ecu, decoded);
+            rows.push(row(code, bytes, descriptions));
+        }
+    }
+    Some(())
+}
+
 /// Build the scan from one result per requested service, in request order.
-pub(super) fn build_dtc_scan(
-    results: Vec<(DtcService, Result<Vec<EcuDtcReply>, DtcReadError>)>,
-) -> DtcScan {
+fn present_dtc_scan(results: Vec<Observation>, descriptions: &Descriptions) -> DtcScan {
     let mut codes = Vec::new();
     let mut services = Vec::with_capacity(results.len());
-    for (service, result) in results {
+    for Observation {
+        service,
+        result,
+        completed_at_unix_ms,
+    } in results
+    {
         let (outcome, ecus, detail) = match result {
             Ok(replies) => {
-                let ecus = replies.len();
-                for reply in &replies {
-                    codes.extend(
-                        reply
-                            .codes
-                            .iter()
-                            .map(|code| row(TroubleCode::from_decoded(reply.ecu, code))),
-                    );
+                let previous = codes.len();
+                if append_observations(&mut codes, &replies, descriptions).is_some() {
+                    (Outcome::Read, replies.len(), String::new())
+                } else {
+                    codes.truncate(previous);
+                    (Outcome::Invalid, 0, String::new())
                 }
-                (Outcome::Read, ecus, String::new())
             }
             Err(error) => {
                 let (outcome, detail) = failure(error);
@@ -251,6 +316,7 @@ pub(super) fn build_dtc_scan(
         };
         services.push(ServiceOutcome {
             service: service_name(service),
+            completed_at_unix_ms,
             outcome,
             ecus,
             detail,
@@ -322,7 +388,10 @@ mod tests {
         read_current_dtc_scan(
             &slot,
             capture(&queue, &slot, Instant::now()),
-            &queue,
+            ScanContext {
+                reads: &queue,
+                descriptions: &Descriptions::new(resource_paths()),
+            },
             |source| Some(*source),
             Instant::now,
             |source, service| {
@@ -441,7 +510,10 @@ mod tests {
                 read_current_dtc_scan(
                     &slot,
                     pending,
-                    &queue,
+                    ScanContext {
+                        reads: &queue,
+                        descriptions: &Descriptions::new(resource_paths()),
+                    },
                     |_| Some(0),
                     || start,
                     |_, service| {
@@ -485,7 +557,10 @@ mod tests {
                 read_current_dtc_scan(
                     &slot,
                     pending,
-                    &queue,
+                    ScanContext {
+                        reads: &queue,
+                        descriptions: &Descriptions::new(resource_paths()),
+                    },
                     |_| Some(0),
                     || {
                         let n = step.get();
@@ -543,7 +618,10 @@ mod tests {
                 read_current_dtc_scan(
                     &slot,
                     pending,
-                    &queue,
+                    ScanContext {
+                        reads: &queue,
+                        descriptions: &Descriptions::new(resource_paths()),
+                    },
                     |connected| connected.then_some(0),
                     Instant::now,
                     |connected, service| {
@@ -575,7 +653,10 @@ mod tests {
         read_current_dtc_scan(
             &slot,
             capture(&queue, &slot, Instant::now()),
-            &queue,
+            ScanContext {
+                reads: &queue,
+                descriptions: &Descriptions::new(resource_paths()),
+            },
             |connected| connected.then_some(0),
             Instant::now,
             |_, service| {
@@ -610,6 +691,22 @@ mod tests {
                 ("permanent", Outcome::Unavailable)
             ]
         );
+    }
+
+    fn build_dtc_scan(
+        results: Vec<(DtcService, Result<Vec<EcuDtcReply>, DtcReadError>)>,
+    ) -> DtcScan {
+        let observations = results
+            .into_iter()
+            .map(|(service, result)| {
+                Observation::new(
+                    service,
+                    result,
+                    UNIX_EPOCH + Duration::from_millis(1_700_000_000_123),
+                )
+            })
+            .collect();
+        present_dtc_scan(observations, &Descriptions::new(resource_paths()))
     }
 
     fn reply(ecu: u16, payload: &[u8], codes: &[(&str, DtcStatus)]) -> EcuDtcReply {
@@ -678,6 +775,143 @@ mod tests {
         assert!(!order.accept(7, &request(7, u64::MAX)));
         assert!(!order.accept(8, &request(8, 1)));
         assert!(order.accept(8, &request(8, 2)));
+    }
+
+    #[test]
+    fn report_uses_packaged_data_and_requires_context_even_from_a_different_working_directory() {
+        use obdium::dtc_reference::{DtcCatalog, DtcKey, Reference, RESOURCE_SHA256};
+        let packaged = DtcCatalog::load(&resource_paths()).unwrap();
+        let Reference::English(expected) = packaged.lookup(&DtcKey::parse("P0300").unwrap()) else {
+            panic!("missing generic control")
+        };
+        let service = DtcService::Confirmed;
+        let replies = obdium::dtc_transaction::decode_elm_dtc_transaction(
+            "7E8 06 43 02 03 00 14 3C",
+            service,
+        )
+        .unwrap();
+        let scan = build_dtc_scan(vec![(service, Ok(replies))]);
+        let result = serde_json::to_value(scan).unwrap();
+        let generic = &result["codes"][0];
+        let specific = &result["codes"][1];
+        assert_ne!(generic["description"], "UNRELATED SAMPLE DATA");
+        assert_eq!(generic["description"], expected);
+        assert_eq!(generic["reference"]["kind"], "english");
+        assert_eq!(generic["codeBytes"], json!([3, 0]));
+        assert_eq!(specific["codeBytes"], json!([20, 60]));
+        assert_eq!(generic["reference"]["revisionSha256"], RESOURCE_SHA256);
+        assert_eq!(specific["name"], "P143C");
+        assert_eq!(specific["ecu"], "7E8");
+        assert_eq!(specific["reference"], json!({"kind":"contextRequired"}));
+        assert_eq!(specific["description"], "");
+    }
+
+    fn resource_paths() -> obdium::RuntimePaths {
+        let backend = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        obdium::RuntimePaths::new(
+            backend.join("data"),
+            backend.join("target/reference-fixture"),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn each_service_has_its_own_host_completion_and_a_missing_clock_is_not_epoch_zero() {
+        let observations = [
+            UNIX_EPOCH + Duration::from_millis(1_700_000_000_507),
+            UNIX_EPOCH - Duration::from_secs(1),
+            UNIX_EPOCH,
+        ]
+        .into_iter()
+        .zip(SCAN_SERVICES)
+        .map(|(time, service)| Observation::new(service, Err(DtcReadError::NoData), time))
+        .collect();
+        let event = serde_json::to_value(present_dtc_scan(
+            observations,
+            &Descriptions::new(resource_paths()),
+        ))
+        .unwrap();
+        assert_eq!(
+            event["services"][0]["completedAtUnixMs"],
+            1_700_000_000_507u64
+        );
+        assert!(event["services"][1]["completedAtUnixMs"].is_null());
+        assert_eq!(event["services"][2]["completedAtUnixMs"], 0);
+    }
+
+    #[test]
+    fn a_missing_code_pair_rejects_that_whole_service_without_dropping_earlier_evidence() {
+        for malformed in [
+            vec![],
+            vec![0x47, 1, 0x14],
+            vec![0x47, 1],
+            vec![0x47, 1, 0x14, 0x3C, 0],
+        ] {
+            let scan = build_dtc_scan(vec![
+                (
+                    DtcService::Confirmed,
+                    Ok(vec![reply(
+                        0x7E8,
+                        &[0x43, 1, 0x14, 0x3C],
+                        &[("P143C", DtcStatus::Confirmed)],
+                    )]),
+                ),
+                (
+                    DtcService::Pending,
+                    Ok(vec![
+                        reply(
+                            0x7E8,
+                            &[0x47, 1, 0x14, 0x3C],
+                            &[("P143C", DtcStatus::Pending)],
+                        ),
+                        reply(0x7E9, &malformed, &[("P143C", DtcStatus::Pending)]),
+                    ]),
+                ),
+                (DtcService::Permanent, Ok(Vec::new())),
+            ]);
+            assert_eq!(scan.codes.len(), 1);
+            assert_eq!(scan.codes[0].status, "confirmed");
+            assert_eq!(scan.codes[0].code_bytes, [0x14, 0x3C]);
+            assert_eq!(scan.services[1].outcome, Outcome::Invalid);
+            assert_eq!(scan.services[2].outcome, Outcome::Invalid);
+        }
+    }
+
+    #[test]
+    fn synthetic_can_services_match_the_shared_tauri_report_contract() {
+        let expected: serde_json::Value =
+            serde_json::from_str(include_str!("../../../tests/fixtures/tauri-dtc-scan.json"))
+                .unwrap();
+        let ticket = Ticket {
+            request: SessionRequest {
+                session_id: "7".into(),
+                request_id: "0000000000000001000000000000000a".into(),
+            },
+            page_id: PAGE.into(),
+            source_generation: 3,
+        };
+        let raw = [
+            "7E8 04 43 01 14 3C\r7E9 02 43 00",
+            "7E9 06 47 02 14 3C 0F FF",
+            "7E8 04 4A 01 14 3C",
+        ];
+        let observed = SCAN_SERVICES
+            .into_iter()
+            .zip(raw)
+            .enumerate()
+            .map(|(index, (service, data))| {
+                let replies =
+                    obdium::dtc_transaction::decode_elm_dtc_transaction(data, service).unwrap();
+                Observation::new(
+                    service,
+                    Ok(replies),
+                    UNIX_EPOCH + Duration::from_millis(1_700_000_000_000 + index as u64),
+                )
+            })
+            .collect();
+        let scan = present_dtc_scan(observed, &Descriptions::new(resource_paths()));
+        let actual = DtcScanEnvelope::new(&ticket, ScanResult::Scan { scan });
+        assert_eq!(serde_json::to_value(actual).unwrap(), expected);
     }
 
     #[test]
@@ -822,6 +1056,7 @@ mod tests {
                 "services": [{
                     "service": "confirmed",
                     "outcome": "unavailable",
+                    "completedAtUnixMs": 1_700_000_000_123u64,
                     "ecus": 0,
                     "detail": ""
                 }]

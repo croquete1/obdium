@@ -262,11 +262,7 @@ impl TroubleCode {
             ecu: None,
         };
 
-        if let Some(database_path) = database_path {
-            code.set_description_with_database_path(database_path);
-        } else {
-            code.set_description();
-        }
+        code.set_description_from_path(database_path);
         code
     }
 
@@ -280,30 +276,37 @@ impl TroubleCode {
         decoded: &DecodedDtc,
         database_path: Option<&Path>,
     ) -> Self {
-        let category = category_from_code(&decoded.code).unwrap_or_default();
-        let mut code = Self::new_with_optional_database_path(
-            category,
-            decoded.code.clone(),
-            decoded.status == DtcStatus::Permanent,
-            database_path,
-        );
-        code.status = Some(decoded.status);
-        code.ecu = Some(match ecu {
-            CanId::Standard(id) => format!("{id:03X}"),
-            CanId::Extended(id) => format!("{id:08X}"),
-        });
+        let mut code = Self::from_decoded_without_description(ecu, decoded);
+        code.set_description_from_path(database_path);
         code
     }
 
+    /// Keep a decoded observation independent of file I/O and vehicle-specific
+    /// definitions. Callers with a verified catalogue can resolve it separately.
+    pub fn from_decoded_without_description(ecu: CanId, decoded: &DecodedDtc) -> Self {
+        Self {
+            category: category_from_code(&decoded.code).unwrap_or_default(),
+            dtc: decoded.code.clone(),
+            description: String::new(),
+            permanant: decoded.status == DtcStatus::Permanent,
+            status: Some(decoded.status),
+            ecu: Some(match ecu {
+                CanId::Standard(id) => format!("{id:03X}"),
+                CanId::Extended(id) => format!("{id:08X}"),
+            }),
+        }
+    }
+
     pub fn set_description(&mut self) {
-        self.set_description_from_path(Path::new(CODE_DESC_DB_PATH));
+        self.set_description_from_path(None);
     }
 
     pub fn set_description_with_database_path(&mut self, database_path: &Path) {
-        self.set_description_from_path(database_path);
+        self.set_description_from_path(Some(database_path));
     }
 
-    fn set_description_from_path(&mut self, database_path: &Path) {
+    fn set_description_from_path(&mut self, database_path: Option<&Path>) {
+        let database_path = database_path.unwrap_or_else(|| Path::new(CODE_DESC_DB_PATH));
         self.description = "none".to_string(); // default
 
         // connect to trouble code data base
@@ -830,6 +833,30 @@ impl OBD {
 #[cfg(test)]
 mod can_dtc_payload_tests {
     use super::*;
+
+    #[test]
+    fn observation_without_a_catalogue_keeps_status_and_can_address_width() {
+        for (ecu, header) in [
+            (CanId::Standard(0x7E8), "7E8"),
+            (CanId::Extended(0x7E8), "000007E8"),
+        ] {
+            for (service, system, code) in [
+                (0x43, 'P', 0x03),
+                (0x47, 'U', 0xC3),
+                (0x4A, 'B', 0x83),
+                (0x4A, 'C', 0x43),
+            ] {
+                let decoded = decode_can_dtc_payload(&[service, 1, code, 0x00]).unwrap();
+                let observed = TroubleCode::from_decoded_without_description(ecu, &decoded[0]);
+                assert_eq!(observed.dtc, format!("{system}0300"));
+                assert_eq!(observed.category.system_letter(), system);
+                assert_eq!(observed.ecu.as_deref(), Some(header));
+                assert_eq!(observed.status, Some(decoded[0].status));
+                assert_eq!(observed.permanant, service == 0x4A);
+                assert!(observed.description.is_empty());
+            }
+        }
+    }
 
     #[test]
     fn decodes_reported_p143c_without_consuming_count_as_code() {

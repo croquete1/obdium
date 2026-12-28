@@ -17,7 +17,7 @@ import {
 import { runConnectionQueries } from "./connection-lifecycle.mjs";
 import { replaceReadinessSnapshot, readinessLabels } from "./readiness-state.mjs";
 import { readPidCatalog } from "./pid-catalog.mjs";
-import { validateDtcScan, describeDtcScan } from "./dtc-scan.mjs";
+import { validateDtcScan, describeDtcScan, dtcReports } from "./dtc-scan.mjs";
 import { dtcSession, requestDtcScan } from "./dtc-session.mjs";
 import { manualPageId, nextVinRequestId } from "./request-sequence.mjs";
 import { createTerminal } from "./terminal.mjs";
@@ -60,6 +60,7 @@ window.addEventListener("DOMContentLoaded", startup.start, { once: true });
 window.addEventListener("pagehide", event => {
   if (!event.persisted) {
     dtcReader.reset();
+    dtcReports.reset();
     connectionAttempts.dispose();
     startup.dispose();
     serialControls.dispose();
@@ -250,6 +251,7 @@ function clearPidCatalog() {
 
 // Rows belong to one connection; never show them after a connection boundary.
 function clearDtcDisplay() {
+  dtcReports.reset();
   dismissNotification("dtc-scan");
   document.getElementById("dtc-service-summary").textContent = "VIEW DETAILED DTC CODES OR EXPORT TO FILE";
   document.getElementById("dtc-list").replaceChildren();
@@ -491,7 +493,10 @@ const DTC_ROW_TEMPLATE = `
     <strong class="dtc-name"></strong>
     <div class="dtc-location"></div>
   </div>
-  <div class="dtc-description"></div>
+  <div class="dtc-detail">
+    <div class="dtc-description"></div>
+    <small class="dtc-caption"></small>
+  </div>
 `;
 
 // Static markup only; vehicle and database text is assigned as literal text.
@@ -503,6 +508,7 @@ function createDtcRow(row) {
   dtcRow.querySelector(".dtc-name").textContent = row.name;
   dtcRow.querySelector(".dtc-location").textContent = row.location;
   dtcRow.querySelector(".dtc-description").textContent = row.description;
+  dtcRow.querySelector(".dtc-caption").textContent = row.caption;
   return dtcRow;
 }
 
@@ -517,9 +523,11 @@ listen("update-dtcs", (event) => {
   const { rows, header, summary, complete, failed, unavailable } = describeDtcScan(scan);
   // Build the whole batch before exposing any row or count to export.
   try {
-    dtcList.replaceChildren(...rows.map(createDtcRow));
+    const elements = rows.map(createDtcRow);
+    dtcList.replaceChildren(...elements);
     document.getElementById("dtc-service-summary").textContent = summary;
     dtcHeader.textContent = header;
+    dtcReports.publish(dtcSession, scan, rows, elements);
   } catch {
     // A previous snapshot must not survive a failed replacement.
     clearDtcDisplay();
