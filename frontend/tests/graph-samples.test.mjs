@@ -533,3 +533,20 @@ for (const stage of ["selection", "tick", "resize", "disconnect", "pending", "di
     assert.equal(timers.size + listeners.size, 0);
   });
 }
+
+test("bursts preserve independent snapshots and invalidate stale values", () => {
+  let time = 0;
+  const sampler = createGraphSampler(() => time);
+  for (let value = 0; value < 1000; value++) sampler.push({value, unit:"rpm"});
+  const previous = sampler.take();
+  sampler.push({value:0, unit:"kPa"});
+  assert.deepEqual(sampler.take(), {value:0, unit:"KPA"});
+  assert.deepEqual(previous, {value:999, unit:"RPM"});
+  sampler.push({value:5, unit:"RPM"});
+  sampler.push({value:NaN, unit:"RPM"});
+  assert.equal(sampler.take(), null);
+  sampler.push({value:7, unit:"RPM"});
+  time = 2000;
+  assert.equal(sampler.take(), null);
+  assert.equal(sampler.take(), null);
+});
