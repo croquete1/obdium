@@ -1,4 +1,6 @@
 """Regression tests for the native installation fixtures."""
+import contextlib
+import io
 import json
 from pathlib import Path
 import struct
@@ -496,6 +498,88 @@ class PackageTests(unittest.TestCase):
         ]:
             with self.subTest(actual=actual), self.assertRaisesRegex(ValueError, "registration"):
                 package.verify_registration(actual, expected)
+
+    def test_debian_sequence_keeps_an_unmanaged_file_through_update_and_removal(self):
+        files = dict(self.files)
+        files[package.NAME] = files.pop(self.binary)
+        self.assertEqual(self.run_debian_sequence(files), ["rejected", "removed", "removed"])
+
+    def test_debian_sequence_rejects_a_leftover_after_removal(self):
+        files = dict(self.files)
+        files[package.NAME] = files.pop(self.binary)
+        with self.assertRaisesRegex(ValueError, "Unexpected package contents"):
+            self.run_debian_sequence(files, leftover="data")
+
+    def run_debian_sequence(self, files, leftover=None):
+        """Run the real check_debian and smoke steps with synthetic dpkg and window processes."""
+        payloads = {}
+        events = []
+
+        def build(work, payload, version):
+            archive = work / f"{version}.deb"
+            payloads[archive] = payload
+            return archive
+
+        def write_payload(directory, payload):
+            for name, item in payload.items():
+                target = directory / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(item.source.read_bytes())
+
+        def run(command, **options):
+            if command[0] == "dpkg-deb":
+                write_payload(command[3] / package.PREFIX, payloads[command[2]])
+                return subprocess.CompletedProcess(command, 0)
+            if any(part.startswith("invalid-") for part in Path(options["cwd"]).parts):
+                return subprocess.CompletedProcess(
+                    command, 1, b"", package.RUST_PROFILE_REJECTED + b"\n")
+            return subprocess.CompletedProcess(
+                command, 0, package.PROFILE_VERIFIED + b"\n" + package.WINDOW_VERIFIED + b"\n", b"")
+
+        class Manager:
+            def __init__(self, work):
+                self.installed = work / "private" / package.PREFIX
+
+            def verify_version(self, version):
+                pass
+
+            def install(self, archive, version):
+                write_payload(self.installed, payloads[archive])
+
+            def reject_invalid_upgrade(self):
+                events.append("rejected")
+
+            def remove(self):
+                for name in files:
+                    (self.installed / name).unlink()
+                if leftover != "data":
+                    (self.installed / "data").rmdir()
+                events.append("removed")
+
+        with (patch.object(package, "build_deb", build),
+              patch.object(package, "PrivateDpkg", Manager),
+              patch.object(package.subprocess, "run", run),
+              contextlib.redirect_stdout(io.StringIO())):
+            package.check_debian(self.root.resolve(), files, baseline=None)
+        return events
+
+    def test_unmanaged_files_are_exact_and_cannot_replace_the_payload(self):
+        installed = package.portable(self.root, self.files)
+        marker = installed / "preserve.txt"
+        marker.write_bytes(b"unmanaged")
+        unmanaged = {marker.name: package.PackageFile.capture(marker)}
+        package.verify(installed, self.files, unmanaged)
+        with self.assertRaisesRegex(ValueError, "Unexpected"):
+            package.verify(installed, self.files)
+        for name in ("LICENSE", "data", "data/extra.txt", "../escape", "..", ""):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "unmanaged"):
+                package.verify(installed, self.files, {name: unmanaged[marker.name]})
+        marker.write_bytes(b"different")
+        with self.assertRaisesRegex(ValueError, "mismatch"):
+            package.verify(installed, self.files, unmanaged)
+        marker.unlink()
+        with self.assertRaisesRegex(ValueError, "Unexpected"):
+            package.verify(installed, self.files, unmanaged)
 
     def test_only_the_deliberately_invalid_archive_error_is_expected(self):
         diagnostic = "dpkg-deb: error: 'invalid.deb' is not a Debian format archive\n"

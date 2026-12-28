@@ -125,11 +125,26 @@ def _regular_entry(path: Path, mode_check) -> bool:
                      & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)))
 
 
-def verify(directory: Path, files: dict[str, PackageFile]) -> None:
-    binary = _package_manifest(files)
+def verify(directory: Path, files: dict[str, PackageFile],
+           unmanaged: dict[str, PackageFile] | None = None) -> None:
+    _package_manifest(files)
+    unmanaged = unmanaged or {}
+    # The package never owns these: only new plain names beside the payload.
+    for name in unmanaged:
+        if name in {"", ".", "..", "data", *files} or "/" in name or "\\" in name:
+            raise ValueError("Invalid unmanaged file")
+    _verify_tree(directory, {**files, **unmanaged})
+
+
+def _verify_tree(directory: Path, files: dict[str, PackageFile]) -> None:
     # Check only the reviewed directory tree. Do not descend into an unexpected
     # directory, junction, symlink or special file, even if it is empty.
-    expected = {directory: {binary, "LICENSE", "data"}, directory / "data": set(DATA)}
+    expected: dict[Path, set[str]] = {directory: set()}
+    for name in files:
+        path = directory / name
+        while path != directory:
+            expected.setdefault(path.parent, set()).add(path.name)
+            path = path.parent
     for parent, children in expected.items():
         if (not _regular_entry(parent, stat.S_ISDIR)
                 or {entry.name for entry in parent.iterdir()} != children):
@@ -335,9 +350,10 @@ def verify_profile_result(stdout: bytes, stderr: bytes = b"") -> None:
 
 
 def smoke(work: Path, installed: Path, files: dict[str, PackageFile],
-          profile: UpgradeProfile, *, negative_control: bool = False) -> None:
+          profile: UpgradeProfile, *, unmanaged: dict[str, PackageFile] | None = None,
+          negative_control: bool = False) -> None:
     work = profile.launch_directory(work)
-    verify(installed, files)
+    verify(installed, files, unmanaged)
     profile.verify()
     windows = sys.platform == "win32"
     command = [str(installed / (NAME + ".exe" if windows else NAME)),
@@ -364,7 +380,7 @@ def smoke(work: Path, installed: Path, files: dict[str, PackageFile],
                                      capture_output=True, timeout=limit)
             verify_profile_rejection(failure.returncode, failure.stdout, failure.stderr)
             invalid.verify()
-        verify(installed, files)
+        verify(installed, files, unmanaged)
         profile.verify()
     result = subprocess.run(command, cwd=work, env=profile.environment(),
                             capture_output=True, timeout=limit)
@@ -375,7 +391,7 @@ def smoke(work: Path, installed: Path, files: dict[str, PackageFile],
             f"Native window smoke exited {result.returncode}; captured output:\n{detail}"
         )
     verify_profile_result(result.stdout, result.stderr)
-    verify(installed, files)
+    verify(installed, files, unmanaged)
     profile.verify()
     print(f"Verified native launch, payload and user profile in {installed.name}")
 
@@ -476,18 +492,18 @@ def check_debian(work: Path, files: dict[str, PackageFile], *, baseline: Path | 
     extra = {marker.name: PackageFile.capture(marker)}
 
     manager.reject_invalid_upgrade()
-    smoke(work, manager.installed, {**previous_files, **extra}, profile)
+    smoke(work, manager.installed, previous_files, profile, unmanaged=extra)
     manager.install(current, CURRENT_VERSION)
-    smoke(work, manager.installed, {**files, **extra}, profile)
+    smoke(work, manager.installed, files, profile, unmanaged=extra)
 
     # Explicit recovery via removal and reinstall. No claim of automatic rollback.
     manager.remove()
-    verify(manager.installed, extra)
+    _verify_tree(manager.installed, extra)
     profile.verify()
     manager.install(previous, PREVIOUS_VERSION)
-    smoke(work, manager.installed, {**previous_files, **extra}, profile)
+    smoke(work, manager.installed, previous_files, profile, unmanaged=extra)
     manager.remove()
-    verify(manager.installed, extra)
+    _verify_tree(manager.installed, extra)
     profile.verify()
     print("Private DEB install, invalid update, upgrade, recovery and removal verified")
 
