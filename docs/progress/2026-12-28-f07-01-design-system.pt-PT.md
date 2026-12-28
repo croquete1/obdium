@@ -4,6 +4,8 @@
 
 **Issue:** [#498](https://github.com/croquete1/obdium/issues/498)
 
+**PR draft:** [#500](https://github.com/croquete1/obdium/pull/500)
+
 **Base:** `37a70052468af6bf4869417f2d8451f5c23e35b4`
 
 ## Auditoria
