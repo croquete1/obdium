@@ -200,6 +200,9 @@ fn row<S>(
     };
     if !matches!(result.status, ReadingState::Missing | ReadingState::Waiting) {
         result.value = number(f64::from(last.value)).into();
+        result.file_time = bounds
+            .and_then(|scale| scale.file_time(last.observed_at))
+            .unwrap_or_default();
     }
     result.count = stats.count;
     result.gaps = points.iter().filter(|p| p.is_none()).count() as i32;
@@ -227,6 +230,9 @@ fn row<S>(
     };
     if let Some(point) = cursor {
         result.cursor = number(f64::from(point.value)).into();
+        result.cursor_file_time = bounds
+            .and_then(|scale| scale.file_time(point.observed_at))
+            .unwrap_or_default();
         if view.mode == 2 && view.cursor > 0 {
             result.cursor_bin = 1 + bin_index(f64::from(point.value), stats.low, stats.high) as i32;
         }
@@ -244,6 +250,7 @@ fn row<S>(
             start,
             duration: span,
             selected,
+            ..
         }) = bounds
         {
             result.overlay = overlay(points, &stats, start, span).into();
@@ -295,6 +302,16 @@ struct Bounds {
     start: Instant,
     duration: Duration,
     selected: Option<Instant>,
+    file_origin: Option<Instant>,
+}
+
+impl Bounds {
+    // A file keeps its own origin on every page, even after zooming.
+    // A live trace has no recording time.
+    fn file_time(self, at: Instant) -> Option<slint::SharedString> {
+        at.checked_duration_since(self.file_origin?)
+            .map(axis::label)
+    }
 }
 
 #[derive(Default)]

@@ -228,3 +228,98 @@ fn invalid_selection_cannot_expand_a_filtered_export_or_drop_the_cursor() {
     assert_eq!(panel.get_cursor_time(), "12");
     fs::remove_dir(root).unwrap();
 }
+
+// The sixth colour also occurs on the plot. A key is only evidence
+// below the time axis, away from the session banner and plot itself.
+// Return visibility of key six, an actual reading and a missing sample.
+fn compact_legend(ui: &PreviewWindow) -> (bool, bool, bool) {
+    slint::platform::update_timers_and_animations();
+    let image = ui.window().take_snapshot().unwrap();
+    let stride = image.width() as usize * 4;
+    let (bottom, _) = image
+        .as_bytes()
+        .chunks_exact(stride)
+        .enumerate()
+        .rfind(|(_, row)| {
+            row.as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|pixel| **pixel == [255; 4])
+                .count()
+                > 780
+        })
+        .expect("full-width light comparison plot");
+    // The first and second outlines use the same colours as
+    // measurements and warnings. Only count text inside the value columns.
+    let has = |start: usize, end: usize, color: [u8; 4]| {
+        image
+            .as_bytes()
+            .chunks_exact(stride)
+            .skip(bottom + 25)
+            .filter(|row| row[4 * start..4 * end].as_chunks::<4>().0.contains(&color))
+            .count()
+            >= 6
+    };
+    (
+        has(0, 960, [0x92, 0x23, 0x7f, 255]),
+        has(125, 313, [0x16, 0x66, 0x75, 255]),
+        has(768, 940, [0x87, 0x55, 0x1d, 255]),
+    )
+}
+
+#[test]
+fn closing_the_sidebars_keeps_the_last_live_key_and_the_gap_below_the_plot() {
+    use slint::platform::WindowEvent;
+    let f = Fixture::simulated(29);
+    let ui = &f.ui;
+    ui.invoke_prepare_visual_evidence(1, 1, false, false, false);
+    ui.set_monitor_open(true);
+    ui.window().set_size(slint::LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let panel = ui.global::<WatchPanel>();
+    panel.invoke_control(WatchAction::Mode, 1, 0);
+    panel.invoke_control(WatchAction::Cursor, 1, 0);
+    panel.invoke_control(WatchAction::CursorAt, 23, 0);
+    assert_eq!(panel.get_traces().row_count(), 6);
+    assert_eq!(panel.get_pages(), 2);
+    assert_eq!(panel.get_cursor_time(), "12");
+    assert_eq!(panel.get_traces().row_data(2).unwrap().cursor, "");
+    assert_eq!(
+        compact_legend(ui),
+        (true, true, true),
+        "need key six, a reading and a missing sample"
+    );
+    panel.invoke_control(WatchAction::CursorAt, 22, 0);
+    assert_eq!(panel.get_cursor_time(), "14");
+    assert_eq!(panel.get_traces().row_data(2).unwrap().cursor, "58");
+    assert_eq!(
+        compact_legend(ui),
+        (true, true, false),
+        "both speeds have samples"
+    );
+    panel.invoke_control(WatchAction::Isolate, 6, 0);
+    assert_eq!(panel.get_isolated(), 6);
+    // Isolation changes the time axis. Re-enter inspection explicitly.
+    assert_eq!(panel.get_cursor_time(), "");
+    assert_eq!(panel.get_traces().row_data(5).unwrap().value, "8");
+    panel.invoke_control(WatchAction::Cursor, 1, 0);
+    assert_eq!(panel.get_cursor_time(), "56");
+    assert_eq!(panel.get_traces().row_data(5).unwrap().cursor, "8");
+    assert_eq!(
+        compact_legend(ui),
+        (true, true, false),
+        "an isolated key keeps its number"
+    );
+    panel.invoke_control(WatchAction::Next, 0, 0);
+    assert_eq!(panel.get_page(), 1);
+    assert_eq!(panel.get_traces().row_count(), 1);
+    assert!(
+        !compact_legend(ui).0,
+        "last page must not keep the previous sixth trace"
+    );
+    assert!(!ui.get_workbench_connection_open());
+    assert_eq!(f.worker.borrow().submitted_requests, 0);
+    ui.hide().unwrap();
+}

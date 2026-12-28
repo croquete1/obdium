@@ -1,3 +1,5 @@
+mod inspection;
+
 use super::super::presentation;
 use super::*;
 use crate::{

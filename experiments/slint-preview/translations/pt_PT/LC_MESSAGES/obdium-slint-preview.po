@@ -1318,6 +1318,18 @@ msgstr "Mostrar leituras no cursor"
 msgid "Show ranges and gaps"
 msgstr "Mostrar intervalos e lacunas"
 
+msgid "At {} s"
+msgstr "Aos {} s"
+
+msgid "Read at {} s"
+msgstr "Leitura aos {} s"
+
+msgid "Latest readings"
+msgstr "Últimas leituras"
+
+msgid "Cursor at {} s · {}"
+msgstr "Cursor aos {} s · {}"
+
 msgid "Live monitor"
 msgstr "Monitor em tempo real"
 

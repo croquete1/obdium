@@ -4,7 +4,7 @@ use super::{seconds, Bounds, Sample, TimeAxis, View};
 use slint::{ModelRc, SharedString, VecModel};
 use std::time::{Duration, Instant};
 
-fn label(elapsed: Duration) -> SharedString {
+pub(super) fn label(elapsed: Duration) -> SharedString {
     let text = format!("{}.{:09}", elapsed.as_secs(), elapsed.subsec_nanos());
     text.trim_end_matches('0').trim_end_matches('.').into()
 }
@@ -101,6 +101,7 @@ impl TimeAxis {
                 start,
                 duration,
                 selected,
+                file_origin: epoch,
             }),
         }
     }

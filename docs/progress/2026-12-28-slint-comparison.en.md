@@ -28,6 +28,22 @@ different instants.
    **Readings** in the sidebar. Closing the cursor leaves playback or
    monitoring paused until you explicitly resume it.
 
+## Compare with both panes closed
+
+In the live monitor, select **Compare** and hide the menu and readings
+pane. At 960 × 540 the plot fills the available width. Up to six keys
+sit below the time axis in two rows. Each number identifies the same
+trace, parameter and ECU. The latest reading includes its status and
+age in seconds. Limits and gaps stay visible. With the pane open,
+use **Ranges** when the details do not fit alongside the readings.
+
+With the cursor open, check the exact value at that instant or
+**No sample**. Without the cursor, **Waiting** means the monitor is
+waiting for an observation. **No reply** indicates a missing reply
+from that source. A reading of 0 km/h is still a measurement. In the
+simulation, isolating the sixth trace preserves key 6. Changing pages
+removes the previous trace from the key.
+
 ## Reading the chart
 
 The cursor steps through distinct visible observation times across up

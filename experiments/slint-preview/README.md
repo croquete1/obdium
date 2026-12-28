@@ -129,6 +129,8 @@ enabled session recording, its normal consent and storage limits apply.
   a point or step with − and + to compare readings at the same instant.
   **No sample** means that the trace has no reading at that instant.
   **Ranges** shows limits and gaps beside the chart on compact screens.
+  Hiding the live readings pane keeps the key below the time axis.
+  Without the cursor, each value shows its status and age in seconds.
   Closing the cursor leaves monitoring or playback paused. The filter
   affects the display and exports limited to the current chart.
   See the [comparison guide](../../docs/progress/2026-12-28-slint-comparison.en.md)
@@ -183,6 +185,13 @@ Open **Offline recordings** (Ctrl+5) and choose **Monitor timeline…**.
 monitor export above or its address-free copy. The player starts paused and
 never opens a diagnostic session. Step between recorded instants, seek, or
 play at 0.25× to 8×. Changing the chart or display units leaves the file intact.
+
+The playhead, last reading and cursor can refer to different instants.
+Panels show the observation time in the file. Compare keeps the latest
+values and numbered keys beside the plot on short windows, even with the
+menu closed. Use **Show connection panel** to inspect an idle adapter
+without losing the playhead. Stop and recording controls stay in the
+adapter toolbar.
 
 **Prepare copy…** explains what will remain. **Save copy…** writes a new
 local JSON with relative timing and numbered ECU aliases. The copy includes

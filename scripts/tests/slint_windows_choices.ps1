@@ -209,6 +209,25 @@ function Invoke-MonitorButton([string]$Label) {
     $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
+function Wait-MonitorHistory([int]$SelectedCount) {
+    # All selected parameters share the first timestamp. Wait for a later
+    # observation before pausing, even if a slow UIA client missed a cycle.
+    $role = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Text)
+    $deadline = $clock.Elapsed.TotalSeconds + 5
+    do {
+        $labels = (Get-TestWindow).FindAll([Windows.Automation.TreeScope]::Descendants, $role)
+        foreach ($label in $labels) {
+            if ($label.Current.Name -cmatch '^Completed reads ([0-9]{1,9})$') {
+                Assert-ControlOwner $child $handle $label
+                if (!$label.Current.IsOffscreen -and [int]$Matches[1] -gt $SelectedCount) { return }
+            }
+        }
+        Start-Sleep -Milliseconds 25
+    } while ($clock.Elapsed.TotalSeconds -lt $deadline)
+    throw 'The demo did not reach a second comparison time'
+}
+
 function Assert-OfflineMonitor {
     Select-Section 'Live data'
     Invoke-MonitorButton 'Live monitor'
@@ -249,10 +268,22 @@ function Assert-OfflineMonitor {
     Assert-Selection 'Filter displayed ECUs' 'All ECUs'
     (Get-ChoiceValue 'Chart layout').SetValue('Compare')
     Assert-Selection 'Chart layout' 'Compare'
+    # Collapsing the pane must leave the chart controls and selection intact.
+    Set-Expansion 'Hide readings' 'Show readings' $buttonRole 'Latest readings' $textRole $false
+    Assert-Selection 'Show a single trace' 'All traces'
+    Wait-MonitorHistory $intervals.Count
     Invoke-MonitorButton 'Pause and inspect'
     $null = Get-TestControl 'Resume monitoring' $buttonRole
+    $null = Get-TestControl 'Earlier comparison time' $buttonRole
+    Assert-DisabledButton 'Later comparison time'
+    Invoke-MonitorButton 'Earlier comparison time'
+    Invoke-MonitorButton 'Later comparison time'
+    $null = Get-TestControl 'Show readings' $buttonRole
+    Assert-DisabledButton 'Later comparison time'
     Invoke-MonitorButton 'Close cursor'
     $null = Get-TestControl 'Inspect readings' $buttonRole
+    Set-Expansion 'Show readings' 'Hide readings' $buttonRole 'Latest readings' $textRole $true
+    Assert-Selection 'Chart layout' 'Compare'
     Invoke-MonitorButton 'Resume monitoring'
     $null = Get-TestControl 'Pause and inspect' $buttonRole
     (Get-ChoiceValue 'Show a single trace').SetValue('3 · Vehicle speed · CAN 7E9')
@@ -287,7 +318,7 @@ function Assert-OfflineMonitor {
     Invoke-MonitorButton 'Single read'
 }
 
-function Assert-DisabledTimelineButton([string]$Label) {
+function Assert-DisabledButton([string]$Label) {
     $name = [Windows.Automation.PropertyCondition]::new(
         [Windows.Automation.AutomationElement]::NameProperty, $Label)
     $role = [Windows.Automation.PropertyCondition]::new(
@@ -295,7 +326,7 @@ function Assert-DisabledTimelineButton([string]$Label) {
     $buttons = (Get-TestWindow).FindAll([Windows.Automation.TreeScope]::Descendants,
         [Windows.Automation.AndCondition]::new($name, $role))
     if ($buttons.Count -ne 1 -or $buttons[0].Current.IsEnabled -or $buttons[0].Current.IsOffscreen) {
-        throw "Expected one visible disabled timeline button for $Label"
+        throw "Expected one visible disabled button for $Label"
     }
     Assert-ControlOwner $child $handle $buttons[0]
 }
@@ -309,7 +340,7 @@ function Assert-OfflineTimeline {
     Invoke-MonitorButton 'Try an example'
     $null = Get-TestControl 'SIMULATED · Offline example' $textRole
     $null = Get-TestControl 'Instant 1 of 29' $textRole
-    Assert-DisabledTimelineButton 'Previous instant'
+    Assert-DisabledButton 'Previous instant'
     Invoke-MonitorButton 'Next instant'
     $null = Get-TestControl 'Instant 2 of 29' $textRole
     Invoke-MonitorButton 'Previous instant'
@@ -319,6 +350,11 @@ function Assert-OfflineTimeline {
     if ($range.Current.IsReadOnly) { throw 'Playback slider is read-only' }
     $range.SetValue(5000)
     $null = Get-TestControl 'Instant 15 of 29' $textRole
+    # On a 28 s playhead, one sample back is at 26 s in the recording.
+    Invoke-MonitorButton 'Move cursor back one position'
+    $null = Get-TestControl 'Cursor at 26 s · 1430.25 RPM' $textRole
+    $null = Get-TestControl 'Instant 15 of 29' $textRole
+    Invoke-MonitorButton 'Move cursor towards the latest reading'
     Assert-Selection 'Playback speed' '1×'
     Select-ListItem 'Playback speed' '0.5×'
     Assert-Selection 'Playback speed' '0.5×'
@@ -333,7 +369,7 @@ function Assert-OfflineTimeline {
     $null = Get-TestControl 'Instant 8 of 29' $textRole
     Invoke-MonitorButton 'Inspect readings'
     $null = Get-TestControl 'Cursor · 14 s' $textRole
-    Assert-DisabledTimelineButton 'Later comparison time'
+    Assert-DisabledButton 'Later comparison time'
     Invoke-MonitorButton 'Earlier comparison time'
     $null = Get-TestControl 'Cursor · 12 s' $textRole
     $null = Get-TestControl 'Instant 8 of 29' $textRole
@@ -345,7 +381,7 @@ function Assert-OfflineTimeline {
     Assert-Selection 'Filter displayed ECUs' 'CAN 7E9'
     Invoke-MonitorButton 'End'
     $null = Get-TestControl 'Instant 29 of 29' $textRole
-    Assert-DisabledTimelineButton 'Next instant'
+    Assert-DisabledButton 'Next instant'
     Invoke-MonitorButton 'Replay'
     $null = Get-TestControl 'Pause' $buttonRole
     Invoke-MonitorButton 'Prepare copy…'
@@ -416,4 +452,4 @@ try {
     }
     Write-Verbose ('Isolated test data: ' + $homeDir)
 }
-'Windows UI Automation verified expansion, selection, disabled state, saved language, draft units, translated DTC, offline monitor and export controls, timed playback, comparison at distinct observation times and copy confirmation.'
+'Windows UI Automation verified expansion, selection, disabled state, saved language, draft units, translated DTC, offline monitor and export controls, live comparison stepping, recording observation times, timed playback, comparison at distinct observation times and copy confirmation.'

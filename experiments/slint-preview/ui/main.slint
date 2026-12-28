@@ -1108,6 +1108,25 @@ export component PreviewWindow inherits Window {
     // Keep adapter status, disconnect and capture controls in their own
     // toolbar. Identify the data shown below even during a live session.
     private property <bool> playback-header: root.timeline-visible && !root.demo-active;
+    // The recording owns its workspace, never the adapter. Only hide
+    // the connection form for an idle session. Keep all toolbar actions.
+    out property <bool> timeline-session: root.playback-header && PlaybackPanel.loaded
+        && root.native-active && root.disconnect-available && !root.cancel-available
+        && root.cleanup-phase == CleanupPhase.none && root.capture-phase == CapturePhase.idle
+        && root.capture-save-status == ReportStatus.idle && !root.capture-denied
+        && (root.native-status-key == UiStatus.native-connected-needs-probe
+            || root.native-status-key == UiStatus.native-probe-complete
+            || root.native-status-key == UiStatus.native-read-complete);
+    changed timeline-session => {
+        if (!root.timeline-session) { PlaybackPanel.connection-details = false; }
+    }
+    public function toggle-connection-panel() {
+        if (root.timeline-session) {
+            PlaybackPanel.connection-details = !PlaybackPanel.connection-details;
+        } else {
+            root.connection-requested = !root.connection-requested;
+        }
+    }
     // Only collapse the ordinary session chrome for a known monitor state.
     // Errors, cleanup and operations outside the monitor keep the full notice.
     private property <bool> session-selection: !WatchPanel.has-run && WatchPanel.choices.length > 0
@@ -1138,7 +1157,9 @@ export component PreviewWindow inherits Window {
     out property <bool> show-monitor-summary: (root.offline-monitor && WatchPanel.has-run && WatchPanel.synthetic)
         || (root.session-readings && !root.monitor-connection-details);
     out property <bool> offline-selection: root.offline-monitor && WatchPanel.synthetic && !WatchPanel.has-run;
-    out property <bool> workbench-connection-open: root.connection-requested && !root.monitor-selecting && !root.offline-recordings;
+    out property <bool> workbench-connection-open: root.timeline-session
+        ? PlaybackPanel.connection-details
+        : root.connection-requested && !root.monitor-selecting && !root.offline-recordings;
     out property <bool> monitor-sidebar-fits: !root.session-readings || !root.workbench-connection-open
         || (monitor-selector.y >= -1px && monitor-selector.height >= WorkbenchTheme.control-height
             && monitor-selector.y + monitor-selector.height <= min(readings-frame.y, connection-scroll.y) + 1px);
@@ -2924,7 +2945,7 @@ export component PreviewWindow inherits Window {
                             accessible-action-expand => { self.toggle-panel(); }
                             clicked => { self.toggle-panel(); }
                             function toggle-panel() {
-                                root.connection-requested = !root.connection-requested;
+                                root.toggle-connection-panel();
                                 connection-toggle.focus();
                             }
                         }
