@@ -20,6 +20,7 @@ O problema de descoberta é direto: o significado dos destinos dependia de recon
 - Cartões, campos, barras laterais, notificações, separadores e scrollbars passam a usar os tokens aplicáveis.
 - Navegação Tauri com ícones outline existentes, rótulos visíveis, semântica `<nav>` e `aria-current="page"` sincronizado com a seleção.
 - Navegação Slint com ícones SVG outline próprios, rótulos visíveis mantidos e largura ajustada para acomodar nomes longos.
+- Ícone OBDium original em SVG, sem texto e com conector OBD-II estilizado e pulso diagnóstico. O mesmo SVG alimenta a janela e a marca no cabeçalho Slint; os PNG, ICO e ICNS do bundle Tauri foram regenerados com a paleta existente.
 - Foco de teclado visível e uniforme; as cores inativas da navegação passam a usar texto secundário legível.
 - Atualização do estado F07.01 no roadmap, ligado à issue #498.
 
@@ -40,6 +41,16 @@ Esta revisão não troca a fonte: o CSS atual referencia Montserrat sem incluir 
 - No HEAD `f3d311a319cba2d86f5a8d6415aae8481faca57f`, o status remoto `ci-local/linux` está em FAILURE (`2/9 · Falhou: rules`) e `ci-local/windows` está PENDING. Nenhum tem URL de execução e a consulta de workflow runs não devolveu Actions; a causa do status Linux não foi diagnosticada, embora o verificador estrutural local tenha passado.
 - No HEAD `47532b787e410ad9736b3f6e2b52d5103d808c36`, ambos `ci-local/linux` e `ci-local/windows` estão PENDING, sem URL e sem workflow run de pull_request. O verificador estrutural House Rules passou localmente neste HEAD. Estes estados não são validação hospedada.
 - Sem validação física, transporte ou ECU: as alterações são exclusivamente de apresentação e não alteram comandos de diagnóstico.
+
+## Atualização de 2026-12-28 — ícone OBDium
+
+- `backend/icons/obdium.svg` é a fonte vetorial única. A arte é original, sem dependências nem ficheiros externos; mostra dezasseis contactos e usa `#173B46`, `#F2F7F7` e `#79CAD2`.
+- Os formatos Tauri existentes foram atualizados: PNG de 32, 128 e 256 px, ICO com 16/32/48/64/128/256 px e ICNS com 16/32/64/128/256/512/1024 px. A configuração Tauri já referenciava esses caminhos e não mudou.
+- O preview Slint usa o mesmo SVG como ícone da janela e junto à marca no cabeçalho. A compilação completa tentou substituir `obdium-slint-preview.exe` que estava aberto e falhou com Windows `Acesso negado (os error 5)`; a janela existente não foi fechada nem manipulada.
+- Validação do asset: SVG XML válido; dimensões das três PNG verificadas; cabeçalhos, offsets e frames PNG dos seis tamanhos ICO e sete tamanhos ICNS verificados. Não foi executado o empacotador Tauri, que não está instalado neste ambiente.
+- Após a alteração do ícone, passaram `cargo check --manifest-path experiments/slint-preview/Cargo.toml --release --locked`, `cargo fmt --manifest-path experiments/slint-preview/Cargo.toml --all -- --check` e `cargo test --manifest-path experiments/slint-preview/Cargo.toml --locked` (169/169). Isto valida a integração compilada e os testes do preview, mas não substitui nem confirma visualmente a janela que já estava aberta.
+- `python -B scripts/check_house_rules.py` passou. A suite geral `python -B -m unittest discover -s scripts/tests -p 'test_*.py' -v` não passou: 416 testes, 188 falhas, 60 erros e 5 ignorados. Casos representativos exigem WSL `/bin/bash` e `sha256sum`, ausentes neste Windows; não foi possível classificar a suite completa como baseline.
+- O ícone não conclui F07.01 nem F22.09. Continuam pendentes Linux, CI hospedada, teclado/leitor de ecrã, 1024×768 e validação de pacote Tauri.
 
 ## Próximos gates
 

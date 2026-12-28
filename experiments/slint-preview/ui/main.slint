@@ -660,6 +660,7 @@ component ReadCodeField inherits VerticalLayout {
 
 export component PreviewWindow inherits Window {
     title: @tr("OBDium | Slint preview");
+    icon: @image-url("../../../backend/icons/obdium.svg");
     preferred-width: 1440px;
     preferred-height: 850px;
     min-width: 960px;
@@ -2694,6 +2695,11 @@ export component PreviewWindow inherits Window {
             HorizontalLayout {
                 padding: WorkbenchTheme.space-2;
                 spacing: WorkbenchTheme.space-3;
+                Image {
+                    source: @image-url("../../../backend/icons/obdium.svg");
+                    width: 28px;
+                    height: 28px;
+                }
                 Text { text: "OBDium"; color: WorkbenchTheme.header-text; font-size: 21px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
                 Text { text: root.demo-active || root.visual-evidence-chart || root.visual-evidence-import || root.visual-evidence-catalogue || root.visual-evidence-frame || root.visual-evidence-capture ? root.synthetic-preview-heading : @tr("Diagnostic workspace"); color: WorkbenchTheme.header-secondary; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 2; }
                 if root.capture-visible : Button {
