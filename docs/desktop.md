@@ -40,8 +40,11 @@ If a value is missing, check whether the recording includes the requested measur
 Keep the vehicle stationary and follow the manufacturer's diagnostic and ignition instructions. Never run an engine in an enclosed space or operate diagnostic controls while driving. Start with read-only diagnosis. Do not clear codes or invoke state-changing functions to test a connection.
 
 1. Connect the compatible ELM327 adapter to the vehicle and computer.
-2. Under **Connection**, refresh the serial port list and select the adapter. Check the protocol and baud rate against the adapter documentation.
-3. Choose **Connect**. Wait for confirmation and check for actual ECU responses before interpreting results.
+2. Under **Connection**, use **Refresh serial ports**. The list shows ports reported by the operating system. Refreshing it neither opens them nor identifies which ones are adapters.
+3. Choose the exact **Serial port** and the adapter’s configured **Baud rate**. Check the rate and **Protocol** against the equipment documentation.
+4. Choose **Connect**. The application rechecks port availability. Wait for confirmation and check for actual ECU responses before interpreting results.
+
+If you enable **Auto. connect on startup**, check that the port still belongs to the same equipment. The application checks the saved name, rate and protocol. A port name can be reassigned to another device. Older settings without a protocol keep automatic selection. If your port disappears, refresh the list and choose again.
 
 ## Reading the panels
 
