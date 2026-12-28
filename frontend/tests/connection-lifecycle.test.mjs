@@ -769,6 +769,19 @@ function connectFixture(emit) {
   return { connect: context.connectElm, window, connectButton, notices };
 }
 
+test("only automatic connection attempts carry the current page grant", async () => {
+  const page = "a".repeat(32);
+  const sent = [];
+  const fixture = connectFixture((name, data) => sent.push([name, structuredClone(data)]));
+  await fixture.connect("38400", "SIMULATED", 0, page);
+  await fixture.connect("38400", "SIMULATED", 0);
+  const target = { baudRate: 38400, serialPort: "SIMULATED", protocol: 0 };
+  assert.deepEqual(sent, [
+    ["connect-elm", { ...target, automaticPage: page }],
+    ["connect-elm", target],
+  ]);
+});
+
 test("rejected connect dispatch restores controls and reports failure", async () => {
   const fixture = connectFixture(async () => { throw new Error("IPC rejected"); });
   await fixture.connect("38400", "COM1", "0");

@@ -1,4 +1,5 @@
-const { listen, emit } = window.__TAURI__.event;
+const { listen: subscribe, emit } = window.__TAURI__.event;
+import { createStartup } from "./startup.mjs";
 import {
   exportDtcs,
   addGraphDropdownOption,
@@ -18,6 +19,7 @@ import { nextVinRequestId } from "./request-sequence.mjs";
 import { createTerminal } from "./terminal.mjs";
 import {
   saveConnectionConfig,
+  restoreConnection,
   sessionModes,
   confirmUnitPreferences,
   syncUnitPreferences,
@@ -27,6 +29,34 @@ const connectionLabel = document.getElementById("connection-label");
 const connectionIcon = document.getElementById("connection-icon");
 const connectButton = document.getElementById("btn-connect");
 const disconnectButton = document.getElementById("btn-disconnect");
+
+const startupStatus = document.getElementById("connection-details");
+const startup = createStartup({
+  pageId: customPids.pageId, subscribe, emit,
+  onReady({ occupied, pageId }) {
+    if (window.connected !== undefined) return;
+    connectButton.disabled = false;
+    startupStatus.textContent = occupied
+      ? "Checking the existing connection…" : "NO CONNECTION ESTABLISHED";
+    restoreConnection({ pageId, occupied });
+  },
+  onFailure() {
+    if (!window.connected) {
+      connectButton.disabled = true;
+      startupStatus.textContent = "Could not confirm connection controls. Reload the application to retry.";
+    }
+  },
+});
+const { listen } = startup;
+window.addEventListener("DOMContentLoaded", startup.start, { once: true });
+window.addEventListener("pagehide", event => {
+  if (!event.persisted) startup.dispose();
+});
+listen("connection-unavailable", event => {
+  if (window.connected || (event?.payload !== null && event?.payload !== customPids.pageId)) return;
+  connectButton.disabled = false;
+  startupStatus.textContent = "Connection was not started. Check the adapter and try manually.";
+});
 
 const terminal = createTerminal({
   document, emit, session: dtcSession, mode: sessionModes.currentMode,
@@ -500,8 +530,6 @@ listen("update-serial-ports", (event) => {
     return;
   }
   
-  console.log("received serial ports:", event);
-
   for (const [port, baudRate] of event.payload) {
     // append serial port connect option
     const portOption = document.createElement("li");

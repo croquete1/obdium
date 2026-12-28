@@ -280,8 +280,8 @@
       <div id="connect-settings" class="screen" style="display: none">
         <div id="connect-header" class="screen-label">CONNECTION SETTINGS</div>
 
-        <div class="connection-details" id="connection-details">
-          NO CONNECTION ESTABLISHED
+        <div class="connection-details" id="connection-details" role="status">
+          Checking connection controls…
         </div>
 
         <div class="form-row">
@@ -353,7 +353,7 @@
         </div>
 
         <div class="button-row">
-          <button class="btn connect" id="btn-connect">CONNECT</button>
+          <button class="btn connect" id="btn-connect" disabled>CONNECT</button>
           <button class="btn disconnect" id="btn-disconnect" disabled>
             DISCONNECT
           </button>

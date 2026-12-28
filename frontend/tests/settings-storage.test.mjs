@@ -32,7 +32,8 @@ function boot(raw, deliver = () => {}) {
       saved.push([key, JSON.parse(value)]);
     },
   };
-  let start, writes = 0, connections = 0;
+  let start, writes = 0;
+  const attempts = [];
   const window = {
     __TAURI__: { event: { emit(name, data) { events.push([name, structuredClone(data)]); return deliver(name, data); } } },
     addEventListener(_type, callback) { start = callback; },
@@ -40,15 +41,14 @@ function boot(raw, deliver = () => {}) {
       if (event.type === "vin-privacy-changed") visibility.push(this.hideVin);
     },
   };
-  const { saveUnitPreference: saveUnit, sessionModes, syncUnitPreferences, confirmUnitPreferences } = runInNewContext(source + '\n({saveUnitPreference, sessionModes, syncUnitPreferences, confirmUnitPreferences});', {
+  const { saveUnitPreference: saveUnit, sessionModes, syncUnitPreferences, confirmUnitPreferences, saveConnectionConfig, restoreConnection } = runInNewContext(source + '\n({saveUnitPreference, sessionModes, syncUnitPreferences, confirmUnitPreferences, saveConnectionConfig, restoreConnection});', {
     window, Event, dtcSession, createSessionModes,
     setTimeout(callback, ms) {
-      if (ms === 500) callback();
-      else timers.add(callback);
+      timers.add(callback);
       return callback;
     },
     clearTimeout: callback => timers.delete(callback),
-    connectElm() { connections++; },
+    connectElm(...args) { attempts.push(args); },
     localStorage: storage,
     addNotification(title, message) { notifications.push([title, message]); },
     clearNotifications() { cleared++; },
@@ -61,7 +61,13 @@ function boot(raw, deliver = () => {}) {
     },
   });
   return {
-    window, elements, start, events, saved, saveUnit, visibility, storage, notifications, sessionModes,
+    window, elements, startOnly: start, restoreConnection, events, saved, saveUnit, visibility,
+    storage, notifications, sessionModes,
+    async start() {
+      await start();
+      restoreConnection({ pageId: "1".repeat(32), occupied: false });
+    },
+    saveConnectionConfig,
     cleared: () => cleared,
     timers, select, syncUnitPreferences, confirmUnitPreferences,
     observe(sessionId, connected = true) {
@@ -70,7 +76,7 @@ function boot(raw, deliver = () => {}) {
       sessionModes.observe(status);
       window.connected = connected;
     },
-    writes: () => writes, connections: () => connections,
+    writes: () => writes, attempts, connections: () => attempts.length,
   };
 }
 
@@ -386,4 +392,120 @@ test("a failed unit preference save restores the menu without sending unsaved ch
   assert.equal(app.events.length, 0);
   assert.equal(app.notifications.length, 1);
   assert.doesNotMatch(JSON.stringify(app.notifications), /private storage/);
+});
+
+const automatic = JSON.stringify({
+  autoConnect: true, connectionConfig: { serialPort: "SIMULATED", baudRate: 38400 },
+});
+
+test("saved auto-connect waits for the current page before attempting a connection", async () => {
+  const app = boot(automatic);
+  await app.startOnly();
+  assert.equal(app.connections(), 0);
+});
+
+for (const method of ["getItem", "setItem"]) {
+  test("a failed connection preference " + method + " does not abort session initialization", async () => {
+    const app = boot(null);
+    await app.startOnly();
+    app.window.connectionConfig = { serialPort: "SIMULATED", baudRate: 38400, protocol: 6 };
+    app.storage[method] = () => { throw new Error("private storage details"); };
+    assert.doesNotThrow(() => app.saveConnectionConfig());
+    assert.equal(app.writes(), 0);
+    const status = app.elements.get("notification-settings-status").textContent;
+    assert.match(status, /could not save/i);
+    assert.doesNotMatch(status, /private storage details/);
+  });
+}
+
+test("automatic restore needs an idle page and the same valid saved target exactly once", async () => {
+  const pageId = "1".repeat(32);
+  for (const ready of [
+    { pageId, occupied: true }, { pageId, occupied: null }, { pageId: null, occupied: false },
+    { pageId: "0".repeat(32), occupied: false }, { pageId: "short", occupied: false },
+  ]) {
+    const app = boot(automatic);
+    await app.startOnly();
+    app.restoreConnection(ready);
+    app.restoreConnection({ pageId, occupied: false });
+    assert.equal(app.connections(), 0);
+  }
+  for (const change of ["current", "ended", "disabled", "changed", "unreadable", "none"]) {
+    const app = boot(automatic);
+    await app.startOnly();
+    if (change === "current" || change === "ended") app.observe("1", change === "current");
+    if (change === "disabled") app.storage.getItem = () => "{}";
+    if (change === "changed") app.storage.getItem = () => automatic.replace("SIMULATED", "OTHER");
+    if (change === "unreadable") app.storage.getItem = () => { throw new Error("storage"); };
+    for (let i = 0; i < 2; ++i) app.restoreConnection({ pageId, occupied: false });
+    assert.deepEqual(app.attempts, change === "none" ? [[38400, "SIMULATED", 0, pageId]] : []);
+    assert.equal(app.writes(), 0);
+  }
+});
+
+test("toggling auto-connect while the bridge loads cannot authorize a delayed attempt", async () => {
+  const app = boot(automatic);
+  await app.startOnly();
+  const toggle = app.elements.get("auto-connect");
+  toggle.id = "auto-connect";
+  for (const checked of [false, true]) {
+    toggle.checked = checked;
+    await toggle.change({ target: toggle });
+    assert.equal(app.saved.at(-1)[1].autoConnect, checked);
+    assert.equal(app.saved.at(-1)[1].connectionConfig.serialPort, "SIMULATED");
+  }
+  app.restoreConnection({ pageId: "a".repeat(32), occupied: false });
+  assert.equal(app.connections(), 0);
+});
+
+test("connection settings take effect immediately only after persistence succeeds", async () => {
+  for (const [id, key, field] of [
+    ["save-dtcs", "saveDtcs", "autoSaveCodes"],
+    ["auto-check-codes", "autoCheckCodes", "autoCheckCodes"],
+    ["del-logs", "deleteLogsOnExit", "deleteLogsOnExit"],
+    ["auto-connect", "autoConnect", "autoConnect"],
+  ]) {
+    const app = boot(null);
+    await app.startOnly();
+    const toggle = app.elements.get(id);
+    toggle.id = id;
+    for (const checked of [true, false]) {
+      toggle.checked = checked;
+      await toggle.change({ target: toggle });
+      assert.equal(app.window[field], checked);
+      assert.equal(app.saved.at(-1)[1][key], checked);
+      for (const method of ["getItem", "setItem"]) {
+        const previous = app.storage[method];
+        app.storage[method] = () => { throw new Error("private storage details"); };
+        toggle.checked = !checked;
+        await toggle.change({ target: toggle });
+        app.storage[method] = previous;
+        assert.equal(toggle.checked, checked);
+        assert.equal(app.window[field], checked);
+        assert.match(app.elements.get("notification-settings-status").textContent, /could not save/i);
+        assert.equal(app.saved.at(-1)[1][key], checked);
+      }
+    }
+    assert.equal(app.writes(), 2);
+    assert.equal(app.connections(), 0);
+  }
+});
+
+test("connection status avoids rewriting an identical config or overwriting malformed settings", async () => {
+  for (const raw of ["{", '{"autoConnect":true,', "[]", "false", "null"]) {
+    const app = boot(raw);
+    await app.start();
+    app.window.connectionConfig = { serialPort: "FAKE", baudRate: 38400, protocol: 6 };
+    app.saveConnectionConfig();
+    assert.equal(app.writes(), 0, raw);
+  }
+  const app = boot(null);
+  await app.start();
+  app.window.connectionConfig = { serialPort: "FAKE", baudRate: 38400, protocol: 6 };
+  app.saveConnectionConfig();
+  app.saveConnectionConfig();
+  assert.equal(app.writes(), 1);
+  app.window.connectionConfig.protocol = 7;
+  app.saveConnectionConfig();
+  assert.equal(app.writes(), 2);
 });

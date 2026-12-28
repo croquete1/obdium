@@ -3,7 +3,6 @@ const { save } = window.__TAURI__.dialog;
 const { writeTextFile } = window.__TAURI__.fs;
 import { saveJsonExport } from "./json-export.mjs";
 const invoke = window.__TAURI__.invoke;
-import { saveConnectionConfig } from "./settings.js";
 import { createGraphSampler } from "./graph-samples.mjs";
 import { createTrackerRegistry } from "./connection-lifecycle.mjs";
 import { dtcSession } from "./dtc-session.mjs";
@@ -68,7 +67,7 @@ let connectionAttempt = 0;
 const DISCONNECT_CONFIRMATION_TIMEOUT_MS = 30_000;
 let pendingDisconnect = null;
 
-export async function connectElm(baudRate, serialPort, protocol) {
+export async function connectElm(baudRate, serialPort, protocol, automaticPage) {
   if (window.connected) {
     return;
   }
@@ -80,6 +79,7 @@ export async function connectElm(baudRate, serialPort, protocol) {
       serialPort: serialPort,
       baudRate: parseInt(baudRate),
       protocol: parseInt(protocol),
+      ...(automaticPage === undefined ? {} : { automaticPage }),
     });
   } catch (error) {
     // Dispatch failure is not a backend connection result. Never let an old
