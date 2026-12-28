@@ -15,7 +15,7 @@ Execute na raiz do OBDium com um motor Docker para Linux. Para validar outra ár
 .\scripts\docker\validate-linux.ps1 -WorkspacePath C:\src\obdium-preview
 ~~~
 
-O lançador testa os filtros, verifica se os lockfiles estão sob controlo de versões e executa `git diff --check` nas alterações preparadas e por preparar. Regista HEAD, estado Git e o SHA-256 dos caminhos e conteúdos da cópia temporária. No fim, verifica o sucesso dos comandos Git e rejeita alterações na revisão, no estado ou na impressão digital.
+O lançador testa os filtros, verifica se os lockfiles estão sob controlo de versões e executa `git diff --check` nas alterações preparadas e por preparar. Regista HEAD, estado Git e o SHA-256 dos caminhos e conteúdos incluídos antes de verificar os manifestos e copiar. A origem e a cópia têm de coincidir com essa referência antes de iniciar Docker. Volta a verificar o contexto após a construção e a cópia após a construção, a obtenção de dependências e a validação sem rede. No fim, verifica novamente os comandos Git, a revisão, o estado e os conteúdos da origem. Qualquer divergência observada interrompe a validação; estas verificações não constituem uma fotografia atómica do sistema de ficheiros. O teste Windows `scripts/tests/test-docker-validation-integrity.ps1` exercita o lançador real com Docker simulado, sem iniciar o motor.
 
 Apenas a cópia filtrada é montada em leitura. Os filtros excluem metadados Git, compilações, estado local do Codex, ficheiros .env, SSH, diretórios de credenciais e formatos comuns de chaves e certificados. Pontos de reanálise em caminhos incluídos interrompem a operação. **Ficheiros com outros nomes podem ser copiados. Mantenha os segredos fora da árvore.**
 

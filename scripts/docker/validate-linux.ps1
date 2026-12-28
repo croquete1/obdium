@@ -48,6 +48,9 @@ if ($engineOs.Trim() -ne 'linux') {
 $revisionBefore = Get-CheckedGitRevision -Root $workspaceRoot
 $statusBefore = Get-CheckedGitStatus -Root $workspaceRoot
 $worktreeState = if ([string]::IsNullOrEmpty($statusBefore)) { 'clean' } else { 'dirty' }
+# Capture content before checking manifests or copying: already-dirty files can change
+# without changing their porcelain status.
+$fingerprintBefore = Get-SanitizedWorkspaceFingerprint -Root $workspaceRoot
 & git -C $workspaceRoot diff --check
 if ($LASTEXITCODE -ne 0) {
     throw 'git diff --check failed in the selected workspace.'
@@ -100,6 +103,14 @@ if (Test-Path -LiteralPath $validationTempRoot) {
 try {
     $copySummary = Copy-SanitizedWorkspace -SourceRoot $workspaceRoot -DestinationRoot $sourceSnapshot
     $snapshotFingerprint = Get-SanitizedWorkspaceFingerprint -Root $sourceSnapshot
+    if ($snapshotFingerprint -ne $fingerprintBefore -or
+        (Get-SanitizedWorkspaceFingerprint -Root $workspaceRoot) -ne $fingerprintBefore) {
+        throw 'Included workspace file contents changed while preparing the source snapshot.'
+    }
+    if ((Get-CheckedGitRevision -Root $workspaceRoot) -ne $revisionBefore -or
+        (Get-CheckedGitStatus -Root $workspaceRoot) -ne $statusBefore) {
+        throw 'Selected worktree HEAD or Git status changed while preparing the source snapshot.'
+    }
     Write-Host "Prepared filtered source snapshot ($($copySummary.CopiedFiles) files; $($copySummary.ExcludedEntries) excluded entries)."
     Write-Host "Validation input: HEAD $revisionBefore; worktree $worktreeState; included source SHA-256 $snapshotFingerprint."
 
@@ -122,6 +133,12 @@ try {
         throw 'Docker image build failed.'
     }
     $imageId = Read-ValidationImageId -Path $imageIdPath
+    if ((Get-SanitizedWorkspaceFingerprint -Root $buildContext) -ne $buildFingerprint) {
+        throw 'Docker build context contents changed during image construction.'
+    }
+    if ((Get-SanitizedWorkspaceFingerprint -Root $sourceSnapshot) -ne $snapshotFingerprint) {
+        throw 'Source snapshot contents changed during image construction.'
+    }
     Write-Host "Validation image: $imageId; build context SHA-256 $buildFingerprint."
 
     foreach ($volume in @($cargoVolume, $gitVolume, $targetVolume)) {
@@ -149,12 +166,18 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw 'Locked dependency fetch failed.'
     }
+    if ((Get-SanitizedWorkspaceFingerprint -Root $sourceSnapshot) -ne $snapshotFingerprint) {
+        throw 'Source snapshot contents changed during dependency fetch.'
+    }
 
     Write-Host 'Running Linux checks offline in an isolated container.'
     $validateArgs = $runBase + @('--network', 'none', $imageId, 'validate')
     & docker run @validateArgs
     if ($LASTEXITCODE -ne 0) {
         throw 'Offline Linux validation failed.'
+    }
+    if ((Get-SanitizedWorkspaceFingerprint -Root $sourceSnapshot) -ne $snapshotFingerprint) {
+        throw 'Source snapshot contents changed during offline Linux validation.'
     }
 
     $statusAfter = Get-CheckedGitStatus -Root $workspaceRoot
@@ -166,7 +189,7 @@ try {
     if ($statusAfter -ne $statusBefore) {
         throw 'The selected worktree Git status changed during Docker validation.'
     }
-    if ($fingerprintAfter -ne $snapshotFingerprint) {
+    if ($fingerprintAfter -ne $fingerprintBefore) {
         throw 'Included workspace file contents changed during Docker validation.'
     }
 
