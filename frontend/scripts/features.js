@@ -6,6 +6,7 @@ const invoke = window.__TAURI__.invoke;
 import { createGraphSampler } from "./graph-samples.mjs";
 import { createTrackerRegistry } from "./connection-lifecycle.mjs";
 import { dtcSession } from "./dtc-session.mjs";
+import { dtcReports } from "./dtc-scan.mjs";
 import { createCustomPids } from "./custom-pid.mjs";
 import { createConnectionAttempts } from "./connection-attempt.mjs";
 import { createNotificationCenter } from "./notifications.mjs";
@@ -33,33 +34,25 @@ export async function exportDtcs(autoSave) {
     return;
   }
 
-  const rows = Array.from(dtcList.childNodes).filter((row) => row.nodeType === 1);
-  const isCurrent = () => {
-    const current = Array.from(dtcList.childNodes).filter((row) => row.nodeType === 1);
-    return window.connected && current.length === rows.length &&
-      current.every((row, index) => row === rows[index]);
-  };
-  if (rows.length === 0) {
-    if (!autoSave) addNotification("EXPORT UNAVAILABLE", "No verified non-empty DTC list is available.");
+  const report = dtcReports.snapshot(dtcSession, dtcList, autoSave);
+  if (!report) {
+    if (dtcList.childElementCount > 0) {
+      addNotification("EXPORT FAILED", "The displayed list no longer matches a current scan.");
+    } else if (!autoSave) {
+      addNotification("EXPORT UNAVAILABLE", "No verified non-empty DTC list is available.");
+    }
     return;
   }
 
   try {
-    const totalJSON = rows.map((row) => ({
-      category: row.querySelector(".dtc-category").textContent.trim(),
-      name: row.querySelector(".dtc-name").textContent.trim(),
-      location: row.querySelector(".dtc-location").textContent.trim(),
-      description: row.querySelector(".dtc-description").textContent.trim(),
-    }));
-    if (totalJSON.some((code) => !code.name)) throw new Error("Missing trouble code");
     await saveJsonExport({
-      data: totalJSON,
+      data: report.data,
       defaultPath: "dtc_log.json",
       save,
       writeTextFile,
       automatic: autoSave,
       appDataBaseDir: window.__TAURI__.path.BaseDirectory.AppData,
-      isCurrent,
+      isCurrent: () => window.connected && report.isCurrent(),
     });
   } catch {
     addNotification("EXPORT FAILED", "Could not save diagnostic trouble codes.");

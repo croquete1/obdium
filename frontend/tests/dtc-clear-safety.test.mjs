@@ -1,10 +1,10 @@
-import { asDtcReply, readClock, testPageId } from "./diagnostic-fixture.mjs";
+import { asDtcReply, readClock, testPageId, reportCode, reportServices } from "./diagnostic-fixture.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { createDtcSessionGuard, requestDtcScan } from "../scripts/dtc-session.mjs";
-import { describeDtcScan, validateDtcScan } from "../scripts/dtc-scan.mjs";
+import { describeDtcScan, validateDtcScan, createDtcReports } from "../scripts/dtc-scan.mjs";
 import { createCustomPids } from "../scripts/custom-pid.mjs";
 import { saveJsonExport } from "../scripts/json-export.mjs";
 
@@ -134,7 +134,7 @@ function scanFixture() {
     "dtc-cancel-scan": cancel, "dtc-log-file": saveButton, "dtc-service-summary": summary };
   const window = { connected: false, __TAURI__: { path: { BaseDirectory: { AppData: 14 } } } };
   const context = {
-    window, dtcSession, validateDtcScan, describeDtcScan, saveJsonExport, dismissNotification() {},
+    window, dtcSession, validateDtcScan, describeDtcScan, saveJsonExport, dtcReports: createDtcReports(), dismissNotification() {},
     document: {
       getElementById: key => elements[key],
       createElement() {
@@ -176,10 +176,8 @@ function scanFixture() {
     result({ payload: {
       ...asDtcReply(calls[index].request),
       ...overrides,
-      codes: [{ name: "P0123", category: "P", description: "fixture",
-        location: "Powertrain", status: "confirmed", ecu: "7E8" }],
-      services: ["confirmed", "pending", "permanent"].map(service =>
-        ({ service, outcome: "read", ecus: 1, detail: "" })),
+      codes: [reportCode()],
+      services: reportServices(),
     } });
   }
   return { calls, notices, click, connect, deliver, list, header, writes, dtcSession, window,
@@ -390,4 +388,35 @@ test("unidentified DTC responses cannot produce a complete result or be exported
     assert.match(f.header.textContent, /UNAVAILABLE/);
     assert.equal(f.clock.timers.size, 0);
   }
+});
+
+test("the exported code, bytes, source and completion belong to the scan even after a label edit", async () => {
+  const f = scanFixture();
+  f.connect(8);
+  const started = f.click();
+  f.deliver(0);
+  f.calls[0].resolve();
+  await started;
+  const row = f.list.childNodes[0];
+  row.querySelector(".dtc-name").textContent = "P0300";
+  row.querySelector(".dtc-description").textContent = "edited label";
+  const saving = f.save();
+  f.finish();
+  await saving;
+  assert.equal(f.writes.length, 1);
+  const [exported] = JSON.parse(f.writes[0][1]);
+  assert.equal(exported.name, "P0123");
+  assert.equal(exported.description, "fixture [CONFIRMED]");
+  assert.equal(exported.category, "P");
+  assert.equal(exported.location, "Powertrain · ECU 7E8");
+  assert.equal(exported.ecu, "7E8");
+  assert.equal(exported.status, "confirmed");
+  assert.equal(exported.service, "03");
+  assert.equal(exported.completedAtUnixMs, 1700000000000);
+  assert.deepEqual(exported.codeBytes, [1, 35]);
+  assert.equal(exported.scanComplete, true);
+  assert.equal(exported.reference.language, "en");
+  assert.equal(exported.reference.source, "code-descriptions.sqlite");
+  assert.equal(exported.reference.revisionSha256, "a".repeat(64));
+  assert.doesNotMatch(f.writes[0][1], /edited label|P0300|sessionId|requestId|pageId|sourceGeneration/);
 });

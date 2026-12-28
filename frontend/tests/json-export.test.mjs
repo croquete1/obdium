@@ -1,4 +1,4 @@
-import { asDtcReply, readClock, scanDriver, testPageId } from "./diagnostic-fixture.mjs";
+import { asDtcReply, readClock, scanDriver, testPageId, reportCode, reportServices } from "./diagnostic-fixture.mjs";
 import { attemptFixture } from "./attempt-fixture.mjs";
 import { createSessionModes } from "../scripts/session-modes.mjs";
 import { createDtcSessionGuard, requestDtcScan } from "../scripts/dtc-session.mjs";
@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { saveJsonExport } from "../scripts/json-export.mjs";
 import { nextVinRequestId, nextDtcRequestId } from "../scripts/request-sequence.mjs";
-import { validateDtcScan, describeDtcScan } from "../scripts/dtc-scan.mjs";
+import { validateDtcScan, describeDtcScan, createDtcReports } from "../scripts/dtc-scan.mjs";
 
 test("manual export writes UTF-8 JSON to the selected path with Tauri 2 arguments", async () => {
   const writes = [];
@@ -80,6 +80,21 @@ test("all four production exports use the shared helper and no v1 write call", (
   assert.doesNotMatch(main + features, /\b(?:writeFile|removeFile)\s*\(/);
 });
 
+function exportSession() {
+  let sequence = 0;
+  const session = createDtcSessionGuard(() => (++sequence).toString(16).padStart(32, "0"));
+  session.observe({ connected: true, sessionId: "1" });
+  return { dtcSession: session, dtcReports: createDtcReports() };
+}
+
+function publishScan({ dtcSession, dtcReports, dtcList }) {
+  const request = dtcSession.begin();
+  const scan = validateDtcScan({ ...request, sourceGeneration: dtcSession.sourceGeneration(),
+    services: reportServices(), codes: [reportCode()] });
+  assert.ok(dtcSession.accept(scan));
+  dtcReports.publish(dtcSession, scan, describeDtcScan(scan).rows, dtcList.childNodes);
+}
+
 test("production DTC export refuses disconnected and empty snapshots", async () => {
   const source = readFileSync(new URL("../scripts/features.js", import.meta.url), "utf8");
   const start = source.indexOf("export async function exportDtcs(");
@@ -87,9 +102,9 @@ test("production DTC export refuses disconnected and empty snapshots", async () 
   assert.ok(start >= 0 && end > start);
   const notices = [];
   const writes = [];
-  const list = { childNodes: [] };
+  const list = { childNodes: [], get childElementCount() { return this.childNodes.length; } };
   const context = {
-    dtcList: list,
+    dtcList: list, ...exportSession(),
     window: { connected: true, __TAURI__: { path: { BaseDirectory: { AppData: 14 } } } },
     addNotification: (...args) => notices.push(args),
     save: async () => "/chosen/dtc.json",
@@ -107,6 +122,7 @@ test("production DTC export refuses disconnected and empty snapshots", async () 
     nodeType: 1,
     querySelector: (selector) => ({ textContent: selector === ".dtc-name" ? "P0123" : "fixture" }),
   });
+  publishScan(context);
   context.window.connected = false;
   await context.exportDtcs(false);
   await context.exportDtcs(true);
@@ -139,7 +155,7 @@ test("connection boundaries invalidate the DTC display", () => {
     const list = { children: ["old code"], replaceChildren() { this.children = []; } };
     const header = { textContent: "old count" };
     runInNewContext(helper + "\n" + block, {
-      window: {}, dismissNotification() {},
+      window: {}, dtcReports: createDtcReports(), dismissNotification() {},
       replaceReadinessSnapshot() {},
       document: { getElementById: (id) => id === "dtc-list" ? list :
         id === "readiness-tests-list" ? { replaceChildren() {} } : header },
@@ -162,7 +178,7 @@ test("pending DTC picker cannot export replaced or disconnected rows", async () 
   const writes = [];
   let choosePath;
   const context = {
-    dtcList: list,
+    dtcList: list, ...exportSession(),
     window: { connected: true, __TAURI__: { path: { BaseDirectory: { AppData: 14 } } } },
     addNotification() {},
     save: () => new Promise((resolve) => { choosePath = resolve; }),
@@ -172,11 +188,13 @@ test("pending DTC picker cannot export replaced or disconnected rows", async () 
   };
   runInNewContext(source.slice(start, end).replace("export async", "async") +
     "\nthis.exportDtcs = exportDtcs;", context);
+  publishScan(context);
   let pending = context.exportDtcs(false);
   list.childNodes = [row()];
   choosePath("/chosen/stale.json");
   await pending;
   assert.equal(writes.length, 0);
+  publishScan(context);
   pending = context.exportDtcs(false);
   context.window.connected = false;
   choosePath("/chosen/disconnected.json");
@@ -268,7 +286,7 @@ test("typed DTC listener rejects malformed batches and never autosaves partial s
   }
   runInNewContext(source.slice(helperStart, helperEnd) + "\n" + source.slice(start, end), {
     window: connection,
-    dtcSession, dtcReader, validateDtcScan, describeDtcScan, dismissNotification() {},
+    dtcSession, dtcReader, validateDtcScan, describeDtcScan, dtcReports: createDtcReports(), dismissNotification() {},
     listen(name, callback) {
       assert.equal(name, "update-dtcs");
       handler = callback;
@@ -286,10 +304,8 @@ test("typed DTC listener rejects malformed batches and never autosaves partial s
       },
     },
   });
-  const valid = { category: "P", name: "P0123", location: "fixture",
-    description: "<img src=x onerror=alert(1)>", status: "confirmed", ecu: "7E8" };
-  const services = ["confirmed", "pending", "permanent"].map((service) =>
-    ({ service, outcome: "read", ecus: 1, detail: "" }));
+  const valid = reportCode({ description: "<img src=x onerror=alert(1)>" });
+  const services = reportServices();
   const partial = [services[0], { ...services[1], outcome: "no-data", ecus: 0 }, services[2]];
   const completeScan = { codes: [valid], services };
   for (const malformed of [null, {}, { ...valid, name: "" }, { ...valid, status: "unknown" },
@@ -517,7 +533,7 @@ test("connection listeners revoke pending exports and share one manual and autom
   const dtcSession = createDtcSessionGuard(() => (++sequence).toString(16).padStart(32, "0"));
   const context = {
     dtcSession, connectionAttempts: attemptFixture().controller, customPids: { pageId: testPageId, sync() {} }, terminal: { reset() {} }, serialControls: { observe() {} }, cancelDisconnectConfirmation() {},
-    requestDtcScan, createDiagnosticRead: clock.create, dismissNotification() {},
+    requestDtcScan, createDiagnosticRead: clock.create, dtcReports: createDtcReports(), dismissNotification() {},
     dtcList,
     window: { connected: false, __TAURI__: { path: { BaseDirectory: { AppData: 14 } } } },
     document: { querySelectorAll: () => [], querySelector: () => ({ textContent: "" }), getElementById(id) {
@@ -553,6 +569,7 @@ test("connection listeners revoke pending exports and share one manual and autom
   assert.equal(catalogRows.length, 0);
   assert.equal(pidHeader.textContent, "VIEW PIDS (UNAVAILABLE)");
   dtcList.childNodes = [row()];
+  publishScan(context);
   addCatalogRow();
   pidHeader.textContent = "VIEW PIDS (1)";
   const pending = context.exportDtcs(false);
@@ -563,6 +580,7 @@ test("connection listeners revoke pending exports and share one manual and autom
   await connect();
   // Identical diagnostic text in a different set of DOM rows is still a new snapshot.
   dtcList.childNodes = [row()];
+  publishScan(context);
   choosePath("/chosen/old-session.json");
   await pending;
   assert.equal(writes.length, 0);

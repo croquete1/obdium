@@ -7,7 +7,8 @@
 use super::{
     connection::{self, Admission, Failure, Ticket},
     diagnostic_read::Reads,
-    dtc_scan::read_current_dtc_scan,
+    dtc_descriptions::Descriptions,
+    dtc_scan::{read_current_dtc_scan, ScanContext},
     pid_catalog::{collect_catalog, send_cached_catalog, CatalogCache},
     ports,
     session_mode::ModeRequest,
@@ -250,7 +251,7 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>, runtime_paths: RuntimePat
 
     // Session-scoped requests are installed once and resolve the active
     // session per request; never capture a connection in a listener.
-    listen_send_dtcs(window);
+    listen_send_dtcs(window, runtime_paths.clone());
     listen_send_readiness_test(window);
     listen_disconnect_elm(window);
     listen_change_obd_settings(window);
@@ -484,7 +485,8 @@ fn listen_change_obd_settings(window: &Arc<WebviewWindow>) {
     );
 }
 
-fn listen_send_dtcs(window: &Arc<WebviewWindow>) {
+fn listen_send_dtcs(window: &Arc<WebviewWindow>, runtime_paths: RuntimePaths) {
+    let descriptions = Descriptions::new(runtime_paths);
     let window_arc = Arc::clone(window);
     let reads = Arc::new(Reads::new(&CUSTOM_PIDS_TRACKED));
     let cancellation = Arc::clone(&reads);
@@ -501,7 +503,10 @@ fn listen_send_dtcs(window: &Arc<WebviewWindow>) {
             read_current_dtc_scan(
                 &ACTIVE_OBD,
                 pending,
-                &reads,
+                ScanContext {
+                    reads: &reads,
+                    descriptions: &descriptions,
+                },
                 |obd| obd.is_connected().then(|| obd.source_generation()),
                 Instant::now,
                 OBD::read_trouble_codes,

@@ -1,0 +1,93 @@
+{
+  "sessionId": "7",
+  "requestId": "0000000000000001000000000000000a",
+  "pageId": "00000000000000010000000000000001",
+  "sourceGeneration": 3,
+  "status": "scan",
+  "codes": [
+    {
+      "category": "P",
+      "name": "P143C",
+      "location": "Powertrain",
+      "description": "",
+      "reference": {
+        "kind": "contextRequired"
+      },
+      "codeBytes": [
+        20,
+        60
+      ],
+      "status": "confirmed",
+      "ecu": "7E8"
+    },
+    {
+      "category": "P",
+      "name": "P143C",
+      "location": "Powertrain",
+      "description": "",
+      "reference": {
+        "kind": "contextRequired"
+      },
+      "codeBytes": [
+        20,
+        60
+      ],
+      "status": "pending",
+      "ecu": "7E9"
+    },
+    {
+      "category": "P",
+      "name": "P0FFF",
+      "location": "Powertrain",
+      "description": "",
+      "reference": {
+        "kind": "missing",
+        "revisionSha256": "5ca15b3b087ccfc8c6eca2cb87c129c3ec263d7eec907bf1673f6902e382253e"
+      },
+      "codeBytes": [
+        15,
+        255
+      ],
+      "status": "pending",
+      "ecu": "7E9"
+    },
+    {
+      "category": "P",
+      "name": "P143C",
+      "location": "Powertrain",
+      "description": "",
+      "reference": {
+        "kind": "contextRequired"
+      },
+      "codeBytes": [
+        20,
+        60
+      ],
+      "status": "permanent",
+      "ecu": "7E8"
+    }
+  ],
+  "services": [
+    {
+      "service": "confirmed",
+      "outcome": "read",
+      "ecus": 2,
+      "detail": "",
+      "completedAtUnixMs": 1700000000000
+    },
+    {
+      "service": "pending",
+      "outcome": "read",
+      "ecus": 1,
+      "detail": "",
+      "completedAtUnixMs": 1700000000001
+    },
+    {
+      "service": "permanent",
+      "outcome": "read",
+      "ecus": 1,
+      "detail": "",
+      "completedAtUnixMs": 1700000000002
+    }
+  ]
+}

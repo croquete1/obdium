@@ -60,3 +60,19 @@ export function scanDriver(session) {
     },
   };
 }
+
+// Synthetic observations with explicit Rust contract values. No VIN or
+// actual catalogue text is needed to exercise the presentation boundary.
+export function reportCode(overrides = {}) {
+  return {
+    category: "P", name: "P0123", location: "Powertrain", description: "fixture",
+    reference: { kind: "english", revisionSha256: "a".repeat(64) },
+    status: "confirmed", ecu: "7E8", codeBytes: [1, 35], ...overrides,
+  };
+}
+
+export function reportServices() {
+  return ["confirmed", "pending", "permanent"].map((service, index) => ({
+    service, outcome: "read", ecus: 1, detail: "", completedAtUnixMs: 1700000000000 + index,
+  }));
+}

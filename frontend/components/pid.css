@@ -206,9 +206,10 @@
   color: #f7f3ff;
 }
 
-#view-dtcs .dtc-location {
+#view-dtcs .dtc-location,
+#view-dtcs .dtc-caption {
   font-size: 0.875rem;
-  color: #cdc7d4;
+  color: var(--color-text-secondary, #cdc7d4);
 }
 
 :where(#dtc-list, #readiness-tests-list) > .info-row {
@@ -237,7 +238,7 @@
     grid-template-columns: auto minmax(0, 1fr);
   }
 
-  .dtc-description,
+  .dtc-detail,
   .test-name {
     grid-column: 1 / -1;
   }
