@@ -418,6 +418,8 @@ On December 25, [reconciliation of 50 of 51 PRs](progress/2026-12-25-slint-integ
 
 Prioritise F01 and F22 while keeping Tauri operational. F14–F21 were not adopted: [#13](https://github.com/croquete1/obdium/pull/13) was merged with passive DBC decoding. The F23 plan was merged in [#162](https://github.com/croquete1/obdium/pull/162).
 
+**IN_PROGRESS** · F22.06/08/09 · [PR #490](https://github.com/croquete1/obdium/pull/490) strengthens the synthetic profile migration check: it verifies the shared Tauri/Slint identifier, rejects unexpected persistent files or directories under the configuration and data roots, requires consistent profile and native window result markers, and verifies that the negative-control profile is preserved. This does not prove migration of real user data or product installation/recovery; full CI and independent acceptance remain pending.
+
 | Scope | Gate |
 | --- | --- |
 | F22.01–03 | Architecture decision, isolated compilation and Rust core extraction with verified parity |

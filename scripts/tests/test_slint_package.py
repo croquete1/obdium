@@ -2,10 +2,12 @@
 import json
 from pathlib import Path
 import struct
+import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
 import unittest
+from unittest.mock import patch
 
 from scripts.ci import slint_package as package
 
@@ -105,6 +107,39 @@ class PackageTests(unittest.TestCase):
                 path.write_bytes(original)
                 profile.verify()
 
+    def test_profile_rejects_split_data_and_unexpected_persistent_files(self):
+        profile = package.UpgradeProfile.create(self.root)
+        env = profile.environment()
+        config = Path(env["XDG_CONFIG_HOME"])
+        data = Path(env["XDG_DATA_HOME"])
+        # Existing seeded files can remain byte-for-byte identical while a
+        # new build starts writing settings or recordings in a second root.
+        for parent, name in ((config / "obdium", "preferences.json.new"),
+                             (data / package.APP_IDENTIFIER, "requests-new.json")):
+            with self.subTest(name=name):
+                extra = parent / name
+                extra.write_bytes(b"fixture")
+                with self.assertRaises(ValueError):
+                    profile.verify()
+                extra.unlink()
+                profile.verify()
+        duplicate = data / "different-fixture-id"
+        duplicate.mkdir()
+        (duplicate / "requests.json").write_bytes(b"fixture")
+        with self.assertRaises(ValueError):
+            profile.verify()
+        (duplicate / "requests.json").unlink()
+        # Even an empty unexpected persistent directory shows path drift.
+        with self.assertRaises(ValueError):
+            profile.verify()
+        duplicate.rmdir()
+        profile.verify()
+        # Non-persistent cache is outside this read-only data inventory.
+        cache = Path(env["XDG_CACHE_HOME"])
+        cache.mkdir()
+        (cache / "cache-fixture").write_bytes(b"cache")
+        profile.verify()
+
     def test_profile_never_overwrites_an_existing_home_or_follows_a_replacement(self):
         profile = package.UpgradeProfile.create(self.root)
         with self.assertRaises(FileExistsError):
@@ -150,6 +185,80 @@ class PackageTests(unittest.TestCase):
                 package.verify_profile_result(result)
         package.verify_profile_result(b"Synthetic upgrade profile verified\r\n"
                                       b"Native window smoke passed\r\n")
+
+    def test_smoke_success_requires_both_markers_without_contradictory_stderr(self):
+        okay = b"Synthetic upgrade profile verified\n"
+        window = b"Native window smoke passed: synthetic fixture\n"
+        rejected = b"Synthetic upgrade profile verification failed\n"
+        for stdout, stderr in ((okay, b""), (window + okay, b""),
+                               (okay + window + window, b""),
+                               (okay + window, rejected), (okay + window, okay),
+                               (okay + window, window), (okay, window)):
+            with self.subTest(stdout=stdout, stderr=stderr), self.assertRaises(ValueError):
+                package.verify_profile_result(stdout, stderr)
+        package.verify_profile_result(okay + window, b"unrelated benign output\n")
+
+    def test_smoke_rejects_success_without_window_or_with_contradictory_output(self):
+        installed = package.portable(self.root, self.files)
+        profile = package.UpgradeProfile.create(self.root)
+        okay = b"Synthetic upgrade profile verified\n"
+        window = b"Native window smoke passed: synthetic fixture\n"
+        rejected = b"Synthetic upgrade profile verification failed\n"
+        for stdout, stderr in ((okay, b""), (window + okay, b""),
+                               (okay + window, rejected), (okay + window, okay)):
+            result = subprocess.CompletedProcess(args=[], returncode=0, stdout=stdout, stderr=stderr)
+            with self.subTest(stdout=stdout, stderr=stderr), patch.object(
+                    package.subprocess, "run", return_value=result) as run:
+                with self.assertRaises(ValueError):
+                    package.smoke(self.root, installed, self.files, profile)
+                run.assert_called_once()
+
+    def test_negative_smoke_preserves_invalid_profile_after_rejection(self):
+        installed = package.portable(self.root, self.files)
+        profile = package.UpgradeProfile.create(self.root)
+        def run(_command, *, cwd, **_kwargs):
+            if cwd != self.root.resolve():
+                path = cwd / "test home" / ".config" / "obdium" / "preferences.json"
+                path.write_bytes(b"unexpected mutation")
+                return subprocess.CompletedProcess(args=[], returncode=1, stdout=b"",
+                    stderr=b'Error: Custom { kind: Other, error: "Synthetic upgrade profile verification failed" }\n')
+            return subprocess.CompletedProcess(args=[], returncode=0,
+                stdout=b"Synthetic upgrade profile verified\nNative window smoke passed: synthetic fixture\n",
+                stderr=b"")
+        with patch.object(package.subprocess, "run", side_effect=run) as process:
+            with self.assertRaises(ValueError):
+                package.smoke(self.root, installed, self.files, profile, negative_control=True)
+            process.assert_called_once()
+        profile.verify()
+
+    def test_smoke_accepts_explicit_negative_then_positive_when_profiles_stay_unchanged(self):
+        installed = package.portable(self.root, self.files)
+        profile = package.UpgradeProfile.create(self.root)
+        def run(_command, *, cwd, **_kwargs):
+            if cwd != self.root.resolve():
+                config = cwd / "test home" / ".config" / "obdium"
+                self.assertEqual((config / "preferences.json").read_bytes(),
+                                 (config / "preferences.json.bak").read_bytes())
+                return subprocess.CompletedProcess(args=[], returncode=1, stdout=b"",
+                    stderr=b'Error: Custom { kind: Other, error: "Synthetic upgrade profile verification failed" }\n')
+            return subprocess.CompletedProcess(args=[], returncode=0,
+                stdout=b"Synthetic upgrade profile verified\nNative window smoke passed: synthetic fixture\n",
+                stderr=b"")
+        with patch.object(package.subprocess, "run", side_effect=run) as process:
+            package.smoke(self.root, installed, self.files, profile, negative_control=True)
+            self.assertEqual(process.call_count, 2)
+        profile.verify()
+
+    def test_negative_profile_requires_an_exact_rejection_not_a_substring(self):
+        message = b"Synthetic upgrade profile verification failed"
+        rust_error = b'Error: Custom { kind: Other, error: "' + message + b'" }\n'
+        package.verify_profile_rejection(1, b"", rust_error)
+        package.verify_profile_rejection(1, rust_error, b"")
+        for stdout, stderr in ((b"prefix " + message + b" suffix\n", b""),
+                               (rust_error, b"duplicate " + message),
+                               (rust_error, b"Native window smoke passed: unexpected\n")):
+            with self.subTest(stdout=stdout, stderr=stderr), self.assertRaises(ValueError):
+                package.verify_profile_rejection(1, stdout, stderr)
 
     def make_baseline(self):
         baseline = self.root / ".baseline"

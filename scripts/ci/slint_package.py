@@ -245,22 +245,57 @@ class UpgradeProfile:
                     or digest(path) != item.sha256):
                 raise ValueError(f"Upgrade changed user data: {path.name}")
 
+        # A read-only smoke must not silently start a second persistent
+        # profile. Compare the immediate children of each expected directory
+        # rather than recursing into unexpected paths (including links).
+        roots = {self.home / ".config", _profile_data(self.home)}
+        expected: dict[Path, set[str]] = {}
+        for item in self.files:
+            path = item.source
+            root = next((entry for entry in roots if path.is_relative_to(entry)), None)
+            if root is None:
+                raise ValueError("Unexpected persistent profile root")
+            while path != root:
+                expected.setdefault(path.parent, set()).add(path.name)
+                path = path.parent
+        for directory, children in expected.items():
+            if (not directory.is_dir() or directory.is_symlink()
+                    or directory.resolve(strict=True) != directory
+                    or {entry.name for entry in directory.iterdir()} != children):
+                raise ValueError("Unexpected persistent profile contents")
+
 
 PROFILE_VERIFIED = b"Synthetic upgrade profile verified"
 PROFILE_REJECTED = b"Synthetic upgrade profile verification failed"
+WINDOW_VERIFIED = b"Native window smoke passed"
+RUST_PROFILE_REJECTED = b'Error: Custom { kind: Other, error: "' + PROFILE_REJECTED + b'" }'
 
 
 def verify_profile_rejection(status: int, stdout: bytes, stderr: bytes) -> None:
-    # Ubuntu's xvfb-run merges the child's stderr into stdout. Keep the two
-    # captures separate when counting, so a split marker cannot pass.
-    markers = stdout.count(PROFILE_REJECTED) + stderr.count(PROFILE_REJECTED)
-    if status != 1 or markers != 1 or PROFILE_VERIFIED in stdout or PROFILE_VERIFIED in stderr:
+    # Rust's Result-returning main prints the wrapped io::Error. On Linux
+    # xvfb-run may merge stderr into stdout. Do not join partial lines.
+    lines = stdout.splitlines() + stderr.splitlines()
+    markers = sum(line in (PROFILE_REJECTED, RUST_PROFILE_REJECTED) for line in lines)
+    if (status != 1 or markers != 1
+            or stdout.count(PROFILE_REJECTED) + stderr.count(PROFILE_REJECTED) != 1
+            or any(marker in stream for marker in (PROFILE_VERIFIED, WINDOW_VERIFIED)
+                   for stream in (stdout, stderr))):
         raise ValueError(f"Unexpected negative profile result (status {status}, markers {markers})")
 
 
-def verify_profile_result(stdout: bytes) -> None:
-    if stdout.splitlines().count(PROFILE_VERIFIED) != 1 or PROFILE_REJECTED in stdout:
-        raise ValueError("Missing or ambiguous installed profile verification")
+def verify_profile_result(stdout: bytes, stderr: bytes = b"") -> None:
+    lines = stdout.splitlines()
+    window_positions = [
+        index for index, line in enumerate(lines)
+        if line == WINDOW_VERIFIED or (line.startswith(WINDOW_VERIFIED + b": ")
+                                       and len(line) > len(WINDOW_VERIFIED) + 2)
+    ]
+    if (lines.count(PROFILE_VERIFIED) != 1 or len(window_positions) != 1
+            or lines.index(PROFILE_VERIFIED) >= window_positions[0]
+            or stdout.count(PROFILE_VERIFIED) + stderr.count(PROFILE_VERIFIED) != 1
+            or stdout.count(WINDOW_VERIFIED) + stderr.count(WINDOW_VERIFIED) != 1
+            or PROFILE_REJECTED in stdout or PROFILE_REJECTED in stderr):
+        raise ValueError("Missing or ambiguous installed profile or native window verification")
 
 
 def smoke(work: Path, installed: Path, files: dict[str, PackageFile],
@@ -283,10 +318,16 @@ def smoke(work: Path, installed: Path, files: dict[str, PackageFile],
             invalid = UpgradeProfile.create(isolated)
             config = invalid.home / ".config/obdium"
             shutil.copyfile(config / "preferences.json", config / "preferences.json.bak")
+            # Freeze the intentional corruption before launch. A failed
+            # read-only verification must not rewrite this profile either.
+            invalid = UpgradeProfile(invalid.home, tuple(
+                PackageFile.capture(item.source) for item in invalid.files))
+            invalid.verify()
             failure = subprocess.run(command, cwd=invalid.launch_directory(isolated),
                                      env=invalid.environment(),
                                      capture_output=True, timeout=limit)
             verify_profile_rejection(failure.returncode, failure.stdout, failure.stderr)
+            invalid.verify()
         verify(installed, files)
         profile.verify()
     result = subprocess.run(command, cwd=work, env=profile.environment(),
@@ -297,7 +338,7 @@ def smoke(work: Path, installed: Path, files: dict[str, PackageFile],
         raise ValueError(
             f"Native window smoke exited {result.returncode}; captured output:\n{detail}"
         )
-    verify_profile_result(result.stdout)
+    verify_profile_result(result.stdout, result.stderr)
     verify(installed, files)
     profile.verify()
     print(f"Verified native launch, payload and user profile in {installed.name}")
