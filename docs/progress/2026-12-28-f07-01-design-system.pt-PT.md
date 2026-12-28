@@ -32,8 +32,9 @@ Esta revisão não troca a fonte: o CSS atual referencia Montserrat sem incluir 
 ## Evidência e gates
 
 - Capturas inline anteriores da UI própria Tauri/Slint foram inspecionadas; não foram guardadas como ficheiros, conforme a preferência do proprietário. A captura pós-alterações do Tauri abriu sem estilos no host estático local e não serve como evidência visual; não foi anexado screenshot ao PR.
-- Não foi executada compilação nativa: `C:` permanece abaixo do limiar de 25 GB livres. O binário pré-existente não corresponde a esta revisão.
+- Não foi executada compilação nativa: no início, `C:` tinha 21,9 GB livres, abaixo do limiar de 25 GB; no fecho foram observados 59,3 GB livres. Não foi feita limpeza de disco por esta tarefa e o aumento não foi atribuído a uma ação nossa. O binário pré-existente não corresponde a esta revisão.
 - Não foram executados testes. A verificação de compilação Slint, comportamento em 1024×768, fluxo de teclado e capturas da revisão atual ficam pendentes no PR draft.
+- No HEAD `f3d311a319cba2d86f5a8d6415aae8481faca57f`, o status remoto `ci-local/linux` está em FAILURE (`2/9 · Falhou: rules`) e `ci-local/windows` está PENDING. Nenhum tem URL de execução e a consulta de workflow runs não devolveu Actions; a causa do status Linux não foi diagnosticada, embora o verificador estrutural local tenha passado.
 - Sem validação física, transporte ou ECU: as alterações são exclusivamente de apresentação e não alteram comandos de diagnóstico.
 
 ## Próximos gates
