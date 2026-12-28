@@ -36,6 +36,16 @@ def cases():
             yield 3, appearance, language, *size, "open", 1.0, "catalogue-install"
 
 
+def monitor_cases():
+    # Keep the existing desktop matrix intact. The small screen stresses
+    # the open sidebar, the larger window shows the four-panel comparison.
+    for appearance, language, size, view in itertools.product(
+        (1, 2), ("en", "pt_PT"), SIZES, ("selection", "panels", "compare", "histogram")
+    ):
+        panels = "open" if size[0] <= 1024 else "closed"
+        yield 1, appearance, language, *size, panels, 1.0, f"monitor-{view}"
+
+
 def png_chunk(kind, data):
     return struct.pack(">I", len(data)) + kind + data + struct.pack(
         ">I", zlib.crc32(kind + data) & 0xFFFFFFFF
@@ -91,7 +101,9 @@ def capture_matrix(binary, directory):
     binary = binary.resolve(strict=True)
     directory.mkdir()
     manifest = []
-    for page, appearance, language, width, height, panels, scale, fixture in cases():
+    for page, appearance, language, width, height, panels, scale, fixture in itertools.chain(
+        cases(), monitor_cases()
+    ):
         theme = ("system", "light", "dark")[appearance]
         name = f"{PAGES[page - 1]}-{theme}-{language}-{width}x{height}-{panels}-{scale:g}-{fixture}"
         ppm = directory / f"{name}.ppm"

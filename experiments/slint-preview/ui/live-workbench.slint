@@ -1,0 +1,547 @@
+import { Button, CheckBox, ScrollView } from "std-widgets.slint";
+import { ComboBox } from "choice.slint";
+import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchAlert, WorkbenchChart } from "workbench-theme.slint";
+
+export enum WatchState { idle, running, paused, stopped, interrupted, sources-changed, failed, disconnected, no-data, timeout, rejected, negative, scale-unavailable, unsupported }
+export enum WatchAction { toggle, period, all, start, pause, resume, stop, reset, filter, previous, next, window, cursor, mode, isolate }
+export enum ReadingState { waiting, observed, missing, stale, historical, invalid }
+
+export struct WatchChoice {
+    code: string,
+    title: string,
+    pid: int,
+    selected: bool,
+    period: int,
+    sources: string,
+}
+
+export struct WatchTrace {
+    title: string,
+    code: string,
+    source: string,
+    status: ReadingState,
+    value: string,
+    unit: string,
+    age: string,
+    latency: string,
+    interval: int,
+    bin-width: string,
+    peak: int,
+    edges: [string],
+    count: int,
+    gaps: int,
+    span: string,
+    minimum: string,
+    mean: string,
+    maximum: string,
+    commands: string,
+    ticks: [string],
+    overlay: string,
+    cursor: string,
+    cursor-age: string,
+    bins: [int],
+}
+
+// The controller owns selections and results. The view requests actions,
+// never commands or a synthetic session identity.
+export global WatchPanel {
+    in-out property <WatchState> state;
+    in-out property <[WatchChoice]> choices;
+    in-out property <[WatchTrace]> traces;
+    in-out property <[string]> sources;
+    out property <string> all-sources: @tr("All ECUs");
+    out property <string> legacy: @tr("Legacy");
+    in-out property <int> filter;
+    in-out property <int> selected;
+    in-out property <bool> start-available;
+    in-out property <bool> busy;
+    in-out property <bool> pending;
+    in-out property <bool> synthetic;
+    in-out property <bool> has-run;
+    in-out property <int> page;
+    in-out property <int> pages;
+    in-out property <int> window-index: 2;
+    in-out property <int> cursor;
+    in-out property <int> max-cursor;
+    in-out property <int> mode;
+    in-out property <int> isolated;
+    in-out property <[string]> legend;
+    out property <string> all-lines: @tr("All traces");
+    in-out property <string> completed;
+    in-out property <string> span;
+    out property <bool> active: WatchPanel.state == WatchState.running || WatchPanel.state == WatchState.paused;
+    callback control(WatchAction, int, int);
+    pure callback number(string) -> string;
+    out property <string> notice:
+        WatchPanel.state == WatchState.no-data ? @tr("The adapter reported NO DATA. Monitoring stopped.")
+        : WatchPanel.state == WatchState.timeout ? @tr("The request timed out. Monitoring stopped.")
+        : WatchPanel.state == WatchState.negative ? @tr("The ECU returned a negative response. Monitoring stopped.")
+        : WatchPanel.state == WatchState.scale-unavailable ? @tr("The ECU scale could not be verified. Monitoring stopped.")
+        : WatchPanel.state == WatchState.unsupported ? @tr("No supported monitor parameters were reported.")
+        : WatchPanel.state == WatchState.failed ? @tr("Reading failed. Check the connection status before starting again.")
+        : WatchPanel.state == WatchState.disconnected ? @tr("Connection ended. The monitor has been cleared.")
+        : WatchPanel.state == WatchState.sources-changed ? @tr("Protocol, ECU or support changed. Probe again before starting.")
+        : WatchPanel.state == WatchState.interrupted ? @tr("Another operation stopped monitoring.")
+        : WatchPanel.state == WatchState.rejected ? @tr("Cannot start this selection. Check support or select fewer parameters.")
+        : WatchPanel.state == WatchState.paused ? @tr("Paused. A request already sent may finish.")
+        : WatchPanel.state == WatchState.stopped ? @tr("Stopped. A request already sent may finish.")
+        : WatchPanel.state == WatchState.running ? @tr("Monitoring")
+        : "";
+}
+
+component MetricLabel inherits Text {
+    color: WorkbenchTheme.foreground;
+    font-size: 13px;
+    wrap: word-wrap;
+    vertical-alignment: center;
+    accessible-role: text;
+    accessible-label: self.text;
+}
+
+component MetricsPlot inherits Rectangle {
+    in property <WatchTrace> trace;
+    in property <int> mode;
+    in property <int> cursor;
+    in property <bool> compact;
+    private property <string> current-value: root.trace.value == "" ? "—"
+        : WatchPanel.number(root.trace.value) + " " + root.trace.unit;
+    background: WorkbenchTheme.panel;
+    border-color: WorkbenchTheme.border;
+    border-width: 1px;
+    border-radius: 8px;
+    private property <string> label:
+        root.trace.status == ReadingState.missing ? @tr("No reply")
+        : root.trace.status == ReadingState.stale ? @tr("Stale")
+        : root.trace.status == ReadingState.historical ? @tr("Last reading")
+        : root.trace.status == ReadingState.invalid ? @tr("Invalid measurement")
+        : root.trace.status == ReadingState.waiting ? @tr("Waiting")
+        : @tr("Observed");
+    VerticalLayout {
+        padding: root.compact ? 8px : 12px;
+        spacing: root.compact ? 2px : 5px;
+        alignment: start;
+        HorizontalLayout {
+            spacing: 8px;
+            MetricLabel { text: root.trace.title; font-size: root.compact ? 14px : 16px; font-weight: 600; horizontal-stretch: 1; }
+            if !root.compact : MetricLabel { text: root.trace.code; color: WorkbenchTheme.accent; font-weight: 600; }
+            if root.compact : MetricLabel { text: root.current-value; font-size: 19px; font-weight: 700; }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            MetricLabel {
+                text: (root.compact ? root.trace.code + " · " : "") + root.trace.source
+                    + " · " + @tr("Target {} s", root.trace.interval);
+                horizontal-stretch: 1;
+            }
+            MetricLabel {
+                text: root.label + (root.trace.age == "" ? "" : " · " + root.trace.age + " s");
+                color: root.trace.status == ReadingState.observed ? WorkbenchTheme.observed : WorkbenchTheme.warning;
+                font-weight: 600;
+            }
+        }
+        if !root.compact : MetricLabel {
+            text: root.current-value;
+            font-size: 25px;
+            font-weight: 700;
+        }
+        if root.trace.count > 0 && root.mode == 0 : WorkbenchChart {
+            compact: true;
+            height: root.compact ? 90px : 148px;
+            positions: root.trace.count + root.trace.gaps;
+            cursor: root.cursor;
+            commands: root.trace.commands;
+            tick-top: WatchPanel.number(root.trace.ticks[0]);
+            tick-middle: WatchPanel.number(root.trace.ticks[1]);
+            tick-bottom: WatchPanel.number(root.trace.ticks[2]);
+        }
+        if root.trace.count > 0 && root.mode == 2 : Rectangle {
+            height: root.compact ? 90px : 144px;
+            background: WorkbenchTheme.plot;
+            border-radius: 4px;
+            HorizontalLayout {
+                padding: 8px;
+                spacing: 4px;
+                for count[i] in root.trace.bins : Rectangle {
+                    horizontal-stretch: 1;
+                    private property <string> low: WatchPanel.number(root.trace.edges[i]);
+                    private property <string> high: WatchPanel.number(root.trace.edges[i + 1]);
+                    bar := Rectangle {
+                        x: 0px;
+                        y: parent.height - self.height - 18px;
+                        width: parent.width;
+                        height: (parent.height - 37px) * count / max(1, root.trace.peak);
+                        background: WorkbenchTheme.accent;
+                    }
+                    Text {
+                        y: bar.y - 19px;
+                        text: count;
+                        accessible-role: text;
+                        accessible-label: @tr("{} to {} · {} samples", parent.low, parent.high, count) + " · " + root.trace.unit;
+                        width: parent.width;
+                        horizontal-alignment: center;
+                        color: WorkbenchTheme.foreground;
+                    }
+                    Text {
+                        y: parent.height - 17px;
+                        text: parent.low + (parent.low == parent.high ? "" : "–" + parent.high);
+                        font-size: 11px;
+                        width: parent.width;
+                        overflow: elide;
+                        horizontal-alignment: center;
+                        color: WorkbenchTheme.foreground;
+                    }
+                }
+            }
+        }
+        if root.trace.count > 0 : MetricLabel {
+            text: @tr("Min {} · Mean {} · Max {}", WatchPanel.number(root.trace.minimum),
+                WatchPanel.number(root.trace.mean), WatchPanel.number(root.trace.maximum)) + " " + root.trace.unit;
+            font-weight: 600;
+        }
+        if root.trace.count > 0 : MetricLabel {
+            text: @tr("Samples {} · Gaps {} · Span {} s", root.trace.count, root.trace.gaps, WatchPanel.number(root.trace.span))
+                + (root.compact && root.trace.latency != "" ? " · " + @tr("Last read took {} ms", root.trace.latency) : "");
+        }
+        if !root.compact && root.mode == 2 && root.trace.bin-width != "" : MetricLabel {
+            text: @tr("Interval width {}", WatchPanel.number(root.trace.bin-width)) + " " + root.trace.unit;
+        }
+        if !root.compact && root.trace.latency != "" : MetricLabel {
+            text: @tr("Last read took {} ms", root.trace.latency);
+        }
+        if root.cursor > 0 && root.trace.count > 0 : MetricLabel {
+            text: @tr("Cursor") + " · " + (root.trace.cursor == "" ? @tr("No sample")
+                : WatchPanel.number(root.trace.cursor) + " " + root.trace.unit + " · " + root.trace.cursor-age + " s");
+            color: WorkbenchTheme.accent;
+            font-weight: 600;
+        }
+    }
+}
+
+// Independent scales, shared elapsed time. Each trace also has its own
+// labelled legend and a line key so the chart is not the sole evidence.
+component Overlay inherits VerticalLayout {
+    spacing: 8px;
+    pure function ink(i: int) -> brush {
+        if i == 0 { return WorkbenchTheme.accent; }
+        if i == 1 { return WorkbenchTheme.warning; }
+        if i == 2 { return WorkbenchTheme.observed; }
+        if i == 3 { return WorkbenchTheme.error; }
+        return i == 4 ? WorkbenchTheme.chart-violet : WorkbenchTheme.chart-magenta;
+    }
+    MetricLabel {
+        text: @tr("Shared time, separate scales. Each line uses its own minimum and maximum.");
+    }
+    ComboBox {
+        preferred-height: WorkbenchTheme.control-height;
+        model: WatchPanel.legend;
+        current-index <=> WatchPanel.isolated;
+        accessible-label: @tr("Show a single trace");
+        selected(value) => { WatchPanel.control(WatchAction.isolate, self.current-index, 0); }
+    }
+    Rectangle {
+        height: 214px;
+        background: WorkbenchTheme.plot;
+        border-color: WorkbenchTheme.chart-grid;
+        border-width: 1px;
+        border-radius: 6px;
+        clip: true;
+        Path {
+            x: 8px;
+            y: 8px;
+            width: parent.width - 16px;
+            height: parent.height - 16px;
+            fit: fill;
+            viewbox-width: 100;
+            viewbox-height: 100;
+            commands: "M 0 5 L 100 5 M 0 50 L 100 50 M 0 95 L 100 95";
+            stroke: WorkbenchTheme.chart-grid;
+            stroke-width: 1px;
+            fill: transparent;
+        }
+        for trace[i] in WatchPanel.traces : Path {
+            x: 8px;
+            y: 8px;
+            width: parent.width - 16px;
+            height: parent.height - 16px;
+            fit: fill;
+            viewbox-width: 100;
+            viewbox-height: 100;
+            commands: WatchPanel.isolated == 0 || WatchPanel.isolated == i + 1 ? trace.overlay : "";
+            stroke: root.ink(i);
+            stroke-width: 2px;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+            fill: transparent;
+        }
+    }
+    HorizontalLayout {
+        MetricLabel { text: @tr("Oldest"); horizontal-stretch: 1; }
+        MetricLabel { text: WatchPanel.number(WatchPanel.span) + " s"; }
+        MetricLabel { text: @tr("Newest"); horizontal-alignment: right; horizontal-stretch: 1; }
+    }
+    for trace[i] in WatchPanel.traces : HorizontalLayout {
+        spacing: 8px;
+        Rectangle { width: 4px; background: root.ink(i); }
+        MetricLabel {
+            text: (i + 1) + " · " + trace.title + " · " + trace.source
+                + (WatchPanel.isolated == i + 1 ? " · " + @tr("Selected") : "");
+            horizontal-stretch: 1;
+            font-weight: 600;
+        }
+        MetricLabel {
+            text: trace.count == 0 ? @tr("No sample")
+                : @tr("Min {} · Max {}", WatchPanel.number(trace.minimum), WatchPanel.number(trace.maximum)) + " " + trace.unit;
+        }
+    }
+}
+
+component Selection inherits VerticalLayout {
+    spacing: 8px;
+    HorizontalLayout {
+        spacing: 8px;
+        MetricLabel {
+            text: @tr("Selected parameters · {}", WatchPanel.selected);
+            horizontal-stretch: 1;
+            font-weight: 600;
+        }
+        Button {
+            preferred-height: WorkbenchTheme.control-height;
+            text: WatchPanel.selected < WatchPanel.choices.length ? @tr("Select all") : @tr("Clear selection");
+            accessible-label: self.text;
+            clicked => { WatchPanel.control(WatchAction.all, 0, 0); }
+        }
+    }
+    for choice in WatchPanel.choices : Rectangle {
+        height: 68px;
+        border-color: choice.selected ? WorkbenchTheme.accent : WorkbenchTheme.border;
+        border-radius: 6px;
+        border-width: 1px;
+        background: WorkbenchTheme.panel;
+        HorizontalLayout {
+            padding: 8px;
+            spacing: 8px;
+            CheckBox {
+                text: choice.code;
+                checked <=> choice.selected;
+                accessible-label: choice.title + " · " + choice.code;
+                toggled => { WatchPanel.control(WatchAction.toggle, choice.pid, self.checked ? 1 : 0); }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                MetricLabel { text: choice.title; font-weight: 600; }
+                Text {
+                    text: choice.sources;
+                    color: WorkbenchTheme.foreground;
+                    overflow: elide;
+                    accessible-role: text;
+                    accessible-label: self.text;
+                }
+            }
+            ComboBox {
+                preferred-height: WorkbenchTheme.control-height;
+                width: 96px;
+                model: ["2 s", "5 s", "10 s", "30 s"];
+                enabled: choice.selected;
+                current-index <=> choice.period;
+                accessible-label: @tr("Target interval for {}", choice.title);
+                selected(value) => { WatchPanel.control(WatchAction.period, choice.pid, self.current-index); }
+            }
+        }
+    }
+}
+
+component TracePage inherits VerticalLayout {
+    spacing: 9px;
+    HorizontalLayout {
+        spacing: 6px;
+        ComboBox {
+            preferred-height: WorkbenchTheme.control-height;
+            model: WatchPanel.sources;
+            current-index <=> WatchPanel.filter;
+            accessible-label: @tr("Filter displayed ECUs");
+            selected(value) => { WatchPanel.control(WatchAction.filter, self.current-index, 0); }
+        }
+        ComboBox {
+            preferred-height: WorkbenchTheme.control-height;
+            model: [@tr("Panels"), @tr("Compare"), @tr("Histograms")];
+            current-index <=> WatchPanel.mode;
+            accessible-label: @tr("Chart layout");
+            selected(value) => { WatchPanel.control(WatchAction.mode, self.current-index, 0); }
+        }
+        ComboBox {
+            preferred-height: WorkbenchTheme.control-height;
+            model: [@tr("{} samples", 15), @tr("{} samples", 30), @tr("{} samples", 60)];
+            current-index <=> WatchPanel.window-index;
+            width: 128px;
+            accessible-label: @tr("Maximum samples per trace");
+            selected(value) => { WatchPanel.control(WatchAction.window, self.current-index, 0); }
+        }
+    }
+    if WatchPanel.mode == 0 : MetricLabel {
+        text: @tr("Read order · Latest valid samples per ECU. Missing replies break the line.");
+    }
+    if WatchPanel.mode == 2 : MetricLabel {
+        text: @tr("Counts in six equal intervals from minimum to maximum. Equal values use one bin.");
+    }
+    if WatchPanel.pages > 1 || WatchPanel.mode != 1 : HorizontalLayout {
+        spacing: 6px;
+        if WatchPanel.mode != 1 : Button {
+            preferred-height: WorkbenchTheme.control-height;
+            text: "−";
+            accessible-label: @tr("Move cursor back one position");
+            enabled: WatchPanel.cursor < WatchPanel.max-cursor;
+            clicked => { WatchPanel.control(WatchAction.cursor, 1, 0); }
+        }
+        if WatchPanel.mode != 1 : MetricLabel {
+            text: WatchPanel.cursor == 0 ? @tr("Latest") : @tr("Back {}", WatchPanel.cursor);
+        }
+        if WatchPanel.mode != 1 : Button {
+            preferred-height: WorkbenchTheme.control-height;
+            text: "+";
+            accessible-label: @tr("Move cursor towards the latest reading");
+            enabled: WatchPanel.cursor > 0;
+            clicked => { WatchPanel.control(WatchAction.cursor, -1, 0); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        if WatchPanel.pages > 1 : Button {
+            preferred-height: WorkbenchTheme.control-height;
+            text: "‹";
+            accessible-label: @tr("Previous traces");
+            enabled: WatchPanel.page > 0;
+            clicked => { WatchPanel.control(WatchAction.previous, 0, 0); }
+        }
+        if WatchPanel.pages > 1 : MetricLabel { text: (WatchPanel.page + 1) + " / " + WatchPanel.pages; }
+        if WatchPanel.pages > 1 : Button {
+            preferred-height: WorkbenchTheme.control-height;
+            text: "›";
+            accessible-label: @tr("Next traces");
+            enabled: WatchPanel.page + 1 < WatchPanel.pages;
+            clicked => { WatchPanel.control(WatchAction.next, 0, 0); }
+        }
+    }
+    if WatchPanel.mode == 1 : Overlay { }
+    if WatchPanel.mode != 1 : Rectangle {
+        private property <bool> wide: self.width >= 700px;
+        private property <bool> compact: self.width >= 880px && WatchPanel.traces.length > 1;
+        private property <length> row-height: self.compact
+            ? 218px
+            : (self.width < 430px ? 444px : 410px);
+        height: (self.wide ? (WatchPanel.traces.length > 2 ? 2 : 1) : WatchPanel.traces.length) * self.row-height;
+        for row[i] in WatchPanel.traces : MetricsPlot {
+            trace: row;
+            compact: parent.compact;
+            mode: WatchPanel.mode;
+            cursor: WatchPanel.cursor;
+            width: parent.wide ? (parent.width - 10px) / 2 : parent.width;
+            height: parent.row-height - 10px;
+            x: parent.wide && (i == 1 || i == 3) ? self.width + 10px : 0px;
+            y: (parent.wide ? (i > 1 ? 1 : 0) : i) * parent.row-height;
+        }
+    }
+}
+
+export component LiveWorkbench inherits VerticalLayout {
+    in property <bool> synthetic;
+    in property <bool> demo-available;
+    in property <bool> native-active;
+    in property <bool> probe-available;
+    callback back();
+    callback toggle-demo();
+    callback probe();
+    padding: 14px;
+    spacing: 8px;
+    forward-focus: back-button;
+    init => { back-button.focus(); }
+    HorizontalLayout {
+        spacing: 8px;
+        WorkbenchHeading { text: @tr("Live monitor"); horizontal-stretch: 1; }
+        back-button := Button {
+            preferred-height: WorkbenchTheme.control-height;
+            text: @tr("Single read");
+            accessible-label: self.text;
+            clicked => { root.back(); }
+        }
+    }
+    if root.synthetic || WatchPanel.synthetic : WorkbenchAlert {
+        text: @tr("SIMULATED · Offline samples only");
+        accessible-role: text;
+        accessible-label: self.text;
+    }
+    if WatchPanel.notice != "" : HorizontalLayout {
+        spacing: 8px;
+        MetricLabel {
+            text: WatchPanel.notice;
+            font-weight: 600;
+            color: WatchPanel.state == WatchState.running ? WorkbenchTheme.observed : WorkbenchTheme.warning;
+            accessible-live-region: polite;
+            horizontal-stretch: 1;
+        }
+        if WatchPanel.pending : MetricLabel { text: @tr("Request in progress"); }
+        if WatchPanel.has-run : MetricLabel { text: @tr("Completed reads {}", WatchPanel.completed); }
+    }
+    if WatchPanel.has-run || WatchPanel.choices.length > 0 : HorizontalLayout {
+        spacing: 8px;
+        // Keep the focused control alive as Start changes into Pause/Resume.
+        monitor-action := Button {
+            preferred-height: WorkbenchTheme.control-height;
+            text: WatchPanel.state == WatchState.running ? @tr("Pause monitoring")
+                : WatchPanel.state == WatchState.paused ? @tr("Resume monitoring")
+                : WatchPanel.has-run ? @tr("New selection")
+                : root.synthetic ? @tr("Start simulated monitoring") : @tr("Start read-only monitoring");
+            enabled: WatchPanel.has-run
+                ? (WatchPanel.state != WatchState.paused || !WatchPanel.busy)
+                : WatchPanel.start-available;
+            primary: WatchPanel.active || !WatchPanel.has-run;
+            accessible-label: self.text;
+            clicked => {
+                let action = WatchPanel.state == WatchState.running ? WatchAction.pause
+                    : WatchPanel.state == WatchState.paused ? WatchAction.resume
+                    : WatchPanel.has-run ? WatchAction.reset : WatchAction.start;
+                WatchPanel.control(action, 0, 0);
+            }
+        }
+        if WatchPanel.active : Button {
+            preferred-height: WorkbenchTheme.control-height;
+            text: @tr("Stop monitoring");
+            accessible-label: self.text;
+            clicked => {
+                WatchPanel.control(WatchAction.stop, 0, 0);
+                monitor-action.focus();
+            }
+        }
+    }
+    ScrollView {
+        vertical-stretch: 1;
+        WorkbenchColumn {
+            padding: 0px;
+            padding-right: 14px;
+            spacing: 8px;
+            if !WatchPanel.has-run && !root.native-active && !root.synthetic : MetricLabel {
+                text: @tr("Connect an adapter and probe for supported parameters, or explore the monitor offline.");
+            }
+            if !WatchPanel.active && !root.native-active : Button {
+                preferred-height: WorkbenchTheme.control-height;
+                text: root.synthetic ? @tr("End synthetic demo") : @tr("Start synthetic demo");
+                enabled: root.demo-available;
+                accessible-label: self.text;
+                clicked => { root.toggle-demo(); }
+            }
+            if !WatchPanel.has-run && root.native-active && !WatchPanel.busy : Button {
+                preferred-height: WorkbenchTheme.control-height;
+                text: @tr("Probe supported parameters");
+                enabled: root.probe-available;
+                accessible-label: self.text;
+                clicked => { root.probe(); }
+            }
+            if WatchPanel.busy && !WatchPanel.has-run : WorkbenchAlert {
+                text: @tr("Finish the current scan, export or custom monitor first.");
+            }
+            if !WatchPanel.has-run && WatchPanel.choices.length > 0 : MetricLabel {
+                text: root.synthetic ? @tr("Choose parameters and target intervals. This demo uses no adapter.")
+                    : @tr("Start allows repeated capability probes and selected reads, one transaction at a time. Intervals are targets. Leaving this view pauses monitoring.");
+            }
+            if !WatchPanel.has-run && WatchPanel.choices.length > 0 : Selection { }
+            if WatchPanel.has-run : TracePage { }
+        }
+    }
+}

@@ -1,7 +1,7 @@
 //! A replay window is owned by one ReplayWorker. Each PID advances independently.
 use super::{
     diagnostic_view::{
-        can_source, chart_slots, live_display_sample, preferred_live_unit, source_text,
+        can_source, chart_slots, live_display_sample_with_scale, preferred_live_unit, source_text,
     },
     recording::{recorded_number, replay_rows, MAX_FRAME_ROWS},
     RecordedHistory, RecordedTrend, ReplayRow,
@@ -28,9 +28,14 @@ struct Stream {
     truncated: bool,
 }
 
+struct RecordedSample {
+    value: Scalar,
+    verified_scale: bool,
+}
+
 struct Step {
     entry: usize,
-    measurements: BTreeMap<CanId, Scalar>,
+    measurements: BTreeMap<CanId, RecordedSample>,
     anonymous: bool,
 }
 
@@ -80,8 +85,16 @@ impl Step {
         if let RecordedLiveOutcome::Replies(replies) = read.outcome {
             for reply in replies {
                 let value = match reply.value {
-                    RecordedLiveValue::Measurement(value)
-                    | RecordedLiveValue::ConfiguredMeasurement { value, .. } => value,
+                    RecordedLiveValue::Measurement(value) => RecordedSample {
+                        value,
+                        verified_scale: false,
+                    },
+                    // replay_rows has already checked the configuration PID
+                    // for this response. Preserve the evidence through redraws.
+                    RecordedLiveValue::ConfiguredMeasurement { value, .. } => RecordedSample {
+                        value,
+                        verified_scale: true,
+                    },
                     RecordedLiveValue::Negative { .. } | RecordedLiveValue::ScaleRequired => {
                         continue;
                     }
@@ -135,9 +148,14 @@ impl Stream {
         let target = preferred_live_unit(self.pid, preferences);
         let mut series = BTreeMap::new();
         for (index, step) in self.steps.iter().enumerate() {
-            for (&source, value) in &step.measurements {
-                let Some(sample) = live_display_sample(self.pid, value.value, value.unit, target)
-                else {
+            for (&source, row) in &step.measurements {
+                let Some(sample) = live_display_sample_with_scale(
+                    self.pid,
+                    row.value.value,
+                    row.value.unit,
+                    target,
+                    row.verified_scale,
+                ) else {
                     window.conversion_failed = true;
                     continue;
                 };

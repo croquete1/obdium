@@ -179,3 +179,32 @@ fn replay_bounds_history_and_rejects_repeated_positions() {
     assert!(chart_slots([None, None].into_iter()).is_none());
     assert!(chart_slots([Some(5.0), Some(f32::NAN)].into_iter()).is_none());
 }
+
+#[test]
+fn configured_maf_retains_the_verified_scale_through_the_native_replay_chart() {
+    let file = TemporaryRecording::new(br#"[
+        {"request":"0100","request_type":"PIDCommand","response":"7E8 06 41 00 00 01 00 01\r","transaction_id":77},
+        {"request":"AT DPN","request_type":"ATCommand","response":"A6\r","transaction_id":77},
+        {"request":"0120","request_type":"PIDCommand","response":"7E8 06 41 20 00 00 00 01\r","transaction_id":77},
+        {"request":"0140","request_type":"PIDCommand","response":"7E8 06 41 40 00 01 00 00\r","transaction_id":77},
+        {"request":"AT DPN","request_type":"ATCommand","response":"A6\r","transaction_id":77},
+        {"request":"0150","request_type":"PIDCommand","response":"7E8 06 41 50 64 00 00 00\r","transaction_id":77},
+        {"request":"0110","request_type":"PIDCommand","response":"7E8 04 41 10 FF FF\r","transaction_id":77}
+    ]"#);
+    let mut core = OBD::new();
+    crate::recording::start_replay(&mut core, &file.0).unwrap();
+    let mut history = History::default();
+    let pid = LivePid::MassAirFlow;
+    let rows = history
+        .receive(pid, core.next_ordered_configured_live_read(pid))
+        .unwrap();
+    assert_eq!(rows[0].kind, ReplayKind::ConfiguredMeasurement);
+    assert_eq!(rows[0].sample.value, "1000");
+    let display = history.display(pid, UnitPreferences::default());
+    assert!(!display.conversion_failed);
+    let chart = display.charts.row_data(0).expect("verified MAF trend");
+    assert_eq!(chart.source, "CAN 7E8");
+    assert_eq!(chart.latest_entry, "7");
+    assert_eq!(chart.latest, "1000");
+    assert_eq!(chart.unit, "g/s");
+}

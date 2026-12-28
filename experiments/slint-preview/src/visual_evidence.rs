@@ -753,6 +753,10 @@ pub(super) fn run(
             fixture.as_str(),
             "default"
                 | "chart"
+                | "monitor-selection"
+                | "monitor-panels"
+                | "monitor-compare"
+                | "monitor-histogram"
                 | "recorded-chart"
                 | "frame"
                 | "capture-consent"
@@ -766,7 +770,7 @@ pub(super) fn run(
             && (page != 3 || panels != "open"))
         || (fixture.starts_with("capture-") && (page != 6 || panels != "open"))
         || (fixture == "imported" && (page != 6 || panels != "open"))
-        || (fixture == "chart" && page != 1)
+        || ((fixture == "chart" || fixture.starts_with("monitor-")) && page != 1)
         || (fixture == "frame" && (page != 2 || panels != "closed"))
         || (fixture == "recorded-chart" && (page != 5 || panels != "closed"))
         || args.next().is_some()
@@ -783,7 +787,9 @@ pub(super) fn run(
     let open = panels == "open";
     let chart_fixture = matches!(fixture.as_str(), "chart" | "recorded-chart");
     ui.invoke_prepare_visual_evidence(page, appearance, open, open, chart_fixture);
-    // Show an explicitly identified synthetic sample only on the demo page.
+    if fixture.starts_with("monitor-") {
+        super::live_workbench::visual_fixture(&ui, &fixture)?;
+    }
     if page == 4 {
         ui.set_demo_status_key(super::UiStatus::None);
         ui.set_demo_active(true);

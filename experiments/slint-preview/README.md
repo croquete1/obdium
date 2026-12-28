@@ -12,7 +12,7 @@ From this directory:
 
     cargo fmt --all -- --check
     cargo clippy --locked --all-targets -- -D warnings
-    cargo test --locked
+    cargo test --locked --features test-support
     cargo build --release --locked
     cargo run --locked
 
@@ -89,6 +89,51 @@ its reported model and version once. The result is a bounded, recognized banner,
 with the time since it was observed. It does not authenticate the firmware or
 establish vehicle communication. The previous probe expires. Run **0100** again
 before requesting vehicle data. The console never sends arbitrary input.
+
+## Standard live monitor
+
+Open **Live data** with Ctrl+1 and choose **Live monitor**. For a first
+look without an adapter, select **Start synthetic demo**, then **Start
+simulated monitoring**. The six demo parameters include a second ECU for
+speed, deliberate gaps and real zero values. Ending the demo clears its
+local monitor. The simulation makes no adapter requests.
+
+For an authorized read-only session, connect explicitly and use **Probe
+supported parameters**. Select one or more reported parameters and a target
+interval of 2, 5, 10 or 30 seconds for each. Only **Start read-only
+monitoring** authorizes repeated requests. The default live selection is
+empty. MAP and MAF require a fresh, verified scale per ECU on each read.
+The user-initiated probe and reads use the same one-shot diagnostic paths
+as manual requests. They can replace the last manual results. If you have
+enabled session recording, its normal consent and storage limits apply.
+
+- **Panels** shows up to four series at once. The horizontal axis follows
+  reading order, with breaks for missing replies and pauses. The cursor
+  counts positions from the newest end of each trace. Times are ages at
+  the host, based on the observation timestamp.
+- **Compare** aligns up to six traces on one elapsed time axis. Each line
+  spans its own minimum to maximum. Select a named trace to isolate it.
+  The ECU filter changes only the display.
+- **Histograms** groups valid observations into six equal intervals.
+  The last interval includes the maximum. A constant series uses one bin.
+  The sample window selects the latest 15, 30 or 60 valid observations
+  per series without changing the source measurements.
+- Pausing or leaving the page suspends further requests. Resume explicitly.
+  Stop ends the run. A request already in flight can finish on the worker
+  but its result will not be added to the paused or stopped monitor.
+  Use **New selection** and probe again if required to begin a new run.
+
+The session worker runs at most one transaction at a time. Probes and
+measurements have at least one second between dispatches. A transaction
+can include multiple requests. Slow responses and other selected readings
+can extend the effective interval. The monitor never queues missed cycles.
+A read failure ends monitoring without a retry. Disconnecting or detecting
+a different protocol or set of ECUs retires the old history. A matching
+address alone cannot establish that the source vehicle is unchanged.
+
+This is a temporary monitor, limited to 128 ECU/parameter series and 60
+observations per series. It is separate from the custom PID monitor.
+A scan, export or active custom monitor blocks starting another monitor.
 
 ## Individual Mode 01 readings on all nine protocol selections
 
@@ -435,7 +480,7 @@ remain open. No adapter or vehicle is needed.
 
 ## 2026-12-01 — Bounded live trend candidate
 
-The Slint preview now retains up to 60 successful samples per ECU/PID series and at most 128 series. It renders a separate vector line plot for each ECU, with an ECU-local vertical scale, oldest-to-newest sample order, unit, count, minimum, maximum, latest value and monotonic age. The same values remain available as text. Only finite values with the PID's expected unit enter history. History is session-local and memory-only; successful explicit reads append bounded, age-stamped ECU series across fresh capability re-probes within the same adapter connection. It clears on a new connection, disconnect or failure. Building a trend requires repeated user-triggered reads; the UI schedules no polling or retries. No new dependency or lockfile change.
+The Slint preview now retains up to 60 successful samples per ECU/PID series and at most 128 series. It renders a separate vector line plot for each ECU, with an ECU-local vertical scale, oldest-to-newest sample order, unit, count, minimum, maximum, latest value and monotonic age. The same values remain available as text. Only finite values with the PID's expected unit enter history. History is session-local and memory-only; successful explicit reads append bounded, age-stamped ECU series across fresh capability re-probes within the same adapter connection. It clears on a new connection, disconnect or failure. This baseline used individual requests. The [standard live monitor](#standard-live-monitor) now also supports explicitly started series. No new dependency or lockfile change.
 
 Windows local verification for vector rendering: Slint preview tests (36), strict preview Clippy, preview formatting, locked release build and offline window smoke passed. The core (257 unit + 2 headless) and legacy bridge (7) evidence is unchanged from the parent candidate; this follow-up changes only preview presentation and documentation. The smoke used only the disconnected worker and synthetic demo; no physical adapter or vehicle was used. Fresh hosted exact-head checks, screen-reader validation, remaining feature parity, data migration/restore and cutover acceptance are pending.
 

@@ -25,6 +25,8 @@ export global WorkbenchTheme {
     out property <brush> warning: known-scheme ? (dark ? #F2BF75 : #87551D) : Palette.foreground;
     out property <brush> error: known-scheme ? (dark ? #F2A5A4 : #A43838) : Palette.foreground;
     out property <brush> plot: known-scheme ? (dark ? #161D21 : #FFFFFF) : Palette.background;
+    out property <brush> chart-violet: known-scheme ? (dark ? #b7adff : #5145ac) : Palette.foreground;
+    out property <brush> chart-magenta: known-scheme ? (dark ? #f1a2e8 : #92237f) : Palette.foreground;
     // Data guides need stronger contrast than decorative panel separators.
     out property <brush> chart-grid: known-scheme ? (dark ? #61747D : #82939B) : Palette.foreground;
 }
@@ -149,6 +151,8 @@ export component WorkbenchChart inherits Rectangle {
     in property <bool> compact: false;
     in property <string> commands;
     in property <string> tick-top;
+    in property <int> positions;
+    in property <int> cursor;
     in property <string> tick-middle;
     in property <string> tick-bottom;
     // Labels and paths share the same 8px vertical inset and normalized y coordinates.
@@ -223,5 +227,13 @@ export component WorkbenchChart inherits Rectangle {
         stroke-line-cap: round;
         stroke-line-join: round;
         fill: transparent;
+    }
+    if root.cursor > 0 && root.cursor < root.positions : Rectangle {
+        width: 2px;
+        height: parent.height - 16px;
+        x: root.tick-gutter + (parent.width - root.tick-gutter - 8px)
+            * (0.98 - 0.96 * root.cursor / max(1, root.positions - 1)) - 1px;
+        y: 8px;
+        background: WorkbenchTheme.warning;
     }
 }

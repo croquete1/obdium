@@ -3,6 +3,9 @@ import { ChoiceLookup, ComboBox } from "choice.slint";
 export { ChoiceLookup }
 import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard, WorkbenchAlert, WorkbenchEmptyState, WorkbenchFormField, WorkbenchNavigation, WorkbenchToolbar, WorkbenchChart, WorkbenchShortcutScope } from "workbench-theme.slint";
 
+import { LiveWorkbench, WatchPanel, WatchAction, WatchChoice, WatchState, WatchTrace, ReadingState } from "live-workbench.slint";
+export { WatchPanel, WatchAction, WatchChoice, WatchState, WatchTrace, ReadingState }
+
 import { CaptureAction, CapturePhase, SessionRecording } from "session-recording.slint";
 export { CaptureAction, CapturePhase }
 import { DtcReferenceNotes } from "dtc-reference-notes.slint";
@@ -997,7 +1000,7 @@ export component PreviewWindow inherits Window {
     in-out property <bool> identify-after-connect: false;
     out property <string> vehicle-access-note: (root.identify-after-connect
         ? @tr("Vehicle identification starts automatically after connecting.")
-        : @tr("After connecting, start vehicle identification manually.")) + " " + @tr("Vehicle access requires a connection. No continuous polling, automatic retries or ECU writes. Installing the local catalogue requires confirmation.");
+        : @tr("After connecting, start vehicle identification manually.")) + " " + @tr("Repeated reads require an explicit start. No automatic retries or ECU writes. Installing the local catalogue requires confirmation.");
     in property <ForgetStatus> forget-status: ForgetStatus.none;
     out property <string> capability-cache-status: root.forget-status == ForgetStatus.forgotten
         ? @tr("Remembered capabilities were forgotten")
@@ -1082,6 +1085,13 @@ export component PreviewWindow inherits Window {
     out property <string> manifold-absolute-pressure-label: @tr("Intake manifold absolute pressure");
     out property <string> mass-air-flow-label: @tr("Mass air flow");
     out property <string> throttle-position-label: @tr("Throttle position");
+    in-out property <bool> monitor-open: false;
+    out property <bool> monitor-visible: root.monitor-open && root.workbench-page == 1;
+    changed monitor-visible => {
+        if (!self.monitor-visible && WatchPanel.state == WatchState.running) {
+            WatchPanel.control(WatchAction.pause, 0, 0);
+        }
+    }
     in property <[string]> live-names;
     in-out property <int> live-index: 0;
     in-out property <string> live-code;
@@ -3052,8 +3062,29 @@ export component PreviewWindow inherits Window {
                 accessible-role: main;
                 accessible-label: @tr("Main content");
                 accessible-id: "workbench-main";
-                live-scroll := ScrollView {
+                live-page := Rectangle {
                     visible: root.workbench-page == 1;
+                    width: parent.width;
+                    height: parent.height;
+                    if root.monitor-visible : LiveWorkbench {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        height: parent.height;
+                        synthetic: root.demo-active;
+                        native-active: root.native-active;
+                        demo-available: root.demo-available;
+                        probe-available: root.probe-available;
+                        toggle-demo => { root.toggle-demo(); }
+                        probe => { root.probe-adapter(); }
+                        back => {
+                            root.monitor-open = false;
+                            monitor-link.focus();
+                        }
+                    }
+                }
+                live-scroll := ScrollView {
+                    visible: live-page.visible && !root.monitor-open;
                     x: 0px;
                     y: 0px;
                     width: parent.width;
@@ -3068,6 +3099,14 @@ export component PreviewWindow inherits Window {
                             color: WorkbenchTheme.foreground;
                             wrap: word-wrap;
                         }
+                        monitor-link := Button {
+                            preferred-height: WorkbenchTheme.control-height;
+                            text: @tr("Live monitor");
+                            enabled: root.workbench-page == 1 && !root.monitor-open;
+                            accessible-label: self.text;
+                            accessible-id: "open-live-monitor";
+                            clicked => { root.monitor-open = true; }
+                        }
                         VerticalLayout {
                             alignment: start;
                             padding: 0px;
@@ -3076,7 +3115,7 @@ export component PreviewWindow inherits Window {
                                 preferred-height: WorkbenchTheme.control-height;
                                 model: root.live-names;
                                 current-index <=> root.live-index;
-                                enabled: (root.workbench-page == 1) && (root.live-selection-available);
+                                enabled: root.workbench-page == 1 && !root.monitor-open && root.live-selection-available;
                                 accessible-role: combobox;
                                 accessible-label: @tr("Live parameter");
                                 selected(value) => {
@@ -3088,7 +3127,7 @@ export component PreviewWindow inherits Window {
                                 label: @tr("Select by Mode 01 code (e.g. 010C)");
                                 LineEdit {
                                     preferred-height: WorkbenchTheme.control-height;
-                                    enabled: root.workbench-page == 1 && root.live-selection-available;
+                                    enabled: root.workbench-page == 1 && !root.monitor-open && root.live-selection-available;
                                     text <=> root.live-code;
                                     accessible-role: text-input;
                                     accessible-label: @tr("Select by Mode 01 code (e.g. 010C)");
@@ -3105,7 +3144,7 @@ export component PreviewWindow inherits Window {
                                 preferred-height: WorkbenchTheme.control-height;
                                 text: @tr("Read selected live value once");
                                 primary: true;
-                                enabled: (root.workbench-page == 1) && (root.live-read-available && root.live-index > 0);
+                                enabled: root.workbench-page == 1 && !root.monitor-open && root.live-read-available && root.live-index > 0;
                                 accessible-role: button;
                                 accessible-label: self.text;
                                 clicked => { root.read-live(root.live-index); }

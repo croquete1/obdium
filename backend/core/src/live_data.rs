@@ -46,6 +46,20 @@ impl LivePid {
         }
     }
 
+    /// Unit of a validated, unconverted observation from this PID.
+    pub fn canonical_unit(self) -> Unit {
+        match self {
+            Self::EngineLoad => Unit::Percent,
+            Self::CoolantTemperature => Unit::Celsius,
+            Self::ManifoldAbsolutePressure => Unit::KiloPascal,
+            Self::EngineSpeed => Unit::RPM,
+            Self::VehicleSpeed => Unit::KilometersPerHour,
+            Self::IntakeAirTemperature => Unit::Celsius,
+            Self::MassAirFlow => Unit::GramsPerSecond,
+            Self::ThrottlePosition => Unit::Percent,
+        }
+    }
+
     /// Service-independent identifier for matching and display. This does not authorize a read.
     pub fn number(self) -> u8 {
         match self {
@@ -83,8 +97,8 @@ impl LivePid {
         }
     }
 
-    /// MAP and MAF require same-session, per-ECU configuration evidence that
-    /// the current native read path does not yet collect.
+    /// MAP and MAF require same-session, per-ECU configuration evidence.
+    /// A reported support bit alone does not establish a scale.
     pub fn requires_verified_ecu_scale(self) -> bool {
         matches!(self, Self::ManifoldAbsolutePressure | Self::MassAirFlow)
     }
@@ -145,6 +159,46 @@ pub struct ConfiguredLiveRead {
 }
 
 impl ConfiguredLiveRead {
+    /// Fixed synthetic outcomes shared by core and native presentation tests.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn test_fixture(pid: LivePid) -> Option<Self> {
+        let source = EcuSource::Can11(0x7E8);
+        let (value, unit, configuration_pid, configuration, payload) = match pid {
+            LivePid::ManifoldAbsolutePressure => (
+                100.0,
+                Unit::KiloPascal,
+                0x4F,
+                [0, 0, 0, 10],
+                vec![0x41, 0x0B, 255],
+            ),
+            LivePid::MassAirFlow => (
+                10.0,
+                Unit::GramsPerSecond,
+                0x50,
+                [10, 0, 0, 0],
+                vec![0x41, 0x10, 0x19, 0x9A],
+            ),
+            _ => return None,
+        };
+        Some(Self::new(
+            LiveRead {
+                pid,
+                readings: vec![EcuLiveReading {
+                    source,
+                    value: Scalar::new(value, unit, None),
+                    payload,
+                }],
+                missing_sources: Vec::new(),
+            },
+            vec![LiveScaleEvidence {
+                source,
+                configuration_pid,
+                evidence: LiveScaleEvidenceKind::ExplicitConfiguration(configuration),
+            }],
+        ))
+    }
+
     pub(crate) fn new(read: LiveRead, evidence: Vec<LiveScaleEvidence>) -> Self {
         Self { read, evidence }
     }

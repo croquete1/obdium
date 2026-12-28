@@ -341,6 +341,7 @@ No dependencies. Defects 008, 011–013, 017, 026 and 029.
 ### F08 — Monitoring, recordings and analysis (P1, F03/F07)
 
 - [ ] F08.01 Live charts targeting at least six overlaid series and four independent panels. Per-ECU selection, units, axes, zoom, pause and cursors.
+  - **IN_PROGRESS** · [#509](https://github.com/croquete1/obdium/issues/509) · [PR #510](https://github.com/croquete1/obdium/pull/510) · [ee6cabbd](https://github.com/croquete1/obdium/commit/ee6cabbd5ef9c78e400bcde2c7fed0446abeb494) · The [Slint monitor](progress/2026-12-28-slint-live-monitor.en.md) tracks readings per ECU with configurable intervals, four panels, six overlaid series, a cursor, pause and histograms. It preserves verified MAP/MAF scales in charts and replay. Tests cover 8,000 virtual transactions and the Windows UI. Adapter measurements, an extended memory soak and platform acceptance remain open.
 - [ ] F08.02 Histograms, minimum, mean, maximum and optional percentiles. Exclude invalid samples and make timestamps and intervals clear.
 - [ ] F08.03 Per-sensor rates, display downsampling without altering raw data, bounded buffers and long sessions. Measure polling and latency per adapter.
 - [ ] F08.04 Persistent batched append-only/SQLite logs with timestamps, quality, crash recovery, quotas and rotation. Import legacy requests.json without destroying originals.
