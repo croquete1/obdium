@@ -460,6 +460,7 @@ export function btnHoldToActivate(
   }
 
   button.addEventListener("mousedown", () => {
+    if (isActive) return;
     progress = 0;
     isActive = true;
     fillElement.style.transition = "none";
@@ -471,7 +472,6 @@ export function btnHoldToActivate(
       progress += step;
       fillElement.style.width = Math.min(progress, 100) + "%";
       if (progress >= 100) {
-        clearInterval(interval);
         resetButtonFill();
         onActivate();
       }

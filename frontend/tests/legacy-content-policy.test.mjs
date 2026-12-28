@@ -234,3 +234,35 @@ test("terminal preserves literal text and line breaks without rebuilding history
     ["T <b>RPM</b>", "br", "T A", "br", "B", "br", "C", "br", "", "br"]);
   assert.equal(terminalOutput.scrollTop, 34);
 });
+
+test("repeated presses share one timer and release cancels the hold", () => {
+  const start = features.indexOf("export function btnHoldToActivate(");
+  const end = features.indexOf("export function addCustomPIDRow", start);
+  assert.ok(start >= 0 && end > start);
+  const timers = new Set();
+  const events = {};
+  const hold = runInNewContext(features.slice(start, end).replace("export ", "") +
+    "\nbtnHoldToActivate", {
+    setInterval(fn) { timers.add(fn); return fn; },
+    clearInterval(fn) { timers.delete(fn); },
+  });
+  const button = { addEventListener(name, fn) { events[name] = fn; } };
+  let activations = 0;
+  hold(button, { style: {} }, () => activations++, { holdTime: 20 });
+  events.mousedown();
+  events.mousedown();
+  assert.equal(timers.size, 1);
+  const tick = () => [...timers].forEach(fn => fn());
+  tick();
+  assert.equal(activations, 0);
+  events.mouseup();
+  assert.equal(timers.size, 0);
+  events.mousedown();
+  tick();
+  tick();
+  assert.equal(activations, 1);
+  assert.equal(timers.size, 0);
+  events.mousedown();
+  events.mouseleave();
+  assert.equal(timers.size, 0);
+});
