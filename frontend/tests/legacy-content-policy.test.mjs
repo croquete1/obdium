@@ -266,3 +266,27 @@ test("repeated presses share one timer and release cancels the hold", () => {
   events.mouseleave();
   assert.equal(timers.size, 0);
 });
+
+test("rapid PID toggles use one listener and ignore nested transitions", () => {
+  const start = features.indexOf("export function listenExpandPID");
+  const end = features.indexOf("export function btnHoldToActivate", start);
+  assert.ok(start >= 0 && end > start);
+  const listeners = [];
+  let click;
+  const classes = new Set();
+  const row = {
+    classList: { contains: k => classes.has(k), add: k => classes.add(k), remove: k => classes.delete(k) },
+    querySelector: () => null,
+    addEventListener: (_, fn) => { click = fn; }
+  };
+  const details = { style: {}, scrollHeight: 40, addEventListener: (_, fn) => listeners.push(fn) };
+  const bind = runInNewContext(features.slice(start, end).replace("export ", "") +
+    "\nlistenExpandPID", { requestAnimationFrame: fn => fn() });
+  bind({ querySelector: selector => selector === ".info-row" ? row : details });
+  for (let i = 0; i < 20; i++) click();
+  assert.equal(listeners.length, 1);
+  listeners[0]({ target: row, propertyName: "height" });
+  assert.equal(details.style.display, "block");
+  listeners[0]({ target: details, propertyName: "height" });
+  assert.equal(details.style.display, "none");
+});

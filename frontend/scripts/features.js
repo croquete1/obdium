@@ -401,9 +401,15 @@ export function addNotification(title, desc) {
 }
 
 export function listenExpandPID(pidGroup) {
-  // Add expand/collapse event listener
+  // Keep one completion listener per panel, including interrupted transitions.
   const row = pidGroup.querySelector(".info-row");
   const details = pidGroup.querySelector(".pid-details");
+
+  details.addEventListener("transitionend", (event) => {
+    if (event.target !== details || event.propertyName !== "height") return;
+    if (row.classList.contains("expanded")) details.style.height = "auto";
+    else details.style.display = "none";
+  });
 
   row.addEventListener("click", () => {
     const expanded = row.classList.contains("expanded");
@@ -425,17 +431,6 @@ export function listenExpandPID(pidGroup) {
       });
       row.classList.add("expanded");
     }
-
-    details.addEventListener("transitionend", function handler(e) {
-      if (e.propertyName === "height") {
-        if (!row.classList.contains("expanded")) {
-          details.style.display = "none";
-        } else {
-          details.style.height = "auto";
-        }
-        details.removeEventListener("transitionend", handler);
-      }
-    });
   });
 }
 
