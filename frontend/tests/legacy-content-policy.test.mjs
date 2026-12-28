@@ -207,3 +207,30 @@ test("graph requests fail closed without the library; cleanup still runs", async
   await context.track("chart1", "RPM", "rpm");
   assert.equal(graphSelections.size, 0);
 });
+
+test("terminal preserves literal text and line breaks without rebuilding history", () => {
+  const start = features.indexOf("export function appendTerminalOutput");
+  const end = features.indexOf("export function removeNotification", start);
+  assert.ok(start >= 0 && end > start);
+  const output = [];
+  let fragments = 0;
+  const terminalOutput = {
+    scrollHeight: 34,
+    append(...items) { output.push(...(items[0]?.parts ?? items)); }
+  };
+  const document = {
+    createElement: tag => ({ tag }),
+    createDocumentFragment() {
+      fragments++;
+      return { parts: [], append(...items) { this.parts.push(...items); } };
+    }
+  };
+  const append = runInNewContext(features.slice(start, end).replace("export ", "") +
+    "\nappendTerminalOutput", { document, terminalOutput, terminalTimestamp: () => "T" });
+  append("<b>RPM</b>");
+  assert.equal(fragments, 0);
+  append("A\r\nB\rC\n");
+  assert.deepEqual(output.map(part => part.tag ?? part),
+    ["T <b>RPM</b>", "br", "T A", "br", "B", "br", "C", "br", "", "br"]);
+  assert.equal(terminalOutput.scrollTop, 34);
+});
