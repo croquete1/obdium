@@ -20,7 +20,12 @@ export async function exportDtcs(autoSave) {
     return;
   }
 
-  const rows = Array.from(dtcList.childNodes).filter((row) => row.nodeType === 1);
+  const rows = [];
+  const children = dtcList.childNodes;
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
+    if (child.nodeType === 1) rows.push(child);
+  }
   const isCurrent = () => {
     if (!window.connected) return false;
     const nodes = dtcList.childNodes;
