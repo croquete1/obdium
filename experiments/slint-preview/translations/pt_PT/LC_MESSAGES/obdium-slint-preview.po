@@ -3673,3 +3673,6 @@ msgstr "Duração da sondagem de capacidades: indisponível"
 
 msgid "The reported protocol was correlated with ECU PID 00. Probe duration is not a measured CAN bus rate."
 msgstr "O protocolo reportado foi correlacionado com o PID 00 da ECU. A duração da sondagem não mede a velocidade do barramento CAN."
+
+msgid "Protocol correlation is not confirmed. Probe duration is not a measured CAN bus rate."
+msgstr "A correlação do protocolo não está confirmada. A duração da sondagem não mede a velocidade do barramento CAN."

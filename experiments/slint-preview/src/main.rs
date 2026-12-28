@@ -2643,6 +2643,84 @@ fn verify_bundled_dtc_translations(ui: &PreviewWindow) -> Result<(), io::Error> 
     Ok(())
 }
 
+fn verify_bundled_protocol_translations(ui: &PreviewWindow) -> Result<(), io::Error> {
+    // Synthetic UI properties only: no diagnostic request is issued by this smoke.
+    let cases = [
+        (-1, "", false, false, "", false),
+        (6, "", false, true, "812.345", false),
+        (-1, "CAN 7E8", false, true, "812.345", false),
+        (0, "CAN 7E8", false, true, "812.345", false),
+        (10, "CAN 7E8", false, true, "812.345", false),
+        (6, "CAN 7E8", true, true, "812.345", false),
+        (6, "CAN 7E8", false, true, "812.345", true),
+        (6, "CAN 7E8", false, true, "", true),
+    ];
+    for (language, unconfirmed_note, confirmed_note, unknown_report, pending_report,
+        no_sources, pending_sources, unavailable_duration, measuring_duration, confirmed_suffix,
+        confirmed_sources, measured_duration) in [
+        (
+            UiLanguage::English,
+            "Protocol correlation is not confirmed. Probe duration is not a measured CAN bus rate.",
+            "The reported protocol was correlated with ECU PID 00. Probe duration is not a measured CAN bus rate.",
+            "Adapter report (AT DPN): no validated result in this session",
+            "Adapter report (AT DPN): probe in progress",
+            "ECU sources: none confirmed in this session",
+            "ECU sources: probe in progress",
+            "Capability probe duration: unavailable",
+            "Capability probe duration: measuring",
+            "matched to ECU response",
+            "ECU sources confirmed: CAN 7E8",
+            "Capability probe duration: 812.345 ms",
+        ),
+        (
+            UiLanguage::PortuguesePortugal,
+            "A correlação do protocolo não está confirmada. A duração da sondagem não mede a velocidade do barramento CAN.",
+            "O protocolo reportado foi correlacionado com o PID 00 da ECU. A duração da sondagem não mede a velocidade do barramento CAN.",
+            "Protocolo reportado pelo adaptador (AT DPN): sem resultado validado nesta sessão",
+            "Protocolo reportado pelo adaptador (AT DPN): sondagem em curso",
+            "Origens ECU: nenhuma confirmada nesta sessão",
+            "Origens ECU: sondagem em curso",
+            "Duração da sondagem de capacidades: indisponível",
+            "Duração da sondagem de capacidades: a medir",
+            "confirmado pela resposta da ECU",
+            "Origens ECU confirmadas: CAN 7E8",
+            "Duração da sondagem de capacidades: 812,345 ms",
+        ),
+    ] {
+        apply_ui_language(ui, language).map_err(io::Error::other)?;
+        for (number, sources, pending, duration_present, value, confirmed) in cases {
+            ui.set_native_reported_protocol_number(number);
+            ui.set_native_confirmed_ecu_sources(sources.into());
+            ui.set_native_protocol_probe_pending(pending);
+            ui.set_native_probe_duration_present(duration_present);
+            ui.set_native_probe_duration_value(value.into());
+            let note = if confirmed { confirmed_note } else { unconfirmed_note };
+            let src = if confirmed { confirmed_sources } else if pending { pending_sources } else { no_sources };
+            let duration = if confirmed && duration_present && !value.is_empty() {
+                measured_duration
+            } else if pending { measuring_duration } else { unavailable_duration };
+            let report = ui.get_native_protocol_reported_text();
+            let report_ok = if confirmed {
+                report.as_str().ends_with(confirmed_suffix)
+            } else if pending { report.as_str() == pending_report } else { report.as_str() == unknown_report };
+            if ui.get_native_protocol_evidence_confirmed() != confirmed
+                || ui.get_native_protocol_evidence_note().as_str() != note
+                || ui.get_native_protocol_ecu_text().as_str() != src
+                || ui.get_native_protocol_duration_text().as_str() != duration
+                || !report_ok {
+                return Err(io::Error::other("Protocol evidence presentation/translation smoke failed"));
+            }
+        }
+    }
+    ui.set_native_reported_protocol_number(-1);
+    ui.set_native_confirmed_ecu_sources("".into());
+    ui.set_native_protocol_probe_pending(false);
+    ui.set_native_probe_duration_present(false);
+    ui.set_native_probe_duration_value("".into());
+    apply_ui_language(ui, UiLanguage::English).map_err(io::Error::other)?;
+    Ok(())
+}
+
 fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error> {
     let read = LiveRead {
         pid: LivePid::VehicleSpeed,
@@ -6164,6 +6242,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         verify_bundled_live_translations(&ui)?;
         verify_bundled_readiness_translations(&ui)?;
         verify_bundled_capability_translations(&ui)?;
+        verify_bundled_protocol_translations(&ui)?;
     }
     let weak = ui.as_weak();
     ui.on_inspect_sensor(move |index| {
