@@ -314,7 +314,7 @@ export component VehicleCatalogue inherits VerticalLayout {
         return row.raw;
     }
 
-    spacing: 8px;
+    spacing: WorkbenchTheme.space-2;
     alignment: start;
     Text {
         text: @tr("Local vPIC catalogue");
@@ -345,7 +345,7 @@ export component VehicleCatalogue inherits VerticalLayout {
         accessible-label: self.text;
     }
     HorizontalLayout {
-        spacing: 8px;
+        spacing: WorkbenchTheme.space-2;
         Button {
             text: @tr("Look up VIN");
             preferred-height: WorkbenchTheme.control-height;
@@ -373,7 +373,7 @@ export component VehicleCatalogue inherits VerticalLayout {
         accessible-live-region: polite;
     }
     if root.status == CatalogueStatus.missing : HorizontalLayout {
-        spacing: 8px;
+        spacing: WorkbenchTheme.space-2;
         Button {
             text: @tr("Do not install");
             preferred-height: WorkbenchTheme.control-height;
@@ -417,11 +417,11 @@ export component VehicleCatalogue inherits VerticalLayout {
             accessible-label: self.text;
         }
         VerticalLayout {
-            spacing: 0px;
+            spacing: WorkbenchTheme.space-0;
             for row in root.rows : VerticalLayout {
                 if row.section == root.section : HorizontalLayout {
-                    padding-top: 6px;
-                    spacing: 10px;
+                    padding-top: WorkbenchTheme.space-2;
+                    spacing: WorkbenchTheme.space-3;
                     Text {
                         text: root.field-name(row.attribute);
                         width: 43%;

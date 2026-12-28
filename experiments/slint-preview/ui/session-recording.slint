@@ -61,7 +61,7 @@ export component SessionRecording inherits WorkbenchResultCard {
         wrap: word-wrap;
     }
     if !root.recording && !root.has-data : VerticalLayout {
-        spacing: 6px;
+        spacing: WorkbenchTheme.space-2;
         Text {
             text: @tr("Record complete exchanges for the protocol check, Mode 01, Mode 02 and trouble codes. VIN requests, adapter identification and custom commands are excluded.");
             wrap: word-wrap;
@@ -95,7 +95,7 @@ export component SessionRecording inherits WorkbenchResultCard {
         }
     }
     if root.finished : VerticalLayout {
-        spacing: 6px;
+        spacing: WorkbenchTheme.space-2;
         Text {
             text: @tr("Choose a private folder and a new .jsonl file. A verified save clears the copy in memory. Open the file under Offline recordings (Ctrl+5).");
             wrap: word-wrap;

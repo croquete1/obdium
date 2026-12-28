@@ -317,7 +317,7 @@ Dependências: nenhuma. Erros 008,011–013,017,026,029.
 **Aceitação:** testes fake por transporte; ensaios físicos por método e SO antes de rotular como suportado; desligar adaptador/ignição não deixa tarefas ou UI bloqueadas.
 
 ### F07 — Interface e acessibilidade (P1; contratos F03/F04)
-- [ ] F07.01 Auditoria UX e design system próprio, navegação Connection/Dashboard/DTC/Readiness/Monitors/ECU/VIN/History/Reports/Settings; manter identidade e ações claras.
+- [ ] F07.01 Auditoria UX e design system próprio, navegação Connection/Dashboard/DTC/Readiness/Monitors/ECU/VIN/History/Reports/Settings; manter identidade e ações claras. (IN_PROGRESS — #498)
 - [ ] F07.02 Migrar JS incrementalmente para TypeScript e Vite; decidir React ou alternativa por ADR, sem reescrever tudo. IPC tipado e testes de contrato.
 - [ ] F07.03 Layout responsivo desktop, temas claro/escuro, teclado, foco visível, labels e contrastes; reduzir largura mínima atual; sem cor como único indicador de estado.
 - [ ] F07.04 i18n PT-PT e inglês primeiro, unidades métricas/imperiais por categoria, formatos de data/número locais; outras traduções comunitárias.

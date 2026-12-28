@@ -184,6 +184,7 @@ buttons.forEach((button) => {
   // Default screen is dashboard
   if (button.dataset.screen == "dashboard") {
     button.classList.add("active-button");
+    button.setAttribute("aria-current", "page");
   }
 
   button.addEventListener("click", () => {
@@ -199,8 +200,12 @@ buttons.forEach((button) => {
     });
 
     // Show different background color for clicked button
-    buttons.forEach((btn) => btn.classList.remove("active-button"));
+    buttons.forEach((btn) => {
+      btn.classList.remove("active-button");
+      btn.removeAttribute("aria-current");
+    });
     button.classList.add("active-button");
+    button.setAttribute("aria-current", "page");
   });
 });
 

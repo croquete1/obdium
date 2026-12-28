@@ -638,7 +638,7 @@ component ReadCodeField inherits VerticalLayout {
     in-out property <string> code;
     callback select-code(string);
     alignment: start;
-    spacing: 4px;
+    spacing: WorkbenchTheme.space-1;
     WorkbenchFormField {
         label: root.caption;
         LineEdit {
@@ -2692,8 +2692,8 @@ export component PreviewWindow inherits Window {
             vertical-stretch: 0;
             min-height: 48px;
             HorizontalLayout {
-                padding: 8px;
-                spacing: 10px;
+                padding: WorkbenchTheme.space-2;
+                spacing: WorkbenchTheme.space-3;
                 Text { text: "OBDium"; color: WorkbenchTheme.header-text; font-size: 21px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
                 Text { text: root.demo-active || root.visual-evidence-chart || root.visual-evidence-import || root.visual-evidence-catalogue || root.visual-evidence-frame || root.visual-evidence-capture ? root.synthetic-preview-heading : @tr("Diagnostic workspace"); color: WorkbenchTheme.header-secondary; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 2; }
                 if root.capture-visible : Button {
@@ -2709,8 +2709,8 @@ export component PreviewWindow inherits Window {
             background: WorkbenchTheme.panel;
             vertical-stretch: 0;
             VerticalLayout {
-                padding: 8px;
-                spacing: 4px;
+                padding: WorkbenchTheme.space-2;
+                spacing: WorkbenchTheme.space-1;
                 WorkbenchToolbar {
                     Rectangle { width: 4px; background: root.workbench-status-color; }
                     Text {
@@ -2774,11 +2774,11 @@ export component PreviewWindow inherits Window {
                 }
             }
         }
-        Rectangle { height: 1px; background: WorkbenchTheme.border; }
+        Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
         HorizontalLayout {
             vertical-stretch: 1;
-            padding: 0px;
-            spacing: 0px;
+            padding: WorkbenchTheme.space-0;
+            spacing: WorkbenchTheme.space-0;
             Rectangle {
                 visible: root.workbench-navigation-open;
                 width: root.workbench-navigation-open ? WorkbenchTheme.navigation-width : 0px;
@@ -2792,12 +2792,14 @@ export component PreviewWindow inherits Window {
                     width: parent.width;
                     height: parent.height;
                     WorkbenchColumn {
-                        padding: 8px;
-                        spacing: 6px;
+                        padding: WorkbenchTheme.space-2;
+                        spacing: WorkbenchTheme.space-2;
                         WorkbenchEmptyState { text: @tr("Navigation shortcuts: Ctrl+1 to Ctrl+7"); }
                         WorkbenchNavigation {
                             selected: root.workbench-page == 1;
+                            icon: @image-url("icons/gauge.svg");
                             nav-live := Button {
+                                horizontal-stretch: 1;
                                 text: @tr("Live data");
                                 primary: root.workbench-page == 1;
                                 enabled: root.workbench-navigation-open;
@@ -2810,7 +2812,9 @@ export component PreviewWindow inherits Window {
                         }
                         WorkbenchNavigation {
                             selected: root.workbench-page == 2;
+                            icon: @image-url("icons/diagnostics.svg");
                             nav-diagnostics := Button {
+                                horizontal-stretch: 1;
                                 text: @tr("Diagnostics");
                                 primary: root.workbench-page == 2;
                                 enabled: root.workbench-navigation-open;
@@ -2823,7 +2827,9 @@ export component PreviewWindow inherits Window {
                         }
                         WorkbenchNavigation {
                             selected: root.workbench-page == 3;
+                            icon: @image-url("icons/vehicle.svg");
                             nav-vehicle := Button {
+                                horizontal-stretch: 1;
                                 text: @tr("Vehicle and ECUs");
                                 primary: root.workbench-page == 3;
                                 enabled: root.workbench-navigation-open;
@@ -2836,7 +2842,9 @@ export component PreviewWindow inherits Window {
                         }
                         WorkbenchNavigation {
                             selected: root.workbench-page == 4;
+                            icon: @image-url("icons/demo.svg");
                             nav-demo := Button {
+                                horizontal-stretch: 1;
                                 text: @tr("Synthetic demo");
                                 primary: root.workbench-page == 4;
                                 enabled: root.workbench-navigation-open;
@@ -2849,7 +2857,9 @@ export component PreviewWindow inherits Window {
                         }
                         WorkbenchNavigation {
                             selected: root.workbench-page == 5;
+                            icon: @image-url("icons/recordings.svg");
                             nav-recordings := Button {
+                                horizontal-stretch: 1;
                                 text: @tr("Offline recordings");
                                 primary: root.workbench-page == 5;
                                 enabled: root.workbench-navigation-open;
@@ -2862,7 +2872,9 @@ export component PreviewWindow inherits Window {
                         }
                         WorkbenchNavigation {
                             selected: root.workbench-page == 6;
+                            icon: @image-url("icons/settings.svg");
                             nav-settings := Button {
+                                horizontal-stretch: 1;
                                 text: @tr("Settings");
                                 primary: root.workbench-page == 6;
                                 enabled: root.workbench-navigation-open;
@@ -2875,7 +2887,9 @@ export component PreviewWindow inherits Window {
                         }
                         WorkbenchNavigation {
                             selected: root.workbench-page == 7;
+                            icon: @image-url("icons/console.svg");
                             nav-console := Button {
+                                horizontal-stretch: 1;
                                 text: @tr("Read-only console");
                                 primary: root.workbench-page == 7;
                                 enabled: root.workbench-navigation-open;
@@ -2902,10 +2916,10 @@ export component PreviewWindow inherits Window {
                     width: parent.width;
                     height: parent.height;
                     WorkbenchColumn {
-                        padding: 12px;
-                        spacing: 8px;
+                        padding: WorkbenchTheme.space-3;
+                        spacing: WorkbenchTheme.space-2;
                         WorkbenchHeading { text: @tr("Connection"); }
-                        Rectangle { height: 1px; background: WorkbenchTheme.border; }
+                        Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
                         Text {
                             text: root.localization-probe;
                             font-size: 14px;
@@ -3049,10 +3063,10 @@ export component PreviewWindow inherits Window {
                     width: parent.width;
                     height: parent.height;
                     WorkbenchColumn {
-                        padding: 16px;
-                        spacing: 8px;
+                        padding: WorkbenchTheme.space-4;
+                        spacing: WorkbenchTheme.space-2;
                         WorkbenchHeading { text: @tr("Live data"); }
-                        Rectangle { height: 1px; background: WorkbenchTheme.border; }
+                        Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
                         if !root.native-active : Text {
                             text: @tr("Vehicle reads require a connected diagnostic session.");
                             color: WorkbenchTheme.foreground;
@@ -3060,8 +3074,8 @@ export component PreviewWindow inherits Window {
                         }
                         VerticalLayout {
                             alignment: start;
-                            padding: 0px;
-                            spacing: 8px;
+                            padding: WorkbenchTheme.space-0;
+                            spacing: WorkbenchTheme.space-2;
                             ComboBox {
                                 preferred-height: WorkbenchTheme.control-height;
                                 model: root.live-names;
@@ -3132,7 +3146,7 @@ export component PreviewWindow inherits Window {
                         }
                         if root.native-active || root.visual-evidence-chart : VerticalBox {
                             alignment: start;
-                            spacing: 8px;
+                            spacing: WorkbenchTheme.space-2;
                             Text {
                                 text: root.live-chart-instruction;
                                 wrap: word-wrap;
@@ -3149,7 +3163,7 @@ export component PreviewWindow inherits Window {
                         live-charts := VerticalLayout {
                             visible: (root.native-active || root.visual-evidence-chart) && root.live-trends.length > 0;
                             alignment: start;
-                            spacing: 8px;
+                            spacing: WorkbenchTheme.space-2;
                             for trend in root.live-trends: WorkbenchResultCard {
                                 Text {
                                     text: root.source-text(trend.source);
@@ -3175,7 +3189,7 @@ export component PreviewWindow inherits Window {
                                     tick-bottom: root.measurement-text(trend.tick-bottom, root.language-index);
                                 }
                                 if !trend.sample-singular : HorizontalBox {
-                                    padding: 0px;
+                                    padding: WorkbenchTheme.space-0;
                                     Text { text: @tr("Oldest"); }
                                     Text {
                                         text: @tr("Newest");
@@ -3211,10 +3225,10 @@ export component PreviewWindow inherits Window {
                     width: parent.width;
                     height: parent.height;
                     WorkbenchColumn {
-                        padding: 16px;
-                        spacing: 8px;
+                        padding: WorkbenchTheme.space-4;
+                        spacing: WorkbenchTheme.space-2;
                         WorkbenchHeading { text: @tr("Diagnostics"); }
-                        Rectangle { height: 1px; background: WorkbenchTheme.border; }
+                        Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
                         if !root.native-active : Text {
                             text: @tr("Vehicle reads require a connected diagnostic session.");
                             color: WorkbenchTheme.foreground;
@@ -3230,8 +3244,8 @@ export component PreviewWindow inherits Window {
                         }
                         VerticalLayout {
                             alignment: start;
-                            padding: 0px;
-                            spacing: 8px;
+                            padding: WorkbenchTheme.space-0;
+                            spacing: WorkbenchTheme.space-2;
                             dtc-choice := ComboBox {
                                 preferred-height: WorkbenchTheme.control-height;
                                 model: root.dtc-categories;
@@ -3296,7 +3310,7 @@ export component PreviewWindow inherits Window {
                                 wrap: word-wrap;
                             }
                         }
-                        Rectangle { height: 1px; background: WorkbenchTheme.border; }
+                        Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
                         Text { text: @tr("Offline DTC lookup"); color: WorkbenchTheme.foreground; font-weight: 600; wrap: word-wrap; }
                         Text {
                             text: @tr("This search does not query the vehicle. A description alone cannot identify a faulty part.");
@@ -3331,7 +3345,7 @@ export component PreviewWindow inherits Window {
                             accessible-role: text;
                             accessible-label: self.text;
                         }
-                        Rectangle { height: 1px; background: WorkbenchTheme.border; }
+                        Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
                         Text { text: @tr("Emissions readiness"); color: WorkbenchTheme.foreground; font-weight: 600; wrap: word-wrap; }
                         Button {
                             preferred-height: WorkbenchTheme.control-height;
@@ -3376,7 +3390,7 @@ export component PreviewWindow inherits Window {
                                 wrap: word-wrap;
                             }
                         }
-                        Rectangle { height: 1px; background: WorkbenchTheme.border; }
+                        Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
                         WorkbenchHeading { text: @tr("Freeze frame 00 (Mode 02)"); }
                         Text {
                             text: @tr("Run 0100 on classic CAN first. A single query checks Mode 02 support, then requests the stored DTC and, if available, one measurement.");
@@ -3431,7 +3445,7 @@ export component PreviewWindow inherits Window {
                                 }
                             }
                         }
-                        Rectangle { height: 1px; background: WorkbenchTheme.border; }
+                        Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
                         WorkbenchHeading { text: @tr("User-defined PID — source and scaling are unverified"); }
                         WorkbenchAlert {
                             text: @tr("A single read is sent only after you press the button. The app does not verify that the source and formula describe this vehicle's data.");
@@ -3443,8 +3457,8 @@ export component PreviewWindow inherits Window {
                         }
                         VerticalLayout {
                             alignment: start;
-                            padding: 0px;
-                            spacing: 8px;
+                            padding: WorkbenchTheme.space-0;
+                            spacing: WorkbenchTheme.space-2;
                             WorkbenchFormField {
                                 label: @tr("Name");
                                 LineEdit {
@@ -3489,8 +3503,8 @@ export component PreviewWindow inherits Window {
                         }
                         VerticalLayout {
                             alignment: start;
-                            padding: 0px;
-                            spacing: 8px;
+                            padding: WorkbenchTheme.space-0;
+                            spacing: WorkbenchTheme.space-2;
                             WorkbenchFormField {
                                 label: @tr("Formula using A-E");
                                 LineEdit {
@@ -3652,10 +3666,10 @@ export component PreviewWindow inherits Window {
                     width: parent.width;
                     height: parent.height;
                     WorkbenchColumn {
-                        padding: 16px;
-                        spacing: 8px;
+                        padding: WorkbenchTheme.space-4;
+                        spacing: WorkbenchTheme.space-2;
                         WorkbenchHeading { text: @tr("Vehicle and ECUs"); }
-                        Rectangle { height: 1px; background: WorkbenchTheme.border; }
+                        Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
                         if !root.native-active : Text {
                             text: @tr("Vehicle reads require a connected diagnostic session.");
                             color: WorkbenchTheme.foreground;
@@ -3818,7 +3832,7 @@ export component PreviewWindow inherits Window {
                             text: root.vin-age-description;
                             wrap: word-wrap;
                         }
-                        Rectangle { height: 1px; background: WorkbenchTheme.border; }
+                        Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
                         Text {
                             text: @tr("Offline VIN inspection");
                             color: WorkbenchTheme.foreground;
@@ -3842,8 +3856,8 @@ export component PreviewWindow inherits Window {
                             }
                         }
                         HorizontalBox {
-                            padding: 0px;
-                            spacing: 8px;
+                            padding: WorkbenchTheme.space-0;
+                            spacing: WorkbenchTheme.space-2;
                             Button {
                                 preferred-height: WorkbenchTheme.control-height;
                                 text: @tr("Check VIN");
@@ -3900,10 +3914,10 @@ export component PreviewWindow inherits Window {
                     width: parent.width;
                     height: parent.height;
                     WorkbenchColumn {
-                        padding: 16px;
-                        spacing: 8px;
+                        padding: WorkbenchTheme.space-4;
+                        spacing: WorkbenchTheme.space-2;
                         WorkbenchHeading { text: @tr("Synthetic demo"); }
-                        Rectangle { height: 1px; background: WorkbenchTheme.border; }
+                        Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
                         Text {
                             text: root.demo-status;
                             wrap: word-wrap;
@@ -4009,10 +4023,10 @@ export component PreviewWindow inherits Window {
                     width: parent.width;
                     height: parent.height;
                     WorkbenchColumn {
-                        padding: 16px;
-                        spacing: 8px;
+                        padding: WorkbenchTheme.space-4;
+                        spacing: WorkbenchTheme.space-2;
                         WorkbenchHeading { text: @tr("Offline recordings"); }
-                        Rectangle { height: 1px; background: WorkbenchTheme.border; }
+                        Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
                         Text {
                             text: @tr("Offline recording summary");
                             font-size: 18px;
@@ -4089,7 +4103,7 @@ export component PreviewWindow inherits Window {
                         }
                         if root.recording-replay-available : VerticalBox {
                             alignment: start;
-                            spacing: 8px;
+                            spacing: WorkbenchTheme.space-2;
                             Text { text: @tr("Replay a recorded Mode 01 response"); font-size: 18px; }
                             ComboBox {
                                 preferred-height: WorkbenchTheme.control-height;
@@ -4127,7 +4141,7 @@ export component PreviewWindow inherits Window {
                             }
                             if root.recording-replay-rows.length > 0 : VerticalBox {
                                 alignment: start;
-                                spacing: 3px;
+                                spacing: WorkbenchTheme.space-1;
                                 Text { text: @tr("Recorded response for") + ": " + root.recording-replay-response-pid; }
                                 for row in root.recording-replay-rows : Text { text: root.replay-row-text(row); wrap: word-wrap; accessible-role: text; accessible-label: self.text; }
                             }
@@ -4150,7 +4164,7 @@ export component PreviewWindow inherits Window {
                         recorded-charts := VerticalLayout {
                             visible: root.recording-replay-available && root.recorded-history.charts.length > 0;
                             alignment: start;
-                            spacing: 6px;
+                            spacing: WorkbenchTheme.space-2;
                             Text {
                                 text: @tr("Recorded trends by ECU");
                                 font-size: 18px;
@@ -4206,7 +4220,7 @@ export component PreviewWindow inherits Window {
                         }
                         if root.recording-replay-available && !root.recording-incomplete : VerticalBox {
                             alignment: start;
-                            spacing: 8px;
+                            spacing: WorkbenchTheme.space-2;
                             Text { text: @tr("Recorded trouble codes (CAN)"); font-size: 18px; wrap: word-wrap; }
                             Text {
                                 text: @tr("Historical responses only. Each category advances independently. Missing ECUs cannot be inferred.");
@@ -4259,7 +4273,7 @@ export component PreviewWindow inherits Window {
                         }
                         if root.recording-replay-available && !root.recording-incomplete : VerticalBox {
                             alignment: start;
-                            spacing: 8px;
+                            spacing: WorkbenchTheme.space-2;
                             Text { text: @tr("Recorded readiness (CAN 0101)"); font-size: 18px; wrap: word-wrap; }
                             Text {
                                 text: @tr("Historical responses only. Missing ECUs cannot be inferred.");
@@ -4296,7 +4310,7 @@ export component PreviewWindow inherits Window {
                         }
                         if root.recording-replay-available && !root.recording-incomplete : VerticalBox {
                             alignment: start;
-                            spacing: 8px;
+                            spacing: WorkbenchTheme.space-2;
                             Text { text: @tr("Recorded Mode 06 monitors (CAN)"); font-size: 18px; wrap: word-wrap; }
                             Text {
                                 text: root.monitor-index-text == "" ? @tr("No Mode 06 requests with the required record type were found.")
@@ -4422,8 +4436,8 @@ export component PreviewWindow inherits Window {
                     width: parent.width;
                     height: parent.height;
                     WorkbenchColumn {
-                        padding: 16px;
-                        spacing: 8px;
+                        padding: WorkbenchTheme.space-4;
+                        spacing: WorkbenchTheme.space-2;
                         WorkbenchHeading { text: @tr("Settings"); }
                         if root.capture-visible : SessionRecording {
                             phase: root.capture-phase;
@@ -4438,7 +4452,7 @@ export component PreviewWindow inherits Window {
                             confirm-discard <=> root.capture-confirm-discard;
                             action(command) => { root.control-capture(command); }
                         }
-                        Rectangle { height: 1px; background: WorkbenchTheme.border; }
+                        Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
                         WorkbenchFormField {
                             label: @tr("Appearance");
                             appearance-choice := ComboBox {
@@ -4469,7 +4483,7 @@ export component PreviewWindow inherits Window {
                             text: root.language-status;
                             wrap: word-wrap;
                         }
-                        Rectangle { height: 1px; background: WorkbenchTheme.border; }
+                        Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
                         Text { text: @tr("Display units"); font-size: 18px; wrap: word-wrap; }
                         Text {
                             text: @tr("Choose display units. Custom PID results keep their original values and show equivalents where available.");
@@ -4541,7 +4555,7 @@ export component PreviewWindow inherits Window {
                             accessible-role: text;
                             accessible-label: self.text;
                         }
-                        Rectangle { height: 1px; background: WorkbenchTheme.border; }
+                        Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
                         Text {
                             text: @tr("Preference migration");
                             font-size: 18px;
@@ -4598,8 +4612,8 @@ export component PreviewWindow inherits Window {
                     width: parent.width;
                     height: parent.height;
                     WorkbenchColumn {
-                        padding: 16px;
-                        spacing: 8px;
+                        padding: WorkbenchTheme.space-4;
+                        spacing: WorkbenchTheme.space-2;
                         WorkbenchHeading { text: @tr("Read-only console"); }
                         Text {
                             text: @tr("0100 checks the protocol and supported parameters. Repeat this check before each standard read.");
@@ -4699,7 +4713,7 @@ export component PreviewWindow inherits Window {
                         }
                         if root.console-reply-code != "" && root.vin-result-present : VerticalLayout {
                             alignment: start;
-                            spacing: 4px;
+                            spacing: WorkbenchTheme.space-1;
                             for source in root.vin-unsupported-sources : Text {
                                 text: root.vin-unsupported-text(source);
                                 wrap: word-wrap;
@@ -4713,13 +4727,13 @@ export component PreviewWindow inherits Window {
                 }
             }
         }
-        Rectangle { height: 1px; background: WorkbenchTheme.border; }
+        Rectangle { height: WorkbenchTheme.border-width; background: WorkbenchTheme.border; }
         Rectangle {
             background: WorkbenchTheme.panel;
             vertical-stretch: 0;
             VerticalLayout {
-                padding: 6px;
-                spacing: 3px;
+                padding: WorkbenchTheme.space-2;
+                spacing: WorkbenchTheme.space-1;
                 Text {
                     text: root.vehicle-access-note;
                     wrap: word-wrap;

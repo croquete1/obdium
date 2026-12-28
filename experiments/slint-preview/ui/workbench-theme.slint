@@ -6,10 +6,21 @@ export global WorkbenchTheme {
     private property <bool> known-scheme: Palette.color-scheme != ColorScheme.unknown;
     private property <bool> dark: Palette.color-scheme == ColorScheme.dark;
     out property <length> body-font-size: 13px;
+    out property <length> space-0: 0px;
+    out property <length> space-1: 4px;
+    out property <length> space-2: 8px;
+    out property <length> space-3: 12px;
+    out property <length> space-4: 16px;
+    out property <length> space-5: 24px;
+    out property <length> space-6: 32px;
+    out property <length> border-width: 1px;
+    out property <length> radius-sm: 4px;
+    out property <length> radius-md: 8px;
+    out property <length> radius-lg: 12px;
     out property <length> navigation-height: 46px;
     out property <length> control-height: 36px;
     out property <length> toolbar-height: 32px;
-    out property <length> navigation-width: 196px;
+    out property <length> navigation-width: 220px;
     out property <length> connection-width: 310px;
     out property <length> compact-connection-width: 270px;
     out property <length> compact-breakpoint: 1200px;
@@ -18,7 +29,7 @@ export global WorkbenchTheme {
     out property <brush> header-secondary: #D1E6EB;
     out property <brush> surface: known-scheme ? (dark ? #1B2227 : #F5F7F8) : Palette.background;
     out property <brush> panel: known-scheme ? (dark ? #242E34 : #E7EEF0) : Palette.alternate-background;
-    out property <brush> border: known-scheme ? (dark ? #3B4B53 : #CAD6DB) : Palette.border;
+    out property <brush> border: known-scheme ? (dark ? #71818A : #CAD6DB) : Palette.border;
     out property <brush> accent: known-scheme ? (dark ? #79CAD2 : #166675) : Palette.foreground;
     out property <brush> foreground: known-scheme ? (dark ? #E5EDF0 : #25323A) : Palette.foreground;
     out property <brush> observed: known-scheme ? (dark ? #8DD4AB : #24613D) : Palette.foreground;
@@ -46,8 +57,8 @@ export component WorkbenchColumn inherits VerticalBox {
 export component WorkbenchResultCard inherits Rectangle {
     background: WorkbenchTheme.panel;
     border-color: WorkbenchTheme.border;
-    border-width: 1px;
-    border-radius: 6px;
+    border-width: WorkbenchTheme.border-width;
+    border-radius: WorkbenchTheme.radius-md;
     vertical-stretch: 0;
     min-height: content-layout.min-height;
     preferred-height: content-layout.preferred-height;
@@ -55,8 +66,8 @@ export component WorkbenchResultCard inherits Rectangle {
     preferred-width: content-layout.preferred-width;
     content-layout := VerticalLayout {
         alignment: start;
-        padding: 12px;
-        spacing: 6px;
+        padding: WorkbenchTheme.space-3;
+        spacing: WorkbenchTheme.space-2;
         @children
     }
 }
@@ -83,22 +94,30 @@ export component WorkbenchFieldLabel inherits Text {
 // Layout wrappers keep child controls and bindings owned by the caller.
 export component WorkbenchNavigation inherits HorizontalLayout {
     in property <bool> selected: false;
+    in property <image> icon;
     preferred-height: WorkbenchTheme.navigation-height;
-    spacing: 5px;
+    spacing: WorkbenchTheme.space-2;
     Rectangle { width: 3px; background: root.selected ? WorkbenchTheme.accent : transparent; }
+    Image {
+        width: 20px;
+        height: 20px;
+        source: root.icon;
+        colorize: WorkbenchTheme.foreground;
+        accessible-role: none;
+    }
     @children
 }
 
 export component WorkbenchToolbar inherits HorizontalLayout {
-    padding: 0px;
-    spacing: 8px;
+    padding: WorkbenchTheme.space-0;
+    spacing: WorkbenchTheme.space-2;
     @children
 }
 
 export component WorkbenchFormField inherits VerticalLayout {
     in property <string> label;
     alignment: start;
-    spacing: 4px;
+    spacing: WorkbenchTheme.space-1;
     WorkbenchFieldLabel { text: root.label; }
     @children
 }
@@ -138,8 +157,8 @@ export component WorkbenchShortcutScope inherits FocusScope {
     }
     VerticalLayout {
         x: 0px;
-        padding: 0px;
-        spacing: 0px;
+        padding: WorkbenchTheme.space-0;
+        spacing: WorkbenchTheme.space-0;
         @children
     }
 }
@@ -158,8 +177,8 @@ export component WorkbenchChart inherits Rectangle {
     height: min(root.compact ? 176px : 220px, max(144px, self.width * 0.4));
     background: WorkbenchTheme.plot;
     border-color: WorkbenchTheme.chart-grid;
-    border-width: 1px;
-    border-radius: 4px;
+    border-width: WorkbenchTheme.border-width;
+    border-radius: WorkbenchTheme.radius-sm;
     clip: true;
     top-label := Text {
         text: root.tick-top;
@@ -205,7 +224,7 @@ export component WorkbenchChart inherits Rectangle {
         clip: true;
         commands: "M 0 25 L 100 25 M 0 50 L 100 50 M 0 75 L 100 75";
         stroke: WorkbenchTheme.chart-grid;
-        stroke-width: 1px;
+        stroke-width: WorkbenchTheme.border-width;
         fill: transparent;
     }
     Path {
