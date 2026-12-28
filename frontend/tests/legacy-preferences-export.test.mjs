@@ -13,7 +13,7 @@ import {
 function legacyExportHandler({ selectedPath, writeError, pick } = {}) {
   const main = readFileSync(new URL("../scripts/main.js", import.meta.url), "utf8");
   const start = main.indexOf("const legacyPreferencesExportButton");
-  const end = main.indexOf("const input =", start);
+  const end = main.indexOf("const addPidsButton =", start);
   assert.ok(start >= 0 && end > start);
   const writes = [];
   const storage = {

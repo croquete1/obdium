@@ -14,7 +14,6 @@ const connectButton = document.getElementById("btn-connect");
 const disconnectButton = document.getElementById("btn-disconnect");
 const dtcList = document.getElementById("dtc-list");
 const obdGrid = document.getElementById("dashboard-cards");
-const terminalOutput = document.getElementById("terminal-output");
 
 export const customPids = createCustomPids({
   session: dtcSession, emit,
@@ -361,16 +360,6 @@ export async function trackGraph(graphId, name, unit, pid) {
   }, 1000);
 
   ticket.attach(() => clearInterval(intervalId));
-}
-
-export function appendTerminalOutput(msg) {
-  const now = new Date();
-  const timeStr =
-    now.toLocaleTimeString("en-US", { hour12: false }) +
-    ":" +
-    now.getMilliseconds().toString().padStart(3, "0");
-  terminalOutput.innerText += `${timeStr} ${msg}\n`;
-  terminalOutput.scrollTop = terminalOutput.scrollHeight;
 }
 
 const notifications = createNotificationCenter({ document, window });

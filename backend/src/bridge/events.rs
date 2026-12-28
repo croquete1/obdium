@@ -9,7 +9,7 @@ use super::{
     pid_catalog::{collect_catalog, send_cached_catalog, CatalogCache},
     session_mode::ModeRequest,
     session_request::{capture_session_request, SessionRequest, SessionRequestOrder, UnitRequest},
-    ConnectPaylod, ConnectionStatus, VehicleInfo, VehicleInfoExtended, ACTIVE_OBD,
+    terminal, ConnectPaylod, ConnectionStatus, VehicleInfo, VehicleInfoExtended, ACTIVE_OBD,
 };
 use crate::blocking::{
     dispatch_blocking, listen_blocking, listen_coalesced, listen_coalesced_context,
@@ -491,14 +491,9 @@ struct TerminalQuery {
     adapter_info: bool,
 }
 
-fn terminal_read_only_query(payload: &str) -> Option<TerminalQuery> {
-    // At most four ASCII command characters plus the two JSON quotes.
-    // Reject escapes, whitespace, extra fields and noncanonical envelopes.
-    if payload.len() > 6 {
-        return None;
-    }
-    let command = serde_json::from_str::<String>(payload).ok()?;
-    if !command.is_ascii() || payload.len() != command.len() + 2 {
+fn terminal_read_only_query(payload: &str) -> Option<(terminal::Ticket, TerminalQuery)> {
+    let (ticket, command) = terminal::Ticket::parse(payload)?;
+    if command.len() > 4 || !command.is_ascii() {
         return None;
     }
     let command = command.to_ascii_uppercase();
@@ -508,10 +503,13 @@ fn terminal_read_only_query(payload: &str) -> Option<TerminalQuery> {
     if !adapter_info && !pid_read && !matches!(command.as_str(), "03" | "07" | "0A") {
         return None;
     }
-    Some(TerminalQuery {
-        command: Command::new_arb(&command),
-        adapter_info,
-    })
+    Some((
+        ticket,
+        TerminalQuery {
+            command: Command::new_arb(&command),
+            adapter_info,
+        },
+    ))
 }
 
 fn execute_terminal_query<T, R, E>(
@@ -563,36 +561,50 @@ impl Drop for PollingPause<'_> {
     }
 }
 
-/// Installed once per window; capture the owner at reception, never after
-/// queuing. Arbitrary commands are not idempotent and must not be coalesced.
+/// One accepted page, generation and request. Never dispatch an unscoped
+/// command or coalesce a different operation into an existing flight.
 fn listen_run_user_command(window: &Arc<WebviewWindow>) {
     let window_arc = Arc::clone(window);
     let in_flight = Arc::new(AtomicBool::new(false));
+    let order = Mutex::new(SessionRequestOrder::default());
     window.listen("terminal-command", move |event| {
-        let payload = event.payload();
-        let Some(query) = terminal_read_only_query(payload) else {
-            do_send_command_output(
-                &window_arc,
-                "Response: Only standard read-only terminal queries are supported".to_string(),
-            );
+        let received = std::time::Instant::now();
+        let Some((ticket, query)) = terminal_read_only_query(event.payload()) else {
             return;
         };
-        let Some(owner) = ACTIVE_OBD.lock().ok().and_then(|active| active.clone()) else {
-            do_send_command_output(&window_arc, "Response: No active connection".to_string());
+        if !ticket.current(&CUSTOM_PIDS_TRACKED) {
             return;
-        };
-        let Some(flight) = TerminalFlight::try_acquire(&in_flight) else {
-            do_send_command_output(&window_arc, "Response: Terminal busy".to_string());
+        }
+        let Some(owner) = ticket
+            .request
+            .capture_owner(&order, &ACTIVE_OBD, &ACTIVE_SESSION_ID)
+        else {
             return;
         };
         let window = Arc::clone(&window_arc);
+        let emit = move |reply: terminal::Output<'_>| {
+            let _ = window.emit("update-command-output", reply);
+        };
+        let Some(flight) = TerminalFlight::try_acquire(&in_flight) else {
+            ticket.publish(&CUSTOM_PIDS_TRACKED, terminal::Reply::Busy, emit);
+            return;
+        };
         dispatch_blocking(move || {
             let _flight = flight;
             let _pause = PollingPause::new(&PAUSE_OBD_COUNT);
             std::thread::sleep(Duration::from_millis(50));
-            read_owned_session(
+            ticket.run(
                 &ACTIVE_OBD,
                 &owner,
+                &CUSTOM_PIDS_TRACKED,
+                |obd| {
+                    (
+                        obd.is_connected(),
+                        obd.source_generation(),
+                        obd.request_mode(),
+                        received.elapsed(),
+                    )
+                },
                 |obd| {
                     execute_terminal_query(
                         obd,
@@ -602,19 +614,7 @@ fn listen_run_user_command(window: &Arc<WebviewWindow>) {
                         OBD::get_pid_response,
                     )
                 },
-                |result| {
-                    let message = match result {
-                        Ok(response) => format!(
-                            "Response: {}",
-                            response
-                                .raw_response()
-                                .unwrap_or_else(|| "n/a".to_string())
-                                .replace('\n', " ")
-                        ),
-                        Err(error) => format!("Response: {error}"),
-                    };
-                    do_send_command_output(&window, message);
-                },
+                emit,
             );
         });
     });
@@ -647,16 +647,6 @@ fn listen_set_unit_preferences(window: &Arc<WebviewWindow>) {
             );
         },
     );
-}
-
-// Calls to the frontend from the backend
-// where the backend umprompty tells the
-// frontend to do something.
-//
-// In this case, the frontend would be listening for these events.
-
-pub fn do_send_command_output(window: &Arc<WebviewWindow>, msg: String) {
-    let _ = window.emit("update-command-output", msg);
 }
 
 fn do_send_vehicle_details(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>, session_id: u64) {
@@ -1014,6 +1004,20 @@ mod terminal_request_tests {
         assert_eq!(parse_session_id("\"18446744073709551615\""), Some(u64::MAX));
     }
 
+    fn envelope(command: &str) -> String {
+        format!(
+            r#"{{"pageId":"00000000000000010000000000000001","request":{{"sessionId":"5","requestId":"00000000000000020000000000000002"}},"sourceGeneration":0,"command":{command}}}"#
+        )
+    }
+
+    #[test]
+    fn terminal_requires_a_scoped_request_for_even_an_allowed_read() {
+        for command in [r#""ATI""#, r#""010C""#, r#""03""#] {
+            assert!(terminal_read_only_query(command).is_none());
+            assert!(terminal_read_only_query(&envelope(command)).is_some());
+        }
+    }
+
     #[test]
     fn terminal_rejects_noncanonical_and_non_read_only_payloads() {
         for payload in [
@@ -1040,6 +1044,10 @@ mod terminal_request_tests {
             "\"010C\r\"",
         ] {
             assert!(terminal_read_only_query(payload).is_none(), "{payload:?}");
+            assert!(
+                terminal_read_only_query(&envelope(payload)).is_none(),
+                "{payload:?}"
+            );
         }
         let oversized = serde_json::to_string(&"A".repeat(4096)).unwrap();
         assert!(terminal_read_only_query(&oversized).is_none());
@@ -1055,7 +1063,7 @@ mod terminal_request_tests {
             ("\"07\"", "07", "PID"),
             ("\"0A\"", "0A", "PID"),
         ] {
-            let query = terminal_read_only_query(payload).unwrap();
+            let (_, query) = terminal_read_only_query(&envelope(payload)).unwrap();
             let mut calls = Vec::new();
             let result = execute_terminal_query(
                 &mut calls,
@@ -1083,7 +1091,7 @@ mod terminal_request_tests {
 
     #[test]
     fn terminal_query_does_not_read_after_rejected_send() {
-        let query = terminal_read_only_query("\"010C\"").unwrap();
+        let (_, query) = terminal_read_only_query(&envelope("\"010C\"")).unwrap();
         let mut calls = Vec::new();
         let result = execute_terminal_query(
             &mut calls,
@@ -1101,7 +1109,7 @@ mod terminal_request_tests {
 
     #[test]
     fn accepted_terminal_send_preserves_read_failure() {
-        let query = terminal_read_only_query("\"010C\"").unwrap();
+        let (_, query) = terminal_read_only_query(&envelope("\"010C\"")).unwrap();
         let mut calls = Vec::new();
         let result = execute_terminal_query(
             &mut calls,

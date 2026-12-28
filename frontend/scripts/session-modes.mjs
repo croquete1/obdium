@@ -180,5 +180,8 @@ export function createSessionModes({
     void send();
   }
 
-  return { observe, accept, selectFile, change: send, refresh: () => send(), interrupted: recordingInterrupted };
+  return {
+    observe, accept, selectFile, change: send, refresh: () => send(),
+    interrupted: recordingInterrupted, currentMode: () => mode,
+  };
 }

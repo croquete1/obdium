@@ -4,6 +4,7 @@ pub mod events;
 mod pid_catalog;
 mod session_mode;
 mod session_request;
+mod terminal;
 
 use obdium::OBD;
 use once_cell::sync::Lazy;

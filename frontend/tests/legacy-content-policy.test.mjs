@@ -197,7 +197,7 @@ test("missing canvas context disables graphs without aborting bootstrap", () => 
 test("graph requests fail closed without the library; cleanup still runs", async () => {
   const start = features.indexOf("export function stopGraphTracking()");
   const end = features.indexOf("export async function trackGraph", start);
-  const trackEnd = features.indexOf("\nexport ", end + 1);
+  const trackEnd = features.indexOf("const notifications = createNotificationCenter", end + 1);
   assert.ok(start >= 0 && end > start && trackEnd > end);
   let stopped = 0;
   const graphSelections = new Map();

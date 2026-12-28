@@ -506,7 +506,7 @@ test("connection listeners revoke pending exports and share one manual and autom
   let sequence = 0;
   const dtcSession = createDtcSessionGuard(() => (++sequence).toString(16).padStart(32, "0"));
   const context = {
-    dtcSession, customPids: { sync() {} }, cancelDisconnectConfirmation() {},
+    dtcSession, customPids: { sync() {} }, terminal: { reset() {} }, cancelDisconnectConfirmation() {},
     requestDtcScan: (emit) => requestDtcScan(emit, dtcSession),
     dtcList,
     window: { connected: false, __TAURI__: { path: { BaseDirectory: { AppData: 14 } } } },
