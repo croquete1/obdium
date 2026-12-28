@@ -51,6 +51,9 @@ impl State {
         match file.and_then(|file| Player::new(file, now).ok_or(FileFeedback::Invalid)) {
             Ok(player) => {
                 self.player = Some(player);
+                // Replacing a file may leave the session and kind unchanged.
+                // Do not carry the expanded form to the new recording.
+                panel.set_connection_details(false);
                 panel.set_feedback(FileFeedback::Idle);
             }
             Err(status) => panel.set_feedback(status),
@@ -72,6 +75,7 @@ impl State {
     fn unload(&mut self, ui: &PreviewWindow) {
         self.player = None;
         let panel = ui.global::<PlaybackPanel>();
+        panel.set_connection_details(false);
         panel.set_kind(RecordingKind::None);
         panel.set_plot(ChartData::default());
         panel.set_playing(false);
@@ -304,8 +308,10 @@ pub(crate) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
     }
     panel.invoke_request(PlaybackAction::Seek, 7500);
     match fixture {
-        "playback-compare" => panel.invoke_navigate(WatchAction::Mode, 1),
-        "playback-cursor" | "playback-isolated" => {
+        "playback-compare" | "playback-session-compare" => {
+            panel.invoke_navigate(WatchAction::Mode, 1)
+        }
+        "playback-cursor" | "playback-isolated" | "playback-session-cursor" => {
             panel.invoke_navigate(WatchAction::Mode, 1);
             let isolate = fixture == "playback-isolated";
             if isolate {
@@ -333,14 +339,29 @@ pub(crate) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
             panel.invoke_navigate(WatchAction::Cursor, 1);
         }
         "playback-copy" => panel.invoke_request(PlaybackAction::Prepare, 0),
-        "playback-connected" => {
-            ui.set_native_active(true);
-            ui.set_native_status_key(crate::UiStatus::NativeConnectedNeedsProbe);
-            ui.set_disconnect_available(true);
-        }
         _ => {}
     }
-    let inspect = matches!(fixture, "playback-panels" | "playback-connected");
+    let pending = fixture == "playback-session-pending";
+    let expanded = fixture == "playback-connected";
+    let session = expanded || fixture.starts_with("playback-session");
+    if session {
+        ui.set_native_active(true);
+        ui.set_native_status_key(if pending {
+            crate::UiStatus::NativeReading
+        } else {
+            crate::UiStatus::NativeConnectedNeedsProbe
+        });
+        ui.set_disconnect_available(!pending);
+        ui.set_cancel_available(pending);
+        // Keep the existing expanded connection case as a control.
+        if expanded {
+            ui.invoke_toggle_connection_panel();
+        }
+    }
+    let inspect = matches!(
+        fixture,
+        "playback-panels" | "playback-connected" | "playback-session" | "playback-session-pending"
+    );
     if inspect {
         for _ in 0..3 {
             panel.invoke_navigate(WatchAction::Cursor, 1);
@@ -359,8 +380,16 @@ pub(crate) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
         || panel.get_instant() != 22
         || panel.get_total() != 29
         || panel.get_preparing() != (fixture == "playback-copy")
-        || ui.get_offline_playback() == (fixture == "playback-connected")
-        || (inspect && plot.cursor != 3)
+        || ui.get_offline_playback() == session
+        || ui.get_timeline_session() != (session && !pending)
+        || ui.get_workbench_connection_open() != (expanded || pending)
+        || ui.get_cancel_available() != pending
+        || ui.get_disconnect_available() != (session && !pending)
+        || (inspect
+            && (plot.cursor != 3
+                || plot.traces.row_data(0).is_none_or(|row| {
+                    row.file_time != "42" || row.cursor_file_time != "36" || row.cursor != "1340.25"
+                })))
         || plot.traces.row_count() != count
         || plot
             .traces

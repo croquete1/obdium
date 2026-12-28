@@ -319,6 +319,11 @@ function Assert-OfflineTimeline {
     if ($range.Current.IsReadOnly) { throw 'Playback slider is read-only' }
     $range.SetValue(5000)
     $null = Get-TestControl 'Instant 15 of 29' $textRole
+    # On a 28 s playhead, one sample back is at 26 s in the recording.
+    Invoke-MonitorButton 'Move cursor back one position'
+    $null = Get-TestControl 'Cursor at 26 s · 1430.25 RPM' $textRole
+    $null = Get-TestControl 'Instant 15 of 29' $textRole
+    Invoke-MonitorButton 'Move cursor towards the latest reading'
     Assert-Selection 'Playback speed' '1×'
     Select-ListItem 'Playback speed' '0.5×'
     Assert-Selection 'Playback speed' '0.5×'
@@ -416,4 +421,4 @@ try {
     }
     Write-Verbose ('Isolated test data: ' + $homeDir)
 }
-'Windows UI Automation verified expansion, selection, disabled state, saved language, draft units, translated DTC, offline monitor and export controls, timed playback, comparison at distinct observation times and copy confirmation.'
+'Windows UI Automation verified expansion, selection, disabled state, saved language, draft units, translated DTC, offline monitor and export controls, recording observation times, timed playback, comparison at distinct observation times and copy confirmation.'

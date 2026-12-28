@@ -81,6 +81,59 @@ class SlintVisualEvidenceTests(unittest.TestCase):
                             "playback-shared", "playback-copy", "playback-connected")
         })
 
+    def test_timeline_session_keeps_file_and_adapter_controls_with_navigation_open(self):
+        cases = list(CAPTURE.timeline_session_cases())
+        self.assertEqual(len(cases), 16 * len(CAPTURE.SIZES))
+        self.assertEqual(set(cases), {
+            (5, theme, language, *size, "open", 1.0, fixture)
+            for theme in (1, 2)
+            for language in ("en", "pt_PT")
+            for size in CAPTURE.SIZES
+            for fixture in ("playback-session", "playback-session-compare", "playback-session-cursor",
+                            "playback-session-pending")
+        })
+        self.assertTrue(set(cases).isdisjoint(CAPTURE.playback_cases()))
+        self.assertTrue(set(cases).isdisjoint(CAPTURE.comparison_cases()))
+
+    def test_closing_the_menu_adds_width_but_does_not_make_the_window_taller(self):
+        cases = list(CAPTURE.compact_timeline_cases())
+        self.assertEqual(len(cases), 24)
+        self.assertEqual(set(cases), {
+            (5, theme, language, 960, 540, "closed", 1.0, fixture)
+            for theme in (1, 2)
+            for language in ("en", "pt_PT")
+            for fixture in ("playback-panels", "playback-compare", "playback-cursor",
+                            "playback-session", "playback-session-compare", "playback-session-cursor")
+        })
+        self.assertTrue(set(cases).isdisjoint(CAPTURE.playback_cases()))
+        self.assertTrue(set(cases).isdisjoint(CAPTURE.comparison_cases()))
+        self.assertTrue(set(cases).isdisjoint(CAPTURE.timeline_session_cases()))
+
+    def test_recording_legend_moves_left_when_the_menu_is_closed(self):
+        width, height = 960, 540
+        pixels = bytearray(bytes.fromhex("1b2227") * width * height)
+
+        def stripe(x, y, length, color):
+            start = (width * y + x) * 3
+            pixels[start:start + length * 3] = bytes.fromhex(color) * length
+
+        for y in range(310, 501):
+            stripe(307, y, 615, "161d21")
+        for y in range(514, 524):
+            for x in (318, 893):
+                stripe(x, y, 18, "ccd4da")
+        for menu in (True, False):
+            for fixture in ("playback-compare", "playback-session-compare", "playback-session-cursor"):
+                with self.assertRaisesRegex(ValueError, "final comparison reading"):
+                    CAPTURE.validate_comparison_viewport(pixels, width, height, 2, fixture, menu)
+        stripe(26, 471, 6, "f1a2e8")
+        for y in range(479, 490):
+            stripe(203, y, 32, "79cad2")
+        for fixture in ("playback-compare", "playback-session-compare", "playback-session-cursor"):
+            CAPTURE.validate_comparison_viewport(pixels, width, height, 2, fixture, False)
+            with self.assertRaisesRegex(ValueError, "final comparison reading"):
+                CAPTURE.validate_comparison_viewport(pixels, width, height, 2, fixture, True)
+
     def test_comparison_cursor_covers_exact_times_a_gap_and_an_isolated_recording(self):
         actual = list(CAPTURE.comparison_cases())
         self.assertEqual(len(actual), 16 * len(CAPTURE.SIZES))
@@ -200,6 +253,47 @@ class SlintVisualEvidenceTests(unittest.TestCase):
             start = (width * y + 1000) * 3
             pixels[start:start + 900] = bytes.fromhex("61747d") * 300
         CAPTURE.validate_monitor_viewport(pixels, width, height, 2, connected=True)
+
+    def test_menu_only_layout_requires_two_rows_to_its_right(self):
+        width, height = 1440, 880
+        pixels = bytearray(bytes.fromhex("ffffff") * width * height)
+
+        def chart(x, top):
+            for y in range(top, top + 90):
+                start = (width * y + x) * 3
+                pixels[start:start + 6] = bytes.fromhex("87551d") * 2
+            for y in range(top + 136, top + 145):
+                start = (width * y + x) * 3
+                pixels[start:start + 36] = bytes.fromhex("166675") * 12
+
+        for top in (290, 615):
+            chart(154, top)  # Menu content is not the first plot.
+            chart(1320, top)
+        for top in (290, 615):
+            with self.assertRaisesRegex(ValueError, "missing monitor chart"):
+                CAPTURE.validate_monitor_viewport(pixels, width, height, 1, menu_open=True)
+            chart(710, top)
+        CAPTURE.validate_monitor_viewport(pixels, width, height, 1, menu_open=True)
+
+    def test_menu_closed_checks_the_left_aligned_caption_without_counting_sidebar_text(self):
+        width, height = 960, 540
+        pixels = bytearray(bytes.fromhex("161d21") * width * height)
+
+        def caption(x):
+            for y in range(510, 520):
+                start = (width * y + x) * 3
+                pixels[start:start + 36] = bytes.fromhex("79cad2") * 12
+
+        for y in range(380, 457):
+            start = (width * y + 835) * 3
+            pixels[start:start + 6] = bytes.fromhex("f2bf75") * 2
+        caption(244)
+        with self.assertRaisesRegex(ValueError, "clipped cursor caption"):
+            CAPTURE.validate_monitor_viewport(pixels, width, height, 2, menu_open=False)
+        caption(292)
+        CAPTURE.validate_monitor_viewport(pixels, width, height, 2, menu_open=False)
+        with self.assertRaisesRegex(ValueError, "clipped cursor caption"):
+            CAPTURE.validate_monitor_viewport(pixels, width, height, 2, menu_open=True)
 
     def test_monitor_export_requires_the_actual_plot_and_its_caption(self):
         # A nonuniform image and even an intact graph can hide the reading.

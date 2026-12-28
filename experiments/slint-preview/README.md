@@ -184,6 +184,13 @@ monitor export above or its address-free copy. The player starts paused and
 never opens a diagnostic session. Step between recorded instants, seek, or
 play at 0.25× to 8×. Changing the chart or display units leaves the file intact.
 
+The playhead, last reading and cursor can refer to different instants.
+Panels show the observation time in the file. Compare keeps the latest
+values and numbered keys beside the plot on short windows, even with the
+menu closed. Use **Show connection panel** to inspect an idle adapter
+without losing the playhead. Stop and recording controls stay in the
+adapter toolbar.
+
 **Prepare copy…** explains what will remain. **Save copy…** writes a new
 local JSON with relative timing and numbered ECU aliases. The copy includes
 hidden traces and can still identify people. Review it before sharing.

@@ -29,18 +29,46 @@ estado e os controlos de interrupção.
 
 ## O que o gráfico mostra
 
-A 960 × 540, com o menu aberto, o resumo ao lado do gráfico mostra as
-leituras da página. Durante uma ligação ativa, o painel do adaptador mantém
-o seu lugar e o cabeçalho identifica a origem da reprodução. Se outro
-ficheiro terminar de abrir enquanto consulta uma página diferente, verá as
-primeiras leituras e a respetiva origem em conjunto ao regressar.
+A 960 × 540, a lista ao lado do gráfico mostra as quatro leituras da
+página ou até seis séries numeradas em **Comparar**. A lista permanece
+visível ao fechar o menu. Escolha **Intervalos** para consultar mínimos,
+máximos e lacunas. **Leituras** volta a mostrar os valores. Se a janela
+tiver altura e largura suficientes, os painéis ocupam duas colunas e a
+legenda da comparação aparece por baixo do gráfico.
 
-A barra percorre o tempo da gravação. Os botões do cursor, junto aos filtros,
-recuam ou avançam nas posições de cada série dentro da janela de 15, 30 ou
-60 amostras. Mover o cursor interrompe a reprodução. Na comparação, os segundos
-contam desde o primeiro instante do ficheiro, mesmo depois de aplicar um filtro.
-Cada série tem uma escala própria. Os painéis seguem a ordem das leituras e os
-histogramas contam apenas observações válidas até à posição escolhida.
+A barra acompanha o tempo de reprodução. O instante de cada leitura
+corresponde à sua posição no ficheiro. Aos 42 s do exemplo, a rotação do
+motor é de 2600,25 RPM. Em **Painéis**, recue três posições no cursor.
+**Cursor aos 36 s · 1340,25 RPM** identifica a observação anterior. A
+barra mantém-se nos 42 s. Se uma ECU comunicar com menos frequência,
+o painel pode indicar uma leitura anterior à posição da barra. Uma
+resposta em falta fica sem valor.
+
+- Em **Painéis** e **Histogramas**, o cursor percorre as posições de
+  cada série na janela de 15, 30 ou 60 amostras válidas. Um passo pode
+  coincidir com uma lacuna. Cada origem conserva o seu próprio instante.
+  Os histogramas contam as leituras válidas até à posição da barra.
+- **Comparar** usa [um cursor comum às origens visíveis](2026-12-28-slint-comparison.pt-PT.md).
+  O eixo começa na primeira leitura visível e indica os segundos desde
+  o início do ficheiro, mesmo após filtrar ou reduzir a janela. Cada
+  série tem a sua escala vertical. Mover o cursor pausa a reprodução.
+
+### Com o adaptador ligado
+
+O cabeçalho identifica a origem da gravação. A barra de ferramentas
+mantém o estado do adaptador, a gravação de pedidos e as opções de
+interrupção disponíveis. Numa ligação em repouso, após carregar um
+ficheiro, escolha **Mostrar painel de ligação** para consultar a porta e
+**Ocultar painel de ligação** para voltar às leituras. As outras páginas
+mantêm a escolha anterior. Um pedido pendente, uma gravação de pedidos,
+um erro ou o encerramento repõem a disposição habitual da sessão.
+
+Cancelar a substituição preserva o ficheiro e a escolha do painel. Um
+novo ficheiro abre com a sua própria vista. Se terminar de abrir enquanto
+consulta outra página, verá a origem e as primeiras leituras em conjunto
+ao regressar.
+
+### Lacunas
 
 Na demonstração, aos 12 segundos, a ECU CAN 7E8 comunicou 54 km/h e a ECU
 CAN 7E9 ficou sem resposta. A segunda série tem uma interrupção. Aos 10

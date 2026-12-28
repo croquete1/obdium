@@ -130,6 +130,8 @@ fn stale_missing_and_real_zero_remain_distinct_on_the_same_series() {
     let (stale, _) = project(&[lane(start)], &first, Default::default(), &view, now, true);
     assert_eq!(stale[0].status, ReadingState::Stale);
     assert_eq!(stale[0].age, "5");
+    assert_eq!(stale[0].cursor_age, "5");
+    assert!(stale[0].file_time.is_empty() && stale[0].cursor_file_time.is_empty());
     let last = history(start, &[Some(0.), None]);
     let (missing, _) = project(
         &[lane(start + Duration::from_secs(1))],

@@ -79,13 +79,39 @@ def comparison_cases():
         yield page, appearance, language, *size, panels, 1.0, fixture
 
 
+TIMELINE_SESSION_FIXTURES = (
+    "playback-session", "playback-session-compare", "playback-session-cursor", "playback-session-pending",
+)
+
+
+def timeline_session_cases():
+    # Keep navigation open while reviewing a file in a simulated session.
+    # An idle session lends its space to readings. Also exercise the full
+    # adapter form with an operation pending and cancellation available.
+    for appearance, language, size, fixture in itertools.product(
+        (1, 2), ("en", "pt_PT"), SIZES, TIMELINE_SESSION_FIXTURES
+    ):
+        yield 5, appearance, language, *size, "open", 1.0, fixture
+
+
+def compact_timeline_cases():
+    # Closing the menu gives a short window enough width for two columns
+    # but no extra height for the lower graphs or a six-row legend.
+    for appearance, language, fixture in itertools.product(
+        (1, 2), ("en", "pt_PT"),
+        ("playback-panels", "playback-compare", "playback-cursor",
+         "playback-session", "playback-session-compare", "playback-session-cursor"),
+    ):
+        yield 5, appearance, language, 960, 540, "closed", 1.0, fixture
+
+
 def png_chunk(kind, data):
     return struct.pack(">I", len(data)) + kind + data + struct.pack(
         ">I", zlib.crc32(kind + data) & 0xFFFFFFFF
     )
 
 
-def validate_monitor_viewport(pixels, width, height, appearance, *, connected=False):
+def validate_monitor_viewport(pixels, width, height, appearance, *, connected=False, menu_open=None):
     """Check the rendered paused panels, independent of OS font metrics.
 
     The known fixture has four non-empty panels and the cursor three slots
@@ -105,10 +131,15 @@ def validate_monitor_viewport(pixels, width, height, appearance, *, connected=Fa
     # The wide layout also shows both bottom panels. Ignore the menu and
     # combo boxes by requiring a long vertical cursor inside the plot area.
     if width < 1400:
-        columns = ((0.495, 0.98),)
+        # The summary is 270 px wide. The caption starts just after it
+        # when closing the 196 / 220 px navigation column.
+        columns = ((0.295 if menu_open is False else 0.495, 0.98),)
     elif connected:
         # Navigation and adapter panels stay open beside both columns.
         columns = ((0.355, 0.665), (0.68, 0.98))
+    elif menu_open:
+        # Only the main menu precedes the two columns in an idle session.
+        columns = ((0.16, 0.555), (0.585, 0.98))
     else:
         columns = ((0.01, 0.485), (0.5, 0.98))
     expected = 1 if width < 1400 else 2
@@ -148,8 +179,8 @@ def validate_monitor_viewport(pixels, width, height, appearance, *, connected=Fa
                 raise ValueError(f"clipped cursor caption: {width}x{height}, row {bottom}")
 
 
-def validate_comparison_viewport(pixels, width, height, appearance, fixture):
-    """Check the final sidebar value and time scale in the compact open layout."""
+def validate_comparison_viewport(pixels, width, height, appearance, fixture, menu_open=True):
+    """Require the final value and scale, with and without the compact menu."""
     if (width, height) != (960, 540) or len(pixels) != width * height * 3:
         raise ValueError("invalid compact comparison size")
     # Keep both the 196 and 220 px navigation variants outside the plot.
@@ -163,6 +194,9 @@ def validate_comparison_viewport(pixels, width, height, appearance, fixture):
         "monitor-cursor": fifth,
         "monitor-session-cursor": sixth,
         "playback-cursor": sixth,
+        "playback-compare": sixth,
+        "playback-session-compare": sixth,
+        "playback-session-cursor": sixth,
         "playback-isolated": third,
     }[fixture])
     plot, accent = bytes.fromhex(plot), bytes.fromhex(accent)
@@ -170,9 +204,11 @@ def validate_comparison_viewport(pixels, width, height, appearance, fixture):
     def strip(y, left, right):
         return pixels[(width * y + left) * 3:(width * y + right) * 3]
 
-    badge = next((y for y in reversed(range(height)) if key in strip(y, 196, 275)), None)
+    key_area = (196, 275) if menu_open else (0, 76)
+    value_area = (342, 485) if menu_open else (146, 278)
+    badge = next((y for y in reversed(range(height)) if key in strip(y, *key_area)), None)
     if badge is None or sum(
-        accent in strip(y, 342, 485) for y in range(badge + 1, min(height, badge + 25))
+        accent in strip(y, *value_area) for y in range(badge + 1, min(height, badge + 25))
     ) < 7:
         raise ValueError(f"clipped final comparison reading: {fixture}, key bottom {badge}")
 
@@ -182,7 +218,7 @@ def validate_comparison_viewport(pixels, width, height, appearance, fixture):
         raise ValueError(f"missing comparison plot or scale: {fixture}, plot bottom {bottom}")
     # Anti-aliased tick text can lack a single solid foreground pixel.
     # Require ink underneath both halves of the chart, beyond its border.
-    for left, right in ((510, 696), (756, 930)):
+    for left, right in ((510 if menu_open else 305, 696), (756, 930)):
         ink = 0
         for y in range(bottom + 6, min(height, bottom + 30)):
             red = strip(y, left, right)[::3]
@@ -193,7 +229,7 @@ def validate_comparison_viewport(pixels, width, height, appearance, fixture):
 
 
 def convert_ppm(source, target, expected_width, expected_height, *, monitor_theme=None, connected=False,
-                comparison=None):
+                menu_open=None, comparison=None):
     with source.open("rb") as stream:
         if stream.readline() != b"P6\n":
             raise ValueError("unexpected snapshot format")
@@ -209,7 +245,9 @@ def convert_ppm(source, target, expected_width, expected_height, *, monitor_them
     if len(pixels) != stride * height:
         raise ValueError("invalid snapshot byte count")
     if monitor_theme is not None:
-        validate_monitor_viewport(pixels, width, height, monitor_theme, connected=connected)
+        validate_monitor_viewport(
+            pixels, width, height, monitor_theme, connected=connected, menu_open=menu_open,
+        )
     if comparison is not None:
         validate_comparison_viewport(pixels, width, height, *comparison)
     first = pixels[:3]
@@ -247,7 +285,8 @@ def capture_matrix(binary, directory):
     directory.mkdir()
     manifest = []
     for page, appearance, language, width, height, panels, scale, fixture in itertools.chain(
-        cases(), monitor_cases(), session_monitor_cases(), playback_cases(), comparison_cases()
+        cases(), monitor_cases(), session_monitor_cases(), playback_cases(), comparison_cases(),
+        timeline_session_cases(), compact_timeline_cases(),
     ):
         theme = ("system", "light", "dark")[appearance]
         name = f"{PAGES[page - 1]}-{theme}-{language}-{width}x{height}-{panels}-{scale:g}-{fixture}"
@@ -266,12 +305,16 @@ def capture_matrix(binary, directory):
         digest = convert_ppm(
             ppm, png, physical_width, physical_height,
             monitor_theme=appearance if fixture in (
-                "monitor-export", "playback-panels", "playback-connected",
+                "monitor-export", "playback-panels", "playback-connected", "playback-session",
+                "playback-session-pending",
                 "monitor-session-running", "monitor-session-pending", "monitor-session-export",
             ) else None,
-            connected=fixture == "playback-connected" or fixture.startswith("monitor-session-"),
-            comparison=(appearance, fixture) if (width, height, scale) == (960, 540, 1.0)
-            and fixture in COMPARISON_FIXTURES
+            connected=fixture in ("playback-connected", "playback-session-pending")
+            or fixture.startswith("monitor-session-"),
+            menu_open=panels == "open",
+            comparison=(appearance, fixture, panels == "open") if (width, height, scale) == (960, 540, 1.0)
+            and fixture in (*COMPARISON_FIXTURES, "playback-compare", "playback-session-compare",
+                            "playback-session-cursor")
             else None,
         )
         ppm.unlink()

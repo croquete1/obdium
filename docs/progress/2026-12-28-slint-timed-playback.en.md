@@ -28,18 +28,43 @@ controls.
 
 ## Reading the chart
 
-At 960 × 540 with the menu open, a summary beside the chart lists the
-readings on the current page. During an active connection the adapter panel
-keeps its place and the header identifies the replay source. If a replacement
-file opens while you are on a different page, its first readings and its
-origin appear together when you return.
+At 960 × 540, the list beside the chart shows the four readings on the
+current page or up to six numbered traces in **Compare**. It stays there
+when you close the menu. Choose **Ranges** to see minima, maxima and gaps.
+**Readings** brings the numbers back. On tall windows with enough width
+the panels use two columns and the comparison legend sits below the plot.
 
-The slider follows the file clock. The cursor buttons near the filters step
-through positions in each trace's 15, 30 or 60 sample window. Moving the
-cursor pauses playback. Comparison ticks count seconds from the first instant
-in the file even when filtering. Each trace uses its own vertical scale.
-Panels follow read order. Histograms count only valid observations up to the
-selected position.
+The slider follows the file clock. The reading time is the position of
+that observation in the file. With playback at 42 s in the example, engine
+speed is 2600.25 RPM. In **Panels**, move the cursor back three positions.
+**Cursor at 36 s · 1340.25 RPM** identifies the earlier observation.
+The slider stays at 42 s. A panel can show an earlier reading than the
+slider when an ECU reports less often. A missing reply has no value.
+
+- **Panels** and **Histograms** step through positions in each trace's
+  window of 15, 30 or 60 valid samples. A step can land on a gap. Each
+  source keeps its own time. Histograms count valid readings up to the
+  playhead.
+- **Compare** uses [one cursor for the visible sources](2026-12-28-slint-comparison.en.md).
+  The axis starts at the first visible reading and shows seconds since
+  the start of the file, even after filtering or zooming. Each trace uses
+  its own vertical scale. Moving the cursor pauses playback.
+
+### If an adapter is connected
+
+The header identifies the recording. The adapter notice, request recording
+and available stop controls stay in the toolbar. After loading a file on
+an idle connection, choose **Show connection panel** to inspect the port
+and **Hide connection panel** to return to the readings. The other pages
+keep their previous setting. A pending request, recording, error or
+shutdown restores the ordinary session layout.
+
+Cancelling a replacement leaves the current file and panel choice intact.
+A successfully loaded file starts with its own view. If it opens while
+you are on another page, the first readings and origin appear together
+when you return.
+
+### Gaps
 
 At 12 seconds in the example, CAN 7E8 reported 54 km/h and CAN 7E9 gave no
 reply. The second trace has a gap. At 10 seconds it showed 39 km/h. Changing
