@@ -159,5 +159,12 @@ do Tauri não tem campo de identidade da ECU; esta sequência de uma ECU não
 demonstra paridade multimódulo. F22.08 continua parcial até serem resolvidas as
 restantes lacunas de apresentação e dados.
 
+A comparação rejeita também contagens incompletas, tempos em falta ou
+desordenados, falta de alteração dos píxeis do gráfico isolado e extremos
+incompatíveis da janela de capacidade. O Slint tem de produzir um único
+relatório JSON inequívoco. Se as dimensões físicas divergirem, não é publicado
+um JSON nem um marcador de sucesso; o relatório de falha permanece separado.
+Estas verificações não substituem uma nova medição nativa.
+
 Não executar esta prova num computador pessoal. Só corre a partir do workflow
 manual num agente Windows alojado e descartável do GitHub.

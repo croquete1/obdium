@@ -156,5 +156,11 @@ Tauri graph event has no ECU identity field, so this single-source fixture
 does not establish multi-ECU parity. F22.08 remains partial until the other
 presentation and data-parity gaps are addressed.
 
+The comparison also rejects incomplete workload counters, missing or unordered
+timing summaries, absent chart-only pixel changes, and inconsistent capacity
+endpoints. Slint must produce one unambiguous JSON report. No success JSON or
+success marker is published if the physical chart dimensions differ; the failure
+report remains separate. These checks do not replace a new native measurement.
+
 Do not run this probe on a personal host. It intentionally runs only from the
 manual workflow on a disposable GitHub-hosted Windows runner.

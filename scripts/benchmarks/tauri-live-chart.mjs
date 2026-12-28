@@ -80,6 +80,90 @@ export function sameChartSurfacePixels(canvas, slintPixels) {
     && slintPixels[1] === target.height;
 }
 
+// A successful report must contain both integrity evidence and its full timing workload.
+// Never infer a measurement from a count alone or allow JSON null to count as zero.
+function validTimingSummary(summary, sampleCount) {
+  return summary !== null && typeof summary === "object"
+    && Number.isFinite(summary.median) && summary.median >= 0
+    && Number.isFinite(summary.p95) && summary.p95 >= summary.median
+    && (sampleCount === undefined || summary.samples === sampleCount);
+}
+
+function hasChangedPixels(count) {
+  return Number.isSafeInteger(count) && count >= 2;
+}
+
+export function validateTauriChartReport(pageResult) {
+  if (pageResult === null || typeof pageResult !== "object"
+    || pageResult.parityTraceRows !== 9 || pageResult.warmupCycles !== 1
+    || pageResult.measuredCycles !== 5 || pageResult.measuredUpdates !== 45
+    || pageResult.capacityTraceRows !== 61 || pageResult.retainedCapacity !== 60
+    || pageResult.exactDisplayedTail !== true
+    || !hasChangedPixels(pageResult.distinctCanvasDigests)
+    || !hasChangedPixels(pageResult.distinctCapacityCanvasDigests)) {
+    throw new Error("Tauri chart benchmark postconditions failed");
+  }
+  parseCanvasSurfacePixels(pageResult.canvas);
+  for (const key of ["chartUpdateMs", "eventToChartUpdateMs", "eventToCanvasReadMs"]) {
+    if (!validTimingSummary(pageResult[key], 45)) {
+      throw new Error(`Tauri chart benchmark invalid timing evidence: ${key}`);
+    }
+  }
+}
+
+export function validateSlintChartReport(slintResult, capacityTrace) {
+  const capacity = slintResult?.capacityVerification;
+  if (!Array.isArray(capacityTrace) || capacityTrace.length !== 61
+    || slintResult?.traceRowsPerCycle !== 9 || slintResult.warmupCycles !== 1
+    || slintResult.measuredCycles !== 5 || slintResult.measuredUpdates !== 45
+    || capacity?.inputRows !== 61 || capacity.retainedRows !== 60
+    || capacity.oldestRetainedValue !== capacityTrace[1].value
+    || capacity.latestRetainedValue !== capacityTrace.at(-1).value
+    || capacity.visibleSnapshotVerified !== true
+    || !hasChangedPixels(slintResult.distinctRenderedPixelDigests)
+    || !hasChangedPixels(slintResult.distinctChartSurfacePixelDigests)) {
+    throw new Error("Slint chart benchmark postconditions failed");
+  }
+  const pixels = slintResult.canvasSurfacePixels;
+  if (!Array.isArray(pixels) || pixels.length !== 2) {
+    throw new Error("Slint chart benchmark returned invalid physical dimensions");
+  }
+  parseCanvasSurfacePixels({ pixelWidth: pixels[0], pixelHeight: pixels[1] });
+  for (const key of ["modelUpdateMs", "wholeWindowSnapshotMs", "chartSurfaceSnapshotMs", "updatePlusSnapshotMs"]) {
+    if (!validTimingSummary(slintResult[key])) {
+      throw new Error(`Slint chart benchmark invalid timing evidence: ${key}`);
+    }
+  }
+}
+
+export function parseSlintChartOutput(output) {
+  const lines = output.split(/\r?\n/).map((line) => line.trim());
+  let result;
+  for (const line of lines) {
+    if (!line.startsWith("{")) continue;
+    let candidate;
+    try {
+      candidate = JSON.parse(line);
+    } catch {
+      throw new Error("Slint chart benchmark returned a malformed JSON report");
+    }
+    if (typeof candidate.renderer !== "string" || !candidate.renderer.startsWith("Slint software renderer")) continue;
+    if (result !== undefined) throw new Error("Slint chart benchmark returned duplicate JSON reports");
+    result = candidate;
+  }
+  if (result === undefined) throw new Error("Slint chart benchmark returned no verified JSON report");
+  return result;
+}
+
+export async function writeChartComparisonReport(output, report) {
+  // Refuse to publish a success artifact even if a caller supplied a stale flag.
+  if (report.sameSurfaceResolution !== true
+    || !sameChartSurfacePixels(report.tauri.canvas, report.slint.canvasSurfacePixels)) {
+    throw new Error("Tauri and Slint chart surfaces differ in physical dimensions; comparison remains incomplete");
+  }
+  await writeFile(output, `${JSON.stringify(report, null, 2)}\n`, { flag: "wx" });
+}
+
 function requireHostedWindowsDispatch() {
   const expected = {
     GITHUB_ACTIONS: "true",
@@ -604,17 +688,7 @@ async function runSlint(executable, canvasPixels) {
   if (exitCode !== 0) {
     throw new Error(`Slint chart benchmark failed (${exitCode}): ${Buffer.concat(stderr).toString("utf8").slice(-4096)}`);
   }
-  const lines = Buffer.concat(stdout).toString("utf8").split(/\r?\n/).map((line) => line.trim());
-  for (const line of lines.reverse()) {
-    if (!line.startsWith("{")) continue;
-    try {
-      const report = JSON.parse(line);
-      if (report.renderer?.startsWith("Slint software renderer")) return report;
-    } catch {
-      continue;
-    }
-  }
-  throw new Error("Slint chart benchmark returned no verified JSON report");
+  return parseSlintChartOutput(Buffer.concat(stdout).toString("utf8"));
 }
 
 async function main() {
@@ -669,10 +743,7 @@ async function main() {
     await cdp.call("Page.enable");
     await waitForDisconnectedTauriUi(cdp);
     const pageResult = await evaluate(cdp, buildPageProgram(parityTrace, capacityTrace), 210_000);
-    if (pageResult.measuredUpdates !== 45 || pageResult.capacityTraceRows !== 61
-      || pageResult.retainedCapacity !== 60 || pageResult.exactDisplayedTail !== true) {
-      throw new Error("Tauri chart benchmark postconditions failed");
-    }
+    validateTauriChartReport(pageResult);
     tauriResult = { targetUrl: target.url, ...pageResult };
   } finally {
     try {
@@ -692,12 +763,7 @@ async function main() {
 
   const canvasPixels = parseCanvasSurfacePixels(tauriResult.canvas);
   const slintResult = await runSlint(slintExecutable, canvasPixels);
-  if (slintResult.measuredUpdates !== 45
-    || slintResult.capacityVerification?.inputRows !== 61
-    || slintResult.capacityVerification?.retainedRows !== 60
-    || slintResult.distinctRenderedPixelDigests < 2) {
-    throw new Error("Slint chart benchmark postconditions failed");
-  }
+  validateSlintChartReport(slintResult, capacityTrace);
   const sameSurfaceResolution = sameChartSurfacePixels(
     tauriResult.canvas,
     slintResult.canvasSurfacePixels,
@@ -731,11 +797,8 @@ async function main() {
     ],
   };
   const output = join(process.env.RUNNER_TEMP, "tauri-live-chart.json");
-  await writeFile(output, `${JSON.stringify(report, null, 2)}\n`, { flag: "wx" });
+  await writeChartComparisonReport(output, report);
   process.stdout.write(`OBDIUM_TAURI_CHART ${JSON.stringify(report)}\n`);
-  if (!sameSurfaceResolution) {
-    throw new Error("Tauri and Slint chart surfaces differ in physical dimensions; comparison remains incomplete");
-  }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
