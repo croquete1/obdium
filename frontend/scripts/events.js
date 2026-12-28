@@ -1,7 +1,9 @@
 const { listen: subscribe, emit } = window.__TAURI__.event;
 import { createStartup } from "./startup.mjs";
+import { createPortControls } from "./serial-ports.mjs";
 import {
   exportDtcs,
+  connectElm,
   addGraphDropdownOption,
   addNotification,
   listenExpandPID,
@@ -31,18 +33,20 @@ const connectButton = document.getElementById("btn-connect");
 const disconnectButton = document.getElementById("btn-disconnect");
 
 const startupStatus = document.getElementById("connection-details");
+const serialControls = createPortControls({ document, emit, pageId: customPids.pageId, connect: connectElm });
 const startup = createStartup({
+  requestPorts: serialControls.refresh,
   pageId: customPids.pageId, subscribe, emit,
-  onReady({ occupied, pageId }) {
+  onReady({ occupied, pageId, ports }) {
     if (window.connected !== undefined) return;
     connectButton.disabled = false;
     startupStatus.textContent = occupied
       ? "Checking the existing connection…" : "NO CONNECTION ESTABLISHED";
-    restoreConnection({ pageId, occupied });
+    restoreConnection({ pageId, occupied, ports });
   },
   onFailure() {
+    serialControls.unavailable();
     if (!window.connected) {
-      connectButton.disabled = true;
       startupStatus.textContent = "Could not confirm connection controls. Reload the application to retry.";
     }
   },
@@ -50,12 +54,18 @@ const startup = createStartup({
 const { listen } = startup;
 window.addEventListener("DOMContentLoaded", startup.start, { once: true });
 window.addEventListener("pagehide", event => {
-  if (!event.persisted) startup.dispose();
+  if (!event.persisted) {
+    startup.dispose();
+    serialControls.dispose();
+  }
 });
 listen("connection-unavailable", event => {
-  if (window.connected || (event?.payload !== null && event?.payload !== customPids.pageId)) return;
+  const refusal = event?.payload;
+  if (window.connected || !refusal || (refusal.pageId !== null && refusal.pageId !== customPids.pageId)) return;
   connectButton.disabled = false;
-  startupStatus.textContent = "Connection was not started. Check the adapter and try manually.";
+  startupStatus.textContent = refusal.reason === "missing"
+    ? "The selected port is no longer available. Refresh and select your adapter."
+    : "Connection was not started. Check the adapter and try manually.";
 });
 
 const terminal = createTerminal({
@@ -270,8 +280,7 @@ listen("connection-status", async (event) => {
   cancelConnectionDelay?.();
   clearVehicleDetails();
   document.getElementById("dashboard-cards").replaceChildren();
-  const protocolDropdown = document.getElementById("protocol-menu");
-  const protocolSelected = document.getElementById("protocol-selected");
+  serialControls.observe(event.payload);
   const status = document.getElementById("connection-details");
 
   if (event.payload.connected) {
@@ -281,10 +290,9 @@ listen("connection-status", async (event) => {
     const baudRate = event.payload.baudRate;
     const protocol = event.payload.protocol;
 
-    connectionLabel.textContent =
-      "ELM327 CONNECTED VIA " + serialPort.toUpperCase();
-    status.textContent =
-      "CONNECTED THROUGH SERIAL PORT " + serialPort.toUpperCase();
+    const demo = serialPort === "DEMO MODE";
+    connectionLabel.textContent = demo ? "DEMO MODE" : "ELM327 CONNECTED VIA " + serialPort;
+    status.textContent = demo ? "Using simulated readings." : "CONNECTED THROUGH SERIAL PORT " + serialPort;
     connectionIcon.src = "/assets/icons/connected.png";
     window.connected = true;
     replaceReadinessSnapshot([]);
@@ -296,20 +304,14 @@ listen("connection-status", async (event) => {
     connectButton.disabled = true;
     disconnectButton.disabled = false;
 
-    document.getElementById("baud-rate-selected").textContent = baudRate;
-    document.getElementById("serial-port-selected").textContent = serialPort;
-    protocolSelected.dataset.value = protocol;
-    protocolSelected.textContent = protocolDropdown.querySelector(
-      `li[data-value="${protocol}"]`,
-    ).textContent;
-
     window.connectionConfig = {
       serialPort: serialPort,
       baudRate: baudRate,
       protocol: parseInt(protocol),
     };
 
-    addNotification("CONNECTED VIA ELM", event.payload.message, "connection");
+    if (demo) addNotification("DEMO MODE", "Using simulated readings.", "connection");
+    else addNotification("CONNECTED VIA ELM", event.payload.message, "connection");
 
     saveConnectionConfig();
 
@@ -324,7 +326,7 @@ listen("connection-status", async (event) => {
         isCurrent,
         delay: waitForConnectionQuery,
         emit,
-        firstDelay: serialPort === "DEMO MODE" ? 15000 : 7000,
+        firstDelay: demo ? 15000 : 7000,
       });
     } catch (error) {
       if (isCurrent()) {
@@ -510,43 +512,7 @@ listen("update-dtcs", (event) => {
   }
 });
 
-const serialPortMenu = document.getElementById("serial-port-dropdown-menu");
-const serialPortSelected = document.getElementById("serial-port-selected");
-const baudRateSelected = document.getElementById("baud-rate-selected");
-
-listen("update-serial-ports", (event) => {
-  serialPortMenu.innerHTML = "";
-
-  const demoModePortOption = document.createElement("li"); 
-  demoModePortOption.textContent = "DEMO MODE";
-  demoModePortOption.dataset.value = "DEMO MODE";
-  serialPortMenu.appendChild(demoModePortOption);
-
-  demoModePortOption.addEventListener("click", () => {
-    baudRateSelected.textContent = "0";
-  })
-
-  if (!event.payload) {
-    return;
-  }
-  
-  for (const [port, baudRate] of event.payload) {
-    // append serial port connect option
-    const portOption = document.createElement("li");
-    portOption.textContent = port;
-    portOption.dataset.value = port;
-    serialPortMenu.appendChild(portOption);
-
-    portOption.addEventListener("click", () => {
-      baudRateSelected.textContent = baudRate;
-    });
-  }
-
-  const refreshButton = document.getElementById("refresh-serial-ports");
-  const refreshIcon = refreshButton.querySelector("svg");
-
-  refreshIcon.classList.remove("spinning");
-});
+listen("update-serial-ports", event => serialControls.accept(event?.payload));
 
 const readinessTests = document.getElementById("readiness-tests-list");
 listen("update-readiness-tests", (event) => {

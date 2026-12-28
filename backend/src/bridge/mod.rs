@@ -2,6 +2,7 @@ pub(crate) mod custom_pid;
 mod dtc_scan;
 pub mod events;
 mod pid_catalog;
+mod ports;
 mod session_mode;
 mod session_request;
 mod startup;

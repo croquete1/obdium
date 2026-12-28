@@ -21,6 +21,11 @@ function fixture(options = {}) {
       const release = () => handlers.delete(name);
       return options.subscribe ? options.subscribe(name, release) : release;
     },
+    async requestPorts() {
+      sent.push(["get-serial-ports", undefined]);
+      await options.emit?.("get-serial-ports");
+      return ["SIMULATED"];
+    },
     emit(name, value) {
       sent.push([name, value]);
       return options.emit?.(name, value);
@@ -77,7 +82,7 @@ test("all subscriptions precede the page announcement, then two initial requests
     assert.equal(f.sent.length, 1);
   }
   await Promise.all([f.ack({ pageId, occupied: true }), f.ack(ok)]);
-  assert.deepEqual(f.ready, [{ pageId, occupied: true }]);
+  assert.deepEqual(f.ready, [{ pageId, occupied: true, ports: ["SIMULATED"] }]);
   assert.deepEqual(f.sent, [
     ["frontend-loaded", pageId], ["get-serial-ports", undefined], ["get-connection-status", undefined],
   ]);
@@ -201,7 +206,7 @@ test("one hundred pages handle delayed bridge registration without duplicating r
     for (const event of ["get-connection-status", "get-serial-ports"]) {
       assert.equal(f.sent.filter(([name]) => name === event).length, 1);
     }
-    assert.deepEqual(f.ready, [{ pageId: id, occupied: i % 2 === 0 }]);
+    assert.deepEqual(f.ready, [{ pageId: id, occupied: i % 2 === 0, ports: ["SIMULATED"] }]);
     assert.equal(f.failed(), 0);
     assert.equal(f.timers.size, 0);
     f.dispose();

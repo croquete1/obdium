@@ -1,6 +1,7 @@
 import { addNotification, clearNotifications, connectElm } from "./features.js";
 import { dtcSession } from "./dtc-session.mjs";
 import { createSessionModes } from "./session-modes.mjs";
+import { canAutoConnect } from "./serial-ports.mjs";
 const { emit } = window.__TAURI__.event;
 export const sessionModes = createSessionModes({
   session: dtcSession, document, emit,
@@ -26,22 +27,6 @@ function readUnits(saved) {
     units[key] = choices.includes(value) ? value : choices[0];
   }
   return units;
-}
-
-const supportedBaudRates = new Set([38400, 9600, 115200, 57600, 230400, 4800]);
-
-function canAutoConnect(config) {
-  const { serialPort, baudRate } = config ?? {};
-  if (typeof serialPort !== "string" || !serialPort.trim() || serialPort.trim() === "0") {
-    return false;
-  }
-  if (/[\x00-\x1f\x7f]/.test(serialPort)) return false;
-  // Accept both legacy decimal strings and the numeric connection event.
-  const decimal = typeof baudRate === "string" && /^[0-9]{1,10}$/.test(baudRate);
-  if (typeof baudRate !== "number" && !decimal) return false;
-  const rate = Number(baudRate);
-  if (serialPort === "DEMO MODE") return rate === 0;
-  return supportedBaudRates.has(rate);
 }
 
 function readSettings({ startup = false } = {}) {
@@ -77,7 +62,7 @@ function applyVinPrivacy(hidden) {
 
 let initialConnection = null;
 
-export function restoreConnection({ pageId, occupied }) {
+export function restoreConnection({ pageId, occupied, ports }) {
   const saved = initialConnection;
   initialConnection = null;
   if (!saved || occupied !== false || window.connected !== undefined ||
@@ -85,8 +70,11 @@ export function restoreConnection({ pageId, occupied }) {
   const settings = readSettings({ startup: true });
   const current = settings.connectionConfig;
   if (!settings.autoConnect || !canAutoConnect(current) ||
-      current.serialPort !== saved.serialPort || current.baudRate !== saved.baudRate) return;
-  void connectElm(current.baudRate, current.serialPort, 0, pageId);
+      current.serialPort !== saved.serialPort || current.baudRate !== saved.baudRate ||
+      current.protocol !== saved.protocol) return;
+  if (current.serialPort !== "DEMO MODE" && (!Array.isArray(ports) || !ports.includes(current.serialPort))) return;
+  // Older records without a protocol used automatic selection.
+  void connectElm(current.baudRate, current.serialPort, current.protocol ?? 0, pageId);
 }
 
 function importSettings(settings) {

@@ -1,5 +1,6 @@
 import { createDtcSessionGuard } from "../scripts/dtc-session.mjs";
 import { createSessionModes } from "../scripts/session-modes.mjs";
+import { canAutoConnect } from "../scripts/serial-ports.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { serializeLegacyPreferences } from "../scripts/legacy-preferences-export.mjs";
@@ -42,7 +43,7 @@ function boot(raw, deliver = () => {}) {
     },
   };
   const { saveUnitPreference: saveUnit, sessionModes, syncUnitPreferences, confirmUnitPreferences, saveConnectionConfig, restoreConnection } = runInNewContext(source + '\n({saveUnitPreference, sessionModes, syncUnitPreferences, confirmUnitPreferences, saveConnectionConfig, restoreConnection});', {
-    window, Event, dtcSession, createSessionModes,
+    window, Event, dtcSession, createSessionModes, canAutoConnect,
     setTimeout(callback, ms) {
       timers.add(callback);
       return callback;
@@ -65,7 +66,7 @@ function boot(raw, deliver = () => {}) {
     storage, notifications, sessionModes,
     async start() {
       await start();
-      restoreConnection({ pageId: "1".repeat(32), occupied: false });
+      restoreConnection({ pageId: "1".repeat(32), occupied: false, ports: ["COM3", "/dev/ttyUSB0", "SIMULATED"] });
     },
     saveConnectionConfig,
     cleared: () => cleared,
@@ -426,8 +427,8 @@ test("automatic restore needs an idle page and the same valid saved target exact
   ]) {
     const app = boot(automatic);
     await app.startOnly();
-    app.restoreConnection(ready);
-    app.restoreConnection({ pageId, occupied: false });
+    app.restoreConnection({ ...ready, ports: ["SIMULATED"] });
+    app.restoreConnection({ pageId, occupied: false, ports: ["SIMULATED"] });
     assert.equal(app.connections(), 0);
   }
   for (const change of ["current", "ended", "disabled", "changed", "unreadable", "none"]) {
@@ -437,7 +438,7 @@ test("automatic restore needs an idle page and the same valid saved target exact
     if (change === "disabled") app.storage.getItem = () => "{}";
     if (change === "changed") app.storage.getItem = () => automatic.replace("SIMULATED", "OTHER");
     if (change === "unreadable") app.storage.getItem = () => { throw new Error("storage"); };
-    for (let i = 0; i < 2; ++i) app.restoreConnection({ pageId, occupied: false });
+    for (let i = 0; i < 2; ++i) app.restoreConnection({ pageId, occupied: false, ports: ["SIMULATED"] });
     assert.deepEqual(app.attempts, change === "none" ? [[38400, "SIMULATED", 0, pageId]] : []);
     assert.equal(app.writes(), 0);
   }
@@ -454,7 +455,7 @@ test("toggling auto-connect while the bridge loads cannot authorize a delayed at
     assert.equal(app.saved.at(-1)[1].autoConnect, checked);
     assert.equal(app.saved.at(-1)[1].connectionConfig.serialPort, "SIMULATED");
   }
-  app.restoreConnection({ pageId: "a".repeat(32), occupied: false });
+  app.restoreConnection({ pageId: "a".repeat(32), occupied: false, ports: ["SIMULATED"] });
   assert.equal(app.connections(), 0);
 });
 
@@ -508,4 +509,35 @@ test("connection status avoids rewriting an identical config or overwriting malf
   app.window.connectionConfig.protocol = 7;
   app.saveConnectionConfig();
   assert.equal(app.writes(), 2);
+});
+
+test("an absent or differently named port never triggers a saved connection", async () => {
+  for (const ports of [undefined, [], ["OTHER"], ["simulated"]]) {
+    const app = boot(automatic);
+    await app.startOnly();
+    app.restoreConnection({ pageId: "1".repeat(32), occupied: false, ports });
+    assert.equal(app.connections(), 0);
+  }
+});
+
+test("startup preserves the saved selection and refuses invalid or changed protocols", async () => {
+  const pageId = "1".repeat(32);
+  const saved = protocol => JSON.stringify({
+    autoConnect: true, connectionConfig: { serialPort: "SIMULATED", baudRate: 38400, protocol },
+  });
+  for (const protocol of [6, 9, 0, undefined]) {
+    const app = boot(saved(protocol));
+    await app.start();
+    assert.deepEqual(app.attempts, [[38400, "SIMULATED", protocol ?? 0, pageId]]);
+  }
+  for (const protocol of [-1, 10, 1.5, null, true, "6", "6junk", [6], {}]) {
+    const app = boot(saved(protocol));
+    await app.start();
+    assert.deepEqual(app.attempts, []);
+  }
+  const changed = boot(saved(6));
+  await changed.startOnly();
+  changed.storage.getItem = () => saved(7);
+  changed.restoreConnection({ pageId, occupied: false, ports: ["SIMULATED"] });
+  assert.deepEqual(changed.attempts, []);
 });

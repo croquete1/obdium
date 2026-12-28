@@ -6,7 +6,6 @@ import { installHeaderSearch } from "./search.mjs";
 
 import {
   exportDtcs,
-  connectElm,
   disconnectElm,
   clearObdView,
   addNotification,
@@ -26,9 +25,7 @@ window.connectionConfig = {
 
 // UI Components
 const headerSearch = installHeaderSearch(document);
-const dropdowns = document.querySelectorAll(".dropdown");
 const graphDropdowns = document.querySelectorAll(".graph-dropdown");
-const connectButton = document.getElementById("btn-connect");
 const disconnectButton = document.getElementById("btn-disconnect");
 const clearObdButton = document.getElementById("obd-clear");
 const pauseObdButton = document.getElementById("obd-pause");
@@ -81,34 +78,14 @@ pauseObdButton.addEventListener("click", () => {
   }
 });
 
-dropdowns.forEach((dropdown) => {
-  if (dropdown.id == "baud-rate-dropdown") {
-    return;
-  }
-
-  handleDropdown(dropdown, ".dropdown-toggle", ".dropdown-menu");
-});
-
 graphDropdowns.forEach((dropdown) => {
   handleDropdown(dropdown, ".graph-dropdown-toggle", ".graph-dropdown-menu");
 });
 
 document.addEventListener("click", () => {
-  document.querySelectorAll(".dropdown-menu").forEach((menu) => {
+  document.querySelectorAll(".graph-dropdown-menu").forEach((menu) => {
     menu.style.display = "none";
   });
-});
-
-connectButton.addEventListener("click", async () => {
-  const baudRate = document.getElementById("baud-rate-selected");
-  const serialPort = document.getElementById("serial-port-selected");
-  const protocol = document.getElementById("protocol-selected");
-
-  connectElm(
-    baudRate.textContent.trim(),
-    serialPort.textContent.trim(),
-    parseInt(protocol.dataset.value),
-  );
 });
 
 disconnectButton.addEventListener("click", disconnectElm);

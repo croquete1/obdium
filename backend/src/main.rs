@@ -70,7 +70,7 @@ fn try_load_vpic_database(
 
 fn connect_obd(
     window: &WebviewWindow,
-    port: String,
+    port: &str,
     baud_rate: u32,
     protocol: u8,
     runtime_paths: RuntimePaths,
@@ -78,7 +78,7 @@ fn connect_obd(
     // Try to connect obd
     let mut obd = OBD::new_with_runtime_paths(runtime_paths);
 
-    match obd.connect(&port, baud_rate, protocol) {
+    match obd.connect(port, baud_rate, protocol) {
         Ok(()) => Some(obd),
         Err(error) => {
             do_send_connection_status(

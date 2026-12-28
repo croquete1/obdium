@@ -241,7 +241,7 @@ function vehicleFixture(overrides = {}) {
     querySelector: () => ({ textContent: "CAN" }),
   };
   runInNewContext(source.slice(start, end) + "\n" + source.slice(helpers, statusEnd), {
-    window, dtcSession, customPids, terminal: { reset() {} }, listen: (name, fn) => handlers.set(name, fn),
+    window, dtcSession, customPids, terminal: { reset() {} }, serialControls: { observe() {} }, listen: (name, fn) => handlers.set(name, fn),
     document: {
       querySelector: selector => selector === ".grid" ? dashboard : selector === ".vin" ? vin : make,
       querySelectorAll: () => dashboard.childNodes,
@@ -382,7 +382,7 @@ test("resuming the dashboard waits for a new sample without reviving the held va
   const app = vehicleFixture();
   const main = readFileSync(new URL("../scripts/main.js", import.meta.url), "utf8");
   const start = main.indexOf('pauseObdButton.addEventListener("click",');
-  const end = main.indexOf("dropdowns.forEach(", start);
+  const end = main.indexOf("graphDropdowns.forEach(", start);
   assert.ok(start >= 0 && end > start);
   const status = {};
   const button = { addEventListener(type, fn) { this[type] = fn; } };
@@ -715,7 +715,7 @@ test("actual status handler re-enables connection controls after failed connecti
         getElementById: (id) => elements[id] ?? ({ ...status, replaceChildren() {}, querySelectorAll: () => [] }),
       },
       replaceReadinessSnapshot() {},
-      customPids: { sync() {} }, terminal: { reset() {} },
+      customPids: { sync() {} }, terminal: { reset() {} }, serialControls: { observe() {} },
       cancelDisconnectConfirmation() {
         cancelled++;
         fixture?.cancelConfirmation();
@@ -1268,7 +1268,7 @@ test("typed DTC rendering failure invalidates the previous batch and permits rec
   const helper = source.indexOf("function clearDtcDisplay()");
   const helperEnd = source.indexOf('listen("connection-status"', helper);
   const start = source.indexOf('const dtcList = document.getElementById("dtc-list")');
-  const end = source.indexOf("const serialPortMenu", start);
+  const end = source.indexOf('listen("update-serial-ports"', start);
   assert.ok(helper >= 0 && helperEnd > helper && start >= 0 && end > start);
   const rows = [];
   const header = { textContent: "" };

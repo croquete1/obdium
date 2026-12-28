@@ -7,6 +7,7 @@
 use super::{
     dtc_scan::{read_current_dtc_scan, DtcScanEnvelope},
     pid_catalog::{collect_catalog, send_cached_catalog, CatalogCache},
+    ports,
     session_mode::ModeRequest,
     session_request::{capture_session_request, SessionRequest, SessionRequestOrder, UnitRequest},
     startup, terminal, ConnectPayload, ConnectionStatus, VehicleInfo, VehicleInfoExtended,
@@ -21,6 +22,7 @@ use crate::bridge::{
     read_owned_session, retire_if_current, retire_owned_session, CUSTOM_PIDS_TRACKED,
 };
 use crate::{connect_obd, stats::start_live_polling, OBD};
+use obdium::adapter_discovery::SerialPortInventory;
 use obdium::vin::VIN;
 use obdium::{Command, RuntimePaths, PAUSE_OBD_COUNT};
 use std::path::Path;
@@ -88,11 +90,21 @@ fn listen_send_readiness_test(window: &Arc<WebviewWindow>) {
 }
 
 pub fn listen_send_ports(window: &Arc<WebviewWindow>) {
-    let window_arc = Arc::new(window.clone());
-    let window_clone = Arc::clone(&window_arc);
-    listen_coalesced(&window_clone, "get-serial-ports", move || {
-        let _ = window_arc.emit("update-serial-ports", OBD::get_open_serial_ports());
-    });
+    let target = Arc::clone(window);
+    listen_coalesced_context(
+        window,
+        "get-serial-ports",
+        |payload| ports::Query::capture(payload, &CUSTOM_PIDS_TRACKED),
+        move |query| {
+            query.list(
+                &CUSTOM_PIDS_TRACKED,
+                SerialPortInventory::discover,
+                |reply| {
+                    let _ = target.emit("update-serial-ports", reply);
+                },
+            );
+        },
+    );
 }
 
 #[derive(serde::Deserialize)]
@@ -253,9 +265,26 @@ pub fn listen_connect_elm(
     listen_run_user_command(window);
 
     listen_blocking(&window_clone, "connect-elm", move |payload| {
-        let Ok(connect_payload) = serde_json::from_str::<ConnectPayload>(&payload) else {
+        let Some(connect_payload) = (payload.len() <= 2048)
+            .then(|| serde_json::from_str::<ConnectPayload>(&payload).ok())
+            .flatten()
+        else {
             return;
         };
+        let decline = |reason| {
+            let _ = window_arc.emit(
+                "connection-unavailable",
+                ports::Declined {
+                    page_id: connect_payload.automatic_page.clone(),
+                    reason,
+                },
+            );
+        };
+        let target = match connect_payload.target(SerialPortInventory::discover) {
+            Ok(target) => target,
+            Err(error) => return decline(error),
+        };
+        // Recheck the page, session and age after the OS enumeration.
         let attempt = match startup::reserve(
             &connecting,
             &ACTIVE_OBD,
@@ -266,16 +295,14 @@ pub fn listen_connect_elm(
             Ok(permit) => permit,
             Err(startup::Skip::Active) => return send_current_connection(&window_arc),
             Err(startup::Skip::Busy) => return, // the in-flight attempt publishes the outcome
-            Err(startup::Skip::Expired | startup::Skip::Unavailable) => {
-                let _ = window_arc.emit("connection-unavailable", connect_payload.automatic_page);
-                return;
-            }
+            Err(startup::Skip::Expired) => return decline(ports::SelectionError::Expired),
+            Err(startup::Skip::Unavailable) => return decline(ports::SelectionError::Unavailable),
         };
 
         let obd = connect_obd(
             &window_arc,
-            connect_payload.serial_port,
-            connect_payload.baud_rate,
+            target.port(),
+            target.baud(),
             connect_payload.protocol,
             runtime_paths.clone(),
         );

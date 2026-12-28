@@ -4,7 +4,7 @@ const STARTUP_TIMEOUT_MS = 5000;
 const ANNOUNCEMENTS_MS = [0, 100, 400, 1500];
 
 export function createStartup({
-  pageId, subscribe, emit, onReady, onFailure,
+  pageId, subscribe, emit, requestPorts, onReady, onFailure,
   schedule = setTimeout, cancel = clearTimeout, now = () => performance.now(),
 }) {
   const registrations = [];
@@ -67,15 +67,16 @@ export function createStartup({
     phase = "initializing";
     if (retry !== null) cancel(retry);
     retry = null;
+    let ports;
     try {
-      await Promise.all([emit("get-serial-ports"), emit("get-connection-status")]);
+      [ports] = await Promise.all([requestPorts(), emit("get-connection-status")]);
     } catch {
       fail();
       return;
     }
     if (!current("initializing")) return;
     finish();
-    onReady({ occupied: value.occupied, pageId });
+    onReady({ occupied: value.occupied, pageId, ports });
   }
 
   async function announce(index) {
