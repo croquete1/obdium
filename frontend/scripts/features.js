@@ -39,13 +39,16 @@ export async function exportDtcs(autoSave) {
   }
 
   try {
-    const totalJSON = rows.map((row) => ({
-      category: row.querySelector("#dtc-category").textContent.trim(),
-      name: row.querySelector("#dtc-name").textContent.trim(),
-      location: row.querySelector("#dtc-location").textContent.trim(),
-      description: row.querySelector("#dtc-description").textContent.trim(),
-    }));
-    if (totalJSON.some((code) => !code.name)) throw new Error("Missing trouble code");
+    const totalJSON = rows.map((row) => {
+      const name = row.querySelector("#dtc-name").textContent.trim();
+      if (!name) throw new Error("Missing trouble code");
+      return {
+        category: row.querySelector("#dtc-category").textContent.trim(),
+        name,
+        location: row.querySelector("#dtc-location").textContent.trim(),
+        description: row.querySelector("#dtc-description").textContent.trim(),
+      };
+    });
     await saveJsonExport({
       data: totalJSON,
       defaultPath: "dtc_log.json",
