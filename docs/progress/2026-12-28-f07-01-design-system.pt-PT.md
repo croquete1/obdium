@@ -37,6 +37,7 @@ Esta revisão não troca a fonte: o CSS atual referencia Montserrat sem incluir 
 - Nesta continuação, `C:` passou de 58,3 GB livres no início a 49,2 GB no fecho. A tarefa não limpou nem reclamou espaço; a redução coincidiu com os builds, e os artefactos ficaram no checkout ativo.
 - A compilação Slint e a suite local já passaram. Comportamento em 1024×768, navegação por teclado, comparação PT-PT/inglês e capturas adicionais ficam pendentes no PR draft.
 - No HEAD `f3d311a319cba2d86f5a8d6415aae8481faca57f`, o status remoto `ci-local/linux` está em FAILURE (`2/9 · Falhou: rules`) e `ci-local/windows` está PENDING. Nenhum tem URL de execução e a consulta de workflow runs não devolveu Actions; a causa do status Linux não foi diagnosticada, embora o verificador estrutural local tenha passado.
+- No HEAD `47532b787e410ad9736b3f6e2b52d5103d808c36`, ambos `ci-local/linux` e `ci-local/windows` estão PENDING, sem URL e sem workflow run de pull_request. O verificador estrutural House Rules passou localmente neste HEAD. Estes estados não são validação hospedada.
 - Sem validação física, transporte ou ECU: as alterações são exclusivamente de apresentação e não alteram comandos de diagnóstico.
 
 ## Próximos gates
