@@ -327,6 +327,7 @@ Dependências: nenhuma. Erros 008,011–013,017,026,029.
 
 ### F08 — Monitorização, gravações e análise (P1; F03/F07)
 - [ ] F08.01 Gráficos em tempo real com pelo menos 6 séries sobrepostas e 4 painéis independentes como alvo de paridade; seleção por ECU, unidades/eixos, zoom, pausa e cursores.
+  - **IN_PROGRESS** · [#509](https://github.com/croquete1/obdium/issues/509) · [PR #510](https://github.com/croquete1/obdium/pull/510) · [ee6cabbd](https://github.com/croquete1/obdium/commit/ee6cabbd5ef9c78e400bcde2c7fed0446abeb494) · O [monitor Slint](progress/2026-12-28-slint-live-monitor.pt-PT.md) acompanha leituras por ECU com intervalos configuráveis, quatro painéis, seis séries sobrepostas, cursor, pausa e histogramas. Preserva as escalas verificadas de MAP/MAF nos gráficos e na reprodução. Os testes cobrem 8 000 transações virtuais e a interface Windows. Faltam medições reais por adaptador, ensaio prolongado de memória e aceitação nas duas plataformas.
 - [ ] F08.02 Histogramas e mínimo/média/máximo, percentis opcionais; amostras inválidas não entram em estatísticas, timestamp e intervalos claros.
 - [ ] F08.03 Frequência configurável por sensor, downsampling para visualização sem alterar dados brutos, buffer limitado e sessões longas; medir polling/latência por adaptador.
 - [ ] F08.04 Logging persistente append-only/SQLite com lote, timestamp e qualidade; recuperação após falha, quotas e rotação; importar requests.json legado sem destruir original.
