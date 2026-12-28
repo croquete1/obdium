@@ -919,9 +919,9 @@ impl OBD {
         RecordingState::of(&mut open_for_append(&self.requests_path)?)
     }
 
-    /// Preserve the addressed PID 01 frames for the same decoder as a live read.
-    /// The generic PID projection flattens headers and cannot accept a recorded prompt.
-    pub(crate) fn recorded_readiness_body(
+    /// Addressed consumers need the whole batch. Strip the matching echo and
+    /// terminal prompt exactly once, without reducing the reply to one ECU.
+    pub(crate) fn recorded_parameter_body(
         &mut self,
         request: &Command,
     ) -> Result<String, ReplayError> {
@@ -939,19 +939,22 @@ impl OBD {
         if is_explicit_no_data(recorded_response) {
             return Ok(Response::no_data());
         }
-        if entry.request_type.unwrap_or(*request.command_type()) == CommandType::PIDCommand {
+        if let Some(parameter) = crate::pid::parameter::Parameter::parse(request.as_slice()) {
+            let body = entry.measurement_body()?;
             if let Some(pid) = LIVE_PIDS
                 .into_iter()
                 .find(|pid| pid.command().eq_ignore_ascii_case(request.as_slice()))
             {
-                return live::decode(index, pid, entry.measurement_body()?)?
-                    .single_response(recorded_response);
+                return live::decode(index, pid, body)?.single_response(recorded_response);
             }
-            if let Some((pid, lengths)) = live::recorded_pid_layout(request.as_slice()) {
-                return live::single_mode01_response(pid, lengths, recorded_response);
+            if let Some((pid, lengths)) = parameter.torque_or_fuel_layout() {
+                return live::single_mode01_response(pid, lengths, body, recorded_response);
             }
-            return match self.parse_pid_response(recorded_response) {
-                Ok(response) => Ok(response),
+            return match parameter.decode(body, &Default::default()) {
+                Ok(mut response) => {
+                    response.raw_response = Some(recorded_response.clone());
+                    Ok(response)
+                }
                 Err(crate::Error::NoData) => Ok(Response::no_data()),
                 Err(_) => Err(ReplayError::InvalidResponse),
             };
@@ -1277,13 +1280,19 @@ mod tests {
             let rejected = core.query(Command::new_pid(request));
             assert_eq!(rejected.replay_error(), Some(ReplayError::InvalidResponse));
             assert_eq!(rejected.get_payload(), None);
-            assert!(rejected.responding_ecus.is_empty());
+            assert!(rejected.responding_ecus().is_empty());
         }
         let fuel = core.query(Command::new_pid(b"0106"));
-        assert_eq!(fuel.responding_ecus, ["7E8"]);
+        assert_eq!(
+            fuel.responding_ecus(),
+            [crate::isotp::CanId::Standard(0x7E8)]
+        );
         assert_eq!(fuel.checked_pid_data::<1>(&[0x41, 0x06]), Ok([0x80]));
         let torque = core.query(Command::new_pid(b"0163"));
-        assert_eq!(torque.responding_ecus, ["18DAF111"]);
+        assert_eq!(
+            torque.responding_ecus(),
+            [crate::isotp::CanId::Extended(0x18DAF111)]
+        );
         assert_eq!(torque.checked_pid_data::<2>(&[0x41, 0x63]), Ok([0, 4]));
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -3141,6 +3150,69 @@ mod tests {
     }
 
     #[test]
+    fn addressed_replay_strips_only_its_own_envelope_and_advances_once() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request":"0110","request_type":"PIDCommand","response":"0110\rSEARCHING...\r7E8 04 41 10 00 64\r>"},
+            {"request":"0110","request_type":"PIDCommand","response":"010C\r7E8 04 41 10 00 64\r>"},
+            {"request":"0110","request_type":"PIDCommand","response":"0110\r7E8 04 41 10 00 64\r>>"},
+            {"request":"0110","request_type":"PIDCommand","response":"0110\rNO DATA\r>"},
+            {"request":"0110","request_type":"PIDCommand","response":"7E8 04 41 10 00 00"}
+        ]));
+        let first = obd.maf_air_flow_rate();
+        assert_eq!(first.unit, crate::scalar::Unit::GramsPerSecond);
+        assert_eq!(first.value, 1.0);
+        for _ in 0..3 {
+            assert_eq!(obd.maf_air_flow_rate().unit, crate::scalar::Unit::NoData);
+        }
+        let last = obd.maf_air_flow_rate();
+        assert_eq!(last.unit, crate::scalar::Unit::GramsPerSecond);
+        assert_eq!(last.value, 0.0);
+        assert_eq!(
+            obd.query(Command::new_pid(b"0110")).replay_error(),
+            Some(ReplayError::EndOfRequestStream)
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn replay_equations_require_the_recorded_did_and_one_complete_source() {
+        let (root, mut obd) = replay_fixture(json!([
+            {"request":"22F40D","request_type":"Arbitrary","response":"22F40D\r7E8 04 62 F4 0D 00\r>"},
+            {"request":"22F40D","request_type":"Arbitrary","response":"7E8 04 62 F4 0E 00"},
+            {"request":"22F40D","request_type":"Arbitrary","response":"7E8 04 62 F4 0D 00\r7E9 04 62 F4 0D 01"},
+            {"request":"22F40D","request_type":"Arbitrary","response":"7E8 05 62 F4 0D 01"},
+            {"request":"22F40D","request_type":"Arbitrary","response":"NO DATA"},
+            {"request":"22F40D","request_type":"Arbitrary","response":"7E8 04 62 F4 0D 04"}
+        ]));
+        let query = |obd: &mut OBD| obd.query(Command::new_mode22(0xF40D));
+        let first = query(&mut obd);
+        assert_eq!(
+            first.raw_response().as_deref(),
+            Some("22F40D\r7E8 04 62 F4 0D 00\r>")
+        );
+        let zero = obd
+            .calculate_dynamic_equation("A * 1.0", "RPM", &first)
+            .unwrap();
+        assert_eq!(zero.unit, crate::scalar::Unit::RPM);
+        assert_eq!(zero.value, 0.0);
+        for _ in 0..3 {
+            let invalid = query(&mut obd);
+            assert_eq!(invalid.replay_error(), Some(ReplayError::InvalidResponse));
+            assert!(invalid.get_payload().is_none());
+        }
+        let missing = query(&mut obd);
+        assert!(missing.query_error().is_none());
+        assert_eq!(missing.raw_response().as_deref(), Some("NO DATA"));
+        let last = query(&mut obd);
+        assert_eq!(last.checked_pid_data::<1>(&[0x62, 0xF4, 0x0D]), Ok([4]));
+        assert_eq!(
+            query(&mut obd).replay_error(),
+            Some(ReplayError::EndOfRequestStream)
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn mode01_replay_checks_echo_prompt_and_preserves_original_response() {
         let raw = "010c\r\nSEARCHING...\r7E8 04 41 0C 00 04\r>";
         let (root, mut obd) = replay_fixture(json!([
@@ -3412,7 +3484,10 @@ mod tests {
             std::array::from_fn(|_| read());
         fs::remove_dir_all(root).unwrap();
         assert_eq!(negative.get_payload().as_deref(), Some("7F 01 22"));
-        assert_eq!(negative.responding_ecus, ["7E8"]);
+        assert_eq!(
+            negative.responding_ecus(),
+            [crate::isotp::CanId::Standard(0x7E8)]
+        );
         assert_eq!(negative.service, *b"7F");
         assert_eq!(empty.replay_error(), None);
         assert_eq!(empty.formatted_response.as_deref(), Some("NO DATA"));
@@ -3448,7 +3523,10 @@ mod tests {
             assert_eq!(response.replay_error(), Some(ReplayError::InvalidResponse));
             assert_eq!(response.get_payload(), None);
         }
-        assert_eq!(reference.responding_ecus, ["18DAF110"]);
+        assert_eq!(
+            reference.responding_ecus(),
+            [crate::isotp::CanId::Extended(0x18DAF110)]
+        );
         assert_eq!(reference.checked_pid_data::<2>(&[0x41, 0x63]), Ok([0, 4]));
         assert_eq!(demand.value, 0.0);
         assert_eq!(demand.unit, crate::scalar::Unit::Percent);

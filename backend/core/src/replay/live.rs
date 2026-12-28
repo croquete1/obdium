@@ -138,20 +138,13 @@ impl RecordedLiveRead {
     }
 }
 
-pub(super) fn recorded_pid_layout(command: &[u8]) -> Option<(u8, RangeInclusive<usize>)> {
-    let pid = parse_hex_byte(command.strip_prefix(b"01")?)?;
-    let lengths = crate::pid::engine::torque_data_len(pid)
-        .map(|len| len..=len)
-        .or_else(|| crate::pid::fuel::fuel_data_lengths(pid))?;
-    Some((pid, lengths))
-}
-
 pub(super) fn single_mode01_response(
     pid: u8,
     data_lengths: RangeInclusive<usize>,
+    body: &str,
     raw: &str,
 ) -> Result<Response, ReplayError> {
-    let stripped = strip_searching_status_lines(raw);
+    let stripped = strip_searching_status_lines(body);
     let response = stripped.trim_ascii();
     if is_explicit_no_data(response) {
         return Ok(Response::no_data());
@@ -175,25 +168,5 @@ fn response_from_payload(
     payload: &[u8],
     raw: &str,
 ) -> Result<Response, ReplayError> {
-    let service = match payload.first() {
-        Some(0x41) => *b"41",
-        Some(0x7F) => *b"7F",
-        _ => return Err(ReplayError::InvalidResponse),
-    };
-    let text = payload
-        .iter()
-        .map(|byte| format!("{byte:02X}"))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let mut response = Response::new(text.clone(), raw.to_owned());
-    response.payload = Some(text);
-    response.payload_size = payload.len();
-    response.service = service;
-    if let Some(source) = source {
-        response.responding_ecus.push(match source {
-            CanId::Standard(id) => format!("{id:03X}"),
-            CanId::Extended(id) => format!("{id:08X}"),
-        });
-    }
-    Ok(response)
+    Response::from_pid_payload(source, payload, raw.to_owned()).ok_or(ReplayError::InvalidResponse)
 }

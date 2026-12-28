@@ -1,4 +1,5 @@
-use crate::obd::{Error, ReplayError, OBD};
+use crate::isotp::CanId;
+use crate::obd::{Error, ReplayError};
 use crate::scalar::Scalar;
 use std::borrow::Cow;
 
@@ -49,88 +50,18 @@ pub(crate) fn is_explicit_no_data(response: &str) -> bool {
     status.eq_ignore_ascii_case("NO DATA") || status.eq_ignore_ascii_case("NODATA")
 }
 
-#[derive(Debug, Copy, Clone)]
-enum PayloadComponent {
-    A,
-    B,
-    C,
-    D,
-    E,
-}
-
-impl PayloadComponent {
-    pub fn as_usize(&self) -> usize {
-        *self as usize
-    }
-}
-
 #[derive(Debug, Default, Clone)]
 pub struct Response {
-    /// Full response including request and
-    /// multiple responses from different ecus, if any.
-    /// Excludes escape characters, and ECU names. Formatted as hexadecimal.
-    ///
-    /// (e.g: "01 0C 41 0C 11 D0 41 0C 11 D0")
-    ///
-    /// Where:
-    ///     01 0C - the request sent (engine rpms)
-    ///     41 0C - a response to the request sent
-    ///     11 D0 - the data. (11: a-value, D0: b-value).
-    ///
-    /// The information is repeated as this is another response
-    /// from a second ECU.
-    ///
-    pub(crate) formatted_response: Option<String>, // Hex Response from ECU
-
-    /// Similiar to 'formatted_response', except that
-    /// this contains escape characters like '\n', '\r' and ECU names.
-    /// Formatted as hexidecimal.
-    ///
-    /// (e.g: "E8 06 41 01 00 07 A1 00 \n\n"")
-    ///
-    /// When printing, be sure to use String::escape_debug to avoid
-    /// unknown behaviour in the terminal caused by escape characters like '\r'
+    /// A projected PID contains exactly one reassembled application payload.
+    /// AT responses can instead carry a formatted adapter string.
+    pub(crate) formatted_response: Option<String>,
+    /// Original framing for recording and per-ECU decoding.
     pub(crate) raw_response: Option<String>,
-
-    /// Information pulled from the raw_response.
-    /// This string is of size, 'payload_size'
-    ///
-    /// Includes the response to the request sent,
-    /// and the data (a, b, c, d values...)
-    ///
-    /// A raw response may look like:
-    /// 01 0C 41 0C 11 D0 41 0C 11 D0
-    ///
-    /// Where:
-    ///     01 0C - the request sent (engine rpms)
-    ///     41 0C - a response to the request sent
-    ///     11 D0 - the data. (11: a-value, D0: b-value).
-    ///
-    /// Then the payload would be:
-    /// 41 0C 11 D0
-    ///
-    /// Excluding the second response from a second ECU (41 0C 11 D0)
-    /// and excluding the request sent from us.
-    ///
+    /// Positive or negative service, identifier and data, without transport padding.
     pub(crate) payload: Option<String>,
-
-    /// Original service num in request
     pub(crate) service: [u8; 2],
-
-    /// A list of ECU names that replied with this response.
-    pub(crate) responding_ecus: Vec<String>,
-
-    /// How many 'components' in the response.
-    /// Excluding request characters and duplicate ECU responses.
-    ///
-    /// Take the formatted response for PID 010C
-    /// (e.g: "41 0C 11 D0")
-    ///
-    /// Where:
-    ///     41 0C - Positive response to PID 010C
-    ///
-    /// This above example would have a payload size of
-    /// 2 bytes, 'a' and 'b'. (11 D0)
+    pub(crate) responding_ecus: Vec<CanId>,
+    /// Number of application bytes, including the service and identifier.
     pub(crate) payload_size: usize,
 
     pub(crate) query_error: Option<Box<Error>>,
@@ -155,29 +86,16 @@ impl Response {
         &self,
         header: &[u8],
     ) -> Result<[u8; N], PidPayloadError> {
-        let payload = self.get_payload().ok_or(PidPayloadError::Missing)?;
-        let payload = payload.trim_ascii();
-        if payload.is_empty() || payload.eq_ignore_ascii_case("NO DATA") {
-            return Err(PidPayloadError::Missing);
-        }
-
-        let mut tokens = payload.split_ascii_whitespace();
-        let parse = |token: &str| {
-            if token.len() != 2 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-                return Err(PidPayloadError::InvalidHex);
-            }
-            u8::from_str_radix(token, 16).map_err(|_| PidPayloadError::InvalidHex)
-        };
+        let mut tokens = self.payload_tokens()?;
         for expected in header {
-            let token = tokens.next().ok_or(PidPayloadError::InvalidLength)?;
-            if parse(token)? != *expected {
+            if next_byte(&mut tokens)? != *expected {
                 return Err(PidPayloadError::UnexpectedHeader);
             }
         }
 
         let mut data = [0; N];
         for byte in &mut data {
-            *byte = parse(tokens.next().ok_or(PidPayloadError::InvalidLength)?)?;
+            *byte = next_byte(&mut tokens)?;
         }
         if tokens.next().is_some() {
             return Err(PidPayloadError::InvalidLength);
@@ -202,8 +120,8 @@ impl Response {
             formatted_response: Some(raw),
             raw_response: Some(escaped),
             payload: None,
-            service: [0u8; 2],
             payload_size: 0,
+            service: [0; 2],
             responding_ecus: Vec::new(),
             query_error: None,
         }
@@ -256,148 +174,143 @@ impl Response {
         self.raw_response.clone()
     }
 
+    /// Source addresses retained by this projection. An unframed legacy
+    /// recording has no verified source. It never inherits a live address.
+    pub fn responding_ecus(&self) -> &[CanId] {
+        &self.responding_ecus
+    }
+
     pub fn get_payload_size(&self) -> &usize {
         &self.payload_size
     }
 
     pub fn get_payload(&self) -> Option<String> {
-        if self.payload.is_none() && self.formatted_response.is_some() {
-            // self.payload likely has not been updated. Update it now.
-            return Some(self.payload_from_response());
-        }
-
         self.payload.clone()
     }
 
-    pub fn get_payload_components(&self) -> Vec<Vec<u8>> {
-        let clean = match self.get_payload() {
-            Some(resp) => {
-                // Check what type of response this is based on the prefix
-                //
-                // In a mode 22 response
-                // (e.g, 62 F4 0D 2B)
-                //       0123456789A
-                //                ^ start here
-                // 62 F4 0D is the reply, 2B is the payload byte
-                // which starts 9 characters into the string.
-                //
-                // In a service 01 response
-                // (e.g 41 0C 1A F8)
-                //      0123456789A
-                //            ^ start here
-                // 41 0C is the reply, 1A F8 are the payload bytes
-                // which starts 6 characters into the string.
-                //
-                // Due to the difference in structures, to get the payload bytes
-                // for mode 22 responses, we have to start 8 characters in the string
-                // instead of 6 for a 01 service response
-                if resp.starts_with("62") {
-                    // Mode 22 response
-                    if resp.len() < 9 {
-                        println!("invalid response payload: '{resp}'");
-                        return Vec::new();
-                    }
-                    match resp.get(9..) {
-                        Some(payload) => payload.to_string(),
-                        None => return Vec::new(),
-                    }
-                } else if resp.starts_with("41") {
-                    // Service 01 response
-                    if resp.len() < 6 {
-                        println!("invalid response payload: '{resp}'");
-                        return Vec::new();
-                    }
+    fn payload_tokens(&self) -> Result<std::str::SplitAsciiWhitespace<'_>, PidPayloadError> {
+        let payload = self.payload.as_deref().ok_or(PidPayloadError::Missing)?;
+        if self.query_error.is_some() {
+            return Err(PidPayloadError::Missing);
+        }
+        if self.responding_ecus.len() > 1 || payload.len() > crate::obd::MAX_ADAPTER_REPLY_BYTES {
+            return Err(PidPayloadError::InvalidLength);
+        }
+        if payload.trim_ascii().is_empty() || is_explicit_no_data(payload) {
+            return Err(PidPayloadError::Missing);
+        }
+        Ok(payload.split_ascii_whitespace())
+    }
 
-                    match resp.get(6..) {
-                        Some(payload) => payload.to_string(),
-                        None => return Vec::new(),
-                    }
-                } else {
-                    return Vec::new();
+    /// Validate the entire measurement before exposing any byte to a formula.
+    /// A valid prefix cannot compensate for a corrupt identifier or trailing token.
+    pub(crate) fn component_tokens(
+        &self,
+        expected: Option<[u8; 3]>,
+    ) -> Result<std::str::SplitAsciiWhitespace<'_>, PidPayloadError> {
+        let mut tokens = self.payload_tokens()?;
+        let service = next_byte(&mut tokens)?;
+        let identifier = next_byte(&mut tokens)?;
+        match service {
+            0x41 if expected.is_none() => {}
+            0x62 => {
+                let did_low = next_byte(&mut tokens)?;
+                if expected.is_some_and(|header| header != [service, identifier, did_low]) {
+                    return Err(PidPayloadError::UnexpectedHeader);
                 }
             }
-            None => return Vec::new(),
-        };
+            _ => return Err(PidPayloadError::UnexpectedHeader),
+        }
+        let mut remaining = tokens.clone();
+        next_byte(&mut remaining)?;
+        for token in remaining {
+            parse_hex_byte(token.as_bytes()).ok_or(PidPayloadError::InvalidHex)?;
+        }
+        Ok(tokens)
+    }
 
-        // dbg: println!("Payload: '{clean}'");
+    /// Return the original ASCII tokens for compatibility with existing clients.
+    pub fn get_payload_components(&self) -> Vec<Vec<u8>> {
+        match self.component_tokens(None) {
+            Ok(tokens) => tokens.map(|token| token.as_bytes().to_vec()).collect(),
+            Err(_) => Vec::new(),
+        }
+    }
 
-        let hex: Vec<Vec<u8>> = clean
-            .as_bytes()
-            .split(|&c| c == b' ')
-            .map(|chunk| chunk.to_vec())
-            .collect();
-
-        hex
+    /// Zero-based data byte after the Mode 01 PID or Mode 22 DID.
+    /// Use checked_pid_data when the identifier and length are known.
+    pub fn checked_component(&self, index: usize) -> Result<u8, PidPayloadError> {
+        let token = self
+            .component_tokens(None)?
+            .nth(index)
+            .ok_or(PidPayloadError::InvalidLength)?;
+        parse_hex_byte(token.as_bytes()).ok_or(PidPayloadError::InvalidHex)
     }
 
     pub fn a_value(&self) -> f32 {
-        self.get_component(PayloadComponent::A)
+        self.get_component(0)
     }
 
     pub fn b_value(&self) -> f32 {
-        self.get_component(PayloadComponent::B)
+        self.get_component(1)
     }
 
     pub fn c_value(&self) -> f32 {
-        self.get_component(PayloadComponent::C)
+        self.get_component(2)
     }
 
     pub fn d_value(&self) -> f32 {
-        self.get_component(PayloadComponent::D)
+        self.get_component(3)
     }
 
     pub fn e_value(&self) -> f32 {
-        self.get_component(PayloadComponent::E)
+        self.get_component(4)
     }
 
-    /// Returns the payload byte at `value` as `f32`.
+    /// Returns the payload byte at `index` as `f32`.
     ///
     /// A missing byte or a token that is not exactly two hexadecimal digits is
     /// reported as `f32::NAN` instead of a fabricated zero or a panic, so that
     /// downstream scaling yields a non-finite value that the measurement
     /// boundary (`stats::Card::from_scalar`) publishes as no data (BUG-006).
-    fn get_component(&self, value: PayloadComponent) -> f32 {
-        self.get_payload_components()
-            .get(value.as_usize())
-            .and_then(|token| parse_hex_byte(token))
-            .map_or(f32::NAN, f32::from)
+    fn get_component(&self, index: usize) -> f32 {
+        self.checked_component(index).map_or(f32::NAN, f32::from)
     }
 
-    pub(crate) fn payload_from_response(&self) -> String {
-        let response = match &self.formatted_response {
-            Some(resp) => resp.to_owned(),
-            None => return String::default(),
+    pub(crate) fn from_pid_payload(
+        source: Option<CanId>,
+        bytes: &[u8],
+        raw: String,
+    ) -> Option<Self> {
+        let service = match bytes.first()? {
+            0x41 => *b"41",
+            0x49 => *b"49",
+            0x62 => *b"62",
+            0x7F => *b"7F",
+            _ => return None,
         };
-
-        let stripped = &response.replace(" ", "");
-
-        let chunks = stripped.as_bytes().chunks(2).peekable();
-        let mut first_response_found = false;
-        let mut payload = String::new();
-        let mut pairs = 0;
-
-        for pair in chunks {
-            if pair.len() != 2 {
-                continue;
+        use std::fmt::Write;
+        let mut text = String::with_capacity(bytes.len().checked_mul(3)?);
+        for byte in bytes {
+            if !text.is_empty() {
+                text.push(' ');
             }
-
-            if (pair[0] == b'4' || pair[0] == b'6') && pair[1] == self.service[1] {
-                if first_response_found && pairs > self.payload_size {
-                    break;
-                }
-                first_response_found = true;
-            }
-
-            if first_response_found {
-                // reached the start of a response
-                // start appending response
-                payload.push(pair[0] as char);
-                payload.push(pair[1] as char);
-            }
-            pairs += 1;
+            write!(&mut text, "{byte:02X}").ok()?;
         }
-        OBD::format_response(&payload)
+        let mut response = Self::new(text.clone(), raw);
+        response.payload = Some(text);
+        response.service = service;
+        response.payload_size = bytes.len();
+        if let Some(source) = source {
+            response.responding_ecus.push(source);
+        }
+        Some(response)
     }
+}
+
+fn next_byte(tokens: &mut std::str::SplitAsciiWhitespace<'_>) -> Result<u8, PidPayloadError> {
+    let token = tokens.next().ok_or(PidPayloadError::InvalidLength)?;
+    parse_hex_byte(token.as_bytes()).ok_or(PidPayloadError::InvalidHex)
 }
 
 /// Parses one payload token consisting of exactly two ASCII hex digits.
@@ -511,8 +424,9 @@ mod checked_payload_tests {
 
     #[test]
     fn actual_parser_preserves_complete_two_byte_measurement() {
-        let obd = OBD::new();
-        let response = obd.parse_pid_response("7E8 04 41 10 00 64\r").unwrap();
+        let mut obd = crate::OBD::new();
+        let _writes = obd.attach_scripted_port(&[b"7E8 04 41 10 00 64\r>"]);
+        let response = obd.query(crate::Command::new_pid(b"0110"));
         let flow = response.map_checked_pid_data::<2>(&[0x41, 0x10], |bytes| {
             Scalar::new(
                 f32::from(u16::from_be_bytes(bytes)) / 100.0,
@@ -526,8 +440,13 @@ mod checked_payload_tests {
 
     #[test]
     fn actual_parser_truncated_reply_cannot_produce_measurement() {
-        let obd = OBD::new();
-        let response = obd.parse_pid_response("7E8 04 41 10 00\r").unwrap();
+        let mut obd = crate::OBD::new();
+        let _writes = obd.attach_scripted_port(&[b"7E8 04 41 10 00\r>"]);
+        let response = obd.query(crate::Command::new_pid(b"0110"));
+        assert!(matches!(
+            response.query_error(),
+            Some(Error::InvalidResponse)
+        ));
         let result = response.map_checked_pid_data::<2>(&[0x41, 0x10], |_| {
             panic!("truncated response must not reach scaling")
         });
@@ -589,6 +508,54 @@ mod legacy_component_tests {
     }
 
     #[test]
+    fn checked_component_distinguishes_zero_missing_header_and_malformed_bytes() {
+        let response = fixture("62 F4 0D 00 ff");
+        assert_eq!(response.checked_component(0), Ok(0));
+        assert_eq!(response.checked_component(1), Ok(255));
+        assert_eq!(
+            response.checked_component(2),
+            Err(PidPayloadError::InvalidLength)
+        );
+        assert_eq!(
+            response.checked_component(usize::MAX),
+            Err(PidPayloadError::InvalidLength)
+        );
+        assert_eq!(
+            response.get_payload_components(),
+            [b"00".to_vec(), b"ff".to_vec()]
+        );
+        assert_eq!(fixture("41  0C\t00 04").checked_component(1), Ok(4));
+        assert_eq!(
+            fixture("7F 01 22").checked_component(0),
+            Err(PidPayloadError::UnexpectedHeader)
+        );
+        assert_eq!(
+            fixture("41 0C 00 +1").checked_component(0),
+            Err(PidPayloadError::InvalidHex)
+        );
+        assert_eq!(
+            Response::no_data().checked_component(0),
+            Err(PidPayloadError::Missing)
+        );
+        assert_eq!(
+            Response::with_query_error(Error::ReplyIdleTimeout).checked_component(0),
+            Err(PidPayloadError::Missing)
+        );
+    }
+
+    #[test]
+    fn all_byte_pairs_have_exactly_the_ascii_hex_domain() {
+        for pair in 0..=u16::MAX {
+            let bytes = pair.to_be_bytes();
+            let expected = bytes
+                .iter()
+                .all(u8::is_ascii_hexdigit)
+                .then(|| u8::from_str_radix(std::str::from_utf8(&bytes).unwrap(), 16).unwrap());
+            assert_eq!(parse_hex_byte(&bytes), expected, "{bytes:?}");
+        }
+    }
+
+    #[test]
     fn missing_component_is_not_reported_as_zero() {
         let response = fixture("41 0C 1A");
         assert_eq!(response.a_value(), 26.0);
@@ -612,6 +579,25 @@ mod legacy_component_tests {
         ] {
             let value = fixture(payload).a_value();
             assert!(value.is_nan(), "{payload:?} decoded to {value}");
+        }
+    }
+
+    #[test]
+    fn malformed_header_or_trailing_token_invalidates_every_component() {
+        for payload in [
+            "41 ZZ 00",
+            "41x0C 00",
+            "62 XX 00 00",
+            "41 0C 00 GG",
+            "41 0C 00 F",
+            "41 0C 00 +1",
+            "41 0C GG 00",
+            "41 0C 00 é",
+        ] {
+            let response = fixture(payload);
+            assert!(response.a_value().is_nan(), "{payload}");
+            assert!(response.b_value().is_nan(), "{payload}");
+            assert!(response.get_payload_components().is_empty(), "{payload}");
         }
     }
 

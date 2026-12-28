@@ -4,6 +4,9 @@ pub mod diagnostics;
 pub mod engine;
 pub mod exhaust;
 pub mod fuel;
+pub(crate) mod parameter;
+#[cfg(test)]
+mod parameter_tests;
 pub mod scaling;
 pub mod sensors;
 
@@ -14,7 +17,7 @@ use crate::{
     Command, Error, Response, OBD,
 };
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 pub enum PidAddressError {
     #[error("configured protocol is invalid: {0}")]
     InvalidProtocol(u8),
@@ -28,7 +31,7 @@ pub enum PidAddressError {
 
 /// Capture the eligible CAN sources before dispatch retires the PID 00 probe.
 #[derive(Default)]
-struct PidAddressing {
+pub(crate) struct PidAddressing {
     width: Option<u8>,
     sources: Option<Vec<EcuSource>>,
 }
@@ -39,8 +42,14 @@ impl PidAddressing {
         if obd.replay_requests {
             return Ok(Self::default());
         }
-        let inventory = obd.current_pid00();
-        let protocol_number = obd.get_protocol_number();
+        Self::resolve(obd.get_protocol_number(), obd.current_pid00(), Some(pid))
+    }
+
+    fn resolve(
+        protocol_number: u8,
+        inventory: Option<&Pid00Inventory>,
+        pid: Option<u8>,
+    ) -> Result<Self, PidAddressError> {
         let selection = ProtocolSelection::try_from(protocol_number)
             .map_err(|_| PidAddressError::InvalidProtocol(protocol_number))?;
         let protocol = match selection {
@@ -61,14 +70,26 @@ impl PidAddressing {
                 .ecus()
                 .iter()
                 // PID 00 says nothing about higher pages. Unknown is not unsupported.
-                .filter(|ecu| ecu.support(pid) != PidSupport::ReportedUnsupported)
+                .filter(|ecu| {
+                    pid.is_none_or(|pid| ecu.support(pid) != PidSupport::ReportedUnsupported)
+                })
                 .map(|ecu| ecu.source())
                 .collect::<Vec<_>>()
         });
-        if sources.as_ref().is_some_and(Vec::is_empty) {
+        if let Some(pid) = pid.filter(|_| sources.as_ref().is_some_and(Vec::is_empty)) {
             return Err(PidAddressError::UnsupportedPid(pid));
         }
         Ok(Self { width, sources })
+    }
+
+    fn missing_supporting_source(&self, pid: u8, observed: usize) -> bool {
+        // PID 00 only confirms support for the first page. For higher PIDs
+        // it constrains source identity but cannot establish who must answer.
+        (1..=0x20).contains(&pid)
+            && self
+                .sources
+                .as_ref()
+                .is_some_and(|sources| observed < sources.len())
     }
 
     fn validate(&self, frames: &[CanReply]) -> Result<(), PidAddressError> {
@@ -108,6 +129,8 @@ pub(crate) enum AddressedPidReadError {
     Framing(#[from] IsoTpError),
     #[error("ECU {ecu:?} rejected the Mode 01 request with NRC {code:#04x}")]
     NegativeResponse { ecu: EcuSource, code: u8 },
+    #[error("a supported PID source did not reply")]
+    IncompleteResponders,
     #[error("more than one ECU replied to a single-ECU PID read")]
     MultipleResponders,
     #[error("response payload does not match the requested PID")]
@@ -123,7 +146,12 @@ impl OBD {
         command: &[u8; 4],
     ) -> Result<[u8; N], AddressedPidReadError> {
         let addressing = PidAddressing::capture(self, pid)?;
-        let response = self.query(Command::new_pid(command));
+        if crate::pid::parameter::Parameter::parse(command)
+            != Some(parameter::Parameter::Mode01(pid))
+        {
+            return Err(AddressedPidReadError::InvalidPayload);
+        }
+        let response = self.query_raw_pid(Command::new_pid(command));
         decode_addressed_pid_response(&response, pid, &addressing)
     }
 
@@ -150,8 +178,7 @@ fn decode_addressed_pid_response<const N: usize>(
         };
     }
 
-    // Use the addressed frame. The flattened legacy payload can lose
-    // bytes when measurement data contains the textual ECU identifier.
+    // Retain typed framing, ECU and NRC errors before any scalar projection.
     let raw = response
         .raw_response
         .as_deref()
@@ -166,6 +193,9 @@ fn decode_addressed_pid_response<const N: usize>(
         [] => return Err(AddressedPidReadError::NoData),
         _ => return Err(AddressedPidReadError::MultipleResponders),
     };
+    if addressing.missing_supporting_source(pid, replies.len()) {
+        return Err(AddressedPidReadError::IncompleteResponders);
+    }
     match reply.payload.as_slice() {
         [0x7F, 0x01, code] => Err(AddressedPidReadError::NegativeResponse {
             ecu: EcuSource::from(reply.ecu),

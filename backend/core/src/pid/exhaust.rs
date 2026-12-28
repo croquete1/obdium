@@ -327,8 +327,9 @@ mod exhaust_reading_tests {
 
     #[test]
     fn catalyst_parser_preserves_valid_reply_and_rejects_truncation() {
-        let obd = OBD::new();
-        let reply = obd.parse_pid_response("7E8 04 41 3C 01 90\r").unwrap();
+        let mut obd = OBD::new();
+        let _writes = obd.attach_scripted_port(&[b"7E8 04 41 3C 01 90\r>"]);
+        let reply = obd.query(crate::Command::new_pid(b"013C"));
         let result = decode_catalyst_temperature(&reply, 0x3C, None);
         assert_eq!(result.unit, Unit::Celsius);
         assert_eq!(result.value, 0.0);
