@@ -76,7 +76,7 @@ test("legacy graph displays the shared parity trace without inventing readings",
   });
   const source = readFileSync(new URL("../scripts/features.js", import.meta.url), "utf8");
   const start = source.indexOf("const activeTrackers = createTrackerRegistry();");
-  const end = source.indexOf("export function appendTerminalOutput", start);
+  const end = source.indexOf("const notifications = createNotificationCenter", start);
   assert.ok(start >= 0 && end > start);
 
   let monotonic = 0;
@@ -142,7 +142,7 @@ test("legacy graph retains the same bounded 60-sample window as native history",
   });
   const source = readFileSync(new URL("../scripts/features.js", import.meta.url), "utf8");
   const start = source.indexOf("const activeTrackers = createTrackerRegistry();");
-  const end = source.indexOf("export function appendTerminalOutput", start);
+  const end = source.indexOf("const notifications = createNotificationCenter", start);
   assert.ok(start >= 0 && end > start);
 
   let monotonic = 0;
@@ -205,7 +205,7 @@ test("legacy graph retains the same bounded 60-sample window as native history",
 test("actual graph listener ignores malformed identities and uses monotonic elapsed time", async () => {
   const source = readFileSync(new URL("../scripts/features.js", import.meta.url), "utf8");
   const start = source.indexOf("const activeTrackers = createTrackerRegistry();");
-  const end = source.indexOf("export function appendTerminalOutput", start);
+  const end = source.indexOf("const notifications = createNotificationCenter", start);
   assert.ok(start >= 0 && end > start);
   const graph = {
     data: { labels: [], datasets: [{ data: [] }] },
@@ -307,7 +307,7 @@ test("actual graph listener ignores malformed identities and uses monotonic elap
 test("pause freezes chart history and retires queued graph samples across rapid resume", async () => {
   const source = readFileSync(new URL("../scripts/features.js", import.meta.url), "utf8");
   const start = source.indexOf("const activeTrackers = createTrackerRegistry();");
-  const end = source.indexOf("export function appendTerminalOutput", start);
+  const end = source.indexOf("const notifications = createNotificationCenter", start);
   let monotonic = 0, listener, tick, redraws = 0;
   const graph = {
     data: { labels: [], datasets: [{ data: [] }] },
@@ -403,7 +403,7 @@ test("invalid or reversed receipt clock cannot publish a measurement", () => {
 test("disconnect clears every selected chart and dataset after releasing trackers", async () => {
   const source = readFileSync(new URL("../scripts/features.js", import.meta.url), "utf8");
   const start = source.indexOf("const activeTrackers = createTrackerRegistry();");
-  const end = source.indexOf("export function appendTerminalOutput", start);
+  const end = source.indexOf("const notifications = createNotificationCenter", start);
   assert.ok(start >= 0 && end > start);
   let released = 0;
   const redraws = [];
@@ -542,7 +542,7 @@ test("all four real chart controls retire failed graphs without interrupting cle
   window.__TAURI__.event.listen = async (_, callback) => () => released.push(callback);
   runInNewContext(bootstrap.split("/// Toggle different screens")[0], context);
   const start = source.indexOf("const activeTrackers = createTrackerRegistry();");
-  const end = source.indexOf("export function appendTerminalOutput", start);
+  const end = source.indexOf("const notifications = createNotificationCenter", start);
   runInNewContext(source.slice(start, end).replaceAll("export ", ""), context);
   const ids = ["chart3", "chart4", "chart1", "chart2"];
   for (const id of ids) {
@@ -630,7 +630,7 @@ for (const stage of ["selection", "tick", "resize", "disconnect", "pending", "di
     window.__TAURI__.event.listen = context.listen;
     runInNewContext(bootstrap.split("/// Toggle different screens")[0], context);
     const start = source.indexOf("const activeTrackers = createTrackerRegistry();");
-    const end = source.indexOf("export function appendTerminalOutput", start);
+    const end = source.indexOf("const notifications = createNotificationCenter", start);
     runInNewContext(source.slice(start, end).replaceAll("export ", "") +
       "\nthis.track = trackGraph; this.stop = stopGraphTracking;", context);
     const failed = window.charts.chart1;

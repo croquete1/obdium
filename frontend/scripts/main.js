@@ -9,7 +9,6 @@ import {
   connectElm,
   disconnectElm,
   clearObdView,
-  appendTerminalOutput,
   addNotification,
   addCustomPIDRow,
   customPids,
@@ -240,36 +239,6 @@ legacyPreferencesExportButton.addEventListener("click", async () => {
     legacyPreferencesExportStatus.textContent = "Could not export legacy preferences.";
   } finally {
     legacyPreferencesExportButton.disabled = false;
-  }
-});
-
-const input = document.getElementById("terminal-input");
-
-input.addEventListener("input", (e) => {
-  if (!input.value.startsWith("> ")) {
-    input.value = "> ";
-  }
-});
-
-input.addEventListener("keydown", (e) => {
-  if (input.selectionStart < 2) {
-    e.preventDefault();
-  }
-});
-
-input.addEventListener("keydown", (e) => {
-  if (e.key === "Enter") {
-    if (input.value.trim() === "") {
-      return;
-    }
-
-    const command = input.value.slice(2).trim();
-    if (command.length > 0) {
-      appendTerminalOutput(command);
-      emit("terminal-command", command);
-      input.value = "> ";
-    }
-    e.preventDefault();
   }
 });
 

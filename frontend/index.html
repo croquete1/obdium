@@ -750,15 +750,22 @@
       </div>
 
       <div id="terminal" class="screen" style="display: none">
-        <div class="screen-label">TERMINAL</div>
-        <div class="connection-details">SEND COMMANDS VIA ELM</div>
-        <div class="terminal-output" id="terminal-output"></div>
-        <input
-          type="text"
-          class="terminal-input"
-          value="> "
-          id="terminal-input"
-        />
+        <h2 class="screen-label">TERMINAL</h2>
+        <p id="terminal-guide" class="connection-details">
+          Read-only queries without spaces. Use ATI, a Mode 01 or 09 PID such as 010C, or 03, 07, 0A.
+          The last 100 results belong to the current connection. Times show local receipt.
+        </p>
+        <div class="terminal-output" id="terminal-output" role="log" tabindex="0"
+             aria-label="Read-only terminal history" aria-relevant="additions"></div>
+        <form id="terminal-form">
+          <label for="terminal-input">Query</label>
+          <input type="text" class="terminal-input" id="terminal-input" disabled
+                 spellcheck="false" autocomplete="off" maxlength="32" placeholder="010C"
+                 aria-describedby="terminal-guide terminal-status" />
+          <button type="submit" class="btn" id="terminal-submit" disabled>READ</button>
+          <button type="button" class="btn" id="terminal-clear" disabled>CLEAR DISPLAY</button>
+        </form>
+        <p id="terminal-status" role="status">Connect an adapter to request a read.</p>
       </div>
 
       <div id="settings" class="screen" style="display: none">

@@ -194,32 +194,67 @@ input[type="file"] {
   background-color: #0f0f0f;
 }
 
+#terminal {
+  min-height: 0;
+  overflow-y: auto;
+  gap: var(--space-2, 8px);
+}
+
 .terminal-output {
-  background-color: #151515;
-  color: #f7f3ff;
-  padding: 15px;
+  background-color: var(--color-surface, #151515);
+  color: var(--color-text-primary, #f7f3ff);
+  padding: var(--space-4, 15px);
   font-size: 1rem;
   width: 100%;
-  height: 90%;
-  border-radius: 3px;
+  border-radius: var(--radius-sm, 3px);
   overflow: auto;
-  font-family: monospace;
-  text-transform: uppercase;
-  border: 1px solid #202020;
+  font-family: var(--font-family-data, monospace);
+  border: var(--border-width, 1px) solid var(--color-border, #202020);
+  flex: 1 1 12rem;
+  height: auto;
+  min-height: 6rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-transform: none;
+}
+
+#terminal-output > div + div {
+  padding-top: var(--space-2, 8px);
+  margin-top: var(--space-2, 8px);
+  border-top: 1px solid var(--color-border, #494949);
+}
+
+#terminal-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2, 8px);
+  align-items: center;
 }
 
 .terminal-input {
-  flex: 1;
-  background: #151515;
-  color: #f7f3ff;
-  border: none;
+  background: var(--color-surface, #151515);
+  color: var(--color-text-primary, #f7f3ff);
   text-transform: uppercase;
-  outline: none;
-  font-family: monospace;
+  font-family: var(--font-family-data, monospace);
   font-size: 1rem;
-  padding: 15px;
-  border-radius: 3px;
-  width: 100%;
-  height: 32px;
-  border: 1px solid #202020;
+  border-radius: var(--radius-sm, 3px);
+  width: auto;
+  flex: 1 1 8rem;
+  min-width: 6rem;
+  height: var(--control-height, 36px);
+  padding: var(--space-2, 8px);
+  border: 1px solid var(--color-border-strong, #818a92);
+}
+
+#terminal-input::placeholder {
+  color: var(--color-text-muted, #aab4ba);
+}
+
+#terminal-status {
+  min-height: 1.5em;
+}
+
+#terminal :is(input, button, [role="log"]):focus-visible {
+  outline: 2px solid var(--color-focus, #f7f3ff);
+  outline-offset: -3px;
 }

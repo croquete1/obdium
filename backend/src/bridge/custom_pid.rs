@@ -81,6 +81,20 @@ impl Registry {
         }
     }
 
+    /// One authoritative page and source for both editor and terminal events.
+    pub(super) fn current_session(
+        &self,
+        page_id: &str,
+        request: &SessionRequest,
+        source_generation: u32,
+    ) -> Option<u64> {
+        let (session, generation) = self.source?;
+        (super::parse_request_id(page_id)? == self.page?
+            && request.session_id == session.to_string()
+            && source_generation == generation)
+            .then_some(session)
+    }
+
     fn apply(&mut self, action: Action, change: Change) -> Option<Status> {
         let Change {
             page_id,
@@ -89,13 +103,7 @@ impl Registry {
             row_id,
             definition,
         } = change;
-        let (session, generation) = self.source?;
-        if super::parse_request_id(&page_id)? != self.page?
-            || request.session_id != session.to_string()
-            || source_generation != generation
-        {
-            return None;
-        }
+        let session = self.current_session(&page_id, &request, source_generation)?;
         let row = super::parse_request_id(&row_id)?;
         let version = super::parse_request_id(&request.request_id)?;
         if row > version || !self.order.accept(session, &request) {

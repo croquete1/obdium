@@ -241,7 +241,7 @@ function vehicleFixture(overrides = {}) {
     querySelector: () => ({ textContent: "CAN" }),
   };
   runInNewContext(source.slice(start, end) + "\n" + source.slice(helpers, statusEnd), {
-    window, dtcSession, customPids, listen: (name, fn) => handlers.set(name, fn),
+    window, dtcSession, customPids, terminal: { reset() {} }, listen: (name, fn) => handlers.set(name, fn),
     document: {
       querySelector: selector => selector === ".grid" ? dashboard : selector === ".vin" ? vin : make,
       querySelectorAll: () => dashboard.childNodes,
@@ -715,7 +715,7 @@ test("actual status handler re-enables connection controls after failed connecti
         getElementById: (id) => elements[id] ?? ({ ...status, replaceChildren() {}, querySelectorAll: () => [] }),
       },
       replaceReadinessSnapshot() {},
-      customPids: { sync() {} },
+      customPids: { sync() {} }, terminal: { reset() {} },
       cancelDisconnectConfirmation() {
         cancelled++;
         fixture?.cancelConfirmation();

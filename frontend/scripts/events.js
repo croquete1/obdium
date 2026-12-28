@@ -2,7 +2,6 @@ const { listen, emit } = window.__TAURI__.event;
 import {
   exportDtcs,
   addGraphDropdownOption,
-  appendTerminalOutput,
   addNotification,
   listenExpandPID,
   stopGraphTracking,
@@ -16,6 +15,7 @@ import { readPidCatalog } from "./pid-catalog.mjs";
 import { validateDtcScan, describeDtcScan } from "./dtc-scan.mjs";
 import { dtcSession, requestDtcScan } from "./dtc-session.mjs";
 import { nextVinRequestId } from "./request-sequence.mjs";
+import { createTerminal } from "./terminal.mjs";
 import {
   saveConnectionConfig,
   sessionModes,
@@ -28,11 +28,20 @@ const connectionIcon = document.getElementById("connection-icon");
 const connectButton = document.getElementById("btn-connect");
 const disconnectButton = document.getElementById("btn-disconnect");
 
+const terminal = createTerminal({
+  document, emit, session: dtcSession, mode: sessionModes.currentMode,
+  pageId: customPids.pageId, hiddenVin: () => window.hideVin !== false,
+});
+
 listen("unit-preferences-applied", event => confirmUnitPreferences(event?.payload));
-listen("settings-status", event => sessionModes.accept(event?.payload));
+listen("settings-status", event => {
+  const unknown = sessionModes.currentMode() === null;
+  if (sessionModes.accept(event?.payload) && unknown) terminal.reset();
+});
 listen("recording-interrupted", event => sessionModes.interrupted(event?.payload));
 
 window.addEventListener("measurement-source-changing", () => {
+  terminal.reset();
   stopGraphTracking();
   document.getElementById("dashboard-cards").replaceChildren();
   replaceReadinessSnapshot([]);
@@ -41,6 +50,7 @@ window.addEventListener("measurement-source-changing", () => {
 });
 
 window.addEventListener("measurement-source-ready", () => {
+  terminal.reset();
   customPids.sync();
   resumeGraphTracking(lastGraphable);
 });
@@ -124,7 +134,10 @@ listen("vehicle-details", (event) => {
     (details.make + " " + details.model).toUpperCase();
 });
 
-window.addEventListener("vin-privacy-changed", renderVehicleVin);
+window.addEventListener("vin-privacy-changed", () => {
+  renderVehicleVin();
+  if (window.hideVin) terminal.reset();
+});
 
 const dtcScanButton = document.getElementById("dtc-scan-button");
 dtcScanButton.addEventListener("click", scanCurrentTroubleCodes);
@@ -222,6 +235,7 @@ listen("connection-status", async (event) => {
   cancelDisconnectConfirmation();
   customPids.sync();
   sessionModes.observe(event.payload);
+  terminal.reset();
   void syncUnitPreferences();
   cancelConnectionDelay?.();
   clearVehicleDetails();
@@ -534,9 +548,7 @@ listen("update-readiness-tests", (event) => {
     : "Readiness information is unavailable.");
 });
 
-listen("update-command-output", (event) => {
-  appendTerminalOutput(event.payload);
-});
+listen("update-command-output", event => terminal.accept(event?.payload));
 
 const exportButton = document.getElementById("vin-export");
 const vinInput = document.querySelector(".vin-input");
