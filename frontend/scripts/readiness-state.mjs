@@ -53,6 +53,25 @@ const readinessOutcomeMessages = Object.freeze({
 // monitors. Older events may contain only a subset and omit the outcome.
 const monitorCount = 11;
 
+// The CAN PID 01 bridge emits two inactive placeholders for compression
+// ignition. They are the only repeated labels in a successful typed batch.
+function validMonitorSet(tests) {
+  const names = new Set();
+  let reserved = 0;
+  for (const [index, test] of tests.entries()) {
+    const name = test.name.trim().toLowerCase();
+    if (name === "unknown" || (!test.available && test.complete)) return false;
+    if (name === "reserved") {
+      if (test.available || (index !== 6 && index !== 8)) return false;
+      reserved++;
+    } else {
+      if (names.has(name)) return false;
+      names.add(name);
+    }
+  }
+  return reserved === 0 || reserved === 2;
+}
+
 export function readinessEventOutcome({ outcome, tests }) {
   const legacy = outcome === undefined;
   if (!legacy && outcome !== "complete") {
@@ -72,6 +91,7 @@ export function readinessEventOutcome({ outcome, tests }) {
     if (normalizeReadinessTest(test).status !== "unknown") observed = true;
   }
   if (!observed) return legacy ? "no_data" : "invalid_response";
+  if (!legacy && !validMonitorSet(tests)) return "invalid_response";
   return "complete";
 }
 

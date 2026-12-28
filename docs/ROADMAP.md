@@ -153,7 +153,7 @@ Verificado contra a `main` `070336a5` e os PRs integrados. PARCIAL e INTEGRADO n
 | BUG-022 | PARCIAL | `prepare_vpic_database` não deixa bases parciais. Hash e versão da base por verificar. |
 | BUG-023 | RESOLVIDO | A leitura explícita de DTC já não é omitida pela contagem do PID 0101; a contagem inválida é erro, não zero (testes em `obd.rs`). |
 | BUG-024 | ABERTO | Depende de validação com hardware (#42). |
-| BUG-025 | PARCIAL | Apresentação tipada da prontidão (`frontend/tests/readiness-state.test.mjs`); diesel por validar. |
+| BUG-025 | PARCIAL | Em [#477](https://github.com/croquete1/obdium/pull/477), a interface rejeita monitores duplicados ou incoerentes e invalida a exportação anterior. Os testes simulados de gasolina e diesel em `frontend/tests/readiness-state.test.mjs` distinguem as duas posições reservadas do diesel. Faltam CI, revisão e validação física. |
 | BUG-026 | PARCIAL | A app Tauri resolve recursos e dados através de `RuntimePaths` ([#112](https://github.com/croquete1/obdium/pull/112)). `OBD::new()` sem `RuntimePaths` ainda recorre a `./data/` (`lib.rs`). Falta o teste instalado com diretório de trabalho arbitrário. |
 | BUG-027 | RESOLVIDO | `get_vin_checked` sem `expect` em resposta externa. |
 | BUG-028 | ABERTO | — |

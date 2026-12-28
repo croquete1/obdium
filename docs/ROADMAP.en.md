@@ -152,7 +152,7 @@ Checked against `main` `070336a5` and merged PRs. PARTIAL and INTEGRATED do not 
 | BUG-022 | PARTIAL | `prepare_vpic_database` leaves no partial database. Database hash and version unchecked. |
 | BUG-023 | RESOLVED | An explicit DTC read is no longer skipped on the PID 0101 count; an invalid count is an error, not zero (tests in `obd.rs`). |
 | BUG-024 | OPEN | Depends on hardware validation (#42). |
-| BUG-025 | PARTIAL | Typed readiness presentation (`frontend/tests/readiness-state.test.mjs`); diesel unvalidated. |
+| BUG-025 | PARTIAL | In [#477](https://github.com/croquete1/obdium/pull/477), the UI rejects duplicate or inconsistent monitors and revokes the previous export. Simulated spark and compression ignition tests in `frontend/tests/readiness-state.test.mjs` distinguish both reserved diesel slots. CI, review and physical validation remain pending. |
 | BUG-026 | PARTIAL | The Tauri app resolves resources and data through `RuntimePaths` ([#112](https://github.com/croquete1/obdium/pull/112)). `OBD::new()` without `RuntimePaths` still falls back to `./data/` (`lib.rs`). An installed test with an arbitrary working directory is outstanding. |
 | BUG-027 | RESOLVED | `get_vin_checked` has no `expect` on external replies. |
 | BUG-028 | OPEN | — |

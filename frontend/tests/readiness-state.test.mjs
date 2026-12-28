@@ -237,15 +237,35 @@ test("actual readiness listener rejects stale replies, clears failed observation
     assert.equal(getReadinessSnapshot().length, 0);
     assert.match(notifications.at(-1)[1], message);
   }
-  const complete = Array.from({ length: 11 }, (_, i) => ({
-    name: "Monitor " + i, available: true, complete: i !== 0,
+  const common = ["Components", "Fuel System", "Misfire", "EGR and/or VVT System"];
+  const complete = [...common, "Oxygen Sensor Heater", "Oxygen Sensor",
+    "Gasoline Particulate Filter", "Secondary Air System", "Evaporative System",
+    "Heated Catalyst", "Catalyst"].map((name, i) => ({ name, available: true, complete: i !== 0 }));
+  const diesel = [...common, "PM filter monitoring", "Exhaust Gas Sensor", "Reserved",
+    "Boost Pressure", "Reserved", "NOx/SCR Monitor", "NMHC Catalyst"].map(name => ({
+    name, available: name !== "Reserved", complete: name !== "Reserved" && name !== "PM filter monitoring",
   }));
+  handler({ payload: { ...dtcSession.readiness.begin(), outcome: "complete", tests: diesel } });
+  const result = getReadinessSnapshot();
+  assert.equal(result.length, 11);
+  assert.equal(result[4].status, "incomplete");
+  assert.equal(result[9].status, "complete");
+  for (const index of [6, 8]) {
+    assert.equal(result[index].status, "unknown");
+    assert.equal(result[index].complete, null);
+  }
   handler({ payload: { ...dtcSession.readiness.begin(), outcome: "complete", tests: complete } });
   assert.equal(getReadinessSnapshot().length, 11);
   assert.equal(list.children.length, 11);
   assert.match(notifications.at(-1)[1], /Updated/);
   const guard = getReadinessSnapshotGuard();
   for (const invalid of [
+    Array(11).fill(complete[2]),
+    complete.with(1, { ...complete[0], name: "  cOmPoNeNtS " }),
+    complete.with(1, { name: "Unknown", available: false, complete: false }),
+    complete.with(1, { ...complete[1], available: false }),
+    complete.with(4, diesel[6]), diesel.with(6, complete[6]),
+    diesel.with(8, { ...diesel[8], available: true }),
     null, [], {}, "unexpected", [null], complete.slice(1), [...complete, complete[0]],
     [...complete.slice(1), null], [...complete.slice(1), { ...complete[0], complete: "true" }],
     Array(11).fill({ name: "Unknown", available: false, complete: false }),
