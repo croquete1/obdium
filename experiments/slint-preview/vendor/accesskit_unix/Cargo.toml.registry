@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.87"
 name = "accesskit_unix"
-version = "0.24.1"
+version = "0.24.2"
 authors = ["The AccessKit contributors"]
 build = false
 autolib = false
@@ -53,7 +53,7 @@ path = "src/lib.rs"
 version = "0.25.2"
 
 [dependencies.accesskit_atspi_common]
-version = "0.21.1"
+version = "0.21.2"
 
 [dependencies.async-channel]
 version = "2.1.1"
