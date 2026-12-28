@@ -6,7 +6,7 @@ mod reader;
 pub use first_install::{install_vpic_if_missing, VpicInstallError, VPIC_DATABASE_BYTES};
 pub use reader::{lookup_vehicle_profile, VpicLookupError};
 
-use sha2::{Digest, Sha256};
+use crate::sha256::Sha256Writer;
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
@@ -112,13 +112,12 @@ fn matches_identity_while(
         .bytes
         .checked_add(1)
         .ok_or_else(|| io::Error::other("Invalid VPIC size limit"))?;
-    let mut hash = Sha256::new();
+    let mut hash = Sha256Writer::new();
     let count = copy_while(file, &mut hash, limit, cancelled)?;
     if count != expected.bytes {
         return Err(io::Error::other("VPIC file changed during validation"));
     }
-    let digest: [u8; 32] = hash.finalize().into();
-    Ok(digest == expected.sha256)
+    Ok(hash.finalize() == expected.sha256)
 }
 
 fn matches_database(
@@ -506,7 +505,7 @@ mod tests {
     fn identity(bytes: &[u8]) -> FileIdentity {
         FileIdentity {
             bytes: bytes.len() as u64,
-            sha256: Sha256::digest(bytes).into(),
+            sha256: <sha2::Sha256 as sha2::Digest>::digest(bytes).into(),
         }
     }
 

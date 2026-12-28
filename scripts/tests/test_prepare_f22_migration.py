@@ -75,7 +75,7 @@ class MigrationTest(unittest.TestCase):
                 self.assertEqual(updated["dependencies"]["keep"], {"version": "1"})
                 self.assertFalse(set(updated["dependencies"]) & f22.OBSOLETE)
                 if name == "i-slint-core":
-                    self.assertEqual(updated["dependencies"]["jiff"]["version"], "=1.1.0")
+                    self.assertEqual(updated["dependencies"]["jiff"]["version"], "=1.1.1")
                     self.assertIn("keep/std", updated["features"]["std"])
                 else:
                     self.assertEqual(updated["dependencies"]["zbus"]["version"], "=6.9.0")
