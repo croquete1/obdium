@@ -541,29 +541,55 @@ impl Controller {
     }
 }
 
-/// Render the same selection and result models as the offline monitor, without
-/// constructing any serial session, reading user settings or starting timers.
+/// Exercise both session and offline layouts using only the synthetic history.
+/// No worker, adapter, session, user settings or timers are constructed.
 pub(super) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Result<()> {
     use slint::Model;
     presentation::configure_numbers(ui);
-    ui.set_demo_active(true);
+    let session = fixture.starts_with("monitor-session-");
+    let selection = matches!(fixture, "monitor-selection" | "monitor-session-selection");
+    let pending = fixture == "monitor-session-pending";
+    let export = matches!(fixture, "monitor-export" | "monitor-session-export");
+    ui.set_demo_active(!session);
     ui.set_monitor_open(true);
+    if session {
+        ui.set_visual_evidence_monitor(true);
+        ui.set_demo_available(false);
+        ui.set_native_active(true);
+        ui.set_native_status_key(if pending {
+            crate::UiStatus::NativeReading
+        } else if selection {
+            crate::UiStatus::NativeProbeComplete
+        } else {
+            crate::UiStatus::NativeReadComplete
+        });
+        ui.set_disconnect_available(!pending);
+        ui.set_cancel_available(pending);
+        ui.set_probe_available(!pending);
+    }
     let mut board = Board {
         choices: demo::choices(),
         access: Access {
-            demo: Some(1),
+            demo: (!session).then_some(1),
+            native: session,
+            connected_idle: session && !pending,
             ..Access::default()
         },
         ..Board::default()
     };
     let start = Instant::now();
-    if fixture == "monitor-selection" {
+    if selection {
         board.present(ui, Default::default(), start);
+        if ui.get_session_monitor() != session || ui.get_workbench_connection_open() {
+            return Err(std::io::Error::other(
+                "Expected full-width monitor selection",
+            ));
+        }
         return Ok(());
     }
     let (mut demo, now) = demo::Demo::example(&board.choices, start)
         .ok_or_else(|| std::io::Error::other("Missing offline monitor observation"))?;
-    if fixture == "monitor-export" {
+    if export || pending {
         demo.state = MonitorState::Paused;
     }
     board.install(Run::Demo(demo));
@@ -575,11 +601,27 @@ pub(super) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
     board.view.cursor = 3;
     board.present(ui, Default::default(), now);
     let panel = ui.global::<WatchPanel>();
+    // The demo has no worker. Represent the last outstanding request
+    // separately so that the paused layout also exercises cancellation.
+    panel.set_pending(pending);
     let rows = panel.get_traces();
+    if session {
+        // Exercise the line that also contains sample count, gaps and span.
+        for (index, mut row) in rows.iter().enumerate() {
+            row.latency = "125".into();
+            rows.set_row_data(index, row);
+        }
+    }
     if !ui.get_monitor_visible()
-        || !ui.get_demo_active()
+        || !ui.get_show_monitor_summary()
+        || ui.get_session_monitor() != session
+        || ui.get_cancel_available() != pending
+        || ui.get_disconnect_available() != (session && !pending)
+        || ui.get_demo_active() == session
+        || panel.get_synthetic() == session
+        || ui.get_native_active() != session
         || panel.get_completed() != "116"
-        || (fixture == "monitor-export") != panel.get_export_available()
+        || export != panel.get_export_available()
         || rows.row_count() != if board.view.mode == 1 { 5 } else { 4 }
         || rows
             .row_data(2)
@@ -590,7 +632,9 @@ pub(super) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
             _ => r.commands.is_empty(),
         })
     {
-        return Err(std::io::Error::other("Unexpected offline monitor evidence"));
+        return Err(std::io::Error::other(
+            "Unexpected synthetic monitor evidence",
+        ));
     }
     Ok(())
 }

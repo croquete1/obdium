@@ -20,9 +20,9 @@ reproduzem os quatro casos com a demonstração integrada.
 
 ## Alterações
 
-Apenas a demonstração desligada e sem erro, gravação, cancelamento ou
-encerramento pode substituir a coluna de ligação pelas leituras desta
-página. Antes de iniciar a monitorização, a seleção usa a largura
+Na [demonstração de #517](https://github.com/croquete1/obdium/pull/517),
+a coluna de leituras substitui a configuração do adaptador enquanto este
+está desligado e sem erro, gravação, cancelamento ou encerramento. Antes de iniciar a monitorização, a seleção usa a largura
 disponível para mostrar os seis parâmetros e os respetivos intervalos.
 A barra superior identifica a simulação. O regresso à sessão
 normal repõe o estado e as ações do adaptador. A pausa e um pedido
@@ -35,6 +35,39 @@ e tempo decorrido comum. Uma coincidência pode ocultar um marcador.
 Selecionar a série permite isolá-la. Cada limite do histograma aparece
 uma vez. Os parênteses retos marcam a contagem do intervalo sob o cursor.
 Uma lacuna não acende nenhuma barra. O último intervalo inclui o máximo.
+
+## Monitor com uma sessão ativa
+
+As primeiras capturas mostravam uma demonstração sem ligação. Ao simular
+o estado de uma sessão a 960 × 540, a coluna da porta série deixava apenas
+um dos seis parâmetros de exemplo inteiramente visível. Em pausa ou com
+um pedido pendente, o rodapé cortava o primeiro gráfico. Durante a leitura
+perdia-se a legenda do cursor. A mensagem de leitura pontual também pedia
+uma verificação que o próprio monitor já efetua entre leituras.
+
+Depois de observar os parâmetros suportados, a seleção usa a largura
+disponível. A sessão começa sem parâmetros selecionados. A imagem de teste
+mostra quatro já escolhidos para verificar também os intervalos inativos.
+Ao iniciar, **Leituras** e **Ligação** permitem alternar entre a página de
+medições e os detalhes da ligação. O cabeçalho distingue o estado do
+adaptador da pausa do monitor. Uma resposta anterior não garante que uma
+ECU continue acessível.
+
+Uma pausa impede novos pedidos. Uma resposta de leitura que chega depois
+da pausa não acrescenta uma medição. Se ainda estiver a decorrer uma
+verificação de capacidades, confirma-se a origem antes de permitir a
+exportação. A gravação de pedidos, o cancelamento e a opção de desligar
+mantêm os controlos da sessão. Erros e encerramento repõem a mensagem
+completa.
+
+Para verificar sem adaptador, executar os testes com a sessão
+simulada em `core_boundary_tests::live_workbench::active` e as capturas
+`monitor-session-selection`, `monitor-session-running`,
+`monitor-session-pending` e `monitor-session-export` com os painéis
+abertos. Estas capturas usam apenas o histórico sintético. A verificação
+inclui a posição do seletor da barra lateral para impedir que este cubra
+valores, além do gráfico e da legenda do cursor. A versão com sessão pode
+ser revertida para a apresentação de #520 sem converter ficheiros.
 
 ## Como verificar
 
@@ -61,6 +94,6 @@ reposição da coluna de ligação. Os resultados por plataforma e as capturas
 ficam no PR. A simulação não estabelece aceitação em veículo, revisão
 humana de acessibilidade nem aprovação de lançamento.
 
-A correção não altera pedidos ao adaptador, o formato dos dados ou a
-sessão persistente. Pode reverter-se isoladamente para a apresentação
-do PR #512, preservando as leituras exportadas.
+As alterações de apresentação preservam os pedidos ao adaptador, o
+formato dos dados e as preferências. A correção da demonstração
+do PR #517 pode ser revertida para #512, preservando as leituras exportadas.

@@ -1,9 +1,51 @@
 //! Exercise the real Slint callbacks, session and models with a fake worker.
+mod active;
 mod exports;
 
 use super::*;
 use crate::live_workbench::{Controller, Inputs};
+use crate::report_export::Export;
 use slint::Model;
+
+struct Fixture {
+    ui: PreviewWindow,
+    controller: Rc<Controller>,
+    export: Rc<RefCell<Export>>,
+    session: Rc<RefCell<DiagnosticSession>>,
+    demo: Rc<RefCell<PreviewSession>>,
+    clock: Rc<Cell<Instant>>,
+    worker: Rc<RefCell<FailureSessionWorkerState>>,
+}
+
+impl Fixture {
+    fn new(inputs: Inputs, worker: Rc<RefCell<FailureSessionWorkerState>>) -> Self {
+        let ui = window();
+        let demo = Rc::clone(&inputs.demo);
+        let session = Rc::clone(&inputs.session);
+        let export = Rc::clone(&inputs.export);
+        let clock = Rc::new(Cell::new(Instant::now()));
+        let at = Rc::clone(&clock);
+        let controller = Controller::attach_with_clock(&ui, inputs, move || at.get());
+        Self {
+            ui,
+            controller,
+            export,
+            session,
+            demo,
+            clock,
+            worker,
+        }
+    }
+}
+
+fn press_key(ui: &PreviewWindow, text: SharedString) {
+    use slint::platform::WindowEvent;
+    ui.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
+    slint::platform::update_timers_and_animations();
+}
 
 fn setup(session: DiagnosticSession) -> Inputs {
     Inputs {
@@ -301,13 +343,7 @@ fn keyboard_starts_pauses_and_stops_the_monitor_in_the_slint_window() {
         .dispatch_event(WindowEvent::WindowActiveChanged(true));
     ui.set_monitor_open(true);
     controller.tick(&ui, Instant::now(), true);
-    let press = |text: SharedString| {
-        ui.window()
-            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-        ui.window()
-            .dispatch_event(WindowEvent::KeyReleased { text });
-        slint::platform::update_timers_and_animations();
-    };
+    let press = |text| press_key(&ui, text);
     slint::platform::update_timers_and_animations();
     assert!(panel.get_start_available());
     // On entry the first stop is Single read. Space must return to the

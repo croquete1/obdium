@@ -98,11 +98,15 @@ simulated monitoring**. The six demo parameters include a second ECU for
 speed, deliberate gaps and real zero values. Ending the demo clears its
 local monitor. The simulation makes no adapter requests.
 
-The offline demo gives the parameter selection the full available width.
-After a run starts, the left column lists readings, source, PID, age and
-state for the current page. Use **Hide readings** or **Hide navigation**
-to give the plots more space. A live session, error, recording or shutdown
-keeps the adapter status and its applicable actions available.
+Both the offline demo and a session with supported parameters give the
+selection the full available width. After starting, the left column lists
+the value, ECU, PID, age and state for each series on the current page.
+During a session, switch between **Readings** and **Connection** without
+leaving the monitor. **Hide readings** and **Hide navigation** make more
+room for graphs. The adapter status, recording action and applicable
+disconnect or cancel controls stay available. Errors and shutdown restore
+the full session message. A previous response cannot confirm that an ECU
+is still reachable.
 
 For an authorized read-only session, connect explicitly and use **Probe
 supported parameters**. Select one or more reported parameters and a target
@@ -147,8 +151,10 @@ A scan, export or active custom monitor blocks starting another monitor.
 
 ### Save readings or a chart
 
-Pause or stop the monitor. If **Request in progress** is visible, wait
-for the current request to finish. Choose **CSV**,
+Pause or stop the monitor. Wait for any outstanding request to finish.
+Pausing prevents new reads. It cannot recall a request already sent.
+Saving stays disabled until the monitor has data and the session is idle.
+Choose **CSV**,
 **JSON** or **TXT** for the retained readings in canonical units. To narrow
 the file to the displayed ECU, page, time window and isolated trace, check
 **Current chart only**. **PNG** always saves that scope in display units.

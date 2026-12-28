@@ -518,6 +518,11 @@ fn number(args: &mut impl Iterator<Item = OsString>) -> io::Result<i32> {
 }
 
 fn capture(ui: &PreviewWindow, path: &Path) -> io::Result<()> {
+    if !ui.get_monitor_sidebar_fits() {
+        return Err(io::Error::other(
+            "Session selector overlaps monitor readings",
+        ));
+    }
     if !ui.get_monitor_menu_fits() {
         return Err(io::Error::other("Monitor navigation shortcuts are clipped"));
     }
@@ -761,6 +766,10 @@ pub(super) fn run(
                 | "monitor-compare"
                 | "monitor-histogram"
                 | "monitor-export"
+                | "monitor-session-selection"
+                | "monitor-session-running"
+                | "monitor-session-pending"
+                | "monitor-session-export"
                 | "recorded-chart"
                 | "playback-open"
                 | "playback-panels"

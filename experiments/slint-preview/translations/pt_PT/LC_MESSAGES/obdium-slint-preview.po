@@ -1051,9 +1051,6 @@ msgstr "Escolha um ficheiro local com a extensão selecionada."
 msgid "Cannot create the export. Check the readings and choose a writable folder that supports hard links."
 msgstr "Não foi possível exportar. Verifique as leituras e escolha uma pasta com permissões de escrita que permita ligações físicas."
 
-msgid "Waiting for the current request"
-msgstr "A aguardar o pedido em curso"
-
 msgid "No readings available for export"
 msgstr "Sem leituras para exportar"
 
@@ -1251,6 +1248,27 @@ msgstr "Exportações do monitor · JSON"
 
 msgid "Review all recorded parameters together, compare ECUs or try an example."
 msgstr "Reveja os parâmetros em conjunto, compare as ECU ou explore um exemplo."
+
+msgid "Adapter · Capabilities observed"
+msgstr "Adaptador · Capacidades observadas"
+
+msgid "Adapter · Checking support…"
+msgstr "Adaptador · A verificar capacidades…"
+
+msgid "Adapter · Response observed"
+msgstr "Adaptador · Resposta recebida"
+
+msgid "Adapter · Waiting for reply…"
+msgstr "Adaptador · A aguardar resposta…"
+
+msgid "Readings"
+msgstr "Leituras"
+
+msgid "Wait for the current reply before saving."
+msgstr "Aguarde a resposta antes de guardar."
+
+msgid "Select parameters and intervals"
+msgstr "Selecione os parâmetros e os intervalos"
 
 msgid "Live monitor"
 msgstr "Monitor em tempo real"

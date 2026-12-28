@@ -54,6 +54,19 @@ class SlintVisualEvidenceTests(unittest.TestCase):
             for fixture in ("monitor-selection", "monitor-panels", "monitor-compare", "monitor-histogram", "monitor-export")
         })
 
+    def test_active_monitor_includes_pending_cancel_and_all_controls_in_view(self):
+        actual = list(CAPTURE.session_monitor_cases())
+        self.assertEqual(len(actual), 16 * len(CAPTURE.SIZES))
+        self.assertTrue(set(actual).isdisjoint(CAPTURE.monitor_cases()))
+        self.assertEqual(set(actual), {
+            (1, theme, language, width, height, "open", 1.0, fixture)
+            for theme in (1, 2)
+            for language in ("en", "pt_PT")
+            for width, height in CAPTURE.SIZES
+            for fixture in ("monitor-session-selection", "monitor-session-running",
+                            "monitor-session-pending", "monitor-session-export")
+        })
+
     def test_timeline_uses_recordings_and_keeps_connection_visible_when_active(self):
         actual = list(CAPTURE.playback_cases())
         self.assertEqual(len(actual), 24 * len(CAPTURE.SIZES))

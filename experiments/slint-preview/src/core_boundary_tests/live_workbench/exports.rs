@@ -1,42 +1,12 @@
 use super::*;
-use crate::{report_export::Export, session_recording, PreviewSession, ReportStatus, WatchFormat};
-use std::cell::Cell;
+use crate::{session_recording, ReportStatus, WatchFormat};
 use std::fs;
 use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::mpsc::sync_channel;
 use std::time::Duration;
 
-struct Fixture {
-    ui: PreviewWindow,
-    controller: Rc<Controller>,
-    export: Rc<RefCell<Export>>,
-    session: Rc<RefCell<DiagnosticSession>>,
-    demo: Rc<RefCell<PreviewSession>>,
-    clock: Rc<Cell<Instant>>,
-    worker: Rc<RefCell<FailureSessionWorkerState>>,
-}
-
 impl Fixture {
-    fn new(inputs: Inputs, worker: Rc<RefCell<FailureSessionWorkerState>>) -> Self {
-        let ui = window();
-        let demo = Rc::clone(&inputs.demo);
-        let session = Rc::clone(&inputs.session);
-        let export = Rc::clone(&inputs.export);
-        let clock = Rc::new(Cell::new(Instant::now()));
-        let at = Rc::clone(&clock);
-        let controller = Controller::attach_with_clock(&ui, inputs, move || at.get());
-        Self {
-            ui,
-            controller,
-            export,
-            session,
-            demo,
-            clock,
-            worker,
-        }
-    }
-
     fn simulated(steps: u64) -> Self {
         let (session, worker, _) = new_failure_session();
         let fixture = Self::new(setup(session), worker);
@@ -384,13 +354,7 @@ fn keyboard_saves_filtered_data_from_the_paused_native_window() {
     ui.set_monitor_open(true);
     f.controller.tick(ui, f.clock.get(), true);
     panel.invoke_control(WatchAction::Filter, 2, 0);
-    let press = |text: SharedString| {
-        ui.window()
-            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-        ui.window()
-            .dispatch_event(WindowEvent::KeyReleased { text });
-        slint::platform::update_timers_and_animations();
-    };
+    let press = |text| press_key(ui, text);
     slint::platform::update_timers_and_animations();
     // Single read → Resume → Stop → Format → Current chart only.
     for _ in 0..4 {

@@ -3,7 +3,7 @@ import { ChoiceLookup, ComboBox } from "choice.slint";
 export { ChoiceLookup }
 import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard, WorkbenchAlert, WorkbenchEmptyState, WorkbenchFormField, WorkbenchNavigation, WorkbenchToolbar, WorkbenchChart, WorkbenchShortcutScope } from "workbench-theme.slint";
 
-import { LiveWorkbench, MonitorSummary, MonitorSheet, WatchFormat, WatchPanel, WatchAction, WatchChoice, WatchState, WatchTrace, ReadingState, ChartData } from "live-workbench.slint";
+import { LiveWorkbench, MonitorTabs, MonitorSummary, MonitorSheet, WatchFormat, WatchPanel, WatchAction, WatchChoice, WatchState, WatchTrace, ReadingState, ChartData } from "live-workbench.slint";
 export { MonitorSheet, WatchFormat, WatchPanel, WatchAction, WatchChoice, WatchState, WatchTrace, ReadingState, ChartData }
 
 import { TimedPlayback, PlaybackPanel, PlaybackAction, RecordingKind, FileFeedback } from "timed-playback.slint";
@@ -1108,10 +1108,40 @@ export component PreviewWindow inherits Window {
     // Keep adapter status, disconnect and capture controls in their own
     // toolbar. Identify the data shown below even during a live session.
     private property <bool> playback-header: root.timeline-visible && !root.demo-active;
-    private property <bool> show-access-note: !root.offline-header && !(root.timeline-visible && root.native-active);
-    out property <bool> show-monitor-summary: root.offline-monitor && WatchPanel.has-run && WatchPanel.synthetic;
+    // Only collapse the ordinary session chrome for a known monitor state.
+    // Errors, cleanup and operations outside the monitor keep the full notice.
+    private property <bool> session-selection: !WatchPanel.has-run && WatchPanel.choices.length > 0
+        && !WatchPanel.busy && WatchPanel.state == WatchState.idle;
+    out property <bool> session-monitor: root.monitor-visible && root.native-active && !root.demo-active
+        && !WatchPanel.synthetic && root.cleanup-phase == CleanupPhase.none
+        && ((root.disconnect-available && !root.cancel-available
+                && (root.native-status-key == UiStatus.native-probe-complete
+                    || root.native-status-key == UiStatus.native-read-complete))
+            || (root.cancel-available && !root.disconnect-available && WatchPanel.pending
+                && (root.native-status-key == UiStatus.native-reading
+                    || root.native-status-key == UiStatus.native-probing)))
+        && (root.session-selection || (WatchPanel.has-run
+            && (WatchPanel.state == WatchState.running || WatchPanel.state == WatchState.paused
+                || WatchPanel.state == WatchState.stopped)));
+    private property <bool> monitor-selecting: root.offline-selection || (root.session-monitor && root.session-selection);
+    private property <bool> session-readings: root.session-monitor && WatchPanel.has-run;
+    in-out property <bool> monitor-connection-details: false;
+    changed session-readings => {
+        if (!root.session-readings) { root.monitor-connection-details = false; }
+    }
+    out property <string> displayed-session-status: !root.session-monitor ? root.native-status
+        : root.native-status-key == UiStatus.native-probing ? @tr("Adapter · Checking support…")
+        : root.native-status-key == UiStatus.native-reading ? @tr("Adapter · Waiting for reply…")
+        : root.native-status-key == UiStatus.native-probe-complete ? @tr("Adapter · Capabilities observed")
+        : @tr("Adapter · Response observed");
+    private property <bool> show-access-note: !root.offline-header && !root.session-monitor && !(root.timeline-visible && root.native-active);
+    out property <bool> show-monitor-summary: (root.offline-monitor && WatchPanel.has-run && WatchPanel.synthetic)
+        || (root.session-readings && !root.monitor-connection-details);
     out property <bool> offline-selection: root.offline-monitor && WatchPanel.synthetic && !WatchPanel.has-run;
-    out property <bool> workbench-connection-open: root.connection-requested && !root.offline-selection && !root.offline-recordings;
+    out property <bool> workbench-connection-open: root.connection-requested && !root.monitor-selecting && !root.offline-recordings;
+    out property <bool> monitor-sidebar-fits: !root.session-readings || !root.workbench-connection-open
+        || (monitor-selector.y >= -1px && monitor-selector.height >= WorkbenchTheme.control-height
+            && monitor-selector.y + monitor-selector.height <= min(readings-frame.y, connection-scroll.y) + 1px);
     out property <bool> monitor-menu-fits: !(root.monitor-visible || root.timeline-visible) || !root.workbench-navigation-open
         || (menu-scroll.content-width <= menu-scroll.visible-width && menu-scroll.content-y >= -1px);
     changed monitor-visible => {
@@ -2682,6 +2712,7 @@ export component PreviewWindow inherits Window {
         }
     }
 
+    in property <bool> visual-evidence-monitor;
     in property <bool> visual-evidence-capture;
     out property <bool> capture-panel-fits: settings-scroll.content-width <= settings-scroll.visible-width;
     in property <bool> visual-evidence-frame;
@@ -2756,9 +2787,19 @@ export component PreviewWindow inherits Window {
                 padding: 8px;
                 spacing: 10px;
                 Text { text: "OBDium"; color: WorkbenchTheme.header-text; font-size: 21px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                if root.session-monitor : Text {
+                    text: @tr("Live monitor");
+                    font-size: 18px;
+                    font-weight: 600;
+                    color: WorkbenchTheme.header-text;
+                    vertical-alignment: center;
+                    accessible-role: text;
+                    accessible-label: self.text;
+                }
                 Text {
-                    text: root.playback-header ? PlaybackPanel.origin
-                        : root.demo-active || root.visual-evidence-chart || root.visual-evidence-import || root.visual-evidence-catalogue || root.visual-evidence-frame || root.visual-evidence-capture
+                    text: root.session-monitor ? (root.visual-evidence-monitor ? @tr("SIMULATED · Offline samples only") : @tr("Read-only measurements"))
+                        : root.playback-header ? PlaybackPanel.origin
+                        : root.demo-active || root.visual-evidence-monitor || root.visual-evidence-chart || root.visual-evidence-import || root.visual-evidence-catalogue || root.visual-evidence-frame || root.visual-evidence-capture
                             ? root.synthetic-preview-heading : @tr("Diagnostic workspace");
                     accessible-role: text;
                     accessible-label: self.text;
@@ -2766,6 +2807,15 @@ export component PreviewWindow inherits Window {
                     wrap: word-wrap;
                     vertical-alignment: center;
                     horizontal-stretch: 2;
+                }
+                if root.session-monitor : Text {
+                    text: root.displayed-session-status;
+                    accessible-role: text;
+                    accessible-id: "native-session-status";
+                    accessible-live-region: polite;
+                    color: WorkbenchTheme.header-text;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
                 }
                 if root.capture-visible : Button {
                     preferred-height: WorkbenchTheme.toolbar-height;
@@ -2783,8 +2833,8 @@ export component PreviewWindow inherits Window {
                 padding: 8px;
                 spacing: 4px;
                 WorkbenchToolbar {
-                    if !root.offline-header : Rectangle { width: 4px; background: root.workbench-status-color; }
-                    if !root.offline-header : Text {
+                    if !root.offline-header && !root.session-monitor : Rectangle { width: 4px; background: root.workbench-status-color; }
+                    if !root.offline-header && !root.session-monitor : Text {
                         text: root.native-status;
                         accessible-role: text;
                         accessible-id: "native-session-status";
@@ -2796,6 +2846,25 @@ export component PreviewWindow inherits Window {
                     }
                 }
                 WorkbenchToolbar {
+                    if root.session-monitor : Rectangle { width: 4px; background: root.workbench-status-color; }
+                    if root.session-readings : Text {
+                        text: WatchPanel.notice;
+                        font-weight: 600;
+                        color: WatchPanel.state == WatchState.running ? WorkbenchTheme.observed : WorkbenchTheme.warning;
+                        vertical-alignment: center;
+                        accessible-role: text;
+                        accessible-label: self.text;
+                        accessible-live-region: polite;
+                    }
+                    if root.session-monitor : Text {
+                        text: root.session-readings ? @tr("Completed reads {}", WatchPanel.completed)
+                            : @tr("Select parameters and intervals");
+                        horizontal-stretch: 1;
+                        accessible-role: text;
+                        accessible-label: self.text;
+                        color: WorkbenchTheme.foreground;
+                        vertical-alignment: center;
+                    }
                     if root.offline-header : Text {
                         text: "OBDium";
                         font-weight: 600;
@@ -2815,7 +2884,7 @@ export component PreviewWindow inherits Window {
                     }
                     navigation-toggle := Button {
                         preferred-height: WorkbenchTheme.toolbar-height;
-                        horizontal-stretch: root.offline-header ? 0 : 1;
+                        horizontal-stretch: root.offline-header || root.session-monitor ? 0 : 1;
                         text: root.workbench-navigation-open ? @tr("Hide navigation") : @tr("Show navigation");
                         accessible-role: button;
                         accessible-label: self.text;
@@ -2840,8 +2909,8 @@ export component PreviewWindow inherits Window {
                             navigation-toggle.focus();
                         }
                     }
-                    if !root.offline-selection && !root.offline-recordings : HorizontalLayout {
-                        horizontal-stretch: root.offline-header ? 0 : 1;
+                    if !root.monitor-selecting && !root.offline-recordings : HorizontalLayout {
+                        horizontal-stretch: root.offline-header || root.session-monitor ? 0 : 1;
                         connection-toggle := Button {
                             preferred-height: WorkbenchTheme.toolbar-height;
                             text: root.show-monitor-summary
@@ -3018,17 +3087,32 @@ export component PreviewWindow inherits Window {
                 width: root.workbench-connection-open ? (root.width < WorkbenchTheme.compact-breakpoint ? WorkbenchTheme.compact-connection-width : WorkbenchTheme.connection-width) : 0px;
                 clip: true;
                 background: WorkbenchTheme.panel;
-                if root.show-monitor-summary : MonitorSummary {
-                    width: parent.width;
-                    height: parent.height;
-                }
-                connection-scroll := ScrollView {
-                    visible: !root.show-monitor-summary;
-
+                private property <length> selector-height: root.session-readings ? WorkbenchTheme.control-height + 12px : 0px;
+                monitor-selector := MonitorTabs {
                     x: 0px;
                     y: 0px;
                     width: parent.width;
-                    height: parent.height;
+                    height: parent.selector-height;
+                    active: root.session-readings && root.workbench-connection-open;
+                    connection <=> root.monitor-connection-details;
+                }
+                readings-frame := Rectangle {
+                    y: parent.selector-height;
+                    width: parent.width;
+                    height: parent.height - self.y;
+                    if root.show-monitor-summary : MonitorSummary {
+                        width: parent.width;
+                        height: parent.height;
+                        compact: root.session-readings && root.height < 640px;
+                    }
+                }
+                connection-scroll := ScrollView {
+                    visible: !root.show-monitor-summary;
+                    enabled: root.workbench-connection-open && !root.show-monitor-summary;
+                    x: 0px;
+                    y: parent.selector-height;
+                    width: parent.width;
+                    height: parent.height - self.y;
                     WorkbenchColumn {
                         padding: 12px;
                         spacing: 8px;
@@ -3177,6 +3261,7 @@ export component PreviewWindow inherits Window {
                     if root.monitor-visible : LiveWorkbench {
                         export-feedback: root.monitor-export-message;
                         in-demo-header: root.offline-monitor;
+                        session-header: root.session-monitor;
                         demo-exit-in-header: root.offline-selection;
                         x: 0px;
                         y: 0px;

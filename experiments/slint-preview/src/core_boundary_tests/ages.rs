@@ -24,7 +24,7 @@ fn refresh(
     });
 }
 
-fn complete_at(
+pub(super) fn complete_at(
     session: &mut DiagnosticSession,
     state: &Rc<RefCell<FailureSessionWorkerState>>,
     at: Instant,

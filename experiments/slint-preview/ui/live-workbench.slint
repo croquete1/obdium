@@ -136,6 +136,22 @@ component MetricLabel inherits Text {
     accessible-label: self.text;
 }
 
+export component MonitorTabs inherits HorizontalLayout {
+    in property <bool> active;
+    in-out property <bool> connection;
+    padding: root.active ? 6px : 0px;
+    spacing: 6px;
+    for label[i] in root.active ? [@tr("Readings"), @tr("Connection")] : [] : Button {
+        preferred-height: WorkbenchTheme.control-height;
+        text: label;
+        primary: root.connection == (i == 1);
+        accessible-label: self.text;
+        accessible-checkable: true;
+        accessible-checked: self.primary;
+        clicked => { root.connection = i == 1; }
+    }
+}
+
 // Include sources whose individual graphs are below the viewport.
 export component MonitorSummary inherits ScrollView {
     in property <[WatchTrace]> traces: WatchPanel.traces;
@@ -448,6 +464,7 @@ component Overlay inherits VerticalLayout {
 }
 
 component Selection inherits VerticalLayout {
+    in property <bool> compact;
     spacing: 8px;
     HorizontalLayout {
         spacing: 8px;
@@ -466,7 +483,7 @@ component Selection inherits VerticalLayout {
     // Keep one model and the same tab order when the window changes width.
     Rectangle {
         private property <int> columns: self.width >= 684px ? 2 : 1;
-        private property <length> tile-height: self.columns == 2 ? 92px : 74px;
+        private property <length> tile-height: self.columns == 2 ? (root.compact ? 84px : 92px) : 74px;
         private property <length> gutter: 8px;
         height: max(0px, Math.ceil(WatchPanel.choices.length / self.columns) * (self.tile-height + self.gutter) - self.gutter);
         for choice[i] in WatchPanel.choices : Rectangle {
@@ -725,12 +742,12 @@ component ExportBar inherits VerticalLayout {
         : formats.current-index == 2 ? WatchFormat.txt : formats.current-index == 3 ? WatchFormat.png : WatchFormat.csv;
     private property <bool> chart: root.format == WatchFormat.png;
     in property <bool> compact;
-    private property <string> scope: WatchPanel.pending ? @tr("Waiting for the current request")
+    private property <string> scope: WatchPanel.pending ? @tr("Wait for the current reply before saving.")
         : !WatchPanel.export-available ? @tr("No readings available for export")
         : (root.chart || visible-only.checked) && !WatchPanel.chart-available ? @tr("No readings on this chart")
-        : root.chart ? @tr("PNG · Current page and display units")
-        : visible-only.checked ? @tr("Displayed traces and range · Canonical units")
-        : @tr("All retained series · Canonical units");
+        : @tr("Export scope") + " · " + (root.chart ? @tr("PNG · Current page and display units")
+            : visible-only.checked ? @tr("Displayed traces and range · Canonical units")
+            : @tr("All retained series · Canonical units"));
     spacing: 6px;
     HorizontalLayout {
         spacing: 8px;
@@ -762,10 +779,10 @@ component ExportBar inherits VerticalLayout {
         if !root.compact : Rectangle { width: 1px; background: WorkbenchTheme.border; }
         MetricLabel {
             horizontal-stretch: 1;
-            text: root.compact ? "" : @tr("Export scope") + " · " + root.scope;
+            text: root.compact ? "" : root.scope;
         }
     }
-    if root.compact : MetricLabel { text: @tr("Export scope") + " · " + root.scope; }
+    if root.compact : MetricLabel { text: root.scope; }
     if root.feedback != "" : MetricLabel {
         text: root.feedback;
         font-weight: 600;
@@ -773,7 +790,49 @@ component ExportBar inherits VerticalLayout {
     }
 }
 
+component MonitorCommands inherits HorizontalLayout {
+    in property <bool> synthetic;
+    spacing: 8px;
+    // Keep the focused control alive as Start changes into Pause/Resume.
+    monitor-action := Button {
+        preferred-height: WorkbenchTheme.control-height;
+        horizontal-stretch: 0;
+        text: WatchPanel.state == WatchState.running ? @tr("Pause monitoring")
+            : WatchPanel.state == WatchState.paused ? @tr("Resume monitoring")
+            : WatchPanel.has-run ? @tr("New selection")
+            : root.synthetic ? @tr("Start simulated monitoring") : @tr("Start read-only monitoring");
+        enabled: WatchPanel.has-run
+            ? (WatchPanel.state == WatchState.running || !WatchPanel.busy)
+            : WatchPanel.start-available;
+        primary: WatchPanel.active || !WatchPanel.has-run;
+        accessible-label: self.text;
+        clicked => {
+            let action = WatchPanel.state == WatchState.running ? WatchAction.pause
+                : WatchPanel.state == WatchState.paused ? WatchAction.resume
+                : WatchPanel.has-run ? WatchAction.reset : WatchAction.start;
+            WatchPanel.control(action, 0, 0);
+        }
+    }
+    if WatchPanel.active : Button {
+        preferred-height: WorkbenchTheme.control-height;
+        horizontal-stretch: 0;
+        text: @tr("Stop monitoring");
+        accessible-label: self.text;
+        clicked => {
+            WatchPanel.control(WatchAction.stop, 0, 0);
+            monitor-action.focus();
+        }
+    }
+}
+
+component MonitorProbe inherits Button {
+    preferred-height: WorkbenchTheme.control-height;
+    text: @tr("Probe supported parameters");
+    accessible-label: self.text;
+}
+
 export component LiveWorkbench inherits VerticalLayout {
+    in property <bool> session-header;
     in property <string> export-feedback;
     in property <bool> in-demo-header;
     in property <bool> demo-exit-in-header;
@@ -790,21 +849,27 @@ export component LiveWorkbench inherits VerticalLayout {
     init => { back-button.focus(); }
     HorizontalLayout {
         spacing: 8px;
-        WorkbenchHeading { text: @tr("Live monitor"); horizontal-stretch: 1; }
-        if WatchPanel.has-run : MetricLabel { text: @tr("Completed reads {}", WatchPanel.completed); }
+        if !root.session-header : WorkbenchHeading { text: @tr("Live monitor"); horizontal-stretch: 1; }
+        if !root.session-header && WatchPanel.has-run : MetricLabel { text: @tr("Completed reads {}", WatchPanel.completed); }
         back-button := Button {
             preferred-height: WorkbenchTheme.control-height;
             text: @tr("Single read");
             accessible-label: self.text;
             clicked => { root.back(); }
         }
+        if root.session-header && !WatchPanel.has-run : MonitorProbe {
+            enabled: root.probe-available;
+            clicked => { root.probe(); }
+        }
+        if root.session-header : Rectangle { horizontal-stretch: 1; }
+        if root.session-header : MonitorCommands { }
     }
     if !root.in-demo-header && (root.synthetic || WatchPanel.synthetic) : WorkbenchAlert {
         text: @tr("SIMULATED · Offline samples only");
         accessible-role: text;
         accessible-label: self.text;
     }
-    if WatchPanel.has-run || WatchPanel.choices.length > 0 || WatchPanel.notice != "" : HorizontalLayout {
+    if !root.session-header && (WatchPanel.has-run || WatchPanel.choices.length > 0 || WatchPanel.notice != "") : HorizontalLayout {
         spacing: 8px;
         if WatchPanel.notice != "" : MetricLabel {
             text: WatchPanel.notice;
@@ -818,38 +883,8 @@ export component LiveWorkbench inherits VerticalLayout {
             color: WorkbenchTheme.warning;
         }
         if WatchPanel.notice == "" : Rectangle { horizontal-stretch: 1; }
-        if WatchPanel.has-run || WatchPanel.choices.length > 0 : HorizontalLayout {
-            spacing: 8px;
-            // Keep the focused control alive as Start changes into Pause/Resume.
-            monitor-action := Button {
-                preferred-height: WorkbenchTheme.control-height;
-                horizontal-stretch: 0;
-                text: WatchPanel.state == WatchState.running ? @tr("Pause monitoring")
-                    : WatchPanel.state == WatchState.paused ? @tr("Resume monitoring")
-                    : WatchPanel.has-run ? @tr("New selection")
-                    : root.synthetic ? @tr("Start simulated monitoring") : @tr("Start read-only monitoring");
-                enabled: WatchPanel.has-run
-                    ? (WatchPanel.state == WatchState.running || !WatchPanel.busy)
-                    : WatchPanel.start-available;
-                primary: WatchPanel.active || !WatchPanel.has-run;
-                accessible-label: self.text;
-                clicked => {
-                    let action = WatchPanel.state == WatchState.running ? WatchAction.pause
-                        : WatchPanel.state == WatchState.paused ? WatchAction.resume
-                        : WatchPanel.has-run ? WatchAction.reset : WatchAction.start;
-                    WatchPanel.control(action, 0, 0);
-                }
-            }
-            if WatchPanel.active : Button {
-                preferred-height: WorkbenchTheme.control-height;
-                horizontal-stretch: 0;
-                text: @tr("Stop monitoring");
-                accessible-label: self.text;
-                clicked => {
-                    WatchPanel.control(WatchAction.stop, 0, 0);
-                    monitor-action.focus();
-                }
-            }
+        if WatchPanel.has-run || WatchPanel.choices.length > 0 : MonitorCommands {
+            synthetic: root.synthetic;
         }
     }
     ScrollView {
@@ -872,11 +907,8 @@ export component LiveWorkbench inherits VerticalLayout {
                 accessible-label: self.text;
                 clicked => { root.toggle-demo(); }
             }
-            if !WatchPanel.has-run && root.native-active && !WatchPanel.busy : Button {
-                preferred-height: WorkbenchTheme.control-height;
-                text: @tr("Probe supported parameters");
+            if !root.session-header && !WatchPanel.has-run && root.native-active && !WatchPanel.busy : MonitorProbe {
                 enabled: root.probe-available;
-                accessible-label: self.text;
                 clicked => { root.probe(); }
             }
             if WatchPanel.busy && !WatchPanel.has-run : WorkbenchAlert {
@@ -886,7 +918,9 @@ export component LiveWorkbench inherits VerticalLayout {
                 text: root.synthetic ? @tr("Choose parameters and target intervals. This demo uses no adapter.")
                     : @tr("Start allows repeated capability probes and selected reads, one transaction at a time. Intervals are targets. Leaving this view pauses monitoring.");
             }
-            if !WatchPanel.has-run && WatchPanel.choices.length > 0 : Selection { }
+            if !WatchPanel.has-run && WatchPanel.choices.length > 0 : Selection {
+                compact: root.session-header && root.height < 500px;
+            }
             if WatchPanel.has-run : TracePage {
                 data: WatchPanel.plot;
                 mode <=> WatchPanel.mode;
@@ -895,7 +929,7 @@ export component LiveWorkbench inherits VerticalLayout {
                 isolated <=> WatchPanel.isolated;
                 control(kind, value) => { WatchPanel.control(kind, value, 0); }
                 wide-tools: root.width >= 1024px;
-                two-column: root.width >= 916px;
+                two-column: root.width >= (root.session-header ? 888px : 916px);
                 // Grow only the data area. Leave room for both rows of
                 // captions on a wide screen or one full card on a laptop.
                 extra-plot-height: clamp(self.two-column ? (root.height - 696px) / 2 : root.height - 466px, 0px, 84px);

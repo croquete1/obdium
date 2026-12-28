@@ -46,6 +46,15 @@ def monitor_cases():
         yield 1, appearance, language, *size, panels, 1.0, f"monitor-{view}"
 
 
+def session_monitor_cases():
+    # Keep both sidebars open. A pending request swaps the available
+    # session action and must never make cancellation scroll away.
+    for appearance, language, size, view in itertools.product(
+        (1, 2), ("en", "pt_PT"), SIZES, ("selection", "running", "pending", "export")
+    ):
+        yield 1, appearance, language, *size, "open", 1.0, f"monitor-session-{view}"
+
+
 def playback_cases():
     for appearance, language, size, view in itertools.product(
         (1, 2), ("en", "pt_PT"), SIZES, ("open", "panels", "compare", "shared", "copy", "connected")
@@ -175,7 +184,7 @@ def capture_matrix(binary, directory):
     directory.mkdir()
     manifest = []
     for page, appearance, language, width, height, panels, scale, fixture in itertools.chain(
-        cases(), monitor_cases(), playback_cases()
+        cases(), monitor_cases(), session_monitor_cases(), playback_cases()
     ):
         theme = ("system", "light", "dark")[appearance]
         name = f"{PAGES[page - 1]}-{theme}-{language}-{width}x{height}-{panels}-{scale:g}-{fixture}"
@@ -194,9 +203,10 @@ def capture_matrix(binary, directory):
         digest = convert_ppm(
             ppm, png, physical_width, physical_height,
             monitor_theme=appearance if fixture in (
-                "monitor-export", "playback-panels", "playback-connected"
+                "monitor-export", "playback-panels", "playback-connected",
+                "monitor-session-running", "monitor-session-pending", "monitor-session-export",
             ) else None,
-            connected=fixture == "playback-connected",
+            connected=fixture == "playback-connected" or fixture.startswith("monitor-session-"),
         )
         ppm.unlink()
         manifest.append({
