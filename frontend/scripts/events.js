@@ -265,7 +265,7 @@ listen("connection-status", async (event) => {
       protocol: parseInt(protocol),
     };
 
-    addNotification("CONNECTED VIA ELM", event.payload.message);
+    addNotification("CONNECTED VIA ELM", event.payload.message, "connection");
 
     saveConnectionConfig();
 
@@ -307,6 +307,7 @@ listen("connection-status", async (event) => {
     addNotification(
       wasConnected ? "DISCONNECTED FROM ELM" : "CONNECTION NOT ESTABLISHED",
       event.payload.message,
+      "connection",
     );
   }
 });
@@ -631,10 +632,6 @@ listen("decode-vin-result", (event) => {
   exportButton.disabled = false;
 });
 
-listen("display-notification", (event) => {
-  const title = event.payload.title;
-  const desc = event.payload.description;
-  console.log(title, desc);
-  
-  addNotification(title, desc);
+listen("display-notification", event => {
+  addNotification(event?.payload?.title, event?.payload?.description);
 });

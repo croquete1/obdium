@@ -15,7 +15,7 @@ const bridge = read("../../backend/src/bridge/events.rs");
 const events = read("../scripts/events.js");
 
 test("legacy HTML templates keep diagnostic values out of the markup", () => {
-  for (const source of [events, features]) {
+  for (const source of [events, features, read("../scripts/notifications.mjs")]) {
     const templates = [...source.matchAll(/(?:\.innerHTML|const DTC_ROW_TEMPLATE)\s*=\s*`([\s\S]*?)`/g)];
     assert.ok(templates.length > 0);
     for (const [, template] of templates) assert.ok(!template.includes("${"));

@@ -8,6 +8,7 @@ import { createGraphSampler } from "./graph-samples.mjs";
 import { createTrackerRegistry } from "./connection-lifecycle.mjs";
 import { dtcSession } from "./dtc-session.mjs";
 import { createCustomPids } from "./custom-pid.mjs";
+import { createNotificationCenter } from "./notifications.mjs";
 
 const connectButton = document.getElementById("btn-connect");
 const disconnectButton = document.getElementById("btn-disconnect");
@@ -86,7 +87,7 @@ export async function connectElm(baudRate, serialPort, protocol) {
     // rejection overwrite a newer attempt or an established connection.
     if (attempt === connectionAttempt && !window.connected) {
       connectButton.disabled = false;
-      addNotification("CONNECTION REQUEST FAILED", "Could not send the connection request.");
+      addNotification("CONNECTION REQUEST FAILED", "Could not send the connection request.", "connection");
     }
     console.error("Connection request dispatch failed", error);
   }
@@ -111,7 +112,7 @@ export async function disconnectElm() {
     if (current) {
       disconnectButton.disabled = false;
       addNotification("DISCONNECTION NOT CONFIRMED",
-        "No confirmation was received. The connection status is uncertain; you may request disconnection again.");
+        "No confirmation was received. The connection status is uncertain; you may request disconnection again.", "connection");
     }
   }, DISCONNECT_CONFIRMATION_TIMEOUT_MS);
   try {
@@ -122,7 +123,7 @@ export async function disconnectElm() {
     if (pendingDisconnect === request) cancelDisconnectConfirmation();
     if (current) {
       disconnectButton.disabled = false;
-      addNotification("DISCONNECTION REQUEST FAILED", "Could not send the disconnection request.");
+      addNotification("DISCONNECTION REQUEST FAILED", "Could not send the disconnection request.", "connection");
     }
     console.error("Disconnection request dispatch failed", error);
   }
@@ -372,53 +373,18 @@ export function appendTerminalOutput(msg) {
   terminalOutput.scrollTop = terminalOutput.scrollHeight;
 }
 
-export function removeNotification(el) {
-  el.style.transition = "opacity 0.2s";
-  el.style.opacity = "0";
-  setTimeout(() => el.remove(), 200);
+const notifications = createNotificationCenter({ document, window });
+
+export function removeNotification(node) {
+  notifications.remove(node);
 }
 
-export function addNotification(title, desc) {
-  console.log("created notification", title, desc);
-  if (window.hideNotifications) return; 
+export function addNotification(title, description, key) {
+  notifications.add(title, description, key);
+}
 
-  const container = document.getElementById("notification-container");
-
-  const notification = document.createElement("div");
-  notification.className = "notification";
-  notification.innerHTML = `
-    <div class="notification-hint">NOTIFICATION</div>
-    <button class="notification-close">
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"
-        stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M18 6 6 18" />
-        <path d="m6 6 12 12" />
-      </svg>
-    </button>
-    <div class="notification-title"></div>
-    <div class="notification-desc"></div>
-    <div class="notification-progress"></div>
-  `;
-
-  // Adapter and backend messages are data, never executable markup.
-  notification.querySelector(".notification-title").textContent = title ?? "";
-  notification.querySelector(".notification-desc").textContent = desc ?? "";
-
-  notification
-    .querySelector(".notification-close")
-    .addEventListener("click", function () {
-      removeNotification(notification);
-    });
-
-  container.appendChild(notification);
-
-  // if there are more than 3 notifications present
-  // remove the bottom one
-  if (container.children.length > 3) {
-    removeNotification(container.children[0]);
-  }
-
-  setTimeout(() => removeNotification(notification), 6000);
+export function clearNotifications() {
+  notifications.clear();
 }
 
 export function listenExpandPID(pidGroup) {

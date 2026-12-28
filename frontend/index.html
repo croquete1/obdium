@@ -792,9 +792,11 @@
             </label>
             <label class="switch">
               <span class="settings-label">HIDE NOTIFICATIONS</span>
-              <input type="checkbox" id="hide-notifications" />
+              <input type="checkbox" id="hide-notifications" aria-describedby="notification-settings-status" />
               <span class="slider"></span>
             </label>
+
+            <div id="notification-settings-status" role="status"></div>
 
             <button type="button" class="btn" id="log-file-button" disabled
                     aria-describedby="log-file-path">CHOOSE A FILE</button>
@@ -899,7 +901,7 @@
       </div>
     </div>
 
-    <div id="notification-container"></div>
+    <div id="notification-container" role="region" aria-label="Notifications" aria-live="polite" aria-relevant="additions"></div>
   </body>
 
   <script src="scripts/bootstrap.js"></script>
