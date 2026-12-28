@@ -9,6 +9,7 @@ mod display_preferences;
 mod dtc_lookup;
 mod import_dialog;
 mod imported_connection;
+mod live_workbench;
 mod monitor;
 mod native_ages;
 mod oem_profiles;
@@ -5144,7 +5145,9 @@ fn render_custom_pid_monitor(
     ui.set_custom_pid_monitor_running(monitor.is_running());
     ui.set_custom_pid_monitor_pending(monitor.pending_id().is_some());
     ui.set_custom_pid_monitor_add_available(!monitor.is_full());
-    ui.set_custom_pid_monitor_start_available(session_ready && !monitor.is_empty());
+    ui.set_custom_pid_monitor_start_available(
+        session_ready && !monitor.is_empty() && !ui.global::<WatchPanel>().get_active(),
+    );
     let rows = monitor
         .entries()
         .iter()
@@ -6058,6 +6061,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let report_export = report_export::attach(&ui, Rc::clone(&native_session));
     session_recording::attach(&ui, Rc::clone(&native_session), Rc::clone(&report_export));
+    let standard_monitor = live_workbench::Controller::attach(
+        &ui,
+        live_workbench::Inputs {
+            session: Rc::clone(&native_session),
+            demo: Rc::clone(&state),
+            custom: Rc::clone(&custom_pid_monitor),
+            export: Rc::clone(&report_export),
+            scan: Rc::clone(&vehicle_scan),
+            units: Rc::clone(&unit_preferences),
+            smoke,
+        },
+    );
     let close_export = Rc::clone(&report_export);
     let callback_session = Rc::clone(&native_session);
     let weak = ui.as_weak();
@@ -7084,10 +7099,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let callback_monitor = Rc::clone(&custom_pid_monitor);
     let callback_session = Rc::clone(&native_session);
     let callback_export = Rc::clone(&report_export);
+    let callback_standard = Rc::clone(&standard_monitor);
     ui.on_start_custom_pid_monitor(move || {
         let Some(ui) = weak.upgrade() else {
             return;
         };
+        if callback_standard.active() {
+            ui.set_native_status_key(UiStatus::NativeBusy);
+            return;
+        }
         let now = Instant::now();
         let session_available = callback_session
             .borrow()
@@ -7441,11 +7461,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let scan_advanced = vehicle_scan
             .borrow_mut()
             .advance(&mut timer_native.borrow_mut(), now);
+        let units_changed = timer_unit_preferences.take_changed();
+        let monitor_changed = standard_monitor.tick(
+            &ui,
+            Instant::now(),
+            native_changed || scan_advanced || units_changed,
+        );
         {
             let mut session = timer_native.borrow_mut();
             let mut monitor = timer_custom_pid_monitor.borrow_mut();
-            let monitor_ready =
-                custom_pid_monitor_ready(&monitor, &session, timer_report_export.borrow().busy());
+            let monitor_ready = !standard_monitor.active()
+                && custom_pid_monitor_ready(
+                    &monitor,
+                    &session,
+                    timer_report_export.borrow().busy(),
+                );
             let dispatch_at = Instant::now();
             if let Some((id, definition)) = monitor.begin_due_request(dispatch_at, monitor_ready) {
                 custom_pid_monitor_changed = true;
@@ -7464,7 +7494,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             *cache_rows.borrow_mut() =
                 remember_capabilities(&vehicle_scan.borrow(), package, &cache_path);
         }
-        let units_changed = timer_unit_preferences.take_changed();
         if units_changed
             && ui.get_recording_replay_available()
             && ui.get_recording_replay_status_key() != UiStatus::RecordingReplayReading
@@ -7498,6 +7527,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             now,
             &mut last_age_refresh,
             native_changed
+                || monitor_changed
                 || scan_advanced
                 || scan_changed
                 || units_changed
@@ -7516,6 +7546,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             },
         );
         if custom_pid_monitor_changed
+            || monitor_changed
             || native_changed
             || scan_advanced
             || now.saturating_duration_since(last_custom_pid_monitor_refresh)
@@ -7614,6 +7645,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(all(test, feature = "test-support"))]
 mod core_boundary_tests {
     mod ages;
+    mod live_workbench;
     mod session_recording;
     mod vehicle_frame;
     mod window;

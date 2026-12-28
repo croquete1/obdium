@@ -1,0 +1,554 @@
+//! Native Slint controller for a bounded, user-started, standard PID monitor.
+//! Only the diagnostic session can authorize a live transaction.
+mod demo;
+mod plot;
+mod presentation;
+
+use crate::{
+    custom_pid_monitor::CustomPidMonitor, diagnostic_view, display_preferences, report_export,
+    PreviewSession, PreviewWindow, ScanState, VehicleScan, WatchAction, WatchPanel, WatchState,
+};
+use obdium::diagnostic_session::live_monitor::{LiveMonitor, MonitorState, Period};
+use obdium::diagnostic_session::{DiagnosticSession, DiagnosticSessionFailure};
+use obdium::live_data::LivePid;
+use obdium::live_history::LiveHistory;
+use obdium::pid_support::{EcuSource, PidSupport};
+use slint::ComponentHandle;
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+const PERIODS: [Period; 4] = [Period::Two, Period::Five, Period::Ten, Period::Thirty];
+const WINDOWS: [usize; 3] = [15, 30, 60];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Choice {
+    pid: LivePid,
+    sources: Vec<EcuSource>,
+    selected: bool,
+    period: Period,
+}
+
+fn available(session: &DiagnosticSession) -> Vec<Choice> {
+    let Some(snapshot) = session
+        .capabilities()
+        .filter(|_| session.has_current_probe())
+    else {
+        return Vec::new();
+    };
+    diagnostic_view::supported_live_pids(snapshot)
+        .into_iter()
+        .filter_map(|pid| {
+            let mut sources = snapshot
+                .sources()
+                .filter(|&source| {
+                    snapshot.reported_support(source, pid) == PidSupport::ReportedSupported
+                })
+                .collect::<Vec<_>>();
+            sources.sort_unstable();
+            (!sources.is_empty()).then_some(Choice {
+                pid,
+                sources,
+                selected: false,
+                period: Period::Five,
+            })
+        })
+        .collect()
+}
+
+#[derive(Debug)]
+struct Lane {
+    pid: LivePid,
+    source: EcuSource,
+    period: Period,
+    at: Option<Instant>,
+    latency: Option<Duration>,
+}
+
+struct View {
+    filter: usize,
+    page: usize,
+    mode: i32,
+    window: usize,
+    cursor: usize,
+    max_cursor: usize,
+    isolated: usize,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        Self {
+            filter: 0,
+            page: 0,
+            mode: 0,
+            window: 2,
+            cursor: 0,
+            max_cursor: 0,
+            isolated: 0,
+        }
+    }
+}
+
+impl View {
+    fn limit(&self) -> usize {
+        WINDOWS[self.window]
+    }
+
+    fn per_page(&self) -> usize {
+        if self.mode == 1 {
+            6
+        } else {
+            4
+        }
+    }
+
+    fn navigate(&mut self, action: WatchAction, value: i32, sources: usize) {
+        use WatchAction::*;
+        if matches!(action, Filter | Mode | Previous | Next) {
+            self.isolated = 0;
+            self.cursor = 0;
+        }
+        match action {
+            Isolate if self.mode == 1 && (0..=self.per_page() as i32).contains(&value) => {
+                self.isolated = value as usize
+            }
+            Filter if (0..=sources as i32).contains(&value) => {
+                self.filter = value as usize;
+                self.page = 0;
+            }
+            Mode if (0..=2).contains(&value) => {
+                self.mode = value;
+                self.page = 0;
+            }
+            Window if (0..WINDOWS.len() as i32).contains(&value) => {
+                self.window = value as usize;
+                self.cursor = 0;
+            }
+            Cursor if value == 1 => self.cursor = (self.cursor + 1).min(self.max_cursor),
+            Cursor if value == -1 => self.cursor = self.cursor.saturating_sub(1),
+            Previous => self.page = self.page.saturating_sub(1),
+            Next => self.page = self.page.saturating_add(1),
+            _ => {}
+        }
+    }
+}
+
+enum Run {
+    Live(LiveMonitor),
+    Demo(demo::Demo),
+}
+
+impl Run {
+    fn state(&self) -> MonitorState {
+        match self {
+            Self::Live(m) => m.state(),
+            Self::Demo(demo) => demo.state,
+        }
+    }
+
+    fn active(&self) -> bool {
+        matches!(self.state(), MonitorState::Running | MonitorState::Paused)
+    }
+
+    fn pause(&mut self) {
+        match self {
+            Self::Live(m) => m.pause(),
+            Self::Demo(demo) if demo.state == MonitorState::Running => {
+                demo.state = MonitorState::Paused
+            }
+            Self::Demo(_) => {}
+        }
+    }
+
+    fn resume(&mut self) {
+        match self {
+            Self::Live(m) => m.resume(),
+            Self::Demo(demo) if demo.state == MonitorState::Paused => {
+                demo.history.break_trends();
+                demo.state = MonitorState::Running;
+            }
+            Self::Demo(_) => {}
+        }
+    }
+
+    fn stop(&mut self) {
+        if self.active() {
+            match self {
+                Self::Live(m) => m.stop(),
+                Self::Demo(demo) => demo.state = MonitorState::Stopped,
+            }
+        }
+    }
+
+    fn data(&self) -> (Vec<Lane>, &LiveHistory, u64) {
+        match self {
+            Self::Demo(demo) => (demo.lanes(), &demo.history, demo.completed),
+            Self::Live(m) => {
+                let lanes = m
+                    .channels()
+                    .iter()
+                    .flat_map(|ch| {
+                        ch.sources().iter().map(|&source| Lane {
+                            pid: ch.pid(),
+                            source,
+                            period: ch.period(),
+                            at: ch.observed_at(),
+                            latency: ch.latency(),
+                        })
+                    })
+                    .collect();
+                (lanes, m.history(), m.completed())
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Access {
+    demo: Option<u64>,
+    native: bool,
+    busy: bool,
+}
+
+#[derive(Default)]
+struct Board {
+    choices: Vec<Choice>,
+    run: Option<Run>,
+    view: View,
+    notice: WatchState,
+    access: Access,
+    last_refresh: Option<Instant>,
+    visible: bool,
+    language: i32,
+    sources: Vec<EcuSource>,
+}
+
+impl Board {
+    fn sync_selection(&mut self, session: &DiagnosticSession, access: Access) {
+        if access.demo != self.access.demo {
+            *self = Self::default();
+        }
+        self.access = access;
+        if self.run.is_some() {
+            return;
+        }
+        if access.demo.is_some() {
+            if self.choices.is_empty() {
+                self.choices = demo::choices();
+            }
+            return;
+        }
+        let fresh = if access.native {
+            available(session)
+        } else {
+            Vec::new()
+        };
+        if access.native && session.has_current_probe() {
+            self.notice = if fresh.is_empty() {
+                WatchState::Unsupported
+            } else if self.notice == WatchState::Rejected {
+                WatchState::Rejected
+            } else {
+                WatchState::Idle
+            };
+        } else if self.notice == WatchState::Unsupported {
+            self.notice = WatchState::Idle;
+        }
+        if !self
+            .choices
+            .iter()
+            .map(|c| (c.pid, &c.sources))
+            .eq(fresh.iter().map(|c| (c.pid, &c.sources)))
+        {
+            // A new probe is not permission to silently reselect sensors.
+            self.choices = fresh;
+        }
+    }
+
+    fn edit(&mut self, action: WatchAction, pid: i32, value: i32) {
+        if self.run.is_some() {
+            return;
+        }
+        if action == WatchAction::All {
+            let select = self.choices.iter().any(|c| !c.selected);
+            for choice in &mut self.choices {
+                choice.selected = select;
+            }
+        } else if let Some(choice) = self
+            .choices
+            .iter_mut()
+            .find(|c| i32::from(c.pid.number()) == pid)
+        {
+            match action {
+                WatchAction::Toggle if matches!(value, 0 | 1) => choice.selected = value == 1,
+                WatchAction::Period if choice.selected => {
+                    if let Some(&period) = PERIODS.get(value as usize) {
+                        choice.period = period;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn start(&mut self, session: &DiagnosticSession, now: Instant) {
+        if self.run.is_some() || self.access.busy || !self.choices.iter().any(|c| c.selected) {
+            return;
+        }
+        let selected = self.choices.iter().filter(|c| c.selected);
+        let run = if self.access.demo.is_some() && session.can_connect() {
+            Some(Run::Demo(demo::Demo::new(&self.choices, now)))
+        } else if self.access.native && self.access.demo.is_none() {
+            let channels = selected.map(|c| (c.pid, c.period)).collect::<Vec<_>>();
+            LiveMonitor::start(session, &channels, now)
+                .ok()
+                .map(Run::Live)
+        } else {
+            None
+        };
+        let Some(run) = run else {
+            self.notice = WatchState::Rejected;
+            return;
+        };
+        self.install(run);
+    }
+
+    fn install(&mut self, run: Run) {
+        self.view = View::default();
+        self.sources = self
+            .choices
+            .iter()
+            .filter(|c| c.selected)
+            .flat_map(|c| c.sources.iter().copied())
+            .collect();
+        self.sources.sort_unstable();
+        self.sources.dedup();
+        self.run = Some(run);
+        self.notice = WatchState::Idle;
+    }
+
+    fn control(
+        &mut self,
+        session: &DiagnosticSession,
+        action: WatchAction,
+        key: i32,
+        value: i32,
+        now: Instant,
+    ) {
+        use WatchAction::*;
+        match action {
+            Toggle | Period | All => self.edit(action, key, value),
+            Start => self.start(session, now),
+            Reset if self.run.as_ref().is_some_and(|run| !run.active()) => {
+                self.run = None;
+                self.notice = WatchState::Idle;
+                self.sources.clear();
+                self.sync_selection(session, self.access);
+            }
+            _ => {
+                if let Some(run) = &mut self.run {
+                    match action {
+                        Pause => run.pause(),
+                        Resume if !self.access.busy => run.resume(),
+                        Stop => run.stop(),
+                        _ => self.view.navigate(action, key, self.sources.len()),
+                    }
+                }
+            }
+        }
+    }
+
+    fn advance(&mut self, session: &mut DiagnosticSession, now: Instant, visible: bool) -> bool {
+        let Some(run) = &mut self.run else {
+            return false;
+        };
+        let pause = (!visible || self.access.busy) && run.state() == MonitorState::Running;
+        if pause {
+            run.pause();
+        }
+        let advanced = match run {
+            Run::Demo(d) => d.advance(now),
+            Run::Live(m) => m.advance(session, now),
+        };
+        self.notice = match run.state() {
+            MonitorState::SourcesChanged => WatchState::SourcesChanged,
+            MonitorState::Disconnected => WatchState::Disconnected,
+            MonitorState::Failed => match session.failure() {
+                Some(DiagnosticSessionFailure::NoData) => WatchState::NoData,
+                Some(DiagnosticSessionFailure::TimedOut) => WatchState::Timeout,
+                Some(DiagnosticSessionFailure::NegativeResponse { .. }) => WatchState::Negative,
+                Some(DiagnosticSessionFailure::UnresolvedLiveScale) => WatchState::ScaleUnavailable,
+                _ => WatchState::Failed,
+            },
+            _ => return advanced || pause,
+        };
+        self.run = None;
+        self.sources.clear();
+        self.choices.clear();
+        true
+    }
+}
+
+pub(super) struct Inputs {
+    pub session: Rc<RefCell<DiagnosticSession>>,
+    pub demo: Rc<RefCell<PreviewSession>>,
+    pub custom: Rc<RefCell<CustomPidMonitor>>,
+    pub export: Rc<RefCell<report_export::Export>>,
+    pub scan: Rc<RefCell<VehicleScan>>,
+    pub units: Rc<display_preferences::State>,
+    pub smoke: bool,
+}
+
+impl Inputs {
+    fn access(&self, session: &DiagnosticSession) -> Access {
+        let custom = self.custom.borrow();
+        let demo = self.demo.borrow().active_generation();
+        Access {
+            demo: demo.filter(|_| session.can_connect()),
+            native: demo.is_none() && !self.smoke && !session.is_closing(),
+            busy: self.export.borrow().busy()
+                || self.scan.borrow().state() == ScanState::Running
+                || custom.is_running()
+                || custom.pending_id().is_some(),
+        }
+    }
+}
+
+pub(super) struct Controller {
+    inputs: Inputs,
+    board: RefCell<Board>,
+}
+
+impl Controller {
+    pub(super) fn attach(ui: &PreviewWindow, inputs: Inputs) -> Rc<Self> {
+        Self::attach_with_clock(ui, inputs, Instant::now)
+    }
+
+    pub(super) fn attach_with_clock(
+        ui: &PreviewWindow,
+        inputs: Inputs,
+        clock: impl Fn() -> Instant + 'static,
+    ) -> Rc<Self> {
+        let controller = Rc::new(Self {
+            inputs,
+            board: RefCell::new(Board::default()),
+        });
+        let callback = Rc::clone(&controller);
+        let weak = ui.as_weak();
+        presentation::configure_numbers(ui);
+        ui.global::<WatchPanel>()
+            .on_control(move |action, key, value| {
+                let Some(ui) = weak.upgrade() else {
+                    return;
+                };
+                if !ui.get_monitor_visible()
+                    && !matches!(action, WatchAction::Pause | WatchAction::Stop)
+                {
+                    return;
+                }
+                let now = clock();
+                let session = callback.inputs.session.borrow();
+                let access = callback.inputs.access(&session);
+                let mut board = callback.board.borrow_mut();
+                let same_mode = access.demo == board.access.demo;
+                board.sync_selection(&session, access);
+                if same_mode {
+                    board.control(&session, action, key, value, now);
+                }
+                board.present(&ui, callback.inputs.units.get(), now);
+            });
+        controller
+    }
+
+    pub(super) fn active(&self) -> bool {
+        self.board.borrow().run.as_ref().is_some_and(Run::active)
+    }
+
+    /// Called after polling the shared session. Work when idle is limited
+    /// to changes of the selection prerequisites or of the visible view.
+    pub(super) fn tick(&self, ui: &PreviewWindow, now: Instant, changed: bool) -> bool {
+        let visible = ui.get_monitor_visible();
+        let mut board = self.board.borrow_mut();
+        let visibility_changed = visible != board.visible;
+        board.visible = visible;
+        if !visible && board.run.is_none() {
+            return false;
+        }
+        let mut session = self.inputs.session.borrow_mut();
+        let access = self.inputs.access(&session);
+        let refresh = changed
+            || visibility_changed
+            || board.access != access
+            || ui.get_language_index() != board.language;
+        if refresh {
+            board.sync_selection(&session, access);
+        }
+        let native = matches!(board.run, Some(Run::Live(_)));
+        let advanced = board.advance(&mut session, now, visible);
+        let update_age = visible
+            && board.run.is_some()
+            && board
+                .last_refresh
+                .is_none_or(|last| now.saturating_duration_since(last) >= Duration::from_secs(1));
+        if refresh || advanced || update_age {
+            board.present(ui, self.inputs.units.get(), now);
+        }
+        native && advanced
+    }
+}
+
+/// Render the same selection and result models as the offline monitor, without
+/// constructing any serial session, reading user settings or starting timers.
+pub(super) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Result<()> {
+    use slint::Model;
+    presentation::configure_numbers(ui);
+    ui.set_demo_active(true);
+    ui.set_monitor_open(true);
+    let mut board = Board {
+        choices: demo::choices(),
+        access: Access {
+            demo: Some(1),
+            ..Access::default()
+        },
+        ..Board::default()
+    };
+    let start = Instant::now();
+    if fixture == "monitor-selection" {
+        board.present(ui, Default::default(), start);
+        return Ok(());
+    }
+    let mut demo = demo::Demo::new(&board.choices, start);
+    let mut now = start;
+    for _ in 0..29 {
+        if !demo.advance(now) {
+            return Err(std::io::Error::other("Missing offline monitor observation"));
+        }
+        now += Duration::from_secs(2);
+    }
+    board.install(Run::Demo(demo));
+    board.view.mode = match fixture {
+        "monitor-compare" => 1,
+        "monitor-histogram" => 2,
+        _ => 0,
+    };
+    board.view.cursor = 3;
+    board.present(ui, Default::default(), now - Duration::from_secs(1));
+    let panel = ui.global::<WatchPanel>();
+    let rows = panel.get_traces();
+    if !ui.get_monitor_visible()
+        || !ui.get_demo_active()
+        || panel.get_completed() != "116"
+        || rows.row_count() != if board.view.mode == 1 { 5 } else { 4 }
+        || rows
+            .row_data(2)
+            .is_none_or(|r| r.count != 27 || r.gaps != 2)
+        || rows.iter().any(|r| match board.view.mode {
+            1 => r.overlay.is_empty(),
+            2 => r.bins.iter().sum::<i32>() != r.count,
+            _ => r.commands.is_empty(),
+        })
+    {
+        return Err(std::io::Error::other("Unexpected offline monitor evidence"));
+    }
+    Ok(())
+}

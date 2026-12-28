@@ -348,8 +348,8 @@ msgstr "A identificação do veículo começa automaticamente após a ligação.
 msgid "After connecting, start vehicle identification manually."
 msgstr "Após a ligação, inicie a identificação do veículo manualmente."
 
-msgid "Vehicle access requires a connection. No continuous polling, automatic retries or ECU writes. Installing the local catalogue requires confirmation."
-msgstr "O acesso ao veículo requer uma ligação. Sem consultas contínuas, novas tentativas automáticas ou escritas na ECU. A instalação do catálogo local exige confirmação."
+msgid "Repeated reads require an explicit start. No automatic retries or ECU writes. Installing the local catalogue requires confirmation."
+msgstr "As leituras repetidas exigem início explícito. Sem novas tentativas automáticas ou escritas na ECU. A instalação do catálogo local exige confirmação."
 
 msgid "Core: initialized, disconnected"
 msgstr "Núcleo: inicializado, desligado"
@@ -948,6 +948,204 @@ msgstr "Operação do adaptador interrompida. Sessão encerrada."
 
 msgid "Connection"
 msgstr "Ligação"
+
+msgid "All ECUs"
+msgstr "Todas as ECU"
+
+msgid "Another operation stopped monitoring."
+msgstr "Outra operação interrompeu a monitorização."
+
+msgid "Back {}"
+msgstr "Recuo de {}"
+
+msgid "Cannot start this selection. Check support or select fewer parameters."
+msgstr "Não é possível iniciar com esta seleção. Verifique o suporte ou selecione menos parâmetros."
+
+msgid "Chart layout"
+msgstr "Vista dos gráficos"
+
+msgid "Choose parameters and target intervals. This demo uses no adapter."
+msgstr "Escolha os parâmetros e os intervalos pretendidos. A demonstração dispensa o adaptador."
+
+msgid "Clear selection"
+msgstr "Limpar seleção"
+
+msgid "Compare"
+msgstr "Comparar"
+
+msgid "Completed reads {}"
+msgstr "Leituras concluídas {}"
+
+msgid "Connect an adapter and probe for supported parameters, or explore the monitor offline."
+msgstr "Ligue um adaptador e consulte os parâmetros suportados ou explore o monitor sem ligação."
+
+msgid "Connection ended. The monitor has been cleared."
+msgstr "Ligação terminada. Os dados do monitor foram limpos."
+
+msgid "Counts in six equal intervals from minimum to maximum. Equal values use one bin."
+msgstr "Contagens em seis intervalos iguais entre o mínimo e o máximo. Se todos os valores forem iguais, aparece uma única barra."
+
+msgid "Cursor"
+msgstr "Cursor"
+
+msgid "Filter displayed ECUs"
+msgstr "Filtrar as ECU apresentadas"
+
+msgid "Finish the current scan, export or custom monitor first."
+msgstr "Termine primeiro a análise, a exportação ou a monitorização personalizada em curso."
+
+msgid "Histograms"
+msgstr "Histogramas"
+
+msgid "Last read took {} ms"
+msgstr "A última leitura demorou {} ms"
+
+msgid "Last reading"
+msgstr "Última leitura"
+
+msgid "Latest"
+msgstr "Mais recente"
+
+msgid "Live monitor"
+msgstr "Monitor em tempo real"
+
+msgid "Maximum samples per trace"
+msgstr "Máximo de amostras por série"
+
+msgid "Min {} · Max {}"
+msgstr "Mín. {} · Máx. {}"
+
+msgid "Min {} · Mean {} · Max {}"
+msgstr "Mín. {} · Média {} · Máx. {}"
+
+msgid "Monitoring"
+msgstr "A monitorizar"
+
+msgid "Move cursor back one position"
+msgstr "Recuar o cursor uma posição"
+
+msgid "Move cursor towards the latest reading"
+msgstr "Avançar o cursor para a leitura mais recente"
+
+msgid "New selection"
+msgstr "Nova seleção"
+
+msgid "Next traces"
+msgstr "Séries seguintes"
+
+msgid "No sample"
+msgstr "Sem amostra"
+
+msgid "Observed"
+msgstr "Observado"
+
+msgid "Panels"
+msgstr "Painéis"
+
+msgid "Pause monitoring"
+msgstr "Pausar monitorização"
+
+msgid "Paused. A request already sent may finish."
+msgstr "Em pausa. Um pedido já enviado poderá ser concluído."
+
+msgid "Previous traces"
+msgstr "Séries anteriores"
+
+msgid "Probe supported parameters"
+msgstr "Consultar parâmetros suportados"
+
+msgid "Protocol, ECU or support changed. Probe again before starting."
+msgstr "O protocolo, a ECU ou o suporte mudou. Consulte novamente os parâmetros antes de iniciar."
+
+msgid "Read order · Latest valid samples per ECU. Missing replies break the line."
+msgstr "Ordem de leitura · Últimas amostras válidas por ECU. A falta de resposta interrompe a linha."
+
+msgid "Reading failed. Check the connection status before starting again."
+msgstr "Falha na leitura. Verifique a ligação antes de reiniciar."
+
+msgid "Resume monitoring"
+msgstr "Retomar monitorização"
+
+msgid "SIMULATED · Offline samples only"
+msgstr "SIMULAÇÃO · Apenas amostras locais"
+
+msgid "Samples {} · Gaps {} · Span {} s"
+msgstr "Amostras {} · Lacunas {} · Duração {} s"
+
+msgid "Select all"
+msgstr "Selecionar tudo"
+
+msgid "Selected parameters · {}"
+msgstr "Parâmetros selecionados · {}"
+
+msgid "Shared time, separate scales. Each line uses its own minimum and maximum."
+msgstr "Tempo comum e escalas individuais. Cada linha usa os respetivos valores mínimo e máximo."
+
+msgid "Single read"
+msgstr "Leitura única"
+
+msgid "Stale"
+msgstr "Desatualizado"
+
+msgid "Start allows repeated capability probes and selected reads, one transaction at a time. Intervals are targets. Leaving this view pauses monitoring."
+msgstr "Ao iniciar, autoriza consultas repetidas de capacidades e leituras selecionadas, uma transação de cada vez. Os intervalos são indicativos. Sair desta vista coloca a monitorização em pausa."
+
+msgid "Start read-only monitoring"
+msgstr "Iniciar monitorização só de leitura"
+
+msgid "Start simulated monitoring"
+msgstr "Iniciar monitorização simulada"
+
+msgid "Stop monitoring"
+msgstr "Parar monitorização"
+
+msgid "Stopped. A request already sent may finish."
+msgstr "Monitorização parada. Um pedido já enviado poderá ser concluído."
+
+msgid "Target interval for {}"
+msgstr "Intervalo pretendido para {}"
+
+msgid "The adapter reported NO DATA. Monitoring stopped."
+msgstr "O adaptador indicou NO DATA. A monitorização parou."
+
+msgid "The request timed out. Monitoring stopped."
+msgstr "O pedido excedeu o tempo limite. A monitorização parou."
+
+msgid "Waiting"
+msgstr "A aguardar"
+
+msgid "All traces"
+msgstr "Todas as séries"
+
+msgid "Interval width {}"
+msgstr "Amplitude do intervalo {}"
+
+msgid "Request in progress"
+msgstr "Pedido em curso"
+
+msgid "{} to {} · {} samples"
+msgstr "{} a {} · {} amostras"
+
+msgid "The ECU returned a negative response. Monitoring stopped."
+msgstr "A ECU devolveu uma resposta negativa. A monitorização parou."
+
+msgid "The ECU scale could not be verified. Monitoring stopped."
+msgstr "Não foi possível verificar a escala da ECU. A monitorização parou."
+
+msgid "No supported monitor parameters were reported."
+msgstr "Não foi indicado nenhum parâmetro suportado pelo monitor."
+
+msgid "Selected"
+msgstr "Selecionada"
+
+msgid "Show a single trace"
+msgstr "Mostrar uma única série"
+
+msgid "Target {} s"
+msgstr "Alvo de {} s"
+
+msgid "{} samples"
+msgstr "{} amostras"
 
 msgid "Live data"
 msgstr "Dados em tempo real"

@@ -166,6 +166,12 @@ impl PreviewSession {
         self.active
     }
 
+    /// Distinguish a stop/restart between two presentation ticks. This
+    /// identity only scopes local, synthetic data.
+    pub fn active_generation(&self) -> Option<u64> {
+        self.active.then_some(self.generation)
+    }
+
     pub fn can_request(&self) -> bool {
         self.active && self.pending.is_none()
     }

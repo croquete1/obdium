@@ -9,7 +9,7 @@ use obdium::isotp::CanId;
 use obdium::live_data::{
     ConfiguredLiveRead, EcuLiveReading, LivePid, LiveRead, LiveScaleEvidenceKind,
 };
-use obdium::live_history::{LiveHistory, LiveHistorySample};
+use obdium::live_history::{LiveHistory, LiveHistorySample, LiveHistorySeries};
 use obdium::pid_support::{EcuSource, PidSupport};
 use obdium::readiness::{
     MonitorAvailability, MonitorCompleteness, ReadinessRead, ReadinessReadStatus,
@@ -282,38 +282,16 @@ fn format_dtc_read(read: &DtcRead) -> String {
     lines.join("\n")
 }
 
-fn canonical_live_unit(pid: LivePid) -> Unit {
-    match pid {
-        LivePid::EngineLoad => Unit::Percent,
-        LivePid::CoolantTemperature => Unit::Celsius,
-        LivePid::ManifoldAbsolutePressure => Unit::KiloPascal,
-        LivePid::EngineSpeed => Unit::RPM,
-        LivePid::VehicleSpeed => Unit::KilometersPerHour,
-        LivePid::IntakeAirTemperature => Unit::Celsius,
-        LivePid::MassAirFlow => Unit::GramsPerSecond,
-        LivePid::ThrottlePosition => Unit::Percent,
-    }
-}
-
 pub(crate) fn preferred_live_unit(pid: LivePid, preferences: UnitPreferences) -> Unit {
     match pid {
         LivePid::CoolantTemperature | LivePid::IntakeAirTemperature => *preferences.temp(),
         LivePid::VehicleSpeed => *preferences.speed(),
-        _ => canonical_live_unit(pid),
+        _ => pid.canonical_unit(),
     }
 }
 
 // A chart must not silently mix canonical and requested units if conversion fails.
-pub(crate) fn live_display_sample(
-    pid: LivePid,
-    value: f32,
-    unit: Unit,
-    target: Unit,
-) -> Option<Scalar> {
-    live_display_sample_with_scale(pid, value, unit, target, false)
-}
-
-fn live_display_sample_with_scale(
+pub(super) fn live_display_sample_with_scale(
     pid: LivePid,
     value: f32,
     unit: Unit,
@@ -321,7 +299,7 @@ fn live_display_sample_with_scale(
     scale_verified: bool,
 ) -> Option<Scalar> {
     if (pid.requires_verified_ecu_scale() && !scale_verified)
-        || unit != canonical_live_unit(pid)
+        || unit != pid.canonical_unit()
         || !value.is_finite()
     {
         return None;
@@ -740,6 +718,37 @@ pub(crate) struct LiveChartView {
     pub series: Vec<LiveChartSeries>,
 }
 
+/// LiveHistory's private positions only admit scale-sensitive samples
+/// through record_configured, after matching evidence for each ECU. A raw
+/// scalar or a replay row must not enter this path.
+pub(super) fn history_samples(
+    series: &LiveHistorySeries,
+    preferences: UnitPreferences,
+) -> Option<Vec<Option<LiveHistorySample>>> {
+    let pid = series.pid;
+    let target = preferred_live_unit(pid, preferences);
+    series
+        .positions()
+        .map(|position| {
+            let Some(sample) = position else {
+                return Some(None);
+            };
+            let value = live_display_sample_with_scale(
+                pid,
+                sample.value,
+                sample.unit,
+                target,
+                pid.requires_verified_ecu_scale(),
+            )?;
+            Some(Some(LiveHistorySample {
+                observed_at: sample.observed_at,
+                value: value.value,
+                unit: value.unit,
+            }))
+        })
+        .collect()
+}
+
 /// Builds independent, truthful line plots and accessible text for explicit reads.
 pub(crate) fn observed_live_chart(
     history: &LiveHistory,
@@ -758,25 +767,11 @@ pub(crate) fn observed_live_chart(
 
     let mut chart_series = Vec::new();
     let mut conversion_failed = false;
-    let target = preferred_live_unit(pid, preferences);
     for series in history.series_for(pid) {
-        let mut samples = Vec::new();
-        for position in series.positions() {
-            let Some(sample) = position else {
-                samples.push(None);
-                continue;
-            };
-            let Some(value) = live_display_sample(pid, sample.value, sample.unit, target) else {
-                conversion_failed = true;
-                samples.clear();
-                break;
-            };
-            samples.push(Some(LiveHistorySample {
-                observed_at: sample.observed_at,
-                value: value.value,
-                unit: value.unit,
-            }));
-        }
+        let Some(samples) = history_samples(series, preferences) else {
+            conversion_failed = true;
+            continue;
+        };
         let Some(latest) = samples.iter().rev().flatten().next() else {
             continue;
         };
@@ -1523,7 +1518,7 @@ mod tests {
                     && row.status == CapabilitySupportStatus::ScaleUnverified
             }));
 
-            let unit = canonical_live_unit(pid);
+            let unit = pid.canonical_unit();
             let read = LiveRead {
                 pid,
                 readings: vec![EcuLiveReading {
@@ -2006,6 +2001,31 @@ mod tests {
             assert_eq!(rows[0].source, "CAN 7E8");
             assert!(rows[0].value.is_empty());
             assert!(rows[0].unit.is_empty());
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn verified_map_and_maf_remain_visible_only_in_their_configured_history() {
+        let now = std::time::Instant::now();
+        for (pid, value, unit) in [
+            (LivePid::ManifoldAbsolutePressure, "100.0", "kPa"),
+            (LivePid::MassAirFlow, "10.0", "g/s"),
+        ] {
+            let configured = ConfiguredLiveRead::test_fixture(pid).unwrap();
+            let mut history = LiveHistory::default();
+            history.record(configured.read(), now);
+            let display =
+                || observed_live_chart(&history, Some(pid), now, UnitPreferences::default());
+            assert!(display().series.is_empty());
+            history.record_configured(&configured, now);
+            let chart = observed_live_chart(&history, Some(pid), now, UnitPreferences::default());
+            assert!(!chart.conversion_failed);
+            assert_eq!(chart.series.len(), 1);
+            let row = &chart.series[0];
+            assert_eq!(row.source, "CAN 7E8");
+            assert_eq!(row.latest, value);
+            assert_eq!(row.unit, unit);
         }
     }
 

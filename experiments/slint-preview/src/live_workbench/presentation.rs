@@ -1,0 +1,173 @@
+use super::{plot, Board, Choice, Run, PERIODS};
+use crate::{
+    diagnostic_view, localized_live_pid_name, PreviewWindow, WatchChoice, WatchPanel, WatchState,
+};
+use obdium::diagnostic_session::live_monitor::MonitorState;
+use obdium::pid_support::EcuSource;
+use obdium::scalar::UnitPreferences;
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use std::time::Instant;
+
+fn source_text(ui: &PreviewWindow, source: EcuSource) -> SharedString {
+    ui.invoke_source_label(
+        diagnostic_view::source_text(source).into(),
+        ui.global::<WatchPanel>().get_legacy(),
+    )
+}
+
+fn choice_row(ui: &PreviewWindow, c: &Choice) -> WatchChoice {
+    WatchChoice {
+        title: localized_live_pid_name(ui, c.pid),
+        code: format!("01{:02X}", c.pid.number()).into(),
+        pid: i32::from(c.pid.number()),
+        period: PERIODS
+            .iter()
+            .position(|&period| period == c.period)
+            .map_or(0, |i| i as i32),
+        selected: c.selected,
+        sources: c
+            .sources
+            .iter()
+            .map(|&id| source_text(ui, id).to_string())
+            .collect::<Vec<_>>()
+            .join(" · ")
+            .into(),
+    }
+}
+
+fn selection(ui: &PreviewWindow, choices: &[Choice]) {
+    let panel = ui.global::<WatchPanel>();
+    let model = panel.get_choices();
+    if let Some(rows) = model
+        .as_any()
+        .downcast_ref::<VecModel<WatchChoice>>()
+        .filter(|rows| rows.row_count() == choices.len())
+    {
+        // Keep focus and any open combo box on indexed updates.
+        for (index, choice) in choices.iter().enumerate() {
+            let item = choice_row(ui, choice);
+            if rows.row_data(index).as_ref() != Some(&item) {
+                rows.set_row_data(index, item);
+            }
+        }
+    } else {
+        panel.set_choices(ModelRc::new(VecModel::from(
+            choices
+                .iter()
+                .map(|c| choice_row(ui, c))
+                .collect::<Vec<_>>(),
+        )));
+    }
+}
+
+pub(super) fn configure_numbers(ui: &PreviewWindow) {
+    let weak = ui.as_weak();
+    ui.global::<WatchPanel>().on_number(move |value| {
+        if let Some(ui) = weak.upgrade() {
+            ui.invoke_measurement_text(value, ui.get_language_index())
+        } else {
+            value
+        }
+    });
+}
+
+impl Board {
+    pub(super) fn present(&mut self, ui: &PreviewWindow, units: UnitPreferences, now: Instant) {
+        self.last_refresh = Some(now);
+        self.language = ui.get_language_index();
+        let panel = ui.global::<WatchPanel>();
+        panel.set_busy(self.access.busy);
+        panel.set_synthetic(self.access.demo.is_some());
+        panel.set_has_run(self.run.is_some());
+        panel.set_pending(matches!(&self.run, Some(Run::Live(m)) if m.pending()));
+        let selected = self.choices.iter().filter(|c| c.selected).count() as i32;
+        panel.set_selected(selected);
+        panel.set_start_available(!self.access.busy && selected > 0 && self.run.is_none());
+        let Some(run) = &self.run else {
+            panel.set_state(self.notice);
+            panel.set_traces(ModelRc::default());
+            panel.set_sources(ModelRc::default());
+            panel.set_legend(ModelRc::default());
+            panel.set_isolated(0);
+            panel.set_cursor(0);
+            panel.set_max_cursor(0);
+            panel.set_completed("0".into());
+            panel.set_span("0".into());
+            selection(ui, &self.choices);
+            return;
+        };
+        let state = match run.state() {
+            MonitorState::Running => WatchState::Running,
+            MonitorState::Paused => WatchState::Paused,
+            MonitorState::Stopped => WatchState::Stopped,
+            MonitorState::Interrupted => WatchState::Interrupted,
+            MonitorState::SourcesChanged => WatchState::SourcesChanged,
+            MonitorState::Disconnected => WatchState::Disconnected,
+            MonitorState::Failed => WatchState::Failed,
+        };
+        panel.set_state(state);
+        let (mut lanes, history, completed) = run.data();
+        let names = std::iter::once(panel.get_all_sources())
+            .chain(self.sources.iter().map(|&id| source_text(ui, id)))
+            .collect::<Vec<_>>();
+        if !panel.get_sources().iter().eq(names.iter().cloned()) {
+            panel.set_sources(ModelRc::new(VecModel::from(names)));
+        }
+        if let Some(id) = self
+            .view
+            .filter
+            .checked_sub(1)
+            .and_then(|i| self.sources.get(i))
+        {
+            lanes.retain(|l| l.source == *id);
+        }
+        let count = self.view.per_page();
+        let pages = lanes.len().div_ceil(count).max(1);
+        self.view.page = self.view.page.min(pages - 1);
+        let start = self.view.page * count;
+        let page = &lanes[start..(start + count).min(lanes.len())];
+        let (mut rows, span) = plot::project(
+            page,
+            history,
+            units,
+            &self.view,
+            now,
+            state == WatchState::Running,
+        );
+        for (row, lane) in rows.iter_mut().zip(page) {
+            row.title = localized_live_pid_name(ui, lane.pid);
+            row.source = source_text(ui, lane.source);
+        }
+        let positions = rows
+            .iter()
+            .map(|r| r.count + r.gaps)
+            .max()
+            .unwrap_or_default();
+        self.view.max_cursor = (positions - 1).max(0) as usize;
+        self.view.cursor = self.view.cursor.min(self.view.max_cursor);
+        panel.set_max_cursor(self.view.max_cursor as i32);
+        if self.view.mode == 1 {
+            let names = std::iter::once(panel.get_all_lines())
+                .chain(rows.iter().enumerate().map(|(index, row)| {
+                    format!("{} · {} · {}", index + 1, row.title, row.source).into()
+                }))
+                .collect::<Vec<SharedString>>();
+            if !panel.get_legend().iter().eq(names.iter().cloned()) {
+                panel.set_legend(ModelRc::new(VecModel::from(names)));
+            }
+            if self.view.isolated > rows.len() {
+                self.view.isolated = 0;
+            }
+        }
+        panel.set_isolated(self.view.isolated as i32);
+        panel.set_completed(completed.to_string().into());
+        panel.set_span(span.into());
+        panel.set_page(self.view.page as i32);
+        panel.set_pages(pages as i32);
+        panel.set_mode(self.view.mode);
+        panel.set_filter(self.view.filter as i32);
+        panel.set_window_index(self.view.window as i32);
+        panel.set_cursor(self.view.cursor as i32);
+        panel.set_traces(ModelRc::new(VecModel::from(rows)));
+    }
+}

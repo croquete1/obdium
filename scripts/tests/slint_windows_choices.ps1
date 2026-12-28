@@ -30,7 +30,12 @@ function Get-TestControl([string]$Label, [Windows.Automation.ControlType]$Role) 
 
 function Get-ChoiceValue([string]$Label) {
     $node = Get-TestControl $Label ([Windows.Automation.ControlType]::ComboBox)
-    return $node.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+    $pattern = $null
+    if (!$node.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) {
+        $supported = ($node.GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName }) -join ', '
+        throw "Missing value pattern for $Label (available $supported)"
+    }
+    return $pattern
 }
 
 function Assert-Selection([string]$Label, [string]$Expected) {
@@ -199,6 +204,47 @@ function Assert-ChoiceEffects {
     }
 }
 
+function Invoke-MonitorButton([string]$Label) {
+    $button = Get-TestControl $Label ([Windows.Automation.ControlType]::Button)
+    $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+
+function Assert-OfflineMonitor {
+    Select-Section 'Live data'
+    Invoke-MonitorButton 'Live monitor'
+    Invoke-MonitorButton 'Start synthetic demo'
+    Assert-Selection 'Target interval for Engine speed' '2 s'
+    (Get-ChoiceValue 'Target interval for Engine speed').SetValue('5 s')
+    Assert-Selection 'Target interval for Engine speed' '5 s'
+    Invoke-MonitorButton 'Select all'
+    $null = Get-TestControl 'Clear selection' ([Windows.Automation.ControlType]::Button)
+    Invoke-MonitorButton 'Start simulated monitoring'
+    Assert-Selection 'Chart layout' 'Panels'
+    Assert-Selection 'Filter displayed ECUs' 'All ECUs'
+    (Get-ChoiceValue 'Chart layout').SetValue('Compare')
+    Assert-Selection 'Chart layout' 'Compare'
+    (Get-ChoiceValue 'Show a single trace').SetValue('3 · Vehicle speed · CAN 7E9')
+    Assert-Selection 'Show a single trace' '3 · Vehicle speed · CAN 7E9'
+    (Get-ChoiceValue 'Filter displayed ECUs').SetValue('CAN 7E8')
+    Assert-Selection 'Filter displayed ECUs' 'CAN 7E8'
+    Assert-Selection 'Show a single trace' 'All traces'
+    (Get-ChoiceValue 'Chart layout').SetValue('Histograms')
+    Assert-Selection 'Chart layout' 'Histograms'
+    (Get-ChoiceValue 'Maximum samples per trace').SetValue('15 samples')
+    Assert-Selection 'Maximum samples per trace' '15 samples'
+    Invoke-MonitorButton 'Pause monitoring'
+    Invoke-MonitorButton 'Resume monitoring'
+    Invoke-MonitorButton 'Single read'
+    Invoke-MonitorButton 'Live monitor'
+    # Closing the monitor pauses it, and returning must not resume it.
+    $null = Get-TestControl 'Resume monitoring' ([Windows.Automation.ControlType]::Button)
+    Invoke-MonitorButton 'Stop monitoring'
+    Invoke-MonitorButton 'New selection'
+    Invoke-MonitorButton 'End synthetic demo'
+    $null = Get-TestControl 'Start synthetic demo' ([Windows.Automation.ControlType]::Button)
+    Invoke-MonitorButton 'Single read'
+}
+
 $program = Get-Item -LiteralPath $Executable
 if ($program.PSIsContainer -or $program.Name -cne 'obdium-slint-preview.exe' -or
     ($program.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -230,6 +276,7 @@ try {
     $child.Refresh()
     $handle = $child.MainWindowHandle
     Assert-ChoiceEffects
+    Assert-OfflineMonitor
     if (!$child.CloseMainWindow() -or !$child.WaitForExit(6000) -or $child.ExitCode -ne 0) {
         throw 'Slint did not exit cleanly'
     }
@@ -246,4 +293,4 @@ try {
     }
     Write-Verbose ('Isolated test data: ' + $homeDir)
 }
-'Windows UI Automation verified expansion, selection, disabled state, saved language, draft units and translated DTC.'
+'Windows UI Automation verified expansion, selection, disabled state, saved language, draft units, translated DTC and the offline monitor.'

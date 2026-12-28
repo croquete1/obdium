@@ -6,6 +6,7 @@
 //! session until another probe, disconnect or failure clears it. Any failed
 //! request closes the session before another connection can be attempted.
 
+pub mod live_monitor;
 pub mod recording;
 pub mod report;
 use recording::{RecordingPhase, SessionRecording};
@@ -279,6 +280,9 @@ pub struct DiagnosticSession {
     notice: DiagnosticSessionNotice,
     generation: u64,
     pending: Option<Pending>,
+    // Lets a temporary watch detect an intervening manual dispatch, even
+    // when it already completed with the same PID and value.
+    last_sequence: Option<u64>,
     failure: Option<DiagnosticSessionFailure>,
     capability_checkpoint_available: bool,
     capabilities: Option<CapabilitySnapshot>,
@@ -331,6 +335,7 @@ impl DiagnosticSession {
             identity: std::sync::Arc::new(()),
             generation: 0,
             pending: None,
+            last_sequence: None,
             failure: None,
             capability_checkpoint_available: false,
             capabilities: None,
@@ -641,7 +646,7 @@ impl DiagnosticSession {
         self.failure = None;
         self.clear_capabilities();
         self.clear_read_results();
-        // Keep trends across refreshes while the observed protocol stays the same.
+        // Keep trends across refreshes only on the same observed network.
         self.dispatch(
             DiagnosticRequest::Probe,
             Operation::Probe,
@@ -909,6 +914,10 @@ impl DiagnosticSession {
 
     /// Poll the worker or shutdown handle without blocking the UI event loop.
     pub fn poll(&mut self) -> bool {
+        self.poll_with_clock(Instant::now)
+    }
+
+    fn poll_with_clock(&mut self, clock: impl FnOnce() -> Instant) -> bool {
         if self.phase == DiagnosticSessionPhase::Stopping {
             return self.poll_shutdown();
         }
@@ -919,7 +928,7 @@ impl DiagnosticSession {
         };
         match result {
             Ok(Some(delivery)) => {
-                self.accept_completion(delivery.completion, delivery.recording);
+                self.accept_completion(delivery.completion, delivery.recording, clock());
                 true
             }
             Ok(None) => false,
@@ -974,6 +983,7 @@ impl DiagnosticSession {
         let record = self.recording.active(self.generation) && request.can_record();
         match worker.submit(request, record) {
             Ok(sequence) => {
+                self.last_sequence = Some(sequence);
                 self.pending = Some(Pending {
                     sequence,
                     generation: self.generation,
@@ -1008,6 +1018,7 @@ impl DiagnosticSession {
         &mut self,
         completion: DiagnosticCompletion,
         recording: Option<crate::replay::RecordedRead>,
+        received_at: Instant,
     ) {
         let Some(pending) = self.pending.take() else {
             self.failure
@@ -1018,7 +1029,7 @@ impl DiagnosticSession {
         if pending.sequence != completion.sequence
             || pending.generation != self.generation
             || completion.started > completion.finished
-            || completion.finished > Instant::now()
+            || completion.finished > received_at
         {
             self.failure
                 .get_or_insert(DiagnosticSessionFailure::StaleResponse);
@@ -1051,7 +1062,8 @@ impl DiagnosticSession {
                     self.failure = Some(DiagnosticSessionFailure::InvalidInventoryRange(base));
                     self.cleanup_failure(DiagnosticSessionNotice::OperationFailed);
                 } else {
-                    self.live_history.observe_protocol(inventory.protocol());
+                    self.live_history
+                        .observe_network(inventory.protocol(), inventory.sources());
                     self.pid_inventory = Some((inventory, observed_at));
                     self.phase = DiagnosticSessionPhase::Connected;
                     self.notice = DiagnosticSessionNotice::InventoryComplete;
@@ -1072,7 +1084,8 @@ impl DiagnosticSession {
                 } else {
                     DiagnosticSessionNotice::ProtocolUnsupported
                 };
-                self.live_history.observe_protocol(snapshot.protocol);
+                self.live_history
+                    .observe_network(snapshot.protocol, snapshot.sources());
                 self.capabilities = Some(snapshot);
                 self.capabilities_observed_at = Some(observed_at);
                 self.capability_checkpoint_available = true;
@@ -1604,13 +1617,12 @@ impl Default for DiagnosticSession {
 #[cfg(test)]
 mod tests {
     mod freeze_frame;
+    mod live_monitor;
     mod recording;
 
     use super::*;
     use crate::isotp::CanId;
-    use crate::live_data::{
-        ConfiguredLiveRead, EcuLiveReading, LiveRead, LiveScaleEvidence, LiveScaleEvidenceKind,
-    };
+    use crate::live_data::{ConfiguredLiveRead, EcuLiveReading, LiveRead};
     use crate::pid_support::{EcuSource, PidSupport};
     use crate::protocol::ProtocolSelection;
     use crate::scalar::{Scalar, Unit};
@@ -1807,40 +1819,7 @@ mod tests {
     }
 
     fn configured_read(pid: LivePid) -> ConfiguredLiveRead {
-        let source = EcuSource::Can11(0x7E8);
-        let (value, unit, configuration_pid, configuration, payload) = match pid {
-            LivePid::ManifoldAbsolutePressure => (
-                100.0,
-                Unit::KiloPascal,
-                0x4F,
-                [0, 0, 0, 10],
-                vec![0x41, 0x0B, 255],
-            ),
-            LivePid::MassAirFlow => (
-                10.0,
-                Unit::GramsPerSecond,
-                0x50,
-                [10, 0, 0, 0],
-                vec![0x41, 0x10, 0x19, 0x9A],
-            ),
-            _ => panic!("expected scale-sensitive live PID"),
-        };
-        ConfiguredLiveRead::new(
-            LiveRead {
-                pid,
-                readings: vec![EcuLiveReading {
-                    source,
-                    value: Scalar::new(value, unit, None),
-                    payload,
-                }],
-                missing_sources: Vec::new(),
-            },
-            vec![LiveScaleEvidence {
-                source,
-                configuration_pid,
-                evidence: LiveScaleEvidenceKind::ExplicitConfiguration(configuration),
-            }],
-        )
+        ConfiguredLiveRead::test_fixture(pid).expect("scale-sensitive live PID")
     }
 
     fn complete_connect(session: &mut DiagnosticSession, state: &Rc<RefCell<FakeState>>) {

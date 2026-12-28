@@ -80,6 +80,7 @@ impl LiveHistorySeries {
 #[derive(Debug, Default, PartialEq)]
 pub struct LiveHistory {
     protocol: Option<ObdProtocol>,
+    sources: Vec<EcuSource>,
     series: Vec<LiveHistorySeries>,
     capacity_reached: bool,
 }
@@ -137,7 +138,7 @@ impl LiveHistory {
     }
 
     fn record_validated(&mut self, read: &LiveRead, observed_at: Instant) {
-        let expected_unit = unit_for(read.pid);
+        let expected_unit = read.pid.canonical_unit();
         for &source in &read.missing_sources {
             if let Some(series) = self.series_mut(read.pid, source) {
                 series.miss(observed_at);
@@ -180,31 +181,41 @@ impl LiveHistory {
             .find(|series| series.pid == pid && series.source == source)
     }
 
-    /// Identical source addresses can belong to different vehicle networks.
-    pub(crate) fn observe_protocol(&mut self, protocol: ObdProtocol) {
-        if self.protocol != Some(protocol) {
+    pub(crate) fn same_network(&self, protocol: ObdProtocol, sources: &[EcuSource]) -> bool {
+        self.protocol == Some(protocol) && self.sources == sources
+    }
+
+    /// Probe order is immaterial. A changed set of responders or protocol
+    /// makes continuity ambiguous, even for an ECU address present in both.
+    pub(crate) fn observe_network(
+        &mut self,
+        protocol: ObdProtocol,
+        sources: impl Iterator<Item = EcuSource>,
+    ) {
+        let mut sources = sources.collect::<Vec<_>>();
+        sources.sort_unstable();
+        if !self.same_network(protocol, &sources) {
             self.clear();
             self.protocol = Some(protocol);
+            self.sources = sources;
+        }
+    }
+
+    /// Mark a deliberate interruption without fabricating a sensor failure
+    /// or spending a measurement slot.
+    pub fn break_trends(&mut self) {
+        for series in &mut self.series {
+            if let Some(point) = series.points.back_mut() {
+                point.gap_after = true;
+            }
         }
     }
 
     pub fn clear(&mut self) {
         self.protocol = None;
+        self.sources.clear();
         self.series.clear();
         self.capacity_reached = false;
-    }
-}
-
-fn unit_for(pid: LivePid) -> Unit {
-    match pid {
-        LivePid::EngineLoad => Unit::Percent,
-        LivePid::CoolantTemperature => Unit::Celsius,
-        LivePid::ManifoldAbsolutePressure => Unit::KiloPascal,
-        LivePid::EngineSpeed => Unit::RPM,
-        LivePid::VehicleSpeed => Unit::KilometersPerHour,
-        LivePid::IntakeAirTemperature => Unit::Celsius,
-        LivePid::MassAirFlow => Unit::GramsPerSecond,
-        LivePid::ThrottlePosition => Unit::Percent,
     }
 }
 
