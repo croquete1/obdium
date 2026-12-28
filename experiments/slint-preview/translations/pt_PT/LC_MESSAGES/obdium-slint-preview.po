@@ -955,9 +955,6 @@ msgstr "Todas as ECU"
 msgid "Another operation stopped monitoring."
 msgstr "Outra operação interrompeu a monitorização."
 
-msgid "Back {}"
-msgstr "Recuo de {}"
-
 msgid "Cannot start this selection. Check support or select fewer parameters."
 msgstr "Não é possível iniciar com esta seleção. Verifique o suporte ou selecione menos parâmetros."
 
@@ -1063,6 +1060,45 @@ msgstr "Sem leituras para exportar"
 msgid "No readings on this chart"
 msgstr "Sem leituras neste gráfico"
 
+msgid "Cursor · 1 position back"
+msgstr "Cursor · 1 posição atrás"
+
+msgid "Cursor · {} positions back"
+msgstr "Cursor · {} posições atrás"
+
+msgid "Each bar includes the lower limit. Only the last includes the upper limit. Brackets mark the cursor count."
+msgstr "Cada barra inclui o limite inferior. Só a última inclui o superior. Os parênteses retos identificam a barra do cursor."
+
+msgid "Elapsed time · Each trace has its own scale. Select a trace to inspect overlaps."
+msgstr "Tempo decorrido · Cada série tem a sua escala. Se as linhas se sobrepuserem, selecione uma série."
+
+msgid "Export scope"
+msgstr "Âmbito"
+
+msgid "Gaps {}"
+msgstr "Lacunas {}"
+
+msgid "Hide readings"
+msgstr "Ocultar leituras"
+
+msgid "Page {} of {}"
+msgstr "Página {} de {}"
+
+msgid "Readings on this page"
+msgstr "Leituras desta página"
+
+msgid "Show readings"
+msgstr "Mostrar leituras"
+
+msgid "{} to under {} · {} samples"
+msgstr "De {} até antes de {} · {} amostras"
+
+msgid "{} to {} inclusive · {} samples"
+msgstr "De {} a {} inclusive · {} amostras"
+
+msgid "Displayed series"
+msgstr "Séries visíveis"
+
 msgid "Live monitor"
 msgstr "Monitor em tempo real"
 
@@ -1102,8 +1138,8 @@ msgstr "Painéis"
 msgid "Pause monitoring"
 msgstr "Pausar monitorização"
 
-msgid "Paused. A request already sent may finish."
-msgstr "Em pausa. Um pedido já enviado poderá ser concluído."
+msgid "Paused"
+msgstr "Em pausa"
 
 msgid "Previous traces"
 msgstr "Séries anteriores"
@@ -1135,9 +1171,6 @@ msgstr "Selecionar tudo"
 msgid "Selected parameters · {}"
 msgstr "Parâmetros selecionados · {}"
 
-msgid "Shared time, separate scales. Each line uses its own minimum and maximum."
-msgstr "Tempo comum e escalas individuais. Cada linha usa os respetivos valores mínimo e máximo."
-
 msgid "Single read"
 msgstr "Leitura única"
 
@@ -1156,8 +1189,8 @@ msgstr "Iniciar monitorização simulada"
 msgid "Stop monitoring"
 msgstr "Parar monitorização"
 
-msgid "Stopped. A request already sent may finish."
-msgstr "Monitorização parada. Um pedido já enviado poderá ser concluído."
+msgid "Stopped"
+msgstr "Monitorização parada"
 
 msgid "Target interval for {}"
 msgstr "Intervalo pretendido para {}"
@@ -1179,9 +1212,6 @@ msgstr "Amplitude do intervalo {}"
 
 msgid "Request in progress"
 msgstr "Pedido em curso"
-
-msgid "{} to {} · {} samples"
-msgstr "{} a {} · {} amostras"
 
 msgid "The ECU returned a negative response. Monitoring stopped."
 msgstr "A ECU devolveu uma resposta negativa. A monitorização parou."

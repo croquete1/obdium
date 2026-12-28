@@ -98,6 +98,7 @@ impl Board {
             panel.set_max_cursor(0);
             panel.set_completed("0".into());
             panel.set_span("0".into());
+            panel.set_time_ticks(ModelRc::default());
             selection(ui, &self.choices);
             return;
         };
@@ -163,7 +164,8 @@ impl Board {
             row.count > 0 && (self.view.isolated == 0 || self.view.isolated == i + 1)
         }));
         panel.set_completed(completed.to_string().into());
-        panel.set_span(span.into());
+        panel.set_span(span.span.into());
+        panel.set_time_ticks(span.ticks);
         panel.set_page(self.view.page as i32);
         panel.set_pages(pages as i32);
         panel.set_mode(self.view.mode);

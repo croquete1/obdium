@@ -98,6 +98,12 @@ simulated monitoring**. The six demo parameters include a second ECU for
 speed, deliberate gaps and real zero values. Ending the demo clears its
 local monitor. The simulation makes no adapter requests.
 
+The offline demo gives the parameter selection the full available width.
+After a run starts, the left column lists readings, source, PID, age and
+state for the current page. Use **Hide readings** or **Hide navigation**
+to give the plots more space. A live session, error, recording or shutdown
+keeps the adapter status and its applicable actions available.
+
 For an authorized read-only session, connect explicitly and use **Probe
 supported parameters**. Select one or more reported parameters and a target
 interval of 2, 5, 10 or 30 seconds for each. Only **Start read-only
@@ -112,10 +118,14 @@ enabled session recording, its normal consent and storage limits apply.
   counts positions from the newest end of each trace. Times are ages at
   the host, based on the observation timestamp.
 - **Compare** aligns up to six traces on one elapsed time axis. Each line
-  spans its own minimum to maximum. Select a named trace to isolate it.
+  spans its own minimum to maximum. Numbered keys mark real observations.
+  Match a key with its ECU and range in the legend. When observations
+  coincide a key can be hidden. Select a named trace to isolate it.
   The ECU filter changes only the display.
 - **Histograms** groups valid observations into six equal intervals.
-  The last interval includes the maximum. A constant series uses one bin.
+  Each includes its lower bound. Only the last includes the maximum.
+  A constant series uses one bin. Move the cursor back to highlight the
+  count in brackets. A missing position has no highlighted bar.
   The sample window selects the latest 15, 30 or 60 valid observations
   per series without changing the source measurements.
 - Pausing or leaving the page suspends further requests. Resume explicitly.
@@ -137,7 +147,8 @@ A scan, export or active custom monitor blocks starting another monitor.
 
 ### Save readings or a chart
 
-Pause or stop the monitor. Let the current request finish. Choose **CSV**,
+Pause or stop the monitor. If **Request in progress** is visible, wait
+for the current request to finish. Choose **CSV**,
 **JSON** or **TXT** for the retained readings in canonical units. To narrow
 the file to the displayed ECU, page, time window and isolated trace, check
 **Current chart only**. **PNG** always saves that scope in display units.

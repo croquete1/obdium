@@ -99,6 +99,56 @@ class SlintVisualEvidenceTests(unittest.TestCase):
             with self.subTest(report=report), self.assertRaises(ValueError):
                 CAPTURE.validate_render_report(report, 1920, 1080, 2.0)
 
+    def test_monitor_export_requires_the_actual_plot_and_its_caption(self):
+        # A nonuniform image and even an intact graph can hide the reading.
+        width, height = 960, 540
+        pixels = bytearray(b"\xff\xff\xff" * width * height)
+
+        def stroke(x, y, size, color):
+            start = (width * y + x) * 3
+            pixels[start:start + size * 3] = bytes.fromhex(color) * size
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "monitor.ppm"
+            target = Path(directory) / "monitor.png"
+
+            def convert():
+                source.write_bytes(b"P6\n960 540\n255\n" + pixels)
+                CAPTURE.convert_ppm(source, target, width, height, monitor_theme=1)
+
+            for y in range(90, 180):
+                stroke(127, y, 2, "87551d")  # Only in the sidebar.
+            with self.assertRaisesRegex(ValueError, "missing monitor chart"):
+                convert()
+            for y in range(330, 408):
+                if y not in (350, 351, 372, 392):
+                    stroke(802, y, 2, "87551d")
+            for y in range(470, 472):
+                stroke(482, y, 16, "166675")
+            with self.assertRaisesRegex(ValueError, "clipped cursor caption"):
+                convert()
+            self.assertFalse(target.exists())
+            for y in range(472, 479):
+                stroke(482, y, 16, "166675")
+            convert()
+            self.assertTrue(target.is_file())
+
+    def test_wide_monitor_must_include_both_bottom_charts(self):
+        width, height = 1440, 880
+        pixels = bytearray(bytes.fromhex("161d21") * width * height)
+        for x, top in ((580, 280), (1300, 280), (580, 556), (1300, 556)):
+            for y in range(top, top + 82):
+                start = (width * y + x) * 3
+                pixels[start:start + 3] = bytes.fromhex("f2bf75")
+            start = (width * (top + 140) + x - 360) * 3
+            for _ in range(9):
+                pixels[start:start + 3] = bytes.fromhex("79cad2")
+                start += width * 3
+            if (x, top) != (1300, 556):
+                with self.assertRaisesRegex(ValueError, "missing monitor chart"):
+                    CAPTURE.validate_monitor_viewport(pixels, width, height, 2)
+        CAPTURE.validate_monitor_viewport(pixels, width, height, 2)
+
     def test_valid_pixels_produce_png_and_digest(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "source.ppm"

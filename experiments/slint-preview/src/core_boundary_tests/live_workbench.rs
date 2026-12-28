@@ -193,16 +193,28 @@ fn the_offline_controls_cover_six_traces_windows_languages_and_restart_without_a
     // A forged view flag does not enable simulated acquisition.
     ui.set_demo_active(true);
     controller.tick(&ui, epoch, true);
+    assert!(!ui.get_offline_selection());
+    assert!(ui.get_workbench_connection_open());
     panel.invoke_control(WatchAction::Start, 0, 0);
     assert!(!controller.active());
     assert!(demo.borrow_mut().start());
     controller.tick(&ui, epoch, false);
     assert_eq!(panel.get_choices().row_count(), 6);
     assert_eq!(panel.get_selected(), 4);
+    assert!(ui.get_offline_selection());
+    assert!(!ui.get_workbench_connection_open());
+    ui.set_cancel_available(true);
+    assert!(!ui.get_offline_selection());
+    assert!(ui.get_workbench_connection_open());
+    ui.set_cancel_available(false);
+    assert!(ui.get_offline_selection());
     panel.invoke_control(WatchAction::All, 0, 0);
     assert_eq!(panel.get_selected(), 6);
     panel.invoke_control(WatchAction::Start, 0, 0);
     assert!(controller.active());
+    assert!(!ui.get_offline_selection());
+    assert!(ui.get_workbench_connection_open());
+    assert!(ui.get_show_monitor_summary());
     for step in 0..=6 {
         let now = epoch + Duration::from_secs(2 * step);
         controller.tick(&ui, now, false);

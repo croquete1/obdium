@@ -518,6 +518,9 @@ fn number(args: &mut impl Iterator<Item = OsString>) -> io::Result<i32> {
 }
 
 fn capture(ui: &PreviewWindow, path: &Path) -> io::Result<()> {
+    if !ui.get_monitor_menu_fits() {
+        return Err(io::Error::other("Monitor navigation shortcuts are clipped"));
+    }
     if ui.get_visual_evidence_import() && !ui.get_imported_panel_fits() {
         return Err(io::Error::other(
             "Imported connection controls require horizontal scrolling",

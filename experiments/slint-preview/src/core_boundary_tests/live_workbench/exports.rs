@@ -408,3 +408,46 @@ fn keyboard_saves_filtered_data_from_the_paused_native_window() {
     fs::remove_file(file).unwrap();
     fs::remove_dir(root).unwrap();
 }
+
+#[test]
+fn offline_monitor_never_announces_an_inflight_vehicle_request() {
+    let f = Fixture::simulated(2);
+    let panel = f.ui.global::<WatchPanel>();
+    assert_eq!(panel.get_state(), WatchState::Paused);
+    assert!(!panel.get_pending());
+    assert_eq!(panel.get_notice(), "Em pausa");
+    panel.invoke_control(WatchAction::Stop, 0, 0);
+    assert_eq!(panel.get_state(), WatchState::Stopped);
+    assert_eq!(panel.get_notice(), "Monitorização parada");
+    apply_ui_language(&f.ui, UiLanguage::English).unwrap();
+    assert_eq!(panel.get_notice(), "Stopped");
+    assert_eq!(f.worker.borrow().submitted_requests, 0);
+}
+
+#[test]
+fn offline_summary_releases_the_sidebar_on_every_real_session_or_cleanup_state() {
+    let f = Fixture::simulated(2);
+    let ui = &f.ui;
+    assert!(ui.get_offline_monitor());
+    assert!(ui.get_show_monitor_summary());
+    ui.set_native_active(true);
+    assert!(!ui.get_offline_monitor());
+    ui.set_native_active(false);
+    ui.set_cancel_available(true);
+    assert!(!ui.get_offline_monitor());
+    ui.set_cancel_available(false);
+    ui.set_disconnect_available(true);
+    assert!(!ui.get_offline_monitor());
+    ui.set_disconnect_available(false);
+    ui.set_cleanup_phase(CleanupPhase::Disconnecting);
+    assert!(!ui.get_offline_monitor());
+    ui.set_cleanup_phase(CleanupPhase::None);
+    ui.set_native_status_key(UiStatus::NativeFailureDisconnected);
+    assert!(!ui.get_offline_monitor());
+    ui.set_native_status_key(UiStatus::NativeDisconnected);
+    assert!(ui.get_show_monitor_summary());
+    ui.set_monitor_open(false);
+    assert!(!ui.get_offline_monitor());
+    assert!(!ui.get_show_monitor_summary());
+    assert_eq!(f.worker.borrow().submitted_requests, 0);
+}
