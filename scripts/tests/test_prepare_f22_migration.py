@@ -78,7 +78,7 @@ class MigrationTest(unittest.TestCase):
                     self.assertEqual(updated["dependencies"]["jiff"]["version"], "=1.1.0")
                     self.assertIn("keep/std", updated["features"]["std"])
                 else:
-                    self.assertEqual(updated["dependencies"]["zbus"]["version"], "=6.6.0")
+                    self.assertEqual(updated["dependencies"]["zbus"]["version"], "=6.9.0")
                 if name == "atspi-proxies":
                     self.assertNotIn("homepage", updated["package"])
 
@@ -158,7 +158,7 @@ class MigrationTest(unittest.TestCase):
             progress.mkdir()
             cache = root / "cache"
             cache.mkdir()
-            (portal / "Cargo.toml").write_text('[target."cfg(unix)".dependencies.zbus]\nversion = "=6.6.0"\n')
+            (portal / "Cargo.toml").write_text('[target."cfg(unix)".dependencies.zbus]\nversion = "=6.9.0"\n')
             preview_manifest = '[dependencies.slint]\nfeatures = ["accessibility"]\n[patch.crates-io]\n'
             (preview / "Cargo.toml").write_text(preview_manifest)
             fixtures = {
