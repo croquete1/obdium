@@ -12,6 +12,7 @@ import {
   appendTerminalOutput,
   addNotification,
   addCustomPIDRow,
+  customPids,
 } from "./features.js";
 
 import { sessionModes } from "./settings.js";
@@ -46,7 +47,7 @@ const dashboardStatus = document.getElementById("dashboard-status");
 // When frontend gets loaded
 // alert the backend with an event.
 window.addEventListener("DOMContentLoaded", () => {
-  emit("frontend-loaded");
+  emit("frontend-loaded", customPids.pageId);
 
   // load serial ports
   emit("get-serial-ports");

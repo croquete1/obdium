@@ -57,6 +57,7 @@
 }
 
 .pid-group input:focus-visible,
+.pid-group .pid-button:focus-visible,
 .pid-group .arrow-icon:focus-visible {
   outline: 2px solid #f7f3ff;
   outline-offset: 3px;
@@ -100,6 +101,17 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+}
+
+.custom-pid-status {
+  color: #d4dadf;
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+}
+
+.pid-button[aria-disabled="true"] {
+  cursor: wait;
+  background-color: #444149;
 }
 
 .pid-button {

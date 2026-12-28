@@ -7,12 +7,22 @@ import { saveConnectionConfig } from "./settings.js";
 import { createGraphSampler } from "./graph-samples.mjs";
 import { createTrackerRegistry } from "./connection-lifecycle.mjs";
 import { dtcSession } from "./dtc-session.mjs";
+import { createCustomPids } from "./custom-pid.mjs";
 
 const connectButton = document.getElementById("btn-connect");
 const disconnectButton = document.getElementById("btn-disconnect");
 const dtcList = document.getElementById("dtc-list");
 const obdGrid = document.getElementById("dashboard-cards");
 const terminalOutput = document.getElementById("terminal-output");
+
+export const customPids = createCustomPids({
+  session: dtcSession, emit,
+  clearCard(rowId) {
+    for (const card of obdGrid.querySelectorAll("[data-custom-pid]")) {
+      if (card.dataset.customPid === rowId) card.remove();
+    }
+  },
+});
 
 export async function exportDtcs(autoSave) {
   if (!window.connected) {
@@ -445,7 +455,15 @@ export function btnHoldToActivate(
     isActive = false;
   }
 
-  button.addEventListener("mousedown", () => {
+  const busy = () => button.disabled || button.getAttribute("aria-disabled") === "true";
+  // Native keyboard and assistive activation have no mouse hold to complete.
+  button.addEventListener("click", event => {
+    if (event.detail === 0 && !isActive && !busy()) onActivate();
+  });
+  button.addEventListener("mousedown", event => {
+    if (event.button !== 0 || isActive || busy()) return;
+    const sessionId = dtcSession.activeSessionId();
+    const generation = dtcSession.sourceGeneration();
     progress = 0;
     isActive = true;
     fillElement.style.transition = "none";
@@ -453,7 +471,11 @@ export function btnHoldToActivate(
     const step = 100 / (holdTime / 10);
 
     interval = setInterval(() => {
-      if (!isActive) return;
+      if (!isActive || !button.isConnected || busy() ||
+          sessionId !== dtcSession.activeSessionId() || generation !== dtcSession.sourceGeneration()) {
+        resetButtonFill();
+        return;
+      }
       progress += step;
       fillElement.style.width = Math.min(progress, 100) + "%";
       if (progress >= 100) {
@@ -464,6 +486,8 @@ export function btnHoldToActivate(
     }, 10);
   });
 
+  button.addEventListener("blur", resetButtonFill);
+  button.addEventListener("pointercancel", resetButtonFill);
   button.addEventListener("mouseup", resetButtonFill);
   button.addEventListener("mouseleave", resetButtonFill);
 }
@@ -502,15 +526,16 @@ export function addCustomPIDRow() {
               <input class="pid-value" type="text" aria-label="Unit" placeholder="??" maxlength="32">
             </div>
           </div>
+          <div class="custom-pid-status" role="status" aria-live="polite"></div>
           <div class="button-row">
-            <div class="pid-button" id="remove-pid">
+            <button type="button" class="pid-button remove-pid">
               <span style="z-index: 5">REMOVE</span>
-              <div class="btn-hold-fill" id="remove-pid-fill" style="transition: width 0.3s; width: 0%;"></div>
-            </div>
-            <div class="pid-button" id="track-pid">
+              <span class="btn-hold-fill" aria-hidden="true" style="transition: width 0.3s; width: 0%;"></span>
+            </button>
+            <button type="button" class="pid-button track-pid">
               <span style="z-index: 5">TRACK</span>
-              <div class="btn-hold-fill" id="track-pid-fill" style="transition: width 0.3s; width: 0%;"></div>
-            </div>
+              <span class="btn-hold-fill" aria-hidden="true" style="transition: width 0.3s; width: 0%;"></span>
+            </button>
           </div>
         </div>
       </div>
@@ -543,32 +568,36 @@ export function addCustomPIDRow() {
     return command;
   }
 
-  let trackedName;
-  let dispatching = false;
-  async function trackCustomPID() {
-    if (dispatching) return;
+  const trackBtn = pidGroup.querySelector(".track-pid");
+  const removeBtn = pidGroup.querySelector(".remove-pid");
+  const status = pidGroup.querySelector(".custom-pid-status");
+  const editor = customPids.editor(({ message, name, waiting, locked, removed }) => {
+    if (removed) {
+      const restoreFocus = pidGroup.contains(document.activeElement);
+      pidGroup.remove();
+      if (restoreFocus) document.getElementById("pid-add").focus();
+      return;
+    }
+    status.textContent = message;
+    if (name) nameInput.value = name;
+    nameInput.readOnly = !!locked || !!waiting;
+    for (const field of [modeInput, pidInput, equationInput, unitInput]) field.readOnly = !!waiting;
+    for (const button of [trackBtn, removeBtn]) button.setAttribute("aria-disabled", String(!!waiting));
+  });
+
+  function trackCustomPID() {
     const command = updateCommand();
     const equation = equationInput.value.trim().toUpperCase();
     const unit = unitInput.value.trim();
-    const name = trackedName ?? nameInput.value.trim();
+    const name = nameInput.value.trim();
     if (!command || !/[A-E]/.test(equation) || !unit || !name) {
       addNotification("CUSTOM PID", "Enter a name, unit, formula and a Mode 01 PID or Mode 22 identifier.");
       return;
     }
-    dispatching = true;
-    try {
-      await emit("track-custom-pid", {
-        mode: "$" + command.slice(0, 2), pid: command.slice(2),
-        command, equation, unit, name,
-      });
-      trackedName = name;
-      nameInput.value = name;
-      nameInput.readOnly = true;
-    } catch {
-      addNotification("CUSTOM PID", "Could not request parameter tracking.");
-    } finally {
-      dispatching = false;
-    }
+    return editor.track({
+      mode: "$" + command.slice(0, 2), pid: command.slice(2),
+      command, equation, unit, name,
+    });
   }
 
   function commitMode() {
@@ -601,35 +630,8 @@ export function addCustomPIDRow() {
     updateCommand();
   });
 
-  const removeBtn = pidGroup.querySelector("#remove-pid");
-  const fill = pidGroup.querySelector("#remove-pid-fill");
-  btnHoldToActivate(
-    removeBtn,
-    fill,
-    async () => {
-      if (dispatching) return;
-      dispatching = true;
-      try {
-        if (trackedName) await emit("remove-custom-pid", trackedName);
-        pidGroup.remove();
-      } catch {
-        addNotification("CUSTOM PID", "Could not request removal. Try again.");
-      } finally {
-        dispatching = false;
-      }
-    },
-    { holdTime: 500 },
-  );
-
-  const trackBtn = pidGroup.querySelector("#track-pid");
-  const trackFill = pidGroup.querySelector("#track-pid-fill");
-
-  btnHoldToActivate(
-    trackBtn,
-    trackFill,
-    trackCustomPID,
-    { holdTime: 200 },
-  );
+  btnHoldToActivate(removeBtn, removeBtn.querySelector(".btn-hold-fill"), editor.remove, { holdTime: 500 });
+  btnHoldToActivate(trackBtn, trackBtn.querySelector(".btn-hold-fill"), trackCustomPID, { holdTime: 200 });
 
   pidList.appendChild(pidGroup);
   pidList.scrollTop = pidList.scrollHeight;

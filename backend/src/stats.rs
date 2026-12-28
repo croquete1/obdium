@@ -1,8 +1,10 @@
+mod custom;
+
 use obdium::{
     scalar::{Scalar, Unit},
     BankNumber,
 };
-use obdium::{Command, SensorNumber, Service, OBD, PAUSE_OBD_COUNT};
+use obdium::{SensorNumber, Service, OBD, PAUSE_OBD_COUNT};
 use serde::Serialize;
 use std::sync::atomic::Ordering;
 use std::{
@@ -12,9 +14,7 @@ use std::{
 use tauri::{Emitter, WebviewWindow};
 
 use crate::blocking::spawn_polling_thread;
-use crate::bridge::{
-    lock_if_current, publish_if_current, CustomPid, ACTIVE_OBD, CUSTOM_PIDS_TRACKED,
-};
+use crate::bridge::{lock_if_current, publish_if_current, ACTIVE_OBD};
 use crate::poll_schedule::{run_poll_schedule, PollJob, PollSchedule, StepOutcome};
 
 struct LiveSession {
@@ -610,28 +610,7 @@ fn oxygen_sensors() -> PollJob<LiveSession> {
 }
 
 fn custom_pid_calls() -> PollJob<LiveSession> {
-    PollJob::every(Duration::from_secs(1), move |session: &LiveSession| {
-        // Copy the tracked list so add/remove requests never wait behind
-        // adapter I/O. A poisoned list only skips custom PIDs this round;
-        // it must not end the session's other polling groups.
-        let pids: Vec<CustomPid> = match CUSTOM_PIDS_TRACKED.lock() {
-            Ok(pids) => pids.values().cloned().collect(),
-            Err(_) => return StepOutcome::Continue,
-        };
-        for pid in &pids {
-            let result = {
-                let Some(mut obd) = session.lock() else {
-                    return StepOutcome::Stop;
-                };
-                let response = obd.query(Command::new_arb(&pid.command));
-                obd.calculate_dynamic_equation(&pid.equation, &pid.unit, &response)
-            };
-            if let Ok(scalar) = result {
-                update!(session, &pid.name => scalar);
-            }
-        }
-        StepOutcome::Continue
-    })
+    PollJob::every(Duration::from_secs(1), custom::poll)
 }
 
 fn once_calls() -> PollJob<LiveSession> {

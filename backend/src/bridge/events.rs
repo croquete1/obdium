@@ -17,8 +17,7 @@ use crate::blocking::{
 };
 use crate::bridge::{
     activate_and_publish, custom_pid, lock_if_current, publish_if_current, read_active_session,
-    read_owned_session, retire_if_current, retire_owned_session, FrontendNotification,
-    CUSTOM_PIDS_TRACKED,
+    read_owned_session, retire_if_current, retire_owned_session, CUSTOM_PIDS_TRACKED,
 };
 use crate::{connect_obd, stats::start_live_polling, OBD};
 use obdium::vin::VIN;
@@ -41,19 +40,25 @@ static ACTIVE_SESSION_ID: AtomicU64 = AtomicU64::new(0);
 // All listen events are prefixed with 'listen'
 
 pub fn listen_track_custom_pid(window: &Arc<WebviewWindow>) {
-    let notifications = Arc::clone(window);
-    window.listen("track-custom-pid", move |event| {
-        if !custom_pid::track(&CUSTOM_PIDS_TRACKED, event.payload()) {
-            let _ = notifications.emit("display-notification", FrontendNotification {
-                title: "CUSTOM PID",
-                description: "Could not track this parameter. Check its read mode, identifier and tracking limit.",
-            });
-        }
-    });
+    for (event, action) in [
+        ("track-custom-pid", custom_pid::Action::Track),
+        ("remove-custom-pid", custom_pid::Action::Remove),
+    ] {
+        let reply = Arc::clone(window);
+        window.listen(event, move |event| {
+            if let Some(status) = custom_pid::change(&CUSTOM_PIDS_TRACKED, action, event.payload())
+            {
+                let _ = reply.emit("custom-pid-status", status);
+            }
+        });
+    }
+}
 
-    window.listen("remove-custom-pid", move |event| {
-        custom_pid::remove(&CUSTOM_PIDS_TRACKED, event.payload());
-    });
+// Call only while holding the active slot, in the same order as card publication.
+fn bind_custom_pids(source: Option<(u64, u32)>) {
+    if let Ok(mut registry) = CUSTOM_PIDS_TRACKED.lock() {
+        registry.bind(source);
+    }
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -284,6 +289,7 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>, runtime_paths: RuntimePat
                 *stored = None;
                 drop(stored);
                 activate_and_publish(&mut active, &obd, || {
+                    bind_custom_pids(Some((session_id, transport.source_generation())));
                     let band = transport.serial_port_baud_rate().unwrap_or_default();
                     let port = transport.serial_port_name().unwrap_or_default();
                     do_send_connection_status(
@@ -326,6 +332,7 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>, runtime_paths: RuntimePat
                         // Keep the active slot locked through notification so
                         // replacement cannot install between check and emit.
                         if retire_if_current(&mut active, &obd_clone) {
+                            bind_custom_pids(None);
                             do_send_connection_status(
                                 &window_arc_clone,
                                 &obd,
@@ -394,6 +401,7 @@ fn listen_disconnect_elm(window: &Arc<WebviewWindow>) {
                 &ACTIVE_OBD,
                 &owner,
                 |obd| {
+                    bind_custom_pids(None);
                     do_send_connection_status(
                         &window_arc,
                         obd,
@@ -428,6 +436,10 @@ fn listen_change_obd_settings(window: &Arc<WebviewWindow>) {
                     })
                 },
                 |status| {
+                    bind_custom_pids(Some((
+                        ACTIVE_SESSION_ID.load(Ordering::Relaxed),
+                        status.source_generation,
+                    )));
                     let _ = window_arc.emit("settings-status", status);
                 },
             );

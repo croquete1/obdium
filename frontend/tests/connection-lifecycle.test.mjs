@@ -1,3 +1,4 @@
+import { createCustomPids } from "../scripts/custom-pid.mjs";
 import { createSessionModes } from "../scripts/session-modes.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -213,7 +214,7 @@ function vehicleFixture(overrides = {}) {
   const graphs = [];
   function node(tag) {
     return {
-      tag, childNodes: [], classList: { contains: () => false },
+      tag, dataset: {}, childNodes: [], classList: { contains: () => false },
       appendChild(child) { this.childNodes.push(child); },
       replaceChildren(...children) { this.childNodes = children; },
       querySelector(selector) {
@@ -223,13 +224,23 @@ function vehicleFixture(overrides = {}) {
     };
   }
   const dashboard = node("div");
+  let next = 0;
+  const requests = [];
+  const customPids = createCustomPids({
+    session: dtcSession, nextId: () => (++next).toString(16).padStart(32, "0"),
+    schedule() {}, cancel() {},
+    emit: async (name, payload) => { requests.push({ name, payload }); },
+    clearCard(id) {
+      dashboard.childNodes = dashboard.childNodes.filter(node => node.dataset.customPid !== id);
+    },
+  });
   const window = { connected: false, hideVin: false, addEventListener(name, fn) { handlers.set(name, fn); } };
   const element = {
     dataset: {}, style: {}, replaceChildren() {}, querySelectorAll: () => [],
     querySelector: () => ({ textContent: "CAN" }),
   };
   runInNewContext(source.slice(start, end) + "\n" + source.slice(helpers, statusEnd), {
-    window, dtcSession, listen: (name, fn) => handlers.set(name, fn),
+    window, dtcSession, customPids, listen: (name, fn) => handlers.set(name, fn),
     document: {
       querySelector: selector => selector === ".grid" ? dashboard : selector === ".vin" ? vin : make,
       querySelectorAll: () => dashboard.childNodes,
@@ -255,8 +266,95 @@ function vehicleFixture(overrides = {}) {
   const card = (sessionId, overrides = {}) => handlers.get("update-card")({
     payload: { sessionId, sourceGeneration: 0, name: "Engine Speed", unit: "RPM", value: 0, ...overrides },
   });
-  return { status, details, vin, make, window, handlers, dashboard, graphs, card, dtcSession };
+  return { status, details, vin, make, window, handlers, dashboard, graphs, card, dtcSession, customPids, requests };
 }
+
+test("custom measurements cannot replace factory cards, leak into charts or survive a failed poll", async () => {
+  const app = vehicleFixture();
+  await app.status("10", true);
+  const state = [];
+  const editor = app.customPids.editor(value => state.push(value));
+  const pid = { mode: "$01", pid: "0C", command: "010C", unit: "RPM", equation: "A", name: "Engine Speed" };
+  await editor.track(pid);
+  const ack = index => {
+    const { request, rowId, sourceGeneration } = app.requests[index].payload;
+    const token = { ...request, rowId, sourceGeneration };
+    assert.equal(app.handlers.get("custom-pid-status")({ payload: { ...token, ok: true } }), true);
+    return token;
+  };
+  const emit = payload => app.handlers.get("custom-pid-reading")({ payload });
+  const first = ack(0);
+  app.card("10", { value: 123 });
+  const sample = { ...first, sequence: 1, status: "measurement", value: 321, unit: "RPM" };
+  emit(sample);
+  const cards = () => app.dashboard.childNodes;
+  const text = i => cards()[i].querySelector(".value").childNodes[0].textContent;
+  const unit = i => cards()[i].querySelector(".value").querySelector(".unit").textContent;
+  assert.equal(cards().length, 2);
+  assert.equal(text(0), "123 ");
+  assert.equal(text(1), "321 ");
+  assert.equal(cards()[1].querySelector("h3").textContent, "Engine Speed (custom)");
+  assert.equal(app.graphs.length, 1);
+  emit({ ...first, sequence: 2, status: "formulaError" });
+  assert.equal(text(1), "— ");
+  assert.equal(unit(1), "FORMULA ERROR");
+  emit(sample);
+  assert.equal(text(1), "— ");
+  emit({ ...sample, sequence: 3, value: 0 });
+  assert.equal(text(1), "0 ");
+  assert.equal(unit(1), "RPM");
+  app.window.obdViewPaused = true;
+  emit({ ...first, sequence: 5, status: "timeout" });
+  app.window.obdViewPaused = false;
+  emit({ ...sample, sequence: 4 });
+  assert.equal(text(1), "0 ");
+  emit({ ...first, sequence: 6, status: "noData" });
+  assert.equal(unit(1), "N/A");
+  assert.equal(text(1), "— ");
+  await editor.track(pid);
+  assert.equal(cards().length, 1);
+  const second = ack(1);
+  emit({ ...sample, sequence: 7 });
+  assert.equal(cards().length, 1);
+  emit({ ...sample, ...second, sequence: 8 });
+  assert.equal(cards().length, 2);
+  await editor.remove();
+  assert.equal(cards().length, 1);
+  ack(2);
+  emit({ ...sample, ...second, sequence: 9 });
+  assert.equal(cards().length, 1);
+  assert.equal(app.graphs.length, 1);
+  assert.equal(state.at(-1).removed, true);
+});
+
+test("reconnect and replay reset custom registrations without discarding editor input", async () => {
+  const app = vehicleFixture();
+  let state;
+  const editor = app.customPids.editor(value => { state = value; });
+  const definition = { command: "010C", name: "Test" };
+  await app.status("4", true);
+  for (const transition of ["reconnect", "replay"]) {
+    await editor.track(definition);
+    assert.equal(state.waiting, true);
+    const { request, rowId, sourceGeneration } = app.requests.at(-1).payload;
+    const token = { ...request, rowId, sourceGeneration };
+    if (transition === "reconnect") await app.status("5", true);
+    else {
+      app.dtcSession.suspendReadings();
+      app.handlers.get("measurement-source-changing")();
+      app.dtcSession.resumeReadings(1);
+      app.handlers.get("measurement-source-ready")();
+    }
+    assert.equal(state.removed, false);
+    assert.match(state.message, /source changed/);
+    assert.equal(app.handlers.get("custom-pid-status")({ payload: { ...token, ok: true } }), false);
+    app.handlers.get("custom-pid-reading")({ payload: {
+      ...token, sequence: 1, status: "measurement", unit: "RPM", value: 99,
+    } });
+    assert.equal(app.dashboard.childNodes.length, 0);
+  }
+  assert.equal(app.requests.length, 2);
+});
 
 test("dimming and filtering never leave a retired measurement on a reactivated card", async () => {
   const app = vehicleFixture();
@@ -616,6 +714,7 @@ test("actual status handler re-enables connection controls after failed connecti
         getElementById: (id) => elements[id] ?? ({ ...status, replaceChildren() {}, querySelectorAll: () => [] }),
       },
       replaceReadinessSnapshot() {},
+      customPids: { sync() {} },
       cancelDisconnectConfirmation() {
         cancelled++;
         fixture?.cancelConfirmation();

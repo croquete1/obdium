@@ -19,7 +19,7 @@ pub(super) struct ModeRequest {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ModeStatus {
-    source_generation: u32,
+    pub(super) source_generation: u32,
     #[serde(flatten)]
     request: SessionRequest,
     mode: RequestMode,
