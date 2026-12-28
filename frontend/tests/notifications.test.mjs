@@ -206,3 +206,21 @@ test("invalid inputs do not evict real notices and literal text is bounded at co
   assert.equal(last.desc.textContent, "<b>message</b>");
   assert.ok(!last.innerHTML.includes("<b>"));
 });
+
+test("retiring a diagnostic scan drops just its own notice and timer", () => {
+  const ui = fixture();
+  ui.add("Connection", "Current", "connection");
+  ui.add("Codes", "Read complete", "dtc-scan");
+  ui.add("VIN", "No database");
+  const retired = [...ui.timers.values()][1].run;
+  ui.dismiss("dtc-scan");
+  ui.dismiss("dtc-scan");
+  ui.dismiss();
+  assert.deepEqual(ui.titles(), ["Connection", "VIN"]);
+  assert.equal(ui.timers.size, 2);
+  ui.add("New scan", "Reading", "dtc-scan");
+  retired();
+  ui.advance(200);
+  assert.deepEqual(ui.titles(), ["Connection", "VIN", "New scan"]);
+  assert.equal(ui.timers.size, 3);
+});

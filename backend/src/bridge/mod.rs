@@ -1,5 +1,6 @@
 mod connection;
 pub(crate) mod custom_pid;
+mod diagnostic_read;
 mod dtc_scan;
 pub mod events;
 mod pid_catalog;

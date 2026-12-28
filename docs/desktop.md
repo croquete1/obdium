@@ -52,7 +52,7 @@ If you enable **Auto. connect on startup**, check that the port still belongs to
 
 - **OBD Dashboard** — select a tracked card to stop tracking it. Select it again at the bottom of the dashboard to resume.
 - **PID List** — browse sensor identifiers and custom definitions. Verify the source and vehicle applicability of any custom formula.
-- **DTC** — record the exact code and context. A failed read cannot establish that the fault list is empty.
+- **DTC** — record the exact code and context. A failed read cannot establish that the fault list is empty. The **Scan** summary separates confirmed (03), pending (07) and permanent (0A) codes and flags missing replies. **Cancel** stops waiting. A read already sent may finish. After 22 seconds without confirmation, the interface rejects late results. Check the connection before trying again.
 - **VIN Decoding** — check local catalogue matches. Missing data cannot establish which safety equipment is fitted.
 - **Settings** — review units, privacy and startup options. During a real connection, **Record OBD Responses** can save a recording. Check the destination using **Choose a File** before recording.
 

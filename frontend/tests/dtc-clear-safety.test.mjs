@@ -1,3 +1,4 @@
+import { asDtcReply, readClock, testPageId } from "./diagnostic-fixture.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -124,10 +125,16 @@ function scanFixture() {
   const writes = [];
   let click, result, choose;
   const button = { addEventListener(event, fn) { assert.equal(event, "click"); click = fn; } };
-  const elements = { "dtc-list": list, "dtc-header": header, "dtc-scan-button": button };
+  const clock = readClock();
+  const cancels = [];
+  const cancel = { hidden: true, addEventListener(event, fn) { assert.equal(event, "click"); this.click = fn; } };
+  const saveButton = {};
+  const summary = {};
+  const elements = { "dtc-list": list, "dtc-header": header, "dtc-scan-button": button,
+    "dtc-cancel-scan": cancel, "dtc-log-file": saveButton, "dtc-service-summary": summary };
   const window = { connected: false, __TAURI__: { path: { BaseDirectory: { AppData: 14 } } } };
   const context = {
-    window, dtcSession, validateDtcScan, describeDtcScan, saveJsonExport,
+    window, dtcSession, validateDtcScan, describeDtcScan, saveJsonExport, dismissNotification() {},
     document: {
       getElementById: key => elements[key],
       createElement() {
@@ -139,8 +146,13 @@ function scanFixture() {
       },
     },
     addNotification: (...args) => notices.push(args),
-    requestDtcScan: emit => requestDtcScan(emit, dtcSession),
+    requestDtcScan, createDiagnosticRead: clock.create, customPids: { pageId: testPageId },
     emit: (name, request) => new Promise((resolve, reject) => {
+      if (name === "cancel-dtc-scan") {
+        cancels.push(request);
+        resolve();
+        return;
+      }
       assert.equal(name, "get-dtcs");
       calls.push({ request, resolve, reject });
     }),
@@ -160,9 +172,10 @@ function scanFixture() {
     dtcSession.observe({ connected: true, sessionId: String(id) });
     window.connected = true;
   }
-  function deliver(index) {
+  function deliver(index, overrides = {}) {
     result({ payload: {
-      ...calls[index].request,
+      ...asDtcReply(calls[index].request),
+      ...overrides,
       codes: [{ name: "P0123", category: "P", description: "fixture",
         location: "Powertrain", status: "confirmed", ecu: "7E8" }],
       services: ["confirmed", "pending", "permanent"].map(service =>
@@ -170,6 +183,7 @@ function scanFixture() {
     } });
   }
   return { calls, notices, click, connect, deliver, list, header, writes, dtcSession, window,
+    clock, button, saveButton, cancel, cancels, summary,
     save: () => context.exportDtcs(false), finish: () => choose("/chosen/stale.json") };
 }
 
@@ -198,7 +212,7 @@ test("manual DTC refresh revokes an open export before dispatch and preserves ea
   await next;
   f.deliver(1);
   assert.equal(f.list.childNodes.length, 0);
-  assert.deepEqual(f.notices.at(-1), ["DIAGNOSTIC REQUEST FAILED", "Could not request trouble codes."]);
+  assert.deepEqual(f.notices.at(-1), ["DIAGNOSTIC REQUEST FAILED", "Could not request trouble codes.", "dtc-scan"]);
   const retry = f.click();
   assert.equal(f.calls.length, 3);
   f.calls[2].resolve();
@@ -267,4 +281,113 @@ test("legacy backend clear event is not registered or dispatched", () => {
   assert.doesNotMatch(bridge, /\blisten_clear_dtcs\b|["']clear-dtcs["']/);
   assert.doesNotMatch(bridge, /\.clear_trouble_codes\s*\(/);
   assert.match(bridge, /listen_coalesced_context\(\s*window,\s*"get-dtcs"/);
+});
+
+test("settled IPC cannot admit another DTC request before the result is observed", async () => {
+  const f = scanFixture();
+  f.connect(1);
+  const started = f.click();
+  f.calls[0].resolve();
+  await started;
+  void f.click();
+  assert.equal(f.calls.length, 1);
+  f.deliver(0);
+  assert.equal(f.list.childNodes.length, 1);
+  const second = f.click();
+  assert.equal(f.calls.length, 2);
+  f.calls[1].resolve();
+  await second;
+  f.deliver(1);
+  assert.equal(f.list.childNodes.length, 1);
+});
+
+test("DTC deadlines reject a late result before or after a delayed timer without exporting it", async () => {
+  for (const phase of ["timer", "pending", "reply", "backend"]) {
+    const f = scanFixture();
+    f.connect(1);
+    f.window.autoSaveCodes = true;
+    const job = f.click();
+    assert.equal(f.button.disabled, true);
+    assert.equal(f.saveButton.hidden, true);
+    assert.equal(f.cancel.hidden, false);
+    assert.equal(f.clock.timers.size, 1);
+    if (phase !== "pending") {
+      f.calls[0].resolve();
+      await job;
+    }
+    if (phase === "backend") f.deliver(0, { status: "expired" });
+    else if (phase === "reply") {
+      f.clock.delay(22000);
+      f.deliver(0);
+    } else f.clock.advance(22000);
+    await job;
+    f.deliver(0);
+    f.calls[0].reject(new Error("late rejection"));
+    assert.deepEqual(f.cancels, phase === "backend" ? [] : [f.calls[0].request]);
+    assert.match(f.header.textContent, /UNAVAILABLE.*TIMED OUT/);
+    assert.equal(f.list.childNodes.length, 0);
+    assert.deepEqual(f.writes, []);
+    assert.equal(f.button.disabled, false);
+    assert.equal(f.saveButton.hidden, false);
+    assert.equal(f.cancel.hidden, true);
+    assert.equal(f.clock.timers.size, 0);
+    assert.equal(f.calls.length, 1, "no automatic retries");
+    const retry = f.click();
+    f.deliver(0);
+    assert.equal(f.list.childNodes.length, 0);
+    f.deliver(1);
+    await retry;
+    assert.equal(f.list.childNodes.length, 1);
+    assert.equal(f.writes.length, 1);
+    assert.equal(f.clock.timers.size, 0);
+  }
+});
+
+test("cancel is idempotent and only the pending page, source and request may produce DTC rows", async () => {
+  const f = scanFixture();
+  f.connect(7);
+  f.window.autoSaveCodes = true;
+  const job = f.click();
+  const ticket = f.calls[0].request;
+  assert.equal(ticket.pageId, testPageId);
+  assert.equal(ticket.sourceGeneration, 0);
+  assert.equal(ticket.request.sessionId, "7");
+  f.cancel.click();
+  f.cancel.click();
+  await job;
+  assert.deepEqual(f.cancels, [ticket]);
+  assert.match(f.header.textContent, /CANCELLED/);
+  f.deliver(0);
+  assert.equal(f.list.childNodes.length, 0);
+  assert.equal(f.clock.timers.size, 0);
+  const retry = f.click();
+  for (const bad of [{ pageId: null }, { pageId: "2".repeat(32) }, { sessionId: "8" },
+    { sourceGeneration: 1 }, { sourceGeneration: "0" }, { requestId: ticket.request.requestId }]) {
+    f.deliver(1, bad);
+    assert.equal(f.button.disabled, true);
+    assert.equal(f.list.childNodes.length, 0);
+    assert.equal(f.writes.length, 0);
+  }
+  f.clock.delay(21999);
+  f.deliver(1);
+  f.deliver(1);
+  await retry;
+  assert.equal(f.writes.length, 1);
+  assert.equal(f.list.childNodes.length, 1);
+  assert.equal(f.clock.timers.size, 0);
+});
+
+test("unidentified DTC responses cannot produce a complete result or be exported", async () => {
+  const f = scanFixture();
+  f.connect(7);
+  f.window.autoSaveCodes = true;
+  for (const status of [undefined, "unknown", "complete", null]) {
+    const job = f.click();
+    f.deliver(f.calls.length - 1, { status });
+    await job;
+    assert.equal(f.list.childNodes.length, 0);
+    assert.deepEqual(f.writes, []);
+    assert.match(f.header.textContent, /UNAVAILABLE/);
+    assert.equal(f.clock.timers.size, 0);
+  }
 });

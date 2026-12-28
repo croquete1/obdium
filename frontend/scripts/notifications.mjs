@@ -75,14 +75,16 @@ export function createNotificationCenter({
     discard(oldest ?? entries[0]);
   }
 
+  function dismiss(key) {
+    if (!key) return;
+    const previous = [...active.values()].find(entry => entry.key === key);
+    if (previous) discard(previous);
+  }
+
   function add(title, description, key) {
     if (window.hideNotifications) return;
-    // A confirmed connection snapshot can carry an empty message. It still
-    // supersedes any previous connection or disconnection warning.
-    if (key) {
-      const previous = [...active.values()].find(entry => entry.key === key);
-      if (previous) discard(previous);
-    }
+    // Even an empty snapshot supersedes the previous warning for this key.
+    dismiss(key);
     const heading = displayText(title, 128);
     const message = displayText(description, 2048);
     const container = document.getElementById("notification-container");
@@ -141,5 +143,5 @@ export function createNotificationCenter({
     for (const entry of active.values()) discard(entry, false);
   }
 
-  return { add, remove, clear };
+  return { add, dismiss, remove, clear };
 }

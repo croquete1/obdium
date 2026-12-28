@@ -357,6 +357,10 @@ export function addNotification(title, description, key) {
   notifications.add(title, description, key);
 }
 
+export function dismissNotification(key) {
+  notifications.dismiss(key);
+}
+
 export function clearNotifications() {
   notifications.clear();
 }

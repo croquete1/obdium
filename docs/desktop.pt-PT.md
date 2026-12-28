@@ -50,7 +50,7 @@ Se ativares **Auto. connect on startup**, confirma que a porta continua associad
 
 - **OBD Dashboard** — seleciona o cartão de um sensor para suspender o acompanhamento. Para retomar, seleciona-o no fundo do painel.
 - **PID List** — consulta os identificadores e as definições personalizadas. Confirma a origem e a aplicabilidade das fórmulas ao veículo.
-- **DTC** — regista o código exato e o contexto. Uma falha de leitura não permite concluir que a lista está vazia.
+- **DTC** — regista o código exato e o contexto. Uma falha de leitura não permite concluir que a lista está vazia. O resumo de **Scan** distingue confirmados (03), pendentes (07) e permanentes (0A) e assinala serviços sem resposta. **Cancel** interrompe a espera. Uma leitura já transmitida pode terminar. Aos 22 segundos sem confirmação, a interface recusa resultados tardios. Confirma a ligação antes de tentar novamente.
 - **VIN Decoding** — verifica os resultados do catálogo local. Dados em falta não permitem determinar o equipamento de segurança instalado.
 - **Settings** — revê as unidades, a privacidade e o arranque. Numa ligação real, **Record OBD Responses** permite guardar respostas. Confirma primeiro o destino em **Choose a File**.
 

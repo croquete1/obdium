@@ -1,3 +1,4 @@
+import { asDtcReply, readClock, scanDriver, testPageId } from "./diagnostic-fixture.mjs";
 import { attemptFixture } from "./attempt-fixture.mjs";
 import { createSessionModes } from "../scripts/session-modes.mjs";
 import { createDtcSessionGuard, requestDtcScan } from "../scripts/dtc-session.mjs";
@@ -138,7 +139,7 @@ test("connection boundaries invalidate the DTC display", () => {
     const list = { children: ["old code"], replaceChildren() { this.children = []; } };
     const header = { textContent: "old count" };
     runInNewContext(helper + "\n" + block, {
-      window: {},
+      window: {}, dismissNotification() {},
       replaceReadinessSnapshot() {},
       document: { getElementById: (id) => id === "dtc-list" ? list :
         id === "readiness-tests-list" ? { replaceChildren() {} } : header },
@@ -255,17 +256,19 @@ test("typed DTC listener rejects malformed batches and never autosaves partial s
     replaceChildren(...rows) { this.children = rows; },
   };
   const header = { textContent: "old" };
+  const summary = {};
   const connection = { connected: true, autoSaveCodes: true };
   let sequence = 0;
   const dtcSession = createDtcSessionGuard(() => (++sequence).toString(16).padStart(32, "0"));
   dtcSession.observe({ connected: true, sessionId: "1" });
   let handler, exports = 0;
+  const { dtcReader, reply } = scanDriver(dtcSession);
   function deliver(payload) {
-    handler({ payload: Object.assign(payload, dtcSession.begin()) });
+    handler({ payload: reply(payload) });
   }
   runInNewContext(source.slice(helperStart, helperEnd) + "\n" + source.slice(start, end), {
     window: connection,
-    dtcSession, validateDtcScan, describeDtcScan,
+    dtcSession, dtcReader, validateDtcScan, describeDtcScan, dismissNotification() {},
     listen(name, callback) {
       assert.equal(name, "update-dtcs");
       handler = callback;
@@ -273,7 +276,7 @@ test("typed DTC listener rejects malformed batches and never autosaves partial s
     exportDtcs(auto) { assert.equal(auto, true); exports++; },
     addNotification() {},
     document: {
-      getElementById: (id) => id === "dtc-list" ? list : header,
+      getElementById: (id) => id === "dtc-list" ? list : id === "dtc-service-summary" ? summary : header,
       createElement: () => {
         const fields = new Map();
         return { style: {}, innerHTML: "", querySelector(selector) {
@@ -311,7 +314,8 @@ test("typed DTC listener rejects malformed batches and never autosaves partial s
   assert.match(list.children[0].querySelector(".dtc-location").textContent, /7E8/);
   deliver({ codes: [valid], services: partial });
   assert.equal(list.children.length, 1);
-  assert.match(header.textContent, /PARTIAL: PENDING NO DATA/);
+  assert.equal(header.textContent, "DIAGNOSTIC TROUBLE CODES (1 — PARTIAL)");
+  assert.match(summary.textContent, /07 PENDING — NO DATA/);
   assert.equal(exports, 1);
   handler({ payload: null });
   assert.equal(list.children.length, 1);
@@ -502,13 +506,18 @@ test("connection listeners revoke pending exports and share one manual and autom
   } });
   const handlers = new Map();
   const writes = [];
+  const clock = readClock();
+  nodes.set("dtc-cancel-scan", { addEventListener(event, callback) {
+    assert.equal(event, "click");
+    this.click = callback;
+  } });
   let choosePath;
   let session = 0;
   let sequence = 0;
   const dtcSession = createDtcSessionGuard(() => (++sequence).toString(16).padStart(32, "0"));
   const context = {
-    dtcSession, connectionAttempts: attemptFixture().controller, customPids: { sync() {} }, terminal: { reset() {} }, serialControls: { observe() {} }, cancelDisconnectConfirmation() {},
-    requestDtcScan: (emit) => requestDtcScan(emit, dtcSession),
+    dtcSession, connectionAttempts: attemptFixture().controller, customPids: { pageId: testPageId, sync() {} }, terminal: { reset() {} }, serialControls: { observe() {} }, cancelDisconnectConfirmation() {},
+    requestDtcScan, createDiagnosticRead: clock.create, dismissNotification() {},
     dtcList,
     window: { connected: false, __TAURI__: { path: { BaseDirectory: { AppData: 14 } } } },
     document: { querySelectorAll: () => [], querySelector: () => ({ textContent: "" }), getElementById(id) {
@@ -532,7 +541,7 @@ test("connection listeners revoke pending exports and share one manual and autom
   };
   runInNewContext(events.slice(eventStart, eventEnd) + "\n" +
     features.slice(exportStart, exportEnd).replace("export async", "async") +
-    "\nthis.exportDtcs = exportDtcs;", context);
+    "\nthis.exportDtcs = exportDtcs; this.dtcReader = dtcReader;", context);
   const status = handlers.get("connection-status");
   assert.equal(typeof status, "function");
   const connect = () => status({ payload: {
@@ -568,8 +577,12 @@ test("connection listeners revoke pending exports and share one manual and autom
   context.window.autoCheckCodes = true;
   context.addNotification = (...args) => notices.push(args);
   context.emit = (name, request) => new Promise((resolve, reject) => {
+    if (name === "cancel-dtc-scan") {
+      resolve();
+      return;
+    }
     assert.equal(name, "get-dtcs");
-    flights.push({ request, resolve, reject });
+    flights.push({ request: request.request, ticket: request, resolve, reject });
   });
   await connect();
   assert.equal(flights.length, 1);
@@ -590,11 +603,18 @@ test("connection listeners revoke pending exports and share one manual and autom
   await stillPending;
   flights[1].resolve();
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(dtcSession.accept(flights[1].request), true);
+  assert.equal(dtcSession.isActive(flights[1].request), true);
+  await click();
+  assert.equal(flights.length, 2, "settled dispatch alone cannot free the active scan");
+  assert.equal(context.dtcReader.accept(asDtcReply(flights[1].ticket)), true);
+  assert.equal(dtcSession.accept(flights[1].request), false);
   const fresh = click();
   assert.equal(flights.length, 3);
   flights[2].resolve();
   await fresh;
+  nodes.get("dtc-cancel-scan").click();
+  assert.equal(context.dtcReader.accept(asDtcReply(flights[2].ticket)), false);
+  assert.equal(clock.timers.size, 0);
 });
 
 function deferredWrite() {
