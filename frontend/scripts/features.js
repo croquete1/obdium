@@ -215,6 +215,7 @@ export async function trackGraph(graphId, name, unit) {
   const isCurrent = () => ticket.isCurrent() && window.connected && sessionId !== null &&
     sessionId === dtcSession.activeSessionId();
   let graph;
+  let selectedUnit;
   try {
     graph = Chart.getChart(graphId);
     if (!graph || !isCurrent()) {
@@ -228,7 +229,8 @@ export async function trackGraph(graphId, name, unit) {
       dataset.spanGaps = false;
     });
     graph.options.scales.x.title.text = "TIME";
-    graph.options.scales.y.title.text = unit.trim().toUpperCase();
+    selectedUnit = unit.trim().toUpperCase();
+    graph.options.scales.y.title.text = selectedUnit;
     graph.startTime = performance.now();
     graph.update();
   } catch (error) {
@@ -262,12 +264,12 @@ export async function trackGraph(graphId, name, unit) {
 
   function drawSample() {
     const elapsedMs = performance.now() - graph.startTime;
+    const elapsedSecond = Math.floor(elapsedMs / 1000);
+    if (lastElapsed === elapsedSecond) return;
+    lastElapsed = elapsedSecond;
     const minutes = Math.floor(elapsedMs / 60000);
     const seconds = Math.floor((elapsedMs % 60000) / 1000);
     const elapsed = `${minutes}:${seconds.toString().padStart(2, "0")}`;
-
-    if (lastElapsed === elapsed) return;
-    lastElapsed = elapsed;
 
     if (graph.data.labels.length >= MAX_GRAPH_POINTS) {
       graph.data.labels.shift();
@@ -277,7 +279,7 @@ export async function trackGraph(graphId, name, unit) {
     const sample = sampler.take();
     // Ratio cards have no suffix. Keep the explicit quantity on a ratio
     // axis without inventing units for other dimensionless measurements.
-    const axisUnit = sample?.unit === "" && unit.trim().toUpperCase() === "RATIO"
+    const axisUnit = sample?.unit === "" && selectedUnit === "RATIO"
       ? "RATIO"
       : sample?.unit;
     if (sample && graph.options.scales.y.title.text.toUpperCase() !== axisUnit) {
