@@ -103,6 +103,7 @@ pub(super) fn attach_with_picker<Picker: FnOnce() -> Option<PathBuf> + Send + 's
 pub(super) fn finish(ui: &PreviewWindow, session: &mut DiagnosticSession, outcome: Outcome) {
     match outcome {
         Outcome::Report(status) => ui.set_report_status(status),
+        Outcome::Monitor(status) => ui.set_monitor_export_status(status),
         Outcome::Recording(recording, status) => {
             if status == ReportStatus::Saved {
                 if !session.release_saved_recording(&recording) {

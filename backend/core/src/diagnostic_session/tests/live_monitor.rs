@@ -550,3 +550,110 @@ fn malformed_results_cannot_count_as_successful_or_missing_measurements() {
         assert_eq!(commands(&w), ["010D"]);
     }
 }
+
+fn paused_export() -> (DiagnosticSession, LiveMonitor) {
+    let (mut session, worker) = ready();
+    let now = Instant::now();
+    let mut watch = LiveMonitor::start(&session, &[(RPM, Period::Two)], now).unwrap();
+    assert!(!watch.can_export(&session));
+    watch.advance(&mut session, now);
+    finish(&mut session, &worker, now, sample(RPM, 0.0));
+    watch.advance(&mut session, now);
+    assert!(!watch.can_export(&session));
+    watch.pause();
+    assert!(watch.can_export(&session));
+    (session, watch)
+}
+
+#[test]
+fn monitor_selection_expires_at_five_minutes_and_cannot_cross_sessions() {
+    let (mut session, mut watch) = paused_export();
+    let (mut other, _) = ready();
+    assert!(watch.select_history(&mut other).is_none());
+    let first = watch.select_history(&mut session).unwrap();
+    let before = Instant::now();
+    assert!(first.current());
+    assert!(!first.current_at(before + Duration::from_secs(300)));
+    let next = watch.select_history(&mut session).unwrap();
+    assert!(!first.current());
+    assert!(next.current());
+    drop(watch);
+    assert!(!next.current());
+}
+
+#[test]
+fn monitor_selection_revoked_before_the_next_tick_on_user_actions() {
+    for action in 0..5 {
+        let (mut session, mut watch) = paused_export();
+        let selection = watch.select_history(&mut session).unwrap();
+        assert!(selection.current());
+        match action {
+            0 => watch.resume(),
+            1 => session.disconnect().unwrap(),
+            2 => session.probe().unwrap(),
+            3 => session.begin_shutdown(),
+            _ => watch.stop(),
+        }
+        assert!(!selection.current(), "action {action}");
+        assert_eq!(watch.can_export(&session), action == 4);
+    }
+}
+
+#[test]
+fn monitor_selection_waits_for_discarded_inflight_requests() {
+    let (mut session, mut watch) = paused_export();
+    watch.resume();
+    assert!(watch.advance(&mut session, Instant::now() + Duration::from_secs(2)));
+    watch.pause();
+    assert!(watch.select_history(&mut session).is_none());
+    watch.stop();
+    assert!(watch.select_history(&mut session).is_none());
+}
+
+#[test]
+fn monitor_selection_revoked_on_demo_replacement() {
+    let mut preview = crate::preview_services::session::PreviewSession::default();
+    assert!(preview.select_monitor_history(0).is_none());
+    assert!(preview.start());
+    let generation = preview.active_generation().unwrap();
+    let first = preview.select_monitor_history(generation).unwrap();
+    assert!(first.current());
+    assert!(preview.start());
+    assert!(!first.current());
+    assert!(preview.select_monitor_history(generation).is_none());
+    let second = preview
+        .select_monitor_history(preview.active_generation().unwrap())
+        .unwrap();
+    assert!(second.current());
+    preview.stop();
+    assert!(!second.current());
+}
+
+#[test]
+fn monitor_selection_retires_stopped_graph_when_an_outstanding_probe_changes_network() {
+    for reply in ["7E9 06 41 00 00 18 00 00", "7E8 06 41 00 00 08 00 00"] {
+        let (mut session, worker) = ready();
+        let start = Instant::now();
+        let mut watch = LiveMonitor::start(&session, &[(RPM, Period::Two)], start).unwrap();
+        watch.advance(&mut session, start);
+        finish(&mut session, &worker, start, sample(RPM, 1200.0));
+        watch.advance(&mut session, start);
+        let at = start + Duration::from_secs(2);
+        watch.advance(&mut session, at);
+        watch.stop();
+        assert!(!watch.can_export(&session));
+        let changed = CapabilitySnapshot::from_offline_automatic_probe("A6", reply).unwrap();
+        finish(
+            &mut session,
+            &worker,
+            at,
+            DiagnosticResult::Probe(Ok(changed)),
+        );
+        assert!(!watch.can_export(&session));
+        assert!(watch.advance(&mut session, at));
+        assert_eq!(watch.state(), MonitorState::SourcesChanged);
+        assert!(watch.history().series_for(RPM).next().is_none());
+        assert!(!session.has_current_probe());
+        assert_eq!(commands(&worker), ["010C", "probe"]);
+    }
+}

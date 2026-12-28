@@ -8,7 +8,7 @@ use obdium::scalar::UnitPreferences;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::time::Instant;
 
-fn source_text(ui: &PreviewWindow, source: EcuSource) -> SharedString {
+pub(super) fn source_text(ui: &PreviewWindow, source: EcuSource) -> SharedString {
     ui.invoke_source_label(
         diagnostic_view::source_text(source).into(),
         ui.global::<WatchPanel>().get_legacy(),
@@ -79,12 +79,17 @@ impl Board {
         panel.set_busy(self.access.busy);
         panel.set_synthetic(self.access.demo.is_some());
         panel.set_has_run(self.run.is_some());
+        if self.run.is_none() && ui.get_monitor_export_status() == crate::ReportStatus::Saved {
+            ui.set_monitor_export_status(crate::ReportStatus::Idle);
+        }
         panel.set_pending(matches!(&self.run, Some(Run::Live(m)) if m.pending()));
         let selected = self.choices.iter().filter(|c| c.selected).count() as i32;
         panel.set_selected(selected);
         panel.set_start_available(!self.access.busy && selected > 0 && self.run.is_none());
         let Some(run) = &self.run else {
             panel.set_state(self.notice);
+            panel.set_export_available(false);
+            panel.set_chart_available(false);
             panel.set_traces(ModelRc::default());
             panel.set_sources(ModelRc::default());
             panel.set_legend(ModelRc::default());
@@ -113,19 +118,7 @@ impl Board {
         if !panel.get_sources().iter().eq(names.iter().cloned()) {
             panel.set_sources(ModelRc::new(VecModel::from(names)));
         }
-        if let Some(id) = self
-            .view
-            .filter
-            .checked_sub(1)
-            .and_then(|i| self.sources.get(i))
-        {
-            lanes.retain(|l| l.source == *id);
-        }
-        let count = self.view.per_page();
-        let pages = lanes.len().div_ceil(count).max(1);
-        self.view.page = self.view.page.min(pages - 1);
-        let start = self.view.page * count;
-        let page = &lanes[start..(start + count).min(lanes.len())];
+        let (page, pages) = self.view.page_of(&mut lanes, &self.sources);
         let (mut rows, span) = plot::project(
             page,
             history,
@@ -160,6 +153,15 @@ impl Board {
             }
         }
         panel.set_isolated(self.view.isolated as i32);
+        panel.set_export_available(
+            matches!(state, WatchState::Paused | WatchState::Stopped)
+                && completed > 0
+                && !panel.get_pending()
+                && (self.access.demo.is_some() || self.access.connected_idle),
+        );
+        panel.set_chart_available(rows.iter().enumerate().any(|(i, row)| {
+            row.count > 0 && (self.view.isolated == 0 || self.view.isolated == i + 1)
+        }));
         panel.set_completed(completed.to_string().into());
         panel.set_span(span.into());
         panel.set_page(self.view.page as i32);

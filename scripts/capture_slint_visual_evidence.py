@@ -40,7 +40,7 @@ def monitor_cases():
     # Keep the existing desktop matrix intact. The small screen stresses
     # the open sidebar, the larger window shows the four-panel comparison.
     for appearance, language, size, view in itertools.product(
-        (1, 2), ("en", "pt_PT"), SIZES, ("selection", "panels", "compare", "histogram")
+        (1, 2), ("en", "pt_PT"), SIZES, ("selection", "panels", "compare", "histogram", "export")
     ):
         panels = "open" if size[0] <= 1024 else "closed"
         yield 1, appearance, language, *size, panels, 1.0, f"monitor-{view}"

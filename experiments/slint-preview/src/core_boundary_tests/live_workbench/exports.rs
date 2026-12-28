@@ -1,0 +1,410 @@
+use super::*;
+use crate::{report_export::Export, session_recording, PreviewSession, ReportStatus, WatchFormat};
+use std::cell::Cell;
+use std::fs;
+use std::io::Cursor;
+use std::path::PathBuf;
+use std::sync::mpsc::sync_channel;
+use std::time::Duration;
+
+struct Fixture {
+    ui: PreviewWindow,
+    controller: Rc<Controller>,
+    export: Rc<RefCell<Export>>,
+    session: Rc<RefCell<DiagnosticSession>>,
+    demo: Rc<RefCell<PreviewSession>>,
+    clock: Rc<Cell<Instant>>,
+    worker: Rc<RefCell<FailureSessionWorkerState>>,
+}
+
+impl Fixture {
+    fn new(inputs: Inputs, worker: Rc<RefCell<FailureSessionWorkerState>>) -> Self {
+        let ui = window();
+        let demo = Rc::clone(&inputs.demo);
+        let session = Rc::clone(&inputs.session);
+        let export = Rc::clone(&inputs.export);
+        let clock = Rc::new(Cell::new(Instant::now()));
+        let at = Rc::clone(&clock);
+        let controller = Controller::attach_with_clock(&ui, inputs, move || at.get());
+        Self {
+            ui,
+            controller,
+            export,
+            session,
+            demo,
+            clock,
+            worker,
+        }
+    }
+
+    fn simulated(steps: u64) -> Self {
+        let (session, worker, _) = new_failure_session();
+        let fixture = Self::new(setup(session), worker);
+        fixture.ui.set_demo_active(true);
+        assert!(fixture.demo.borrow_mut().start());
+        let start = fixture.clock.get();
+        fixture.controller.tick(&fixture.ui, start, true);
+        let panel = fixture.ui.global::<WatchPanel>();
+        panel.invoke_control(WatchAction::All, 0, 0);
+        panel.invoke_control(WatchAction::Start, 0, 0);
+        for i in 0..steps {
+            fixture.clock.set(start + Duration::from_secs(i * 2));
+            fixture
+                .controller
+                .tick(&fixture.ui, fixture.clock.get(), false);
+        }
+        panel.invoke_control(WatchAction::Pause, 0, 0);
+        assert_eq!(panel.get_completed(), (6 * steps).to_string().as_str());
+        fixture
+    }
+
+    fn target(&self, path: Option<PathBuf>) {
+        let now = Rc::clone(&self.clock);
+        let simulated = self.demo.borrow().is_active();
+        self.controller.use_test_picker(
+            &self.ui,
+            move || now.get(),
+            move |_, _, demo| {
+                assert_eq!(demo, simulated);
+                let path = path.clone();
+                move || path
+            },
+        );
+    }
+
+    fn finish(&self, expected: ReportStatus) {
+        assert_eq!(self.ui.get_monitor_export_status(), ReportStatus::Choosing);
+        assert!(self.export.borrow().busy());
+        let outcome = self.export.borrow_mut().outcome_for_test();
+        session_recording::finish(&self.ui, &mut self.session.borrow_mut(), outcome);
+        self.controller.tick(&self.ui, self.clock.get(), false);
+        assert_eq!(self.ui.get_monitor_export_status(), expected);
+        assert_eq!(self.ui.get_report_status(), ReportStatus::Idle);
+        assert_eq!(self.ui.get_capture_save_status(), ReportStatus::Idle);
+        assert!(!self.export.borrow().busy());
+        assert!(!self.ui.global::<WatchPanel>().get_busy());
+    }
+
+    fn save(&self, path: PathBuf, format: WatchFormat, visible: bool) -> Vec<u8> {
+        self.target(Some(path.clone()));
+        let panel = self.ui.global::<WatchPanel>();
+        assert!(panel.get_export_available());
+        panel.invoke_save(format, visible);
+        self.finish(ReportStatus::Saved);
+        assert_eq!(
+            self.ui.get_monitor_export_message(),
+            "Exportação do monitor guardada e verificada."
+        );
+        let bytes = fs::read(&path).unwrap();
+        fs::remove_file(path).unwrap();
+        bytes
+    }
+}
+
+fn directory(name: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!("obdium-monitor-{name}-{}", std::process::id()));
+    fs::create_dir(&path).unwrap();
+    path
+}
+
+#[test]
+fn files_preserve_origin_gaps_and_zeros_even_with_a_filtered_page() {
+    let fixture = Fixture::simulated(7);
+    let dir = directory("formats");
+    let panel = fixture.ui.global::<WatchPanel>();
+    panel.invoke_control(WatchAction::Filter, 2, 0);
+    assert_eq!(panel.get_traces().row_count(), 1);
+    let json = fixture.save(dir.join("all.json"), WatchFormat::Json, false);
+    let data: serde_json::Value = serde_json::from_slice(&json).unwrap();
+    assert_eq!(data["schema"], "obdium.monitor.v1");
+    assert_eq!(data["origin"], "simulated");
+    assert_eq!(data["scope"], "retained");
+    assert_eq!(data["series"].as_array().unwrap().len(), 7);
+    assert_eq!(data["completed_reads_in_run"], 42);
+    assert!(data["selected_utc"].as_str().unwrap().ends_with('Z'));
+    let rpm = &data["series"][0];
+    assert_eq!(rpm["pid"], "010C");
+    assert_eq!(rpm["samples"][0]["age_ns"], 12_000_000_000u64);
+    assert_eq!(rpm["samples"][0]["value"], 810.25);
+    assert_eq!(rpm["samples"][6]["age_ns"], 0);
+    assert_eq!(rpm["samples"][6]["value"], 2320.25);
+    assert_eq!(data["series"][1]["samples"][0]["value"], 0.0);
+    let missing = &data["series"][2];
+    assert_eq!(missing["ecu"], "CAN 7E9");
+    assert_eq!(missing["latest_status"], "missing");
+    assert_eq!(missing["last_read_age_ns"], 0);
+    assert_eq!(missing["samples"].as_array().unwrap().len(), 6);
+    assert_eq!(missing["samples"][5]["gap_after"], true);
+
+    let csv =
+        String::from_utf8(fixture.save(dir.join("página.CSV"), WatchFormat::Csv, true)).unwrap();
+    assert!(csv.ends_with("\r\n"));
+    assert_eq!(csv.lines().count(), 8);
+    assert!(csv.lines().all(|l| l.split(',').count() == 13));
+    assert!(!csv.contains("CAN 7E8"));
+    assert!(csv.contains(
+        "\"chart\",42,\"PID 010D\",\"CAN 7E9\",\"km/h\",2,12000000000,\"observed\",0,false\r\n"
+    ));
+    assert!(csv.ends_with("2,0,\"missing\",,\r\n"));
+
+    let log =
+        String::from_utf8(fixture.save(dir.join("scope.txt"), WatchFormat::Txt, true)).unwrap();
+    assert!(log.starts_with("obdium.monitor.v1 · simulated · chart\n"));
+    assert!(log.contains(
+        "age_ns=2000000000 | CAN 7E9 | PID 010D | target=2s | observed 39 km/h | gap_after\n"
+    ));
+    assert!(log.ends_with("age_ns=0 | CAN 7E9 | PID 010D | target=2s | missing | unit=km/h\n"));
+    assert_eq!(fixture.worker.borrow().submitted_requests, 0);
+    fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn a_paused_chart_exports_only_the_selected_window_and_isolated_signal() {
+    let f = Fixture::simulated(75);
+    let root = directory("scope");
+    let panel = f.ui.global::<WatchPanel>();
+    panel.invoke_control(WatchAction::Mode, 1, 0);
+    panel.invoke_control(WatchAction::Isolate, 2, 0);
+    panel.invoke_control(WatchAction::Window, 0, 0);
+    let file = f.save(root.join("selected.json"), WatchFormat::Json, true);
+    let data: serde_json::Value = serde_json::from_slice(&file).unwrap();
+    assert_eq!(data["series"].as_array().unwrap().len(), 1);
+    assert_eq!(data["series"][0]["pid"], "010D");
+    assert_eq!(data["series"][0]["ecu"], "CAN 7E8");
+    let samples = data["series"][0]["samples"].as_array().unwrap();
+    assert_eq!(samples.len(), 15);
+    assert_eq!(samples[0]["age_ns"], 28_000_000_000u64);
+    assert_eq!(samples[14]["age_ns"], 0);
+    let all = f.save(root.join("all.json"), WatchFormat::Json, false);
+    let data: serde_json::Value = serde_json::from_slice(&all).unwrap();
+    assert!(data["series"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|s| s["samples"].as_array().unwrap().len() == 60));
+    fs::remove_dir(root).unwrap();
+}
+
+#[test]
+fn portable_chart_is_a_real_png_rendered_by_the_plot_components() {
+    let f = Fixture::simulated(28);
+    let root = directory("png");
+    let panel = f.ui.global::<WatchPanel>();
+    let mut previous = Vec::new();
+    for mode in [0, 1, 2] {
+        panel.invoke_control(WatchAction::Mode, mode, 0);
+        let bytes = f.save(root.join("page.png"), WatchFormat::Png, false);
+        assert_ne!(bytes, previous);
+        let mut reader = png::Decoder::new(Cursor::new(&bytes)).read_info().unwrap();
+        assert_eq!(reader.info().width, 1560);
+        assert_eq!(reader.info().height, if mode == 1 { 738 } else { 714 });
+        let metadata = &reader.info().uncompressed_latin1_text;
+        assert!(metadata
+            .iter()
+            .any(|c| c.keyword == "Origin" && c.text == "simulated"));
+        assert!(metadata
+            .iter()
+            .any(|c| c.keyword == "SelectedUTC" && c.text.ends_with('Z')));
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        let frame = reader.next_frame(&mut pixels).unwrap();
+        assert_eq!(frame.color_type, png::ColorType::Rgba);
+        let ink = pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|pixel| **pixel == [0x16, 0x66, 0x75, 0xff])
+            .count();
+        assert!(
+            ink > 300,
+            "no plotted values for mode {mode} ({ink} accent pixels)"
+        );
+        previous = bytes;
+        assert_eq!(f.ui.get_language_index(), 1);
+    }
+    fs::remove_dir(root).unwrap();
+}
+
+#[test]
+fn paused_native_export_preserves_partial_answers_without_reissuing_a_single_read() {
+    let (inputs, worker) = probe("7E8 06 41 00 00 08 00 00\r7E9 06 41 00 00 08 00 00");
+    let f = Fixture::new(inputs, worker);
+    let root = directory("native");
+    let panel = f.ui.global::<WatchPanel>();
+    f.controller.tick(&f.ui, f.clock.get(), true);
+    panel.invoke_control(WatchAction::All, 0, 0);
+    panel.invoke_control(WatchAction::Start, 0, 0);
+    f.controller.tick(&f.ui, f.clock.get(), false);
+    assert!(panel.get_pending());
+    let file = root.join("readings.json");
+    f.target(Some(file.clone()));
+    panel.set_export_available(true);
+    panel.invoke_save(WatchFormat::Json, false);
+    assert_eq!(f.ui.get_monitor_export_status(), ReportStatus::Expired);
+    assert!(!f.export.borrow().busy());
+    assert!(!file.exists());
+    queue_session_result(
+        &f.worker,
+        DiagnosticResult::Live(Ok(diagnostic_view::synthetic_diagnostic_preview())),
+    );
+    assert!(f.session.borrow_mut().poll());
+    f.clock.set(Instant::now());
+    f.controller.tick(&f.ui, f.clock.get(), true);
+    panel.invoke_control(WatchAction::Pause, 0, 0);
+    let bytes = f.save(file.clone(), WatchFormat::Json, false);
+    let data: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(data["origin"], "diagnostic_session");
+    assert_eq!(data["series"][0]["samples"][0]["value"], 0.0);
+    assert_eq!(data["series"][0]["latest_status"], "observed");
+    assert!(data["series"][0]["last_read_latency_ns"].is_number());
+    assert_eq!(data["series"][1]["ecu"], "CAN 7E9");
+    assert_eq!(data["series"][1]["latest_status"], "missing");
+    assert_eq!(data["series"][1]["samples"], serde_json::json!([]));
+    assert_eq!(
+        data["series"][0]["last_read_age_ns"],
+        data["series"][1]["last_read_age_ns"]
+    );
+    for key in ["payload", "vin", "port", "request", "adapter", "path", "id"] {
+        assert!(!String::from_utf8_lossy(&bytes).contains(&format!("\"{key}\"")));
+    }
+    assert_eq!(f.worker.borrow().submitted_requests, 3);
+    panel.invoke_control(WatchAction::Filter, 2, 0);
+    assert!(!panel.get_chart_available());
+    panel.invoke_save(WatchFormat::Png, false);
+    assert!(!f.export.borrow().busy());
+    assert_eq!(f.ui.get_monitor_export_status(), ReportStatus::Expired);
+    let (entered, wait) = sync_channel(1);
+    let (release, receiver) = sync_channel(1);
+    let once = RefCell::new(Some((entered, receiver, file.clone())));
+    f.controller
+        .use_test_picker(&f.ui, Instant::now, move |_, format, simulated| {
+            assert!(!simulated);
+            assert_eq!(format, WatchFormat::Json);
+            let (entered, delay, path) = once.borrow_mut().take().unwrap();
+            move || {
+                entered.send(()).unwrap();
+                delay.recv_timeout(Duration::from_secs(10)).unwrap();
+                Some(path)
+            }
+        });
+    panel.invoke_save(WatchFormat::Json, false);
+    wait.recv_timeout(Duration::from_secs(10)).unwrap();
+    panel.invoke_save(WatchFormat::Json, false);
+    panel.invoke_control(WatchAction::Resume, 0, 0);
+    assert_eq!(panel.get_state(), WatchState::Paused);
+    assert_eq!(f.worker.borrow().submitted_requests, 3);
+    f.session.borrow_mut().disconnect().unwrap();
+    release.send(()).unwrap();
+    f.finish(ReportStatus::Expired);
+    assert!(!file.exists());
+    assert_eq!(f.worker.borrow().submitted_requests, 4);
+    fs::remove_dir(root).unwrap();
+}
+
+#[test]
+fn stop_preserves_data_but_cancel_wrong_extension_and_existing_file_never_claim_success() {
+    let f = Fixture::simulated(2);
+    let root = directory("picker");
+    let panel = f.ui.global::<WatchPanel>();
+    panel.invoke_control(WatchAction::Stop, 0, 0);
+    let file = root.join("readings.json");
+    fs::write(&file, b"retained").unwrap();
+    for (path, status) in [
+        (None, ReportStatus::Cancelled),
+        (Some(root.join("wrong.csv")), ReportStatus::Invalid),
+        (Some(file.clone()), ReportStatus::Occupied),
+    ] {
+        f.target(path);
+        panel.invoke_save(WatchFormat::Json, false);
+        f.finish(status);
+        assert!(!f.ui.get_monitor_export_message().is_empty());
+        assert_eq!(fs::read(&file).unwrap(), b"retained");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+    }
+    fs::remove_file(file).unwrap();
+    let bytes = f.save(root.join("again.json"), WatchFormat::Json, false);
+    assert!(bytes.windows(9).any(|s| s == b"simulated"));
+    apply_ui_language(&f.ui, UiLanguage::English).unwrap();
+    assert_eq!(
+        f.ui.get_monitor_export_message(),
+        "Monitor export saved and verified."
+    );
+    panel.invoke_control(WatchAction::Reset, 0, 0);
+    assert_eq!(f.ui.get_monitor_export_status(), ReportStatus::Idle);
+    fs::remove_dir(root).unwrap();
+}
+
+#[test]
+fn ending_and_restarting_the_demo_while_choosing_rejects_the_snapshot() {
+    let f = Fixture::simulated(2);
+    let root = directory("restart");
+    let file = root.join("series.csv");
+    let panel = f.ui.global::<WatchPanel>();
+    let (entered, wait) = sync_channel(1);
+    let (release, ready) = sync_channel(1);
+    let once = RefCell::new(Some((entered, ready, file.clone())));
+    let now = f.clock.get();
+    f.controller.use_test_picker(
+        &f.ui,
+        move || now,
+        move |_, _, simulated| {
+            assert!(simulated);
+            let (entered, ready, file) = once.borrow_mut().take().unwrap();
+            move || {
+                entered.send(()).unwrap();
+                ready.recv_timeout(Duration::from_secs(10)).unwrap();
+                Some(file)
+            }
+        },
+    );
+    panel.invoke_save(WatchFormat::Csv, false);
+    wait.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(f.demo.borrow_mut().start());
+    release.send(()).unwrap();
+    f.finish(ReportStatus::Expired);
+    assert!(!file.exists());
+    assert_eq!(panel.get_state(), WatchState::Idle);
+    assert_eq!(f.worker.borrow().submitted_requests, 0);
+    fs::remove_dir(root).unwrap();
+}
+
+#[test]
+fn keyboard_saves_filtered_data_from_the_paused_native_window() {
+    use slint::platform::{Key, WindowEvent};
+    let f = Fixture::simulated(18);
+    let ui = &f.ui;
+    let panel = ui.global::<WatchPanel>();
+    let root = directory("keyboard");
+    let file = root.join("keyboard.csv");
+    f.target(Some(file.clone()));
+    ui.set_monitor_open(false);
+    ui.window().set_size(slint::LogicalSize::new(960., 540.));
+    ui.show().unwrap();
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    ui.set_monitor_open(true);
+    f.controller.tick(ui, f.clock.get(), true);
+    panel.invoke_control(WatchAction::Filter, 2, 0);
+    let press = |text: SharedString| {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+        slint::platform::update_timers_and_animations();
+    };
+    slint::platform::update_timers_and_animations();
+    // Single read → Resume → Stop → Format → Current chart only.
+    for _ in 0..4 {
+        press(Key::Tab.into());
+    }
+    press(" ".into());
+    press(Key::Tab.into());
+    press(" ".into());
+    f.finish(ReportStatus::Saved);
+    let csv = fs::read_to_string(&file).unwrap();
+    assert!(csv.contains("\"chart\",108,\"PID 010D\",\"CAN 7E9\""));
+    assert!(!csv.contains("CAN 7E8"));
+    assert_eq!(f.worker.borrow().submitted_requests, 0);
+    ui.hide().unwrap();
+    fs::remove_file(file).unwrap();
+    fs::remove_dir(root).unwrap();
+}

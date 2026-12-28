@@ -295,6 +295,7 @@ pub struct DiagnosticSession {
     live_history: LiveHistory,
     recording: SessionRecording,
     report_owner: Option<std::sync::Arc<()>>,
+    monitor_export_owner: Option<std::sync::Arc<()>>,
     dtc_read: Option<DtcRead>,
     dtc_observed_at: Option<Instant>,
     dtc_failure_evidence: Option<DtcFailureEvidence>,
@@ -348,6 +349,7 @@ impl DiagnosticSession {
             live_history: LiveHistory::default(),
             recording: SessionRecording::default(),
             report_owner: None,
+            monitor_export_owner: None,
             dtc_read: None,
             dtc_observed_at: None,
             dtc_failure_evidence: None,
@@ -974,6 +976,7 @@ impl DiagnosticSession {
         phase: DiagnosticSessionPhase,
         notice: DiagnosticSessionNotice,
     ) -> Result<(), DiagnosticSessionError> {
+        self.monitor_export_owner = None;
         let Some(worker) = self.worker.as_mut() else {
             self.failure
                 .get_or_insert(DiagnosticSessionFailure::WorkerUnavailable);
@@ -1256,6 +1259,7 @@ impl DiagnosticSession {
     }
 
     fn clear_results(&mut self) {
+        self.monitor_export_owner = None;
         self.recording.finish(RecordingPhase::Interrupted);
         self.clear_capabilities();
         self.clear_read_results();
