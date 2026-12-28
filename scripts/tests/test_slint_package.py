@@ -1,7 +1,9 @@
 """Regression tests for the native installation fixtures."""
 import contextlib
+import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -24,6 +26,29 @@ def write_pe(path: Path, subsystem: int) -> None:
     struct.pack_into("<H", image, optional_offset, 0x20B)
     struct.pack_into("<H", image, optional_offset + 68, subsystem)
     path.write_bytes(image)
+
+
+def write_payload(directory: Path, files: dict[str, package.PackageFile]) -> None:
+    for name, item in files.items():
+        target = directory / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(item.source.read_bytes())
+
+
+def verified_window(command, **_options) -> subprocess.CompletedProcess:
+    return subprocess.CompletedProcess(
+        command, 0, package.PROFILE_VERIFIED + b"\n" + package.WINDOW_VERIFIED + b"\n", b"")
+
+
+def load_windows_installer():
+    """Load the CI script with the same package module that these tests patch."""
+    path = package.ROOT / "scripts/ci/slint_windows_install.py"
+    spec = importlib.util.spec_from_file_location("slint_windows_install", path)
+    module = importlib.util.module_from_spec(spec)
+    with patch.dict(sys.modules, {"slint_package": package}):
+        spec.loader.exec_module(module)
+    return module
+
 
 class PackageTests(unittest.TestCase):
     def setUp(self):
@@ -520,12 +545,6 @@ class PackageTests(unittest.TestCase):
             payloads[archive] = payload
             return archive
 
-        def write_payload(directory, payload):
-            for name, item in payload.items():
-                target = directory / name
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(item.source.read_bytes())
-
         def run(command, **options):
             if command[0] == "dpkg-deb":
                 write_payload(command[3] / package.PREFIX, payloads[command[2]])
@@ -533,8 +552,7 @@ class PackageTests(unittest.TestCase):
             if any(part.startswith("invalid-") for part in Path(options["cwd"]).parts):
                 return subprocess.CompletedProcess(
                     command, 1, b"", package.RUST_PROFILE_REJECTED + b"\n")
-            return subprocess.CompletedProcess(
-                command, 0, package.PROFILE_VERIFIED + b"\n" + package.WINDOW_VERIFIED + b"\n", b"")
+            return verified_window(command)
 
         class Manager:
             def __init__(self, work):
@@ -562,6 +580,51 @@ class PackageTests(unittest.TestCase):
               contextlib.redirect_stdout(io.StringIO())):
             package.check_debian(self.root.resolve(), files, baseline=None)
         return events
+
+    def test_msi_sequence_keeps_an_unmanaged_file_through_failed_and_valid_updates(self):
+        installer = load_windows_installer()
+        payloads = {}
+        events = []
+
+        def compile_msi(work, _wix, version, *, fail_upgrade=False):
+            archive = work / ("aborted.msi" if fail_upgrade else f"preview-{version}.msi")
+            payloads[archive] = {name: package.PackageFile.capture(work / "payload" / name)
+                                 for name in self.files}
+            return archive
+
+        def run_msi(work, archive, action):
+            events.append((action, archive.name))
+            installed = work / "MSI installation"
+            log = b"installed"
+            if action == "remove":
+                for name in self.files:
+                    (installed / name).unlink()
+            elif action == "admin":
+                write_payload(work / "Administrative image/App", payloads[archive])
+            elif archive.name == "aborted.msi":
+                log = b"OBDIUM_TEST_UPGRADE_ABORT"
+            else:
+                write_payload(installed, payloads[archive])
+            (work / f"{action}.log").write_bytes(log)
+            if log != b"installed":
+                raise subprocess.CalledProcessError(1, "powershell.exe")
+
+        work = self.root.resolve() / "msi"
+        work.mkdir()
+        profile = package.UpgradeProfile.create(work)
+        with (patch.object(installer, "compile_msi", compile_msi),
+              patch.object(installer, "run_msi", run_msi),
+              patch.object(package.subprocess, "run", verified_window),
+              patch.dict(os.environ, {"WIX": str(self.root)}),
+              contextlib.redirect_stdout(io.StringIO())):
+            installer.check_msi(work, self.files, profile, baseline=None)
+        self.assertEqual((work / "MSI installation/preserve.txt").read_bytes(), b"unmanaged")
+        self.assertEqual(events, [
+            ("install", "preview-0.1.0.msi"), ("remove", "preview-0.1.0.msi"),
+            ("install", "preview-0.0.9.msi"), ("install", "aborted.msi"),
+            ("install", "preview-0.1.0.msi"), ("remove", "preview-0.1.0.msi"),
+            ("admin", "preview-0.1.0.msi"),
+        ])
 
     def test_unmanaged_files_are_exact_and_cannot_replace_the_payload(self):
         installed = package.portable(self.root, self.files)
