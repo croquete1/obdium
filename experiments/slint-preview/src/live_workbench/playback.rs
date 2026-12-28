@@ -247,12 +247,13 @@ impl Controller {
             return;
         }
         if let Some(player) = &mut data.player {
-            let previous = player.view.cursor;
-            player
+            if action == WatchAction::CompareSources {
+                player.compare_sources(value);
+            } else if player
                 .view
-                .navigate(action, value, player.file.sources.len());
-            if action == WatchAction::Cursor && player.view.cursor != previous {
-                player.clock.pause((self.now)());
+                .navigate(action, value, player.file.sources.len())
+            {
+                player.clock.freeze_frame();
             }
             player.present(ui, self.units.get(), true);
         }

@@ -28,8 +28,15 @@ TEXT_PAIRS = (
     ("warning", "panel"),
     ("error", "surface"),
     ("error", "panel"),
+    ("warning", "plot"),
+    ("observed", "plot"),
+    ("error", "plot"),
 )
-GRAPHIC_PAIRS = (("chart-grid", "plot"),)
+GRAPHIC_PAIRS = (
+    ("chart-grid", "plot"),
+    ("chart-violet", "plot"),
+    ("chart-magenta", "plot"),
+)
 
 
 def theme_colors(source: str) -> dict[str, tuple[str, str]]:

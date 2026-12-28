@@ -44,14 +44,15 @@ class SlintVisualEvidenceTests(unittest.TestCase):
 
     def test_offline_monitor_covers_both_languages_themes_and_each_native_layout(self):
         actual = list(CAPTURE.monitor_cases())
-        self.assertEqual(len(actual), 20 * len(CAPTURE.SIZES))
+        self.assertEqual(len(actual), 32 * len(CAPTURE.SIZES))
         self.assertTrue(set(actual).isdisjoint(CAPTURE.cases()))
         self.assertEqual(set(actual), {
             (1, theme, language, width, height, "open" if width <= 1024 else "closed", 1.0, fixture)
             for theme in (1, 2)
             for language in ("en", "pt_PT")
             for width, height in CAPTURE.SIZES
-            for fixture in ("monitor-selection", "monitor-panels", "monitor-compare", "monitor-histogram", "monitor-export")
+            for fixture in ("monitor-selection", "monitor-panels", "monitor-compare", "monitor-histogram",
+                            "monitor-export", "monitor-detail", "monitor-distribution", "monitor-ecu")
         })
 
     def test_active_monitor_includes_pending_cancel_and_all_controls_in_view(self):
@@ -391,6 +392,18 @@ class SlintVisualEvidenceTests(unittest.TestCase):
                 stroke(482, y, 16, "166675")
             convert()
             self.assertTrue(target.is_file())
+
+    def test_a_sloping_amber_trace_cannot_pass_as_a_vertical_cursor(self):
+        width, height = 960, 540
+        pixels = bytearray(bytes.fromhex("ffffff") * width * height)
+        for y in range(330, 408):
+            start = (width * y + 500 + y) * 3
+            pixels[start:start + 6] = bytes.fromhex("87551d") * 2
+        for y in range(458, 467):
+            start = (width * y + 495) * 3
+            pixels[start:start + 36] = bytes.fromhex("166675") * 12
+        with self.assertRaisesRegex(ValueError, "missing monitor chart"):
+            CAPTURE.validate_monitor_viewport(pixels, width, height, 1)
 
     def test_wide_monitor_must_include_both_bottom_charts(self):
         width, height = 1440, 880

@@ -12,10 +12,30 @@ use std::time::{Duration, Instant};
 
 type Sample = Option<LiveHistorySample>;
 
-#[derive(Debug)]
-struct Stats {
+#[derive(Clone, Copy, Debug)]
+struct Scale {
     low: f64,
     high: f64,
+}
+
+impl Scale {
+    fn extend(&mut self, other: Self) {
+        self.low = self.low.min(other.low);
+        self.high = self.high.max(other.high);
+    }
+
+    fn step(self) -> f64 {
+        (self.high - self.low) / 6.
+    }
+
+    fn label(self, value: f64) -> String {
+        diagnostic_view::chart_label(value, self.step())
+    }
+}
+
+#[derive(Debug)]
+struct Stats {
+    measured: Scale,
     mean: f64,
     count: i32,
     bins: Vec<i32>,
@@ -49,8 +69,7 @@ fn statistics(points: &[Sample]) -> Option<Stats> {
         bins[index] += 1;
     }
     Some(Stats {
-        low,
-        high,
+        measured: Scale { low, high },
         mean: sum / f64::from(count),
         count,
         bins,
@@ -58,15 +77,7 @@ fn statistics(points: &[Sample]) -> Option<Stats> {
 }
 
 fn number(value: f64) -> String {
-    if value == 0.0 {
-        return "0".into();
-    }
-    // A small positive flow or a negative correction must never look like zero.
-    if value.abs() < 0.001 || value.abs() >= 1e7 {
-        return format!("{value:.3e}");
-    }
-    let text = format!("{value:.3}");
-    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+    diagnostic_view::chart_label(value, 0.)
 }
 
 fn seconds(value: Duration) -> String {
@@ -77,19 +88,19 @@ fn seconds(value: Duration) -> String {
     }
 }
 
-fn coordinates(p: &LiveHistorySample, stats: &Stats, start: Instant, span: Duration) -> (f64, f64) {
+fn coordinates(p: &LiveHistorySample, scale: Scale, start: Instant, span: Duration) -> (f64, f64) {
     let x = axis::horizontal(p.observed_at, start, span);
-    let y = if stats.high == stats.low {
+    let y = if scale.high == scale.low {
         50.0
     } else {
-        95.0 - 90.0 * ((f64::from(p.value) - stats.low) / (stats.high - stats.low))
+        95.0 - 90.0 * ((f64::from(p.value) - scale.low) / (scale.high - scale.low))
     };
     (x, y)
 }
 
 // One time axis across sources. There is deliberately no shared numerical
 // y axis for unrelated units. Isolated observations remain visible.
-fn overlay(samples: &[Sample], stats: &Stats, start: Instant, span: Duration) -> String {
+fn overlay(samples: &[Sample], scale: Scale, start: Instant, span: Duration) -> String {
     let mut path = String::new();
     let mut connected = false;
     for (index, point) in samples.iter().enumerate() {
@@ -97,7 +108,7 @@ fn overlay(samples: &[Sample], stats: &Stats, start: Instant, span: Duration) ->
             connected = false;
             continue;
         };
-        let (x, y) = coordinates(p, stats, start, span);
+        let (x, y) = coordinates(p, scale, start, span);
         if !path.is_empty() {
             path.push(' ');
         }
@@ -139,15 +150,25 @@ fn window(
     Some(values)
 }
 
+struct Projection {
+    bounds: Option<Bounds>,
+    vertical: Option<Scale>,
+    marker_slot: f64,
+}
+
 fn row<S>(
     lane: &Lane<S>,
     values: Option<&[Sample]>,
     view: &View,
     now: Instant,
-    bounds: Option<Bounds>,
     running: bool,
-    marker_slot: f64,
+    projection: Projection,
 ) -> WatchTrace {
+    let Projection {
+        bounds,
+        vertical,
+        marker_slot,
+    } = projection;
     let mut result = WatchTrace {
         code: format!("01{:02X}", lane.pid.number()).into(),
         interval: lane.period.duration().as_secs() as i32,
@@ -176,6 +197,8 @@ fn row<S>(
         result.status = ReadingState::Invalid;
         return result;
     };
+    let measured = stats.measured;
+    let vertical = vertical.unwrap_or(measured);
     let Some(first) = points.iter().flatten().next() else {
         return result;
     };
@@ -199,7 +222,7 @@ fn row<S>(
         ReadingState::Observed
     };
     if !matches!(result.status, ReadingState::Missing | ReadingState::Waiting) {
-        result.value = number(f64::from(last.value)).into();
+        result.value = measured.label(f64::from(last.value)).into();
         result.file_time = bounds
             .and_then(|scale| scale.file_time(last.observed_at))
             .unwrap_or_default();
@@ -212,9 +235,9 @@ fn row<S>(
     )
     .into();
     result.unit = last.unit.as_str().into();
-    result.minimum = number(stats.low).into();
-    result.maximum = number(stats.high).into();
-    result.mean = number(stats.mean).into();
+    result.minimum = measured.label(measured.low).into();
+    result.maximum = measured.label(measured.high).into();
+    result.mean = measured.label(stats.mean).into();
     let cursor = if view.mode == 1 {
         bounds.and_then(|scale| {
             let at = scale.selected?;
@@ -229,12 +252,13 @@ fn row<S>(
         points.iter().rev().nth(view.cursor).copied().flatten()
     };
     if let Some(point) = cursor {
-        result.cursor = number(f64::from(point.value)).into();
+        result.cursor = measured.label(f64::from(point.value)).into();
         result.cursor_file_time = bounds
             .and_then(|scale| scale.file_time(point.observed_at))
             .unwrap_or_default();
         if view.mode == 2 && view.cursor > 0 {
-            result.cursor_bin = 1 + bin_index(f64::from(point.value), stats.low, stats.high) as i32;
+            result.cursor_bin =
+                1 + bin_index(f64::from(point.value), measured.low, measured.high) as i32;
         }
         result.cursor_age = now
             .saturating_duration_since(point.observed_at)
@@ -242,7 +266,7 @@ fn row<S>(
             .to_string()
             .into();
         if let Some(scale) = bounds.filter(|scale| scale.selected.is_some()) {
-            result.cursor_y = coordinates(&point, &stats, scale.start, scale.duration).1 as f32;
+            result.cursor_y = coordinates(&point, vertical, scale.start, scale.duration).1 as f32;
         }
     }
     if view.mode == 1 {
@@ -253,14 +277,23 @@ fn row<S>(
             ..
         }) = bounds
         {
-            result.overlay = overlay(points, &stats, start, span).into();
+            result.overlay = overlay(points, vertical, start, span).into();
+            result.ticks = ModelRc::new(VecModel::from(
+                [
+                    vertical.high,
+                    (vertical.low + vertical.high) / 2.,
+                    vertical.low,
+                ]
+                .map(|v| slint::SharedString::from(vertical.label(v)))
+                .to_vec(),
+            ));
             // The numbered key sits on an actual observation. Spread labels
             // along the time axis without inventing a point inside a gap.
             let cursor_x = selected.map(|at| axis::horizontal(at, start, span));
             let mark = points
                 .iter()
                 .flatten()
-                .map(|p| coordinates(p, &stats, start, span))
+                .map(|p| coordinates(p, vertical, start, span))
                 // Reserve the cursor and the dot at the narrowest plot.
                 .filter(|(x, _)| cursor_x.is_none_or(|at| (at - x).abs() >= 4.5))
                 .min_by(|a, b| {
@@ -275,12 +308,12 @@ fn row<S>(
             }
         }
     } else if view.mode == 2 {
-        let width = (stats.high - stats.low) / stats.bins.len() as f64;
+        let width = (measured.high - measured.low) / stats.bins.len() as f64;
         if stats.bins.len() > 1 {
             result.bin_width = number(width).into();
         }
         let mut edges = (0..stats.bins.len())
-            .map(|i| slint::SharedString::from(number(stats.low + i as f64 * width)))
+            .map(|i| slint::SharedString::from(measured.label(measured.low + i as f64 * width)))
             .collect::<Vec<_>>();
         edges.push(result.maximum.clone());
         result.edges = ModelRc::new(VecModel::from(edges));
@@ -290,6 +323,7 @@ fn row<S>(
         diagnostic_view::chart_slots(points.iter().map(|p| p.map(|s| s.value)))
     {
         result.commands = plot.commands.into();
+        result.marks = crate::chart_markers::marks(&plot.heights, view.cursor);
         result.ticks = ModelRc::new(VecModel::from(
             plot.ticks.map(slint::SharedString::from).to_vec(),
         ));
@@ -340,6 +374,50 @@ pub(super) fn project(
     project_windows(lanes, windows, view, now, running, None)
 }
 
+// Only peers on the displayed page share a scale. Grouping by unit alone
+// would make unrelated percentages (load and throttle) affect each other.
+fn comparison_scales<S>(
+    lanes: &[Lane<S>],
+    windows: &[Option<Vec<Sample>>],
+    view: &View,
+) -> Vec<Option<Scale>> {
+    if view.mode != 1 || view.isolated != 0 {
+        return Vec::new();
+    }
+    let domains = lanes
+        .iter()
+        .zip(windows)
+        .map(|(lane, points)| {
+            let mut valid = points.as_ref()?.iter().flatten();
+            let first = valid.next()?;
+            let initial = f64::from(first.value);
+            let mut scale = Scale {
+                low: initial,
+                high: initial,
+            };
+            for sample in valid {
+                let value = f64::from(sample.value);
+                scale.low = scale.low.min(value);
+                scale.high = scale.high.max(value);
+            }
+            Some(((lane.pid, first.unit), scale))
+        })
+        .collect::<Vec<_>>();
+    // At most six domains. Do not copy or re-scan the histories per peer.
+    domains
+        .iter()
+        .map(|domain| {
+            let (key, mut scale) = (*domain)?;
+            for &(other, range) in domains.iter().flatten() {
+                if other == key {
+                    scale.extend(range);
+                }
+            }
+            Some(scale)
+        })
+        .collect()
+}
+
 // The file player supplies already displayed values on its own time base.
 // It cannot construct a live history, even for an imported MAP/MAF value.
 pub(super) fn project_windows<S>(
@@ -354,8 +432,10 @@ pub(super) fn project_windows<S>(
     // instant. Only accepted measurements contribute to the comparison.
     for (lane, window) in lanes.iter().zip(&mut windows) {
         if let Some(points) = window {
+            let unit = points.iter().flatten().next().map(|p| p.unit);
             if points.iter().flatten().any(|point| {
                 !point.value.is_finite()
+                    || Some(point.unit) != unit
                     || lane.at.is_none_or(|at| point.observed_at > at || at > now)
                     || epoch.is_some_and(|origin| point.observed_at < origin)
             }) {
@@ -364,6 +444,13 @@ pub(super) fn project_windows<S>(
         }
     }
     let axis = TimeAxis::new(&windows, view, epoch);
+    // An expanded trace may have fewer slots than the previous grid.
+    // Keep an in-range position and close an out-of-range inspection before
+    // building any labels or markers for the new viewport.
+    let mut visible = *view;
+    visible.update_limit(axis.steps);
+    let view = &visible;
+    let vertical = comparison_scales(lanes, &windows, view);
     let mut placed = Vec::<(f32, f32)>::new();
     let rows = lanes
         .iter()
@@ -375,8 +462,12 @@ pub(super) fn project_windows<S>(
             } else {
                 50.0
             };
-            let bounds = axis.bounds.filter(|_| view.displays(i));
-            let mut trace = row(lane, values.as_deref(), view, now, bounds, running, target);
+            let projection = Projection {
+                bounds: axis.bounds.filter(|_| view.displays(i)),
+                vertical: vertical.get(i).copied().flatten(),
+                marker_slot: target,
+            };
+            let mut trace = row(lane, values.as_deref(), view, now, running, projection);
             if trace.has_marker {
                 // Coincident single observations cannot carry two legible keys.
                 // Each remains individually selectable from the named legend.

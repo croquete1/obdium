@@ -9,7 +9,7 @@ use crate::{
 };
 use obdium::live_history::LiveHistorySample;
 use obdium::scalar::{Scalar, UnitPreferences};
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -47,14 +47,6 @@ fn label(ui: &PreviewWindow, source: Source) -> SharedString {
     match source {
         Source::Address(address) => presentation::source_text(ui, address),
         Source::Alias(n) => format!("ECU {n}").into(),
-    }
-}
-
-fn model(existing: ModelRc<SharedString>, names: Vec<SharedString>) -> ModelRc<SharedString> {
-    if existing.iter().eq(names.iter().cloned()) {
-        existing
-    } else {
-        ModelRc::new(VecModel::from(names))
     }
 }
 
@@ -104,6 +96,11 @@ impl Player {
             .collect()
     }
 
+    pub(super) fn compare_sources(&mut self, key: i32) {
+        let lanes = self.lanes(self.file.oldest - self.clock.position());
+        self.view.compare_sources(key, &lanes);
+    }
+
     fn window(
         &self,
         track: &Track,
@@ -148,6 +145,10 @@ impl Player {
     fn chart(&mut self, ui: &PreviewWindow, units: UnitPreferences) -> ChartData {
         let cutoff = self.file.oldest - self.clock.position();
         let mut lanes = self.lanes(cutoff);
+        let panel = ui.global::<PlaybackPanel>();
+        let previous = panel.get_plot();
+        let (layouts, layout) = presentation::layouts(ui, &lanes, &self.view, previous.layouts);
+        panel.set_layout_index(layout);
         let page = self.view.page_of(&mut lanes, &self.file.sources);
         let windows = page
             .iter()
@@ -160,15 +161,6 @@ impl Player {
                 self.window(track, lane.at, cutoff, units)
             })
             .collect::<Vec<_>>();
-        if self.view.mode != 1 {
-            let count = windows
-                .iter()
-                .flatten()
-                .map(Vec::len)
-                .max()
-                .unwrap_or_default();
-            self.view.update_limit(count.saturating_sub(1));
-        }
         let Some(now) = self.instant(cutoff) else {
             return ChartData::default();
         };
@@ -199,22 +191,21 @@ impl Player {
             row.title = localized_live_pid_name(ui, lane.pid);
             row.source = label(ui, lane.source);
         }
-        if self.view.mode == 1 {
-            self.view.update_limit(axis.steps);
-        }
-        let previous = ui.global::<PlaybackPanel>().get_plot();
+        self.view.update_limit(axis.steps);
         let sources = std::iter::once(ui.global::<WatchPanel>().get_all_sources())
             .chain(self.file.sources.iter().map(|&id| label(ui, id)))
             .collect();
         let legend = if self.view.mode == 1 {
-            model(previous.legend, presentation::line_names(ui, &rows))
+            presentation::model(previous.legend, presentation::line_names(ui, &rows))
         } else {
             ModelRc::default()
         };
         ChartData {
+            common_ticks: presentation::common_ticks(&rows),
+            layouts,
             traces: ModelRc::new(VecModel::from(rows)),
             legend,
-            sources: model(previous.sources, sources),
+            sources: presentation::model(previous.sources, sources),
             time_ticks: axis.ticks,
             cursor_time: axis.cursor_time,
             cursor_x: axis.cursor_x,

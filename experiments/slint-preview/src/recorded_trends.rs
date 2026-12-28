@@ -201,6 +201,7 @@ impl Stream {
             latest_entry: self.steps.get(last_index)?.entry.to_string().into(),
             unit: unit.as_str().into(),
             commands: plot.commands.into(),
+            marks: crate::chart_markers::marks(&plot.heights, 0),
             tick_top: tick_top.into(),
             tick_middle: tick_middle.into(),
             tick_bottom: tick_bottom.into(),

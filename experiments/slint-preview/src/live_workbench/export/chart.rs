@@ -56,6 +56,7 @@ pub(super) fn encode(input: &Snapshot, options: ChartOptions) -> Option<Vec<u8>>
     let index = options.language.index();
     panel.on_number(move |text| localize_measurement(text, index));
     panel.set_synthetic(input.simulated);
+    panel.set_common_ticks(super::super::presentation::common_ticks(&rows));
     panel.set_traces(ModelRc::new(VecModel::from(rows)));
     panel.set_mode(input.view.mode);
     panel.set_span(span.span.into());
@@ -73,10 +74,12 @@ pub(super) fn encode(input: &Snapshot, options: ChartOptions) -> Option<Vec<u8>>
     );
     let height = if input.view.mode == 1 {
         570 + count as u32 * 28
-    } else if count > 2 {
-        714
-    } else {
+    } else if count == 2 {
         454
+    } else {
+        // A single series can use the entire sheet without compressing
+        // the vertical differences into one half-height row.
+        714
     };
     sheet.window().set_size(PhysicalSize::new(WIDTH, height));
     sheet.show().ok()?;

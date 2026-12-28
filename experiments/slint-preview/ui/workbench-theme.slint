@@ -146,16 +146,39 @@ export component WorkbenchShortcutScope inherits FocusScope {
     }
 }
 
-// Geometry and paths are unchanged; values still come from the Rust model.
+// The heights and indices refer to the same bounded window as the path.
+// A missing position has no value and is never drawn as a point on the axis.
+export struct ChartMarks {
+    positions: int,
+    missing: [int],
+    latest-index: int,
+    latest-y: float,
+    cursor-present: bool,
+    cursor-y: float,
+}
+
 export component WorkbenchChart inherits Rectangle {
     in property <bool> compact: false;
     in property <string> commands;
     in property <string> tick-top;
-    in property <int> positions;
+    in property <ChartMarks> marks;
     in property <int> cursor;
     in property <string> tick-middle;
     in property <string> tick-bottom;
-    // Labels and paths share the same 8px vertical inset and normalized y coordinates.
+    in property <brush> ink: WorkbenchTheme.accent;
+    in property <bool> interactive;
+    callback inspect(int);
+    private property <length> graph-height: max(1px, root.height - 36px);
+    private property <length> graph-width: max(1px, root.width - root.tick-gutter - 8px);
+    private property <int> positions: root.marks.positions;
+    private property <bool> inspecting: root.cursor > 0 && root.cursor < root.positions;
+    private property <int> intervals: root.positions >= 9 && root.graph-width >= 290px ? 4
+        : root.positions >= 3 && root.graph-width >= 156px ? 2 : min(1, max(0, root.positions - 1));
+    // Chart slots are indexed by observation order, never by elapsed time.
+    pure function position-x(slot: int) -> length {
+        return root.tick-gutter + root.graph-width * (root.positions <= 1 ? 0.5
+            : 0.02 + 0.96 * slot / max(1, root.positions - 1));
+    }
     private property <length> tick-gutter: max(64px, max(top-label.preferred-width, max(middle-label.preferred-width, bottom-label.preferred-width)) + 12px);
     min-width: root.tick-gutter + 80px;
     width: 100%;
@@ -170,7 +193,7 @@ export component WorkbenchChart inherits Rectangle {
         color: WorkbenchTheme.foreground;
         font-size: 12px;
         x: 4px;
-        y: 8px + (parent.height - 16px) * 0.25 - self.height / 2;
+        y: 8px + root.graph-height * 0.0818 - self.height / 2;
         width: root.tick-gutter - 12px;
         height: 24px;
         horizontal-alignment: right;
@@ -181,7 +204,7 @@ export component WorkbenchChart inherits Rectangle {
         color: WorkbenchTheme.foreground;
         font-size: 12px;
         x: 4px;
-        y: 8px + (parent.height - 16px) * 0.5 - self.height / 2;
+        y: 8px + root.graph-height * 0.5 - self.height / 2;
         width: root.tick-gutter - 12px;
         height: 24px;
         horizontal-alignment: right;
@@ -192,22 +215,55 @@ export component WorkbenchChart inherits Rectangle {
         color: WorkbenchTheme.foreground;
         font-size: 12px;
         x: 4px;
-        y: 8px + (parent.height - 16px) * 0.75 - self.height / 2;
+        y: 8px + root.graph-height * 0.9182 - self.height / 2;
         width: root.tick-gutter - 12px;
         height: 24px;
         horizontal-alignment: right;
         vertical-alignment: center;
     }
+    for i in root.positions > 0 ? root.intervals + 1 : 0 : Rectangle {
+        private property <int> slot: round((root.positions - 1) * i / max(1, root.intervals));
+        x: root.position-x(self.slot);
+        y: 8px;
+        width: 1px;
+        height: root.graph-height;
+        background: WorkbenchTheme.border;
+        Text {
+            text: "#" + (parent.slot + 1);
+            x: min(-self.width / 2, root.width - parent.x - self.width - 3px);
+            y: parent.height + 2px;
+            width: self.preferred-width;
+            font-size: 12px;
+            color: WorkbenchTheme.foreground;
+        }
+    }
+    for index in root.marks.missing : Rectangle {
+        width: clamp(root.graph-width * 0.96 / max(1, root.positions - 1), 2px, 16px);
+        x: root.position-x(index) - self.width / 2;
+        y: 8px;
+        height: root.graph-height;
+        Rectangle {
+            background: WorkbenchTheme.warning;
+            opacity: 0.13;
+        }
+        Rectangle {
+            width: min(8px, parent.width);
+            height: 3px;
+            x: (parent.width - self.width) / 2;
+            y: parent.height - self.height;
+            background: WorkbenchTheme.warning;
+        }
+    }
     Path {
         x: root.tick-gutter;
         y: 8px;
         width: parent.width - root.tick-gutter - 8px;
-        height: parent.height - 16px;
+        height: root.graph-height;
         fit: fill;
         viewbox-width: 100;
         viewbox-height: 100;
         clip: true;
-        commands: "M 0 25 L 100 25 M 0 50 L 100 50 M 0 75 L 100 75";
+        commands: "M 0 8.18 L 100 8.18 M 0 50 L 100 50 M 0 91.82 L 100 91.82";
         stroke: WorkbenchTheme.chart-grid;
         stroke-width: 1px;
         fill: transparent;
@@ -216,24 +272,59 @@ export component WorkbenchChart inherits Rectangle {
         x: root.tick-gutter;
         y: 8px;
         width: parent.width - root.tick-gutter - 8px;
-        height: parent.height - 16px;
+        height: root.graph-height;
         fit: fill;
         viewbox-width: 100;
         viewbox-height: 100;
         clip: true;
         commands: root.commands;
-        stroke: WorkbenchTheme.accent;
-        stroke-width: 2px;
+        stroke: root.ink;
+        stroke-width: 2.4px;
         stroke-line-cap: round;
         stroke-line-join: round;
         fill: transparent;
     }
-    if root.cursor > 0 && root.cursor < root.positions : Rectangle {
+    if root.positions > 0 : Rectangle {
+        width: 9px;
+        height: 9px;
+        x: root.position-x(root.marks.latest-index) - self.width / 2;
+        y: 8px + root.graph-height * root.marks.latest-y / 100 - self.height / 2;
+        border-radius: 5px;
+        border-width: 2px;
+        border-color: WorkbenchTheme.plot;
+        background: root.ink;
+    }
+    if root.inspecting : Rectangle {
         width: 2px;
-        height: parent.height - 16px;
-        x: root.tick-gutter + (parent.width - root.tick-gutter - 8px)
-            * (0.98 - 0.96 * root.cursor / max(1, root.positions - 1)) - 1px;
+        height: root.graph-height;
+        x: root.position-x(root.positions - root.cursor - 1) - 1px;
         y: 8px;
         background: WorkbenchTheme.warning;
+        if root.marks.cursor-present : Rectangle {
+            width: 12px;
+            height: 12px;
+            border-radius: 6px;
+            border-width: 3px;
+            border-color: WorkbenchTheme.warning;
+            background: WorkbenchTheme.plot;
+            x: (parent.width - self.width) / 2;
+            y: root.graph-height * root.marks.cursor-y / 100 - self.height / 2;
+            Rectangle {
+                width: 4px;
+                height: 4px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                background: WorkbenchTheme.warning;
+                border-radius: 2px;
+            }
+        }
+    }
+    if root.interactive && root.positions > 1 : TouchArea {
+        x: root.tick-gutter;
+        width: root.graph-width;
+        mouse-cursor: crosshair;
+        clicked => {
+            root.inspect(round(clamp((0.98 - self.mouse-x / self.width) / 0.96, 0, 1) * (root.positions - 1)));
+        }
     }
 }

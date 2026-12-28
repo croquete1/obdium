@@ -323,3 +323,141 @@ fn closing_the_sidebars_keeps_the_last_live_key_and_the_gap_below_the_plot() {
     assert_eq!(f.worker.borrow().submitted_requests, 0);
     ui.hide().unwrap();
 }
+
+// Find the two horizontal chart borders before interacting with the
+// native TouchArea. Do not rely on a fixed font or toolbar height.
+#[test]
+fn the_expanded_panel_inspects_a_gap_and_a_real_zero_at_the_rendered_positions() {
+    use slint::platform::WindowEvent;
+    let f = Fixture::simulated(29);
+    let ui = &f.ui;
+    ui.invoke_prepare_visual_evidence(1, 1, false, false, false);
+    ui.set_monitor_open(true);
+    ui.window().set_size(slint::LogicalSize::new(1440., 880.));
+    ui.show().unwrap();
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let panel = ui.global::<WatchPanel>();
+    panel.invoke_control(WatchAction::Detail, 3, 0);
+    slint::platform::update_timers_and_animations();
+    let snapshot = ui.window().take_snapshot().unwrap();
+    let width = snapshot.width() as usize;
+    let rows = snapshot
+        .as_bytes()
+        .chunks_exact(width * 4)
+        .enumerate()
+        .filter_map(|(y, row)| {
+            let row = row.as_chunks::<4>().0;
+            let grid = [0x82, 0x93, 0x9b, 0xff];
+            let count = row.iter().filter(|p| **p == grid).count();
+            (count > width * 3 / 4).then(|| {
+                (
+                    y,
+                    row.iter().position(|p| *p == grid).unwrap(),
+                    row.iter().rposition(|p| *p == grid).unwrap(),
+                )
+            })
+        })
+        .collect::<Vec<_>>();
+    let &(top, left, right) = rows.first().expect("visible plot");
+    let bottom = rows.last().unwrap().0;
+    assert!(bottom - top > 210);
+    let click = |index: f32| {
+        let plot = left as f32 + 64.;
+        let fraction = 0.02 + 0.96 * index / 28.;
+        click_at(
+            ui,
+            plot + (right as f32 - 8. - plot) * fraction,
+            ((top + bottom) / 2) as f32,
+        );
+    };
+    let third = || panel.get_traces().row_data(2).unwrap();
+    click(6.);
+    assert_eq!(panel.get_cursor(), 22);
+    assert_eq!(panel.invoke_inspected(third()), "Sem amostra");
+    assert!(!third().marks.cursor_present);
+    click(0.);
+    assert_eq!(panel.get_cursor(), 28);
+    assert_eq!(panel.invoke_inspected(third()), "0 km/h");
+    assert!(third().marks.cursor_present);
+    click(28.);
+    assert_eq!(panel.get_cursor(), 0);
+    assert_eq!(third().value, "29");
+    assert_eq!(panel.get_state(), WatchState::Paused);
+    assert_eq!(f.worker.borrow().submitted_requests, 0);
+    ui.hide().unwrap();
+}
+
+#[test]
+fn comparing_sources_matches_the_pid_before_paging_and_preserves_a_missing_reply() {
+    let f = Fixture::simulated(29);
+    let panel = f.ui.global::<WatchPanel>();
+    let root = directory("peers");
+    let names = || {
+        panel
+            .get_layouts()
+            .names
+            .iter()
+            .map(|name| name.to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names().last().unwrap(), "010D por ECU");
+    assert_eq!(panel.get_layouts().pids.iter().collect::<Vec<_>>(), [13]);
+    panel.invoke_control(WatchAction::Next, 0, 0);
+    assert_eq!(panel.get_page(), 1);
+    panel.invoke_control(WatchAction::CompareSources, 13, 0);
+    assert_eq!(panel.get_page(), 0);
+    assert_eq!(panel.get_layout_index(), 3);
+    assert_eq!(panel.get_mode(), 1);
+    assert_eq!(panel.get_traces().row_count(), 2);
+    assert_eq!(
+        panel
+            .get_common_ticks()
+            .iter()
+            .map(|label| label.to_string())
+            .collect::<Vec<_>>(),
+        ["60", "30", "0"]
+    );
+    panel.invoke_control(WatchAction::Cursor, 1, 0);
+    panel.invoke_control(WatchAction::CursorAt, 23, 0);
+    let reading = |i| panel.invoke_inspected(panel.get_traces().row_data(i).unwrap());
+    assert_eq!(reading(0), "54 km/h");
+    assert_eq!(reading(1), "Sem amostra");
+    for invalid in [i32::MIN, -1, 0, 0x0c, 0x010d, i32::MAX] {
+        panel.invoke_control(WatchAction::CompareSources, invalid, 0);
+        assert_eq!(panel.get_layout_index(), 3);
+        assert_eq!(panel.get_cursor_time(), "12");
+    }
+    let bytes = f.save(root.join("paired.json"), WatchFormat::Json, true);
+    let report: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let rows = report["series"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["pid"], "010D");
+    assert_eq!(rows[0]["ecu"], "CAN 7E8");
+    assert_eq!(rows[1]["pid"], "010D");
+    assert_eq!(rows[1]["ecu"], "CAN 7E9");
+    assert_eq!(rows[1]["samples"].as_array().unwrap().len(), 27);
+    let bytes = f.save(root.join("paired.png"), WatchFormat::Png, false);
+    let (width, pixels) = decoded_plot(&bytes);
+    assert_eq!(pixels.len(), width * 626 * 4);
+    let pixels = pixels.as_chunks::<4>().0;
+    for color in [[0x16, 0x66, 0x75, 0xff], [0x87, 0x55, 0x1d, 0xff]] {
+        assert!(pixels.iter().filter(|p| **p == color).count() > 300);
+    }
+    assert!(!pixels.contains(&[0x24, 0x61, 0x3d, 0xff]));
+    panel.invoke_control(WatchAction::Isolate, 2, 0);
+    let bytes = f.save(root.join("source.json"), WatchFormat::Json, true);
+    let report: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(report["series"].as_array().unwrap().len(), 1);
+    assert_eq!(report["series"][0]["ecu"], "CAN 7E9");
+    let bytes = f.save(root.join("all.json"), WatchFormat::Json, false);
+    let report: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(report["series"].as_array().unwrap().len() > 2);
+    panel.invoke_control(WatchAction::Mode, 1, 0);
+    assert_eq!(panel.get_layout_index(), 1);
+    assert_eq!(panel.get_traces().row_count(), 6);
+    assert_eq!(panel.get_isolated(), 0);
+    assert_eq!(panel.get_common_ticks().row_count(), 0);
+    assert_eq!(f.worker.borrow().submitted_requests, 0);
+    fs::remove_dir(root).unwrap();
+}

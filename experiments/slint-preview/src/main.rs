@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod catalogue_space;
+mod chart_markers;
 mod choice;
 mod console;
 mod custom_pid_monitor;
@@ -2897,6 +2898,7 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         age_seconds: "8".into(),
         age_singular: false,
         commands: "M 2 50 L 98 50".into(),
+        marks: ChartMarks::default(),
         tick_top: "49.7".into(),
         tick_middle: "31.1".into(),
         tick_bottom: "12.5".into(),
@@ -2931,6 +2933,7 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         age_seconds: "8".into(),
         age_singular: false,
         commands: "M 1 1 L 2 2".into(),
+        marks: ChartMarks::default(),
         tick_top: "62.2".into(),
         tick_middle: "31.1".into(),
         tick_bottom: "0.0".into(),
@@ -2961,6 +2964,7 @@ fn verify_bundled_live_translations(ui: &PreviewWindow) -> Result<(), io::Error>
         age_seconds: "1".into(),
         age_singular: true,
         commands: "M 50 50".into(),
+        marks: ChartMarks::default(),
         tick_top: "0.0543".into(),
         tick_middle: "0.0000".into(),
         tick_bottom: "-0.0543".into(),

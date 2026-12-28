@@ -134,7 +134,7 @@ fn recorded_values_keep_their_own_position_when_the_playhead_moves() {
     );
     assert_eq!(
         watch.invoke_cursor_caption(row(0), false),
-        "Cursor · 1340.25 RPM · 6 s"
+        "Cursor · 1340.25 RPM · 6 s ago"
     );
     panel.invoke_navigate(WatchAction::Mode, 2);
     panel.invoke_navigate(WatchAction::Filter, 2);

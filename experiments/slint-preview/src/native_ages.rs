@@ -165,6 +165,7 @@ pub(super) fn trends(series: Vec<LiveChartSeries>) -> ModelRc<LiveTrend> {
                 age_seconds: series.age_seconds.into(),
                 age_singular: series.age_singular,
                 commands: series.commands.into(),
+                marks: crate::chart_markers::marks(&series.heights, 0),
                 tick_top: tick_top.into(),
                 tick_middle: tick_middle.into(),
                 tick_bottom: tick_bottom.into(),

@@ -86,6 +86,60 @@ pub(super) fn configure_numbers(ui: &PreviewWindow) {
     });
 }
 
+pub(super) fn model<T: Clone + PartialEq + 'static>(
+    existing: ModelRc<T>,
+    values: Vec<T>,
+) -> ModelRc<T> {
+    if existing.iter().eq(values.iter().cloned()) {
+        existing
+    } else {
+        ModelRc::new(VecModel::from(values))
+    }
+}
+
+pub(super) fn layouts<S: Copy + PartialEq>(
+    ui: &PreviewWindow,
+    lanes: &[super::Lane<S>],
+    view: &super::View,
+    previous: crate::ChartLayouts,
+) -> (crate::ChartLayouts, i32) {
+    let panel = ui.global::<WatchPanel>();
+    let mut names = panel.get_base_layouts().iter().collect::<Vec<_>>();
+    let mut pids = Vec::new();
+    let mut selected = view.mode;
+    for pid in super::shared_pids(lanes) {
+        if view.compare_pid == Some(pid) {
+            selected = names.len() as i32;
+        }
+        let code = format!("01{:02X}", pid.number());
+        names.push(panel.invoke_ecu_comparison(code.into()));
+        pids.push(i32::from(pid.number()));
+    }
+    (
+        crate::ChartLayouts {
+            names: model(previous.names, names),
+            pids: model(previous.pids, pids),
+        },
+        selected,
+    )
+}
+
+// A shared scale is meaningful only when all visible measurements have
+// the same PID and unit. Missing observations never supply axis extrema.
+pub(super) fn common_ticks(rows: &[crate::WatchTrace]) -> ModelRc<SharedString> {
+    let mut valid = rows
+        .iter()
+        .filter(|row| row.ticks.row_count() == 3 && !row.overlay.is_empty());
+    let Some(first) = valid.next() else {
+        return ModelRc::default();
+    };
+    if valid.all(|row| row.code == first.code && row.unit == first.unit) {
+        first.ticks.clone()
+    } else {
+        ModelRc::default()
+    }
+}
+
 pub(super) fn line_names(ui: &PreviewWindow, rows: &[crate::WatchTrace]) -> Vec<SharedString> {
     std::iter::once(ui.global::<WatchPanel>().get_all_lines())
         .chain(
@@ -117,6 +171,9 @@ impl Board {
             panel.set_chart_available(false);
             panel.set_traces(ModelRc::default());
             panel.set_sources(ModelRc::default());
+            panel.set_layouts(crate::ChartLayouts::default());
+            panel.set_layout_index(0);
+            panel.set_common_ticks(ModelRc::default());
             panel.set_legend(ModelRc::default());
             panel.set_isolated(0);
             panel.set_cursor(0);
@@ -147,6 +204,9 @@ impl Board {
         if !panel.get_sources().iter().eq(names.iter().cloned()) {
             panel.set_sources(ModelRc::new(VecModel::from(names)));
         }
+        let (options, selected_layout) = layouts(ui, &lanes, &self.view, panel.get_layouts());
+        panel.set_layouts(options);
+        panel.set_layout_index(selected_layout);
         let page = self.view.page_of(&mut lanes, &self.sources);
         let (mut rows, span) = plot::project(
             page,
@@ -160,16 +220,8 @@ impl Board {
             row.title = localized_live_pid_name(ui, lane.pid);
             row.source = source_text(ui, lane.source);
         }
-        let positions = rows
-            .iter()
-            .map(|r| r.count + r.gaps)
-            .max()
-            .unwrap_or_default();
-        self.view.update_limit(if self.view.mode == 1 {
-            span.steps
-        } else {
-            (positions - 1).max(0) as usize
-        });
+        panel.set_common_ticks(common_ticks(&rows));
+        self.view.update_limit(span.steps);
         panel.set_max_cursor(self.view.max_cursor as i32);
         if self.view.mode == 1 {
             let names = line_names(ui, &rows);

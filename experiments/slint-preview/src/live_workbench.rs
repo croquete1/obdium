@@ -71,6 +71,7 @@ struct Lane<S = EcuSource> {
 #[derive(Clone, Copy)]
 struct View {
     filter: usize,
+    compare_pid: Option<LivePid>,
     page: usize,
     pages: usize,
     page_len: usize,
@@ -85,6 +86,7 @@ impl Default for View {
     fn default() -> Self {
         Self {
             filter: 0,
+            compare_pid: None,
             page: 0,
             pages: 1,
             page_len: 0,
@@ -103,7 +105,7 @@ impl View {
     }
 
     fn displays(&self, index: usize) -> bool {
-        self.mode != 1 || self.isolated == 0 || self.isolated == index + 1
+        self.isolated == 0 || self.isolated == index + 1
     }
 
     fn per_page(&self) -> usize {
@@ -119,7 +121,9 @@ impl View {
         lanes: &'a mut Vec<Lane<S>>,
         sources: &[S],
     ) -> &'a [Lane<S>] {
-        if let Some(id) = self.filter.checked_sub(1).and_then(|i| sources.get(i)) {
+        if let Some(pid) = self.compare_pid {
+            lanes.retain(|l| l.pid == pid);
+        } else if let Some(id) = self.filter.checked_sub(1).and_then(|i| sources.get(i)) {
             lanes.retain(|l| l.source == *id);
         }
         let count = self.per_page();
@@ -140,32 +144,61 @@ impl View {
         self.cursor = 0;
     }
 
+    fn compare_sources<S: Copy + PartialEq>(&mut self, key: i32, lanes: &[Lane<S>]) {
+        let Some(pid) = shared_pids(lanes)
+            .into_iter()
+            .find(|p| i32::from(p.number()) == key)
+        else {
+            return;
+        };
+        if self.compare_pid != Some(pid) {
+            self.compare_pid = Some(pid);
+            self.mode = 1;
+            self.filter = 0;
+            self.select_page(0);
+        }
+    }
+
     fn update_limit(&mut self, limit: usize) {
         self.max_cursor = limit;
         if self.cursor > limit {
             // A missing instant must never silently become another timestamp.
-            self.cursor = if self.mode == 1 { 0 } else { limit };
+            self.cursor = 0;
         }
     }
 
-    fn navigate(&mut self, action: WatchAction, value: i32, sources: usize) {
+    // Returns true only for an accepted inspection of the current data.
+    // The owner pauses that source, even on a click on the newest sample.
+    fn navigate(&mut self, action: WatchAction, value: i32, sources: usize) -> bool {
         use WatchAction::*;
+        let previous = self.cursor;
         // Reset dependent selections only after validating the requested
         // change against the last projected page, including a partial page.
         match action {
-            Isolate
-                if self.mode == 1
+            Isolate | Detail
+                if ((action == Isolate && self.mode == 1)
+                    || (action == Detail && self.mode != 1))
                     && (0..=self.page_len as i32).contains(&value)
                     && self.isolated != value as usize =>
             {
                 self.isolated = value as usize;
-                self.cursor = 0;
+                // Only an overlay changes the time base when it is isolated.
+                if action == Isolate {
+                    self.cursor = 0;
+                }
             }
-            Filter if (0..=sources as i32).contains(&value) && self.filter != value as usize => {
+            Filter
+                if (0..=sources as i32).contains(&value)
+                    && (self.filter != value as usize || self.compare_pid.is_some()) =>
+            {
+                self.compare_pid = None;
                 self.filter = value as usize;
                 self.select_page(0);
             }
-            Mode if (0..=2).contains(&value) && self.mode != value => {
+            Mode if (0..=2).contains(&value)
+                && (self.mode != value || self.compare_pid.is_some()) =>
+            {
+                self.compare_pid = None;
                 self.mode = value;
                 self.select_page(0);
             }
@@ -184,6 +217,16 @@ impl View {
             {
                 self.cursor = value as usize;
             }
+            // A panel uses a zero-based offset from the latest position.
+            // It must not be interpreted as a comparison timestamp.
+            SampleAt
+                if self.mode == 0
+                    && self.max_cursor > 0
+                    && (0..=self.max_cursor as i32).contains(&value) =>
+            {
+                self.cursor = value as usize;
+                return true;
+            }
             Cursor if self.mode == 1 && value == 0 => self.cursor = 0,
             Cursor if value == 1 => self.cursor = (self.cursor + 1).min(self.max_cursor),
             Cursor if value == -1 && self.cursor > usize::from(self.mode == 1) => self.cursor -= 1,
@@ -191,7 +234,25 @@ impl View {
             Next if self.page + 1 < self.pages => self.select_page(self.page + 1),
             _ => {}
         }
+        action == Cursor && self.cursor != previous
     }
+}
+
+// Build the view choices from the complete session topology. A delayed or
+// missing sample must not remove a source or reorder the available choices.
+fn shared_pids<S: Copy + PartialEq>(lanes: &[Lane<S>]) -> Vec<LivePid> {
+    let mut groups = Vec::<(LivePid, S, bool)>::new();
+    for lane in lanes {
+        if let Some((_, first, shared)) = groups.iter_mut().find(|(pid, _, _)| *pid == lane.pid) {
+            *shared |= lane.source != *first;
+        } else {
+            groups.push((lane.pid, lane.source, false));
+        }
+    }
+    groups
+        .into_iter()
+        .filter_map(|(pid, _, shared)| shared.then_some(pid))
+        .collect()
 }
 
 enum Run {
@@ -412,19 +473,18 @@ impl Board {
                     match action {
                         Pause => run.pause(),
                         Resume if !self.access.busy => {
-                            if self.view.mode == 1 {
-                                self.view.cursor = 0;
-                            }
+                            self.view.cursor = 0;
                             run.resume();
                         }
-                        Cursor if self.view.mode == 1 && key == 1 && self.view.max_cursor > 0 => {
-                            if run.state() == MonitorState::Running {
+                        Stop => run.stop(),
+                        CompareSources => self.view.compare_sources(key, &run.data().0),
+                        _ => {
+                            if self.view.navigate(action, key, self.sources.len())
+                                && run.state() == MonitorState::Running
+                            {
                                 run.pause();
                             }
-                            self.view.navigate(action, key, self.sources.len());
                         }
-                        Stop => run.stop(),
-                        _ => self.view.navigate(action, key, self.sources.len()),
                     }
                 }
             }
@@ -602,9 +662,12 @@ pub(super) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
     let session = fixture.starts_with("monitor-session-");
     let selection = matches!(fixture, "monitor-selection" | "monitor-session-selection");
     let pending = fixture == "monitor-session-pending";
-    let inspecting = matches!(fixture, "monitor-cursor" | "monitor-session-cursor");
+    let paired = fixture == "monitor-ecu";
+    let inspecting = paired || matches!(fixture, "monitor-cursor" | "monitor-session-cursor");
+    let detail = matches!(fixture, "monitor-detail" | "monitor-distribution");
     let compare = inspecting || matches!(fixture, "monitor-compare" | "monitor-session-compare");
-    let export = inspecting || matches!(fixture, "monitor-export" | "monitor-session-export");
+    let export =
+        detail || inspecting || matches!(fixture, "monitor-export" | "monitor-session-export");
     ui.set_demo_active(!session);
     ui.set_monitor_open(true);
     if session {
@@ -656,33 +719,77 @@ pub(super) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
         demo.state = MonitorState::Paused;
     }
     board.install(Run::Demo(demo));
+    if paired {
+        let run = board
+            .run
+            .as_ref()
+            .ok_or_else(|| std::io::Error::other("Missing ECU comparison"))?;
+        board.view.compare_sources(0x0d, &run.data().0);
+    }
     board.view.mode = match fixture {
         _ if compare => 1,
-        "monitor-histogram" => 2,
+        "monitor-histogram" | "monitor-distribution" => 2,
         _ => 0,
     };
-    board.view.cursor = if board.view.mode == 1 { 0 } else { 3 };
+    board.view.cursor = if board.view.mode == 1 || detail { 0 } else { 3 };
     board.present(ui, Default::default(), now);
     let panel = ui.global::<WatchPanel>();
+    if detail {
+        let hist = board.view.mode == 2;
+        let source = if hist { 1 } else { 3 };
+        board
+            .view
+            .navigate(WatchAction::Detail, source, board.sources.len());
+        if hist {
+            board
+                .view
+                .navigate(WatchAction::Cursor, 1, board.sources.len());
+        } else {
+            board
+                .view
+                .navigate(WatchAction::SampleAt, 22, board.sources.len());
+        }
+        board.present(ui, Default::default(), now);
+        if panel.get_isolated() != source
+            || panel
+                .get_traces()
+                .row_data((source - 1) as usize)
+                .is_none_or(|r| {
+                    if hist {
+                        r.cursor_bin == 0 || r.bins.row_count() != 6
+                    } else {
+                        !r.cursor.is_empty()
+                            || r.marks.cursor_present
+                            || r.marks.missing.row_count() != 2
+                    }
+                })
+        {
+            return Err(std::io::Error::other("Unexpected detail selection"));
+        }
+    }
     if inspecting {
         board
             .view
             .navigate(WatchAction::Cursor, 1, board.sources.len());
         // At 12 s there is no 7E9 reply. At 42 s both speeds are known.
+        let both = session || paired;
         board.view.navigate(
             WatchAction::CursorAt,
-            if session { 8 } else { 23 },
+            if both { 8 } else { 23 },
             board.sources.len(),
         );
         board.present(ui, Default::default(), now);
         let traces = panel.get_traces();
-        if panel.get_cursor_time() != if session { "42" } else { "12" }
+        let first = usize::from(!paired);
+        if panel.get_cursor_time() != if both { "42" } else { "12" }
+            || (paired
+                && (panel.get_layout_index() != 3 || panel.get_common_ticks().row_count() != 3))
             || traces
-                .row_data(1)
-                .is_none_or(|r| r.cursor != if session { "41" } else { "54" })
+                .row_data(first)
+                .is_none_or(|r| r.cursor != if both { "41" } else { "54" })
             || traces
-                .row_data(2)
-                .is_none_or(|r| r.cursor != if session { "39" } else { "" })
+                .row_data(first + 1)
+                .is_none_or(|r| r.cursor != if both { "39" } else { "" })
         {
             return Err(std::io::Error::other("Incorrect cursor in comparison"));
         }
@@ -721,7 +828,9 @@ pub(super) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
         || panel.get_completed() != if compare && session { "145" } else { "116" }
         || export != panel.get_export_available()
         || rows.row_count()
-            != if compare && session {
+            != if paired {
+                2
+            } else if compare && session {
                 6
             } else if board.view.mode == 1 {
                 5
@@ -729,7 +838,7 @@ pub(super) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
                 4
             }
         || rows
-            .row_data(2)
+            .row_data(if paired { 1 } else { 2 })
             .is_none_or(|r| r.count != 27 || r.gaps != 2)
         || rows.iter().any(|r| match board.view.mode {
             1 => r.overlay.is_empty(),
