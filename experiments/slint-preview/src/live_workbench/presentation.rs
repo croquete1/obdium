@@ -71,6 +71,16 @@ pub(super) fn configure_numbers(ui: &PreviewWindow) {
     });
 }
 
+pub(super) fn line_names(ui: &PreviewWindow, rows: &[crate::WatchTrace]) -> Vec<SharedString> {
+    std::iter::once(ui.global::<WatchPanel>().get_all_lines())
+        .chain(
+            rows.iter().enumerate().map(|(index, row)| {
+                format!("{} · {} · {}", index + 1, row.title, row.source).into()
+            }),
+        )
+        .collect()
+}
+
 impl Board {
     pub(super) fn present(&mut self, ui: &PreviewWindow, units: UnitPreferences, now: Instant) {
         self.last_refresh = Some(now);
@@ -141,11 +151,7 @@ impl Board {
         self.view.cursor = self.view.cursor.min(self.view.max_cursor);
         panel.set_max_cursor(self.view.max_cursor as i32);
         if self.view.mode == 1 {
-            let names = std::iter::once(panel.get_all_lines())
-                .chain(rows.iter().enumerate().map(|(index, row)| {
-                    format!("{} · {} · {}", index + 1, row.title, row.source).into()
-                }))
-                .collect::<Vec<SharedString>>();
+            let names = line_names(ui, &rows);
             if !panel.get_legend().iter().eq(names.iter().cloned()) {
                 panel.set_legend(ModelRc::new(VecModel::from(names)));
             }

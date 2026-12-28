@@ -38,6 +38,9 @@ fn sample(pid: LivePid, step: usize) -> Option<LiveRead> {
     // Includes standstill, fractional RPM, a second ECU and one omitted reply.
     const CYCLE: [u8; 16] = [0, 0, 7, 19, 28, 41, 54, 60, 53, 44, 37, 39, 31, 25, 16, 5];
     const LOAD: [u8; 16] = [8, 24, 55, 74, 58, 84, 62, 46, 22, 18, 30, 52, 33, 18, 11, 9];
+    // Give throttle its own synthetic shape. Offsetting speed by a
+    // constant would draw an identical line on independent chart scales.
+    const THROTTLE: [u8; 16] = [3, 10, 29, 42, 30, 55, 33, 12, 4, 6, 18, 27, 8, 6, 4, 3];
     const RPM: [u16; 16] = [
         810, 920, 1340, 2210, 1970, 2600, 2320, 2770, 2130, 1840, 1660, 2100, 1790, 1430, 1120, 910,
     ];
@@ -49,7 +52,7 @@ fn sample(pid: LivePid, step: usize) -> Option<LiveRead> {
         LivePid::EngineLoad => (f32::from(LOAD[index]), Unit::Percent),
         LivePid::CoolantTemperature => (82.0 + ((step % 64) / 5) as f32, Unit::Celsius),
         LivePid::IntakeAirTemperature => (24.0 - (speed / 15.0).floor(), Unit::Celsius),
-        LivePid::ThrottlePosition => (3.0 + speed, Unit::Percent),
+        LivePid::ThrottlePosition => (f32::from(THROTTLE[index]), Unit::Percent),
         LivePid::ManifoldAbsolutePressure | LivePid::MassAirFlow => return None,
     };
     let reading = |source, value| EcuLiveReading {
@@ -106,6 +109,18 @@ impl Demo {
                 })
                 .collect(),
         }
+    }
+
+    pub fn example(choices: &[Choice], start: Instant) -> Option<(Self, Instant)> {
+        let mut demo = Self::new(choices, start);
+        let mut at = start;
+        for _ in 0..29 {
+            if !demo.advance(at) {
+                return None;
+            }
+            at = at.checked_add(std::time::Duration::from_secs(2))?;
+        }
+        Some((demo, at.checked_sub(std::time::Duration::from_secs(1))?))
     }
 
     pub fn lanes(&self) -> Vec<Lane> {

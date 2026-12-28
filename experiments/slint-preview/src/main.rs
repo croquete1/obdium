@@ -6075,6 +6075,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             smoke,
         },
     );
+    let player = live_workbench::playback::Controller::attach(
+        &ui,
+        Rc::clone(&report_export),
+        Rc::clone(&unit_preferences),
+        smoke,
+    );
     let close_export = Rc::clone(&report_export);
     let callback_session = Rc::clone(&native_session);
     let weak = ui.as_weak();
@@ -7464,6 +7470,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .borrow_mut()
             .advance(&mut timer_native.borrow_mut(), now);
         let units_changed = timer_unit_preferences.take_changed();
+        player.tick(&ui, now);
         let monitor_changed = standard_monitor.tick(
             &ui,
             Instant::now(),

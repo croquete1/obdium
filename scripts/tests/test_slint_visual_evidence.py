@@ -54,6 +54,20 @@ class SlintVisualEvidenceTests(unittest.TestCase):
             for fixture in ("monitor-selection", "monitor-panels", "monitor-compare", "monitor-histogram", "monitor-export")
         })
 
+    def test_timeline_uses_recordings_and_keeps_connection_visible_when_active(self):
+        actual = list(CAPTURE.playback_cases())
+        self.assertEqual(len(actual), 24 * len(CAPTURE.SIZES))
+        self.assertTrue(set(actual).isdisjoint(CAPTURE.cases()))
+        self.assertEqual(set(actual), {
+            (5, theme, language, width, height,
+             "open" if width <= 1024 or fixture == "playback-connected" else "closed", 1.0, fixture)
+            for theme in (1, 2)
+            for language in ("en", "pt_PT")
+            for width, height in CAPTURE.SIZES
+            for fixture in ("playback-open", "playback-panels", "playback-compare",
+                            "playback-shared", "playback-copy", "playback-connected")
+        })
+
     def test_session_recording_consent_indicator_and_unsaved_warning(self):
         cases = {case for case in CAPTURE.cases() if case[-1].startswith("capture-")}
         self.assertEqual(cases, {
@@ -98,6 +112,32 @@ class SlintVisualEvidenceTests(unittest.TestCase):
         for report in ("", good + good, good.replace("scale 2", "scale 1"), good.replace("1920", "960")):
             with self.subTest(report=report), self.assertRaises(ValueError):
                 CAPTURE.validate_render_report(report, 1920, 1080, 2.0)
+
+    def test_connected_playback_requires_both_chart_columns_after_the_sidebar(self):
+        width, height = 1440, 880
+        pixels = bytearray(bytes.fromhex("161d21") * width * height)
+
+        def chart(x, top):
+            for y in range(top, top + 90):
+                start = (width * y + x) * 3
+                pixels[start:start + 6] = bytes.fromhex("f2bf75") * 2
+            for y in range(top + 136, top + 145):
+                start = (width * y + x) * 3
+                pixels[start:start + 36] = bytes.fromhex("79cad2") * 12
+
+        for top in (290, 615):
+            chart(325, top)  # Adapter panel content cannot replace a trace.
+            chart(1320, top)
+        for top in (290, 615):
+            with self.assertRaisesRegex(ValueError, "missing monitor chart"):
+                CAPTURE.validate_monitor_viewport(pixels, width, height, 2, connected=True)
+            chart(895, top)
+        # A horizontal segment can coincide with a grid line for three
+        # scanlines. The cursor is still continuous across all of them.
+        for y in range(650, 653):
+            start = (width * y + 1000) * 3
+            pixels[start:start + 900] = bytes.fromhex("61747d") * 300
+        CAPTURE.validate_monitor_viewport(pixels, width, height, 2, connected=True)
 
     def test_monitor_export_requires_the_actual_plot_and_its_caption(self):
         # A nonuniform image and even an intact graph can hide the reading.

@@ -2,8 +2,10 @@
 //! Only the diagnostic session can authorize a live transaction.
 mod demo;
 mod export;
+pub(super) mod playback;
 mod plot;
 mod presentation;
+mod record;
 
 use crate::{
     custom_pid_monitor::CustomPidMonitor, diagnostic_view, display_preferences, report_export,
@@ -58,9 +60,9 @@ fn available(session: &DiagnosticSession) -> Vec<Choice> {
 }
 
 #[derive(Clone, Debug)]
-struct Lane {
+struct Lane<S = EcuSource> {
     pid: LivePid,
-    source: EcuSource,
+    source: S,
     period: Period,
     at: Option<Instant>,
     latency: Option<Duration>,
@@ -104,11 +106,11 @@ impl View {
         }
     }
 
-    fn page_of<'a>(
+    fn page_of<'a, S: Copy + PartialEq>(
         &mut self,
-        lanes: &'a mut Vec<Lane>,
-        sources: &[EcuSource],
-    ) -> (&'a [Lane], usize) {
+        lanes: &'a mut Vec<Lane<S>>,
+        sources: &[S],
+    ) -> (&'a [Lane<S>], usize) {
         if let Some(id) = self.filter.checked_sub(1).and_then(|i| sources.get(i)) {
             lanes.retain(|l| l.source == *id);
         }
@@ -559,14 +561,8 @@ pub(super) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
         board.present(ui, Default::default(), start);
         return Ok(());
     }
-    let mut demo = demo::Demo::new(&board.choices, start);
-    let mut now = start;
-    for _ in 0..29 {
-        if !demo.advance(now) {
-            return Err(std::io::Error::other("Missing offline monitor observation"));
-        }
-        now += Duration::from_secs(2);
-    }
+    let (mut demo, now) = demo::Demo::example(&board.choices, start)
+        .ok_or_else(|| std::io::Error::other("Missing offline monitor observation"))?;
     if fixture == "monitor-export" {
         demo.state = MonitorState::Paused;
     }
@@ -577,7 +573,7 @@ pub(super) fn visual_fixture(ui: &PreviewWindow, fixture: &str) -> std::io::Resu
         _ => 0,
     };
     board.view.cursor = 3;
-    board.present(ui, Default::default(), now - Duration::from_secs(1));
+    board.present(ui, Default::default(), now);
     let panel = ui.global::<WatchPanel>();
     let rows = panel.get_traces();
     if !ui.get_monitor_visible()

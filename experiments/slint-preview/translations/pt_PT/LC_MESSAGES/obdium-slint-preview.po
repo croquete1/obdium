@@ -1099,6 +1099,159 @@ msgstr "De {} a {} inclusive · {} amostras"
 msgid "Displayed series"
 msgstr "Séries visíveis"
 
+msgid "0.25×"
+msgstr "0,25×"
+
+msgid "0.5×"
+msgstr "0,5×"
+
+msgid "Cancel"
+msgstr "Cancelar"
+
+msgid "Cannot read the file. Check local access and try again."
+msgstr "Não foi possível ler o ficheiro. Verifique as permissões e tente de novo."
+
+msgid "Choose a local JSON file within five minutes."
+msgstr "Escolha um ficheiro JSON local nos próximos cinco minutos."
+
+msgid "Close file"
+msgstr "Fechar ficheiro"
+
+msgid "End"
+msgstr "Fim"
+
+msgid "File · Diagnostic session · Unverified"
+msgstr "Ficheiro · Sessão de diagnóstico · Origem por verificar"
+
+msgid "File · Simulation · Unverified"
+msgstr "Ficheiro · Simulação · Origem por verificar"
+
+msgid "Instant {} of {}"
+msgstr "Instante {} de {}"
+
+msgid "Invalid monitor file. Choose a JSON export from the live monitor."
+msgstr "Ficheiro inválido. Escolha um JSON exportado pelo monitor em tempo real."
+
+msgid "Monitor timeline…"
+msgstr "Cronologia do monitor…"
+
+msgid "Next"
+msgstr "Seguinte"
+
+msgid "Next instant"
+msgstr "Instante seguinte"
+
+msgid "Offline · Read-only"
+msgstr "Offline · Só de leitura"
+
+msgid "Open a monitor JSON file"
+msgstr "Abrir um ficheiro JSON do monitor"
+
+msgid "Open monitor JSON…"
+msgstr "Abrir JSON do monitor…"
+
+msgid "Open the JSON saved by the live monitor or explore a simulated drive. No adapter is needed."
+msgstr "Abra o JSON guardado pelo monitor em tempo real ou explore uma viagem simulada. Dispensa o adaptador."
+
+msgid "Pause"
+msgstr "Pausa"
+
+msgid "Play"
+msgstr "Reproduzir"
+
+msgid "Playback position"
+msgstr "Posição de reprodução"
+
+msgid "Playback speed"
+msgstr "Velocidade de reprodução"
+
+msgid "Prepare copy…"
+msgstr "Preparar cópia…"
+
+msgid "Previous"
+msgstr "Anterior"
+
+msgid "Previous instant"
+msgstr "Instante anterior"
+
+msgid "Recordings"
+msgstr "Gravações"
+
+msgid "Replay"
+msgstr "Repetir"
+
+msgid "Request recordings use a separate reader. Return to Recordings to inspect them by PID."
+msgstr "As gravações de pedidos têm um leitor próprio. Volte a Gravações para as consultar por PID."
+
+msgid "Return to timeline"
+msgstr "Voltar à cronologia"
+
+msgid "Review a monitor recording"
+msgstr "Rever uma gravação do monitor"
+
+msgid "SIMULATED · Offline example"
+msgstr "SIMULAÇÃO · Exemplo offline"
+
+msgid "Save a separate copy"
+msgstr "Guardar uma cópia separada"
+
+msgid "Save copy…"
+msgstr "Guardar cópia…"
+
+msgid "Shared copy · Diagnostic session · Unverified"
+msgstr "Cópia partilhável · Sessão de diagnóstico · Origem por verificar"
+
+msgid "Shared copy · Simulation · Unverified"
+msgstr "Cópia partilhável · Simulação · Origem por verificar"
+
+msgid "Speed"
+msgstr "Velocidade"
+
+msgid "Start"
+msgstr "Início"
+
+msgid "The copy includes the entire file, even hidden traces. It replaces ECU addresses and removes the date, clock time and read latency."
+msgstr "Inclui todas as séries, mesmo as ocultas. Substitui os endereços das ECU e retira a data, a hora e a latência."
+
+msgid "The file exceeds the 8 MiB limit."
+msgstr "O ficheiro excede o limite de 8 MiB."
+
+msgid "The selection expired. Open the file again."
+msgstr "A seleção expirou. Volte a abrir o ficheiro."
+
+msgid "Timeline"
+msgstr "Cronologia"
+
+msgid "Timing and measurements can still identify people. Review the copy before sharing. Nothing is sent."
+msgstr "Os valores e intervalos podem identificar pessoas. Reveja a cópia antes de partilhar. Não há envio automático."
+
+msgid "Try an example"
+msgstr "Explorar exemplo"
+
+msgid "Close example"
+msgstr "Fechar exemplo"
+
+msgid "Cursor · Latest"
+msgstr "Cursor · Mais recente"
+
+msgid "End of recording"
+msgstr "Fim da gravação"
+
+msgid "Playing"
+msgstr "Em reprodução"
+
+msgid "Single instant"
+msgstr "Instante único"
+
+msgid "Time from start of file · Each trace has its own scale. Select a trace to inspect overlaps."
+msgstr "Tempo desde o início do ficheiro · Cada série tem a sua escala. Se as linhas se sobrepuserem, selecione uma série."
+
+msgid "Monitor exports · JSON"
+msgstr "Exportações do monitor · JSON"
+
+msgid "Review all recorded parameters together, compare ECUs or try an example."
+msgstr "Reveja os parâmetros em conjunto, compare as ECU ou explore um exemplo."
+
 msgid "Live monitor"
 msgstr "Monitor em tempo real"
 

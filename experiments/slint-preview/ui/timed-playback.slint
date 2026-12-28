@@ -1,0 +1,297 @@
+import { Button, Slider, ScrollView } from "std-widgets.slint";
+import { ComboBox } from "choice.slint";
+import { TracePage, ChartData, WatchAction, MonitorSummary } from "live-workbench.slint";
+import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard, WorkbenchAlert } from "workbench-theme.slint";
+
+export enum PlaybackAction { open, example, unload, toggle, pause, previous, next, seek, rate, prepare, cancel, share }
+export enum RecordingKind { none, example, simulated, recorded, shared-simulated, shared-recorded }
+export enum FileFeedback { idle, loading, cancelled, invalid, too-large, io, expired }
+
+export global PlaybackPanel {
+    in-out property <RecordingKind> kind;
+    in-out property <FileFeedback> feedback;
+    in-out property <bool> preparing;
+    in-out property <bool> playing;
+    in-out property <bool> first;
+    in-out property <bool> last;
+    in-out property <int> instant;
+    in-out property <int> total;
+    in-out property <float> position;
+    in-out property <string> elapsed;
+    in-out property <string> duration;
+    in-out property <int> speed: 2;
+    in-out property <ChartData> plot;
+    in-out property <int> mode;
+    in-out property <int> filter;
+    in-out property <int> isolated;
+    in-out property <int> window-index: 2;
+    callback request(PlaybackAction, int);
+    callback navigate(WatchAction, int);
+
+    out property <bool> loaded: PlaybackPanel.kind != RecordingKind.none;
+    out property <bool> loading: PlaybackPanel.feedback == FileFeedback.loading;
+    out property <string> open-title: @tr("Open a monitor JSON file");
+    out property <string> save-title: @tr("Save a separate copy");
+    out property <string> origin:
+        PlaybackPanel.kind == RecordingKind.example ? @tr("SIMULATED · Offline example")
+        : PlaybackPanel.kind == RecordingKind.simulated ? @tr("File · Simulation · Unverified")
+        : PlaybackPanel.kind == RecordingKind.recorded ? @tr("File · Diagnostic session · Unverified")
+        : PlaybackPanel.kind == RecordingKind.shared-simulated ? @tr("Shared copy · Simulation · Unverified")
+        : PlaybackPanel.kind == RecordingKind.shared-recorded ? @tr("Shared copy · Diagnostic session · Unverified")
+        : @tr("Offline · Read-only");
+    out property <string> message:
+        PlaybackPanel.feedback == FileFeedback.loading ? @tr("Choose a local JSON file within five minutes.")
+        : PlaybackPanel.feedback == FileFeedback.cancelled ? @tr("No file selected.")
+        : PlaybackPanel.feedback == FileFeedback.too-large ? @tr("The file exceeds the 8 MiB limit.")
+        : PlaybackPanel.feedback == FileFeedback.io ? @tr("Cannot read the file. Check local access and try again.")
+        : PlaybackPanel.feedback == FileFeedback.expired ? @tr("The selection expired. Open the file again.")
+        : PlaybackPanel.feedback == FileFeedback.invalid ? @tr("Invalid monitor file. Choose a JSON export from the live monitor.")
+        : "";
+}
+
+component Caption inherits Text {
+    color: WorkbenchTheme.foreground;
+    font-size: WorkbenchTheme.body-font-size;
+    vertical-alignment: center;
+    wrap: word-wrap;
+    accessible-role: text;
+    accessible-label: self.text;
+}
+
+component PlaybackButton inherits Button {
+    preferred-height: WorkbenchTheme.control-height;
+    accessible-label: self.text;
+    horizontal-stretch: 0;
+}
+
+component Controls inherits VerticalLayout {
+    in property <bool> compact;
+    in property <bool> enabled;
+    private property <string> state-label: PlaybackPanel.total == 1 ? @tr("Single instant")
+        : PlaybackPanel.playing ? @tr("Playing")
+        : PlaybackPanel.last ? @tr("End of recording") : @tr("Paused");
+    spacing: 4px;
+    HorizontalLayout {
+        spacing: 10px;
+        Caption {
+            text: PlaybackPanel.elapsed + " / " + PlaybackPanel.duration;
+            font-weight: 600;
+            font-size: 15px;
+        }
+        Slider {
+            value <=> PlaybackPanel.position;
+            minimum: 0;
+            maximum: 10000;
+            step: 100;
+            min-width: 98px;
+            preferred-height: 28px;
+            enabled: root.enabled && PlaybackPanel.total > 1;
+            accessible-label: @tr("Playback position");
+            changed(value) => { PlaybackPanel.request(PlaybackAction.seek, round(value)); }
+        }
+        VerticalLayout {
+            min-width: 128px;
+            alignment: center;
+            if root.compact : Caption {
+                text: root.state-label;
+                color: WorkbenchTheme.accent;
+                font-weight: 600;
+                horizontal-alignment: right;
+            }
+            Caption {
+                text: @tr("Instant {} of {}", PlaybackPanel.instant, PlaybackPanel.total);
+                horizontal-alignment: right;
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        if !root.compact : Caption {
+            text: root.state-label;
+            min-width: 96px;
+            font-weight: 600;
+            color: WorkbenchTheme.accent;
+            horizontal-stretch: 1;
+        }
+        PlaybackButton {
+            text: @tr("Start");
+            enabled: root.enabled && !PlaybackPanel.first;
+            clicked => { PlaybackPanel.request(PlaybackAction.seek, 0); }
+        }
+        PlaybackButton {
+            text: @tr("Previous");
+            accessible-label: @tr("Previous instant");
+            enabled: root.enabled && !PlaybackPanel.first;
+            clicked => { PlaybackPanel.request(PlaybackAction.previous, 0); }
+        }
+        PlaybackButton {
+            text: PlaybackPanel.playing ? @tr("Pause")
+                : PlaybackPanel.last && PlaybackPanel.total > 1 ? @tr("Replay") : @tr("Play");
+            enabled: root.enabled && PlaybackPanel.total > 1;
+            min-width: root.compact ? 88px : 124px;
+            horizontal-stretch: root.compact ? 1 : 0;
+            primary: true;
+            clicked => { PlaybackPanel.request(PlaybackAction.toggle, 0); }
+        }
+        PlaybackButton {
+            text: @tr("Next");
+            accessible-label: @tr("Next instant");
+            enabled: root.enabled && !PlaybackPanel.last;
+            clicked => { PlaybackPanel.request(PlaybackAction.next, 0); }
+        }
+        PlaybackButton {
+            text: @tr("End");
+            enabled: root.enabled && !PlaybackPanel.last;
+            clicked => { PlaybackPanel.request(PlaybackAction.seek, 10000); }
+        }
+        if !root.compact : Caption {
+            text: @tr("Speed");
+            horizontal-stretch: 1;
+            horizontal-alignment: right;
+        }
+        ComboBox {
+            preferred-height: WorkbenchTheme.control-height;
+            width: 92px;
+            model: [@tr("0.25×"), @tr("0.5×"), "1×", "2×", "4×", "8×"];
+            current-index <=> PlaybackPanel.speed;
+            accessible-label: @tr("Playback speed");
+            enabled: root.enabled && PlaybackPanel.total > 1;
+            selected(value) => { PlaybackPanel.request(PlaybackAction.rate, self.current-index); }
+        }
+    }
+}
+
+export component TimedPlayback inherits VerticalLayout {
+    in property <bool> exporting;
+    in property <string> saved-message;
+    in property <bool> header-origin;
+    private property <bool> busy: PlaybackPanel.loading || root.exporting;
+    private property <bool> compact: root.width < 630px;
+    private property <bool> two-column-layout: root.width >= 900px;
+    callback back();
+    forward-focus: back-button;
+    init => { back-button.focus(); }
+    spacing: root.compact ? 4px : 6px;
+    padding: root.compact ? 6px : 12px;
+    HorizontalLayout {
+        spacing: 8px;
+        WorkbenchHeading { text: @tr("Timeline"); horizontal-stretch: 1; }
+        if PlaybackPanel.loaded && !PlaybackPanel.preparing && !root.compact : PlaybackButton {
+            text: @tr("Open monitor JSON…");
+            enabled: !root.busy;
+            clicked => { PlaybackPanel.request(PlaybackAction.open, 0); }
+        }
+        if PlaybackPanel.loaded && !PlaybackPanel.preparing : PlaybackButton {
+            text: @tr("Prepare copy…");
+            enabled: !root.busy;
+            clicked => { PlaybackPanel.request(PlaybackAction.prepare, 0); }
+        }
+        if PlaybackPanel.loaded && !PlaybackPanel.preparing : PlaybackButton {
+            text: PlaybackPanel.kind == RecordingKind.example ? @tr("Close example") : @tr("Close file");
+            enabled: !root.busy;
+            clicked => { PlaybackPanel.request(PlaybackAction.unload, 0); }
+        }
+        back-button := PlaybackButton {
+            text: @tr("Recordings");
+            enabled: !root.busy;
+            clicked => { root.back(); }
+        }
+    }
+    if !root.header-origin : WorkbenchAlert {
+        text: PlaybackPanel.origin;
+        wrap: word-wrap;
+        accessible-role: text;
+        accessible-label: self.text;
+    }
+    if PlaybackPanel.message != "" || root.saved-message != "" : Caption {
+        text: PlaybackPanel.message != "" ? PlaybackPanel.message : root.saved-message;
+        accessible-live-region: polite;
+    }
+    if PlaybackPanel.loaded && !PlaybackPanel.preparing : Controls {
+        compact: root.compact;
+        enabled: !root.busy;
+    }
+    HorizontalLayout {
+        vertical-stretch: 1;
+        spacing: 8px;
+        // A single column hides the other sources below the fold. Use
+        // the space beside the chart without narrowing the transport.
+        if PlaybackPanel.loaded && !PlaybackPanel.preparing && PlaybackPanel.mode != 1
+            && PlaybackPanel.plot.traces.length > 1 && root.width >= 738px && !root.two-column-layout : MonitorSummary {
+            width: WorkbenchTheme.compact-connection-width;
+            compact: true;
+            traces: PlaybackPanel.plot.traces;
+            mode: PlaybackPanel.mode;
+        }
+        ScrollView {
+            vertical-stretch: 1;
+            WorkbenchColumn {
+                spacing: 8px;
+                padding: 0px;
+                if !PlaybackPanel.loaded : WorkbenchResultCard {
+                    WorkbenchHeading { text: @tr("Review a monitor recording"); }
+                    Caption {
+                        text: @tr("Open the JSON saved by the live monitor or explore a simulated drive. No adapter is needed.");
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        PlaybackButton {
+                            text: @tr("Open monitor JSON…");
+                            primary: true;
+                            enabled: !root.busy;
+                            clicked => { PlaybackPanel.request(PlaybackAction.open, 0); }
+                        }
+                        PlaybackButton {
+                            text: @tr("Try an example");
+                            enabled: !root.busy;
+                            clicked => { PlaybackPanel.request(PlaybackAction.example, 0); }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    Caption {
+                        text: @tr("Request recordings use a separate reader. Return to Recordings to inspect them by PID.");
+                    }
+                }
+                if PlaybackPanel.preparing : WorkbenchResultCard {
+                    WorkbenchHeading { text: @tr("Save a separate copy"); }
+                    Caption {
+                        text: @tr("The copy includes the entire file, even hidden traces. It replaces ECU addresses and removes the date, clock time and read latency.");
+                    }
+                    WorkbenchAlert {
+                        text: @tr("Timing and measurements can still identify people. Review the copy before sharing. Nothing is sent.");
+                        wrap: word-wrap;
+                        accessible-role: text;
+                        accessible-label: self.text;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        PlaybackButton {
+                            text: @tr("Save copy…");
+                            primary: true;
+                            enabled: !root.busy;
+                            clicked => { PlaybackPanel.request(PlaybackAction.share, 0); }
+                        }
+                        PlaybackButton {
+                            text: @tr("Cancel");
+                            enabled: !root.busy;
+                            clicked => { PlaybackPanel.request(PlaybackAction.cancel, 0); }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                }
+                if PlaybackPanel.loaded && !PlaybackPanel.preparing : TracePage {
+                    data: PlaybackPanel.plot;
+                    timed: true;
+                    filter <=> PlaybackPanel.filter;
+                    mode <=> PlaybackPanel.mode;
+                    isolated <=> PlaybackPanel.isolated;
+                    window-index <=> PlaybackPanel.window-index;
+                    wide-tools: root.width >= 1024px;
+                    two-column: root.two-column-layout;
+                    extra-plot-height: clamp(self.two-column ? (root.height - 702px) / 2 : root.height - 476px, 0px, 84px);
+                    control(kind, value) => { PlaybackPanel.navigate(kind, value); }
+                }
+            }
+        }
+    }
+}
