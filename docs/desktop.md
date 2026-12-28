@@ -44,6 +44,8 @@ Keep the vehicle stationary and follow the manufacturer's diagnostic and ignitio
 3. Choose the exact **Serial port** and the adapter’s configured **Baud rate**. Check the rate and **Protocol** against the equipment documentation.
 4. Choose **Connect**. The application rechecks port availability. Wait for confirmation and check for actual ECU responses before interpreting results.
 
+While a connection is pending, choose **Cancel** to request a stop. Wait for confirmation. If the connection completed first, use **Disconnect**. If the result is still unknown after 40 seconds, the application checks the connection status once. Check the adapter and the displayed status before trying again. A slow system driver may still be busy. Cancelling cannot undo setup commands already sent.
+
 If you enable **Auto. connect on startup**, check that the port still belongs to the same equipment. The application checks the saved name, rate and protocol. A port name can be reassigned to another device. Older settings without a protocol keep automatic selection. If your port disappears, refresh the list and choose again.
 
 ## Reading the panels
