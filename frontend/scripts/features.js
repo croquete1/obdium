@@ -332,7 +332,12 @@ function terminalTimestamp(now) {
 
 export function appendTerminalOutput(msg) {
   const timeStr = terminalTimestamp(new Date());
-  terminalOutput.innerText += `${timeStr} ${msg}\n`;
+  // Append plain text only, preserving line breaks even when the screen is hidden.
+  const fragment = document.createDocumentFragment();
+  for (const line of `${timeStr} ${msg}`.split(/\r\n?|\n/)) {
+    fragment.append(line, document.createElement("br"));
+  }
+  terminalOutput.append(fragment);
   terminalOutput.scrollTop = terminalOutput.scrollHeight;
 }
 
