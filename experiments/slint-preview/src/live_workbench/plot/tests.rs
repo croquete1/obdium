@@ -71,7 +71,11 @@ fn histogram_includes_both_extremes_and_omits_gaps_without_rewriting_history() {
         true,
     );
     let row = &rows[0];
-    assert_eq!(span, "7");
+    assert_eq!(span.span, "7");
+    assert_eq!(
+        span.ticks.iter().map(|t| t.to_string()).collect::<Vec<_>>(),
+        ["0", "1.75", "3.5", "5.25", "7"]
+    );
     assert_eq!(row.count, 7);
     assert_eq!(row.gaps, 1);
     assert_eq!(row.minimum, "0");
@@ -187,4 +191,61 @@ fn zoom_counts_valid_values_and_keeps_intervening_breaks() {
         assert_eq!(row.cursor_age, (2 * expected - 1).to_string());
         assert_eq!(row.status, ReadingState::Missing);
     }
+}
+
+#[test]
+fn histogram_cursor_uses_the_same_inclusive_end_and_exclusive_intervals_as_counts() {
+    let start = Instant::now();
+    let data = history(
+        start,
+        &[Some(0.), Some(5.), None, Some(10.), Some(30.), Some(15.)],
+    );
+    let at = start + Duration::from_secs(5);
+    for (cursor, expected_bin) in [(0, 0), (1, 6), (2, 3), (3, 0), (4, 2), (5, 1)] {
+        let view = View {
+            mode: 2,
+            cursor,
+            ..View::default()
+        };
+        let (rows, _) = project(&[lane(at)], &data, Default::default(), &view, at, false);
+        assert_eq!(rows[0].cursor_bin, expected_bin);
+        if expected_bin > 0 {
+            assert!(rows[0].bins.row_data((expected_bin - 1) as usize).unwrap() > 0);
+        }
+    }
+    let flat = history(start, &[Some(0.), Some(0.)]);
+    let view = View {
+        mode: 2,
+        cursor: 1,
+        ..View::default()
+    };
+    let (rows, _) = project(&[lane(at)], &flat, Default::default(), &view, at, false);
+    assert_eq!(rows[0].cursor_bin, 1);
+    assert_eq!(rows[0].cursor, "0");
+}
+
+#[test]
+fn numbered_overlay_uses_a_real_point_and_coincident_markers_can_be_isolated() {
+    let start = Instant::now();
+    let data = history(start, &[Some(0.), None, Some(10.)]);
+    let at = start + Duration::from_secs(2);
+    let mut view = View {
+        mode: 1,
+        ..View::default()
+    };
+    let (rows, _) = project(&[lane(at)], &data, Default::default(), &view, at, false);
+    assert!(rows[0].has_marker);
+    assert!(matches!(
+        (rows[0].marker_x, rows[0].marker_y),
+        (2.0, 95.0) | (98.0, 5.0)
+    ));
+    let data = history(start, &[Some(0.)]);
+    let lanes = [lane(start), lane(start)];
+    let (rows, _) = project(&lanes, &data, Default::default(), &view, start, false);
+    assert_eq!(rows.iter().filter(|r| r.has_marker).count(), 1);
+    assert!(rows.iter().all(|r| !r.overlay.is_empty()));
+    view.isolated = 2;
+    let (rows, _) = project(&lanes, &data, Default::default(), &view, start, false);
+    assert!(rows[1].has_marker);
+    assert_eq!((rows[1].marker_x, rows[1].marker_y), (50., 50.));
 }

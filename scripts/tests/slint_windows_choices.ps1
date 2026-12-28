@@ -214,12 +214,38 @@ function Assert-OfflineMonitor {
     Invoke-MonitorButton 'Live monitor'
     Invoke-MonitorButton 'Start synthetic demo'
     Assert-Selection 'Target interval for Engine speed' '2 s'
+    $buttonRole = [Windows.Automation.ControlType]::Button
+    $textRole = [Windows.Automation.ControlType]::Text
+    $null = Get-TestControl 'End synthetic demo' $buttonRole
+    # Find-StartupControl intentionally filters disabled controls. Inspect the
+    # actual UIA tree before selecting the fifth and sixth demo parameters.
+    $role = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::ComboBox)
+    $choices = (Get-TestWindow).FindAll([Windows.Automation.TreeScope]::Descendants, $role)
+    if (@($choices | Where-Object { $_.Current.Name -ceq 'Serial port' }).Count -ne 0) {
+        throw 'Offline parameter selection exposed the connection panel'
+    }
+    $intervals = @($choices | Where-Object { $_.Current.Name -clike 'Target interval for *' })
+    $enabled = @($intervals | Where-Object { $_.Current.IsEnabled })
+    if ($intervals.Count -ne 6 -or $enabled.Count -ne 4) {
+        throw "Expected six intervals, four enabled. Found $($intervals.Count) with $($enabled.Count) enabled."
+    }
+    foreach ($interval in $intervals) {
+        Assert-ControlOwner $child $handle $interval
+        if ($interval.Current.IsOffscreen) { throw "Off-screen interval for $($interval.Current.Name)" }
+    }
     (Get-ChoiceValue 'Target interval for Engine speed').SetValue('5 s')
     Assert-Selection 'Target interval for Engine speed' '5 s'
     Invoke-MonitorButton 'Select all'
+    Assert-Selection 'Target interval for Intake air temperature' '2 s'
+    Assert-Selection 'Target interval for Throttle position' '2 s'
     $null = Get-TestControl 'Clear selection' ([Windows.Automation.ControlType]::Button)
     Invoke-MonitorButton 'Start simulated monitoring'
     Assert-Selection 'Chart layout' 'Panels'
+    $null = Get-TestControl 'Readings on this page' $textRole
+    Set-Expansion 'Hide readings' 'Show readings' $buttonRole 'Readings on this page' $textRole $false
+    Set-Expansion 'Show readings' 'Hide readings' $buttonRole 'Readings on this page' $textRole $true
+    $null = Get-TestControl 'CAN 7E8 · 010C' $textRole
     Assert-Selection 'Filter displayed ECUs' 'All ECUs'
     (Get-ChoiceValue 'Chart layout').SetValue('Compare')
     Assert-Selection 'Chart layout' 'Compare'
@@ -251,6 +277,7 @@ function Assert-OfflineMonitor {
     Invoke-MonitorButton 'New selection'
     Invoke-MonitorButton 'End synthetic demo'
     $null = Get-TestControl 'Start synthetic demo' ([Windows.Automation.ControlType]::Button)
+    $null = Get-TestControl 'List serial ports' $buttonRole
     Invoke-MonitorButton 'Single read'
 }
 

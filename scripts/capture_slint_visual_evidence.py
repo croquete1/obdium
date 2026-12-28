@@ -52,7 +52,56 @@ def png_chunk(kind, data):
     )
 
 
-def convert_ppm(source, target, expected_width, expected_height):
+def validate_monitor_viewport(pixels, width, height, appearance):
+    """Check the rendered paused panels, independent of OS font metrics.
+
+    The known fixture has four non-empty panels and the cursor three slots
+    back. Look for actual vertical cursors in the plot, away from sidebars.
+    A nonuniform screenshot can still contain only menus or cut off the last
+    caption. Use WorkbenchTheme plot, warning and accent colors at 1x.
+    """
+    plot, cursor, caption = {
+        1: (bytes.fromhex("ffffff"), bytes.fromhex("87551d"), bytes.fromhex("166675")),
+        2: (bytes.fromhex("161d21"), bytes.fromhex("f2bf75"), bytes.fromhex("79cad2")),
+    }[appearance]
+    stride = width * 3
+    if len(pixels) != stride * height:
+        raise ValueError("invalid monitor image size")
+    # Each supported layout shows a complete first plot in the right column.
+    # The wide layout also shows both bottom panels. Ignore the menu and
+    # combo boxes by requiring a long vertical cursor inside the plot area.
+    columns = ((0.495, 0.98),) if width < 1400 else ((0.01, 0.485), (0.5, 0.98))
+    expected = 1 if width < 1400 else 2
+    for start, end in columns:
+        left, right = int(width * start) * 3, int(width * end) * 3
+        runs = []
+        last = -3
+        for y in range(height):
+            row = pixels[y * stride + left:y * stride + right]
+            if row.count(plot) < width // 4 or cursor not in row:
+                continue
+            # The three grid strokes each replace up to two background rows.
+            if not runs or y > last + 3:
+                runs.append([y, y])
+            last = y
+            runs[-1][1] = y
+        # The 88px plot reserves two 8px margins. Allow for fractional
+        # coordinates and rasterization. Keep room for all three text rows.
+        visible = [(a, b) for a, b in runs if b - a >= 65]
+        if len(visible) < expected:
+            raise ValueError(f"missing monitor chart: {width}x{height}, {visible}")
+        for _, bottom in visible[:expected]:
+            # Only the cursor caption uses accent ink below the plot. A
+            # graph can still be fully visible with only 1–2px of its text.
+            ink_rows = sum(
+                caption in pixels[y * stride + left:y * stride + right]
+                for y in range(bottom + 30, min(height, bottom + 96))
+            )
+            if ink_rows < 6:
+                raise ValueError(f"clipped cursor caption: {width}x{height}, row {bottom}")
+
+
+def convert_ppm(source, target, expected_width, expected_height, *, monitor_theme=None):
     with source.open("rb") as stream:
         if stream.readline() != b"P6\n":
             raise ValueError("unexpected snapshot format")
@@ -67,6 +116,8 @@ def convert_ppm(source, target, expected_width, expected_height):
         pixels = stream.read(stride * height + 1)
     if len(pixels) != stride * height:
         raise ValueError("invalid snapshot byte count")
+    if monitor_theme is not None:
+        validate_monitor_viewport(pixels, width, height, monitor_theme)
     first = pixels[:3]
     if pixels == first * (width * height):
         raise ValueError("uniform snapshot: no visible rendered content")
@@ -118,7 +169,10 @@ def capture_matrix(binary, directory):
         actual_scale = validate_render_report(
             completed.stdout, physical_width, physical_height, scale
         )
-        digest = convert_ppm(ppm, png, physical_width, physical_height)
+        digest = convert_ppm(
+            ppm, png, physical_width, physical_height,
+            monitor_theme=appearance if fixture == "monitor-export" else None,
+        )
         ppm.unlink()
         manifest.append({
             "file": png.name, "sha256": digest, "page": PAGES[page - 1],

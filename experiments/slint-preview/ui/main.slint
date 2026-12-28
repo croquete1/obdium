@@ -3,7 +3,7 @@ import { ChoiceLookup, ComboBox } from "choice.slint";
 export { ChoiceLookup }
 import { WorkbenchTheme, WorkbenchHeading, WorkbenchColumn, WorkbenchResultCard, WorkbenchAlert, WorkbenchEmptyState, WorkbenchFormField, WorkbenchNavigation, WorkbenchToolbar, WorkbenchChart, WorkbenchShortcutScope } from "workbench-theme.slint";
 
-import { LiveWorkbench, MonitorSheet, WatchFormat, WatchPanel, WatchAction, WatchChoice, WatchState, WatchTrace, ReadingState } from "live-workbench.slint";
+import { LiveWorkbench, MonitorSummary, MonitorSheet, WatchFormat, WatchPanel, WatchAction, WatchChoice, WatchState, WatchTrace, ReadingState } from "live-workbench.slint";
 export { MonitorSheet, WatchFormat, WatchPanel, WatchAction, WatchChoice, WatchState, WatchTrace, ReadingState }
 
 import { CaptureAction, CapturePhase, SessionRecording } from "session-recording.slint";
@@ -1087,6 +1087,17 @@ export component PreviewWindow inherits Window {
     out property <string> throttle-position-label: @tr("Throttle position");
     in-out property <bool> monitor-open: false;
     out property <bool> monitor-visible: root.monitor-open && root.workbench-page == 1;
+    // Only the confirmed idle demo may replace the adapter controls.
+    // An error, connection or shutdown immediately restores the native status.
+    out property <bool> offline-monitor: root.monitor-visible && root.demo-active
+        && !root.native-active && !root.capture-visible && !root.disconnect-available && !root.cancel-available
+        && root.native-status-key == UiStatus.native-disconnected
+        && root.cleanup-phase == CleanupPhase.none;
+    out property <bool> show-monitor-summary: root.offline-monitor && WatchPanel.has-run && WatchPanel.synthetic;
+    out property <bool> offline-selection: root.offline-monitor && WatchPanel.synthetic && !WatchPanel.has-run;
+    out property <bool> workbench-connection-open: root.connection-requested && !root.offline-selection;
+    out property <bool> monitor-menu-fits: !root.monitor-visible || !root.workbench-navigation-open
+        || (menu-scroll.content-width <= menu-scroll.visible-width && menu-scroll.content-y >= -1px);
     changed monitor-visible => {
         if (!self.monitor-visible && WatchPanel.state == WatchState.running) {
             WatchPanel.control(WatchAction.pause, 0, 0);
@@ -2632,7 +2643,7 @@ export component PreviewWindow inherits Window {
 
     // Workbench navigation is presentation-only; native session gates remain authoritative.
     private property <int> workbench-page: 1;
-    private property <bool> workbench-connection-open: true;
+    private property <bool> connection-requested: true;
     private property <bool> workbench-navigation-open: true;
     private property <bool> visual-evidence-chart: false;
     out property <bool> live-chart-fits: live-scroll.content-width <= live-scroll.visible-width
@@ -2702,7 +2713,7 @@ export component PreviewWindow inherits Window {
     public function prepare-visual-evidence(page: int, appearance: int, connection-open: bool, navigation-open: bool, chart-fixture: bool) {
         root.visual-evidence-chart = chart-fixture;
         root.select-workbench-page(page);
-        root.workbench-connection-open = connection-open;
+        root.connection-requested = connection-open;
         root.workbench-navigation-open = navigation-open;
         if !navigation-open { navigation-toggle.focus(); }
         appearance-choice.current-index = appearance;
@@ -2719,7 +2730,7 @@ export component PreviewWindow inherits Window {
         width: parent.width;
         height: parent.height;
         navigate(page) => { root.select-workbench-page(page); }
-        Rectangle {
+        if !root.offline-monitor : Rectangle {
             background: WorkbenchTheme.header;
             vertical-stretch: 0;
             min-height: 48px;
@@ -2738,14 +2749,14 @@ export component PreviewWindow inherits Window {
             }
         }
         Rectangle {
-            background: WorkbenchTheme.panel;
+            background: root.offline-monitor ? WorkbenchTheme.header : WorkbenchTheme.panel;
             vertical-stretch: 0;
             VerticalLayout {
                 padding: 8px;
                 spacing: 4px;
                 WorkbenchToolbar {
-                    Rectangle { width: 4px; background: root.workbench-status-color; }
-                    Text {
+                    if !root.offline-monitor : Rectangle { width: 4px; background: root.workbench-status-color; }
+                    if !root.offline-monitor : Text {
                         text: root.native-status;
                         accessible-role: text;
                         accessible-id: "native-session-status";
@@ -2757,8 +2768,24 @@ export component PreviewWindow inherits Window {
                     }
                 }
                 WorkbenchToolbar {
+                    if root.offline-monitor : Text {
+                        text: "OBDium";
+                        font-weight: 600;
+                        font-size: 21px;
+                        color: WorkbenchTheme.header-text;
+                        vertical-alignment: center;
+                    }
+                    if root.offline-monitor : Text {
+                        text: root.synthetic-preview-heading;
+                        accessible-role: text;
+                        accessible-label: self.text;
+                        color: WorkbenchTheme.header-secondary;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
                     navigation-toggle := Button {
                         preferred-height: WorkbenchTheme.toolbar-height;
+                        horizontal-stretch: root.offline-monitor ? 0 : 1;
                         text: root.workbench-navigation-open ? @tr("Hide navigation") : @tr("Show navigation");
                         accessible-role: button;
                         accessible-label: self.text;
@@ -2772,22 +2799,38 @@ export component PreviewWindow inherits Window {
                             navigation-toggle.focus();
                         }
                     }
-                    connection-toggle := Button {
+                    if root.offline-selection : Button {
                         preferred-height: WorkbenchTheme.toolbar-height;
-                        text: root.workbench-connection-open ? @tr("Hide connection panel") : @tr("Show connection panel");
-                        accessible-role: button;
+                        horizontal-stretch: 0;
+                        text: @tr("End synthetic demo");
                         accessible-label: self.text;
-                        accessible-enabled: self.enabled;
-                        accessible-expandable: true;
-                        accessible-expanded: root.workbench-connection-open;
-                        accessible-action-expand => { self.toggle-panel(); }
-                        clicked => { self.toggle-panel(); }
-                        function toggle-panel() {
-                            root.workbench-connection-open = !root.workbench-connection-open;
-                            connection-toggle.focus();
+                        enabled: root.demo-available;
+                        clicked => {
+                            root.toggle-demo();
+                            navigation-toggle.focus();
                         }
                     }
-                    Button {
+                    if !root.offline-selection : HorizontalLayout {
+                        horizontal-stretch: root.offline-monitor ? 0 : 1;
+                        connection-toggle := Button {
+                            preferred-height: WorkbenchTheme.toolbar-height;
+                            text: root.show-monitor-summary
+                                ? (root.workbench-connection-open ? @tr("Hide readings") : @tr("Show readings"))
+                                : (root.workbench-connection-open ? @tr("Hide connection panel") : @tr("Show connection panel"));
+                            accessible-role: button;
+                            accessible-label: self.text;
+                            accessible-enabled: self.enabled;
+                            accessible-expandable: true;
+                            accessible-expanded: root.workbench-connection-open;
+                            accessible-action-expand => { self.toggle-panel(); }
+                            clicked => { self.toggle-panel(); }
+                            function toggle-panel() {
+                                root.connection-requested = !root.connection-requested;
+                                connection-toggle.focus();
+                            }
+                        }
+                    }
+                    if !root.offline-monitor : Button {
                         preferred-height: WorkbenchTheme.toolbar-height;
                         text: @tr("Disconnect adapter");
                         enabled: root.disconnect-available;
@@ -2795,7 +2838,7 @@ export component PreviewWindow inherits Window {
                         accessible-label: self.text;
                         clicked => { root.disconnect-adapter(); }
                     }
-                    Button {
+                    if !root.offline-monitor : Button {
                         preferred-height: WorkbenchTheme.toolbar-height;
                         text: @tr("Cancel operation and close session");
                         enabled: root.cancel-available;
@@ -2819,14 +2862,32 @@ export component PreviewWindow inherits Window {
                 accessible-role: navigation;
                 accessible-label: @tr("Main navigation");
                 accessible-id: "workbench-navigation";
-                ScrollView {
+                menu-scroll := ScrollView {
                     enabled: root.workbench-navigation-open;
+                    x: 0px;
+                    y: 0px;
                     width: parent.width;
                     height: parent.height;
+                    content-width: self.visible-width;
+                    // Opening a compact monitor or resizing the window can
+                    // leave the old focused button's scroll offset in place.
+                    function clamp-menu() {
+                        self.content-y = min(0px, max(self.content-y, self.visible-height - self.content-height));
+                    }
+                    changed visible-height => { self.clamp-menu(); }
+                    changed content-height => { self.clamp-menu(); }
+                    changed content-y => {
+                        if self.content-y < 0px && self.content-height <= self.visible-height {
+                            self.content-y = 0px;
+                        }
+                    }
                     WorkbenchColumn {
                         padding: 8px;
                         spacing: 6px;
                         WorkbenchEmptyState { text: @tr("Navigation shortcuts: Ctrl+1 to Ctrl+7"); }
+                        x: 0px;
+                        y: 0px;
+                        width: menu-scroll.visible-width;
                         WorkbenchNavigation {
                             selected: root.workbench-page == 1;
                             nav-live := Button {
@@ -2927,7 +2988,12 @@ export component PreviewWindow inherits Window {
                 width: root.workbench-connection-open ? (root.width < WorkbenchTheme.compact-breakpoint ? WorkbenchTheme.compact-connection-width : WorkbenchTheme.connection-width) : 0px;
                 clip: true;
                 background: WorkbenchTheme.panel;
+                if root.show-monitor-summary : MonitorSummary {
+                    width: parent.width;
+                    height: parent.height;
+                }
                 connection-scroll := ScrollView {
+                    visible: !root.show-monitor-summary;
 
                     x: 0px;
                     y: 0px;
@@ -3080,6 +3146,8 @@ export component PreviewWindow inherits Window {
                     height: parent.height;
                     if root.monitor-visible : LiveWorkbench {
                         export-feedback: root.monitor-export-message;
+                        in-demo-header: root.offline-monitor;
+                        demo-exit-in-header: root.offline-selection;
                         x: 0px;
                         y: 0px;
                         width: parent.width;
@@ -4778,6 +4846,8 @@ export component PreviewWindow inherits Window {
         Rectangle { height: 1px; background: WorkbenchTheme.border; }
         Rectangle {
             background: WorkbenchTheme.panel;
+            visible: !root.offline-monitor;
+            height: root.offline-monitor ? 0px : self.preferred-height;
             vertical-stretch: 0;
             VerticalLayout {
                 padding: 6px;

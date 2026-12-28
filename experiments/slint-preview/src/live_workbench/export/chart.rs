@@ -50,7 +50,8 @@ pub(super) fn encode(input: &Snapshot, options: ChartOptions) -> Option<Vec<u8>>
     panel.set_synthetic(input.simulated);
     panel.set_traces(ModelRc::new(VecModel::from(rows)));
     panel.set_mode(input.view.mode);
-    panel.set_span(span.into());
+    panel.set_span(span.span.into());
+    panel.set_time_ticks(span.ticks);
     panel.set_window_index(input.view.window as i32);
     panel.set_cursor(input.view.cursor as i32);
     sheet.set_requested(
